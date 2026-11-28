@@ -1,6 +1,7 @@
 node_modules/
 dist/
 /public/downloads/
+/public/examples/
 test-results/
 playwright-report/
 __pycache__/
