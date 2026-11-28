@@ -2,3 +2,4 @@
 examples/*.txt -text
 public/drafts/*.md -text
 *.sdpp -text
+public/.well-known/sdpp/*.txt -text
