@@ -2,7 +2,7 @@
 
 A static, local-first demonstration of the proposed **draft-lavista-sdpp-04** detached-file binding. It checks which domain signed the exact bytes, using either DNSSEC-authenticated TXT or matching DNS TXT and publisher HTTPS. Optional inline RFC 3161 evidence can show that the signature already existed by an independently attested time, not the exact signing time. Neither check certifies truth, authorship, or safety.
 
-**Published site:** <https://sdpp.net/>, served by GitHub Pages from the `gh-pages` branch. `public/CNAME` keeps that custom domain in each build. Until the official example below is activated, its examples use only the synthetic test key, and no live domain authorization is claimed.
+**Published site:** <https://sdpp.net/>, served by GitHub Pages from the `gh-pages` branch. `public/CNAME` keeps that custom domain in each build. The default **official sample** (`examples/dispatch.txt`) is signed by `sdpp.net` with selector `demo1` and verifies live as **Verified (DNS + HTTPS)**. The other examples use only the synthetic test key.
 
 ## Try it locally
 
@@ -57,7 +57,7 @@ Both verifiers report the publisher's `timestamp` separately from `time_evidence
 
 ## Activate the official example (owner action)
 
-The official example is signed by `sdpp.net`, selector `demo1`, which is also the domain that serves this site. This repository contains no live signature or domain signing key. Generate the key on a machine you control, never in this directory, in OneDrive, or in GitHub Actions, and never use the fixture seed.
+The official example is signed by `sdpp.net`, selector `demo1`, which is also the domain that serves this site. The steps below are done for `demo1`; repeat them for a new selector when you rotate keys. This repository holds only the public signature and public key file, never the private signing key. Generate keys on a machine you control, never in this directory, in OneDrive, or in GitHub Actions, and never use the fixture seed.
 
 1. Run `sdpp keygen --domain sdpp.net --selector demo1 --key <private folder>\demo1.pem --https-out <private folder>\demo1.txt`, using a folder outside synced storage. Keep an encrypted backup of the private key, and keep its passphrase.
 2. In GoDaddy DNS for `sdpp.net`, add a TXT record named **`demo1._sdpp`** with the printed value, and keep the existing records. Because `sdpp.net` has no DNSSEC, also copy the public `demo1.txt` to `public/.well-known/sdpp/demo1.txt`, so the site serves it at `https://sdpp.net/.well-known/sdpp/demo1.txt`. GitHub Pages serves it as `text/plain` with `Access-Control-Allow-Origin: *` and no redirect.

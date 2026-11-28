@@ -222,6 +222,7 @@ test('live wire paths: authenticated TXT or proven unsigned delegation with one 
   let mode = 'secure';
   const soa = (name: string): SoaAnswer => ({ name, type: 'SOA', class: 'IN',
     data: { mname: 'ns.example.org', rname: 'hostmaster.example.org', serial: 1 } });
+  const ede = { type: 'OPT', name: '.', udpPayloadSize: 1232, options: [{ code: 15, data: new Uint8Array(2) }] } as unknown as NonNullable<Packet['additionals']>[number];
   await page.route(/^https:\/\//, async route => {
     const request = route.request(), url = new URL(request.url());
     expect(request.method()).toBe('GET');
@@ -271,7 +272,13 @@ test('live wire paths: authenticated TXT or proven unsigned delegation with one 
     } else if (type === 'SOA' && name === 'example.org') {
       response.answers = [soa('example.org')];
     } else throw new Error(`Unexpected DNS query: ${type} ${name}`);
-    await route.fulfill({ contentType: 'application/dns-message', headers: { 'Access-Control-Allow-Origin': '*' }, body: Buffer.from(encode(response)) });
+    // Quad9 marks a cached DS denial with informational EDE 29; a stale answer (EDE 3) must still fail.
+    const edeCode = mode === 'synthesized' && type === 'DS' ? 29 : mode === 'stale' && type === 'TXT' ? 3 : 0;
+    if (edeCode) response.additionals = [ede];
+    const body = Buffer.from(encode(response));
+    // dns-packet encodes generic option data as zeros, so write the EDE INFO-CODE: the message's last two bytes.
+    if (edeCode) body.writeUInt16BE(edeCode, body.length - 2);
+    await route.fulfill({ contentType: 'application/dns-message', headers: { 'Access-Control-Allow-Origin': '*' }, body });
   });
   await page.goto('./');
   await page.getByLabel('Trusted DNS-over-HTTPS resolver').selectOption('Google');
@@ -279,6 +286,7 @@ test('live wire paths: authenticated TXT or proven unsigned delegation with one 
   expect(requests).toEqual([]);
   const scenarios: [string, string, boolean][] = [
     ['secure', 'Verified (DNSSEC)', false], ['unsigned', 'Verified (DNS + HTTPS)', true],
+    ['synthesized', 'Verified (DNS + HTTPS)', true], ['stale', 'Unable to verify', false],
     ['optout-ecdsa', 'Verified (DNS + HTTPS)', true], ['optout-rsa', 'Verified (DNS + HTTPS)', true],
     ['optout-bad-signature', 'Unable to verify', false], ['optout-no-ad', 'Unable to verify', false],
     ['unknown', 'Unable to verify', false], ['bogus', 'Unable to verify', false],

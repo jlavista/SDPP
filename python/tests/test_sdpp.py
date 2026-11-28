@@ -109,6 +109,11 @@ class Conformance(unittest.TestCase):
         response.use_edns(options=[dns.edns.EDEOption(dns.edns.EDECode.DNSSEC_BOGUS)])
         with self.assertRaises(core.DiscoveryError):
             doh.read_response(query, response.to_wire())
+        response.use_edns(options=[dns.edns.EDEOption(dns.edns.EDECode.STALE_ANSWER)])
+        with self.assertRaises(core.DiscoveryError):
+            doh.read_response(query, response.to_wire())
+        response.use_edns(options=[dns.edns.EDEOption(dns.edns.EDECode.SYNTHESIZED, "Result from negative cache")])
+        self.assertEqual(doh.read_txt(query.question[0].name, doh.read_response(query, response.to_wire())), SECURE)
 
     def test_confirmed_unsigned_requires_a_zone_cut_not_merely_clear_ad(self):
         zone = dns.name.from_text("example.org")

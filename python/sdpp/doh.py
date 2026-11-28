@@ -21,6 +21,9 @@ RESOLVERS = {
     "google": "https://dns.google/dns-query",
     "quad9": "https://dns.quad9.net/dns-query",
 }
+# RFC 8914 code 29 (Synthesized) only reports that a validated answer came from the resolver's cache.
+# Every other extended DNS error, such as stale, forged, filtered or bogus data, still fails closed.
+INFORMATIONAL_EDE = frozenset({dns.edns.EDECode.SYNTHESIZED})
 
 
 def read_response(query: dns.message.Message, wire: bytes) -> dns.message.Message:
@@ -29,7 +32,7 @@ def read_response(query: dns.message.Message, wire: bytes) -> dns.message.Messag
             or not response.flags & dns.flags.RA or response.flags & (dns.flags.TC | dns.flags.CD)
             or response.rcode() != dns.rcode.NOERROR):
         raise DiscoveryError(f"Unusable DNS response ({dns.rcode.to_text(response.rcode())})")
-    if any(opt.otype == dns.edns.OptionType.EDE for opt in response.options):
+    if any(opt.otype == dns.edns.OptionType.EDE and opt.code not in INFORMATIONAL_EDE for opt in response.options):
         raise DiscoveryError("Resolver reported an extended DNS error")
     return response
 

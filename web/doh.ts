@@ -13,6 +13,15 @@ const maxBytes = 65535;
 
 type Query = (owner: string, type: 'TXT' | 'DS' | 'SOA' | 'DNSKEY') => Promise<Packet>;
 
+// RFC 8914 code 29 (Synthesized) only reports that a validated answer came from the resolver's cache.
+// Every other extended DNS error, such as stale, forged, filtered or bogus data, still fails closed.
+const informationalEde = new Set([29]);
+function rejectsEde(option: unknown) {
+  const { code, type, data } = (option ?? {}) as { code?: unknown; type?: unknown; data?: unknown };
+  if (code !== 15 && type !== 'OPTION_15') return false;
+  return !(data instanceof Uint8Array && data.length >= 2 && informationalEde.has(data[0] << 8 | data[1]));
+}
+
 function readResponse(owner: string, type: string, bytes: Uint8Array): Packet {
   if (bytes.length < 12 || bytes.length > maxBytes) throw new DiscoveryError('Invalid DNS message size');
   const header = new DataView(bytes.buffer, bytes.byteOffset, 12);
@@ -30,7 +39,7 @@ function readResponse(owner: string, type: string, bytes: Uint8Array): Packet {
     if (rr.type !== 'OPT') continue;
     // dns-packet decodes EDNS into options/extendedRcode, not the generic RR data field.
     if (!('extendedRcode' in rr) || rr.extendedRcode !== 0 || !('options' in rr) ||
-        !Array.isArray(rr.options) || rr.options.some(opt => opt?.code === 15 || opt?.type === 'OPTION_15')) {
+        !Array.isArray(rr.options) || rr.options.some(rejectsEde)) {
       throw new DiscoveryError('Resolver reported an extended DNS error');
     }
   }
