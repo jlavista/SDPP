@@ -10,7 +10,7 @@ const official = import.meta.glob<string>('/examples/dispatch.txt.sdpp', {
 })['/examples/dispatch.txt.sdpp'];
 function provider(): Provider {
   const val = el<HTMLSelectElement>('provider').value;
-  if (val === 'Cloudflare' || val === 'Google' || val === 'Quad9') return val;
+  if (val === 'Cloudflare' || val === 'Google') return val;
   throw new Error('Unrecognized resolver');
 }
 async function action(target: HTMLElement, work: () => Promise<void>) {

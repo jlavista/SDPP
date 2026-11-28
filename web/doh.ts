@@ -6,7 +6,6 @@ import { authenticatedOptOut } from './optout';
 export const endpoints = {
   Cloudflare: 'https://cloudflare-dns.com/dns-query',
   Google: 'https://dns.google/dns-query',
-  Quad9: 'https://dns.quad9.net/dns-query',
 } as const;
 export type Provider = keyof typeof endpoints;
 const maxBytes = 65535;
