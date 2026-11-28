@@ -2,7 +2,7 @@
 
 A static, local-first demonstration of the proposed **draft-lavista-sdpp-04** detached-file binding. It checks which domain signed the exact bytes, using either DNSSEC-authenticated TXT or matching DNS TXT and publisher HTTPS. Optional inline RFC 3161 evidence can show that the signature already existed by an independently attested time, not the exact signing time. Neither check certifies truth, authorship, or safety.
 
-**Published site:** <https://jlavista.github.io/SDPP/>. Until the official example below is activated, its examples use only the synthetic test key, and no live domain authorization is claimed.
+**Published site:** <https://sdpp.net/>, served by GitHub Pages from the `gh-pages` branch. `public/CNAME` keeps that custom domain in each build. Until the official example below is activated, its examples use only the synthetic test key, and no live domain authorization is claimed.
 
 ## Try it locally
 
@@ -57,7 +57,9 @@ Both verifiers report the publisher's `timestamp` separately from `time_evidence
 
 ## Activate the official example (owner action)
 
-The demonstration uses the already registered `verysimpleprovenance.org` as its signing and hosting domain. The protocol name and GitHub repository name are independent of that hostname. No live signature or domain signing key is supplied. Do not generate the official key on a shared machine, in this directory, in OneDrive, or in GitHub Actions. Never use the fixture seed.
+The demonstration uses the already registered `verysimpleprovenance.org` as its signing domain. The protocol name and GitHub repository name are independent of that hostname. No live signature or domain signing key is supplied. Do not generate the official key on a shared machine, in this directory, in OneDrive, or in GitHub Actions. Never use the fixture seed.
+
+> **Hosting changed:** this Pages site now serves `sdpp.net`, and a Pages site has only one custom domain. Do not change that domain in step 5. For the steps below, either give `verysimpleprovenance.org` a valid DNSSEC delegation, which needs no HTTPS key file, or use `sdpp.net` as the signing domain everywhere `verysimpleprovenance.org` appears. The `sdpp.net` choice also requires editing the official-sample identity checks in `web/main.ts` and `.github/workflows/demo.yml`.
 
 1. On a device you control offline, run `sdpp keygen` with `--domain verysimpleprovenance.org --selector demo1` and a private key path outside synced storage. Keep an encrypted backup. Take the **public** TXT value to GoDaddy.
 2. In GoDaddy DNS for `verysimpleprovenance.org`, add one TXT record named **`demo1._sdpp`** using the printed value. Either configure a valid DNSSEC delegation, or leave the delegation unsigned and publish the public `--https-out demo1.txt` file at `https://verysimpleprovenance.org/.well-known/sdpp/demo1.txt`. In this Pages project keep that file in `public/.well-known/sdpp/demo1.txt`. For an unsigned first release, the file must already be readable on the exact HTTPS origin. If there is no site yet, configure the custom domain and certificate first, and publish a key-only static site (for branch-based Pages: `.nojekyll` and `.well-known/sdpp/demo1.txt`) before switching to the gated demo workflow. The release gate checks the key live and ensures the artifact retains it. A project-subpath URL or redirect is not equivalent. Preserve existing DNS and mail records.
