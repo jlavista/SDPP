@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://cloudflare-dns.com/dns-query https://dns.google/dns-query https://dns.quad9.net/dns-query https://*:443/.well-known/sdpp/; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://cloudflare-dns.com/dns-query https://dns.google/dns-query https://*:443/.well-known/sdpp/; base-uri 'none'; form-action 'none'; object-src 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="description" content="Check which domain signed the exact bytes of a file. A local-first demonstration of the Simple Domain Provenance Protocol Internet-Draft.">
   <title>Simple Domain Provenance Protocol | Verification lab</title>
   <link rel="icon" href="./favicon.ico" sizes="32x32">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <script type="module" crossorigin src="./assets/index-BrEVkV-n.js"></script>
+  <script type="module" crossorigin src="./assets/index-BLlIGFSF.js"></script>
   <link rel="modulepreload" crossorigin href="./assets/dom-DnOC0ngO.js">
   <link rel="stylesheet" crossorigin href="./assets/style-Cfm11Dlj.css">
 </head>
@@ -101,7 +101,7 @@
                 <p class="hint">Choose CA certificates you trust for timestamping, obtained independently of the signed file. The check runs locally. Leave this empty to check the file and domain without establishing trusted time.</p>
               </details>
               <label for="provider">Trusted DNS-over-HTTPS resolver</label>
-              <select id="provider" aria-describedby="lookup-note"><option>Cloudflare</option><option>Google</option><option>Quad9</option></select>
+              <select id="provider" aria-describedby="lookup-note"><option>Cloudflare</option><option>Google</option></select>
               <p class="hint" id="lookup-note">Verify contacts the chosen resolver and, only for a confirmed unsigned delegation, the publisher. They can see the key lookup, never your file, hash, or signature. File limit: 32 MiB.</p>
               <button id="file-verify" class="primary" type="button">Verify selected file</button>
             </fieldset>
