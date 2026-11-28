@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="What a SDPP signature tells you, how to check a file, and how to publish a signing key for your domain.">
+  <title>Frequently asked questions | Simple Domain Provenance Protocol</title>
+  <link rel="icon" href="./favicon.ico" sizes="32x32">
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png">
+  <link rel="stylesheet" crossorigin href="./assets/style-Cfm11Dlj.css">
+</head>
+<body>
+  <a class="skip" href="#top">Skip to content</a>
+  <header class="mast">
+    <div class="wrap mast-inner">
+      <a class="brand" href="./"><img class="brand-mark" src="./brand/sdpp-mark.svg" alt="" width="44" height="44"><img class="brand-word" src="./brand/sdpp-wordmark.svg" alt="SDPP" width="89" height="20"><span class="brand-name">Simple Domain Provenance Protocol</span></a>
+      <nav aria-label="Main">
+        <a href="./demo.html">Guided demo</a>
+        <a href="./basics.html">SDPP Basics</a><a href="./faq.html" aria-current="page">FAQ</a>
+        <a href="./publishers.html">Publishers</a><a href="./users.html">Users</a>
+        <a href="./developers.html">Developers</a><a href="./specifications.html">Specifications</a>
+      </nav>
+      <a class="launch" href="./#files">Verify a file <span aria-hidden="true">&searr;</span></a>
+    </div>
+  </header>
+  <main class="wrap" id="top" tabindex="-1">
+    <header class="intro">
+      <div>
+        <p class="kicker">Protocol guide</p>
+        <h1>Frequently asked questions</h1>
+        <p class="lede">What a SDPP signature tells you, how to check a file, and how to sign one for your domain.</p>
+      </div>
+      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-04</code></a></p>
+    </header>
+    <div class="catalog-head">
+      <h2>Browse by topic</h2>
+      <nav class="tool-index" aria-label="FAQ topics">
+        <a href="#basics"><span>01</span> The basics</a>
+        <a href="#checking"><span>02</span> Checking a file</a>
+        <a href="#publishing"><span>03</span> Publishing</a>
+        <a href="#implementing"><span>04</span> Implementation</a>
+      </nav>
+    </div>
+
+    <section class="faq-topic" id="basics" aria-labelledby="basics-title" tabindex="-1">
+      <header><p class="kicker">Topic 01</p><h2 id="basics-title">The basics</h2></header>
+      <div>
+        <details open>
+          <summary>What does a verified SDPP signature tell me?</summary>
+          <p>These exact bytes match a signature under the key enclosed in the record. That key also matched either DNSSEC-authenticated TXT, or both unsigned DNS TXT and the signing domain&rsquo;s HTTPS key file. Look at the exact domain: a signature for <code>news.example.org</code> is not one for <code>example.org</code>, even if the file carries the same logo.</p>
+        </details>
+        <details>
+          <summary>Can I tell who wrote the file, whether it is true, or whether AI was used?</summary>
+          <p>No. A domain can sign someone else&rsquo;s work. SDPP does not identify an individual author, decide whether claims are true, detect AI, or record editing history. It is not a safety scan: a signed file can still be dangerous to open.</p>
+        </details>
+        <details>
+          <summary>Why check a signature if I downloaded the file over HTTPS?</summary>
+          <p>HTTPS protects the connection you used to download the file. If you forward the file to a colleague, that connection does not travel with it. The SDPP signature can: your colleague can check the same bytes even if they arrive by email or from a mirror. The signing domain need not be the download host.</p>
+        </details>
+        <details>
+          <summary>Is SDPP just DKIM for files?</summary>
+          <p>It borrows an idea from <a href="https://dkim.org/info/dkim-faq.html">DKIM</a>: name a signing domain and find its public key in DNS. DKIM signs email using rules for mail headers and bodies. SDPP signs file bytes using different rules and a separate key. The signatures are not interchangeable. Unlike DKIM, SDPP is a proposal, not an IETF standard.</p>
+        </details>
+      </div>
+    </section>
+
+    <section class="faq-topic" id="checking" aria-labelledby="checking-title" tabindex="-1">
+      <header><p class="kicker">Topic 02</p><h2 id="checking-title">Checking a file</h2></header>
+      <div>
+        <details>
+          <summary>What do I do with a .sdpp file?</summary>
+          <p>Keep it with the file it came with. For example, in the <a href="./#files">file verifier</a>, choose <code>report.pdf</code> as the content and <code>report.pdf.sdpp</code> as its detached signature, then select Verify. The second file, called a sidecar, holds the signature records, not a second copy of the PDF.</p>
+        </details>
+        <details>
+          <summary>What if I rename the file, forward it, or fix a typo?</summary>
+          <p>The filename and delivery route are not signed. A byte-for-byte copy still matches when paired with its sidecar. Fixing a typo, converting line endings, or re-saving a PDF can change its bytes even if it looks the same. A digest mismatch is <strong>Invalid</strong>, with no DNS lookup for that record. <a href="./#demo">Try changing one byte.</a></p>
+        </details>
+        <details>
+          <summary>What leaves my browser when I click Verify?</summary>
+          <p>The file, its hash, and the signature stay in your browser. After local checks pass, the browser asks your chosen resolver for the TXT key over <a href="https://www.rfc-editor.org/rfc/rfc8484">DNS over HTTPS</a> and may check delegation records. Only for a confirmed unsigned delegation does it also fetch the public key from the publisher. That publisher can see when your network requested the selector. The file cannot choose the resolver or supply an arbitrary URL to fetch.</p>
+        </details>
+        <details>
+          <summary>Why are there two kinds of verified result?</summary>
+          <p><strong>Verified (DNSSEC)</strong> means the enclosed key matches DNSSEC-authenticated TXT. The publisher is not contacted. <strong>Verified (DNS + HTTPS)</strong> means the delegation is confirmed unsigned and the enclosed key matches both DNS and a fixed HTTPS file on the signing domain. On both paths, DNS over HTTPS protects the connection to the resolver; it does not turn an unsigned TXT record into a DNSSEC-authenticated one.</p>
+        </details>
+        <details>
+          <summary>What should I do if the result is not Verified?</summary>
+          <p><strong>Unsigned:</strong> no sidecar was supplied. Ask for it if you expected a signature. Its absence is not evidence that the file is false.</p>
+          <p><strong>Invalid:</strong> a check failed. An empty sidecar, a malformed record, changed file bytes, or a bad signature can cause this. Check that you have the original file and its matching sidecar.</p>
+          <p><strong>Revoked:</strong> the selector has an explicit empty DNS key. Do not rely on this signature, even if it carries an earlier trusted timestamp.</p>
+          <p><strong>Unable to verify:</strong> a required key might be missing or different from the one in the sidecar. For unsigned DNS, check that the HTTPS key file is reachable and allows cross-origin reads. A resolver error or unclear DNSSEC status stops verification without a website lookup. An unsupported signature version also gives this result; it is not proof of tampering or revocation.</p>
+        </details>
+        <details>
+          <summary>Does the offline example verify a real domain?</summary>
+          <p>No. The offline example checks a real signature, but both the DNS TXT answer and the publisher&rsquo;s HTTPS key file are simulated. That shows the example matches the test key, not that <code>example.org</code> authorized it. The live verifier never substitutes bundled keys for a failed lookup.</p>
+        </details>
+      </div>
+    </section>
+
+    <section class="faq-topic" id="publishing" aria-labelledby="publishing-title" tabindex="-1">
+      <header><p class="kicker">Topic 03</p><h2 id="publishing-title">Publishing</h2></header>
+      <div>
+        <details>
+          <summary>How do I authorize a signing key for my domain?</summary>
+          <p>Generate a dedicated Ed25519 key pair and choose a selector, a name for that key. For selector <code>press1</code> and domain <code>example.org</code>, publish one SDPP public-key TXT record at <code>press1._sdpp.example.org</code>. The demo&rsquo;s <code>sdpp keygen</code> command produces the record. Only the public key goes in DNS; keep the private key separate from the website. Do not reuse a TLS or DKIM key.</p>
+          <p>DNS TXT is mandatory. With DNSSEC-authenticated TXT, there is nothing else to host. For an unsigned delegation, serve the same Base64 public key as plain text at <code>https://example.org/.well-known/sdpp/press1.txt</code>. Use HTTPS without redirects and allow cross-origin reads (<code>Access-Control-Allow-Origin: *</code>). This is a static public file, not a signing service; its contents are the SDPP key, not the TLS certificate key.</p>
+        </details>
+        <details>
+          <summary>Can a static site or a CDN distribute signed downloads?</summary>
+          <p>Yes. Sign the final, approved file once, for example with <code>sdpp sign</code>, and serve it alongside its <code>.sdpp</code> sidecar as ordinary static files. The host needs neither a signing service nor your private key. Sign after the last step that changes the bytes, and do not automatically sign unreviewed visitor uploads as your domain.</p>
+        </details>
+        <details>
+          <summary>How do I rotate a key? What if it was compromised?</summary>
+          <p>For a planned rotation, publish the new TXT record and any required HTTPS file under a new selector before switching signers. Keep those public sources for an old, uncompromised key if readers should still be able to check older files.</p>
+          <p>To revoke a key, leave its TXT record in place with an empty public-key field (<code>p=</code>). Never reactivate that selector or reuse it for another key. DNS caches can delay revocation; once observed on a classified DNS path, even a legitimate old signature under that selector is <strong>Revoked</strong>. There is no date cutoff or timestamp exception.</p>
+        </details>
+        <details>
+          <summary>Does the signed date prove when a file existed?</summary>
+          <p>Not by itself. The publisher sets <code>t</code> and can backdate it. An optional <a href="https://www.rfc-editor.org/rfc/rfc3161">RFC 3161</a> token in the same record gives a separate answer: if the token matches the signature and chains to a timestamp authority you independently trust, the signature existed by the authority&rsquo;s time. It does not establish exact signing time, publication time, or who controlled the domain then. Removing the token removes only the time evidence. <a href="./publishers.html#timestamp">See how to add one.</a></p>
+        </details>
+      </div>
+    </section>
+
+    <section class="faq-topic" id="implementing" aria-labelledby="implementing-title" tabindex="-1">
+      <header><p class="kicker">Topic 04</p><h2 id="implementing-title">Implementation</h2></header>
+      <div>
+        <details>
+          <summary>Which file formats can I verify? Does that include PDFs and web pages?</summary>
+          <p>The core detached format treats any file as bytes. You can check an entire PDF against its sidecar without rendering it. Embedding a SDPP signature inside a PDF is a separate, experimental proposal. An HTML file can likewise be signed as bytes, but that does not cover external scripts, images, or the page a browser assembles.</p>
+        </details>
+        <details>
+          <summary>Can two publishers sign the same file?</summary>
+          <p>Yes. A detached sidecar can hold 1 to 32 signature records for the same file, one per line. Report each record separately: success for one domain does not cancel failure for another. Records can be removed without changing the file, so a verifier cannot tell whether it has seen every original signature.</p>
+        </details>
+        <details>
+          <summary>Is SDPP signing just the file hash?</summary>
+          <p>No. The signer hashes the exact file bytes with SHA-256 and puts that hash in a record with the public key, domain, selector, claimed time, and optional source URL. Pure Ed25519 signs a SHA-256 digest of the draft&rsquo;s signing input: it includes the binding name and that record with its signature field still empty. This binds the metadata as well as the content. <a href="./#implementers">Run the draft&rsquo;s test cases in the lab.</a></p>
+        </details>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap footer">
+    <p>Based on <cite>draft-lavista-sdpp-04</cite>, an individual proposal, not an IETF standard.</p>
+    <div><a href="#top">Back to top</a><a href="./#tools">Lab tools</a><a href="./#guide">Result guide</a></div>
+  </footer>
+</body>
+</html>

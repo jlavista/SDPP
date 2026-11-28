@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="Implement the detached SDPP binding, compare results against the draft vectors, and run the reference implementations locally.">
+  <title>Developers | Simple Domain Provenance Protocol</title>
+  <link rel="icon" href="./favicon.ico" sizes="32x32">
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png">
+  <link rel="stylesheet" crossorigin href="./assets/style-Cfm11Dlj.css">
+</head>
+<body>
+  <a class="skip" href="#top">Skip to content</a>
+  <header class="mast">
+    <div class="wrap mast-inner">
+      <a class="brand" href="./"><img class="brand-mark" src="./brand/sdpp-mark.svg" alt="" width="44" height="44"><img class="brand-word" src="./brand/sdpp-wordmark.svg" alt="SDPP" width="89" height="20"><span class="brand-name">Simple Domain Provenance Protocol</span></a>
+      <nav aria-label="Main">
+        <a href="./demo.html">Guided demo</a>
+        <a href="./basics.html">SDPP Basics</a><a href="./faq.html">FAQ</a>
+        <a href="./publishers.html">Publishers</a><a href="./users.html">Users</a>
+        <a href="./developers.html" aria-current="page">Developers</a><a href="./specifications.html">Specifications</a>
+      </nav>
+      <a class="launch" href="./#files">Verify a file <span aria-hidden="true">&searr;</span></a>
+    </div>
+  </header>
+  <main class="wrap" id="top" tabindex="-1">
+    <header class="intro">
+      <div>
+        <p class="kicker">For developers</p>
+        <h1>Build an SDPP verifier</h1>
+        <p class="lede">Start with the detached binding: one unmodified content file and one signature sidecar. Use the same test data as the browser lab to compare your implementation with the draft.</p>
+      </div>
+    </header>
+    <div class="primer">
+      <nav class="primer-index" aria-labelledby="contents-title">
+        <h2 id="contents-title">On this page</h2>
+        <ol>
+          <li><a href="#implementation">Implement the detached binding</a></li>
+          <li><a href="#vectors">Use the test vectors</a></li>
+          <li><a href="#reference">Find the reference code</a></li>
+          <li><a href="#build">Build and test locally</a></li>
+        </ol>
+      </nav>
+      <article class="primer-copy" aria-label="Implementation guide">
+        <section>
+          <h2 id="implementation" tabindex="-1">Implement the detached binding</h2>
+          <ol>
+            <li><strong>Parse the sidecar.</strong> It contains 1 to 32 printable ASCII records, each terminated by LF and at most 32,768 octets before the LF, including timestamps. Dispatch on the nonzero 1&ndash;4 digit version with no leading zero. A well-framed future version is unsupported; malformed framing or a different algorithm in version 1 is invalid. Neither gets a lookup. See the <a href="./specifications.html#core-detached-binding">detached binding</a>.</li>
+            <li><strong>Verify locally first.</strong> Hash the exact content bytes and compare with <code>bh</code>. Check the enclosed <code>p</code> and reject small-order public keys and signature points <code>R</code>. Pure Ed25519 signs the SHA-256 digest of the <a href="./specifications.html#core-signing-input-and-protected-content">canonical signing input</a> through the empty <code>b=</code>. Stop before the network if the digest or signature fails.</li>
+            <li><strong>Check optional timestamps separately.</strong> Each <code>; tst=</code> follows the completed signature. Its RFC 3161 token covers SHA-256 of the 64 decoded signature bytes. Validate locally against configured TSA roots and report the earliest valid time. A bad token affects no other token or domain result.</li>
+            <li><strong>Authorize the key.</strong> After user opt-in, query <code>&lt;selector&gt;._sdpp.&lt;domain&gt;</code> via a configured validating resolver (over DoH in a browser). Require matching TXT on both paths. DNSSEC-authenticated TXT completes verification. Only a <em>confirmed unsigned delegation</em> permits a request to the exact signing domain&rsquo;s HTTPS key endpoint, which must return the same key. An unset AD bit alone is not proof; do not retry failed DNSSEC over HTTPS.</li>
+            <li><strong>Report each record.</strong> Return the exact signing domain and distinguish <strong>Verified (DNSSEC)</strong> from <strong>Verified (DNS + HTTPS)</strong>. One good signature must not hide a failure for another domain. See the draft&rsquo;s <a href="./specifications.html#core-verification-procedure">verification procedure</a> for the other outcomes.</li>
+          </ol>
+        </section>
+        <section>
+          <h2 id="vectors" tabindex="-1">Use the test vectors</h2>
+          <dl>
+            <dt><a href="./downloads/sdpp-test-vectors-00.json" download>Cryptographic test vectors (JSON)</a></dt>
+            <dd>Reproduce the positive detached signature, then check the negative cases, including noncanonical encodings and small-order keys.</dd>
+            <dt><a href="./downloads/sdpp-dns-assurance-cases-00.json" download>DNS and HTTPS assurance cases (JSON)</a></dt>
+            <dd>Compare status and lookup behavior for secure, unsigned, failed and ambiguous answers, including a conflicting HTTPS key.</dd>
+            <dt><a href="./downloads/sdpp-timestamp-example-00.json" download>RFC 3161 timestamp example (JSON)</a></dt>
+            <dd>A real token, expected imprint, trusted time and test-only CA for the positive vector. Never use this CA to verify real files. Full revocation still yields <strong>Revoked</strong>.</dd>
+          </dl>
+          <p>To see expected and actual results side by side, <a href="./#implementers">run the offline conformance checks</a>. These synthetic cases do not authorize a live domain. Never use a fixture seed for signing real files.</p>
+        </section>
+        <section>
+          <h2 id="reference" tabindex="-1">Find the reference code</h2>
+          <p>In the TypeScript implementation, <a href="./downloads/core.ts.txt" download="core.ts"><code>web/core.ts</code></a> handles record parsing and verification. It takes separate callbacks for DNS and publisher HTTPS so you can test both paths without network access. The browser adapters live in <code>web/doh.ts</code> and <code>web/network.ts</code>.</p>
+          <p>The <a href="./downloads/sdpp-cli.tar" download>Python reference source</a> includes the signer and verifier. Start with <code>sdpp/core.py</code> for the wire format, <code>sdpp/doh.py</code> for discovery, and <code>sdpp/timestamps.py</code> for RFC 3161 requests, CMS and certificate validation. The browser counterpart is <a href="./downloads/timestamps.ts.txt" download="timestamps.ts"><code>web/timestamps.ts</code></a>. Neither follows URLs from tokens.</p>
+        </section>
+        <section>
+          <h2 id="build" tabindex="-1">Build and test locally</h2>
+          <p>From the root of the full demo project (not the CLI-only archive), use Node.js 24 LTS (24.13.1 or later in the 24.x line), npm, tar, and an active Python 3.11+ virtual environment:</p>
+          <pre><code>python -m pip install ./python
+python -m unittest discover -s python/tests -v
+npm ci
+npm run build
+npx playwright install chromium firefox webkit
+npm test</code></pre>
+          <p>On Linux, use <code>npx playwright install --with-deps chromium firefox webkit</code> if the browser system libraries are missing. Run <code>npm run preview</code> to serve the built lab locally. The browser tests use simulated DNS and HTTPS, not a production signing key.</p>
+        </section>
+      </article>
+    </div>
+  </main>
+  <footer class="wrap footer">
+    <p>Reference implementation for an individual proposal, not an IETF standard.</p>
+    <div><a href="#top">Back to top</a><a href="./#tools">Lab tools</a><a href="./#guide">Result guide</a></div>
+  </footer>
+</body>
+</html>

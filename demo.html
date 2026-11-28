@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="Create demo keys, publish a public key in simulated DNS, sign your own text, and see what happens when you change it.">
+  <title>Guided demo | Simple Domain Provenance Protocol</title>
+  <link rel="icon" href="./favicon.ico" sizes="32x32">
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png">
+  <script type="module" crossorigin src="./assets/demo-BYVMLk44.js"></script>
+  <link rel="modulepreload" crossorigin href="./assets/dom-DnOC0ngO.js">
+  <link rel="stylesheet" crossorigin href="./assets/demo-GdW8Vlc5.css">
+  <link rel="stylesheet" crossorigin href="./assets/style-Cfm11Dlj.css">
+</head>
+<body>
+  <a class="skip" href="#top">Skip to content</a>
+  <header class="mast">
+    <div class="wrap mast-inner">
+      <a class="brand" href="./"><img class="brand-mark" src="./brand/sdpp-mark.svg" alt="" width="44" height="44"><img class="brand-word" src="./brand/sdpp-wordmark.svg" alt="SDPP" width="89" height="20"><span class="brand-name">Simple Domain Provenance Protocol</span></a>
+      <nav aria-label="Main">
+        <a href="./demo.html" aria-current="page">Guided demo</a>
+        <a href="./basics.html">SDPP Basics</a><a href="./faq.html">FAQ</a>
+        <a href="./publishers.html">Publishers</a><a href="./users.html">Users</a>
+        <a href="./developers.html">Developers</a><a href="./specifications.html">Specifications</a>
+      </nav>
+      <a class="launch" href="./#files">Verify a file <span aria-hidden="true">&searr;</span></a>
+    </div>
+  </header>
+  <main class="wrap" id="top" tabindex="-1">
+    <header class="intro">
+      <div>
+        <p class="kicker">Hands-on SDPP demo</p>
+        <h1>Sign a document. Then change it.</h1>
+        <p class="lede">Your browser generates a real key pair, hashes your text with SHA-256, and signs it with Ed25519. When you check a copy, it verifies the signature with the public key in your <code>.sdpp</code> file.</p>
+        <p class="lede"><strong>Only domain authorization is simulated.</strong> To check whether <code>publisher.example</code> authorized that key, the demo uses the DNS record and, when needed, the HTTPS key file you install in this tab. It never contacts a live resolver or publisher.</p>
+      </div>
+    </header>
+    <noscript><p>This interactive demo needs JavaScript. You can still <a href="./basics.html#how-it-works">walk through the signing and verification steps</a> without it.</p></noscript>
+    <div class="workshop" id="workshop" hidden>
+      <nav class="step-index" aria-label="Demo steps">
+        <ol>
+          <li><button type="button" id="jump-keys" aria-current="step"><span>01</span> Keys</button></li>
+          <li><button type="button" id="jump-publish" disabled><span>02</span> Publish</button></li>
+          <li><button type="button" id="jump-sign" disabled><span>03</span> Sign</button></li>
+          <li><button type="button" id="jump-check" disabled><span>04</span> Check</button></li>
+        </ol>
+      </nav>
+      <div class="workbench">
+        <section id="keys-panel" aria-labelledby="keys-title">
+          <p class="kicker">Step 1 of 4 &middot; Publisher</p>
+          <h2 tabindex="-1" id="keys-title">Create a key pair</h2>
+          <p class="description">One key signs; the other lets anyone check the signature. Generate a fresh pair for this demo. You won&rsquo;t need to download anything to continue.</p>
+          <button type="button" class="primary" id="generate">Create demo keys</button>
+          <div id="key-files" hidden>
+            <h3 id="files-ready" tabindex="-1">Your two key files</h3>
+            <div class="key-pair">
+              <div class="key-file byte-plate">
+                <p class="kicker">Public key &middot; share this one</p>
+                <a id="public-file" download="demo1.txt">demo1.txt</a>
+                <p>This is the key readers will look up.</p>
+                <code id="public-value"></code>
+              </div>
+              <div class="key-file pair-plate">
+                <p class="kicker">Private key &middot; never publish</p>
+                <a id="private-file" download="demo-private.seed">demo-private.seed</a>
+                <p>Your signer uses this secret. If you download it, it is an unencrypted demo key. Never reuse it outside this exercise.</p>
+              </div>
+            </div>
+            <button type="button" class="primary" id="choose-path">Choose a publication path <span aria-hidden="true">&rarr;</span></button>
+          </div>
+        </section>
+
+        <section id="publish-panel" aria-labelledby="publish-title" hidden>
+          <p class="kicker">Step 2 of 4 &middot; Publisher</p>
+          <h2 tabindex="-1" id="publish-title">Publish the public key</h2>
+          <p class="description">A valid signature tells readers which key signed the text. Did the domain authorize that key? Choose how to simulate that lookup. These buttons don&rsquo;t change real DNS records or publish anything to a website.</p>
+          <fieldset class="path-picker">
+            <legend>Which DNS path do you want to try?</legend>
+            <div class="path-options">
+              <label><input id="unsigned-path" type="radio" name="path" checked><span><strong>DNS (unsigned)</strong>TXT and a matching HTTPS key file</span></label>
+              <label><input id="secure-path" type="radio" name="path"><span><strong>DNSSEC</strong>Authenticated TXT only</span></label>
+            </div>
+          </fieldset>
+          <div class="install-target">
+            <p class="kicker">Simulated DNS &middot; TXT record</p>
+            <code id="dns-owner"></code>
+            <details><summary>See the TXT value</summary><code id="txt-value"></code></details>
+            <button type="button" id="install-txt">Install DNS TXT</button>
+          </div>
+          <div class="install-target" id="website-target">
+            <p class="kicker">Simulated publisher website &middot; HTTPS</p>
+            <code id="https-url"></code>
+            <details><summary>See the public key file</summary><code id="https-value"></code></details>
+            <button type="button" id="install-https" disabled>Install HTTPS key file</button>
+          </div>
+          <p class="hint" id="publication-hint" role="status"></p>
+          <button type="button" class="primary" id="create-document" hidden>Create a document <span aria-hidden="true">&rarr;</span></button>
+        </section>
+
+        <section id="document-panel" aria-labelledby="document-title" hidden>
+          <p class="kicker" id="document-step">Step 3 of 4 &middot; Publisher</p>
+          <h2 tabindex="-1" id="document-title">Write and sign a document</h2>
+          <p class="description" id="document-instructions"></p>
+          <label for="document-text">Document text</label>
+          <textarea id="document-text" rows="4" spellcheck="false" autocomplete="off" aria-describedby="edit-state">hello world SDPP</textarea>
+          <p class="hint" id="edit-state"></p>
+          <div class="actions">
+            <button type="button" class="primary" id="sign">Sign and create .sdpp</button>
+            <button type="button" class="primary" id="authenticate" hidden>Authenticate this text</button>
+            <button type="button" id="restore-text" hidden>Restore signed text</button>
+          </div>
+          <div id="check-result" class="result" role="status"></div>
+          <div class="signed-files" id="signed-files" hidden>
+            <h3>Signed originals</h3>
+            <p class="description">These downloads stay as they were when you signed, even if you edit the box. This walkthrough does not request a timestamp. To check a real RFC 3161 token offline, choose the timestamped example in the <a href="./#demo">verification lab</a>.</p>
+            <p class="downloads"><a id="signed-document" download="document.txt">document.txt</a><span aria-hidden="true"> / </span><a id="signed-sidecar" download="document.txt.sdpp">document.txt.sdpp</a></p>
+            <details><summary>See inside the .sdpp file</summary><code id="signed-record"></code></details>
+          </div>
+        </section>
+        <p id="workshop-error" role="alert"></p>
+      </div>
+    </div>
+  </main>
+  <footer class="wrap footer">
+    <p>For a real domain, follow the <a href="./publishers.html">publisher guide</a>. A demo signature does not establish live domain ownership.</p>
+    <div><a href="./demo.html">Start a fresh demo</a><a href="./#tools">Lab tools</a></div>
+  </footer>
+</body>
+</html>

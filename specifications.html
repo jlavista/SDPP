@@ -1,0 +1,512 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="Read the proposed SDPP core Internet-Draft and its experimental PDF companion, or download their original IETF Markdown sources.">
+  <title>Specifications | Simple Domain Provenance Protocol</title>
+  <link rel="icon" href="./favicon.ico" sizes="32x32">
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png">
+  <link rel="stylesheet" crossorigin href="./assets/style-Cfm11Dlj.css">
+</head>
+<body>
+  <a class="skip" href="#top">Skip to content</a>
+  <header class="mast">
+    <div class="wrap mast-inner">
+      <a class="brand" href="./"><img class="brand-mark" src="./brand/sdpp-mark.svg" alt="" width="44" height="44"><img class="brand-word" src="./brand/sdpp-wordmark.svg" alt="SDPP" width="89" height="20"><span class="brand-name">Simple Domain Provenance Protocol</span></a>
+      <nav aria-label="Main">
+        <a href="./demo.html">Guided demo</a>
+        <a href="./basics.html">SDPP Basics</a><a href="./faq.html">FAQ</a>
+        <a href="./publishers.html">Publishers</a><a href="./users.html">Users</a>
+        <a href="./developers.html">Developers</a><a href="./specifications.html" aria-current="page">Specifications</a>
+      </nav>
+      <a class="launch" href="./#files">Verify a file <span aria-hidden="true">&searr;</span></a>
+    </div>
+  </header>
+  <main class="wrap" id="top" tabindex="-1">
+    <header class="intro">
+      <div>
+        <p class="kicker">Proposed IETF documents</p>
+        <h1>Specifications</h1>
+        <p class="lede">These are the author&rsquo;s proposed initial Internet-Drafts. They are individual proposals, not adopted IETF working-group documents, published RFCs, or Internet Standards.</p>
+      </div>
+    </header>
+    <div class="primer">
+      <nav class="primer-index" aria-labelledby="contents-title">
+        <h2 id="contents-title">On this page</h2>
+        <ol>
+          <li><a href="#core">Core protocol</a></li>
+          <li><a href="#pdf">Experimental PDF binding</a></li>
+          <li><a href="#implementation-materials">Implementation materials</a></li>
+        </ol>
+      </nav>
+      <article class="primer-copy" aria-label="SDPP proposals">
+        <section>
+          <h2 id="core" tabindex="-1">Core protocol</h2>
+          <p><cite>Simple Domain Provenance Protocol (SDPP): Domain-Based Content Authentication</cite><br><code>draft-lavista-sdpp-04</code> &middot; Juan Lavista Ferres</p>
+          <p>Start here for the signed record, the detached <code>.sdpp</code> binding, and the two ways to authorize a domain key: DNSSEC-authenticated TXT, or matching TXT and publisher HTTPS for a confirmed unsigned delegation.</p>
+          <p>The draft also specifies <a href="#core-optional-rfc-3161-timestamps">optional RFC 3161 timestamps</a> in the same record and distinguishes <a href="#core-key-lifecycle">key rotation from full revocation</a>. A timestamp gives an upper bound on when a signature existed, not an exception to revocation.</p>
+          <p><a href="./drafts/draft-lavista-sdpp-04.md" download>Download the core draft (IETF Markdown)</a>. The source includes the original metadata and references.</p>
+          <details class="draft-reader">
+            <summary>Read the full core proposal</summary>
+            <h3 id="core-abstract">Abstract</h3>
+<p>Simple Domain Provenance Protocol (SDPP) associates exact file bytes with a signing domain. Each signature carries the dedicated Ed25519 public key, which must match the key in the domain&#39;s selector-specific DNS TXT record. A DNSSEC-authenticated answer needs no publisher HTTPS lookup. For a confirmed unsigned delegation, the same key must also be obtained from a fixed HTTPS endpoint on the signing domain. An unknown or failed DNSSEC validation is not an unsigned delegation. Browser verifiers query a configured validating resolver using authenticated DNS-over-HTTPS (DoH) and check the file locally. An optional RFC 3161 token in the same record can independently establish when the signature already existed; it does not authorize the key. SDPP does not establish truthfulness, original authorship, AI generation, or editing history. This document defines the core protocol and detached binding.</p>
+<h3 id="core-introduction">Introduction</h3>
+<p>HTTPS authenticates a connection to a server, but that connection&#39;s authentication does not ordinarily travel with a downloaded PDF, image, or other file. A recipient of a copy may wish to know whether a recognizable Internet domain signed the exact content.</p>
+<p>DKIM <a href="https://www.rfc-editor.org/rfc/rfc6376">RFC6376</a> already provides a practical architecture for associating a signature with a domain through a public key published in DNS. SDPP applies the same narrow idea to portable web content. <strong>SDPP should be to web content what DKIM is to email.</strong></p>
+<p>SDPP does not establish that a document is true or that a domain originally created it. It establishes that the protected bytes match a signature verifiable using a key discovered for the stated domain, subject to the stated DNS assurance and key-lifecycle limitations.</p>
+<h3 id="core-requirements-language">Requirements Language</h3>
+<p>The key words <strong>MUST</strong>, <strong>MUST NOT</strong>, <strong>REQUIRED</strong>, <strong>SHALL</strong>, <strong>SHALL NOT</strong>, <strong>SHOULD</strong>, <strong>SHOULD NOT</strong>, <strong>RECOMMENDED</strong>, <strong>NOT RECOMMENDED</strong>, <strong>MAY</strong>, and <strong>OPTIONAL</strong> in this document are to be interpreted as described in BCP 14 <a href="https://www.rfc-editor.org/rfc/rfc2119">RFC2119</a> <a href="https://www.rfc-editor.org/rfc/rfc8174">RFC8174</a> when, and only when, they appear in all capitals.</p>
+<h3 id="core-design-principles-and-non-goals">Design Principles and Non-Goals</h3>
+<p>The protocol is governed by four principles:</p>
+<ol>
+<li><strong>DKIM for web content:</strong> SDPP should be to web content what DKIM is to email.</li>
+<li><strong>Adoption first:</strong> Success is measured by how little effort it takes for millions of websites to authenticate their content, not by the number of provenance problems addressed.</li>
+<li><strong>Reuse first:</strong> Whenever DKIM has solved a problem SDPP needs to solve, reuse its approach unless there is a compelling reason not to.</li>
+<li><strong>Infrastructure absorbs complexity:</strong> Complexity belongs in infrastructure, not publisher or recipient workflows.</li>
+</ol>
+<p>Version 1 has one signature suite. Every publisher publishes a DNS TXT record per selector; only publishers using an unsigned delegation need to serve a matching static public-key file. Recipients need neither an account nor an upload service. Neither the file&#39;s own key nor control of a website alone authorizes a key. The SDPP signing key is not the TLS certificate key.</p>
+<p>SDPP intentionally excludes proof of original authorship, content truthfulness, identity of an individual author, AI-generated content labels, transformation histories, perceptual matching, watermarking, mandatory trusted timestamps, centralized trust lists, and a domain signing policy. A missing signature is not proof of falsity. The initial protocol does not define authentication of dynamic browser-rendered pages or their external dependencies.</p>
+<h3 id="core-model-and-terminology">Model and Terminology</h3>
+<p><strong>Signing domain</strong> (<code>d</code>): the Internet DNS domain whose signing key is named in the signature, not necessarily the hostname serving the file.</p>
+<p><strong>Selector</strong> (<code>s</code>): a name identifying a particular public key for that signing domain.</p>
+<p><strong>Protected bytes</strong> (<code>C</code>): the exact sequence of octets defined by a file-format binding as the content to authenticate.</p>
+<p><strong>Binding identifier</strong> (<code>F</code>): an ASCII label identifying the rules used to obtain <code>C</code> and extract the SDPP records.</p>
+<p><strong>Signature record</strong>: a canonical signed statement containing the domain, selector, public key, claimed time and content hash, followed by its signature and optional independently verifiable timestamp evidence.</p>
+<p><strong>Publisher</strong>: an entity authorized by the signing domain to sign content. A CDN or publishing pipeline can be its signing agent.</p>
+<p><strong>Verifier</strong>: an implementation that checks the content hash and signature locally using the enclosed public key, then checks whether the signing domain authorizes that key.</p>
+<p><strong>Key-authorization path</strong>: either a DNSSEC-authenticated TXT key, or a TXT key under a confirmed unsigned delegation corroborated by the signing domain&#39;s HTTPS key file.</p>
+<p><strong>Trusted resolver</strong>: a DNSSEC-validating recursive resolver selected by the verifier&#39;s application or local configuration, not by document contents. For a browser-hosted verifier, its identity and the client-to-resolver connection are authenticated using DoH over HTTPS.</p>
+<p>A successful SDPP result is associated with the specific value of <code>d</code>. A verifier MUST NOT infer a different publisher from the delivery URL, filename, document appearance, or a parent/sibling domain.</p>
+<h3 id="core-version-1-cryptographic-suite">Version 1 Cryptographic Suite</h3>
+<p>Version 1 uses SHA-256 [FIPS180-4] and the DKIM <code>ed25519-sha256</code> suite <a href="https://www.rfc-editor.org/rfc/rfc8463">RFC8463</a>: PureEdDSA Ed25519 signs a 32-octet SHA-256 digest of the SDPP signature input. This construction is <strong>not</strong> Ed25519ph. Raw Ed25519 public keys are 32 octets and signatures are 64 octets <a href="https://www.rfc-editor.org/rfc/rfc8032">RFC8032</a>. Version 1 MUST NOT negotiate alternative algorithms.</p>
+<p>Binary fields are encoded using canonical, padded Base64 with the standard alphabet <a href="https://www.rfc-editor.org/rfc/rfc4648">RFC4648</a>. Whitespace, nonzero unused pad bits, incorrect padding, and alternate Base64 alphabets MUST be rejected.</p>
+<h4 id="core-strict-ed25519-verification">Strict Ed25519 verification</h4>
+<p>Verifiers MUST check the following conditions <strong>before</strong> returning success, regardless of whether the cryptographic library&#39;s <code>verify()</code> method returns success:</p>
+<ul>
+<li>The public key <code>A</code> is exactly 32 octets; it decodes to a canonical, valid Ed25519 curve point and MUST NOT be a small-order point (equivalently, <code>[8]A</code> MUST NOT be the identity).</li>
+<li>The encoded signature is exactly 64 octets and splits into the encoded point <code>R</code> and scalar <code>S</code>, each 32 octets.</li>
+<li><code>R</code> MUST decode to a valid, canonically encoded curve point and MUST NOT have small order (<code>[8]R</code> MUST NOT be the identity), even if the verification equation holds; <code>S</code>, interpreted as a little-endian integer, MUST satisfy <code>0 &lt;= S &lt; L</code>, where <code>L = 2^252 + 27742317777372353535851937790883648493</code> is the Ed25519 base-point order.</li>
+<li>The verifier MUST evaluate the cofactorless Ed25519 verification equation <code>[S]B = R + [k]A</code> with the SHA-512 challenge <code>k</code> defined by <a href="https://www.rfc-editor.org/rfc/rfc8032">RFC8032</a> for the received message. A cofactored-only or otherwise permissive verification result is insufficient.</li>
+</ul>
+<p>These checks follow the strict point and cofactorless verification rules of [WebCrypto2]. Merely checking key and signature lengths is insufficient. Implementations need rejection cases for small-order public keys and signature points, noncanonical scalars, and invalid point encodings.</p>
+<h3 id="core-signature-record">Signature Record</h3>
+<p>The following is a <strong>schematic</strong> record; the placeholder fields are not valid Base64.</p>
+<pre><code>v=1; a=ed25519-sha256; d=example.org; s=key1; p=BASE64_PUBLIC_KEY; t=1795284000; bh=BASE64_DIGEST; b=BASE64_SIGNATURE
+</code></pre>
+<p>The order, tag spelling, punctuation, spaces, and encodings are fixed by version 1. Fields are separated by <code>; </code> (semicolon followed by one ASCII SP); no other whitespace, line folding, or trailing semicolon is allowed. An optional <code>u</code> appears between <code>t</code> and <code>bh</code>. After the complete <code>b</code> value a signer or archive MAY append <code>; tst=BASE64_TOKEN</code> on the <strong>same line</strong>. The complete record, including every token but excluding the binding&#39;s framing, MUST NOT exceed 32768 octets. Unknown, duplicate or out-of-order fields are invalid, except that <code>tst</code> MAY repeat after <code>b</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Tag</th>
+<th>Meaning</th>
+<th>Presence</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>v</code></td>
+<td>Protocol version, exactly <code>1</code></td>
+<td>Required</td>
+</tr>
+<tr>
+<td><code>a</code></td>
+<td>Exactly <code>ed25519-sha256</code></td>
+<td>Required</td>
+</tr>
+<tr>
+<td><code>d</code></td>
+<td>Lowercase ASCII signing domain</td>
+<td>Required</td>
+</tr>
+<tr>
+<td><code>s</code></td>
+<td>Lowercase key selector</td>
+<td>Required</td>
+</tr>
+<tr>
+<td><code>p</code></td>
+<td>Dedicated 32-octet Ed25519 public key, canonical padded Base64</td>
+<td>Required</td>
+</tr>
+<tr>
+<td><code>t</code></td>
+<td>Publisher-declared signing time, Unix UTC seconds</td>
+<td>Required</td>
+</tr>
+<tr>
+<td><code>u</code></td>
+<td>Publisher-declared source URL, encoded as Base64url</td>
+<td>Optional</td>
+</tr>
+<tr>
+<td><code>bh</code></td>
+<td>SHA-256 digest of protected bytes, padded Base64</td>
+<td>Required</td>
+</tr>
+<tr>
+<td><code>b</code></td>
+<td>Ed25519 signature, padded Base64</td>
+<td>Required</td>
+</tr>
+<tr>
+<td><code>tst</code></td>
+<td>RFC 3161 TimeStampToken over the decoded signature; not signed by the publisher</td>
+<td>Optional; repeatable after <code>b</code> only</td>
+</tr>
+</tbody></table>
+<p><code>d</code> MUST be a lowercase DNS hostname with at least two labels; each label follows conventional ASCII hostname syntax, and internationalized domains use valid IDNA2008 A-labels <a href="https://www.rfc-editor.org/rfc/rfc5890">RFC5890</a> <a href="https://www.rfc-editor.org/rfc/rfc5891">RFC5891</a>. IP literals, trailing dots, non-ASCII Unicode labels, and invalid A-labels are rejected. <code>s</code> MUST be a single lowercase DNS hostname label. The complete DNS owner name (including <code>s</code>, <code>_sdpp</code>, and <code>d</code>) MUST fit DNS wire-format limits <a href="https://www.rfc-editor.org/rfc/rfc1035">RFC1035</a>. A selector MUST NOT identify different key material over time.</p>
+<p><code>t</code> MUST be an unpadded decimal representation of an integer in the range 0 through 253402300799 (no leading zeros except <code>0</code>). It is a <strong>publisher assertion</strong>, not an independently trusted timestamp. Future-dated records MAY be flagged separately from cryptographic validity.</p>
+<p>If <code>u</code> is present, its value is the canonical unpadded Base64url encoding <a href="https://www.rfc-editor.org/rfc/rfc4648">RFC4648</a> of an absolute ASCII HTTP or HTTPS URI <a href="https://www.rfc-editor.org/rfc/rfc3986">RFC3986</a>. The decoded URI MUST have a nonempty host and no userinfo; it MAY have a path, query, or fragment. The signer SHOULD omit credentials, tracking tokens, and private query parameters. The verifier MUST NOT normalize or automatically retrieve this URI. Its host does not confer signing identity and need not equal <code>d</code>.</p>
+<p><code>p</code> is covered by the signature and MUST pass the strict public-key checks. It is not evidence that the domain authorized the key. <code>bh</code> MUST decode to exactly 32 octets. <code>b</code> MUST decode to exactly 64 octets. The complete normative syntax appears in Appendix A.</p>
+<h4 id="core-version-dispatch">Version dispatch</h4>
+<p>A binding first identifies bounded printable ASCII lines, at most 32768 octets for <strong>every</strong> version. A line MUST match <code>versioned-record</code> in Appendix A: <code>v=</code> followed by a nonzero decimal version of one to four digits, with no leading zero, followed either by end of line or by <code>; </code> and at least one printable octet. For example, <code>v=2</code> and <code>v=9999; future</code> are unsupported; <code>v=0</code>, <code>v=02</code>, <code>v=10000</code>, and a delimiter with no remainder are invalid. A well-framed unsupported version is <strong>Unable to verify</strong> without applying the version 1 grammar or doing any lookup. Version 1 fixes the algorithm: a different <code>a</code> in a <code>v=1</code> record is <strong>Invalid</strong>, not a future suite. Neither failure triggers a lookup.</p>
+<h3 id="core-signing-input-and-protected-content">Signing Input and Protected Content</h3>
+<p>Each file-format binding specifies an exact protected byte sequence <code>C</code> and an ASCII binding identifier <code>F</code>. Binding identifiers consist of 1 to 32 lowercase ASCII letters, digits, and hyphens and MUST begin with a letter. The core binding identifier is <code>detached</code>; the experimental PDF binding <a href="#pdf">SDPPPDF</a> uses <code>pdf</code>. New bindings require a specification defining their byte extraction and signature framing; they MUST NOT change the core cryptography or key-discovery rules.</p>
+<p>Define:</p>
+<pre><code>H = SHA-256(C)
+R = canonical signed portion through the empty &quot;b=&quot; (no evidence)
+I = ASCII(&quot;SDPP1&quot;) || 0x00 || ASCII(F) || 0x00 || ASCII(R)
+M = SHA-256(I)
+S = Ed25519.Sign(private_key, M)   // pure Ed25519
+bh = Base64(H)
+b = Base64(S)
+</code></pre>
+<p><code>||</code> means exact octet concatenation. All fields from <code>v</code> through <code>bh</code> and the literal <code>; b=</code> are signed. Neither the Base64 signature value nor anything after it (including the delimiter before <code>tst</code>) is part of <code>R</code>. Appending or removing a timestamp does not require the private key and does not change <code>b</code>. The binding identifier prevents a record signed for one byte-extraction rule from being reused under another. Implementations MUST NOT perform newline normalization, Unicode normalization, perceptual processing, image re-encoding, PDF rendering, or automatic correction of protected bytes.</p>
+<p>The binding MUST ensure that excluding signature storage cannot allow unsigned data to change the content that the recipient interprets. This is a safety property of each binding, not a new core feature.</p>
+<h3 id="core-optional-rfc-3161-timestamps">Optional RFC 3161 Timestamps</h3>
+<p>The timestamp is independent evidence about the <strong>signature</strong>, not a second signature by the publisher. After computing <code>b</code>, a publisher MAY request a timestamp from a time-stamping authority (TSA) of its choice under <a href="https://www.rfc-editor.org/rfc/rfc3161">RFC3161</a> as updated by <a href="https://www.rfc-editor.org/rfc/rfc5816">RFC5816</a>. Set <code>messageImprint.hashAlgorithm</code> to SHA-256, <code>hashedMessage</code> to <code>SHA-256(Base64Decode(b))</code> (exactly 64 input octets), and <code>certReq</code> to TRUE. Do not send the file, <code>bh</code>, the Base64 text of <code>b</code>, or <code>t</code>. A requester SHOULD use a fresh nonce and MUST check the granted response against its request, including the nonce if present. Append the canonical padded Base64 of the binary CMS <code>TimeStampToken</code>, <strong>not</strong> the <code>TimeStampResp</code> wrapper, as <code>tst</code>. Request the certificates needed for offline validation; the recipient independently selects the trust anchor.</p>
+<p>Verification of trusted time is OPTIONAL; recognizing the bounded evidence syntax without changing the publisher signing input is REQUIRED. After validating the content digest and Ed25519 signature, a timestamp-capable verifier evaluates each token independently:</p>
+<ol>
+<li>Decode canonical Base64 and parse the CMS SignedData <a href="https://www.rfc-editor.org/rfc/rfc5652">RFC5652</a> containing <code>TSTInfo</code>. Require a SHA-256 message imprint matching the decoded <code>b</code>, not the publisher&#39;s date or the file hash.</li>
+<li>Verify the CMS signature, signed content type and message digest, and the signing-certificate identifier (<code>SigningCertificate</code> or <code>SigningCertificateV2</code>) under <a href="https://www.rfc-editor.org/rfc/rfc3161">RFC3161</a> and <a href="https://www.rfc-editor.org/rfc/rfc5816">RFC5816</a>.</li>
+<li>Validate a certification path <a href="https://www.rfc-editor.org/rfc/rfc5280">RFC5280</a> at <code>genTime</code> to a TSA anchor configured <strong>independently</strong> of the record. Certificates carried in the token do not confer trust. Require the TSA signer certificate&#39;s critical extended key usage to contain only <code>id-kp-timeStamping</code>; require the certificates in the path to be valid at <code>genTime</code>. Use an acceptable signature and key-strength policy; MD5 or SHA-1 signatures and RSA keys under 2048 bits MUST NOT be accepted. A SHA-1 ESS certificate identifier is not a SHA-1 signature. Trust-anchor self-signatures are not part of path validation.</li>
+<li>Report the <strong>earliest</strong> attested UTC second from passing tokens, identifying the TSA, separately from the publisher&#39;s <code>t</code> and the domain outcome. For this report, discard any fraction of the <code>genTime</code> second; any passing TSA in the same earliest second may be named. This is a time reported to second precision, not an assertion about the start of that second or about the accuracy of the TSA clock. Check certificate validity at the token time before reducing reporting precision. Certificate expiry after <code>genTime</code> does not by itself invalidate the token. No trust anchor or an unsupported token establishes no trusted time. Verifiers MUST NOT automatically fetch certificates, revocation data, or any URL from evidence. Local policy MAY use offline revocation information.</li>
+</ol>
+<p>A <code>tst</code> field must be structurally delimited and have a nonempty value without spaces or semicolons. Within that framing, noncanonical Base64, undecodable CMS, an incorrect imprint, or an untrusted TSA invalidates <strong>only that token</strong>. Continue evaluating other tokens and the core signature. Do not reject a token solely because its certificate set is not in DER sort order. Anyone can remove this evidence. A trusted timestamp establishes that the signed statement existed <strong>no later than</strong> the attested time, not the exact signing or publication time, truth of the content, or domain ownership at that time. A token never rescues an invalid, unauthorized, or fully revoked signature.</p>
+<h3 id="core-public-key-discovery">Public Key Discovery</h3>
+<h4 id="core-dns-key-publication">DNS key publication</h4>
+<p><strong>DNS TXT is required on both authorization paths.</strong> As with DKIM <a href="https://www.rfc-editor.org/rfc/rfc6376">RFC6376</a>, the DNS owner name <a href="https://www.rfc-editor.org/rfc/rfc1034">RFC1034</a> is formed from the selector (<code>s</code>) and signing domain (<code>d</code>):</p>
+<pre><code>&lt;selector&gt;._sdpp.&lt;domain&gt;.
+</code></pre>
+<p>For example:</p>
+<pre><code>key1._sdpp.example.org. IN TXT &quot;v=SDPP1; k=ed25519; p=BASE64_PUBLIC_KEY&quot;
+</code></pre>
+<p>The key record contains exactly three ordered tags, separated by <code>; </code> (semicolon and ASCII SP). The <code>p</code> value is canonical, padded Base64 encoding of a 32-octet Ed25519 public key; the empty value <code>p=</code> marks the selector as revoked. Multiple DNS character-strings in <strong>one</strong> TXT resource record are concatenated in order without adding separators. Different TXT resource records MUST NOT be concatenated. A verifier identifies candidate TXT records by their initial <code>v=SDPP1</code> tag; exactly one such candidate MUST exist for a selector. Missing, malformed, revoked, or ambiguous records MUST NOT authenticate content; unrelated TXT records MAY be ignored. CNAME aliases MAY be followed subject to bounded processing, with <code>d</code> remaining the signing identity and not becoming the CNAME target.</p>
+<p>A publisher generates a dedicated signing key, publishes its TXT record, and signs approved content. If the TXT RRset is not DNSSEC-authenticated because the delegation is unsigned, the publisher MUST also serve the HTTPS confirmation file defined below. Neither path requires signing with a TLS private key.</p>
+<p>The SDPP key MUST be generated independently of TLS and DKIM keys. Signing implementations SHOULD protect the private SDPP key separately from credentials that permit editing public website content. In particular, the mere ability to upload or change a publicly served file MUST NOT be sufficient to authorize creation of a SDPP signature or replacement of the DNS-authorized signing key. This last separation depends on actual deployment privileges and is not guaranteed merely by selecting DNS discovery.</p>
+<p>Selectors SHOULD identify keys rather than documents, recipients, or users. No document, unrelated website, or HTTPS endpoint can substitute for the required DNS TXT record.</p>
+<h4 id="core-dns-trust-model">DNS trust model</h4>
+<p>The verifier MUST distinguish <strong>signature validity</strong> from <strong>assurance of the domain-to-key binding</strong>. Version 1 permits two successful results:</p>
+<ul>
+<li><strong>Verified (DNSSEC):</strong> The key RRset and any relevant alias chain are authenticated through DNSSEC, locally or by a trusted validating resolver over an authenticated channel. The verifier MUST match the decoded key to the signature record&#39;s <code>p</code> and MUST NOT contact the publisher&#39;s HTTPS endpoint on this path.</li>
+<li><strong>Verified (DNS + HTTPS):</strong> The trusted validator establishes that the TXT answer is insecure due to an unsigned delegation. The verifier MUST obtain the HTTPS confirmation below and require the record, DNS, and HTTPS public keys to be byte-for-byte identical after decoding. Two out of three is never sufficient.</li>
+</ul>
+<p>Publishers need not enable DNSSEC. A verifier MUST distinguish secure, legitimately insecure, bogus, and indeterminate outcomes <a href="https://www.rfc-editor.org/rfc/rfc4033">RFC4033</a> <a href="https://www.rfc-editor.org/rfc/rfc4035">RFC4035</a> <a href="https://www.rfc-editor.org/rfc/rfc9499">RFC9499</a>. An AD-clear answer alone is not evidence of an unsigned delegation. A validator can supply an explicit insecurity determination; a client of a validating wire resolver can use additional, bounded delegation checks. For example, identify the enclosing zone, obtain a parent-side NOERROR/NODATA response to a DS query for an actual zone cut, and establish that the denial comes from a secure parent. NSEC3 Opt-Out can legitimately clear AD even for such a denial <a href="https://www.rfc-editor.org/rfc/rfc5155">RFC5155</a>. A wire client relying on that denial can verify the covering proof with an authenticated parent DNSKEY <a href="https://www.rfc-editor.org/rfc/rfc4034">RFC4034</a>; the presence of an RRSIG alone is insufficient. An implementation unable to classify the relevant chain MUST report <strong>Unable to verify</strong>. Bogus, indeterminate, missing, revoked, ambiguous, or failed DNS results MUST NOT trigger publisher HTTPS or weaker DNS retries.</p>
+<p>Verifiers MUST preserve the authorization path in machine-readable results and distinguish it in the user interface. An application MAY require DNSSEC as local policy. Neither path proves content truth or historical authorization.</p>
+<h4 id="core-publisher-https-confirmation">Publisher HTTPS confirmation</h4>
+<p>Only for a confirmed unsigned delegation and a matching record/TXT key, fetch <code>https://&lt;d&gt;/.well-known/sdpp/&lt;s&gt;.txt</code> (<a href="https://www.rfc-editor.org/rfc/rfc8615">RFC8615</a>). Use the exact validated signing domain and selector, default port 443, GET, normal HTTPS server certificate and hostname validation <a href="https://www.rfc-editor.org/rfc/rfc9525">RFC9525</a>, and no redirects, credentials, query, fragment, or referrer. Never use <code>u</code>, the download host, a CNAME target, or a URL supplied by a document. The signer MUST NOT reuse a TLS private key. The publisher MUST reserve this location for authorized key publication, not user uploads.</p>
+<p>A successful response MUST be HTTP 200, media type <code>text/plain</code> (parameters permitted), containing exactly the canonical padded Base64 of the raw 32-octet public key, optionally followed by one LF or CRLF (at most 46 decoded body octets). No BOM, labels, extra whitespace, HTML, or certificate is allowed. A browser must be able to read a cross-origin response; <code>Access-Control-Allow-Origin: *</code> is suitable for this public, credential-free resource. On missing or invalid content, mismatch, TLS, HTTP or CORS failure, return <strong>Unable to verify</strong>. Neither an HTTPS key without DNS nor an embedded key alone authorizes a domain.</p>
+<h4 id="core-dns-transport-for-browser-verifiers">DNS transport for browser verifiers</h4>
+<p>A browser-hosted SDPP verifier cannot ordinarily query arbitrary DNS TXT records through standard web JavaScript. A browser-hosted verifier performing network key discovery <strong>MUST</strong> use a configured trusted <strong>DNSSEC-validating</strong> resolver over authenticated DNS-over-HTTPS (DoH) <a href="https://www.rfc-editor.org/rfc/rfc8484">RFC8484</a>. The resolver location MUST be established by application or user configuration, <strong>never</strong> from the untrusted file, signature, <code>u</code> field, or an unverified DNS response. The verifier MUST authenticate the DoH service&#39;s HTTPS endpoint and MUST NOT silently fall back to plaintext DNS, an untrusted DoH service, or an HTTPS publisher key endpoint following failure.</p>
+<p>An RFC 8484 DoH resolver transports ordinary DNS queries and replies, separately from any publisher HTTPS request. Each key lookup begins with QNAME <code>s._sdpp.d.</code>, QTYPE <code>TXT</code> (16), QCLASS <code>IN</code> (1). Browser implementations SHOULD use <code>application/dns-message</code> and MAY use a separately documented validating-resolver interface that supplies equivalent assurance. SDPP does not endorse a particular resolver.</p>
+<p>The client MAY rely on its configured trusted validating resolver&#39;s DNSSEC status over the authenticated DoH connection. The DNS AD bit is evidence of DNSSEC validation <strong>only</strong> when obtained from a resolver the client trusts to validate and to set that bit correctly, over an authenticated channel <a href="https://www.rfc-editor.org/rfc/rfc4035">RFC4035</a> <a href="https://www.rfc-editor.org/rfc/rfc6840">RFC6840</a>. A verifier MUST NOT infer DNSSEC authentication merely because the DNS query was sent over HTTPS, or because the AD bit was present in an unauthenticated response. The absence of AD does not alone establish a DNSSEC-bogus result or prove the delegation is unsigned. Authenticated DoH protects the client-to-resolver channel against local interception; <strong>it does not authenticate unsigned DNS RRsets end-to-end</strong> <a href="https://www.rfc-editor.org/rfc/rfc8484">RFC8484</a> <a href="https://www.rfc-editor.org/rfc/rfc8932">RFC8932</a>.</p>
+<p>The verifier SHOULD send no credentials or document identifiers to the DoH service, SHOULD use credential-free requests where supported, SHOULD minimize query metadata and use caching, and MUST NOT upload the document, document digest, or SDPP signature. The publisher&#39;s key owner name is the sole initial DNS query name, subject to normal alias resolution. Applications MUST bound network time, DNS response size, number of aliases, and total network lookups. Failure of one configured DoH service MUST NOT trigger an implicit downgrade to untrusted DNS or publisher-hosted key files. Non-browser verifiers MAY use a locally trusted system resolver or implement DNSSEC validation directly; they MUST apply the same assurance and failure semantics.</p>
+<h4 id="core-discovery-failures-and-fallback">Discovery failures and fallback</h4>
+<p>The following behavior is REQUIRED:</p>
+<table>
+<thead>
+<tr>
+<th>DNS outcome</th>
+<th>Verifier behavior</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Authenticated DNSSEC-secure key equal to record <code>p</code></td>
+<td>Verified (DNSSEC) after signature verification; no publisher contact</td>
+</tr>
+<tr>
+<td>Confirmed unsigned delegation and TXT key equal to record <code>p</code></td>
+<td>Verified (DNS + HTTPS) only after signature verification and exact publisher HTTPS key match</td>
+</tr>
+<tr>
+<td>Explicit DNSSEC-bogus result or known validation failure</td>
+<td>Unable to verify; no insecure fallback</td>
+</tr>
+<tr>
+<td>Resolver timeout, SERVFAIL, connectivity failure, or unresolved DNS error</td>
+<td>Unable to verify; no success inference</td>
+</tr>
+<tr>
+<td>Exactly one well-formed key record with empty <code>p=</code> in a secure or confirmed unsigned answer</td>
+<td>Revoked; no publisher contact, regardless of timestamp</td>
+</tr>
+<tr>
+<td>No key, invalid key, or multiple SDPP key candidates</td>
+<td>Unable to verify; not evidence of revocation</td>
+</tr>
+<tr>
+<td>DNSSEC status not established, or any required key disagrees</td>
+<td>Unable to verify</td>
+</tr>
+</tbody></table>
+<p>HTTPS confirmation is a positive requirement on the unsigned path, not recovery from a DNS failure.</p>
+<h3 id="core-signing-and-verification">Signing and Verification</h3>
+<h4 id="core-publisher-signing-procedure">Publisher signing procedure</h4>
+<p>A conforming signer:</p>
+<ol>
+<li>Selects a publisher-authorized content scope and a defined format binding.</li>
+<li>Obtains the exact protected bytes <code>C</code> and binding identifier <code>F</code>.</li>
+<li>Selects its SDPP signing domain and dedicated key; obtains the current publisher time and optional source URI.</li>
+<li>Inserts the dedicated public key in <code>p</code>, computes <code>bh</code>, canonicalizes the record with empty <code>b</code>, computes the signature input, and signs it.</li>
+<li>Inserts <code>b</code>, optionally obtains and appends timestamp evidence, and publishes the resulting artifact using the binding&#39;s rules.</li>
+</ol>
+<p>Signing SHOULD occur once per unchanged resource version at publication time or after the final content-changing processing stage. A signing integration MUST NOT silently sign unreviewed third-party uploads, private documents, or request-reflected data using a publisher&#39;s official signing identity. Signing scopes can be configured by normal publishing paths, content buckets, or application policy; no SDPP-specific DNS policy record is required.</p>
+<h4 id="core-verification-procedure">Verification procedure</h4>
+<p>A conforming verifier:</p>
+<ol>
+<li>Identifies a supported binding, extracts its bounded records and the protected bytes <code>C</code>, and rejects malformed binding framing.</li>
+<li>Dispatches on the bounded version envelope and parses each supported record before any DNS lookup.</li>
+<li>Computes SHA-256(<code>C</code>) once and compares it with <code>bh</code>. A digest mismatch is <strong>invalid</strong> and MUST NOT cause a key lookup for that record.</li>
+<li>Strictly verifies the signature over <code>M</code> with the enclosed key. Failure is <strong>Invalid</strong> and MUST NOT cause a network lookup for that record. Success alone is not domain authorization.</li>
+<li>Optionally checks inline timestamps. Independently resolves the mandatory TXT key, distinguishes full revocation from a missing key, and applies the DNSSEC or DNS + HTTPS path above. No required source can be ignored to obtain a match.</li>
+<li>Reports each signature independently, including the signing domain, publisher-claimed time, domain result and, separately, any trusted time and TSA. Distinguish no token, a token not checked, and a checked token that established no trusted time.</li>
+</ol>
+<p>The following outcomes are required semantically (exact display labels are not specified):</p>
+<table>
+<thead>
+<tr>
+<th>Outcome</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Verified (DNSSEC)</td>
+<td>Valid signature; domain-to-key association authenticated by validated DNSSEC</td>
+</tr>
+<tr>
+<td>Verified (DNS + HTTPS)</td>
+<td>Valid signature; enclosed key agrees with both unsigned-delegation TXT and authenticated publisher HTTPS</td>
+</tr>
+<tr>
+<td>Invalid</td>
+<td>Malformed supported record/binding, content digest mismatch, or failed signature</td>
+</tr>
+<tr>
+<td>Revoked</td>
+<td>Explicit full revocation (empty DNS <code>p=</code>) on a classified path, even if a timestamp predates revocation</td>
+</tr>
+<tr>
+<td>Unable to verify</td>
+<td>Unsupported version, missing, malformed, ambiguous or mismatched key, resolver or HTTPS failure, insufficient DNS assurance</td>
+</tr>
+<tr>
+<td>Unsigned</td>
+<td>No signature present in the selected binding and no malformed signature framing</td>
+</tr>
+</tbody></table>
+<p>A verified result identifies the exact signing domain, not the file&#39;s delivery location. DNS + HTTPS corroboration MUST NOT be described as DNSSEC validation.</p>
+<p>A file with malformed signature framing MUST NOT be reported merely as unsigned. An invalid or unsupported <strong>individual</strong> record MUST NOT suppress a valid independent record in a correctly framed set. A verifier MUST NOT hide a failed signature for an expected domain behind a successful one for another domain. If the application has a user-specified expected domain, it MUST compare the exact canonical <code>d</code> value; implicit parent, sibling, or lookalike domain equivalence is prohibited.</p>
+<p>SDPP does not prove that the signature set is complete: signatures may be removed. Multiple signatures authenticate the same <code>C</code> independently only when they use the <strong>same binding and protected-byte definition</strong>. A detached signature of a full signed PDF is not invariant when embedded metadata is added to that PDF.</p>
+<h3 id="core-detached-binding">Detached Binding</h3>
+<p>Every core verifier MUST support the <code>detached</code> binding. The protected bytes <code>C</code> are the entire unmodified content file. A separate sidecar contains 1 to 32 SDPP record lines, each followed by one LF (<code>0x0A</code>); no blank lines, other bytes, or alternate line terminators are permitted. Each line MUST be printable ASCII and at most 32768 octets, including evidence and excluding its LF. The maximum sidecar size is therefore 1048608 octets. The naming convention is <code>&lt;filename&gt;.sdpp</code>, but file names are not signed identity claims.</p>
+<p>A detached-file signer and verifier operate on content bytes and supplied sidecar bytes only. Adding or removing a record in the sidecar does not change <code>C</code> or the validity of remaining records. A missing sidecar means there is no detached signature supplied; an explicitly supplied empty or malformed sidecar is invalid framing. No content upload or signing service is needed.</p>
+<p>An embedded binding MAY be supported by a format-specific implementation. No publisher needs to distribute detached sidecars for files whose binding safely embeds signatures.</p>
+<h3 id="core-key-lifecycle">Key Lifecycle</h3>
+<p><strong>Rotation</strong> is not revocation. Provision the new key under a new selector before switching signers. Retain the TXT record and, for unsigned DNS, the matching HTTPS file for the old, uncompromised selector while earlier documents should verify. Retired private keys SHOULD be securely destroyed. A missing key is <strong>Unable to verify</strong>, not proof of revocation.</p>
+<p><strong>Full revocation</strong> is an explicit, one-way withdrawal: publish the single selector TXT record with empty <code>p=</code>. Once observed through secure DNS or a confirmed unsigned delegation, this yields <strong>Revoked</strong> for every signature under that selector. A still-present HTTPS key, a past <code>t</code>, or even an earlier trusted timestamp cannot override it. No time-based revocation cutoff (<code>r=</code>) is defined. Never reuse or reactivate a revoked selector. Bogus or indeterminate DNS does not establish revocation.</p>
+<p>A publisher or someone who obtains the private key can backdate <code>t</code>. Current (or cached) domain authorization does not prove historical authorization, even when a TSA independently establishes that the signature already existed. DNS caching and stale data can delay observation of revocation <a href="https://www.rfc-editor.org/rfc/rfc8767">RFC8767</a>. Cached or offline key verification MUST NOT be described as a fresh domain-key lookup.</p>
+<h3 id="core-deployment-and-privacy">Deployment and Privacy</h3>
+<p>Publishers SHOULD sign each unchanged resource version once, preferably after the last content-changing processing stage, rather than once per request. Different resource variants with different protected bytes require separate signatures. For HTTP distribution <a href="https://www.rfc-editor.org/rfc/rfc9110">RFC9110</a>, SDPP protects the complete file after undoing applicable transport content codings, not HTTP headers, individual range fragments, or framing. A verifier processing range responses needs the complete reconstructed artifact. Signature insertion may require updating <code>Content-Length</code> and strong ETags. The <code>t</code> value is a signing-time assertion, not a delivery or download receipt.</p>
+<p>The signing integration SHOULD make eligible publication scopes easy to configure. It MUST NOT indiscriminately authenticate user uploads, reflected responses, or unreviewed third-party documents as official publisher content. Restricting signing authority is an <strong>operational</strong> requirement; the DNS record alone cannot prevent misuse when an attacker obtains signing-key access or compromises the authorized signing pipeline.</p>
+<p>The verifier MUST process content locally. Neither resolver nor publisher receives the file, digest, or signature. DNS reveals the domain and selector to the resolver. On the unsigned path, the publisher can also observe the selector, client network address, and verification time. Discovery MUST follow a user action or prior explicit opt-in that covers these contacts. Never automatically fetch <code>u</code> or allow a document to select a resolver.</p>
+<p>Publishers SHOULD share selectors across documents, not identify users or documents in selectors. Verifiers SHOULD deduplicate lookups and bound cache lifetimes by DNS TTL, HTTPS freshness and local policy. They MUST bound lookup count, aliases, bytes and time and avoid contacting private-network services on behalf of untrusted records. Both the DoH service and any cross-origin publisher confirmation must permit browser access.</p>
+<p>Useful nonnormative deployment targets include one-time activation, one TXT record per signing key, zero document-by-document publisher actions, zero extra files for embedded bindings, no document-upload requirement, and one or fewer explicit verification actions after file selection. Such claims require measurement rather than presumption.</p>
+<h3 id="core-security-considerations">Security Considerations</h3>
+<h4 id="core-unsigned-dns-and-the-trusted-resolver">Unsigned DNS and the trusted resolver</h4>
+<p>DoH protects the channel to a trusted resolver, not the origin of unsigned DNS data. On the unsigned path, substitution of a DNS key alone is insufficient: the signing domain must serve the same key over certificate-validated HTTPS. The two sources may share administrative control; this is not a guarantee of independent operators or protection from compromise of both channels, a trusted validator, the Web PKI, or the SDPP signing key.</p>
+<p>DNSSEC authenticates DNS records under its chain of trust but does not protect against compromise of the domain&#39;s authoritative DNS administration, registrar, DNSSEC signing keys, or SDPP signing private key. DNSSEC validation failures MUST result in inability to verify, not insecure retry. For high-stakes publication, DNSSEC deployment and a verifier policy requiring DNSSEC are RECOMMENDED, but are not baseline adoption requirements.</p>
+<h4 id="core-authority-separation-and-compromised-hosting">Authority separation and compromised hosting</h4>
+<p>Publishing ordinary website content is different from authorizing a SDPP signing key. DNS publication can keep that authorization separate from web content hosting when the DNS administrators, private signing keys, and web-publishing infrastructure are independently secured. This separation is <strong>not automatic</strong>: a publisher that stores its SDPP private key on a compromised web server, or signs all user uploads, can still produce authenticated malicious content. Implementations SHOULD protect signing keys and apply restrictive publisher authorization scopes. Do not interpret SDPP as proving an editorial approval process.</p>
+<p>A forged document signed using an unrelated, deceptive, or lookalike domain can verify successfully for that <strong>actual</strong> domain. Clients MUST show or make clearly accessible the exact signing domain and MUST NOT imply equivalence to a brand, parent domain, or apparent source URL without an independent policy.</p>
+<h4 id="core-revocation-and-historical-limitations">Revocation and historical limitations</h4>
+<p>An empty <code>p=</code> record withdraws authorization, but DNS caches and stale answers <a href="https://www.rfc-editor.org/rfc/rfc8767">RFC8767</a> can delay its observation. An unsigned TXT revocation is not authenticated end-to-end: interference can deny service but cannot produce a positive result. The publisher&#39;s <code>t</code> can be backdated. Optional TSA evidence gives an upper bound on when a signature existed; it does not provide archival domain-key history, survive full revocation as a domain authorization, or prove original creation. The TSA sees a hash of the signature and the request time during issuance; readers need not contact it.</p>
+<h4 id="core-hostile-files-and-signature-coverage">Hostile files and signature coverage</h4>
+<p>Malicious files can exploit ambiguous parsers, unsigned interpretation-changing bytes, memory exhaustion, or network request amplification. File bindings MUST define exactly which bytes are protected and MUST fail closed where excluded signature storage could alter rendered meaning. The core does not make files safe to render. PDF-specific parser, revision, and visual interpretation risks are addressed in a separate experimental PDF binding <a href="#pdf">SDPPPDF</a>. Strict Ed25519 checks reject degenerate public keys and noncanonical signatures but cannot protect against a legitimate signer acting maliciously.</p>
+<h3 id="core-conformance-and-extensibility">Conformance and Extensibility</h3>
+<p>A <strong>SDPP core signer</strong> MUST implement the record format including signed <code>p</code>, applicable key publication rules, signing input, and at least one binding. A <strong>SDPP core verifier</strong> MUST implement version dispatch, strict key and signature checks, bounded parsing of inline evidence, mandatory DNS TXT, both authorization paths, failure semantics, and the detached binding. Obtaining and validating trusted timestamps are optional. A <strong>browser-hosted network verifier</strong> MUST use authenticated DoH to a configured trusted validating resolver. A native verifier MAY use another adequately trusted validating interface. A <strong>format-specific verifier</strong> also implements the named file binding.</p>
+<p>Future file bindings MUST define an unambiguous <code>F</code>, the precise protected bytes, record extraction/framing, maximum resources, and safeguards against unsigned interpretation-changing data. They MUST NOT add alternate identity mechanisms, signing algorithms, or DNS discovery methods as implicit dependencies. Incompatible core behavior requires a future version. This specification does not create feature negotiation or a new algorithm registry.</p>
+<h3 id="core-iana-considerations">IANA Considerations</h3>
+<p>IANA is requested to register <code>_sdpp</code> for <code>TXT</code> in the <strong>Underscored and Globally Scoped DNS Node Names</strong> registry <a href="https://www.rfc-editor.org/rfc/rfc8552">RFC8552</a>, and <code>sdpp</code> in the <strong>Well-Known URIs</strong> registry <a href="https://www.rfc-editor.org/rfc/rfc8615">RFC8615</a> (URI suffix: <code>sdpp</code>; change controller: IETF; reference: this document; related information: selector-specific HTTPS key confirmation). These are proposed registrations. No new RR type or media type is requested.</p>
+<h3 id="core-relationship-to-other-standards">Relationship to Other Standards</h3>
+<p>SDPP inherits domain identity, selector-based DNS key discovery, and DKIM-style fields from <a href="https://www.rfc-editor.org/rfc/rfc6376">RFC6376</a>; the Ed25519/SHA-256 construction follows <a href="https://www.rfc-editor.org/rfc/rfc8463">RFC8463</a>. A browser uses DoH <a href="https://www.rfc-editor.org/rfc/rfc8484">RFC8484</a> to retrieve the TXT record. Unlike DKIM, SDPP signs the enclosed public key and binding identifier along with the exact protected-file digest, and requires publisher HTTPS confirmation for an unsigned delegation. SDPP does not sign email headers or use email canonicalization.</p>
+<p>HTTP Message Signatures <a href="https://www.rfc-editor.org/rfc/rfc9421">RFC9421</a> and HTTP Digest Fields <a href="https://www.rfc-editor.org/rfc/rfc9530">RFC9530</a> can authenticate messages and representations. Signed HTTP Exchanges [SignedExchanges] can make HTTP responses portable. SDPP targets a signature carried with a standalone file without reconstructing the original HTTP exchange. Whether a profile of those standards could meet the same deployment targets with less total complexity merits review.</p>
+<p>C2PA [C2PA] provides signed content credentials with broader optional provenance capabilities. SDPP deliberately limits its problem to domain authorization and exact-byte integrity. SDPP does not assert that C2PA requires a server for every use, that C2PA detects AI authorship, or that SDPP provides stronger factual assurance. ISO PDF digital signatures and their trust models must be compared in the PDF binding, not replicated in the core. DNS-based key discovery is also used elsewhere, e.g. <a href="https://www.rfc-editor.org/rfc/rfc7929">RFC7929</a>. New DKIM work should be tracked for possible reuse without a dependency on unfinished proposals.</p>
+<h3 id="core-implementation-status">Implementation Status</h3>
+<p>Reference positive signing data and adversarial Ed25519 rejection cases are supplied as machine-readable test vectors accompanying this specification. Independent implementations, comprehensive DNS interoperability testing, and external security review are needed before production-scale deployment. The detached binding provides a minimal interoperability baseline.</p>
+<p>PDF embedding is addressed in a companion experimental document. It is not required for core conformance, and its compatibility and security properties require evaluation against multiple PDF parsers and an adversarial document corpus. A production deployment should measure how many ordinary PDFs can be signed automatically without changing their visible semantics.</p>
+<p>Interoperability evaluation should include independent implementations, DNSSEC classification (including Opt-Out and indeterminate replies), publisher HTTPS and CORS behavior, setup cost, review of supported bindings, and comparison with existing standards.</p>
+<h3 id="core-abnf-and-canonical-encodings">ABNF and Canonical Encodings</h3>
+<p>The ABNF uses <a href="https://www.rfc-editor.org/rfc/rfc5234">RFC5234</a> and case-sensitive literals <a href="https://www.rfc-editor.org/rfc/rfc7405">RFC7405</a>. Its character rules are further constrained by the semantic requirements in this document. Octet counts are enforced separately.</p>
+<pre><code>versioned-record = %s&quot;v=&quot; nonzero *3DIGIT [ %s&quot;; &quot; 1*( %x20-7E ) ]
+record = signed-part *( %s&quot;; tst=&quot; evidence-value )
+signed-part = %s&quot;v=1; a=ed25519-sha256; d=&quot; domain
+         %s&quot;; s=&quot; selector %s&quot;; p=&quot; hash64 %s&quot;; t=&quot; timestamp
+         [ %s&quot;; u=&quot; uri64 ] %s&quot;; bh=&quot; hash64
+         %s&quot;; b=&quot; sig64
+evidence-value = 1*( %x21-3A / %x3C-7E )
+
+domain = label 1*( %s&quot;.&quot; label )
+selector = label
+label = alnum / ( alnum *61ldh alnum )
+ldh = alnum / %x2D
+alnum = lower / DIGIT
+lower = %x61-7A
+nonzero = %x31-39
+timestamp = %x30 / ( nonzero *11DIGIT )
+
+b64 = ALPHA / DIGIT / %x2B / %x2F
+hash64 = 43b64 %x3D
+sig64 = 86b64 2%x3D
+uri64 = 1*( ALPHA / DIGIT / %x2D / %x5F )
+key-record = %s&quot;v=SDPP1; k=ed25519; p=&quot; [ hash64 ]
+
+record-line = 1*32768( %x20-7E )
+detached-file = 1*32( record-line LF )
+</code></pre>
+<p>Every line must match <code>versioned-record</code>; only version 1 must additionally match <code>record</code>. Publishers encode each token in canonical padded Base64. A delimited evidence value that fails to decode or validate contributes no trusted time. Canonical Base64 MUST round-trip to the same encoded octets. The <code>uri64</code> value MUST decode to a permitted ASCII URI and MUST re-encode identically.</p>
+<h3 id="core-reference-positive-test-vector">Reference Positive Test Vector</h3>
+<p>The following is synthetic test material only. Never use the fixed seed in a real deployment. There is no live DNS authorization for <code>example.org</code>.</p>
+<pre><code>SEED (hex):
+000102030405060708090a0b0c0d0e0f
+101112131415161718191a1b1c1d1e1f
+PUBLIC KEY (Base64):
+A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=
+CONTENT (ASCII): &quot;Hello, SDPP!&quot; followed by LF
+BINDING: detached
+DOMAIN: example.org
+SELECTOR: key1
+SIGNING TIME: 1795284000
+CONTENT HASH (Base64):
+PTA4+bzbiQCv1HywSqgCK/3NM4PeM3JY5fagoCe1elU=
+SHA-256 OF SIGNATURE INPUT (hex):
+602a8730b673201386a11754699a58b2f28858122961665d086fa5da8c25e258
+SIGNATURE (Base64; join lines):
+2mUzQCUqhntB9FjYRbt4AETPxUaCcbiX4irSIt2be9Hw9Jd6
+xpYcqqYMlWoHfSMEHTVLFi3D576P6/cMqg0fAw==
+</code></pre>
+<p>The complete record and negative cases are in the accompanying machine-readable vectors. <code>sdpp-timestamp-example-00.json</code> supplies a test-only TSA root, SHA-256 signature imprint, token and expected trusted time for this unchanged signature. With that root, the stamped and unstamped forms have the same domain result; only the stamped form establishes trusted time. Without independent trust configuration the embedded certificates alone establish no time. Required negative cases also cover small-order <code>A</code> and <code>R</code>, noncanonical points or scalars, invalid version envelopes, changed content or signed fields, ambiguous or revoked DNS keys, and DNSSEC failures.</p>
+<h3 id="core-acknowledgments">Acknowledgments</h3>
+<p>The design builds on the work of the DKIM community and the existing Internet cryptography and DNS standards communities.</p>
+
+          </details>
+        </section>
+        <section>
+          <h2 id="pdf" tabindex="-1">Experimental PDF binding</h2>
+          <p><cite>Simple Domain Provenance Protocol (SDPP): Experimental PDF Signature Binding</cite><br><code>draft-lavista-sdpp-pdf-00</code> &middot; Juan Lavista Ferres</p>
+          <p>This companion explores embedding a signature inside a PDF. It is not required for core conformance and is not implemented by this lab. To check a PDF here, use the whole PDF and a detached <code>.sdpp</code> sidecar.</p>
+          <p><a href="./drafts/draft-lavista-sdpp-pdf-00.md" download>Download the PDF-binding draft (IETF Markdown)</a>.</p>
+          <details class="draft-reader">
+            <summary>Read the full experimental PDF proposal</summary>
+            <h3 id="pdf-abstract">Abstract</h3>
+<p>This document describes an experimental binding for carrying Simple Domain Provenance Protocol (SDPP) signatures inside a PDF file, without requiring an additional sidecar. The SDPP core specification defines domain identity, cryptographic signing, and key authorization through DNS and, for unsigned delegations, publisher HTTPS. This document specifies only the protected PDF bytes, signature framing, and extraction requirements. The proposed comment-based placement requires broad PDF interoperability and adversarial security evaluation. It is intended for experimentation, not production assurance.</p>
+<h3 id="pdf-introduction">Introduction</h3>
+<p>For ordinary recipients, the desired experience is one downloadable PDF that remains readable in existing PDF viewers and contains domain authentication information. That signature should survive an unmodified file copy, email attachment, or download without extra files or manual action.</p>
+<p>SDPP core <a href="#core">SDPPCORE</a> does not define PDF-specific interpretation rules. This document defines a candidate embedded PDF format binding. It MUST NOT introduce new domain identities, public-key discovery methods, signature algorithms, or verification policies. Those belong to SDPP core.</p>
+<h3 id="pdf-requirements-language">Requirements Language</h3>
+<p>The key words <strong>MUST</strong>, <strong>MUST NOT</strong>, <strong>SHOULD</strong>, <strong>SHOULD NOT</strong>, and <strong>MAY</strong> are interpreted as described in BCP 14 <a href="https://www.rfc-editor.org/rfc/rfc2119">RFC2119</a> <a href="https://www.rfc-editor.org/rfc/rfc8174">RFC8174</a> when capitalized.</p>
+<h3 id="pdf-scope-and-experimental-status">Scope and Experimental Status</h3>
+<p>The binding identifier is exactly <code>pdf</code>, whose ASCII bytes are used in the SDPP core signing input. The protected bytes <code>C</code> are a reconstructed PDF produced by removing the single, designated SDPP block from the distributed file. No rendering, text extraction, object recompression, or file canonicalization is allowed.</p>
+<p>This specification is <strong>experimental</strong>. It currently excludes linearized PDFs, encrypted PDFs, PDFs with existing native digital signatures, damaged PDFs requiring repair, and any document whose unambiguous structure cannot be established. These restrictions are not acceptable as a long-term universal PDF solution; their actual impact must be measured.</p>
+<p>The detached <code>detached</code> binding defined by SDPP core <a href="#core">SDPPCORE</a> remains an interoperable fallback for unsupported files, but it requires a separate signature file and is therefore <strong>not</strong> a substitute for the flagship one-PDF experience.</p>
+<h3 id="pdf-signature-storage-proposal">Signature Storage Proposal</h3>
+<p>A signer inserts exactly one comment block directly before the final <code>startxref</code> keyword in a structurally supported PDF. The block contains one or more complete, canonical SDPP version 1 records, one per line. For illustration:</p>
+<pre><code>%SDPP-BEGIN
+%SDPP v=1; a=ed25519-sha256; d=example.org; s=key1; p=BASE64_PUBLIC_KEY; t=1795284000; bh=BASE64_DIGEST; b=BASE64_SIGNATURE
+%SDPP-END
+startxref
+</code></pre>
+<p>The shown Base64 fields are placeholders; the example is <strong>not</strong> a valid signed document. In the actual format:</p>
+<ul>
+<li>The block starts with the exact ASCII line <code>%SDPP-BEGIN</code> followed by LF (<code>0x0A</code>).</li>
+<li>Each record is prefixed with <code>%SDPP </code> and ends in LF. The core record, including any inline <code>; tst=</code> tokens, is at most 32768 printable ASCII octets, excluding the prefix and LF.</li>
+<li>The block ends with the exact line <code>%SDPP-END</code> followed by LF.</li>
+<li>The block contains between 1 and 32 records. A second SDPP block is prohibited.</li>
+<li>The signed representation preserves every non-SDPP octet of the original file exactly; no cross-reference or object offsets are rewritten.</li>
+</ul>
+<p>The block&#39;s delimiters and the exact removal rule are part of the binding. Records use the SDPP core signing input with <code>F = pdf</code>. Optional RFC 3161 evidence follows <code>b</code> on that same comment line, not in a second block. Its imprint is over the decoded PDF-binding signature; neither the token nor its delimiter enters the publisher signing input. The core version envelope and per-record unsupported-version handling apply.</p>
+<h4 id="pdf-supported-pdf-structural-profile">Supported PDF structural profile</h4>
+<p>Before signing, an implementation MUST establish that:</p>
+<ol>
+<li>The input conforms to a supported interpretation of [PDF17] or [PDF20] and can be parsed without repair.</li>
+<li>The final <code>startxref</code> appears on its own line outside every PDF object, content stream, and cross-reference structure, with a valid cross-reference offset and valid active revision chain.</li>
+<li>The final trailer is unambiguous and ends with <code>startxref</code>, a decimal offset, and <code>%%EOF</code>, each in the expected line layout, optionally followed by an existing final LF or CRLF and no other trailing bytes.</li>
+<li>Inserting a PDF comment at that position cannot change the effective object graph, active cross-reference entries, document rendering instructions, or interpreted content.</li>
+<li>Neither the PDF&#39;s actual parser state nor its revision history depends on recovery heuristics, overlapping objects, or ambiguous offsets.</li>
+</ol>
+<p>An implementation unable to establish these properties MUST reject the input as <strong>unsupported</strong>, not silently rewrite it or claim successful embedded authentication. These checks need a well-tested PDF parser or validator. A superficial search for the last <code>startxref</code> string or a regular expression over the end of the file is insufficient.</p>
+<p>A file with existing standard PDF digital signatures is excluded because inserting bytes may change its existing signed byte ranges or signature validation. This document does not define an Adobe Acrobat-compatible native signature dictionary.</p>
+<h3 id="pdf-signing">Signing</h3>
+<p>A publisher signing an eligible PDF:</p>
+<ol>
+<li>Validates the unsigned original and establishes the unique insertion location before the final <code>startxref</code>.</li>
+<li>Defines <code>C</code> as <strong>all</strong> the original PDF&#39;s bytes and <code>F = pdf</code>.</li>
+<li>Performs the normal SDPP core signing procedure over <code>C</code>.</li>
+<li>Encodes the resulting record inside the comment block without altering any other original bytes.</li>
+<li>Confirms that removing the block yields a file byte-for-byte identical to <code>C</code>, and that both the unsigned and embedded forms parse without repair under the supported profile.</li>
+</ol>
+<p>When adding an independent second domain signature, the signer extracts <code>C</code> from the existing valid block, appends one new canonical record inside the <strong>same</strong> block, and repeats the validation. The signatures are over identical <code>C</code>. The protocol does not prove that no other signatures were stripped before distribution.</p>
+<h3 id="pdf-verification-and-authenticated-viewing">Verification and Authenticated Viewing</h3>
+<p>A verifier MUST locate the <strong>one</strong> designated SDPP block from the validated final <code>startxref</code> structure. It MUST NOT search the whole file for arbitrary <code>%SDPP-BEGIN</code> substrings and remove whichever it finds. It MUST reject duplicate candidate blocks, malformed block framing, or an unsupported PDF structure.</p>
+<p>A verifier then:</p>
+<ol>
+<li>Removes the entire block, including its final LF, leaving every other byte unchanged; the result is <code>C</code>.</li>
+<li>Confirms that <code>C</code> has the same valid supported PDF structure and that insertion/removal cannot change the active object graph or effective PDF content.</li>
+<li>Computes SHA-256(<code>C</code>) and performs SDPP core verification with <code>F = pdf</code>, independently for each record.</li>
+<li>Reports each signing domain and its core authorization path: matching DNSSEC-authenticated TXT, or matching TXT and publisher HTTPS for a confirmed unsigned delegation. An embedded key or optional timestamp cannot authorize a domain or override full revocation. Report trusted time separately. Verification is not proof that the PDF is safe, correct, or identically rendered by every PDF viewer.</li>
+</ol>
+<p>A verifier SHOULD provide a <strong>view or save authenticated original</strong> action that uses the reconstructed, cryptographically authenticated <code>C</code>, not an untrusted interpretation of the signed file. This is a user-interface safeguard rather than an additional user action required for cryptographic verification.</p>
+<p>An appended PDF incremental update after the designated block MUST NOT be considered authenticated by a signature covering an earlier revision. The verifier MUST reject structural circumstances that make the current interpreted document depend on bytes excluded from <code>C</code>.</p>
+<h3 id="pdf-security-considerations">Security Considerations</h3>
+<p>PDF is a flexible container with multiple parser implementations, incremental updates, embedded actions, streams, and repaired malformed files. Cryptographically validating some bytes is insufficient if an application can display an unsigned revision. Previous research has demonstrated attacks exploiting PDF signature validation and interpretation differences [PDFATTACKS].</p>
+<p>Accordingly, the primary security condition for this embedding is <strong>no unsigned interpretation-changing data</strong>. The comment-block approach attempts to exclude only a syntax region that is inert to a conforming parser, but this assumption requires substantial adversarial testing. A verifier MUST fail closed if the safe insertion/extraction condition cannot be established.</p>
+<p>PDF parsers used in verification MUST NOT execute embedded scripts, remote actions, or active content. Malicious input may exhaust memory or CPU; bound file size, object traversal, decompression, and parser recursion. SDPP validates domain-linked bytes, not viewer safety or semantic equivalence across viewers.</p>
+<p>The publisher&#39;s signing pipeline MUST sign after the last content-changing PDF processing stage. A subsequent PDF save or optimization may remove metadata or change bytes and invalidate the signature. Unmodified file copying preserves the embedded record.</p>
+<h3 id="pdf-compatibility-and-measurement-plan">Compatibility and Measurement Plan</h3>
+<p>This proposal MUST be treated as provisional until the following experiments are complete:</p>
+<ul>
+<li>Test a representative corpus of PDF 1.7 and PDF 2.0 files, including xref tables, xref streams, incremental revisions, object streams, linearized PDFs, encrypted PDFs, and native signatures.</li>
+<li>Verify identical original-byte reconstruction, active-object interpretation, and content rendering across independent implementations (for example, Acrobat, Chrome/Edge PDF viewers, PDF.js, Apple Preview, MuPDF, and Poppler).</li>
+<li>Run malformed-file and malicious-revision tests, including trailing garbage, duplicate blocks, marker bytes inside streams, forged xref targets, and append-only modifications.</li>
+<li>Measure the percentage of common PDFs accepted without rewriting and the implementation effort required for secure verification.</li>
+<li>Compare the comment-block method with a profile of existing ISO PDF signature dictionaries or other safe embedded structures. Prefer the mechanism that achieves equivalent security and compatibility at the lowest deployment and implementation cost.</li>
+</ul>
+<p>Synthetic interoperability testing alone is insufficient to establish production readiness. The embedding mechanism can be reconsidered on the basis of security and interoperability evidence without modifying the SDPP core. If it is not practical to make one-file SDPP-PDF both safe and widely supported, the limitations MUST be stated explicitly rather than hidden by the verification interface.</p>
+<h3 id="pdf-iana-considerations">IANA Considerations</h3>
+<p>This binding defines the literal core binding identifier <code>pdf</code> and requests no DNS name, cryptographic suite, or other IANA allocation. Any future binding name coordination belongs to the SDPP core or a subsequent document, not to publisher configuration.</p>
+<h3 id="pdf-pdf-comment-block-grammar">PDF Comment Block Grammar</h3>
+<p>The ABNF uses <a href="https://www.rfc-editor.org/rfc/rfc5234">RFC5234</a> and case-sensitive literals <a href="https://www.rfc-editor.org/rfc/rfc7405">RFC7405</a>. <code>record-line</code> must additionally conform to the full SDPP core record syntax and semantic checks.</p>
+<pre><code>pdf-block = %s&quot;%SDPP-BEGIN&quot; LF
+            1*32( %s&quot;%SDPP &quot; record-line LF )
+            %s&quot;%SDPP-END&quot; LF
+record-line = 1*32768( %x20-7E )
+</code></pre>
+<p>This grammar alone does not establish that the block is safely positioned in a valid PDF. Structural requirements in the body are mandatory. No arbitrary whitespace or additional comment lines are allowed inside a block.</p>
+
+          </details>
+        </section>
+        <section>
+          <h2 id="implementation-materials" tabindex="-1">Implementation materials</h2>
+          <p>The <a href="./developers.html#vectors">machine-readable test vectors</a> accompany the core proposal. Use them with your own implementation or <a href="./#implementers">run the cases in the browser lab</a>.</p>
+        </section>
+      </article>
+    </div>
+  </main>
+  <footer class="wrap footer">
+    <p>For a nontechnical introduction, start with <a href="./basics.html">SDPP Basics</a>.</p>
+    <div><a href="#top">Back to top</a><a href="./#tools">Lab tools</a><a href="./#guide">Result guide</a></div>
+  </footer>
+</body>
+</html>
