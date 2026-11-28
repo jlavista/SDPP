@@ -1,0 +1,3 @@
+Simple Domain Provenance Protocol
+
+This is the public demonstration file. Change one byte and its detached signature no longer matches.
