@@ -96,7 +96,7 @@ async function selectSample() {
     const text = new TextDecoder().decode(sidecar);
     if (!text.endsWith('\n')) throw new Error('Malformed official sidecar');
     const r = parse(text.slice(0, -1));
-    if (r.domain !== 'verysimpleprovenance.org' || r.selector !== 'demo1') throw new Error('Unexpected official sample identity');
+    if (r.domain !== 'sdpp.net' || r.selector !== 'demo1') throw new Error('Unexpected official sample identity');
   } else { original = fixtureBytes; sidecar = mode.value === 'stamped' ? stampedSidecar : fixtureSidecar; }
   const filename = isOfficial ? 'dispatch.txt' : 'hello-sdpp.txt';
   download('download-content', filename, original);
