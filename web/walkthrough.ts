@@ -1,0 +1,170 @@
+import { ed25519 } from '@noble/curves/ed25519.js';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { base64, detachedMessage, DiscoveryError, keyFromHttps, keyPrefix, utf8, verify, type Answer } from './core';
+import { download, el, element } from './dom';
+
+const domain = 'publisher.example', selector = 'demo1', filename = 'document.txt';
+const owner = `${selector}._sdpp.${domain}`, endpoint = `https://${domain}/.well-known/sdpp/${selector}.txt`;
+const steps = ['keys', 'publish', 'sign', 'check'] as const;
+type Step = typeof steps[number];
+const button = (id: string) => el<HTMLButtonElement>(id);
+const secure = el<HTMLInputElement>('secure-path'), unsigned = el<HTMLInputElement>('unsigned-path');
+const editor = el<HTMLTextAreaElement>('document-text'), result = el('check-result');
+let step: Step = 'keys', documentStarted = false;
+let keys: ReturnType<typeof ed25519.keygen> | undefined;
+let dns: Answer | undefined, httpsFile: Uint8Array | undefined;
+let signed: { original: string; sidecar: Uint8Array } | undefined;
+
+function published() {
+  return dns !== undefined && (dns.state === 'secure' || httpsFile !== undefined);
+}
+function unlocked(next: Step) {
+  return next === 'keys' || (next === 'publish' ? !!keys : published() && (next === 'sign' || !!signed));
+}
+function editingState() {
+  const edited = signed !== undefined && editor.value !== signed.original;
+  button('restore-text').hidden = step !== 'check' || !edited;
+  el('edit-state').textContent = step === 'check'
+    ? (edited ? 'Edited since signing. Check again against the original .sdpp file.' : 'Showing the original signed text.')
+    : 'Signed as UTF-8. Spaces and line breaks count.';
+}
+function render() {
+  for (const id of steps) {
+    const jump = button(`jump-${id}`);
+    jump.disabled = !unlocked(id);
+    if (step === id) jump.setAttribute('aria-current', 'step');
+    else jump.removeAttribute('aria-current');
+  }
+  el('keys-panel').hidden = step !== 'keys';
+  el('publish-panel').hidden = step !== 'publish';
+  el('document-panel').hidden = step !== 'sign' && step !== 'check';
+  button('generate').hidden = !!keys;
+  el('key-files').hidden = !keys;
+  el('website-target').hidden = secure.checked;
+  button('install-txt').disabled = !!dns;
+  button('install-txt').textContent = dns ? 'TXT installed' : 'Install DNS TXT';
+  button('install-https').disabled = !dns || !!httpsFile;
+  button('install-https').textContent = httpsFile ? 'HTTPS file installed' : 'Install HTTPS key file';
+  el('publication-hint').textContent = secure.checked
+    ? (dns ? 'The simulated resolver marks this TXT record as DNSSEC-authenticated. No publisher HTTPS lookup is needed.'
+      : 'This path models a DNSSEC-authenticated answer. Install the public key in DNS only.')
+    : (httpsFile ? 'Both copies are installed. The verifier can now compare the enclosed key with DNS and HTTPS.'
+      : dns ? 'TXT installed. Now serve the same public key on the simulated website.'
+      : 'This path models a confirmed unsigned delegation. Install the TXT record first, then the HTTPS key file.');
+  button('create-document').hidden = !published();
+  button('create-document').textContent = signed ? 'Return to authentication' : documentStarted ? 'Return to your document' : 'Create a document';
+
+  const checking = step === 'check';
+  el('document-step').textContent = checking ? 'Step 4 of 4 \u00b7 Reader' : 'Step 3 of 4 \u00b7 Publisher';
+  el('document-title').textContent = checking ? 'Authenticate the document' : 'Write and sign a document';
+  el('document-instructions').textContent = checking
+    ? 'Your .sdpp file is ready. Check the text below, change a letter, and check again. Editing the text does not create a new signature.'
+    : signed ? 'Signing again replaces the signed originals below. To check an edit against the existing signature instead, choose step 4.'
+      : 'Use the greeting below or write something of your own. The private key signs exactly what is in this box; the signature goes in a separate .sdpp file.';
+  button('sign').textContent = signed ? 'Sign this version and replace .sdpp' : 'Sign and create .sdpp';
+  button('sign').hidden = checking;
+  button('authenticate').hidden = !checking;
+  el('signed-files').hidden = !signed;
+  editingState();
+}
+function go(next: Step) {
+  if (!unlocked(next)) throw new Error('Complete the previous step first.');
+  step = next;
+  if (next === 'sign') documentStarted = true;
+  result.replaceChildren();
+  render();
+  el(next === 'keys' || next === 'publish' ? `${next}-title` : 'document-title').focus();
+}
+function action(id: string, work: () => void | Promise<void>) {
+  button(id).addEventListener('click', async () => {
+    const errorBox = el('workshop-error');
+    errorBox.replaceChildren();
+    try { await work(); } catch (error) {
+      result.replaceChildren();
+      errorBox.textContent = `Could not complete this action: ${error instanceof Error ? error.message : String(error)}`;
+    }
+  });
+}
+
+for (const id of steps) action(`jump-${id}`, () => go(id));
+action('generate', () => {
+  const pair = ed25519.keygen(), pub = base64(pair.publicKey);
+  download('public-file', `${selector}.txt`, utf8.encode(pub + '\n'));
+  download('private-file', 'demo-private.seed', pair.secretKey);
+  el('public-value').textContent = el('https-value').textContent = pub;
+  el('txt-value').textContent = keyPrefix + pub;
+  keys = pair;
+  render();
+  el('files-ready').focus();
+});
+action('choose-path', () => go('publish'));
+for (const radio of [unsigned, secure]) radio.addEventListener('change', () => {
+  dns = undefined;
+  httpsFile = undefined;
+  result.replaceChildren();
+  render();
+});
+action('install-txt', () => {
+  if (!keys) throw new Error('Create a key pair first.');
+  dns = { txt: [keyPrefix + base64(keys.publicKey)], state: secure.checked ? 'secure' : 'insecure' };
+  render();
+  button(secure.checked ? 'create-document' : 'install-https').focus();
+});
+action('install-https', () => {
+  if (!keys || dns?.state !== 'insecure') throw new Error('Install TXT for the unsigned delegation first.');
+  httpsFile = utf8.encode(base64(keys.publicKey) + '\n');
+  render();
+  button('create-document').focus();
+});
+action('create-document', () => go(signed ? 'check' : 'sign'));
+action('sign', () => {
+  if (!keys || !published()) throw new Error('Publish the demo public key first.');
+  const original = editor.value, content = utf8.encode(original);
+  const record = `v=1; a=ed25519-sha256; d=${domain}; s=${selector}; p=${base64(keys.publicKey)}; t=${Math.floor(Date.now() / 1000)}; bh=${base64(sha256(content))}; b=`;
+  const line = record + base64(ed25519.sign(detachedMessage(record), keys.secretKey));
+  const sidecar = utf8.encode(line + '\n');
+  download('signed-document', filename, content);
+  download('signed-sidecar', `${filename}.sdpp`, sidecar);
+  el('signed-record').textContent = line;
+  signed = { original, sidecar };
+  go('check');
+});
+function textChanged() {
+  result.replaceChildren();
+  editingState();
+}
+editor.addEventListener('input', textChanged);
+action('restore-text', () => {
+  if (!signed) throw new Error('Sign a document first.');
+  editor.value = signed.original;
+  textChanged();
+  button('authenticate').focus();
+});
+action('authenticate', async () => {
+  if (!signed || !published()) throw new Error('Sign the document and publish the key first.');
+  const report = await verify(utf8.encode(editor.value), signed.sidecar, async name => {
+    if (name !== owner || !dns) throw new DiscoveryError('No matching TXT record in the demo DNS');
+    return dns;
+  }, async (d, s) => {
+    if (d !== domain || s !== selector || !httpsFile) throw new DiscoveryError('No matching key file on the demo website');
+    return keyFromHttps(httpsFile);
+  });
+  const [row] = report.records, matches = row.status.startsWith('Verified');
+  const title = element('strong', matches ? 'Signature verified' : row.status);
+  title.dataset.kind = matches ? 'fixture' : row.status === 'Invalid' ? 'invalid' : 'other';
+  result.replaceChildren(title, element('p', matches
+    ? 'The text matches the signed SHA-256 hash. The Ed25519 signature is valid for the public key in your .sdpp file.'
+    : row.reason === 'Content digest mismatch'
+      ? 'The SHA-256 hash of this text differs from the signed hash. Verification stopped before the signature and domain checks.'
+      : row.reason));
+  if (matches) result.append(element('p', `Domain authorization (simulated): ${row.status} for ${row.domain}.`),
+    element('p', 'Signing time: publisher claim only. No independent timestamp was requested.'));
+  result.append(element('p', `Simulated lookups: DNS TXT ${report.key_lookups}; publisher HTTPS ${report.https_lookups}. No network requests.`));
+});
+
+el('dns-owner').textContent = owner;
+el('https-url').textContent = endpoint;
+unsigned.checked = true;
+editor.value = editor.defaultValue;
+render();
+el('workshop').hidden = false;

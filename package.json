@@ -1,0 +1,31 @@
+{
+  "name": "sdpp",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24.13.1 <25 || >=26" },
+  "scripts": {
+    "bundle:downloads": "node scripts/bundle-downloads.mjs",
+    "predev": "npm run bundle:downloads",
+    "dev": "vite --host 127.0.0.1",
+    "prebuild": "npm run bundle:downloads",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 127.0.0.1",
+    "test": "playwright test"
+  },
+  "dependencies": {
+    "@leichtgewicht/dns-packet": "6.0.3",
+    "@noble/curves": "2.4.0",
+    "@noble/hashes": "2.4.0",
+    "idn-hostname": "17.0.4",
+    "asn1js": "^3.0.6",
+    "pkijs": "3.4.3"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@types/node": "^24.0.0",
+    "marked": "^17.0.0",
+    "typescript": "~5.9.3",
+    "vite": "^8.0.0"
+  }
+}

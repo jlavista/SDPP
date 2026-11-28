@@ -1,0 +1,109 @@
+{
+  "purpose": "Illustrative key-discovery and assurance test cases for SDPP v1. No live DNS or DoH tests are included.",
+  "assumptions": "Signature and content digest are valid unless the case states otherwise. Local verifier has selected a trusted validating DoH resolver.",
+  "cases": [
+    {
+      "id": "dnssec-secure",
+      "dnssec_status": "secure",
+      "key_record": "valid",
+      "expect": "Verified (DNSSEC)"
+    },
+    {
+      "id": "dnssec-insecure",
+      "dnssec_status": "insecure",
+      "key_record": "valid",
+      "https_key": "match",
+      "expect": "Verified (DNS + HTTPS)"
+    },
+    {
+      "id": "unsigned-wrong-https-key",
+      "dnssec_status": "insecure",
+      "https_key": "different",
+      "expect": "Unable to verify"
+    },
+    {
+      "id": "unsigned-https-unavailable",
+      "dnssec_status": "insecure",
+      "https_key": "unavailable",
+      "expect": "Unable to verify"
+    },
+    {
+      "id": "dns-key-disagrees-with-record",
+      "dnssec_status": "secure",
+      "key_record": "different",
+      "expect": "Unable to verify"
+    },
+    {
+      "id": "no-ad-unknown",
+      "dnssec_status": "unknown",
+      "key_record": "valid",
+      "expect": "Unable to verify"
+    },
+    {
+      "id": "dnssec-bogus",
+      "dnssec_status": "bogus",
+      "key_record": "valid",
+      "expect": "Unable to verify; no insecure fallback"
+    },
+    {
+      "id": "servfail",
+      "dnssec_status": "resolver-error",
+      "key_record": "unavailable",
+      "expect": "Unable to verify"
+    },
+    {
+      "id": "revoked-selector",
+      "dnssec_status": "secure",
+      "key_record": "p=",
+      "expect": "Revoked"
+    },
+    {
+      "id": "revoked-selector-unsigned-no-https",
+      "dnssec_status": "insecure",
+      "key_record": "p=",
+      "expect": "Revoked"
+    },
+    {
+      "id": "unclassified-empty-key-is-not-confirmed-revocation",
+      "dnssec_status": "unknown",
+      "key_record": "p=",
+      "expect": "Unable to verify"
+    },
+    {
+      "id": "missing-retired-selector-is-not-revocation",
+      "dnssec_status": "secure",
+      "key_record": "missing",
+      "expect": "Unable to verify"
+    },
+    {
+      "id": "doH-untrusted-ad",
+      "dnssec_status": "claimed-secure",
+      "resolver_trusted": false,
+      "key_record": "valid",
+      "expect": "Unable to verify; AD from an untrusted resolver is not evidence"
+    },
+    {
+      "id": "doH-tls-failure",
+      "transport": "https-authentication-failed",
+      "key_record": "unavailable",
+      "expect": "Unable to verify; no plaintext fallback"
+    },
+    {
+      "id": "malformed-key",
+      "dnssec_status": "secure",
+      "key_record": "invalid-base64",
+      "expect": "Unable to verify"
+    },
+    {
+      "id": "duplicate-key-records",
+      "dnssec_status": "secure",
+      "key_record": "two-sdpp-candidates",
+      "expect": "Unable to verify"
+    },
+    {
+      "id": "digest-mismatch",
+      "digest": "mismatch",
+      "expect": "Invalid; do not query DNS"
+    }
+  ]
+}

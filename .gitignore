@@ -1,0 +1,11 @@
+node_modules/
+dist/
+/public/downloads/
+test-results/
+playwright-report/
+__pycache__/
+.venv/
+*.egg-info/
+*.pem
+*.key
+.env

@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="Follow a ferry timetable from publisher to reader to learn what Simple Domain Provenance Protocol signs, how to check a copy, and what the result means.">
+  <title>SDPP Basics | Simple Domain Provenance Protocol</title>
+  <link rel="icon" href="/favicon.ico" sizes="32x32">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="./web/style.css">
+</head>
+<body>
+  <a class="skip" href="#top">Skip to content</a>
+  <header class="mast">
+    <div class="wrap mast-inner">
+      <a class="brand" href="./"><img class="brand-mark" src="/brand/sdpp-mark.svg" alt="" width="44" height="44"><img class="brand-word" src="/brand/sdpp-wordmark.svg" alt="SDPP" width="89" height="20"><span class="brand-name">Simple Domain Provenance Protocol</span></a>
+      <nav aria-label="Main">
+        <a href="./demo.html">Guided demo</a>
+        <a href="./basics.html" aria-current="page">SDPP Basics</a><a href="./faq.html">FAQ</a>
+        <a href="./publishers.html">Publishers</a><a href="./users.html">Users</a>
+        <a href="./developers.html">Developers</a><a href="./specifications.html">Specifications</a>
+      </nav>
+      <a class="launch" href="./#files">Verify a file <span aria-hidden="true">&searr;</span></a>
+    </div>
+  </header>
+  <main class="wrap" id="top" tabindex="-1">
+    <header class="intro">
+      <div>
+        <p class="kicker">Getting started</p>
+        <h1>SDPP Basics</h1>
+        <p class="lede">A colleague forwards you a ferry timetable. It looks official, but how can you tell whether the operator signed this copy?</p>
+      </div>
+      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-04</code></a></p>
+    </header>
+
+    <div class="primer">
+      <nav class="primer-index" aria-labelledby="contents-title">
+        <h2 id="contents-title">On this page</h2>
+        <ol>
+          <li><a href="#what-is-sdpp">What is SDPP?</a></li>
+          <li><a href="#why-sign">Why sign a file?</a></li>
+          <li><a href="#how-it-works">How does SDPP work?</a></li>
+          <li><a href="#reading-a-result">What does a result tell me?</a></li>
+          <li><a href="#try-it">Try it yourself</a></li>
+        </ol>
+      </nav>
+      <article class="primer-copy" aria-label="Simple Domain Provenance Protocol explained">
+        <section>
+          <h2 id="what-is-sdpp" tabindex="-1">What is SDPP?</h2>
+          <p>Simple Domain Provenance Protocol (SDPP) is a proposed way for an Internet domain to sign the exact contents of a file. The file stays unchanged. A companion file ending in <code>.sdpp</code>, called a <strong>sidecar</strong>, carries the signature and its public key. Anyone can include a key, so seeing a match inside the file is only the first step: the reader must also check that the named domain authorized it.</p>
+          <p>If you know <a href="https://www.rfc-editor.org/rfc/rfc6376">DKIM</a> from email, the idea is similar: look up a domain&rsquo;s key in DNS rather than relying on a name printed in a message. SDPP applies that idea to files. Signing does not encrypt them.</p>
+        </section>
+        <section>
+          <h2 id="why-sign" tabindex="-1">Why sign a file?</h2>
+          <p>When you download a timetable over HTTPS, <a href="https://www.internetsociety.org/deploy360/tls/basics/">TLS protects the connection</a> to the website. When you forward the timetable, that connection does not go with it. A SDPP signature can travel with the file, even if a different website hosts the copy.</p>
+          <figure class="primer-example byte-plate">
+            <figcaption class="sheet-label">Illustration: one row of a ferry timetable</figcaption>
+            <dl>
+              <div><dt>Signed copy</dt><dd><code>Harbor,08:10</code></dd></div>
+              <div><dt>Edited copy</dt><dd><code>Harbor,08:<mark>4</mark>0</code></dd></div>
+            </dl>
+          </figure>
+          <p>Renaming the timetable does not change its contents. Changing the departure from 08:10 to 08:40 changes one byte. The original signature no longer matches, even if the filename and the rest of the timetable look right.</p>
+        </section>
+        <section>
+          <h2 id="how-it-works" tabindex="-1">How does SDPP work?</h2>
+          <ol>
+            <li><strong>The operator publishes a key.</strong> In this example, <code>ferry.example.org</code> creates a dedicated Ed25519 key pair. The private key stays with the signer. The public key goes in a DNS TXT record at <code>routes._sdpp.ferry.example.org</code>. Here <code>routes</code> is the <em>selector</em>: it names the key, not the timetable.</li>
+            <li><strong>The operator signs the final timetable.</strong> The signer computes a SHA-256 fingerprint, or <em>hash</em>, of <code>sailings.csv</code>. It signs a record that includes the public key, hash, domain, selector, and claimed signing time, then publishes <code>sailings.csv.sdpp</code> alongside the timetable.</li>
+            <li><strong>Your browser checks the bytes first.</strong> When you select both files and click Verify, it computes the hash of your copy. If the hash differs from the one in the record, the result for that signature is <strong>Invalid</strong>. There is no reason to look up a key, so no DNS query is made for that record.</li>
+            <li><strong>Your browser checks who authorized the key.</strong> It checks the signature locally using the enclosed key. Only if that succeeds does it ask a trusted validating resolver for the TXT record using <a href="https://www.rfc-editor.org/rfc/rfc8484">DNS over HTTPS</a>. The DNS key must match. If DNSSEC authenticates it, you&rsquo;re done. If the delegation is confirmed unsigned, the browser also reads <code>https://ferry.example.org/.well-known/sdpp/routes.txt</code>. The operator must serve the very same key there.</li>
+          </ol>
+        </section>
+        <section>
+          <h2 id="reading-a-result" tabindex="-1">What does a result tell me?</h2>
+          <p>Read the signing domain first. If you expect <code>ferry.example.org</code>, a valid signature for a lookalike domain is not a signature from the operator. Next, look at how the verifier obtained the key:</p>
+          <dl>
+            <dt>Verified (DNSSEC)</dt><dd>The signature matches, and the trusted resolver authenticated the domain&rsquo;s public-key record using DNS Security Extensions (DNSSEC).</dd>
+            <dt>Verified (DNS + HTTPS)</dt><dd>The delegation is unsigned. The key in the signed record matches both the TXT record and the key served over certificate-validated HTTPS by the exact signing domain. This is a separate connection from DNS over HTTPS. The publisher can see the key request, not the timetable or its hash.</dd>
+          </dl>
+          <p>An unsigned delegation is not a DNSSEC failure. If DNSSEC fails or its status is unclear, the verifier reports <strong>Unable to verify</strong>, without trying the website. A missing or conflicting key also prevents verification. An explicitly withdrawn key gives <strong>Revoked</strong>. If no sidecar was supplied, the result is <strong>Unsigned</strong>, not evidence of tampering.</p>
+          <p>Even a valid signature does not promise that the ferry will sail at 08:10. The operator supplies its own signing date. It can also include a receipt from an independent timestamp authority in the same signature file. If you trust that authority and its receipt checks out, you know the signature already existed by that time. You still do not know exactly when the operator signed or published the timetable.</p>
+        </section>
+        <section>
+          <h2 id="try-it" tabindex="-1">Try it yourself</h2>
+          <p>To play both roles, <a href="./demo.html">try the guided signing demo</a>. Make a key pair, publish the public key in a simulated domain, and check a document you wrote yourself.</p>
+          <p>Open the lab&rsquo;s <a href="./#demo">one-byte experiment</a>. Select <strong>Offline draft example</strong>, verify the original, change one byte, and verify again. The original matches a bundled test key; the edit is <strong>Invalid</strong>. Neither check claims live authorization for a domain.</p>
+          <p>Have a signed file? <a href="./users.html">Follow the verification guide</a> or <a href="./#files">check your file and sidecar</a> now. To sign your own timetable, start with the <a href="./publishers.html">publisher installation guide</a>. The <a href="./faq.html#publishing">publisher FAQ</a> covers replacing a key.</p>
+        </section>
+      </article>
+    </div>
+  </main>
+  <footer class="wrap footer">
+    <p>Based on <cite>draft-lavista-sdpp-04</cite>, an individual proposal, not an IETF standard.</p>
+    <div><a href="#top">Back to top</a><a href="./#tools">Lab tools</a><a href="./#guide">Result guide</a></div>
+  </footer>
+</body>
+</html>

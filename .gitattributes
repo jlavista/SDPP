@@ -1,0 +1,4 @@
+* text=auto
+examples/*.txt -text
+public/drafts/*.md -text
+*.sdpp -text

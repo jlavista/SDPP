@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="Install the SDPP command-line tool, publish your domain's key, and sign a file for readers to verify.">
+  <title>Publishers | Simple Domain Provenance Protocol</title>
+  <link rel="icon" href="/favicon.ico" sizes="32x32">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="./web/style.css">
+</head>
+<body>
+  <a class="skip" href="#top">Skip to content</a>
+  <header class="mast">
+    <div class="wrap mast-inner">
+      <a class="brand" href="./"><img class="brand-mark" src="/brand/sdpp-mark.svg" alt="" width="44" height="44"><img class="brand-word" src="/brand/sdpp-wordmark.svg" alt="SDPP" width="89" height="20"><span class="brand-name">Simple Domain Provenance Protocol</span></a>
+      <nav aria-label="Main">
+        <a href="./demo.html">Guided demo</a>
+        <a href="./basics.html">SDPP Basics</a><a href="./faq.html">FAQ</a>
+        <a href="./publishers.html" aria-current="page">Publishers</a><a href="./users.html">Users</a>
+        <a href="./developers.html">Developers</a><a href="./specifications.html">Specifications</a>
+      </nav>
+      <a class="launch" href="./#files">Verify a file <span aria-hidden="true">&searr;</span></a>
+    </div>
+  </header>
+  <main class="wrap" id="top" tabindex="-1">
+    <header class="intro">
+      <div>
+        <p class="kicker">For publishers</p>
+        <h1>Publish a signed file</h1>
+        <p class="lede">Give readers a way to check a copy of your file, even after someone forwards it. Sign on a device you control; your web server only needs to serve static files.</p>
+      </div>
+    </header>
+    <div class="primer">
+      <nav class="primer-index" aria-labelledby="contents-title">
+        <h2 id="contents-title">On this page</h2>
+        <ol>
+          <li><a href="#install">Install the signer</a></li>
+          <li><a href="#key">Generate a dedicated key</a></li>
+          <li><a href="#publish-key">Publish the public key</a></li>
+          <li><a href="#sign">Sign and distribute the file</a></li>
+          <li><a href="#timestamp">Add an optional timestamp</a></li>
+          <li><a href="#verify">Check what readers will see</a></li>
+        </ol>
+      </nav>
+      <article class="primer-copy" aria-label="Publisher instructions">
+        <section>
+          <h2 id="install" tabindex="-1">Install the signer</h2>
+          <p>You need Python 3.11 or newer, permission to edit your domain&rsquo;s DNS, and, if its delegation is unsigned, control of a path on its HTTPS site. You do not need a particular registrar or web host.</p>
+          <p><a href="./downloads/sdpp-cli.tar" download>Download the Python CLI source archive</a>. In the folder containing <code>sdpp-cli.tar</code>, create a virtual environment:</p>
+          <pre><code>python -m venv .venv</code></pre>
+          <p>Activate it with <code>. .venv/bin/activate</code> on macOS or Linux, or <code>.\.venv\Scripts\Activate.ps1</code> in Windows PowerShell. Then install the local archive and check that the command is available:</p>
+          <pre><code>python -m pip install sdpp-cli.tar
+sdpp --help</code></pre>
+          <p>If you already have the full demo source, install from its root with <code>python -m pip install ./python</code> instead. Install the dependencies before taking the signer offline.</p>
+        </section>
+        <section>
+          <h2 id="key" tabindex="-1">Generate a dedicated key</h2>
+          <p>We&rsquo;ll sign the <code>sailings.csv</code> timetable from <a href="./basics.html">SDPP Basics</a>. Replace <code>ferry.example.org</code> with a domain you control. The <em>selector</em>, <code>routes</code>, names this key so it can sign more than one timetable.</p>
+          <p>With the environment still active, change to a private, non-synced directory on your offline signing device, outside the website and source tree. Run:</p>
+          <pre><code>sdpp keygen --domain ferry.example.org --selector routes --key routes.pem --https-out routes.txt</code></pre>
+          <p>Choose a passphrase when prompted. <strong>Keep <code>routes.pem</code> private.</strong> It is an encrypted signing key, not a file to upload. The command prints a public DNS record and writes the public key alone to <code>routes.txt</code>. If DNSSEC authenticates your TXT record, you can omit <code>--https-out routes.txt</code>.</p>
+        </section>
+        <section>
+          <h2 id="publish-key" tabindex="-1">Publish the public key</h2>
+          <p><strong>Always publish the TXT record.</strong> For this example the full record name is <code>routes._sdpp.ferry.example.org</code>. If your DNS form appends <code>example.org</code>, enter <code>routes._sdpp.ferry</code> as the name. For the value, copy the text inside the quotes printed by <code>keygen</code>, including <code>v=SDPP1; k=ed25519; p=</code> and the complete key. Publish one SDPP TXT record for this selector.</p>
+          <dl>
+            <dt>DNSSEC-authenticated TXT</dt><dd>The key in the signature must match the authenticated TXT key. No publisher HTTPS file is needed.</dd>
+            <dt>Confirmed unsigned delegation</dt><dd>Also serve the generated <code>routes.txt</code> at <code>https://ferry.example.org/.well-known/sdpp/routes.txt</code> on the exact signing domain. Return HTTP 200, <code>Content-Type: text/plain</code>, no redirect, and allow browser reads (for example, <code>Access-Control-Allow-Origin: *</code>). The body is the bare padded Base64 key, not the TXT record. The signature, TXT and HTTPS keys must all match.</dd>
+          </dl>
+          <p>A broken DNSSEC chain is not an unsigned delegation. Fix a validation failure rather than trying to override it with the HTTPS file.</p>
+        </section>
+        <section>
+          <h2 id="sign" tabindex="-1">Sign and distribute the file</h2>
+          <p>Place the final, reviewed <code>sailings.csv</code> in the signing directory. After the last edit or export, sign those exact bytes:</p>
+          <pre><code>sdpp sign sailings.csv --domain ferry.example.org --selector routes --key routes.pem</code></pre>
+          <p>The signer leaves the timetable unchanged and writes <code>sailings.csv.sdpp</code>, its detached signature. Distribute those two files together, or add a timestamp first. Do not copy the private key to the download server. If you publish a new edition, sign the new bytes rather than reusing the old sidecar.</p>
+        </section>
+        <section>
+          <h2 id="timestamp" tabindex="-1">Add an optional timestamp</h2>
+          <p>To give readers independent evidence that the signature already existed, request a timestamp <em>after</em> signing. No private key or document is needed. First create the binary request:</p>
+          <pre><code>sdpp timestamp-request sailings.csv.sdpp --out stamp.tsq</code></pre>
+          <p>Send only <code>stamp.tsq</code> to the HTTPS endpoint of a timestamp authority (TSA) you choose. It contains a hash of the signature and a fresh nonce. For example, on a connected device replace the example URL below with the TSA&rsquo;s actual endpoint. On Windows use <code>curl.exe</code>.</p>
+          <pre><code>curl --fail -H "Content-Type: application/timestamp-query" --data-binary "@stamp.tsq" --output stamp.tsr https://tsa.example/timestamp</code></pre>
+          <p>Obtain the TSA&rsquo;s trusted root certificate independently. Match and validate the response, then write a new sidecar:</p>
+          <pre><code>sdpp timestamp-attach sailings.csv.sdpp --request stamp.tsq --response stamp.tsr --tsa-ca tsa-roots.pem --out stamped.sdpp</code></pre>
+          <p>Distribute the timetable and <code>stamped.sdpp</code> (name the distributed sidecar <code>sailings.csv.sdpp</code>). The token is inside the signature record, not a third file. The request and response are not needed by readers. For a multi-signature sidecar, select the same line with <code>--record N</code> in both commands. The complete line, including all tokens, must fit in 32,768 bytes.</p>
+        </section>
+        <section>
+          <h2 id="verify" tabindex="-1">Check what readers will see</h2>
+          <p>On a connected device, download both published files and <a href="./#files">open the browser verifier</a>, or run:</p>
+          <pre><code>sdpp verify sailings.csv --sidecar sailings.csv.sdpp --resolver cloudflare</code></pre>
+          <p>Look for your exact domain and selector with <strong>Verified (DNSSEC)</strong> or <strong>Verified (DNS + HTTPS)</strong>. An offline example cannot confirm that your publication works. Share the <a href="./users.html">reader&rsquo;s guide</a> with recipients. When it&rsquo;s time to change keys, see the <a href="./faq.html#publishing">rotation and revocation FAQ</a>.</p>
+        </section>
+      </article>
+    </div>
+  </main>
+  <footer class="wrap footer">
+    <p>Reference implementation for an individual proposal, not an IETF standard.</p>
+    <div><a href="#top">Back to top</a><a href="./#tools">Lab tools</a><a href="./#guide">Result guide</a></div>
+  </footer>
+</body>
+</html>

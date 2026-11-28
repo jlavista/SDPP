@@ -1,0 +1,104 @@
+import { AUTHENTIC_DATA, decode, DNSSEC_OK, encode, RECURSION_DESIRED, type Packet } from '@leichtgewicht/dns-packet';
+import { base64, DiscoveryError, octets, type Answer, type Resolver } from './core';
+import { fetchBytes } from './network';
+import { authenticatedOptOut } from './optout';
+
+export const endpoints = {
+  Cloudflare: 'https://cloudflare-dns.com/dns-query',
+  Google: 'https://dns.google/dns-query',
+  Quad9: 'https://dns.quad9.net/dns-query',
+} as const;
+export type Provider = keyof typeof endpoints;
+const maxBytes = 65535;
+
+type Query = (owner: string, type: 'TXT' | 'DS' | 'SOA' | 'DNSKEY') => Promise<Packet>;
+
+function readResponse(owner: string, type: string, bytes: Uint8Array): Packet {
+  if (bytes.length < 12 || bytes.length > maxBytes) throw new DiscoveryError('Invalid DNS message size');
+  const header = new DataView(bytes.buffer, bytes.byteOffset, 12);
+  if (header.getUint16(4) !== 1 || header.getUint16(6) + header.getUint16(8) + header.getUint16(10) > 256) {
+    throw new DiscoveryError('Unexpected DNS section counts');
+  }
+  let msg;
+  try { msg = decode(bytes); } catch { throw new DiscoveryError('Malformed DNS message'); }
+  if (!('bytes' in decode) || decode.bytes !== bytes.length) throw new DiscoveryError('Invalid DNS message framing');
+  const question = msg.questions?.[0];
+  if (msg.id !== 0 || msg.type !== 'response' || msg.opcode !== 'QUERY' || msg.rcode !== 'NOERROR' ||
+      !msg.flag_ra || msg.flag_tc || msg.flag_cd || question?.class !== 'IN' || question.type !== type ||
+      question.name.toLowerCase() !== owner) throw new DiscoveryError(`Unusable DNS response (${msg.rcode})`);
+  for (const rr of msg.additionals ?? []) {
+    if (rr.type !== 'OPT') continue;
+    // dns-packet decodes EDNS into options/extendedRcode, not the generic RR data field.
+    if (!('extendedRcode' in rr) || rr.extendedRcode !== 0 || !('options' in rr) ||
+        !Array.isArray(rr.options) || rr.options.some(opt => opt?.code === 15 || opt?.type === 'OPTION_15')) {
+      throw new DiscoveryError('Resolver reported an extended DNS error');
+    }
+  }
+  return msg;
+}
+
+function readTxt(owner: string, msg: Packet): Answer {
+  let name = owner;
+  const seen = new Set<string>();
+  for (let i = 0; i <= 8; i++) {
+    if (seen.has(name)) throw new DiscoveryError('DNS alias loop');
+    seen.add(name);
+    const rrset = (msg.answers ?? []).filter(rr => rr.name.toLowerCase() === name && rr.class === 'IN');
+    const aliases = rrset.filter(rr => rr.type === 'CNAME').map(rr => rr.data);
+    const txt = rrset.flatMap(rr => {
+      if (rr.type !== 'TXT') return [];
+      const chunks = Array.isArray(rr.data) ? rr.data : [rr.data];
+      return [chunks.map(part => typeof part === 'string' ? part : octets(part)).join('')];
+    });
+    if (!aliases.length) return { txt, state: msg.flag_ad ? 'secure' : 'indeterminate' };
+    if (!msg.flag_ad) throw new DiscoveryError('Cannot establish DNSSEC status of the alias chain');
+    if (aliases.length !== 1 || txt.length || typeof aliases[0] !== 'string') throw new DiscoveryError('Ambiguous DNS alias');
+    name = aliases[0].toLowerCase();
+  }
+  throw new DiscoveryError('DNS alias limit reached');
+}
+
+function soa(packet: Packet, section: 'answers' | 'authorities') {
+  const rows = (packet[section] ?? []).filter(r => r.type === 'SOA' && r.class === 'IN');
+  return rows.length === 1 ? rows[0].name.toLowerCase() : undefined;
+}
+
+async function unsignedDelegation(owner: string, query: Query): Promise<boolean> {
+  const enclosing = await query(owner, 'SOA');
+  if (enclosing.flag_ad || (enclosing.answers ?? []).some(r => r.type !== 'SOA' && r.type !== 'RRSIG')) return false;
+  let zone = soa(enclosing, 'answers') ?? soa(enclosing, 'authorities');
+  if (!zone || (owner !== zone && !owner.endsWith('.' + zone))) return false;
+  for (let depth = 0; zone !== '.' && depth < 8; depth++) {
+    const denial = await query(zone, 'DS');
+    if (denial.answers?.length) return false;
+    const parent = soa(denial, 'authorities');
+    if (!parent || (parent !== '.' && !zone.endsWith('.' + parent))) return false;
+    if (denial.flag_ad || denial.authorities?.some(rr => rr.type === 'NSEC3')) {
+      const cut = await query(zone, 'SOA');
+      if (cut.flag_ad || soa(cut, 'answers') !== zone) return false;
+      return !!denial.flag_ad || authenticatedOptOut(denial, zone, parent, await query(parent, 'DNSKEY'));
+    }
+    zone = parent;
+  }
+  return false;
+}
+
+export function liveResolver(provider: Provider): Resolver {
+  return async owner => {
+    const signal = AbortSignal.timeout(10000);
+    const query: Query = async (name, type) => {
+      // The codec models OPT as generic RR data; the wire DO bit is in `flags`.
+      const opt = { type: 'OPT' as const, name: '.', flags: DNSSEC_OK, udpPayloadSize: 1232, data: [] };
+      const bytes = encode({ id: 0, type: 'query', flags: RECURSION_DESIRED | AUTHENTIC_DATA,
+        questions: [{ name, type, class: 'IN' }], additionals: [opt] });
+      const url = new URL(endpoints[provider]);
+      url.searchParams.set('dns', base64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''));
+      return readResponse(name, type, await fetchBytes(url, 'application/dns-message', maxBytes, signal));
+    };
+    const answer = readTxt(owner, await query(owner, 'TXT'));
+    if (answer.state !== 'secure' && answer.txt.some(v => v.startsWith('v=SDPP1;')) && await unsignedDelegation(owner, query)) {
+      return { txt: answer.txt, state: 'insecure' };
+    }
+    return answer;
+  };
+}

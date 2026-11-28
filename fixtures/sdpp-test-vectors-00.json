@@ -1,0 +1,146 @@
+{
+  "protocol": "Simple Domain Provenance Protocol (SDPP) v1",
+  "description": "Synthetic cryptographic tests; no real DNS authorization. All signatures in the negative set must be rejected by an SDPP verifier, even when a general-purpose Ed25519 verifier accepts them.",
+  "positive": {
+    "note": "Test only; fixed private seed and synthetic DNS record. Not real domain authorization.",
+    "seed_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "public_key_base64": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=",
+    "dns_owner": "key1._sdpp.example.org.",
+    "dns_txt": "v=SDPP1; k=ed25519; p=A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=",
+    "content_hex": "48656c6c6f2c2053445050210a",
+    "content_hash_base64": "PTA4+bzbiQCv1HywSqgCK/3NM4PeM3JY5fagoCe1elU=",
+    "https_url": "https://example.org/.well-known/sdpp/key1.txt",
+    "https_body": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=\n",
+    "signature_input_hex": "534450503100646574616368656400763d313b20613d656432353531392d7368613235363b20643d6578616d706c652e6f72673b20733d6b6579313b20703d41364548762f504f454c3464634e3059353076416d57666b316a436270513166486479475a424a564d62673d3b20743d313739353238343030303b2062683d505441342b627a626951437631487977537167434b2f334e4d3450654d334a59356661676f436531656c553d3b20623d",
+    "signature_input_hash_hex": "602a8730b673201386a11754699a58b2f28858122961665d086fa5da8c25e258",
+    "signature_base64": "2mUzQCUqhntB9FjYRbt4AETPxUaCcbiX4irSIt2be9Hw9Jd6xpYcqqYMlWoHfSMEHTVLFi3D576P6/cMqg0fAw==",
+    "record": "v=1; a=ed25519-sha256; d=example.org; s=key1; p=A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=; t=1795284000; bh=PTA4+bzbiQCv1HywSqgCK/3NM4PeM3JY5fagoCe1elU=; b=2mUzQCUqhntB9FjYRbt4AETPxUaCcbiX4irSIt2be9Hw9Jd6xpYcqqYMlWoHfSMEHTVLFi3D576P6/cMqg0fAw=="
+  },
+  "strict_ed25519_negative_tests": [
+    {
+      "id": "identity-point-public-key",
+      "message_hex": "ac84b406fa7bce22e3d9257c639f64c325fc807a3dbd9970b9456ea266f13837",
+      "public_key_base64": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "signature_base64": "WGZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+      "expected_sdpp_result": "reject",
+      "reason": "A encodes the identity, a point of order 1; a permissive library may accept R=B and S=1 with no signer secret.",
+      "cryptography_46_verification_result": "accept"
+    },
+    {
+      "id": "order-2-public-key",
+      "message_hex": "ac84b406fa7bce22e3d9257c639f64c325fc807a3dbd9970b9456ea266f13837",
+      "public_key_base64": "7P///////////////////////////////////////38=",
+      "signature_base64": "WGZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmYBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+      "expected_sdpp_result": "reject",
+      "reason": "A has order 2; the synthetic message has an even Ed25519 challenge, allowing the same forgery to pass a permissive verifier.",
+      "cryptography_46_verification_result": "accept"
+    },
+    {
+      "id": "small-order-R-with-valid-equation",
+      "message_hex": "ac84b406fa7bce22e3d9257c639f64c325fc807a3dbd9970b9456ea266f13837",
+      "public_key_base64": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=",
+      "signature_base64": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADp12gsYs4x3e2i/dgKBvh2beqwhH9VqZ4M/ZZMfXTPCQ==",
+      "expected_sdpp_result": "reject",
+      "reason": "The signature point R is the canonical identity. SDPP rejects it even when the cofactorless equation holds."
+    },
+    {
+      "id": "noncanonical-S-plus-L",
+      "message_hex": "ac84b406fa7bce22e3d9257c639f64c325fc807a3dbd9970b9456ea266f13837",
+      "public_key_base64": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=",
+      "signature_base64": "0Qq9cqP4AzMWYqJeXGxEhLZDK6ZPh98LloUljmDDjmTnruE9JO6LAS+clTRfi6J170+h9Y7XkfAq9VZ8q9QSGA==",
+      "expected_sdpp_result": "reject",
+      "reason": "Scalar S is >= group order L despite being a 32-byte field.",
+      "cryptography_46_verification_result": "reject"
+    },
+    {
+      "id": "noncanonical-R-encoding",
+      "message_hex": "ac84b406fa7bce22e3d9257c639f64c325fc807a3dbd9970b9456ea266f13837",
+      "public_key_base64": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=",
+      "signature_base64": "7f///////////////////////////////////////3/62uvgCYt5qVj/nZGAkcNg70+h9Y7XkfAq9VZ8q9QSCA==",
+      "expected_sdpp_result": "reject",
+      "reason": "Encoded y coordinate of R is p and is not canonical.",
+      "cryptography_46_verification_result": "reject"
+    },
+    {
+      "id": "noncanonical-public-key-encoding",
+      "message_hex": "ac84b406fa7bce22e3d9257c639f64c325fc807a3dbd9970b9456ea266f13837",
+      "public_key_base64": "7f///////////////////////////////////////38=",
+      "signature_base64": "0Qq9cqP4AzMWYqJeXGxEhLZDK6ZPh98LloUljmDDjmT62uvgCYt5qVj/nZGAkcNg70+h9Y7XkfAq9VZ8q9QSCA==",
+      "expected_sdpp_result": "reject",
+      "reason": "Encoded y coordinate of public key is p and is not canonical.",
+      "cryptography_46_verification_result": "reject"
+    },
+    {
+      "id": "truncated-signature",
+      "message_hex": "ac84b406fa7bce22e3d9257c639f64c325fc807a3dbd9970b9456ea266f13837",
+      "public_key_base64": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=",
+      "signature_base64": "0Qq9cqP4AzMWYqJeXGxEhLZDK6ZPh98LloUljmDDjmT62uvgCYt5qVj/nZGAkcNg70+h9Y7XkfAq9VZ8q9QS",
+      "expected_sdpp_result": "reject",
+      "reason": "Signature is 63 octets rather than 64.",
+      "cryptography_46_verification_result": "reject"
+    },
+    {
+      "id": "truncated-public-key",
+      "message_hex": "ac84b406fa7bce22e3d9257c639f64c325fc807a3dbd9970b9456ea266f13837",
+      "public_key_base64": "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMQ==",
+      "signature_base64": "0Qq9cqP4AzMWYqJeXGxEhLZDK6ZPh98LloUljmDDjmT62uvgCYt5qVj/nZGAkcNg70+h9Y7XkfAq9VZ8q9QSCA==",
+      "expected_sdpp_result": "reject",
+      "reason": "Public key is 31 octets rather than 32.",
+      "cryptography_46_verification_result": "reject"
+    }
+  ],
+  "additional_protocol_negative_tests": [
+    {
+      "id": "modified-protected-content",
+      "expected": "Invalid; no DNS lookup"
+    },
+    {
+      "id": "modified-timestamp-domain-or-selector",
+      "expected": "Invalid signature"
+    },
+    {
+      "id": "detached-record-checked-as-pdf",
+      "expected": "Invalid signature"
+    },
+    {
+      "id": "noncanonical-base64",
+      "expected": "Invalid record"
+    },
+    {
+      "id": "missing-public-key",
+      "expected": "Unable to verify"
+    },
+    {
+      "id": "explicit-empty-key-with-or-without-trusted-timestamp",
+      "expected": "Revoked; no publisher HTTPS lookup"
+    },
+    {
+      "id": "untrusted-timestamp",
+      "expected": "No trusted time; unchanged signature and authorization result"
+    },
+    {
+      "id": "dnssec-bogus",
+      "expected": "Unable to verify; no insecure fallback"
+    },
+    {
+      "id": "well-framed-unsupported-version",
+      "expected": "Unable to verify"
+    },
+    {
+      "id": "malformed-sdpp-block",
+      "expected": "Invalid binding, not unsigned"
+    }
+  ],
+  "version_envelopes": [
+    {"record": "v=2", "expected": "Unable to verify"},
+    {"record": "v=9999; future syntax", "expected": "Unable to verify"},
+    {"record": "v=0; future", "expected": "Invalid"},
+    {"record": "v=02; future", "expected": "Invalid"},
+    {"record": "v=10000; future", "expected": "Invalid"},
+    {"record": "v=2;", "expected": "Invalid"},
+    {"record": "v=2; ", "expected": "Invalid"},
+    {"record": "v=2;future", "expected": "Invalid"},
+    {"record": "v=1", "expected": "Invalid"}
+  ],
+  "caveat": "Key and signature validation must also reject non-small-order invalid curve encodings; examples are illustrative, not exhaustive."
+}

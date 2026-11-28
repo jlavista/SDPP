@@ -1,0 +1,302 @@
+import { test, expect, type Page } from '@playwright/test';
+import { AUTHENTIC_DATA, decode, encode, RECURSION_AVAILABLE, type Packet, type SoaAnswer } from '@leichtgewicht/dns-packet';
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import vectors from '../fixtures/sdpp-test-vectors-00.json' with { type: 'json' };
+import stamped from '../fixtures/sdpp-timestamp-example-00.json' with { type: 'json' };
+
+const p = vectors.positive;
+const content = Buffer.from(p.content_hex, 'hex');
+async function selectFiles(page: Page, data = content, text?: string) {
+  await page.getByLabel('Content file', { exact: true }).setInputFiles({ name: 'file.txt', mimeType: 'application/octet-stream', buffer: data });
+  if (text !== undefined) await page.getByLabel('Detached signature').setInputFiles({
+    name: 'file.txt.sdpp', mimeType: 'application/octet-stream', buffer: Buffer.from(text),
+  });
+}
+const outcome = (page: Page) => page.locator('#file-result');
+const clickVerify = (page: Page) => page.getByRole('button', { name: 'Verify selected file' }).click();
+
+test('inline tokens give an independent time only with a trusted TSA, never domain authorization', async ({ page }) => {
+  const earlier: typeof stamped = JSON.parse(execFileSync('python', ['-c',
+    'import json; from timestamp_fixture import public_example, GEN_TIME; print(json.dumps(public_example(GEN_TIME-30)))'],
+    { encoding: 'utf8', env: { ...process.env, PYTHONPATH: resolve('python', 'tests') } }));
+  let txt = p.dns_txt;
+  await page.route(/^https:\/\//, async route => {
+    const url = new URL(route.request().url());
+    expect(url.origin + url.pathname).toBe('https://dns.google/dns-query');
+    const q = decode(Buffer.from(url.searchParams.get('dns')!, 'base64'));
+    expect(q.questions?.[0]).toMatchObject({ name: 'key1._sdpp.example.org', type: 'TXT' });
+    await route.fulfill({ contentType: 'application/dns-message', headers: { 'Access-Control-Allow-Origin': '*' },
+      body: Buffer.from(encode({ id: q.id, type: 'response', questions: q.questions, flags: AUTHENTIC_DATA | RECURSION_AVAILABLE,
+        answers: [{ name: q.questions![0].name, type: 'TXT', class: 'IN', data: [txt] }] })) });
+  });
+  await page.goto('./');
+  await page.locator('#sample').selectOption('stamped');
+  await page.click('#demo-verify');
+  await expect(page.locator('#demo-result')).toContainText('Signature existed by 2026-11-21T18:01:00');
+  await page.locator('#provider').selectOption('Google');
+  const line = `${p.record}; tst=${stamped.token_base64}`;
+  await selectFiles(page, content, line + '\n');
+  await clickVerify(page);
+  await expect(outcome(page)).toContainText('Verified (DNSSEC)');
+  await expect(outcome(page)).toContainText('Timestamp present, not checked');
+  const root = (pem: string) => page.locator('#tsa-ca').setInputFiles({ name: 'roots.pem', mimeType: 'text/plain', buffer: Buffer.from(pem) });
+  await root(earlier.tsa_root_pem);
+  await clickVerify(page);
+  await expect(outcome(page)).toContainText('No trusted timestamp');
+  await root(stamped.tsa_root_pem + earlier.tsa_root_pem);
+  await selectFiles(page, content, `${line}; tst=!; tst=${earlier.token_base64}\n`);
+  await clickVerify(page);
+  await expect(outcome(page)).toContainText('Signature existed by 2026-11-21T18:00:30');
+  txt = 'v=SDPP1; k=ed25519; p=';
+  await clickVerify(page);
+  await expect(outcome(page).locator('strong')).toHaveText('Revoked');
+  await expect(outcome(page)).toContainText('Signature existed by 2026-11-21T18:00:30');
+  await selectFiles(page, Buffer.from('edited'), line + '\n');
+  await clickVerify(page);
+  await expect(outcome(page)).toContainText('Content digest mismatch');
+  await expect(outcome(page)).not.toContainText('Signature existed by');
+  await expect(outcome(page)).toContainText('0 DNS key lookup(s); 0 publisher HTTPS lookup(s)');
+});
+
+test('guided verification, tampering, downloads, and vectors stay offline', async ({ page }) => {
+  const outbound: string[] = [];
+  page.on('request', req => { if (req.url().startsWith('https:')) outbound.push(req.url()); });
+  await page.goto('./');
+  await page.locator('#sample').selectOption('fixture');
+  const result = page.locator('#demo-result');
+  await page.getByRole('button', { name: 'Verify example' }).click();
+  await expect(result).toContainText('Signature matches the test key');
+  await expect(result).not.toContainText('Verified (DNS');
+  await page.getByRole('button', { name: 'Change one byte' }).click();
+  await expect(result).toBeEmpty();
+  await expect(page.locator('#sample-state')).toHaveText('One byte changed');
+  await expect(page.locator('#sample-bytes mark')).toHaveText('I');
+  await page.getByRole('button', { name: 'Verify example' }).click();
+  await expect(result).toContainText('Invalid');
+  await expect(result).toContainText('0 fixture lookup(s); 0 network lookups');
+  await page.getByRole('button', { name: 'Restore original' }).click();
+  await expect(page.locator('#sample-state')).toHaveText('Original bytes');
+  await expect(page.locator('#sample-bytes')).toHaveText('Hello, SDPP!');
+  const download = page.waitForEvent('download');
+  await page.getByRole('link', { name: '.sdpp signature' }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe('hello-sdpp.txt.sdpp');
+  const stream = await file.createReadStream(), chunks = [];
+  for await (const chunk of stream!) chunks.push(chunk);
+  expect(Buffer.concat(chunks).toString()).toBe(p.record + '\n');
+  await page.getByRole('button', { name: 'Run offline checks' }).click();
+  await expect(page.locator('#vector-result')).toContainText(/(\d+)\/\1 offline checks passed/);
+  await expect(page.locator('#vector-result')).toContainText('unsigned-wrong-https-key: expected Unable to verify; got Unable to verify');
+  expect(outbound).toEqual([]);
+});
+
+test('the mobile tool index jumps directly to the file verifier', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.goto('./');
+  await page.getByRole('navigation', { name: 'Jump to a tool' }).getByRole('link', { name: /Your file/ }).click();
+  await expect(page).toHaveURL(/#files$/);
+  await expect(page.getByRole('heading', { name: 'Verify your file' })).toBeInViewport();
+  await expect(page.getByLabel('Content file', { exact: true })).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+});
+
+test.describe('Reading guides without JavaScript', () => {
+  test.use({ javaScriptEnabled: false, viewport: { width: 320, height: 700 } });
+
+  test('SDPP Basics connects the lab, the publisher FAQ, and the one-byte experiment', async ({ page }) => {
+    const mainNav = page.getByRole('navigation', { name: 'Main', exact: true });
+    await page.goto('./');
+    await mainNav.getByRole('link', { name: 'SDPP Basics' }).click();
+    await expect(page.getByRole('heading', { name: 'SDPP Basics', level: 1 })).toBeVisible();
+    await page.getByRole('navigation', { name: 'On this page' }).getByRole('link', { name: 'Try it yourself' }).click();
+    await expect(page.getByRole('heading', { name: 'Try it yourself' })).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    await page.getByRole('link', { name: 'publisher FAQ' }).click();
+    await expect(page.getByRole('heading', { name: 'Publishing', exact: true })).toBeInViewport();
+    await mainNav.getByRole('link', { name: 'SDPP Basics' }).click();
+    await page.getByRole('link', { name: 'one-byte experiment' }).click();
+    await expect(page.getByRole('heading', { name: 'Change one byte' })).toBeInViewport();
+  });
+
+  test('a reader can find a topic, expand an answer, and return to the verifier', async ({ page }) => {
+    await page.goto('./');
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'FAQ' }).click();
+    await expect(page).toHaveURL(/\/faq\.html$/);
+    await expect(page.getByRole('heading', { name: 'Frequently asked questions' })).toBeVisible();
+    await page.getByRole('navigation', { name: 'FAQ topics' }).getByRole('link', { name: /Checking a file/ }).click();
+    await expect(page.getByRole('heading', { name: 'Checking a file' })).toBeInViewport();
+    await page.getByText('What do I do with a .sdpp file?', { exact: true }).press('Enter');
+    const verifier = page.getByRole('link', { name: 'file verifier', exact: true });
+    await expect(verifier).toBeVisible();
+    await verifier.click();
+    await expect(page).toHaveURL(/\/#files$/);
+    await expect(page.getByRole('heading', { name: 'Verify your file' })).toBeInViewport();
+  });
+
+  test('readers can navigate the six sections and follow the instructions into the lab', async ({ page }) => {
+    const nav = page.getByRole('navigation', { name: 'Main', exact: true });
+    await page.goto('./');
+    for (const [section, title] of [
+      ['Publishers', 'Publish a signed file'], ['Users', 'Verify a file you received'],
+      ['Developers', 'Build an SDPP verifier'], ['Specifications', 'Specifications'],
+      ['SDPP Basics', 'SDPP Basics'], ['FAQ', 'Frequently asked questions'],
+    ]) {
+      await nav.getByRole('link', { name: section, exact: true }).click();
+      await expect(nav.locator('a[aria-current="page"]')).toHaveText(section);
+      await expect(page.getByRole('heading', { name: title, level: 1 })).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    }
+    await nav.getByRole('link', { name: 'Users' }).click();
+    await page.getByRole('link', { name: 'install the Python CLI' }).click();
+    await expect(page.getByRole('heading', { name: 'Install the signer' })).toBeInViewport();
+    const archive = page.getByRole('link', { name: 'Download the Python CLI source archive' });
+    const pending = page.waitForEvent('download');
+    await archive.click();
+    const download = await pending;
+    expect(download.suggestedFilename()).toBe('sdpp-cli.tar');
+    const downloaded = await download.path();
+    expect(downloaded && readFileSync(downloaded).equals(readFileSync('public/downloads/sdpp-cli.tar'))).toBe(true);
+    await nav.getByRole('link', { name: 'Users' }).click();
+    await page.getByRole('link', { name: 'Open the file verifier' }).click();
+    await expect(page.getByLabel('Content file', { exact: true })).toBeInViewport();
+  });
+
+  test('developers reach the draft text and download the same sources and vectors the site uses', async ({ page }) => {
+    async function checkDownload(name: string, file: string) {
+      const link = page.getByRole('link', { name, exact: true });
+      const url = new URL((await link.getAttribute('href'))!, page.url());
+      const response = await page.request.get(url.href);
+      expect(response.ok(), name).toBe(true);
+      expect((await response.body()).equals(readFileSync(file)), name).toBe(true);
+    }
+    await page.goto('./developers.html');
+    await checkDownload('Cryptographic test vectors (JSON)', 'fixtures/sdpp-test-vectors-00.json');
+    await checkDownload('DNS and HTTPS assurance cases (JSON)', 'fixtures/sdpp-dns-assurance-cases-00.json');
+    await checkDownload('web/core.ts', 'web/core.ts');
+    await page.getByRole('link', { name: 'canonical signing input' }).click();
+    await expect(page.getByRole('heading', { name: 'Signing Input and Protected Content' })).toBeInViewport();
+    await expect(page.getByRole('heading', { name: 'Reference Positive Test Vector' })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    await checkDownload('Download the core draft (IETF Markdown)', 'public/drafts/draft-lavista-sdpp-04.md');
+    await checkDownload('Download the PDF-binding draft (IETF Markdown)', 'public/drafts/draft-lavista-sdpp-pdf-00.md');
+    await page.getByText('Read the full experimental PDF proposal', { exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'PDF Comment Block Grammar' })).toBeVisible();
+  });
+});
+
+test('preflight failures never invoke a resolver; malformed is not unsigned', async ({ page }) => {
+  const calls: string[] = [];
+  await page.route(/^https:\/\//, route => { calls.push(route.request().url()); return route.abort(); });
+  await page.goto('./');
+  await selectFiles(page);
+  await clickVerify(page);
+  await expect(outcome(page)).toContainText('Unsigned');
+  for (const [bytes, sidecar, expected] of [
+    [content, '', 'Invalid detached framing'],
+    [content, p.record + '\r\n', 'Invalid detached framing'],
+    [Buffer.from('different'), p.record + '\n', 'Content digest mismatch'],
+    [content, 'v=2; a=unknown\n', 'Unsupported SDPP version'],
+    [content, p.record.replace('ed25519-sha256', 'future-alg') + '\n', 'Malformed SDPP record'],
+    [content, p.record.replace('example.org', 'xn--a.org') + '\n', 'Invalid IDNA domain'],
+    [content, p.record.replace(`; p=${p.public_key_base64}`, '') + '\n', 'Malformed SDPP record'],
+    [content, p.record.replace('1795284000', '1795284001') + '\n', 'Signature does not match the enclosed key'],
+    [content, ('v=2; ').padEnd(32768, 'x') + '\n', 'Unsupported SDPP version'],
+    [content, ('v=2; ').padEnd(32769, 'x') + '\n', 'Invalid detached framing'],
+    [content, p.record + '; tst=!; b=extra\n', 'Malformed SDPP record'],
+  ] as const) {
+    await selectFiles(page, bytes, sidecar);
+    await clickVerify(page);
+    await expect(outcome(page)).toContainText(expected);
+    await expect(outcome(page)).toContainText('0 DNS key lookup(s); 0 publisher HTTPS lookup(s)');
+  }
+  expect(calls).toEqual([]);
+});
+
+test('live wire paths: authenticated TXT or proven unsigned delegation with one publisher confirmation', async ({ page, browserName }) => {
+  const sample: { content: string; record: string; txt: string; body: string; proofs: Record<string, [string, string]> } =
+    JSON.parse(execFileSync('python', [resolve('python', 'tests', 'wire_fixture.py')],
+      { encoding: 'utf8', env: { ...process.env, PYTHONPATH: resolve('python') } }));
+  const requests: string[] = [];
+  let mode = 'secure';
+  const soa = (name: string): SoaAnswer => ({ name, type: 'SOA', class: 'IN',
+    data: { mname: 'ns.example.org', rname: 'hostmaster.example.org', serial: 1 } });
+  await page.route(/^https:\/\//, async route => {
+    const request = route.request(), url = new URL(request.url());
+    expect(request.method()).toBe('GET');
+    expect(request.postData()).toBeNull();
+    expect(request.headers().referer).toBeUndefined();
+    expect(request.headers().cookie).toBeUndefined();
+    if (url.href === p.https_url) {
+      requests.push('publisher');
+      if (mode === 'https-error') return route.abort();
+      if (mode === 'redirect') return route.fulfill({ status: 302, headers: { Location: 'https://other.example/key', 'Access-Control-Allow-Origin': '*' } });
+      return route.fulfill({ status: mode === 'missing-https' ? 404 : 200, contentType: mode === 'wrong-type' ? 'text/html' : 'text/plain',
+        headers: { 'Access-Control-Allow-Origin': '*' },
+        body: mode === 'wrong-key' ? p.https_body : mode === 'oversize' ? sample.body + 'x' : sample.body });
+    }
+    expect(url.origin + url.pathname).toBe('https://dns.google/dns-query');
+    expect([...url.searchParams.keys()]).toEqual(['dns']);
+    const query = decode(Buffer.from(url.searchParams.get('dns')!, 'base64url'));
+    expect(query.questions).toHaveLength(1);
+    expect(query.flag_cd).toBeFalsy();
+    expect(query.additionals?.[0]).toMatchObject({ type: 'OPT', flag_do: true });
+    const { name, type } = query.questions![0];
+    requests.push(`${type} ${name}`);
+    let response: Packet = { id: query.id, type: 'response', questions: query.questions, flags: RECURSION_AVAILABLE };
+    if (type === 'TXT') {
+      expect(name + '.').toBe(p.dns_owner);
+      if (mode === 'dns-error') return route.abort();
+      if (mode === 'bogus') response.flags! |= 2; // SERVFAIL, as returned by validating resolvers.
+      if (mode === 'secure') {
+        response.flags! |= AUTHENTIC_DATA;
+        response.answers = [{ name, type: 'CNAME', class: 'IN', data: 'key.example.org' },
+          { name: 'key.example.org', type, class: 'IN', data: [sample.txt.slice(0, 7), sample.txt.slice(7)] }];
+      } else {
+        const txt = mode === 'revoked' ? 'v=SDPP1; k=ed25519; p=' : mode === 'dns-mismatch' ? p.dns_txt : sample.txt;
+        response.answers = [{ name: mode === 'unrelated' ? 'other.example.org' : name, type, class: 'IN', data: [txt] }];
+      }
+    } else if (type === 'SOA' && name + '.' === p.dns_owner) {
+      response.authorities = [soa('example.org')];
+    } else if (mode.startsWith('optout') && ((type === 'DS' && name === 'example.org') || (type === 'DNSKEY' && name === 'org'))) {
+      const proof = sample.proofs[mode === 'optout-rsa' ? '8' : '13'];
+      response = decode(Buffer.from(proof[type === 'DS' ? 0 : 1], 'base64'));
+      if (mode === 'optout-no-ad' && type === 'DNSKEY') response.flags! &= ~AUTHENTIC_DATA;
+      if (mode === 'optout-bad-signature') {
+        for (const rr of response.authorities ?? []) if (rr.type === 'RRSIG') rr.data.signature.fill(0);
+      }
+    } else if (type === 'DS' && name === 'example.org') {
+      if (mode !== 'unknown') { response.flags! |= AUTHENTIC_DATA; response.authorities = [soa('org')]; }
+    } else if (type === 'SOA' && name === 'example.org') {
+      response.answers = [soa('example.org')];
+    } else throw new Error(`Unexpected DNS query: ${type} ${name}`);
+    await route.fulfill({ contentType: 'application/dns-message', headers: { 'Access-Control-Allow-Origin': '*' }, body: Buffer.from(encode(response)) });
+  });
+  await page.goto('./');
+  await page.getByLabel('Trusted DNS-over-HTTPS resolver').selectOption('Google');
+  await selectFiles(page, Buffer.from(sample.content, 'base64'), `v=2; ignored\n${sample.record}\n${sample.record}\n`);
+  expect(requests).toEqual([]);
+  const scenarios: [string, string, boolean][] = [
+    ['secure', 'Verified (DNSSEC)', false], ['unsigned', 'Verified (DNS + HTTPS)', true],
+    ['optout-ecdsa', 'Verified (DNS + HTTPS)', true], ['optout-rsa', 'Verified (DNS + HTTPS)', true],
+    ['optout-bad-signature', 'Unable to verify', false], ['optout-no-ad', 'Unable to verify', false],
+    ['unknown', 'Unable to verify', false], ['bogus', 'Unable to verify', false],
+    ['unrelated', 'Unable to verify', false], ['revoked', 'Revoked', false], ['dns-mismatch', 'Unable to verify', false],
+    ['dns-error', 'Unable to verify', false], ['missing-https', 'Unable to verify', true],
+    ['wrong-key', 'Unable to verify', true], ['wrong-type', 'Unable to verify', true],
+    ['oversize', 'Unable to verify', true], ['https-error', 'Unable to verify', true],
+  ];
+  // Only Chromium supports fulfilling a routed request with a redirect in Playwright.
+  if (browserName === 'chromium') scenarios.push(['redirect', 'Unable to verify', true]);
+  for (const [scenario, expected, publisher] of scenarios) {
+    mode = scenario;
+    requests.length = 0;
+    await clickVerify(page);
+    await expect(outcome(page).locator('strong'), mode).toHaveText(['Unable to verify', expected, expected]);
+    expect(requests.filter(v => v.startsWith('TXT ')), mode).toEqual(['TXT key1._sdpp.example.org']);
+    expect(requests.filter(v => v === 'publisher'), mode).toHaveLength(publisher ? 1 : 0);
+    if (mode === 'secure') expect(requests).toHaveLength(1);
+    if (publisher) expect(requests.at(-1)).toBe('publisher');
+  }
+});

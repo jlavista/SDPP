@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="Read the proposed SDPP core Internet-Draft and its experimental PDF companion, or download their original IETF Markdown sources.">
+  <title>Specifications | Simple Domain Provenance Protocol</title>
+  <link rel="icon" href="/favicon.ico" sizes="32x32">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="./web/style.css">
+</head>
+<body>
+  <a class="skip" href="#top">Skip to content</a>
+  <header class="mast">
+    <div class="wrap mast-inner">
+      <a class="brand" href="./"><img class="brand-mark" src="/brand/sdpp-mark.svg" alt="" width="44" height="44"><img class="brand-word" src="/brand/sdpp-wordmark.svg" alt="SDPP" width="89" height="20"><span class="brand-name">Simple Domain Provenance Protocol</span></a>
+      <nav aria-label="Main">
+        <a href="./demo.html">Guided demo</a>
+        <a href="./basics.html">SDPP Basics</a><a href="./faq.html">FAQ</a>
+        <a href="./publishers.html">Publishers</a><a href="./users.html">Users</a>
+        <a href="./developers.html">Developers</a><a href="./specifications.html" aria-current="page">Specifications</a>
+      </nav>
+      <a class="launch" href="./#files">Verify a file <span aria-hidden="true">&searr;</span></a>
+    </div>
+  </header>
+  <main class="wrap" id="top" tabindex="-1">
+    <header class="intro">
+      <div>
+        <p class="kicker">Proposed IETF documents</p>
+        <h1>Specifications</h1>
+        <p class="lede">These are the author&rsquo;s proposed initial Internet-Drafts. They are individual proposals, not adopted IETF working-group documents, published RFCs, or Internet Standards.</p>
+      </div>
+    </header>
+    <div class="primer">
+      <nav class="primer-index" aria-labelledby="contents-title">
+        <h2 id="contents-title">On this page</h2>
+        <ol>
+          <li><a href="#core">Core protocol</a></li>
+          <li><a href="#pdf">Experimental PDF binding</a></li>
+          <li><a href="#implementation-materials">Implementation materials</a></li>
+        </ol>
+      </nav>
+      <article class="primer-copy" aria-label="SDPP proposals">
+        <section>
+          <h2 id="core" tabindex="-1">Core protocol</h2>
+          <p><cite>Simple Domain Provenance Protocol (SDPP): Domain-Based Content Authentication</cite><br><code>draft-lavista-sdpp-04</code> &middot; Juan Lavista Ferres</p>
+          <p>Start here for the signed record, the detached <code>.sdpp</code> binding, and the two ways to authorize a domain key: DNSSEC-authenticated TXT, or matching TXT and publisher HTTPS for a confirmed unsigned delegation.</p>
+          <p>The draft also specifies <a href="#core-optional-rfc-3161-timestamps">optional RFC 3161 timestamps</a> in the same record and distinguishes <a href="#core-key-lifecycle">key rotation from full revocation</a>. A timestamp gives an upper bound on when a signature existed, not an exception to revocation.</p>
+          <p><a href="./drafts/draft-lavista-sdpp-04.md" download>Download the core draft (IETF Markdown)</a>. The source includes the original metadata and references.</p>
+          <details class="draft-reader">
+            <summary>Read the full core proposal</summary>
+            <!-- reading-copy: draft-lavista-sdpp-04 -->
+          </details>
+        </section>
+        <section>
+          <h2 id="pdf" tabindex="-1">Experimental PDF binding</h2>
+          <p><cite>Simple Domain Provenance Protocol (SDPP): Experimental PDF Signature Binding</cite><br><code>draft-lavista-sdpp-pdf-00</code> &middot; Juan Lavista Ferres</p>
+          <p>This companion explores embedding a signature inside a PDF. It is not required for core conformance and is not implemented by this lab. To check a PDF here, use the whole PDF and a detached <code>.sdpp</code> sidecar.</p>
+          <p><a href="./drafts/draft-lavista-sdpp-pdf-00.md" download>Download the PDF-binding draft (IETF Markdown)</a>.</p>
+          <details class="draft-reader">
+            <summary>Read the full experimental PDF proposal</summary>
+            <!-- reading-copy: draft-lavista-sdpp-pdf-00 -->
+          </details>
+        </section>
+        <section>
+          <h2 id="implementation-materials" tabindex="-1">Implementation materials</h2>
+          <p>The <a href="./developers.html#vectors">machine-readable test vectors</a> accompany the core proposal. Use them with your own implementation or <a href="./#implementers">run the cases in the browser lab</a>.</p>
+        </section>
+      </article>
+    </div>
+  </main>
+  <footer class="wrap footer">
+    <p>For a nontechnical introduction, start with <a href="./basics.html">SDPP Basics</a>.</p>
+    <div><a href="#top">Back to top</a><a href="./#tools">Lab tools</a><a href="./#guide">Result guide</a></div>
+  </footer>
+</body>
+</html>
