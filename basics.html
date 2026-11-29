@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
-  <meta name="description" content="Follow a ferry timetable from publisher to reader to learn what Simple Domain Provenance Protocol signs, how to check a copy, and what the result means.">
+  <meta name="description" content="Follow a company press release from publisher to reader to learn what Simple Domain Provenance Protocol signs, how to check a copy, and what the result means.">
   <title>SDPP Basics | Simple Domain Provenance Protocol</title>
   <link rel="icon" href="/favicon.ico" sizes="32x32">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -31,7 +31,7 @@
       <div>
         <p class="kicker">Getting started</p>
         <h1>SDPP Basics</h1>
-        <p class="lede">A colleague forwards you a ferry timetable. It looks official, but how can you tell whether the operator signed this copy?</p>
+        <p class="lede">A colleague forwards you a company press release. It looks official, but how can you tell whether the company signed this copy?</p>
       </div>
       <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-04</code></a></p>
     </header>
@@ -55,40 +55,40 @@
         </section>
         <section>
           <h2 id="why-sign" tabindex="-1">Why sign a file?</h2>
-          <p>When you download a timetable over HTTPS, <a href="https://www.internetsociety.org/deploy360/tls/basics/">TLS protects the connection</a> to the website. When you forward the timetable, that connection does not go with it. A SDPP signature can travel with the file, even if a different website hosts the copy.</p>
+          <p>When you download a press release over HTTPS, <a href="https://www.internetsociety.org/deploy360/tls/basics/">TLS protects the connection</a> to the website. When you forward the press release, that connection does not go with it. A SDPP signature can travel with the file, even if a different website hosts the copy.</p>
           <figure class="primer-example byte-plate">
-            <figcaption class="sheet-label">Illustration: one row of a ferry timetable</figcaption>
+            <figcaption class="sheet-label">Illustration: one line of a company press release</figcaption>
             <dl>
-              <div><dt>Signed copy</dt><dd><code>Harbor,08:10</code></dd></div>
-              <div><dt>Edited copy</dt><dd><code>Harbor,08:<mark>4</mark>0</code></dd></div>
+              <div><dt>Signed copy</dt><dd><code>Q4 guidance: $12.4M</code></dd></div>
+              <div><dt>Edited copy</dt><dd><code>Q4 guidance: $1<mark>9</mark>.4M</code></dd></div>
             </dl>
           </figure>
-          <p>Renaming the timetable does not change its contents. Changing the departure from 08:10 to 08:40 changes one byte. The original signature no longer matches, even if the filename and the rest of the timetable look right.</p>
+          <p>Renaming the file does not change its contents. Changing the figure from $12.4M to $19.4M changes one byte. The original signature no longer matches, even if the filename and the rest of the announcement look right.</p>
         </section>
         <section>
           <h2 id="how-it-works" tabindex="-1">How does SDPP work?</h2>
           <ol>
-            <li><strong>The operator publishes a key.</strong> In this example, <code>ferry.example.org</code> creates a dedicated Ed25519 key pair. The private key stays with the signer. The public key goes in a DNS TXT record at <code>routes._sdpp.ferry.example.org</code>. Here <code>routes</code> is the <em>selector</em>: it names the key, not the timetable.</li>
-            <li><strong>The operator signs the final timetable.</strong> The signer computes a SHA-256 fingerprint, or <em>hash</em>, of <code>sailings.csv</code>. It signs a record that includes the public key, hash, domain, selector, and claimed signing time, then publishes <code>sailings.csv.sdpp</code> alongside the timetable.</li>
+            <li><strong>The company publishes a key.</strong> In this example, <code>acme.example.org</code> creates a dedicated Ed25519 key pair. The private key stays with the signer. The public key goes in a DNS TXT record at <code>press1._sdpp.acme.example.org</code>. Here <code>press1</code> is the <em>selector</em>: it names the key, not the press release.</li>
+            <li><strong>The company signs the final press release.</strong> The signer computes a SHA-256 fingerprint, or <em>hash</em>, of <code>press-release.pdf</code>. It signs a record that includes the public key, hash, domain, selector, and claimed signing time, then publishes <code>press-release.pdf.sdpp</code> alongside the document.</li>
             <li><strong>Your browser checks the bytes first.</strong> When you select both files and click Verify, it computes the hash of your copy. If the hash differs from the one in the record, the result for that signature is <strong>Invalid</strong>. There is no reason to look up a key, so no DNS query is made for that record.</li>
-            <li><strong>Your browser checks who authorized the key.</strong> It checks the signature locally using the enclosed key. Only if that succeeds does it ask a trusted validating resolver for the TXT record using <a href="https://www.rfc-editor.org/rfc/rfc8484">DNS over HTTPS</a>. The DNS key must match. If DNSSEC authenticates it, you&rsquo;re done. If the delegation is confirmed unsigned, the browser also reads <code>https://ferry.example.org/.well-known/sdpp/routes.txt</code>. The operator must serve the very same key there.</li>
+            <li><strong>Your browser checks who authorized the key.</strong> It checks the signature locally using the enclosed key. Only if that succeeds does it ask a trusted validating resolver for the TXT record using <a href="https://www.rfc-editor.org/rfc/rfc8484">DNS over HTTPS</a>. The DNS key must match. If DNSSEC authenticates it, you&rsquo;re done. If the delegation is confirmed unsigned, the browser also reads <code>https://acme.example.org/.well-known/sdpp/press1.txt</code>. The company must serve the very same key there.</li>
           </ol>
         </section>
         <section>
           <h2 id="reading-a-result" tabindex="-1">What does a result tell me?</h2>
-          <p>Read the signing domain first. If you expect <code>ferry.example.org</code>, a valid signature for a lookalike domain is not a signature from the operator. Next, look at how the verifier obtained the key:</p>
+          <p>Read the signing domain first. If you expect <code>acme.example.org</code>, a valid signature for a lookalike domain is not a signature from the company. Next, look at how the verifier obtained the key:</p>
           <dl>
             <dt>Verified (DNSSEC)</dt><dd>The signature matches, and the trusted resolver authenticated the domain&rsquo;s public-key record using DNS Security Extensions (DNSSEC).</dd>
-            <dt>Verified (DNS + HTTPS)</dt><dd>The delegation is unsigned. The key in the signed record matches both the TXT record and the key served over certificate-validated HTTPS by the exact signing domain. This is a separate connection from DNS over HTTPS. The publisher can see the key request, not the timetable or its hash.</dd>
+            <dt>Verified (DNS + HTTPS)</dt><dd>The delegation is unsigned. The key in the signed record matches both the TXT record and the key served over certificate-validated HTTPS by the exact signing domain. This is a separate connection from DNS over HTTPS. The publisher can see the key request, not the press release or its hash.</dd>
           </dl>
           <p>An unsigned delegation is not a DNSSEC failure. If DNSSEC fails or its status is unclear, the verifier reports <strong>Unable to verify</strong>, without trying the website. A missing or conflicting key also prevents verification. An explicitly withdrawn key gives <strong>Revoked</strong>. If no sidecar was supplied, the result is <strong>Unsigned</strong>, not evidence of tampering.</p>
-          <p>Even a valid signature does not promise that the ferry will sail at 08:10. The operator supplies its own signing date. It can also include a receipt from an independent timestamp authority in the same signature file. If you trust that authority and its receipt checks out, you know the signature already existed by that time. You still do not know exactly when the operator signed or published the timetable.</p>
+          <p>Even a valid signature does not promise that the $12.4M figure is accurate. The company supplies its own signing date. It can also include a receipt from an independent timestamp authority in the same signature file. If you trust that authority and its receipt checks out, you know the signature already existed by that time. You still do not know exactly when the company signed or published the press release.</p>
         </section>
         <section>
           <h2 id="try-it" tabindex="-1">Try it yourself</h2>
           <p>To play both roles, <a href="./demo.html">try the guided signing demo</a>. Make a key pair, publish the public key in a simulated domain, and check a document you wrote yourself.</p>
           <p>Open the lab&rsquo;s <a href="./verify.html#demo">one-byte experiment</a>. Select <strong>Offline draft example</strong>, verify the original, change one byte, and verify again. The original matches a bundled test key; the edit is <strong>Invalid</strong>. Neither check claims live authorization for a domain.</p>
-          <p>Have a signed file? <a href="./users.html">Follow the verification guide</a> or <a href="./verify.html#files">check your file and sidecar</a> now. To sign your own timetable, start with the <a href="./publishers.html">publisher installation guide</a>. The <a href="./faq.html#publishing">publisher FAQ</a> covers replacing a key.</p>
+          <p>Have a signed file? <a href="./users.html">Follow the verification guide</a> or <a href="./verify.html#files">check your file and sidecar</a> now. To sign your own release, start with the <a href="./publishers.html">publisher installation guide</a>. The <a href="./faq.html#publishing">publisher FAQ</a> covers replacing a key.</p>
         </section>
       </article>
     </div>

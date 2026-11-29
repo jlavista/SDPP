@@ -49,12 +49,12 @@ No account needed, and nothing is uploaded.
 Where is SDPP useful?
 
 13
-00:00:50.200 --> 00:00:54.100
-Public ferry timetables and government notices trusted even when forwarded.
+00:00:50.200 --> 00:00:54.150
+Company press releases and investor updates trusted even when forwarded.
 
 14
-00:00:54.100 --> 00:00:58.650
-Financial reports, press releases, and invoices that catch silent edits.
+00:00:54.150 --> 00:00:58.650
+Financial reports, contracts, and invoices that catch silent edits.
 
 15
 00:00:58.650 --> 00:01:03.550
@@ -65,21 +65,21 @@ Software downloads, research papers, and datasets tied to their publisher's doma
 Even optional timestamps showing when a signature already existed.
 
 17
-00:01:07.700 --> 00:01:15.900
+00:01:07.670 --> 00:01:15.850
 No extra certificates or per-file fees — just one key in DNS, like DKIM for email.
 
 18
-00:01:15.900 --> 00:01:22.950
+00:01:15.850 --> 00:01:22.950
 SDPP confirms which domain signed those exact bytes — not whether content is true or safe.
 
 19
-00:01:22.950 --> 00:01:25.450
+00:01:22.950 --> 00:01:25.400
 Always check the exact domain name.
 
 20
-00:01:25.590 --> 00:01:28.000
+00:01:25.560 --> 00:01:28.000
 Try it yourself at sdpp.net.
 
 21
-00:01:28.000 --> 00:01:35.400
+00:01:28.000 --> 00:01:35.370
 Verify the live sample, catch a 1-character edit, or sign your own text in seconds.

@@ -40,7 +40,7 @@ test('unsigned workshop signs exact text, checks edits offline, and exports an i
   await page.getByRole('button', { name: 'Create a document' }).click();
   const editor = page.getByRole('textbox', { name: 'Document text' });
   await expect(editor).toHaveValue('hello world SDPP');
-  const text = '  Caf\u00e9\nFerry at 08:10 \u{1f6a2}  \n';
+  const text = '  Caf\u00e9\nPress release: $12.4M \u{1f680}  \n';
   await editor.fill(text);
   await page.getByRole('button', { name: 'Sign and create .sdpp' }).click();
   const check = page.getByRole('button', { name: 'Authenticate this text' }), result = page.locator('#check-result');
@@ -49,7 +49,7 @@ test('unsigned workshop signs exact text, checks edits offline, and exports an i
   await expect(result).toContainText('Domain authorization (simulated): Verified (DNS + HTTPS)');
   await expect(result).toContainText('DNS TXT 1; publisher HTTPS 1');
   const sidecar = await downloadFile(page, 'document.txt.sdpp');
-  await editor.fill(text.replace('08:10', '08:40'));
+  await editor.fill(text.replace('12.4', '19.4'));
   await expect(result).toBeEmpty();
   await check.click();
   await expect(result.locator('strong')).toHaveText('Invalid');
