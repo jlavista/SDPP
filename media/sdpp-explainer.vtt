@@ -1,0 +1,85 @@
+WEBVTT
+
+1
+00:00:00.350 --> 00:00:04.100
+When you download a file, your browser's padlock checks the website connection.
+
+2
+00:00:04.100 --> 00:00:09.100
+Once that file is emailed, reposted, or saved elsewhere, the padlock is gone.
+
+3
+00:00:09.100 --> 00:00:14.300
+Anyone can alter a number — or paste a familiar logo onto a fake document.
+
+4
+00:00:14.470 --> 00:00:17.800
+Meet SDPP: the Simple Domain Provenance Protocol.
+
+5
+00:00:17.800 --> 00:00:21.250
+It lets any website sign the exact files it publishes,
+
+6
+00:00:21.250 --> 00:00:26.400
+so anyone with a copy can check which domain signed it — and if one byte changed.
+
+7
+00:00:26.600 --> 00:00:28.150
+It works in three simple steps.
+
+8
+00:00:28.150 --> 00:00:34.450
+1. The website creates a small .sdpp signature file without changing the original.
+
+9
+00:00:34.450 --> 00:00:41.000
+2. It publishes its public key in DNS — plus its website if DNS isn't locked with DNSSEC.
+
+10
+00:00:41.000 --> 00:00:45.650
+3. Your device checks the file locally, then confirms the key with that domain.
+
+11
+00:00:45.650 --> 00:00:48.500
+No account needed, and nothing is uploaded.
+
+12
+00:00:48.660 --> 00:00:50.200
+Where is SDPP useful?
+
+13
+00:00:50.200 --> 00:00:54.100
+Public ferry timetables and government notices trusted even when forwarded.
+
+14
+00:00:54.100 --> 00:00:58.650
+Financial reports, press releases, and invoices that catch silent edits.
+
+15
+00:00:58.650 --> 00:01:03.550
+Software downloads, research papers, and datasets tied to their publisher's domain.
+
+16
+00:01:03.550 --> 00:01:07.500
+Even optional timestamps showing when a signature already existed.
+
+17
+00:01:07.700 --> 00:01:15.900
+No extra certificates or per-file fees — just one key in DNS, like DKIM for email.
+
+18
+00:01:15.900 --> 00:01:22.950
+SDPP confirms which domain signed those exact bytes — not whether content is true or safe.
+
+19
+00:01:22.950 --> 00:01:25.450
+Always check the exact domain name.
+
+20
+00:01:25.590 --> 00:01:28.000
+Try it yourself at sdpp.net.
+
+21
+00:01:28.000 --> 00:01:35.400
+Verify the live sample, catch a 1-character edit, or sign your own text in seconds.
