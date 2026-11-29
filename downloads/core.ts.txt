@@ -13,7 +13,7 @@ const recordPattern = /^v=1; a=ed25519-sha256; d=([a-z0-9.-]+); s=([a-z0-9-]+); 
 
 export class FormatError extends Error {}
 export class DiscoveryError extends Error {}
-class Revoked extends DiscoveryError {}
+export class Revoked extends DiscoveryError {}
 export class EvidenceError extends Error {}
 class Unsupported extends Error {}
 
@@ -44,7 +44,7 @@ function fixed64(value: string, size: number) {
   return raw;
 }
 
-function owner(domain: string, selector: string) {
+export function owner(domain: string, selector: string) {
   const labels = domain.split('.');
   const name = `${selector}._sdpp.${domain}`;
   if (labels.length < 2 || ![selector, ...labels].every(s => label.test(s)) || name.length > 253 ||
@@ -106,7 +106,7 @@ export function strictVerify(key: Uint8Array, sig: Uint8Array, msg: Uint8Array):
   return Point.BASE.multiplyUnsafe(s).equals(r.add(a.multiplyUnsafe(k)));
 }
 
-function keyFromTxt(txt: readonly string[]) {
+export function keyFromTxt(txt: readonly string[]) {
   const candidates = txt.filter(v => /^v=SDPP1(?:;|$)/.test(v));
   if (candidates.length !== 1) throw new DiscoveryError('Expected exactly one SDPP key record');
   const [text] = candidates;
