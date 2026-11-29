@@ -23,12 +23,12 @@ main, article, #guide, #tools { scroll-margin-block-start: 1rem; }
 .mast-inner, .mast nav, .intro, .catalog-head, .tool-index, .actions, .footer, .footer div {
   display: flex; flex-wrap: wrap; align-items: center;
 }
-.mast-inner { min-height: 4.25rem; gap: clamp(1rem, 3vw, 2.75rem); }
+.mast-inner { min-height: 4.25rem; gap: clamp(.75rem, 1.8vw, 1.85rem); }
 .brand { display: inline-flex; align-items: center; gap: .7rem; text-decoration: none; }
 .brand-mark { flex: none; width: 2.75rem; height: 2.75rem; }
 .brand-word { flex: none; width: auto; height: 1.05rem; }
 .brand-name { max-width: 20ch; padding-left: .7rem; border-left: 1px solid var(--line); color: var(--muted); font-size: .72rem; line-height: 1.25; text-wrap: balance; }
-.mast nav { gap: 0 1.15rem; }
+.mast nav { gap: 0 clamp(.65rem, .95vw, 1.05rem); }
 .mast nav a { display: inline-flex; align-items: center; min-height: 2.75rem; font-size: .84rem; color: var(--muted); text-decoration: none; }
 .mast nav a:hover, .mast nav a[aria-current=page] { color: var(--ink); text-decoration: underline; }
 .launch { margin-left: auto; display: inline-flex; align-items: center; gap: .65rem; text-decoration: none; }
@@ -140,6 +140,12 @@ summary { cursor: pointer; font-weight: 550; }
 .primer-example { padding: .9rem 1rem; border-radius: .55rem; }
 .primer-example dl { display: flex; flex-wrap: wrap; gap: .6rem 3rem; margin-top: .6rem; }
 .primer-example dt { font-size: .8rem; }
+.artifact-pair { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: .85rem; align-items: stretch; }
+.artifact-card { margin: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; border: 1px solid var(--line); border-radius: .55rem; overflow: hidden; background: var(--wash); }
+.artifact-card img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.artifact-mark { background: #fff; }
+.artifact-mark img { padding: 1.35rem; object-fit: contain; max-height: 15rem; margin: auto; }
+.artifact-card figcaption { padding: .7rem .85rem; border-top: 1px solid var(--line); background: #fff; color: var(--muted); font-size: .8rem; line-height: 1.45; }
 .footer { justify-content: space-between; gap: .7rem 2rem; padding-block: 1.25rem 2rem; font-size: .78rem; }
 .footer div { gap: 1rem; }
 
@@ -210,7 +216,7 @@ summary { cursor: pointer; font-weight: 550; }
   .home-section, .verify-layout { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 48rem) {
-  .home-hero, .steps, .compare { grid-template-columns: minmax(0, 1fr); }
+  .home-hero, .steps, .compare, .artifact-pair { grid-template-columns: minmax(0, 1fr); }
   .hero-mark { display: none; }
 }
 @media (max-width: 40rem) {

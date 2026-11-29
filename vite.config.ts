@@ -31,7 +31,7 @@ export default defineConfig({
   }],
   build: {
     target: 'es2022',
-    rolldownOptions: { input: ['index.html', 'verify-file.html', 'verify.html', 'demo.html', 'basics.html', 'principles.html', 'faq.html', 'publishers.html', 'users.html', 'developers.html', 'specifications.html'] },
+    rolldownOptions: { input: ['index.html', 'verify-file.html', 'verify.html', 'demo.html', 'basics.html', 'principles.html', 'history.html', 'faq.html', 'publishers.html', 'users.html', 'developers.html', 'specifications.html'] },
     license: { fileName: 'notices/dependencies.md' },
   },
 });
