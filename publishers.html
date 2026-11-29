@@ -91,7 +91,7 @@ sdpp --help</code></pre>
         </section>
         <section>
           <h2 id="verify" tabindex="-1">Check what readers will see</h2>
-          <p>On a connected device, download both published files and <a href="./verify-file.html">open the browser verifier</a>, or run:</p>
+          <p>On a connected device, first <a href="./check-domain.html">check your domain&rsquo;s live DNS and HTTPS setup</a>, then download both published files and <a href="./verify-file.html">open the browser verifier</a>, or run:</p>
           <pre><code>sdpp verify press-release.pdf --sidecar press-release.pdf.sdpp --resolver cloudflare</code></pre>
           <p>Look for your exact domain and selector with <strong>Verified (DNSSEC)</strong> or <strong>Verified (DNS + HTTPS)</strong>. An offline example cannot confirm that your publication works. Share the <a href="./users.html">reader&rsquo;s guide</a> with recipients. When it&rsquo;s time to change keys, see the <a href="./faq.html#publishing">rotation and revocation FAQ</a>.</p>
         </section>

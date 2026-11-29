@@ -75,8 +75,8 @@ fieldset { min-width: 0; margin: 1rem 0 0; border: 0; border-top: 1px solid var(
 label, .field-title { display: block; margin: 0 0 .4rem; font-weight: 600; font-size: .81rem; }
 label span { color: var(--muted); font-weight: 400; }
 select, input, button { min-width: 0; max-width: 100%; font: inherit; color: inherit; }
-select, input[type=file] { display: block; width: 100%; border: 1px solid #b7bab3; border-radius: .4rem; background: #fff; }
-select { min-height: 2.5rem; padding: .4rem .55rem; font-size: .86rem; }
+select, input[type=file], input[type=text] { display: block; width: 100%; border: 1px solid #b7bab3; border-radius: .4rem; background: #fff; }
+select, input[type=text] { min-height: 2.5rem; padding: .4rem .6rem; font-size: .86rem; }
 input[type=file] { padding: .25rem; font-size: .75rem; text-overflow: ellipsis; }
 input::file-selector-button { border: 0; border-radius: .22rem; padding: .45rem .5rem; margin-right: .4rem; background: var(--wash); color: var(--ink); font: inherit; cursor: pointer; }
 .file-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); align-items: end; gap: .65rem; margin-bottom: 1rem; }
@@ -192,6 +192,12 @@ summary { cursor: pointer; font-weight: 550; }
 .verify-banner { height: 9.5rem; }
 .tsa-details { margin-bottom: 1rem; font-size: .88rem; }
 .tsa-details summary { margin-bottom: .5rem; }
+.check-row { display: flex; align-items: flex-start; gap: .55rem; margin: .85rem 0 0; font-weight: 400; font-size: .84rem; color: var(--muted); cursor: pointer; }
+.check-row input { flex: none; margin-top: .22rem; width: 1rem; height: 1rem; accent-color: var(--ink); }
+.domain-meta { margin-top: .45rem; font-size: .82rem; color: var(--muted); overflow-wrap: anywhere; }
+.domain-meta code { color: var(--ink); font: .8rem/1.5 var(--mono); }
+.result [data-kind=ready] { color: #245c3f; }
+.result [data-kind=warn] { color: #8a5614; }
 .verify-aside { display: grid; gap: 1.5rem; }
 .aside-block { padding: 1.15rem 1.25rem; border: 1px solid var(--line); border-radius: .55rem; background: var(--wash); }
 .aside-block h3 { font-size: 1.05rem; }

@@ -21,7 +21,7 @@ function rejectsEde(option: unknown) {
   return !(data instanceof Uint8Array && data.length >= 2 && informationalEde.has(data[0] << 8 | data[1]));
 }
 
-function readResponse(owner: string, type: string, bytes: Uint8Array): Packet {
+function readPacket(owner: string, type: string, bytes: Uint8Array, allowNxdomain = false): Packet {
   if (bytes.length < 12 || bytes.length > maxBytes) throw new DiscoveryError('Invalid DNS message size');
   const header = new DataView(bytes.buffer, bytes.byteOffset, 12);
   if (header.getUint16(4) !== 1 || header.getUint16(6) + header.getUint16(8) + header.getUint16(10) > 256) {
@@ -31,7 +31,8 @@ function readResponse(owner: string, type: string, bytes: Uint8Array): Packet {
   try { msg = decode(bytes); } catch { throw new DiscoveryError('Malformed DNS message'); }
   if (!('bytes' in decode) || decode.bytes !== bytes.length) throw new DiscoveryError('Invalid DNS message framing');
   const question = msg.questions?.[0];
-  if (msg.id !== 0 || msg.type !== 'response' || msg.opcode !== 'QUERY' || msg.rcode !== 'NOERROR' ||
+  const rcodeOk = msg.rcode === 'NOERROR' || (allowNxdomain && msg.rcode === 'NXDOMAIN');
+  if (msg.id !== 0 || msg.type !== 'response' || msg.opcode !== 'QUERY' || !rcodeOk ||
       !msg.flag_ra || msg.flag_tc || msg.flag_cd || question?.class !== 'IN' || question.type !== type ||
       question.name.toLowerCase() !== owner) throw new DiscoveryError(`Unusable DNS response (${msg.rcode})`);
   for (const rr of msg.additionals ?? []) {
@@ -43,6 +44,10 @@ function readResponse(owner: string, type: string, bytes: Uint8Array): Packet {
     }
   }
   return msg;
+}
+
+function readResponse(owner: string, type: string, bytes: Uint8Array): Packet {
+  return readPacket(owner, type, bytes, false);
 }
 
 function readTxt(owner: string, msg: Packet): Answer {
@@ -109,4 +114,47 @@ export function liveResolver(provider: Provider): Resolver {
     }
     return answer;
   };
+}
+
+export interface DnsDiagnosis {
+  owner: string;
+  rcode: string;
+  txt: readonly string[];
+  state: 'secure' | 'insecure' | 'indeterminate';
+  aliasError?: string;
+}
+
+export async function diagnoseDns(owner: string, provider: Provider): Promise<DnsDiagnosis> {
+  const signal = AbortSignal.timeout(10000);
+  const fetchMsg = async (name: string, type: 'TXT' | 'DS' | 'SOA' | 'DNSKEY', allowNxdomain: boolean) => {
+    const opt = { type: 'OPT' as const, name: '.', flags: DNSSEC_OK, udpPayloadSize: 1232, data: [] };
+    const bytes = encode({ id: 0, type: 'query', flags: RECURSION_DESIRED | AUTHENTIC_DATA,
+      questions: [{ name, type, class: 'IN' }], additionals: [opt] });
+    const url = new URL(endpoints[provider]);
+    url.searchParams.set('dns', base64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''));
+    return readPacket(name, type, await fetchBytes(url, 'application/dns-message', maxBytes, signal), allowNxdomain);
+  };
+  const strictQuery: Query = (name, type) => fetchMsg(name, type, false);
+  const nxAllowedQuery: Query = (name, type) => fetchMsg(name, type, name === owner && type === 'SOA');
+  const txtMsg = await fetchMsg(owner, 'TXT', true);
+  if (txtMsg.rcode === 'NXDOMAIN') {
+    const state = txtMsg.flag_ad ? 'secure'
+      : await unsignedDelegation(owner, nxAllowedQuery).catch(() => false) ? 'insecure' : 'indeterminate';
+    return { owner, rcode: 'NXDOMAIN', txt: [], state };
+  }
+  let txt: readonly string[] = [];
+  let state: 'secure' | 'insecure' | 'indeterminate' = txtMsg.flag_ad ? 'secure' : 'indeterminate';
+  let aliasError: string | undefined;
+  try {
+    const answer = readTxt(owner, txtMsg);
+    txt = answer.txt;
+    state = answer.state;
+  } catch (error) {
+    if (!(error instanceof DiscoveryError)) throw error;
+    aliasError = error.message;
+  }
+  if (state !== 'secure' && !aliasError && await unsignedDelegation(owner, strictQuery).catch(() => false)) {
+    state = 'insecure';
+  }
+  return { owner, rcode: 'NOERROR', txt, state, aliasError };
 }

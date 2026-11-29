@@ -369,3 +369,107 @@ test('live wire paths: authenticated TXT or proven unsigned delegation with one 
     if (publisher) expect(requests.at(-1)).toBe('publisher');
   }
 });
+
+test('domain setup checker validates syntax offline and diagnoses DNSSEC, unsigned HTTPS, revocation, and NXDOMAIN', async ({ page }) => {
+  const sample: { txt: string; body: string } =
+    JSON.parse(execFileSync('python', [resolve('python', 'tests', 'wire_fixture.py')],
+      { encoding: 'utf8', env: { ...process.env, PYTHONPATH: resolve('python') } }));
+  const requests: string[] = [];
+  let mode = 'secure';
+  const soa = (name: string): SoaAnswer => ({ name, type: 'SOA', class: 'IN',
+    data: { mname: 'ns.example.org', rname: 'hostmaster.example.org', serial: 1 } });
+
+  await page.route(/^https:\/\//, async route => {
+    const url = new URL(route.request().url());
+    if (url.href === p.https_url) {
+      requests.push('publisher');
+      if (mode === 'missing-https') return route.fulfill({ status: 404, contentType: 'text/plain', headers: { 'Access-Control-Allow-Origin': '*' }, body: 'Not found' });
+      if (mode === 'wrong-type') return route.fulfill({ status: 200, contentType: 'text/html', headers: { 'Access-Control-Allow-Origin': '*' }, body: sample.body });
+      if (mode === 'oversize-txt') return route.fulfill({ status: 200, contentType: 'text/plain', headers: { 'Access-Control-Allow-Origin': '*' }, body: sample.txt });
+      if (mode === 'wrong-key') return route.fulfill({ status: 200, contentType: 'text/plain', headers: { 'Access-Control-Allow-Origin': '*' }, body: p.https_body });
+      return route.fulfill({ status: 200, contentType: 'text/plain', headers: { 'Access-Control-Allow-Origin': '*' }, body: sample.body });
+    }
+    const query = decode(Buffer.from(url.searchParams.get('dns')!, 'base64url'));
+    const { name, type } = query.questions![0];
+    requests.push(`${type} ${name}`);
+    const response: Packet = { id: query.id, type: 'response', questions: query.questions, flags: RECURSION_AVAILABLE };
+    if (type === 'TXT') {
+      if (mode === 'nxdomain') {
+        response.flags! |= 3; // NXDOMAIN
+        response.authorities = [soa('example.org')];
+      } else if (mode === 'secure') {
+        response.flags! |= AUTHENTIC_DATA;
+        response.answers = [{ name, type, class: 'IN', data: [sample.txt] }];
+      } else {
+        const txt = mode === 'revoked' ? 'v=SDPP1; k=ed25519; p=' : sample.txt;
+        response.answers = [{ name, type, class: 'IN', data: [txt] }];
+      }
+    } else if (type === 'SOA' && name + '.' === p.dns_owner) {
+      if (mode === 'nxdomain') response.flags! |= 3;
+      response.authorities = [soa('example.org')];
+    } else if (type === 'DS' && name === 'example.org') {
+      if (mode !== 'indeterminate') { response.flags! |= AUTHENTIC_DATA; response.authorities = [soa('org')]; }
+    } else if (type === 'SOA' && name === 'example.org') {
+      response.answers = [soa('example.org')];
+    }
+    await route.fulfill({ contentType: 'application/dns-message', headers: { 'Access-Control-Allow-Origin': '*' }, body: Buffer.from(encode(response)) });
+  });
+
+  await page.goto('./publishers.html');
+  await page.getByRole('link', { name: /check your domain/ }).click();
+  await expect(page).toHaveURL(/\/check-domain\.html$/);
+  await expect(page.getByRole('heading', { name: 'Check your domain’s SDPP setup.' })).toBeVisible();
+
+  // Preflight blocks malformed and local hostnames without hitting the network
+  await page.getByLabel('Signing domain').fill('localhost');
+  await page.getByLabel('Key selector').fill('demo1');
+  await page.getByRole('button', { name: 'Check domain setup' }).click();
+  const res = page.locator('#domain-result');
+  await expect(res).toContainText('Invalid signing domain or selector');
+  await page.getByLabel('Signing domain').fill('printer.local');
+  await page.getByRole('button', { name: 'Check domain setup' }).click();
+  await expect(res).toContainText('public DNS domain');
+  expect(requests).toEqual([]);
+
+  await page.getByLabel('Signing domain').fill('example.org');
+  await page.getByLabel('Key selector').fill('key1');
+
+  // 1. DNSSEC ready without contacting HTTPS
+  mode = 'secure';
+  await page.getByRole('button', { name: 'Check domain setup' }).click();
+  await expect(res).toContainText('Ready (DNSSEC)');
+  expect(requests.filter(r => r === 'publisher')).toHaveLength(0);
+
+  // 2. Optional HTTPS check when checkbox is checked on a DNSSEC domain
+  await page.getByLabel(/Also test the optional/).check();
+  await page.getByRole('button', { name: 'Check domain setup' }).click();
+  await expect(res).toContainText('Ready (DNSSEC)');
+  await expect(res).toContainText('Exact byte match with the DNS TXT key');
+  await page.getByLabel(/Also test the optional/).uncheck();
+
+  // 3. Confirmed unsigned delegation + valid HTTPS
+  mode = 'unsigned';
+  requests.length = 0;
+  await page.getByRole('button', { name: 'Check domain setup' }).click();
+  await expect(res).toContainText('Ready (DNS + HTTPS)');
+  expect(requests.filter(r => r === 'publisher')).toHaveLength(1);
+
+  // 4. Diagnostic failures
+  for (const [scenario, expected] of [
+    ['missing-https', 'Server returned HTTP 404'],
+    ['wrong-type', 'Content-Type was text/html'],
+    ['oversize-txt', 'contains a full DNS TXT record'],
+    ['wrong-key', 'does not match the DNS TXT public key'],
+    ['nxdomain', 'NXDOMAIN'],
+    ['revoked', 'Revoked selector'],
+    ['indeterminate', 'DNSSEC indeterminate'],
+  ] as const) {
+    mode = scenario;
+    await page.getByRole('button', { name: 'Check domain setup' }).click();
+    await expect(res, scenario).toContainText(expected);
+  }
+
+  await page.setViewportSize({ width: 320, height: 700 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+});
+

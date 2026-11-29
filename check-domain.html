@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://cloudflare-dns.com/dns-query https://dns.google/dns-query https://*:443/.well-known/sdpp/; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="Test whether your domain's SDPP DNS TXT record, DNSSEC status, and .well-known HTTPS key file are configured properly before publishing signed files.">
+  <title>Domain Setup Checker | Simple Domain Provenance Protocol</title>
+  <link rel="icon" href="/favicon.ico" sizes="32x32">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="./web/style.css">
+</head>
+<body>
+  <a class="skip" href="#top">Skip to content</a>
+  <header class="mast">
+    <div class="wrap mast-inner">
+      <a class="brand" href="./"><img class="brand-mark" src="/brand/sdpp-mark.svg" alt="" width="44" height="44"><img class="brand-word" src="/brand/sdpp-wordmark.svg" alt="SDPP" width="89" height="20"><span class="brand-name">Simple Domain Provenance Protocol</span></a>
+      <nav aria-label="Main">
+        <a href="./demo.html">Guided demo</a>
+        <a href="./basics.html">SDPP Basics</a><a href="./principles.html">Principles</a><a href="./history.html">History</a><a href="./faq.html">FAQ</a>
+        <a href="./publishers.html">Publishers</a><a href="./users.html">Users</a>
+        <a href="./developers.html">Developers</a><a href="./specifications.html">Specifications</a>
+      </nav>
+      <a class="launch" href="./verify-file.html">Verify a file <span aria-hidden="true">&searr;</span></a>
+    </div>
+  </header>
+  <main class="wrap" id="top" tabindex="-1">
+    <header class="intro">
+      <div>
+        <p class="kicker">Publisher diagnostic</p>
+        <h1>Check your domain&rsquo;s SDPP setup.</h1>
+        <p class="lede">Enter your domain and key selector to inspect the live DNS TXT record, DNSSEC chain status, and optional <code>.well-known</code> HTTPS key file directly from your browser.</p>
+      </div>
+      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-04</code></a></p>
+    </header>
+    <noscript><p>This diagnostic needs JavaScript to query DNS-over-HTTPS and test your domain&rsquo;s key endpoint from your browser. You can still follow the <a href="./publishers.html">publisher guide</a>.</p></noscript>
+
+    <section class="verify-layout" aria-labelledby="checker-title">
+      <div class="verify-card" id="checker" tabindex="-1">
+        <h2 id="checker-title">Domain &amp; selector</h2>
+        <p class="description">Check any published key before distributing <code>.sdpp</code> sidecars.</p>
+        <form id="domain-form">
+          <fieldset><legend class="sr">Domain setup diagnostic controls</legend>
+            <div class="file-pair">
+              <div><label for="domain">Signing domain</label><input id="domain" type="text" placeholder="sdpp.net" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+              <div><label for="selector">Key selector</label><input id="selector" type="text" placeholder="demo1" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+            </div>
+            <label for="provider">Trusted DNS-over-HTTPS resolver</label>
+            <select id="provider" aria-describedby="lookup-note"><option>Cloudflare</option><option>Google</option></select>
+            <label class="check-row"><input id="probe-https" type="checkbox"><span>Also test the optional <code>.well-known</code> HTTPS key file when DNSSEC is active</span></label>
+            <p class="hint" id="lookup-note">Checking contacts the selected DNS-over-HTTPS resolver for <code>&lt;selector&gt;._sdpp.&lt;domain&gt;</code> and, for unsigned delegations or when requested, <code>https://&lt;domain&gt;/.well-known/sdpp/&lt;selector&gt;.txt</code>.</p>
+            <div class="actions"><button id="domain-check" class="primary" type="submit">Check domain setup</button><button id="load-official" type="button">Try sdpp.net (demo1)</button></div>
+          </fieldset>
+        </form>
+        <div id="domain-result" class="result" aria-live="polite"></div>
+      </div>
+
+      <aside class="verify-aside" aria-label="What this tool checks">
+        <div class="aside-block">
+          <p class="kicker">Publication checklist</p>
+          <h3>What your domain needs</h3>
+          <ol>
+            <li><strong>DNS TXT record:</strong> publish one record at <code>&lt;selector&gt;._sdpp.&lt;domain&gt;</code> with value <code>v=SDPP1; k=ed25519; p=&lt;base64-key&gt;</code>.</li>
+            <li><strong>DNSSEC path:</strong> if DNSSEC validates that TXT record (<code>AD=1</code>), setup is complete &mdash; no HTTPS file is needed.</li>
+            <li><strong>Unsigned DNS path:</strong> if DNS has no DNSSEC, also serve the bare 44-character Base64 key at <code>https://&lt;domain&gt;/.well-known/sdpp/&lt;selector&gt;.txt</code> with HTTP 200, <code>Content-Type: text/plain</code>, no redirects, and <code>Access-Control-Allow-Origin: *</code>.</li>
+          </ol>
+        </div>
+
+        <div class="aside-block">
+          <p class="kicker">Quick guide</p>
+          <h3>Diagnostic results</h3>
+          <dl class="compact-dl">
+            <div><dt>Ready (DNSSEC)</dt><dd>DNSSEC-authenticated TXT key is valid; no HTTPS file needed.</dd></div>
+            <div><dt>Ready (DNS + HTTPS)</dt><dd>Unsigned DNS TXT and HTTPS key file both exist, pass headers, and match.</dd></div>
+            <div><dt>DNSSEC indeterminate</dt><dd>Broken DNSSEC chain or missing proof; HTTPS cannot override this.</dd></div>
+            <div><dt>Revoked selector</dt><dd>DNS TXT intentionally sets <code>p=</code> empty to reject all signatures under this selector.</dd></div>
+            <div><dt>Setup incomplete</dt><dd>Missing/malformed TXT record or HTTPS endpoint mismatch.</dd></div>
+          </dl>
+        </div>
+      </aside>
+    </section>
+  </main>
+  <footer class="wrap footer">
+    <p>An individual Internet-Draft demonstration, not an IETF standard. Ready to verify files? Open <a href="./verify-file.html">Verify a file</a>.</p>
+    <div><a href="./">Home</a><a href="./publishers.html">Publisher guide</a><a href="./verify-file.html">Verify a file</a><a href="./verify.html">Verification lab</a></div>
+  </footer>
+  <script type="module" src="./web/check-domain.ts"></script>
+</body>
+</html>
