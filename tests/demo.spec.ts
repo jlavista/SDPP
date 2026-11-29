@@ -108,8 +108,14 @@ test.describe('Reading guides without JavaScript', () => {
   test('the home page explains SDPP in plain language and leads to the signed sample', async ({ page }) => {
     await page.goto('./');
     await expect(page.getByRole('heading', { name: 'Check where a file really came from.', level: 1 })).toBeVisible();
-    for (const name of [/Files lose their origin/, /Three steps/, /What a check tells you/]) {
+    for (const name of [/SDPP in 95 seconds/, /Files lose their origin/, /Three steps/, /What a check tells you/]) {
       await expect(page.getByRole('heading', { name, level: 2 })).toBeVisible();
+    }
+    const video = page.locator('#overview-video video');
+    await expect(video).toBeVisible();
+    for (const asset of ['media/sdpp-explainer.mp4', 'media/sdpp-explainer-poster.jpg', 'media/sdpp-explainer.vtt']) {
+      const response = await page.request.head(new URL(asset, page.url()).href);
+      expect(response.ok(), asset).toBe(true);
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     for (const name of ['dispatch.txt', 'dispatch.txt.sdpp']) {

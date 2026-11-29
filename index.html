@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="description" content="Simple Domain Provenance Protocol (SDPP) lets a website sign the files it publishes, so anyone with a copy can check which website signed it and whether it has changed.">
   <title>Simple Domain Provenance Protocol (SDPP) | Check where a file came from</title>
@@ -39,6 +39,21 @@
       </div>
       <img class="hero-mark" src="/brand/sdpp-mark.svg" alt="" width="256" height="256">
     </header>
+
+    <section class="home-section" id="overview-video" aria-labelledby="video-title">
+      <div><p class="kicker">Watch</p><h2 id="video-title">SDPP in 95 seconds</h2>
+        <p class="description">A short plain-language walkthrough of what SDPP is, how it works, and where it helps.</p></div>
+      <div>
+        <div class="video-frame">
+          <video controls preload="metadata" playsinline poster="./media/sdpp-explainer-poster.jpg" width="1920" height="1080">
+            <source src="./media/sdpp-explainer.mp4" type="video/mp4">
+            <track kind="captions" src="./media/sdpp-explainer.vtt" srclang="en" label="English">
+            <p>Your browser does not support inline video. <a href="./media/sdpp-explainer.mp4" download>Download the explainer video (MP4)</a>.</p>
+          </video>
+        </div>
+        <p class="hint video-meta">Narrated with on-screen captions (10.5 MB MP4). <a href="./media/sdpp-explainer.mp4" download>Download video</a><span aria-hidden="true"> &middot; </span><a href="./media/sdpp-explainer.vtt" download>Captions (VTT)</a></p>
+      </div>
+    </section>
 
     <section class="home-section" aria-labelledby="problem-title">
       <div><p class="kicker">Why it matters</p><h2 id="problem-title">Files lose their origin when they travel</h2></div>
