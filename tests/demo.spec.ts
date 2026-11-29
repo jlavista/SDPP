@@ -31,7 +31,7 @@ test('inline tokens give an independent time only with a trusted TSA, never doma
       body: Buffer.from(encode({ id: q.id, type: 'response', questions: q.questions, flags: AUTHENTIC_DATA | RECURSION_AVAILABLE,
         answers: [{ name: q.questions![0].name, type: 'TXT', class: 'IN', data: [txt] }] })) });
   });
-  await page.goto('./');
+  await page.goto('./verify.html');
   await page.locator('#sample').selectOption('stamped');
   await page.click('#demo-verify');
   await expect(page.locator('#demo-result')).toContainText('Signature existed by 2026-11-21T18:01:00');
@@ -63,7 +63,7 @@ test('inline tokens give an independent time only with a trusted TSA, never doma
 test('guided verification, tampering, downloads, and vectors stay offline', async ({ page }) => {
   const outbound: string[] = [];
   page.on('request', req => { if (req.url().startsWith('https:')) outbound.push(req.url()); });
-  await page.goto('./');
+  await page.goto('./verify.html');
   await page.locator('#sample').selectOption('fixture');
   const result = page.locator('#demo-result');
   await page.getByRole('button', { name: 'Verify example' }).click();
@@ -94,7 +94,7 @@ test('guided verification, tampering, downloads, and vectors stay offline', asyn
 
 test('the mobile tool index jumps directly to the file verifier', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 700 });
-  await page.goto('./');
+  await page.goto('./verify.html');
   await page.getByRole('navigation', { name: 'Jump to a tool' }).getByRole('link', { name: /Your file/ }).click();
   await expect(page).toHaveURL(/#files$/);
   await expect(page.getByRole('heading', { name: 'Verify your file' })).toBeInViewport();
@@ -104,6 +104,23 @@ test('the mobile tool index jumps directly to the file verifier', async ({ page 
 
 test.describe('Reading guides without JavaScript', () => {
   test.use({ javaScriptEnabled: false, viewport: { width: 320, height: 700 } });
+
+  test('the home page explains SDPP in plain language and leads to the signed sample', async ({ page }) => {
+    await page.goto('./');
+    await expect(page.getByRole('heading', { name: 'Check where a file really came from.', level: 1 })).toBeVisible();
+    for (const name of [/Files lose their origin/, /Three steps/, /What a check tells you/]) {
+      await expect(page.getByRole('heading', { name, level: 2 })).toBeVisible();
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    for (const name of ['dispatch.txt', 'dispatch.txt.sdpp']) {
+      const href = await page.getByRole('link', { name, exact: true }).getAttribute('href');
+      const response = await page.request.get(new URL(href!, page.url()).href);
+      expect((await response.body()).equals(readFileSync(`examples/${name}`)), name).toBe(true);
+    }
+    await page.getByRole('link', { name: 'See a signed file checked' }).click();
+    await expect(page).toHaveURL(/\/verify\.html#demo$/);
+    await expect(page.getByRole('heading', { name: 'Change one byte' })).toBeInViewport();
+  });
 
   test('SDPP Basics connects the lab, the publisher FAQ, and the one-byte experiment', async ({ page }) => {
     const mainNav = page.getByRole('navigation', { name: 'Main', exact: true });
@@ -131,7 +148,7 @@ test.describe('Reading guides without JavaScript', () => {
     const verifier = page.getByRole('link', { name: 'file verifier', exact: true });
     await expect(verifier).toBeVisible();
     await verifier.click();
-    await expect(page).toHaveURL(/\/#files$/);
+    await expect(page).toHaveURL(/\/verify\.html#files$/);
     await expect(page.getByRole('heading', { name: 'Verify your file' })).toBeInViewport();
   });
 
@@ -189,7 +206,7 @@ test.describe('Reading guides without JavaScript', () => {
 test('preflight failures never invoke a resolver; malformed is not unsigned', async ({ page }) => {
   const calls: string[] = [];
   await page.route(/^https:\/\//, route => { calls.push(route.request().url()); return route.abort(); });
-  await page.goto('./');
+  await page.goto('./verify.html');
   await selectFiles(page);
   await clickVerify(page);
   await expect(outcome(page)).toContainText('Unsigned');
@@ -280,7 +297,7 @@ test('live wire paths: authenticated TXT or proven unsigned delegation with one 
     if (edeCode) body.writeUInt16BE(edeCode, body.length - 2);
     await route.fulfill({ contentType: 'application/dns-message', headers: { 'Access-Control-Allow-Origin': '*' }, body });
   });
-  await page.goto('./');
+  await page.goto('./verify.html');
   await page.getByLabel('Trusted DNS-over-HTTPS resolver').selectOption('Google');
   await selectFiles(page, Buffer.from(sample.content, 'base64'), `v=2; ignored\n${sample.record}\n${sample.record}\n`);
   expect(requests).toEqual([]);

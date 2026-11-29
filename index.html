@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://cloudflare-dns.com/dns-query https://dns.google/dns-query https://*:443/.well-known/sdpp/; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
-  <meta name="description" content="Check which domain signed the exact bytes of a file. A local-first demonstration of the Simple Domain Provenance Protocol Internet-Draft.">
-  <title>Simple Domain Provenance Protocol | Verification lab</title>
+  <meta name="description" content="Simple Domain Provenance Protocol (SDPP) lets a website sign the files it publishes, so anyone with a copy can check which website signed it and whether it has changed.">
+  <title>Simple Domain Provenance Protocol (SDPP) | Check where a file came from</title>
   <link rel="icon" href="/favicon.ico" sizes="32x32">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -16,142 +16,124 @@
   <a class="skip" href="#top">Skip to content</a>
   <header class="mast">
     <div class="wrap mast-inner">
-      <a class="brand" href="#top"><img class="brand-mark" src="/brand/sdpp-mark.svg" alt="" width="44" height="44"><img class="brand-word" src="/brand/sdpp-wordmark.svg" alt="SDPP" width="89" height="20"><span class="brand-name">Simple Domain Provenance Protocol</span></a>
+      <a class="brand" href="./"><img class="brand-mark" src="/brand/sdpp-mark.svg" alt="" width="44" height="44"><img class="brand-word" src="/brand/sdpp-wordmark.svg" alt="SDPP" width="89" height="20"><span class="brand-name">Simple Domain Provenance Protocol</span></a>
       <nav aria-label="Main">
         <a href="./demo.html">Guided demo</a>
         <a href="./basics.html">SDPP Basics</a><a href="./faq.html">FAQ</a>
         <a href="./publishers.html">Publishers</a><a href="./users.html">Users</a>
         <a href="./developers.html">Developers</a><a href="./specifications.html">Specifications</a>
       </nav>
-      <a class="launch" href="#files">Verify a file <span aria-hidden="true">&searr;</span></a>
+      <a class="launch" href="./verify.html#files">Verify a file <span aria-hidden="true">&searr;</span></a>
     </div>
   </header>
   <main class="wrap" id="top" tabindex="-1">
-    <header class="intro">
+    <header class="home-hero">
       <div>
-        <p class="kicker">SDPP verification lab</p>
-        <h1>Which domain signed this file?</h1>
-        <p class="lede">Check the exact bytes. Your file and signature stay in your browser.</p>
-        <p class="description">New to SDPP? <a href="./demo.html">Sign your own text in the guided demo</a>, then change it and check the signature.</p>
+        <p class="kicker">Simple Domain Provenance Protocol</p>
+        <h1>Check where a file really came from.</h1>
+        <p class="lede">SDPP lets a website sign the files it publishes: reports, PDFs, images, data. Anyone who later gets a copy can check two things: <strong>which website signed it</strong>, and <strong>whether even one character has changed</strong> since.</p>
+        <div class="hero-actions">
+          <a class="button primary" href="./verify.html#demo">See a signed file checked</a>
+          <a class="button" href="./demo.html">Try signing your own text</a>
+        </div>
       </div>
-      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-04</code></a></p>
+      <img class="hero-mark" src="/brand/sdpp-mark.svg" alt="" width="256" height="256">
     </header>
-    <noscript><p>This lab needs JavaScript to check files in your browser. Nothing is uploaded.</p></noscript>
 
-    <section id="tools" aria-labelledby="tools-title">
-      <div class="catalog-head">
-        <h2 id="tools-title">Verification tools</h2>
-        <nav class="tool-index" aria-label="Jump to a tool">
-          <a href="#demo"><span>01</span> Example</a>
-          <a href="#files"><span>02</span> Your file</a>
-          <a href="#implementers"><span>03</span> Test vectors</a>
-        </nav>
-      </div>
-      <div class="gallery">
-        <article class="tool" id="demo" aria-labelledby="demo-title" tabindex="-1">
-          <figure class="plate byte-plate">
-            <figcaption class="plate-meta"><span>Fig. 01</span><span>Content bytes</span></figcaption>
-            <div class="sample-sheet">
-              <span class="sheet-label" aria-hidden="true">Text specimen</span>
-              <pre id="sample-bytes" tabindex="0" role="region" aria-label="Example file contents"></pre>
-            </div>
-            <div class="plate-meta"><span id="sample-state" aria-live="polite"></span><span id="sample-size"></span></div>
-          </figure>
-          <div class="tool-body">
-            <h3 id="demo-title">Change one byte</h3>
-            <p class="description">Verify the example, edit one byte, then verify it again with the same signature.</p>
-            <fieldset><legend class="sr">Demo controls</legend>
-              <label for="sample">Example</label>
-              <select id="sample" aria-describedby="sample-note"><option value="fixture">Offline draft example</option><option value="stamped">Offline example with a trusted timestamp</option><option value="official" id="official-option" disabled>Official domain sample (not yet signed)</option></select>
-              <p id="sample-note" class="hint"></p>
-              <div class="actions"><button id="demo-verify" class="primary" type="button">Verify example</button><button id="tamper" type="button">Change one byte</button><button id="restore" type="button">Restore original</button></div>
-            </fieldset>
-            <div id="demo-result" class="result" aria-live="polite"></div>
-            <p class="downloads">Download the original pair<br><a id="download-content" download>Content file</a><span aria-hidden="true"> / </span><a id="download-sidecar" download>.sdpp signature</a></p>
-          </div>
-        </article>
-
-        <article class="tool" id="files" aria-labelledby="files-title" tabindex="-1">
-          <div class="plate pair-plate" aria-hidden="true">
-            <div class="plate-meta"><span>Fig. 02</span><span>Detached pair</span></div>
-            <svg class="diagram" viewBox="0 0 240 108" fill="none">
-              <path d="M29 9h54l17 17v71H29z" fill="#fff" stroke="currentColor" stroke-width="1.5"/>
-              <path d="M83 9v17h17M41 39h43M41 46h32" stroke="currentColor"/>
-              <text x="40" y="82" fill="currentColor">FILE</text>
-              <path d="M104 54h33" stroke="currentColor" stroke-dasharray="3 3"/>
-              <circle cx="106" cy="54" r="3" fill="currentColor"/>
-              <path d="M139 19h51l16 16v53h-67z" fill="currentColor"/>
-              <path d="M190 19v16h16M150 45h33" stroke="#fff"/>
-              <text x="149" y="73" fill="#fff">.sdpp</text>
-            </svg>
-            <div class="plate-meta"><span>File + sidecar</span><span>DNS TXT</span></div>
-          </div>
-          <div class="tool-body">
-            <h3 id="files-title">Verify your file</h3>
-            <p class="description">Select the file and its signature. A DNSSEC-authenticated key needs no website lookup. For unsigned DNS, the signing domain must serve the same public key over HTTPS.</p>
-            <fieldset><legend class="sr">File verification controls</legend>
-              <div class="file-pair">
-                <div><label for="content">Content file</label><input id="content" type="file"></div>
-                <div><label for="sidecar">Detached signature <span>(optional)</span></label><input id="sidecar" type="file"></div>
-              </div>
-              <details><summary>Check an optional RFC 3161 timestamp</summary>
-                <label for="tsa-ca">Trusted timestamp authority roots (PEM)</label><input id="tsa-ca" type="file">
-                <p class="hint">Choose CA certificates you trust for timestamping, obtained independently of the signed file. The check runs locally. Leave this empty to check the file and domain without establishing trusted time.</p>
-              </details>
-              <label for="provider">Trusted DNS-over-HTTPS resolver</label>
-              <select id="provider" aria-describedby="lookup-note"><option>Cloudflare</option><option>Google</option></select>
-              <p class="hint" id="lookup-note">Verify contacts the chosen resolver and, only for a confirmed unsigned delegation, the publisher. They can see the key lookup, never your file, hash, or signature. File limit: 32 MiB.</p>
-              <button id="file-verify" class="primary" type="button">Verify selected file</button>
-            </fieldset>
-            <div id="file-result" class="result" aria-live="polite"></div>
-          </div>
-        </article>
-
-        <article class="tool" id="implementers" aria-labelledby="vectors-title" tabindex="-1">
-          <div class="plate vector-plate" aria-hidden="true">
-            <div class="plate-meta"><span>Fig. 03</span><span>Test vectors</span></div>
-            <svg class="diagram" viewBox="0 0 240 108" fill="none">
-              <path d="M48 14H37v80h11m144-80h11v80h-11" stroke="currentColor" stroke-width="2"/>
-              <path d="M59 41h122M59 67h122" stroke="currentColor" opacity=".22"/>
-              <g stroke="currentColor" stroke-width="1.5">
-                <circle cx="69" cy="28" r="6" fill="currentColor"/><circle cx="103" cy="28" r="6"/><circle cx="137" cy="28" r="6"/><circle cx="171" cy="28" r="6" fill="currentColor"/>
-                <circle cx="69" cy="54" r="6"/><circle cx="103" cy="54" r="6" fill="currentColor"/><circle cx="137" cy="54" r="6" fill="currentColor"/><circle cx="171" cy="54" r="6"/>
-                <circle cx="69" cy="80" r="6" fill="currentColor"/><circle cx="103" cy="80" r="6" fill="currentColor"/><circle cx="137" cy="80" r="6"/><circle cx="171" cy="80" r="6"/>
-              </g>
-            </svg>
-            <div class="plate-meta"><span>Expected / actual</span><span>Offline</span></div>
-          </div>
-          <div class="tool-body">
-            <h3 id="vectors-title">Check the implementation</h3>
-            <p class="description">Compare the verifier&rsquo;s answers with the draft&rsquo;s reference cases. No network access is needed.</p>
-            <fieldset><legend class="sr">Conformance controls</legend>
-              <p class="field-title">What runs</p>
-              <ul class="case-list"><li>Reference signature and RFC 3161 timestamp</li><li>Strict Ed25519 checks</li><li>Simulated DNS and HTTPS key checks</li></ul>
-              <button id="run-vectors" class="primary" type="button">Run offline checks</button>
-            </fieldset>
-            <div id="vector-result" class="result" aria-live="polite"></div>
-          </div>
-        </article>
+    <section class="home-section" aria-labelledby="problem-title">
+      <div><p class="kicker">Why it matters</p><h2 id="problem-title">Files lose their origin when they travel</h2></div>
+      <div class="home-copy">
+        <p>When you download a file from a website, the padlock in your browser tells you which site you are connected to. But files rarely stay put. They get emailed, reposted, uploaded to shared drives and forwarded in chats.</p>
+        <p>Once a copy leaves the original site, nothing shows where it came from or whether someone edited it along the way. Anyone can paste a familiar logo onto a fake document.</p>
       </div>
     </section>
 
-    <section class="guide" id="guide" aria-labelledby="guide-title">
-      <div><p class="kicker">Reference</p><h2 id="guide-title">Reading a result</h2>
-        <p class="description">A verified result identifies the signing domain, not the author or the truth of the content.</p></div>
-      <dl>
-        <div><dt>Verified (DNSSEC)</dt><dd>The signature is valid and its enclosed key matches the DNSSEC-authenticated TXT key. No publisher HTTPS request.</dd></div>
-        <div><dt>Verified (DNS + HTTPS)</dt><dd>The delegation is confirmed unsigned. The signature is valid and its enclosed key matches both DNS TXT and the signing domain&rsquo;s HTTPS key file.</dd></div>
-        <div><dt>Invalid</dt><dd>The bytes, record framing, or signature failed a check.</dd></div>
-        <div><dt>Revoked</dt><dd>The domain explicitly withdrew this selector with an empty DNS key. This applies even to timestamped signatures.</dd></div>
-        <div><dt>Unable to verify</dt><dd>A required key was missing or did not match; DNSSEC validation failed or its status was unclear; a required request failed; or the version was unsupported. No weaker retry.</dd></div>
-        <div><dt>Unsigned</dt><dd>No detached signature was supplied. This is not a judgment about the file.</dd></div>
-      </dl>
+    <section class="home-section" aria-labelledby="how-title">
+      <div><p class="kicker">How it works</p><h2 id="how-title">Three steps, no accounts</h2>
+        <p class="description">Think of a tamper-evident seal stamped with the website&rsquo;s name, which anyone can check against a public directory that only that website controls.</p></div>
+      <ol class="steps">
+        <li>
+          <span class="step-number" aria-hidden="true">01</span>
+          <h3>The website signs the file</h3>
+          <p>Before publishing, the website runs the file through a signing tool. This creates a small companion file ending in <code>.sdpp</code>: the seal. The original file is not changed or encrypted.</p>
+        </li>
+        <li>
+          <span class="step-number" aria-hidden="true">02</span>
+          <h3>The website lists its key publicly</h3>
+          <p>The website adds its public key to its domain&rsquo;s settings in DNS, the Internet&rsquo;s directory that already tells your browser where the site lives. If those settings aren&rsquo;t cryptographically protected, it also posts the same key on its own secure website.</p>
+        </li>
+        <li>
+          <span class="step-number" aria-hidden="true">03</span>
+          <h3>Anyone can check a copy</h3>
+          <p>A checker compares the file with its seal, then looks up the key in the domain&rsquo;s public settings. If even one character changed, or the key doesn&rsquo;t belong to that domain, the check fails. The file is checked on your own device and never uploaded.</p>
+        </li>
+      </ol>
+    </section>
+
+    <section class="home-section" aria-labelledby="meaning-title">
+      <div><p class="kicker">Reading a result</p><h2 id="meaning-title">What a check tells you, and what it doesn&rsquo;t</h2></div>
+      <div>
+        <div class="compare">
+          <div class="compare-yes">
+            <h3>It tells you</h3>
+            <ul>
+              <li>Which website signed the file, by its domain name, such as <code>sdpp.net</code>.</li>
+              <li>That your copy is exactly what that website signed, down to the last character.</li>
+              <li>That the website&rsquo;s public settings currently list the key that made the signature.</li>
+            </ul>
+          </div>
+          <div class="compare-no">
+            <h3>It doesn&rsquo;t tell you</h3>
+            <ul>
+              <li>Whether the content is true or accurate.</li>
+              <li>Who originally wrote or created it.</li>
+              <li>Whether the file is safe to open.</li>
+              <li>Exactly when it was signed. The date is the website&rsquo;s own claim, unless the seal includes a receipt from an independent timestamp service.</li>
+            </ul>
+          </div>
+        </div>
+        <p class="home-tip"><strong>Always read the domain name.</strong> A valid signature from a lookalike such as <code>examp1e.org</code> is not a signature from <code>example.org</code>.</p>
+      </div>
+    </section>
+
+    <section class="home-section" aria-labelledby="simple-title">
+      <div><p class="kicker">Why it&rsquo;s simple</p><h2 id="simple-title">Built on what already works</h2></div>
+      <div class="home-copy">
+        <p>Email already uses this idea. A standard called <a href="https://www.rfc-editor.org/rfc/rfc6376">DKIM</a> lets a mail server prove which domain sent a message, using a key published in DNS. SDPP applies the same approach to files.</p>
+        <ul>
+          <li><strong>For readers:</strong> no account and no central authority. A web page or a small command-line tool can do the check.</li>
+          <li><strong>For websites:</strong> one DNS entry per key. A website whose DNS isn&rsquo;t protected by DNSSEC also posts one small text file.</li>
+          <li><strong>For everyone:</strong> an open, proposed Internet standard with open reference code.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="home-section" aria-labelledby="try-title">
+      <div><p class="kicker">See it for yourself</p><h2 id="try-title">This site signs its own sample</h2></div>
+      <div class="home-copy">
+        <p>The file <a href="./examples/dispatch.txt">dispatch.txt</a> is signed by <code>sdpp.net</code>. Its seal is <a href="./examples/dispatch.txt.sdpp">dispatch.txt.sdpp</a>. Check it in the browser, then change a single character and watch the check fail.</p>
+        <div class="hero-actions">
+          <a class="button primary" href="./verify.html#demo">Check the signed sample</a>
+          <a class="button" href="./verify.html#files">Check a file you received</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="home-section" aria-labelledby="more-title">
+      <div><p class="kicker">Learn more</p><h2 id="more-title">Where to go next</h2></div>
+      <ul class="cards">
+        <li><a href="./basics.html"><strong>SDPP Basics</strong><span>Follow one file from the publisher to a reader.</span></a></li>
+        <li><a href="./faq.html"><strong>FAQ</strong><span>Short answers to common questions.</span></a></li>
+        <li><a href="./users.html"><strong>For readers</strong><span>Check a file you received.</span></a></li>
+        <li><a href="./publishers.html"><strong>For publishers</strong><span>Sign your website&rsquo;s files.</span></a></li>
+        <li><a href="./developers.html"><strong>For developers</strong><span>Reference code and test cases.</span></a></li>
+        <li><a href="./specifications.html"><strong>Specifications</strong><span>Read the proposed Internet-Draft.</span></a></li>
+      </ul>
     </section>
   </main>
   <footer class="wrap footer">
-    <p>An individual Internet-Draft demonstration, not an IETF standard. The publisher&rsquo;s date is a claim; a trusted timestamp independently bounds when the signature existed.</p>
-    <div><a href="#tools">Lab tools</a><a href="#guide">Result guide</a><a href="./notices/CCTV-ed25519-LICENSE.txt">Test data notice</a><a href="./notices/dependencies.md">Library notices</a></div>
+    <p>SDPP is a proposal written as an individual Internet-Draft (<a href="./specifications.html#core">draft-lavista-sdpp-04</a>). It is not an IETF standard.</p>
+    <div><a href="./verify.html">Verification lab</a><a href="./verify.html#guide">Result guide</a><a href="./notices/dependencies.md">Library notices</a></div>
   </footer>
-  <script type="module" src="./web/main.ts"></script>
 </body>
 </html>

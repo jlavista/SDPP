@@ -23,7 +23,7 @@
         <a href="./publishers.html">Publishers</a><a href="./users.html" aria-current="page">Users</a>
         <a href="./developers.html">Developers</a><a href="./specifications.html">Specifications</a>
       </nav>
-      <a class="launch" href="./#files">Verify a file <span aria-hidden="true">&searr;</span></a>
+      <a class="launch" href="./verify.html#files">Verify a file <span aria-hidden="true">&searr;</span></a>
     </div>
   </header>
   <main class="wrap" id="top" tabindex="-1">
@@ -49,11 +49,11 @@
           <h2 id="browser" tabindex="-1">Check the file in your browser</h2>
           <ol>
             <li>Get the original file and its companion ending in <code>.sdpp</code>. For the ferry timetable, that&rsquo;s <code>sailings.csv</code> and <code>sailings.csv.sdpp</code>. A screenshot or a re-export is not the original file.</li>
-            <li><a href="./#files">Open the file verifier</a>. Choose the timetable under <strong>Content file</strong> and the <code>.sdpp</code> file under <strong>Detached signature</strong>.</li>
+            <li><a href="./verify.html#files">Open the file verifier</a>. Choose the timetable under <strong>Content file</strong> and the <code>.sdpp</code> file under <strong>Detached signature</strong>.</li>
             <li>Select a trusted DNS-over-HTTPS resolver. If you want to check a timestamp, open <strong>Check an optional RFC 3161 timestamp</strong> and select a PEM file of TSA roots you trust independently. Do not trust a root just because it came with the file.</li>
             <li>Choose <strong>Verify selected file</strong>. Read the domain result and timestamp result separately. Expand <strong>Verification details</strong> for the selector and the publisher&rsquo;s claimed time.</li>
           </ol>
-          <p>No files of your own yet? <a href="./#demo">Try the one-byte example</a>. It checks a real signature against a bundled test key without looking up a live domain.</p>
+          <p>No files of your own yet? <a href="./verify.html#demo">Try the one-byte example</a>. It checks a real signature against a bundled test key without looking up a live domain.</p>
         </section>
         <section>
           <h2 id="results" tabindex="-1">Read the domain and result</h2>
@@ -84,7 +84,7 @@
   </main>
   <footer class="wrap footer">
     <p>Reference implementation for an individual proposal, not an IETF standard.</p>
-    <div><a href="#top">Back to top</a><a href="./#tools">Lab tools</a><a href="./#guide">Result guide</a></div>
+    <div><a href="#top">Back to top</a><a href="./verify.html#tools">Lab tools</a><a href="./verify.html#guide">Result guide</a></div>
   </footer>
 </body>
 </html>

@@ -23,7 +23,7 @@
         <a href="./publishers.html">Publishers</a><a href="./users.html">Users</a>
         <a href="./developers.html">Developers</a><a href="./specifications.html">Specifications</a>
       </nav>
-      <a class="launch" href="./#files">Verify a file <span aria-hidden="true">&searr;</span></a>
+      <a class="launch" href="./verify.html#files">Verify a file <span aria-hidden="true">&searr;</span></a>
     </div>
   </header>
   <main class="wrap" id="top" tabindex="-1">
@@ -72,11 +72,11 @@
       <div>
         <details>
           <summary>What do I do with a .sdpp file?</summary>
-          <p>Keep it with the file it came with. For example, in the <a href="./#files">file verifier</a>, choose <code>report.pdf</code> as the content and <code>report.pdf.sdpp</code> as its detached signature, then select Verify. The second file, called a sidecar, holds the signature records, not a second copy of the PDF.</p>
+          <p>Keep it with the file it came with. For example, in the <a href="./verify.html#files">file verifier</a>, choose <code>report.pdf</code> as the content and <code>report.pdf.sdpp</code> as its detached signature, then select Verify. The second file, called a sidecar, holds the signature records, not a second copy of the PDF.</p>
         </details>
         <details>
           <summary>What if I rename the file, forward it, or fix a typo?</summary>
-          <p>The filename and delivery route are not signed. A byte-for-byte copy still matches when paired with its sidecar. Fixing a typo, converting line endings, or re-saving a PDF can change its bytes even if it looks the same. A digest mismatch is <strong>Invalid</strong>, with no DNS lookup for that record. <a href="./#demo">Try changing one byte.</a></p>
+          <p>The filename and delivery route are not signed. A byte-for-byte copy still matches when paired with its sidecar. Fixing a typo, converting line endings, or re-saving a PDF can change its bytes even if it looks the same. A digest mismatch is <strong>Invalid</strong>, with no DNS lookup for that record. <a href="./verify.html#demo">Try changing one byte.</a></p>
         </details>
         <details>
           <summary>What leaves my browser when I click Verify?</summary>
@@ -137,14 +137,14 @@
         </details>
         <details>
           <summary>Is SDPP signing just the file hash?</summary>
-          <p>No. The signer hashes the exact file bytes with SHA-256 and puts that hash in a record with the public key, domain, selector, claimed time, and optional source URL. Pure Ed25519 signs a SHA-256 digest of the draft&rsquo;s signing input: it includes the binding name and that record with its signature field still empty. This binds the metadata as well as the content. <a href="./#implementers">Run the draft&rsquo;s test cases in the lab.</a></p>
+          <p>No. The signer hashes the exact file bytes with SHA-256 and puts that hash in a record with the public key, domain, selector, claimed time, and optional source URL. Pure Ed25519 signs a SHA-256 digest of the draft&rsquo;s signing input: it includes the binding name and that record with its signature field still empty. This binds the metadata as well as the content. <a href="./verify.html#implementers">Run the draft&rsquo;s test cases in the lab.</a></p>
         </details>
       </div>
     </section>
   </main>
   <footer class="wrap footer">
     <p>Based on <cite>draft-lavista-sdpp-04</cite>, an individual proposal, not an IETF standard.</p>
-    <div><a href="#top">Back to top</a><a href="./#tools">Lab tools</a><a href="./#guide">Result guide</a></div>
+    <div><a href="#top">Back to top</a><a href="./verify.html#tools">Lab tools</a><a href="./verify.html#guide">Result guide</a></div>
   </footer>
 </body>
 </html>
