@@ -10,7 +10,7 @@
   <link rel="icon" href="./favicon.ico" sizes="32x32">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <link rel="stylesheet" crossorigin href="./assets/style-BMgkU-_W.css">
+  <link rel="stylesheet" crossorigin href="./assets/style-DbKuZxe5.css">
 </head>
 <body>
   <a class="skip" href="#top">Skip to content</a>
@@ -115,7 +115,7 @@
         <details>
           <summary>How do I rotate a key? What if it was compromised?</summary>
           <p>For a planned rotation, publish the new TXT record and any required HTTPS file under a new selector before switching signers. Keep those public sources for an old, uncompromised key if readers should still be able to check older files.</p>
-          <p>To revoke a key, leave its TXT record in place with an empty public-key field (<code>p=</code>). Never reactivate that selector or reuse it for another key. DNS caches can delay revocation; once observed on a classified DNS path, even a legitimate old signature under that selector is <strong>Revoked</strong>. There is no date cutoff or timestamp exception.</p>
+          <p>To revoke a key, leave its TXT record in place with an empty public-key field (<code>p=</code>). Never reactivate that selector or reuse it for another key. DNS caches can delay revocation; once observed on a classified DNS path, even a legitimate old signature under that selector is <strong>Revoked</strong>. There is no date cutoff or timestamp exception. Use the <a href="./rotate.html">key rotation &amp; revocation helper</a> to build a checklist for your domain.</p>
         </details>
         <details>
           <summary>Does the signed date prove when a file existed?</summary>

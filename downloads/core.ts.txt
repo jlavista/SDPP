@@ -61,7 +61,7 @@ export function owner(domain: string, selector: string) {
   return name;
 }
 
-function checkSource(encoded: string) {
+export function checkSource(encoded: string) {
   const padded = encoded.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(encoded.length / 4) * 4, '=');
   const uri = octets(from64(padded));
   const parts = /^https?:\/\/([^/?#]+)(\/[^?#]*)?(?:\?([^#]*))?(?:#(.*))?$/i.exec(uri);
@@ -91,7 +91,7 @@ export function parse(line: string) {
 }
 
 const Point = ed25519.Point;
-function canonicalPoint(bytes: Uint8Array) {
+export function canonicalPoint(bytes: Uint8Array) {
   if (bytes.length !== 32) return undefined;
   try { return Point.fromBytes(bytes, false); } catch { return undefined; }
 }
