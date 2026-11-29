@@ -128,6 +128,16 @@ test.describe('Reading guides without JavaScript', () => {
     await expect(page.getByRole('heading', { name: 'Change one byte' })).toBeInViewport();
   });
 
+  test('the top-right Verify a file button opens the dedicated file-verification page', async ({ page }) => {
+    await page.goto('./');
+    await page.getByRole('banner').getByRole('link', { name: /Verify a file/ }).click();
+    await expect(page).toHaveURL(/\/verify-file\.html$/);
+    await expect(page.getByRole('heading', { name: 'Check which domain signed your file.', level: 1 })).toBeVisible();
+    await expect(page.getByLabel('Content file', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Verify selected file' })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  });
+
   test('SDPP Basics connects the lab, the publisher FAQ, and the one-byte experiment', async ({ page }) => {
     const mainNav = page.getByRole('navigation', { name: 'Main', exact: true });
     await page.goto('./');
@@ -154,8 +164,8 @@ test.describe('Reading guides without JavaScript', () => {
     const verifier = page.getByRole('link', { name: 'file verifier', exact: true });
     await expect(verifier).toBeVisible();
     await verifier.click();
-    await expect(page).toHaveURL(/\/verify\.html#files$/);
-    await expect(page.getByRole('heading', { name: 'Verify your file' })).toBeInViewport();
+    await expect(page).toHaveURL(/\/verify-file\.html$/);
+    await expect(page.getByRole('heading', { name: 'Check which domain signed your file.' })).toBeInViewport();
   });
 
   test('readers can navigate the six sections and follow the instructions into the lab', async ({ page }) => {
@@ -167,6 +177,7 @@ test.describe('Reading guides without JavaScript', () => {
       ['SDPP Basics', 'SDPP Basics'], ['FAQ', 'Frequently asked questions'],
     ]) {
       await nav.getByRole('link', { name: section, exact: true }).click();
+      await page.waitForLoadState('load');
       await expect(nav.locator('a[aria-current="page"]')).toHaveText(section);
       await expect(page.getByRole('heading', { name: title, level: 1 })).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
@@ -234,6 +245,22 @@ test('preflight failures never invoke a resolver; malformed is not unsigned', as
     await expect(outcome(page)).toContainText(expected);
     await expect(outcome(page)).toContainText('0 DNS key lookup(s); 0 publisher HTTPS lookup(s)');
   }
+  expect(calls).toEqual([]);
+});
+
+test('dedicated verify-file page validates files locally and handles preflight failures without network calls', async ({ page }) => {
+  const calls: string[] = [];
+  await page.route(/^https:\/\//, route => { calls.push(route.request().url()); return route.abort(); });
+  await page.goto('./');
+  await page.getByRole('banner').getByRole('link', { name: /Verify a file/ }).click();
+  await expect(page).toHaveURL(/\/verify-file\.html$/);
+  await selectFiles(page);
+  await clickVerify(page);
+  await expect(outcome(page)).toContainText('Unsigned');
+  await selectFiles(page, Buffer.from('tampered'), p.record + '\n');
+  await clickVerify(page);
+  await expect(outcome(page)).toContainText('Content digest mismatch');
+  await expect(outcome(page)).toContainText('0 DNS key lookup(s); 0 publisher HTTPS lookup(s)');
   expect(calls).toEqual([]);
 });
 

@@ -1,0 +1,75 @@
+import { MAX_SIDECAR, verify, type Report, type TimestampValidator } from './core';
+import { el, element } from './dom';
+import { endpoints, liveResolver, type Provider } from './doh';
+import { publisherKey } from './network';
+
+export function provider(): Provider {
+  const val = el<HTMLSelectElement>('provider').value;
+  if (val === 'Cloudflare' || val === 'Google') return val;
+  throw new Error('Unrecognized resolver');
+}
+
+export async function action(target: HTMLElement, work: () => Promise<void>) {
+  const groups = document.querySelectorAll('fieldset');
+  groups.forEach(group => { group.disabled = true; });
+  target.textContent = 'Working...';
+  try { await work(); } catch (error) {
+    target.replaceChildren(element('strong', `Could not complete this action: ${error instanceof Error ? error.message : String(error)}`));
+  } finally { groups.forEach(group => { group.disabled = false; }); }
+}
+
+export function show(target: HTMLElement, report: Report, fixture: boolean) {
+  target.replaceChildren();
+  for (const row of report.records) {
+    const success = row.status.startsWith('Verified');
+    const title = element('strong', fixture && success ? 'Signature matches the test key' : row.status);
+    title.dataset.kind = success ? (fixture ? 'fixture' : 'verified') : ['Invalid', 'Revoked'].includes(row.status) ? 'invalid' : 'other';
+    const section = document.createElement('section');
+    section.append(title, element('p', `${row.domain ? row.domain + ' - ' : ''}${row.reason}`));
+    const time = row.time_evidence;
+    if (time) section.append(element('p', time.status === 'trusted'
+      ? `Signature existed by ${new Date(time.trusted_time * 1000).toISOString().replace('.000Z', 'Z')} (TSA time, shown to the second). Timestamp authority: ${time.authority}.`
+      : time.status === 'absent' ? 'No independent timestamp supplied.'
+      : time.status === 'not checked' ? 'Timestamp present, not checked: no TSA trust anchor was selected.'
+      : 'No trusted timestamp: none of the supplied tokens validated for this signature and your TSA trust anchors.'));
+    const details = document.createElement('details');
+    details.append(element('summary', 'Verification details'), element('p',
+      `${fixture ? 'Offline fixture, no real domain authorization.' : `Resolver: ${endpoints[provider()]}.`} ` +
+      (row.selector ? `Selector: ${row.selector}. Publisher-claimed Unix time: ${row.timestamp}.` : '')));
+    section.append(details);
+    target.append(section);
+  }
+  target.append(element('p', fixture
+    ? `${report.key_lookups + report.https_lookups} fixture lookup(s); 0 network lookups.`
+    : `${report.key_lookups} DNS key lookup(s); ${report.https_lookups} publisher HTTPS lookup(s).`));
+}
+
+export function wireFileVerifier(onChange?: () => void) {
+  const fileResult = el('file-result');
+  const contentInput = el<HTMLInputElement>('content');
+  const sigInput = el<HTMLInputElement>('sidecar');
+  const tsaInput = el<HTMLInputElement>('tsa-ca');
+  for (const input of [contentInput, sigInput, tsaInput, el('provider')]) {
+    input.addEventListener('change', () => {
+      fileResult.replaceChildren();
+      onChange?.();
+    });
+  }
+  el('file-verify').addEventListener('click', () => void action(fileResult, async () => {
+    const file = contentInput.files?.[0], sig = sigInput.files?.[0];
+    if (!file) throw new Error('Choose a content file first');
+    if (file.size > 32 * 1024 * 1024) throw new Error('Browser limit is 32 MiB; use the Python CLI for larger files');
+    if (sig && sig.size > MAX_SIDECAR) {
+      show(fileResult, { records: [{ status: 'Invalid', reason: 'Detached signature exceeds the framing limit' }], key_lookups: 0, https_lookups: 0 }, false);
+      return;
+    }
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const ca = tsaInput.files?.[0];
+    let tsa: TimestampValidator | undefined;
+    if (ca) {
+      if (ca.size > 1024 * 1024) throw new Error('TSA root bundle exceeds the browser limit of 1 MiB');
+      tsa = (await import('./timestamps')).timestampValidator(await ca.text());
+    }
+    show(fileResult, await verify(bytes, sig ? new Uint8Array(await sig.arrayBuffer()) : undefined, liveResolver(provider()), publisherKey, tsa), false);
+  }));
+}
