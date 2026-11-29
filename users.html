@@ -48,8 +48,8 @@
         <section>
           <h2 id="browser" tabindex="-1">Check the file in your browser</h2>
           <ol>
-            <li>Get the original file and its companion ending in <code>.sdpp</code>. For the ferry timetable, that&rsquo;s <code>sailings.csv</code> and <code>sailings.csv.sdpp</code>. A screenshot or a re-export is not the original file.</li>
-            <li><a href="./verify.html#files">Open the file verifier</a>. Choose the timetable under <strong>Content file</strong> and the <code>.sdpp</code> file under <strong>Detached signature</strong>.</li>
+            <li>Get the original file and its companion ending in <code>.sdpp</code>. For the company press release, that&rsquo;s <code>press-release.pdf</code> and <code>press-release.pdf.sdpp</code>. A screenshot or a re-export is not the original file.</li>
+            <li><a href="./verify.html#files">Open the file verifier</a>. Choose the press release under <strong>Content file</strong> and the <code>.sdpp</code> file under <strong>Detached signature</strong>.</li>
             <li>Select a trusted DNS-over-HTTPS resolver. If you want to check a timestamp, open <strong>Check an optional RFC 3161 timestamp</strong> and select a PEM file of TSA roots you trust independently. Do not trust a root just because it came with the file.</li>
             <li>Choose <strong>Verify selected file</strong>. Read the domain result and timestamp result separately. Expand <strong>Verification details</strong> for the selector and the publisher&rsquo;s claimed time.</li>
           </ol>
@@ -57,7 +57,7 @@
         </section>
         <section>
           <h2 id="results" tabindex="-1">Read the domain and result</h2>
-          <p>Start with the exact signing domain. If you expected <code>ferry.example.org</code>, a verified signature from a different domain is not the ferry operator&rsquo;s signature.</p>
+          <p>Start with the exact signing domain. If you expected <code>acme.example.org</code>, a verified signature from a different domain is not the company&rsquo;s signature.</p>
           <dl>
             <dt>Verified (DNSSEC)</dt><dd>Your bytes match the signature, and its key matches the domain&rsquo;s DNSSEC-authenticated TXT record.</dd>
             <dt>Verified (DNS + HTTPS)</dt><dd>Your bytes match. The delegation is confirmed unsigned, and the same key appears in the signature, DNS TXT and the signing domain&rsquo;s HTTPS key file.</dd>
@@ -66,17 +66,17 @@
             <dt>Unable to verify</dt><dd>The verifier could not establish authorization or does not support the record version. A missing or mismatched key and a network failure are not proof of revocation or tampering.</dd>
             <dt>Unsigned</dt><dd>No detached signature was supplied. Ask for the sidecar if you expected one. Its absence does not mean the file was altered.</dd>
           </dl>
-          <p><strong>Signature existed by</strong> gives the earliest independently validated timestamp, not the exact signing or publication time. A missing token, no trusted root, or an unusable token leaves that time unproven without changing the domain result. Even a verified and timestamped timetable can list the wrong departure.</p>
+          <p><strong>Signature existed by</strong> gives the earliest independently validated timestamp, not the exact signing or publication time. A missing token, no trusted root, or an unusable token leaves that time unproven without changing the domain result. Even a verified and timestamped press release can contain inaccurate claims.</p>
         </section>
         <section>
           <h2 id="privacy" tabindex="-1">What leaves your device?</h2>
-          <p>The file, its hash and the signature stay local. Once the signature checks out, your chosen resolver sees the key lookup for the domain and selector. Only for a confirmed unsigned delegation does the verifier also request the public key from the signing domain. That site can see your network address, the selector and the time of the request, not the timetable.</p>
+          <p>The file, its hash and the signature stay local. Once the signature checks out, your chosen resolver sees the key lookup for the domain and selector. Only for a confirmed unsigned delegation does the verifier also request the public key from the signing domain. That site can see your network address, the selector and the time of the request, not the press release.</p>
           <p>DNS over HTTPS protects the connection to the resolver. It is not the same as DNSSEC, and it is separate from the publisher&rsquo;s HTTPS key file. A failed or uncertain DNSSEC check stops verification; it does not trigger a visit to the publisher.</p>
         </section>
         <section>
           <h2 id="command" tabindex="-1">Verify from the command line</h2>
           <p>For a file larger than the browser&rsquo;s 32 MiB limit, or if you prefer a terminal, <a href="./publishers.html#install">install the Python CLI</a>. You do not need to generate a key. From the directory containing both files, run:</p>
-          <pre><code>sdpp verify sailings.csv --sidecar sailings.csv.sdpp</code></pre>
+          <pre><code>sdpp verify press-release.pdf --sidecar press-release.pdf.sdpp</code></pre>
           <p>Add <code>--tsa-ca tsa-roots.pem</code> to check inline timestamp evidence locally. The JSON separates <code>timestamp</code> (publisher claim) from <code>time_evidence</code>. Like the browser, it needs a network connection to check the domain&rsquo;s current key, not to check the timestamp.</p>
         </section>
       </article>
