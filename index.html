@@ -50,12 +50,12 @@
 
     <section class="home-section" aria-labelledby="how-title">
       <div><p class="kicker">How it works</p><h2 id="how-title">Three steps, no accounts</h2>
-        <p class="description">Think of a tamper-evident seal stamped with the website&rsquo;s name, which anyone can check against a public directory that only that website controls.</p></div>
+        <p class="description">It works like a signature on a letter, except anyone can check it against a public directory that only that website controls.</p></div>
       <ol class="steps">
         <li>
           <span class="step-number" aria-hidden="true">01</span>
           <h3>The website signs the file</h3>
-          <p>Before publishing, the website runs the file through a signing tool. This creates a small companion file ending in <code>.sdpp</code>: the seal. The original file is not changed or encrypted.</p>
+          <p>Before publishing, the website runs the file through a signing tool. This creates a small signature file ending in <code>.sdpp</code> that travels with the original. The original file is not changed or encrypted.</p>
         </li>
         <li>
           <span class="step-number" aria-hidden="true">02</span>
@@ -65,7 +65,7 @@
         <li>
           <span class="step-number" aria-hidden="true">03</span>
           <h3>Anyone can check a copy</h3>
-          <p>A checker compares the file with its seal, then looks up the key in the domain&rsquo;s public settings. If even one character changed, or the key doesn&rsquo;t belong to that domain, the check fails. The file is checked on your own device and never uploaded.</p>
+          <p>A checker compares the file with its signature file, then looks up the key in the domain&rsquo;s public settings. If even one character changed, or the key doesn&rsquo;t belong to that domain, the check fails. The file is checked on your own device and never uploaded.</p>
         </li>
       </ol>
     </section>
@@ -88,7 +88,7 @@
               <li>Whether the content is true or accurate.</li>
               <li>Who originally wrote or created it.</li>
               <li>Whether the file is safe to open.</li>
-              <li>Exactly when it was signed. The date is the website&rsquo;s own claim, unless the seal includes a receipt from an independent timestamp service.</li>
+              <li>Exactly when it was signed. The date is the website&rsquo;s own claim, unless the signature file includes a receipt from an independent timestamp service.</li>
             </ul>
           </div>
         </div>
@@ -111,7 +111,7 @@
     <section class="home-section" aria-labelledby="try-title">
       <div><p class="kicker">See it for yourself</p><h2 id="try-title">This site signs its own sample</h2></div>
       <div class="home-copy">
-        <p>The file <a href="./examples/dispatch.txt">dispatch.txt</a> is signed by <code>sdpp.net</code>. Its seal is <a href="./examples/dispatch.txt.sdpp">dispatch.txt.sdpp</a>. Check it in the browser, then change a single character and watch the check fail.</p>
+        <p>The file <a href="./examples/dispatch.txt">dispatch.txt</a> is signed by <code>sdpp.net</code>. Its signature file is <a href="./examples/dispatch.txt.sdpp">dispatch.txt.sdpp</a>. Check it in the browser, then change a single character and watch the check fail.</p>
         <div class="hero-actions">
           <a class="button primary" href="./verify.html#demo">Check the signed sample</a>
           <a class="button" href="./verify.html#files">Check a file you received</a>
