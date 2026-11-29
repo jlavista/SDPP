@@ -168,13 +168,13 @@ test.describe('Reading guides without JavaScript', () => {
     await expect(page.getByRole('heading', { name: 'Check which domain signed your file.' })).toBeInViewport();
   });
 
-  test('readers can navigate the six sections and follow the instructions into the lab', async ({ page }) => {
+  test('readers can navigate the seven sections and follow the instructions into the lab', async ({ page }) => {
     const nav = page.getByRole('navigation', { name: 'Main', exact: true });
     await page.goto('./');
     for (const [section, title] of [
       ['Publishers', 'Publish a signed file'], ['Users', 'Verify a file you received'],
       ['Developers', 'Build an SDPP verifier'], ['Specifications', 'Specifications'],
-      ['SDPP Basics', 'SDPP Basics'], ['FAQ', 'Frequently asked questions'],
+      ['SDPP Basics', 'SDPP Basics'], ['Principles', 'SDPP Principles'], ['FAQ', 'Frequently asked questions'],
     ]) {
       await nav.getByRole('link', { name: section, exact: true }).click();
       await page.waitForLoadState('load');
@@ -182,6 +182,11 @@ test.describe('Reading guides without JavaScript', () => {
       await expect(page.getByRole('heading', { name: title, level: 1 })).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     }
+    await page.goto('./');
+    await page.locator('.cards').getByRole('link', { name: /SDPP Principles/ }).click();
+    await expect(page).toHaveURL(/\/principles\.html$/);
+    await expect(page.locator('.primer-copy h2')).toHaveCount(8);
+    await expect(page.getByRole('heading', { name: /8\. Keep the protocol open/ })).toBeVisible();
     await nav.getByRole('link', { name: 'Users' }).click();
     await page.getByRole('link', { name: 'install the Python CLI' }).click();
     await expect(page.getByRole('heading', { name: 'Install the signer' })).toBeInViewport();
