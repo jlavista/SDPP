@@ -32,6 +32,11 @@
         <p class="kicker">For publishers</p>
         <h1>Publish a signed file</h1>
         <p class="lede">Give readers a way to check a copy of your file, even after someone forwards it. Sign on a device you control; your web server only needs to serve static files.</p>
+        <div class="tool-strip">
+          <a href="./sign.html">Browser signer &amp; config generator</a>
+          <a href="./check-domain.html">Check domain setup</a>
+          <a href="./rotate.html">Key rotation &amp; revocation</a>
+        </div>
       </div>
     </header>
     <div class="primer">
@@ -93,7 +98,7 @@ sdpp --help</code></pre>
           <h2 id="verify" tabindex="-1">Check what readers will see</h2>
           <p>On a connected device, first <a href="./check-domain.html">check your domain&rsquo;s live DNS and HTTPS setup</a>, then download both published files and <a href="./verify-file.html">open the browser verifier</a>, or run:</p>
           <pre><code>sdpp verify press-release.pdf --sidecar press-release.pdf.sdpp --resolver cloudflare</code></pre>
-          <p>Look for your exact domain and selector with <strong>Verified (DNSSEC)</strong> or <strong>Verified (DNS + HTTPS)</strong>. An offline example cannot confirm that your publication works. Share the <a href="./users.html">reader&rsquo;s guide</a> with recipients. When it&rsquo;s time to change keys, see the <a href="./faq.html#publishing">rotation and revocation FAQ</a>.</p>
+          <p>Look for your exact domain and selector with <strong>Verified (DNSSEC)</strong> or <strong>Verified (DNS + HTTPS)</strong>. An offline example cannot confirm that your publication works. Share the <a href="./users.html">reader&rsquo;s guide</a> with recipients. When it&rsquo;s time to change keys, open the <a href="./rotate.html">key rotation &amp; revocation helper</a> or read the <a href="./faq.html#publishing">rotation and revocation FAQ</a>.</p>
         </section>
       </article>
     </div>

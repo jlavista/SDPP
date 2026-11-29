@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="Generate Ed25519 keys, copy DNS TXT and web server configurations, and sign files offline in your browser to create .sdpp sidecars.">
+  <title>Browser Signer &amp; Config Generator | Simple Domain Provenance Protocol</title>
+  <link rel="icon" href="/favicon.ico" sizes="32x32">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="./web/style.css">
+</head>
+<body>
+  <a class="skip" href="#top">Skip to content</a>
+  <header class="mast">
+    <div class="wrap mast-inner">
+      <a class="brand" href="./"><img class="brand-mark" src="/brand/sdpp-mark.svg" alt="" width="44" height="44"><img class="brand-word" src="/brand/sdpp-wordmark.svg" alt="SDPP" width="89" height="20"><span class="brand-name">Simple Domain Provenance Protocol</span></a>
+      <nav aria-label="Main">
+        <a href="./demo.html">Guided demo</a>
+        <a href="./basics.html">SDPP Basics</a><a href="./principles.html">Principles</a><a href="./history.html">History</a><a href="./faq.html">FAQ</a>
+        <a href="./publishers.html">Publishers</a><a href="./users.html">Users</a>
+        <a href="./developers.html">Developers</a><a href="./specifications.html">Specifications</a>
+      </nav>
+      <a class="launch" href="./verify-file.html">Verify a file <span aria-hidden="true">&searr;</span></a>
+    </div>
+  </header>
+  <main class="wrap" id="top" tabindex="-1">
+    <header class="intro">
+      <div>
+        <p class="kicker">Publisher tools &middot; 100% offline</p>
+        <h1>Sign files &amp; generate domain configs.</h1>
+        <p class="lede">Generate an Ed25519 key pair, produce exact DNS TXT and web server snippets for your domain, and sign files into <code>.sdpp</code> sidecars locally. This page blocks all network requests (<code>connect-src &lsquo;none&rsquo;</code>).</p>
+      </div>
+      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-04</code></a></p>
+    </header>
+    <noscript><p>This workbench needs JavaScript to generate keys and sign files locally in your browser. Nothing is ever uploaded. You can still follow the <a href="./publishers.html">Python CLI publisher guide</a>.</p></noscript>
+
+    <section class="verify-layout" aria-labelledby="keys-title">
+      <div class="verify-card">
+        <h2 id="keys-title">1. Domain, selector &amp; key</h2>
+        <p class="description">Generate a fresh key pair here, import an existing unencrypted <code>.pem</code> or <code>.seed</code>, or paste a Base64 public key from <code>sdpp keygen</code> to generate your DNS and server setup.</p>
+        <fieldset><legend class="sr">Identity and key inputs</legend>
+          <div class="file-pair">
+            <div><label for="domain">Signing domain</label><input id="domain" type="text" value="example.org" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+            <div><label for="selector">Key selector</label><input id="selector" type="text" value="press1" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+          </div>
+          <label for="public-key">Public key (44-char Base64 Ed25519)</label>
+          <input id="public-key" type="text" placeholder="Generate, import, or paste Base64 public key" autocomplete="off" autocapitalize="none" spellcheck="false">
+          <div class="actions field-gap">
+            <button id="generate-key" class="primary" type="button">Generate Ed25519 key pair</button>
+          </div>
+          <div class="field-gap">
+            <label for="import-key">Or load an existing private key <span>(unencrypted PKCS#8 .pem or 32-byte .seed)</span></label>
+            <input id="import-key" type="file" accept=".pem,.seed">
+          </div>
+        </fieldset>
+        <div id="key-status" class="result" aria-live="polite"></div>
+        <p id="key-downloads" class="downloads" hidden>
+          Download key files:
+          <a id="download-pub-txt" download></a><span> / </span>
+          <a id="download-priv-pem" download></a><span> / </span>
+          <a id="download-priv-seed" download></a>
+        </p>
+
+        <hr class="field-gap">
+        <h2 id="signer-title" class="field-gap">2. Sign a file offline</h2>
+        <p class="description">Computes SHA-256 and signs in memory. Your file stays untouched; a companion <code>.sdpp</code> file is created for download.</p>
+        <form id="sign-form">
+          <fieldset><legend class="sr">File signing controls</legend>
+            <label for="sign-file">File to sign <span>(max 32 MiB in browser)</span></label>
+            <input id="sign-file" type="file">
+            <label for="source-url" class="field-gap">Optional canonical HTTPS source URL <span>(u= field)</span></label>
+            <input id="source-url" type="text" placeholder="https://example.org/press-release.pdf" autocomplete="off" spellcheck="false">
+            <label for="existing-sidecar" class="field-gap">Optional existing .sdpp sidecar <span>(append a co-signature)</span></label>
+            <input id="existing-sidecar" type="file" accept=".sdpp">
+            <p class="hint">Need a passphrase-encrypted key on disk or RFC 3161 timestamps? Use the <a href="./publishers.html">Python CLI</a>.</p>
+            <div class="actions"><button id="sign-btn" class="primary" type="submit" disabled>Sign file and create .sdpp</button></div>
+          </fieldset>
+        </form>
+        <div id="sign-result" class="result" aria-live="polite"></div>
+      </div>
+
+      <aside class="verify-aside" id="config" aria-labelledby="config-title" tabindex="-1">
+        <div class="aside-block">
+          <p class="kicker">DNS &amp; Server Config Generator</p>
+          <h3 id="config-title">Ready-to-publish records</h3>
+          <p id="config-status" class="description"></p>
+          <div id="config-panel" hidden>
+            <p class="domain-meta">Full DNS record name: <code id="dns-owner-full"></code><br>Registrar host label (when provider appends your domain): <code id="dns-owner-short"></code></p>
+            <div class="code-box">
+              <div class="code-head"><strong>DNS TXT value (required)</strong><button id="copy-txt-value" type="button" class="copy-btn">Copy</button></div>
+              <pre id="dns-txt-value"></pre>
+            </div>
+            <div class="code-box">
+              <div class="code-head"><strong>BIND zone entry</strong><button id="copy-bind-line" type="button" class="copy-btn">Copy</button></div>
+              <pre id="dns-bind-line"></pre>
+            </div>
+
+            <p class="domain-meta field-gap">Unsigned DNS only &mdash; serve at:<br><code id="https-path-url"></code></p>
+            <div class="code-box">
+              <div class="code-head"><strong>HTTPS key file contents</strong><button id="copy-https-key" type="button" class="copy-btn">Copy</button></div>
+              <pre id="https-key-body"></pre>
+            </div>
+            <p class="downloads"><a id="download-https-key" download>Download key file</a></p>
+
+            <label for="server-kind" class="field-gap">Web server / CDN snippet</label>
+            <select id="server-kind">
+              <option value="nginx">nginx</option>
+              <option value="apache">Apache (.htaccess / vhost)</option>
+              <option value="cloudflare-pages">Cloudflare Pages / Netlify (_headers)</option>
+              <option value="cloudflare-worker">Cloudflare Worker</option>
+              <option value="caddy">Caddy</option>
+              <option value="github-pages">GitHub Pages / Static host</option>
+            </select>
+            <div class="code-box">
+              <div class="code-head"><strong id="server-snippet-label">Server configuration</strong><button id="copy-server-snippet" type="button" class="copy-btn">Copy</button></div>
+              <pre id="server-snippet"></pre>
+            </div>
+
+            <div class="tool-strip">
+              <a id="check-setup-link" href="./check-domain.html">Check live domain setup</a>
+              <a href="./rotate.html">Plan key rotation</a>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </section>
+  </main>
+  <footer class="wrap footer">
+    <p>An individual Internet-Draft demonstration, not an IETF standard. Zero network connections allowed on this page.</p>
+    <div><a href="./">Home</a><a href="./publishers.html">Publisher guide</a><a href="./check-domain.html">Check domain setup</a><a href="./rotate.html">Key rotation helper</a><a href="./verify-file.html">Verify a file</a></div>
+  </footer>
+  <script type="module" src="./web/sign.ts"></script>
+</body>
+</html>

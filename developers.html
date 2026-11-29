@@ -42,6 +42,7 @@
           <li><a href="#vectors">Use the test vectors</a></li>
           <li><a href="#reference">Find the reference code</a></li>
           <li><a href="#build">Build and test locally</a></li>
+          <li><a href="#snippets">Multi-language snippets</a></li>
         </ol>
       </nav>
       <article class="primer-copy" aria-label="Implementation guide">
@@ -82,6 +83,76 @@ npm run build
 npx playwright install chromium firefox webkit
 npm test</code></pre>
           <p>On Linux, use <code>npx playwright install --with-deps chromium firefox webkit</code> if the browser system libraries are missing. Run <code>npm run preview</code> to serve the built lab locally. The browser tests use simulated DNS and HTTPS, not a production signing key.</p>
+        </section>
+        <section>
+          <h2 id="snippets" tabindex="-1">Multi-language snippets</h2>
+          <p>Signing a detached SDPP record requires only SHA-256, Base64, and pure Ed25519 over the SHA-256 digest of <code>SDPP1\0detached\0</code> followed by the record prefix ending in <code>b=</code>. Every snippet below produces the exact record in the <a href="#vectors">positive test vector</a>.</p>
+          <p><strong>Important for verifiers:</strong> standard Ed25519 libraries often accept small-order points or malleable encodings unless configured strictly. Verifiers must reject noncanonical points, scalar <code>S &ge; L</code>, and small-order <code>A</code> or <code>R</code> as tested in <a href="./downloads/sdpp-test-vectors-00.json" download>the negative vectors</a>.</p>
+
+          <h3>Python (<code>cryptography</code>)</h3>
+          <pre><code>import base64, hashlib, time
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+def b64(data: bytes) -&gt; str:
+    return base64.b64encode(data).decode("ascii")
+
+def sign_bytes(content: bytes, key: Ed25519PrivateKey, domain: str, selector: str) -&gt; str:
+    pub = b64(key.public_key().public_bytes_raw())
+    bh = b64(hashlib.sha256(content).digest())
+    unsigned = f"v=1; a=ed25519-sha256; d={domain}; s={selector}; p={pub}; t={int(time.time())}; bh={bh}; b="
+    digest = hashlib.sha256(b"SDPP1\0detached\0" + unsigned.encode("ascii")).digest()
+    return unsigned + b64(key.sign(digest)) + "\n"</code></pre>
+
+          <h3>Node.js (built-in <code>node:crypto</code>)</h3>
+          <pre><code>import { createHash, sign } from "node:crypto";
+
+export function signBytes(content, privateKey, publicKeyRaw, domain, selector) {
+  const pub = publicKeyRaw.toString("base64");
+  const bh = createHash("sha256").update(content).digest("base64");
+  const unsigned = `v=1; a=ed25519-sha256; d=${domain}; s=${selector}; p=${pub}; t=${Math.floor(Date.now() / 1000)}; bh=${bh}; b=`;
+  const msg = createHash("sha256").update(`SDPP1\0detached\0${unsigned}`, "utf8").digest();
+  return `${unsigned}${sign(null, msg, privateKey).toString("base64")}\n`;
+}</code></pre>
+
+          <h3>Go (standard library)</h3>
+          <pre><code>package sdpp
+
+import (
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/base64"
+	"fmt"
+	"time"
+)
+
+func SignBytes(content []byte, priv ed25519.PrivateKey, domain, selector string) string {
+	pub := base64.StdEncoding.EncodeToString(priv.Public().(ed25519.PublicKey))
+	sum := sha256.Sum256(content)
+	bh := base64.StdEncoding.EncodeToString(sum[:])
+	unsigned := fmt.Sprintf("v=1; a=ed25519-sha256; d=%s; s=%s; p=%s; t=%d; bh=%s; b=",
+		domain, selector, pub, time.Now().Unix(), bh)
+	msg := sha256.Sum256(append([]byte("SDPP1\x00detached\x00"), unsigned...))
+	sig := base64.StdEncoding.EncodeToString(ed25519.Sign(priv, msg[:]))
+	return unsigned + sig + "\n"
+}</code></pre>
+
+          <h3>Rust (<code>ed25519-dalek</code> + <code>sha2</code> + <code>base64</code>)</h3>
+          <pre><code>use base64::{engine::general_purpose::STANDARD, Engine};
+use ed25519_dalek::{Signer, SigningKey};
+use sha2::{Digest, Sha256};
+
+pub fn sign_bytes(content: &amp;[u8], key: &amp;SigningKey, domain: &amp;str, selector: &amp;str, ts: u64) -&gt; String {
+    let pub_b64 = STANDARD.encode(key.verifying_key().to_bytes());
+    let bh = STANDARD.encode(Sha256::digest(content));
+    let unsigned = format!(
+        "v=1; a=ed25519-sha256; d={domain}; s={selector}; p={pub_b64}; t={ts}; bh={bh}; b="
+    );
+    let mut h = Sha256::new();
+    h.update(b"SDPP1\0detached\0");
+    h.update(unsigned.as_bytes());
+    let sig = STANDARD.encode(key.sign(&amp;h.finalize()).to_bytes());
+    format!("{unsigned}{sig}\n")
+}</code></pre>
         </section>
       </article>
     </div>

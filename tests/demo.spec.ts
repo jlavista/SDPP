@@ -473,3 +473,134 @@ test('domain setup checker validates syntax offline and diagnoses DNSSEC, unsign
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 });
 
+test('browser signer generates keys, DNS/server configs, signs files offline with Python parity, and appends co-signatures', async ({ page }) => {
+  const calls: string[] = [];
+  await page.route(/^https:\/\//, route => { calls.push(route.request().url()); return route.abort(); });
+  await page.goto('./publishers.html');
+  await page.getByRole('link', { name: 'Browser signer & config generator' }).click();
+  await expect(page).toHaveURL(/\/sign\.html$/);
+
+  await page.getByLabel('Signing domain').fill('acme.example.org');
+  await page.getByLabel('Key selector').fill('press1');
+  await page.getByRole('button', { name: 'Generate Ed25519 key pair' }).click();
+
+  const pubKey = (await page.getByLabel('Public key (44-char Base64 Ed25519)').inputValue()).trim();
+  expect(pubKey).toMatch(/^[A-Za-z0-9+/]{43}=$/);
+  await expect(page.locator('#dns-owner-full')).toHaveText('press1._sdpp.acme.example.org');
+  await expect(page.locator('#dns-owner-short')).toHaveText('press1._sdpp.acme');
+  await expect(page.locator('#dns-txt-value')).toHaveText(`v=SDPP1; k=ed25519; p=${pubKey}`);
+  await expect(page.locator('#server-snippet')).toContainText('location = /.well-known/sdpp/press1.txt');
+  await page.getByLabel('Web server / CDN snippet').selectOption('cloudflare-pages');
+  await expect(page.locator('#server-snippet')).toContainText('Access-Control-Allow-Origin: *');
+
+  // Download generated PKCS#8 PEM so we can test importing it back and Python interoperability
+  const pemPending = page.waitForEvent('download');
+  await page.locator('#download-priv-pem').click();
+  const pemPath = await (await pemPending).path();
+  const pemBytes = readFileSync(pemPath!);
+
+  // Sign a payload with optional source URL
+  const payload = Buffer.from('Acme Q4 revenue report\n', 'utf8');
+  await page.getByLabel(/File to sign/).setInputFiles({ name: 'report.txt', mimeType: 'text/plain', buffer: payload });
+  await page.getByLabel(/Optional canonical HTTPS source URL/).fill('https://acme.example.org/report.txt');
+  await page.getByRole('button', { name: 'Sign file and create .sdpp' }).click();
+
+  const recordLine = (await page.locator('#generated-record').innerText()).trim();
+  expect(recordLine).toContain('; d=acme.example.org; s=press1;');
+  expect(recordLine).toContain('; u=');
+
+  // Verify Python reference core parses and strictly verifies the browser-generated sidecar and PEM
+  execFileSync('python', ['-c', `
+import base64, hashlib, json, sys
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from sdpp.core import b64, message, parse, strict_verify
+
+x = json.load(sys.stdin)
+pem_key = serialization.load_pem_private_key(base64.b64decode(x['pem']), password=None)
+assert isinstance(pem_key, Ed25519PrivateKey)
+assert b64(pem_key.public_key().public_bytes_raw()) == x['pub']
+rec = parse(x['line'])
+assert rec.digest == hashlib.sha256(base64.b64decode(x['payload'])).digest()
+assert strict_verify(rec.public_key, rec.signature, message(rec.unsigned))
+`, ], {
+    input: JSON.stringify({ pem: pemBytes.toString('base64'), pub: pubKey, line: recordLine, payload: payload.toString('base64') }),
+    env: { ...process.env, PYTHONPATH: resolve('python') },
+  });
+
+  // Reload cleanly, import the PEM file, and append a second signature to an existing sidecar
+  await page.reload();
+  await page.getByLabel('Signing domain').fill('partner.example.org');
+  await page.getByLabel('Key selector').fill('audit1');
+  await page.getByLabel(/Or load an existing private key/).setInputFiles({ name: 'press1-private.pem', mimeType: 'application/x-pem-file', buffer: pemBytes });
+  await expect(page.locator('#key-status')).toContainText('Private key loaded');
+  expect((await page.getByLabel('Public key (44-char Base64 Ed25519)').inputValue()).trim()).toBe(pubKey);
+
+  await page.getByLabel(/File to sign/).setInputFiles({ name: 'report.txt', mimeType: 'text/plain', buffer: payload });
+  await page.getByLabel(/Optional existing .sdpp sidecar/).setInputFiles({ name: 'report.txt.sdpp', mimeType: 'text/plain', buffer: Buffer.from(recordLine + '\n') });
+  await page.getByRole('button', { name: 'Sign file and create .sdpp' }).click();
+  await expect(page.locator('#sign-result')).toContainText('Appended signature record');
+  const twoLines = (await page.locator('#generated-record').innerText()).trim().split('\n');
+  expect(twoLines).toHaveLength(2);
+  expect(twoLines[1]).toContain('; d=partner.example.org; s=audit1;');
+
+  await page.setViewportSize({ width: 320, height: 700 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  expect(calls).toEqual([]);
+});
+
+test('key rotation helper plans rotations, catches selector collisions, builds revocation records, and checks live DNS', async ({ page }) => {
+  const sample: { txt: string } =
+    JSON.parse(execFileSync('python', [resolve('python', 'tests', 'wire_fixture.py')],
+      { encoding: 'utf8', env: { ...process.env, PYTHONPATH: resolve('python') } }));
+  const soa = (name: string): SoaAnswer => ({ name, type: 'SOA', class: 'IN',
+    data: { mname: 'ns.example.org', rname: 'hostmaster.example.org', serial: 1 } });
+
+  await page.route(/^https:\/\//, async route => {
+    const url = new URL(route.request().url());
+    const query = decode(Buffer.from(url.searchParams.get('dns')!, 'base64url'));
+    const { name, type } = query.questions![0];
+    const response: Packet = { id: query.id, type: 'response', questions: query.questions, flags: RECURSION_AVAILABLE };
+    if (type === 'TXT' && name === 'key1._sdpp.example.org') {
+      response.flags! |= AUTHENTIC_DATA;
+      response.answers = [{ name, type, class: 'IN', data: [sample.txt] }];
+    } else if (type === 'TXT' && name === 'key2._sdpp.example.org') {
+      response.flags! |= 3 | AUTHENTIC_DATA;
+      response.authorities = [soa('example.org')];
+    }
+    await route.fulfill({ contentType: 'application/dns-message', headers: { 'Access-Control-Allow-Origin': '*' }, body: Buffer.from(encode(response)) });
+  });
+
+  await page.goto('./rotate.html');
+  await page.getByLabel('Signing domain').fill('example.org');
+  await page.getByLabel('Current selector').fill('key1');
+  await page.getByLabel('New selector').fill('key1');
+  await expect(page.locator('#plan-output')).toContainText('Selector collision');
+
+  await page.getByLabel('New selector').fill('key2');
+  await expect(page.locator('#plan-output')).toContainText('Planned rotation: "key1" → "key2"');
+
+  await page.getByRole('button', { name: 'Check selectors in live DNS' }).click();
+  await expect(page.locator('#live-status')).toContainText('Active key published');
+  await expect(page.locator('#live-status')).toContainText('Not published (NXDOMAIN)');
+
+  await page.getByLabel(/Emergency revocation/).check();
+  await expect(page.locator('#plan-output')).toContainText('v=SDPP1; k=ed25519; p=');
+
+  await page.setViewportSize({ width: 320, height: 700 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+});
+
+test('developers page includes Python, Node.js, Go, and Rust signing snippets without JavaScript', async ({ browser }) => {
+  const ctx = await browser.newContext({ javaScriptEnabled: false });
+  const page = await ctx.newPage();
+  await page.goto('./developers.html');
+  await page.getByRole('link', { name: 'Multi-language snippets' }).click();
+  await expect(page.getByRole('heading', { name: 'Multi-language snippets' })).toBeInViewport();
+  for (const lang of ['Python', 'Node.js', 'Go', 'Rust']) {
+    await expect(page.getByRole('heading', { name: new RegExp(`^${lang}`) })).toBeVisible();
+  }
+  await ctx.close();
+});
+
+

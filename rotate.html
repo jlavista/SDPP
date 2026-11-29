@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://cloudflare-dns.com/dns-query https://dns.google/dns-query; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="Plan an SDPP key rotation without breaking existing signatures, retire an uncompromised selector, or generate a permanent DNS revocation record for a compromised key.">
+  <title>Key Rotation &amp; Revocation Helper | Simple Domain Provenance Protocol</title>
+  <link rel="icon" href="/favicon.ico" sizes="32x32">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="./web/style.css">
+</head>
+<body>
+  <a class="skip" href="#top">Skip to content</a>
+  <header class="mast">
+    <div class="wrap mast-inner">
+      <a class="brand" href="./"><img class="brand-mark" src="/brand/sdpp-mark.svg" alt="" width="44" height="44"><img class="brand-word" src="/brand/sdpp-wordmark.svg" alt="SDPP" width="89" height="20"><span class="brand-name">Simple Domain Provenance Protocol</span></a>
+      <nav aria-label="Main">
+        <a href="./demo.html">Guided demo</a>
+        <a href="./basics.html">SDPP Basics</a><a href="./principles.html">Principles</a><a href="./history.html">History</a><a href="./faq.html">FAQ</a>
+        <a href="./publishers.html">Publishers</a><a href="./users.html">Users</a>
+        <a href="./developers.html">Developers</a><a href="./specifications.html">Specifications</a>
+      </nav>
+      <a class="launch" href="./verify-file.html">Verify a file <span aria-hidden="true">&searr;</span></a>
+    </div>
+  </header>
+  <main class="wrap" id="top" tabindex="-1">
+    <header class="intro">
+      <div>
+        <p class="kicker">Key lifecycle</p>
+        <h1>Rotate or revoke a signing key.</h1>
+        <p class="lede">Never overwrite an active selector with a new public key. Choose your goal below to get an ordered checklist, safe DNS records, and an optional live DNS check.</p>
+      </div>
+      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core-key-lifecycle"><code>draft-lavista-sdpp-04</code></a></p>
+    </header>
+    <noscript><p>This helper needs JavaScript to generate tailored checklists and check live DNS selectors. You can still read the <a href="./faq.html#publishing">rotation and revocation FAQ</a>.</p></noscript>
+
+    <section class="verify-layout" aria-labelledby="rotate-title">
+      <div class="verify-card">
+        <h2 id="rotate-title">Your rotation or revocation plan</h2>
+        <fieldset><legend class="sr">Key lifecycle options</legend>
+          <div class="mode-options" role="radiogroup" aria-label="Key action">
+            <label><input type="radio" name="mode" value="rotate-keep" checked><span><strong>Planned rotation</strong>Keep old files verifiable</span></label>
+            <label><input type="radio" name="mode" value="rotate-retire"><span><strong>Retire old key</strong>Stop verifying old files</span></label>
+            <label><input type="radio" name="mode" value="revoke"><span><strong>Emergency revocation</strong>Key compromised (empty p=)</span></label>
+          </div>
+          <div class="file-pair">
+            <div><label for="domain">Signing domain</label><input id="domain" type="text" value="example.org" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+            <div><label for="old-selector">Current selector</label><input id="old-selector" type="text" value="press1" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+            <div id="new-selector-wrap"><label for="new-selector">New selector</label><input id="new-selector" type="text" value="press2" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+          </div>
+        </fieldset>
+        <div id="plan-output" class="result" aria-live="polite"></div>
+
+        <fieldset class="field-gap"><legend class="sr">Optional live DNS selector status check</legend>
+          <label for="provider">Optional: check live selector state via DoH</label>
+          <select id="provider"><option>Cloudflare</option><option>Google</option></select>
+          <p class="hint">Checks whether your current selector is active, missing, or already revoked, and verifies your new selector is unused.</p>
+          <div class="actions"><button id="check-live-selectors" type="button">Check selectors in live DNS</button></div>
+        </fieldset>
+        <div id="live-status" class="result" aria-live="polite"></div>
+      </div>
+
+      <aside class="verify-aside" aria-label="Lifecycle rules">
+        <div class="aside-block">
+          <p class="kicker">Important rules</p>
+          <h3>Rotation vs. revocation</h3>
+          <dl class="compact-dl">
+            <div><dt>Planned rotation</dt><dd>Always introduce a fresh selector name so old signatures keep resolving against the old key.</dd></div>
+            <div><dt>Deleting records</dt><dd>Removing a TXT record makes old files report <strong>Unable to verify</strong>, not Revoked.</dd></div>
+            <div><dt>Full revocation</dt><dd>Set DNS TXT to <code>v=SDPP1; k=ed25519; p=</code>. Never delete or reuse that selector.</dd></div>
+            <div><dt>Timestamps</dt><dd>Even signatures with trusted RFC 3161 timestamps become <strong>Revoked</strong> once empty <code>p=</code> is seen.</dd></div>
+          </dl>
+        </div>
+      </aside>
+    </section>
+  </main>
+  <footer class="wrap footer">
+    <p>An individual Internet-Draft demonstration, not an IETF standard.</p>
+    <div><a href="./">Home</a><a href="./sign.html">Browser signer &amp; configs</a><a href="./check-domain.html">Check domain setup</a><a href="./publishers.html">Publisher guide</a></div>
+  </footer>
+  <script type="module" src="./web/rotate.ts"></script>
+</body>
+</html>
