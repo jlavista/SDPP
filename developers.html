@@ -72,6 +72,7 @@
           <h2 id="reference" tabindex="-1">Find the reference code</h2>
           <p>In the TypeScript implementation, <a href="./downloads/core.ts.txt" download="core.ts"><code>web/core.ts</code></a> handles record parsing and verification. It takes separate callbacks for DNS and publisher HTTPS so you can test both paths without network access. The browser adapters live in <code>web/doh.ts</code> and <code>web/network.ts</code>.</p>
           <p>The <a href="./downloads/sdpp-cli.tar" download>Python reference source</a> includes the signer and verifier. Start with <code>sdpp/core.py</code> for the wire format, <code>sdpp/doh.py</code> for discovery, and <code>sdpp/timestamps.py</code> for RFC 3161 requests, CMS and certificate validation. The browser counterpart is <a href="./downloads/timestamps.ts.txt" download="timestamps.ts"><code>web/timestamps.ts</code></a>. Neither follows URLs from tokens.</p>
+          <p>All reference code and test vectors are published at <a href="https://github.com/jlavista/SDPP">github.com/jlavista/SDPP</a> under the <a href="https://github.com/jlavista/SDPP/blob/main/LICENSE">BSD 3-Clause License</a>, the license the IETF Trust uses for code components in RFCs and Internet-Drafts.</p>
         </section>
         <section>
           <h2 id="build" tabindex="-1">Build and test locally</h2>
