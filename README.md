@@ -92,3 +92,7 @@ Run with the Python environment above activated and `python` on PATH. On Windows
 ## Logo
 
 Vector logo files are in `public/brand`: the ibex mark, the `SDPP` wordmark, a stacked logo, and a horizontal logo. The site header combines the mark and wordmark, and `public/favicon.*` and `public/apple-touch-icon.png` use the mark. The wordmark is outlined from Montserrat (weight 560), licensed under the SIL Open Font License 1.1; no font file is distributed.
+
+## License
+
+The reference code (Python, TypeScript, scripts, tests, and test vectors) is licensed under the [BSD 3-Clause License](LICENSE), the license the IETF Trust uses for code components in RFCs and Internet-Drafts. The Internet-Draft text in `public/drafts` is governed by the IETF Trust Legal Provisions once submitted. Third-party material keeps its own terms: the Met Museum photograph is Open Access (CC0), Montserrat is SIL OFL 1.1, and the C2SP/CCTV test cases are covered by `public/notices/CCTV-ed25519-LICENSE.txt`. Library notices are in `public/notices/dependencies.md`.

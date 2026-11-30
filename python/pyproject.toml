@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=69"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,6 +7,8 @@ name = "sdpp"
 version = "0.2.0"
 description = "Simple Domain Provenance Protocol (SDPP) detached-file publisher and verifier"
 requires-python = ">=3.11"
+license = "BSD-3-Clause"
+license-files = ["LICENSE"]
 dependencies = [
     "asn1crypto>=1.5.1,<2",
     "pyHanko>=0.38.2,<0.39",
