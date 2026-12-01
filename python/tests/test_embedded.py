@@ -186,6 +186,56 @@ class Embedded(unittest.TestCase):
             self.assertEqual((Path(work) / "orig.png").read_bytes(), CASES["png"][0])
             self.assertEqual(json.loads(invoke("verify", photo)[1])["records"][0]["status"], "Unsigned")
 
+    def test_cli_reads_passphrase_from_environment_without_prompting(self):
+        def invoke(*args):
+            with patch("sys.argv", ["sdpp", *map(str, args)]), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                return cli.main()
+        pem = KEY.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                serialization.BestAvailableEncryption(b"ci-secret"))
+        with tempfile.TemporaryDirectory() as work, patch.object(cli, "getpass", side_effect=AssertionError("prompted")):
+            key, doc = Path(work) / "k.pem", Path(work) / "report.txt"
+            key.write_bytes(pem)
+            doc.write_bytes(b"quarterly report\n")
+            opts = ["--key", key, "--domain", "example.org", "--selector", "key1", "--passphrase-env", "SDPP_TEST_PASS"]
+            with patch.dict("os.environ", {}, clear=False):
+                self.assertEqual(invoke("sign", doc, *opts), 2)  # variable missing
+            with patch.dict("os.environ", {"SDPP_TEST_PASS": "ci-secret"}):
+                self.assertEqual(invoke("sign", doc, *opts), 0)
+            record = core.parse((Path(work) / "report.txt.sdpp").read_text().rstrip("\n"))
+            self.assertEqual(record.digest, hashlib.sha256(b"quarterly report\n").digest())
+
+    def test_sign_folder_signs_only_what_needs_it(self):
+        other = Ed25519PrivateKey.from_private_bytes(b"\x02" * 32)
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            (root / "reports").mkdir()
+            (root / "reports" / "q4.txt").write_bytes(b"revenue $12.4M\n")
+            (root / "photo.png").write_bytes(CASES["png"][0])
+            (root / "release.pdf").write_bytes(CASES["pdf"][0])
+            (root / "broken.pdf").write_bytes(b"%PDF-1.7\nnot really a pdf\n")
+            (root / ".hidden").write_bytes(b"skip me")
+
+            signed = cli.sign_folder(root, KEY, "example.org", "key1", embed_files=True)
+            names = sorted(p.relative_to(root).as_posix() for p in signed)
+            self.assertEqual(names, ["broken.pdf.sdpp", "photo.png", "release.pdf", "reports/q4.txt.sdpp"])
+            self.assertFalse((root / ".hidden.sdpp").exists())
+            self.assertEqual(check((root / "photo.png").read_bytes()), ["Verified (DNSSEC)"])
+            self.assertEqual(check((root / "release.pdf").read_bytes()), ["Verified (DNSSEC)"])
+
+            # A second run changes nothing; a changed file gets a fresh signature without its stale record.
+            self.assertEqual(cli.sign_folder(root, KEY, "example.org", "key1", embed_files=True), [])
+            (root / "reports" / "q4.txt").write_bytes(b"revenue $19.4M\n")
+            self.assertEqual(cli.sign_folder(root, KEY, "example.org", "key1", embed_files=True), [root / "reports" / "q4.txt.sdpp"])
+            lines = core.split_sidecar((root / "reports" / "q4.txt.sdpp").read_bytes())
+            self.assertEqual(len(lines), 1)
+            self.assertEqual(core.parse(lines[0].decode()).digest, hashlib.sha256(b"revenue $19.4M\n").digest())
+
+            # Another domain co-signs the same folder; the first domain's current records are kept.
+            cli.sign_folder(root, other, "partner.example", "audit1", embed_files=True)
+            payload = embed.extract((root / "photo.png").read_bytes()).payload
+            self.assertEqual(len(core.split_sidecar(payload)), 2)
+            self.assertEqual(len(core.split_sidecar((root / "reports" / "q4.txt.sdpp").read_bytes())), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

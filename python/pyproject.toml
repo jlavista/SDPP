@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sdpp"
-version = "0.2.0"
+version = "0.3.0"
 description = "Simple Domain Provenance Protocol (SDPP) detached-file publisher and verifier"
 requires-python = ">=3.11"
 license = "BSD-3-Clause"

@@ -28,6 +28,71 @@ def bounded_read(path: Path, limit: int) -> bytes:
     return data
 
 
+def _current_records(payload: bytes | None, content_digest: bytes) -> list[bytes] | None:
+    """Records whose digest still matches the content; None if the payload is missing or any record is stale."""
+    if payload is None:
+        return None
+    try:
+        lines = core.split_sidecar(payload)
+        records = [core.parse(line.decode("ascii")) for line in lines]
+    except (core.FormatError, core.Unsupported, UnicodeError):
+        return None
+    return lines if all(r.digest == content_digest for r in records) else None
+
+
+def sign_folder(folder: Path, key: Ed25519PrivateKey, domain: str, selector: str, embed_files: bool) -> list[Path]:
+    """Sign every file in folder (recursively) that lacks a current signature from domain/selector.
+
+    Detached mode writes <file>.sdpp. Embed mode signs PNG, JPEG, PDF, MP4 and MP3 files in place and
+    falls back to a sidecar for other types. Unchanged files that are already signed are left alone;
+    a file whose bytes changed since signing gets a fresh signature, dropping the stale records.
+    Other domains' current records are kept, so several signers can share a folder.
+    """
+    if not folder.is_dir():
+        raise ValueError(f"{folder} is not a folder")
+    mine = f"; d={domain}; s={selector}; ".encode("ascii")
+    now = int(time.time())
+    written = []
+    for path in sorted(p for p in folder.rglob("*") if p.is_file()):
+        if path.suffix == ".sdpp" or any(part.startswith(".") for part in path.relative_to(folder).parts):
+            continue
+        data = path.read_bytes()
+        found = None
+        if embed_files:
+            try:
+                found = embed.extract(data)
+            except core.FormatError as exc:
+                print(f"warning: {path}: {exc}; using a .sdpp sidecar instead", file=sys.stderr)
+        if found is not None:
+            content_digest = hashlib.sha256(found.content).digest()
+            lines = _current_records(found.payload, content_digest) or []
+            if any(mine in line for line in lines):
+                continue
+            payload = b"".join(line + b"\n" for line in lines)
+            line = core.sign_line(content_digest, key, domain, selector, now, None, found.binding)
+            try:
+                signed = embed.detect(data).insert(found.content, payload + line + b"\n")
+                check = embed.extract(signed)
+            except core.FormatError as exc:
+                print(f"warning: {path}: {exc}; using a .sdpp sidecar instead", file=sys.stderr)
+            else:
+                if check is None or check.content != found.content:
+                    raise ValueError(f"{path}: embedded signature did not round-trip")
+                path.write_bytes(signed)
+                written.append(path)
+                continue
+        sidecar = Path(str(path) + ".sdpp")
+        content_digest = hashlib.sha256(data).digest()
+        existing = sidecar.read_bytes() if sidecar.exists() else None
+        lines = _current_records(existing, content_digest) or []
+        if any(mine in line for line in lines):
+            continue
+        record = core.sign(content_digest, key, domain, selector, now)
+        sidecar.write_bytes(b"".join(line + b"\n" for line in lines) + record)
+        written.append(sidecar)
+    return written
+
+
 def run(args: argparse.Namespace) -> int:
     if args.command == "keygen":
         name = core.owner(args.domain, args.selector)
@@ -47,10 +112,20 @@ def run(args: argparse.Namespace) -> int:
             with args.https_out.open("xb") as stream:
                 stream.write((public + "\n").encode("ascii"))
         return 0
-    if args.command == "sign":
-        key = serialization.load_pem_private_key(args.key.read_bytes(), getpass("Key passphrase: ").encode())
+    if args.command in ("sign", "sign-folder"):
+        if args.passphrase_env:
+            secret = os.environ.get(args.passphrase_env)
+            if not secret:
+                raise ValueError(f"Environment variable {args.passphrase_env} is not set or empty")
+        else:
+            secret = getpass("Key passphrase: ")
+        key = serialization.load_pem_private_key(args.key.read_bytes(), secret.encode())
         if not isinstance(key, Ed25519PrivateKey):
             raise ValueError("Expected an Ed25519 private key")
+        if args.command == "sign-folder":
+            for path in sign_folder(args.folder, key, args.domain, args.selector, args.embed):
+                print(path)
+            return 0
         if args.embed:
             data = embed.sign_embedded(args.file.read_bytes(), key, args.domain, args.selector, int(time.time()), args.source)
             target = args.out or args.file.with_name(f"{args.file.stem}-signed{args.file.suffix}")
@@ -140,6 +215,17 @@ def main() -> int:
     sign.add_argument("file", type=Path)
     sign.add_argument("--source", help="Optional publisher-declared HTTP(S) URI")
     sign.add_argument("--out", type=Path)
+    sign.add_argument("--passphrase-env", metavar="NAME",
+                      help="Read the key passphrase from this environment variable instead of prompting (for CI)")
+    folder = commands.add_parser("sign-folder", help="Sign every file in a folder that lacks a current signature (for CI)")
+    folder.add_argument("folder", type=Path)
+    folder.add_argument("--key", type=Path, required=True)
+    folder.add_argument("--domain", required=True)
+    folder.add_argument("--selector", required=True)
+    folder.add_argument("--passphrase-env", metavar="NAME",
+                        help="Read the key passphrase from this environment variable instead of prompting")
+    folder.add_argument("--embed", action="store_true",
+                        help="Sign PNG, JPEG, PDF, MP4 and MP3 files in place; other files get a .sdpp sidecar")
     sign.add_argument("--embed", action="store_true",
                       help="Embed the signature inside a PNG, JPEG, PDF, MP4 or MP3 file instead of writing a .sdpp sidecar")
     strip = commands.add_parser("strip", help="Write the exact signed original (the file without its embedded SDPP block)")
