@@ -48,7 +48,7 @@
         <ul class="cards path-cards" aria-label="Choose a publishing path">
           <li><a href="./sign.html"><strong>1. Try quickly in the browser</strong><span>Browser signer &amp; config generator. Runs offline; best for testing or generating DNS/server snippets (exports unencrypted keys).</span></a></li>
           <li><a href="#install"><strong>2. Sign locally with the CLI (recommended)</strong><span>Install the Python CLI for passphrase-encrypted keys, offline signing, and RFC 3161 timestamps.</span></a></li>
-          <li><a href="#github-actions"><strong>3. Auto-sign a GitHub folder</strong><span>Push documents to a repository folder and let GitHub Actions commit <code>.sdpp</code> signatures automatically.</span></a></li>
+          <li><a href="#github-actions"><strong>3. Auto-sign a GitHub folder</strong><span>Push documents to a repository folder and let GitHub Actions sign and timestamp them automatically.</span></a></li>
         </ul>
         <div class="tool-strip">
           <a href="./check-domain.html">Check domain setup</a>
@@ -104,21 +104,21 @@ sdpp --help</code></pre>
           <p>The signer leaves the press release unchanged and writes <code>press-release.pdf.sdpp</code>, its detached signature. Distribute those two files together, or add a timestamp first. Do not copy the private key to the download server. If you publish a new edition, sign the new bytes rather than reusing the old sidecar.</p>
           <p>For PNG, JPEG, PDF, MP4 and MP3 files you can instead carry the signature inside the file, so there is only one file to distribute. This is experimental, and the signature is lost if a tool later rewrites the file (see the <a href="./developers.html#embedded">placement rules</a>):</p>
           <pre><code>sdpp sign press-release.pdf --embed --domain acme.example.org --selector press1 --key press1.pem</code></pre>
-          <p>This writes <code>press-release-signed.pdf</code> and leaves the original untouched. To add timestamps, use the detached sidecar.</p>
+          <p>This writes <code>press-release-signed.pdf</code> and leaves the original untouched. You can also attach an external RFC 3161 timestamp directly inside an embedded signature.</p>
         </section>
         <section>
           <h2 id="timestamp" tabindex="-1">Add an optional timestamp</h2>
-          <p>To give readers independent evidence that the signature already existed, request a timestamp <em>after</em> signing. No private key or document is needed. First create the binary request:</p>
+          <p>To give readers independent evidence that the signature already existed, request a timestamp <em>after</em> signing. No private key or document is needed. Both commands accept either a detached <code>.sdpp</code> sidecar or a PNG, JPEG, PDF, MP4 or MP3 file with an embedded signature. First create the binary request:</p>
           <pre><code>sdpp timestamp-request press-release.pdf.sdpp --out stamp.tsq</code></pre>
           <p>Send only <code>stamp.tsq</code> to the HTTPS endpoint of a timestamp authority (TSA) you choose. It contains a hash of the signature and a fresh nonce. For example, on a connected device replace the example URL below with the TSA&rsquo;s actual endpoint. On Windows use <code>curl.exe</code>.</p>
           <pre><code>curl --fail -H "Content-Type: application/timestamp-query" --data-binary "@stamp.tsq" --output stamp.tsr https://tsa.example/timestamp</code></pre>
-          <p>Obtain the TSA&rsquo;s trusted root certificate independently. Match and validate the response, then write a new sidecar:</p>
+          <p>Obtain the TSA&rsquo;s trusted root certificate independently. Match and validate the response, then write the timestamped output:</p>
           <pre><code>sdpp timestamp-attach press-release.pdf.sdpp --request stamp.tsq --response stamp.tsr --tsa-ca tsa-roots.pem --out stamped.sdpp</code></pre>
-          <p>Distribute the press release and <code>stamped.sdpp</code> (name the distributed sidecar <code>press-release.pdf.sdpp</code>). The token is inside the signature record, not a third file. The request and response are not needed by readers. For a multi-signature sidecar, select the same line with <code>--record N</code> in both commands. The complete line, including all tokens, must fit in 32,768 bytes.</p>
+          <p>Distribute the press release and <code>stamped.sdpp</code> (name the distributed sidecar <code>press-release.pdf.sdpp</code>), or distribute the single timestamped embedded file. The token is inside the signature record, not a third file. The request and response are not needed by readers. For a multi-signature file, select the same line with <code>--record N</code> (or <code>--record last</code>) in both commands. The complete line, including all tokens, must fit in 32,768 bytes.</p>
         </section>
         <section>
           <h2 id="github-actions" tabindex="-1">Sign automatically with GitHub Actions</h2>
-          <p>If your documents live in a GitHub repository, a workflow can sign every file you add or change in one folder and commit the signatures back. You push a document; a minute later its <code>.sdpp</code> file appears next to it. See a live working setup in <a href="https://github.com/jlavista/sdpp-documents">github.com/jlavista/sdpp-documents</a>, which automatically signs files pushed to its <code>documents/</code> folder for <code>sdpp.net</code>.</p>
+          <p>If your documents live in a GitHub repository, a workflow can sign and externally timestamp every file you add or change in one folder and commit the result back. See a live working setup in <a href="https://github.com/jlavista/sdpp-documents">github.com/jlavista/sdpp-documents</a>, which automatically signs and timestamps files pushed to its <code>documents/</code> folder for <code>sdpp.net</code>.</p>
           <ol>
             <li><strong>Create a separate key for CI.</strong> Use its own selector, such as <code>ci1</code>, so that if the workflow is ever compromised you can revoke that key alone:
               <pre><code>sdpp keygen --domain acme.example.org --selector ci1 --key ci1.pem --https-out ci1.txt</code></pre></li>
@@ -126,9 +126,9 @@ sdpp --help</code></pre>
             <li><strong>Store the key as secrets.</strong> In the documents repository, open <em>Settings &rsaquo; Environments</em>, create an environment named <code>document-signing</code>, and limit it to the <code>main</code> branch so no pull request can reach it. Add two secrets: <code>SDPP_KEY_PEM</code> (the full contents of <code>ci1.pem</code>) and <code>SDPP_KEY_PASSPHRASE</code>. Then delete <code>ci1.pem</code> from your computer, or keep it in an offline backup.</li>
             <li><strong>Stop Git from changing bytes.</strong> Add this line to the repository&rsquo;s <code>.gitattributes</code>; otherwise line-ending conversion could alter a document and break its signature:
               <pre><code>documents/** -text</code></pre></li>
-            <li><strong>Add the workflow.</strong> <a href="./downloads/sign-documents.yml" download>Download <code>sign-documents.yml</code></a>, save it as <code>.github/workflows/sign-documents.yml</code>, and set your domain, the selector and the folder name at the top.</li>
+            <li><strong>Add the workflow.</strong> <a href="./downloads/sign-documents.yml" download>Download <code>sign-documents.yml</code></a>, save it as <code>.github/workflows/sign-documents.yml</code>, and set your domain, selector, folder, embedding mode (<code>SDPP_EMBED</code>), and optional RFC 3161 TSA settings at the top.</li>
           </ol>
-          <p>From then on, each push that touches the folder runs <code>sdpp sign-folder</code>. It signs files that have no current signature from your key and re-signs files whose content changed. It leaves already-signed files, and other domains&rsquo; signatures, untouched. Its own commit doesn&rsquo;t start the workflow again. To embed signatures inside PNG, JPEG, PDF, MP4 and MP3 files instead, add <code>--embed</code> to the <code>sign-folder</code> line. The workflow installs the signer from a fixed commit and pins every action to a commit, so a later change elsewhere can&rsquo;t alter what runs next to your key.</p>
+          <p>From then on, each push that touches the folder runs <code>sdpp sign-folder</code> offline with the signing key, deletes the temporary key file, and then requests an external RFC 3161 timestamp for each newly signed file (sending only the signature hash and a nonce to the TSA, never your document or key). With <code>SDPP_EMBED: 'true'</code> (the default), PNG, JPEG, PDF, MP4 and MP3 files carry the signature and timestamp inside the file itself, while other formats (or PDFs outside the strict profile) get a <code>.sdpp</code> sidecar. Already-signed files and other domains&rsquo; signatures stay untouched, and the bot&rsquo;s commit doesn&rsquo;t trigger the workflow again. The workflow installs the signer from a fixed commit and pins every action to a commit, so a later change elsewhere can&rsquo;t alter what runs next to your key.</p>
           <p>If <code>main</code> has branch protection that blocks pushes, allow the GitHub Actions bot to push, or change the last step to open a pull request. If the key is ever exposed, revoke <code>ci1</code> with the <a href="./rotate.html?selector=ci1">rotation helper</a> and create <code>ci2</code>.</p>
         </section>
         <section>
