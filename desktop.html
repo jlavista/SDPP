@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="SDPP Desktop: one program for Windows, macOS and Linux that signs and verifies files with a simple app window or from the command line.">
+  <title>Desktop app | Simple Domain Provenance Protocol</title>
+  <link rel="icon" href="/favicon.ico" sizes="32x32">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="./web/style.css">
+</head>
+<body>
+  <a class="skip" href="#top">Skip to content</a>
+  <!-- site-header -->
+  <main class="wrap" id="top" tabindex="-1">
+    <header class="intro">
+      <div>
+        <p class="kicker">Tools</p>
+        <h1>SDPP Desktop</h1>
+        <p class="lede">One small program for Windows, macOS and Linux. Double-click it for a simple app that verifies and signs files, or run it from a terminal as the <code>sdpp</code> command. Nothing to install, and your files never leave your computer.</p>
+      </div>
+    </header>
+    <div class="primer">
+      <nav class="primer-index" aria-labelledby="contents-title">
+        <h2 id="contents-title">On this page</h2>
+        <ol>
+          <li><a href="#download">Download</a></li>
+          <li><a href="#first-run">First run</a></li>
+          <li><a href="#app">Using the app</a></li>
+          <li><a href="#command-line">Command line</a></li>
+          <li><a href="#privacy">Privacy &amp; security</a></li>
+          <li><a href="#build">Build from source</a></li>
+        </ol>
+      </nav>
+      <article class="primer-copy" aria-label="SDPP Desktop">
+        <section>
+          <h2 id="download" tabindex="-1">Download</h2>
+          <p>Version 0.1.0. Each archive contains the <code>sdpp</code> program, a short <code>README.txt</code> and the BSD-3-Clause licence.</p>
+          <div class="table-scroll">
+            <table class="lib-table">
+              <thead><tr><th scope="col">System</th><th scope="col">Download</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">Windows (Intel/AMD, most PCs)</th><td><a href="./downloads/sdpp-desktop-0.1.0-windows-amd64.zip" download>sdpp-desktop-0.1.0-windows-amd64.zip</a></td></tr>
+                <tr><th scope="row">Windows (ARM)</th><td><a href="./downloads/sdpp-desktop-0.1.0-windows-arm64.zip" download>sdpp-desktop-0.1.0-windows-arm64.zip</a></td></tr>
+                <tr><th scope="row">macOS (Apple silicon, M1 and later)</th><td><a href="./downloads/sdpp-desktop-0.1.0-macos-arm64.tar.gz" download>sdpp-desktop-0.1.0-macos-arm64.tar.gz</a></td></tr>
+                <tr><th scope="row">macOS (Intel)</th><td><a href="./downloads/sdpp-desktop-0.1.0-macos-amd64.tar.gz" download>sdpp-desktop-0.1.0-macos-amd64.tar.gz</a></td></tr>
+                <tr><th scope="row">Linux (x86-64)</th><td><a href="./downloads/sdpp-desktop-0.1.0-linux-amd64.tar.gz" download>sdpp-desktop-0.1.0-linux-amd64.tar.gz</a></td></tr>
+                <tr><th scope="row">Linux (ARM64)</th><td><a href="./downloads/sdpp-desktop-0.1.0-linux-arm64.tar.gz" download>sdpp-desktop-0.1.0-linux-arm64.tar.gz</a></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p>Check your download against <a href="./downloads/sdpp-desktop-0.1.0-SHA256SUMS.txt" download>SHA256SUMS</a> with <code>Get-FileHash</code> (Windows) or <code>shasum -a 256</code> (macOS, Linux).</p>
+        </section>
+
+        <section>
+          <h2 id="first-run" tabindex="-1">First run</h2>
+          <p>The program is not code-signed yet, so your system asks once before opening it.</p>
+          <ul>
+            <li><strong>Windows:</strong> unzip, then double-click <code>sdpp.exe</code>. If SmartScreen says &ldquo;Windows protected your PC&rdquo;, choose <strong>More info</strong> &rarr; <strong>Run anyway</strong>. A small console window shows the app is running; closing it stops the app.</li>
+            <li><strong>macOS:</strong> unpack the archive, right-click <code>sdpp</code> and choose <strong>Open</strong>, then <strong>Open</strong> again. Or in Terminal: <code>xattr -d com.apple.quarantine ./sdpp &amp;&amp; ./sdpp</code>.</li>
+            <li><strong>Linux:</strong> unpack, then <code>chmod +x sdpp &amp;&amp; ./sdpp</code>. Native file pickers use <code>zenity</code> or <code>kdialog</code> when installed.</li>
+          </ul>
+        </section>
+
+        <section>
+          <h2 id="app" tabindex="-1">Using the app</h2>
+          <p>The app opens in your web browser as a private page served by the program itself. It has three screens:</p>
+          <ul>
+            <li><strong>Verify:</strong> choose a file (and its <code>.sdpp</code> file if the signature is separate; one next to the file is found automatically). The result says clearly who published it, or that it was changed, unsigned or unconfirmed, and whether a trusted timestamp proves when it was signed.</li>
+            <li><strong>Sign:</strong> choose a file or a whole folder and your key. For PDF, images, audio, video, Office documents, HTML, JavaScript, CSS and JSON the signature goes inside the file; other files get a <code>.sdpp</code> file. You can add a trusted RFC&nbsp;3161 timestamp.</li>
+            <li><strong>Keys:</strong> create a key, copy the DNS record and HTTPS key file to publish, and check your domain.</li>
+          </ul>
+          <figure class="app-shot">
+            <img src="/media/sdpp-desktop-verify.png" alt="SDPP Desktop verify screen showing dispatch.txt as Verified (DNS + HTTPS), published by sdpp.net with key demo1" width="1180" height="1086" loading="lazy">
+            <figcaption>Verifying the site&rsquo;s signed sample in SDPP Desktop.</figcaption>
+          </figure>
+        </section>
+
+        <section>
+          <h2 id="command-line" tabindex="-1">Command line</h2>
+          <p>The same program is a full command-line tool. Its commands and exit codes match the <a href="./cli.html">Python <code>sdpp</code> tool</a>:</p>
+          <pre><code>sdpp keygen --domain example.org --selector press1 --key press1.pem
+sdpp sign report.pdf --embed --timestamp --domain example.org --selector press1 --key press1.pem
+sdpp sign-folder ./press --embed --domain example.org --selector press1 --key press1.pem
+sdpp verify report-signed.pdf
+sdpp app        # open the app window
+sdpp help       # every command and option</code></pre>
+          <p>Copy the program into a folder on your <code>PATH</code> (for example <code>/usr/local/bin</code> or <code>%LOCALAPPDATA%\Programs</code>) to use it anywhere.</p>
+        </section>
+
+        <section>
+          <h2 id="privacy" tabindex="-1">Privacy &amp; security</h2>
+          <p>The app listens only on <code>127.0.0.1</code>, uses a new secret address each time it starts, and refuses requests from other websites. Signing happens entirely on your computer. The only network traffic is DNS lookups (and the publisher&rsquo;s HTTPS key file) when verifying, and the optional timestamp request, which sends only a hash of the signature. The app stops when you click <strong>Quit</strong> or close its browser tab.</p>
+        </section>
+
+        <section>
+          <h2 id="build" tabindex="-1">Build from source</h2>
+          <p>SDPP Desktop is pure Go, with no C compiler needed, and is built on the <a href="./developers.html#libraries">Go SDPP library</a>. With Go 1.22 or newer:</p>
+          <pre><code>git clone https://github.com/jlavista/SDPP
+cd SDPP/apps/sdpp-desktop
+go build -o sdpp .        # or ./build.sh / .\build.ps1 for all six platforms</code></pre>
+        </section>
+      </article>
+    </div>
+  </main>
+  <!-- site-footer -->
+  <script type="module" src="./web/copy.ts"></script>
+</body>
+</html>

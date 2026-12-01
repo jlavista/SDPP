@@ -169,7 +169,7 @@ test.describe('Reading guides without JavaScript', () => {
   test('the home page explains SDPP in plain language and leads to the signed sample', async ({ page }) => {
     await page.goto('./');
     await expect(page.getByRole('heading', { name: 'Check which domain signed a file, and whether it changed.', level: 1 })).toBeVisible();
-    for (const name of [/SDPP in 95 seconds/, /Files lose their origin/, /Three steps/, /What a check tells you/]) {
+    for (const name of [/SDPP in under 2 minutes/, /Files lose their origin/, /Three steps/, /What a check tells you/]) {
       await expect(page.getByRole('heading', { name, level: 2 })).toBeVisible();
     }
     const video = page.locator('#overview-video video');
@@ -244,7 +244,7 @@ test.describe('Reading guides without JavaScript', () => {
     for (const [section, title] of [
       ['How it works', 'How SDPP works'],
       ['Publishers', 'Publish a signed file'],
-      ['Developers', 'Build an SDPP verifier'],
+      ['Developers', 'Build with SDPP'],
       ['Specifications', 'Specifications'],
       ['FAQ', 'Frequently asked questions'],
     ]) {
@@ -262,8 +262,8 @@ test.describe('Reading guides without JavaScript', () => {
     await expect(page).toHaveURL(/\/history\.html$/);
     await expect(page.getByRole('heading', { name: /Met Object 326912/ })).toBeVisible();
     await expect(page.locator('img[src$="met-326912-stamp-seal.jpg"]')).toBeVisible();
-    await footerNav.getByRole('link', { name: 'Reader & CLI guide', exact: true }).click();
-    await page.getByRole('link', { name: 'install the Python CLI' }).click();
+    await footerNav.getByRole('link', { name: 'Publishers', exact: true }).click();
+    await page.locator('main').getByRole('link', { name: 'Install the signer', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Install the signer' })).toBeInViewport();
     const archive = page.getByRole('link', { name: 'Download the Python CLI source archive' });
     const pending = page.waitForEvent('download');
@@ -272,7 +272,7 @@ test.describe('Reading guides without JavaScript', () => {
     expect(download.suggestedFilename()).toBe('sdpp-cli.tar');
     const downloaded = await download.path();
     expect(downloaded && readFileSync(downloaded).equals(readFileSync('public/downloads/sdpp-cli.tar'))).toBe(true);
-    await footerNav.getByRole('link', { name: 'Reader & CLI guide', exact: true }).click();
+    await footerNav.getByRole('link', { name: 'Reader guide', exact: true }).click();
     await page.locator('main').getByRole('link', { name: 'Open the file verifier' }).click();
     await expect(page.getByLabel('Content file', { exact: true })).toBeInViewport();
   });
@@ -566,7 +566,7 @@ test('browser signer generates keys, DNS/server configs, signs files offline wit
   const calls: string[] = [];
   await page.route(/^https:\/\//, route => { calls.push(route.request().url()); return route.abort(); });
   await page.goto('./publishers.html');
-  await page.locator('main').getByRole('link', { name: 'Browser signer & config generator', exact: true }).click();
+  await page.locator('main').getByRole('link', { name: 'Key & DNS setup', exact: true }).click();
   await expect(page).toHaveURL(/\/sign\.html$/);
 
   await page.getByLabel('Signing domain').fill('acme.example.org');
@@ -847,6 +847,64 @@ test('dropping a file and .sdpp sidecar together onto the dropzone pairs both au
   await expect(outcome(page)).toContainText('No independent timestamp supplied.');
 });
 
+test('the simple signer signs with a passphrase-protected sdpp keygen key: 1 file when embedded, 2 when detached', async ({ page }) => {
+  test.setTimeout(60_000);
+  const calls: string[] = [];
+  await page.route(/^https:\/\//, route => { calls.push(route.request().url()); return route.abort(); });
+  const pem = execFileSync('python', ['-c', `
+import sys
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("${p.seed_hex}"))
+sys.stdout.write(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+    serialization.BestAvailableEncryption(b"correct horse")).decode())`], { encoding: 'utf8' });
+  expect(pem).toContain('BEGIN ENCRYPTED PRIVATE KEY');
+  await page.goto('./sign-file.html');
+  const pdfCase = embedded.cases.find(c => c.binding === 'pdf')!;
+  await page.getByLabel('Choose or drop a file').setInputFiles({ name: 'report.pdf', mimeType: 'application/pdf', buffer: Buffer.from(pdfCase.unsigned_base64, 'base64') });
+  await expect(page.locator('#sign-content-meta')).toContainText('PDF: signature goes inside the file');
+  await page.getByLabel(/Key file/).setInputFiles({ name: 'press1.pem', mimeType: 'application/x-pem-file', buffer: Buffer.from(pem) });
+  await expect(page.getByLabel('Key passphrase')).toBeVisible();
+  await expect(page.getByLabel('Key selector')).toHaveValue('press1');
+  await page.getByLabel('Domain', { exact: true }).fill('example.org');
+
+  await page.getByLabel('Key passphrase').fill('wrong');
+  await page.getByRole('button', { name: 'Sign file' }).click();
+  await expect(page.locator('#simple-sign-result')).toContainText('Wrong passphrase');
+
+  await page.getByLabel('Key passphrase').fill('correct horse');
+  await page.getByRole('button', { name: 'Sign file' }).click();
+  await expect(page.locator('#simple-sign-result')).toContainText('Your file is ready (1 file)');
+  await expect(page.locator('#simple-sign-result a[download]')).toHaveCount(1);
+  const [pdfDl] = await Promise.all([page.waitForEvent('download'), page.locator('#download-signed').click()]);
+  expect(pdfDl.suggestedFilename()).toBe('report-signed.pdf');
+  const signedPdf = readFileSync((await pdfDl.path())!).toString('base64');
+
+  await page.getByLabel('Choose or drop a file').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: content });
+  await expect(page.locator('#sign-content-meta')).toContainText('separate .sdpp file');
+  await page.getByRole('button', { name: 'Sign file' }).click();
+  await expect(page.locator('#simple-sign-result')).toContainText('Keep these 2 files together');
+  await expect(page.locator('#simple-sign-result a[download]')).toHaveCount(2);
+  const [sideDl] = await Promise.all([page.waitForEvent('download'), page.locator('#download-sidecar').click()]);
+  expect(sideDl.suggestedFilename()).toBe('notes.txt.sdpp');
+  const sidecar = readFileSync((await sideDl.path())!).toString('base64');
+
+  execFileSync('python', ['-c', `
+import base64, hashlib, json, sys
+from sdpp import core, embed
+x = json.load(sys.stdin)
+found = embed.extract(base64.b64decode(x["pdf"]))
+assert found.binding == "pdf" and found.content == base64.b64decode(x["orig"])
+for payload, digest, binding in ((found.payload, hashlib.sha256(found.content).digest(), "pdf"),
+                                 (base64.b64decode(x["sidecar"]), hashlib.sha256(bytes.fromhex(x["content"])).digest(), "detached")):
+    (line,) = core.split_sidecar(payload)
+    r = core.parse(line.decode())
+    assert r.domain == "example.org" and r.selector == "press1" and r.digest == digest
+    assert core.strict_verify(r.public_key, r.signature, core.message(r.unsigned, binding))
+`], { input: JSON.stringify({ pdf: signedPdf, orig: pdfCase.unsigned_base64, sidecar, content: p.content_hex }), env: { ...process.env, PYTHONPATH: resolve('python') } });
+  expect(calls).toEqual([]);
+});
+
 test('browser signer embeds and co-signs all 16 formats with Python parity', async ({ page }) => {
   test.setTimeout(90_000);
   const calls: string[] = [];
@@ -1038,7 +1096,7 @@ test('every page passes an automated WCAG 2.2 AA accessibility check', async ({ 
   test.skip(browserName !== 'chromium', 'Page structure is browser-independent');
   test.setTimeout(120_000);
   await page.route(/^https:\/\//, route => route.abort());
-  const pages = ['./', 'verify-file.html', 'check-domain.html', 'sign.html', 'rotate.html', 'demo.html', 'basics.html',
+  const pages = ['./', 'verify-file.html', 'check-domain.html', 'sign.html', 'sign-file.html', 'cli.html', 'desktop.html', 'rotate.html', 'demo.html', 'basics.html',
     'principles.html', 'history.html', 'faq.html', 'publishers.html', 'users.html', 'developers.html', 'specifications.html', '404.html'];
   const failures: string[] = [];
   for (const path of pages) {

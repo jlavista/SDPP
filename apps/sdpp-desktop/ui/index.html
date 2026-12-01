@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="sdpp-token" content="{{TOKEN}}">
+  <title>SDPP Desktop</title>
+  <link rel="icon" href="/assets/mark.svg?t={{TOKEN}}" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/app.css?t={{TOKEN}}">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="mast">
+    <div class="mast-inner">
+      <a class="brand" href="#verify" aria-label="SDPP Desktop home">
+        <img class="brand-mark" src="/assets/mark.svg?t={{TOKEN}}" alt="">
+        <img class="brand-word" src="/assets/wordmark.svg?t={{TOKEN}}" alt="SDPP">
+        <span class="brand-name">Desktop</span>
+      </a>
+      <nav class="tabs" role="tablist" aria-label="Sections">
+        <button class="tab" role="tab" id="tab-verify" aria-controls="panel-verify" aria-selected="true">Verify</button>
+        <button class="tab" role="tab" id="tab-sign" aria-controls="panel-sign" aria-selected="false" tabindex="-1">Sign</button>
+        <button class="tab" role="tab" id="tab-keys" aria-controls="panel-keys" aria-selected="false" tabindex="-1">Keys</button>
+      </nav>
+      <button class="quit" id="quit-btn" type="button">Quit</button>
+    </div>
+  </header>
+
+  <main id="main" class="wrap" tabindex="-1">
+    <!-- Verify -->
+    <section class="panel" role="tabpanel" id="panel-verify" aria-labelledby="tab-verify">
+      <header class="intro">
+        <h1>Check who published a file.</h1>
+        <p class="lede">Choose a signed file. SDPP checks its signature and asks the publisher's domain, through DNS, whether the key is really theirs.</p>
+      </header>
+      <form class="card" id="verify-form" novalidate>
+        <div class="dropzone" id="verify-drop" data-purpose="file">
+          <div class="dropzone-prompt">
+            <svg class="dropzone-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4"/><path d="m7 9 5-5 5 5"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+            <p class="dropzone-title">Drop a file here</p>
+            <p class="dropzone-sub">A file with its signature inside (PDF, Office, images, audio, video, web files) or any file with its <code>.sdpp</code> companion.</p>
+            <button type="button" class="pick-btn" id="verify-file-btn">Choose file…</button>
+            <input type="file" class="sr file-input" id="verify-file-input" tabindex="-1" aria-label="File to verify">
+          </div>
+          <div class="file-chip" hidden>
+            <svg class="chip-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>
+            <div class="file-chip-info"><span class="file-chip-name"></span><span class="file-chip-meta"></span></div>
+            <button type="button" class="chip-clear">Change</button>
+          </div>
+        </div>
+        <div class="subpick" id="verify-sidecar-row">
+          <div class="subpick-text">
+            <span class="field-title">Signature file <span class="muted">(optional .sdpp)</span></span>
+            <span class="subpick-value" id="verify-sidecar-name">Only needed when the signature came as a separate <code>.sdpp</code> file.</span>
+          </div>
+          <div class="subpick-actions">
+            <button type="button" class="small" id="verify-sidecar-btn">Add .sdpp…</button>
+            <button type="button" class="small" id="verify-sidecar-clear" hidden>Remove</button>
+            <input type="file" class="sr" id="verify-sidecar-input" accept=".sdpp" tabindex="-1" aria-label="Detached signature file (.sdpp)">
+          </div>
+        </div>
+        <details class="options">
+          <summary>Options</summary>
+          <div class="options-body">
+            <div class="field">
+              <label for="verify-resolver">DNS resolver <span>(DNS-over-HTTPS)</span></label>
+              <select id="verify-resolver">
+                <option value="cloudflare">Cloudflare</option>
+                <option value="google">Google</option>
+                <option value="quad9">Quad9</option>
+              </select>
+            </div>
+            <label class="check-row"><input type="checkbox" id="verify-tsa" checked><span>Check trusted timestamps against the built-in public timestamp authorities</span></label>
+          </div>
+        </details>
+        <button class="primary cta" type="submit" id="verify-btn">Verify</button>
+      </form>
+      <div class="result" id="verify-result" aria-live="polite"></div>
+    </section>
+
+    <!-- Sign -->
+    <section class="panel" role="tabpanel" id="panel-sign" aria-labelledby="tab-sign" hidden>
+      <header class="intro">
+        <h1>Sign with your domain.</h1>
+        <p class="lede">Your file and key stay on this computer. The signature says: this file was published by your domain.</p>
+      </header>
+      <form class="card" id="sign-form" novalidate>
+        <div class="segmented" role="radiogroup" aria-label="What to sign">
+          <label><input type="radio" name="sign-what" value="file" checked><span>One file</span></label>
+          <label><input type="radio" name="sign-what" value="folder"><span>A whole folder</span></label>
+        </div>
+
+        <p class="step"><span class="step-n">1</span> <span id="sign-step1-label">File to sign</span></p>
+        <div id="sign-file-area">
+          <div class="dropzone" id="sign-drop" data-purpose="file">
+            <div class="dropzone-prompt">
+              <svg class="dropzone-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4"/><path d="m7 9 5-5 5 5"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+              <p class="dropzone-title">Drop a file here</p>
+              <p class="dropzone-sub">PDF, Office, images, audio, video and web files get the signature inside. Any other file gets a small companion <code>.sdpp</code> file.</p>
+              <button type="button" class="pick-btn" id="sign-file-btn">Choose file…</button>
+              <input type="file" class="sr file-input" id="sign-file-input" tabindex="-1" aria-label="File to sign">
+            </div>
+            <div class="file-chip" hidden>
+              <svg class="chip-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>
+              <div class="file-chip-info"><span class="file-chip-name"></span><span class="file-chip-meta"></span></div>
+              <button type="button" class="chip-clear">Change</button>
+            </div>
+          </div>
+        </div>
+        <div id="sign-folder-area" hidden>
+          <label for="sign-folder">Folder</label>
+          <div class="input-row">
+            <input id="sign-folder" type="text" placeholder="C:\Users\you\Documents\press-kit" autocomplete="off" spellcheck="false">
+            <button type="button" id="sign-folder-btn">Browse…</button>
+          </div>
+          <p class="hint">Every file inside (and in subfolders) that is not yet signed by you gets signed. Supported files are signed in place; others get a <code>.sdpp</code> file next to them. Hidden files are skipped.</p>
+        </div>
+
+        <p class="step"><span class="step-n">2</span> Your private key</p>
+        <div class="keypick" id="sign-key" data-purpose="key">
+          <div class="keypick-empty">
+            <button type="button" class="pick-btn" id="sign-key-btn">Choose key file…</button>
+            <input type="file" class="sr file-input" id="sign-key-input" accept=".pem,.seed,.key" tabindex="-1" aria-label="Private key file">
+            <span class="hint inline">No key yet? <a href="#keys" id="goto-keys">Create one in Keys</a>.</span>
+          </div>
+          <div class="file-chip" hidden>
+            <svg class="chip-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 8.2-8.2"/><path d="m16 7 2 2"/><path d="m18 5 2 2"/></svg>
+            <div class="file-chip-info"><span class="file-chip-name"></span><span class="file-chip-meta"></span></div>
+            <button type="button" class="chip-clear">Change</button>
+          </div>
+        </div>
+        <div class="field" id="sign-pass-wrap" hidden>
+          <label for="sign-pass">Key passphrase</label>
+          <input id="sign-pass" type="password" autocomplete="off">
+        </div>
+
+        <p class="step"><span class="step-n">3</span> Who is signing</p>
+        <div class="pair">
+          <div class="field"><label for="sign-domain">Domain</label><input id="sign-domain" type="text" placeholder="example.org" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+          <div class="field"><label for="sign-selector">Key selector</label><input id="sign-selector" type="text" placeholder="press1" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+        </div>
+        <p class="hint">The selector names your key in DNS (<code>&lt;selector&gt;._sdpp.&lt;domain&gt;</code>). It is filled in from the key file name when possible.</p>
+
+        <div class="checks">
+          <label class="check-row"><input type="checkbox" id="sign-embed" checked><span><strong>Put the signature inside the file</strong> when the format supports it (otherwise a <code>.sdpp</code> file is created)</span></label>
+          <label class="check-row" id="sign-ts-row"><input type="checkbox" id="sign-ts"><span><strong>Add a trusted timestamp</strong>, proof of when it was signed (contacts the timestamp authority; only the signature is sent)</span></label>
+          <div class="field indent" id="sign-tsa-wrap" hidden>
+            <label for="sign-tsa">Timestamp authority URL</label>
+            <input id="sign-tsa" type="text" autocomplete="off" spellcheck="false">
+          </div>
+        </div>
+        <details class="options" id="sign-more">
+          <summary>More options</summary>
+          <div class="options-body">
+            <div class="field">
+              <label for="sign-source">Source URL <span>(optional: where the file is published)</span></label>
+              <input id="sign-source" type="text" placeholder="https://example.org/report.pdf" autocomplete="off" spellcheck="false">
+            </div>
+          </div>
+        </details>
+        <button class="primary cta" type="submit" id="sign-btn">Sign file</button>
+      </form>
+      <div class="result" id="sign-result" aria-live="polite"></div>
+    </section>
+
+    <!-- Keys -->
+    <section class="panel" role="tabpanel" id="panel-keys" aria-labelledby="tab-keys" hidden>
+      <header class="intro">
+        <h1>Your signing key.</h1>
+        <p class="lede">Create a key, publish its public half in your domain's DNS, and check that the world can see it.</p>
+      </header>
+      <form class="card" id="keygen-form" novalidate>
+        <h2>Create a new key</h2>
+        <div class="pair">
+          <div class="field"><label for="kg-domain">Domain</label><input id="kg-domain" type="text" placeholder="example.org" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+          <div class="field"><label for="kg-selector">Key selector</label><input id="kg-selector" type="text" placeholder="press1" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+        </div>
+        <div class="pair">
+          <div class="field"><label for="kg-pass">Passphrase <span>(8+ characters)</span></label><input id="kg-pass" type="password" autocomplete="new-password"></div>
+          <div class="field"><label for="kg-pass2">Repeat passphrase</label><input id="kg-pass2" type="password" autocomplete="new-password"></div>
+        </div>
+        <p class="hint">The private key is saved encrypted with this passphrase in <code id="kg-dir">your sdpp-keys folder</code>. Keep both safe: anyone with them can sign as your domain.</p>
+        <button class="primary cta" type="submit" id="keygen-btn">Create key</button>
+      </form>
+      <div class="result" id="keygen-result" aria-live="polite"></div>
+
+      <form class="card spaced" id="check-form" novalidate>
+        <h2>Check my domain</h2>
+        <p class="hint">Looks up the published key live (DNS-over-HTTPS, then the HTTPS key file) and compares it with your key.</p>
+        <div class="pair">
+          <div class="field"><label for="ck-domain">Domain</label><input id="ck-domain" type="text" placeholder="example.org" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+          <div class="field"><label for="ck-selector">Key selector</label><input id="ck-selector" type="text" placeholder="press1" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+        </div>
+        <div class="field">
+          <label for="ck-key">Expected public key <span>(optional; filled in after you create a key)</span></label>
+          <input id="ck-key" type="text" autocomplete="off" spellcheck="false" placeholder="Base64 public key">
+        </div>
+        <button class="cta" type="submit" id="check-btn">Check my domain</button>
+      </form>
+      <div class="result" id="check-result" aria-live="polite"></div>
+    </section>
+  </main>
+
+  <footer class="foot wrap">
+    <p><span>SDPP Desktop <span id="app-version">{{VERSION}}</span></span> · <a href="https://sdpp.net" target="_blank" rel="noopener noreferrer">sdpp.net</a></p>
+    <p>Everything runs on this computer; files never leave it (except DNS lookups when verifying and the optional timestamp request).</p>
+  </footer>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="/assets/app.js?t={{TOKEN}}"></script>
+</body>
+</html>

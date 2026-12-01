@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>12</LangVersion>
+    <RootNamespace>Sdpp</RootNamespace>
+    <AssemblyName>Sdpp</AssemblyName>
+    <PackageId>Sdpp</PackageId>
+    <Version>0.1.0</Version>
+    <Authors>SDPP contributors</Authors>
+    <Description>Simple Domain Provenance Protocol (SDPP) v1: sign files offline with Ed25519 (detached sidecars or 16 embedded formats) and verify them against DNS/DNSSEC and HTTPS publisher keys, with optional RFC 3161 timestamps.</Description>
+    <PackageLicenseExpression>BSD-3-Clause</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageTags>sdpp;provenance;ed25519;dnssec;signature;rfc3161</PackageTags>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="8.0.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+    <None Include="..\..\LICENSE" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+</Project>

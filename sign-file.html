@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="Sign a file with your domain's SDPP key entirely in your browser. Choose a file and your key file; nothing is uploaded.">
+  <title>Sign a file | Simple Domain Provenance Protocol</title>
+  <link rel="icon" href="/favicon.ico" sizes="32x32">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="./web/style.css">
+</head>
+<body>
+  <a class="skip" href="#top">Skip to content</a>
+  <!-- site-header -->
+  <main class="wrap verify-page" id="top" tabindex="-1">
+    <header class="verify-intro">
+      <h1>Sign a file with your domain.</h1>
+      <p class="lede">Choose a file and your private key file, then sign. Everything happens inside this browser tab &mdash; this page is not allowed to make any network connection, so your file and key never leave your computer.</p>
+    </header>
+    <noscript><p class="verify-noscript">This signer needs JavaScript to sign files in your browser. Nothing is uploaded. You can also use the <a href="./cli.html">sdpp command-line tool</a>.</p></noscript>
+
+    <section class="verify-card verify-hero" aria-labelledby="signer-title">
+      <div class="verify-card-head">
+        <h2 id="signer-title">Sign your file</h2>
+      </div>
+      <form id="simple-sign-form" class="verify-form">
+        <fieldset><legend class="sr">File signing controls</legend>
+          <p class="sign-step">1. File to sign</p>
+          <div class="dropzone" id="sign-dropzone">
+            <div class="dropzone-prompt">
+              <svg class="dropzone-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 15V4"/>
+                <path d="m7 9 5-5 5 5"/>
+                <path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
+              </svg>
+              <label for="sign-content" class="dropzone-title">Choose or drop a file</label>
+              <p class="dropzone-sub" id="sign-content-sub">PDF, Office (DOCX/XLSX/PPTX), images (PNG/JPEG/WebP/GIF), video and audio (MP4/MOV/WebM/MP3) and web files (HTML/JS/CSS/JSON) get the signature inside the file. Any other file gets a small companion <code>.sdpp</code> file. Max 32 MiB.</p>
+              <input id="sign-content" class="dropzone-input" type="file" aria-describedby="sign-content-sub">
+            </div>
+            <div class="file-chip" id="sign-content-chip" hidden>
+              <div class="file-chip-info">
+                <span class="file-chip-name" id="sign-content-name"></span>
+                <span class="file-chip-meta" id="sign-content-meta"></span>
+              </div>
+            </div>
+          </div>
+
+          <p class="sign-step">2. Your private key</p>
+          <div class="sidecar-bar">
+            <div class="sidecar-field">
+              <label for="sign-key">Key file <span>(<code>.pem</code> or <code>.seed</code>)</span></label>
+              <input id="sign-key" type="file" accept=".pem,.seed,.key">
+            </div>
+          </div>
+          <div id="sign-passphrase-wrap" class="field-gap" hidden>
+            <label for="sign-passphrase">Key passphrase</label>
+            <input id="sign-passphrase" type="password" autocomplete="off">
+          </div>
+          <p class="hint" id="sign-key-status" aria-live="polite">No key yet? Create one with <code>sdpp keygen</code> (<a href="./cli.html#keygen">how</a>) or on the <a href="./sign.html">key &amp; DNS setup page</a>.</p>
+
+          <p class="sign-step">3. Who is signing</p>
+          <div class="file-pair">
+            <div><label for="sign-domain">Domain</label><input id="sign-domain" type="text" placeholder="example.org" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+            <div><label for="sign-selector">Key selector</label><input id="sign-selector" type="text" placeholder="press1" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+          </div>
+          <p class="hint">The selector is the name of your key in DNS (<code>&lt;selector&gt;._sdpp.&lt;domain&gt;</code>). It is filled in from the key file name when possible.</p>
+
+          <details class="tsa-details field-gap" id="sign-options">
+            <summary>Options</summary>
+            <label class="check-row"><input id="sign-embed" type="checkbox" checked><span>Put the signature inside the file when the format supports it (otherwise a <code>.sdpp</code> file is created).</span></label>
+            <label for="sign-source" class="field-gap">Source URL <span>(optional, where the file is published)</span></label>
+            <input id="sign-source" type="text" placeholder="https://example.org/report.pdf" autocomplete="off" spellcheck="false">
+          </details>
+
+          <div class="verify-actions">
+            <button id="simple-sign-btn" class="primary verify-cta" type="submit">Sign file</button>
+          </div>
+          <p class="hint">Signed locally. To add a trusted RFC 3161 timestamp, use <code>sdpp timestamp-request</code> or the <a href="./publishers.html#github-actions">GitHub Action</a>.</p>
+        </fieldset>
+      </form>
+      <div id="simple-sign-result" class="result" aria-live="polite"></div>
+    </section>
+  </main>
+  <!-- site-footer: This page runs offline with zero network connections allowed (connect-src 'none'). SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-04). -->
+  <script type="module" src="./web/sign-file.ts"></script>
+</body>
+</html>

@@ -1,0 +1,130 @@
+package net.sdpp;
+
+import java.security.cert.X509Certificate;
+import java.util.List;
+import java.util.function.BiFunction;
+import java.util.function.Function;
+
+/** Options for {@link Sdpp#verify} and {@link Sdpp#verifyOffline}. Build with {@link #builder()}. */
+public final class VerifyOptions {
+    private final byte[] sidecar;
+    private final String filename;
+    private final String resolver;
+    private final List<X509Certificate> tsaRoots;
+    private final Function<String, Answer> lookupTxt;
+    private final BiFunction<String, String, byte[]> fetchHttpsKey;
+
+    private VerifyOptions(Builder b) {
+        this.sidecar = b.sidecar == null ? null : b.sidecar.clone();
+        this.filename = b.filename;
+        this.resolver = b.resolver;
+        this.tsaRoots = b.tsaRoots == null ? null : List.copyOf(b.tsaRoots);
+        this.lookupTxt = b.lookupTxt;
+        this.fetchHttpsKey = b.fetchHttpsKey;
+    }
+
+    public static VerifyOptions defaults() {
+        return builder().build();
+    }
+
+    public static Builder builder() {
+        return new Builder();
+    }
+
+    /** Detached sidecar bytes, or null to use the embedded signature. */
+    public byte[] sidecar() {
+        return sidecar == null ? null : sidecar.clone();
+    }
+
+    public String filename() {
+        return filename;
+    }
+
+    /** Resolver name from {@link Sdpp#RESOLVERS}; default {@code cloudflare}. */
+    public String resolver() {
+        return resolver;
+    }
+
+    /** TSA trust anchors, or null to skip timestamp validation. */
+    public List<X509Certificate> tsaRoots() {
+        return tsaRoots;
+    }
+
+    public Function<String, Answer> lookupTxt() {
+        return lookupTxt;
+    }
+
+    public BiFunction<String, String, byte[]> fetchHttpsKey() {
+        return fetchHttpsKey;
+    }
+
+    public static final class Builder {
+        private byte[] sidecar;
+        private String filename;
+        private String resolver = "cloudflare";
+        private List<X509Certificate> tsaRoots;
+        private Function<String, Answer> lookupTxt;
+        private BiFunction<String, String, byte[]> fetchHttpsKey;
+
+        private Builder() {
+        }
+
+        public Builder sidecar(byte[] sidecar) {
+            this.sidecar = sidecar == null ? null : sidecar.clone();
+            return this;
+        }
+
+        public Builder filename(String filename) {
+            this.filename = filename;
+            return this;
+        }
+
+        public Builder resolver(String resolver) {
+            this.resolver = resolver;
+            return this;
+        }
+
+        /** PEM bytes of independently trusted TSA roots, or null to skip timestamps. */
+        public Builder tsaRoots(byte[] pem) {
+            this.tsaRoots = pem == null ? null : Timestamps.loadRoots(pem);
+            return this;
+        }
+
+        /** The string {@code public} for {@link Sdpp#PUBLIC_TSA_ROOTS_PEM}, PEM text, or null to skip timestamps. */
+        public Builder tsaRoots(String pemOrPublic) {
+            if (pemOrPublic == null) {
+                this.tsaRoots = null;
+            } else if (pemOrPublic.equals("public")) {
+                this.tsaRoots = Timestamps.publicRoots();
+            } else {
+                this.tsaRoots = Timestamps.loadRoots(pemOrPublic.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            }
+            return this;
+        }
+
+        /** Already loaded roots from {@link Sdpp#loadTsaRoots}, or null to skip timestamps. */
+        public Builder tsaRoots(List<X509Certificate> roots) {
+            if (roots != null && roots.isEmpty()) {
+                throw new IllegalArgumentException("No TSA trust anchor supplied");
+            }
+            this.tsaRoots = roots;
+            return this;
+        }
+
+        /** Test hook replacing the DoH TXT lookup for an owner name such as {@code key1._sdpp.example.org}. */
+        public Builder lookupTxt(Function<String, Answer> lookupTxt) {
+            this.lookupTxt = lookupTxt;
+            return this;
+        }
+
+        /** Test hook replacing the publisher HTTPS key fetch (domain, selector) returning 32 bytes. */
+        public Builder fetchHttpsKey(BiFunction<String, String, byte[]> fetchHttpsKey) {
+            this.fetchHttpsKey = fetchHttpsKey;
+            return this;
+        }
+
+        public VerifyOptions build() {
+            return new VerifyOptions(this);
+        }
+    }
+}

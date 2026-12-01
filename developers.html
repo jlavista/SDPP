@@ -19,14 +19,15 @@
     <header class="intro">
       <div>
         <p class="kicker">For developers</p>
-        <h1>Build an SDPP verifier</h1>
-        <p class="lede">Start with the detached binding: one unmodified content file and one signature sidecar. Use the same test data as the browser lab to compare your implementation with the draft.</p>
+        <h1>Build with SDPP</h1>
+        <p class="lede">Use a ready-made library for Python, Node.js, Go, Rust, C# or Java, or implement the protocol yourself with the same test data the site uses.</p>
       </div>
     </header>
     <div class="primer">
       <nav class="primer-index" aria-labelledby="contents-title">
         <h2 id="contents-title">On this page</h2>
         <ol>
+          <li><a href="#libraries">Libraries for six languages</a></li>
           <li><a href="#implementation">Implement the detached binding</a></li>
           <li><a href="#vectors">Use the test vectors</a></li>
           <li><a href="#reference">Find the reference code</a></li>
@@ -36,6 +37,149 @@
         </ol>
       </nav>
       <article class="primer-copy" aria-label="Implementation guide">
+        <section>
+          <h2 id="libraries" tabindex="-1">Libraries for six languages</h2>
+          <p>Use SDPP from your own code in <strong>Python, Node.js, Go, Rust, C# or Java</strong>. All six libraries have the same functions with the same behavior: create and load keys (including the passphrase-protected files written by <code>sdpp keygen</code>), sign inside 16 formats or with a <code>.sdpp</code> sidecar, inspect signed files, verify through DNS and HTTPS, and add or check RFC 3161 timestamps. Each one produces byte-for-byte the same signed files as the Python reference and passes the same <a href="#vectors">test vectors</a>. Signing never uses the network.</p>
+          <p>The full contract is the <a href="./downloads/sdpp-library-api.md" download>library API (Markdown)</a>. Each package also includes a README with a complete reference for its language. Prefer the command line? See the <a href="./cli.html"><code>sdpp</code> command reference</a>.</p>
+          <div class="table-scroll">
+          <table class="lib-table">
+            <caption>Get a library (version 0.1.0, BSD 3-Clause)</caption>
+            <thead><tr><th scope="col">Language</th><th scope="col">Install</th><th scope="col">Download</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Python 3.11+</th><td><code>pip install "git+https://github.com/jlavista/SDPP#subdirectory=python"</code></td><td><a href="./downloads/sdpp-cli.tar" download>sdpp-cli.tar</a></td></tr>
+              <tr><th scope="row">Node.js 20+</th><td><code>npm install ./sdpp-0.1.0.tgz</code></td><td><a href="./downloads/sdpp-0.1.0.tgz" download>sdpp-0.1.0.tgz</a></td></tr>
+              <tr><th scope="row">Go 1.22+</th><td><code>go get github.com/jlavista/SDPP/libraries/go</code></td><td><a href="./downloads/sdpp-go-0.1.0.zip" download>sdpp-go-0.1.0.zip</a></td></tr>
+              <tr><th scope="row">Rust</th><td><code>sdpp = { git = "https://github.com/jlavista/SDPP" }</code></td><td><a href="./downloads/sdpp-0.1.0.crate" download>sdpp-0.1.0.crate</a></td></tr>
+              <tr><th scope="row">C# (.NET 8+)</th><td><code>dotnet add package Sdpp --source &lt;folder with the .nupkg&gt;</code></td><td><a href="./downloads/Sdpp.0.1.0.nupkg" download>Sdpp.0.1.0.nupkg</a></td></tr>
+              <tr><th scope="row">Java 17+</th><td>Maven <code>net.sdpp:sdpp:0.1.0</code> (<code>mvn install</code> in <code>libraries/java</code>)</td><td><a href="./downloads/sdpp-0.1.0.jar" download>sdpp-0.1.0.jar</a> &middot; <a href="./downloads/sdpp-0.1.0-sources.jar" download>sources</a></td></tr>
+            </tbody>
+          </table>
+          </div>
+          <p class="hint">Source for every library is in <a href="https://github.com/jlavista/SDPP/tree/main/libraries"><code>libraries/</code></a> on GitHub (Python: <a href="https://github.com/jlavista/SDPP/tree/main/python"><code>python/</code></a>). The Java jar needs BouncyCastle 1.79 and dnsjava 3.6 on the classpath; Maven adds them for you.</p>
+
+          <h3 id="library-quick-start">Quick start: sign, then verify</h3>
+          <p>The same three steps in every language: load your key, sign (embedded when the format supports it, otherwise a sidecar), and verify. Choose your language:</p>
+          <details class="lib-example" open><summary>Python</summary>
+<pre><code>import sdpp
+
+key = sdpp.load_private_key(open("key1.pem", "rb").read(), "passphrase")
+data = open("report.pdf", "rb").read()
+result = sdpp.sign_file(data, "example.org", "key1", key, filename="report.pdf")
+open("report-signed.pdf", "wb").write(result.file)      # result.mode == "embedded"
+if result.sidecar:                                       # other formats: keep the original + .sdpp
+    open("report.pdf.sdpp", "wb").write(result.sidecar)
+
+report = sdpp.verify(result.file, filename="report.pdf", tsa_roots="public")
+for r in report.records:
+    print(r.status, r.domain, r.reason)                  # Verified (DNSSEC) example.org ...
+print(sdpp.is_verified(report))</code></pre></details>
+          <details class="lib-example"><summary>Node.js</summary>
+<pre><code>import { readFile, writeFile } from 'node:fs/promises';
+import * as sdpp from 'sdpp';
+
+const key = sdpp.loadPrivateKey(await readFile('key1.pem'), 'passphrase');
+const result = await sdpp.signFile(await readFile('report.pdf'), 'example.org', 'key1', key, { filename: 'report.pdf' });
+await writeFile('report-signed.pdf', result.file);
+if (result.sidecar) await writeFile('report.pdf.sdpp', result.sidecar);
+
+const report = await sdpp.verify(result.file, { filename: 'report.pdf', tsaRoots: 'public' });
+for (const r of report.records) console.log(r.status, r.domain, r.reason);
+console.log(sdpp.isVerified(report));</code></pre></details>
+          <details class="lib-example"><summary>Go</summary>
+<pre><code>import sdpp "github.com/jlavista/SDPP/libraries/go"
+
+pem, _ := os.ReadFile("key1.pem")
+key, err := sdpp.LoadPrivateKey(pem, []byte("passphrase"))
+data, _ := os.ReadFile("report.pdf")
+res, err := sdpp.SignFile(data, "example.org", "key1", key, &amp;sdpp.SignOptions{Filename: "report.pdf"})
+os.WriteFile("report-signed.pdf", res.File, 0o644)
+if res.Sidecar != nil { os.WriteFile("report.pdf.sdpp", res.Sidecar, 0o644) }
+
+report, err := sdpp.Verify(res.File, &amp;sdpp.VerifyOptions{Filename: "report.pdf", TSARoots: []byte(sdpp.PublicRoots)})
+for _, r := range report.Records { fmt.Println(r.Status, r.Domain, r.Reason) }
+fmt.Println(sdpp.IsVerified(report))</code></pre></details>
+          <details class="lib-example"><summary>Rust</summary>
+<pre><code>use sdpp::{SignOptions, VerifyOptions};
+
+let key = sdpp::load_private_key(&amp;std::fs::read("key1.pem")?, Some("passphrase"))?;
+let data = std::fs::read("report.pdf")?;
+let res = sdpp::sign_file(&amp;data, "example.org", "key1", &amp;key,
+    &amp;SignOptions { filename: Some("report.pdf".into()), ..Default::default() })?;
+std::fs::write("report-signed.pdf", &amp;res.file)?;
+if let Some(s) = &amp;res.sidecar { std::fs::write("report.pdf.sdpp", s)?; }
+
+let report = sdpp::verify(&amp;res.file, &amp;VerifyOptions::default())?;
+for r in &amp;report.records { println!("{} {} {}", r.status, r.domain, r.reason); }
+println!("{}", sdpp::is_verified(&amp;report));</code></pre></details>
+          <details class="lib-example"><summary>C#</summary>
+<pre><code>using Sdpp;
+using static Sdpp.Sdpp;
+
+PrivateKey key = LoadPrivateKey(File.ReadAllText("key1.pem"), "passphrase");
+SignResult res = SignFile(File.ReadAllBytes("report.pdf"), "example.org", "key1", key, filename: "report.pdf");
+File.WriteAllBytes("report-signed.pdf", res.File);
+if (res.Sidecar is not null) File.WriteAllBytes("report.pdf.sdpp", res.Sidecar);
+
+Report report = Verify(res.File, filename: "report.pdf");
+foreach (Result r in report.Records) Console.WriteLine($"{r.Status} {r.Domain} {r.Reason}");
+Console.WriteLine(IsVerified(report));</code></pre></details>
+          <details class="lib-example"><summary>Java</summary>
+<pre><code>import net.sdpp.*;
+import java.nio.file.*;
+
+SigningKey key = Sdpp.loadPrivateKey(Files.readAllBytes(Path.of("key1.pem")), "passphrase");
+byte[] signed = Sdpp.signEmbedded(Files.readAllBytes(Path.of("report.pdf")), "example.org", "key1", key);
+Files.write(Path.of("report-signed.pdf"), signed);   // use Sdpp.signFile(...) to fall back to a sidecar
+
+Report report = Sdpp.verify(signed);
+for (Result r : report.records()) System.out.println(r.status() + " " + r.domain() + " " + r.reason());
+System.out.println(Sdpp.isVerified(report));</code></pre></details>
+
+          <h3 id="library-functions">Every function</h3>
+          <p>Names follow each language&rsquo;s style: <code>snake_case</code> in Python and Rust, <code>camelCase</code> in Node.js and Java, and <code>PascalCase</code> in Go and C#. The last column shows the Python &middot; Node.js/Java &middot; Go names; C# uses the Go name with normal casing (for example <code>DnsName</code>, <code>FetchHttpsKey</code>).</p>
+          <div class="table-scroll">
+          <table class="lib-table">
+            <caption>SDPP library functions (API 0.1.0)</caption>
+            <thead><tr><th scope="col">Function</th><th scope="col">What it does</th><th scope="col">Names</th></tr></thead>
+            <tbody>
+              <tr><th scope="rowgroup" colspan="3">Keys</th></tr>
+              <tr><th scope="row"><code>generateKey</code></th><td>A new random Ed25519 private key (32-byte seed).</td><td class="lib-names"><code>generate_key</code> &middot; <code>generateKey</code> &middot; <code>GenerateKey</code></td></tr>
+              <tr><th scope="row"><code>loadPrivateKey</code></th><td>Accepts a raw 32-byte <code>.seed</code>; PEM <code>PRIVATE KEY</code> (unencrypted PKCS#8 Ed25519); PEM <code>ENCRYPTED PRIVATE KEY</code> (PKCS#8 PBES2 with PBKDF2 using HMAC-SHA256 or HMAC-SHA1, and AES-128/192/256-CBC — the format <code>sdpp keygen</code> writes).</td><td class="lib-names"><code>load_private_key</code> &middot; <code>loadPrivateKey</code> &middot; <code>LoadPrivateKey</code></td></tr>
+              <tr><th scope="row"><code>exportPrivateKey</code></th><td>Without a passphrase: unencrypted PKCS#8 PEM.</td><td class="lib-names"><code>export_private_key</code> &middot; <code>exportPrivateKey</code> &middot; <code>ExportPrivateKey</code></td></tr>
+              <tr><th scope="row"><code>publicKey</code></th><td>Raw Ed25519 public key.</td><td class="lib-names"><code>public_key</code> &middot; <code>publicKey</code> &middot; <code>PublicKey</code></td></tr>
+              <tr><th scope="row"><code>dnsName</code></th><td><code>&lt;selector&gt;._sdpp.&lt;domain&gt;</code>; validates labels exactly like <code>core.owner</code> (lowercase LDH labels, ≥2 labels, no numeric TLD, canonical IDNA A-labels, ≤253 octets).</td><td class="lib-names"><code>dns_name</code> &middot; <code>dnsName</code> &middot; <code>DNSName</code></td></tr>
+              <tr><th scope="row"><code>dnsTxtRecord</code></th><td><code>v=SDPP1; k=ed25519; p=&lt;Base64&gt;</code></td><td class="lib-names"><code>dns_txt_record</code> &middot; <code>dnsTxtRecord</code> &middot; <code>DNSTxtRecord</code></td></tr>
+              <tr><th scope="row"><code>revocationTxtRecord</code></th><td><code>v=SDPP1; k=ed25519; p=</code> (full revocation)</td><td class="lib-names"><code>revocation_txt_record</code> &middot; <code>revocationTxtRecord</code> &middot; <code>RevocationTxtRecord</code></td></tr>
+              <tr><th scope="row"><code>httpsKeyUrl</code></th><td><code>https://&lt;domain&gt;/.well-known/sdpp/&lt;selector&gt;.txt</code></td><td class="lib-names"><code>https_key_url</code> &middot; <code>httpsKeyUrl</code> &middot; <code>HTTPSKeyURL</code></td></tr>
+              <tr><th scope="row"><code>httpsKeyFile</code></th><td><code>&lt;Base64&gt;</code> + LF — the body to serve at <code>httpsKeyUrl</code>.</td><td class="lib-names"><code>https_key_file</code> &middot; <code>httpsKeyFile</code> &middot; <code>HTTPSKeyFile</code></td></tr>
+              <tr><th scope="rowgroup" colspan="3">Signing (offline)</th></tr>
+              <tr><th scope="row"><code>signDetached</code></th><td>One record line + LF over SHA-256 of the exact content bytes, binding <code>detached</code>.</td><td class="lib-names"><code>sign_detached</code> &middot; <code>signDetached</code> &middot; <code>SignDetached</code></td></tr>
+              <tr><th scope="row"><code>signEmbedded</code></th><td>Same as <code>embed.sign_embedded</code>: extracts <code>C</code>, signs it with the format&#x27;s binding identifier, and writes the payload into the one allowed position; an existing embedded payload is kept and the new record appended.</td><td class="lib-names"><code>sign_embedded</code> &middot; <code>signEmbedded</code> &middot; <code>SignEmbedded</code></td></tr>
+              <tr><th scope="row"><code>signFile</code></th><td>Convenience: option <code>embed</code> (default <strong>true</strong>).</td><td class="lib-names"><code>sign_file</code> &middot; <code>signFile</code> &middot; <code>SignFile</code></td></tr>
+              <tr><th scope="row"><code>signFolder</code></th><td>Same as <code>cli.sign_folder</code>: recursive, skips dot-paths and <code>.sdpp</code> files, skips files that already carry a current record for this domain+selector, drops stale records, keeps other domains&#x27; current records, embeds in place when <code>embed</code> is true with sidecar fallback, and removes a now-redundant sidecar.</td><td class="lib-names"><code>sign_folder</code> &middot; <code>signFolder</code> &middot; <code>SignFolder</code></td></tr>
+              <tr><th scope="rowgroup" colspan="3">Inspecting files</th></tr>
+              <tr><th scope="row"><code>detectFormat</code></th><td>Same routing as <code>embed.detect</code> (binary magic first, then signed text blocks, then filename extension, then HTML/JSON sniffing).</td><td class="lib-names"><code>detect_format</code> &middot; <code>detectFormat</code> &middot; <code>DetectFormat</code></td></tr>
+              <tr><th scope="row"><code>extractEmbedded</code></th><td><code>format</code>, <code>content</code> (<code>C</code>, the exact signed bytes) and <code>payload</code> (record lines, or null if the file has no SDPP block).</td><td class="lib-names"><code>extract_embedded</code> &middot; <code>extractEmbedded</code> &middot; <code>ExtractEmbedded</code></td></tr>
+              <tr><th scope="row"><code>stripEmbedded</code></th><td><code>C</code> — error if no embedded signature is present.</td><td class="lib-names"><code>strip_embedded</code> &middot; <code>stripEmbedded</code> &middot; <code>StripEmbedded</code></td></tr>
+              <tr><th scope="row"><code>parseRecord</code></th><td><code>domain</code>, <code>selector</code>, <code>publicKey</code>, <code>time</code>, <code>digest</code>, <code>signature</code>, <code>source</code> (decoded URI or null), <code>timestampTokens</code> (list of Base64 strings), <code>unsigned</code> (signing input text through <code>b=</code>).</td><td class="lib-names"><code>parse_record</code> &middot; <code>parseRecord</code> &middot; <code>ParseRecord</code></td></tr>
+              <tr><th scope="row"><code>parseSidecar</code></th><td>Strict detached framing of <code>core.split_sidecar</code> (1–32 printable-ASCII lines, each ≤32,768 octets, final LF).</td><td class="lib-names"><code>parse_sidecar</code> &middot; <code>parseSidecar</code> &middot; <code>ParseSidecar</code></td></tr>
+              <tr><th scope="rowgroup" colspan="3">Verifying</th></tr>
+              <tr><th scope="row"><code>verifyOffline</code></th><td>No network.</td><td class="lib-names"><code>verify_offline</code> &middot; <code>verifyOffline</code> &middot; <code>VerifyOffline</code></td></tr>
+              <tr><th scope="row"><code>verify</code></th><td>The full procedure of <code>core.verify</code> + <code>cli</code> verify: uses <code>sidecar</code> if given, otherwise the embedded signature, otherwise <code>Unsigned</code>.</td><td class="lib-names"><code>verify</code> &middot; <code>verify</code> &middot; <code>Verify</code></td></tr>
+              <tr><th scope="row"><code>lookupKey</code></th><td>DNS-over-HTTPS (RFC 8484 wire format, DO bit set) TXT lookup at <code>dnsName</code>.</td><td class="lib-names"><code>lookup_key</code> &middot; <code>lookupKey</code> &middot; <code>LookupKey</code></td></tr>
+              <tr><th scope="row"><code>fetchHttpsKey</code></th><td>GET <code>httpsKeyUrl</code> with no redirects, <code>text/plain</code>, size-bounded; parses like <code>core.key_from_https</code>.</td><td class="lib-names"><code>fetch_https_key</code> &middot; <code>fetchHttpsKey</code> &middot; <code>FetchHTTPSKey</code></td></tr>
+              <tr><th scope="row"><code>isVerified</code></th><td>True when the report has at least one record and every record is <code>Verified (DNSSEC)</code> or <code>Verified (DNS + HTTPS)</code>.</td><td class="lib-names"><code>is_verified</code> &middot; <code>isVerified</code> &middot; <code>IsVerified</code></td></tr>
+              <tr><th scope="rowgroup" colspan="3">RFC 3161 timestamps</th></tr>
+              <tr><th scope="row"><code>timestampRequest</code></th><td>For a sidecar or an embedded-signature file (option <code>record</code>: 1-based number or <code>last</code>, default 1; option <code>filename</code>).</td><td class="lib-names"><code>timestamp_request</code> &middot; <code>timestampRequest</code> &middot; <code>TimestampRequest</code></td></tr>
+              <tr><th scope="row"><code>fetchTimestamp</code></th><td>POSTs a request to a TSA URL with <code>Content-Type: application/timestamp-query</code>.</td><td class="lib-names"><code>fetch_timestamp</code> &middot; <code>fetchTimestamp</code> &middot; <code>FetchTimestamp</code></td></tr>
+              <tr><th scope="row"><code>timestampAttach</code></th><td>Like <code>cli timestamp-attach</code>: checks status, nonce, imprint and policy against the request, validates the token against the supplied TSA roots, appends <code>; tst=&lt;Base64 token&gt;</code> to the selected record and rewrites the sidecar or embedded block.</td><td class="lib-names"><code>timestamp_attach</code> &middot; <code>timestampAttach</code> &middot; <code>TimestampAttach</code></td></tr>
+              <tr><th scope="row"><code>verifyTimestamp</code></th><td>Validates one token for one 64-byte signature against TSA roots, with the checks in <code>timestamps.validator</code> (imprint, ESS signing-certificate v1/v2, critical exclusive timeStamping EKU, path valid at genTime, TSA name).</td><td class="lib-names"><code>verify_timestamp</code> &middot; <code>verifyTimestamp</code> &middot; <code>VerifyTimestamp</code></td></tr>
+              <tr><th scope="row"><code>loadTsaRoots</code></th><td>Parses a PEM bundle; error if empty.</td><td class="lib-names"><code>load_tsa_roots</code> &middot; <code>loadTsaRoots</code> &middot; <code>LoadTSARoots</code></td></tr>
+            </tbody>
+          </table>
+          </div>
+          <p>Every library also exports the six result statuses (<strong>Verified (DNSSEC)</strong>, <strong>Verified (DNS + HTTPS)</strong>, <strong>Invalid</strong>, <strong>Revoked</strong>, <strong>Unable to verify</strong>, <strong>Unsigned</strong>), the 16 supported embedded formats, the built-in DNS-over-HTTPS resolvers (Cloudflare, Google, Quad9) and the public timestamp authority roots used by the <a href="./verify-file.html">browser verifier</a>.</p>
+        </section>
         <section>
           <h2 id="implementation" tabindex="-1">Implement the detached binding</h2>
           <ol>

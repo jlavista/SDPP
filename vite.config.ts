@@ -31,10 +31,13 @@ const FOOTER_GROUPS: ReadonlyArray<{ heading: string; links: ReadonlyArray<{ hre
     heading: 'Tools',
     links: [
       { href: './verify-file.html', label: 'Verify a file' },
-      { href: './sign.html', label: 'Browser signer' },
+      { href: './sign-file.html', label: 'Sign a file' },
+      { href: './sign.html', label: 'Key &amp; DNS setup' },
       { href: './check-domain.html', label: 'Check domain' },
       { href: './rotate.html', label: 'Key rotation' },
-      { href: './users.html', label: 'Reader &amp; CLI guide' },
+      { href: './cli.html', label: 'Command-line tool' },
+      { href: './desktop.html', label: 'Desktop app' },
+      { href: './users.html', label: 'Reader guide' },
     ],
   },
   {
@@ -178,7 +181,7 @@ export default defineConfig({
   }, socialMeta(), outputGuard()],
   build: {
     target: 'es2022',
-    rolldownOptions: { input: ['index.html', 'verify-file.html', 'check-domain.html', 'sign.html', 'rotate.html', 'verify.html', 'demo.html', 'basics.html', 'principles.html', 'history.html', 'faq.html', 'publishers.html', 'users.html', 'developers.html', 'specifications.html', '404.html'] },
+    rolldownOptions: { input: ['index.html', 'verify-file.html', 'check-domain.html', 'sign.html', 'sign-file.html', 'cli.html', 'desktop.html', 'rotate.html', 'verify.html', 'demo.html', 'basics.html', 'principles.html', 'history.html', 'faq.html', 'publishers.html', 'users.html', 'developers.html', 'specifications.html', '404.html'] },
     license: { fileName: 'notices/dependencies.md' },
   },
 });

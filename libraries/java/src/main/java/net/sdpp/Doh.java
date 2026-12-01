@@ -1,0 +1,693 @@
+package net.sdpp;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.Inet4Address;
+import java.net.Inet6Address;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+
+import javax.net.ssl.SNIHostName;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSocket;
+
+import org.xbill.DNS.CNAMERecord;
+import org.xbill.DNS.DClass;
+import org.xbill.DNS.DNSKEYRecord;
+import org.xbill.DNS.DNSSEC;
+import org.xbill.DNS.EDNSOption;
+import org.xbill.DNS.ExtendedErrorCodeOption;
+import org.xbill.DNS.ExtendedFlags;
+import org.xbill.DNS.Flags;
+import org.xbill.DNS.Message;
+import org.xbill.DNS.NSEC3Record;
+import org.xbill.DNS.Name;
+import org.xbill.DNS.OPTRecord;
+import org.xbill.DNS.Opcode;
+import org.xbill.DNS.RRSIGRecord;
+import org.xbill.DNS.RRset;
+import org.xbill.DNS.Rcode;
+import org.xbill.DNS.Record;
+import org.xbill.DNS.Section;
+import org.xbill.DNS.TXTRecord;
+import org.xbill.DNS.Type;
+
+/** DNS-over-HTTPS discovery and publisher HTTPS key fetch (port of sdpp/doh.py). */
+final class Doh {
+    static final Map<String, String> RESOLVERS;
+
+    static {
+        Map<String, String> r = new LinkedHashMap<>();
+        r.put("cloudflare", "https://cloudflare-dns.com/dns-query");
+        r.put("google", "https://dns.google/dns-query");
+        r.put("quad9", "https://dns.quad9.net/dns-query");
+        RESOLVERS = java.util.Collections.unmodifiableMap(r);
+    }
+
+    private static final int EDE_SYNTHESIZED = 29;
+    private static final String USER_AGENT = "sdpp-java/" + Sdpp.VERSION;
+
+    private Doh() {
+    }
+
+    /** A dnspython-style RRset: records grouped by (name, class, type, covers). */
+    static final class RSet {
+        final Name name;
+        final int dclass;
+        final int type;
+        final int covers;
+        final List<Record> rdatas = new ArrayList<>();
+
+        RSet(Name name, int dclass, int type, int covers) {
+            this.name = name;
+            this.dclass = dclass;
+            this.type = type;
+            this.covers = covers;
+        }
+    }
+
+    static List<RSet> section(Message m, int section) {
+        List<RSet> sets = new ArrayList<>();
+        for (Record r : m.getSection(section)) {
+            int covers = r instanceof RRSIGRecord sig ? sig.getTypeCovered() : 0;
+            RSet found = null;
+            for (RSet s : sets) {
+                if (s.name.equals(r.getName()) && s.dclass == r.getDClass() && s.type == r.getType() && s.covers == covers) {
+                    found = s;
+                    break;
+                }
+            }
+            if (found == null) {
+                found = new RSet(r.getName(), r.getDClass(), r.getType(), covers);
+                sets.add(found);
+            }
+            found.rdatas.add(r);
+        }
+        return sets;
+    }
+
+    /** Sends DoH queries for one lookup. */
+    private static final class Client {
+        final HttpClient http;
+        final String url;
+        final long deadline;
+
+        Client(String url, long deadline) {
+            this.url = url;
+            this.deadline = deadline;
+            this.http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_2)
+                    .followRedirects(HttpClient.Redirect.NEVER).connectTimeout(Duration.ofSeconds(5)).build();
+        }
+
+        Message query(Name qname, int qtype) throws IOException {
+            long remaining = deadline - System.nanoTime();
+            if (remaining <= 0) {
+                throw new SdppDiscoveryException("DNS lookup deadline exceeded");
+            }
+            Message q = Message.newQuery(Record.newRecord(qname, qtype, DClass.IN));
+            q.getHeader().setID(0);
+            q.getHeader().setFlag(Flags.AD);
+            q.addRecord(new OPTRecord(1232, 0, 0, ExtendedFlags.DO), Section.ADDITIONAL);
+            String encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(q.toWire());
+            HttpRequest req = HttpRequest.newBuilder(URI.create(url + "?dns=" + encoded))
+                    .timeout(Duration.ofNanos(Math.min(remaining, Duration.ofSeconds(5).toNanos())))
+                    .header("Accept", "application/dns-message").header("Accept-Encoding", "identity")
+                    .header("User-Agent", USER_AGENT).GET().build();
+            HttpResponse<InputStream> res;
+            try {
+                res = http.send(req, HttpResponse.BodyHandlers.ofInputStream());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("interrupted", e);
+            }
+            String type = res.headers().firstValue("content-type").orElse("");
+            String encoding = res.headers().firstValue("content-encoding").orElse("identity");
+            byte[] body;
+            try (InputStream in = res.body()) {
+                checkResponse(res.statusCode(), type, encoding, "application/dns-message");
+                body = readLimited(in, 65535, deadline);
+            }
+            return readResponse(q, body);
+        }
+    }
+
+    static void checkResponse(int status, String contentType, String encoding, String mediaType) {
+        String media = contentType.split(";", -1)[0].strip().toLowerCase(Locale.ROOT);
+        if (status != 200 || !media.equals(mediaType) || !encoding.equals("identity")) {
+            throw new SdppDiscoveryException("Unexpected response (HTTP " + status + "; expected " + mediaType + ")");
+        }
+    }
+
+    static byte[] readLimited(InputStream in, int limit, long deadline) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[4096];
+        int n;
+        while ((n = in.read(buf)) > 0) {
+            if (out.size() + n > limit || System.nanoTime() > deadline) {
+                throw new SdppDiscoveryException("Response exceeds size or time limit");
+            }
+            out.write(buf, 0, n);
+        }
+        return out.toByteArray();
+    }
+
+    static Message readResponse(Message query, byte[] wire) throws IOException {
+        Message response = new Message(wire);
+        boolean usable = response.getHeader().getFlag(Flags.QR) && response.getHeader().getID() == query.getHeader().getID()
+                && response.getHeader().getOpcode() == Opcode.QUERY && sameQuestion(query, response)
+                && response.getHeader().getFlag(Flags.RA) && !response.getHeader().getFlag(Flags.TC)
+                && !response.getHeader().getFlag(Flags.CD) && response.getRcode() == Rcode.NOERROR;
+        if (!usable) {
+            throw new SdppDiscoveryException("Unusable DNS response (" + Rcode.string(response.getRcode()) + ")");
+        }
+        OPTRecord opt = response.getOPT();
+        if (opt != null) {
+            for (EDNSOption option : opt.getOptions()) {
+                if (option.getCode() == EDNSOption.Code.EDNS_EXTENDED_ERROR) {
+                    int code = option instanceof ExtendedErrorCodeOption e ? e.getErrorCode() : -1;
+                    if (code != EDE_SYNTHESIZED) {
+                        throw new SdppDiscoveryException("Resolver reported an extended DNS error");
+                    }
+                }
+            }
+        }
+        return response;
+    }
+
+    private static boolean sameQuestion(Message q, Message r) {
+        List<Record> a = q.getSection(Section.QUESTION);
+        List<Record> b = r.getSection(Section.QUESTION);
+        if (a.size() != b.size()) {
+            return false;
+        }
+        for (int i = 0; i < a.size(); i++) {
+            Record x = a.get(i);
+            Record y = b.get(i);
+            if (!x.getName().equals(y.getName()) || x.getType() != y.getType() || x.getDClass() != y.getDClass()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    static Answer readTxt(Name name, Message response) {
+        List<Name> seen = new ArrayList<>();
+        boolean ad = response.getHeader().getFlag(Flags.AD);
+        List<RSet> answer = section(response, Section.ANSWER);
+        for (int i = 0; i < 9; i++) {
+            if (seen.contains(name)) {
+                throw new SdppDiscoveryException("DNS alias loop");
+            }
+            seen.add(name);
+            List<Name> aliases = new ArrayList<>();
+            List<String> txt = new ArrayList<>();
+            for (RSet rr : answer) {
+                if (!rr.name.equals(name) || rr.dclass != DClass.IN) {
+                    continue;
+                }
+                if (rr.type == Type.CNAME) {
+                    for (Record r : rr.rdatas) {
+                        aliases.add(((CNAMERecord) r).getTarget());
+                    }
+                }
+                if (rr.type == Type.TXT) {
+                    for (Record r : rr.rdatas) {
+                        ByteArrayOutputStream joined = new ByteArrayOutputStream();
+                        for (byte[] s : ((TXTRecord) r).getStringsAsByteArrays()) {
+                            joined.writeBytes(s);
+                        }
+                        txt.add(new String(joined.toByteArray(), StandardCharsets.ISO_8859_1));
+                    }
+                }
+            }
+            if (aliases.isEmpty()) {
+                return new Answer(txt, ad ? "secure" : "indeterminate");
+            }
+            if (!ad) {
+                throw new SdppDiscoveryException("Cannot establish DNSSEC status of the alias chain");
+            }
+            if (aliases.size() != 1 || !txt.isEmpty()) {
+                throw new SdppDiscoveryException("Ambiguous DNS alias");
+            }
+            name = aliases.get(0);
+        }
+        throw new SdppDiscoveryException("DNS alias limit reached");
+    }
+
+    static Name soa(List<RSet> section) {
+        List<Name> rows = new ArrayList<>();
+        for (RSet rr : section) {
+            if (rr.type == Type.SOA && rr.dclass == DClass.IN) {
+                rows.add(rr.name);
+            }
+        }
+        return rows.size() == 1 ? rows.get(0) : null;
+    }
+
+    private static Name parentOf(Name name) {
+        return new Name(name, 1);
+    }
+
+    private static final String B32HEX = "0123456789ABCDEFGHIJKLMNOPQRSTUV";
+
+    static String base32hex(byte[] data) {
+        StringBuilder out = new StringBuilder();
+        int buffer = 0;
+        int bits = 0;
+        for (byte b : data) {
+            buffer = (buffer << 8) | (b & 0xff);
+            bits += 8;
+            while (bits >= 5) {
+                out.append(B32HEX.charAt((buffer >> (bits - 5)) & 31));
+                bits -= 5;
+            }
+        }
+        if (bits > 0) {
+            out.append(B32HEX.charAt((buffer << (5 - bits)) & 31));
+        }
+        while (out.length() % 8 != 0) {
+            out.append('=');
+        }
+        return out.toString();
+    }
+
+    static String nsec3Hash(Name domain, byte[] salt, int iterations) {
+        try {
+            MessageDigest sha1 = MessageDigest.getInstance("SHA-1");
+            byte[] s = salt == null ? new byte[0] : salt;
+            sha1.update(domain.toWireCanonical());
+            sha1.update(s);
+            byte[] digest = sha1.digest();
+            for (int i = 0; i < iterations; i++) {
+                sha1.update(digest);
+                sha1.update(s);
+                digest = sha1.digest();
+            }
+            return base32hex(digest);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    static boolean authenticatedOptOut(Message response, Name zone, Name parent, Message keyResponse) {
+        if (!keyResponse.getHeader().getFlag(Flags.AD) || !parentOf(zone).equals(parent)) {
+            return false;
+        }
+        List<RSet> keys = new ArrayList<>();
+        for (RSet rr : section(keyResponse, Section.ANSWER)) {
+            if (rr.name.equals(parent) && rr.dclass == DClass.IN && rr.type == Type.DNSKEY) {
+                keys.add(rr);
+            }
+        }
+        if (keys.size() != 1) {
+            return false;
+        }
+        List<RSet> authority = section(response, Section.AUTHORITY);
+        for (RSet rr : authority) {
+            if (rr.type != Type.NSEC3 || rr.dclass != DClass.IN || rr.name.labels() < 2
+                    || !parentOf(rr.name).equals(parent) || rr.rdatas.size() != 1) {
+                continue;
+            }
+            String start = rr.name.getLabelString(0).toUpperCase(Locale.ROOT);
+            if (start.length() != 32 || !start.chars().allMatch(c -> B32HEX.indexOf(c) >= 0)) {
+                continue;
+            }
+            NSEC3Record r = (NSEC3Record) rr.rdatas.get(0);
+            if (r.getFlags() != 1 || r.getHashAlgorithm() != 1 || r.getIterations() > 50 || r.getNext().length != 20) {
+                continue;
+            }
+            String target = nsec3Hash(zone, r.getSalt(), r.getIterations());
+            String end = base32hex(r.getNext());
+            boolean covered = start.compareTo(end) < 0
+                    ? start.compareTo(target) < 0 && target.compareTo(end) < 0
+                    : target.compareTo(start) > 0 || target.compareTo(end) < 0;
+            if (!covered) {
+                continue;
+            }
+            for (RSet sigset : authority) {
+                if (!sigset.name.equals(rr.name) || sigset.dclass != rr.dclass || sigset.covers != rr.type
+                        || sigset.type != Type.RRSIG) {
+                    continue;
+                }
+                for (Record rec : sigset.rdatas) {
+                    RRSIGRecord sig = (RRSIGRecord) rec;
+                    if (!sig.getSigner().equals(parent) || sig.getLabels() != rr.name.labels() - 1) {
+                        continue;
+                    }
+                    RRset set = new RRset(rr.rdatas.get(0));
+                    for (Record keyRec : keys.get(0).rdatas) {
+                        DNSKEYRecord key = (DNSKEYRecord) keyRec;
+                        if (key.getFootprint() != sig.getFootprint() || key.getAlgorithm() != sig.getAlgorithm()) {
+                            continue;
+                        }
+                        try {
+                            DNSSEC.verify(set, sig, key, Instant.now());
+                            return true;
+                        } catch (Exception e) {
+                            // try the next key or signature
+                        }
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    static boolean unsignedDelegation(Name name, Client client) throws IOException {
+        Message enclosing = client.query(name, Type.SOA);
+        if (enclosing.getHeader().getFlag(Flags.AD)) {
+            return false;
+        }
+        for (RSet rr : section(enclosing, Section.ANSWER)) {
+            if (rr.type != Type.SOA && rr.type != Type.RRSIG) {
+                return false;
+            }
+        }
+        Name zone = soa(section(enclosing, Section.ANSWER));
+        if (zone == null) {
+            zone = soa(section(enclosing, Section.AUTHORITY));
+        }
+        if (zone == null || !name.subdomain(zone)) {
+            return false;
+        }
+        for (int i = 0; i < 8; i++) {
+            if (zone.equals(Name.root)) {
+                break;
+            }
+            Message denial = client.query(zone, Type.DS);
+            List<RSet> denialAuthority = section(denial, Section.AUTHORITY);
+            Name parent = soa(denialAuthority);
+            if (!denial.getSection(Section.ANSWER).isEmpty() || parent == null || parent.equals(zone)
+                    || !zone.subdomain(parent)) {
+                break;
+            }
+            boolean nsec3 = denialAuthority.stream().anyMatch(rr -> rr.type == Type.NSEC3);
+            if (denial.getHeader().getFlag(Flags.AD) || nsec3) {
+                Message cut = client.query(zone, Type.SOA);
+                if (cut.getHeader().getFlag(Flags.AD) || !Objects.equals(soa(section(cut, Section.ANSWER)), zone)) {
+                    return false;
+                }
+                return denial.getHeader().getFlag(Flags.AD)
+                        || authenticatedOptOut(denial, zone, parent, client.query(parent, Type.DNSKEY));
+            }
+            zone = parent;
+        }
+        return false;
+    }
+
+    static Answer lookup(String name, String resolver) {
+        long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+        try {
+            Client client = new Client(RESOLVERS.get(resolver), deadline);
+            Name qname = Name.fromString(name, Name.root);
+            Answer answer = readTxt(qname, client.query(qname, Type.TXT));
+            if (!answer.state().equals("secure") && answer.txt().stream().anyMatch(v -> v.startsWith("v=SDPP1;"))
+                    && unsignedDelegation(qname, client)) {
+                return new Answer(answer.txt(), "insecure");
+            }
+            return answer;
+        } catch (IOException | RuntimeException e) {
+            if (e instanceof SdppDiscoveryException d) {
+                throw d;
+            }
+            throw new SdppDiscoveryException("DoH lookup failed: " + e.getMessage(), e);
+        }
+    }
+
+    // ---- publisher HTTPS key ----
+
+    static boolean isGlobal(InetAddress ip) {
+        byte[] a = ip.getAddress();
+        if (ip.isAnyLocalAddress() || ip.isLoopbackAddress() || ip.isLinkLocalAddress() || ip.isSiteLocalAddress()
+                || ip.isMulticastAddress()) {
+            return false;
+        }
+        if (ip instanceof Inet4Address) {
+            int b0 = a[0] & 0xff;
+            int b1 = a[1] & 0xff;
+            int b2 = a[2] & 0xff;
+            return !(b0 == 0 || b0 == 10 || b0 == 127 || b0 >= 224
+                    || (b0 == 100 && (b1 & 0xc0) == 64)
+                    || (b0 == 169 && b1 == 254)
+                    || (b0 == 172 && (b1 & 0xf0) == 16)
+                    || (b0 == 192 && b1 == 0 && b2 == 0)
+                    || (b0 == 192 && b1 == 0 && b2 == 2)
+                    || (b0 == 192 && b1 == 168)
+                    || (b0 == 198 && (b1 & 0xfe) == 18)
+                    || (b0 == 198 && b1 == 51 && b2 == 100)
+                    || (b0 == 203 && b1 == 0 && b2 == 113));
+        }
+        if (ip instanceof Inet6Address) {
+            int w0 = ((a[0] & 0xff) << 8) | (a[1] & 0xff);
+            int w1 = ((a[2] & 0xff) << 8) | (a[3] & 0xff);
+            boolean zeroPrefix = true;
+            for (int i = 0; i < 10; i++) {
+                zeroPrefix &= a[i] == 0;
+            }
+            if (zeroPrefix) {
+                return false;
+            }
+            return !((w0 & 0xfe00) == 0xfc00
+                    || (w0 & 0xffc0) == 0xfe80
+                    || (w0 & 0xffc0) == 0xfec0
+                    || (w0 == 0x2001 && w1 == 0x0db8)
+                    || (w0 == 0x2001 && w1 < 0x0200 && !(w1 == 0x0001 || w1 == 0x0003 || w1 == 0x0004
+                    || (w1 >= 0x0020 && w1 <= 0x002f) || w1 == 0x0100))
+                    || (w0 == 0x0100 && w1 == 0 && a[4] == 0 && a[5] == 0 && a[6] == 0 && a[7] == 0)
+                    || (w0 == 0x0064 && w1 == 0xff9b && a[4] == 0 && a[5] == 1)
+                    || (w0 & 0xff00) == 0xff00);
+        }
+        return false;
+    }
+
+    private static final class ConnectFailure extends IOException {
+        ConnectFailure(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
+    static byte[] publisherKey(String domain, String selector) {
+        Core.owner(domain, selector);
+        if (domain.endsWith(".localhost") || domain.endsWith(".local") || domain.endsWith(".internal")
+                || domain.endsWith(".home.arpa") || domain.equals("home.arpa")) {
+            throw new SdppDiscoveryException("Publisher key requires a public DNS hostname");
+        }
+        long deadline = System.nanoTime() + Duration.ofSeconds(6).toNanos();
+        try {
+            InetAddress[] resolved = InetAddress.getAllByName(domain);
+            if (resolved.length == 0) {
+                throw new SdppDiscoveryException("Publisher HTTPS destination is not public");
+            }
+            for (InetAddress ip : resolved) {
+                if (!isGlobal(ip)) {
+                    throw new SdppDiscoveryException("Publisher HTTPS destination is not public");
+                }
+            }
+            List<InetAddress> addresses = new ArrayList<>(new LinkedHashSet<>(List.of(resolved)));
+            InetAddress last = resolved[resolved.length - 1];
+            for (InetAddress ip : addresses) {
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) {
+                    throw new SdppDiscoveryException("Publisher HTTPS deadline exceeded");
+                }
+                int timeoutMs = (int) Math.max(1, Math.min(remaining / 1_000_000L, 3000));
+                try {
+                    byte[] body = httpsGet(ip, domain, "/.well-known/sdpp/" + selector + ".txt", timeoutMs, deadline);
+                    return Core.keyFromHttps(body);
+                } catch (ConnectFailure e) {
+                    if (ip.equals(last)) {
+                        throw e;
+                    }
+                }
+            }
+            throw new SdppDiscoveryException("Publisher HTTPS could not connect");
+        } catch (IOException e) {
+            throw new SdppDiscoveryException("Publisher HTTPS key unavailable or invalid: " + e.getMessage(), e);
+        }
+    }
+
+    private static byte[] httpsGet(InetAddress ip, String host, String path, int timeoutMs, long deadline)
+            throws IOException {
+        Socket raw = new Socket();
+        SSLSocket tls;
+        try {
+            raw.connect(new InetSocketAddress(ip, 443), timeoutMs);
+            raw.setSoTimeout(timeoutMs);
+            SSLContext ctx = SSLContext.getDefault();
+            tls = (SSLSocket) ctx.getSocketFactory().createSocket(raw, host, 443, true);
+            SSLParameters params = tls.getSSLParameters();
+            params.setEndpointIdentificationAlgorithm("HTTPS");
+            params.setServerNames(List.of(new SNIHostName(host)));
+            params.setApplicationProtocols(new String[]{"http/1.1"});
+            tls.setSSLParameters(params);
+            tls.startHandshake();
+        } catch (SSLException | java.net.ConnectException | java.net.SocketTimeoutException
+                 | java.net.NoRouteToHostException e) {
+            raw.close();
+            throw new ConnectFailure(e.getMessage(), e);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            raw.close();
+            throw new IOException(e);
+        } catch (IOException e) {
+            raw.close();
+            throw e;
+        }
+        try (SSLSocket s = tls) {
+            OutputStream out = s.getOutputStream();
+            String request = "GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\nAccept: text/plain\r\n"
+                    + "Accept-Encoding: identity\r\nUser-Agent: " + USER_AGENT + "\r\nConnection: close\r\n\r\n";
+            out.write(request.getBytes(StandardCharsets.US_ASCII));
+            out.flush();
+            InputStream in = s.getInputStream();
+            int status;
+            Map<String, String> headers;
+            while (true) {
+                String statusLine = readLine(in);
+                String[] parts = statusLine.split(" ", 3);
+                if (parts.length < 2 || !parts[0].startsWith("HTTP/1.")) {
+                    throw new IOException("Malformed HTTP response");
+                }
+                status = Integer.parseInt(parts[1]);
+                headers = new LinkedHashMap<>();
+                String line;
+                int count = 0;
+                while (!(line = readLine(in)).isEmpty()) {
+                    if (++count > 100) {
+                        throw new IOException("Too many HTTP headers");
+                    }
+                    int colon = line.indexOf(':');
+                    if (colon <= 0) {
+                        throw new IOException("Malformed HTTP header");
+                    }
+                    String k = line.substring(0, colon).strip().toLowerCase(Locale.ROOT);
+                    String v = line.substring(colon + 1).strip();
+                    headers.merge(k, v, (x, y) -> x + ", " + y);
+                }
+                if (status >= 100 && status < 200 && status != 101) {
+                    continue;
+                }
+                break;
+            }
+            checkResponse(status, headers.getOrDefault("content-type", ""),
+                    headers.getOrDefault("content-encoding", "identity"), "text/plain");
+            String te = headers.getOrDefault("transfer-encoding", "").toLowerCase(Locale.ROOT);
+            InputStream body;
+            if (te.contains("chunked")) {
+                body = new ChunkedInput(in);
+            } else if (headers.containsKey("content-length")) {
+                body = new LimitedInput(in, Long.parseLong(headers.get("content-length").split(",")[0].strip()));
+            } else {
+                body = in;
+            }
+            return readLimited(body, 46, deadline);
+        }
+    }
+
+    private static String readLine(InputStream in) throws IOException {
+        ByteArrayOutputStream line = new ByteArrayOutputStream();
+        int c;
+        while ((c = in.read()) != -1) {
+            if (c == '\n') {
+                break;
+            }
+            if (line.size() > 8192) {
+                throw new IOException("HTTP header line too long");
+            }
+            line.write(c);
+        }
+        if (c == -1 && line.size() == 0) {
+            throw new IOException("Server closed the connection without a response");
+        }
+        String s = line.toString(StandardCharsets.ISO_8859_1);
+        return s.endsWith("\r") ? s.substring(0, s.length() - 1) : s;
+    }
+
+    private static final class LimitedInput extends InputStream {
+        private final InputStream in;
+        private long left;
+
+        LimitedInput(InputStream in, long length) {
+            this.in = in;
+            this.left = length;
+        }
+
+        @Override
+        public int read() throws IOException {
+            byte[] one = new byte[1];
+            return read(one, 0, 1) <= 0 ? -1 : one[0] & 0xff;
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            if (left <= 0) {
+                return -1;
+            }
+            int n = in.read(b, off, (int) Math.min(len, left));
+            if (n > 0) {
+                left -= n;
+            }
+            return n;
+        }
+    }
+
+    private static final class ChunkedInput extends InputStream {
+        private final InputStream in;
+        private long left;
+        private boolean done;
+
+        ChunkedInput(InputStream in) {
+            this.in = in;
+        }
+
+        @Override
+        public int read() throws IOException {
+            byte[] one = new byte[1];
+            return read(one, 0, 1) <= 0 ? -1 : one[0] & 0xff;
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            if (done) {
+                return -1;
+            }
+            if (left == 0) {
+                String size = readLine(in);
+                int semi = size.indexOf(';');
+                left = Long.parseLong((semi >= 0 ? size.substring(0, semi) : size).strip(), 16);
+                if (left == 0) {
+                    done = true;
+                    return -1;
+                }
+            }
+            int n = in.read(b, off, (int) Math.min(len, left));
+            if (n > 0) {
+                left -= n;
+                if (left == 0) {
+                    readLine(in);
+                }
+            }
+            return n;
+        }
+    }
+}

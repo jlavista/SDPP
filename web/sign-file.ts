@@ -1,0 +1,260 @@
+import { ed25519 } from '@noble/curves/ed25519.js';
+import { base64, canonicalPoint, FormatError, owner } from './core';
+import { el, element } from './dom';
+import { bindingLabel, detect } from './embed';
+import { isEncryptedKey, loadPrivateKey, PassphraseError, selectorFromKeyName } from './keyfile';
+import { signFile, type SignResult } from './sign-core';
+
+const MAX_FILE = 32 * 1024 * 1024;
+const DOMAIN_KEY = 'sdpp-sign-domain';
+
+function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function setInputFile(input: HTMLInputElement, file: File) {
+  const dt = new DataTransfer();
+  dt.items.add(file);
+  input.files = dt.files;
+}
+
+function downloadButton(id: string, label: string, name: string, bytes: Uint8Array) {
+  const a = document.createElement('a');
+  a.id = id;
+  a.className = 'button primary';
+  a.textContent = label;
+  a.download = name;
+  a.href = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: 'application/octet-stream' }));
+  return a;
+}
+
+function card(kind: 'verified' | 'invalid', title: string, ...body: Node[]) {
+  const section = document.createElement('section');
+  section.className = 'verdict-card';
+  section.dataset.kind = kind;
+  const head = document.createElement('div');
+  head.className = 'verdict-head';
+  const strong = element('strong', title);
+  strong.dataset.kind = kind;
+  head.append(strong);
+  const inner = document.createElement('div');
+  inner.className = 'verdict-body';
+  inner.append(...body);
+  section.append(head, inner);
+  return section;
+}
+
+function para(className: string, ...nodes: (Node | string)[]) {
+  const p = document.createElement('p');
+  p.className = className;
+  p.append(...nodes);
+  return p;
+}
+
+function code(text: string) {
+  return element('code', text);
+}
+
+export function wireSimpleSigner() {
+  const form = el<HTMLFormElement>('simple-sign-form');
+  const contentInput = el<HTMLInputElement>('sign-content');
+  const keyInput = el<HTMLInputElement>('sign-key');
+  const passWrap = el('sign-passphrase-wrap');
+  const passInput = el<HTMLInputElement>('sign-passphrase');
+  const keyStatus = el('sign-key-status');
+  const domainInput = el<HTMLInputElement>('sign-domain');
+  const selectorInput = el<HTMLInputElement>('sign-selector');
+  const embedInput = el<HTMLInputElement>('sign-embed');
+  const sourceInput = el<HTMLInputElement>('sign-source');
+  const result = el('simple-sign-result');
+  const dropzone = el('sign-dropzone');
+  const chip = el('sign-content-chip');
+  const chipName = el('sign-content-name');
+  const chipMeta = el('sign-content-meta');
+  const keyHelp = keyStatus.innerHTML;
+
+  const params = new URLSearchParams(window.location.search);
+  try {
+    domainInput.value = params.get('domain') ?? localStorage.getItem(DOMAIN_KEY) ?? '';
+  } catch {
+    domainInput.value = params.get('domain') ?? '';
+  }
+  if (params.get('selector')) selectorInput.value = params.get('selector')!;
+
+  const clear = () => result.replaceChildren();
+
+  async function describeFile() {
+    const file = contentInput.files?.[0];
+    if (!file) {
+      chip.hidden = true;
+      dropzone.classList.remove('has-file');
+      return;
+    }
+    chip.hidden = false;
+    dropzone.classList.add('has-file');
+    chipName.textContent = file.name;
+    if (file.size > MAX_FILE) {
+      chipMeta.textContent = `${formatBytes(file.size)} · Over the 32 MiB browser limit — use the sdpp command-line tool`;
+      return;
+    }
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const kind = detect(bytes, file.name);
+    chipMeta.textContent = kind
+      ? `${formatBytes(file.size)} · ${bindingLabel(kind.name)}: signature goes inside the file`
+      : `${formatBytes(file.size)} · Signature goes in a separate .sdpp file`;
+  }
+
+  async function describeKey() {
+    const file = keyInput.files?.[0];
+    keyStatus.dataset.kind = '';
+    if (!file) {
+      passWrap.hidden = true;
+      keyStatus.innerHTML = keyHelp;
+      return;
+    }
+    const guess = selectorFromKeyName(file.name);
+    if (guess && !selectorInput.value.trim()) selectorInput.value = guess;
+    if (file.size > 16 * 1024) {
+      keyStatus.textContent = 'This does not look like a key file (larger than 16 KiB).';
+      return;
+    }
+    const encrypted = isEncryptedKey(new Uint8Array(await file.arrayBuffer()));
+    passWrap.hidden = !encrypted;
+    keyStatus.textContent = encrypted
+      ? `${file.name} is protected with a passphrase. Enter it above; it is used only in this tab.`
+      : `${file.name} selected.`;
+    if (encrypted) passInput.focus();
+  }
+
+  contentInput.addEventListener('change', () => { clear(); void describeFile(); });
+  keyInput.addEventListener('change', () => { clear(); void describeKey(); });
+  for (const input of [passInput, domainInput, selectorInput, embedInput, sourceInput]) {
+    input.addEventListener('input', clear);
+  }
+
+  dropzone.addEventListener('click', e => {
+    const target = e.target as HTMLElement | null;
+    if (target && !target.closest('button, input, label, a')) contentInput.click();
+  });
+  const setDrag = (on: boolean) => dropzone.classList.toggle('is-dragover', on);
+  dropzone.addEventListener('dragenter', e => { e.preventDefault(); setDrag(true); });
+  dropzone.addEventListener('dragover', e => { e.preventDefault(); setDrag(true); });
+  dropzone.addEventListener('dragleave', e => { if (!dropzone.contains(e.relatedTarget as Node | null)) setDrag(false); });
+  dropzone.addEventListener('drop', e => {
+    e.preventDefault();
+    setDrag(false);
+    const dropped = Array.from(e.dataTransfer?.files ?? []);
+    const key = dropped.find(f => /\.(pem|seed|key)$/i.test(f.name));
+    const main = dropped.find(f => f !== key);
+    if (main) setInputFile(contentInput, main);
+    if (key) setInputFile(keyInput, key);
+    clear();
+    void describeFile();
+    if (key) void describeKey();
+  });
+
+  function showSuccess(res: SignResult, domain: string, selector: string) {
+    const downloads = document.createElement('div');
+    downloads.className = 'actions';
+    let headline: string, explain: (Node | string)[];
+    if (res.mode === 'embedded') {
+      headline = `Signed. Your file is ready (1 file).`;
+      downloads.append(downloadButton('download-signed', `Download ${res.fileName}`, res.fileName, res.file));
+      explain = [`The signature is inside this ${bindingLabel(res.binding)} file. Share it as it is: it opens normally, and anyone can check it on the `, linkTo('./verify-file.html', 'verify page'), '.'];
+    } else {
+      headline = `Signed. Keep these 2 files together.`;
+      downloads.append(
+        downloadButton('download-sidecar', `Download ${res.sidecarName}`, res.sidecarName!, res.sidecar!),
+        downloadButton('download-original', `Download ${res.fileName}`, res.fileName, res.file),
+      );
+      downloads.querySelector('#download-original')!.classList.remove('primary');
+      explain = [
+        res.fellBack ? 'This file type cannot carry a signature inside it, so ' : 'Your file is unchanged; ',
+        'the signature is in ', code(res.sidecarName!), '. Publish both files side by side. Anyone can check them on the ',
+        linkTo('./verify-file.html', 'verify page'), '.',
+      ];
+    }
+    const facts = document.createElement('dl');
+    facts.className = 'verdict-facts';
+    facts.append(
+      fact('Signed by', `${domain} (key "${selector}")`),
+      fact('Covers', `${res.signedBytes.toLocaleString('en-US')} bytes, SHA-256`),
+      fact('Records', `${res.records.trimEnd().split('\n').length} signature${res.records.trimEnd().includes('\n') ? 's' : ''} in this ${res.mode === 'embedded' ? 'file' : '.sdpp file'}`),
+    );
+    const details = document.createElement('details');
+    details.className = 'verdict-details';
+    const summary = element('summary', 'Show the signature record');
+    const pre = element('pre', res.records);
+    pre.id = 'simple-sign-record';
+    details.append(summary, pre);
+    const caveat = para('verdict-caveat', 'Verifiers will only show "Verified" once ', code(`${selector}._sdpp.${domain}`),
+      ' publishes this public key in DNS. ', linkTo(`./check-domain.html?domain=${encodeURIComponent(domain)}&selector=${encodeURIComponent(selector)}`, 'Check your domain setup'), '.');
+    result.replaceChildren(card('verified', headline, para('verdict-reason', ...explain), downloads, facts, caveat, details));
+  }
+
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    clear();
+    const btn = el<HTMLButtonElement>('simple-sign-btn');
+    btn.disabled = true;
+    try {
+      const file = contentInput.files?.[0];
+      if (!file) throw new Error('Choose a file to sign.');
+      if (file.size > MAX_FILE) throw new Error('The browser signer handles files up to 32 MiB. Use "sdpp sign" for larger files.');
+      const keyFile = keyInput.files?.[0];
+      if (!keyFile) throw new Error('Choose your private key file (.pem or .seed).');
+      if (keyFile.size > 16 * 1024) throw new Error('The key file is larger than 16 KiB; choose your .pem or .seed key file.');
+      const domain = domainInput.value.trim().replace(/\.+$/, '').toLowerCase();
+      const selector = selectorInput.value.trim().toLowerCase();
+      if (!domain) throw new Error('Enter the domain you are signing for.');
+      if (!selector) throw new Error('Enter the key selector.');
+      owner(domain, selector);
+
+      let seed: Uint8Array;
+      try {
+        seed = await loadPrivateKey(new Uint8Array(await keyFile.arrayBuffer()), passInput.value || undefined);
+      } catch (error) {
+        if (error instanceof PassphraseError) {
+          passWrap.hidden = false;
+          passInput.focus();
+        }
+        throw error;
+      }
+      const pub = ed25519.getPublicKey(seed);
+      const point = canonicalPoint(pub);
+      if (!point || point.isSmallOrder()) throw new Error('The key file holds an invalid Ed25519 key.');
+
+      const data = new Uint8Array(await file.arrayBuffer());
+      const res = await signFile(data, file.name, seed, domain, selector, {
+        embed: embedInput.checked,
+        source: sourceInput.value,
+      });
+      seed.fill(0);
+      try { localStorage.setItem(DOMAIN_KEY, domain); } catch { /* storage may be disabled */ }
+      keyStatus.textContent = `Key loaded. Public key: ${base64(pub)}`;
+      showSuccess(res, domain, selector);
+    } catch (error) {
+      const message = error instanceof FormatError || error instanceof Error ? error.message : String(error);
+      result.replaceChildren(card('invalid', 'Not signed', para('verdict-reason', message)));
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
+
+function fact(term: string, value: string) {
+  const row = document.createElement('div');
+  row.className = 'verdict-fact';
+  row.append(element('dt', term), element('dd', value));
+  return row;
+}
+
+function linkTo(href: string, text: string) {
+  const a = element('a', text);
+  a.href = href;
+  return a;
+}
+
+wireSimpleSigner();

@@ -399,3 +399,26 @@ summary { cursor: pointer; font-weight: 550; }
   .sidecar-bar, .file-chip { flex-direction: column; align-items: stretch; }
   .chip-clear { align-self: flex-start; }
 }
+
+/* Simple signer */
+.sign-step { margin: 1rem 0 .45rem; font-weight: 650; font-size: .9rem; color: var(--ink); }
+.sign-step:first-of-type { margin-top: .2rem; }
+.verdict-body .actions { margin-top: .85rem; display: flex; flex-wrap: wrap; gap: .5rem; }
+.verdict-details pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .72rem; }
+
+
+.table-scroll { overflow-x: auto; margin-block: .9rem; }
+.lib-table { width: 100%; border-collapse: collapse; font-size: .86rem; }
+.lib-table caption { text-align: left; font-weight: 650; padding-bottom: .45rem; }
+.lib-table th, .lib-table td { text-align: left; vertical-align: top; padding: .5rem .6rem; border-bottom: 1px solid var(--line); }
+.lib-table thead th { font-size: .78rem; text-transform: uppercase; letter-spacing: .05em; color: #525550; }
+.lib-table tbody th[scope="rowgroup"] { background: var(--wash, #f6f7f4); font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; }
+.lib-table code { overflow-wrap: anywhere; }
+.lib-table .lib-names { font-size: .78rem; }
+.lib-example { border: 1px solid var(--line); border-radius: 10px; margin-block: .5rem; padding: .2rem .9rem; }
+.lib-example summary { padding-block: .55rem; }
+.lib-example pre { margin-block: .2rem .8rem; }
+
+.app-shot { margin: 1.5rem 0; }
+.app-shot img { display: block; max-width: 100%; height: auto; border: 1px solid #d9d9d4; border-radius: 10px; }
+.app-shot figcaption { margin-top: .5rem; font-size: .9rem; color: #555; }

@@ -57,10 +57,10 @@
         </section>
         <section>
           <h2 id="command" tabindex="-1">Verify from the command line</h2>
-          <p>For a file larger than the browser&rsquo;s 32 MiB limit, or if you prefer a terminal, <a href="./publishers.html#install">install the Python CLI</a>. You do not need to generate a key. From the directory containing the file, run:</p>
+          <p>For a file larger than the browser&rsquo;s 32 MiB limit, or if you prefer a terminal, <a href="./cli.html#install">install the <code>sdpp</code> command-line tool</a>. You do not need to generate a key. From the directory containing the file, run:</p>
           <pre><code>sdpp verify press-release.pdf --sidecar press-release.pdf.sdpp
 sdpp verify photo-signed.png</code></pre>
-          <p>Add <code>--tsa-ca tsa-roots.pem</code> to check inline timestamp evidence locally. The JSON separates <code>timestamp</code> (publisher claim) from <code>time_evidence</code>. Like the browser, it needs a network connection to check the domain&rsquo;s current key, not to check the timestamp.</p>
+          <p>Add <code>--tsa-ca public-tsa-roots.pem</code> (<a href="./downloads/public-tsa-roots.pem" download>download</a>) to check inline timestamp evidence locally against the same public roots the browser uses. The JSON separates <code>timestamp</code> (publisher claim) from <code>time_evidence</code>. Like the browser, it needs a network connection to check the domain&rsquo;s current key, not to check the timestamp. See the <a href="./cli.html#verify">command-line reference</a> for every option and exit code.</p>
         </section>
       </article>
     </div>

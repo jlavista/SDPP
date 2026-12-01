@@ -1,0 +1,50 @@
+{
+  "name": "sdpp",
+  "version": "0.1.0",
+  "description": "Simple Domain Provenance Protocol (SDPP): sign files with a domain's Ed25519 key and verify them through DNS.",
+  "license": "BSD-3-Clause",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist/index.js",
+    "dist/index.d.ts",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "sdpp",
+    "provenance",
+    "signature",
+    "ed25519",
+    "dns",
+    "dnssec",
+    "rfc3161"
+  ],
+  "homepage": "https://sdpp.net",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test \"test/*.test.mjs\"",
+    "prepack": "node build.mjs"
+  },
+  "devDependencies": {
+    "@leichtgewicht/dns-packet": "*",
+    "@noble/curves": "*",
+    "@noble/hashes": "*",
+    "@types/node": "*",
+    "asn1js": "*",
+    "idn-hostname": "*",
+    "pkijs": "*",
+    "rolldown": "^1.0.0",
+    "typescript": "~5.9.0"
+  }
+}

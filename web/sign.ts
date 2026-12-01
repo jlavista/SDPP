@@ -8,12 +8,12 @@ import {
 import { wireCopyButton } from './clipboard';
 import { download, el, element } from './dom';
 import { bindingLabel, embedPayload, prepareForSigning, SUPPORTED_FORMATS } from './embed';
+import { isEncryptedKey, loadPrivateKey, PassphraseError } from './keyfile';
 
 const PKCS8_ED25519_PREFIX = new Uint8Array([
   0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06,
   0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20,
 ]);
-const OID_AND_KEY_PREFIX = [0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20];
 
 function encodePkcs8Pem(seed: Uint8Array): string {
   const der = new Uint8Array(PKCS8_ED25519_PREFIX.length + seed.length);
@@ -21,27 +21,6 @@ function encodePkcs8Pem(seed: Uint8Array): string {
   der.set(seed, PKCS8_ED25519_PREFIX.length);
   const b64 = base64(der).match(/.{1,64}/g)!.join('\n');
   return `-----BEGIN PRIVATE KEY-----\n${b64}\n-----END PRIVATE KEY-----\n`;
-}
-
-function parsePrivateKeyFile(bytes: Uint8Array): Uint8Array {
-  if (bytes.length === 32) return bytes;
-  const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
-  if (text.includes('-----BEGIN ENCRYPTED PRIVATE KEY-----')) {
-    throw new Error('Encrypted PKCS#8 PEM files require a passphrase. Use "sdpp sign" on your offline machine or export an unencrypted copy for this tool.');
-  }
-  const match = /-----BEGIN PRIVATE KEY-----\s*([A-Za-z0-9+/=\s]+?)\s*-----END PRIVATE KEY-----/.exec(text);
-  if (!match) throw new Error('Expected a 32-byte .seed file or an unencrypted PKCS#8 .pem file (BEGIN PRIVATE KEY)');
-  const der = from64(match[1].replace(/\s+/g, ''));
-  // Find RFC 8410 Ed25519 AlgorithmIdentifier + OCTET STRING(34) -> OCTET STRING(32)
-  for (let i = 0; i <= der.length - OID_AND_KEY_PREFIX.length - 32; i++) {
-    if (OID_AND_KEY_PREFIX.every((b, idx) => der[i + idx] === b)) {
-      const seedStart = i + OID_AND_KEY_PREFIX.length;
-      if ((der[0] === 0x30) && (seedStart + 32 <= der.length)) {
-        return der.slice(seedStart, seedStart + 32);
-      }
-    }
-  }
-  throw new Error('PEM file is not a valid Ed25519 PKCS#8 private key');
 }
 
 /** The record name relative to the zone a DNS console appends, or an explanation if it can't be derived. */
@@ -259,7 +238,9 @@ export function wireSigner() {
     try {
       if (file.size > 16 * 1024) throw new Error('Key file exceeds 16 KiB');
       const raw = new Uint8Array(await file.arrayBuffer());
-      const seed = parsePrivateKeyFile(raw);
+      const passphrase = el<HTMLInputElement>('import-passphrase');
+      el('import-passphrase-wrap').hidden = !isEncryptedKey(raw);
+      const seed = await loadPrivateKey(raw, passphrase.value || undefined);
       const pub = ed25519.getPublicKey(seed);
       const point = canonicalPoint(pub);
       if (!point || point.isSmallOrder()) throw new Error('Derived public key is invalid');
@@ -276,10 +257,14 @@ export function wireSigner() {
       activeSeed = undefined;
       activePublicKeyText = '';
       keyDownloads.hidden = true;
-      keyStatus.replaceChildren(element('strong', `Could not load key: ${error instanceof Error ? error.message : String(error)}`));
+      keyStatus.replaceChildren(element('strong', error instanceof PassphraseError && error.message.startsWith('This key')
+        ? 'This key is protected with a passphrase. Enter it below.'
+        : `Could not load key: ${error instanceof Error ? error.message : String(error)}`));
       updateSignerAvailability();
     }
   });
+
+  el('import-passphrase').addEventListener('change', () => importInput.dispatchEvent(new Event('change')));
 
   for (const input of [domainInput, selectorInput, pubInput, serverKind, zoneInput]) {
     input.addEventListener('input', () => {

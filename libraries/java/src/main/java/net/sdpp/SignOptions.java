@@ -1,0 +1,97 @@
+package net.sdpp;
+
+/**
+ * Options for the signing functions. Build with {@link #builder()}; {@link #defaults()} uses the current time.
+ */
+public final class SignOptions {
+    private final String source;
+    private final Long time;
+    private final String filename;
+    private final byte[] existingSidecar;
+    private final boolean embed;
+
+    private SignOptions(Builder b) {
+        this.source = b.source;
+        this.time = b.time;
+        this.filename = b.filename;
+        this.existingSidecar = b.existingSidecar == null ? null : b.existingSidecar.clone();
+        this.embed = b.embed;
+    }
+
+    public static SignOptions defaults() {
+        return builder().build();
+    }
+
+    public static Builder builder() {
+        return new Builder();
+    }
+
+    /** Absolute HTTP(S) URI stored as {@code u=}, or null. */
+    public String source() {
+        return source;
+    }
+
+    /** Signing time in Unix seconds, or null for now. */
+    public Long time() {
+        return time;
+    }
+
+    /** File name used only to route text formats ({@code .html}, {@code .js}, {@code .css}, {@code .json}). */
+    public String filename() {
+        return filename;
+    }
+
+    /** Existing detached sidecar whose lines are kept (co-signature), or null. */
+    public byte[] existingSidecar() {
+        return existingSidecar == null ? null : existingSidecar.clone();
+    }
+
+    /** Whether {@code signFile} and {@code signFolder} embed into supported formats (default true). */
+    public boolean embed() {
+        return embed;
+    }
+
+    long timeOrNow() {
+        return time != null ? time : System.currentTimeMillis() / 1000L;
+    }
+
+    public static final class Builder {
+        private String source;
+        private Long time;
+        private String filename;
+        private byte[] existingSidecar;
+        private boolean embed = true;
+
+        private Builder() {
+        }
+
+        public Builder source(String source) {
+            this.source = source;
+            return this;
+        }
+
+        public Builder time(long unixSeconds) {
+            this.time = unixSeconds;
+            return this;
+        }
+
+        public Builder filename(String filename) {
+            this.filename = filename;
+            return this;
+        }
+
+        public Builder existingSidecar(byte[] sidecar) {
+            this.existingSidecar = sidecar == null ? null : sidecar.clone();
+            return this;
+        }
+
+        public Builder embed(boolean embed) {
+            this.embed = embed;
+            return this;
+        }
+
+        public SignOptions build() {
+            return new SignOptions(this);
+        }
+    }
+}
