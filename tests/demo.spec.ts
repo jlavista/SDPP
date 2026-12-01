@@ -52,9 +52,13 @@ test('inline tokens give an independent time only with a trusted TSA, never doma
   await clickVerify(page);
   await expect(outcome(page)).toContainText('Verified (DNSSEC)');
   await expect(outcome(page)).toContainText('Signed by example.org.');
+  await expect(outcome(page)).toContainText('No trusted timestamp');
+  await page.locator('#tsa-mode').selectOption('off');
+  await clickVerify(page);
   await expect(outcome(page)).toContainText('Timestamp present, not checked');
   const root = (pem: string) => page.locator('#tsa-ca').setInputFiles({ name: 'roots.pem', mimeType: 'text/plain', buffer: Buffer.from(pem) });
   await root(earlier.tsa_root_pem);
+  await expect(page.locator('#tsa-mode')).toHaveValue('custom');
   await clickVerify(page);
   await expect(outcome(page)).toContainText('No trusted timestamp');
   await root(stamped.tsa_root_pem + earlier.tsa_root_pem);
@@ -785,11 +789,15 @@ print(json.dumps(out))
     await page.getByLabel('Content file', { exact: true }).setInputFiles({
       name, mimeType: 'application/octet-stream', buffer: Buffer.from(b64, 'base64'),
     });
+    await expect(page.locator('#content-meta'), fmt).toContainText(`Embedded ${fmt.toUpperCase()} signature + timestamp found`);
     await clickVerify(page);
     await expect(outcome(page).locator('strong'), fmt).toHaveText(['Verified (DNSSEC)']);
-    await expect(outcome(page), fmt).toContainText('Timestamp present, not checked');
+    await expect(outcome(page), fmt).toContainText('No trusted timestamp');
   }
   await openAdvanced(page);
+  await page.locator('#tsa-mode').selectOption('off');
+  await clickVerify(page);
+  await expect(outcome(page)).toContainText('Timestamp present, not checked');
   await page.locator('#tsa-ca').setInputFiles({ name: 'tsa-roots.pem', mimeType: 'text/plain', buffer: Buffer.from(built.root) });
   for (const [fmt, name, b64] of [['png', 'photo.png', built.png], ['pdf', 'release.pdf', built.pdf]] as const) {
     await page.getByLabel('Content file', { exact: true }).setInputFiles({
@@ -799,6 +807,28 @@ print(json.dumps(out))
     await expect(outcome(page).locator('strong'), fmt).toHaveText(['Verified (DNSSEC)']);
     await expect(outcome(page), fmt).toContainText('Signature existed by 2026-11-21T18:01:00Z');
   }
+  await page.locator('#content-clear').click();
+  await expect(page.locator('#content-chip')).toBeHidden();
+  await expect(outcome(page)).toBeEmpty();
+});
+
+test('dropping a file and .sdpp sidecar together onto the dropzone pairs both automatically', async ({ page }) => {
+  const lookups: string[] = [];
+  await secureDns(page, lookups);
+  await page.goto('./verify-file.html');
+  await page.evaluate(({ contentB64, record }) => {
+    const raw = Uint8Array.from(atob(contentB64), c => c.charCodeAt(0));
+    const dt = new DataTransfer();
+    dt.items.add(new File([raw], 'report.txt', { type: 'text/plain' }));
+    dt.items.add(new File([record + '\n'], 'report.txt.sdpp', { type: 'text/plain' }));
+    document.getElementById('dropzone')!.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+  }, { contentB64: content.toString('base64'), record: p.record });
+  await expect(page.locator('#content-name')).toHaveText('report.txt');
+  await expect(page.locator('#content-meta')).toContainText('With report.txt.sdpp');
+  await clickVerify(page);
+  await expect(outcome(page).locator('strong')).toHaveText(['Verified (DNSSEC)']);
+  await expect(outcome(page)).toContainText('Signed by example.org.');
+  await expect(outcome(page)).toContainText('No independent timestamp supplied.');
 });
 
 test('browser signer embeds and co-signs PNG and PDF files that the Python reference accepts', async ({ page }) => {

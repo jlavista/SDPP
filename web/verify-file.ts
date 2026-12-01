@@ -12,3 +12,12 @@ wireFileVerifier(() => {
   clearOfficial();
 });
 
+function openHashTarget() {
+  if (location.hash === '#guide') {
+    const guide = document.getElementById('guide');
+    if (guide instanceof HTMLDetailsElement) guide.open = true;
+  }
+}
+openHashTarget();
+window.addEventListener('hashchange', openHashTarget);
+
