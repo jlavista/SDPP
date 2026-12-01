@@ -11,8 +11,9 @@
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
   <script type="module" crossorigin src="./assets/modulepreload-polyfill-P2Xu9kJm.js"></script>
-  <script type="module" crossorigin src="./assets/copy-TzZnA0Iy.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/style-CDeyoPfA.css">
+  <script type="module" crossorigin src="./assets/clipboard-DHlP8goP.js"></script>
+  <script type="module" crossorigin src="./assets/copy-CINBPtyP.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/style-IAcSn_gp.css">
   <link rel="canonical" href="https://sdpp.net/users.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Simple Domain Provenance Protocol">
@@ -29,10 +30,11 @@
     <div class="wrap mast-inner">
       <a class="brand" href="./"><img class="brand-mark" src="./brand/sdpp-mark.svg" alt="" width="44" height="44"><img class="brand-word" src="./brand/sdpp-wordmark.svg" alt="SDPP" width="89" height="20"><span class="brand-name">Simple Domain Provenance Protocol</span></a>
       <nav aria-label="Main">
-        <a href="./demo.html">Guided demo</a>
-        <a href="./basics.html">SDPP Basics</a><a href="./principles.html">Principles</a><a href="./history.html">History</a><a href="./faq.html">FAQ</a>
-        <a href="./publishers.html">Publishers</a><a href="./users.html" aria-current="page">Users</a>
-        <a href="./developers.html">Developers</a><a href="./specifications.html">Specifications</a>
+        <a href="./basics.html">How it works</a>
+        <a href="./publishers.html">Publishers</a>
+        <a href="./developers.html">Developers</a>
+        <a href="./specifications.html">Specifications</a>
+        <a href="./faq.html">FAQ</a>
       </nav>
       <a class="launch" href="./verify-file.html">Verify a file <span aria-hidden="true">&searr;</span></a>
     </div>
@@ -40,7 +42,7 @@
   <main class="wrap" id="top" tabindex="-1">
     <header class="intro">
       <div>
-        <p class="kicker">For users</p>
+        <p class="kicker">For readers</p>
         <h1>Verify a file you received</h1>
         <p class="lede">Did the domain you expected sign this exact copy? You can check in your browser without installing software, opening the document, or uploading it.</p>
       </div>
@@ -61,22 +63,15 @@
           <ol>
             <li>Get the original file and its companion ending in <code>.sdpp</code>. For the company press release, that&rsquo;s <code>press-release.pdf</code> and <code>press-release.pdf.sdpp</code>. A screenshot or a re-export is not the original file.</li>
             <li><a href="./verify-file.html#files">Open the file verifier</a>. Choose the press release under <strong>Content file</strong> and the <code>.sdpp</code> file under <strong>Detached signature</strong>. If the publisher embedded the signature in a PNG, JPEG, PDF, MP4 or MP3 file, there is no <code>.sdpp</code> file; leave that field empty.</li>
-            <li>Select a trusted DNS-over-HTTPS resolver. If you want to check a timestamp, open <strong>Check an optional RFC 3161 timestamp</strong> and select a PEM file of TSA roots you trust independently. Do not trust a root just because it came with the file.</li>
+            <li>If you want to switch the DNS-over-HTTPS resolver or validate a timestamp, expand <strong>Resolver &amp; optional RFC 3161 timestamp</strong> and select a PEM file of TSA roots you trust independently. Do not trust a root just because it came with the file.</li>
             <li>Choose <strong>Verify selected file</strong>. Read the domain result and timestamp result separately. Expand <strong>Verification details</strong> for the selector and the publisher&rsquo;s claimed time.</li>
           </ol>
-          <p>No files of your own yet? <a href="./verify.html#demo">Try the one-byte example</a>. It checks a real signature against a bundled test key without looking up a live domain.</p>
+          <p>No files of your own yet? <a href="./verify-file.html#demo">Try the live signed sample and one-byte experiment</a>.</p>
         </section>
         <section>
           <h2 id="results" tabindex="-1">Read the domain and result</h2>
-          <p>Start with the exact signing domain. If you expected <code>acme.example.org</code>, a verified signature from a different domain is not the company&rsquo;s signature.</p>
-          <dl>
-            <dt>Verified (DNSSEC)</dt><dd>Your bytes match the signature, and its key matches the domain&rsquo;s DNSSEC-authenticated TXT record.</dd>
-            <dt>Verified (DNS + HTTPS)</dt><dd>Your bytes match. The delegation is confirmed unsigned, and the same key appears in the signature, DNS TXT and the signing domain&rsquo;s HTTPS key file.</dd>
-            <dt>Invalid</dt><dd>The bytes, signature, or record format failed a check. Make sure you selected the matching pair; if in doubt, get fresh copies from the publisher.</dd>
-            <dt>Revoked</dt><dd>The domain explicitly withdrew the selector. Do not rely on its signatures, even timestamped ones.</dd>
-            <dt>Unable to verify</dt><dd>The verifier could not establish authorization or does not support the record version. A missing or mismatched key and a network failure are not proof of revocation or tampering.</dd>
-            <dt>Unsigned</dt><dd>No detached signature was supplied. Ask for the sidecar if you expected one. Its absence does not mean the file was altered.</dd>
-          </dl>
+          <p>Start with the exact signing domain. If you expected <code>acme.example.org</code>, a verified signature from a lookalike domain is not the company&rsquo;s signature.</p>
+          <p>Every verification reports one of six outcomes &mdash; <strong>Verified (DNSSEC)</strong>, <strong>Verified (DNS + HTTPS)</strong>, <strong>Invalid</strong>, <strong>Revoked</strong>, <strong>Unable to verify</strong>, or <strong>Unsigned</strong> (when neither a <code>.sdpp</code> sidecar nor an embedded signature is present). See the <a href="./verify-file.html#guide">full result guide</a> on the verifier page for exact definitions.</p>
           <p><strong>Signature existed by</strong> gives the earliest independently validated timestamp, not the exact signing or publication time. A missing token, no trusted root, or an unusable token leaves that time unproven without changing the domain result. Even a verified and timestamped press release can contain inaccurate claims.</p>
         </section>
         <section>
@@ -86,16 +81,43 @@
         </section>
         <section>
           <h2 id="command" tabindex="-1">Verify from the command line</h2>
-          <p>For a file larger than the browser&rsquo;s 32 MiB limit, or if you prefer a terminal, <a href="./publishers.html#install">install the Python CLI</a>. You do not need to generate a key. From the directory containing both files, run:</p>
-          <pre><code>sdpp verify press-release.pdf --sidecar press-release.pdf.sdpp</code></pre>
+          <p>For a file larger than the browser&rsquo;s 32 MiB limit, or if you prefer a terminal, <a href="./publishers.html#install">install the Python CLI</a>. You do not need to generate a key. From the directory containing the file, run:</p>
+          <pre><code>sdpp verify press-release.pdf --sidecar press-release.pdf.sdpp
+sdpp verify photo-signed.png</code></pre>
           <p>Add <code>--tsa-ca tsa-roots.pem</code> to check inline timestamp evidence locally. The JSON separates <code>timestamp</code> (publisher claim) from <code>time_evidence</code>. Like the browser, it needs a network connection to check the domain&rsquo;s current key, not to check the timestamp.</p>
         </section>
       </article>
     </div>
   </main>
   <footer class="wrap footer">
-    <p>Reference implementation for an individual proposal, not an IETF standard.</p>
-    <div><a href="#top">Back to top</a><a href="./verify.html#tools">Lab tools</a><a href="./verify.html#guide">Result guide</a></div>
+    <p class="footer-note">SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-04), not an IETF standard. Reference code is BSD-3-Clause.</p>
+    <nav class="footer-nav" aria-label="Footer">
+      <div class="footer-group">
+        <span class="footer-heading">Learn</span>
+        <a href="./">Home</a>
+        <a href="./basics.html">How it works</a>
+        <a href="./demo.html">Guided demo</a>
+        <a href="./principles.html">Principles</a>
+        <a href="./history.html">History</a>
+        <a href="./faq.html">FAQ</a>
+      </div>
+      <div class="footer-group">
+        <span class="footer-heading">Tools</span>
+        <a href="./verify-file.html">Verify a file</a>
+        <a href="./sign.html">Browser signer</a>
+        <a href="./check-domain.html">Check domain</a>
+        <a href="./rotate.html">Key rotation</a>
+        <a href="./users.html">Reader &amp; CLI guide</a>
+      </div>
+      <div class="footer-group">
+        <span class="footer-heading">Reference</span>
+        <a href="./publishers.html">Publishers</a>
+        <a href="./developers.html">Developers</a>
+        <a href="./specifications.html">Specifications</a>
+        <a href="./verify-file.html#guide">Result guide</a>
+        <a href="./notices/dependencies.md">Library notices</a>
+      </div>
+    </nav>
   </footer>
 </body>
 </html>

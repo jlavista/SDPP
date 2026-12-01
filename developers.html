@@ -10,9 +10,14 @@
   <link rel="icon" href="./favicon.ico" sizes="32x32">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <script type="module" crossorigin src="./assets/modulepreload-polyfill-P2Xu9kJm.js"></script>
-  <script type="module" crossorigin src="./assets/copy-TzZnA0Iy.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/style-CDeyoPfA.css">
+  <script type="module" crossorigin src="./assets/developers-DECFLsln.js"></script>
+  <link rel="modulepreload" crossorigin href="./assets/modulepreload-polyfill-P2Xu9kJm.js">
+  <link rel="modulepreload" crossorigin href="./assets/clipboard-DHlP8goP.js">
+  <link rel="modulepreload" crossorigin href="./assets/copy-CINBPtyP.js">
+  <link rel="modulepreload" crossorigin href="./assets/core-DcW6fXbI.js">
+  <link rel="modulepreload" crossorigin href="./assets/embed-kwH4w8lR.js">
+  <link rel="modulepreload" crossorigin href="./assets/verifier-ui-PiDbBpRw.js">
+  <link rel="stylesheet" crossorigin href="./assets/style-IAcSn_gp.css">
   <link rel="canonical" href="https://sdpp.net/developers.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Simple Domain Provenance Protocol">
@@ -29,10 +34,11 @@
     <div class="wrap mast-inner">
       <a class="brand" href="./"><img class="brand-mark" src="./brand/sdpp-mark.svg" alt="" width="44" height="44"><img class="brand-word" src="./brand/sdpp-wordmark.svg" alt="SDPP" width="89" height="20"><span class="brand-name">Simple Domain Provenance Protocol</span></a>
       <nav aria-label="Main">
-        <a href="./demo.html">Guided demo</a>
-        <a href="./basics.html">SDPP Basics</a><a href="./principles.html">Principles</a><a href="./history.html">History</a><a href="./faq.html">FAQ</a>
-        <a href="./publishers.html">Publishers</a><a href="./users.html">Users</a>
-        <a href="./developers.html" aria-current="page">Developers</a><a href="./specifications.html">Specifications</a>
+        <a href="./basics.html">How it works</a>
+        <a href="./publishers.html">Publishers</a>
+        <a href="./developers.html" aria-current="page">Developers</a>
+        <a href="./specifications.html">Specifications</a>
+        <a href="./faq.html">FAQ</a>
       </nav>
       <a class="launch" href="./verify-file.html">Verify a file <span aria-hidden="true">&searr;</span></a>
     </div>
@@ -78,7 +84,18 @@
             <dt><a href="./downloads/sdpp-timestamp-example-00.json" download>RFC 3161 timestamp example (JSON)</a></dt>
             <dd>A real token, expected imprint, trusted time and test-only CA for the positive vector. Never use this CA to verify real files. Full revocation still yields <strong>Revoked</strong>.</dd>
           </dl>
-          <p>To see expected and actual results side by side, <a href="./verify.html#implementers">run the offline conformance checks</a>. These synthetic cases do not authorize a live domain. Never use a fixture seed for signing real files.</p>
+          <div class="vector-box" id="implementers" tabindex="-1">
+            <h3>Run offline conformance checks</h3>
+            <p class="description">Compare this site&rsquo;s TypeScript verifier directly against the draft&rsquo;s reference cases. Runs completely offline with zero network access.</p>
+            <ul class="case-list">
+              <li>Reference signature and RFC 3161 timestamp</li>
+              <li>Strict Ed25519 checks (noncanonical encodings and small-order points)</li>
+              <li>Simulated DNSSEC and unsigned DNS + HTTPS key checks</li>
+            </ul>
+            <div class="actions"><button id="run-vectors" class="primary" type="button">Run offline checks</button></div>
+            <div id="vector-result" class="result" aria-live="polite"></div>
+            <p class="hint">These synthetic cases do not authorize a live domain. Never use a fixture seed for signing real files. <a href="./notices/CCTV-ed25519-LICENSE.txt">Test data notice</a>.</p>
+          </div>
         </section>
         <section>
           <h2 id="reference" tabindex="-1">Find the reference code</h2>
@@ -193,8 +210,34 @@ sdpp strip photo-signed.png --out original.png</code></pre>
     </div>
   </main>
   <footer class="wrap footer">
-    <p>Reference implementation for an individual proposal, not an IETF standard.</p>
-    <div><a href="#top">Back to top</a><a href="./verify.html#tools">Lab tools</a><a href="./verify.html#guide">Result guide</a></div>
+    <p class="footer-note">SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-04), not an IETF standard. Reference code is BSD-3-Clause.</p>
+    <nav class="footer-nav" aria-label="Footer">
+      <div class="footer-group">
+        <span class="footer-heading">Learn</span>
+        <a href="./">Home</a>
+        <a href="./basics.html">How it works</a>
+        <a href="./demo.html">Guided demo</a>
+        <a href="./principles.html">Principles</a>
+        <a href="./history.html">History</a>
+        <a href="./faq.html">FAQ</a>
+      </div>
+      <div class="footer-group">
+        <span class="footer-heading">Tools</span>
+        <a href="./verify-file.html">Verify a file</a>
+        <a href="./sign.html">Browser signer</a>
+        <a href="./check-domain.html">Check domain</a>
+        <a href="./rotate.html">Key rotation</a>
+        <a href="./users.html">Reader &amp; CLI guide</a>
+      </div>
+      <div class="footer-group">
+        <span class="footer-heading">Reference</span>
+        <a href="./publishers.html">Publishers</a>
+        <a href="./developers.html">Developers</a>
+        <a href="./specifications.html">Specifications</a>
+        <a href="./verify-file.html#guide">Result guide</a>
+        <a href="./notices/dependencies.md">Library notices</a>
+      </div>
+    </nav>
   </footer>
 </body>
 </html>

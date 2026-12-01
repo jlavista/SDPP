@@ -10,11 +10,11 @@
   <link rel="icon" href="./favicon.ico" sizes="32x32">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <script type="module" crossorigin src="./assets/demo-B5vPdEu1.js"></script>
+  <script type="module" crossorigin src="./assets/demo-JEn20WZO.js"></script>
   <link rel="modulepreload" crossorigin href="./assets/modulepreload-polyfill-P2Xu9kJm.js">
-  <link rel="modulepreload" crossorigin href="./assets/dom-Du1iuPJE.js">
+  <link rel="modulepreload" crossorigin href="./assets/core-DcW6fXbI.js">
   <link rel="stylesheet" crossorigin href="./assets/demo-GdW8Vlc5.css">
-  <link rel="stylesheet" crossorigin href="./assets/style-CDeyoPfA.css">
+  <link rel="stylesheet" crossorigin href="./assets/style-IAcSn_gp.css">
   <link rel="canonical" href="https://sdpp.net/demo.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Simple Domain Provenance Protocol">
@@ -31,10 +31,11 @@
     <div class="wrap mast-inner">
       <a class="brand" href="./"><img class="brand-mark" src="./brand/sdpp-mark.svg" alt="" width="44" height="44"><img class="brand-word" src="./brand/sdpp-wordmark.svg" alt="SDPP" width="89" height="20"><span class="brand-name">Simple Domain Provenance Protocol</span></a>
       <nav aria-label="Main">
-        <a href="./demo.html" aria-current="page">Guided demo</a>
-        <a href="./basics.html">SDPP Basics</a><a href="./principles.html">Principles</a><a href="./history.html">History</a><a href="./faq.html">FAQ</a>
-        <a href="./publishers.html">Publishers</a><a href="./users.html">Users</a>
-        <a href="./developers.html">Developers</a><a href="./specifications.html">Specifications</a>
+        <a href="./basics.html">How it works</a>
+        <a href="./publishers.html">Publishers</a>
+        <a href="./developers.html">Developers</a>
+        <a href="./specifications.html">Specifications</a>
+        <a href="./faq.html">FAQ</a>
       </nav>
       <a class="launch" href="./verify-file.html">Verify a file <span aria-hidden="true">&searr;</span></a>
     </div>
@@ -125,7 +126,7 @@
           <div id="check-result" class="result" role="status"></div>
           <div class="signed-files" id="signed-files" hidden>
             <h3>Signed originals</h3>
-            <p class="description">These downloads stay as they were when you signed, even if you edit the box. This walkthrough does not request a timestamp. To check a real RFC 3161 token offline, choose the timestamped example in the <a href="./verify.html#demo">verification lab</a>.</p>
+            <p class="description">These downloads stay as they were when you signed, even if you edit the box. This walkthrough does not request a timestamp. To check a real RFC 3161 token offline, choose the timestamped example on the <a href="./verify-file.html#demo">Verify a file page</a>.</p>
             <p class="downloads"><a id="signed-document" download="document.txt">document.txt</a><span aria-hidden="true"> / </span><a id="signed-sidecar" download="document.txt.sdpp">document.txt.sdpp</a></p>
             <details><summary>See inside the .sdpp file</summary><code id="signed-record"></code></details>
           </div>
@@ -135,8 +136,34 @@
     </div>
   </main>
   <footer class="wrap footer">
-    <p>For a real domain, follow the <a href="./publishers.html">publisher guide</a>. A demo signature does not establish live domain ownership.</p>
-    <div><a href="./demo.html">Start a fresh demo</a><a href="./verify.html#tools">Lab tools</a></div>
+    <p class="footer-note">This walkthrough runs offline with zero network requests. For a real domain, follow the <a href="./publishers.html">publisher guide</a>. <a href="./demo.html">Start a fresh demo</a>.</p>
+    <nav class="footer-nav" aria-label="Footer">
+      <div class="footer-group">
+        <span class="footer-heading">Learn</span>
+        <a href="./">Home</a>
+        <a href="./basics.html">How it works</a>
+        <a href="./demo.html">Guided demo</a>
+        <a href="./principles.html">Principles</a>
+        <a href="./history.html">History</a>
+        <a href="./faq.html">FAQ</a>
+      </div>
+      <div class="footer-group">
+        <span class="footer-heading">Tools</span>
+        <a href="./verify-file.html">Verify a file</a>
+        <a href="./sign.html">Browser signer</a>
+        <a href="./check-domain.html">Check domain</a>
+        <a href="./rotate.html">Key rotation</a>
+        <a href="./users.html">Reader &amp; CLI guide</a>
+      </div>
+      <div class="footer-group">
+        <span class="footer-heading">Reference</span>
+        <a href="./publishers.html">Publishers</a>
+        <a href="./developers.html">Developers</a>
+        <a href="./specifications.html">Specifications</a>
+        <a href="./verify-file.html#guide">Result guide</a>
+        <a href="./notices/dependencies.md">Library notices</a>
+      </div>
+    </nav>
   </footer>
 </body>
 </html>

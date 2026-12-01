@@ -1,0 +1,1 @@
+import"./modulepreload-polyfill-P2Xu9kJm.js";/* empty css              */var e=window.location.hash.toLowerCase(),t=e===`#implementers`?`./developers.html#implementers`:e===`#demo`?`./verify-file.html#demo`:e===`#guide`?`./verify-file.html#guide`:`./verify-file.html#files`;window.location.replace(t);

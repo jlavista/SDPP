@@ -10,7 +10,7 @@
   <link rel="icon" href="./favicon.ico" sizes="32x32">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <link rel="stylesheet" crossorigin href="./assets/style-CDeyoPfA.css">
+  <link rel="stylesheet" crossorigin href="./assets/style-IAcSn_gp.css">
   <link rel="canonical" href="https://sdpp.net/faq.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Simple Domain Provenance Protocol">
@@ -27,10 +27,11 @@
     <div class="wrap mast-inner">
       <a class="brand" href="./"><img class="brand-mark" src="./brand/sdpp-mark.svg" alt="" width="44" height="44"><img class="brand-word" src="./brand/sdpp-wordmark.svg" alt="SDPP" width="89" height="20"><span class="brand-name">Simple Domain Provenance Protocol</span></a>
       <nav aria-label="Main">
-        <a href="./demo.html">Guided demo</a>
-        <a href="./basics.html">SDPP Basics</a><a href="./principles.html">Principles</a><a href="./history.html">History</a><a href="./faq.html" aria-current="page">FAQ</a>
-        <a href="./publishers.html">Publishers</a><a href="./users.html">Users</a>
-        <a href="./developers.html">Developers</a><a href="./specifications.html">Specifications</a>
+        <a href="./basics.html">How it works</a>
+        <a href="./publishers.html">Publishers</a>
+        <a href="./developers.html">Developers</a>
+        <a href="./specifications.html">Specifications</a>
+        <a href="./faq.html" aria-current="page">FAQ</a>
       </nav>
       <a class="launch" href="./verify-file.html">Verify a file <span aria-hidden="true">&searr;</span></a>
     </div>
@@ -86,7 +87,7 @@
         </details>
         <details>
           <summary>What if I rename the file, forward it, or fix a typo?</summary>
-          <p>The filename and delivery route are not signed. A byte-for-byte copy still matches when paired with its sidecar. Fixing a typo, converting line endings, or re-saving a PDF can change its bytes even if it looks the same. A digest mismatch is <strong>Invalid</strong>, with no DNS lookup for that record. <a href="./verify.html#demo">Try changing one byte.</a></p>
+          <p>The filename and delivery route are not signed. A byte-for-byte copy still matches when paired with its sidecar. Fixing a typo, converting line endings, or re-saving a PDF can change its bytes even if it looks the same. A digest mismatch is <strong>Invalid</strong>, with no DNS lookup for that record. <a href="./verify-file.html#demo">Try changing one byte.</a></p>
         </details>
         <details>
           <summary>What leaves my browser when I click Verify?</summary>
@@ -98,10 +99,10 @@
         </details>
         <details>
           <summary>What should I do if the result is not Verified?</summary>
-          <p><strong>Unsigned:</strong> no sidecar was supplied. Ask for it if you expected a signature. Its absence is not evidence that the file is false.</p>
+          <p><strong>Unsigned:</strong> no <code>.sdpp</code> sidecar was supplied and no embedded signature was found in the file. Ask for the sidecar if you expected a signature. Its absence is not evidence that the file is false.</p>
           <p><strong>Invalid:</strong> a check failed. An empty sidecar, a malformed record, changed file bytes, or a bad signature can cause this. Check that you have the original file and its matching sidecar.</p>
           <p><strong>Revoked:</strong> the selector has an explicit empty DNS key. Do not rely on this signature, even if it carries an earlier trusted timestamp.</p>
-          <p><strong>Unable to verify:</strong> a required key might be missing or different from the one in the sidecar. For unsigned DNS, check that the HTTPS key file is reachable and allows cross-origin reads. A resolver error or unclear DNSSEC status stops verification without a website lookup. An unsupported signature version also gives this result; it is not proof of tampering or revocation.</p>
+          <p><strong>Unable to verify:</strong> a required key might be missing or different from the one in the sidecar. For unsigned DNS, check that the HTTPS key file is reachable and allows cross-origin reads. A resolver error or unclear DNSSEC status stops verification without a website lookup. An unsupported signature version also gives this result; it is not proof of tampering or revocation. See the <a href="./verify-file.html#guide">result guide</a>.</p>
         </details>
         <details>
           <summary>Does the offline example verify a real domain?</summary>
@@ -152,7 +153,7 @@
         </details>
         <details>
           <summary>Is SDPP signing just the file hash?</summary>
-          <p>No. The signer hashes the exact file bytes with SHA-256 and puts that hash in a record with the public key, domain, selector, claimed time, and optional source URL. Pure Ed25519 signs a SHA-256 digest of the draft&rsquo;s signing input: it includes the binding name and that record with its signature field still empty. This binds the metadata as well as the content. <a href="./verify.html#implementers">Run the draft&rsquo;s test cases in the lab.</a></p>
+          <p>No. The signer hashes the exact file bytes with SHA-256 and puts that hash in a record with the public key, domain, selector, claimed time, and optional source URL. Pure Ed25519 signs a SHA-256 digest of the draft&rsquo;s signing input: it includes the binding name and that record with its signature field still empty. This binds the metadata as well as the content. <a href="./developers.html#implementers">Run the draft&rsquo;s offline conformance checks.</a></p>
         </details>
       </div>
     </section>
@@ -188,8 +189,34 @@
     </section>
   </main>
   <footer class="wrap footer">
-    <p>Based on <cite>draft-lavista-sdpp-04</cite>, an individual proposal, not an IETF standard.</p>
-    <div><a href="#top">Back to top</a><a href="./verify.html#tools">Lab tools</a><a href="./verify.html#guide">Result guide</a></div>
+    <p class="footer-note">SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-04), not an IETF standard. Reference code is BSD-3-Clause.</p>
+    <nav class="footer-nav" aria-label="Footer">
+      <div class="footer-group">
+        <span class="footer-heading">Learn</span>
+        <a href="./">Home</a>
+        <a href="./basics.html">How it works</a>
+        <a href="./demo.html">Guided demo</a>
+        <a href="./principles.html">Principles</a>
+        <a href="./history.html">History</a>
+        <a href="./faq.html">FAQ</a>
+      </div>
+      <div class="footer-group">
+        <span class="footer-heading">Tools</span>
+        <a href="./verify-file.html">Verify a file</a>
+        <a href="./sign.html">Browser signer</a>
+        <a href="./check-domain.html">Check domain</a>
+        <a href="./rotate.html">Key rotation</a>
+        <a href="./users.html">Reader &amp; CLI guide</a>
+      </div>
+      <div class="footer-group">
+        <span class="footer-heading">Reference</span>
+        <a href="./publishers.html">Publishers</a>
+        <a href="./developers.html">Developers</a>
+        <a href="./specifications.html">Specifications</a>
+        <a href="./verify-file.html#guide">Result guide</a>
+        <a href="./notices/dependencies.md">Library notices</a>
+      </div>
+    </nav>
   </footer>
 </body>
 </html>
