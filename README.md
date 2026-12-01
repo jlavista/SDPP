@@ -58,6 +58,12 @@ Replace the example URL with your TSA endpoint; use `curl.exe` in Windows PowerS
 
 Both verifiers report the publisher's `timestamp` separately from `time_evidence`: absent, not checked (no TSA roots), untrusted (no token passed), or trusted (earliest qualifying `trusted_time`, Unix UTC seconds, and `authority`). Timestamp verification is offline, including certificate-path validation at `genTime`. Embedded certificates are not trust anchors. Bad tokens do not invalidate a good signature; good tokens do not repair failed domain checks. The browser uses PKI.js and WebCrypto (SHA-2 with supported RSA and NIST EC keys); the CLI uses pyHanko. Neither fetches certificates or revocation data from a token.
 
+### Signing a folder automatically (GitHub Actions)
+
+`sdpp sign-folder <folder> --domain D --selector S --key K` signs every file in a folder that lacks a current signature from that domain and selector. Already-signed, unchanged files are skipped. A changed file is re-signed without its stale record, and other domains' current records are kept. `--embed` signs PNG, JPEG, PDF, MP4 and MP3 files in place, falling back to a `.sdpp` sidecar when a file can't take an embedded signature. `--passphrase-env NAME` (also accepted by `sign`) reads the key passphrase from an environment variable, so CI can sign without a prompt.
+
+`examples/github-action/sign-documents.yml`, published at `/downloads/sign-documents.yml`, is a ready-to-copy workflow. It signs a folder on every push and commits the signatures, with the key held in an environment-scoped secret, the signer pinned to a commit, and every action pinned to a commit SHA. Setup steps are on the publishers page (`publishers.html#github-actions`).
+
 ### Embedded signatures (experimental)
 
 For PNG, JPEG, PDF, MP4 and MP3 files, the signature can travel inside the file instead of a sidecar:

@@ -48,6 +48,7 @@
           <li><a href="#publish-key">Publish the public key</a></li>
           <li><a href="#sign">Sign and distribute the file</a></li>
           <li><a href="#timestamp">Add an optional timestamp</a></li>
+          <li><a href="#github-actions">Sign automatically with GitHub Actions</a></li>
           <li><a href="#verify">Check what readers will see</a></li>
         </ol>
       </nav>
@@ -96,6 +97,21 @@ sdpp --help</code></pre>
           <p>Obtain the TSA&rsquo;s trusted root certificate independently. Match and validate the response, then write a new sidecar:</p>
           <pre><code>sdpp timestamp-attach press-release.pdf.sdpp --request stamp.tsq --response stamp.tsr --tsa-ca tsa-roots.pem --out stamped.sdpp</code></pre>
           <p>Distribute the press release and <code>stamped.sdpp</code> (name the distributed sidecar <code>press-release.pdf.sdpp</code>). The token is inside the signature record, not a third file. The request and response are not needed by readers. For a multi-signature sidecar, select the same line with <code>--record N</code> in both commands. The complete line, including all tokens, must fit in 32,768 bytes.</p>
+        </section>
+        <section>
+          <h2 id="github-actions" tabindex="-1">Sign automatically with GitHub Actions</h2>
+          <p>If your documents live in a GitHub repository, a workflow can sign every file you add or change in one folder and commit the signatures back. You push a document; a minute later its <code>.sdpp</code> file appears next to it.</p>
+          <ol>
+            <li><strong>Create a separate key for CI.</strong> Use its own selector, such as <code>ci1</code>, so that if the workflow is ever compromised you can revoke that key alone:
+              <pre><code>sdpp keygen --domain acme.example.org --selector ci1 --key ci1.pem --https-out ci1.txt</code></pre></li>
+            <li><strong>Publish its public key</strong> as in <a href="#publish-key">Publish the public key</a>: the TXT record at <code>ci1._sdpp.acme.example.org</code>, plus <code>ci1.txt</code> on your website if your DNS has no DNSSEC. Confirm it with the <a href="./check-domain.html?selector=ci1">domain checker</a>.</li>
+            <li><strong>Store the key as secrets.</strong> In the documents repository, open <em>Settings &rsaquo; Environments</em>, create an environment named <code>document-signing</code>, and limit it to the <code>main</code> branch so no pull request can reach it. Add two secrets: <code>SDPP_KEY_PEM</code> (the full contents of <code>ci1.pem</code>) and <code>SDPP_KEY_PASSPHRASE</code>. Then delete <code>ci1.pem</code> from your computer, or keep it in an offline backup.</li>
+            <li><strong>Stop Git from changing bytes.</strong> Add this line to the repository&rsquo;s <code>.gitattributes</code>; otherwise line-ending conversion could alter a document and break its signature:
+              <pre><code>documents/** -text</code></pre></li>
+            <li><strong>Add the workflow.</strong> <a href="./downloads/sign-documents.yml" download>Download <code>sign-documents.yml</code></a>, save it as <code>.github/workflows/sign-documents.yml</code>, and set your domain, the selector and the folder name at the top.</li>
+          </ol>
+          <p>From then on, each push that touches the folder runs <code>sdpp sign-folder</code>. It signs files that have no current signature from your key and re-signs files whose content changed. It leaves already-signed files, and other domains&rsquo; signatures, untouched. Its own commit doesn&rsquo;t start the workflow again. To embed signatures inside PNG, JPEG, PDF, MP4 and MP3 files instead, add <code>--embed</code> to the <code>sign-folder</code> line. The workflow installs the signer from a fixed commit and pins every action to a commit, so a later change elsewhere can&rsquo;t alter what runs next to your key.</p>
+          <p>If <code>main</code> has branch protection that blocks pushes, allow the GitHub Actions bot to push, or change the last step to open a pull request. If the key is ever exposed, revoke <code>ci1</code> with the <a href="./rotate.html?selector=ci1">rotation helper</a> and create <code>ci2</code>.</p>
         </section>
         <section>
           <h2 id="verify" tabindex="-1">Check what readers will see</h2>

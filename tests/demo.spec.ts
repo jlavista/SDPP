@@ -817,3 +817,12 @@ test('every page passes an automated WCAG 2.2 AA accessibility check', async ({ 
   }
   expect(failures).toEqual([]);
 });
+test('the publisher guide offers the GitHub Actions workflow exactly as it is in the repository', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Static download check');
+  await page.goto('./publishers.html');
+  await page.getByRole('link', { name: 'Sign automatically with GitHub Actions' }).click();
+  await expect(page.getByRole('heading', { name: 'Sign automatically with GitHub Actions' })).toBeInViewport();
+  const link = page.getByRole('link', { name: /Download sign-documents\.yml/ });
+  const response = await page.request.get(new URL((await link.getAttribute('href'))!, page.url()).href);
+  expect((await response.body()).equals(readFileSync('examples/github-action/sign-documents.yml'))).toBe(true);
+});
