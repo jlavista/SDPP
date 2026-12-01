@@ -10,11 +10,21 @@
   <link rel="icon" href="./favicon.ico" sizes="32x32">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <script type="module" crossorigin src="./assets/check-domain-CuNoc-UW.js"></script>
-  <link rel="modulepreload" crossorigin href="./assets/dom-xTHS7_dQ.js">
-  <link rel="modulepreload" crossorigin href="./assets/embed-Bc4b0dij.js">
-  <link rel="modulepreload" crossorigin href="./assets/verifier-ui-CPcqdF49.js">
-  <link rel="stylesheet" crossorigin href="./assets/style-DbKuZxe5.css">
+  <script type="module" crossorigin src="./assets/check-domain-CYysNuL6.js"></script>
+  <link rel="modulepreload" crossorigin href="./assets/modulepreload-polyfill-P2Xu9kJm.js">
+  <link rel="modulepreload" crossorigin href="./assets/dom-Du1iuPJE.js">
+  <link rel="modulepreload" crossorigin href="./assets/embed-CAbWivJD.js">
+  <link rel="modulepreload" crossorigin href="./assets/verifier-ui-BhNgsXMc.js">
+  <link rel="stylesheet" crossorigin href="./assets/style-CDeyoPfA.css">
+  <link rel="canonical" href="https://sdpp.net/check-domain.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Simple Domain Provenance Protocol">
+  <meta property="og:title" content="Domain Setup Checker | Simple Domain Provenance Protocol">
+  <meta property="og:description" content="Test whether your domain's SDPP DNS TXT record, DNSSEC status, and .well-known HTTPS key file are configured properly before publishing signed files.">
+  <meta property="og:url" content="https://sdpp.net/check-domain.html">
+  <meta property="og:image" content="https://sdpp.net/media/sdpp-social.png">
+  <meta property="og:image:alt" content="SDPP logo: an ibex traced from a 6,000-year-old stamp seal">
+  <meta name="twitter:card" content="summary_large_image">
 </head>
 <body>
   <a class="skip" href="#top">Skip to content</a>
@@ -35,7 +45,7 @@
       <div>
         <p class="kicker">Publisher diagnostic</p>
         <h1>Check your domain&rsquo;s SDPP setup.</h1>
-        <p class="lede">Enter your domain and key selector to inspect the live DNS TXT record, DNSSEC chain status, and optional <code>.well-known</code> HTTPS key file directly from your browser.</p>
+        <p class="lede">Enter your domain and key selector to inspect the live DNS TXT record, its DNSSEC status, and, when your DNS is unsigned, the required <code>.well-known</code> HTTPS key file. The checker follows exactly the same rules as the verifier.</p>
       </div>
       <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-04</code></a></p>
     </header>
@@ -53,8 +63,7 @@
             </div>
             <label for="provider">Trusted DNS-over-HTTPS resolver</label>
             <select id="provider" aria-describedby="lookup-note"><option>Cloudflare</option><option>Google</option></select>
-            <label class="check-row"><input id="probe-https" type="checkbox"><span>Also test the optional <code>.well-known</code> HTTPS key file when DNSSEC is active</span></label>
-            <p class="hint" id="lookup-note">Checking contacts the selected DNS-over-HTTPS resolver for <code>&lt;selector&gt;._sdpp.&lt;domain&gt;</code> and, for unsigned delegations or when requested, <code>https://&lt;domain&gt;/.well-known/sdpp/&lt;selector&gt;.txt</code>.</p>
+            <p class="hint" id="lookup-note">Checking contacts the selected DNS-over-HTTPS resolver for <code>&lt;selector&gt;._sdpp.&lt;domain&gt;</code> and, only for a confirmed unsigned delegation, <code>https://&lt;domain&gt;/.well-known/sdpp/&lt;selector&gt;.txt</code>.</p>
             <div class="actions"><button id="domain-check" class="primary" type="submit">Check domain setup</button><button id="load-official" type="button">Try sdpp.net (demo1)</button></div>
           </fieldset>
         </form>
@@ -78,7 +87,7 @@
           <dl class="compact-dl">
             <div><dt>Ready (DNSSEC)</dt><dd>DNSSEC-authenticated TXT key is valid; no HTTPS file needed.</dd></div>
             <div><dt>Ready (DNS + HTTPS)</dt><dd>Unsigned DNS TXT and HTTPS key file both exist, pass headers, and match.</dd></div>
-            <div><dt>DNSSEC indeterminate</dt><dd>Broken DNSSEC chain or missing proof; HTTPS cannot override this.</dd></div>
+            <div><dt>DNSSEC indeterminate</dt><dd>Broken DNSSEC chain or missing proof. Verifiers stop here; HTTPS can&rsquo;t override it, and even an empty <code>p=</code> isn&rsquo;t treated as revocation.</dd></div>
             <div><dt>Revoked selector</dt><dd>DNS TXT intentionally sets <code>p=</code> empty to reject all signatures under this selector.</dd></div>
             <div><dt>Setup incomplete</dt><dd>Missing/malformed TXT record or HTTPS endpoint mismatch.</dd></div>
           </dl>

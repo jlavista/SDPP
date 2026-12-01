@@ -6,11 +6,20 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="description" content="Simple Domain Provenance Protocol (SDPP) lets a website sign the files it publishes, so anyone with a copy can check which website signed it and whether it has changed.">
-  <title>Simple Domain Provenance Protocol (SDPP) | Check where a file came from</title>
+  <title>Simple Domain Provenance Protocol (SDPP) | Check which domain signed a file</title>
   <link rel="icon" href="./favicon.ico" sizes="32x32">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <link rel="stylesheet" crossorigin href="./assets/style-DbKuZxe5.css">
+  <link rel="stylesheet" crossorigin href="./assets/style-CDeyoPfA.css">
+  <link rel="canonical" href="https://sdpp.net/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Simple Domain Provenance Protocol">
+  <meta property="og:title" content="Simple Domain Provenance Protocol (SDPP) | Check which domain signed a file">
+  <meta property="og:description" content="Simple Domain Provenance Protocol (SDPP) lets a website sign the files it publishes, so anyone with a copy can check which website signed it and whether it has changed.">
+  <meta property="og:url" content="https://sdpp.net/">
+  <meta property="og:image" content="https://sdpp.net/media/sdpp-social.png">
+  <meta property="og:image:alt" content="SDPP logo: an ibex traced from a 6,000-year-old stamp seal">
+  <meta name="twitter:card" content="summary_large_image">
 </head>
 <body>
   <a class="skip" href="#top">Skip to content</a>
@@ -30,8 +39,8 @@
     <header class="home-hero">
       <div>
         <p class="kicker">Simple Domain Provenance Protocol</p>
-        <h1>Check where a file really came from.</h1>
-        <p class="lede">SDPP lets a website sign the files it publishes: reports, PDFs, images, data. Anyone who later gets a copy can check two things: <strong>which website signed it</strong>, and <strong>whether even one character has changed</strong> since.</p>
+        <h1>Check which domain signed a file, and whether it changed.</h1>
+        <p class="lede">SDPP lets a website sign the files it publishes: reports, PDFs, images, data. Anyone who later gets a copy can check two things: <strong>which website&rsquo;s domain signed it</strong>, and <strong>whether even one character has changed</strong> since.</p>
         <div class="hero-actions">
           <a class="button primary" href="./verify.html#demo">See a signed file checked</a>
           <a class="button" href="./demo.html">Try signing your own text</a>
@@ -70,7 +79,7 @@
         <li>
           <span class="step-number" aria-hidden="true">01</span>
           <h3>The website signs the file</h3>
-          <p>Before publishing, the website runs the file through a signing tool. This creates a small signature file ending in <code>.sdpp</code> that travels with the original. The original file is not changed or encrypted.</p>
+          <p>Before publishing, the website runs the file through a signing tool. This creates a small signature file ending in <code>.sdpp</code> that travels with the original. The original file is not changed or encrypted. For images, PDFs, video and audio, the website can instead put the signature inside a signed copy of the file, so there is only one file to share (experimental).</p>
         </li>
         <li>
           <span class="step-number" aria-hidden="true">02</span>
@@ -118,7 +127,7 @@
         <ul>
           <li><strong>For readers:</strong> no account and no central authority. A web page or a small command-line tool can do the check.</li>
           <li><strong>For websites:</strong> one DNS entry per key. A website whose DNS isn&rsquo;t protected by DNSSEC also posts one small text file.</li>
-          <li><strong>For everyone:</strong> an open, proposed Internet standard with open reference code.</li>
+          <li><strong>For everyone:</strong> an open protocol, written up as an individual Internet-Draft (not an IETF standard), with open reference code.</li>
         </ul>
       </div>
     </section>
