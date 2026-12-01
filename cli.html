@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="How to install and use the sdpp command-line tool: create a key, sign files and folders, add RFC 3161 timestamps, and verify files.">
+  <title>Command-line tool | Simple Domain Provenance Protocol</title>
+  <link rel="icon" href="./favicon.ico" sizes="32x32">
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png">
+  <script type="module" crossorigin src="./assets/modulepreload-polyfill-P2Xu9kJm.js"></script>
+  <script type="module" crossorigin src="./assets/clipboard-DHlP8goP.js"></script>
+  <script type="module" crossorigin src="./assets/copy-CINBPtyP.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/style-1HLgeOXF.css">
+  <link rel="canonical" href="https://sdpp.net/cli.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Simple Domain Provenance Protocol">
+  <meta property="og:title" content="Command-line tool | Simple Domain Provenance Protocol">
+  <meta property="og:description" content="How to install and use the sdpp command-line tool: create a key, sign files and folders, add RFC 3161 timestamps, and verify files.">
+  <meta property="og:url" content="https://sdpp.net/cli.html">
+  <meta property="og:image" content="https://sdpp.net/media/sdpp-social.png">
+  <meta property="og:image:alt" content="SDPP logo: an ibex traced from a 6,000-year-old stamp seal">
+  <meta name="twitter:card" content="summary_large_image">
+</head>
+<body>
+  <a class="skip" href="#top">Skip to content</a>
+  <header class="mast">
+    <div class="wrap mast-inner">
+      <a class="brand" href="./"><img class="brand-mark" src="./brand/sdpp-mark.svg" alt="" width="44" height="44"><img class="brand-word" src="./brand/sdpp-wordmark.svg" alt="SDPP" width="89" height="20"><span class="brand-name">Simple Domain Provenance Protocol</span></a>
+      <nav aria-label="Main">
+        <a href="./basics.html">How it works</a>
+        <a href="./publishers.html">Publishers</a>
+        <a href="./developers.html">Developers</a>
+        <a href="./specifications.html">Specifications</a>
+        <a href="./faq.html">FAQ</a>
+      </nav>
+      <a class="launch" href="./verify-file.html">Verify a file <span aria-hidden="true">&searr;</span></a>
+    </div>
+  </header>
+  <main class="wrap" id="top" tabindex="-1">
+    <header class="intro">
+      <div>
+        <p class="kicker">Reference</p>
+        <h1>The <code>sdpp</code> command-line tool</h1>
+        <p class="lede">One command signs, timestamps and verifies files. It runs on Windows, macOS and Linux, signs without network access, and never uploads your files.</p>
+      </div>
+    </header>
+    <div class="primer">
+      <nav class="primer-index" aria-labelledby="contents-title">
+        <h2 id="contents-title">On this page</h2>
+        <ol>
+          <li><a href="#install">Install</a></li>
+          <li><a href="#quick-start">Quick start (5 commands)</a></li>
+          <li><a href="#keygen"><code>sdpp keygen</code></a></li>
+          <li><a href="#sign"><code>sdpp sign</code></a></li>
+          <li><a href="#sign-folder"><code>sdpp sign-folder</code></a></li>
+          <li><a href="#timestamp"><code>sdpp timestamp-request</code> / <code>timestamp-attach</code></a></li>
+          <li><a href="#verify"><code>sdpp verify</code></a></li>
+          <li><a href="#strip"><code>sdpp strip</code></a></li>
+          <li><a href="#exit-codes">Exit codes &amp; output</a></li>
+        </ol>
+      </nav>
+      <article class="primer-copy" aria-label="Command-line reference">
+        <section>
+          <h2 id="install" tabindex="-1">Install</h2>
+          <p>You need Python 3.11 or newer. Create a virtual environment and install the tool from GitHub:</p>
+          <pre><code>python -m venv .venv
+. .venv/bin/activate              # Windows PowerShell: .\.venv\Scripts\Activate.ps1
+python -m pip install "sdpp @ git+https://github.com/jlavista/SDPP#subdirectory=python"
+sdpp --help</code></pre>
+          <p>No Git? <a href="./downloads/sdpp-cli.tar" download>Download the source archive</a> and run <code>python -m pip install sdpp-cli.tar</code> instead. Every command also prints its own help, for example <code>sdpp sign --help</code>.</p>
+          <p>Prefer not to install Python? <a href="./desktop.html">SDPP Desktop</a> is a single download for Windows, macOS and Linux with the same commands plus a simple app window.</p>
+        </section>
+
+        <section>
+          <h2 id="quick-start" tabindex="-1">Quick start</h2>
+          <p>Replace <code>example.org</code> with your domain. The <em>selector</em> (<code>press1</code>) is the name of your key.</p>
+          <ol>
+            <li><strong>Create a key</strong> (asks for a passphrase) and note the DNS record it prints:
+              <pre><code>sdpp keygen --domain example.org --selector press1 --key press1.pem --https-out press1.txt</code></pre></li>
+            <li><strong>Publish the key</strong>: add the printed TXT record at <code>press1._sdpp.example.org</code>. If your DNS has no DNSSEC, also serve <code>press1.txt</code> at <code>https://example.org/.well-known/sdpp/press1.txt</code>. Test it with the <a href="./check-domain.html">domain checker</a>.</li>
+            <li><strong>Sign a file</strong> (the signature goes inside the PDF):
+              <pre><code>sdpp sign report.pdf --embed --domain example.org --selector press1 --key press1.pem</code></pre></li>
+            <li><strong>Optionally timestamp it</strong> with a public timestamp authority:
+              <pre><code>sdpp timestamp-request report-signed.pdf --out stamp.tsq
+curl --fail -H "Content-Type: application/timestamp-query" --data-binary @stamp.tsq -o stamp.tsr https://timestamp.sectigo.com
+sdpp timestamp-attach report-signed.pdf --request stamp.tsq --response stamp.tsr --tsa-ca public-tsa-roots.pem --out report-stamped.pdf</code></pre></li>
+            <li><strong>Verify</strong> what readers will see:
+              <pre><code>sdpp verify report-stamped.pdf --tsa-ca public-tsa-roots.pem</code></pre></li>
+          </ol>
+          <p><a href="./downloads/public-tsa-roots.pem" download><code>public-tsa-roots.pem</code></a> holds the same public timestamp roots (Sectigo, DigiCert, GlobalSign, Certum, SSL.com, QuoVadis) that the <a href="./verify-file.html">browser verifier</a> trusts. Prefer not to use a terminal? <a href="./sign-file.html">Sign a file in your browser</a>.</p>
+        </section>
+
+        <section>
+          <h2 id="keygen" tabindex="-1"><code>sdpp keygen</code> &mdash; create a signing key</h2>
+          <pre><code>sdpp keygen --domain DOMAIN --selector SELECTOR --key KEY.pem [--https-out KEY.txt]</code></pre>
+          <dl>
+            <dt><code>--domain</code></dt><dd>The domain readers will see as the signer, for example <code>example.org</code>.</dd>
+            <dt><code>--selector</code></dt><dd>A short name for this key (letters, digits, hyphens), for example <code>press1</code>. Use a new selector for each new key.</dd>
+            <dt><code>--key</code></dt><dd>Where to write the private key. It is encrypted with the passphrase you type (PKCS#8, AES-256). The file must not already exist.</dd>
+            <dt><code>--https-out</code></dt><dd>Optional. Also writes the public key file to serve at <code>/.well-known/sdpp/SELECTOR.txt</code>; needed only when your DNS is not DNSSEC-signed.</dd>
+          </dl>
+          <p>Prints the DNS TXT record to publish, such as <code>press1._sdpp.example.org. IN TXT "v=SDPP1; k=ed25519; p=..."</code>. Keep the <code>.pem</code> file private and off your web server.</p>
+        </section>
+
+        <section>
+          <h2 id="sign" tabindex="-1"><code>sdpp sign</code> &mdash; sign one file</h2>
+          <pre><code>sdpp sign FILE --domain DOMAIN --selector SELECTOR --key KEY.pem [--embed] [--source URL] [--out PATH] [--passphrase-env NAME]</code></pre>
+          <dl>
+            <dt><code>--embed</code></dt><dd>Put the signature inside the file and write <code>NAME-signed.EXT</code>. Works for PDF, DOCX, XLSX, PPTX, PNG, JPEG, WebP, GIF, MP4, MOV, WebM, MP3, HTML, JS, CSS and JSON. Other file types are refused; leave out <code>--embed</code> for them.</dd>
+            <dt>(without <code>--embed</code>)</dt><dd>Leaves the file untouched and writes <code>FILE.sdpp</code> next to it. Publish both files together. Works for any file type.</dd>
+            <dt><code>--source</code></dt><dd>Optional. The HTTP(S) address where you publish the file; stored in the signature.</dd>
+            <dt><code>--out</code></dt><dd>Optional output path. Never overwrites an existing file.</dd>
+            <dt><code>--passphrase-env</code></dt><dd>Read the key passphrase from this environment variable instead of prompting (for scripts and CI).</dd>
+          </dl>
+          <pre><code>sdpp sign press-release.pdf --embed --domain example.org --selector press1 --key press1.pem
+sdpp sign dataset.csv --domain example.org --selector press1 --key press1.pem --source https://example.org/dataset.csv</code></pre>
+          <p>If the file already carries another SDPP signature, <code>--embed</code> adds yours alongside it (co-signing).</p>
+        </section>
+
+        <section>
+          <h2 id="sign-folder" tabindex="-1"><code>sdpp sign-folder</code> &mdash; sign everything in a folder</h2>
+          <pre><code>sdpp sign-folder FOLDER --domain DOMAIN --selector SELECTOR --key KEY.pem [--embed] [--passphrase-env NAME]</code></pre>
+          <p>Signs every file under <code>FOLDER</code> (including subfolders) that does not yet carry a current signature from this domain and selector, and prints each file it wrote. With <code>--embed</code>, supported files are signed in place and other files get a <code>.sdpp</code> file. It skips hidden paths and <code>.sdpp</code> files, re-signs files whose bytes changed, and keeps other domains&rsquo; signatures. This is what the <a href="./publishers.html#github-actions">GitHub Action</a> runs.</p>
+          <pre><code>SDPP_PASS='...' sdpp sign-folder documents --embed --domain example.org --selector ci1 --key ci1.pem --passphrase-env SDPP_PASS</code></pre>
+        </section>
+
+        <section>
+          <h2 id="timestamp" tabindex="-1"><code>sdpp timestamp-request</code> / <code>timestamp-attach</code> &mdash; add a trusted time</h2>
+          <pre><code>sdpp timestamp-request TARGET --out REQUEST.tsq [--record N|last]
+sdpp timestamp-attach TARGET --request REQUEST.tsq --response RESPONSE.tsr --tsa-ca ROOTS.pem --out OUTPUT [--record N|last]</code></pre>
+          <p><code>TARGET</code> is a <code>.sdpp</code> file or a file with an embedded signature. The request contains only a hash of the signature and a random number; send it to any RFC 3161 timestamp authority (for example <code>https://timestamp.sectigo.com</code> or <code>http://timestamp.digicert.com</code>) with <code>curl</code>. <code>timestamp-attach</code> checks the response against your request and the trusted roots, then writes the signature or file with the timestamp inside it. Use <code>--record</code> to choose which signature to stamp when there are several (default: the first).</p>
+        </section>
+
+        <section>
+          <h2 id="verify" tabindex="-1"><code>sdpp verify</code> &mdash; check a file</h2>
+          <pre><code>sdpp verify FILE [--sidecar FILE.sdpp] [--resolver cloudflare|google|quad9] [--tsa-ca ROOTS.pem]</code></pre>
+          <dl>
+            <dt><code>--sidecar</code></dt><dd>The detached signature. Defaults to <code>FILE.sdpp</code> if it exists; otherwise the embedded signature is used.</dd>
+            <dt><code>--resolver</code></dt><dd>The DNS-over-HTTPS resolver used to look up the domain&rsquo;s key (default <code>cloudflare</code>).</dd>
+            <dt><code>--tsa-ca</code></dt><dd>Trusted timestamp roots. Without it, timestamps are reported as <code>not checked</code>.</dd>
+          </dl>
+          <pre><code>sdpp verify dispatch.txt --sidecar dispatch.txt.sdpp
+sdpp verify report-signed.pdf --tsa-ca public-tsa-roots.pem</code></pre>
+          <p>The result is one of <strong>Verified (DNSSEC)</strong>, <strong>Verified (DNS + HTTPS)</strong>, <strong>Invalid</strong>, <strong>Revoked</strong>, <strong>Unable to verify</strong> or <strong>Unsigned</strong> for each signature. See <a href="./verify-file.html#guide">what each result means</a>.</p>
+        </section>
+
+        <section>
+          <h2 id="strip" tabindex="-1"><code>sdpp strip</code> &mdash; recover the original</h2>
+          <pre><code>sdpp strip FILE-signed.EXT --out ORIGINAL.EXT</code></pre>
+          <p>Removes the embedded signature and writes the exact bytes that were signed.</p>
+        </section>
+
+        <section>
+          <h2 id="exit-codes" tabindex="-1">Exit codes &amp; output</h2>
+          <dl>
+            <dt><code>0</code></dt><dd>Success. For <code>verify</code>: every signature is Verified.</dd>
+            <dt><code>1</code></dt><dd><code>verify</code> only: at least one signature is not Verified, or the file is unsigned.</dd>
+            <dt><code>2</code></dt><dd>Error: bad arguments, missing or existing file, wrong passphrase, unsupported format. The message starts with <code>sdpp:</code>.</dd>
+          </dl>
+          <p><code>verify</code> prints JSON, so scripts can read it:</p>
+          <pre><code>{
+  "resolver": "cloudflare",
+  "binding": "pdf",
+  "records": [
+    {
+      "status": "Verified (DNS + HTTPS)",
+      "reason": "...",
+      "domain": "example.org",
+      "selector": "press1",
+      "timestamp": 1795284000,
+      "time_evidence": { "status": "trusted", "tokens": 1, "trusted_time": 1795284012, "authority": "..." }
+    }
+  ],
+  "key_lookups": 1,
+  "https_lookups": 1
+}</code></pre>
+          <p><code>timestamp</code> is the signer&rsquo;s own claimed time; <code>trusted_time</code> is the time proven by a timestamp authority. Other commands print the path of each file they write. To use SDPP from code instead, see the <a href="./developers.html#libraries">libraries for Python, Node.js, Go, Rust, C# and Java</a>.</p>
+        </section>
+      </article>
+    </div>
+  </main>
+  <footer class="wrap footer">
+    <p class="footer-note">SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-04), not an IETF standard. Reference code is BSD-3-Clause.</p>
+    <nav class="footer-nav" aria-label="Footer">
+      <div class="footer-group">
+        <span class="footer-heading">Learn</span>
+        <a href="./">Home</a>
+        <a href="./basics.html">How it works</a>
+        <a href="./demo.html">Guided demo</a>
+        <a href="./principles.html">Principles</a>
+        <a href="./history.html">History</a>
+        <a href="./faq.html">FAQ</a>
+      </div>
+      <div class="footer-group">
+        <span class="footer-heading">Tools</span>
+        <a href="./verify-file.html">Verify a file</a>
+        <a href="./sign-file.html">Sign a file</a>
+        <a href="./sign.html">Key &amp; DNS setup</a>
+        <a href="./check-domain.html">Check domain</a>
+        <a href="./rotate.html">Key rotation</a>
+        <a href="./cli.html">Command-line tool</a>
+        <a href="./desktop.html">Desktop app</a>
+        <a href="./users.html">Reader guide</a>
+      </div>
+      <div class="footer-group">
+        <span class="footer-heading">Reference</span>
+        <a href="./publishers.html">Publishers</a>
+        <a href="./developers.html">Developers</a>
+        <a href="./specifications.html">Specifications</a>
+        <a href="./verify-file.html#guide">Result guide</a>
+        <a href="./notices/dependencies.md">Library notices</a>
+      </div>
+    </nav>
+  </footer>
+</body>
+</html>

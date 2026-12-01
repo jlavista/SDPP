@@ -13,7 +13,7 @@
   <script type="module" crossorigin src="./assets/modulepreload-polyfill-P2Xu9kJm.js"></script>
   <script type="module" crossorigin src="./assets/clipboard-DHlP8goP.js"></script>
   <script type="module" crossorigin src="./assets/copy-CINBPtyP.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/style-CgNtNHNs.css">
+  <link rel="stylesheet" crossorigin href="./assets/style-1HLgeOXF.css">
   <link rel="canonical" href="https://sdpp.net/publishers.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Simple Domain Provenance Protocol">
@@ -46,14 +46,17 @@
         <h1>Publish a signed file</h1>
         <p class="lede">Give readers a way to check a copy of your file, even after someone forwards it. Sign on a device you control; your web server only needs to serve static files.</p>
         <ul class="cards path-cards" aria-label="Choose a publishing path">
-          <li><a href="./sign.html"><strong>1. Try quickly in the browser</strong><span>Browser signer &amp; config generator. Runs offline; best for testing or generating DNS/server snippets (exports unencrypted keys).</span></a></li>
-          <li><a href="#install"><strong>2. Sign locally with the CLI (recommended)</strong><span>Install the Python CLI for passphrase-encrypted keys, offline signing, and RFC 3161 timestamps.</span></a></li>
+          <li><a href="./sign-file.html"><strong>1. Sign in the browser</strong><span>Choose a file and your key file, and sign. Nothing leaves your computer. Use the <em>key &amp; DNS setup</em> page to create a key and its DNS record.</span></a></li>
+          <li><a href="#install"><strong>2. Sign locally with the CLI (recommended)</strong><span>The <code>sdpp</code> tool: passphrase-encrypted keys, offline signing, folders, and RFC 3161 timestamps. See the <em>full command reference</em>.</span></a></li>
           <li><a href="#github-actions"><strong>3. Auto-sign a GitHub folder</strong><span>Push documents to a repository folder and let GitHub Actions sign and timestamp them automatically.</span></a></li>
         </ul>
         <div class="tool-strip">
           <a href="./check-domain.html">Check domain setup</a>
           <a href="./rotate.html">Key rotation &amp; revocation</a>
-          <a href="./sign.html">Browser signer &amp; config generator</a>
+          <a href="./sign-file.html">Sign a file in the browser</a>
+          <a href="./sign.html">Key &amp; DNS setup</a>
+          <a href="./cli.html">Command-line reference</a>
+          <a href="./desktop.html">Desktop app</a>
         </div>
       </div>
     </header>
@@ -79,7 +82,7 @@
           <p>Activate it with <code>. .venv/bin/activate</code> on macOS or Linux, or <code>.\.venv\Scripts\Activate.ps1</code> in Windows PowerShell. Then install the local archive and check that the command is available:</p>
           <pre><code>python -m pip install sdpp-cli.tar
 sdpp --help</code></pre>
-          <p>If you already have the full demo source, install from its root with <code>python -m pip install ./python</code> instead. Install the dependencies before taking the signer offline.</p>
+          <p>If you already have the full demo source, install from its root with <code>python -m pip install ./python</code> instead. Install the dependencies before taking the signer offline. Every command and option is described in the <a href="./cli.html">command-line reference</a>.</p>
         </section>
         <section>
           <h2 id="key" tabindex="-1">Generate a dedicated key</h2>
@@ -155,10 +158,13 @@ sdpp --help</code></pre>
       <div class="footer-group">
         <span class="footer-heading">Tools</span>
         <a href="./verify-file.html">Verify a file</a>
-        <a href="./sign.html">Browser signer</a>
+        <a href="./sign-file.html">Sign a file</a>
+        <a href="./sign.html">Key &amp; DNS setup</a>
         <a href="./check-domain.html">Check domain</a>
         <a href="./rotate.html">Key rotation</a>
-        <a href="./users.html">Reader &amp; CLI guide</a>
+        <a href="./cli.html">Command-line tool</a>
+        <a href="./desktop.html">Desktop app</a>
+        <a href="./users.html">Reader guide</a>
       </div>
       <div class="footer-group">
         <span class="footer-heading">Reference</span>

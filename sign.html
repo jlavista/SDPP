@@ -10,12 +10,13 @@
   <link rel="icon" href="./favicon.ico" sizes="32x32">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <script type="module" crossorigin src="./assets/sign-OEXCFhYx.js"></script>
+  <script type="module" crossorigin src="./assets/sign-IpZzPZF9.js"></script>
   <link rel="modulepreload" crossorigin href="./assets/modulepreload-polyfill-P2Xu9kJm.js">
   <link rel="modulepreload" crossorigin href="./assets/core-DcW6fXbI.js">
   <link rel="modulepreload" crossorigin href="./assets/clipboard-DHlP8goP.js">
-  <link rel="modulepreload" crossorigin href="./assets/embed-DJVjhl6i.js">
-  <link rel="stylesheet" crossorigin href="./assets/style-CgNtNHNs.css">
+  <link rel="modulepreload" crossorigin href="./assets/embed-C8YRbx8v.js">
+  <link rel="modulepreload" crossorigin href="./assets/keyfile-Ca_KJ7U-.js">
+  <link rel="stylesheet" crossorigin href="./assets/style-1HLgeOXF.css">
   <link rel="canonical" href="https://sdpp.net/sign.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Simple Domain Provenance Protocol">
@@ -45,6 +46,7 @@
     <header class="intro">
       <div>
         <p class="kicker">Publisher tools &middot; offline</p>
+        <p class="hint">Just want to sign a file? Use the simpler <a href="./sign-file.html">Sign a file</a> page.</p>
         <h1>Sign files &amp; generate domain configs.</h1>
         <p class="lede">Generate an Ed25519 key pair, produce exact DNS TXT and web server snippets for your domain, and sign files locally. This page blocks all network requests (<code>connect-src &lsquo;none&rsquo;</code>), so your key and files never leave it. You are still trusting the code this page loaded: for a long-lived or high-value key, use the <a href="./publishers.html">Python CLI</a> on an offline machine.</p>
       </div>
@@ -68,8 +70,12 @@
             <button id="generate-key" class="primary" type="button" aria-describedby="key-warning">Generate Ed25519 key pair</button>
           </div>
           <div class="field-gap">
-            <label for="import-key">Or load an existing private key <span>(unencrypted PKCS#8 .pem or 32-byte .seed)</span></label>
-            <input id="import-key" type="file" accept=".pem,.seed">
+            <label for="import-key">Or load an existing private key <span>(.pem from <code>sdpp keygen</code>, unencrypted .pem, or 32-byte .seed)</span></label>
+            <input id="import-key" type="file" accept=".pem,.seed,.key">
+          </div>
+          <div class="field-gap" id="import-passphrase-wrap" hidden>
+            <label for="import-passphrase">Key passphrase</label>
+            <input id="import-passphrase" type="password" autocomplete="off">
           </div>
         </fieldset>
         <div id="key-status" class="result" aria-live="polite"></div>
@@ -94,7 +100,7 @@
               <label for="existing-sidecar" class="field-gap">Optional existing .sdpp sidecar <span>(append a co-signature)</span></label>
               <input id="existing-sidecar" type="file" accept=".sdpp">
             </div>
-            <p class="hint">Need a passphrase-encrypted key on disk or RFC 3161 timestamps? Use the <a href="./publishers.html">Python CLI</a>.</p>
+            <p class="hint">Need a passphrase-encrypted key on disk or RFC 3161 timestamps? Use the <a href="./cli.html">sdpp command-line tool</a>.</p>
             <div class="actions"><button id="sign-btn" class="primary" type="submit" disabled>Sign file</button></div>
           </fieldset>
         </form>
@@ -166,10 +172,13 @@
       <div class="footer-group">
         <span class="footer-heading">Tools</span>
         <a href="./verify-file.html">Verify a file</a>
-        <a href="./sign.html">Browser signer</a>
+        <a href="./sign-file.html">Sign a file</a>
+        <a href="./sign.html">Key &amp; DNS setup</a>
         <a href="./check-domain.html">Check domain</a>
         <a href="./rotate.html">Key rotation</a>
-        <a href="./users.html">Reader &amp; CLI guide</a>
+        <a href="./cli.html">Command-line tool</a>
+        <a href="./desktop.html">Desktop app</a>
+        <a href="./users.html">Reader guide</a>
       </div>
       <div class="footer-group">
         <span class="footer-heading">Reference</span>

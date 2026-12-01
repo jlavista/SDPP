@@ -13,7 +13,7 @@
   <script type="module" crossorigin src="./assets/modulepreload-polyfill-P2Xu9kJm.js"></script>
   <script type="module" crossorigin src="./assets/clipboard-DHlP8goP.js"></script>
   <script type="module" crossorigin src="./assets/copy-CINBPtyP.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/style-CgNtNHNs.css">
+  <link rel="stylesheet" crossorigin href="./assets/style-1HLgeOXF.css">
   <link rel="canonical" href="https://sdpp.net/users.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Simple Domain Provenance Protocol">
@@ -81,10 +81,10 @@
         </section>
         <section>
           <h2 id="command" tabindex="-1">Verify from the command line</h2>
-          <p>For a file larger than the browser&rsquo;s 32 MiB limit, or if you prefer a terminal, <a href="./publishers.html#install">install the Python CLI</a>. You do not need to generate a key. From the directory containing the file, run:</p>
+          <p>For a file larger than the browser&rsquo;s 32 MiB limit, or if you prefer a terminal, <a href="./cli.html#install">install the <code>sdpp</code> command-line tool</a>. You do not need to generate a key. From the directory containing the file, run:</p>
           <pre><code>sdpp verify press-release.pdf --sidecar press-release.pdf.sdpp
 sdpp verify photo-signed.png</code></pre>
-          <p>Add <code>--tsa-ca tsa-roots.pem</code> to check inline timestamp evidence locally. The JSON separates <code>timestamp</code> (publisher claim) from <code>time_evidence</code>. Like the browser, it needs a network connection to check the domain&rsquo;s current key, not to check the timestamp.</p>
+          <p>Add <code>--tsa-ca public-tsa-roots.pem</code> (<a href="./downloads/public-tsa-roots.pem" download>download</a>) to check inline timestamp evidence locally against the same public roots the browser uses. The JSON separates <code>timestamp</code> (publisher claim) from <code>time_evidence</code>. Like the browser, it needs a network connection to check the domain&rsquo;s current key, not to check the timestamp. See the <a href="./cli.html#verify">command-line reference</a> for every option and exit code.</p>
         </section>
       </article>
     </div>
@@ -104,10 +104,13 @@ sdpp verify photo-signed.png</code></pre>
       <div class="footer-group">
         <span class="footer-heading">Tools</span>
         <a href="./verify-file.html">Verify a file</a>
-        <a href="./sign.html">Browser signer</a>
+        <a href="./sign-file.html">Sign a file</a>
+        <a href="./sign.html">Key &amp; DNS setup</a>
         <a href="./check-domain.html">Check domain</a>
         <a href="./rotate.html">Key rotation</a>
-        <a href="./users.html">Reader &amp; CLI guide</a>
+        <a href="./cli.html">Command-line tool</a>
+        <a href="./desktop.html">Desktop app</a>
+        <a href="./users.html">Reader guide</a>
       </div>
       <div class="footer-group">
         <span class="footer-heading">Reference</span>
