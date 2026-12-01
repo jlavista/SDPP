@@ -39,7 +39,7 @@
           <ol>
             <li>Get the original file and its companion ending in <code>.sdpp</code>. For the company press release, that&rsquo;s <code>press-release.pdf</code> and <code>press-release.pdf.sdpp</code>. A screenshot or a re-export is not the original file.</li>
             <li><a href="./verify-file.html#files">Open the file verifier</a>. Choose the press release under <strong>Content file</strong> and the <code>.sdpp</code> file under <strong>Detached signature</strong>. If the publisher embedded the signature in a supported format (PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3, DOCX, XLSX, PPTX, HTML, JS, CSS or JSON), there is no <code>.sdpp</code> file; leave that field empty.</li>
-            <li>If you want to switch the DNS-over-HTTPS resolver or validate a timestamp, expand <strong>Resolver &amp; optional RFC 3161 timestamp</strong> and select a PEM file of TSA roots you trust independently. Do not trust a root just because it came with the file.</li>
+            <li>Public RFC 3161 timestamps from built-in roots (Sectigo, DigiCert, GlobalSign, Certum, SSL.com, QuoVadis) are checked automatically. To switch the DNS-over-HTTPS resolver or supply your own PEM file of TSA roots you trust independently, expand <strong>Options</strong>. Do not trust a root just because it came with the file.</li>
             <li>Choose <strong>Verify selected file</strong>. Read the domain result and timestamp result separately. Expand <strong>Verification details</strong> for the selector and the publisher&rsquo;s claimed time.</li>
           </ol>
           <p>No files of your own yet? <a href="./verify-file.html#demo">Try the live signed sample and one-byte experiment</a>.</p>
