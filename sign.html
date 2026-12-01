@@ -10,11 +10,11 @@
   <link rel="icon" href="./favicon.ico" sizes="32x32">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <script type="module" crossorigin src="./assets/sign-DQeLkGF_.js"></script>
+  <script type="module" crossorigin src="./assets/sign-OEXCFhYx.js"></script>
   <link rel="modulepreload" crossorigin href="./assets/modulepreload-polyfill-P2Xu9kJm.js">
   <link rel="modulepreload" crossorigin href="./assets/core-DcW6fXbI.js">
   <link rel="modulepreload" crossorigin href="./assets/clipboard-DHlP8goP.js">
-  <link rel="modulepreload" crossorigin href="./assets/embed-FQ52-UfH.js">
+  <link rel="modulepreload" crossorigin href="./assets/embed-DJVjhl6i.js">
   <link rel="stylesheet" crossorigin href="./assets/style-CgNtNHNs.css">
   <link rel="canonical" href="https://sdpp.net/sign.html">
   <meta property="og:type" content="website">
@@ -82,12 +82,12 @@
 
         <hr class="field-gap">
         <h2 id="signer-title" class="field-gap">2. Sign a file offline</h2>
-        <p class="description">Computes SHA-256 and signs in memory. By default your file stays untouched and a companion <code>.sdpp</code> file is created. For PNG, JPEG, PDF, MP4 and MP3 files you can instead embed the signature inside a signed copy.</p>
+        <p class="description">Computes SHA-256 and signs in memory. By default your file stays untouched and a companion <code>.sdpp</code> file is created. For 16 common formats (PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3, DOCX, XLSX, PPTX, HTML, JS, CSS and JSON) you can instead embed the signature inside a signed copy.</p>
         <form id="sign-form">
           <fieldset><legend class="sr">File signing controls</legend>
             <label for="sign-file">File to sign <span>(max 32 MiB in browser)</span></label>
             <input id="sign-file" type="file">
-            <label class="check-row"><input id="embed-mode" type="checkbox"><span>Embed the signature inside the file (PNG, JPEG, PDF, MP4, MP3; experimental). If the file already carries an SDPP signature, yours is added alongside it.</span></label>
+            <label class="check-row"><input id="embed-mode" type="checkbox"><span>Embed the signature inside the file (PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3, DOCX, XLSX, PPTX, HTML, JS, CSS, JSON; experimental). If the file already carries an SDPP signature, yours is added alongside it.</span></label>
             <label for="source-url" class="field-gap">Optional canonical HTTPS source URL <span>(u= field)</span></label>
             <input id="source-url" type="text" placeholder="https://example.org/press-release.pdf" autocomplete="off" spellcheck="false">
             <div id="existing-sidecar-wrap">

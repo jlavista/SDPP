@@ -32,7 +32,7 @@ jobs:
       SDPP_DOMAIN: example.org   # your domain
       SDPP_SELECTOR: ci1         # selector of the CI-only key
       SDPP_FOLDER: documents     # folder to sign
-      SDPP_EMBED: 'true'         # embed signatures in PNG, JPEG, PDF, MP4 and MP3; other files get .sdpp
+      SDPP_EMBED: 'true'         # embed signatures in 16 supported formats (PNG/JPEG/WebP/GIF, PDF, DOCX/XLSX/PPTX, MP4/MOV/WebM/MP3, HTML/JS/CSS/JSON); others get .sdpp
       # External RFC 3161 timestamping (optional - leave SDPP_TSA_URL empty to skip).
       # Only a SHA-256 hash of the signature and a nonce are sent to the TSA, never the document.
       SDPP_TSA_URL: https://timestamp.sectigo.com
@@ -43,7 +43,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install the SDPP signer (pinned to a reviewed commit)
-        run: python -m pip install "sdpp @ git+https://github.com/jlavista/SDPP@9be56129209ef04b6658ef528acdabbd60f326b8#subdirectory=python"
+        run: python -m pip install "sdpp @ git+https://github.com/jlavista/SDPP@1d1cf255a752e24854186bfb4997c67b7921920b#subdirectory=python"
       - name: Sign new or changed files
         env:
           SDPP_KEY_PEM: ${{ secrets.SDPP_KEY_PEM }}
