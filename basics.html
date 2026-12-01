@@ -40,7 +40,7 @@
       <article class="primer-copy" aria-label="Simple Domain Provenance Protocol explained">
         <section>
           <h2 id="what-is-sdpp" tabindex="-1">What is SDPP?</h2>
-          <p>Simple Domain Provenance Protocol (SDPP) is a proposed way for an Internet domain to sign the exact contents of a file. The file stays unchanged. A companion file ending in <code>.sdpp</code>, called a <strong>sidecar</strong>, carries the signature and its public key. For PNG, JPEG, PDF, MP4 and MP3 files, a publisher can alternatively embed the signature inside a signed copy of the file (experimental). Anyone can include a key, so seeing a match inside the file is only the first step: the reader must also check that the named domain authorized it.</p>
+          <p>Simple Domain Provenance Protocol (SDPP) is a proposed way for an Internet domain to sign the exact contents of a file. The file stays unchanged. A companion file ending in <code>.sdpp</code>, called a <strong>sidecar</strong>, carries the signature and its public key. For 16 common formats &mdash; PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3, DOCX, XLSX, PPTX, HTML, JavaScript, CSS and JSON &mdash; a publisher can alternatively embed the signature inside a signed copy of the file (experimental). Anyone can include a key, so seeing a match inside the file is only the first step: the reader must also check that the named domain authorized it.</p>
           <p>If you know <a href="https://www.rfc-editor.org/rfc/rfc6376">DKIM</a> from email, the idea is similar: look up a domain&rsquo;s key in DNS rather than relying on a name printed in a message. SDPP applies that idea to files. Signing does not encrypt them.</p>
         </section>
         <section>

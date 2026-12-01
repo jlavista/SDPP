@@ -7,7 +7,7 @@ import {
 } from './core';
 import { wireCopyButton } from './clipboard';
 import { download, el, element } from './dom';
-import { bindingLabel, embedPayload, prepareForSigning } from './embed';
+import { bindingLabel, embedPayload, prepareForSigning, SUPPORTED_FORMATS } from './embed';
 
 const PKCS8_ED25519_PREFIX = new Uint8Array([
   0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06,
@@ -319,8 +319,8 @@ export function wireSigner() {
       let binding = 'detached', existingPayload = '';
       let contentBytes: Uint8Array = fileBytes;
       if (embedMode) {
-        const found = await prepareForSigning(fileBytes);
-        if (!found) throw new Error('Embedding supports PNG, JPEG, PDF, MP4 and MP3 files; use a .sdpp file for other types');
+        const found = await prepareForSigning(fileBytes, file.name);
+        if (!found) throw new Error(`Embedding supports ${SUPPORTED_FORMATS} files; use a .sdpp file for other types`);
         binding = found.binding;
         contentBytes = found.content;
         existingPayload = found.payload ? octets(found.payload) : '';

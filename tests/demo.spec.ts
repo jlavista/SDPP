@@ -721,7 +721,12 @@ test('developers page includes Python, Node.js, Go, and Rust signing snippets wi
 
 
 
-const fileName: Record<string, string> = { png: 'photo.png', jpeg: 'photo.jpg', pdf: 'release.pdf', mp4: 'clip.mp4', mp3: 'tone.mp3' };
+const fileName: Record<string, string> = {
+  png: 'photo.png', jpeg: 'photo.jpg', webp: 'photo.webp', gif: 'anim.gif',
+  pdf: 'release.pdf', mov: 'clip.mov', mp4: 'clip.mp4', webm: 'clip.webm', mp3: 'tone.mp3',
+  docx: 'memo.docx', xlsx: 'sheet.xlsx', pptx: 'deck.pptx',
+  html: 'page.html', js: 'app.js', css: 'styles.css', json: 'data.json',
+};
 
 async function secureDns(page: Page, lookups: string[]) {
   await page.route(/^https:\/\//, async route => {
@@ -735,20 +740,25 @@ async function secureDns(page: Page, lookups: string[]) {
   });
 }
 
-test('embedded signatures in PNG, JPEG, PDF, MP4 and MP3 verify without a .sdpp file; edits fail offline', async ({ page }) => {
+test('embedded signatures across all 16 formats verify without a .sdpp file; edits fail offline', async ({ page }) => {
+  test.setTimeout(90_000);
   const lookups: string[] = [];
   await secureDns(page, lookups);
+  await page.goto('./verify-file.html');
+  expect(embedded.cases).toHaveLength(16);
   for (const c of embedded.cases) {
-    await page.goto('./verify-file.html');
     const signed = Buffer.from(c.signed_base64, 'base64');
-    await page.getByLabel('Content file', { exact: true }).setInputFiles({ name: fileName[c.binding], mimeType: 'application/octet-stream', buffer: signed });
+    // Signed files self-identify even if renamed without an extension.
+    await page.getByLabel('Content file', { exact: true }).setInputFiles({ name: 'downloaded.bin', mimeType: 'application/octet-stream', buffer: signed });
     await clickVerify(page);
     await expect(outcome(page).locator('strong'), c.binding).toHaveText(['Verified (DNSSEC)']);
-    await expect(outcome(page), c.binding).toContainText(/embedded in the (PNG|JPEG|PDF|MP4|MP3) file/);
+    await expect(outcome(page), c.binding).toContainText(
+      /embedded in the (PNG|JPEG|WebP|GIF|PDF|MOV|MP4|WebM|MP3|DOCX|XLSX|PPTX|HTML|JavaScript|CSS|JSON) file/,
+    );
 
     lookups.length = 0;
     const tampered = Buffer.from(signed);
-    const at = signed.length - 48;
+    const at = Math.max(0, signed.length - 48);
     tampered[at] ^= 1;
     await page.getByLabel('Content file', { exact: true }).setInputFiles({ name: fileName[c.binding], mimeType: 'application/octet-stream', buffer: tampered });
     await clickVerify(page);
@@ -763,8 +773,8 @@ test('embedded signatures in PNG, JPEG, PDF, MP4 and MP3 verify without a .sdpp 
   }
 });
 
-test('embedded PNG and PDF signatures carry RFC 3161 timestamps verified in the browser', async ({ page }) => {
-  const built: { root: string; png: string; pdf: string } = JSON.parse(execFileSync('python', ['-c', `
+test('embedded PNG, PDF, DOCX and JSON signatures carry RFC 3161 timestamps verified in the browser', async ({ page }) => {
+  const built: { root: string; png: string; pdf: string; docx: string; json: string } = JSON.parse(execFileSync('python', ['-c', `
 import base64, json, sys
 from pathlib import Path
 from sdpp import core, embed, timestamps
@@ -772,7 +782,7 @@ from timestamp_fixture import GEN_TIME, issue_chain
 root, reply = issue_chain()
 cases = {c["binding"]: base64.b64decode(c["signed_base64"]) for c in json.loads(Path("fixtures/sdpp-embedded-vectors-00.json").read_bytes())["cases"]}
 out = {"root": root.decode()}
-for fmt in ("png", "pdf"):
+for fmt in ("png", "pdf", "docx", "json"):
     found = embed.extract(cases[fmt])
     line = core.split_sidecar(found.payload)[0]
     rec = core.parse(line.decode())
@@ -785,11 +795,17 @@ print(json.dumps(out))
   const lookups: string[] = [];
   await secureDns(page, lookups);
   await page.goto('./verify-file.html');
-  for (const [fmt, name, b64] of [['png', 'photo.png', built.png], ['pdf', 'release.pdf', built.pdf]] as const) {
+  const items = [
+    ['png', 'photo.png', 'PNG', built.png],
+    ['pdf', 'release.pdf', 'PDF', built.pdf],
+    ['docx', 'memo.docx', 'DOCX', built.docx],
+    ['json', 'data.json', 'JSON', built.json],
+  ] as const;
+  for (const [fmt, name, label, b64] of items) {
     await page.getByLabel('Content file', { exact: true }).setInputFiles({
       name, mimeType: 'application/octet-stream', buffer: Buffer.from(b64, 'base64'),
     });
-    await expect(page.locator('#content-meta'), fmt).toContainText(`Embedded ${fmt.toUpperCase()} signature + timestamp found`);
+    await expect(page.locator('#content-meta'), fmt).toContainText(`Embedded ${label} signature + timestamp found`);
     await clickVerify(page);
     await expect(outcome(page).locator('strong'), fmt).toHaveText(['Verified (DNSSEC)']);
     await expect(outcome(page), fmt).toContainText('No trusted timestamp');
@@ -799,7 +815,7 @@ print(json.dumps(out))
   await clickVerify(page);
   await expect(outcome(page)).toContainText('Timestamp present, not checked');
   await page.locator('#tsa-ca').setInputFiles({ name: 'tsa-roots.pem', mimeType: 'text/plain', buffer: Buffer.from(built.root) });
-  for (const [fmt, name, b64] of [['png', 'photo.png', built.png], ['pdf', 'release.pdf', built.pdf]] as const) {
+  for (const [fmt, name, , b64] of items) {
     await page.getByLabel('Content file', { exact: true }).setInputFiles({
       name, mimeType: 'application/octet-stream', buffer: Buffer.from(b64, 'base64'),
     });
@@ -831,47 +847,98 @@ test('dropping a file and .sdpp sidecar together onto the dropzone pairs both au
   await expect(outcome(page)).toContainText('No independent timestamp supplied.');
 });
 
-test('browser signer embeds and co-signs PNG and PDF files that the Python reference accepts', async ({ page }) => {
+test('browser signer embeds and co-signs all 16 formats with Python parity', async ({ page }) => {
+  test.setTimeout(90_000);
   const calls: string[] = [];
   await page.route(/^https:\/\//, route => { calls.push(route.request().url()); return route.abort(); });
+  await page.addInitScript(() => {
+    const orig = URL.createObjectURL.bind(URL);
+    const map = new Map<string, Blob>();
+    (window as unknown as { __sdppBlobs: Map<string, Blob> }).__sdppBlobs = map;
+    URL.createObjectURL = (obj: Blob | MediaSource) => {
+      const url = orig(obj);
+      if (obj instanceof Blob) map.set(url, obj);
+      return url;
+    };
+  });
   await page.goto('./sign.html');
   await page.getByLabel('Signing domain').fill('partner.example');
   await page.getByLabel('Key selector').fill('audit1');
   await page.getByRole('button', { name: 'Generate Ed25519 key pair' }).click();
   await page.getByLabel(/Embed the signature inside the file/).check();
   await expect(page.getByLabel(/Optional existing .sdpp sidecar/)).toBeHidden();
-  const outputs: Record<string, string> = {};
-  for (const c of embedded.cases.filter(c => c.binding === 'png' || c.binding === 'pdf')) {
-    // Start from the file already signed by example.org, so the browser adds a co-signature.
-    await page.getByLabel(/File to sign/).setInputFiles({ name: fileName[c.binding], mimeType: 'application/octet-stream', buffer: Buffer.from(c.signed_base64, 'base64') });
+  async function readDownloadLink(expectedName: string, triggerBrowserDownload: boolean): Promise<string> {
+    const link = page.locator('#download-sidecar-out');
+    await expect(link).toHaveAttribute('download', expectedName);
+    if (triggerBrowserDownload) {
+      const [dl] = await Promise.all([page.waitForEvent('download'), link.click()]);
+      expect(dl.suggestedFilename()).toBe(expectedName);
+      return readFileSync((await dl.path())!).toString('base64');
+    }
+    return link.evaluate(async a => {
+      const blob = (window as unknown as { __sdppBlobs: Map<string, Blob> }).__sdppBlobs.get((a as HTMLAnchorElement).href);
+      if (!blob) throw new Error('Missing download blob');
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      let bin = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      return btoa(bin);
+    });
+  }
+  const freshOut: Record<string, string> = {};
+  const cosignedOut: Record<string, string> = {};
+  for (const c of embedded.cases) {
+    const expectedName = fileName[c.binding].replace('.', '-signed.');
+    const clickDownload = c.binding === 'png' || c.binding === 'pdf';
+    // 1. Freshly sign unsigned content in the browser.
+    await page.getByLabel(/File to sign/).setInputFiles({
+      name: fileName[c.binding], mimeType: 'application/octet-stream', buffer: Buffer.from(c.unsigned_base64, 'base64'),
+    });
     await page.getByRole('button', { name: 'Sign file', exact: true }).click();
-    await expect(page.locator('#sign-result')).toContainText('Appended signature record');
-    const pending = page.waitForEvent('download');
-    await page.locator('#download-sidecar-out').click();
-    const download = await pending;
-    expect(download.suggestedFilename()).toBe(fileName[c.binding].replace('.', '-signed.'));
-    outputs[c.binding] = readFileSync((await download.path())!).toString('base64');
+    await expect(page.locator('#sign-result'), `fresh ${c.binding}`).toContainText('Signed and embedded in the');
+    freshOut[c.binding] = await readDownloadLink(expectedName, clickDownload);
+
+    // 2. Co-sign the Python-signed fixture in the browser.
+    await page.getByLabel(/File to sign/).setInputFiles({
+      name: fileName[c.binding], mimeType: 'application/octet-stream', buffer: Buffer.from(c.signed_base64, 'base64'),
+    });
+    await page.getByRole('button', { name: 'Sign file', exact: true }).click();
+    await expect(page.locator('#sign-result'), `co-sign ${c.binding}`).toContainText('Appended signature record');
+    cosignedOut[c.binding] = await readDownloadLink(expectedName, false);
   }
   execFileSync('python', ['-c', `
 import base64, hashlib, json, sys
 from sdpp import core, embed
 x = json.load(sys.stdin)
 for case in x["cases"]:
-    if case["binding"] not in x["out"]:
-        continue
-    found = embed.extract(base64.b64decode(x["out"][case["binding"]]))
-    assert found.binding == case["binding"]
-    assert found.content == base64.b64decode(case["unsigned_base64"])
-    lines = core.split_sidecar(found.payload)
-    assert len(lines) == 2 and b"d=partner.example; s=audit1;" in lines[1]
+    b = case["binding"]
+    orig = base64.b64decode(case["unsigned_base64"])
+    f1 = embed.extract(base64.b64decode(x["fresh"][b]))
+    assert f1 is not None and f1.binding == b and f1.content == orig, b
+    (l1,) = core.split_sidecar(f1.payload)
+    r1 = core.parse(l1.decode())
+    assert r1.digest == hashlib.sha256(orig).digest()
+    assert core.strict_verify(r1.public_key, r1.signature, core.message(r1.unsigned, b))
+
+    f2 = embed.extract(base64.b64decode(x["cosigned"][b]))
+    assert f2 is not None and f2.binding == b and f2.content == orig, b
+    lines = core.split_sidecar(f2.payload)
+    assert len(lines) == 2 and b"d=partner.example; s=audit1;" in lines[1], b
     for line in lines:
         r = core.parse(line.decode())
-        assert r.digest == hashlib.sha256(found.content).digest()
-        assert core.strict_verify(r.public_key, r.signature, core.message(r.unsigned, found.binding))
-`], { input: JSON.stringify({ cases: embedded.cases, out: outputs }), env: { ...process.env, PYTHONPATH: resolve('python') } });
+        assert r.digest == hashlib.sha256(orig).digest()
+        assert core.strict_verify(r.public_key, r.signature, core.message(r.unsigned, b))
+`], { input: JSON.stringify({ cases: embedded.cases, fresh: freshOut, cosigned: cosignedOut }), env: { ...process.env, PYTHONPATH: resolve('python') } });
+
+  // Unsupported formats and profiles are rejected cleanly offline.
   await page.getByLabel(/File to sign/).setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('plain text') });
   await page.getByRole('button', { name: 'Sign file', exact: true }).click();
-  await expect(page.locator('#sign-result')).toContainText('Embedding supports PNG, JPEG, PDF, MP4 and MP3');
+  await expect(page.locator('#sign-result')).toContainText('Embedding supports PNG, JPEG, WebP, GIF, PDF');
+  await page.getByLabel(/File to sign/).setInputFiles({ name: 'array.json', mimeType: 'application/json', buffer: Buffer.from('[1, 2, 3]\n') });
+  await page.getByRole('button', { name: 'Sign file', exact: true }).click();
+  await expect(page.locator('#sign-result')).toContainText('JSON root must be an object');
+  await page.getByLabel(/File to sign/).setInputFiles({ name: 'broken.js', mimeType: 'text/javascript', buffer: Buffer.from('const x = 1; /* unclosed') });
+  await page.getByRole('button', { name: 'Sign file', exact: true }).click();
+  await expect(page.locator('#sign-result')).toContainText('Unclosed block comment');
   expect(calls).toEqual([]);
 });
 test('strict PDF profile: the browser signer and the Python verifier agree on PDFs from real producers', async ({ page, browserName }) => {

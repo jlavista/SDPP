@@ -40,17 +40,19 @@ def _current_records(payload: bytes | None, content_digest: bytes) -> list[bytes
     return lines if all(r.digest == content_digest for r in records) else None
 
 
-def _read_timestamp_target(path: Path) -> tuple[list[bytes], str, tuple[bytes, embed.Extracted] | None]:
+def _read_timestamp_target(path: Path) -> tuple[list[bytes], str, tuple[bytes, embed.Extracted, str] | None]:
     """Load SDPP record lines from either a detached .sdpp sidecar or an embedded-signature file."""
-    with path.open("rb") as stream:
-        head = stream.read(16)
-    if embed.detect(head) is not None:
-        raw = path.read_bytes()
-        found = embed.extract(raw)
+    if path.suffix.lower() == ".sdpp":
+        return core.split_sidecar(bounded_read(path, core.MAX_SIDECAR)), "detached", None
+    raw = path.read_bytes()
+    if embed.detect(raw, path.name) is not None:
+        found = embed.extract(raw, path.name)
         if found is None or found.payload is None:
             raise ValueError("No embedded SDPP signature found")
-        return core.split_sidecar(found.payload), found.binding, (raw, found)
-    return core.split_sidecar(bounded_read(path, core.MAX_SIDECAR)), "detached", None
+        return core.split_sidecar(found.payload), found.binding, (raw, found, path.name)
+    if len(raw) > core.MAX_SIDECAR:
+        raise ValueError(f"{path} exceeds {core.MAX_SIDECAR} bytes")
+    return core.split_sidecar(raw), "detached", None
 
 
 def _select_record(spec: str, count: int) -> int:
@@ -68,7 +70,7 @@ def _select_record(spec: str, count: int) -> int:
 def sign_folder(folder: Path, key: Ed25519PrivateKey, domain: str, selector: str, embed_files: bool) -> list[Path]:
     """Sign every file in folder (recursively) that lacks a current signature from domain/selector.
 
-    Detached mode writes <file>.sdpp. Embed mode signs PNG, JPEG, PDF, MP4 and MP3 files in place and
+    Detached mode writes <file>.sdpp. Embed mode signs supported embedded formats in place and
     falls back to a sidecar for other types. Unchanged files that are already signed are left alone;
     a file whose bytes changed since signing gets a fresh signature, dropping the stale records.
     Other domains' current records are kept, so several signers can share a folder.
@@ -85,7 +87,7 @@ def sign_folder(folder: Path, key: Ed25519PrivateKey, domain: str, selector: str
         found = None
         if embed_files:
             try:
-                found = embed.extract(data)
+                found = embed.extract(data, path.name)
             except core.FormatError as exc:
                 print(f"warning: {path}: {exc}; using a .sdpp sidecar instead", file=sys.stderr)
         if found is not None:
@@ -96,8 +98,10 @@ def sign_folder(folder: Path, key: Ed25519PrivateKey, domain: str, selector: str
             payload = b"".join(line + b"\n" for line in lines)
             line = core.sign_line(content_digest, key, domain, selector, now, None, found.binding)
             try:
-                signed = embed.detect(data).insert(found.content, payload + line + b"\n")
-                check = embed.extract(signed)
+                binding = embed.detect(data, path.name)
+                assert binding is not None
+                signed = binding.insert(found.content, payload + line + b"\n")
+                check = embed.extract(signed, path.name)
             except core.FormatError as exc:
                 print(f"warning: {path}: {exc}; using a .sdpp sidecar instead", file=sys.stderr)
             else:
@@ -160,7 +164,8 @@ def run(args: argparse.Namespace) -> int:
                 print(path)
             return 0
         if args.embed:
-            data = embed.sign_embedded(args.file.read_bytes(), key, args.domain, args.selector, int(time.time()), args.source)
+            data = embed.sign_embedded(args.file.read_bytes(), key, args.domain, args.selector,
+                                       int(time.time()), args.source, filename=args.file.name)
             target = args.out or args.file.with_name(f"{args.file.stem}-signed{args.file.suffix}")
         else:
             data = core.sign(digest(args.file), key, args.domain, args.selector, int(time.time()), args.source)
@@ -170,7 +175,7 @@ def run(args: argparse.Namespace) -> int:
         print(target)
         return 0
     if args.command == "strip":
-        found = embed.extract(args.file.read_bytes())
+        found = embed.extract(args.file.read_bytes(), args.file.name)
         if found is None or found.payload is None:
             raise ValueError("No embedded SDPP signature found")
         with args.out.open("xb") as stream:
@@ -199,9 +204,11 @@ def run(args: argparse.Namespace) -> int:
             core.parse(lines[i].decode("ascii"))
             payload = b"\n".join(lines) + b"\n"
             if embedded is not None:
-                raw, found = embedded
-                data = embed.detect(raw).insert(found.content, payload)
-                rt = embed.extract(data)
+                raw, found, name = embedded
+                emb_binding = embed.detect(raw, name)
+                assert emb_binding is not None
+                data = emb_binding.insert(found.content, payload)
+                rt = embed.extract(data, name)
                 if rt is None or rt.content != found.content or rt.payload != payload:
                     raise ValueError("Timestamped embedded signature did not round-trip")
             else:
@@ -228,7 +235,7 @@ def run(args: argparse.Namespace) -> int:
         report = core.verify(digest(args.file), sidecar, resolve, publisher_key, validate_timestamp)
     else:
         try:
-            found = embed.extract(args.file.read_bytes())
+            found = embed.extract(args.file.read_bytes(), args.file.name)
         except core.FormatError as exc:
             status = "Unable to verify" if isinstance(exc, embed.UnsupportedProfile) else "Invalid"
             found, report = None, core.Report([core.Result(status, str(exc))])
@@ -267,9 +274,9 @@ def main() -> int:
     folder.add_argument("--passphrase-env", metavar="NAME",
                         help="Read the key passphrase from this environment variable instead of prompting")
     folder.add_argument("--embed", action="store_true",
-                        help="Sign PNG, JPEG, PDF, MP4 and MP3 files in place; other files get a .sdpp sidecar")
+                        help=f"Sign {embed.SUPPORTED_FORMATS} files in place; other files get a .sdpp sidecar")
     sign.add_argument("--embed", action="store_true",
-                      help="Embed the signature inside a PNG, JPEG, PDF, MP4 or MP3 file instead of writing a .sdpp sidecar")
+                      help=f"Embed the signature inside a supported file ({embed.SUPPORTED_FORMATS}) instead of writing a .sdpp sidecar")
     strip = commands.add_parser("strip", help="Write the exact signed original (the file without its embedded SDPP block)")
     strip.add_argument("file", type=Path)
     strip.add_argument("--out", type=Path, required=True, help="A new file; never overwrites")
@@ -277,7 +284,7 @@ def main() -> int:
     attach = commands.add_parser("timestamp-attach", help="Validate a TSA response and append its token inside the selected record")
     for cmd in (request, attach):
         cmd.add_argument("sidecar", type=Path, metavar="FILE",
-                         help="Detached .sdpp sidecar or PNG/JPEG/PDF/MP4/MP3 file with an embedded SDPP signature")
+                         help="Detached .sdpp sidecar or file carrying an embedded SDPP signature")
         cmd.add_argument("--record", default="1", help="Record number starting at 1, or 'last' (default: 1)")
         cmd.add_argument("--out", type=Path, required=True, help="A new file; never overwrites the original")
     attach.add_argument("--request", type=Path, required=True, help="Original binary timestamp request")

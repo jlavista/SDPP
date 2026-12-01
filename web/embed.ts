@@ -1,4 +1,6 @@
-// Experimental embedded SDPP bindings for PNG, JPEG, PDF, MP4 and MP3.
+// Experimental embedded SDPP bindings for 16 common file formats.
+// Supported: PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3,
+// DOCX, XLSX, PPTX, HTML, JavaScript, CSS and JSON.
 // Mirrors python/sdpp/embed.py; the shared test vectors keep both in step.
 // Each binding has one inert SDPP block whose payload uses sidecar framing.
 // The protected bytes C are the file without that block, and a signed file is
@@ -6,6 +8,13 @@
 // reproduces it byte for byte.
 import { FormatError, MAX_SIDECAR } from './core';
 import { checkProfile, ProfileError } from './pdf';
+import {
+  checkCss, checkHtml, checkJs, parseJsonObject, parseJsonStringArray,
+  TextDuplicateKeyError, TextFormatError,
+} from './text-formats';
+
+export const SUPPORTED_FORMATS =
+  'PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3, DOCX, XLSX, PPTX, HTML, JavaScript, CSS and JSON';
 
 export class EmbedError extends FormatError {}
 export class UnsupportedContainer extends FormatError {}
@@ -15,6 +24,7 @@ export interface Extracted { binding: string; content: Uint8Array; payload?: Uin
 
 const ascii = (text: string) => Uint8Array.from(text, c => c.charCodeAt(0));
 const latin1 = (bytes: Uint8Array) => new TextDecoder('latin1').decode(bytes);
+const utf8Strict = new TextDecoder('utf-8', { fatal: true });
 
 function concat(...parts: Uint8Array[]) {
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
@@ -23,9 +33,12 @@ function concat(...parts: Uint8Array[]) {
   return out;
 }
 function startsWith(data: Uint8Array, prefix: Uint8Array, at = 0) {
-  if (at + prefix.length > data.length) return false;
+  if (at < 0 || at + prefix.length > data.length) return false;
   for (let i = 0; i < prefix.length; i++) if (data[at + i] !== prefix[i]) return false;
   return true;
+}
+function endsWith(data: Uint8Array, suffix: Uint8Array) {
+  return data.length >= suffix.length && startsWith(data, suffix, data.length - suffix.length);
 }
 function contains(data: Uint8Array, needle: Uint8Array) {
   const first = needle[0];
@@ -34,12 +47,23 @@ function contains(data: Uint8Array, needle: Uint8Array) {
   }
   return false;
 }
+function lastIndexOfBytes(data: Uint8Array, needle: Uint8Array, fromEnd = data.length): number {
+  const maxStart = Math.min(fromEnd, data.length) - needle.length;
+  for (let i = maxStart; i >= 0; i--) {
+    if (data[i] === needle[0] && startsWith(data, needle, i)) return i;
+  }
+  return -1;
+}
 function equal(a: Uint8Array, b: Uint8Array) {
   return a.length === b.length && startsWith(a, b);
 }
 const u16 = (d: Uint8Array, at: number) => d[at] << 8 | d[at + 1];
 const u32 = (d: Uint8Array, at: number) => (d[at] << 24 >>> 0) + (d[at + 1] << 16 | d[at + 2] << 8 | d[at + 3]);
+const u16le = (d: Uint8Array, at: number) => d[at] | d[at + 1] << 8;
+const u32le = (d: Uint8Array, at: number) => (d[at] | d[at + 1] << 8 | d[at + 2] << 16 | d[at + 3] << 24) >>> 0;
 const be32 = (n: number) => new Uint8Array([n >>> 24, n >>> 16 & 255, n >>> 8 & 255, n & 255]);
+const le16 = (n: number) => new Uint8Array([n & 255, n >>> 8 & 255]);
+const le32 = (n: number) => new Uint8Array([n & 255, n >>> 8 & 255, n >>> 16 & 255, n >>> 24 & 255]);
 const remove = (d: Uint8Array, start: number, end: number) => concat(d.subarray(0, start), d.subarray(end));
 const insertAt = (d: Uint8Array, at: number, block: Uint8Array) => concat(d.subarray(0, at), block, d.subarray(at));
 
@@ -133,6 +157,145 @@ function jpegInsert(content: Uint8Array, payload: Uint8Array) {
   return insertAt(content, at, concat(new Uint8Array([0xFF, 0xEF, size >> 8, size & 255]), JPEG_ID, payload));
 }
 
+// --- WebP (RIFF): final "SDPP" RIFF chunk -------------------------------------
+
+const WEBP_CHUNK = ascii('SDPP');
+
+function webpChunks(data: Uint8Array) {
+  if (data.length < 12 || !startsWith(data, ascii('RIFF')) || !startsWith(data, ascii('WEBP'), 8)) {
+    throw new UnsupportedContainer('Not a WebP file');
+  }
+  const riffSize = u32le(data, 4);
+  if (riffSize < 4 || 8 + riffSize !== data.length) throw new UnsupportedContainer('Malformed WebP RIFF size');
+  const chunks: { fourcc: string; start: number; end: number; length: number }[] = [];
+  let pos = 12;
+  while (pos < data.length) {
+    if (pos + 8 > data.length) throw new UnsupportedContainer('Truncated WebP chunk');
+    for (let i = 0; i < 4; i++) {
+      const b = data[pos + i];
+      if (b < 0x20 || b > 0x7E) throw new UnsupportedContainer('Malformed WebP chunk FourCC');
+    }
+    const fourcc = latin1(data.subarray(pos, pos + 4));
+    const length = u32le(data, pos + 4);
+    const pad = length & 1;
+    const end = pos + 8 + length + pad;
+    if (end > data.length) throw new UnsupportedContainer('Truncated WebP chunk payload');
+    if (pad && data[pos + 8 + length] !== 0) throw new UnsupportedContainer('Non-zero padding byte in WebP chunk');
+    chunks.push({ fourcc, start: pos, end, length });
+    pos = end;
+  }
+  if (!chunks.length || !['VP8 ', 'VP8L', 'VP8X'].includes(chunks[0].fourcc)) {
+    throw new UnsupportedContainer('WebP must start with a VP8, VP8L or VP8X chunk');
+  }
+  return chunks;
+}
+function webpSplit(data: Uint8Array): [Uint8Array, Uint8Array?] {
+  const found = webpChunks(data).filter(c => c.fourcc === 'SDPP');
+  if (!found.length) return [data];
+  if (found.length > 1) throw new EmbedError('Multiple SDPP chunks in WebP');
+  const { start, end, length } = found[0];
+  const newSize = u32le(data, 4) - (end - start);
+  const content = concat(ascii('RIFF'), le32(newSize), data.subarray(8, start), data.subarray(end));
+  return [content, data.slice(start + 8, start + 8 + length)];
+}
+function webpInsert(content: Uint8Array, payload: Uint8Array) {
+  if (webpChunks(content).some(c => c.fourcc === 'SDPP')) throw new UnsupportedContainer('WebP already contains an SDPP chunk');
+  const pad = payload.length & 1 ? new Uint8Array([0]) : new Uint8Array(0);
+  const chunk = concat(WEBP_CHUNK, le32(payload.length), payload, pad);
+  const newSize = u32le(content, 4) + chunk.length;
+  if (newSize > 0xFFFFFFFF) throw new UnsupportedContainer('WebP file exceeds 4 GiB RIFF limit');
+  return concat(ascii('RIFF'), le32(newSize), content.subarray(8), chunk);
+}
+
+// --- GIF (87a/89a): Application Extension "SDPP    1.0" before 0x3B trailer ---
+
+const GIF_APP_ID = ascii('SDPP    1.0');
+
+function gifSkipSubblocks(data: Uint8Array, pos: number): number {
+  for (;;) {
+    if (pos >= data.length) throw new UnsupportedContainer('Truncated GIF sub-block');
+    const size = data[pos++];
+    if (size === 0) return pos;
+    if (pos + size > data.length) throw new UnsupportedContainer('Truncated GIF sub-block data');
+    pos += size;
+  }
+}
+
+function gifBlocks(data: Uint8Array) {
+  if (data.length < 14 || (!startsWith(data, ascii('GIF87a')) && !startsWith(data, ascii('GIF89a')))) {
+    throw new UnsupportedContainer('Not a GIF file');
+  }
+  let pos = 13;
+  const packed = data[10];
+  if (packed & 0x80) {
+    pos += 3 * (1 << ((packed & 0x07) + 1));
+    if (pos > data.length) throw new UnsupportedContainer('Truncated GIF global color table');
+  }
+  const blocks: { kind: 'img' | 'ext' | 'sdpp'; start: number; end: number; payload?: Uint8Array }[] = [];
+  let hasImage = false;
+  while (pos < data.length) {
+    const intro = data[pos];
+    if (intro === 0x3B) {
+      if (pos + 1 !== data.length) throw new UnsupportedContainer('Trailing bytes after GIF trailer');
+      if (!hasImage) throw new UnsupportedContainer('GIF contains no image descriptor');
+      return { trailer: pos, blocks };
+    }
+    if (intro === 0x2C) {
+      if (pos + 10 > data.length) throw new UnsupportedContainer('Truncated GIF image descriptor');
+      let p = pos + 10;
+      const lct = data[pos + 9];
+      if (lct & 0x80) p += 3 * (1 << ((lct & 0x07) + 1));
+      if (p + 1 > data.length) throw new UnsupportedContainer('Truncated GIF image data');
+      p = gifSkipSubblocks(data, p + 1);
+      hasImage = true;
+      blocks.push({ kind: 'img', start: pos, end: p });
+      pos = p;
+    } else if (intro === 0x21) {
+      if (pos + 3 > data.length) throw new UnsupportedContainer('Truncated GIF extension');
+      const label = data[pos + 1];
+      let p = pos + 2;
+      if (label === 0xFF && data[p] === 11 && p + 12 <= data.length && startsWith(data, GIF_APP_ID, p + 1)) {
+        let q = p + 12;
+        const parts: Uint8Array[] = [];
+        for (;;) {
+          if (q >= data.length) throw new EmbedError('Truncated SDPP application extension in GIF');
+          const sz = data[q++];
+          if (sz === 0) break;
+          if (q + sz > data.length) throw new EmbedError('Truncated SDPP application extension in GIF');
+          parts.push(data.subarray(q, q + sz));
+          q += sz;
+        }
+        blocks.push({ kind: 'sdpp', start: pos, end: q, payload: concat(...parts) });
+        pos = q;
+      } else {
+        p = gifSkipSubblocks(data, p);
+        blocks.push({ kind: 'ext', start: pos, end: p });
+        pos = p;
+      }
+    } else {
+      throw new UnsupportedContainer(`Unexpected GIF block introducer 0x${intro.toString(16).padStart(2, '0')}`);
+    }
+  }
+  throw new UnsupportedContainer('Missing GIF trailer');
+}
+function gifSplit(data: Uint8Array): [Uint8Array, Uint8Array?] {
+  const found = gifBlocks(data).blocks.filter(b => b.kind === 'sdpp');
+  if (!found.length) return [data];
+  if (found.length > 1) throw new EmbedError('Multiple SDPP extensions in GIF');
+  return [remove(data, found[0].start, found[0].end), found[0].payload];
+}
+function gifInsert(content: Uint8Array, payload: Uint8Array) {
+  const { trailer, blocks } = gifBlocks(content);
+  if (blocks.some(b => b.kind === 'sdpp')) throw new UnsupportedContainer('GIF already contains an SDPP extension');
+  const parts: Uint8Array[] = [new Uint8Array([0x21, 0xFF, 0x0B]), GIF_APP_ID];
+  for (let i = 0; i < payload.length; i += 255) {
+    const chunk = payload.subarray(i, Math.min(i + 255, payload.length));
+    parts.push(new Uint8Array([chunk.length]), chunk);
+  }
+  parts.push(new Uint8Array([0]));
+  return insertAt(content, trailer, concat(...parts));
+}
+
 // --- PDF: comment block directly before the final startxref ------------------
 
 const PDF_BEGIN = '%SDPP-BEGIN\n', PDF_END = '%SDPP-END\n', PDF_LINE = '%SDPP ';
@@ -201,34 +364,86 @@ function pdfInsert(content: Uint8Array, payload: Uint8Array) {
   return insertAt(content, at, concat(ascii(PDF_BEGIN), ...lines, ascii(PDF_END)));
 }
 
-// --- MP4 (ISO BMFF): final top-level "uuid" box -------------------------------
+// --- MOV (QuickTime) and MP4 (ISO BMFF): final top-level "uuid" box ----------
 
+// uuid5(NAMESPACE_URL, "https://sdpp.net/bindings/mov")
+const MOV_UUID = new Uint8Array([0x79, 0x48, 0xf0, 0xdf, 0x1b, 0x76, 0x54, 0x49, 0x8c, 0x0e, 0xfc, 0xd2, 0xc2, 0x95, 0xa8, 0x90]);
 // uuid5(NAMESPACE_URL, "https://sdpp.net/bindings/mp4")
 const MP4_UUID = new Uint8Array([0x79, 0xea, 0x1f, 0x05, 0x46, 0xb7, 0x5b, 0x3d, 0xbf, 0x65, 0x6f, 0xa4, 0x2e, 0xbc, 0x3d, 0xaf]);
+const MOV_LEGACY_ATOMS = new Set(['wide', 'moov', 'mdat', 'free', 'skip', 'pnot']);
 
-function mp4Boxes(data: Uint8Array) {
+function isoBoxes(data: Uint8Array, label: string) {
   const boxes: { type: string; start: number; end: number; header: number }[] = [];
   let pos = 0;
   while (pos < data.length) {
-    if (pos + 8 > data.length) throw new UnsupportedContainer('Truncated MP4 box');
+    if (pos + 8 > data.length) throw new UnsupportedContainer(`Truncated ${label} box`);
     let size = u32(data, pos), header = 8;
     const type = latin1(data.subarray(pos + 4, pos + 8));
     if (size === 1) {
-      if (pos + 16 > data.length) throw new UnsupportedContainer('Truncated MP4 box');
+      if (pos + 16 > data.length) throw new UnsupportedContainer(`Truncated ${label} box`);
       size = u32(data, pos + 8) * 2 ** 32 + u32(data, pos + 12);
       header = 16;
     } else if (size === 0) {
-      throw new UnsupportedContainer('MP4 boxes that extend to the end of the file are not supported');
+      throw new UnsupportedContainer(`${label} boxes that extend to the end of the file are not supported`);
     }
-    if (size < header || pos + size > data.length) throw new UnsupportedContainer('Malformed MP4 box size');
+    if (size < header || pos + size > data.length) throw new UnsupportedContainer(`Malformed ${label} box size`);
     boxes.push({ type, start: pos, end: pos + size, header });
     pos += size;
   }
+  return boxes;
+}
+
+function movBoxes(data: Uint8Array) {
+  const boxes = isoBoxes(data, 'MOV');
+  if (!boxes.length) throw new UnsupportedContainer('Empty MOV file');
+  const first = boxes[0].type;
+  if (first === 'ftyp') {
+    if (data.length < 12 || !startsWith(data, ascii('qt  '), 8)) {
+      throw new UnsupportedContainer("MOV ftyp box must declare major brand 'qt  '");
+    }
+  } else if (MOV_LEGACY_ATOMS.has(first)) {
+    if (!boxes.some(b => b.type === 'moov')) throw new UnsupportedContainer('MOV without ftyp must contain a moov atom');
+  } else {
+    throw new UnsupportedContainer('Not a QuickTime MOV file');
+  }
+  return boxes;
+}
+
+function movDetect(data: Uint8Array): boolean {
+  if (data.length >= 12 && startsWith(data, ascii('ftyp'), 4) && startsWith(data, ascii('qt  '), 8)) return true;
+  if (data.length >= 8 && MOV_LEGACY_ATOMS.has(latin1(data.subarray(4, 8)))) {
+    try { movBoxes(data); return true; } catch { return contains(data, MOV_UUID); }
+  }
+  return false;
+}
+
+const isUuidBlock = (d: Uint8Array, b: { type: string; start: number; end: number; header: number }, target: Uint8Array) =>
+  b.type === 'uuid' && b.end - b.start >= b.header + 16 && startsWith(d, target, b.start + b.header);
+
+function movSplit(data: Uint8Array): [Uint8Array, Uint8Array?] {
+  const found = movBoxes(data).filter(b => isUuidBlock(data, b, MOV_UUID));
+  if (!found.length) return [data];
+  if (found.length > 1) throw new EmbedError('Multiple SDPP boxes in MOV');
+  const { start, end, header } = found[0];
+  return [remove(data, start, end), data.slice(start + header + 16, end)];
+}
+function movInsert(content: Uint8Array, payload: Uint8Array) {
+  if (movBoxes(content).some(b => isUuidBlock(content, b, MOV_UUID))) throw new UnsupportedContainer('MOV already contains an SDPP box');
+  return concat(content, be32(24 + payload.length), ascii('uuid'), MOV_UUID, payload);
+}
+
+const mp4Detect = (d: Uint8Array) => startsWith(d, ascii('ftyp'), 4) && !startsWith(d, ascii('qt  '), 8);
+
+function mp4Boxes(data: Uint8Array) {
+  const boxes = isoBoxes(data, 'MP4');
   if (!boxes.length || boxes[0].type !== 'ftyp') throw new UnsupportedContainer('MP4 must start with an ftyp box');
+  if (data.length >= 12 && startsWith(data, ascii('qt  '), 8)) {
+    throw new UnsupportedContainer('QuickTime MOV files use the mov binding, not mp4');
+  }
   return boxes;
 }
 const isMp4Block = (d: Uint8Array, b: { type: string; start: number; end: number; header: number }) =>
-  b.type === 'uuid' && b.end - b.start >= b.header + 16 && startsWith(d, MP4_UUID, b.start + b.header);
+  isUuidBlock(d, b, MP4_UUID);
 function mp4Split(data: Uint8Array): [Uint8Array, Uint8Array?] {
   const found = mp4Boxes(data).filter(b => isMp4Block(data, b));
   if (!found.length) return [data];
@@ -239,6 +454,159 @@ function mp4Split(data: Uint8Array): [Uint8Array, Uint8Array?] {
 function mp4Insert(content: Uint8Array, payload: Uint8Array) {
   if (mp4Boxes(content).some(b => isMp4Block(content, b))) throw new UnsupportedContainer('MP4 already contains an SDPP box');
   return concat(content, be32(24 + payload.length), ascii('uuid'), MP4_UUID, payload);
+}
+
+// --- WebM (EBML/Matroska): final Void element (0xEC) with "SDPP\0" prefix ----
+
+const EBML_HEADER_ID = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]);
+const EBML_DOCTYPE_ID = new Uint8Array([0x42, 0x82]);
+const EBML_SEGMENT_ID = new Uint8Array([0x18, 0x53, 0x80, 0x67]);
+const EBML_VOID_ID = new Uint8Array([0xec]);
+const WEBM_PREFIX = ascii('SDPP\0');
+
+function ebmlReadId(data: Uint8Array, pos: number): [Uint8Array, number] {
+  if (pos >= data.length || data[pos] === 0) throw new UnsupportedContainer('Malformed EBML element ID');
+  const b0 = data[pos];
+  let width = 1, mask = 0x80;
+  while (width <= 4 && (b0 & mask) === 0) { width++; mask >>= 1; }
+  if (width > 4 || pos + width > data.length) throw new UnsupportedContainer('Malformed EBML element ID');
+  return [data.subarray(pos, pos + width), pos + width];
+}
+
+function ebmlReadSize(data: Uint8Array, pos: number): [number | undefined, number] {
+  if (pos >= data.length || data[pos] === 0) throw new UnsupportedContainer('Malformed EBML VINT size');
+  const b0 = data[pos];
+  let width = 1, mask = 0x80;
+  while (width <= 8 && (b0 & mask) === 0) { width++; mask >>= 1; }
+  if (width > 8 || pos + width > data.length) throw new UnsupportedContainer('Truncated EBML VINT size');
+  let val = BigInt(b0 & (mask - 1));
+  for (let i = 1; i < width; i++) val = (val << 8n) | BigInt(data[pos + i]);
+  const allOnes = (1n << BigInt(7 * width)) - 1n;
+  if (val === allOnes) return [undefined, pos + width];
+  if (val > BigInt(Number.MAX_SAFE_INTEGER)) throw new UnsupportedContainer('EBML element size overflow');
+  return [Number(val), pos + width];
+}
+
+function ebmlEncodeSize(val: number): Uint8Array {
+  const big = BigInt(val);
+  for (let width = 1; width <= 8; width++) {
+    if (big <= (1n << BigInt(7 * width)) - 2n) {
+      const out = new Uint8Array(width);
+      let v = big;
+      for (let i = width - 1; i >= 0; i--) { out[i] = Number(v & 0xFFn); v >>= 8n; }
+      out[0] |= 1 << (8 - width);
+      return out;
+    }
+  }
+  throw new UnsupportedContainer('EBML element size overflow');
+}
+
+function ebmlHeaderDoctype(data: Uint8Array): [string | undefined, number] {
+  if (!startsWith(data, EBML_HEADER_ID)) throw new UnsupportedContainer('Not an EBML file');
+  const [size, start] = ebmlReadSize(data, 4);
+  if (size === undefined || size > 65536 || start + size > data.length) {
+    throw new UnsupportedContainer('Malformed EBML header size');
+  }
+  const end = start + size;
+  let pos = start;
+  let doctype: string | undefined;
+  while (pos < end) {
+    const [eid, afterId] = ebmlReadId(data, pos);
+    const [esize, estart] = ebmlReadSize(data, afterId);
+    if (esize === undefined || estart + esize > end) throw new UnsupportedContainer('Malformed element in EBML header');
+    if (equal(eid, EBML_DOCTYPE_ID)) {
+      let len = esize;
+      while (len > 0 && data[estart + len - 1] === 0) len--;
+      doctype = latin1(data.subarray(estart, estart + len));
+    }
+    pos = estart + esize;
+  }
+  return [doctype, end];
+}
+
+function webmDetect(data: Uint8Array): boolean {
+  if (!startsWith(data, EBML_HEADER_ID)) return false;
+  try {
+    return ebmlHeaderDoctype(data)[0] === 'webm';
+  } catch {
+    return contains(data, WEBM_PREFIX) && contains(data.subarray(0, Math.min(128, data.length)), ascii('webm'));
+  }
+}
+
+function webmBlocks(data: Uint8Array) {
+  const [doctype, startPos] = ebmlHeaderDoctype(data);
+  if (doctype !== 'webm') throw new UnsupportedContainer("EBML DocType must be 'webm'");
+  const blocks: { start: number; end: number; payload: Uint8Array }[] = [];
+  let hasSegment = false;
+  let pos = startPos;
+  while (pos < data.length) {
+    const elemStart = pos;
+    const [eid, afterId] = ebmlReadId(data, pos);
+    const [size, bodyStart] = ebmlReadSize(data, afterId);
+    if (equal(eid, EBML_SEGMENT_ID)) {
+      hasSegment = true;
+      if (size === undefined) {
+        let cpos = bodyStart;
+        while (cpos < data.length) {
+          const [cid, cafter] = ebmlReadId(data, cpos);
+          const [csize, cbody] = ebmlReadSize(data, cafter);
+          if (csize === undefined) {
+            throw new UnsupportedContainer('WebM files with unknown-size elements inside an unknown-size Segment are not supported');
+          }
+          const cend = cbody + csize;
+          if (cend > data.length) throw new UnsupportedContainer('Truncated WebM Segment child element');
+          if (equal(cid, EBML_VOID_ID) && startsWith(data, WEBM_PREFIX, cbody)) {
+            blocks.push({ start: cpos, end: cend, payload: data.slice(cbody + WEBM_PREFIX.length, cend) });
+          }
+          cpos = cend;
+        }
+        pos = cpos;
+      } else {
+        const end = bodyStart + size;
+        if (end > data.length) throw new UnsupportedContainer('Truncated WebM Segment');
+        let cpos = bodyStart;
+        while (cpos < end) {
+          let cid: Uint8Array, cafter: number, csize: number | undefined, cbody: number;
+          try {
+            [cid, cafter] = ebmlReadId(data, cpos);
+            [csize, cbody] = ebmlReadSize(data, cafter);
+          } catch { break; }
+          if (csize === undefined || cbody + csize > end) break;
+          if (equal(cid, EBML_VOID_ID) && startsWith(data, WEBM_PREFIX, cbody)) {
+            throw new EmbedError('SDPP element must be a top-level trailing Void after a finite WebM Segment');
+          }
+          cpos = cbody + csize;
+        }
+        pos = end;
+      }
+    } else if (equal(eid, EBML_VOID_ID)) {
+      if (size === undefined || bodyStart + size > data.length) throw new UnsupportedContainer('Malformed WebM Void element');
+      const end = bodyStart + size;
+      if (startsWith(data, WEBM_PREFIX, bodyStart)) {
+        blocks.push({ start: elemStart, end, payload: data.slice(bodyStart + WEBM_PREFIX.length, end) });
+      }
+      pos = end;
+    } else if (equal(eid, EBML_HEADER_ID)) {
+      if (size === undefined || bodyStart + size > data.length) throw new UnsupportedContainer('Malformed WebM EBML header');
+      pos = bodyStart + size;
+    } else {
+      throw new UnsupportedContainer('Unexpected top-level EBML element in WebM');
+    }
+  }
+  if (!hasSegment) throw new UnsupportedContainer('WebM file must contain a Segment element');
+  return blocks;
+}
+
+function webmSplit(data: Uint8Array): [Uint8Array, Uint8Array?] {
+  const found = webmBlocks(data);
+  if (!found.length) return [data];
+  if (found.length > 1) throw new EmbedError('Multiple SDPP elements in WebM');
+  return [remove(data, found[0].start, found[0].end), found[0].payload];
+}
+function webmInsert(content: Uint8Array, payload: Uint8Array) {
+  if (webmBlocks(content).length) throw new UnsupportedContainer('WebM already contains an SDPP element');
+  const body = concat(WEBM_PREFIX, payload);
+  return concat(content, EBML_VOID_ID, ebmlEncodeSize(body.length), body);
 }
 
 // --- MP3: ID3v2.4 tag holding one PRIV frame, after any leading ID3v2 tags ----
@@ -255,7 +623,9 @@ function unsynchsafe(d: Uint8Array, at: number) {
   if ((d[at] | d[at + 1] | d[at + 2] | d[at + 3]) & 0x80) throw new EmbedError('Malformed ID3 size');
   return d[at] << 21 | d[at + 1] << 14 | d[at + 2] << 7 | d[at + 3];
 }
-const mp3Detect = (d: Uint8Array) => startsWith(d, ascii('ID3')) || (d.length > 1 && d[0] === 0xFF && (d[1] & 0xE0) === 0xE0);
+const mp3Detect = (d: Uint8Array) =>
+  (d.length >= 6 && startsWith(d, ascii('ID3')) && (d[3] === 2 || d[3] === 3 || d[3] === 4) && d[4] === 0)
+  || (d.length > 1 && d[0] === 0xFF && (d[1] & 0xE0) === 0xE0);
 
 function mp3Tags(data: Uint8Array) {
   if (!mp3Detect(data)) throw new UnsupportedContainer('Not an MP3 file');
@@ -292,6 +662,405 @@ function mp3Insert(content: Uint8Array, payload: Uint8Array) {
   return insertAt(content, tags.at(-1)?.end ?? 0, concat(MP3_HEADER, synchsafe(frame.length), frame));
 }
 
+// --- OOXML (DOCX, XLSX, PPTX): ZIP EOCD archive comment ----------------------
+
+const ZIP_LFH = new Uint8Array([0x50, 0x4b, 0x03, 0x04]);
+const ZIP_DD = new Uint8Array([0x50, 0x4b, 0x07, 0x08]);
+const ZIP_CDH = new Uint8Array([0x50, 0x4b, 0x01, 0x02]);
+const ZIP_EOCD = new Uint8Array([0x50, 0x4b, 0x05, 0x06]);
+const ZIP_ZIP64_LOC = new Uint8Array([0x50, 0x4b, 0x06, 0x07]);
+const ZIP_BEGIN = ascii('SDPP-BEGIN\n');
+const ZIP_END = ascii('SDPP-END\n');
+const OOXML_PARTS: readonly [string, string][] = [
+  ['docx', 'word/document.xml'],
+  ['xlsx', 'xl/workbook.xml'],
+  ['pptx', 'ppt/presentation.xml'],
+];
+
+function zipExtraHasZip64(extra: Uint8Array): boolean {
+  let pos = 0;
+  while (pos + 4 <= extra.length) {
+    const hid = u16le(extra, pos);
+    const size = u16le(extra, pos + 2);
+    if (hid === 0x0001) return true;
+    pos += 4 + size;
+  }
+  return false;
+}
+
+function ooxmlParse(data: Uint8Array, expected?: string): { kind: string; eocdPos: number; comment: Uint8Array } {
+  const n = data.length;
+  if (n < 22 || !startsWith(data, ZIP_LFH)) throw new UnsupportedContainer('Not an OOXML ZIP archive');
+  const minEocd = Math.max(0, n - 22 - 0xFFFF);
+  let eocdPos = -1;
+  for (let idx = n - 22; idx >= minEocd; idx--) {
+    if (data[idx] === 0x50 && startsWith(data, ZIP_EOCD, idx)) {
+      const cdSize = u32le(data, idx + 12);
+      const cdOff = u32le(data, idx + 16);
+      const comLen = u16le(data, idx + 20);
+      if (idx + 22 + comLen === n && (cdOff + cdSize === idx || cdOff === 0xFFFFFFFF)) {
+        eocdPos = idx;
+        break;
+      }
+    }
+  }
+  if (eocdPos < 0) throw new UnsupportedContainer('Malformed or trailing data around ZIP end-of-central-directory');
+
+  const disk = u16le(data, eocdPos + 4);
+  const cdDisk = u16le(data, eocdPos + 6);
+  const nDisk = u16le(data, eocdPos + 8);
+  const nTot = u16le(data, eocdPos + 10);
+  const cdSize = u32le(data, eocdPos + 12);
+  const cdOff = u32le(data, eocdPos + 16);
+
+  if ((eocdPos >= 20 && startsWith(data, ZIP_ZIP64_LOC, eocdPos - 20))
+      || disk === 0xFFFF || cdDisk === 0xFFFF || nDisk === 0xFFFF || nTot === 0xFFFF
+      || cdSize === 0xFFFFFFFF || cdOff === 0xFFFFFFFF) {
+    throw new UnsupportedContainer('ZIP64 OOXML archives are not supported');
+  }
+  if (disk !== 0 || cdDisk !== 0 || nDisk !== nTot || nTot === 0) {
+    throw new UnsupportedContainer('Multi-disk or empty OOXML archives are not supported');
+  }
+  if (cdOff + cdSize !== eocdPos) throw new UnsupportedContainer('Malformed OOXML central directory bounds');
+
+  interface ZipEntry {
+    lfhOff: number; flags: number; method: number; crc: number; comp: number; uncomp: number;
+    nameBytes: Uint8Array; name: string;
+  }
+  const entries: ZipEntry[] = [];
+  const names = new Set<string>();
+  let cpos = cdOff;
+  for (let i = 0; i < nTot; i++) {
+    if (cpos + 46 > eocdPos || !startsWith(data, ZIP_CDH, cpos)) {
+      throw new UnsupportedContainer('Malformed OOXML central directory header');
+    }
+    const flags = u16le(data, cpos + 8);
+    const method = u16le(data, cpos + 10);
+    const crc = u32le(data, cpos + 16);
+    const comp = u32le(data, cpos + 20);
+    const uncomp = u32le(data, cpos + 24);
+    const nlen = u16le(data, cpos + 28);
+    const elen = u16le(data, cpos + 30);
+    const clen = u16le(data, cpos + 32);
+    const lfhOff = u32le(data, cpos + 42);
+    const end = cpos + 46 + nlen + elen + clen;
+    if (end > eocdPos) throw new UnsupportedContainer('Truncated OOXML central directory entry');
+    if ((flags & 0x0001) || (flags & 0x0040) || method === 99) {
+      throw new UnsupportedContainer('Encrypted OOXML files are not supported');
+    }
+    const extra = data.subarray(cpos + 46 + nlen, cpos + 46 + nlen + elen);
+    if (comp === 0xFFFFFFFF || uncomp === 0xFFFFFFFF || lfhOff === 0xFFFFFFFF || zipExtraHasZip64(extra)) {
+      throw new UnsupportedContainer('ZIP64 OOXML entries are not supported');
+    }
+    const nameBytes = data.subarray(cpos + 46, cpos + 46 + nlen);
+    if (!nameBytes.length || nameBytes.includes(0)) throw new UnsupportedContainer('Invalid OOXML entry name');
+    let name: string;
+    try { name = utf8Strict.decode(nameBytes); } catch {
+      throw new UnsupportedContainer('Non-UTF-8 OOXML entry name');
+    }
+    if (names.has(name) || name.startsWith('/') || name.startsWith('\\')
+        || name.replace(/\\/g, '/').split('/').includes('..')) {
+      throw new UnsupportedContainer('Unsafe or duplicate OOXML entry name');
+    }
+    const low = name.toLowerCase();
+    if (low === '_xmlsignatures' || low.startsWith('_xmlsignatures/')) {
+      throw new UnsupportedContainer('OOXML files with existing digital signatures are not supported');
+    }
+    names.add(name);
+    entries.push({ lfhOff, flags, method, crc, comp, uncomp, nameBytes, name });
+    cpos = end;
+  }
+  if (cpos !== eocdPos) throw new UnsupportedContainer('Unexpected gap between OOXML central directory and EOCD');
+
+  entries.sort((a, b) => a.lfhOff - b.lfhOff);
+  let lpos = 0;
+  for (const e of entries) {
+    if (e.lfhOff !== lpos) throw new UnsupportedContainer('Unreferenced gap or overlap between OOXML entries');
+    if (lpos + 30 > cdOff || !startsWith(data, ZIP_LFH, lpos)) {
+      throw new UnsupportedContainer('Malformed OOXML local file header');
+    }
+    const lflags = u16le(data, lpos + 6);
+    const lmethod = u16le(data, lpos + 8);
+    const lcrc = u32le(data, lpos + 14);
+    const lcomp = u32le(data, lpos + 18);
+    const luncomp = u32le(data, lpos + 22);
+    const lnlen = u16le(data, lpos + 26);
+    const lelen = u16le(data, lpos + 28);
+    const hdrEnd = lpos + 30 + lnlen + lelen;
+    if (hdrEnd > cdOff) throw new UnsupportedContainer('Truncated OOXML local file header');
+    if (lmethod !== e.method || !equal(data.subarray(lpos + 30, lpos + 30 + lnlen), e.nameBytes)) {
+      throw new UnsupportedContainer('OOXML local header does not match central directory');
+    }
+    const lextra = data.subarray(lpos + 30 + lnlen, hdrEnd);
+    if (lcomp === 0xFFFFFFFF || luncomp === 0xFFFFFFFF || zipExtraHasZip64(lextra)) {
+      throw new UnsupportedContainer('ZIP64 OOXML local header is not supported');
+    }
+    lpos = hdrEnd + e.comp;
+    if (lpos > cdOff) throw new UnsupportedContainer('OOXML entry data overflows central directory');
+    if ((e.flags & 0x0008) || (lflags & 0x0008)) {
+      if (lpos + 16 <= cdOff && startsWith(data, ZIP_DD, lpos)
+          && u32le(data, lpos + 4) === e.crc && u32le(data, lpos + 8) === e.comp && u32le(data, lpos + 12) === e.uncomp) {
+        lpos += 16;
+      } else if (lpos + 12 <= cdOff
+          && u32le(data, lpos) === e.crc && u32le(data, lpos + 4) === e.comp && u32le(data, lpos + 8) === e.uncomp) {
+        lpos += 12;
+      } else {
+        throw new UnsupportedContainer('Malformed OOXML data descriptor');
+      }
+    } else if (lcrc !== e.crc || lcomp !== e.comp || luncomp !== e.uncomp) {
+      throw new UnsupportedContainer('OOXML local header size/CRC mismatch');
+    }
+  }
+  if (lpos !== cdOff) throw new UnsupportedContainer('Unreferenced bytes between OOXML entries and central directory');
+
+  if (!names.has('[Content_Types].xml')) throw new UnsupportedContainer('ZIP archive is not an OOXML document');
+  const matched = OOXML_PARTS.filter(([, part]) => names.has(part)).map(([k]) => k);
+  if (matched.length !== 1) throw new UnsupportedContainer('ZIP archive does not uniquely identify DOCX, XLSX or PPTX');
+  const kind = matched[0];
+  if (expected && kind !== expected) throw new UnsupportedContainer(`Expected ${expected.toUpperCase()} archive, found ${kind.toUpperCase()}`);
+  return { kind, eocdPos, comment: data.subarray(eocdPos + 22) };
+}
+
+function ooxmlDetectKind(data: Uint8Array): string | undefined {
+  if (data.length < 22 || !startsWith(data, ZIP_LFH)) return undefined;
+  try {
+    return ooxmlParse(data).kind;
+  } catch {
+    if (contains(data, ZIP_BEGIN) && contains(data, ascii('[Content_Types].xml'))) {
+      const matched = OOXML_PARTS.filter(([, part]) => contains(data, ascii(part))).map(([k]) => k);
+      if (matched.length === 1) return matched[0];
+    }
+    return undefined;
+  }
+}
+
+function makeOoxmlSplit(kind: string) {
+  return (data: Uint8Array): [Uint8Array, Uint8Array?] => {
+    const { eocdPos, comment } = ooxmlParse(data, kind);
+    if (!endsWith(comment, ZIP_END)) {
+      if (contains(comment, ZIP_BEGIN)) {
+        throw new EmbedError(`SDPP block is not at the end of the ${kind.toUpperCase()} ZIP comment`);
+      }
+      return [data];
+    }
+    const begin = lastIndexOfBytes(comment, ZIP_BEGIN);
+    if (begin < 0) throw new EmbedError(`Malformed SDPP block framing in ${kind.toUpperCase()} ZIP comment`);
+    const origComment = comment.subarray(0, begin);
+    if (contains(origComment, ZIP_BEGIN) || contains(origComment, ZIP_END)) {
+      throw new EmbedError(`Multiple SDPP blocks in ${kind.toUpperCase()} ZIP comment`);
+    }
+    const payload = comment.slice(begin + ZIP_BEGIN.length, comment.length - ZIP_END.length);
+    const content = concat(data.subarray(0, eocdPos + 20), le16(origComment.length), origComment);
+    return [content, payload];
+  };
+}
+
+function makeOoxmlInsert(kind: string) {
+  return (content: Uint8Array, payload: Uint8Array): Uint8Array => {
+    const { eocdPos, comment } = ooxmlParse(content, kind);
+    if (contains(comment, ZIP_BEGIN) || contains(comment, ZIP_END)) {
+      throw new UnsupportedContainer(`${kind.toUpperCase()} already contains an SDPP block`);
+    }
+    if (payload.at(-1) !== 10 || contains(payload, ZIP_BEGIN) || contains(payload, ZIP_END)) {
+      throw new UnsupportedContainer('Invalid SDPP payload for OOXML ZIP comment');
+    }
+    const newComment = concat(comment, ZIP_BEGIN, payload, ZIP_END);
+    if (newComment.length > 0xFFFF) throw new UnsupportedContainer(`${kind.toUpperCase()} ZIP comment exceeds 65535 bytes`);
+    return concat(content.subarray(0, eocdPos + 20), le16(newComment.length), newComment);
+  };
+}
+
+// --- HTML: trailing comment block after </html> ------------------------------
+
+const HTML_BEGIN = ascii('\n<!--SDPP-BEGIN\n');
+const HTML_HINT = ascii('<!--SDPP-BEGIN\n');
+const HTML_END = ascii('SDPP-END-->\n');
+
+function htmlSplit(data: Uint8Array): [Uint8Array, Uint8Array?] {
+  if (!endsWith(data, HTML_END)) {
+    if (contains(data, HTML_HINT)) throw new EmbedError('SDPP block is not at the end of the HTML file');
+    return [data];
+  }
+  const begin = lastIndexOfBytes(data, HTML_BEGIN);
+  if (begin < 0) throw new EmbedError('Malformed SDPP block framing in HTML');
+  const content = data.slice(0, begin);
+  if (contains(content, HTML_HINT)) throw new EmbedError('Multiple SDPP blocks in HTML');
+  return [content, data.slice(begin + HTML_BEGIN.length, data.length - HTML_END.length)];
+}
+function htmlInsert(content: Uint8Array, payload: Uint8Array): Uint8Array {
+  if (contains(content, HTML_HINT)) throw new UnsupportedContainer('HTML already contains an SDPP block');
+  try { checkHtml(content); } catch (error) {
+    if (error instanceof TextFormatError) throw new UnsupportedContainer(error.message);
+    throw error;
+  }
+  if (payload.at(-1) !== 10 || contains(payload, ascii('-->')) || contains(payload, ascii('--!>')) || contains(payload, ascii('<!--'))) {
+    throw new UnsupportedContainer('Invalid SDPP payload for HTML comment');
+  }
+  return concat(content, HTML_BEGIN, payload, HTML_END);
+}
+
+// --- JavaScript: trailing line-comment block ----------------------------------
+
+const JS_BEGIN = ascii('\n//SDPP-BEGIN\n');
+const JS_HINT = ascii('//SDPP-BEGIN\n');
+const JS_LINE = '//SDPP ';
+const JS_END = ascii('//SDPP-END\n');
+const JS_BLOCK_RE = /(?:^|[\r\n])\/\/SDPP-BEGIN\n/;
+
+function jsSplit(data: Uint8Array): [Uint8Array, Uint8Array?] {
+  if (!endsWith(data, JS_END)) {
+    if (JS_BLOCK_RE.test(latin1(data))) throw new EmbedError('SDPP block is not at the end of the JavaScript file');
+    return [data];
+  }
+  const begin = lastIndexOfBytes(data, JS_BEGIN);
+  if (begin < 0) throw new EmbedError('Malformed SDPP block framing in JavaScript');
+  const content = data.slice(0, begin);
+  if (JS_BLOCK_RE.test(latin1(content))) throw new EmbedError('Multiple SDPP blocks in JavaScript');
+  const bodyStart = begin + JS_BEGIN.length, bodyEnd = data.length - JS_END.length;
+  const bodyText = bodyStart < bodyEnd ? latin1(data.subarray(bodyStart, bodyEnd)) : '';
+  const lines = bodyText ? bodyText.split('\n') : [];
+  if (!lines.length || lines.pop() !== '' || !lines.every(l => l.startsWith(JS_LINE))) {
+    throw new EmbedError('Malformed SDPP block framing in JavaScript');
+  }
+  const parts: Uint8Array[] = [];
+  let at = bodyStart;
+  for (const line of lines) {
+    parts.push(data.subarray(at + JS_LINE.length, at + line.length + 1));
+    at += line.length + 1;
+  }
+  return [content, concat(...parts)];
+}
+function jsInsert(content: Uint8Array, payload: Uint8Array): Uint8Array {
+  if (JS_BLOCK_RE.test(latin1(content))) throw new UnsupportedContainer('JavaScript already contains an SDPP block');
+  try { checkJs(content); } catch (error) {
+    if (error instanceof TextFormatError) throw new UnsupportedContainer(error.message);
+    throw error;
+  }
+  if (payload.at(-1) !== 10) throw new UnsupportedContainer('Payload must end with LF');
+  const lines: Uint8Array[] = [];
+  let start = 0;
+  for (let i = 0; i < payload.length; i++) {
+    if (payload[i] === 10) { lines.push(concat(ascii(JS_LINE), payload.subarray(start, i + 1))); start = i + 1; }
+  }
+  return concat(content, JS_BEGIN, ...lines, JS_END);
+}
+
+// --- CSS: trailing block comment ----------------------------------------------
+
+const CSS_BEGIN = ascii('\n/*SDPP-BEGIN\n');
+const CSS_HINT = ascii('/*SDPP-BEGIN\n');
+const CSS_END = ascii('SDPP-END*/\n');
+
+function cssSplit(data: Uint8Array): [Uint8Array, Uint8Array?] {
+  if (!endsWith(data, CSS_END)) {
+    if (contains(data, CSS_HINT)) throw new EmbedError('SDPP block is not at the end of the CSS file');
+    return [data];
+  }
+  const begin = lastIndexOfBytes(data, CSS_BEGIN);
+  if (begin < 0) throw new EmbedError('Malformed SDPP block framing in CSS');
+  const content = data.slice(0, begin);
+  if (contains(content, CSS_HINT)) throw new EmbedError('Multiple SDPP blocks in CSS');
+  return [content, data.slice(begin + CSS_BEGIN.length, data.length - CSS_END.length)];
+}
+function cssInsert(content: Uint8Array, payload: Uint8Array): Uint8Array {
+  if (contains(content, CSS_HINT)) throw new UnsupportedContainer('CSS already contains an SDPP block');
+  try { checkCss(content); } catch (error) {
+    if (error instanceof TextFormatError) throw new UnsupportedContainer(error.message);
+    throw error;
+  }
+  if (payload.at(-1) !== 10 || contains(payload, ascii('*/')) || contains(payload, ascii('/*'))) {
+    throw new UnsupportedContainer('Invalid SDPP payload for CSS comment');
+  }
+  return concat(content, CSS_BEGIN, payload, CSS_END);
+}
+
+// --- JSON (RFC 8259): final top-level "$sdpp" array property ------------------
+
+const JSON_KEY = '$sdpp';
+const JSON_HINT = ascii('"$sdpp":[');
+
+function jsonSplit(data: Uint8Array): [Uint8Array, Uint8Array?] {
+  let layout;
+  try {
+    layout = parseJsonObject(data);
+  } catch (error) {
+    if (error instanceof TextDuplicateKeyError && error.key === JSON_KEY) {
+      throw new EmbedError('Multiple "$sdpp" keys in JSON');
+    }
+    if (error instanceof TextFormatError) throw new UnsupportedContainer(error.message);
+    throw error;
+  }
+  const idx = layout.members.findIndex(m => m.key === JSON_KEY);
+  if (idx < 0) return [data];
+  if (idx !== layout.members.length - 1) throw new EmbedError('"$sdpp" member must be the final top-level property');
+  const member = layout.members[idx];
+  let items: string[];
+  try {
+    items = parseJsonStringArray(data, member.valStart, member.valEnd);
+  } catch (error) {
+    if (error instanceof TextFormatError) throw new EmbedError(error.message);
+    throw error;
+  }
+  if (!items.length) throw new EmbedError('"$sdpp" array must not be empty');
+  const parts: Uint8Array[] = [];
+  for (const item of items) {
+    const line = new Uint8Array(item.length + 1);
+    for (let i = 0; i < item.length; i++) {
+      const c = item.charCodeAt(i);
+      if (c > 0x7F) throw new EmbedError('"$sdpp" records must be ASCII');
+      if (c < 0x20 || c > 0x7E || c === 0x22 || c === 0x5C) {
+        throw new EmbedError('Malformed character in JSON "$sdpp" record');
+      }
+      line[i] = c;
+    }
+    line[item.length] = 10;
+    parts.push(line);
+  }
+  const sliceStart = layout.members.length > 1 ? layout.members[layout.members.length - 2].valEnd : member.keyStart;
+  return [remove(data, sliceStart, member.valEnd), concat(...parts)];
+}
+
+function jsonInsert(content: Uint8Array, payload: Uint8Array): Uint8Array {
+  let layout;
+  try {
+    layout = parseJsonObject(content);
+  } catch (error) {
+    if (error instanceof TextFormatError) throw new UnsupportedContainer(error.message);
+    throw error;
+  }
+  if (layout.members.some(m => m.key === JSON_KEY)) {
+    throw new UnsupportedContainer('JSON already contains a "$sdpp" property');
+  }
+  if (payload.at(-1) !== 10) throw new UnsupportedContainer('Payload must end with LF');
+  const lines: Uint8Array[] = [];
+  let start = 0;
+  for (let i = 0; i < payload.length; i++) {
+    if (payload[i] === 10) {
+      const line = payload.subarray(start, i);
+      if (!line.length) throw new UnsupportedContainer('Invalid SDPP payload for JSON');
+      for (const b of line) {
+        if (b < 0x20 || b > 0x7E || b === 0x22 || b === 0x5C) {
+          throw new UnsupportedContainer('Invalid SDPP payload for JSON');
+        }
+      }
+      lines.push(line);
+      start = i + 1;
+    }
+  }
+  if (!lines.length) throw new UnsupportedContainer('Invalid SDPP payload for JSON');
+  const arrParts: Uint8Array[] = [ascii('[')];
+  for (let i = 0; i < lines.length; i++) {
+    if (i > 0) arrParts.push(ascii(','));
+    arrParts.push(ascii('"'), lines[i], ascii('"'));
+  }
+  arrParts.push(ascii(']'));
+  const arr = concat(...arrParts);
+  if (layout.members.length) {
+    return insertAt(content, layout.members.at(-1)!.valEnd, concat(ascii(',"$sdpp":'), arr));
+  }
+  return insertAt(content, layout.closeBrace, concat(ascii('"$sdpp":'), arr));
+}
+
 // --- Dispatch ------------------------------------------------------------------
 
 interface Binding {
@@ -303,16 +1072,105 @@ interface Binding {
   hint: Uint8Array;
 }
 
-export const BINDINGS: readonly Binding[] = [
+function htmlSniff(data: Uint8Array): boolean {
+  if (contains(data, HTML_HINT)) return true;
+  if (!data.length || data.includes(0)) return false;
+  let text: string;
+  try { text = utf8Strict.decode(data); } catch { return false; }
+  const trimmed = text.replace(/^\ufeff/, '').replace(/^[ \t\r\n\f]+|[ \t\r\n\f]+$/g, '').toLowerCase();
+  return (trimmed.startsWith('<!doctype html') || trimmed.startsWith('<html')) && trimmed.endsWith('</html>');
+}
+
+function trimJsonStart(data: Uint8Array): number {
+  let i = 0;
+  while (i < data.length && (data[i] === 0x20 || data[i] === 0x09 || data[i] === 0x0A || data[i] === 0x0D)) i++;
+  return i;
+}
+function trimJsonEnd(data: Uint8Array): number {
+  let i = data.length;
+  while (i > 0 && (data[i - 1] === 0x20 || data[i - 1] === 0x09 || data[i - 1] === 0x0A || data[i - 1] === 0x0D)) i--;
+  return i;
+}
+
+function jsonSniff(data: Uint8Array): boolean {
+  const s = trimJsonStart(data);
+  if (s >= data.length || data[s] !== 0x7B) return false;
+  if (contains(data, JSON_HINT)) return true;
+  const e = trimJsonEnd(data);
+  if (e <= s || data[e - 1] !== 0x7D) return false;
+  try { parseJsonObject(data); return true; } catch { return false; }
+}
+
+const BINARY_BINDINGS: readonly Binding[] = [
   { name: 'png', label: 'PNG', detect: d => startsWith(d, PNG_SIGNATURE), split: pngSplit, insert: pngInsert, hint: PNG_CHUNK },
   { name: 'jpeg', label: 'JPEG', detect: d => d[0] === 0xFF && d[1] === 0xD8 && d[2] === 0xFF, split: jpegSplit, insert: jpegInsert, hint: JPEG_ID },
+  { name: 'webp', label: 'WebP', detect: d => d.length >= 12 && startsWith(d, ascii('RIFF')) && startsWith(d, ascii('WEBP'), 8), split: webpSplit, insert: webpInsert, hint: WEBP_CHUNK },
+  { name: 'gif', label: 'GIF', detect: d => startsWith(d, ascii('GIF87a')) || startsWith(d, ascii('GIF89a')), split: gifSplit, insert: gifInsert, hint: GIF_APP_ID },
   { name: 'pdf', label: 'PDF', detect: d => startsWith(d, ascii('%PDF-')), split: pdfSplit, insert: pdfInsert, hint: ascii(PDF_BEGIN) },
-  { name: 'mp4', label: 'MP4', detect: d => startsWith(d, ascii('ftyp'), 4), split: mp4Split, insert: mp4Insert, hint: MP4_UUID },
+  { name: 'mov', label: 'MOV', detect: movDetect, split: movSplit, insert: movInsert, hint: MOV_UUID },
+  { name: 'mp4', label: 'MP4', detect: mp4Detect, split: mp4Split, insert: mp4Insert, hint: MP4_UUID },
+  { name: 'webm', label: 'WebM', detect: webmDetect, split: webmSplit, insert: webmInsert, hint: WEBM_PREFIX },
   { name: 'mp3', label: 'MP3', detect: mp3Detect, split: mp3Split, insert: mp3Insert, hint: MP3_OWNER },
+  { name: 'docx', label: 'DOCX', detect: d => ooxmlDetectKind(d) === 'docx', split: makeOoxmlSplit('docx'), insert: makeOoxmlInsert('docx'), hint: ZIP_BEGIN },
+  { name: 'xlsx', label: 'XLSX', detect: d => ooxmlDetectKind(d) === 'xlsx', split: makeOoxmlSplit('xlsx'), insert: makeOoxmlInsert('xlsx'), hint: ZIP_BEGIN },
+  { name: 'pptx', label: 'PPTX', detect: d => ooxmlDetectKind(d) === 'pptx', split: makeOoxmlSplit('pptx'), insert: makeOoxmlInsert('pptx'), hint: ZIP_BEGIN },
 ];
 
-export function detect(data: Uint8Array) {
-  return BINDINGS.find(b => b.detect(data));
+const HTML_BINDING: Binding = { name: 'html', label: 'HTML', detect: htmlSniff, split: htmlSplit, insert: htmlInsert, hint: HTML_HINT };
+const JS_BINDING: Binding = { name: 'js', label: 'JavaScript', detect: d => JS_BLOCK_RE.test(latin1(d)), split: jsSplit, insert: jsInsert, hint: JS_HINT };
+const CSS_BINDING: Binding = { name: 'css', label: 'CSS', detect: d => contains(d, CSS_HINT), split: cssSplit, insert: cssInsert, hint: CSS_HINT };
+const JSON_BINDING: Binding = { name: 'json', label: 'JSON', detect: jsonSniff, split: jsonSplit, insert: jsonInsert, hint: JSON_HINT };
+
+export const BINDINGS: readonly Binding[] = [...BINARY_BINDINGS, HTML_BINDING, JS_BINDING, CSS_BINDING, JSON_BINDING];
+
+const TEXT_BY_EXT: Record<string, Binding> = {
+  '.html': HTML_BINDING,
+  '.htm': HTML_BINDING,
+  '.js': JS_BINDING,
+  '.mjs': JS_BINDING,
+  '.cjs': JS_BINDING,
+  '.css': CSS_BINDING,
+  '.json': JSON_BINDING,
+};
+
+function extOf(filename: string): string {
+  const base = filename.slice(Math.max(filename.lastIndexOf('/'), filename.lastIndexOf('\\')) + 1);
+  const dot = base.lastIndexOf('.');
+  return dot > 0 ? base.slice(dot).toLowerCase() : '';
+}
+
+export function detect(data: Uint8Array, filename?: string): Binding | undefined {
+  // 1. Binary container formats always detect from bytes alone.
+  if (data.length >= 22 && startsWith(data, ZIP_LFH)) {
+    const kind = ooxmlDetectKind(data);
+    return kind ? BINARY_BINDINGS.find(b => b.name === kind) : undefined;
+  }
+  for (const b of BINARY_BINDINGS) {
+    if (b.name === 'docx' || b.name === 'xlsx' || b.name === 'pptx') continue;
+    if (b.detect(data)) return b;
+  }
+  // 2a. Cleanly terminated signed text formats detect from bytes alone (no filename needed).
+  if (endsWith(data, HTML_END) && contains(data, HTML_BEGIN)) return HTML_BINDING;
+  if (endsWith(data, JS_END) && contains(data, JS_BEGIN)) return JS_BINDING;
+  if (endsWith(data, CSS_END) && contains(data, CSS_BEGIN)) return CSS_BINDING;
+  const s = trimJsonStart(data), e = trimJsonEnd(data);
+  if (contains(data, JSON_HINT) && s < e && data[s] === 0x7B && data[e - 1] === 0x7D) return JSON_BINDING;
+  // 2b. Known text filename extension routes both unsigned signing and tampered signed files.
+  if (filename) {
+    const byExt = TEXT_BY_EXT[extOf(filename)];
+    if (byExt) return byExt;
+  }
+  // 2c. Tampered/misplaced signed text blocks still detect without a matching filename.
+  if (contains(data, HTML_HINT)) return HTML_BINDING;
+  if (JS_BLOCK_RE.test(latin1(data))) return JS_BINDING;
+  if (contains(data, CSS_HINT)) return CSS_BINDING;
+  if (contains(data, JSON_HINT) && s < data.length && data[s] === 0x7B) return JSON_BINDING;
+  // 3. Unsigned text without a filename: unambiguous HTML or JSON object sniffing only.
+  if (!filename) {
+    if (htmlSniff(data)) return HTML_BINDING;
+    if (jsonSniff(data)) return JSON_BINDING;
+  }
+  return undefined;
 }
 
 export function bindingLabel(name: string) {
@@ -320,8 +1178,8 @@ export function bindingLabel(name: string) {
 }
 
 /** Returns C and the embedded payload, or undefined if the file type is not supported. */
-export async function extract(data: Uint8Array): Promise<Extracted | undefined> {
-  const binding = detect(data);
+export async function extract(data: Uint8Array, filename?: string): Promise<Extracted | undefined> {
+  const binding = detect(data, filename);
   if (!binding) return undefined;
   let content: Uint8Array, payload: Uint8Array | undefined;
   try {
@@ -347,12 +1205,17 @@ export async function extract(data: Uint8Array): Promise<Extracted | undefined> 
   return { binding: binding.name, content, payload };
 }
 
-/** Like extract, but also confirms that C can be signed (for PDF, the strict structure profile). */
-export async function prepareForSigning(data: Uint8Array): Promise<Extracted | undefined> {
-  const found = await extract(data);
-  if (found?.binding === 'pdf' && !found.payload) {
+/** Like extract, but also confirms that C can be signed (validates structure profile). */
+export async function prepareForSigning(data: Uint8Array, filename?: string): Promise<Extracted | undefined> {
+  const found = await extract(data, filename);
+  if (!found || found.payload) return found;
+  if (found.binding === 'pdf') {
     pdfProfile(found.content);
     await pdfStructure(found.content);
+  } else {
+    // Validate that unsigned C passes the binding's structural profile before signing.
+    const spec = BINDINGS.find(b => b.name === found.binding);
+    if (spec) spec.insert(found.content, ascii('v=1\n'));
   }
   return found;
 }

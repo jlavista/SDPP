@@ -1,4 +1,7 @@
-"""Experimental embedded SDPP bindings for PNG, JPEG, PDF, MP4 and MP3.
+"""Experimental embedded SDPP bindings for 16 common file formats.
+
+Supported formats: PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3,
+DOCX, XLSX, PPTX, HTML, JavaScript, CSS and JSON.
 
 Each binding defines exactly one inert SDPP block. Its payload uses the
 detached sidecar framing (1 to 32 records, each terminated by LF). The
@@ -10,7 +13,9 @@ byte for byte, which rules out duplicate, misplaced or padded blocks.
 from __future__ import annotations
 
 import hashlib
+from pathlib import Path
 import re
+import struct
 import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -19,6 +24,20 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from .core import MAX_SIDECAR, FormatError, sign_line, split_sidecar
 from .pdf import ProfileError, check_profile
+from .text_formats import (
+    TextDuplicateKeyError,
+    TextFormatError,
+    check_css,
+    check_html,
+    check_js,
+    parse_json_object,
+    parse_json_string_array,
+)
+
+SUPPORTED_FORMATS = (
+    "PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3, "
+    "DOCX, XLSX, PPTX, HTML, JavaScript, CSS and JSON"
+)
 
 
 class EmbedError(FormatError):
@@ -141,6 +160,166 @@ def _jpeg_insert(content: bytes, payload: bytes) -> bytes:
     return content[:at] + segment + content[at:]
 
 
+# --- WebP (RIFF): final "SDPP" RIFF chunk -------------------------------------
+
+WEBP_CHUNK = b"SDPP"
+
+
+def _webp_chunks(data: bytes) -> list[tuple[bytes, int, int, int]]:
+    if len(data) < 12 or data[:4] != b"RIFF" or data[8:12] != b"WEBP":
+        raise UnsupportedContainer("Not a WebP file")
+    riff_size = int.from_bytes(data[4:8], "little")
+    if riff_size < 4 or 8 + riff_size != len(data):
+        raise UnsupportedContainer("Malformed WebP RIFF size")
+    pos, chunks = 12, []
+    while pos < len(data):
+        if pos + 8 > len(data):
+            raise UnsupportedContainer("Truncated WebP chunk")
+        fourcc = data[pos:pos + 4]
+        if any(b < 0x20 or b > 0x7E for b in fourcc):
+            raise UnsupportedContainer("Malformed WebP chunk FourCC")
+        length = int.from_bytes(data[pos + 4:pos + 8], "little")
+        pad = length & 1
+        end = pos + 8 + length + pad
+        if end > len(data):
+            raise UnsupportedContainer("Truncated WebP chunk payload")
+        if pad and data[pos + 8 + length] != 0:
+            raise UnsupportedContainer("Non-zero padding byte in WebP chunk")
+        chunks.append((fourcc, pos, end, length))
+        pos = end
+    if not chunks or chunks[0][0] not in (b"VP8 ", b"VP8L", b"VP8X"):
+        raise UnsupportedContainer("WebP must start with a VP8, VP8L or VP8X chunk")
+    return chunks
+
+
+def _webp_split(data: bytes) -> tuple[bytes, bytes | None]:
+    found = [c for c in _webp_chunks(data) if c[0] == WEBP_CHUNK]
+    if not found:
+        return data, None
+    if len(found) > 1:
+        raise EmbedError("Multiple SDPP chunks in WebP")
+    _, start, end, length = found[0]
+    new_size = int.from_bytes(data[4:8], "little") - (end - start)
+    content = b"RIFF" + new_size.to_bytes(4, "little") + data[8:start] + data[end:]
+    return content, data[start + 8:start + 8 + length]
+
+
+def _webp_insert(content: bytes, payload: bytes) -> bytes:
+    if any(c[0] == WEBP_CHUNK for c in _webp_chunks(content)):
+        raise UnsupportedContainer("WebP already contains an SDPP chunk")
+    pad = b"\x00" if len(payload) & 1 else b""
+    chunk = WEBP_CHUNK + len(payload).to_bytes(4, "little") + payload + pad
+    new_size = int.from_bytes(content[4:8], "little") + len(chunk)
+    if new_size > 0xFFFFFFFF:
+        raise UnsupportedContainer("WebP file exceeds 4 GiB RIFF limit")
+    return b"RIFF" + new_size.to_bytes(4, "little") + content[8:] + chunk
+
+
+# --- GIF (87a/89a): Application Extension "SDPP    1.0" before 0x3B trailer ---
+
+GIF_APP_ID = b"SDPP    1.0"
+
+
+def _gif_skip_subblocks(data: bytes, pos: int) -> int:
+    while True:
+        if pos >= len(data):
+            raise UnsupportedContainer("Truncated GIF sub-block")
+        size = data[pos]
+        pos += 1
+        if size == 0:
+            return pos
+        if pos + size > len(data):
+            raise UnsupportedContainer("Truncated GIF sub-block data")
+        pos += size
+
+
+def _gif_blocks(data: bytes) -> tuple[int, list[tuple[str, int, int, bytes | None]]]:
+    if len(data) < 14 or data[:6] not in (b"GIF87a", b"GIF89a"):
+        raise UnsupportedContainer("Not a GIF file")
+    pos = 13
+    packed = data[10]
+    if packed & 0x80:
+        pos += 3 * (1 << ((packed & 0x07) + 1))
+        if pos > len(data):
+            raise UnsupportedContainer("Truncated GIF global color table")
+    blocks: list[tuple[str, int, int, bytes | None]] = []
+    has_image = False
+    while pos < len(data):
+        intro = data[pos]
+        if intro == 0x3B:
+            if pos + 1 != len(data):
+                raise UnsupportedContainer("Trailing bytes after GIF trailer")
+            if not has_image:
+                raise UnsupportedContainer("GIF contains no image descriptor")
+            return pos, blocks
+        if intro == 0x2C:
+            if pos + 10 > len(data):
+                raise UnsupportedContainer("Truncated GIF image descriptor")
+            p = pos + 10
+            lct_packed = data[pos + 9]
+            if lct_packed & 0x80:
+                p += 3 * (1 << ((lct_packed & 0x07) + 1))
+            if p + 1 > len(data):
+                raise UnsupportedContainer("Truncated GIF image data")
+            p = _gif_skip_subblocks(data, p + 1)
+            has_image = True
+            blocks.append(("img", pos, p, None))
+            pos = p
+        elif intro == 0x21:
+            if pos + 3 > len(data):
+                raise UnsupportedContainer("Truncated GIF extension")
+            label = data[pos + 1]
+            p = pos + 2
+            if label == 0xFF and data[p] == 11 and p + 12 <= len(data) and data[p + 1:p + 12] == GIF_APP_ID:
+                q = p + 12
+                parts: list[bytes] = []
+                while True:
+                    if q >= len(data):
+                        raise EmbedError("Truncated SDPP application extension in GIF")
+                    sz = data[q]
+                    q += 1
+                    if sz == 0:
+                        break
+                    if q + sz > len(data):
+                        raise EmbedError("Truncated SDPP application extension in GIF")
+                    parts.append(data[q:q + sz])
+                    q += sz
+                blocks.append(("sdpp", pos, q, b"".join(parts)))
+                pos = q
+            else:
+                p = _gif_skip_subblocks(data, p)
+                blocks.append(("ext", pos, p, None))
+                pos = p
+        else:
+            raise UnsupportedContainer(f"Unexpected GIF block introducer 0x{intro:02x}")
+    raise UnsupportedContainer("Missing GIF trailer")
+
+
+def _gif_split(data: bytes) -> tuple[bytes, bytes | None]:
+    _, blocks = _gif_blocks(data)
+    found = [b for b in blocks if b[0] == "sdpp"]
+    if not found:
+        return data, None
+    if len(found) > 1:
+        raise EmbedError("Multiple SDPP extensions in GIF")
+    _, start, end, payload = found[0]
+    return data[:start] + data[end:], payload
+
+
+def _gif_insert(content: bytes, payload: bytes) -> bytes:
+    trailer, blocks = _gif_blocks(content)
+    if any(b[0] == "sdpp" for b in blocks):
+        raise UnsupportedContainer("GIF already contains an SDPP extension")
+    sub = bytearray()
+    for i in range(0, len(payload), 255):
+        chunk = payload[i:i + 255]
+        sub.append(len(chunk))
+        sub += chunk
+    sub.append(0)
+    ext = b"\x21\xff\x0b" + GIF_APP_ID + bytes(sub)
+    return content[:trailer] + ext + content[trailer:]
+
+
 # --- PDF: comment block directly before the final startxref ------------------
 
 PDF_BEGIN = b"%SDPP-BEGIN\n"
@@ -201,36 +380,98 @@ def _pdf_insert(content: bytes, payload: bytes) -> bytes:
     return content[:at] + block + content[at:]
 
 
-# --- MP4 (ISO BMFF): final top-level "uuid" box -------------------------------
+# --- MOV (QuickTime) and MP4 (ISO BMFF): final top-level "uuid" box ----------
 
+# uuid5(NAMESPACE_URL, "https://sdpp.net/bindings/mov")
+MOV_UUID = bytes.fromhex("7948f0df1b7654498c0efcd2c295a890")
 # uuid5(NAMESPACE_URL, "https://sdpp.net/bindings/mp4")
 MP4_UUID = bytes.fromhex("79ea1f0546b75b3dbf656fa42ebc3daf")
+MOV_LEGACY_ATOMS = frozenset((b"wide", b"moov", b"mdat", b"free", b"skip", b"pnot"))
 
 
-def _mp4_boxes(data: bytes) -> list[tuple[bytes, int, int, int]]:
+def _iso_boxes(data: bytes, label: str) -> list[tuple[bytes, int, int, int]]:
     pos, boxes = 0, []
     while pos < len(data):
         if pos + 8 > len(data):
-            raise UnsupportedContainer("Truncated MP4 box")
+            raise UnsupportedContainer(f"Truncated {label} box")
         size, kind, header = int.from_bytes(data[pos:pos + 4], "big"), data[pos + 4:pos + 8], 8
         if size == 1:
             if pos + 16 > len(data):
-                raise UnsupportedContainer("Truncated MP4 box")
+                raise UnsupportedContainer(f"Truncated {label} box")
             size, header = int.from_bytes(data[pos + 8:pos + 16], "big"), 16
         elif size == 0:
-            raise UnsupportedContainer("MP4 boxes that extend to the end of the file are not supported")
+            raise UnsupportedContainer(f"{label} boxes that extend to the end of the file are not supported")
         if size < header or pos + size > len(data):
-            raise UnsupportedContainer("Malformed MP4 box size")
+            raise UnsupportedContainer(f"Malformed {label} box size")
         boxes.append((kind, pos, pos + size, header))
         pos += size
+    return boxes
+
+
+def _mov_boxes(data: bytes) -> list[tuple[bytes, int, int, int]]:
+    boxes = _iso_boxes(data, "MOV")
+    if not boxes:
+        raise UnsupportedContainer("Empty MOV file")
+    first = boxes[0][0]
+    if first == b"ftyp":
+        if len(data) < 12 or data[8:12] != b"qt  ":
+            raise UnsupportedContainer("MOV ftyp box must declare major brand 'qt  '")
+    elif first in MOV_LEGACY_ATOMS:
+        if not any(b[0] == b"moov" for b in boxes):
+            raise UnsupportedContainer("MOV without ftyp must contain a moov atom")
+    else:
+        raise UnsupportedContainer("Not a QuickTime MOV file")
+    return boxes
+
+
+def _mov_detect(data: bytes) -> bool:
+    if len(data) >= 12 and data[4:8] == b"ftyp" and data[8:12] == b"qt  ":
+        return True
+    if len(data) >= 8 and data[4:8] in MOV_LEGACY_ATOMS:
+        try:
+            _mov_boxes(data)
+            return True
+        except UnsupportedContainer:
+            return MOV_UUID in data
+    return False
+
+
+def _is_uuid_block(data: bytes, box: tuple[bytes, int, int, int], target: bytes) -> bool:
+    kind, start, end, header = box
+    return kind == b"uuid" and end - start >= header + 16 and data[start + header:start + header + 16] == target
+
+
+def _mov_split(data: bytes) -> tuple[bytes, bytes | None]:
+    found = [b for b in _mov_boxes(data) if _is_uuid_block(data, b, MOV_UUID)]
+    if not found:
+        return data, None
+    if len(found) > 1:
+        raise EmbedError("Multiple SDPP boxes in MOV")
+    _, start, end, header = found[0]
+    return data[:start] + data[end:], data[start + header + 16:end]
+
+
+def _mov_insert(content: bytes, payload: bytes) -> bytes:
+    if any(_is_uuid_block(content, b, MOV_UUID) for b in _mov_boxes(content)):
+        raise UnsupportedContainer("MOV already contains an SDPP box")
+    return content + (24 + len(payload)).to_bytes(4, "big") + b"uuid" + MOV_UUID + payload
+
+
+def _mp4_detect(data: bytes) -> bool:
+    return data[4:8] == b"ftyp" and data[8:12] != b"qt  "
+
+
+def _mp4_boxes(data: bytes) -> list[tuple[bytes, int, int, int]]:
+    boxes = _iso_boxes(data, "MP4")
     if not boxes or boxes[0][0] != b"ftyp":
         raise UnsupportedContainer("MP4 must start with an ftyp box")
+    if len(data) >= 12 and data[8:12] == b"qt  ":
+        raise UnsupportedContainer("QuickTime MOV files use the mov binding, not mp4")
     return boxes
 
 
 def _is_mp4_block(data: bytes, box: tuple[bytes, int, int, int]) -> bool:
-    kind, start, end, header = box
-    return kind == b"uuid" and end - start >= header + 16 and data[start + header:start + header + 16] == MP4_UUID
+    return _is_uuid_block(data, box, MP4_UUID)
 
 
 def _mp4_split(data: bytes) -> tuple[bytes, bytes | None]:
@@ -247,6 +488,166 @@ def _mp4_insert(content: bytes, payload: bytes) -> bytes:
     if any(_is_mp4_block(content, b) for b in _mp4_boxes(content)):
         raise UnsupportedContainer("MP4 already contains an SDPP box")
     return content + (24 + len(payload)).to_bytes(4, "big") + b"uuid" + MP4_UUID + payload
+
+
+# --- WebM (EBML/Matroska): final Void element (0xEC) with "SDPP\0" prefix ----
+
+EBML_HEADER_ID = b"\x1a\x45\xdf\xa3"
+EBML_DOCTYPE_ID = b"\x42\x82"
+EBML_SEGMENT_ID = b"\x18\x53\x80\x67"
+EBML_VOID_ID = b"\xec"
+WEBM_PREFIX = b"SDPP\0"
+
+
+def _ebml_read_id(data: bytes, pos: int) -> tuple[bytes, int]:
+    if pos >= len(data) or data[pos] == 0:
+        raise UnsupportedContainer("Malformed EBML element ID")
+    b0 = data[pos]
+    width, mask = 1, 0x80
+    while width <= 4 and (b0 & mask) == 0:
+        width += 1
+        mask >>= 1
+    if width > 4 or pos + width > len(data):
+        raise UnsupportedContainer("Malformed EBML element ID")
+    return data[pos:pos + width], pos + width
+
+
+def _ebml_read_size(data: bytes, pos: int) -> tuple[int | None, int]:
+    if pos >= len(data) or data[pos] == 0:
+        raise UnsupportedContainer("Malformed EBML VINT size")
+    b0 = data[pos]
+    width, mask = 1, 0x80
+    while width <= 8 and (b0 & mask) == 0:
+        width += 1
+        mask >>= 1
+    if width > 8 or pos + width > len(data):
+        raise UnsupportedContainer("Truncated EBML VINT size")
+    val = b0 & (mask - 1)
+    for i in range(1, width):
+        val = (val << 8) | data[pos + i]
+    if val == (1 << (7 * width)) - 1:
+        return None, pos + width
+    return val, pos + width
+
+
+def _ebml_encode_size(val: int) -> bytes:
+    for width in range(1, 9):
+        if val <= (1 << (7 * width)) - 2:
+            raw = bytearray(val.to_bytes(width, "big"))
+            raw[0] |= 1 << (8 - width)
+            return bytes(raw)
+    raise UnsupportedContainer("EBML element size overflow")
+
+
+def _ebml_header_doctype(data: bytes) -> tuple[bytes | None, int]:
+    if not data.startswith(EBML_HEADER_ID):
+        raise UnsupportedContainer("Not an EBML file")
+    size, start = _ebml_read_size(data, 4)
+    if size is None or size > 65536 or start + size > len(data):
+        raise UnsupportedContainer("Malformed EBML header size")
+    end = start + size
+    pos = start
+    doctype: bytes | None = None
+    while pos < end:
+        eid, after_id = _ebml_read_id(data, pos)
+        esize, estart = _ebml_read_size(data, after_id)
+        if esize is None or estart + esize > end:
+            raise UnsupportedContainer("Malformed element in EBML header")
+        if eid == EBML_DOCTYPE_ID:
+            doctype = data[estart:estart + esize].rstrip(b"\x00")
+        pos = estart + esize
+    return doctype, end
+
+
+def _webm_detect(data: bytes) -> bool:
+    if not data.startswith(EBML_HEADER_ID):
+        return False
+    try:
+        doctype, _ = _ebml_header_doctype(data)
+        return doctype == b"webm"
+    except UnsupportedContainer:
+        return WEBM_PREFIX in data and b"webm" in data[:128]
+
+
+def _webm_blocks(data: bytes) -> list[tuple[int, int, bytes]]:
+    doctype, pos = _ebml_header_doctype(data)
+    if doctype != b"webm":
+        raise UnsupportedContainer("EBML DocType must be 'webm'")
+    blocks: list[tuple[int, int, bytes]] = []
+    has_segment = False
+    while pos < len(data):
+        elem_start = pos
+        eid, after_id = _ebml_read_id(data, pos)
+        size, body_start = _ebml_read_size(data, after_id)
+        if eid == EBML_SEGMENT_ID:
+            has_segment = True
+            if size is None:
+                cpos = body_start
+                while cpos < len(data):
+                    cid, cafter = _ebml_read_id(data, cpos)
+                    csize, cbody = _ebml_read_size(data, cafter)
+                    if csize is None:
+                        raise UnsupportedContainer(
+                            "WebM files with unknown-size elements inside an unknown-size Segment are not supported"
+                        )
+                    cend = cbody + csize
+                    if cend > len(data):
+                        raise UnsupportedContainer("Truncated WebM Segment child element")
+                    if cid == EBML_VOID_ID and data[cbody:cbody + len(WEBM_PREFIX)] == WEBM_PREFIX:
+                        blocks.append((cpos, cend, data[cbody + len(WEBM_PREFIX):cend]))
+                    cpos = cend
+                pos = cpos
+            else:
+                end = body_start + size
+                if end > len(data):
+                    raise UnsupportedContainer("Truncated WebM Segment")
+                # Also scan finite direct children to catch any misplaced SDPP Void inside the Segment.
+                cpos = body_start
+                while cpos < end:
+                    try:
+                        cid, cafter = _ebml_read_id(data, cpos)
+                        csize, cbody = _ebml_read_size(data, cafter)
+                    except UnsupportedContainer:
+                        break
+                    if csize is None or cbody + csize > end:
+                        break
+                    if cid == EBML_VOID_ID and data[cbody:cbody + len(WEBM_PREFIX)] == WEBM_PREFIX:
+                        raise EmbedError("SDPP element must be a top-level trailing Void after a finite WebM Segment")
+                    cpos = cbody + csize
+                pos = end
+        elif eid == EBML_VOID_ID:
+            if size is None or body_start + size > len(data):
+                raise UnsupportedContainer("Malformed WebM Void element")
+            end = body_start + size
+            if data[body_start:body_start + len(WEBM_PREFIX)] == WEBM_PREFIX:
+                blocks.append((elem_start, end, data[body_start + len(WEBM_PREFIX):end]))
+            pos = end
+        elif eid == EBML_HEADER_ID:
+            if size is None or body_start + size > len(data):
+                raise UnsupportedContainer("Malformed WebM EBML header")
+            pos = body_start + size
+        else:
+            raise UnsupportedContainer("Unexpected top-level EBML element in WebM")
+    if not has_segment:
+        raise UnsupportedContainer("WebM file must contain a Segment element")
+    return blocks
+
+
+def _webm_split(data: bytes) -> tuple[bytes, bytes | None]:
+    found = _webm_blocks(data)
+    if not found:
+        return data, None
+    if len(found) > 1:
+        raise EmbedError("Multiple SDPP elements in WebM")
+    start, end, payload = found[0]
+    return data[:start] + data[end:], payload
+
+
+def _webm_insert(content: bytes, payload: bytes) -> bytes:
+    if _webm_blocks(content):
+        raise UnsupportedContainer("WebM already contains an SDPP element")
+    body = WEBM_PREFIX + payload
+    return content + EBML_VOID_ID + _ebml_encode_size(len(body)) + body
 
 
 # --- MP3: ID3v2.4 tag holding one PRIV frame, after any leading ID3v2 tags ----
@@ -272,7 +673,10 @@ def _unsynchsafe(raw: bytes) -> int:
 
 
 def _mp3_detect(data: bytes) -> bool:
-    return data.startswith(b"ID3") or (len(data) > 1 and data[0] == 0xFF and data[1] & 0xE0 == 0xE0)
+    return (
+        (len(data) >= 6 and data[:3] == b"ID3" and data[3] in (2, 3, 4) and data[4] == 0)
+        or (len(data) > 1 and data[0] == 0xFF and data[1] & 0xE0 == 0xE0)
+    )
 
 
 def _mp3_tags(data: bytes) -> list[tuple[int, int, bytes | None]]:
@@ -321,6 +725,359 @@ def _mp3_insert(content: bytes, payload: bytes) -> bytes:
     return content[:at] + MP3_HEADER + _synchsafe(len(frame)) + frame + content[at:]
 
 
+# --- OOXML (DOCX, XLSX, PPTX): ZIP EOCD archive comment ----------------------
+
+ZIP_LFH = b"PK\x03\x04"
+ZIP_DD = b"PK\x07\x08"
+ZIP_CDH = b"PK\x01\x02"
+ZIP_EOCD = b"PK\x05\x06"
+ZIP_ZIP64_LOC = b"PK\x06\x07"
+ZIP_BEGIN = b"SDPP-BEGIN\n"
+ZIP_END = b"SDPP-END\n"
+OOXML_PARTS = (
+    ("docx", "word/document.xml"),
+    ("xlsx", "xl/workbook.xml"),
+    ("pptx", "ppt/presentation.xml"),
+)
+
+
+def _zip_extra_has_zip64(extra: bytes) -> bool:
+    pos = 0
+    while pos + 4 <= len(extra):
+        hid, size = struct.unpack_from("<HH", extra, pos)
+        if hid == 0x0001:
+            return True
+        pos += 4 + size
+    return False
+
+
+def _ooxml_parse(data: bytes, expected: str | None = None) -> tuple[str, int, bytes]:
+    """Strictly walk an OOXML ZIP archive from byte 0 to EOCD with zero gaps or overlays."""
+    n = len(data)
+    if n < 22 or data[:4] != ZIP_LFH:
+        raise UnsupportedContainer("Not an OOXML ZIP archive")
+    min_eocd = max(0, n - 22 - 0xFFFF)
+    eocd_pos = -1
+    pos = n - 22
+    while pos >= min_eocd:
+        idx = data.rfind(ZIP_EOCD, min_eocd, pos + 4)
+        if idx < 0:
+            break
+        disk, cd_disk, n_disk, n_tot, cd_size, cd_off, com_len = struct.unpack_from("<HHHHIIH", data, idx + 4)
+        if idx + 22 + com_len == n and (cd_off + cd_size == idx or cd_off == 0xFFFFFFFF):
+            eocd_pos = idx
+            break
+        pos = idx - 1
+    if eocd_pos < 0:
+        raise UnsupportedContainer("Malformed or trailing data around ZIP end-of-central-directory")
+    disk, cd_disk, n_disk, n_tot, cd_size, cd_off, com_len = struct.unpack_from("<HHHHIIH", data, eocd_pos + 4)
+    if (eocd_pos >= 20 and data[eocd_pos - 20:eocd_pos - 16] == ZIP_ZIP64_LOC) or (
+        0xFFFF in (disk, cd_disk, n_disk, n_tot) or 0xFFFFFFFF in (cd_size, cd_off)
+    ):
+        raise UnsupportedContainer("ZIP64 OOXML archives are not supported")
+    if disk != 0 or cd_disk != 0 or n_disk != n_tot or n_tot == 0:
+        raise UnsupportedContainer("Multi-disk or empty OOXML archives are not supported")
+    if cd_off + cd_size != eocd_pos:
+        raise UnsupportedContainer("Malformed OOXML central directory bounds")
+
+    entries: list[tuple[int, int, int, int, int, int, bytes, str]] = []
+    names: set[str] = set()
+    cpos = cd_off
+    for _ in range(n_tot):
+        if cpos + 46 > eocd_pos or data[cpos:cpos + 4] != ZIP_CDH:
+            raise UnsupportedContainer("Malformed OOXML central directory header")
+        flags, method, crc, comp, uncomp, nlen, elen, clen, lfh_off = struct.unpack_from(
+            "<HH4xIIIHHH8xI", data, cpos + 8
+        )
+        end = cpos + 46 + nlen + elen + clen
+        if end > eocd_pos:
+            raise UnsupportedContainer("Truncated OOXML central directory entry")
+        if (flags & 0x0001) or (flags & 0x0040) or method == 99:
+            raise UnsupportedContainer("Encrypted OOXML files are not supported")
+        extra = data[cpos + 46 + nlen:cpos + 46 + nlen + elen]
+        if 0xFFFFFFFF in (comp, uncomp, lfh_off) or _zip_extra_has_zip64(extra):
+            raise UnsupportedContainer("ZIP64 OOXML entries are not supported")
+        name_bytes = data[cpos + 46:cpos + 46 + nlen]
+        if not name_bytes or b"\x00" in name_bytes:
+            raise UnsupportedContainer("Invalid OOXML entry name")
+        try:
+            name = name_bytes.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise UnsupportedContainer("Non-UTF-8 OOXML entry name") from exc
+        if name in names or name.startswith(("/", "\\")) or ".." in name.replace("\\", "/").split("/"):
+            raise UnsupportedContainer("Unsafe or duplicate OOXML entry name")
+        if name.lower() == "_xmlsignatures" or name.lower().startswith("_xmlsignatures/"):
+            raise UnsupportedContainer("OOXML files with existing digital signatures are not supported")
+        names.add(name)
+        entries.append((lfh_off, flags, method, crc, comp, uncomp, name_bytes, name))
+        cpos = end
+    if cpos != eocd_pos:
+        raise UnsupportedContainer("Unexpected gap between OOXML central directory and EOCD")
+
+    entries.sort(key=lambda e: e[0])
+    lpos = 0
+    for lfh_off, flags, method, crc, comp, uncomp, name_bytes, _ in entries:
+        if lfh_off != lpos:
+            raise UnsupportedContainer("Unreferenced gap or overlap between OOXML entries")
+        if lpos + 30 > cd_off or data[lpos:lpos + 4] != ZIP_LFH:
+            raise UnsupportedContainer("Malformed OOXML local file header")
+        lflags, lmethod, lcrc, lcomp, luncomp, lnlen, lelen = struct.unpack_from("<HH4xIIIHH", data, lpos + 6)
+        hdr_end = lpos + 30 + lnlen + lelen
+        if hdr_end > cd_off:
+            raise UnsupportedContainer("Truncated OOXML local file header")
+        if lmethod != method or data[lpos + 30:lpos + 30 + lnlen] != name_bytes:
+            raise UnsupportedContainer("OOXML local header does not match central directory")
+        lextra = data[lpos + 30 + lnlen:hdr_end]
+        if 0xFFFFFFFF in (lcomp, luncomp) or _zip_extra_has_zip64(lextra):
+            raise UnsupportedContainer("ZIP64 OOXML local header is not supported")
+        lpos = hdr_end + comp
+        if lpos > cd_off:
+            raise UnsupportedContainer("OOXML entry data overflows central directory")
+        if (flags & 0x0008) or (lflags & 0x0008):
+            if (lpos + 16 <= cd_off and data[lpos:lpos + 4] == ZIP_DD
+                    and struct.unpack_from("<III", data, lpos + 4) == (crc, comp, uncomp)):
+                lpos += 16
+            elif lpos + 12 <= cd_off and struct.unpack_from("<III", data, lpos) == (crc, comp, uncomp):
+                lpos += 12
+            else:
+                raise UnsupportedContainer("Malformed OOXML data descriptor")
+        elif (lcrc, lcomp, luncomp) != (crc, comp, uncomp):
+            raise UnsupportedContainer("OOXML local header size/CRC mismatch")
+    if lpos != cd_off:
+        raise UnsupportedContainer("Unreferenced bytes between OOXML entries and central directory")
+
+    if "[Content_Types].xml" not in names:
+        raise UnsupportedContainer("ZIP archive is not an OOXML document")
+    matched = [kind for kind, part in OOXML_PARTS if part in names]
+    if len(matched) != 1:
+        raise UnsupportedContainer("ZIP archive does not uniquely identify DOCX, XLSX or PPTX")
+    kind = matched[0]
+    if expected is not None and kind != expected:
+        raise UnsupportedContainer(f"Expected {expected.upper()} archive, found {kind.upper()}")
+    return kind, eocd_pos, data[eocd_pos + 22:]
+
+
+def _ooxml_detect_kind(data: bytes) -> str | None:
+    if len(data) < 22 or data[:4] != ZIP_LFH:
+        return None
+    try:
+        kind, _, _ = _ooxml_parse(data)
+        return kind
+    except UnsupportedContainer:
+        if ZIP_BEGIN in data and b"[Content_Types].xml" in data:
+            matched = [kind for kind, part in OOXML_PARTS if part.encode("ascii") in data]
+            if len(matched) == 1:
+                return matched[0]
+        return None
+
+
+def _make_ooxml_split(kind: str) -> Callable[[bytes], tuple[bytes, bytes | None]]:
+    def _split(data: bytes) -> tuple[bytes, bytes | None]:
+        _, eocd_pos, comment = _ooxml_parse(data, kind)
+        if not comment.endswith(ZIP_END):
+            if ZIP_BEGIN in comment:
+                raise EmbedError(f"SDPP block is not at the end of the {kind.upper()} ZIP comment")
+            return data, None
+        begin = comment.rfind(ZIP_BEGIN)
+        if begin < 0:
+            raise EmbedError(f"Malformed SDPP block framing in {kind.upper()} ZIP comment")
+        orig_comment = comment[:begin]
+        if ZIP_BEGIN in orig_comment or ZIP_END in orig_comment:
+            raise EmbedError(f"Multiple SDPP blocks in {kind.upper()} ZIP comment")
+        payload = comment[begin + len(ZIP_BEGIN):-len(ZIP_END)]
+        content = data[:eocd_pos + 20] + len(orig_comment).to_bytes(2, "little") + orig_comment
+        return content, payload
+    return _split
+
+
+def _make_ooxml_insert(kind: str) -> Callable[[bytes, bytes], bytes]:
+    def _insert(content: bytes, payload: bytes) -> bytes:
+        _, eocd_pos, comment = _ooxml_parse(content, kind)
+        if ZIP_BEGIN in comment or ZIP_END in comment:
+            raise UnsupportedContainer(f"{kind.upper()} already contains an SDPP block")
+        if not payload.endswith(b"\n") or ZIP_BEGIN in payload or ZIP_END in payload:
+            raise UnsupportedContainer("Invalid SDPP payload for OOXML ZIP comment")
+        new_comment = comment + ZIP_BEGIN + payload + ZIP_END
+        if len(new_comment) > 0xFFFF:
+            raise UnsupportedContainer(f"{kind.upper()} ZIP comment exceeds 65535 bytes")
+        return content[:eocd_pos + 20] + len(new_comment).to_bytes(2, "little") + new_comment
+    return _insert
+
+
+# --- HTML: trailing comment block after </html> ------------------------------
+
+HTML_BEGIN = b"\n<!--SDPP-BEGIN\n"
+HTML_HINT = b"<!--SDPP-BEGIN\n"
+HTML_END = b"SDPP-END-->\n"
+
+
+def _html_split(data: bytes) -> tuple[bytes, bytes | None]:
+    if not data.endswith(HTML_END):
+        if HTML_HINT in data:
+            raise EmbedError("SDPP block is not at the end of the HTML file")
+        return data, None
+    begin = data.rfind(HTML_BEGIN)
+    if begin < 0:
+        raise EmbedError("Malformed SDPP block framing in HTML")
+    content = data[:begin]
+    if HTML_HINT in content:
+        raise EmbedError("Multiple SDPP blocks in HTML")
+    payload = data[begin + len(HTML_BEGIN):-len(HTML_END)]
+    return content, payload
+
+
+def _html_insert(content: bytes, payload: bytes) -> bytes:
+    if HTML_HINT in content:
+        raise UnsupportedContainer("HTML already contains an SDPP block")
+    try:
+        check_html(content)
+    except TextFormatError as exc:
+        raise UnsupportedContainer(str(exc)) from exc
+    if not payload.endswith(b"\n") or b"-->" in payload or b"--!>" in payload or b"<!--" in payload:
+        raise UnsupportedContainer("Invalid SDPP payload for HTML comment")
+    return content + HTML_BEGIN + payload + HTML_END
+
+
+# --- JavaScript: trailing line-comment block ----------------------------------
+
+JS_BEGIN = b"\n//SDPP-BEGIN\n"
+JS_HINT = b"//SDPP-BEGIN\n"
+JS_LINE = b"//SDPP "
+JS_END = b"//SDPP-END\n"
+JS_BLOCK_RE = re.compile(rb"(?:^|[\r\n])//SDPP-BEGIN\n")
+
+
+def _js_split(data: bytes) -> tuple[bytes, bytes | None]:
+    if not data.endswith(JS_END):
+        if JS_BLOCK_RE.search(data):
+            raise EmbedError("SDPP block is not at the end of the JavaScript file")
+        return data, None
+    begin = data.rfind(JS_BEGIN)
+    if begin < 0:
+        raise EmbedError("Malformed SDPP block framing in JavaScript")
+    content = data[:begin]
+    if JS_BLOCK_RE.search(content):
+        raise EmbedError("Multiple SDPP blocks in JavaScript")
+    body = data[begin + len(JS_BEGIN):-len(JS_END)]
+    lines = body.split(b"\n")
+    if not body or lines.pop() != b"" or not all(line.startswith(JS_LINE) for line in lines):
+        raise EmbedError("Malformed SDPP block framing in JavaScript")
+    payload = b"".join(line[len(JS_LINE):] + b"\n" for line in lines)
+    return content, payload
+
+
+def _js_insert(content: bytes, payload: bytes) -> bytes:
+    if JS_BLOCK_RE.search(content):
+        raise UnsupportedContainer("JavaScript already contains an SDPP block")
+    try:
+        check_js(content)
+    except TextFormatError as exc:
+        raise UnsupportedContainer(str(exc)) from exc
+    if not payload.endswith(b"\n"):
+        raise UnsupportedContainer("Payload must end with LF")
+    lines = payload[:-1].split(b"\n")
+    block = JS_BEGIN + b"".join(JS_LINE + line + b"\n" for line in lines) + JS_END
+    return content + block
+
+
+# --- CSS: trailing block comment ----------------------------------------------
+
+CSS_BEGIN = b"\n/*SDPP-BEGIN\n"
+CSS_HINT = b"/*SDPP-BEGIN\n"
+CSS_END = b"SDPP-END*/\n"
+
+
+def _css_split(data: bytes) -> tuple[bytes, bytes | None]:
+    if not data.endswith(CSS_END):
+        if CSS_HINT in data:
+            raise EmbedError("SDPP block is not at the end of the CSS file")
+        return data, None
+    begin = data.rfind(CSS_BEGIN)
+    if begin < 0:
+        raise EmbedError("Malformed SDPP block framing in CSS")
+    content = data[:begin]
+    if CSS_HINT in content:
+        raise EmbedError("Multiple SDPP blocks in CSS")
+    payload = data[begin + len(CSS_BEGIN):-len(CSS_END)]
+    return content, payload
+
+
+def _css_insert(content: bytes, payload: bytes) -> bytes:
+    if CSS_HINT in content:
+        raise UnsupportedContainer("CSS already contains an SDPP block")
+    try:
+        check_css(content)
+    except TextFormatError as exc:
+        raise UnsupportedContainer(str(exc)) from exc
+    if not payload.endswith(b"\n") or b"*/" in payload or b"/*" in payload:
+        raise UnsupportedContainer("Invalid SDPP payload for CSS comment")
+    return content + CSS_BEGIN + payload + CSS_END
+
+
+# --- JSON (RFC 8259): final top-level "$sdpp" array property ------------------
+
+JSON_KEY = "$sdpp"
+JSON_HINT = b'"$sdpp":['
+
+
+def _json_split(data: bytes) -> tuple[bytes, bytes | None]:
+    try:
+        layout = parse_json_object(data)
+    except TextDuplicateKeyError as exc:
+        if exc.key == JSON_KEY:
+            raise EmbedError('Multiple "$sdpp" keys in JSON') from exc
+        raise UnsupportedContainer(str(exc)) from exc
+    except TextFormatError as exc:
+        raise UnsupportedContainer(str(exc)) from exc
+
+    idx = next((i for i, m in enumerate(layout.members) if m.key == JSON_KEY), None)
+    if idx is None:
+        return data, None
+    if idx != len(layout.members) - 1:
+        raise EmbedError('"$sdpp" member must be the final top-level property')
+    member = layout.members[idx]
+    try:
+        items = parse_json_string_array(data, member.val_start, member.val_end)
+    except TextFormatError as exc:
+        raise EmbedError(str(exc)) from exc
+    if not items:
+        raise EmbedError('"$sdpp" array must not be empty')
+    parts: list[bytes] = []
+    for item in items:
+        try:
+            raw = item.encode("ascii")
+        except UnicodeEncodeError as exc:
+            raise EmbedError('"$sdpp" records must be ASCII') from exc
+        if any(b < 0x20 or b > 0x7E or b in (0x22, 0x5C) for b in raw):
+            raise EmbedError('Malformed character in JSON "$sdpp" record')
+        parts.append(raw + b"\n")
+    slice_start = layout.members[-2].val_end if len(layout.members) > 1 else member.key_start
+    content = data[:slice_start] + data[member.val_end:]
+    return content, b"".join(parts)
+
+
+def _json_insert(content: bytes, payload: bytes) -> bytes:
+    try:
+        layout = parse_json_object(content)
+    except TextFormatError as exc:
+        raise UnsupportedContainer(str(exc)) from exc
+    if any(m.key == JSON_KEY for m in layout.members):
+        raise UnsupportedContainer('JSON already contains a "$sdpp" property')
+    if not payload.endswith(b"\n"):
+        raise UnsupportedContainer("Payload must end with LF")
+    lines = payload[:-1].split(b"\n")
+    if not lines or any(not line or any(b < 0x20 or b > 0x7E or b in (0x22, 0x5C) for b in line) for line in lines):
+        raise UnsupportedContainer("Invalid SDPP payload for JSON")
+    arr = b"[" + b",".join(b'"' + line + b'"' for line in lines) + b"]"
+    if layout.members:
+        at = layout.members[-1].val_end
+        block = b',"$sdpp":' + arr
+    else:
+        at = layout.close_brace
+        block = b'"$sdpp":' + arr
+    return content[:at] + block + content[at:]
+
+
 # --- Dispatch ------------------------------------------------------------------
 
 @dataclass(frozen=True)
@@ -332,22 +1089,114 @@ class _Binding:
     hint: bytes
 
 
-BINDINGS = (
+def _html_sniff(data: bytes) -> bool:
+    if HTML_HINT in data:
+        return True
+    if b"\x00" in data or not data:
+        return False
+    try:
+        text = data.decode("utf-8").lstrip("\ufeff \t\r\n\f").rstrip(" \t\r\n\f")
+    except UnicodeDecodeError:
+        return False
+    low = text.lower()
+    return (low.startswith("<!doctype html") or low.startswith("<html")) and low.endswith("</html>")
+
+
+def _json_sniff(data: bytes) -> bool:
+    stripped = data.lstrip(b" \t\r\n")
+    if not stripped.startswith(b"{"):
+        return False
+    if JSON_HINT in data:
+        return True
+    if not stripped.rstrip(b" \t\r\n").endswith(b"}"):
+        return False
+    try:
+        parse_json_object(data)
+        return True
+    except TextFormatError:
+        return False
+
+
+_BINARY_BINDINGS = (
     _Binding("png", lambda d: d.startswith(PNG_SIGNATURE), _png_split, _png_insert, PNG_CHUNK),
     _Binding("jpeg", lambda d: d.startswith(b"\xff\xd8\xff"), _jpeg_split, _jpeg_insert, JPEG_ID),
+    _Binding("webp", lambda d: len(d) >= 12 and d[:4] == b"RIFF" and d[8:12] == b"WEBP", _webp_split, _webp_insert, WEBP_CHUNK),
+    _Binding("gif", lambda d: d[:6] in (b"GIF87a", b"GIF89a"), _gif_split, _gif_insert, GIF_APP_ID),
     _Binding("pdf", lambda d: d.startswith(b"%PDF-"), _pdf_split, _pdf_insert, PDF_BEGIN),
-    _Binding("mp4", lambda d: d[4:8] == b"ftyp", _mp4_split, _mp4_insert, MP4_UUID),
+    _Binding("mov", _mov_detect, _mov_split, _mov_insert, MOV_UUID),
+    _Binding("mp4", _mp4_detect, _mp4_split, _mp4_insert, MP4_UUID),
+    _Binding("webm", _webm_detect, _webm_split, _webm_insert, WEBM_PREFIX),
     _Binding("mp3", _mp3_detect, _mp3_split, _mp3_insert, MP3_OWNER),
+    _Binding("docx", lambda d: _ooxml_detect_kind(d) == "docx", _make_ooxml_split("docx"), _make_ooxml_insert("docx"), ZIP_BEGIN),
+    _Binding("xlsx", lambda d: _ooxml_detect_kind(d) == "xlsx", _make_ooxml_split("xlsx"), _make_ooxml_insert("xlsx"), ZIP_BEGIN),
+    _Binding("pptx", lambda d: _ooxml_detect_kind(d) == "pptx", _make_ooxml_split("pptx"), _make_ooxml_insert("pptx"), ZIP_BEGIN),
 )
 
+_HTML_BINDING = _Binding("html", _html_sniff, _html_split, _html_insert, HTML_HINT)
+_JS_BINDING = _Binding("js", lambda d: JS_BLOCK_RE.search(d) is not None, _js_split, _js_insert, JS_HINT)
+_CSS_BINDING = _Binding("css", lambda d: CSS_HINT in d, _css_split, _css_insert, CSS_HINT)
+_JSON_BINDING = _Binding("json", _json_sniff, _json_split, _json_insert, JSON_HINT)
 
-def detect(data: bytes) -> _Binding | None:
-    return next((b for b in BINDINGS if b.detect(data)), None)
+BINDINGS = (*_BINARY_BINDINGS, _HTML_BINDING, _JS_BINDING, _CSS_BINDING, _JSON_BINDING)
+_TEXT_BY_EXT = {
+    ".html": _HTML_BINDING,
+    ".htm": _HTML_BINDING,
+    ".js": _JS_BINDING,
+    ".mjs": _JS_BINDING,
+    ".cjs": _JS_BINDING,
+    ".css": _CSS_BINDING,
+    ".json": _JSON_BINDING,
+}
 
 
-def extract(data: bytes) -> Extracted | None:
+def detect(data: bytes, filename: str | None = None) -> _Binding | None:
+    # 1. Binary container formats always detect from bytes alone.
+    if len(data) >= 22 and data[:4] == ZIP_LFH:
+        kind = _ooxml_detect_kind(data)
+        if kind is not None:
+            return next(b for b in _BINARY_BINDINGS if b.name == kind)
+        return None
+    for b in _BINARY_BINDINGS:
+        if b.name in ("docx", "xlsx", "pptx"):
+            continue
+        if b.detect(data):
+            return b
+    # 2a. Cleanly terminated signed text formats detect from bytes alone (no filename needed).
+    if data.endswith(HTML_END) and HTML_BEGIN in data:
+        return _HTML_BINDING
+    if data.endswith(JS_END) and JS_BEGIN in data:
+        return _JS_BINDING
+    if data.endswith(CSS_END) and CSS_BEGIN in data:
+        return _CSS_BINDING
+    stripped = data.lstrip(b" \t\r\n")
+    if JSON_HINT in data and stripped.startswith(b"{") and stripped.rstrip(b" \t\r\n").endswith(b"}"):
+        return _JSON_BINDING
+    # 2b. Known text filename extension routes both unsigned signing and tampered signed files.
+    if filename:
+        by_ext = _TEXT_BY_EXT.get(Path(filename).suffix.lower())
+        if by_ext is not None:
+            return by_ext
+    # 2c. Tampered/misplaced signed text blocks still detect without a matching filename.
+    if HTML_HINT in data:
+        return _HTML_BINDING
+    if JS_BLOCK_RE.search(data):
+        return _JS_BINDING
+    if CSS_HINT in data:
+        return _CSS_BINDING
+    if JSON_HINT in data and stripped.startswith(b"{"):
+        return _JSON_BINDING
+    # 3. Unsigned text without a filename: unambiguous HTML or JSON object sniffing only.
+    if not filename:
+        if _html_sniff(data):
+            return _HTML_BINDING
+        if _json_sniff(data):
+            return _JSON_BINDING
+    return None
+
+
+def extract(data: bytes, filename: str | None = None) -> Extracted | None:
     """Return C and the embedded payload, or None if the file type is not supported."""
-    binding = detect(data)
+    binding = detect(data, filename)
     if binding is None:
         return None
     try:
@@ -370,18 +1219,18 @@ def extract(data: bytes) -> Extracted | None:
 
 
 def sign_embedded(data: bytes, key: Ed25519PrivateKey, domain: str, selector: str,
-                  timestamp: int, source: str | None = None) -> bytes:
+                  timestamp: int, source: str | None = None, filename: str | None = None) -> bytes:
     """Embed a new record, appending to any existing block (co-signing the same C)."""
-    found = extract(data)
+    found = extract(data, filename)
     if found is None:
-        raise UnsupportedContainer("Embedding supports PNG, JPEG, PDF, MP4 and MP3 files")
-    binding = detect(data)
+        raise UnsupportedContainer(f"Embedding supports {SUPPORTED_FORMATS} files")
+    binding = detect(data, filename)
     assert binding is not None
     line = sign_line(hashlib.sha256(found.content).digest(), key, domain, selector, timestamp, source, found.binding)
     payload = (found.payload or b"") + line + b"\n"
     split_sidecar(payload)
     signed = binding.insert(found.content, payload)
-    check = extract(signed)
+    check = extract(signed, filename)
     if check is None or check.content != found.content or check.payload != payload:
         raise EmbedError("Embedded signature did not round-trip")
     return signed

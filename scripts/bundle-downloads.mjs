@@ -4,7 +4,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:f
 const out = 'public/downloads';
 mkdirSync(out, { recursive: true });
 execFileSync('tar', ['-cf', `${out}/sdpp-cli.tar`, '-C', 'python',
-  'pyproject.toml', 'LICENSE', 'sdpp/__init__.py', 'sdpp/cli.py', 'sdpp/core.py', 'sdpp/doh.py', 'sdpp/embed.py', 'sdpp/pdf.py', 'sdpp/timestamps.py'], { stdio: 'inherit' });
+  'pyproject.toml', 'LICENSE', 'sdpp/__init__.py', 'sdpp/cli.py', 'sdpp/core.py', 'sdpp/doh.py', 'sdpp/embed.py', 'sdpp/pdf.py', 'sdpp/text_formats.py', 'sdpp/timestamps.py'], { stdio: 'inherit' });
 copyFileSync('web/core.ts', `${out}/core.ts.txt`);
 copyFileSync('examples/github-action/sign-documents.yml', `${out}/sign-documents.yml`);
 copyFileSync('web/timestamps.ts', `${out}/timestamps.ts.txt`);

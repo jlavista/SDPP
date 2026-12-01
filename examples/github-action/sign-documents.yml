@@ -32,7 +32,7 @@ jobs:
       SDPP_DOMAIN: example.org   # your domain
       SDPP_SELECTOR: ci1         # selector of the CI-only key
       SDPP_FOLDER: documents     # folder to sign
-      SDPP_EMBED: 'true'         # embed signatures in PNG, JPEG, PDF, MP4 and MP3; other files get .sdpp
+      SDPP_EMBED: 'true'         # embed signatures in 16 supported formats (PNG/JPEG/WebP/GIF, PDF, DOCX/XLSX/PPTX, MP4/MOV/WebM/MP3, HTML/JS/CSS/JSON); others get .sdpp
       # External RFC 3161 timestamping (optional - leave SDPP_TSA_URL empty to skip).
       # Only a SHA-256 hash of the signature and a nonce are sent to the TSA, never the document.
       SDPP_TSA_URL: https://timestamp.sectigo.com

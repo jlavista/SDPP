@@ -1,7 +1,7 @@
 import { FormatError, MAX_SIDECAR, verify, type Report, type TimestampValidator } from './core';
 import { el, element } from './dom';
 import { endpoints, liveResolver, type Provider } from './doh';
-import { bindingLabel, detect, extract, UnsupportedProfile } from './embed';
+import { bindingLabel, detect, extract, SUPPORTED_FORMATS, UnsupportedProfile } from './embed';
 import { publisherKey } from './network';
 
 export type TsaSource = 'public' | 'custom' | 'off';
@@ -315,13 +315,13 @@ export function wireFileVerifier(onChange?: () => void) {
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
       if (seq !== previewSeq) return;
-      const detected = detect(bytes);
+      const detected = detect(bytes, file.name);
       if (!detected) {
         contentMeta.textContent = `${baseSize} · Add .sdpp file below to verify`;
         return;
       }
       try {
-        const found = await extract(bytes);
+        const found = await extract(bytes, file.name);
         if (seq !== previewSeq) return;
         if (found?.payload) {
           const text = new TextDecoder().decode(found.payload);
@@ -432,14 +432,14 @@ export function wireFileVerifier(onChange?: () => void) {
     }
     const resolver = liveResolver(provider());
     let found, embedError: FormatError | undefined;
-    try { found = await extract(bytes); } catch (error) {
+    try { found = await extract(bytes, file.name); } catch (error) {
       if (!(error instanceof FormatError)) throw error;
       embedError = error;
     }
     if (sig) {
       let scope = scopeText('detached');
       if (found?.payload || embedError) {
-        scope += ` This ${bindingLabel(detect(bytes)!.name)} file also carries an embedded SDPP block, which was not evaluated; clear the .sdpp field to check it.`;
+        scope += ` This ${bindingLabel(detect(bytes, file.name)!.name)} file also carries an embedded SDPP block, which was not evaluated; clear the .sdpp field to check it.`;
       }
       show(fileResult, await verify(bytes, new Uint8Array(await sig.arrayBuffer()), resolver, publisherKey, tsa), false, scope, effectiveSource);
       return;
@@ -447,7 +447,7 @@ export function wireFileVerifier(onChange?: () => void) {
     if (embedError) {
       const status = embedError instanceof UnsupportedProfile ? 'Unable to verify' : 'Invalid';
       show(fileResult, { records: [{ status, reason: embedError.message }], key_lookups: 0, https_lookups: 0 }, false,
-        scopeText(detect(bytes)?.name), effectiveSource);
+        scopeText(detect(bytes, file.name)?.name), effectiveSource);
       return;
     }
     if (found?.payload) {
@@ -455,7 +455,7 @@ export function wireFileVerifier(onChange?: () => void) {
       return;
     }
     const reason = found ? `No .sdpp file selected and no signature embedded in this ${bindingLabel(found.binding)} file`
-      : 'No .sdpp file selected (embedded signatures are supported in PNG, JPEG, PDF, MP4 and MP3 files)';
+      : `No .sdpp file selected (embedded signatures are supported in ${SUPPORTED_FORMATS} files)`;
     show(fileResult, { records: [{ status: 'Unsigned', reason }], key_lookups: 0, https_lookups: 0 }, false);
   }));
 }

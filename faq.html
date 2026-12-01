@@ -123,7 +123,7 @@
         </details>
         <details>
           <summary>Can the signature travel inside the file instead of a separate .sdpp file?</summary>
-          <p>Yes, experimentally, for PNG, JPEG, PDF, MP4 and MP3 files. The signer adds one small block that viewers and players ignore, and the signature covers every other byte of the file. Use the <a href="./sign.html">browser signer</a> with &ldquo;Embed the signature&rdquo;, or <code>sdpp sign --embed</code>; the <a href="./verify-file.html">verifier</a> finds the signature automatically. See the <a href="./developers.html#embedded">exact placement rules</a>.</p>
+          <p>Yes, experimentally, for 16 common formats: PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3, DOCX, XLSX, PPTX, HTML, JavaScript, CSS and JSON. The signer adds one small block that viewers, browsers and Office apps ignore, and the signature covers every other byte of the file. Use the <a href="./sign.html">browser signer</a> with &ldquo;Embed the signature&rdquo;, or <code>sdpp sign --embed</code>; the <a href="./verify-file.html">verifier</a> finds the signature automatically. See the <a href="./developers.html#embedded">exact placement rules</a>.</p>
           <p>Embedded signatures don&rsquo;t survive tools that rewrite the file. Social networks re-encode uploaded photos and video, and document-management systems (for example, tools that apply sensitivity labels) re-save PDFs. The result is then <strong>Unsigned</strong> or <strong>Invalid</strong>, never a false success. A detached <code>.sdpp</code> file works for any file type.</p>
         </details>
         <details>
