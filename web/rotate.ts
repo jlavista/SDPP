@@ -1,22 +1,10 @@
-import { base64, DiscoveryError, FormatError, keyFromTxt, keyPrefix, owner, Revoked } from './core';
+import { base64, FormatError, keyPrefix, owner } from './core';
+import { wireCopyButton } from './clipboard';
 import { el, element } from './dom';
-import { diagnoseDns } from './doh';
+import { classifyDnsRecord, diagnoseDns } from './doh';
 import { action, provider } from './verifier-ui';
 
 type Mode = 'rotate-keep' | 'rotate-retire' | 'revoke';
-
-function wireCopyBtn(button: HTMLButtonElement, text: string) {
-  button.addEventListener('click', async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      button.textContent = 'Copied';
-      setTimeout(() => { button.textContent = 'Copy'; }, 1500);
-    } catch {
-      button.textContent = 'Select text';
-      setTimeout(() => { button.textContent = 'Copy'; }, 1500);
-    }
-  });
-}
 
 function renderCodeBox(title: string, content: string): HTMLElement {
   const box = document.createElement('div');
@@ -27,10 +15,10 @@ function renderCodeBox(title: string, content: string): HTMLElement {
   btn.type = 'button';
   btn.className = 'copy-btn';
   btn.textContent = 'Copy';
-  wireCopyBtn(btn, content);
-  head.append(element('strong', title), btn);
   const pre = document.createElement('pre');
   pre.textContent = content;
+  wireCopyButton(btn, () => content, pre);
+  head.append(element('strong', title), btn);
   box.append(head, pre);
   return box;
 }
@@ -147,8 +135,17 @@ export function wireRotationHelper() {
 
   async function inspectOne(ownerName: string, label: string): Promise<HTMLElement> {
     const sec = document.createElement('section');
-    const diag = await diagnoseDns(ownerName, provider());
+    const { diag, dnsKey, dnsError, revoked, observedEmpty } = classifyDnsRecord(await diagnoseDns(ownerName, provider()));
     const auth = diag.state === 'secure' ? 'DNSSEC active' : diag.state === 'insecure' ? 'Unsigned DNS' : 'DNSSEC indeterminate';
+    if (diag.state === 'indeterminate') {
+      const s = element('strong', `${label} (${ownerName}): DNSSEC indeterminate`);
+      s.dataset.kind = 'warn';
+      const detail = observedEmpty
+        ? 'An empty p= record was observed, but verifiers cannot treat it as Revoked while DNSSEC status is indeterminate.'
+        : 'Could not establish whether this zone is DNSSEC-authenticated or cleanly unsigned; verifiers stop here.';
+      sec.append(s, element('p', `${auth}. ${detail}`));
+      return sec;
+    }
     if (diag.aliasError) {
       const s = element('strong', `${label} (${ownerName}): Alias / DNS error`);
       s.dataset.kind = 'invalid';
@@ -161,24 +158,22 @@ export function wireRotationHelper() {
       sec.append(s, element('p', `${auth}. No TXT record exists at this selector.`));
       return sec;
     }
-    try {
-      const key = keyFromTxt(diag.txt);
-      const s = element('strong', `${label} (${ownerName}): Active key published`);
-      s.dataset.kind = 'verified';
-      sec.append(s, element('p', `${auth}. Key fingerprint: ${base64(key).slice(0, 16)}...`));
-      return sec;
-    } catch (error) {
-      if (error instanceof Revoked) {
-        const s = element('strong', `${label} (${ownerName}): Revoked (empty p=)`);
-        s.dataset.kind = 'invalid';
-        sec.append(s, element('p', `${auth}. This selector is permanently revoked.`));
-        return sec;
-      }
-      const s = element('strong', `${label} (${ownerName}): ${error instanceof DiscoveryError ? error.message : 'Unexpected TXT state'}`);
-      s.dataset.kind = 'warn';
-      sec.append(s, element('p', `${auth}.`));
+    if (revoked) {
+      const s = element('strong', `${label} (${ownerName}): Revoked (empty p=)`);
+      s.dataset.kind = 'invalid';
+      sec.append(s, element('p', `${auth}. This selector is permanently revoked.`));
       return sec;
     }
+    if (dnsKey) {
+      const s = element('strong', `${label} (${ownerName}): Active key published`);
+      s.dataset.kind = 'verified';
+      sec.append(s, element('p', `${auth}. Key fingerprint: ${base64(dnsKey).slice(0, 16)}...`));
+      return sec;
+    }
+    const s = element('strong', `${label} (${ownerName}): ${dnsError ?? 'Unexpected TXT state'}`);
+    s.dataset.kind = 'warn';
+    sec.append(s, element('p', `${auth}.`));
+    return sec;
   }
 
   for (const input of [domainInput, oldSelInput, newSelInput, ...modeInputs]) {

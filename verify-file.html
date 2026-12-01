@@ -14,18 +14,7 @@
 </head>
 <body>
   <a class="skip" href="#top">Skip to content</a>
-  <header class="mast">
-    <div class="wrap mast-inner">
-      <a class="brand" href="./"><img class="brand-mark" src="/brand/sdpp-mark.svg" alt="" width="44" height="44"><img class="brand-word" src="/brand/sdpp-wordmark.svg" alt="SDPP" width="89" height="20"><span class="brand-name">Simple Domain Provenance Protocol</span></a>
-      <nav aria-label="Main">
-        <a href="./demo.html">Guided demo</a>
-        <a href="./basics.html">SDPP Basics</a><a href="./principles.html">Principles</a><a href="./history.html">History</a><a href="./faq.html">FAQ</a>
-        <a href="./publishers.html">Publishers</a><a href="./users.html">Users</a>
-        <a href="./developers.html">Developers</a><a href="./specifications.html">Specifications</a>
-      </nav>
-      <a class="launch" href="./verify-file.html" aria-current="page">Verify a file</a>
-    </div>
-  </header>
+  <!-- site-header -->
   <main class="wrap" id="top" tabindex="-1">
     <header class="intro">
       <div>
@@ -35,30 +24,67 @@
       </div>
       <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-04</code></a></p>
     </header>
-    <noscript><p>This verifier needs JavaScript to check files in your browser. Nothing is uploaded. You can still read the <a href="./users.html">verification guide</a> or use the <a href="./publishers.html#install">command-line tool</a>.</p></noscript>
+    <noscript><p>This verifier needs JavaScript to check files in your browser. Nothing is uploaded. You can still read the <a href="./users.html">reader &amp; CLI guide</a> or run <code>sdpp verify</code> from the <a href="./publishers.html#install">command-line tool</a>.</p></noscript>
 
     <section class="verify-layout" aria-labelledby="verifier-title">
-      <div class="verify-card" id="files" tabindex="-1">
-        <h2 id="verifier-title">Select your files</h2>
-        <p class="description">Choose the exact file you received. Add its companion <code>.sdpp</code> signature file if it has one; leave that empty to check a signature embedded in a PNG, JPEG, PDF, MP4 or MP3 file.</p>
-        <fieldset><legend class="sr">File verification controls</legend>
-          <div class="file-pair">
-            <div><label for="content">Content file</label><input id="content" type="file"></div>
-            <div><label for="sidecar">Detached signature <span>(optional)</span></label><input id="sidecar" type="file"></div>
-          </div>
-          <label for="provider">Trusted DNS-over-HTTPS resolver</label>
-          <select id="provider" aria-describedby="lookup-note"><option>Cloudflare</option><option>Google</option></select>
-          <p class="hint" id="lookup-note">Verify contacts the chosen resolver and, only for a confirmed unsigned delegation, the signing domain&rsquo;s public key file. They can see the key lookup, never your file, hash, or signature. File limit: 32 MiB.</p>
-          <details class="tsa-details"><summary>Check an optional RFC 3161 timestamp</summary>
-            <label for="tsa-ca">Trusted timestamp authority roots (PEM)</label><input id="tsa-ca" type="file">
-            <p class="hint">Choose CA certificates you trust for timestamping, obtained independently of the signed file. The check runs locally. Leave this empty to check the file and domain without establishing trusted time.</p>
-          </details>
-          <div class="actions"><button id="file-verify" class="primary" type="button">Verify selected file</button></div>
-        </fieldset>
-        <div id="file-result" class="result" aria-live="polite"></div>
+      <div class="verify-main">
+        <div class="verify-card" id="files" tabindex="-1">
+          <h2 id="verifier-title">Verify your file</h2>
+          <p class="description">Choose the exact file you received. Add its companion <code>.sdpp</code> signature file if it has one; leave that empty to check a signature embedded in a PNG, JPEG, PDF, MP4 or MP3 file. Don&rsquo;t have a file handy? <a href="#demo">Try the live signed sample below</a>.</p>
+          <fieldset><legend class="sr">File verification controls</legend>
+            <div class="file-pair">
+              <div><label for="content">Content file</label><input id="content" type="file"></div>
+              <div><label for="sidecar">Detached signature <span>(optional)</span></label><input id="sidecar" type="file"></div>
+            </div>
+            <details class="tsa-details" id="advanced-options">
+              <summary>Resolver (<span id="provider-label">Cloudflare</span>) &amp; optional RFC 3161 timestamp</summary>
+              <div class="field-gap">
+                <label for="provider">Trusted DNS-over-HTTPS resolver</label>
+                <select id="provider" aria-describedby="lookup-note"><option>Cloudflare</option><option>Google</option></select>
+              </div>
+              <div class="field-gap">
+                <label for="tsa-ca">Trusted timestamp authority roots (PEM)</label>
+                <input id="tsa-ca" type="file">
+                <p class="hint">Choose CA certificates you trust for timestamping, obtained independently of the signed file. The check runs locally. Leave this empty to check the file and domain without establishing trusted time.</p>
+              </div>
+            </details>
+            <p class="hint" id="lookup-note">Verify contacts the chosen resolver and, only for a confirmed unsigned delegation, the signing domain&rsquo;s public key file. They can see the key lookup, never your file, hash, or signature. File limit: 32 MiB.</p>
+            <div class="actions"><button id="file-verify" class="primary" type="button">Verify selected file</button></div>
+          </fieldset>
+          <div id="file-result" class="result" aria-live="polite"></div>
+        </div>
+
+        <article class="verify-card verify-section" id="demo" aria-labelledby="demo-title" tabindex="-1">
+          <h2 id="demo-title">Try a signed sample: change one byte</h2>
+          <p class="description">Verify this site&rsquo;s live signed sample (or an offline draft fixture), flip a single byte, and verify again with the same signature.</p>
+          <figure class="plate byte-plate sample-plate">
+            <figcaption class="plate-meta"><span>Signed sample</span><span>Content bytes</span></figcaption>
+            <div class="sample-sheet">
+              <span class="sheet-label" aria-hidden="true">Text specimen</span>
+              <pre id="sample-bytes" tabindex="0" role="region" aria-label="Example file contents"></pre>
+            </div>
+            <div class="plate-meta"><span id="sample-state" aria-live="polite"></span><span id="sample-size"></span></div>
+          </figure>
+          <fieldset><legend class="sr">Sample controls</legend>
+            <label for="sample">Example</label>
+            <select id="sample" aria-describedby="sample-note">
+              <option value="official" id="official-option" selected>Official domain sample (live verification)</option>
+              <option value="fixture">Offline draft example</option>
+              <option value="stamped">Offline example with a trusted timestamp</option>
+            </select>
+            <p id="sample-note" class="hint"></p>
+            <div class="actions">
+              <button id="demo-verify" class="primary" type="button">Verify example</button>
+              <button id="tamper" type="button">Change one byte</button>
+              <button id="restore" type="button">Restore original</button>
+            </div>
+          </fieldset>
+          <div id="demo-result" class="result" aria-live="polite"></div>
+          <p class="downloads">Download the original pair: <a id="download-content" download>Content file</a><span aria-hidden="true"> / </span><a id="download-sidecar" download>.sdpp signature</a></p>
+        </article>
       </div>
 
-      <aside class="verify-aside" aria-label="How verification works">
+      <aside class="verify-aside" aria-label="Verification reference">
         <div class="plate pair-plate verify-banner" aria-hidden="true">
           <div class="plate-meta"><span>File + .sdpp</span><span>Local check</span></div>
           <svg class="diagram" viewBox="0 0 240 108" fill="none">
@@ -73,6 +99,7 @@
           </svg>
           <div class="plate-meta"><span>DNS TXT</span><span>Optional HTTPS</span></div>
         </div>
+
         <div class="aside-block">
           <p class="kicker">How it checks</p>
           <h3>Three checks, in order</h3>
@@ -83,31 +110,31 @@
           </ol>
         </div>
 
-        <div class="aside-block">
-          <p class="kicker">Try a sample</p>
-          <h3>Don&rsquo;t have a signed file handy?</h3>
-          <p class="description">Download our live signed pair (<a href="./examples/dispatch.txt" download="dispatch.txt">dispatch.txt</a> and <a href="./examples/dispatch.txt.sdpp" download="dispatch.txt.sdpp">dispatch.txt.sdpp</a>), then select both files here &mdash; or open the <a href="./verify.html#demo">interactive one-byte experiment</a>.</p>
+        <div class="aside-block" id="guide" tabindex="-1">
+          <p class="kicker">Result guide</p>
+          <h3>Reading a result</h3>
+          <p>A verified result identifies the exact signing domain, not the author or the truth of the content. Read the domain name carefully.</p>
+          <dl class="compact-dl">
+            <div><dt>Verified (DNSSEC)</dt><dd>Exact bytes match; key authenticated by DNSSEC. No publisher HTTPS request.</dd></div>
+            <div><dt>Verified (DNS + HTTPS)</dt><dd>Delegation is confirmed unsigned; exact bytes match and DNS TXT matches the signing domain&rsquo;s HTTPS key file.</dd></div>
+            <div><dt>Invalid</dt><dd>The file bytes, record framing, or signature failed a local check (zero network lookups).</dd></div>
+            <div><dt>Revoked</dt><dd>The domain explicitly withdrew this key selector with an empty DNS <code>p=</code> value. Applies even to timestamped files.</dd></div>
+            <div><dt>Unable to verify</dt><dd>A required key was missing or did not match, DNSSEC status failed or was unclear, a network request failed, or the version was unsupported.</dd></div>
+            <div><dt>Unsigned</dt><dd>No <code>.sdpp</code> file was selected and none is embedded in the file. Not a judgment about the file.</dd></div>
+          </dl>
         </div>
 
         <div class="aside-block">
-          <p class="kicker">Quick guide</p>
-          <h3>What the outcomes mean</h3>
-          <dl class="compact-dl">
-            <div><dt>Verified (DNSSEC)</dt><dd>Exact bytes match; key authenticated by DNSSEC.</dd></div>
-            <div><dt>Verified (DNS + HTTPS)</dt><dd>Exact bytes match; unsigned DNS matches website HTTPS key.</dd></div>
-            <div><dt>Invalid</dt><dd>File bytes, framing, or signature failed a check.</dd></div>
-            <div><dt>Revoked</dt><dd>The domain explicitly withdrew this key selector.</dd></div>
-            <div><dt>Unable to verify</dt><dd>Key missing or mismatched, DNSSEC error, or unsupported version.</dd></div>
-            <div><dt>Unsigned</dt><dd>No <code>.sdpp</code> file was selected and none is embedded in the file.</dd></div>
-          </dl>
+          <p class="kicker">Command line</p>
+          <h3>Files over 32 MiB or terminal use</h3>
+          <pre><code>sdpp verify dispatch.txt --sidecar dispatch.txt.sdpp
+sdpp verify photo-signed.png</code></pre>
+          <p>See the <a href="./users.html#command">reader &amp; CLI guide</a> for installation, offline checks, and timestamp roots. Developers looking for conformance vectors can run them on the <a href="./developers.html#implementers">Developers page</a>.</p>
         </div>
       </aside>
     </section>
   </main>
-  <footer class="wrap footer">
-    <p>An individual Internet-Draft demonstration, not an IETF standard. Larger than 32 MiB? Use the <a href="./users.html#command">Python CLI</a>.</p>
-    <div><a href="./">Home</a><a href="./check-domain.html">Check domain setup</a><a href="./verify.html">Verification lab</a><a href="./users.html">User guide</a><a href="./notices/dependencies.md">Library notices</a></div>
-  </footer>
+  <!-- site-footer: An individual Internet-Draft demonstration, not an IETF standard. The publisher's date is a claim; a trusted timestamp independently bounds when the signature existed. -->
   <script type="module" src="./web/verify-file.ts"></script>
 </body>
 </html>

@@ -5,8 +5,98 @@ import { defineConfig, type Plugin } from 'vite';
 
 const SITE = 'https://sdpp.net';
 
+const DEFAULT_FOOTER_NOTE = 'SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-04), not an IETF standard. Reference code is BSD-3-Clause.';
+
+const NAV_ITEMS: ReadonlyArray<{ href: string; page: string; label: string }> = [
+  { href: './basics.html', page: 'basics.html', label: 'How it works' },
+  { href: './publishers.html', page: 'publishers.html', label: 'Publishers' },
+  { href: './developers.html', page: 'developers.html', label: 'Developers' },
+  { href: './specifications.html', page: 'specifications.html', label: 'Specifications' },
+  { href: './faq.html', page: 'faq.html', label: 'FAQ' },
+];
+
+const FOOTER_GROUPS: ReadonlyArray<{ heading: string; links: ReadonlyArray<{ href: string; label: string }> }> = [
+  {
+    heading: 'Learn',
+    links: [
+      { href: './', label: 'Home' },
+      { href: './basics.html', label: 'How it works' },
+      { href: './demo.html', label: 'Guided demo' },
+      { href: './principles.html', label: 'Principles' },
+      { href: './history.html', label: 'History' },
+      { href: './faq.html', label: 'FAQ' },
+    ],
+  },
+  {
+    heading: 'Tools',
+    links: [
+      { href: './verify-file.html', label: 'Verify a file' },
+      { href: './sign.html', label: 'Browser signer' },
+      { href: './check-domain.html', label: 'Check domain' },
+      { href: './rotate.html', label: 'Key rotation' },
+      { href: './users.html', label: 'Reader &amp; CLI guide' },
+    ],
+  },
+  {
+    heading: 'Reference',
+    links: [
+      { href: './publishers.html', label: 'Publishers' },
+      { href: './developers.html', label: 'Developers' },
+      { href: './specifications.html', label: 'Specifications' },
+      { href: './verify-file.html#guide', label: 'Result guide' },
+      { href: './notices/dependencies.md', label: 'Library notices' },
+    ],
+  },
+];
+
 function escapeAttr(text: string) {
   return text.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+}
+
+function renderHeader(page: string): string {
+  const nav = NAV_ITEMS.map(({ href, page: target, label }) =>
+    `        <a href="${href}"${page === target ? ' aria-current="page"' : ''}>${label}</a>`,
+  ).join('\n');
+  const isVerify = page === 'verify-file.html';
+  return `<header class="mast">
+    <div class="wrap mast-inner">
+      <a class="brand" href="./"><img class="brand-mark" src="/brand/sdpp-mark.svg" alt="" width="44" height="44"><img class="brand-word" src="/brand/sdpp-wordmark.svg" alt="SDPP" width="89" height="20"><span class="brand-name">Simple Domain Provenance Protocol</span></a>
+      <nav aria-label="Main">
+${nav}
+      </nav>
+      <a class="launch" href="./verify-file.html"${isVerify ? ' aria-current="page"' : ''}>Verify a file${isVerify ? '' : ' <span aria-hidden="true">&searr;</span>'}</a>
+    </div>
+  </header>`;
+}
+
+function renderFooter(note?: string): string {
+  const groups = FOOTER_GROUPS.map(g =>
+    `      <div class="footer-group">\n        <span class="footer-heading">${g.heading}</span>\n` +
+    g.links.map(l => `        <a href="${l.href}">${l.label}</a>`).join('\n') +
+    '\n      </div>',
+  ).join('\n');
+  return `<footer class="wrap footer">
+    <p class="footer-note">${note?.trim() || DEFAULT_FOOTER_NOTE}</p>
+    <nav class="footer-nav" aria-label="Footer">
+${groups}
+    </nav>
+  </footer>`;
+}
+
+// Single source of truth for the global navigation bar and site footer.
+function siteChrome(): Plugin {
+  return {
+    name: 'sdpp-site-chrome',
+    transformIndexHtml: {
+      order: 'pre',
+      handler(html, ctx) {
+        const page = ctx.path.replace(/^\//, '');
+        return html
+          .replace(/<!--\s*site-header\s*-->/g, () => renderHeader(page))
+          .replace(/<!--\s*site-footer(?:\s*:\s*([\s\S]*?))?\s*-->/g, (_, note?: string) => renderFooter(note));
+      },
+    },
+  };
 }
 
 // Canonical URL and link-preview tags, derived from each page's own <title> and description.
@@ -18,8 +108,10 @@ function socialMeta(): Plugin {
       const description = /<meta name="description" content="([^"]*)">/.exec(html)?.[1];
       if (!title || !description) throw new Error(`${ctx.path} needs a <title> and a meta description`);
       const page = ctx.path.replace(/^\//, '');
-      const url = `${SITE}/${page === 'index.html' ? '' : page}`;
+      const canonicalPage = page === 'verify.html' ? 'verify-file.html' : page;
+      const url = `${SITE}/${canonicalPage === 'index.html' ? '' : canonicalPage}`;
       const tags = [
+        page === 'verify.html' ? '<meta name="robots" content="noindex">' : '',
         page === '404.html' ? '' : `<link rel="canonical" href="${url}">`,
         '<meta property="og:type" content="website">',
         '<meta property="og:site_name" content="Simple Domain Provenance Protocol">',
@@ -78,7 +170,7 @@ function readingCopy(docname: string): string {
 
 export default defineConfig({
   base: './',
-  plugins: [{
+  plugins: [siteChrome(), {
     name: 'sdpp-draft-reading-copies',
     transformIndexHtml(html) {
       return html.replace(/<!-- reading-copy: (draft-lavista-sdpp(?:-pdf)?-\d{2}) -->/g, (_, docname: string) => readingCopy(docname));

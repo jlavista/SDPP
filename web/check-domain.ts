@@ -1,7 +1,7 @@
 import { equalBytes } from '@noble/curves/utils.js';
-import { base64, DiscoveryError, FormatError, keyFromTxt, owner, Revoked } from './core';
+import { base64, FormatError, owner } from './core';
 import { el, element } from './dom';
-import { diagnoseDns, endpoints, type DnsDiagnosis } from './doh';
+import { classifyDnsRecord, diagnoseDns, endpoints, type DnsDiagnosis } from './doh';
 import { inspectPublisherHttps, type HttpsCheck } from './network';
 import { action, provider } from './verifier-ui';
 
@@ -177,27 +177,13 @@ export function wireDomainChecker() {
     }
 
     const activeProvider = provider();
-    const diag = await diagnoseDns(ownerName, activeProvider);
-    let dnsKey: Uint8Array | undefined;
-    let dnsError = diag.aliasError;
-    let emptyKey = false;
-    if (!dnsError && diag.rcode === 'NOERROR') {
-      try {
-        dnsKey = keyFromTxt(diag.txt);
-      } catch (error) {
-        if (error instanceof Revoked) emptyKey = true;
-        else if (error instanceof DiscoveryError) dnsError = error.message;
-        else throw error;
-      }
-    }
-    // Revocation counts only on a classified DNS path, exactly as in verification.
-    const revoked = emptyKey && diag.state !== 'indeterminate';
+    const { diag, dnsKey, dnsError, revoked, observedEmpty } = classifyDnsRecord(await diagnoseDns(ownerName, activeProvider));
     // Publisher HTTPS is part of setup only for a confirmed unsigned delegation.
     const httpsCheck = diag.state === 'insecure' && !revoked ? await inspectPublisherHttps(rawDomain, rawSelector) : undefined;
     const keysMatch = dnsKey && httpsCheck?.key ? equalBytes(dnsKey, httpsCheck.key) : undefined;
 
     renderReport(resultEl, rawDomain, rawSelector, ownerName, endpoints[activeProvider], diag, dnsKey, dnsError,
-      revoked, emptyKey && !revoked, httpsCheck, keysMatch);
+      revoked, observedEmpty, httpsCheck, keysMatch);
   });
 
   form.addEventListener('submit', event => {

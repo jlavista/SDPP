@@ -1,3 +1,14 @@
-import { wireFileVerifier } from './verifier-ui';
+import { el } from './dom';
+import { wireSampleDemo } from './sample-demo';
+import { provider, wireFileVerifier } from './verifier-ui';
 
-wireFileVerifier();
+const clearOfficial = wireSampleDemo();
+const providerLabel = el('provider-label');
+const syncProviderLabel = () => { providerLabel.textContent = provider(); };
+syncProviderLabel();
+
+wireFileVerifier(() => {
+  syncProviderLabel();
+  clearOfficial();
+});
+

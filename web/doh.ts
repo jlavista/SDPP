@@ -1,5 +1,5 @@
 import { AUTHENTIC_DATA, decode, DNSSEC_OK, encode, RECURSION_DESIRED, type Packet } from '@leichtgewicht/dns-packet';
-import { base64, DiscoveryError, octets, type Answer, type Resolver } from './core';
+import { base64, DiscoveryError, keyFromTxt, octets, Revoked, type Answer, type Resolver } from './core';
 import { fetchBytes } from './network';
 import { authenticatedOptOut } from './optout';
 
@@ -44,10 +44,6 @@ function readPacket(owner: string, type: string, bytes: Uint8Array, allowNxdomai
     }
   }
   return msg;
-}
-
-function readResponse(owner: string, type: string, bytes: Uint8Array): Packet {
-  return readPacket(owner, type, bytes, false);
 }
 
 function readTxt(owner: string, msg: Packet): Answer {
@@ -96,18 +92,22 @@ async function unsignedDelegation(owner: string, query: Query): Promise<boolean>
   return false;
 }
 
+function makeQuery(provider: Provider, signal: AbortSignal) {
+  return async (name: string, type: 'TXT' | 'DS' | 'SOA' | 'DNSKEY', allowNxdomain = false): Promise<Packet> => {
+    // The codec models OPT as generic RR data; the wire DO bit is in `flags`.
+    const opt = { type: 'OPT' as const, name: '.', flags: DNSSEC_OK, udpPayloadSize: 1232, data: [] };
+    const bytes = encode({ id: 0, type: 'query', flags: RECURSION_DESIRED | AUTHENTIC_DATA,
+      questions: [{ name, type, class: 'IN' }], additionals: [opt] });
+    const url = new URL(endpoints[provider]);
+    url.searchParams.set('dns', base64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''));
+    return readPacket(name, type, await fetchBytes(url, 'application/dns-message', maxBytes, signal), allowNxdomain);
+  };
+}
+
 export function liveResolver(provider: Provider): Resolver {
   return async owner => {
-    const signal = AbortSignal.timeout(10000);
-    const query: Query = async (name, type) => {
-      // The codec models OPT as generic RR data; the wire DO bit is in `flags`.
-      const opt = { type: 'OPT' as const, name: '.', flags: DNSSEC_OK, udpPayloadSize: 1232, data: [] };
-      const bytes = encode({ id: 0, type: 'query', flags: RECURSION_DESIRED | AUTHENTIC_DATA,
-        questions: [{ name, type, class: 'IN' }], additionals: [opt] });
-      const url = new URL(endpoints[provider]);
-      url.searchParams.set('dns', base64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''));
-      return readResponse(name, type, await fetchBytes(url, 'application/dns-message', maxBytes, signal));
-    };
+    const fetchMsg = makeQuery(provider, AbortSignal.timeout(10000));
+    const query: Query = (name, type) => fetchMsg(name, type, false);
     const answer = readTxt(owner, await query(owner, 'TXT'));
     if (answer.state !== 'secure' && answer.txt.some(v => v.startsWith('v=SDPP1;')) && await unsignedDelegation(owner, query)) {
       return { txt: answer.txt, state: 'insecure' };
@@ -124,16 +124,34 @@ export interface DnsDiagnosis {
   aliasError?: string;
 }
 
+export interface ClassifiedDns {
+  diag: DnsDiagnosis;
+  dnsKey?: Uint8Array;
+  dnsError?: string;
+  revoked: boolean;
+  observedEmpty: boolean;
+}
+
+export function classifyDnsRecord(diag: DnsDiagnosis): ClassifiedDns {
+  let dnsKey: Uint8Array | undefined;
+  let dnsError = diag.aliasError;
+  let emptyKey = false;
+  if (!dnsError && diag.rcode === 'NOERROR') {
+    try {
+      dnsKey = keyFromTxt(diag.txt);
+    } catch (error) {
+      if (error instanceof Revoked) emptyKey = true;
+      else if (error instanceof DiscoveryError) dnsError = error.message;
+      else throw error;
+    }
+  }
+  // Revocation counts only on a classified DNS path, exactly as in verification.
+  const revoked = emptyKey && diag.state !== 'indeterminate';
+  return { diag, dnsKey, dnsError, revoked, observedEmpty: emptyKey && !revoked };
+}
+
 export async function diagnoseDns(owner: string, provider: Provider): Promise<DnsDiagnosis> {
-  const signal = AbortSignal.timeout(10000);
-  const fetchMsg = async (name: string, type: 'TXT' | 'DS' | 'SOA' | 'DNSKEY', allowNxdomain: boolean) => {
-    const opt = { type: 'OPT' as const, name: '.', flags: DNSSEC_OK, udpPayloadSize: 1232, data: [] };
-    const bytes = encode({ id: 0, type: 'query', flags: RECURSION_DESIRED | AUTHENTIC_DATA,
-      questions: [{ name, type, class: 'IN' }], additionals: [opt] });
-    const url = new URL(endpoints[provider]);
-    url.searchParams.set('dns', base64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''));
-    return readPacket(name, type, await fetchBytes(url, 'application/dns-message', maxBytes, signal), allowNxdomain);
-  };
+  const fetchMsg = makeQuery(provider, AbortSignal.timeout(10000));
   const strictQuery: Query = (name, type) => fetchMsg(name, type, false);
   const nxAllowedQuery: Query = (name, type) => fetchMsg(name, type, name === owner && type === 'SOA');
   const txtMsg = await fetchMsg(owner, 'TXT', true);

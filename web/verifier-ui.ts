@@ -37,7 +37,19 @@ export function show(target: HTMLElement, report: Report, fixture: boolean, scop
     const title = element('strong', fixture && success ? 'Signature matches the test key' : row.status);
     title.dataset.kind = success ? (fixture ? 'fixture' : 'verified') : ['Invalid', 'Revoked'].includes(row.status) ? 'invalid' : 'other';
     const section = document.createElement('section');
-    section.append(title, element('p', row.domain ? `Signed by ${row.domain}. ${row.reason}` : row.reason));
+    let line: string;
+    if (!row.domain) {
+      line = row.reason;
+    } else if (success && !fixture) {
+      line = `Signed by ${row.domain}. ${row.reason}`;
+    } else if (fixture && success) {
+      line = `Test fixture domain: ${row.domain} (simulated, not live). ${row.reason}`;
+    } else if (row.status === 'Revoked') {
+      line = `Revoked key for ${row.domain}. ${row.reason}`;
+    } else {
+      line = `Claimed domain: ${row.domain} (not verified). ${row.reason}`;
+    }
+    section.append(title, element('p', line));
     const time = row.time_evidence;
     if (time) section.append(element('p', time.status === 'trusted'
       ? `Signature existed by ${new Date(time.trusted_time * 1000).toISOString().replace('.000Z', 'Z')} (TSA time, shown to the second). Timestamp authority: ${time.authority}.`
@@ -45,8 +57,13 @@ export function show(target: HTMLElement, report: Report, fixture: boolean, scop
       : time.status === 'not checked' ? 'Timestamp present, not checked: no TSA trust anchor was selected.'
       : 'No trusted timestamp: none of the supplied tokens validated for this signature and your TSA trust anchors.'));
     const details = document.createElement('details');
+    const lookupNote = fixture
+      ? 'Offline fixture, no real domain authorization.'
+      : report.key_lookups === 0 && report.https_lookups === 0
+        ? 'No network lookup performed.'
+        : `Resolver: ${endpoints[provider()]}.`;
     details.append(element('summary', 'Verification details'), element('p',
-      `${fixture ? 'Offline fixture, no real domain authorization.' : `Resolver: ${endpoints[provider()]}.`} ` +
+      `${lookupNote} ` +
       (row.selector ? `Selector: ${row.selector}. Publisher-claimed Unix time: ${row.timestamp}.` : '')));
     section.append(details);
     target.append(section);

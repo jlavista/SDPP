@@ -5,6 +5,7 @@ import {
   base64, canonicalPoint, checkSource, FormatError, from64, keyPrefix,
   MAX_RECORD, MAX_SIDECAR, octets, owner, parse, signingMessage, utf8,
 } from './core';
+import { wireCopyButton } from './clipboard';
 import { download, el, element } from './dom';
 import { bindingLabel, embedPayload, prepareForSigning } from './embed';
 
@@ -41,22 +42,6 @@ function parsePrivateKeyFile(bytes: Uint8Array): Uint8Array {
     }
   }
   throw new Error('PEM file is not a valid Ed25519 PKCS#8 private key');
-}
-
-function wireCopy(button: HTMLButtonElement, getText: () => string) {
-  button.addEventListener('click', async () => {
-    const text = getText();
-    if (!text) return;
-    try {
-      await navigator.clipboard.writeText(text);
-      const prev = button.textContent;
-      button.textContent = 'Copied';
-      setTimeout(() => { button.textContent = prev; }, 1500);
-    } catch {
-      button.textContent = 'Select text manually';
-      setTimeout(() => { button.textContent = 'Copy'; }, 1800);
-    }
-  });
 }
 
 /** The record name relative to the zone a DNS console appends, or an explanation if it can't be derived. */
@@ -402,11 +387,11 @@ export function wireSigner() {
       const copyOut = element('button', 'Copy') as HTMLButtonElement;
       copyOut.type = 'button';
       copyOut.className = 'copy-btn';
-      wireCopy(copyOut, () => generatedRecordText);
-      head.append(element('strong', embedMode ? 'Embedded signature records' : outName), copyOut);
       const pre = document.createElement('pre');
       pre.id = 'generated-record';
       pre.textContent = fullSidecar;
+      wireCopyButton(copyOut, () => generatedRecordText, pre);
+      head.append(element('strong', embedMode ? 'Embedded signature records' : outName), copyOut);
       box.append(head, pre);
 
       signResult.replaceChildren(
@@ -425,10 +410,10 @@ export function wireSigner() {
     }
   });
 
-  wireCopy(el<HTMLButtonElement>('copy-txt-value'), () => el('dns-txt-value').textContent ?? '');
-  wireCopy(el<HTMLButtonElement>('copy-bind-line'), () => el('dns-bind-line').textContent ?? '');
-  wireCopy(el<HTMLButtonElement>('copy-https-key'), () => el('https-key-body').textContent ?? '');
-  wireCopy(el<HTMLButtonElement>('copy-server-snippet'), () => el('server-snippet').textContent ?? '');
+  wireCopyButton(el<HTMLButtonElement>('copy-txt-value'), () => el('dns-txt-value').textContent ?? '', el('dns-txt-value'));
+  wireCopyButton(el<HTMLButtonElement>('copy-bind-line'), () => el('dns-bind-line').textContent ?? '', el('dns-bind-line'));
+  wireCopyButton(el<HTMLButtonElement>('copy-https-key'), () => el('https-key-body').textContent ?? '', el('https-key-body'));
+  wireCopyButton(el<HTMLButtonElement>('copy-server-snippet'), () => el('server-snippet').textContent ?? '', el('server-snippet'));
 
   updateConfig();
   updateSignerAvailability();

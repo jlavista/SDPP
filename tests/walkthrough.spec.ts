@@ -16,7 +16,7 @@ async function downloadFile(page: Page, name: string) {
 test('unsigned workshop signs exact text, checks edits offline, and exports an interoperable pair', async ({ page, context }) => {
   await page.setViewportSize({ width: 320, height: 720 });
   await page.goto('./');
-  await page.getByRole('navigation', { name: 'Main', exact: true }).getByRole('link', { name: 'Guided demo' }).click();
+  await page.locator('main').getByRole('link', { name: 'Try the guided demo' }).click();
   const makeKeys = page.getByRole('button', { name: 'Create demo keys' });
   await expect(page.getByText('Only domain authorization is simulated.', { exact: true })).toBeVisible();
   await expect(makeKeys).toBeVisible();

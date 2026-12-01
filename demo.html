@@ -15,18 +15,7 @@
 </head>
 <body>
   <a class="skip" href="#top">Skip to content</a>
-  <header class="mast">
-    <div class="wrap mast-inner">
-      <a class="brand" href="./"><img class="brand-mark" src="/brand/sdpp-mark.svg" alt="" width="44" height="44"><img class="brand-word" src="/brand/sdpp-wordmark.svg" alt="SDPP" width="89" height="20"><span class="brand-name">Simple Domain Provenance Protocol</span></a>
-      <nav aria-label="Main">
-        <a href="./demo.html" aria-current="page">Guided demo</a>
-        <a href="./basics.html">SDPP Basics</a><a href="./principles.html">Principles</a><a href="./history.html">History</a><a href="./faq.html">FAQ</a>
-        <a href="./publishers.html">Publishers</a><a href="./users.html">Users</a>
-        <a href="./developers.html">Developers</a><a href="./specifications.html">Specifications</a>
-      </nav>
-      <a class="launch" href="./verify-file.html">Verify a file <span aria-hidden="true">&searr;</span></a>
-    </div>
-  </header>
+  <!-- site-header -->
   <main class="wrap" id="top" tabindex="-1">
     <header class="intro">
       <div>
@@ -113,7 +102,7 @@
           <div id="check-result" class="result" role="status"></div>
           <div class="signed-files" id="signed-files" hidden>
             <h3>Signed originals</h3>
-            <p class="description">These downloads stay as they were when you signed, even if you edit the box. This walkthrough does not request a timestamp. To check a real RFC 3161 token offline, choose the timestamped example in the <a href="./verify.html#demo">verification lab</a>.</p>
+            <p class="description">These downloads stay as they were when you signed, even if you edit the box. This walkthrough does not request a timestamp. To check a real RFC 3161 token offline, choose the timestamped example on the <a href="./verify-file.html#demo">Verify a file page</a>.</p>
             <p class="downloads"><a id="signed-document" download="document.txt">document.txt</a><span aria-hidden="true"> / </span><a id="signed-sidecar" download="document.txt.sdpp">document.txt.sdpp</a></p>
             <details><summary>See inside the .sdpp file</summary><code id="signed-record"></code></details>
           </div>
@@ -122,10 +111,7 @@
       </div>
     </div>
   </main>
-  <footer class="wrap footer">
-    <p>For a real domain, follow the <a href="./publishers.html">publisher guide</a>. A demo signature does not establish live domain ownership.</p>
-    <div><a href="./demo.html">Start a fresh demo</a><a href="./verify.html#tools">Lab tools</a></div>
-  </footer>
+  <!-- site-footer: This walkthrough runs offline with zero network requests. For a real domain, follow the <a href="./publishers.html">publisher guide</a>. <a href="./demo.html">Start a fresh demo</a>. -->
   <script type="module" src="./web/walkthrough.ts"></script>
 </body>
 </html>

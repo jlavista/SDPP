@@ -1,21 +1,48 @@
 import { DiscoveryError, keyFromHttps, type Confirm } from './core';
 
+function corsOptions(mediaType: string, signal: AbortSignal): RequestInit {
+  return {
+    signal, credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error',
+    mode: 'cors', cache: 'no-store', headers: { Accept: mediaType }, targetAddressSpace: 'public',
+  } as RequestInit;
+}
+
+function isPublicPublisherHost(url: URL, domain: string): boolean {
+  return url.hostname === domain && !/(?:^|\.)(?:localhost|local|internal|home\.arpa)$/.test(domain);
+}
+
+async function readBounded(
+  body: ReadableStream<Uint8Array>,
+  limit: number,
+  previewLimit = limit,
+): Promise<{ bytes: Uint8Array; truncated: boolean }> {
+  const reader = body.getReader();
+  const buf = new Uint8Array(Math.max(limit, previewLimit));
+  let offset = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return { bytes: buf.subarray(0, offset), truncated: false };
+    if (offset + value.length > limit) {
+      const keep = Math.min(value.length, buf.length - offset);
+      if (keep > 0) buf.set(value.subarray(0, keep), offset);
+      offset += keep;
+      await reader.cancel();
+      return { bytes: buf.subarray(0, offset), truncated: true };
+    }
+    buf.set(value, offset);
+    offset += value.length;
+  }
+}
+
 export async function fetchBytes(url: URL, mediaType: string, limit: number, signal: AbortSignal): Promise<Uint8Array> {
-  const options = { signal, credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error',
-    mode: 'cors', cache: 'no-store', headers: { Accept: mediaType }, targetAddressSpace: 'public' } as const;
   try {
-    const res = await fetch(url, options);
+    const res = await fetch(url, corsOptions(mediaType, signal));
     if (res.status !== 200 || res.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== mediaType || !res.body) {
       throw new DiscoveryError(`Unexpected response from ${url.hostname} (HTTP ${res.status}; expected ${mediaType})`);
     }
-    const reader = res.body.getReader(), data = new Uint8Array(limit);
-    let offset = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) return data.subarray(0, offset);
-      if (offset + value.length > limit) { await reader.cancel(); throw new DiscoveryError('Response exceeds size limit'); }
-      data.set(value, offset); offset += value.length;
-    }
+    const { bytes, truncated } = await readBounded(res.body, limit);
+    if (truncated) throw new DiscoveryError('Response exceeds size limit');
+    return bytes;
   } catch (error) {
     if (error instanceof TypeError || error instanceof DOMException) throw new DiscoveryError(`Request to ${url.hostname} failed or timed out; no fallback`);
     throw error;
@@ -24,7 +51,7 @@ export async function fetchBytes(url: URL, mediaType: string, limit: number, sig
 
 export const publisherKey: Confirm = async (domain, selector) => {
   const url = new URL(`https://${domain}/.well-known/sdpp/${selector}.txt`);
-  if (url.hostname !== domain || /(?:^|\.)(?:localhost|local|internal|home\.arpa)$/.test(domain)) {
+  if (!isPublicPublisherHost(url, domain)) {
     throw new DiscoveryError('Publisher key requires a public DNS hostname');
   }
   return keyFromHttps(await fetchBytes(url, 'text/plain', 46, AbortSignal.timeout(6000)));
@@ -40,16 +67,12 @@ export interface HttpsCheck {
 
 export async function inspectPublisherHttps(domain: string, selector: string): Promise<HttpsCheck> {
   const url = new URL(`https://${domain}/.well-known/sdpp/${selector}.txt`);
-  if (url.hostname !== domain || /(?:^|\.)(?:localhost|local|internal|home\.arpa)$/.test(domain)) {
+  if (!isPublicPublisherHost(url, domain)) {
     return { ok: false, url: url.href, reason: 'Publisher HTTPS check requires a public DNS hostname.' };
   }
-  const signal = AbortSignal.timeout(6000);
   let res: Response;
   try {
-    res = await fetch(url, {
-      signal, credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error',
-      mode: 'cors', cache: 'no-store', headers: { Accept: 'text/plain' }, targetAddressSpace: 'public',
-    } as RequestInit);
+    res = await fetch(url, corsOptions('text/plain', AbortSignal.timeout(6000)));
   } catch (error) {
     if (error instanceof TypeError || error instanceof DOMException) {
       return {
@@ -77,24 +100,9 @@ export async function inspectPublisherHttps(domain: string, selector: string): P
     };
   }
   if (!res.body) return { ok: false, url: url.href, reason: 'Empty HTTP response body.' };
-  const reader = res.body.getReader(), buf = new Uint8Array(64);
-  let offset = 0, tooLarge = false;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (offset + value.length > 46) {
-      const keep = Math.min(value.length, buf.length - offset);
-      if (keep > 0) buf.set(value.subarray(0, keep), offset);
-      offset += value.length;
-      tooLarge = true;
-      await reader.cancel();
-      break;
-    }
-    buf.set(value, offset);
-    offset += value.length;
-  }
-  const preview = new TextDecoder().decode(buf.subarray(0, Math.min(offset, buf.length)));
-  if (tooLarge) {
+  const { bytes, truncated } = await readBounded(res.body, 46, 64);
+  if (truncated) {
+    const preview = new TextDecoder().decode(bytes);
     return {
       ok: false, url: url.href,
       reason: 'Response exceeds the 46-byte key file limit.',
@@ -104,7 +112,7 @@ export async function inspectPublisherHttps(domain: string, selector: string): P
     };
   }
   try {
-    const key = keyFromHttps(buf.subarray(0, offset));
+    const key = keyFromHttps(bytes);
     return { ok: true, url: url.href, key, reason: 'HTTP 200, text/plain, CORS-readable, valid 32-byte Ed25519 key.' };
   } catch (error) {
     return {

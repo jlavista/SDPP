@@ -6,7 +6,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="description" content="Follow a company press release from publisher to reader to learn what Simple Domain Provenance Protocol signs, how to check a copy, and what the result means.">
-  <title>SDPP Basics | Simple Domain Provenance Protocol</title>
+  <title>How SDPP works | Simple Domain Provenance Protocol</title>
   <link rel="icon" href="/favicon.ico" sizes="32x32">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -14,23 +14,12 @@
 </head>
 <body>
   <a class="skip" href="#top">Skip to content</a>
-  <header class="mast">
-    <div class="wrap mast-inner">
-      <a class="brand" href="./"><img class="brand-mark" src="/brand/sdpp-mark.svg" alt="" width="44" height="44"><img class="brand-word" src="/brand/sdpp-wordmark.svg" alt="SDPP" width="89" height="20"><span class="brand-name">Simple Domain Provenance Protocol</span></a>
-      <nav aria-label="Main">
-        <a href="./demo.html">Guided demo</a>
-        <a href="./basics.html" aria-current="page">SDPP Basics</a><a href="./principles.html">Principles</a><a href="./history.html">History</a><a href="./faq.html">FAQ</a>
-        <a href="./publishers.html">Publishers</a><a href="./users.html">Users</a>
-        <a href="./developers.html">Developers</a><a href="./specifications.html">Specifications</a>
-      </nav>
-      <a class="launch" href="./verify-file.html">Verify a file <span aria-hidden="true">&searr;</span></a>
-    </div>
-  </header>
+  <!-- site-header -->
   <main class="wrap" id="top" tabindex="-1">
     <header class="intro">
       <div>
         <p class="kicker">Getting started</p>
-        <h1>SDPP Basics</h1>
+        <h1>How SDPP works</h1>
         <p class="lede">A colleague forwards you a company press release. It looks official, but how can you tell whether the company signed this copy?</p>
       </div>
       <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-04</code></a></p>
@@ -45,12 +34,13 @@
           <li><a href="#how-it-works">How does SDPP work?</a></li>
           <li><a href="#reading-a-result">What does a result tell me?</a></li>
           <li><a href="#try-it">Try it yourself</a></li>
+          <li><a href="#further-reading">Background &amp; deeper reading</a></li>
         </ol>
       </nav>
       <article class="primer-copy" aria-label="Simple Domain Provenance Protocol explained">
         <section>
           <h2 id="what-is-sdpp" tabindex="-1">What is SDPP?</h2>
-          <p>Simple Domain Provenance Protocol (SDPP) is a proposed way for an Internet domain to sign the exact contents of a file. The file stays unchanged. A companion file ending in <code>.sdpp</code>, called a <strong>sidecar</strong>, carries the signature and its public key. Anyone can include a key, so seeing a match inside the file is only the first step: the reader must also check that the named domain authorized it.</p>
+          <p>Simple Domain Provenance Protocol (SDPP) is a proposed way for an Internet domain to sign the exact contents of a file. The file stays unchanged. A companion file ending in <code>.sdpp</code>, called a <strong>sidecar</strong>, carries the signature and its public key. For PNG, JPEG, PDF, MP4 and MP3 files, a publisher can alternatively embed the signature inside a signed copy of the file (experimental). Anyone can include a key, so seeing a match inside the file is only the first step: the reader must also check that the named domain authorized it.</p>
           <p>If you know <a href="https://www.rfc-editor.org/rfc/rfc6376">DKIM</a> from email, the idea is similar: look up a domain&rsquo;s key in DNS rather than relying on a name printed in a message. SDPP applies that idea to files. Signing does not encrypt them.</p>
         </section>
         <section>
@@ -81,21 +71,27 @@
             <dt>Verified (DNSSEC)</dt><dd>The signature matches, and the trusted resolver authenticated the domain&rsquo;s public-key record using DNS Security Extensions (DNSSEC).</dd>
             <dt>Verified (DNS + HTTPS)</dt><dd>The delegation is unsigned. The key in the signed record matches both the TXT record and the key served over certificate-validated HTTPS by the exact signing domain. This is a separate connection from DNS over HTTPS. The publisher can see the key request, not the press release or its hash.</dd>
           </dl>
-          <p>An unsigned delegation is not a DNSSEC failure. If DNSSEC fails or its status is unclear, the verifier reports <strong>Unable to verify</strong>, without trying the website. A missing or conflicting key also prevents verification. An explicitly withdrawn key gives <strong>Revoked</strong>. If no sidecar was supplied, the result is <strong>Unsigned</strong>, not evidence of tampering.</p>
+          <p>An unsigned delegation is not a DNSSEC failure. If DNSSEC fails or its status is unclear, the verifier reports <strong>Unable to verify</strong>, without trying the website. A missing or conflicting key also prevents verification. An explicitly withdrawn key gives <strong>Revoked</strong>. If neither a <code>.sdpp</code> sidecar nor an embedded signature is present, the result is <strong>Unsigned</strong>, not evidence of tampering. See the full <a href="./verify-file.html#guide">result guide</a> for all six outcomes.</p>
           <p>Even a valid signature does not promise that the $12.4M figure is accurate. The company supplies its own signing date. It can also include a receipt from an independent timestamp authority in the same signature file. If you trust that authority and its receipt checks out, you know the signature already existed by that time. You still do not know exactly when the company signed or published the press release.</p>
         </section>
         <section>
           <h2 id="try-it" tabindex="-1">Try it yourself</h2>
           <p>To play both roles, <a href="./demo.html">try the guided signing demo</a>. Make a key pair, publish the public key in a simulated domain, and check a document you wrote yourself.</p>
-          <p>Open the lab&rsquo;s <a href="./verify.html#demo">one-byte experiment</a>. Select <strong>Offline draft example</strong>, verify the original, change one byte, and verify again. The original matches a bundled test key; the edit is <strong>Invalid</strong>. Neither check claims live authorization for a domain.</p>
-          <p>Have a signed file? <a href="./users.html">Follow the verification guide</a> or <a href="./verify-file.html">check your file and sidecar</a> now. To sign your own release, start with the <a href="./publishers.html">publisher installation guide</a>. The <a href="./faq.html#publishing">publisher FAQ</a> covers replacing a key.</p>
+          <p>Open the <a href="./verify-file.html#demo">one-byte experiment</a> on the verifier page. Verify the live signed sample or switch to <strong>Offline draft example</strong>, change one byte, and verify again. The original verifies; the edit is immediately <strong>Invalid</strong> with zero network lookups.</p>
+          <p>Have a signed file? <a href="./users.html">Read the reader &amp; CLI guide</a> or <a href="./verify-file.html">verify your file now</a>. To sign your own release, start with the <a href="./publishers.html">publisher guide</a>. The <a href="./faq.html#publishing">publisher FAQ</a> covers replacing a key.</p>
+        </section>
+        <section>
+          <h2 id="further-reading" tabindex="-1">Background &amp; deeper reading</h2>
+          <ul class="cards">
+            <li><a href="./demo.html"><strong>Guided demo</strong><span>Generate a key, sign your own text, and tamper with it offline.</span></a></li>
+            <li><a href="./principles.html"><strong>SDPP Principles</strong><span>The eight principles behind domain-based provenance.</span></a></li>
+            <li><a href="./history.html"><strong>History of authentication</strong><span>From Mesopotamian stamp seals and Met Object 326912 to SDPP.</span></a></li>
+            <li><a href="./faq.html"><strong>FAQ</strong><span>Short answers to common security, privacy, and publishing questions.</span></a></li>
+          </ul>
         </section>
       </article>
     </div>
   </main>
-  <footer class="wrap footer">
-    <p>Based on <cite>draft-lavista-sdpp-04</cite>, an individual proposal, not an IETF standard.</p>
-    <div><a href="#top">Back to top</a><a href="./verify.html#tools">Lab tools</a><a href="./verify.html#guide">Result guide</a></div>
-  </footer>
+  <!-- site-footer -->
 </body>
 </html>

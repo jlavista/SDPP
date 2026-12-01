@@ -14,28 +14,22 @@
 </head>
 <body>
   <a class="skip" href="#top">Skip to content</a>
-  <header class="mast">
-    <div class="wrap mast-inner">
-      <a class="brand" href="./"><img class="brand-mark" src="/brand/sdpp-mark.svg" alt="" width="44" height="44"><img class="brand-word" src="/brand/sdpp-wordmark.svg" alt="SDPP" width="89" height="20"><span class="brand-name">Simple Domain Provenance Protocol</span></a>
-      <nav aria-label="Main">
-        <a href="./demo.html">Guided demo</a>
-        <a href="./basics.html">SDPP Basics</a><a href="./principles.html">Principles</a><a href="./history.html">History</a><a href="./faq.html">FAQ</a>
-        <a href="./publishers.html" aria-current="page">Publishers</a><a href="./users.html">Users</a>
-        <a href="./developers.html">Developers</a><a href="./specifications.html">Specifications</a>
-      </nav>
-      <a class="launch" href="./verify-file.html">Verify a file <span aria-hidden="true">&searr;</span></a>
-    </div>
-  </header>
+  <!-- site-header -->
   <main class="wrap" id="top" tabindex="-1">
     <header class="intro">
       <div>
         <p class="kicker">For publishers</p>
         <h1>Publish a signed file</h1>
         <p class="lede">Give readers a way to check a copy of your file, even after someone forwards it. Sign on a device you control; your web server only needs to serve static files.</p>
+        <ul class="cards path-cards" aria-label="Choose a publishing path">
+          <li><a href="./sign.html"><strong>1. Try quickly in the browser</strong><span>Browser signer &amp; config generator. Runs offline; best for testing or generating DNS/server snippets (exports unencrypted keys).</span></a></li>
+          <li><a href="#install"><strong>2. Sign locally with the CLI (recommended)</strong><span>Install the Python CLI for passphrase-encrypted keys, offline signing, and RFC 3161 timestamps.</span></a></li>
+          <li><a href="#github-actions"><strong>3. Auto-sign a GitHub folder</strong><span>Push documents to a repository folder and let GitHub Actions commit <code>.sdpp</code> signatures automatically.</span></a></li>
+        </ul>
         <div class="tool-strip">
-          <a href="./sign.html">Browser signer &amp; config generator</a>
           <a href="./check-domain.html">Check domain setup</a>
           <a href="./rotate.html">Key rotation &amp; revocation</a>
+          <a href="./sign.html">Browser signer &amp; config generator</a>
         </div>
       </div>
     </header>
@@ -77,7 +71,7 @@ sdpp --help</code></pre>
             <dt>DNSSEC-authenticated TXT</dt><dd>The key in the signature must match the authenticated TXT key. No publisher HTTPS file is needed.</dd>
             <dt>Confirmed unsigned delegation</dt><dd>Also serve the generated <code>press1.txt</code> at <code>https://acme.example.org/.well-known/sdpp/press1.txt</code> on the exact signing domain. Return HTTP 200, <code>Content-Type: text/plain</code>, no redirect, and allow browser reads (for example, <code>Access-Control-Allow-Origin: *</code>). The body is the bare padded Base64 key, not the TXT record. The signature, TXT and HTTPS keys must all match.</dd>
           </dl>
-          <p>A broken DNSSEC chain is not an unsigned delegation. Fix a validation failure rather than trying to override it with the HTTPS file.</p>
+          <p>A broken DNSSEC chain is not an unsigned delegation. Fix a validation failure rather than trying to override it with the HTTPS file. Once your records are live, test them immediately with the <a href="./check-domain.html">Domain Setup Checker</a>.</p>
         </section>
         <section>
           <h2 id="sign" tabindex="-1">Sign and distribute the file</h2>
@@ -100,7 +94,7 @@ sdpp --help</code></pre>
         </section>
         <section>
           <h2 id="github-actions" tabindex="-1">Sign automatically with GitHub Actions</h2>
-          <p>If your documents live in a GitHub repository, a workflow can sign every file you add or change in one folder and commit the signatures back. You push a document; a minute later its <code>.sdpp</code> file appears next to it.</p>
+          <p>If your documents live in a GitHub repository, a workflow can sign every file you add or change in one folder and commit the signatures back. You push a document; a minute later its <code>.sdpp</code> file appears next to it. See a live working setup in <a href="https://github.com/jlavista/sdpp-documents">github.com/jlavista/sdpp-documents</a>, which automatically signs files pushed to its <code>documents/</code> folder for <code>sdpp.net</code>.</p>
           <ol>
             <li><strong>Create a separate key for CI.</strong> Use its own selector, such as <code>ci1</code>, so that if the workflow is ever compromised you can revoke that key alone:
               <pre><code>sdpp keygen --domain acme.example.org --selector ci1 --key ci1.pem --https-out ci1.txt</code></pre></li>
@@ -122,10 +116,7 @@ sdpp --help</code></pre>
       </article>
     </div>
   </main>
-  <footer class="wrap footer">
-    <p>Reference implementation for an individual proposal, not an IETF standard.</p>
-    <div><a href="#top">Back to top</a><a href="./verify.html#tools">Lab tools</a><a href="./verify.html#guide">Result guide</a></div>
-  </footer>
+  <!-- site-footer -->
   <script type="module" src="./web/copy.ts"></script>
 </body>
 </html>

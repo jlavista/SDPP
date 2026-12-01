@@ -19,6 +19,10 @@ async function selectFiles(page: Page, data = content, text?: string) {
 }
 const outcome = (page: Page) => page.locator('#file-result');
 const clickVerify = (page: Page) => page.getByRole('button', { name: 'Verify selected file' }).click();
+async function openAdvanced(page: Page) {
+  const details = page.locator('#advanced-options');
+  if ((await details.getAttribute('open')) === null) await details.locator('summary').click();
+}
 
 test('inline tokens give an independent time only with a trusted TSA, never domain authorization', async ({ page }) => {
   const earlier: typeof stamped = JSON.parse(execFileSync('python', ['-c',
@@ -34,15 +38,20 @@ test('inline tokens give an independent time only with a trusted TSA, never doma
       body: Buffer.from(encode({ id: q.id, type: 'response', questions: q.questions, flags: AUTHENTIC_DATA | RECURSION_AVAILABLE,
         answers: [{ name: q.questions![0].name, type: 'TXT', class: 'IN', data: [txt] }] })) });
   });
-  await page.goto('./verify.html');
+  await page.goto('./verify-file.html');
   await page.locator('#sample').selectOption('stamped');
   await page.click('#demo-verify');
   await expect(page.locator('#demo-result')).toContainText('Signature existed by 2026-11-21T18:01:00');
+  await expect(page.locator('#demo-result')).toContainText('Test fixture domain: example.org (simulated, not live).');
+  await expect(page.locator('#demo-result')).not.toContainText('Signed by');
+  await openAdvanced(page);
   await page.locator('#provider').selectOption('Google');
+  await expect(page.locator('#provider-label')).toHaveText('Google');
   const line = `${p.record}; tst=${stamped.token_base64}`;
   await selectFiles(page, content, line + '\n');
   await clickVerify(page);
   await expect(outcome(page)).toContainText('Verified (DNSSEC)');
+  await expect(outcome(page)).toContainText('Signed by example.org.');
   await expect(outcome(page)).toContainText('Timestamp present, not checked');
   const root = (pem: string) => page.locator('#tsa-ca').setInputFiles({ name: 'roots.pem', mimeType: 'text/plain', buffer: Buffer.from(pem) });
   await root(earlier.tsa_root_pem);
@@ -55,10 +64,14 @@ test('inline tokens give an independent time only with a trusted TSA, never doma
   txt = 'v=SDPP1; k=ed25519; p=';
   await clickVerify(page);
   await expect(outcome(page).locator('strong')).toHaveText('Revoked');
+  await expect(outcome(page)).toContainText('Revoked key for example.org.');
+  await expect(outcome(page)).not.toContainText('Signed by');
   await expect(outcome(page)).toContainText('Signature existed by 2026-11-21T18:00:30');
   await selectFiles(page, Buffer.from('edited'), line + '\n');
   await clickVerify(page);
   await expect(outcome(page)).toContainText('Content digest mismatch');
+  await expect(outcome(page)).toContainText('Claimed domain: example.org (not verified).');
+  await expect(outcome(page)).not.toContainText('Signed by');
   await expect(outcome(page)).not.toContainText('Signature existed by');
   await expect(outcome(page)).toContainText('0 DNS key lookup(s); 0 publisher HTTPS lookup(s)');
 });
@@ -66,11 +79,13 @@ test('inline tokens give an independent time only with a trusted TSA, never doma
 test('guided verification, tampering, downloads, and vectors stay offline', async ({ page }) => {
   const outbound: string[] = [];
   page.on('request', req => { if (req.url().startsWith('https:')) outbound.push(req.url()); });
-  await page.goto('./verify.html');
+  await page.goto('./verify-file.html');
   await page.locator('#sample').selectOption('fixture');
   const result = page.locator('#demo-result');
   await page.getByRole('button', { name: 'Verify example' }).click();
   await expect(result).toContainText('Signature matches the test key');
+  await expect(result).toContainText('Test fixture domain: example.org (simulated, not live).');
+  await expect(result).not.toContainText('Signed by');
   await expect(result).not.toContainText('Verified (DNS');
   await page.getByRole('button', { name: 'Change one byte' }).click();
   await expect(result).toBeEmpty();
@@ -78,6 +93,8 @@ test('guided verification, tampering, downloads, and vectors stay offline', asyn
   await expect(page.locator('#sample-bytes mark')).toHaveText('I');
   await page.getByRole('button', { name: 'Verify example' }).click();
   await expect(result).toContainText('Invalid');
+  await expect(result).toContainText('Claimed domain: example.org (not verified).');
+  await expect(result).not.toContainText('Signed by');
   await expect(result).toContainText('0 fixture lookup(s); 0 network lookups');
   await page.getByRole('button', { name: 'Restore original' }).click();
   await expect(page.locator('#sample-state')).toHaveText('Original bytes');
@@ -89,20 +106,57 @@ test('guided verification, tampering, downloads, and vectors stay offline', asyn
   const stream = await file.createReadStream(), chunks = [];
   for await (const chunk of stream!) chunks.push(chunk);
   expect(Buffer.concat(chunks).toString()).toBe(p.record + '\n');
+  await page.goto('./developers.html#implementers');
   await page.getByRole('button', { name: 'Run offline checks' }).click();
   await expect(page.locator('#vector-result')).toContainText(/(\d+)\/\1 offline checks passed/);
   await expect(page.locator('#vector-result')).toContainText('unsigned-wrong-https-key: expected Unable to verify; got Unable to verify');
   expect(outbound).toEqual([]);
 });
 
-test('the mobile tool index jumps directly to the file verifier', async ({ page }) => {
+test('verify-file.html shows the verifier first on mobile and legacy verify.html preserves hashes', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 700 });
-  await page.goto('./verify.html');
-  await page.getByRole('navigation', { name: 'Jump to a tool' }).getByRole('link', { name: /Your file/ }).click();
-  await expect(page).toHaveURL(/#files$/);
+  await page.goto('./verify-file.html#files');
   await expect(page.getByRole('heading', { name: 'Verify your file' })).toBeInViewport();
   await expect(page.getByLabel('Content file', { exact: true })).toBeInViewport();
+  await expect(page.locator('#advanced-options')).not.toHaveAttribute('open', '');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+
+  for (const [from, to] of [
+    ['./verify.html', /\/verify-file\.html#files$/],
+    ['./verify.html#demo', /\/verify-file\.html#demo$/],
+    ['./verify.html#guide', /\/verify-file\.html#guide$/],
+    ['./verify.html#implementers', /\/developers\.html#implementers$/],
+  ] as const) {
+    await page.goto(from);
+    await expect(page, from).toHaveURL(to);
+  }
+});
+
+test('desktop masthead stays on a single row at 1030px through 1440px', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Layout geometry check');
+  for (const width of [1030, 1100, 1280, 1440]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const path of ['./', './verify-file.html']) {
+      await page.goto(path);
+      const metrics = await page.evaluate(() => {
+        const header = document.querySelector('header.mast')!;
+        const items = [...header.querySelectorAll('.brand, nav a, .launch')];
+        const centers = items.map(el => {
+          const r = el.getBoundingClientRect();
+          return r.top + r.height / 2;
+        });
+        const spread = Math.max(...centers) - Math.min(...centers);
+        return {
+          height: header.getBoundingClientRect().height,
+          spread,
+          overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+        };
+      });
+      expect(metrics.overflow, `${path} @ ${width}px overflow`).toBe(false);
+      expect(metrics.height, `${path} @ ${width}px header height`).toBeLessThan(90);
+      expect(metrics.spread, `${path} @ ${width}px vertical alignment`).toBeLessThan(12);
+    }
+  }
 });
 
 test.describe('Reading guides without JavaScript', () => {
@@ -126,12 +180,12 @@ test.describe('Reading guides without JavaScript', () => {
       const response = await page.request.get(new URL(href!, page.url()).href);
       expect((await response.body()).equals(readFileSync(`examples/${name}`)), name).toBe(true);
     }
-    await page.getByRole('link', { name: 'See a signed file checked' }).click();
-    await expect(page).toHaveURL(/\/verify\.html#demo$/);
-    await expect(page.getByRole('heading', { name: 'Change one byte' })).toBeInViewport();
+    await page.getByRole('link', { name: 'Check the signed sample' }).click();
+    await expect(page).toHaveURL(/\/verify-file\.html#demo$/);
+    await expect(page.getByRole('heading', { name: 'Try a signed sample: change one byte' })).toBeInViewport();
   });
 
-  test('the top-right Verify a file button opens the dedicated file-verification page', async ({ page }) => {
+  test('the top-right Verify a file button opens the consolidated file-verification page', async ({ page }) => {
     await page.goto('./');
     await page.getByRole('banner').getByRole('link', { name: /Verify a file/ }).click();
     await expect(page).toHaveURL(/\/verify-file\.html$/);
@@ -141,19 +195,27 @@ test.describe('Reading guides without JavaScript', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   });
 
-  test('SDPP Basics connects the lab, the publisher FAQ, and the one-byte experiment', async ({ page }) => {
+  test('legacy verify.html offers accessible no-JS fallback links without meta refresh', async ({ page }) => {
+    await page.goto('./verify.html');
+    await expect(page.locator('meta[http-equiv="refresh"]')).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Verification tools have a single home.', level: 1 })).toBeVisible();
+    await expect(page.locator('main').getByRole('link', { name: /Verify your file/ })).toHaveAttribute('href', './verify-file.html#files');
+    await expect(page.locator('main').getByRole('link', { name: /Offline conformance checks/ })).toHaveAttribute('href', './developers.html#implementers');
+  });
+
+  test('How it works connects the publisher FAQ and the one-byte experiment', async ({ page }) => {
     const mainNav = page.getByRole('navigation', { name: 'Main', exact: true });
     await page.goto('./');
-    await mainNav.getByRole('link', { name: 'SDPP Basics' }).click();
-    await expect(page.getByRole('heading', { name: 'SDPP Basics', level: 1 })).toBeVisible();
+    await mainNav.getByRole('link', { name: 'How it works' }).click();
+    await expect(page.getByRole('heading', { name: 'How SDPP works', level: 1 })).toBeVisible();
     await page.getByRole('navigation', { name: 'On this page' }).getByRole('link', { name: 'Try it yourself' }).click();
     await expect(page.getByRole('heading', { name: 'Try it yourself' })).toBeInViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     await page.getByRole('link', { name: 'publisher FAQ' }).click();
     await expect(page.getByRole('heading', { name: 'Publishing', exact: true })).toBeInViewport();
-    await mainNav.getByRole('link', { name: 'SDPP Basics' }).click();
+    await mainNav.getByRole('link', { name: 'How it works' }).click();
     await page.getByRole('link', { name: 'one-byte experiment' }).click();
-    await expect(page.getByRole('heading', { name: 'Change one byte' })).toBeInViewport();
+    await expect(page.getByRole('heading', { name: 'Try a signed sample: change one byte' })).toBeInViewport();
   });
 
   test('a reader can find a topic, expand an answer, and return to the verifier', async ({ page }) => {
@@ -164,21 +226,23 @@ test.describe('Reading guides without JavaScript', () => {
     await page.getByRole('navigation', { name: 'FAQ topics' }).getByRole('link', { name: /Checking a file/ }).click();
     await expect(page.getByRole('heading', { name: 'Checking a file' })).toBeInViewport();
     await page.getByText('What do I do with a .sdpp file?', { exact: true }).press('Enter');
-    const verifier = page.getByRole('link', { name: 'file verifier', exact: true });
+    const verifier = page.locator('main').getByRole('link', { name: 'file verifier', exact: true });
     await expect(verifier).toBeVisible();
     await verifier.click();
     await expect(page).toHaveURL(/\/verify-file\.html$/);
     await expect(page.getByRole('heading', { name: 'Check which domain signed your file.' })).toBeInViewport();
   });
 
-  test('readers can navigate the eight sections and follow the instructions into the lab', async ({ page }) => {
+  test('readers can navigate the main sections and footer guides cleanly', async ({ page }) => {
     const nav = page.getByRole('navigation', { name: 'Main', exact: true });
+    const footerNav = page.getByRole('navigation', { name: 'Footer', exact: true });
     await page.goto('./');
     for (const [section, title] of [
-      ['Publishers', 'Publish a signed file'], ['Users', 'Verify a file you received'],
-      ['Developers', 'Build an SDPP verifier'], ['Specifications', 'Specifications'],
-      ['SDPP Basics', 'SDPP Basics'], ['Principles', 'SDPP Principles'],
-      ['History', 'History of Authentication'], ['FAQ', 'Frequently asked questions'],
+      ['How it works', 'How SDPP works'],
+      ['Publishers', 'Publish a signed file'],
+      ['Developers', 'Build an SDPP verifier'],
+      ['Specifications', 'Specifications'],
+      ['FAQ', 'Frequently asked questions'],
     ]) {
       await nav.getByRole('link', { name: section, exact: true }).click();
       await page.waitForLoadState('load');
@@ -186,17 +250,15 @@ test.describe('Reading guides without JavaScript', () => {
       await expect(page.getByRole('heading', { name: title, level: 1 })).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     }
-    await page.goto('./');
-    await page.locator('.cards').getByRole('link', { name: /SDPP Principles/ }).click();
+    await footerNav.getByRole('link', { name: 'Principles', exact: true }).click();
     await expect(page).toHaveURL(/\/principles\.html$/);
     await expect(page.locator('.primer-copy h2')).toHaveCount(8);
     await expect(page.getByRole('heading', { name: /8\. Keep the protocol open/ })).toBeVisible();
-    await page.goto('./');
-    await page.locator('.cards').getByRole('link', { name: /History of authentication/ }).click();
+    await footerNav.getByRole('link', { name: 'History', exact: true }).click();
     await expect(page).toHaveURL(/\/history\.html$/);
     await expect(page.getByRole('heading', { name: /Met Object 326912/ })).toBeVisible();
     await expect(page.locator('img[src$="met-326912-stamp-seal.jpg"]')).toBeVisible();
-    await nav.getByRole('link', { name: 'Users' }).click();
+    await footerNav.getByRole('link', { name: 'Reader & CLI guide', exact: true }).click();
     await page.getByRole('link', { name: 'install the Python CLI' }).click();
     await expect(page.getByRole('heading', { name: 'Install the signer' })).toBeInViewport();
     const archive = page.getByRole('link', { name: 'Download the Python CLI source archive' });
@@ -206,8 +268,8 @@ test.describe('Reading guides without JavaScript', () => {
     expect(download.suggestedFilename()).toBe('sdpp-cli.tar');
     const downloaded = await download.path();
     expect(downloaded && readFileSync(downloaded).equals(readFileSync('public/downloads/sdpp-cli.tar'))).toBe(true);
-    await nav.getByRole('link', { name: 'Users' }).click();
-    await page.getByRole('link', { name: 'Open the file verifier' }).click();
+    await footerNav.getByRole('link', { name: 'Reader & CLI guide', exact: true }).click();
+    await page.locator('main').getByRole('link', { name: 'Open the file verifier' }).click();
     await expect(page.getByLabel('Content file', { exact: true })).toBeInViewport();
   });
 
@@ -237,7 +299,7 @@ test.describe('Reading guides without JavaScript', () => {
 test('preflight failures never invoke a resolver; malformed is not unsigned', async ({ page }) => {
   const calls: string[] = [];
   await page.route(/^https:\/\//, route => { calls.push(route.request().url()); return route.abort(); });
-  await page.goto('./verify.html');
+  await page.goto('./verify-file.html');
   await selectFiles(page);
   await clickVerify(page);
   await expect(outcome(page)).toContainText('Unsigned');
@@ -257,6 +319,7 @@ test('preflight failures never invoke a resolver; malformed is not unsigned', as
     await selectFiles(page, bytes, sidecar);
     await clickVerify(page);
     await expect(outcome(page)).toContainText(expected);
+    await expect(outcome(page)).not.toContainText('Signed by');
     await expect(outcome(page)).toContainText('0 DNS key lookup(s); 0 publisher HTTPS lookup(s)');
   }
   expect(calls).toEqual([]);
@@ -274,6 +337,9 @@ test('dedicated verify-file page validates files locally and handles preflight f
   await selectFiles(page, Buffer.from('tampered'), p.record + '\n');
   await clickVerify(page);
   await expect(outcome(page)).toContainText('Content digest mismatch');
+  await expect(outcome(page)).toContainText('Claimed domain: example.org (not verified).');
+  await expect(outcome(page)).not.toContainText('Signed by');
+  await expect(outcome(page)).toContainText('No network lookup performed.');
   await expect(outcome(page)).toContainText('0 DNS key lookup(s); 0 publisher HTTPS lookup(s)');
   expect(calls).toEqual([]);
 });
@@ -344,7 +410,8 @@ test('live wire paths: authenticated TXT or proven unsigned delegation with one 
     if (edeCode) body.writeUInt16BE(edeCode, body.length - 2);
     await route.fulfill({ contentType: 'application/dns-message', headers: { 'Access-Control-Allow-Origin': '*' }, body });
   });
-  await page.goto('./verify.html');
+  await page.goto('./verify-file.html');
+  await openAdvanced(page);
   await page.getByLabel('Trusted DNS-over-HTTPS resolver').selectOption('Google');
   await selectFiles(page, Buffer.from(sample.content, 'base64'), `v=2; ignored\n${sample.record}\n${sample.record}\n`);
   expect(requests).toEqual([]);
@@ -366,6 +433,15 @@ test('live wire paths: authenticated TXT or proven unsigned delegation with one 
     requests.length = 0;
     await clickVerify(page);
     await expect(outcome(page).locator('strong'), mode).toHaveText(['Unable to verify', expected, expected]);
+    if (expected.startsWith('Verified')) {
+      await expect(outcome(page), mode).toContainText('Signed by example.org.');
+    } else if (expected === 'Revoked') {
+      await expect(outcome(page), mode).toContainText('Revoked key for example.org.');
+      await expect(outcome(page), mode).not.toContainText('Signed by');
+    } else {
+      await expect(outcome(page), mode).toContainText('Claimed domain: example.org (not verified).');
+      await expect(outcome(page), mode).not.toContainText('Signed by');
+    }
     expect(requests.filter(v => v.startsWith('TXT ')), mode).toEqual(['TXT key1._sdpp.example.org']);
     expect(requests.filter(v => v === 'publisher'), mode).toHaveLength(publisher ? 1 : 0);
     if (mode === 'secure') expect(requests).toHaveLength(1);
@@ -486,7 +562,7 @@ test('browser signer generates keys, DNS/server configs, signs files offline wit
   const calls: string[] = [];
   await page.route(/^https:\/\//, route => { calls.push(route.request().url()); return route.abort(); });
   await page.goto('./publishers.html');
-  await page.getByRole('link', { name: 'Browser signer & config generator' }).click();
+  await page.locator('main').getByRole('link', { name: 'Browser signer & config generator', exact: true }).click();
   await expect(page).toHaveURL(/\/sign\.html$/);
 
   await page.getByLabel('Signing domain').fill('acme.example.org');
@@ -587,6 +663,14 @@ test('key rotation helper plans rotations, catches selector collisions, builds r
     } else if (type === 'TXT' && name === 'key2._sdpp.example.org') {
       response.flags! |= 3 | AUTHENTIC_DATA;
       response.authorities = [soa('example.org')];
+    } else if (type === 'TXT' && name === 'indet1._sdpp.example.org') {
+      response.answers = [{ name, type, class: 'IN', data: [sample.txt] }];
+    } else if (type === 'TXT' && name === 'indet2._sdpp.example.org') {
+      response.answers = [{ name, type, class: 'IN', data: ['v=SDPP1; k=ed25519; p='] }];
+    } else if (type === 'SOA' && name.endsWith('._sdpp.example.org')) {
+      response.authorities = [soa('example.org')];
+    } else if (type === 'SOA' && name === 'example.org') {
+      response.answers = [soa('example.org')];
     }
     await route.fulfill({ contentType: 'application/dns-message', headers: { 'Access-Control-Allow-Origin': '*' }, body: Buffer.from(encode(response)) });
   });
@@ -603,6 +687,14 @@ test('key rotation helper plans rotations, catches selector collisions, builds r
   await page.getByRole('button', { name: 'Check selectors in live DNS' }).click();
   await expect(page.locator('#live-status')).toContainText('Active key published');
   await expect(page.locator('#live-status')).toContainText('Not published (NXDOMAIN)');
+
+  // Indeterminate DNSSEC must never be reported as Active or Revoked
+  await page.getByLabel('Current selector').fill('indet1');
+  await page.getByLabel('New selector').fill('indet2');
+  await page.getByRole('button', { name: 'Check selectors in live DNS' }).click();
+  await expect(page.locator('#live-status')).toContainText('DNSSEC indeterminate');
+  await expect(page.locator('#live-status')).not.toContainText('Active key published');
+  await expect(page.locator('#live-status')).not.toContainText('Revoked (empty p=)');
 
   await page.getByLabel(/Emergency revocation/).check();
   await expect(page.locator('#plan-output')).toContainText('v=SDPP1; k=ed25519; p=');
@@ -807,7 +899,7 @@ test('every page passes an automated WCAG 2.2 AA accessibility check', async ({ 
   test.skip(browserName !== 'chromium', 'Page structure is browser-independent');
   test.setTimeout(120_000);
   await page.route(/^https:\/\//, route => route.abort());
-  const pages = ['./', 'verify-file.html', 'check-domain.html', 'sign.html', 'rotate.html', 'verify.html', 'demo.html', 'basics.html',
+  const pages = ['./', 'verify-file.html', 'check-domain.html', 'sign.html', 'rotate.html', 'demo.html', 'basics.html',
     'principles.html', 'history.html', 'faq.html', 'publishers.html', 'users.html', 'developers.html', 'specifications.html', '404.html'];
   const failures: string[] = [];
   for (const path of pages) {
@@ -815,6 +907,12 @@ test('every page passes an automated WCAG 2.2 AA accessibility check', async ({ 
     const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
     for (const v of violations) failures.push(`${path}: ${v.id} (${v.impact}) x${v.nodes.length}: ${v.nodes[0]?.target.join(' ')}`);
   }
+  // Block only verify.html's redirect script so axe-core audits verify.html's own DOM rather than the redirect target
+  await page.route(/\/assets\/verify-[^/]+\.js$/, route => route.abort());
+  await page.goto('verify.html');
+  await expect(page).toHaveURL(/\/verify\.html$/);
+  const { violations: stubViolations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
+  for (const v of stubViolations) failures.push(`verify.html: ${v.id} (${v.impact}) x${v.nodes.length}: ${v.nodes[0]?.target.join(' ')}`);
   expect(failures).toEqual([]);
 });
 test('the publisher guide offers the GitHub Actions workflow exactly as it is in the repository', async ({ page, browserName }) => {

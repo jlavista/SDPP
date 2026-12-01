@@ -14,18 +14,7 @@
 </head>
 <body>
   <a class="skip" href="#top">Skip to content</a>
-  <header class="mast">
-    <div class="wrap mast-inner">
-      <a class="brand" href="./"><img class="brand-mark" src="/brand/sdpp-mark.svg" alt="" width="44" height="44"><img class="brand-word" src="/brand/sdpp-wordmark.svg" alt="SDPP" width="89" height="20"><span class="brand-name">Simple Domain Provenance Protocol</span></a>
-      <nav aria-label="Main">
-        <a href="./demo.html">Guided demo</a>
-        <a href="./basics.html">SDPP Basics</a><a href="./principles.html">Principles</a><a href="./history.html">History</a><a href="./faq.html">FAQ</a>
-        <a href="./publishers.html">Publishers</a><a href="./users.html">Users</a>
-        <a href="./developers.html">Developers</a><a href="./specifications.html">Specifications</a>
-      </nav>
-      <a class="launch" href="./verify-file.html">Verify a file <span aria-hidden="true">&searr;</span></a>
-    </div>
-  </header>
+  <!-- site-header -->
   <main class="wrap" id="top" tabindex="-1">
     <header class="home-hero">
       <div>
@@ -33,8 +22,8 @@
         <h1>Check which domain signed a file, and whether it changed.</h1>
         <p class="lede">SDPP lets a website sign the files it publishes: reports, PDFs, images, data. Anyone who later gets a copy can check two things: <strong>which website&rsquo;s domain signed it</strong>, and <strong>whether even one character has changed</strong> since.</p>
         <div class="hero-actions">
-          <a class="button primary" href="./verify.html#demo">See a signed file checked</a>
-          <a class="button" href="./demo.html">Try signing your own text</a>
+          <a class="button primary" href="./verify-file.html">Verify a file</a>
+          <a class="button" href="./demo.html">Try the guided demo</a>
         </div>
       </div>
       <img class="hero-mark" src="/brand/sdpp-mark.svg" alt="" width="256" height="256">
@@ -128,8 +117,8 @@
       <div class="home-copy">
         <p>The file <a href="./examples/dispatch.txt">dispatch.txt</a> is signed by <code>sdpp.net</code>. Its signature file is <a href="./examples/dispatch.txt.sdpp">dispatch.txt.sdpp</a>. Check it in the browser, then change a single character and watch the check fail.</p>
         <div class="hero-actions">
-          <a class="button primary" href="./verify.html#demo">Check the signed sample</a>
-          <a class="button" href="./verify-file.html">Check a file you received</a>
+          <a class="button primary" href="./verify-file.html#demo">Check the signed sample</a>
+          <a class="button" href="./verify-file.html#files">Check a file you received</a>
         </div>
       </div>
     </section>
@@ -137,21 +126,13 @@
     <section class="home-section" aria-labelledby="more-title">
       <div><p class="kicker">Learn more</p><h2 id="more-title">Where to go next</h2></div>
       <ul class="cards">
-        <li><a href="./basics.html"><strong>SDPP Basics</strong><span>Follow one file from the publisher to a reader.</span></a></li>
-        <li><a href="./principles.html"><strong>SDPP Principles</strong><span>The eight principles behind domain-based provenance.</span></a></li>
-        <li><a href="./history.html"><strong>History of authentication</strong><span>From Mesopotamian stamp seals and Met Object 326912 to SDPP.</span></a></li>
-        <li><a href="./faq.html"><strong>FAQ</strong><span>Short answers to common questions.</span></a></li>
-        <li><a href="./users.html"><strong>For readers</strong><span>Check a file you received.</span></a></li>
-        <li><a href="./publishers.html"><strong>For publishers</strong><span>Sign your website&rsquo;s files.</span></a></li>
-        <li><a href="./developers.html"><strong>For developers</strong><span>Reference code and test cases.</span></a></li>
-        <li><a href="./demo.html"><strong>Guided demo</strong><span>Walk through signing and tampering step by step.</span></a></li>
-        <li><a href="./specifications.html"><strong>Specifications</strong><span>Read the proposed Internet-Draft.</span></a></li>
+        <li><a href="./basics.html"><strong>How SDPP works</strong><span>Follow one file from publisher to reader, plus Principles, History and FAQ.</span></a></li>
+        <li><a href="./publishers.html"><strong>Publish signed files</strong><span>Sign with the CLI, browser signer, or GitHub Actions, and check your domain.</span></a></li>
+        <li><a href="./developers.html"><strong>Build with SDPP</strong><span>Reference code, multi-language snippets, embedded bindings and conformance checks.</span></a></li>
+        <li><a href="./specifications.html"><strong>Read the specifications</strong><span>Core Internet-Draft (<code>draft-lavista-sdpp-04</code>) and experimental PDF binding.</span></a></li>
       </ul>
     </section>
   </main>
-  <footer class="wrap footer">
-    <p>SDPP is a proposal written as an individual Internet-Draft (<a href="./specifications.html#core">draft-lavista-sdpp-04</a>). It is not an IETF standard. Reference code is <a href="https://github.com/jlavista/SDPP/blob/main/LICENSE">BSD-3-Clause</a>.</p>
-    <div><a href="./verify.html">Verification lab</a><a href="./sign.html">Browser signer &amp; configs</a><a href="./check-domain.html">Check domain setup</a><a href="./rotate.html">Key rotation</a><a href="./verify.html#guide">Result guide</a><a href="./notices/dependencies.md">Library notices</a></div>
-  </footer>
+  <!-- site-footer -->
 </body>
 </html>
