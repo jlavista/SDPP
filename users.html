@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="description" content="Verify a file and its SDPP signature in your browser, read the signing domain, and understand which information leaves your device.">
   <title>Users | Simple Domain Provenance Protocol</title>
@@ -86,5 +86,6 @@
     <p>Reference implementation for an individual proposal, not an IETF standard.</p>
     <div><a href="#top">Back to top</a><a href="./verify.html#tools">Lab tools</a><a href="./verify.html#guide">Result guide</a></div>
   </footer>
+  <script type="module" src="./web/copy.ts"></script>
 </body>
 </html>

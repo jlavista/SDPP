@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="description" content="Implement the detached SDPP binding, compare results against the draft vectors, and run the reference implementations locally.">
   <title>Developers | Simple Domain Provenance Protocol</title>
@@ -88,30 +88,30 @@ npm test</code></pre>
         </section>
         <section>
           <h2 id="snippets" tabindex="-1">Multi-language snippets</h2>
-          <p>Signing a detached SDPP record requires only SHA-256, Base64, and pure Ed25519 over the SHA-256 digest of <code>SDPP1\0detached\0</code> followed by the record prefix ending in <code>b=</code>. Every snippet below produces the exact record in the <a href="#vectors">positive test vector</a>.</p>
+          <p>Signing a detached SDPP record requires only SHA-256, Base64, and pure Ed25519 over the SHA-256 digest of <code>SDPP1\0detached\0</code> followed by the record prefix ending in <code>b=</code>. Each function takes the signing time <code>ts</code> (Unix seconds) explicitly: pass the current time when publishing, or <code>1795284000</code> with the test seed to reproduce the record in the <a href="#vectors">positive test vector</a> byte for byte. The site&rsquo;s test suite runs the Python, Node.js and Go versions against that vector.</p>
           <p><strong>Important for verifiers:</strong> standard Ed25519 libraries often accept small-order points or malleable encodings unless configured strictly. Verifiers must reject noncanonical points, scalar <code>S &ge; L</code>, and small-order <code>A</code> or <code>R</code> as tested in <a href="./downloads/sdpp-test-vectors-00.json" download>the negative vectors</a>.</p>
 
           <h3>Python (<code>cryptography</code>)</h3>
-          <pre><code>import base64, hashlib, time
+          <pre><code>import base64, hashlib
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 def b64(data: bytes) -&gt; str:
     return base64.b64encode(data).decode("ascii")
 
-def sign_bytes(content: bytes, key: Ed25519PrivateKey, domain: str, selector: str) -&gt; str:
+def sign_bytes(content: bytes, key: Ed25519PrivateKey, domain: str, selector: str, ts: int) -&gt; str:
     pub = b64(key.public_key().public_bytes_raw())
     bh = b64(hashlib.sha256(content).digest())
-    unsigned = f"v=1; a=ed25519-sha256; d={domain}; s={selector}; p={pub}; t={int(time.time())}; bh={bh}; b="
+    unsigned = f"v=1; a=ed25519-sha256; d={domain}; s={selector}; p={pub}; t={ts}; bh={bh}; b="
     digest = hashlib.sha256(b"SDPP1\0detached\0" + unsigned.encode("ascii")).digest()
     return unsigned + b64(key.sign(digest)) + "\n"</code></pre>
 
           <h3>Node.js (built-in <code>node:crypto</code>)</h3>
           <pre><code>import { createHash, sign } from "node:crypto";
 
-export function signBytes(content, privateKey, publicKeyRaw, domain, selector) {
+export function signBytes(content, privateKey, publicKeyRaw, domain, selector, ts) {
   const pub = publicKeyRaw.toString("base64");
   const bh = createHash("sha256").update(content).digest("base64");
-  const unsigned = `v=1; a=ed25519-sha256; d=${domain}; s=${selector}; p=${pub}; t=${Math.floor(Date.now() / 1000)}; bh=${bh}; b=`;
+  const unsigned = `v=1; a=ed25519-sha256; d=${domain}; s=${selector}; p=${pub}; t=${ts}; bh=${bh}; b=`;
   const msg = createHash("sha256").update(`SDPP1\0detached\0${unsigned}`, "utf8").digest();
   return `${unsigned}${sign(null, msg, privateKey).toString("base64")}\n`;
 }</code></pre>
@@ -124,15 +124,14 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
-	"time"
 )
 
-func SignBytes(content []byte, priv ed25519.PrivateKey, domain, selector string) string {
+func SignBytes(content []byte, priv ed25519.PrivateKey, domain, selector string, ts int64) string {
 	pub := base64.StdEncoding.EncodeToString(priv.Public().(ed25519.PublicKey))
 	sum := sha256.Sum256(content)
 	bh := base64.StdEncoding.EncodeToString(sum[:])
 	unsigned := fmt.Sprintf("v=1; a=ed25519-sha256; d=%s; s=%s; p=%s; t=%d; bh=%s; b=",
-		domain, selector, pub, time.Now().Unix(), bh)
+		domain, selector, pub, ts, bh)
 	msg := sha256.Sum256(append([]byte("SDPP1\x00detached\x00"), unsigned...))
 	sig := base64.StdEncoding.EncodeToString(ed25519.Sign(priv, msg[:]))
 	return unsigned + sig + "\n"
@@ -168,7 +167,8 @@ pub fn sign_bytes(content: &amp;[u8], key: &amp;SigningKey, domain: &amp;str, se
           <dl>
             <dt>PNG</dt><dd>A private ancillary chunk named <code>sdPP</code>, immediately before <code>IEND</code>, with a valid CRC. The file must start with <code>IHDR</code>, have valid CRCs throughout and nothing after <code>IEND</code>. Viewers skip unknown ancillary chunks, and because the name marks it as unsafe to copy, editors drop it rather than carrying a stale signature.</dd>
             <dt>JPEG</dt><dd>An APP15 segment whose data starts with <code>SDPP\0</code>, placed right after the leading run of APP segments (JFIF, Exif, XMP, ICC) and before the first non-APP marker. One segment holds at most 65,528 bytes of records.</dd>
-            <dt>PDF</dt><dd>A comment block, <code>%SDPP-BEGIN</code>, one <code>%SDPP&nbsp;</code> line per record, then <code>%SDPP-END</code>, directly before the final <code>startxref</code>. PDF readers ignore comments and no object or offset changes. Linearized, encrypted and already-signed PDFs are refused, as are files whose final <code>startxref</code> doesn&rsquo;t point to a cross-reference section.</dd>
+            <dt>PDF</dt><dd>A comment block, <code>%SDPP-BEGIN</code>, one <code>%SDPP&nbsp;</code> line per record, then <code>%SDPP-END</code>, directly before the final <code>startxref</code>. PDF readers ignore comments and no object or offset changes. Every whitespace-separated token in the block starts with <code>%</code> or contains <code>=</code>, so it can never form <code>obj</code>, <code>xref</code>, <code>trailer</code> or <code>stream</code>, even for a reader repairing a damaged file.
+              <p>Before signing or verifying, the PDF must also pass a strict structure check, run without repair. It walks the cross-reference chain from the final <code>startxref</code>, accepting classic tables and compressed cross-reference streams, and follows <code>/Prev</code> through earlier revisions. Every in-use object offset in every revision must point at the matching <code>N&nbsp;G&nbsp;obj</code> and parse to <code>endobj</code>. Objects must not overlap, and the bytes between them may contain only whitespace, comments and earlier <code>startxref</code> footers, so no hidden object is left for a repairing reader to find. Encrypted, linearized, hybrid-reference and already-signed PDFs are refused. A signed PDF outside this profile reports <strong>Unable to verify</strong>.</p></dd>
             <dt>MP4</dt><dd>A final top-level <code>uuid</code> box with user type <code>79ea1f05-46b7-5b3d-bf65-6fa42ebc3daf</code> (UUIDv5 of <code>https://sdpp.net/bindings/mp4</code>). Appending at the end leaves every media offset unchanged. The file must start with <code>ftyp</code>, and boxes that run to the end of the file (size 0) are refused.</dd>
             <dt>MP3</dt><dd>An ID3v2.4 tag (flags 0) containing a single <code>PRIV</code> frame owned by <code>https://sdpp.net</code>, placed right after any existing leading ID3v2 tags. Players keep reading the original tag&rsquo;s metadata, and since the tag contains no <code>0xFF</code> byte, it can never be mistaken for an audio frame.</dd>
           </dl>
@@ -176,7 +176,7 @@ pub fn sign_bytes(content: &amp;[u8], key: &amp;SigningKey, domain: &amp;str, se
           <pre><code>sdpp sign photo.png --embed --domain example.org --selector key1 --key key1.pem
 sdpp verify photo-signed.png
 sdpp strip photo-signed.png --out original.png</code></pre>
-          <p><code>strip</code> writes <code>C</code>, the exact bytes the signature covers. Signed files decode cleanly with ffmpeg, Pillow and a strict PDF parser. Wider testing across viewers, players and editors is still to do.</p>
+          <p><code>strip</code> writes <code>C</code>, the exact bytes the signature covers. Signed files decode cleanly with ffmpeg and Pillow. The PDF structure check is tested against files from ReportLab, pypdf (including an incremental update), qpdf (classic and compressed cross-reference streams) and Chromium&rsquo;s &ldquo;print to PDF&rdquo;; qpdf and a strict pypdf confirm that signing adds no warnings or repairs. Testing in desktop viewers, players and editors is still to do.</p>
         </section>
       </article>
     </div>
@@ -185,5 +185,6 @@ sdpp strip photo-signed.png --out original.png</code></pre>
     <p>Reference implementation for an individual proposal, not an IETF standard.</p>
     <div><a href="#top">Back to top</a><a href="./verify.html#tools">Lab tools</a><a href="./verify.html#guide">Result guide</a></div>
   </footer>
+  <script type="module" src="./web/copy.ts"></script>
 </body>
 </html>

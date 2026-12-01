@@ -1,6 +1,7 @@
 import base64
 from contextlib import redirect_stderr, redirect_stdout
 import hashlib
+import importlib.util
 import io
 import json
 from pathlib import Path
@@ -127,6 +128,41 @@ class Embedded(unittest.TestCase):
             with self.subTest(case=name):
                 with self.assertRaises(core.FormatError):
                     embed.sign_embedded(data, KEY, "example.org", "key1", 1)
+
+    @unittest.skipUnless(importlib.util.find_spec("pikepdf") and importlib.util.find_spec("reportlab")
+                         and importlib.util.find_spec("pypdf"), "PDF corpus needs pikepdf, pypdf and reportlab")
+    def test_pdf_profile_against_real_producers(self):
+        import warnings
+        import pikepdf
+        from pypdf import PdfReader
+        import pdf_corpus
+
+        def qpdf_problems(data: bytes) -> list[str]:
+            with pikepdf.open(io.BytesIO(data), attempt_recovery=False) as pdf:
+                return [p.split(": ", 1)[-1] for p in pdf.check_pdf_syntax() + pdf.get_warnings()]
+        for name, data, expected in pdf_corpus.corpus():
+            with self.subTest(pdf=name):
+                if not expected:
+                    with self.assertRaises(core.FormatError):
+                        embed.sign_embedded(data, KEY, "example.org", "key1", 1)
+                    continue
+                signed = embed.sign_embedded(data, KEY, "example.org", "key1", 1)
+                self.assertEqual(check(signed), ["Verified (DNSSEC)"])
+                # Signing adds no qpdf warnings, needs no repair, and pypdf strict mode reads the same pages.
+                self.assertEqual(qpdf_problems(signed), qpdf_problems(data))
+                with warnings.catch_warnings():
+                    warnings.simplefilter("error")
+                    self.assertEqual(len(PdfReader(io.BytesIO(signed), strict=True).pages),
+                                     len(PdfReader(io.BytesIO(data), strict=True).pages))
+
+    def test_pdf_block_tokens_cannot_form_pdf_syntax(self):
+        # Every whitespace-separated token in the block starts with % or contains =, so even a
+        # repairing reader scanning for "N G obj", xref, trailer or stream keywords finds none.
+        signed = CASES["pdf"][1]
+        start = signed.index(embed.PDF_BEGIN)
+        end = signed.index(embed.PDF_END) + len(embed.PDF_END)
+        for token in signed[start:end].split():
+            self.assertTrue(token.startswith(b"%") or b"=" in token, token)
 
     def test_cli_embed_verify_and_strip(self):
         def invoke(*args):

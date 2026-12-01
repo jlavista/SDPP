@@ -1,8 +1,10 @@
 import { test, expect, type Page } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 import { AUTHENTIC_DATA, decode, encode, RECURSION_AVAILABLE, type Packet, type SoaAnswer } from '@leichtgewicht/dns-packet';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, join, resolve } from 'node:path';
 import vectors from '../fixtures/sdpp-test-vectors-00.json' with { type: 'json' };
 import stamped from '../fixtures/sdpp-timestamp-example-00.json' with { type: 'json' };
 import embedded from '../fixtures/sdpp-embedded-vectors-00.json' with { type: 'json' };
@@ -108,7 +110,7 @@ test.describe('Reading guides without JavaScript', () => {
 
   test('the home page explains SDPP in plain language and leads to the signed sample', async ({ page }) => {
     await page.goto('./');
-    await expect(page.getByRole('heading', { name: 'Check where a file really came from.', level: 1 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Check which domain signed a file, and whether it changed.', level: 1 })).toBeVisible();
     for (const name of [/SDPP in 95 seconds/, /Files lose their origin/, /Three steps/, /What a check tells you/]) {
       await expect(page.getByRole('heading', { name, level: 2 })).toBeVisible();
     }
@@ -402,14 +404,14 @@ test('domain setup checker validates syntax offline and diagnoses DNSSEC, unsign
         response.flags! |= AUTHENTIC_DATA;
         response.answers = [{ name, type, class: 'IN', data: [sample.txt] }];
       } else {
-        const txt = mode === 'revoked' ? 'v=SDPP1; k=ed25519; p=' : sample.txt;
+        const txt = mode === 'revoked' || mode === 'indeterminate-revoked' ? 'v=SDPP1; k=ed25519; p=' : sample.txt;
         response.answers = [{ name, type, class: 'IN', data: [txt] }];
       }
     } else if (type === 'SOA' && name + '.' === p.dns_owner) {
       if (mode === 'nxdomain') response.flags! |= 3;
       response.authorities = [soa('example.org')];
     } else if (type === 'DS' && name === 'example.org') {
-      if (mode !== 'indeterminate') { response.flags! |= AUTHENTIC_DATA; response.authorities = [soa('org')]; }
+      if (!mode.startsWith('indeterminate')) { response.flags! |= AUTHENTIC_DATA; response.authorities = [soa('org')]; }
     } else if (type === 'SOA' && name === 'example.org') {
       response.answers = [soa('example.org')];
     }
@@ -441,12 +443,8 @@ test('domain setup checker validates syntax offline and diagnoses DNSSEC, unsign
   await expect(res).toContainText('Ready (DNSSEC)');
   expect(requests.filter(r => r === 'publisher')).toHaveLength(0);
 
-  // 2. Optional HTTPS check when checkbox is checked on a DNSSEC domain
-  await page.getByLabel(/Also test the optional/).check();
-  await page.getByRole('button', { name: 'Check domain setup' }).click();
-  await expect(res).toContainText('Ready (DNSSEC)');
-  await expect(res).toContainText('Exact byte match with the DNS TXT key');
-  await page.getByLabel(/Also test the optional/).uncheck();
+  // 2. The checker has no opt-in HTTPS probe: DNSSEC setups never need a publisher file
+  await expect(page.getByRole('checkbox')).toHaveCount(0);
 
   // 3. Confirmed unsigned delegation + valid HTTPS
   mode = 'unsigned';
@@ -470,6 +468,16 @@ test('domain setup checker validates syntax offline and diagnoses DNSSEC, unsign
     await expect(res, scenario).toContainText(expected);
   }
 
+  // 5. Indeterminate DNSSEC stops like the verifier: no publisher request, and an empty p= is not called a revocation
+  for (const scenario of ['indeterminate', 'indeterminate-revoked']) {
+    mode = scenario;
+    requests.length = 0;
+    await page.getByRole('button', { name: 'Check domain setup' }).click();
+    await expect(res.locator('strong').first(), scenario).toHaveText('DNSSEC indeterminate');
+    await expect(res, scenario).not.toContainText('Revoked selector');
+    expect(requests.filter(r => r === 'publisher'), scenario).toHaveLength(0);
+  }
+
   await page.setViewportSize({ width: 320, height: 700 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 });
@@ -488,7 +496,18 @@ test('browser signer generates keys, DNS/server configs, signs files offline wit
   const pubKey = (await page.getByLabel('Public key (44-char Base64 Ed25519)').inputValue()).trim();
   expect(pubKey).toMatch(/^[A-Za-z0-9+/]{43}=$/);
   await expect(page.locator('#dns-owner-full')).toHaveText('press1._sdpp.acme.example.org');
+  await expect(page.locator('#dns-owner-short')).toBeHidden();
+  await page.getByLabel(/Zone your DNS provider appends/).fill('example.org');
   await expect(page.locator('#dns-owner-short')).toHaveText('press1._sdpp.acme');
+  // Multi-label public suffixes and delegated zones need the zone, not a two-label guess
+  await page.getByLabel('Signing domain').fill('press.example.co.uk');
+  await page.getByLabel(/Zone your DNS provider appends/).fill('example.co.uk');
+  await expect(page.locator('#dns-owner-short')).toHaveText('press1._sdpp.press');
+  await page.getByLabel(/Zone your DNS provider appends/).fill('other.example');
+  await expect(page.locator('#dns-owner-short')).toBeHidden();
+  await expect(page.locator('#dns-zone-note')).toContainText('is not inside the zone');
+  await page.getByLabel('Signing domain').fill('acme.example.org');
+  await page.getByLabel(/Zone your DNS provider appends/).fill('');
   await expect(page.locator('#dns-txt-value')).toHaveText(`v=SDPP1; k=ed25519; p=${pubKey}`);
   await expect(page.locator('#server-snippet')).toContainText('location = /.well-known/sdpp/press1.txt');
   await page.getByLabel('Web server / CDN snippet').selectOption('cloudflare-pages');
@@ -690,4 +709,111 @@ for case in x["cases"]:
   await page.getByRole('button', { name: 'Sign file', exact: true }).click();
   await expect(page.locator('#sign-result')).toContainText('Embedding supports PNG, JPEG, PDF, MP4 and MP3');
   expect(calls).toEqual([]);
+});
+test('strict PDF profile: the browser signer and the Python verifier agree on PDFs from real producers', async ({ page, browserName }) => {
+  test.setTimeout(90_000);
+  let corpus: { name: string; data: string; expected: boolean }[];
+  try {
+    corpus = JSON.parse(execFileSync('python', ['-c',
+      'import base64, json, pdf_corpus; print(json.dumps([{"name": n, "data": base64.b64encode(d).decode(), "expected": e} for n, d, e in pdf_corpus.corpus()]))'],
+      { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...process.env, PYTHONPATH: [resolve('python'), resolve('python', 'tests')].join(delimiter) } }));
+  } catch {
+    test.skip(true, 'PDF corpus needs pikepdf, pypdf and reportlab');
+    return;
+  }
+  if (browserName === 'chromium') {
+    const printer = await page.context().newPage();
+    await printer.setContent('<h1>Acme Corp press release</h1><p>Revenue rose to $12.4M.</p>');
+    corpus.push({ name: 'chromium print to PDF', data: (await printer.pdf()).toString('base64'), expected: true });
+    await printer.close();
+  }
+  await page.goto('./sign.html');
+  await page.getByLabel('Signing domain').fill('example.org');
+  await page.getByLabel('Key selector').fill('key1');
+  await page.getByRole('button', { name: 'Generate Ed25519 key pair' }).click();
+  await page.getByLabel(/Embed the signature inside the file/).check();
+  const signed: Record<string, string> = {};
+  for (const c of corpus) {
+    await page.getByLabel(/File to sign/).setInputFiles({ name: 'doc.pdf', mimeType: 'application/pdf', buffer: Buffer.from(c.data, 'base64') });
+    await page.getByRole('button', { name: 'Sign file', exact: true }).click();
+    if (!c.expected) {
+      await expect(page.locator('#sign-result'), c.name).toContainText('Could not sign file');
+      continue;
+    }
+    await expect(page.locator('#sign-result'), c.name).toContainText('Signed and embedded in the PDF file');
+    const pending = page.waitForEvent('download');
+    await page.locator('#download-sidecar-out').click();
+    signed[c.name] = readFileSync((await (await pending).path())!).toString('base64');
+  }
+  execFileSync('python', ['-c', `
+import base64, hashlib, json, sys
+from sdpp import core, embed
+x = json.load(sys.stdin)
+originals = {c["name"]: base64.b64decode(c["data"]) for c in x["corpus"]}
+for name, data in x["signed"].items():
+    found = embed.extract(base64.b64decode(data))
+    assert found.binding == "pdf" and found.content == originals[name], name
+    (line,) = core.split_sidecar(found.payload)
+    r = core.parse(line.decode())
+    assert r.digest == hashlib.sha256(found.content).digest(), name
+    assert core.strict_verify(r.public_key, r.signature, core.message(r.unsigned, "pdf")), name
+`], { input: JSON.stringify({ corpus, signed }), env: { ...process.env, PYTHONPATH: resolve('python') } });
+});
+test('the developer page snippets reproduce the positive test vector byte for byte', async ({ browserName }) => {
+  test.skip(browserName !== 'chromium', 'Runs the snippets once; no browser involved');
+  const html = readFileSync('developers.html', 'utf8');
+  const entities: Record<string, string> = { '&gt;': '>', '&lt;': '<', '&amp;': '&', '&quot;': '"' };
+  const snippets = Object.fromEntries([...html.matchAll(/<h3>(Python|Node\.js|Go|Rust)\b[\s\S]*?<\/h3>\s*<pre><code>([\s\S]*?)<\/code><\/pre>/g)]
+    .map(m => [m[1], m[2].replace(/&(?:gt|lt|amp|quot);/g, e => entities[e])]));
+  expect(Object.keys(snippets).sort()).toEqual(['Go', 'Node.js', 'Python', 'Rust']);
+  const expected = p.record + '\n';
+  const work = mkdtempSync(join(tmpdir(), 'sdpp-snippets-'));
+  try {
+    const py = execFileSync('python', ['-c', `${snippets.Python}
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+import sys
+key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("${p.seed_hex}"))
+sys.stdout.buffer.write(sign_bytes(bytes.fromhex("${p.content_hex}"), key, "example.org", "key1", 1795284000).encode())`], { encoding: 'utf8' });
+    expect(py, 'Python').toBe(expected);
+
+    writeFileSync(join(work, 'snippet.mjs'), `${snippets['Node.js']}
+import { createPrivateKey } from "node:crypto";
+const seed = Buffer.from("${p.seed_hex}", "hex");
+const key = createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), seed]), format: "der", type: "pkcs8" });
+const pub = Buffer.from("${p.public_key_base64}", "base64");
+process.stdout.write(signBytes(Buffer.from("${p.content_hex}", "hex"), key, pub, "example.org", "key1", 1795284000));
+`);
+    expect(execFileSync(process.execPath, [join(work, 'snippet.mjs')], { encoding: 'utf8' }), 'Node.js').toBe(expected);
+
+    const go = process.env.GO_BIN ?? 'go';
+    writeFileSync(join(work, 'main.go'), snippets.Go.replace('package sdpp', 'package main')
+      .replace('import (', 'import (\n\t"encoding/hex"\n\t"os"') + `
+func main() {
+	seed, _ := hex.DecodeString("${p.seed_hex}")
+	content, _ := hex.DecodeString("${p.content_hex}")
+	os.Stdout.WriteString(SignBytes(content, ed25519.NewKeyFromSeed(seed), "example.org", "key1", 1795284000))
+}
+`);
+    let goOut: string | undefined;
+    try { goOut = execFileSync(go, ['run', join(work, 'main.go')], { encoding: 'utf8', env: { ...process.env, GOFLAGS: '-mod=mod', GOCACHE: join(work, 'gocache') } }); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    if (goOut === undefined) test.info().annotations.push({ type: 'skipped', description: 'Go toolchain not found; Go snippet not run' });
+    else expect(goOut, 'Go').toBe(expected);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+test('every page passes an automated WCAG 2.2 AA accessibility check', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'Page structure is browser-independent');
+  test.setTimeout(120_000);
+  await page.route(/^https:\/\//, route => route.abort());
+  const pages = ['./', 'verify-file.html', 'check-domain.html', 'sign.html', 'rotate.html', 'verify.html', 'demo.html', 'basics.html',
+    'principles.html', 'history.html', 'faq.html', 'publishers.html', 'users.html', 'developers.html', 'specifications.html', '404.html'];
+  const failures: string[] = [];
+  for (const path of pages) {
+    await page.goto(path);
+    const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
+    for (const v of violations) failures.push(`${path}: ${v.id} (${v.impact}) x${v.nodes.length}: ${v.nodes[0]?.target.join(' ')}`);
+  }
+  expect(failures).toEqual([]);
 });

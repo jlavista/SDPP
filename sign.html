@@ -29,9 +29,9 @@
   <main class="wrap" id="top" tabindex="-1">
     <header class="intro">
       <div>
-        <p class="kicker">Publisher tools &middot; 100% offline</p>
+        <p class="kicker">Publisher tools &middot; offline</p>
         <h1>Sign files &amp; generate domain configs.</h1>
-        <p class="lede">Generate an Ed25519 key pair, produce exact DNS TXT and web server snippets for your domain, and sign files into <code>.sdpp</code> sidecars locally. This page blocks all network requests (<code>connect-src &lsquo;none&rsquo;</code>).</p>
+        <p class="lede">Generate an Ed25519 key pair, produce exact DNS TXT and web server snippets for your domain, and sign files locally. This page blocks all network requests (<code>connect-src &lsquo;none&rsquo;</code>), so your key and files never leave it. You are still trusting the code this page loaded: for a long-lived or high-value key, use the <a href="./publishers.html">Python CLI</a> on an offline machine.</p>
       </div>
       <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-04</code></a></p>
     </header>
@@ -48,8 +48,9 @@
           </div>
           <label for="public-key">Public key (44-char Base64 Ed25519)</label>
           <input id="public-key" type="text" placeholder="Generate, import, or paste Base64 public key" autocomplete="off" autocapitalize="none" spellcheck="false">
-          <div class="actions field-gap">
-            <button id="generate-key" class="primary" type="button">Generate Ed25519 key pair</button>
+          <p class="hint" id="key-warning"><strong>Private keys downloaded from this page are not encrypted.</strong> Store them offline, outside your website and any synced folder. To get a passphrase-protected key instead, run <code>sdpp keygen</code>.</p>
+          <div class="actions">
+            <button id="generate-key" class="primary" type="button" aria-describedby="key-warning">Generate Ed25519 key pair</button>
           </div>
           <div class="field-gap">
             <label for="import-key">Or load an existing private key <span>(unencrypted PKCS#8 .pem or 32-byte .seed)</span></label>
@@ -91,7 +92,11 @@
           <h3 id="config-title">Ready-to-publish records</h3>
           <p id="config-status" class="description"></p>
           <div id="config-panel" hidden>
-            <p class="domain-meta">Full DNS record name: <code id="dns-owner-full"></code><br>Registrar host label (when provider appends your domain): <code id="dns-owner-short"></code></p>
+            <p class="domain-meta">Full DNS record name: <code id="dns-owner-full"></code></p>
+            <label for="dns-zone" class="field-gap">Zone your DNS provider appends <span>(optional)</span></label>
+            <input id="dns-zone" type="text" placeholder="example.co.uk" autocomplete="off" autocapitalize="none" spellcheck="false">
+            <p class="domain-meta" id="dns-owner-short-row" hidden>Name to type in your DNS provider&rsquo;s form: <code id="dns-owner-short"></code></p>
+            <p class="hint" id="dns-zone-note"></p>
             <div class="code-box">
               <div class="code-head"><strong>DNS TXT value (required)</strong><button id="copy-txt-value" type="button" class="copy-btn">Copy</button></div>
               <pre id="dns-txt-value"></pre>

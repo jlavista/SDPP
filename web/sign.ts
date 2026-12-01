@@ -6,7 +6,7 @@ import {
   MAX_RECORD, MAX_SIDECAR, octets, owner, parse, signingMessage, utf8,
 } from './core';
 import { download, el, element } from './dom';
-import { bindingLabel, embedPayload, extract } from './embed';
+import { bindingLabel, embedPayload, prepareForSigning } from './embed';
 
 const PKCS8_ED25519_PREFIX = new Uint8Array([
   0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06,
@@ -59,10 +59,13 @@ function wireCopy(button: HTMLButtonElement, getText: () => string) {
   });
 }
 
-function registrarHostLabel(domain: string, selector: string): string {
-  const parts = domain.split('.');
-  if (parts.length <= 2) return `${selector}._sdpp`;
-  return `${selector}._sdpp.${parts.slice(0, -2).join('.')}`;
+/** The record name relative to the zone a DNS console appends, or an explanation if it can't be derived. */
+function relativeHostLabel(domain: string, selector: string, zone: string): { label?: string; note?: string } {
+  const owner = `${selector}._sdpp.${domain}`;
+  if (!zone) return { note: 'Enter the zone your DNS provider appends (for example example.co.uk) to get the short name.' };
+  if (domain === zone) return { label: `${selector}._sdpp` };
+  if (domain.endsWith(`.${zone}`)) return { label: owner.slice(0, -(zone.length + 1)) };
+  return { note: `${domain} is not inside the zone ${zone}. Check which zone your DNS provider manages for this domain.` };
 }
 
 function serverSnippet(kind: string, domain: string, selector: string): { label: string; code: string } {
@@ -143,6 +146,7 @@ export function wireSigner() {
   const keyStatus = el('key-status');
   const keyDownloads = el('key-downloads');
   const serverKind = el<HTMLSelectElement>('server-kind');
+  const zoneInput = el<HTMLInputElement>('dns-zone');
   const configStatus = el('config-status');
   const configPanel = el('config-panel');
   const signFileInput = el<HTMLInputElement>('sign-file');
@@ -204,9 +208,12 @@ export function wireSigner() {
     configPanel.hidden = false;
 
     const txtVal = `${keyPrefix}${pubText}`;
-    const hostShort = registrarHostLabel(domain, selector);
+    const zone = zoneInput.value.trim().replace(/\.+$/, '').toLowerCase();
+    const relative = relativeHostLabel(domain, selector, zone);
     el('dns-owner-full').textContent = ownerName;
-    el('dns-owner-short').textContent = hostShort;
+    el('dns-owner-short').textContent = relative.label ?? '';
+    el('dns-owner-short-row').hidden = !relative.label;
+    el('dns-zone-note').textContent = relative.note ?? '';
     el('dns-txt-value').textContent = txtVal;
     el('dns-bind-line').textContent = `${ownerName}. 300 IN TXT "${txtVal}"`;
 
@@ -289,7 +296,7 @@ export function wireSigner() {
     }
   });
 
-  for (const input of [domainInput, selectorInput, pubInput, serverKind]) {
+  for (const input of [domainInput, selectorInput, pubInput, serverKind, zoneInput]) {
     input.addEventListener('input', () => {
       updateSignerAvailability();
       updateConfig();
@@ -327,7 +334,7 @@ export function wireSigner() {
       let binding = 'detached', existingPayload = '';
       let contentBytes: Uint8Array = fileBytes;
       if (embedMode) {
-        const found = extract(fileBytes);
+        const found = await prepareForSigning(fileBytes);
         if (!found) throw new Error('Embedding supports PNG, JPEG, PDF, MP4 and MP3 files; use a .sdpp file for other types');
         binding = found.binding;
         contentBytes = found.content;
@@ -375,7 +382,7 @@ export function wireSigner() {
       const outName = embedMode
         ? (dot > 0 ? `${file.name.slice(0, dot)}-signed${file.name.slice(dot)}` : `${file.name}-signed`)
         : `${file.name}.sdpp`;
-      const outBytes = embedMode ? embedPayload(binding, contentBytes, utf8.encode(fullSidecar)) : utf8.encode(fullSidecar);
+      const outBytes = embedMode ? await embedPayload(binding, contentBytes, utf8.encode(fullSidecar)) : utf8.encode(fullSidecar);
       const ok = element('strong', prefixLines
         ? 'Appended signature record'
         : embedMode ? `Signed and embedded in the ${bindingLabel(binding)} file` : 'Signed successfully offline');

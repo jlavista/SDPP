@@ -1,7 +1,7 @@
 import { FormatError, MAX_SIDECAR, verify, type Report, type TimestampValidator } from './core';
 import { el, element } from './dom';
 import { endpoints, liveResolver, type Provider } from './doh';
-import { bindingLabel, detect, extract } from './embed';
+import { bindingLabel, detect, extract, UnsupportedProfile } from './embed';
 import { publisherKey } from './network';
 
 export function provider(): Provider {
@@ -19,15 +19,25 @@ export async function action(target: HTMLElement, work: () => Promise<void>) {
   } finally { groups.forEach(group => { group.disabled = false; }); }
 }
 
-export function show(target: HTMLElement, report: Report, fixture: boolean, binding = 'detached') {
+export function scopeText(binding = 'detached') {
+  return binding === 'detached'
+    ? 'Signature location: separate .sdpp file. Checked: every byte of the file you selected.'
+    : `Signature location: embedded in the ${bindingLabel(binding)} file. Checked: every byte of the file except the SDPP signature block.`;
+}
+
+export function show(target: HTMLElement, report: Report, fixture: boolean, scope?: string) {
   target.replaceChildren();
-  const location = binding === 'detached' ? '' : `Signature location: embedded in the ${bindingLabel(binding)} file. `;
+  if (scope) {
+    const summary = element('p', scope);
+    summary.className = 'result-scope';
+    target.append(summary);
+  }
   for (const row of report.records) {
     const success = row.status.startsWith('Verified');
     const title = element('strong', fixture && success ? 'Signature matches the test key' : row.status);
     title.dataset.kind = success ? (fixture ? 'fixture' : 'verified') : ['Invalid', 'Revoked'].includes(row.status) ? 'invalid' : 'other';
     const section = document.createElement('section');
-    section.append(title, element('p', `${row.domain ? row.domain + ' - ' : ''}${row.reason}`));
+    section.append(title, element('p', row.domain ? `Signed by ${row.domain}. ${row.reason}` : row.reason));
     const time = row.time_evidence;
     if (time) section.append(element('p', time.status === 'trusted'
       ? `Signature existed by ${new Date(time.trusted_time * 1000).toISOString().replace('.000Z', 'Z')} (TSA time, shown to the second). Timestamp authority: ${time.authority}.`
@@ -36,7 +46,7 @@ export function show(target: HTMLElement, report: Report, fixture: boolean, bind
       : 'No trusted timestamp: none of the supplied tokens validated for this signature and your TSA trust anchors.'));
     const details = document.createElement('details');
     details.append(element('summary', 'Verification details'), element('p',
-      `${location}${fixture ? 'Offline fixture, no real domain authorization.' : `Resolver: ${endpoints[provider()]}.`} ` +
+      `${fixture ? 'Offline fixture, no real domain authorization.' : `Resolver: ${endpoints[provider()]}.`} ` +
       (row.selector ? `Selector: ${row.selector}. Publisher-claimed Unix time: ${row.timestamp}.` : '')));
     section.append(details);
     target.append(section);
@@ -73,18 +83,27 @@ export function wireFileVerifier(onChange?: () => void) {
       tsa = (await import('./timestamps')).timestampValidator(await ca.text());
     }
     const resolver = liveResolver(provider());
+    let found, embedError: FormatError | undefined;
+    try { found = await extract(bytes); } catch (error) {
+      if (!(error instanceof FormatError)) throw error;
+      embedError = error;
+    }
     if (sig) {
-      show(fileResult, await verify(bytes, new Uint8Array(await sig.arrayBuffer()), resolver, publisherKey, tsa), false);
+      let scope = scopeText('detached');
+      if (found?.payload || embedError) {
+        scope += ` This ${bindingLabel(detect(bytes)!.name)} file also carries an embedded SDPP block, which was not evaluated; clear the .sdpp field to check it.`;
+      }
+      show(fileResult, await verify(bytes, new Uint8Array(await sig.arrayBuffer()), resolver, publisherKey, tsa), false, scope);
       return;
     }
-    let found;
-    try { found = extract(bytes); } catch (error) {
-      if (!(error instanceof FormatError)) throw error;
-      show(fileResult, { records: [{ status: 'Invalid', reason: error.message }], key_lookups: 0, https_lookups: 0 }, false, detect(bytes)?.name);
+    if (embedError) {
+      const status = embedError instanceof UnsupportedProfile ? 'Unable to verify' : 'Invalid';
+      show(fileResult, { records: [{ status, reason: embedError.message }], key_lookups: 0, https_lookups: 0 }, false,
+        scopeText(detect(bytes)?.name));
       return;
     }
     if (found?.payload) {
-      show(fileResult, await verify(found.content, found.payload, resolver, publisherKey, tsa, found.binding), false, found.binding);
+      show(fileResult, await verify(found.content, found.payload, resolver, publisherKey, tsa, found.binding), false, scopeText(found.binding));
       return;
     }
     const reason = found ? `No .sdpp file selected and no signature embedded in this ${bindingLabel(found.binding)} file`

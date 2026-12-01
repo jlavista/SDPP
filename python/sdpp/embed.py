@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from .core import MAX_SIDECAR, FormatError, sign_line, split_sidecar
+from .pdf import ProfileError, check_profile
 
 
 class EmbedError(FormatError):
@@ -26,6 +27,10 @@ class EmbedError(FormatError):
 
 class UnsupportedContainer(FormatError):
     """The file is outside the supported structural profile for its binding."""
+
+
+class UnsupportedProfile(EmbedError):
+    """A signed file's content is outside the binding's supported structure; report Unable to verify."""
 
 
 @dataclass(frozen=True)
@@ -156,17 +161,17 @@ def _pdf_anchor(data: bytes) -> tuple[int, int]:
 
 def _pdf_profile(content: bytes) -> int:
     anchor, offset = _pdf_anchor(content)
-    if offset >= anchor or not (content.startswith(b"xref", offset)
-                                or re.match(rb"[0-9]+[ \t\r\n]+[0-9]+[ \t\r\n]+obj\b", content[offset:offset + 48])):
-        raise UnsupportedContainer("startxref does not point to a cross-reference section")
-    if b"/Linearized" in content[:1024]:
-        raise UnsupportedContainer("Linearized PDFs are not supported")
+    # Conservative raw checks also cover objects inside object streams, which the walker doesn't decode.
     if b"/Encrypt" in content:
         raise UnsupportedContainer("Encrypted PDFs are not supported")
     if b"/ByteRange" in content:
         raise UnsupportedContainer("PDFs with existing digital signatures are not supported")
     if re.search(rb"(?:^|[\r\n])%SDPP-BEGIN\n", content):
         raise UnsupportedContainer("PDF already contains an SDPP block")
+    try:
+        check_profile(content, anchor, offset)
+    except ProfileError as exc:
+        raise UnsupportedContainer(str(exc)) from exc
     return anchor
 
 
@@ -358,7 +363,7 @@ def extract(data: bytes) -> Extracted | None:
     try:
         canonical = binding.insert(content, payload)
     except UnsupportedContainer as exc:
-        raise EmbedError(f"Signed {binding.name.upper()} content is outside the supported profile: {exc}") from exc
+        raise UnsupportedProfile(f"Signed {binding.name.upper()} content is outside the supported profile: {exc}") from exc
     if canonical != data:
         raise EmbedError("SDPP block is not in its canonical position")
     return Extracted(binding.name, content, payload)

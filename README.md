@@ -70,7 +70,13 @@ sdpp strip photo-signed.png --out original.png                                  
 
 Each format has one inert SDPP block whose payload is exactly a sidecar's records. The signature covers the file with that block removed, and records are signed with the format name (`png`, `jpeg`, `pdf`, `mp4`, `mp3`) as the binding identifier, so they can't be moved between formats or into a sidecar. A verifier must reproduce the received file exactly by re-inserting the payload at the one allowed position, which rejects duplicate or misplaced blocks. The PDF placement follows `draft-lavista-sdpp-pdf-00`; the other four placements are site proposals, documented on the developers page (`developers.html#embedded`) with vectors in `fixtures/sdpp-embedded-vectors-00.json`. Timestamps and `--record` currently apply to sidecars only.
 
-Embedded signatures are lost or broken when a tool rewrites the file, for example when photos are re-encoded on upload or a PDF is re-saved by a labelling tool. Such files report Unsigned or Invalid. The PDF test sample is generated in `python/tests/embedded_fixture.py` rather than stored as a file, because sensitivity-labelling tools in synced folders can rewrite PDFs.
+Embedded signatures are lost or broken when a tool rewrites the file, for example when photos are re-encoded on upload or a PDF is re-saved by a labelling tool. Such files report Unsigned or Invalid. The PDF test sample is generated in `python/tests/embedded_fixture.py` rather than stored as a file, because sensitivity-labelling tools in synced folders can rewrite PDFs. The build fails if any output file carries Microsoft Purview label metadata.
+
+PDFs must also pass a strict structure check before they are signed or verified (`sdpp/pdf.py`, mirrored in `web/pdf.ts`). It walks the cross-reference chain from the final `startxref` without repair: every table or stream must parse exactly, every in-use object offset in every revision must point at a matching `N G obj` that parses to `endobj`, structures must not overlap, and the bytes between them may hold only whitespace, comments and earlier `startxref` footers, so no unreferenced object is left for a repairing reader to find. Encrypted, linearized, hybrid-reference and already-signed PDFs are refused. A signed PDF outside this profile reports **Unable to verify**. `python/tests/pdf_corpus.py` checks the profile against PDFs from ReportLab, pypdf (including an incremental update), qpdf (classic and compressed cross-reference streams) and Chromium, and confirms with qpdf and strict pypdf that signing introduces no warnings or repairs.
+
+### Signing the site's own releases (owner action)
+
+`scripts/sign-release.ps1` signs a versioned CLI archive (`releases/sdpp-cli-<version>.tar` plus a detached `.sdpp`) and an embedded-signature PNG (`releases/sample-signed.png`, from `examples/sample.png`) with the live `sdpp.net` key, then verifies both against live DNS and HTTPS. It prompts for the key passphrase. The build copies the archive to `/downloads/` and the PNG to `/examples/` unchanged.
 
 ## Activate the official example (owner action)
 
@@ -102,6 +108,8 @@ npm test
 ```
 
 Run with the Python environment above activated and `python` on PATH. On Windows the Python test directory is `python\tests`; on Linux use `npx playwright install --with-deps chromium firefox webkit`. Browser tests check a fresh Python-signed file using simulated DNS and publisher HTTPS, not a production key or public network. Live domain authorization and the real signed file are separate launch checks.
+
+Optional test tools: `python -m pip install pikepdf pypdf reportlab` enables the PDF producer corpus, and a Go toolchain on PATH (or `GO_BIN`) runs the Go snippet from the developers page against the test vector. Without them those checks are skipped. The suite also runs an axe-core WCAG 2.2 AA check on every page.
 
 ## Logo
 

@@ -24,6 +24,7 @@ function renderReport(
   dnsKey: Uint8Array | undefined,
   dnsError: string | undefined,
   revoked: boolean,
+  observedEmpty: boolean,
   httpsCheck: HttpsCheck | undefined,
   keysMatch: boolean | undefined,
 ) {
@@ -34,23 +35,21 @@ function renderReport(
   let badgeKind: 'verified' | 'invalid' | 'other' | 'warn' = 'invalid';
   let summary = '';
 
-  if (revoked) {
+  // Same order as the verifier: an indeterminate DNSSEC state stops everything, including revocation.
+  if (diag.state === 'indeterminate') {
+    badgeText = 'DNSSEC indeterminate';
+    summary = `${domain} could not be verified as either DNSSEC-authenticated or cleanly unsigned. Verifiers stop here: they make no publisher HTTPS request and report Unable to verify. Fix DNSSEC validation first.`;
+  } else if (revoked) {
     badgeText = 'Revoked selector';
     summary = `${ownerName} explicitly revokes selector "${selector}" (empty p= in DNS TXT). All signatures with this selector fail as Revoked.`;
   } else if (diag.state === 'secure' && dnsKey) {
     badgeText = 'Ready (DNSSEC)';
     badgeKind = 'verified';
     summary = `${domain} (selector "${selector}") is ready for Verified (DNSSEC) checks. No publisher HTTPS file is required.`;
-    if (httpsCheck && (!httpsCheck.ok || !keysMatch)) {
-      summary += ' Note: the optional HTTPS key file check below did not match or failed.';
-    }
   } else if (diag.state === 'insecure' && dnsKey && httpsCheck?.ok && keysMatch) {
     badgeText = 'Ready (DNS + HTTPS)';
     badgeKind = 'verified';
     summary = `${domain} (selector "${selector}") is ready for Verified (DNS + HTTPS) checks. Both DNS TXT and publisher HTTPS match.`;
-  } else if (diag.state === 'indeterminate') {
-    badgeText = 'DNSSEC indeterminate';
-    summary = `${domain} could not be verified as either DNSSEC-authenticated or cleanly unsigned. SDPP refuses HTTPS fallback when DNSSEC status is indeterminate.`;
   } else if (diag.rcode === 'NXDOMAIN') {
     summary = `No DNS TXT record was found at ${ownerName} (NXDOMAIN).`;
   } else if (dnsError) {
@@ -83,6 +82,9 @@ function renderReport(
 
   if (revoked) {
     dnsSummary = `${stateLabel}. Explicit revocation record found (v=SDPP1; k=ed25519; p=).`;
+  } else if (observedEmpty) {
+    dnsKind = 'warn';
+    dnsSummary = `${stateLabel}. The TXT record has an empty p=, but revocation isn't established while DNSSEC status is indeterminate.`;
   } else if (dnsKey) {
     dnsKind = diag.state === 'indeterminate' ? 'warn' : 'verified';
     dnsSummary = `${stateLabel}. Valid SDPP1 Ed25519 public key found in TXT.`;
@@ -113,7 +115,9 @@ function renderReport(
     httpsKind = diag.state === 'secure' ? 'verified' : 'other';
     httpsSummary = diag.state === 'secure'
       ? 'Not required — DNSSEC already authenticates the TXT key.'
-      : 'Skipped because DNSSEC status is indeterminate; fix DNSSEC validation first.';
+      : diag.state === 'indeterminate'
+        ? 'Not checked: verifiers never contact the publisher while DNSSEC status is indeterminate.'
+        : 'Not checked: the selector is revoked.';
   } else if (httpsCheck.ok && keysMatch === true) {
     httpsKind = 'verified';
     httpsSummary = `${httpsCheck.reason} Exact byte match with the DNS TXT key.`;
@@ -139,7 +143,6 @@ export function wireDomainChecker() {
   const form = el<HTMLFormElement>('domain-form');
   const domainInput = el<HTMLInputElement>('domain');
   const selectorInput = el<HTMLInputElement>('selector');
-  const probeHttpsInput = el<HTMLInputElement>('probe-https');
   const providerSelect = el<HTMLSelectElement>('provider');
   const resultEl = el('domain-result');
 
@@ -149,7 +152,7 @@ export function wireDomainChecker() {
   if (initialDomain) domainInput.value = initialDomain;
   if (initialSelector) selectorInput.value = initialSelector;
 
-  for (const input of [domainInput, selectorInput, probeHttpsInput, providerSelect]) {
+  for (const input of [domainInput, selectorInput, providerSelect]) {
     input.addEventListener('input', () => resultEl.replaceChildren());
     input.addEventListener('change', () => resultEl.replaceChildren());
   }
@@ -177,26 +180,24 @@ export function wireDomainChecker() {
     const diag = await diagnoseDns(ownerName, activeProvider);
     let dnsKey: Uint8Array | undefined;
     let dnsError = diag.aliasError;
-    let revoked = false;
+    let emptyKey = false;
     if (!dnsError && diag.rcode === 'NOERROR') {
       try {
         dnsKey = keyFromTxt(diag.txt);
       } catch (error) {
-        if (error instanceof Revoked) revoked = true;
+        if (error instanceof Revoked) emptyKey = true;
         else if (error instanceof DiscoveryError) dnsError = error.message;
         else throw error;
       }
     }
-
-    const shouldProbeHttps = !revoked && (
-      probeHttpsInput.checked ||
-      diag.state === 'insecure' ||
-      (diag.state !== 'secure' && !dnsKey && diag.state !== 'indeterminate')
-    );
-    const httpsCheck = shouldProbeHttps ? await inspectPublisherHttps(rawDomain, rawSelector) : undefined;
+    // Revocation counts only on a classified DNS path, exactly as in verification.
+    const revoked = emptyKey && diag.state !== 'indeterminate';
+    // Publisher HTTPS is part of setup only for a confirmed unsigned delegation.
+    const httpsCheck = diag.state === 'insecure' && !revoked ? await inspectPublisherHttps(rawDomain, rawSelector) : undefined;
     const keysMatch = dnsKey && httpsCheck?.key ? equalBytes(dnsKey, httpsCheck.key) : undefined;
 
-    renderReport(resultEl, rawDomain, rawSelector, ownerName, endpoints[activeProvider], diag, dnsKey, dnsError, revoked, httpsCheck, keysMatch);
+    renderReport(resultEl, rawDomain, rawSelector, ownerName, endpoints[activeProvider], diag, dnsKey, dnsError,
+      revoked, emptyKey && !revoked, httpsCheck, keysMatch);
   });
 
   form.addEventListener('submit', event => {

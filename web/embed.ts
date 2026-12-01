@@ -5,9 +5,12 @@
 // accepted only if re-inserting its payload into C at the canonical position
 // reproduces it byte for byte.
 import { FormatError, MAX_SIDECAR } from './core';
+import { checkProfile, ProfileError } from './pdf';
 
 export class EmbedError extends FormatError {}
 export class UnsupportedContainer extends FormatError {}
+/** A signed file's content is outside the binding's supported structure; report Unable to verify. */
+export class UnsupportedProfile extends EmbedError {}
 export interface Extracted { binding: string; content: Uint8Array; payload?: Uint8Array }
 
 const ascii = (text: string) => Uint8Array.from(text, c => c.charCodeAt(0));
@@ -147,15 +150,19 @@ function pdfAnchor(text: string) {
 function pdfProfile(content: Uint8Array) {
   const text = latin1(content);
   const { anchor, offset } = pdfAnchor(text);
-  if (offset >= anchor || !(text.startsWith('xref', offset) ||
-      /^[0-9]+[ \t\r\n]+[0-9]+[ \t\r\n]+obj\b/.test(text.slice(offset, offset + 48)))) {
-    throw new UnsupportedContainer('startxref does not point to a cross-reference section');
-  }
-  if (text.slice(0, 1024).includes('/Linearized')) throw new UnsupportedContainer('Linearized PDFs are not supported');
+  if (offset >= anchor) throw new UnsupportedContainer('startxref does not point inside the file');
+  // Conservative raw checks also cover objects inside object streams, which the structure walker doesn't decode.
   if (text.includes('/Encrypt')) throw new UnsupportedContainer('Encrypted PDFs are not supported');
   if (text.includes('/ByteRange')) throw new UnsupportedContainer('PDFs with existing digital signatures are not supported');
   if (PDF_BLOCK_LINE.test(text)) throw new UnsupportedContainer('PDF already contains an SDPP block');
   return anchor;
+}
+async function pdfStructure(content: Uint8Array) {
+  const { anchor, offset } = pdfAnchor(latin1(content));
+  try { await checkProfile(content, anchor, offset); } catch (error) {
+    if (error instanceof ProfileError) throw new UnsupportedContainer(error.message);
+    throw error;
+  }
 }
 function pdfSplit(data: Uint8Array): [Uint8Array, Uint8Array?] {
   const text = latin1(data);
@@ -313,7 +320,7 @@ export function bindingLabel(name: string) {
 }
 
 /** Returns C and the embedded payload, or undefined if the file type is not supported. */
-export function extract(data: Uint8Array): Extracted | undefined {
+export async function extract(data: Uint8Array): Promise<Extracted | undefined> {
   const binding = detect(data);
   if (!binding) return undefined;
   let content: Uint8Array, payload: Uint8Array | undefined;
@@ -329,20 +336,33 @@ export function extract(data: Uint8Array): Extracted | undefined {
   if (!payload) return { binding: binding.name, content: data };
   if (!payload.length || payload.length > MAX_SIDECAR) throw new EmbedError('Embedded SDPP payload size out of range');
   let canonical: Uint8Array;
-  try { canonical = binding.insert(content, payload); } catch (error) {
+  try {
+    canonical = binding.insert(content, payload);
+    if (binding.name === 'pdf') await pdfStructure(content);
+  } catch (error) {
     if (!(error instanceof UnsupportedContainer)) throw error;
-    throw new EmbedError(`Signed ${binding.label} content is outside the supported profile: ${error.message}`);
+    throw new UnsupportedProfile(`Signed ${binding.label} content is outside the supported profile: ${error.message}`);
   }
   if (!equal(canonical, data)) throw new EmbedError('SDPP block is not in its canonical position');
   return { binding: binding.name, content, payload };
 }
 
+/** Like extract, but also confirms that C can be signed (for PDF, the strict structure profile). */
+export async function prepareForSigning(data: Uint8Array): Promise<Extracted | undefined> {
+  const found = await extract(data);
+  if (found?.binding === 'pdf' && !found.payload) {
+    pdfProfile(found.content);
+    await pdfStructure(found.content);
+  }
+  return found;
+}
+
 /** Inserts a complete payload into C and confirms that it round-trips. */
-export function embedPayload(binding: string, content: Uint8Array, payload: Uint8Array) {
+export async function embedPayload(binding: string, content: Uint8Array, payload: Uint8Array) {
   const spec = BINDINGS.find(b => b.name === binding);
   if (!spec) throw new UnsupportedContainer('Unknown binding');
   const signed = spec.insert(content, payload);
-  const check = extract(signed);
+  const check = await extract(signed);
   if (!check || !check.payload || !equal(check.content, content) || !equal(check.payload, payload)) {
     throw new EmbedError('Embedded signature did not round-trip');
   }

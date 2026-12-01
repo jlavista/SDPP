@@ -4,7 +4,9 @@
   "private": true,
   "license": "BSD-3-Clause",
   "type": "module",
-  "engines": { "node": ">=24.13.1 <25 || >=26" },
+  "engines": {
+    "node": ">=24.13.1 <25 || >=26"
+  },
   "scripts": {
     "bundle:downloads": "node scripts/bundle-downloads.mjs",
     "predev": "npm run bundle:downloads",
@@ -18,11 +20,12 @@
     "@leichtgewicht/dns-packet": "6.0.3",
     "@noble/curves": "2.4.0",
     "@noble/hashes": "2.4.0",
-    "idn-hostname": "17.0.4",
     "asn1js": "^3.0.6",
+    "idn-hostname": "17.0.4",
     "pkijs": "3.4.3"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.0",
     "@playwright/test": "1.65.1",
     "@types/node": "^24.0.0",
     "marked": "^17.0.0",

@@ -113,7 +113,8 @@ def run(args: argparse.Namespace) -> int:
         try:
             found = embed.extract(args.file.read_bytes())
         except core.FormatError as exc:
-            found, report = None, core.Report([core.Result("Invalid", str(exc))])
+            status = "Unable to verify" if isinstance(exc, embed.UnsupportedProfile) else "Invalid"
+            found, report = None, core.Report([core.Result(status, str(exc))])
         else:
             report = None
         if found is not None and found.payload is not None:

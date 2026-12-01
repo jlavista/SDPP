@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="description" content="Install the SDPP command-line tool, publish your domain's key, and sign a file for readers to verify.">
   <title>Publishers | Simple Domain Provenance Protocol</title>
@@ -110,5 +110,6 @@ sdpp --help</code></pre>
     <p>Reference implementation for an individual proposal, not an IETF standard.</p>
     <div><a href="#top">Back to top</a><a href="./verify.html#tools">Lab tools</a><a href="./verify.html#guide">Result guide</a></div>
   </footer>
+  <script type="module" src="./web/copy.ts"></script>
 </body>
 </html>

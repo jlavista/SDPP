@@ -42,6 +42,7 @@
         <a href="#checking"><span>02</span> Checking a file</a>
         <a href="#publishing"><span>03</span> Publishing</a>
         <a href="#implementing"><span>04</span> Implementation</a>
+        <a href="#compared"><span>05</span> Compared with others</a>
       </nav>
     </div>
 
@@ -143,6 +144,36 @@
         <details>
           <summary>Is SDPP signing just the file hash?</summary>
           <p>No. The signer hashes the exact file bytes with SHA-256 and puts that hash in a record with the public key, domain, selector, claimed time, and optional source URL. Pure Ed25519 signs a SHA-256 digest of the draft&rsquo;s signing input: it includes the binding name and that record with its signature field still empty. This binds the metadata as well as the content. <a href="./verify.html#implementers">Run the draft&rsquo;s test cases in the lab.</a></p>
+        </details>
+      </div>
+    </section>
+
+    <section class="faq-topic" id="compared" aria-labelledby="compared-title" tabindex="-1">
+      <header><p class="kicker">Topic 05</p><h2 id="compared-title">Compared with other approaches</h2></header>
+      <div>
+        <details>
+          <summary>Why isn&rsquo;t HTTPS enough?</summary>
+          <p>HTTPS protects the <strong>connection</strong>: while you download, it shows which site you are talking to and that nothing was altered in transit. Once the file is saved, emailed or reposted, nothing in it records where it came from. SDPP signs the <strong>file</strong>, so a copy can be checked later, wherever it ended up.</p>
+        </details>
+        <details>
+          <summary>How is this different from DKIM?</summary>
+          <p>It&rsquo;s the same idea applied to files. <a href="https://www.rfc-editor.org/rfc/rfc6376">DKIM</a> lets a mail server sign a message with a key published in its domain&rsquo;s DNS. That signature belongs to the email, not to its attachments, and doesn&rsquo;t survive once a file is saved or forwarded on its own. SDPP reuses DKIM&rsquo;s pattern of a selector and a TXT key for any file, adds a confirmation path for domains without DNSSEC, and defines exactly which bytes are covered.</p>
+        </details>
+        <details>
+          <summary>Why not PGP signatures?</summary>
+          <p>PGP can sign any file, but trust in a PGP key comes from fingerprints shared separately, keyservers, or a web of trust, and the key is tied to a person or an email address. A reader rarely has a practical way to tell whether a key belongs to a given organization. SDPP ties the key to the domain name readers already recognize, and checks it through DNS.</p>
+        </details>
+        <details>
+          <summary>How does SDPP relate to Sigstore?</summary>
+          <p>Sigstore is built for software supply chains. Signers get short-lived certificates tied to an account identity, such as a GitHub workflow or an email address, and every signature is recorded in a public transparency log. That gives strong auditing, but depends on Sigstore&rsquo;s certificate authority and log. SDPP needs no account, certificate authority or log: a domain&rsquo;s DNS is the only directory. In exchange, SDPP has no transparency log to reveal misuse of a key.</p>
+        </details>
+        <details>
+          <summary>How does SDPP relate to C2PA Content Credentials?</summary>
+          <p><a href="https://c2pa.org/">C2PA</a> embeds a detailed manifest in media, describing how the content was captured and edited, signed with X.509 certificates from an approved trust list. SDPP makes a narrower claim, which domain signed these exact bytes, and needs no certificate from a trust list. They can complement each other: C2PA describes a file&rsquo;s history, SDPP ties a copy to a publisher&rsquo;s domain. If a file carries both embedded, the order they are added in matters, because each covers the other&rsquo;s block; a detached <code>.sdpp</code> file avoids that.</p>
+        </details>
+        <details>
+          <summary>What about certificate-based PDF signatures?</summary>
+          <p>PDF readers can verify signatures made with X.509 document-signing certificates, usually bought from a certificate authority that checks an organization&rsquo;s legal name. Readers then see that name, not the domain they know the publisher by, and the publisher pays for and renews the certificate. SDPP needs only control of a domain, and shows that domain in the result.</p>
         </details>
       </div>
     </section>
