@@ -31,7 +31,7 @@
       <div>
         <p class="kicker">Browser verifier</p>
         <h1>Check which domain signed your file.</h1>
-        <p class="lede">Select your file and its <code>.sdpp</code> signature. Everything is hashed and verified locally in your browser &mdash; your file is never uploaded.</p>
+        <p class="lede">Select your file and, if it came with one, its <code>.sdpp</code> signature. PNG, JPEG, PDF, MP4 and MP3 files can also carry the signature inside them. Everything is hashed and verified locally in your browser &mdash; your file is never uploaded.</p>
       </div>
       <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-04</code></a></p>
     </header>
@@ -40,7 +40,7 @@
     <section class="verify-layout" aria-labelledby="verifier-title">
       <div class="verify-card" id="files" tabindex="-1">
         <h2 id="verifier-title">Select your files</h2>
-        <p class="description">Choose the exact file you received and its companion <code>.sdpp</code> signature file.</p>
+        <p class="description">Choose the exact file you received. Add its companion <code>.sdpp</code> signature file if it has one; leave that empty to check a signature embedded in a PNG, JPEG, PDF, MP4 or MP3 file.</p>
         <fieldset><legend class="sr">File verification controls</legend>
           <div class="file-pair">
             <div><label for="content">Content file</label><input id="content" type="file"></div>
@@ -98,7 +98,7 @@
             <div><dt>Invalid</dt><dd>File bytes, framing, or signature failed a check.</dd></div>
             <div><dt>Revoked</dt><dd>The domain explicitly withdrew this key selector.</dd></div>
             <div><dt>Unable to verify</dt><dd>Key missing or mismatched, DNSSEC error, or unsupported version.</dd></div>
-            <div><dt>Unsigned</dt><dd>No <code>.sdpp</code> signature file was selected.</dd></div>
+            <div><dt>Unsigned</dt><dd>No <code>.sdpp</code> file was selected and none is embedded in the file.</dd></div>
           </dl>
         </div>
       </aside>

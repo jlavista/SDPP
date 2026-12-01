@@ -1,0 +1,155 @@
+import base64
+from contextlib import redirect_stderr, redirect_stdout
+import hashlib
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from sdpp import cli, core, embed
+import embedded_fixture
+
+FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
+VECTORS = json.loads((FIXTURES / "sdpp-embedded-vectors-00.json").read_bytes())
+P = json.loads((FIXTURES / "sdpp-test-vectors-00.json").read_bytes())["positive"]
+SECURE = core.Answer((P["dns_txt"],), "secure")
+KEY = embedded_fixture.test_key()
+CASES = {c["binding"]: (base64.b64decode(c["unsigned_base64"]), base64.b64decode(c["signed_base64"]))
+         for c in VECTORS["cases"]}
+
+
+def check(data: bytes, resolve=lambda name: SECURE) -> list[str]:
+    try:
+        found = embed.extract(data)
+    except core.FormatError as exc:
+        return [f"Invalid: {exc}"]
+    if found is None or found.payload is None:
+        return ["Unsigned"]
+    report = core.verify(hashlib.sha256(found.content).digest(), found.payload, resolve,
+                         lambda d, s: b"", None, found.binding)
+    return [r.status for r in report.records]
+
+
+def flip(data: bytes, at: int) -> bytes:
+    return data[:at] + bytes([data[at] ^ 0x01]) + data[at + 1:]
+
+
+class Embedded(unittest.TestCase):
+    def test_committed_vectors_are_reproducible(self):
+        self.assertEqual(embedded_fixture.build(), VECTORS)
+
+    def test_round_trip_verifies_and_strips_to_the_original(self):
+        for binding, (original, signed) in CASES.items():
+            with self.subTest(binding=binding):
+                found = embed.extract(signed)
+                self.assertEqual((found.binding, found.content), (binding, original))
+                self.assertEqual(check(signed), ["Verified (DNSSEC)"])
+                self.assertEqual(check(original), ["Unsigned"])
+
+    def test_one_changed_content_byte_fails(self):
+        offsets = {"png": 40, "jpeg": len(CASES["jpeg"][1]) - 40, "pdf": 200,
+                   "mp4": len(CASES["mp4"][0]) - 40, "mp3": 600}
+        for binding, (_, signed) in CASES.items():
+            with self.subTest(binding=binding):
+                (status,) = check(flip(signed, offsets[binding]))
+                self.assertTrue(status.startswith("Invalid"), status)
+
+    def test_binding_name_prevents_replay_between_formats(self):
+        for binding, (original, signed) in CASES.items():
+            with self.subTest(binding=binding):
+                found = embed.extract(signed)
+                report = core.verify(hashlib.sha256(original).digest(), found.payload, lambda n: SECURE,
+                                     lambda d, s: b"", None, "detached")
+                self.assertEqual(report.records[0].reason, "Signature does not match the enclosed key")
+        # A detached-binding record placed into an embedded block must not verify either.
+        png = embed.BINDINGS[0].insert(CASES["png"][0], (P["record"] + "\n").encode())
+        self.assertTrue(check(png)[0].startswith("Invalid"))
+
+    def test_duplicate_and_misplaced_blocks_are_rejected(self):
+        signed = {b: s for b, (_, s) in CASES.items()}
+        payload = {b: embed.extract(s).payload for b, s in signed.items()}
+        png_chunks = embed._png_chunks(signed["png"])
+        sd = next(c for c in png_chunks if c[0] == embed.PNG_CHUNK)
+        idat = next(c for c in png_chunks if c[0] == b"IDAT")
+        chunk = signed["png"][sd[1]:sd[2]]
+        moved = signed["png"][:sd[1]] + signed["png"][sd[2]:]
+        moved = moved[:idat[1]] + chunk + moved[idat[1]:]
+        jpeg_segs = embed._jpeg_segments(signed["jpeg"])
+        block = next(s for s in jpeg_segs if embed._is_jpeg_block(signed["jpeg"], s))
+        jpeg_block = signed["jpeg"][block[1]:block[2]]
+        jpeg_moved = signed["jpeg"][:2] + jpeg_block + signed["jpeg"][2:block[1]] + signed["jpeg"][block[2]:]
+        mp4_box = signed["mp4"][-(24 + len(payload["mp4"])):]
+        ftyp_end = int.from_bytes(signed["mp4"][:4], "big")
+        mp3_tags = embed._mp3_tags(signed["mp3"])
+        mp3_tag = next(signed["mp3"][s:e] for s, e, p in mp3_tags if p is not None)
+        bad = {
+            "png duplicate": signed["png"][:sd[1]] + chunk + signed["png"][sd[1]:],
+            "png before IDAT": moved,
+            "jpeg duplicate": signed["jpeg"][:block[1]] + jpeg_block + signed["jpeg"][block[1]:],
+            "jpeg before Exif": jpeg_moved,
+            "pdf incremental update": signed["pdf"] + b"1 0 obj\n<< >>\nendobj\nxref\n0 1\n0000000000 65535 f \n"
+                                                      b"trailer\n<< /Size 1 >>\nstartxref\n0\n%%EOF\n",
+            "pdf framing": signed["pdf"].replace(b"%SDPP v=1", b"%SDPP  v=1"),
+            "mp4 duplicate": signed["mp4"] + mp4_box,
+            "mp4 not last": signed["mp4"][:ftyp_end] + mp4_box + signed["mp4"][ftyp_end:-len(mp4_box)],
+            "mp3 duplicate": mp3_tag + signed["mp3"],
+            "mp3 before original tag": mp3_tag + embed.extract(signed["mp3"]).content,
+        }
+        for name, data in bad.items():
+            with self.subTest(case=name):
+                (status,) = check(data)
+                self.assertTrue(status.startswith("Invalid"), status)
+
+    def test_co_signing_appends_a_record_over_the_same_content(self):
+        other = Ed25519PrivateKey.from_private_bytes(b"\x02" * 32)
+        other_txt = core.KEY_PREFIX + core.b64(other.public_key().public_bytes_raw())
+        resolve = lambda name: SECURE if name == "key1._sdpp.example.org" else core.Answer((other_txt,), "secure")
+        for binding, (original, signed) in CASES.items():
+            with self.subTest(binding=binding):
+                both = embed.sign_embedded(signed, other, "partner.example", "audit1", 1795284001)
+                self.assertEqual(embed.extract(both).content, original)
+                self.assertEqual(check(both, resolve), ["Verified (DNSSEC)", "Verified (DNSSEC)"])
+
+    def test_unsupported_inputs_are_refused_for_signing(self):
+        pdf = embedded_fixture.sample_pdf()
+        for name, data in {
+            "text": b"hello",
+            "encrypted pdf": pdf.replace(b"/Root 1 0 R", b"/Root 1 0 R /Encrypt 9 0 R"),
+            "signed pdf": pdf.replace(b"/Count 1", b"/Count 1 /ByteRange [0 1 2 3]"),
+            "png trailing bytes": CASES["png"][0] + b"x",
+            "mp4 size zero": CASES["mp4"][0] + b"\0\0\0\0free",
+        }.items():
+            with self.subTest(case=name):
+                with self.assertRaises(core.FormatError):
+                    embed.sign_embedded(data, KEY, "example.org", "key1", 1)
+
+    def test_cli_embed_verify_and_strip(self):
+        def invoke(*args):
+            out = io.StringIO()
+            with patch("sys.argv", ["sdpp", *map(str, args)]), redirect_stdout(out), redirect_stderr(io.StringIO()):
+                return cli.main(), out.getvalue()
+        pem = KEY.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                serialization.BestAvailableEncryption(b"unit-test"))
+        with tempfile.TemporaryDirectory() as work, patch.object(cli, "getpass", return_value="unit-test"), \
+                patch.object(cli, "lookup", return_value=SECURE):
+            key, photo = Path(work) / "k.pem", Path(work) / "photo.png"
+            key.write_bytes(pem)
+            photo.write_bytes(CASES["png"][0])
+            self.assertEqual(invoke("sign", photo, "--embed", "--key", key, "--domain", "example.org",
+                                    "--selector", "key1")[0], 0)
+            signed = Path(work) / "photo-signed.png"
+            status, out = invoke("verify", signed)
+            self.assertEqual((status, json.loads(out)["binding"]), (0, "png"))
+            self.assertEqual(json.loads(out)["records"][0]["status"], "Verified (DNSSEC)")
+            self.assertEqual(invoke("strip", signed, "--out", Path(work) / "orig.png")[0], 0)
+            self.assertEqual((Path(work) / "orig.png").read_bytes(), CASES["png"][0])
+            self.assertEqual(json.loads(invoke("verify", photo)[1])["records"][0]["status"], "Unsigned")
+
+
+if __name__ == "__main__":
+    unittest.main()

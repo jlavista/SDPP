@@ -43,6 +43,7 @@
           <li><a href="#reference">Find the reference code</a></li>
           <li><a href="#build">Build and test locally</a></li>
           <li><a href="#snippets">Multi-language snippets</a></li>
+          <li><a href="#embedded">Embedded signatures</a></li>
         </ol>
       </nav>
       <article class="primer-copy" aria-label="Implementation guide">
@@ -154,6 +155,28 @@ pub fn sign_bytes(content: &amp;[u8], key: &amp;SigningKey, domain: &amp;str, se
     let sig = STANDARD.encode(key.sign(&amp;h.finalize()).to_bytes());
     format!("{unsigned}{sig}\n")
 }</code></pre>
+        </section>
+        <section>
+          <h2 id="embedded" tabindex="-1">Embedded signatures (experimental)</h2>
+          <p>Instead of a sidecar, a PNG, JPEG, PDF, MP4 or MP3 file can carry its SDPP records in one inert <strong>SDPP block</strong>. The block&rsquo;s payload is exactly a sidecar: 1 to 32 records, each ending in LF. Only the PDF placement comes from an Internet-Draft (<a href="./specifications.html#pdf"><code>draft-lavista-sdpp-pdf-00</code></a>); the other four are proposals implemented on this site and not yet specified in a draft.</p>
+          <ol>
+            <li><strong>Protected bytes.</strong> <code>C</code> is the file with the whole block removed. <code>bh</code> is SHA-256 of <code>C</code>, so every byte except the block is covered, including anything appended later.</li>
+            <li><strong>Binding name.</strong> Records are signed with <code>F</code> set to <code>png</code>, <code>jpeg</code>, <code>pdf</code>, <code>mp4</code> or <code>mp3</code> instead of <code>detached</code>, so a record cannot be moved between a sidecar and a file, or between formats.</li>
+            <li><strong>Canonical placement.</strong> A verifier locates the block structurally, never by searching for a byte pattern. It then re-inserts the payload into <code>C</code> at the one allowed position and requires the result to equal the received file byte for byte. A duplicate, misplaced, padded or malformed block is <strong>Invalid</strong>.</li>
+            <li><strong>Co-signing.</strong> Another domain appends its record to the same block. <code>C</code> doesn&rsquo;t change, so earlier signatures remain valid.</li>
+          </ol>
+          <dl>
+            <dt>PNG</dt><dd>A private ancillary chunk named <code>sdPP</code>, immediately before <code>IEND</code>, with a valid CRC. The file must start with <code>IHDR</code>, have valid CRCs throughout and nothing after <code>IEND</code>. Viewers skip unknown ancillary chunks, and because the name marks it as unsafe to copy, editors drop it rather than carrying a stale signature.</dd>
+            <dt>JPEG</dt><dd>An APP15 segment whose data starts with <code>SDPP\0</code>, placed right after the leading run of APP segments (JFIF, Exif, XMP, ICC) and before the first non-APP marker. One segment holds at most 65,528 bytes of records.</dd>
+            <dt>PDF</dt><dd>A comment block, <code>%SDPP-BEGIN</code>, one <code>%SDPP&nbsp;</code> line per record, then <code>%SDPP-END</code>, directly before the final <code>startxref</code>. PDF readers ignore comments and no object or offset changes. Linearized, encrypted and already-signed PDFs are refused, as are files whose final <code>startxref</code> doesn&rsquo;t point to a cross-reference section.</dd>
+            <dt>MP4</dt><dd>A final top-level <code>uuid</code> box with user type <code>79ea1f05-46b7-5b3d-bf65-6fa42ebc3daf</code> (UUIDv5 of <code>https://sdpp.net/bindings/mp4</code>). Appending at the end leaves every media offset unchanged. The file must start with <code>ftyp</code>, and boxes that run to the end of the file (size 0) are refused.</dd>
+            <dt>MP3</dt><dd>An ID3v2.4 tag (flags 0) containing a single <code>PRIV</code> frame owned by <code>https://sdpp.net</code>, placed right after any existing leading ID3v2 tags. Players keep reading the original tag&rsquo;s metadata, and since the tag contains no <code>0xFF</code> byte, it can never be mistaken for an audio frame.</dd>
+          </dl>
+          <p>The <a href="./downloads/sdpp-embedded-vectors-00.json" download>embedded test vectors (JSON)</a> contain an unsigned and a signed sample for each format, made with the same test key as the core vectors. The reference code is <code>sdpp/embed.py</code> in the <a href="./downloads/sdpp-cli.tar" download>Python source</a> and <code>web/embed.ts</code> in the <a href="https://github.com/jlavista/SDPP">repository</a>. From the CLI:</p>
+          <pre><code>sdpp sign photo.png --embed --domain example.org --selector key1 --key key1.pem
+sdpp verify photo-signed.png
+sdpp strip photo-signed.png --out original.png</code></pre>
+          <p><code>strip</code> writes <code>C</code>, the exact bytes the signature covers. Signed files decode cleanly with ffmpeg, Pillow and a strict PDF parser. Wider testing across viewers, players and editors is still to do.</p>
         </section>
       </article>
     </div>

@@ -130,12 +130,18 @@ def parse(line: str) -> Record:
     return Record(domain, selector, public_key, int(timestamp), digest, signature, signed[:-len(sig)], tuple(tokens))
 
 
-def message(unsigned: str) -> bytes:
-    return hashlib.sha256(b"SDPP1\0detached\0" + unsigned.encode("ascii")).digest()
+BINDING = re.compile(r"[a-z][a-z0-9-]{0,31}")
 
 
-def sign(digest: bytes, key: Ed25519PrivateKey, domain: str, selector: str,
-         timestamp: int, source: str | None = None) -> bytes:
+def message(unsigned: str, binding: str = "detached") -> bytes:
+    if not BINDING.fullmatch(binding):
+        raise ValueError("Invalid binding identifier")
+    return hashlib.sha256(b"SDPP1\0" + binding.encode("ascii") + b"\0" + unsigned.encode("ascii")).digest()
+
+
+def sign_line(digest: bytes, key: Ed25519PrivateKey, domain: str, selector: str,
+              timestamp: int, source: str | None = None, binding: str = "detached") -> bytes:
+    """Return one canonical record line (without LF) for content digest `digest`."""
     owner(domain, selector)
     url = ""
     if source is not None:
@@ -143,9 +149,14 @@ def sign(digest: bytes, key: Ed25519PrivateKey, domain: str, selector: str,
         url = "; u=" + base64.urlsafe_b64encode(source.encode("ascii")).decode().rstrip("=")
     p = b64(key.public_key().public_bytes_raw())
     unsigned = f"v=1; a=ed25519-sha256; d={domain}; s={selector}; p={p}; t={timestamp}{url}; bh={b64(digest)}; b="
-    line = unsigned + b64(key.sign(message(unsigned)))
+    line = unsigned + b64(key.sign(message(unsigned, binding)))
     parse(line)
-    return (line + "\n").encode("ascii")
+    return line.encode("ascii")
+
+
+def sign(digest: bytes, key: Ed25519PrivateKey, domain: str, selector: str,
+         timestamp: int, source: str | None = None) -> bytes:
+    return sign_line(digest, key, domain, selector, timestamp, source) + b"\n"
 
 
 def canonical_point(point: bytes) -> bool:
@@ -266,9 +277,11 @@ def split_sidecar(sidecar: bytes) -> list[bytes]:
 
 
 def verify(digest: bytes, sidecar: bytes | None, resolve: Callable[[str], Answer],
-           confirm: Callable[[str, str], bytes], validate_timestamp: TimestampValidator | None = None) -> Report:
+           confirm: Callable[[str, str], bytes], validate_timestamp: TimestampValidator | None = None,
+           binding: str = "detached") -> Report:
     if sidecar is None:
-        return Report([Result("Unsigned", "No detached signature supplied")])
+        return Report([Result("Unsigned", "No detached signature supplied" if binding == "detached"
+                              else "No embedded signature found")])
     try:
         lines = split_sidecar(sidecar)
     except FormatError as exc:
@@ -286,7 +299,7 @@ def verify(digest: bytes, sidecar: bytes | None, resolve: Callable[[str], Answer
         if digest != record.digest:
             report.records.append(Result("Invalid", "Content digest mismatch", *meta))
             continue
-        if not strict_verify(record.public_key, record.signature, message(record.unsigned)):
+        if not strict_verify(record.public_key, record.signature, message(record.unsigned, binding)):
             report.records.append(Result("Invalid", "Signature does not match the enclosed key", *meta))
             continue
         evidence = check_time(record, validate_timestamp)

@@ -1,6 +1,7 @@
-import { MAX_SIDECAR, verify, type Report, type TimestampValidator } from './core';
+import { FormatError, MAX_SIDECAR, verify, type Report, type TimestampValidator } from './core';
 import { el, element } from './dom';
 import { endpoints, liveResolver, type Provider } from './doh';
+import { bindingLabel, detect, extract } from './embed';
 import { publisherKey } from './network';
 
 export function provider(): Provider {
@@ -18,8 +19,9 @@ export async function action(target: HTMLElement, work: () => Promise<void>) {
   } finally { groups.forEach(group => { group.disabled = false; }); }
 }
 
-export function show(target: HTMLElement, report: Report, fixture: boolean) {
+export function show(target: HTMLElement, report: Report, fixture: boolean, binding = 'detached') {
   target.replaceChildren();
+  const location = binding === 'detached' ? '' : `Signature location: embedded in the ${bindingLabel(binding)} file. `;
   for (const row of report.records) {
     const success = row.status.startsWith('Verified');
     const title = element('strong', fixture && success ? 'Signature matches the test key' : row.status);
@@ -34,7 +36,7 @@ export function show(target: HTMLElement, report: Report, fixture: boolean) {
       : 'No trusted timestamp: none of the supplied tokens validated for this signature and your TSA trust anchors.'));
     const details = document.createElement('details');
     details.append(element('summary', 'Verification details'), element('p',
-      `${fixture ? 'Offline fixture, no real domain authorization.' : `Resolver: ${endpoints[provider()]}.`} ` +
+      `${location}${fixture ? 'Offline fixture, no real domain authorization.' : `Resolver: ${endpoints[provider()]}.`} ` +
       (row.selector ? `Selector: ${row.selector}. Publisher-claimed Unix time: ${row.timestamp}.` : '')));
     section.append(details);
     target.append(section);
@@ -70,6 +72,23 @@ export function wireFileVerifier(onChange?: () => void) {
       if (ca.size > 1024 * 1024) throw new Error('TSA root bundle exceeds the browser limit of 1 MiB');
       tsa = (await import('./timestamps')).timestampValidator(await ca.text());
     }
-    show(fileResult, await verify(bytes, sig ? new Uint8Array(await sig.arrayBuffer()) : undefined, liveResolver(provider()), publisherKey, tsa), false);
+    const resolver = liveResolver(provider());
+    if (sig) {
+      show(fileResult, await verify(bytes, new Uint8Array(await sig.arrayBuffer()), resolver, publisherKey, tsa), false);
+      return;
+    }
+    let found;
+    try { found = extract(bytes); } catch (error) {
+      if (!(error instanceof FormatError)) throw error;
+      show(fileResult, { records: [{ status: 'Invalid', reason: error.message }], key_lookups: 0, https_lookups: 0 }, false, detect(bytes)?.name);
+      return;
+    }
+    if (found?.payload) {
+      show(fileResult, await verify(found.content, found.payload, resolver, publisherKey, tsa, found.binding), false, found.binding);
+      return;
+    }
+    const reason = found ? `No .sdpp file selected and no signature embedded in this ${bindingLabel(found.binding)} file`
+      : 'No .sdpp file selected (embedded signatures are supported in PNG, JPEG, PDF, MP4 and MP3 files)';
+    show(fileResult, { records: [{ status: 'Unsigned', reason }], key_lookups: 0, https_lookups: 0 }, false);
   }));
 }

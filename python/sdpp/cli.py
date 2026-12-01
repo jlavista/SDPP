@@ -11,7 +11,7 @@ import time
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from . import core
+from . import core, embed
 from .doh import RESOLVERS, lookup, publisher_key
 
 
@@ -51,11 +51,23 @@ def run(args: argparse.Namespace) -> int:
         key = serialization.load_pem_private_key(args.key.read_bytes(), getpass("Key passphrase: ").encode())
         if not isinstance(key, Ed25519PrivateKey):
             raise ValueError("Expected an Ed25519 private key")
-        data = core.sign(digest(args.file), key, args.domain, args.selector, int(time.time()), args.source)
-        target = args.out or Path(str(args.file) + ".sdpp")
+        if args.embed:
+            data = embed.sign_embedded(args.file.read_bytes(), key, args.domain, args.selector, int(time.time()), args.source)
+            target = args.out or args.file.with_name(f"{args.file.stem}-signed{args.file.suffix}")
+        else:
+            data = core.sign(digest(args.file), key, args.domain, args.selector, int(time.time()), args.source)
+            target = args.out or Path(str(args.file) + ".sdpp")
         with target.open("xb") as stream:
             stream.write(data)
         print(target)
+        return 0
+    if args.command == "strip":
+        found = embed.extract(args.file.read_bytes())
+        if found is None or found.payload is None:
+            raise ValueError("No embedded SDPP signature found")
+        with args.out.open("xb") as stream:
+            stream.write(found.content)
+        print(args.out)
         return 0
     if args.command in ("timestamp-request", "timestamp-attach"):
         from . import timestamps
@@ -93,8 +105,24 @@ def run(args: argparse.Namespace) -> int:
     if args.tsa_ca:
         from . import timestamps
         validate_timestamp = timestamps.validator(timestamps.load_roots(args.tsa_ca.read_bytes()))
-    report = core.verify(digest(args.file), sidecar, lambda name: lookup(name, args.resolver), publisher_key, validate_timestamp)
-    print(json.dumps({"resolver": args.resolver, **asdict(report)}, indent=2))
+    resolve = lambda name: lookup(name, args.resolver)
+    binding = "detached"
+    if sidecar is not None:
+        report = core.verify(digest(args.file), sidecar, resolve, publisher_key, validate_timestamp)
+    else:
+        try:
+            found = embed.extract(args.file.read_bytes())
+        except core.FormatError as exc:
+            found, report = None, core.Report([core.Result("Invalid", str(exc))])
+        else:
+            report = None
+        if found is not None and found.payload is not None:
+            binding = found.binding
+            report = core.verify(hashlib.sha256(found.content).digest(), found.payload, resolve,
+                                 publisher_key, validate_timestamp, binding)
+        elif report is None:
+            report = core.verify(digest(args.file), None, resolve, publisher_key, validate_timestamp)
+    print(json.dumps({"resolver": args.resolver, "binding": binding, **asdict(report)}, indent=2))
     return 0 if all(r.status in ("Verified (DNS + HTTPS)", "Verified (DNSSEC)") for r in report.records) else 1
 
 
@@ -111,6 +139,11 @@ def main() -> int:
     sign.add_argument("file", type=Path)
     sign.add_argument("--source", help="Optional publisher-declared HTTP(S) URI")
     sign.add_argument("--out", type=Path)
+    sign.add_argument("--embed", action="store_true",
+                      help="Embed the signature inside a PNG, JPEG, PDF, MP4 or MP3 file instead of writing a .sdpp sidecar")
+    strip = commands.add_parser("strip", help="Write the exact signed original (the file without its embedded SDPP block)")
+    strip.add_argument("file", type=Path)
+    strip.add_argument("--out", type=Path, required=True, help="A new file; never overwrites")
     request = commands.add_parser("timestamp-request", help="Write an offline RFC 3161 request over the signature")
     attach = commands.add_parser("timestamp-attach", help="Validate a TSA response and append its token inside the selected record")
     for cmd in (request, attach):

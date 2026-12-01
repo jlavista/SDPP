@@ -2,10 +2,11 @@ import { ed25519 } from '@noble/curves/ed25519.js';
 import { equalBytes } from '@noble/curves/utils.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import {
-  base64, canonicalPoint, checkSource, detachedMessage, FormatError, from64, keyPrefix,
-  MAX_RECORD, MAX_SIDECAR, owner, parse, utf8,
+  base64, canonicalPoint, checkSource, FormatError, from64, keyPrefix,
+  MAX_RECORD, MAX_SIDECAR, octets, owner, parse, signingMessage, utf8,
 } from './core';
 import { download, el, element } from './dom';
+import { bindingLabel, embedPayload, extract } from './embed';
 
 const PKCS8_ED25519_PREFIX = new Uint8Array([
   0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06,
@@ -147,6 +148,10 @@ export function wireSigner() {
   const signFileInput = el<HTMLInputElement>('sign-file');
   const sourceUrlInput = el<HTMLInputElement>('source-url');
   const existingSidecarInput = el<HTMLInputElement>('existing-sidecar');
+  const embedInput = el<HTMLInputElement>('embed-mode');
+  const syncEmbedMode = () => { el('existing-sidecar-wrap').hidden = embedInput.checked; };
+  embedInput.addEventListener('change', syncEmbedMode);
+  syncEmbedMode();
   const signBtn = el<HTMLButtonElement>('sign-btn');
   const signResult = el('sign-result');
 
@@ -295,7 +300,7 @@ export function wireSigner() {
     });
   }
 
-  for (const input of [signFileInput, sourceUrlInput, existingSidecarInput, domainInput, selectorInput]) {
+  for (const input of [signFileInput, sourceUrlInput, existingSidecarInput, embedInput, domainInput, selectorInput]) {
     input.addEventListener('input', () => signResult.replaceChildren());
     input.addEventListener('change', () => signResult.replaceChildren());
   }
@@ -317,7 +322,17 @@ export function wireSigner() {
         throw new Error('Public key field does not match the active private key');
       }
 
-      const contentBytes = new Uint8Array(await file.arrayBuffer());
+      const fileBytes = new Uint8Array(await file.arrayBuffer());
+      const embedMode = embedInput.checked;
+      let binding = 'detached', existingPayload = '';
+      let contentBytes: Uint8Array = fileBytes;
+      if (embedMode) {
+        const found = extract(fileBytes);
+        if (!found) throw new Error('Embedding supports PNG, JPEG, PDF, MP4 and MP3 files; use a .sdpp file for other types');
+        binding = found.binding;
+        contentBytes = found.content;
+        existingPayload = found.payload ? octets(found.payload) : '';
+      }
       const contentHash = base64(sha256(contentBytes));
       const ts = Math.floor(Date.now() / 1000);
 
@@ -330,40 +345,47 @@ export function wireSigner() {
       }
 
       const unsigned = `v=1; a=ed25519-sha256; d=${domain}; s=${selector}; p=${pubText}; t=${ts}${urlField}; bh=${contentHash}; b=`;
-      const sig = base64(ed25519.sign(detachedMessage(unsigned), activeSeed));
+      const sig = base64(ed25519.sign(signingMessage(unsigned, binding), activeSeed));
       const line = unsigned + sig;
       parse(line);
 
-      let prefixLines = '';
-      const existingFile = existingSidecarInput.files?.[0];
+      let prefixLines = existingPayload;
+      const existingFile = embedMode ? undefined : existingSidecarInput.files?.[0];
       if (existingFile) {
         if (existingFile.size > MAX_SIDECAR) throw new Error('Existing .sdpp file exceeds sidecar limit');
         const existingBytes = new Uint8Array(await existingFile.arrayBuffer());
         if (!existingBytes.length || existingBytes.at(-1) !== 10) {
           throw new Error('Existing .sdpp file must end with a single LF newline');
         }
-        const rawText = new TextDecoder('ascii', { fatal: false }).decode(existingBytes);
-        const lines = rawText.slice(0, -1).split('\n');
-        if (lines.length >= 32) throw new Error('Existing .sdpp file already has the maximum 32 signature records');
+        prefixLines = new TextDecoder('ascii', { fatal: false }).decode(existingBytes);
+      }
+      if (prefixLines) {
+        const lines = prefixLines.slice(0, -1).split('\n');
+        if (lines.length >= 32) throw new Error('The signature already has the maximum 32 records');
         if (lines.some(s => !s.length || s.length > MAX_RECORD || /[^ -~]/.test(s))) {
-          throw new Error('Existing .sdpp file contains invalid record framing');
+          throw new Error('Existing signature records have invalid framing');
         }
-        prefixLines = rawText;
       }
 
       const fullSidecar = prefixLines + line + '\n';
-      if (fullSidecar.length > MAX_SIDECAR) throw new Error('Combined sidecar exceeds maximum size');
+      if (fullSidecar.length > MAX_SIDECAR) throw new Error('Combined signature exceeds maximum size');
 
       generatedRecordText = fullSidecar;
-      const sidecarName = `${file.name}.sdpp`;
-      const ok = element('strong', existingFile ? 'Appended signature record' : 'Signed successfully offline');
+      const dot = file.name.lastIndexOf('.');
+      const outName = embedMode
+        ? (dot > 0 ? `${file.name.slice(0, dot)}-signed${file.name.slice(dot)}` : `${file.name}-signed`)
+        : `${file.name}.sdpp`;
+      const outBytes = embedMode ? embedPayload(binding, contentBytes, utf8.encode(fullSidecar)) : utf8.encode(fullSidecar);
+      const ok = element('strong', prefixLines
+        ? 'Appended signature record'
+        : embedMode ? `Signed and embedded in the ${bindingLabel(binding)} file` : 'Signed successfully offline');
       ok.dataset.kind = 'verified';
 
       const dlWrap = document.createElement('p');
       dlWrap.className = 'downloads';
       const dlLink = document.createElement('a');
       dlLink.id = 'download-sidecar-out';
-      dlLink.textContent = `Download ${sidecarName}`;
+      dlLink.textContent = `Download ${outName}`;
       dlWrap.append(dlLink);
 
       const box = document.createElement('div');
@@ -374,7 +396,7 @@ export function wireSigner() {
       copyOut.type = 'button';
       copyOut.className = 'copy-btn';
       wireCopy(copyOut, () => generatedRecordText);
-      head.append(element('strong', sidecarName), copyOut);
+      head.append(element('strong', embedMode ? 'Embedded signature records' : outName), copyOut);
       const pre = document.createElement('pre');
       pre.id = 'generated-record';
       pre.textContent = fullSidecar;
@@ -382,11 +404,13 @@ export function wireSigner() {
 
       signResult.replaceChildren(
         ok,
-        element('p', `SHA-256 computed over ${file.size.toLocaleString('en-US')} bytes for ${domain} (selector "${selector}"). Zero network requests made.`),
+        element('p', embedMode
+          ? `SHA-256 computed over the ${contentBytes.length.toLocaleString('en-US')} original bytes for ${domain} (selector "${selector}"). The signature travels inside the downloaded file. Zero network requests made.`
+          : `SHA-256 computed over ${file.size.toLocaleString('en-US')} bytes for ${domain} (selector "${selector}"). Zero network requests made.`),
         dlWrap,
         box,
       );
-      download('download-sidecar-out', sidecarName, utf8.encode(fullSidecar));
+      download('download-sidecar-out', outName, outBytes);
     } catch (error) {
       const err = element('strong', `Could not sign file: ${error instanceof Error ? error.message : String(error)}`);
       err.dataset.kind = 'invalid';

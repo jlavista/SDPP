@@ -18,7 +18,7 @@ Open the loopback address printed by Vite (normally **http://127.0.0.1:4173**). 
 
 - **Home page (`index.html`):** A plain-language explanation of what SDPP does and does not prove, an overview video (`public/media/sdpp-explainer.mp4`), and links to the lab, the guided demo, and the guides.
 - **Guided demo (`demo.html`):** Generate a disposable Ed25519 key pair, install its public key in simulated DNS TXT and (for an unsigned delegation) publisher HTTPS, then sign and edit your own text. The `.sdpp` download signs the exact UTF-8 bytes of the text box at signing time. Checking always uses the current text and that saved signature. Neither path performs network lookups. The optional private seed download is unencrypted and for this exercise only.
-- **Verify a file (`verify-file.html`):** Dedicated standalone page for checking your own file and optional `.sdpp` sidecar locally in the browser, with optional RFC 3161 timestamp verification. The resolver can see the selector and delegation checks; only for a confirmed unsigned delegation is the signing domain contacted. The file, digest and signature stay local.
+- **Verify a file (`verify-file.html`):** Dedicated standalone page for checking your own file and optional `.sdpp` sidecar locally in the browser, with optional RFC 3161 timestamp verification. Without a sidecar, it checks for a signature embedded in a PNG, JPEG, PDF, MP4 or MP3 file. The resolver can see the selector and delegation checks; only for a confirmed unsigned delegation is the signing domain contacted. The file, digest and signature stay local.
 - **Domain Setup Checker (`check-domain.html`):** Diagnostic tool for publishers to test a domain and selector live against DNS TXT, DNSSEC status (`AD`), and `.well-known/sdpp/<selector>.txt` HTTPS headers, CORS, and key equality before distributing signed files.
 - **Browser Signer &amp; Config Generator (`sign.html`):** Strict `connect-src 'none'` offline workbench to generate or import Ed25519 keys, copy DNS TXT and web server/CDN configurations (nginx, Apache, Cloudflare, Caddy, static hosts), and sign files into `.sdpp` sidecars (including multi-signer append) directly in the browser.
 - **Key Rotation &amp; Revocation Helper (`rotate.html`):** Interactive planner for safe selector rollover, key retirement, and emergency empty-`p=` DNS revocation with optional live DoH selector inspection.
@@ -57,6 +57,20 @@ sdpp verify my-file.txt --sidecar stamped.sdpp --tsa-ca tsa-roots.pem
 Replace the example URL with your TSA endpoint; use `curl.exe` in Windows PowerShell. Use `--record N` (one-based) for a specific line of a multi-record sidecar. Attachment checks the original request, nonce, imprint, CMS signature and TSA chain before writing a **new** sidecar. Distribute that sidecar and the original content, not a third evidence file. The signed portion and `b` are byte-for-byte unchanged. The optional `; tst=` contains the Base64 CMS token, not the whole TSR. Its imprint is SHA-256 of the **64 decoded signature bytes**.
 
 Both verifiers report the publisher's `timestamp` separately from `time_evidence`: absent, not checked (no TSA roots), untrusted (no token passed), or trusted (earliest qualifying `trusted_time`, Unix UTC seconds, and `authority`). Timestamp verification is offline, including certificate-path validation at `genTime`. Embedded certificates are not trust anchors. Bad tokens do not invalidate a good signature; good tokens do not repair failed domain checks. The browser uses PKI.js and WebCrypto (SHA-2 with supported RSA and NIST EC keys); the CLI uses pyHanko. Neither fetches certificates or revocation data from a token.
+
+### Embedded signatures (experimental)
+
+For PNG, JPEG, PDF, MP4 and MP3 files, the signature can travel inside the file instead of a sidecar:
+
+```sh
+sdpp sign photo.png --embed --domain your-domain.example --selector key1 --key $key   # writes photo-signed.png
+sdpp verify photo-signed.png                                                          # finds the embedded signature
+sdpp strip photo-signed.png --out original.png                                        # the exact bytes that were signed
+```
+
+Each format has one inert SDPP block whose payload is exactly a sidecar's records. The signature covers the file with that block removed, and records are signed with the format name (`png`, `jpeg`, `pdf`, `mp4`, `mp3`) as the binding identifier, so they can't be moved between formats or into a sidecar. A verifier must reproduce the received file exactly by re-inserting the payload at the one allowed position, which rejects duplicate or misplaced blocks. The PDF placement follows `draft-lavista-sdpp-pdf-00`; the other four placements are site proposals, documented on the developers page (`developers.html#embedded`) with vectors in `fixtures/sdpp-embedded-vectors-00.json`. Timestamps and `--record` currently apply to sidecars only.
+
+Embedded signatures are lost or broken when a tool rewrites the file, for example when photos are re-encoded on upload or a PDF is re-saved by a labelling tool. Such files report Unsigned or Invalid. The PDF test sample is generated in `python/tests/embedded_fixture.py` rather than stored as a file, because sensitivity-labelling tools in synced folders can rewrite PDFs.
 
 ## Activate the official example (owner action)
 

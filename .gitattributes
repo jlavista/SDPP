@@ -7,3 +7,5 @@ public/.well-known/sdpp/*.txt -text
 *.jpg -text
 *.png -text
 *.ico -text
+fixtures/embedded/* -text
+fixtures/sdpp-embedded-vectors-00.json -text
