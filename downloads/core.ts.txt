@@ -139,8 +139,13 @@ export interface Answer { txt: readonly string[]; state: 'secure' | 'insecure' |
 export type Resolver = (name: string) => Promise<Answer>;
 export type Confirm = (domain: string, selector: string) => Promise<Uint8Array>;
 
+export function signingMessage(unsigned: string, binding = 'detached') {
+  if (!/^[a-z][a-z0-9-]{0,31}$/.test(binding)) throw new Error('Invalid binding identifier');
+  return sha256(utf8.encode(`SDPP1\0${binding}\0${unsigned}`));
+}
+
 export function detachedMessage(unsigned: string) {
-  return sha256(utf8.encode(`SDPP1\0detached\0${unsigned}`));
+  return signingMessage(unsigned, 'detached');
 }
 
 async function checkTime(record: ReturnType<typeof parse>, validate?: TimestampValidator): Promise<TimeEvidence> {
@@ -159,9 +164,9 @@ async function checkTime(record: ReturnType<typeof parse>, validate?: TimestampV
 }
 
 export async function verify(content: Uint8Array, sidecar: Uint8Array | undefined, resolve: Resolver, confirm: Confirm,
-                             validateTimestamp?: TimestampValidator): Promise<Report> {
+                             validateTimestamp?: TimestampValidator, binding = 'detached'): Promise<Report> {
   const single = (status: Status, reason: string): Report => ({ records: [{ status, reason }], key_lookups: 0, https_lookups: 0 });
-  if (sidecar === undefined) return single('Unsigned', 'No detached signature supplied');
+  if (sidecar === undefined) return single('Unsigned', binding === 'detached' ? 'No detached signature supplied' : 'No embedded signature found');
   if (!sidecar.length || sidecar.length > MAX_SIDECAR || sidecar.at(-1) !== 10) return single('Invalid', 'Invalid detached framing');
   const lines = octets(sidecar.subarray(0, -1)).split('\n');
   if (lines.length > 32 || lines.some(s => !s.length || s.length > MAX_RECORD || /[^ -~]/.test(s))) {
@@ -184,7 +189,7 @@ export async function verify(content: Uint8Array, sidecar: Uint8Array | undefine
       records.push({ ...meta, status: 'Invalid', reason: 'Content digest mismatch' });
       continue;
     }
-    if (!strictVerify(record.publicKey, record.signature, detachedMessage(record.unsigned))) {
+    if (!strictVerify(record.publicKey, record.signature, signingMessage(record.unsigned, binding))) {
       records.push({ ...meta, status: 'Invalid', reason: 'Signature does not match the enclosed key' });
       continue;
     }
