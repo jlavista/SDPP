@@ -43,7 +43,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install the SDPP signer (pinned to a reviewed commit)
-        run: python -m pip install "sdpp @ git+https://github.com/jlavista/SDPP@9be56129209ef04b6658ef528acdabbd60f326b8#subdirectory=python"
+        run: python -m pip install "sdpp @ git+https://github.com/jlavista/SDPP@1d1cf255a752e24854186bfb4997c67b7921920b#subdirectory=python"
       - name: Sign new or changed files
         env:
           SDPP_KEY_PEM: ${{ secrets.SDPP_KEY_PEM }}
