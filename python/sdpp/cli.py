@@ -40,6 +40,31 @@ def _current_records(payload: bytes | None, content_digest: bytes) -> list[bytes
     return lines if all(r.digest == content_digest for r in records) else None
 
 
+def _read_timestamp_target(path: Path) -> tuple[list[bytes], str, tuple[bytes, embed.Extracted] | None]:
+    """Load SDPP record lines from either a detached .sdpp sidecar or an embedded-signature file."""
+    with path.open("rb") as stream:
+        head = stream.read(16)
+    if embed.detect(head) is not None:
+        raw = path.read_bytes()
+        found = embed.extract(raw)
+        if found is None or found.payload is None:
+            raise ValueError("No embedded SDPP signature found")
+        return core.split_sidecar(found.payload), found.binding, (raw, found)
+    return core.split_sidecar(bounded_read(path, core.MAX_SIDECAR)), "detached", None
+
+
+def _select_record(spec: str, count: int) -> int:
+    if spec == "last":
+        return count - 1
+    try:
+        n = int(spec)
+    except ValueError as exc:
+        raise ValueError("--record must be a positive integer or 'last'") from exc
+    if not 1 <= n <= count:
+        raise ValueError("--record must identify a line in the supplied signature (starting at 1)")
+    return n - 1
+
+
 def sign_folder(folder: Path, key: Ed25519PrivateKey, domain: str, selector: str, embed_files: bool) -> list[Path]:
     """Sign every file in folder (recursively) that lacks a current signature from domain/selector.
 
@@ -79,6 +104,14 @@ def sign_folder(folder: Path, key: Ed25519PrivateKey, domain: str, selector: str
                 if check is None or check.content != found.content:
                     raise ValueError(f"{path}: embedded signature did not round-trip")
                 path.write_bytes(signed)
+                sidecar = Path(str(path) + ".sdpp")
+                if sidecar.exists():
+                    prior = _current_records(sidecar.read_bytes(), content_digest)
+                    if prior is None or all(mine in line for line in prior):
+                        sidecar.unlink()
+                    else:
+                        print(f"warning: {sidecar} has other domains' signatures; keeping it alongside embedded {path}",
+                              file=sys.stderr)
                 written.append(path)
                 continue
         sidecar = Path(str(path) + ".sdpp")
@@ -146,12 +179,12 @@ def run(args: argparse.Namespace) -> int:
         return 0
     if args.command in ("timestamp-request", "timestamp-attach"):
         from . import timestamps
-        lines = core.split_sidecar(bounded_read(args.sidecar, core.MAX_SIDECAR))
-        if not 1 <= args.record <= len(lines):
-            raise ValueError("--record must identify a line in the supplied sidecar (starting at 1)")
-        i = args.record - 1
+        lines, binding, embedded = _read_timestamp_target(args.sidecar)
+        i = _select_record(args.record, len(lines))
         record = core.parse(lines[i].decode("ascii"))
-        if not core.strict_verify(record.public_key, record.signature, core.message(record.unsigned)):
+        if embedded is not None and record.digest != hashlib.sha256(embedded[1].content).digest():
+            raise ValueError("Selected record digest does not match embedded file content")
+        if not core.strict_verify(record.public_key, record.signature, core.message(record.unsigned, binding)):
             raise ValueError("Selected record has an invalid signature")
         if args.command == "timestamp-request":
             data = timestamps.request(record.signature)
@@ -163,7 +196,16 @@ def run(args: argparse.Namespace) -> int:
             lines[i] += b"; tst=" + core.b64(token).encode("ascii")
             if len(lines[i]) > core.MAX_RECORD:
                 raise ValueError("Timestamp would exceed the 32768-byte record limit")
-            data = b"\n".join(lines) + b"\n"
+            core.parse(lines[i].decode("ascii"))
+            payload = b"\n".join(lines) + b"\n"
+            if embedded is not None:
+                raw, found = embedded
+                data = embed.detect(raw).insert(found.content, payload)
+                rt = embed.extract(data)
+                if rt is None or rt.content != found.content or rt.payload != payload:
+                    raise ValueError("Timestamped embedded signature did not round-trip")
+            else:
+                data = payload
         with args.out.open("xb") as stream:
             stream.write(data)
         print(args.out)
@@ -231,11 +273,12 @@ def main() -> int:
     strip = commands.add_parser("strip", help="Write the exact signed original (the file without its embedded SDPP block)")
     strip.add_argument("file", type=Path)
     strip.add_argument("--out", type=Path, required=True, help="A new file; never overwrites")
-    request = commands.add_parser("timestamp-request", help="Write an offline RFC 3161 request over the signature")
+    request = commands.add_parser("timestamp-request", help="Write an offline RFC 3161 request over a sidecar or embedded signature")
     attach = commands.add_parser("timestamp-attach", help="Validate a TSA response and append its token inside the selected record")
     for cmd in (request, attach):
-        cmd.add_argument("sidecar", type=Path)
-        cmd.add_argument("--record", type=int, default=1, help="Record number, starting at 1 (default: 1)")
+        cmd.add_argument("sidecar", type=Path, metavar="FILE",
+                         help="Detached .sdpp sidecar or PNG/JPEG/PDF/MP4/MP3 file with an embedded SDPP signature")
+        cmd.add_argument("--record", default="1", help="Record number starting at 1, or 'last' (default: 1)")
         cmd.add_argument("--out", type=Path, required=True, help="A new file; never overwrites the original")
     attach.add_argument("--request", type=Path, required=True, help="Original binary timestamp request")
     attach.add_argument("--response", type=Path, required=True, help="Binary RFC 3161 TimeStampResp")

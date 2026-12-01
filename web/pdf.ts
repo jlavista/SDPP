@@ -187,14 +187,19 @@ class Walker {
       return cached;
     }
     const t = this.t;
-    if (!(off > 0 && off < this.anchor) || !WS.has(t.charCodeAt(off - 1))) {
+    if (!(off > 0 && off < this.anchor)) {
       throw new ProfileError('Cross-reference offset outside the PDF or not at an object boundary');
     }
-    const m = at(OBJ_HEADER, t, off);
+    let objPos = off;
+    while (objPos < this.anchor && WS.has(t.charCodeAt(objPos))) objPos++;
+    if (objPos >= this.anchor || !WS.has(t.charCodeAt(objPos - 1))) {
+      throw new ProfileError('Cross-reference offset outside the PDF or not at an object boundary');
+    }
+    const m = at(OBJ_HEADER, t, objPos);
     if (!m || (num !== undefined && Number(m[1]) !== num) || (gen !== undefined && Number(m[2]) !== gen)) {
       throw new ProfileError('Cross-reference offset does not point to the expected object');
     }
-    let [value, pos] = this.p.value(off + m[0].length);
+    let [value, pos] = this.p.value(objPos + m[0].length);
     pos = this.p.skip(pos);
     let stream: [number, number] | undefined;
     if (t.startsWith('stream', pos)) {
@@ -248,7 +253,9 @@ class Walker {
   }
 
   async stream(off: number): Promise<[Map<number, Entry>, PdfDict, number]> {
-    if (!at(OBJ_HEADER, this.t, off)) throw new ProfileError('startxref does not point to a cross-reference section');
+    let objPos = off;
+    while (objPos < this.anchor && WS.has(this.t.charCodeAt(objPos))) objPos++;
+    if (!at(OBJ_HEADER, this.t, objPos)) throw new ProfileError('startxref does not point to a cross-reference section');
     const { value, end, stream } = this.objectAt(off, undefined, undefined, new Map(), false);
     if (!stream || !isDict(value) || !isName(value.get('Type'), 'XRef')) {
       throw new ProfileError('startxref does not point to a cross-reference stream');

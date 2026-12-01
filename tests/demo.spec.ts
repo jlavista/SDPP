@@ -759,6 +759,48 @@ test('embedded signatures in PNG, JPEG, PDF, MP4 and MP3 verify without a .sdpp 
   }
 });
 
+test('embedded PNG and PDF signatures carry RFC 3161 timestamps verified in the browser', async ({ page }) => {
+  const built: { root: string; png: string; pdf: string } = JSON.parse(execFileSync('python', ['-c', `
+import base64, json, sys
+from pathlib import Path
+from sdpp import core, embed, timestamps
+from timestamp_fixture import GEN_TIME, issue_chain
+root, reply = issue_chain()
+cases = {c["binding"]: base64.b64decode(c["signed_base64"]) for c in json.loads(Path("fixtures/sdpp-embedded-vectors-00.json").read_bytes())["cases"]}
+out = {"root": root.decode()}
+for fmt in ("png", "pdf"):
+    found = embed.extract(cases[fmt])
+    line = core.split_sidecar(found.payload)[0]
+    rec = core.parse(line.decode())
+    tsq = timestamps.request(rec.signature)
+    tok = timestamps.response_token(reply(tsq, GEN_TIME), tsq, rec.signature)
+    stamped = embed.detect(cases[fmt]).insert(found.content, line + b"; tst=" + core.b64(tok).encode() + b"\\n")
+    out[fmt] = base64.b64encode(stamped).decode()
+print(json.dumps(out))
+`], { encoding: 'utf8', env: { ...process.env, PYTHONPATH: [resolve('python'), resolve('python', 'tests')].join(delimiter) } }));
+  const lookups: string[] = [];
+  await secureDns(page, lookups);
+  await page.goto('./verify-file.html');
+  for (const [fmt, name, b64] of [['png', 'photo.png', built.png], ['pdf', 'release.pdf', built.pdf]] as const) {
+    await page.getByLabel('Content file', { exact: true }).setInputFiles({
+      name, mimeType: 'application/octet-stream', buffer: Buffer.from(b64, 'base64'),
+    });
+    await clickVerify(page);
+    await expect(outcome(page).locator('strong'), fmt).toHaveText(['Verified (DNSSEC)']);
+    await expect(outcome(page), fmt).toContainText('Timestamp present, not checked');
+  }
+  await openAdvanced(page);
+  await page.locator('#tsa-ca').setInputFiles({ name: 'tsa-roots.pem', mimeType: 'text/plain', buffer: Buffer.from(built.root) });
+  for (const [fmt, name, b64] of [['png', 'photo.png', built.png], ['pdf', 'release.pdf', built.pdf]] as const) {
+    await page.getByLabel('Content file', { exact: true }).setInputFiles({
+      name, mimeType: 'application/octet-stream', buffer: Buffer.from(b64, 'base64'),
+    });
+    await clickVerify(page);
+    await expect(outcome(page).locator('strong'), fmt).toHaveText(['Verified (DNSSEC)']);
+    await expect(outcome(page), fmt).toContainText('Signature existed by 2026-11-21T18:01:00Z');
+  }
+});
+
 test('browser signer embeds and co-signs PNG and PDF files that the Python reference accepts', async ({ page }) => {
   const calls: string[] = [];
   await page.route(/^https:\/\//, route => { calls.push(route.request().url()); return route.abort(); });

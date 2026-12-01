@@ -183,9 +183,14 @@ class _Walker:
                 raise ProfileError("Cross-reference offset points to a different object")
             return val, end, stream
         d = self.d
-        if not 0 < off < self.anchor or d[off - 1] not in WS:
+        if not 0 < off < self.anchor:
             raise ProfileError("Cross-reference offset outside the PDF or not at an object boundary")
-        m = OBJ_HEADER.match(d, off, self.anchor)
+        pos = off
+        while pos < self.anchor and d[pos] in WS:
+            pos += 1
+        if pos >= self.anchor or d[pos - 1] not in WS:
+            raise ProfileError("Cross-reference offset outside the PDF or not at an object boundary")
+        m = OBJ_HEADER.match(d, pos, self.anchor)
         if not m or (num is not None and int(m[1]) != num) or (gen is not None and int(m[2]) != gen):
             raise ProfileError("Cross-reference offset does not point to the expected object")
         val, pos = self.p.value(m.end())
@@ -250,7 +255,10 @@ class _Walker:
         return entries, trailer, pos
 
     def stream(self, off: int):
-        m = OBJ_HEADER.match(self.d, off, self.anchor)
+        pos = off
+        while pos < self.anchor and self.d[pos] in WS:
+            pos += 1
+        m = OBJ_HEADER.match(self.d, pos, self.anchor)
         if not m:
             raise ProfileError("startxref does not point to a cross-reference section")
         val, end, stream = self.object_at(off, None, None, {}, False)

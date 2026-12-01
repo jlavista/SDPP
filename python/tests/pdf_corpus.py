@@ -79,11 +79,27 @@ def _overlapping_offset(data: bytes) -> bytes:
     return data.replace(entries[4] + b" 00000 n", b"%010d 00000 n" % inside, 1)
 
 
+def _leading_ws_xref(data: bytes) -> bytes:
+    # Mimics Microsoft Print to PDF, which records each object's xref offset at the
+    # newline immediately before "N G obj" rather than on the first digit.
+    import re
+    table = data.index(b"\nxref") + 1
+
+    def shift(match: re.Match[bytes]) -> bytes:
+        off = int(match[1])
+        if off > 1 and data[off - 1:off] == b"\n":
+            off -= 1
+        return b"%010d %s n" % (off, match[2])
+
+    return data[:table] + re.sub(rb"(\d{10}) (\d{5}) n", shift, data[table:])
+
+
 def corpus() -> list[tuple[str, bytes, bool]]:
     import pikepdf
     base = _reportlab()
     entries = [
         ("handmade classic xref", embedded_fixture.sample_pdf(), True),
+        ("leading whitespace at xref offset", _leading_ws_xref(embedded_fixture.sample_pdf()), True),
         ("reportlab", base, True),
         ("reportlab uncompressed", _reportlab(compress=False), True),
         ("pypdf rewrite", _pypdf_rewrite(base), True),

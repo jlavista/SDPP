@@ -236,6 +236,25 @@ class Embedded(unittest.TestCase):
             self.assertEqual(len(core.split_sidecar(payload)), 2)
             self.assertEqual(len(core.split_sidecar((root / "reports" / "q4.txt.sdpp").read_bytes())), 2)
 
+            # Migrating a previously detached-signed file to --embed removes our superseded .sdpp sidecar,
+            # while leaving another domain's valid detached sidecar intact.
+            detached = root / "migrated.pdf"
+            detached.write_bytes(CASES["pdf"][0])
+            cli.sign_folder(root, KEY, "example.org", "key1", embed_files=False)
+            self.assertTrue((root / "migrated.pdf.sdpp").exists())
+            cli.sign_folder(root, KEY, "example.org", "key1", embed_files=True)
+            self.assertFalse((root / "migrated.pdf.sdpp").exists())
+            self.assertEqual(check(detached.read_bytes()), ["Verified (DNSSEC)"])
+
+            shared = root / "shared.png"
+            shared.write_bytes(CASES["png"][0])
+            cli.sign_folder(root, other, "partner.example", "audit1", embed_files=False)
+            self.assertTrue((root / "shared.png.sdpp").exists())
+            with redirect_stderr(io.StringIO()):
+                cli.sign_folder(root, KEY, "example.org", "key1", embed_files=True)
+            self.assertTrue((root / "shared.png.sdpp").exists())
+            self.assertEqual(check(shared.read_bytes()), ["Verified (DNSSEC)"])
+
 
 if __name__ == "__main__":
     unittest.main()
