@@ -49,7 +49,7 @@
       <nav class="primer-index" aria-labelledby="contents-title">
         <h2 id="contents-title">On this page</h2>
         <ol>
-          <li><a href="#desktop">Desktop app</a></li>
+          <li><a href="#desktop">Desktop app &amp; CLI (.exe)</a></li>
           <li><a href="#cli">Command-line tool</a></li>
           <li><a href="#libraries">Libraries</a></li>
           <li><a href="#automation">Automation</a></li>
@@ -58,7 +58,7 @@
       </nav>
       <article class="primer-copy" aria-label="Downloads">
         <section>
-          <h2 id="desktop" tabindex="-1">Desktop app (Windows, macOS, Linux)</h2>
+          <h2 id="desktop" tabindex="-1">Desktop app &amp; command-line tool (Windows, macOS, Linux)</h2>
           <p><strong>SDPP Desktop</strong> is one small program with nothing to install. Double-click it for a simple app that verifies and signs files and creates keys, or run it in a terminal as the <code>sdpp</code> command. Version 0.1.0.</p>
           <div class="table-scroll">
             <table class="lib-table">
@@ -78,10 +78,20 @@
         </section>
 
         <section>
-          <h2 id="cli" tabindex="-1">Command-line tool (Python)</h2>
-          <p>The reference <code>sdpp</code> tool for Python 3.11+. It creates keys and signs, timestamps and verifies files and folders.</p>
-          <pre><code>python -m pip install "sdpp @ git+https://github.com/jlavista/SDPP#subdirectory=python"</code></pre>
-          <p>No Git? <a href="./downloads/sdpp-cli.tar" download>Download sdpp-cli.tar</a> and run <code>python -m pip install sdpp-cli.tar</code>. Every command is described in the <a href="./cli.html">command-line reference</a>. The desktop app above has the same commands without needing Python.</p>
+          <h2 id="cli" tabindex="-1">Command-line tool</h2>
+          <p>There are two versions of the <code>sdpp</code> command, with the same commands and options:</p>
+          <ul>
+            <li><strong>Standalone (Go), recommended.</strong> The SDPP Desktop download above <em>is</em> the command-line tool: a single <code>sdpp.exe</code> (Windows) or <code>sdpp</code> (macOS, Linux) with nothing else to install. Run it with a command instead of double-clicking it:
+              <pre><code>sdpp.exe help
+sdpp.exe keygen --domain example.org --selector press1 --key press1.pem
+sdpp.exe sign report.pdf --embed --timestamp --domain example.org --selector press1 --key press1.pem
+sdpp.exe verify report-signed.pdf</code></pre>
+              Copy it into a folder on your <code>PATH</code> to use it from anywhere.</li>
+            <li><strong>Python reference tool</strong> (Python 3.11+):
+              <pre><code>python -m pip install "sdpp @ git+https://github.com/jlavista/SDPP#subdirectory=python"</code></pre>
+              No Git? <a href="./downloads/sdpp-cli.tar" download>Download sdpp-cli.tar</a> and run <code>python -m pip install sdpp-cli.tar</code>.</li>
+          </ul>
+          <p>Every command and option is described in the <a href="./cli.html">command-line reference</a>.</p>
         </section>
 
         <section>
