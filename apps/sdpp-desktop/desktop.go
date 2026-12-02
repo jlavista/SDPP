@@ -1,3 +1,5 @@
+//go:build !cli
+
 package main
 
 import (
@@ -12,6 +14,9 @@ import (
 	"strings"
 	"syscall"
 )
+
+// guiAvailable reports whether this build includes the desktop app (builds without -tags cli).
+const guiAvailable = true
 
 // app starts the GUI: a local server on 127.0.0.1 opened in the default browser.
 func (c *cli) app(args []string) int {

@@ -29,7 +29,7 @@ It is pure Go with no C dependencies and is built on the Go SDPP library in
 | Linux (ARM64) | `sdpp-desktop-0.1.0-linux-arm64.tar.gz` |
 
 Each archive contains the `sdpp` binary, `README.txt` and `LICENSE`. Check your download
-against `SHA256SUMS.txt`: use `Get-FileHash` on Windows or `shasum -a 256` on macOS and Linux.
+against `sdpp-desktop-0.1.0-SHA256SUMS.txt`: use `Get-FileHash` on Windows or `shasum -a 256` on macOS and Linux.
 
 ## First run
 
@@ -179,14 +179,25 @@ cross-compile every target.
 
 The build scripts:
 
-1. run `go vet` and `go test`;
+1. run `go vet` and `go test`, for both the default build and `-tags cli`;
 2. build windows, darwin and linux for amd64 and arm64 with
    `-trimpath -ldflags "-s -w -X main.version=…"`;
 3. package the archives, checking that each binary is the right PE, Mach-O or ELF type for
    its architecture;
-4. write `SHA256SUMS.txt`.
+4. write `sdpp-desktop-<version>-SHA256SUMS.txt` and `sdpp-cli-<version>-SHA256SUMS.txt`.
+
+They produce two sets of six archives: `sdpp-desktop-*` (app + CLI) and `sdpp-cli-*`,
+the command-line-only tool described below.
 
 For a quick local build: `go build -o sdpp.exe .` (or `-o sdpp`).
+
+### Command-line-only build
+
+`go build -tags cli -o sdpp.exe .` builds the same `sdpp` command without the app: the web UI,
+local server and browser launcher are left out (`server.go`, `desktop.go` and `reveal_*.go` are
+`//go:build !cli`; `clionly.go` replaces them). The commands, options, output and exit codes are
+identical. Running it with no arguments prints help, and `sdpp app` exits with code 2. The
+release archives are `sdpp-cli-<version>-<platform>.zip|.tar.gz`. Test it with `go test -tags cli .`.
 
 ### Tests
 

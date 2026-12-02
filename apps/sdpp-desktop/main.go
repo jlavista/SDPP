@@ -18,6 +18,10 @@ func main() {
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	c := &cli{stdin: stdin, stdout: stdout, stderr: stderr}
 	if len(args) == 0 {
+		if !guiAvailable {
+			c.printUsage()
+			return 0
+		}
 		return c.app(nil)
 	}
 	return c.dispatch(args[0], args[1:])

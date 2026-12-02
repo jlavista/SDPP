@@ -107,6 +107,21 @@ appends its token to the selected record.`,
 	"version": "Usage: sdpp version",
 }
 
+// printUsage prints the main help, without the app lines in command-line-only builds.
+func (c *cli) printUsage() {
+	text := fmt.Sprintf(mainUsage, version)
+	if !guiAvailable {
+		var keep []string
+		for _, line := range strings.Split(text, "\n") {
+			if !strings.Contains(line, "desktop app") {
+				keep = append(keep, line)
+			}
+		}
+		text = strings.Join(keep, "\n")
+	}
+	fmt.Fprint(c.stdout, text)
+}
+
 func (c *cli) dispatch(cmd string, args []string) int {
 	var err error
 	switch cmd {
@@ -122,7 +137,7 @@ func (c *cli) dispatch(cmd string, args []string) int {
 				return 0
 			}
 		}
-		fmt.Fprintf(c.stdout, mainUsage, version)
+		c.printUsage()
 		return 0
 	case "keygen":
 		err = c.keygen(args)

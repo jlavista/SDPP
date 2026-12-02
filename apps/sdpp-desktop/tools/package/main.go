@@ -4,7 +4,8 @@
 //
 // It expects -bin to hold <goos>-<goarch>/sdpp[.exe] for every target, checks that each binary
 // has the right executable format (PE, Mach-O or ELF) and architecture, writes one .zip (Windows)
-// or .tar.gz (macOS, Linux) per target with the binary, README.txt and LICENSE, and SHA256SUMS.txt.
+// or .tar.gz (macOS, Linux) per target with the binary, README.txt and LICENSE, and a SHA256SUMS file.
+// -flavor cli packages the command-line-only build (go build -tags cli) as sdpp-cli-* archives.
 package main
 
 import (
@@ -29,6 +30,9 @@ import (
 
 //go:embed README.txt
 var readmeTemplate string
+
+//go:embed README-cli.txt
+var readmeCLITemplate string
 
 type target struct {
 	goos, goarch, platform string
@@ -74,14 +78,52 @@ Native file pickers use zenity or kdialog when installed; otherwise
 choose files inside the browser page.`,
 }
 
+// firstRunCLI holds the per-OS notes for the command-line-only archives.
+var firstRunCLI = map[string]string{
+	"windows": `Install on Windows
+------------------
+Unzip, then open PowerShell or Command Prompt in the folder and run
+.\sdpp.exe help. To use it anywhere, copy sdpp.exe into a folder on your
+PATH (for example %LOCALAPPDATA%\Programs\sdpp, then add that folder to
+PATH). Windows SmartScreen may warn the first time because this build is
+not code-signed: choose "More info", then "Run anyway".`,
+	"darwin": `Install on macOS
+----------------
+This build is not notarized by Apple, so remove the download quarantine
+flag once, then install it on your PATH:
+
+    xattr -d com.apple.quarantine ./sdpp
+    sudo install -m 755 ./sdpp /usr/local/bin/sdpp
+    sdpp help
+
+Use the macos-arm64 download on Apple silicon (M1 and later) and
+macos-amd64 on Intel Macs.`,
+	"linux": `Install on Linux
+----------------
+    chmod +x ./sdpp
+    sudo install -m 755 ./sdpp /usr/local/bin/sdpp    # or ~/.local/bin
+    sdpp help
+
+The binary is statically linked and runs on any distribution.`,
+}
+
 func main() {
 	version := flag.String("version", "", "release version, e.g. 0.1.0")
 	bin := flag.String("bin", "build", "folder with <goos>-<goarch>/sdpp[.exe]")
 	out := flag.String("out", "dist", "output folder")
 	license := flag.String("license", "LICENSE", "license file to include")
+	flavor := flag.String("flavor", "desktop", "desktop (app + CLI) or cli (command-line-only build)")
 	flag.Parse()
 	if *version == "" {
 		fail(fmt.Errorf("-version is required"))
+	}
+	prefix, template, notes := "sdpp-desktop", readmeTemplate, firstRun
+	switch *flavor {
+	case "desktop":
+	case "cli":
+		prefix, template, notes = "sdpp-cli", readmeCLITemplate, firstRunCLI
+	default:
+		fail(fmt.Errorf("-flavor must be desktop or cli"))
 	}
 	lic, err := os.ReadFile(*license)
 	if err != nil {
@@ -105,11 +147,11 @@ func main() {
 			fail(fmt.Errorf("%s: %w", t.platform, err))
 		}
 		readme := strings.NewReplacer("{{VERSION}}", *version, "{{PLATFORM}}", t.platform,
-			"{{FIRST_RUN}}", firstRun[t.goos], "{{BINARY}}", exe).Replace(strings.ReplaceAll(readmeTemplate, "\r\n", "\n"))
+			"{{FIRST_RUN}}", notes[t.goos], "{{BINARY}}", exe).Replace(strings.ReplaceAll(template, "\r\n", "\n"))
 		if t.goos == "windows" {
 			readme = strings.ReplaceAll(readme, "\n", "\r\n")
 		}
-		base := fmt.Sprintf("sdpp-desktop-%s-%s", *version, t.platform)
+		base := fmt.Sprintf("%s-%s-%s", prefix, *version, t.platform)
 		files := []file{{exe, data, 0o755}, {"README.txt", []byte(readme), 0o644}, {"LICENSE", lic, 0o644}}
 		var archive []byte
 		name := base + ".tar.gz"
@@ -129,10 +171,11 @@ func main() {
 		sums = append(sums, hex.EncodeToString(sum[:])+"  "+name)
 		fmt.Printf("%-44s %9d bytes  (%s)\n", name, len(archive), kind)
 	}
-	if err := os.WriteFile(filepath.Join(*out, "SHA256SUMS.txt"), []byte(strings.Join(sums, "\n")+"\n"), 0o644); err != nil {
+	sumsName := fmt.Sprintf("%s-%s-SHA256SUMS.txt", prefix, *version)
+	if err := os.WriteFile(filepath.Join(*out, sumsName), []byte(strings.Join(sums, "\n")+"\n"), 0o644); err != nil {
 		fail(err)
 	}
-	fmt.Println("SHA256SUMS.txt")
+	fmt.Println(sumsName)
 }
 
 func fail(err error) {

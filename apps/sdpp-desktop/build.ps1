@@ -1,4 +1,6 @@
-# Cross-compiles SDPP Desktop for Windows, macOS and Linux (amd64 + arm64) and packages the downloads.
+# Cross-compiles SDPP for Windows, macOS and Linux (amd64 + arm64) and packages the downloads:
+#   sdpp-desktop-*  the app + command-line tool (default build)
+#   sdpp-cli-*      the command-line-only tool (go build -tags cli; smaller, no app window)
 #
 #   ./build.ps1 [-Version 0.1.0] [-Out dist]
 #
@@ -11,30 +13,35 @@ $ErrorActionPreference = "Stop"
 Push-Location $PSScriptRoot
 try {
     $Out = [System.IO.Path]::GetFullPath($Out)
-    $bin = Join-Path $Out ".build"
-    if (Test-Path $bin) { Remove-Item -Recurse -Force $bin }
-    New-Item -ItemType Directory -Force $bin | Out-Null
-
     $env:CGO_ENABLED = "0"
     go vet ./...
     if ($LASTEXITCODE) { throw "go vet failed" }
+    go vet -tags cli .
+    if ($LASTEXITCODE) { throw "go vet -tags cli failed" }
     go test ./...
     if ($LASTEXITCODE) { throw "go test failed" }
+    go test -tags cli .
+    if ($LASTEXITCODE) { throw "go test -tags cli failed" }
 
     $targets = @("windows/amd64", "windows/arm64", "darwin/arm64", "darwin/amd64", "linux/amd64", "linux/arm64")
-    foreach ($t in $targets) {
-        $goos, $goarch = $t.Split("/")
-        $exe = if ($goos -eq "windows") { "sdpp.exe" } else { "sdpp" }
-        Write-Host "building $t"
-        $env:GOOS = $goos; $env:GOARCH = $goarch
-        go build -trimpath -ldflags "-s -w -X main.version=$Version" -o (Join-Path $bin "$goos-$goarch/$exe") .
-        if ($LASTEXITCODE) { throw "build failed for $t" }
+    foreach ($flavor in @("desktop", "cli")) {
+        $bin = Join-Path $Out ".build-$flavor"
+        if (Test-Path $bin) { Remove-Item -Recurse -Force $bin }
+        New-Item -ItemType Directory -Force $bin | Out-Null
+        $tags = if ($flavor -eq "cli") { "cli" } else { "" }
+        foreach ($t in $targets) {
+            $goos, $goarch = $t.Split("/")
+            $exe = if ($goos -eq "windows") { "sdpp.exe" } else { "sdpp" }
+            Write-Host "building $flavor $t"
+            $env:GOOS = $goos; $env:GOARCH = $goarch
+            go build -trimpath -tags "$tags" -ldflags "-s -w -X main.version=$Version" -o (Join-Path $bin "$goos-$goarch/$exe") .
+            if ($LASTEXITCODE) { throw "build failed for $flavor $t" }
+        }
+        Remove-Item Env:GOOS, Env:GOARCH
+        go run ./tools/package -version $Version -flavor $flavor -bin $bin -out $Out -license LICENSE
+        if ($LASTEXITCODE) { throw "packaging failed for $flavor" }
+        Remove-Item -Recurse -Force $bin
     }
-    Remove-Item Env:GOOS, Env:GOARCH
-
-    go run ./tools/package -version $Version -bin $bin -out $Out -license LICENSE
-    if ($LASTEXITCODE) { throw "packaging failed" }
-    Remove-Item -Recurse -Force $bin
     Write-Host "Release files in $Out"
 }
 finally {
