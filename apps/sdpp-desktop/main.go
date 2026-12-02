@@ -1,10 +1,11 @@
 // Command sdpp is the SDPP desktop app: a command-line tool and, when started without arguments
-// (for example by double-clicking it), a local graphical app that runs in the default browser.
+// (for example by double-clicking it), a graphical app shown in its own window.
 package main
 
 import (
 	"io"
 	"os"
+	"strings"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -17,6 +18,10 @@ func main() {
 // run dispatches to the GUI (no arguments or "app") or to a CLI subcommand and returns the exit code.
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	c := &cli{stdin: stdin, stdout: stdout, stderr: stderr}
+	// Older macOS versions pass a process serial number to apps opened from Finder.
+	if len(args) == 1 && strings.HasPrefix(args[0], "-psn_") {
+		args = nil
+	}
 	if len(args) == 0 {
 		if !guiAvailable {
 			c.printUsage()

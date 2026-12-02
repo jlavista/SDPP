@@ -33,11 +33,11 @@ type cli struct {
 const mainUsage = `sdpp %s - Simple Domain Provenance Protocol (https://sdpp.net)
 
 Usage:
-  sdpp                      Start the desktop app in your browser (same as "sdpp app")
+  sdpp                      Start the desktop app in its own window (same as "sdpp app")
   sdpp <command> [options]
 
 Commands:
-  app                Start the desktop app (local web UI on 127.0.0.1)
+  app                Start the desktop app (its own window; --browser for a browser tab)
   keygen             Create an encrypted private key and print its DNS TXT record
   sign               Sign one file (signature inside the file with --embed, else a .sdpp file)
   sign-folder        Sign every file in a folder that lacks a current signature
@@ -54,10 +54,16 @@ Exit codes: verify returns 0 when every signature is verified and 1 otherwise; e
 `
 
 var commandHelp = map[string]string{
-	"app": `Usage: sdpp app [--no-browser] [--port N]
+	"app": `Usage: sdpp app [--browser | --no-browser] [--port N]
 
-Starts the desktop app: a private web page served only to this computer (127.0.0.1) and
-opened in your default browser. Press Ctrl+C or click Quit in the app to stop it.`,
+Starts the desktop app in its own window. The window shows a private page served only to
+this computer (127.0.0.1): WebView2 on Windows, WebKit on macOS, and a Chrome, Chromium or
+Edge app window on Linux. When no window can be opened, the default browser is used.
+
+  --browser      open the app in your default browser instead of its own window
+  --no-browser   only print the private address (open it yourself)
+
+Close the window, click Quit in the app, or press Ctrl+C to stop it.`,
 	"keygen": `Usage: sdpp keygen --key FILE --domain DOMAIN --selector NAME [--https-out FILE] [--passphrase-env NAME] [--json]
 
 Creates a new Ed25519 private key encrypted with a passphrase (asked twice, or read from the

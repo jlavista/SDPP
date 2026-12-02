@@ -1,0 +1,86 @@
+# Builds the SDPP Desktop and command-line downloads for Windows, macOS and Linux.
+# Runs on a Mac so the macOS desktop app gets its native WebKit window (cgo) and is packaged as
+# an ad-hoc-signed "SDPP Desktop.app"; Windows and Linux builds are pure Go cross-compiles.
+# The archives and SHA256SUMS files are uploaded as the "sdpp-release" artifact.
+name: SDPP Desktop build
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version (for example 0.2.0)
+        required: true
+        default: 0.2.0
+  push:
+    branches: [main]
+    paths:
+      - apps/sdpp-desktop/**
+      - libraries/go/**
+      - .github/workflows/sdpp-desktop.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-14
+    env:
+      VERSION: ${{ inputs.version || '0.0.0-dev' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache-dependency-path: apps/sdpp-desktop/go.sum
+
+      - name: Check the version
+        run: echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
+
+      - name: Test, build and package
+        working-directory: apps/sdpp-desktop
+        run: sh ./build.sh "$VERSION" dist
+
+      - name: Smoke-test the macOS app window
+        working-directory: apps/sdpp-desktop
+        run: |
+          set -eu
+          smoke="$RUNNER_TEMP/smoke"
+          mkdir -p "$smoke"
+          tar -xzf "dist/sdpp-desktop-$VERSION-macos-arm64.tar.gz" -C "$smoke"
+          app="$smoke/sdpp-desktop-$VERSION-macos-arm64/SDPP Desktop.app"
+          codesign --verify --deep --strict "$app"
+          "$app/Contents/MacOS/sdpp" version
+          "$app/Contents/MacOS/sdpp" app > "$smoke/out.txt" 2>&1 &
+          pid=$!
+          url=""
+          for _ in $(seq 1 30); do
+            url=$(grep -Eo 'http://127\.0\.0\.1:[0-9]+/\?t=[0-9a-f]+' "$smoke/out.txt" || true)
+            [ -n "$url" ] && break
+            sleep 1
+          done
+          cat "$smoke/out.txt"
+          [ -n "$url" ]
+          base="${url%%/\?t=*}"
+          token="${url##*t=}"
+          sleep 5
+          info=$(curl -sf -H "X-SDPP-Token: $token" "$base/api/info")
+          echo "$info"
+          echo "$info" | grep -q '"window":true'
+          curl -sf -X POST -H "X-SDPP-Token: $token" -H "Origin: $base" -H 'Content-Type: application/json' -d '{}' "$base/api/quit"
+          for _ in $(seq 1 20); do
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 1
+          done
+          if kill -0 "$pid" 2>/dev/null; then
+            echo "the app did not exit after Quit"
+            kill "$pid"
+            exit 1
+          fi
+          cat "$smoke/out.txt"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdpp-release
+          path: apps/sdpp-desktop/dist/*
+          if-no-files-found: error

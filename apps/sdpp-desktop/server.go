@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	sdpp "github.com/jlavista/SDPP/libraries/go"
@@ -52,9 +53,11 @@ type output struct {
 }
 
 type server struct {
-	token   string
-	host    string
-	native  bool
+	token  string
+	host   string
+	native bool
+	// window is set when the UI runs in the app's own window: no idle exit, Save As uses a native dialog.
+	window  atomic.Bool
 	saveDir string
 	keysDir string
 
@@ -134,6 +137,7 @@ func newServer(host string) *server {
 	s.mux.HandleFunc("POST /api/keygen", s.handleKeygen)
 	s.mux.HandleFunc("POST /api/check-domain", s.handleCheckDomain)
 	s.mux.HandleFunc("POST /api/reveal", s.handleReveal)
+	s.mux.HandleFunc("POST /api/save-as", s.handleSaveAs)
 	return s
 }
 
@@ -318,6 +322,7 @@ type infoResponse struct {
 	Version    string   `json:"version"`
 	Library    string   `json:"library"`
 	Native     bool     `json:"native"`
+	Window     bool     `json:"window"`
 	SaveDir    string   `json:"saveDir"`
 	KeysDir    string   `json:"keysDir"`
 	Resolvers  []string `json:"resolvers"`
@@ -326,7 +331,7 @@ type infoResponse struct {
 }
 
 func (s *server) handleInfo(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, infoResponse{version, sdpp.Version, s.native, s.saveDir, s.keysDir,
+	writeJSON(w, http.StatusOK, infoResponse{version, sdpp.Version, s.native, s.window.Load(), s.saveDir, s.keysDir,
 		sdpp.ResolverNames, DefaultTSA, sdpp.SupportedFormats})
 }
 
@@ -485,6 +490,54 @@ func (s *server) handleReveal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// handleSaveAs copies a result to a place chosen in a native Save dialog (used by the app window,
+// whose web view cannot download files on every platform).
+func (s *server) handleSaveAs(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID string `json:"id"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		fail(w, "", err)
+		return
+	}
+	s.mu.Lock()
+	o, ok := s.outputs[req.ID]
+	s.mu.Unlock()
+	if !ok {
+		fail(w, "", errors.New("Unknown file"))
+		return
+	}
+	if !s.native {
+		fail(w, "", errors.New("Native file dialogs are not available on this computer"))
+		return
+	}
+	data := o.data
+	if o.path != "" {
+		var err error
+		if data, err = os.ReadFile(o.path); err != nil {
+			fail(w, "", errors.New("The saved file is no longer available"))
+			return
+		}
+	}
+	dest, err := nativeSave(o.name)
+	if err != nil {
+		fail(w, "", err)
+		return
+	}
+	if dest == "" {
+		writeJSON(w, http.StatusOK, map[string]bool{"cancelled": true})
+		return
+	}
+	if err := os.WriteFile(dest, data, 0o644); err != nil {
+		fail(w, "", err)
+		return
+	}
+	s.mu.Lock()
+	s.written[dest] = true
+	s.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]string{"path": dest})
 }
 
 // --- signing ---
@@ -1080,7 +1133,7 @@ func (s *server) serve(ln net.Listener, stop <-chan os.Signal) error {
 		case <-s.quit:
 			return srv.Close()
 		case now := <-ticker.C:
-			if s.idle(now, 20*time.Second, 5*time.Minute) {
+			if !s.window.Load() && s.idle(now, 20*time.Second, 5*time.Minute) {
 				return srv.Close()
 			}
 		}

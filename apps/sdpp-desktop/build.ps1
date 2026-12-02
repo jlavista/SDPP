@@ -4,7 +4,9 @@
 #
 #   ./build.ps1 [-Version 0.1.0] [-Out dist]
 #
-# Pure Go (CGO_ENABLED=0), so it runs on any OS with Go 1.22+ and needs no C toolchain.
+# Pure Go (CGO_ENABLED=0), so it runs on any OS with Go 1.22+ and needs no C toolchain. The macOS
+# desktop builds made here open the app in a browser window; release builds come from build.sh on a
+# Mac (see .github/workflows/sdpp-desktop.yml), which adds the WebKit window and SDPP Desktop.app.
 param(
     [string]$Version = "0.1.0",
     [string]$Out = (Join-Path $PSScriptRoot "dist")

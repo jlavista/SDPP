@@ -6,6 +6,8 @@
 // has the right executable format (PE, Mach-O or ELF) and architecture, writes one .zip (Windows)
 // or .tar.gz (macOS, Linux) per target with the binary, README.txt and LICENSE, and a SHA256SUMS file.
 // -flavor cli packages the command-line-only build (go build -tags cli) as sdpp-cli-* archives.
+// For macOS desktop targets, a signed `SDPP Desktop.app` bundle in <goos>-<goarch>/ (built on a Mac by
+// build.sh) is packaged instead of the bare binary.
 package main
 
 import (
@@ -22,6 +24,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -50,10 +53,27 @@ var targets = []target{
 var firstRun = map[string]string{
 	"windows": `First run on Windows
 --------------------
-Unzip the folder, then double-click sdpp.exe. Windows SmartScreen may say
-"Windows protected your PC" because this build is not code-signed: click
-"More info", then "Run anyway". A console window shows the app's address
-and your browser opens the app.`,
+Unzip the folder, then double-click sdpp.exe. The app opens in its own
+window (it uses Microsoft Edge WebView2, which is part of Windows 10 and
+11). Windows SmartScreen may say "Windows protected your PC" because this
+build is not code-signed: click "More info", then "Run anyway".`,
+	"darwin-app": `First run on macOS
+------------------
+Drag "SDPP Desktop.app" into Applications, then open it. This build is
+not notarized by Apple, so macOS warns the first time: right-click
+(Control-click) the app and choose Open, then Open again. On macOS 15 and
+later, if there is no Open button, go to System Settings > Privacy &
+Security and click "Open Anyway". Or, in Terminal:
+
+    xattr -dr com.apple.quarantine "/Applications/SDPP Desktop.app"
+
+The command-line tool is inside the app:
+
+    "/Applications/SDPP Desktop.app/Contents/MacOS/sdpp" help
+
+(or download the smaller sdpp-cli build for the terminal). Use the
+macos-arm64 download on Apple silicon (M1 and later) and macos-amd64 on
+Intel Macs.`,
 	"darwin": `First run on macOS
 ------------------
 This build is not signed or notarized by Apple, so macOS shows an
@@ -71,11 +91,13 @@ macos-amd64 on Intel Macs.`,
 Make the program executable, then start it:
 
     chmod +x ./sdpp
-    ./sdpp            # opens the app in your browser (xdg-open)
+    ./sdpp            # opens the app window
     ./sdpp help       # command-line use
 
+The app opens as a standalone window in Google Chrome, Chromium or
+Microsoft Edge when one is installed, otherwise in your default browser.
 Native file pickers use zenity or kdialog when installed; otherwise
-choose files inside the browser page.`,
+choose files inside the app.`,
 }
 
 // firstRunCLI holds the per-OS notes for the command-line-only archives.
@@ -138,21 +160,40 @@ func main() {
 		if t.goos == "windows" {
 			exe = "sdpp.exe"
 		}
-		data, err := os.ReadFile(filepath.Join(*bin, t.goos+"-"+t.goarch, exe))
-		if err != nil {
-			fail(err)
+		dir := filepath.Join(*bin, t.goos+"-"+t.goarch)
+		var files []file
+		note, contents := notes[t.goos], exe+" (the program)"
+		appDir := filepath.Join(dir, appBundle)
+		if st, err := os.Stat(appDir); err == nil && st.IsDir() && t.goos == "darwin" && *flavor == "desktop" {
+			if files, err = readBundle(appDir); err != nil {
+				fail(err)
+			}
+			exe = appBundle + "/Contents/MacOS/sdpp"
+			note, contents = notes["darwin-app"], appBundle+" (the app; the command-line tool is Contents/MacOS/sdpp)"
+		} else {
+			data, err := os.ReadFile(filepath.Join(dir, exe))
+			if err != nil {
+				fail(err)
+			}
+			files = []file{{exe, data, 0o755}}
+		}
+		var data []byte
+		for _, f := range files {
+			if f.name == exe {
+				data = f.data
+			}
 		}
 		kind, err := checkBinary(data, t)
 		if err != nil {
 			fail(fmt.Errorf("%s: %w", t.platform, err))
 		}
 		readme := strings.NewReplacer("{{VERSION}}", *version, "{{PLATFORM}}", t.platform,
-			"{{FIRST_RUN}}", notes[t.goos], "{{BINARY}}", exe).Replace(strings.ReplaceAll(template, "\r\n", "\n"))
+			"{{FIRST_RUN}}", note, "{{BINARY}}", exe, "{{CONTENTS}}", contents).Replace(strings.ReplaceAll(template, "\r\n", "\n"))
 		if t.goos == "windows" {
 			readme = strings.ReplaceAll(readme, "\n", "\r\n")
 		}
 		base := fmt.Sprintf("%s-%s-%s", prefix, *version, t.platform)
-		files := []file{{exe, data, 0o755}, {"README.txt", []byte(readme), 0o644}, {"LICENSE", lic, 0o644}}
+		files = append(files, file{"README.txt", []byte(readme), 0o644}, file{"LICENSE", lic, 0o644})
 		var archive []byte
 		name := base + ".tar.gz"
 		if t.goos == "windows" {
@@ -176,6 +217,34 @@ func main() {
 		fail(err)
 	}
 	fmt.Println(sumsName)
+}
+
+const appBundle = "SDPP Desktop.app"
+
+// readBundle reads every file of a macOS .app bundle, keeping Contents/MacOS executables at 0755.
+func readBundle(appDir string) ([]file, error) {
+	var files []file
+	err := filepath.WalkDir(appDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(filepath.Dir(appDir), path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		mode := os.FileMode(0o644)
+		if strings.HasPrefix(rel, appBundle+"/Contents/MacOS/") {
+			mode = 0o755
+		}
+		files = append(files, file{rel, data, mode})
+		return nil
+	})
+	return files, err
 }
 
 func fail(err error) {

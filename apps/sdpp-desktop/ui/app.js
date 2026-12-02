@@ -1,7 +1,7 @@
 // SDPP Desktop UI. Talks only to the local sdpp process (same origin, secret token).
 const TOKEN = document.querySelector('meta[name="sdpp-token"]').content;
 const $ = id => document.getElementById(id);
-let INFO = { native: false, defaultTsa: 'http://timestamp.sectigo.com', saveDir: '', keysDir: '' };
+let INFO = { native: false, window: false, defaultTsa: 'http://timestamp.sectigo.com', saveDir: '', keysDir: '' };
 
 // ---------- helpers ----------
 
@@ -60,6 +60,20 @@ async function upload(file) {
 
 const downloadUrl = id => `/download/${encodeURIComponent(id)}?t=${encodeURIComponent(TOKEN)}`;
 
+// saveLink downloads a result in a browser; in the app window it opens a native Save dialog instead.
+function saveLink(id, name, label, attrs = {}) {
+  return h('a', {
+    class: 'button', ...attrs, href: downloadUrl(id), download: name,
+    onclick: async e => {
+      if (!INFO.window || !INFO.native) return;
+      e.preventDefault();
+      try {
+        const r = await api('/api/save-as', { id });
+        if (r.path) toast(`Saved ${r.path}`);
+      } catch (err) { toast(err.message); }
+    },
+  }, label);
+}
 function formatBytes(n) {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
@@ -148,7 +162,7 @@ function savedList(files) {
       h('span', { class: 'file-chip-meta', text: f.size ? formatBytes(f.size) : 'Saved', title: f.path })),
     h('div', { class: 'saved-actions' },
       h('button', { type: 'button', class: 'small', onclick: () => reveal(f.path) }, 'Show in folder'),
-      h('a', { class: 'button', href: downloadUrl(f.id), download: f.name, 'aria-label': `Save a copy of ${f.name}` }, 'Save as…')))));
+      saveLink(f.id, f.name, 'Save as…', { 'aria-label': `Save a copy of ${f.name}` })))));
 }
 
 async function reveal(path) {
@@ -721,7 +735,7 @@ function renderKey(r) {
       h('div', { class: 'code-head' }, h('strong', { text: r.httpsUrl }),
         h('span', { class: 'saved-actions' },
           h('button', { type: 'button', class: 'copy-btn', onclick: () => copyText(r.httpsBody, 'Key file contents') }, 'Copy'),
-          h('a', { class: 'button copy-btn', href: downloadUrl(r.httpsId), download: `${r.selector}.txt` }, 'Download'))),
+          saveLink(r.httpsId, `${r.selector}.txt`, 'Download', { class: 'button copy-btn' }))),
       h('pre', { text: r.httpsBody })));
 }
 

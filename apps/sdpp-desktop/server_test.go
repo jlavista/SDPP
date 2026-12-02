@@ -288,6 +288,12 @@ func TestSignNextToPickedFile(t *testing.T) {
 	if rec := s.do(call{path: "/api/reveal", body: []byte(`{"path":"C:\\Windows\\win.ini"}`)}); rec.Code != 400 {
 		t.Fatalf("reveal of an unknown path allowed: %d", rec.Code)
 	}
+	if rec := s.do(call{path: "/api/save-as", body: []byte(`{"id":"nope"}`)}); rec.Code != 400 || !strings.Contains(rec.Body.String(), "Unknown file") {
+		t.Fatalf("save-as of an unknown result: %d %s", rec.Code, rec.Body)
+	}
+	if rec := s.do(call{path: "/api/save-as", body: []byte(`{"id":"` + res.Files[0].ID + `"}`)}); rec.Code != 400 || !strings.Contains(rec.Body.String(), "not available") {
+		t.Fatalf("save-as without native dialogs: %d %s", rec.Code, rec.Body)
+	}
 }
 
 func TestKeygenAndCheckDomain(t *testing.T) {
