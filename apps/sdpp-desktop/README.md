@@ -4,8 +4,8 @@ SDPP Desktop signs and verifies files with the
 [Simple Domain Provenance Protocol](https://sdpp.net). It is a single program, `sdpp`
 (`sdpp.exe` on Windows), that works two ways:
 
-- **As an app.** Double-click it, or run `sdpp` with no arguments. A private page opens in
-  your browser with three screens: **Verify**, **Sign** and **Keys**.
+- **As an app.** Double-click it, or run `sdpp` with no arguments. The app opens in its own
+  window with three screens: **Verify**, **Sign** and **Keys**.
 - **As a command-line tool.** Run `sdpp help`. The commands match the Python `sdpp` CLI
   (`keygen`, `sign`, `sign-folder`, `verify`, `strip`, `timestamp-request`,
   `timestamp-attach`, …).
@@ -14,39 +14,58 @@ Everything runs on your computer. Files never leave it. The only network traffic
 lookups (plus the publisher's HTTPS key file) when verifying, and the optional trusted
 timestamp request when signing.
 
-It is pure Go with no C dependencies and is built on the Go SDPP library in
-[`libraries/go`](../../libraries/go).
+It is built on the Go SDPP library in [`libraries/go`](../../libraries/go).
+
+## The app window
+
+The app's screens are a private page served by the program itself on `127.0.0.1`, shown in
+a window that uses the web view built into the operating system — no browser tab and no
+bundled browser engine:
+
+| Platform | Window |
+|---|---|
+| Windows 10 and 11 | Microsoft Edge **WebView2** (part of Windows), via the pure-Go [go-webview2](https://github.com/jchv/go-webview2) |
+| macOS 11 and later | **WebKit** (WKWebView), via [webview](https://github.com/webview/webview_go) (cgo), packaged as `SDPP Desktop.app` |
+| Linux | a standalone **app window** in Google Chrome, Chromium or Microsoft Edge when installed |
+
+When no window can be opened (for example, the WebView2 runtime was removed), the app opens in
+the default browser instead. `sdpp app --browser` always uses the browser, and
+`sdpp app --no-browser` only prints the private address. In the window, **Save as…** uses the
+system Save dialog, and closing the window stops the app. On Windows, the console window is
+hidden when you double-click `sdpp.exe`; when started from a terminal it stays there.
 
 ## Download
 
 | Platform | File |
 |---|---|
-| Windows (Intel/AMD) | `sdpp-desktop-0.1.0-windows-amd64.zip` |
-| Windows (ARM) | `sdpp-desktop-0.1.0-windows-arm64.zip` |
-| macOS (Apple silicon) | `sdpp-desktop-0.1.0-macos-arm64.tar.gz` |
-| macOS (Intel) | `sdpp-desktop-0.1.0-macos-amd64.tar.gz` |
-| Linux (x86-64) | `sdpp-desktop-0.1.0-linux-amd64.tar.gz` |
-| Linux (ARM64) | `sdpp-desktop-0.1.0-linux-arm64.tar.gz` |
+| Windows (Intel/AMD) | `sdpp-desktop-0.2.0-windows-amd64.zip` |
+| Windows (ARM) | `sdpp-desktop-0.2.0-windows-arm64.zip` |
+| macOS (Apple silicon) | `sdpp-desktop-0.2.0-macos-arm64.tar.gz` |
+| macOS (Intel) | `sdpp-desktop-0.2.0-macos-amd64.tar.gz` |
+| Linux (x86-64) | `sdpp-desktop-0.2.0-linux-amd64.tar.gz` |
+| Linux (ARM64) | `sdpp-desktop-0.2.0-linux-arm64.tar.gz` |
 
-Each archive contains the `sdpp` binary, `README.txt` and `LICENSE`. Check your download
-against `sdpp-desktop-0.1.0-SHA256SUMS.txt`: use `Get-FileHash` on Windows or `shasum -a 256` on macOS and Linux.
+The Windows and Linux archives contain the `sdpp` binary, `README.txt` and `LICENSE`; the macOS
+archives contain `SDPP Desktop.app` (the command-line tool is `SDPP Desktop.app/Contents/MacOS/sdpp`).
+Check your download against `sdpp-desktop-0.2.0-SHA256SUMS.txt`: use `Get-FileHash` on Windows
+or `shasum -a 256` on macOS and Linux.
 
 ## First run
 
-The binaries are not code-signed yet, so each OS asks once:
+The apps are not code-signed or notarized yet, so each OS asks once:
 
 - **Windows.** Unzip, then double-click `sdpp.exe`. If SmartScreen says "Windows protected
-  your PC", choose **More info → Run anyway**. A console window opens alongside the browser
-  and shows the app's address. Closing that window stops the app.
-- **macOS.** Unpack it (`tar -xzf sdpp-desktop-…tar.gz`). macOS warns about an
-  "unidentified developer". Right-click `sdpp`, choose **Open**, then **Open** again.
-  Alternatively, run `xattr -d com.apple.quarantine ./sdpp` and then `./sdpp`.
-- **Linux.** Unpack it, run `chmod +x sdpp`, then `./sdpp`. The browser is opened with
-  `xdg-open`. File pickers use `zenity` or `kdialog` when installed; otherwise the browser's
-  own picker is used.
+  your PC", choose **More info → Run anyway**. The app opens in its own window.
+- **macOS.** Unpack it (double-click the `.tar.gz`) and drag `SDPP Desktop.app` into
+  Applications. macOS warns that it cannot check the app: right-click it, choose **Open**,
+  then **Open** again (on macOS 15 and later use **System Settings → Privacy & Security →
+  Open Anyway**). Alternatively, run
+  `xattr -dr com.apple.quarantine "/Applications/SDPP Desktop.app"`.
+- **Linux.** Unpack it, run `chmod +x sdpp`, then `./sdpp`. File pickers use `zenity` or
+  `kdialog` when installed; otherwise the app's own picker is used.
 
 To put the CLI on your PATH, copy the binary into a PATH folder, e.g. `/usr/local/bin` or
-`%LOCALAPPDATA%\Programs`.
+`%LOCALAPPDATA%\Programs` (or use the smaller `sdpp-cli` download).
 
 ## Using the app
 
@@ -84,13 +103,14 @@ To put the CLI on your PATH, copy the binary into a PATH folder, e.g. `/usr/loca
   - the HTTPS key file to serve at `https://DOMAIN/.well-known/sdpp/NAME.txt`;
   - **Check my domain**, which does a live lookup and reports whether the published key
     matches.
-- **Quit** stops the app. It also stops by itself shortly after its browser tab is closed.
+- **Quit** (or closing the window) stops the app. In a browser, it also stops by itself
+  shortly after its tab is closed.
 
 ## Command-line reference
 
 ```
 sdpp                      start the app (same as "sdpp app")
-sdpp app [--no-browser] [--port N] [--no-native-dialogs]
+sdpp app [--browser | --no-browser] [--port N] [--no-native-dialogs]
 sdpp keygen --key FILE --domain DOMAIN --selector NAME [--https-out FILE] [--passphrase-env NAME] [--json]
 sdpp sign FILE --key KEY --domain DOMAIN --selector NAME [--embed] [--out FILE] [--source URL]
           [--passphrase-env NAME] [--timestamp URL] [--tsa-roots public|PATH] [--json]
@@ -164,24 +184,28 @@ sdpp verify report-signed.pdf
 
 ## Build from source
 
-You need Go 1.22 or newer. The build is pure Go (`CGO_ENABLED=0`), so any OS can
-cross-compile every target.
+You need Go 1.22 or newer. The Windows and Linux builds are pure Go (`CGO_ENABLED=0`), so any
+OS can cross-compile them. The macOS app window needs cgo and Apple's WebKit, so the macOS
+desktop app is built on a Mac (Xcode command-line tools); elsewhere the macOS desktop build is a
+pure-Go binary that opens a browser app window instead.
 
 ```powershell
 # Windows
-.\build.ps1 -Version 0.1.0 -Out dist
+.\build.ps1 -Version 0.2.0 -Out dist
 ```
 
 ```sh
 # macOS / Linux
-./build.sh 0.1.0 dist
+./build.sh 0.2.0 dist
 ```
 
 The build scripts:
 
 1. run `go vet` and `go test`, for both the default build and `-tags cli`;
 2. build windows, darwin and linux for amd64 and arm64 with
-   `-trimpath -ldflags "-s -w -X main.version=…"`;
+   `-trimpath -ldflags "-s -w -X main.version=…"` — on a Mac, `build.sh` builds the macOS
+   desktop app with cgo, adds the icon and `Info.plist` (`tools/macos`), and ad-hoc signs
+   `SDPP Desktop.app`;
 3. package the archives, checking that each binary is the right PE, Mach-O or ELF type for
    its architecture;
 4. write `sdpp-desktop-<version>-SHA256SUMS.txt` and `sdpp-cli-<version>-SHA256SUMS.txt`.
@@ -189,13 +213,20 @@ The build scripts:
 They produce two sets of six archives: `sdpp-desktop-*` (app + CLI) and `sdpp-cli-*`,
 the command-line-only tool described below.
 
-For a quick local build: `go build -o sdpp.exe .` (or `-o sdpp`).
+The release downloads are built by the **SDPP Desktop build** GitHub Actions workflow
+(`.github/workflows/sdpp-desktop.yml`), which runs `build.sh` on macOS, opens the macOS app
+window as a smoke test, and uploads the archives as the `sdpp-release` artifact.
+
+For a quick local build: `go build -o sdpp.exe .` (or `-o sdpp`). The Windows icon and
+manifest (per-monitor DPI awareness) are in `rsrc_windows_*.syso`, generated from
+`winres/winres.json` and `assets/icon-1024.png` with
+`go run github.com/tc-hib/go-winres@v0.3.3 make --in winres/winres.json --arch amd64,arm64`.
 
 ### Command-line-only build
 
 `go build -tags cli -o sdpp.exe .` builds the same `sdpp` command without the app: the web UI,
-local server and browser launcher are left out (`server.go`, `desktop.go` and `reveal_*.go` are
-`//go:build !cli`; `clionly.go` replaces them). The commands, options, output and exit codes are
+local server, app window and browser launcher are left out (`server.go`, `desktop.go`,
+`window*.go` and `reveal_*.go` are `//go:build !cli`; `clionly.go` replaces them). The commands, options, output and exit codes are
 identical. Running it with no arguments prints help, and `sdpp app` exits with code 2. The
 release archives are `sdpp-cli-<version>-<platform>.zip|.tar.gz`. Test it with `go test -tags cli .`.
 

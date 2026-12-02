@@ -27,9 +27,9 @@ jobs:
     env:
       VERSION: ${{ inputs.version || '0.0.0-dev' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version: stable
           cache-dependency-path: apps/sdpp-desktop/go.sum
@@ -63,7 +63,8 @@ jobs:
           [ -n "$url" ]
           base="${url%%/\?t=*}"
           token="${url##*t=}"
-          sleep 5
+          sleep 8
+          screencapture -x "$RUNNER_TEMP/smoke-window.png" || true
           info=$(curl -sf -H "X-SDPP-Token: $token" "$base/api/info")
           echo "$info"
           echo "$info" | grep -q '"window":true'
@@ -79,8 +80,15 @@ jobs:
           fi
           cat "$smoke/out.txt"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: sdpp-release
           path: apps/sdpp-desktop/dist/*
           if-no-files-found: error
+
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: macos-window-screenshot
+          path: ${{ runner.temp }}/smoke-window.png
+          if-no-files-found: warn

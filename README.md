@@ -39,7 +39,7 @@ The dev and build scripts package the Python manifest and CLI modules, not the w
 
 ## SDPP Desktop
 
-`apps/sdpp-desktop` is a pure-Go (no CGO) single binary built on `libraries/go`. Run `sdpp` with no arguments to open a private app page on `127.0.0.1` (Verify, Sign, Keys), or use it as a CLI (`sdpp help`). `build.ps1` / `build.sh` cross-compile release archives for Windows, macOS and Linux (amd64, arm64): `sdpp-desktop-*` (app + CLI) and `sdpp-cli-*`, the command-line-only build (`go build -tags cli`), each with a SHA256SUMS file; `go test ./...` runs the unit tests and `e2e/desktop.e2e.mjs` the Playwright check. Release archives are copied into `libraries/packages/` (gitignored) and published under `/downloads/`. See its [README](apps/sdpp-desktop/README.md).
+`apps/sdpp-desktop` is a single Go binary built on `libraries/go`. Run `sdpp` with no arguments to open the app (Verify, Sign, Keys) in its own window — Edge WebView2 on Windows, WebKit on macOS (`SDPP Desktop.app`), a Chromium-family app window on Linux — showing a private page served on `127.0.0.1`; or use it as a CLI (`sdpp help`). The `SDPP Desktop build` workflow (`.github/workflows/sdpp-desktop.yml`) builds the release archives on macOS. `build.ps1` / `build.sh` cross-compile release archives for Windows, macOS and Linux (amd64, arm64): `sdpp-desktop-*` (app + CLI) and `sdpp-cli-*`, the command-line-only build (`go build -tags cli`), each with a SHA256SUMS file; `go test ./...` runs the unit tests and `e2e/desktop.e2e.mjs` the Playwright check. Release archives are copied into `libraries/packages/` (gitignored) and published under `/downloads/`. See its [README](apps/sdpp-desktop/README.md).
 
 ## Python publisher and verifier
 
