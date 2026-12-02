@@ -246,6 +246,7 @@ test.describe('Reading guides without JavaScript', () => {
       ['Publishers', 'Publish a signed file'],
       ['Developers', 'Build with SDPP'],
       ['Specifications', 'Specifications'],
+      ['Downloads', 'Downloads'],
       ['FAQ', 'Frequently asked questions'],
     ]) {
       await nav.getByRole('link', { name: section, exact: true }).click();
@@ -1096,7 +1097,7 @@ test('every page passes an automated WCAG 2.2 AA accessibility check', async ({ 
   test.skip(browserName !== 'chromium', 'Page structure is browser-independent');
   test.setTimeout(120_000);
   await page.route(/^https:\/\//, route => route.abort());
-  const pages = ['./', 'verify-file.html', 'check-domain.html', 'sign.html', 'sign-file.html', 'cli.html', 'desktop.html', 'rotate.html', 'demo.html', 'basics.html',
+  const pages = ['./', 'verify-file.html', 'check-domain.html', 'sign.html', 'sign-file.html', 'cli.html', 'desktop.html', 'downloads.html', 'rotate.html', 'demo.html', 'basics.html',
     'principles.html', 'history.html', 'faq.html', 'publishers.html', 'users.html', 'developers.html', 'specifications.html', '404.html'];
   const failures: string[] = [];
   for (const path of pages) {

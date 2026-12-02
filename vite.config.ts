@@ -12,6 +12,7 @@ const NAV_ITEMS: ReadonlyArray<{ href: string; page: string; label: string }> = 
   { href: './publishers.html', page: 'publishers.html', label: 'Publishers' },
   { href: './developers.html', page: 'developers.html', label: 'Developers' },
   { href: './specifications.html', page: 'specifications.html', label: 'Specifications' },
+  { href: './downloads.html', page: 'downloads.html', label: 'Downloads' },
   { href: './faq.html', page: 'faq.html', label: 'FAQ' },
 ];
 
@@ -30,6 +31,7 @@ const FOOTER_GROUPS: ReadonlyArray<{ heading: string; links: ReadonlyArray<{ hre
   {
     heading: 'Tools',
     links: [
+      { href: './downloads.html', label: 'Downloads' },
       { href: './verify-file.html', label: 'Verify a file' },
       { href: './sign-file.html', label: 'Sign a file' },
       { href: './sign.html', label: 'Key &amp; DNS setup' },
@@ -181,7 +183,7 @@ export default defineConfig({
   }, socialMeta(), outputGuard()],
   build: {
     target: 'es2022',
-    rolldownOptions: { input: ['index.html', 'verify-file.html', 'check-domain.html', 'sign.html', 'sign-file.html', 'cli.html', 'desktop.html', 'rotate.html', 'verify.html', 'demo.html', 'basics.html', 'principles.html', 'history.html', 'faq.html', 'publishers.html', 'users.html', 'developers.html', 'specifications.html', '404.html'] },
+    rolldownOptions: { input: ['index.html', 'verify-file.html', 'check-domain.html', 'sign.html', 'sign-file.html', 'cli.html', 'desktop.html', 'downloads.html', 'rotate.html', 'verify.html', 'demo.html', 'basics.html', 'principles.html', 'history.html', 'faq.html', 'publishers.html', 'users.html', 'developers.html', 'specifications.html', '404.html'] },
     license: { fileName: 'notices/dependencies.md' },
   },
 });
