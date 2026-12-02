@@ -49,8 +49,8 @@
       <nav class="primer-index" aria-labelledby="contents-title">
         <h2 id="contents-title">On this page</h2>
         <ol>
-          <li><a href="#desktop">Desktop app &amp; CLI (.exe)</a></li>
-          <li><a href="#cli">Command-line tool</a></li>
+          <li><a href="#desktop">Desktop app</a></li>
+          <li><a href="#cli">Command-line tool (.exe)</a></li>
           <li><a href="#libraries">Libraries</a></li>
           <li><a href="#automation">Automation</a></li>
           <li><a href="#reference">Specifications &amp; test data</a></li>
@@ -58,7 +58,7 @@
       </nav>
       <article class="primer-copy" aria-label="Downloads">
         <section>
-          <h2 id="desktop" tabindex="-1">Desktop app &amp; command-line tool (Windows, macOS, Linux)</h2>
+          <h2 id="desktop" tabindex="-1">Desktop app (Windows, macOS, Linux)</h2>
           <p><strong>SDPP Desktop</strong> is one small program with nothing to install. Double-click it for a simple app that verifies and signs files and creates keys, or run it in a terminal as the <code>sdpp</code> command. Version 0.1.0.</p>
           <div class="table-scroll">
             <table class="lib-table">
@@ -79,19 +79,33 @@
 
         <section>
           <h2 id="cli" tabindex="-1">Command-line tool</h2>
-          <p>There are two versions of the <code>sdpp</code> command, with the same commands and options:</p>
-          <ul>
-            <li><strong>Standalone (Go), recommended.</strong> The SDPP Desktop download above <em>is</em> the command-line tool: a single <code>sdpp.exe</code> (Windows) or <code>sdpp</code> (macOS, Linux) with nothing else to install. Run it with a command instead of double-clicking it:
-              <pre><code>sdpp.exe help
-sdpp.exe keygen --domain example.org --selector press1 --key press1.pem
-sdpp.exe sign report.pdf --embed --timestamp --domain example.org --selector press1 --key press1.pem
-sdpp.exe verify report-signed.pdf</code></pre>
-              Copy it into a folder on your <code>PATH</code> to use it from anywhere.</li>
-            <li><strong>Python reference tool</strong> (Python 3.11+):
-              <pre><code>python -m pip install "sdpp @ git+https://github.com/jlavista/SDPP#subdirectory=python"</code></pre>
-              No Git? <a href="./downloads/sdpp-cli.tar" download>Download sdpp-cli.tar</a> and run <code>python -m pip install sdpp-cli.tar</code>.</li>
-          </ul>
-          <p>Every command and option is described in the <a href="./cli.html">command-line reference</a>.</p>
+          <p>The standalone <code>sdpp</code> command for Windows, macOS and Linux: one self-contained program (written in Go) with no installer, no runtime and no app window. Unzip it, then run <code>sdpp help</code>. Version 0.1.0.</p>
+          <div class="table-scroll">
+            <table class="lib-table">
+              <caption>sdpp command-line tool 0.1.0</caption>
+              <thead><tr><th scope="col">System</th><th scope="col">Download</th><th scope="col">Size</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">Windows (Intel/AMD, most PCs)</th><td><a href="./downloads/sdpp-cli-0.1.0-windows-amd64.zip" download>sdpp-cli-0.1.0-windows-amd64.zip</a></td><td>3.8 MB</td></tr>
+                <tr><th scope="row">Windows (ARM)</th><td><a href="./downloads/sdpp-cli-0.1.0-windows-arm64.zip" download>sdpp-cli-0.1.0-windows-arm64.zip</a></td><td>3.4 MB</td></tr>
+                <tr><th scope="row">macOS (Apple silicon, M1 and later)</th><td><a href="./downloads/sdpp-cli-0.1.0-macos-arm64.tar.gz" download>sdpp-cli-0.1.0-macos-arm64.tar.gz</a></td><td>3.4 MB</td></tr>
+                <tr><th scope="row">macOS (Intel)</th><td><a href="./downloads/sdpp-cli-0.1.0-macos-amd64.tar.gz" download>sdpp-cli-0.1.0-macos-amd64.tar.gz</a></td><td>3.7 MB</td></tr>
+                <tr><th scope="row">Linux (x86-64)</th><td><a href="./downloads/sdpp-cli-0.1.0-linux-amd64.tar.gz" download>sdpp-cli-0.1.0-linux-amd64.tar.gz</a></td><td>3.6 MB</td></tr>
+                <tr><th scope="row">Linux (ARM64)</th><td><a href="./downloads/sdpp-cli-0.1.0-linux-arm64.tar.gz" download>sdpp-cli-0.1.0-linux-arm64.tar.gz</a></td><td>3.3 MB</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p>Checksums: <a href="./downloads/sdpp-cli-0.1.0-SHA256SUMS.txt" download>SHA256SUMS</a>. Install it on your <code>PATH</code>:</p>
+          <pre><code># macOS / Linux
+xattr -d com.apple.quarantine ./sdpp     # macOS only, once
+sudo install -m 755 ./sdpp /usr/local/bin/sdpp
+
+# Windows (PowerShell): copy sdpp.exe to a folder on your PATH, then
+sdpp.exe help</code></pre>
+          <pre><code>sdpp keygen --domain example.org --selector press1 --key press1.pem
+sdpp sign report.pdf --embed --timestamp http://timestamp.sectigo.com --domain example.org --selector press1 --key press1.pem
+sdpp sign-folder ./press --embed --domain example.org --selector press1 --key press1.pem
+sdpp verify report-signed.pdf</code></pre>
+          <p>Every command and option is in the <a href="./cli.html">command-line reference</a>. The same commands are also built into <a href="#desktop">SDPP Desktop</a>, and a <strong>Python</strong> version is available for scripting and as the reference implementation: <code>python -m pip install "sdpp @ git+https://github.com/jlavista/SDPP#subdirectory=python"</code> (or <a href="./downloads/sdpp-cli.tar" download>sdpp-cli.tar</a> without Git).</p>
         </section>
 
         <section>
