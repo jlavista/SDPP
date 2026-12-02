@@ -23,7 +23,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-14
+    runs-on: macos-latest
     env:
       VERSION: ${{ inputs.version || '0.0.0-dev' }}
     steps:
