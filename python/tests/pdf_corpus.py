@@ -1,17 +1,14 @@
 """PDF corpus from several real producers, for embedded-binding profile tests.
 
-Every file is built in memory or in a temporary directory, never in the
-source tree, because document-management tools in synced folders can rewrite
-PDFs. Each corpus entry is (name, bytes, expected) where expected is True for
+Every file is built in memory, never on disk, because document-management
+tools in synced folders can rewrite PDFs. Each corpus entry is (name, bytes, expected) where expected is True for
 PDFs the strict profile must accept and False for ones it must refuse.
 """
 from __future__ import annotations
 
 import io
-import os
-import tempfile
 
-import embedded_fixture
+from support import sample_pdf
 
 
 def _reportlab(pages: int = 2, compress: bool = True) -> bytes:
@@ -53,12 +50,7 @@ def _pypdf_incremental(data: bytes) -> bytes:
 
 def _qpdf_encrypted(data: bytes) -> bytes:
     import pikepdf
-    with tempfile.TemporaryDirectory() as work:
-        path = os.path.join(work, "enc.pdf")
-        with pikepdf.open(io.BytesIO(data)) as pdf:
-            pdf.save(path, encryption=pikepdf.Encryption(owner="o", user="", R=6))
-        with open(path, "rb") as stream:
-            return stream.read()
+    return _qpdf(data, encryption=pikepdf.Encryption(owner="o", user="", R=6))
 
 
 def _hidden_object(data: bytes) -> bytes:
@@ -98,8 +90,8 @@ def corpus() -> list[tuple[str, bytes, bool]]:
     import pikepdf
     base = _reportlab()
     entries = [
-        ("handmade classic xref", embedded_fixture.sample_pdf(), True),
-        ("leading whitespace at xref offset", _leading_ws_xref(embedded_fixture.sample_pdf()), True),
+        ("handmade classic xref", sample_pdf(), True),
+        ("leading whitespace at xref offset", _leading_ws_xref(sample_pdf()), True),
         ("reportlab", base, True),
         ("reportlab uncompressed", _reportlab(compress=False), True),
         ("pypdf rewrite", _pypdf_rewrite(base), True),
@@ -108,7 +100,7 @@ def corpus() -> list[tuple[str, bytes, bool]]:
         ("pypdf incremental update", _pypdf_incremental(base), True),
         ("qpdf linearized", _qpdf(base, linearize=True), False),
         ("qpdf encrypted", _qpdf_encrypted(base), False),
-        ("hidden unreferenced object", _hidden_object(embedded_fixture.sample_pdf()), False),
-        ("offset into another object", _overlapping_offset(embedded_fixture.sample_pdf()), False),
+        ("hidden unreferenced object", _hidden_object(sample_pdf()), False),
+        ("offset into another object", _overlapping_offset(sample_pdf()), False),
     ]
     return entries

@@ -1,151 +1,204 @@
-import base64
-from contextlib import redirect_stderr, redirect_stdout
+"""RFC 3161 timestamps (API.md section 5, draft "Timestamps"): requests, attachment, direct and renewal evidence."""
+
+from calendar import timegm
 import hashlib
-import io
-import json
-from pathlib import Path
-import tempfile
-import unittest
-from unittest.mock import patch
 
 from asn1crypto import cms, tsp
-from sdpp import cli, core, timestamps
-from timestamp_fixture import GEN_TIME, issue_chain
+import pytest
 
-FIX = Path(__file__).resolve().parents[2] / "fixtures"
-P = json.loads((FIX / "sdpp-test-vectors-00.json").read_bytes())["positive"]
-SAMPLE = json.loads((FIX / "sdpp-timestamp-example-00.json").read_bytes())
-SIG = base64.b64decode(P["signature_base64"])
+import sdpp
+from sdpp import core, timestamps
+from support import DOMAIN, KEY65, KEY87, TIME, flip, no_https, samples, secure
+import tsa_helper
+
+ROOT, REPLY = tsa_helper.issue_chain()
+OTHER_ROOT, OTHER_REPLY = tsa_helper.issue_chain(label="SDPP TEST TWO")
+GEN = tsa_helper.GEN_TIME
+LEAF_END = timegm(tsa_helper.LEAF_NOT_AFTER.utctimetuple())
+SIGNER = "Common Name: SDPP TEST ONLY timestamp signer"
+OTHER_SIGNER = "Common Name: SDPP TEST TWO timestamp signer"
+CONTENT = b"Quarterly results: revenue $12.4M\n"
+SIDECAR = sdpp.sign_detached(CONTENT, DOMAIN, "key1", KEY87, time=TIME)
+SIGNATURE = sdpp.parse_record(SIDECAR[:-1]).signature
 
 
-class Timestamps(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.root, reply = issue_chain()
-        cls.reply = staticmethod(reply)
-        cls.validate = staticmethod(timestamps.validator(timestamps.load_roots(cls.root)))
+def stamp(target, *, reply=REPLY, epoch=GEN, roots=ROOT, **options):
+    request = sdpp.timestamp_request(target, **options)
+    options.pop("renew", None)
+    return sdpp.timestamp_attach(target, request, reply(request, epoch), roots, **options)
 
-    def test_published_vector_and_earliest_valid_evidence(self):
-        anchor = timestamps.load_roots(SAMPLE["tsa_root_pem"].encode())
-        self.assertEqual(hashlib.sha256(SIG).hexdigest(), SAMPLE["signature_imprint_sha256"])
-        self.assertEqual(timestamps.validator(anchor)(base64.b64decode(SAMPLE["token_base64"]), SIG)[0], SAMPLE["trusted_time"])
-        query = timestamps.request(SIG)
-        tokens = [timestamps.response_token(self.reply(query, t, v2), query, SIG) for t, v2 in
-                  [(GEN_TIME + 300, True), (GEN_TIME, False)]]
-        line = P["record"] + "; tst=!; tst=" + SAMPLE["token_base64"] + "".join("; tst=" + core.b64(t) for t in tokens)
-        record = core.parse(line)
-        self.assertEqual(record.unsigned, core.parse(P["record"]).unsigned)
-        self.assertEqual(core.check_time(record, None).status, "not checked")
-        self.assertEqual(core.check_time(core.parse(P["record"]), self.validate).status, "absent")
-        for state, txt, expected in [("secure", (P["dns_txt"],), "Verified (DNSSEC)"),
-                                     ("secure", (core.KEY_PREFIX,), "Revoked"), ("secure", (), "Unable to verify"),
-                                     ("indeterminate", (core.KEY_PREFIX,), "Unable to verify")]:
-            with self.subTest(expected=expected):
-                result = core.verify(base64.b64decode(P["content_hash_base64"]), (line + "\n").encode(),
-                                     lambda _: core.Answer(txt, state), lambda *_: self.fail(), self.validate).records[0]
-                self.assertEqual(result.status, expected)
-                self.assertEqual((result.time_evidence.tokens, result.time_evidence.trusted_time), (4, GEN_TIME))
-        invalid = core.verify(bytes(32), (line + "\n").encode(), lambda *_: self.fail(), lambda *_: self.fail(), lambda *_: self.fail())
-        self.assertEqual((invalid.records[0].status, invalid.records[0].time_evidence), ("Invalid", None))
 
-    def test_imprint_cms_signature_ca_eku_and_historical_validity(self):
-        query = timestamps.request(SIG)
-        token = timestamps.response_token(self.reply(query), query, SIG)
-        bad = cms.ContentInfo.load(token)
-        signer = bad["content"]["signer_infos"][0]
-        signature = signer["signature"].native
-        signer["signature"] = bytes([signature[0] ^ 1]) + signature[1:]
-        other_root, other_reply = issue_chain(eku_critical=False)
-        outside = timestamps.response_token(self.reply(query, 1893456000), query, SIG)
-        for validator, raw, selected in [
-                (self.validate, token, bytes(64)), (self.validate, bad.dump(), SIG), (self.validate, outside, SIG),
-                (self.validate, base64.b64decode(SAMPLE["token_base64"]), SIG), (self.validate, token + b"extra", SIG),
-                (timestamps.validator(timestamps.load_roots(other_root)),
-                 timestamps.response_token(other_reply(query), query, SIG), SIG)]:
-            with self.subTest(token_size=len(raw)):
-                with self.assertRaises(core.EvidenceError):
-                    validator(raw, selected)
-        r = core.parse(P["record"] + "; tst=" + core.b64(bad.dump()))
-        self.assertEqual(core.check_time(r, self.validate).status, "untrusted")
+def results(sidecar, roots=ROOT, content=CONTENT, filename=None):
+    if filename is not None:
+        return sdpp.verify(sidecar, filename=filename, tsa_roots=roots, lookup_txt=secure,
+                           fetch_https_key=no_https).records
+    return sdpp.verify(content, sidecar=sidecar, tsa_roots=roots, lookup_txt=secure, fetch_https_key=no_https).records
 
-    def test_cli_timestamp_exchange_selects_line_matches_nonce_and_preserves_input(self):
-        def invoke(*args):
-            output = io.StringIO()
-            with patch("sys.argv", ["sdpp", *map(str, args)]), redirect_stderr(output), redirect_stdout(output):
-                return cli.main(), output.getvalue()
-        with tempfile.TemporaryDirectory() as work:
-            sidecar, query, response, root, target, file = [Path(work) / n for n in ("in.sdpp", "req", "res", "ca", "out.sdpp", "file")]
-            original = ("v=2; independent\n" + P["record"] + "\n").encode()
-            sidecar.write_bytes(original)
-            root.write_bytes(self.root)
-            file.write_bytes(bytes.fromhex(P["content_hex"]))
-            request_args = ["timestamp-request", sidecar, "--record", "2", "--out", query]
-            attach_args = ["timestamp-attach", sidecar, "--record", "2", "--request", query,
-                           "--response", response, "--tsa-ca", root, "--out", target]
-            self.assertEqual(invoke(*request_args)[0], 0)
-            req = tsp.TimeStampReq.load(query.read_bytes())
-            self.assertTrue(req["cert_req"].native)
-            self.assertEqual(req["message_imprint"]["hashed_message"].native, hashlib.sha256(SIG).digest())
-            response.write_bytes(self.reply(timestamps.request(SIG)))
-            self.assertEqual(invoke(*attach_args)[0], 2)
-            self.assertFalse(target.exists())
-            response.write_bytes(self.reply(query.read_bytes()))
-            self.assertEqual(invoke(*attach_args)[0], 0)
-            self.assertEqual(invoke(*attach_args)[0], 2)
-            self.assertEqual(sidecar.read_bytes(), original)
-            self.assertTrue(target.read_bytes().startswith(original[:-1] + b"; tst="))
-            with patch.object(cli, "lookup", return_value=core.Answer((P["dns_txt"],), "insecure")), \
-                 patch.object(cli, "publisher_key", return_value=base64.b64decode(P["public_key_base64"])):
-                code, text = invoke("verify", file, "--sidecar", target, "--tsa-ca", root)
-                self.assertEqual(code, 1)  # The independent future-version record is unsupported.
-                r = json.loads(text)["records"][1]
-                self.assertEqual((r["status"], r["time_evidence"]["trusted_time"]), ("Verified (DNS + HTTPS)", GEN_TIME))
 
-    def test_cli_timestamp_exchange_supports_embedded_formats_and_last_record(self):
-        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-        from sdpp import embed
+def evidence(sidecar, roots=ROOT):
+    (result,) = results(sidecar, roots)
+    assert result.status == "Verified (DNSSEC)"
+    return result.time_evidence
 
-        def invoke(*args):
-            output = io.StringIO()
-            with patch("sys.argv", ["sdpp", *map(str, args)]), redirect_stderr(output), redirect_stdout(output):
-                return cli.main(), output.getvalue()
 
-        vectors = json.loads((FIX / "sdpp-embedded-vectors-00.json").read_bytes())["cases"]
-        other = Ed25519PrivateKey.from_private_bytes(b"\x02" * 32)
-        other_txt = core.KEY_PREFIX + core.b64(other.public_key().public_bytes_raw())
-        resolve = lambda name, _resolver=None: (core.Answer((P["dns_txt"],), "secure")
-                                                if name == "key1._sdpp.example.org" else core.Answer((other_txt,), "secure"))
-        with tempfile.TemporaryDirectory() as work:
-            root = Path(work) / "ca.pem"
-            root.write_bytes(self.root)
-            for case in vectors:
-                binding = case["binding"]
-                with self.subTest(binding=binding):
-                    signed_bytes = base64.b64decode(case["signed_base64"])
-                    # Co-sign so --record last exercises selecting the appended record.
-                    co_signed = embed.sign_embedded(signed_bytes, other, "partner.example", "audit1", 1795284001)
-                    src = Path(work) / f"in.{binding}"
-                    tsq = Path(work) / f"{binding}.tsq"
-                    tsr = Path(work) / f"{binding}.tsr"
-                    stamped = Path(work) / f"stamped.{binding}"
-                    src.write_bytes(co_signed)
-                    self.assertEqual(invoke("timestamp-request", src, "--record", "last", "--out", tsq)[0], 0)
-                    tsr.write_bytes(self.reply(tsq.read_bytes()))
-                    self.assertEqual(invoke("timestamp-attach", src, "--record", "last", "--request", tsq,
-                                            "--response", tsr, "--tsa-ca", root, "--out", stamped)[0], 0)
-                    # Stripped original bytes must remain identical after timestamp attachment.
-                    self.assertEqual(embed.extract(stamped.read_bytes()).content, base64.b64decode(case["unsigned_base64"]))
-                    with patch.object(cli, "lookup", side_effect=resolve):
-                        code, text = invoke("verify", stamped, "--tsa-ca", root)
-                    self.assertEqual(code, 0)
-                    body = json.loads(text)
-                    self.assertEqual(body["binding"], binding)
-                    self.assertEqual(body["records"][0]["time_evidence"]["status"], "absent")
-                    self.assertEqual(body["records"][1]["time_evidence"]["status"], "trusted")
-                    self.assertEqual(body["records"][1]["time_evidence"]["trusted_time"], GEN_TIME)
-                    # Tampering with an embedded file must cause timestamp-request to fail before hitting a TSA.
-                    tampered = Path(work) / f"bad.{binding}"
-                    raw = bytearray(signed_bytes)
-                    raw[len(raw) - 48] ^= 1
-                    tampered.write_bytes(bytes(raw))
-                    self.assertEqual(invoke("timestamp-request", tampered, "--out", Path(work) / f"bad.{binding}.tsq")[0], 2)
+def token(target=SIGNATURE, reply=REPLY, epoch=GEN) -> bytes:
+    query = timestamps.request(target)
+    return timestamps.response_token(reply(query, epoch), query, target)
+
+
+def with_tokens(*raw: bytes) -> bytes:
+    return SIDECAR[:-1] + b"".join(b"; tst=" + core.b64(t).encode() for t in raw) + b"\n"
+
+
+def test_direct_token_request_attach_and_evidence():
+    request = sdpp.timestamp_request(SIDECAR)
+    req = tsp.TimeStampReq.load(request)
+    assert (req["version"].native, req["cert_req"].native) == ("v1", True)
+    assert req["message_imprint"]["hash_algorithm"]["algorithm"].native == "sha512"
+    assert req["message_imprint"]["hashed_message"].native == hashlib.sha512(SIGNATURE).digest()
+    assert 0 < req["nonce"].native < 2 ** 128 and request != sdpp.timestamp_request(SIDECAR)
+
+    source = bytearray(SIDECAR)
+    stamped = sdpp.timestamp_attach(source, request, REPLY(request), ROOT)
+    assert source == SIDECAR
+    assert stamped.startswith(SIDECAR[:-1] + b"; tst=") and stamped.count(b"\n") == 1
+    raw = core.decode64(sdpp.parse_record(stamped[:-1]).timestamp_tokens[0])
+    assert sdpp.verify_timestamp(raw, SIGNATURE, ROOT) == sdpp.TimestampProof(GEN, SIGNER, LEAF_END)
+    assert evidence(stamped) == sdpp.TimeEvidence("trusted", 1, GEN, SIGNER, None, None, LEAF_END, ())
+    assert evidence(stamped, roots=None) == sdpp.TimeEvidence("not checked", 1)
+    assert evidence(SIDECAR) == sdpp.TimeEvidence("absent", 0)
+    assert evidence(stamped, roots=sdpp.load_tsa_roots(ROOT)).status == "trusted"
+    assert evidence(stamped, roots="public").status == "untrusted"
+
+
+def test_renewal_chain_and_renew_before():
+    direct = stamp(SIDECAR)
+    both = ROOT + OTHER_ROOT
+    renewed = stamp(direct, reply=OTHER_REPLY, epoch=GEN + 86400, roots=both, renew=True)
+    first, second = sdpp.parse_record(renewed[:-1]).timestamp_tokens
+    assert hashlib.sha512(core.decode64(first)).digest() == timestamps.token_imprint(core.decode64(second))
+    assert evidence(renewed, both) == sdpp.TimeEvidence("trusted", 2, GEN, SIGNER, GEN + 86400, OTHER_SIGNER,
+                                                        LEAF_END, ())
+    only_direct = evidence(renewed, ROOT)
+    assert (only_direct.trusted_time, only_direct.renewed_time, len(only_direct.warnings)) == (GEN, None, 1)
+    no_direct = evidence(renewed, OTHER_ROOT)
+    assert (no_direct.status, no_direct.trusted_time, len(no_direct.warnings)) == ("untrusted", None, 2)
+    assert "renews a token that did not pass" in no_direct.warnings[1]
+
+    request = sdpp.timestamp_request(direct, renew=True)
+    response = OTHER_REPLY(request, GEN + 60)
+    assert sdpp.timestamp_attach(direct, request, response, both, renew=True).startswith(direct[:-1] + b"; tst=")
+    with pytest.raises(sdpp.EvidenceError):
+        sdpp.timestamp_attach(direct, request, response, both, renew=False)
+    with pytest.raises(ValueError, match="no timestamp to renew"):
+        sdpp.timestamp_request(SIDECAR, renew=True)
+
+
+def test_backdated_renewal_is_ignored_with_a_warning():
+    direct = stamp(SIDECAR)
+    backdated = stamp(direct, epoch=GEN - 3600, renew=True)
+    found = evidence(backdated)
+    assert (found.status, found.tokens, found.trusted_time, found.renewed_time) == ("trusted", 2, GEN, None)
+    assert len(found.warnings) == 1 and "earlier than the token it renews" in found.warnings[0]
+
+
+def test_at_most_four_tokens():
+    sidecar = stamp(SIDECAR)
+    for hours in (1, 2, 3):
+        sidecar = stamp(sidecar, epoch=GEN + 3600 * hours, renew=True)
+    found = evidence(sidecar)
+    assert (found.tokens, found.trusted_time, found.renewed_time, found.warnings) == (4, GEN, GEN + 3 * 3600, ())
+    for renew in (False, True):
+        with pytest.raises(ValueError, match="already has 4"):
+            sdpp.timestamp_request(sidecar, renew=renew)
+
+
+def test_failed_tokens_give_no_trusted_time_and_never_invalidate():
+    good = token()
+    tampered = cms.ContentInfo.load(good)
+    signer = tampered["content"]["signer_infos"][0]
+    signature = signer["signature"].native
+    signer["signature"] = bytes([signature[0] ^ 1]) + signature[1:]
+    pq = cms.ContentInfo.load(good)
+    pq["content"]["signer_infos"][0]["signature_algorithm"] = {"algorithm": "2.16.840.1.101.3.4.3.19"}
+    pq_raw = pq.dump(force=True)
+    assert (cms.ContentInfo.load(pq_raw)["content"]["signer_infos"][0]["signature_algorithm"]["algorithm"].dotted
+            == "2.16.840.1.101.3.4.3.19")
+    loose_root, loose_reply = tsa_helper.issue_chain(eku_critical=False, label="SDPP TEST LOOSE")
+    cases = {
+        "tampered signature": (tampered.dump(force=True), ROOT, "did not validate"),
+        "after the certificates expired": (token(epoch=1893456000), ROOT, "did not validate"),
+        "non-critical EKU": (token(reply=loose_reply), loose_root, "EKU"),
+        "untrusted root": (token(reply=OTHER_REPLY), ROOT, "did not validate"),
+        "other imprint": (token(target=bytes(64)), ROOT, "imprint"),
+        "trailing bytes": (good + b"extra", ROOT, "Undecodable"),
+        "ML-DSA signer": (pq_raw, ROOT, "unsupported token algorithm"),
+    }
+    for name, (raw, roots, message) in cases.items():
+        with pytest.raises(sdpp.EvidenceError):
+            sdpp.verify_timestamp(raw, SIGNATURE, roots)
+        found = evidence(with_tokens(raw), roots)
+        assert (found.status, found.tokens, found.trusted_time) == ("untrusted", 1, None), name
+        assert len(found.warnings) == 1 and message in found.warnings[0], (name, found.warnings)
+    found = evidence(SIDECAR[:-1] + b"; tst=AA=\n")
+    assert found.status == "untrusted" and "not canonical Base64" in found.warnings[0]
+    mixed = evidence(with_tokens(pq_raw, good))
+    assert (mixed.status, mixed.trusted_time, len(mixed.warnings)) == ("trusted", GEN, 1)
+    assert timestamps.UNSUPPORTED_TOKEN_ALGORITHM in mixed.warnings[0]
+
+
+def test_attach_checks_the_exchange_and_never_modifies_the_input():
+    request = sdpp.timestamp_request(SIDECAR)
+    other = sdpp.timestamp_request(SIDECAR)
+    rejected = bytes.fromhex("30053003020102")  # TimeStampResp { status rejection }, no token
+    for response, roots in ((REPLY(other), ROOT), (rejected, ROOT), (REPLY(request), OTHER_ROOT),
+                            (b"not DER", ROOT)):
+        source = bytearray(SIDECAR)
+        with pytest.raises(sdpp.EvidenceError):
+            sdpp.timestamp_attach(source, request, response, roots)
+        assert source == SIDECAR
+    with pytest.raises(ValueError, match="No TSA trust anchor|PEM"):
+        sdpp.timestamp_attach(SIDECAR, request, REPLY(request), b"")
+
+    two = SIDECAR + sdpp.sign_detached(CONTENT, DOMAIN, "key2", KEY65, time=TIME)
+    for spec in (0, 3, "first", True):
+        with pytest.raises(ValueError):
+            sdpp.timestamp_request(two, record=spec)
+    second = stamp(two, record="last")
+    assert second.startswith(SIDECAR) and second[len(SIDECAR):].startswith(two[len(SIDECAR):-1] + b"; tst=")
+    assert stamp(two, record=2).startswith(SIDECAR)
+    assert [r.time_evidence.status for r in results(second)] == ["absent", "trusted"]
+    with pytest.raises(ValueError, match="invalid signature"):
+        sdpp.timestamp_request(SIDECAR.replace(b"; t=1795284000", b"; t=1795284001"))
+
+    padded = SIDECAR[:-1] + b"; tst=" + b"A" * (core.MAX_LINE - len(SIDECAR) - 2000) + b"\n"
+    request = sdpp.timestamp_request(padded)
+    with pytest.raises(sdpp.FormatError, match="131072"):
+        sdpp.timestamp_attach(padded, request, REPLY(request), ROOT)
+
+
+def test_embedded_files_select_the_last_record():
+    media = samples()
+    for binding, filename in (("jpeg", "photo.jpg"), ("pdf", "report.pdf"), ("json", "data.json")):
+        original = media[binding]
+        signed = sdpp.sign_embedded(original, DOMAIN, "key1", KEY87, time=TIME, filename=filename)
+        co_signed = sdpp.sign_embedded(signed, DOMAIN, "key2", KEY65, time=TIME + 1, filename=filename)
+        stamped = stamp(co_signed, record="last", filename=filename)
+        assert sdpp.strip_embedded(stamped, filename) == original
+        found = results(stamped, filename=filename)
+        assert [(r.status, r.time_evidence.status) for r in found] == [
+            ("Verified (DNSSEC)", "absent"), ("Verified (DNSSEC)", "trusted")], binding
+        assert found[1].time_evidence.trusted_time == GEN
+        at = len(signed) - 40 if binding == "jpeg" else signed.index(b"Acme")
+        with pytest.raises(ValueError, match="digest does not match"):
+            sdpp.timestamp_request(flip(signed, at), filename=filename)
+        with pytest.raises(sdpp.FormatError, match="No embedded"):
+            sdpp.timestamp_request(original, filename=filename)
+
+
+def test_public_roots_include_the_default_authorities():
+    subjects = [c.subject.human_friendly for c in sdpp.load_tsa_roots(sdpp.PUBLIC_TSA_ROOTS_PEM)]
+    assert any("DigiCert Trusted Root G4" in s for s in subjects)
+    assert any("USERTrust RSA Certification Authority" in s for s in subjects)
+    with pytest.raises(ValueError):
+        sdpp.load_tsa_roots(b"")

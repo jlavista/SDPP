@@ -1,10 +1,16 @@
-"""Offline RFC 3161 operations. Only caller-supplied TSA roots confer trust."""
+"""Offline RFC 3161 operations with SHA-512 imprints (draft-lavista-sdpp-00, "Timestamps"). Only caller-supplied TSA
+roots confer trust. Tokens signed with ML-DSA or SLH-DSA are not supported here and establish no trusted time."""
+
+from __future__ import annotations
 
 import asyncio
 from calendar import timegm
 from collections.abc import Sequence
-from datetime import timedelta
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 import hashlib
+import logging
 import secrets
 
 from asn1crypto import cms, tsp, x509
@@ -12,30 +18,69 @@ from cryptography import x509 as crypto_x509
 from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives.serialization import Encoding
 from pyhanko.sign.general import check_ess_certid
-from pyhanko.sign.validation.generic_cms import extract_signer_info, validate_tst_signed_data
+from pyhanko.sign.validation.generic_cms import validate_tst_signed_data
 from pyhanko.sign.validation.status import TimestampSignatureStatus
 from pyhanko_certvalidator import ValidationContext
 from pyhanko_certvalidator.errors import PathError, ValidationError
 
-from .core import EvidenceError, MAX_RECORD, TimestampValidator
+from .core import MAX_LINE, EvidenceError, FormatError, Record, TimeEvidence, decode64
+
+# id-ml-dsa-44/65/87, id-slh-dsa-*, id-hash-ml-dsa-* and id-hash-slh-dsa-* (NIST CSOR sigAlgs arc .17-.46).
+PQ_SIGNATURE_OIDS = frozenset(f"2.16.840.1.101.3.4.3.{n}" for n in range(17, 47))
+UNSUPPORTED_TOKEN_ALGORITHM = "unsupported token algorithm"
+
+# pyHanko logs expected validation failures (with tracebacks) at WARNING; without this handler Python's last-resort
+# handler would print them to stderr. Applications that configure logging still receive them.
+for _logger in ("pyhanko", "pyhanko_certvalidator"):
+    logging.getLogger(_logger).addHandler(logging.NullHandler())
 
 
-def load_roots(pem: bytes) -> list[x509.Certificate]:
-    roots = [x509.Certificate.load(c.public_bytes(Encoding.DER))
-             for c in crypto_x509.load_pem_x509_certificates(pem)]
+@dataclass(frozen=True)
+class TimestampProof:
+    """A token that passed: `time` (genTime, Unix seconds), `authority` (the TSA subject) and `not_after` (the earliest
+    certificate notAfter in the validated path, Unix seconds)."""
+    time: int
+    authority: str
+    not_after: int
+
+
+def load_roots(pem: bytes | str) -> list[x509.Certificate]:
+    if isinstance(pem, str):
+        pem = pem.encode("utf-8")
+    try:
+        roots = [x509.Certificate.load(c.public_bytes(Encoding.DER))
+                 for c in crypto_x509.load_pem_x509_certificates(pem)]
+    except ValueError as exc:
+        raise ValueError(f"Invalid TSA root PEM bundle: {exc}") from exc
     if not roots:
         raise ValueError("Supply at least one independently trusted TSA CA certificate in PEM format")
     return roots
 
 
-def request(signature: bytes) -> bytes:
-    if len(signature) != 64:
-        raise ValueError("Expected a decoded Ed25519 signature")
+def request(target: bytes) -> bytes:
+    """DER TimeStampReq v1: SHA-512 imprint of `target`, a 128-bit random nonce, certReq TRUE."""
+    if not target:
+        raise ValueError("Nothing to timestamp")
     return tsp.TimeStampReq({
         "version": "v1", "cert_req": True, "nonce": secrets.randbits(128),
-        "message_imprint": {"hash_algorithm": {"algorithm": "sha256"},
-                            "hashed_message": hashlib.sha256(signature).digest()},
+        "message_imprint": {"hash_algorithm": {"algorithm": "sha512"},
+                            "hashed_message": hashlib.sha512(target).digest()},
     }).dump()
+
+
+def request_imprint(query: bytes) -> bytes:
+    """The SHA-512 imprint of a TimeStampReq built by `request`."""
+    try:
+        req = tsp.TimeStampReq.load(query, strict=True)
+        if (req["version"].native != "v1" or req["message_imprint"]["hash_algorithm"]["algorithm"].native != "sha512"
+                or not req["cert_req"].native or req["nonce"].native is None):
+            raise EvidenceError("Expected a version 1 TimeStampReq with a SHA-512 imprint, a nonce and certReq")
+        imprint = req["message_imprint"]["hashed_message"].native
+    except (ValueError, TypeError, AttributeError, LookupError, OverflowError, RecursionError) as exc:
+        raise EvidenceError(f"Invalid timestamp request: {exc}") from exc
+    if len(imprint) != 64:
+        raise EvidenceError("Invalid timestamp request imprint")
+    return imprint
 
 
 def _info(token: cms.ContentInfo) -> tuple[cms.SignedData, tsp.TSTInfo]:
@@ -46,80 +91,183 @@ def _info(token: cms.ContentInfo) -> tuple[cms.SignedData, tsp.TSTInfo]:
     if enc["content_type"].native != "tst_info" or not enc["content"]:
         raise EvidenceError("Token does not contain TSTInfo")
     info = tsp.TSTInfo.load(bytes(enc["content"]), strict=True)
-    if info["version"].native != "v1" or info["message_imprint"]["hash_algorithm"]["algorithm"].native != "sha256":
-        raise EvidenceError("Expected version 1 TSTInfo with a SHA-256 imprint")
+    if info["version"].native != "v1" or info["message_imprint"]["hash_algorithm"]["algorithm"].native != "sha512":
+        raise EvidenceError("Expected version 1 TSTInfo with a SHA-512 imprint")
     if any(ext["critical"].native for ext in info["extensions"]):
         raise EvidenceError("Unsupported critical TSTInfo extension")
     return sd, info
 
 
-def validator(roots: Sequence[x509.Certificate]) -> TimestampValidator:
+def _parse(raw: bytes) -> tuple[cms.SignedData, tsp.TSTInfo]:
+    if not 0 < len(raw) <= MAX_LINE:
+        raise EvidenceError("Unexpected token size")
+    try:
+        return _info(cms.ContentInfo.load(raw, strict=True))
+    except EvidenceError:
+        raise
+    except (ValueError, TypeError, AttributeError, LookupError, OverflowError, RecursionError) as exc:
+        raise EvidenceError(f"Undecodable RFC 3161 token: {exc}") from exc
+
+
+def token_imprint(raw: bytes) -> bytes:
+    """The SHA-512 `hashedMessage` of a token (used to classify direct and renewal tokens)."""
+    _, info = _parse(raw)
+    return info["message_imprint"]["hashed_message"].native
+
+
+def _unix(moment: datetime) -> int:
+    return timegm(moment.utctimetuple())
+
+
+def _run(coroutine):
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coroutine)
+    with ThreadPoolExecutor(1) as pool:
+        return pool.submit(asyncio.run, coroutine).result()
+
+
+def _validate(raw: bytes, target: bytes, roots: Sequence[x509.Certificate]) -> tuple[TimestampProof, datetime]:
     if not roots:
-        raise ValueError("No TSA trust anchor supplied")
+        raise EvidenceError("No TSA trust anchor supplied")
+    if not target:
+        raise EvidenceError("Unexpected timestamp target")
+    sd, info = _parse(raw)
+    try:
+        imprint = hashlib.sha512(target).digest()
+        if info["message_imprint"]["hashed_message"].native != imprint:
+            raise EvidenceError("Timestamp imprint does not match its target")
+        signers = list(sd["signer_infos"])
+        if len(signers) != 1:
+            raise EvidenceError("Expected exactly one token signer")
+        if signers[0]["signature_algorithm"]["algorithm"].dotted in PQ_SIGNATURE_OIDS:
+            raise EvidenceError(UNSUPPORTED_TOKEN_ALGORITHM)
+        attrs = signers[0]["signed_attrs"]
+        ess = [attr for attr in attrs if attr["type"].native in ("signing_certificate", "signing_certificate_v2")]
+        if not ess or len({attr["type"].native for attr in ess}) != len(ess):
+            raise EvidenceError("Missing or repeated signing-certificate attribute")
+        moment = info["gen_time"].native
+        context = ValidationContext(trust_roots=list(roots), moment=moment, allow_fetching=False,
+                                    time_tolerance=timedelta(0), revocation_mode="soft-fail")
+        status = TimestampSignatureStatus(**_run(validate_tst_signed_data(sd, context, lambda _: imprint)))
+        if not status.trusted:
+            raise EvidenceError("TSA signature or certification path did not validate")
+        leaf = status.signing_cert
+        if ("extended_key_usage" not in leaf.critical_extensions or
+                leaf.extended_key_usage_value.native != ["time_stamping"]):
+            raise EvidenceError("TSA signer must have critical, exclusive timestamp-signing EKU")
+        if leaf.key_usage_value is not None and not (
+                leaf.key_usage_value.native & {"digital_signature", "non_repudiation"}):
+            raise EvidenceError("TSA key usage does not permit signing")
+        name = info["tsa"]
+        if name.native is not None and not (
+                (name.name == "directory_name" and name.chosen == leaf.subject) or
+                any(name.untag().dump() == san.dump() for san in (leaf.subject_alt_name_value or []))):
+            raise EvidenceError("TSA name does not identify signer")
+        path = list(status.validation_path.iter_certs(include_root=True))
+        if any(not c.not_valid_before <= moment <= c.not_valid_after for c in path):
+            raise EvidenceError("TSA certificate path not valid at genTime")
+        for attr in ess:
+            if len(attr["values"]) != 1:
+                raise EvidenceError("Invalid signing-certificate attribute")
+            ids = attr["values"][0]["certs"]
+            if (not ids or not check_ess_certid(leaf, ids[0]) or
+                    any(not any(check_ess_certid(c, ref) for c in path) for ref in list(ids)[1:])):
+                raise EvidenceError("Signing-certificate identifier does not match TSA path")
+        not_after = min(_unix(c.not_valid_after) for c in path)
+        return TimestampProof(_unix(moment), leaf.subject.human_friendly, not_after), moment
+    except EvidenceError:
+        raise
+    except (ValueError, TypeError, AttributeError, LookupError, OverflowError, RecursionError, NotImplementedError,
+            UnsupportedAlgorithm, PathError, ValidationError) as exc:
+        raise EvidenceError(f"Unusable RFC 3161 evidence: {exc}") from exc
 
-    def validate(raw: bytes, signature: bytes) -> tuple[int, str]:
+
+def verify_token(raw: bytes, target: bytes, roots: Sequence[x509.Certificate]) -> TimestampProof:
+    """Validate one DER token whose imprint must be SHA-512(`target`)."""
+    return _validate(raw, target, roots)[0]
+
+
+def evaluate(record: Record, roots: Sequence[x509.Certificate] | None) -> TimeEvidence:
+    """The time evidence of a record whose digest and signature already verified (draft "Verification of
+    timestamps"). `roots` None means timestamps are not checked."""
+    tokens = record.timestamp_tokens
+    if not tokens:
+        return TimeEvidence("absent", 0)
+    if roots is None:
+        return TimeEvidence("not checked", len(tokens))
+    signature_imprint = hashlib.sha512(record.signature).digest()
+    decoded: list[bytes | None] = []
+    passed: list[tuple[TimestampProof, datetime] | None] = []
+    direct: list[tuple[TimestampProof, datetime]] = []
+    renewals: list[tuple[TimestampProof, datetime]] = []
+    warnings: list[str] = []
+    for index, token in enumerate(tokens, 1):
+        result = None
         try:
-            if not 0 < len(raw) <= MAX_RECORD or len(signature) != 64:
-                raise EvidenceError("Unexpected token or signature size")
-            sd, info = _info(cms.ContentInfo.load(raw, strict=True))
-            imprint = hashlib.sha256(signature).digest()
-            if info["message_imprint"]["hashed_message"].native != imprint:
-                raise EvidenceError("Timestamp imprint does not match the SDPP signature")
-            attrs = extract_signer_info(sd)["signed_attrs"]
-            ess = [attr for attr in attrs if attr["type"].native in ("signing_certificate", "signing_certificate_v2")]
-            if not ess or len({attr["type"].native for attr in ess}) != len(ess):
-                raise EvidenceError("Missing or repeated signing-certificate attribute")
-            moment = info["gen_time"].native
-            context = ValidationContext(trust_roots=roots, moment=moment, allow_fetching=False,
-                                        time_tolerance=timedelta(0), revocation_mode="soft-fail")
-            status = TimestampSignatureStatus(**asyncio.run(validate_tst_signed_data(sd, context, lambda _: imprint)))
-            if not status.trusted:
-                raise EvidenceError("TSA signature or certification path did not validate")
-            leaf = status.signing_cert
-            if ("extended_key_usage" not in leaf.critical_extensions or
-                    leaf.extended_key_usage_value.native != ["time_stamping"]):
-                raise EvidenceError("TSA signer must have critical, exclusive timestamp-signing EKU")
-            if leaf.key_usage_value is not None and not (leaf.key_usage_value.native & {"digital_signature", "non_repudiation"}):
-                raise EvidenceError("TSA key usage does not permit signing")
-            name = info["tsa"]
-            if name.native is not None and not (
-                    (name.name == "directory_name" and name.chosen == leaf.subject) or
-                    any(name.untag().dump() == san.dump() for san in (leaf.subject_alt_name_value or []))):
-                raise EvidenceError("TSA name does not identify signer")
-            path = list(status.validation_path.iter_certs(include_root=True))
-            if any(not c.not_valid_before <= moment <= c.not_valid_after for c in path):
-                raise EvidenceError("TSA certificate path not valid at genTime")
-            for attr in ess:
-                if len(attr["values"]) != 1:
-                    raise EvidenceError("Invalid signing-certificate attribute")
-                ids = attr["values"][0]["certs"]
-                if (not ids or not check_ess_certid(leaf, ids[0]) or
-                        any(not any(check_ess_certid(c, ref) for c in path) for ref in list(ids)[1:])):
-                    raise EvidenceError("Signing-certificate identifier does not match TSA path")
-            return timegm(moment.utctimetuple()), leaf.subject.human_friendly
-        except EvidenceError:
-            raise
-        except (ValueError, TypeError, AttributeError, LookupError, OverflowError, RecursionError, NotImplementedError,
-                UnsupportedAlgorithm, PathError, ValidationError) as exc:
-            raise EvidenceError(f"Unusable RFC 3161 evidence: {exc}") from exc
-
-    return validate
+            raw = decode64(token)
+        except FormatError:
+            raw = None
+            warnings.append(f"Timestamp {index}: not canonical Base64; ignored")
+        decoded.append(raw)
+        if raw is not None:
+            previous = decoded[index - 2] if index > 1 else None
+            try:
+                imprint = token_imprint(raw)
+                if imprint == signature_imprint:
+                    result = _validate(raw, record.signature, roots)
+                    direct.append(result)
+                elif previous is not None and imprint == hashlib.sha512(previous).digest():
+                    covered = passed[index - 2]
+                    if covered is None:
+                        raise EvidenceError("it renews a token that did not pass")
+                    result = _validate(raw, previous, roots)
+                    if result[1] < covered[1]:
+                        warnings.append(f"Timestamp {index}: renewal time is earlier than the token it renews; "
+                                        "ignored")
+                        result = None
+                    else:
+                        renewals.append(result)
+                else:
+                    raise EvidenceError("its imprint covers neither the signature nor the preceding token")
+            except EvidenceError as exc:
+                result = None
+                warnings.append(f"Timestamp {index}: {exc}; no trusted time")
+        passed.append(result)
+    if not direct:
+        return TimeEvidence("untrusted", len(tokens), warnings=tuple(warnings))
+    original = min(direct, key=lambda r: r[1])[0]
+    renewed = max(renewals, key=lambda r: r[1])[0] if renewals else None
+    latest = max((r for r in passed if r is not None), key=lambda r: r[1])[0]
+    return TimeEvidence("trusted", len(tokens), original.time, original.authority,
+                        renewed.time if renewed else None, renewed.authority if renewed else None,
+                        latest.not_after, tuple(warnings))
 
 
-def response_token(response: bytes, query: bytes, signature: bytes) -> bytes:
+def response_token(response: bytes, query: bytes, target: bytes) -> bytes:
+    """The DER TimeStampToken of a granted response that answers `query` for `target`."""
     try:
         req = tsp.TimeStampReq.load(query, strict=True)
         reply = tsp.TimeStampResp.load(response, strict=True)
         if reply["status"]["status"].native not in ("granted", "granted_with_mods"):
             raise EvidenceError("The authority did not grant the timestamp request")
         token = reply["time_stamp_token"]
+        if token.native is None:
+            raise EvidenceError("The response carries no timestamp token")
         _, info = _info(token)
         if (req["version"].native != "v1" or not req["cert_req"].native or req["nonce"].native is None
                 or req["nonce"].native != info["nonce"].native
-                or req["message_imprint"]["hash_algorithm"]["algorithm"].native != "sha256"
-                or req["message_imprint"]["hashed_message"].native != hashlib.sha256(signature).digest()
+                or req["message_imprint"]["hash_algorithm"]["algorithm"].native != "sha512"
+                or req["message_imprint"]["hashed_message"].native != hashlib.sha512(target).digest()
+                or info["message_imprint"]["hashed_message"].native != hashlib.sha512(target).digest()
                 or (req["req_policy"].native is not None and req["req_policy"].native != info["policy"].native)):
-            raise EvidenceError("Timestamp request, response nonce, policy or selected signature does not match")
-        return token.dump()
+            raise EvidenceError("Timestamp request, response nonce, imprint or policy does not match")
+        raw = token.dump()
+    except EvidenceError:
+        raise
     except (ValueError, TypeError, AttributeError, LookupError, OverflowError, RecursionError) as exc:
         raise EvidenceError(f"Invalid timestamp exchange: {exc}") from exc
+    if len(raw) > MAX_LINE:
+        raise EvidenceError("Timestamp token is too large")
+    return raw

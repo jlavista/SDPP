@@ -1,15 +1,17 @@
-"""Synthetic DNS packets and a fresh Python-signed sample for offline interop tests."""
+"""Synthetic DNS packets and a fresh Python-signed ML-DSA sample for offline interop tests."""
 import base64
-import hashlib
 import json
+import sys
+from pathlib import Path
 
 import dns.dnssec
 import dns.flags
 import dns.message
 import dns.rrset
-from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
 
-from sdpp import core
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import sdpp  # noqa: E402
 
 
 def opt_out_packets(algorithm=13):
@@ -34,11 +36,11 @@ def opt_out_packets(algorithm=13):
 
 if __name__ == "__main__":
     content = b"Fresh interop sample\r\n"
-    key = ed25519.Ed25519PrivateKey.generate()
-    public = core.b64(key.public_key().public_bytes_raw())
-    sample = core.sign(hashlib.sha256(content).digest(), key, "example.org", "key1", 1,
-                       "https://source.example/never-fetch")
+    key = sdpp.generate_key()
+    sample = sdpp.sign_detached(content, "example.org", "key1", key, time=1,
+                                source="https://source.example/never-fetch")
+    txt = sdpp.dns_txt_record(sdpp.public_key(key))
     proofs = {str(alg): [base64.b64encode(packet.to_wire()).decode() for packet in opt_out_packets(alg)]
               for alg in (8, 13)}
-    print(json.dumps({"content": core.b64(content), "record": sample.decode().rstrip("\n"),
-                      "txt": core.KEY_PREFIX + public, "body": public + "\r\n", "proofs": proofs}))
+    print(json.dumps({"content": base64.b64encode(content).decode(), "record": sample.decode().rstrip("\n"),
+                      "txt": txt, "body": txt + "\r\n", "proofs": proofs}))

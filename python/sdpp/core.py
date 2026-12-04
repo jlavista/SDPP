@@ -1,50 +1,120 @@
+"""SDPP version 1 core (draft-lavista-sdpp-00): record grammar and limits, signing input, key records and the
+verification procedure. Signatures are pure ML-DSA (FIPS 204, empty context); every hash is SHA-512."""
+
+from __future__ import annotations
+
 import base64
 import binascii
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 import hashlib
 import re
-from collections.abc import Callable
-from dataclasses import dataclass, field
+from typing import Any, Literal
 from urllib.parse import urlsplit
-from typing import Literal
 
 import idna
-from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
-from nacl.bindings import crypto_core_ed25519_add
-from nacl.exceptions import RuntimeError as SodiumError
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
+from cryptography.hazmat.primitives.asymmetric import mldsa
 from rfc3986_validator import validate_rfc3986
 
-MAX_RECORD = 32768
-MAX_SIDECAR = 32 * (MAX_RECORD + 1)
-MAX_LOOKUPS = 8
-L = 2**252 + 27742317777372353535851937790883648493
-IDENTITY = b"\x01" + bytes(31)
+MAX_SIGNED = 65536
+MAX_LINE = 131072
+MAX_TOKENS = 4
+MAX_RECORDS = 16
+MAX_SDPP = 1048576
+MAX_SOURCE = 2048
+MAX_LOOKUPS = 16
+MAX_HTTPS_KEY = 256
+MAX_TIME = 253402300799
+
+VERIFIED_DNSSEC = "Verified (DNSSEC)"
+VERIFIED_DNS_HTTPS = "Verified (DNS + HTTPS)"
+INVALID = "Invalid"
+REVOKED = "Revoked"
+UNABLE_TO_VERIFY = "Unable to verify"
+UNSIGNED = "Unsigned"
+STATUSES = (VERIFIED_DNSSEC, VERIFIED_DNS_HTTPS, INVALID, REVOKED, UNABLE_TO_VERIFY, UNSIGNED)
+
+
+@dataclass(frozen=True)
+class AlgorithmInfo:
+    name: str
+    display: str
+    oid: str
+    public_size: int
+    signature_size: int
+    expanded_size: int
+    k: int
+    l: int  # noqa: E741 (FIPS 204 name)
+    private_class: type
+    public_class: type
+
+
+ALGORITHM_INFO: dict[str, AlgorithmInfo] = {
+    "mldsa87": AlgorithmInfo("mldsa87", "ML-DSA-87", "2.16.840.1.101.3.4.3.19", 2592, 4627, 4896, 8, 7,
+                             mldsa.MLDSA87PrivateKey, mldsa.MLDSA87PublicKey),
+    "mldsa65": AlgorithmInfo("mldsa65", "ML-DSA-65", "2.16.840.1.101.3.4.3.18", 1952, 3309, 4032, 6, 5,
+                             mldsa.MLDSA65PrivateKey, mldsa.MLDSA65PublicKey),
+}
+ALGORITHMS: tuple[str, ...] = tuple(ALGORITHM_INFO)
+DEFAULT_ALGORITHM = "mldsa87"
+
 LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+BINDING = re.compile(r"[a-z][a-z0-9-]{0,31}")
+ALG_NAME = r"[a-z][a-z0-9-]{0,31}"
+VERSIONED = re.compile(r"v=([1-9][0-9]{0,3})(?:; [ -~]+)?")
 RECORD = re.compile(
-    r"v=1; a=ed25519-sha256; d=([a-z0-9.-]+); s=([a-z0-9-]+); "
-    r"p=([A-Za-z0-9+/=]+); t=(0|[1-9][0-9]{0,11})(?:; u=([A-Za-z0-9_-]+))?; bh=([A-Za-z0-9+/=]+); b=([A-Za-z0-9+/=]+)"
-)
-KEY_PREFIX = "v=SDPP1; k=ed25519; p="
+    rf"v=1; a=({ALG_NAME}); d=([a-z0-9.-]+); s=([a-z0-9-]+); p=([A-Za-z0-9+/=]+); t=(0|[1-9][0-9]{{0,11}})"
+    r"(?:; u=([A-Za-z0-9_-]+))?; bh=([A-Za-z0-9+/=]+); b=([A-Za-z0-9+/=]+)")
+EVIDENCE = re.compile(r"[!-:<-~]+")
+KEY_RECORD = re.compile(rf"v=SDPP1; a=({ALG_NAME}); ph=((?:[A-Za-z0-9+/]{{86}}==)?)")
+CANDIDATE = re.compile(r"v=SDPP1(?:;|\Z)")
+PRINTABLE_LINE = re.compile(rb"[ -~]+")
 
 
 class FormatError(ValueError):
-    pass
+    """Malformed record, sidecar or binding framing (`Invalid`)."""
 
 
 class Unsupported(ValueError):
-    pass
+    """A well-framed future version, an unimplemented algorithm or an unavailable operation."""
+
+    def __init__(self, message: str, *, algorithm: str | None = None, domain: str | None = None,
+                 selector: str | None = None, time: int | None = None):
+        super().__init__(message)
+        self.algorithm, self.domain, self.selector, self.time = algorithm, domain, selector, time
 
 
 class DiscoveryError(Exception):
-    pass
+    """Key discovery failed (`Unable to verify`)."""
 
 
 class Revoked(DiscoveryError):
-    pass
+    """The selector is revoked."""
 
 
 class EvidenceError(ValueError):
-    pass
+    """Unusable RFC 3161 timestamp evidence."""
+
+
+def algorithm_info(algorithm: str) -> AlgorithmInfo:
+    try:
+        return ALGORITHM_INFO[algorithm]
+    except (KeyError, TypeError):
+        raise ValueError(f"Unknown algorithm {algorithm!r}; expected one of {', '.join(ALGORITHMS)}") from None
+
+
+def private_info(key: Any) -> AlgorithmInfo:
+    for info in ALGORITHM_INFO.values():
+        if isinstance(key, info.private_class):
+            return info
+    raise TypeError("Expected an ML-DSA-65 or ML-DSA-87 private key")
+
+
+def display_algorithm(algorithm: str | None) -> str:
+    """`ML-DSA-87 (post-quantum)` for a known algorithm name; the name itself otherwise."""
+    info = ALGORITHM_INFO.get(algorithm or "")
+    return f"{info.display} (post-quantum)" if info else (algorithm or "unknown")
 
 
 def b64(data: bytes) -> str:
@@ -52,16 +122,24 @@ def b64(data: bytes) -> str:
 
 
 def decode64(value: str, size: int | None = None) -> bytes:
+    """Strict canonical padded Base64 (round-trips exactly), optionally of an exact decoded size."""
     try:
         raw = base64.b64decode(value, validate=True)
     except (ValueError, binascii.Error) as exc:
         raise FormatError("Invalid Base64") from exc
-    if (size is not None and len(raw) != size) or b64(raw) != value:
+    if not raw or (size is not None and len(raw) != size) or b64(raw) != value:
         raise FormatError("Wrong length or noncanonical Base64")
     return raw
 
 
+def fingerprint(public: bytes) -> bytes:
+    return hashlib.sha512(public).digest()
+
+
 def owner(domain: str, selector: str) -> str:
+    """The DNS owner name `<selector>._sdpp.<domain>`, validating both."""
+    if not isinstance(domain, str) or not isinstance(selector, str):
+        raise FormatError("Invalid domain or selector")
     labels = domain.split(".")
     name = f"{selector}._sdpp.{domain}"
     if (len(labels) < 2 or not all(LABEL.fullmatch(s) for s in [selector, *labels])
@@ -79,150 +157,208 @@ def owner(domain: str, selector: str) -> str:
 
 
 def check_source(uri: str) -> None:
+    """An absolute ASCII HTTP(S) URI of at most 2048 octets with a host and no userinfo."""
     try:
         parsed = urlsplit(uri)
-        valid = (all("!" <= c <= "~" for c in uri) and validate_rfc3986(uri, rule="URI")
-                 and parsed.scheme in ("http", "https") and parsed.hostname
+        valid = (isinstance(uri, str) and 0 < len(uri) <= MAX_SOURCE and all("!" <= c <= "~" for c in uri)
+                 and validate_rfc3986(uri, rule="URI") and parsed.scheme in ("http", "https") and parsed.hostname
                  and "@" not in parsed.netloc)
-    except ValueError as exc:
+    except (ValueError, TypeError) as exc:
         raise FormatError("Invalid source URI") from exc
     if not valid:
-        raise FormatError("Expected an absolute HTTP(S) source URI without userinfo")
+        raise FormatError("Expected an absolute HTTP(S) source URI of at most 2048 octets without userinfo")
+
+
+def encode_source(uri: str) -> str:
+    check_source(uri)
+    return base64.urlsafe_b64encode(uri.encode("ascii")).decode("ascii").rstrip("=")
+
+
+def decode_source(value: str) -> str:
+    try:
+        raw = base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+    except (binascii.Error, ValueError) as exc:
+        raise FormatError("Invalid source URI encoding") from exc
+    if base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=") != value:
+        raise FormatError("Noncanonical source URI encoding")
+    if len(raw) > MAX_SOURCE:
+        raise FormatError("Source URI exceeds 2048 octets")
+    try:
+        uri = raw.decode("ascii")
+    except UnicodeError as exc:
+        raise FormatError("Invalid source URI encoding") from exc
+    check_source(uri)
+    return uri
 
 
 @dataclass(frozen=True)
 class Record:
+    """One parsed version 1 record."""
+    algorithm: str
     domain: str
     selector: str
     public_key: bytes
-    timestamp: int
+    time: int
     digest: bytes
     signature: bytes
+    source: str | None
+    timestamp_tokens: tuple[str, ...]
     unsigned: str
-    tokens: tuple[str, ...]
 
 
 def parse(line: str) -> Record:
-    if len(line) > MAX_RECORD:
-        raise FormatError("Record exceeds 32768 octets")
-    version = re.fullmatch(r"v=([1-9][0-9]{0,3})(?:; [ -~]+)?", line)
+    """Strict version 1 grammar and limits. `Unsupported` for a future version or an unimplemented algorithm."""
+    if not isinstance(line, str):
+        raise FormatError("Expected a record line")
+    if len(line) > MAX_LINE:
+        raise FormatError(f"Record line exceeds {MAX_LINE} octets")
+    version = VERSIONED.fullmatch(line)
     if not version:
         raise FormatError("Malformed version envelope")
     if version[1] != "1":
-        raise Unsupported("Unsupported SDPP version")
+        raise Unsupported(f"Unsupported SDPP version {version[1]}")
     signed, *tokens = line.split("; tst=")
     match = RECORD.fullmatch(signed)
-    if not match or any(not re.fullmatch(r"[!-:<-~]+", value) for value in tokens):
+    if not match:
         raise FormatError("Malformed SDPP record")
-    domain, selector, p, timestamp, url, bh, sig = match.groups()
+    if len(signed) > MAX_SIGNED:
+        raise FormatError(f"Signed part exceeds {MAX_SIGNED} octets")
+    if len(tokens) > MAX_TOKENS:
+        raise FormatError(f"More than {MAX_TOKENS} tst fields")
+    if not all(EVIDENCE.fullmatch(token) for token in tokens):
+        raise FormatError("Malformed tst field")
+    algorithm, domain, selector, p, timestamp, url, bh, sig = match.groups()
     owner(domain, selector)
-    if int(timestamp) > 253402300799:
+    when = int(timestamp)
+    if when > MAX_TIME:
         raise FormatError("Timestamp out of range")
-    if url is not None:
-        try:
-            raw = base64.urlsafe_b64decode(url + "=" * (-len(url) % 4))
-            if base64.urlsafe_b64encode(raw).decode().rstrip("=") != url:
-                raise FormatError("Noncanonical source URI encoding")
-            check_source(raw.decode("ascii"))
-        except (binascii.Error, UnicodeError) as exc:
-            raise FormatError("Invalid source URI encoding") from exc
-    public_key, digest, signature = decode64(p, 32), decode64(bh, 32), decode64(sig, 64)
-    return Record(domain, selector, public_key, int(timestamp), digest, signature, signed[:-len(sig)], tuple(tokens))
+    source = decode_source(url) if url is not None else None
+    public_key, digest, signature = decode64(p), decode64(bh, 64), decode64(sig)
+    info = ALGORITHM_INFO.get(algorithm)
+    if info is None:
+        raise Unsupported(f"Unsupported signature algorithm {algorithm}", algorithm=algorithm, domain=domain,
+                          selector=selector, time=when)
+    if len(public_key) != info.public_size:
+        raise FormatError(f"p is not a {info.display} public key ({info.public_size} octets)")
+    if len(signature) != info.signature_size:
+        raise FormatError(f"b is not a {info.display} signature ({info.signature_size} octets)")
+    return Record(algorithm, domain, selector, public_key, when, digest, signature, source, tuple(tokens),
+                  signed[:-len(sig)])
 
 
-BINDING = re.compile(r"[a-z][a-z0-9-]{0,31}")
-
-
-def message(unsigned: str, binding: str = "detached") -> bytes:
-    if not BINDING.fullmatch(binding):
+def signing_input(unsigned: str, binding: str = "detached") -> bytes:
+    """I = "SDPP1" || 0x00 || binding || 0x00 || R."""
+    if not isinstance(binding, str) or not BINDING.fullmatch(binding):
         raise ValueError("Invalid binding identifier")
-    return hashlib.sha256(b"SDPP1\0" + binding.encode("ascii") + b"\0" + unsigned.encode("ascii")).digest()
+    return b"SDPP1\0" + binding.encode("ascii") + b"\0" + unsigned.encode("ascii")
 
 
-def sign_line(digest: bytes, key: Ed25519PrivateKey, domain: str, selector: str,
-              timestamp: int, source: str | None = None, binding: str = "detached") -> bytes:
-    """Return one canonical record line (without LF) for content digest `digest`."""
-    owner(domain, selector)
-    url = ""
-    if source is not None:
-        check_source(source)
-        url = "; u=" + base64.urlsafe_b64encode(source.encode("ascii")).decode().rstrip("=")
-    p = b64(key.public_key().public_bytes_raw())
-    unsigned = f"v=1; a=ed25519-sha256; d={domain}; s={selector}; p={p}; t={timestamp}{url}; bh={b64(digest)}; b="
-    line = unsigned + b64(key.sign(message(unsigned, binding)))
-    parse(line)
-    return line.encode("ascii")
+def unavailable(info: AlgorithmInfo) -> str:
+    """Why an implemented algorithm cannot run: the installed `cryptography` has no ML-DSA backend."""
+    return (f"The installed cryptography build cannot use {info.display}; use its wheels (48 or later) or a build "
+            "against OpenSSL 3.5 or later, AWS-LC or BoringSSL")
 
 
-def sign(digest: bytes, key: Ed25519PrivateKey, domain: str, selector: str,
-         timestamp: int, source: str | None = None) -> bytes:
-    return sign_line(digest, key, domain, selector, timestamp, source) + b"\n"
-
-
-def canonical_point(point: bytes) -> bool:
-    if len(point) != 32:
+def check_signature(record: Record, binding: str = "detached") -> bool:
+    """ML-DSA.Verify(p, I, b, ctx = "") for the record's algorithm. Raises `Unsupported` when the installed
+    `cryptography` build has no ML-DSA."""
+    info = ALGORITHM_INFO[record.algorithm]
+    try:
+        public = info.public_class.from_public_bytes(record.public_key)
+    except UnsupportedAlgorithm as exc:
+        raise Unsupported(unavailable(info), algorithm=record.algorithm, domain=record.domain,
+                          selector=record.selector, time=record.time) from exc
+    except ValueError:
         return False
     try:
-        return crypto_core_ed25519_add(point, IDENTITY) == point
-    except SodiumError:
-        return False
-
-
-def valid_key(key: bytes) -> bool:
-    if not canonical_point(key):
-        return False
-    # Test [8]P, not prime-subgroup membership, for both A and R.
-    point = key
-    for _ in range(3):
-        point = crypto_core_ed25519_add(point, point)
-    return point != IDENTITY
-
-
-def strict_verify(key: bytes, signature: bytes, msg: bytes) -> bool:
-    if (not valid_key(key) or len(signature) != 64 or not valid_key(signature[:32])
-            or int.from_bytes(signature[32:], "little") >= L):
-        return False
-    try:
-        # OpenSSL's Ed25519 verification checks the unmultiplied equation.
-        Ed25519PublicKey.from_public_bytes(key).verify(signature, msg)
-    except InvalidSignature:
+        public.verify(record.signature, signing_input(record.unsigned, binding))
+    except (InvalidSignature, ValueError):
         return False
     return True
 
 
-def key_from_txt(records: tuple[str, ...]) -> bytes:
-    candidates = [s for s in records if re.match(r"^v=SDPP1(?:;|$)", s)]
+def sign_line(digest: bytes, key: Any, domain: str, selector: str, timestamp: int, source: str | None = None,
+              binding: str = "detached", deterministic: bool = False) -> bytes:
+    """One canonical record line (without LF) for the SHA-512 content digest `digest`."""
+    if deterministic:
+        raise Unsupported("Deterministic ML-DSA signing is not available with the Python cryptography backend; "
+                          "signatures are hedged")
+    info = private_info(key)
+    owner(domain, selector)
+    if len(digest) != 64:
+        raise ValueError("Expected a SHA-512 content digest")
+    if isinstance(timestamp, bool) or not isinstance(timestamp, int) or not 0 <= timestamp <= MAX_TIME:
+        raise ValueError("Signing time must be an integer from 0 to 253402300799")
+    url = "" if source is None else "; u=" + encode_source(source)
+    public = key.public_key().public_bytes_raw()
+    unsigned = (f"v=1; a={info.name}; d={domain}; s={selector}; p={b64(public)}; t={timestamp}{url}; "
+                f"bh={b64(digest)}; b=")
+    signature = key.sign(signing_input(unsigned, binding))
+    line = unsigned + b64(signature)
+    record = parse(line)
+    if not check_signature(record, binding):
+        raise ValueError("The new signature does not verify")
+    return line.encode("ascii")
+
+
+def split_sidecar(sidecar: bytes) -> list[bytes]:
+    """Strict detached framing: 1-16 printable ASCII lines of at most 131072 octets, each ending in LF, at most
+    1048576 octets in total."""
+    if not 0 < len(sidecar) <= MAX_SDPP or not sidecar.endswith(b"\n"):
+        raise FormatError("Invalid detached framing")
+    lines = sidecar[:-1].split(b"\n")
+    if len(lines) > MAX_RECORDS:
+        raise FormatError(f"Invalid detached framing: more than {MAX_RECORDS} records")
+    if not all(len(line) <= MAX_LINE and PRINTABLE_LINE.fullmatch(line) for line in lines):
+        raise FormatError("Invalid detached framing")
+    return lines
+
+
+def key_record_line(algorithm: str, public: bytes | None) -> str:
+    """`v=SDPP1; a=<algorithm>; ph=<Base64 SHA-512(public)>`, or the revocation line when `public` is None."""
+    algorithm_info(algorithm)
+    return f"v=SDPP1; a={algorithm}; ph=" + ("" if public is None else b64(fingerprint(public)))
+
+
+def key_record(txt: Iterable[str]) -> tuple[str, bytes | None, str]:
+    """(algorithm, decoded ph or None when revoked, line) of the single candidate key record."""
+    candidates = [value for value in txt if CANDIDATE.match(value)]
     if len(candidates) != 1:
-        raise DiscoveryError("Expected exactly one SDPP key record")
-    text = candidates[0]
-    if not text.startswith(KEY_PREFIX):
-        raise DiscoveryError("Malformed DNS key record")
-    if text == KEY_PREFIX:
-        raise Revoked("DNS explicitly revokes this selector (empty p=)")
+        raise DiscoveryError("No SDPP key record" if not candidates else "Several SDPP key record candidates")
+    line = candidates[0]
+    match = KEY_RECORD.fullmatch(line)
+    if not match:
+        raise DiscoveryError("Malformed SDPP key record")
+    if not match[2]:
+        return match[1], None, line
     try:
-        key = decode64(text[len(KEY_PREFIX):], 32)
+        return match[1], decode64(match[2], 64), line
     except FormatError as exc:
-        raise DiscoveryError("Malformed DNS public key") from exc
-    if not valid_key(key):
-        raise DiscoveryError("Invalid DNS public key")
-    return key
+        raise DiscoveryError("Malformed SDPP key record fingerprint") from exc
 
 
-def key_from_https(body: bytes) -> bytes:
-    text = body.removesuffix(b"\r\n") if body.endswith(b"\r\n") else body.removesuffix(b"\n")
-    try:
-        return decode64(text.decode("ascii"), 32)
-    except (UnicodeError, FormatError) as exc:
-        raise DiscoveryError("Invalid publisher HTTPS public key") from exc
+def https_line_matches(body: bytes, line: str) -> bool:
+    """The HTTPS body is the DNS line, byte for byte, plus at most one LF or CRLF, at most 256 octets."""
+    expected = line.encode("latin-1")
+    return len(body) <= MAX_HTTPS_KEY and body in (expected, expected + b"\n", expected + b"\r\n")
 
 
 @dataclass(frozen=True)
 class Answer:
+    """A TXT RRset (each value the concatenation of one record's strings) with its DNSSEC state."""
     txt: tuple[str, ...]
     state: Literal["secure", "insecure", "indeterminate"]
 
 
-TimestampValidator = Callable[[bytes, bytes], tuple[int, str]]
+def to_answer(value: Any) -> Answer:
+    if isinstance(value, Answer):
+        txt, state = value.txt, value.state
+    elif isinstance(value, dict):
+        txt, state = value["txt"], value["state"]
+    else:
+        txt, state = value
+    values = tuple(v if isinstance(v, str) else bytes(v).decode("latin-1") for v in txt)
+    return Answer(values, state)
 
 
 @dataclass(frozen=True)
@@ -231,111 +367,144 @@ class TimeEvidence:
     tokens: int
     trusted_time: int | None = None
     authority: str | None = None
+    renewed_time: int | None = None
+    renewed_authority: str | None = None
+    renew_before: int | None = None
+    warnings: tuple[str, ...] = ()
 
 
-def check_time(record: Record, validate: TimestampValidator | None) -> TimeEvidence:
-    if not record.tokens:
-        return TimeEvidence("absent", 0)
-    if validate is None:
-        return TimeEvidence("not checked", len(record.tokens))
-    best = None
-    for token in dict.fromkeys(record.tokens):
-        try:
-            proof = validate(decode64(token), record.signature)
-        except (FormatError, EvidenceError):
-            continue
-        if best is None or proof[0] < best[0]:
-            best = proof
-    return (TimeEvidence("trusted", len(record.tokens), *best) if best is not None
-            else TimeEvidence("untrusted", len(record.tokens)))
-
-
-@dataclass
+@dataclass(frozen=True)
 class Result:
     status: str
     reason: str
     domain: str | None = None
     selector: str | None = None
-    timestamp: int | None = None
+    algorithm: str | None = None
+    time: int | None = None
     time_evidence: TimeEvidence | None = None
 
 
-@dataclass
+@dataclass(frozen=True)
 class Report:
-    records: list[Result] = field(default_factory=list)
-    key_lookups: int = 0
-    https_lookups: int = 0
+    binding: str
+    records: list[Result]
+    key_lookups: int
+    https_lookups: int
 
 
-def split_sidecar(sidecar: bytes) -> list[bytes]:
-    if not 0 < len(sidecar) <= MAX_SIDECAR or not sidecar.endswith(b"\n"):
-        raise FormatError("Invalid detached framing")
-    lines = sidecar[:-1].split(b"\n")
-    if len(lines) > 32 or not all(len(line) <= MAX_RECORD and re.fullmatch(rb"[ -~]+", line) for line in lines):
-        raise FormatError("Invalid detached framing")
-    return lines
+def policy(algorithms: Iterable[str] | None) -> frozenset[str]:
+    if algorithms is None:
+        return frozenset(ALGORITHMS)
+    if isinstance(algorithms, str):
+        algorithms = [a for a in algorithms.split(",") if a]
+    accepted = frozenset(algorithms)
+    for name in accepted:
+        algorithm_info(name)
+    return accepted
 
 
-def verify(digest: bytes, sidecar: bytes | None, resolve: Callable[[str], Answer],
-           confirm: Callable[[str, str], bytes], validate_timestamp: TimestampValidator | None = None,
-           binding: str = "detached") -> Report:
-    if sidecar is None:
-        return Report([Result("Unsigned", "No detached signature supplied" if binding == "detached"
-                              else "No embedded signature found")])
+def unchecked_time(record: Record) -> TimeEvidence:
+    return TimeEvidence("not checked" if record.timestamp_tokens else "absent", len(record.timestamp_tokens))
+
+
+def verify(content: bytes, payload: bytes | None, binding: str, resolve: Callable[[str], Any],
+           confirm: Callable[[str, str], bytes | None], check_time: Callable[[Record], TimeEvidence] | None = None,
+           algorithms: Iterable[str] | None = None) -> Report:
+    """The draft's verification procedure for the records in `payload` over protected bytes `content`."""
+    accepted = policy(algorithms)
+    if payload is None:
+        reason = "No detached signature supplied" if binding == "detached" else "No embedded signature found"
+        return Report(binding, [Result(UNSIGNED, reason)], 0, 0)
     try:
-        lines = split_sidecar(sidecar)
+        lines = split_sidecar(payload)
     except FormatError as exc:
-        return Report([Result("Invalid", str(exc))])
-    report = Report()
+        return Report(binding, [Result(INVALID, str(exc))], 0, 0)
+    digest = hashlib.sha512(content).digest()
+    results: list[Result] = []
     answers: dict[str, Answer | DiscoveryError] = {}
-    confirmations: dict[str, bytes | DiscoveryError] = {}
+    bodies: dict[str, bytes | None] = {}
+    key_lookups = https_lookups = 0
+
+    def https(record: Record, name: str) -> bytes | None:
+        nonlocal https_lookups
+        if name not in bodies:
+            https_lookups += 1
+            try:
+                body = confirm(record.domain, record.selector)
+                bodies[name] = None if body is None else (body.encode("utf-8") if isinstance(body, str)
+                                                          else bytes(body))
+            except Exception:  # noqa: BLE001 - any hook or network failure is a failed confirmation
+                bodies[name] = None
+        return bodies[name]
+
     for line in lines:
         try:
             record = parse(line.decode("ascii"))
-        except (FormatError, Unsupported) as exc:
-            report.records.append(Result("Unable to verify" if isinstance(exc, Unsupported) else "Invalid", str(exc)))
+        except Unsupported as exc:
+            results.append(Result(UNABLE_TO_VERIFY, str(exc), exc.domain, exc.selector, exc.algorithm, exc.time))
             continue
-        meta = (record.domain, record.selector, record.timestamp)
-        if digest != record.digest:
-            report.records.append(Result("Invalid", "Content digest mismatch", *meta))
+        except FormatError as exc:
+            results.append(Result(INVALID, str(exc)))
             continue
-        if not strict_verify(record.public_key, record.signature, message(record.unsigned, binding)):
-            report.records.append(Result("Invalid", "Signature does not match the enclosed key", *meta))
+        meta = (record.domain, record.selector, record.algorithm, record.time)
+        if record.algorithm not in accepted:
+            results.append(Result(UNABLE_TO_VERIFY, f"Algorithm {record.algorithm} is refused by local policy", *meta))
             continue
-        evidence = check_time(record, validate_timestamp)
-        name = owner(record.domain, record.selector)
+        if record.digest != digest:
+            results.append(Result(INVALID, "Content digest mismatch", *meta))
+            continue
         try:
-            if name not in answers:
-                if report.key_lookups >= MAX_LOOKUPS:
-                    raise DiscoveryError("Lookup limit reached")
-                report.key_lookups += 1
-                try:
-                    answers[name] = resolve(name)
-                except DiscoveryError as exc:
-                    answers[name] = exc
-            answer = answers[name]
+            valid = check_signature(record, binding)
+        except Unsupported as exc:
+            results.append(Result(UNABLE_TO_VERIFY, str(exc), *meta))
+            continue
+        if not valid:
+            results.append(Result(INVALID, "Signature does not match the enclosed key", *meta))
+            continue
+        evidence = check_time(record) if check_time is not None else unchecked_time(record)
+        name = owner(record.domain, record.selector)
+        if name not in answers:
+            if len(answers) >= MAX_LOOKUPS:
+                results.append(Result(UNABLE_TO_VERIFY, f"Lookup limit reached ({MAX_LOOKUPS} owner names per file)",
+                                      *meta, evidence))
+                continue
+            key_lookups += 1
+            try:
+                answers[name] = to_answer(resolve(name))
+            except Exception as exc:  # noqa: BLE001 - any hook or network failure is a failed lookup
+                answers[name] = exc if isinstance(exc, DiscoveryError) else DiscoveryError(f"DNS lookup failed: {exc}")
+        answer = answers[name]
+        try:
             if isinstance(answer, DiscoveryError):
                 raise answer
             if answer.state not in ("secure", "insecure"):
-                raise DiscoveryError("DNSSEC state is indeterminate; no publisher lookup")
-            key = key_from_txt(answer.txt)
-            if key != record.public_key:
-                raise DiscoveryError("DNS key disagrees with the enclosed key")
+                raise DiscoveryError("DNSSEC status not established; the publisher was not contacted")
+            algorithm, ph, key_line = key_record(answer.txt)
+            if ph is None:
+                if answer.state == "secure":
+                    raise Revoked("The DNSSEC-authenticated key record revokes this selector (empty ph=)")
+                body = https(record, name)
+                if body is not None and https_line_matches(body, key_line):
+                    raise Revoked("DNS and the publisher's HTTPS line both revoke this selector (empty ph=)")
+                raise DiscoveryError("DNS revokes this selector but HTTPS does not (revocation not confirmed)")
+            if algorithm != record.algorithm:
+                raise DiscoveryError(f"The key record names {algorithm}, not the record's {record.algorithm}")
+            if ph != fingerprint(record.public_key):
+                raise DiscoveryError("The key record fingerprint (ph) does not match the enclosed key")
             if answer.state == "secure":
-                report.records.append(Result("Verified (DNSSEC)", "Enclosed key matches DNSSEC-authenticated TXT", *meta, evidence))
-            else:
-                if name not in confirmations:
-                    report.https_lookups += 1
-                    try:
-                        confirmations[name] = confirm(record.domain, record.selector)
-                    except DiscoveryError as exc:
-                        confirmations[name] = exc
-                public = confirmations[name]
-                if isinstance(public, DiscoveryError):
-                    raise public
-                if public != key:
-                    raise DiscoveryError("Publisher HTTPS key disagrees with DNS and the enclosed key")
-                report.records.append(Result("Verified (DNS + HTTPS)", "Enclosed key matches DNS TXT and publisher HTTPS", *meta, evidence))
+                results.append(Result(VERIFIED_DNSSEC, "Enclosed key matches the DNSSEC-authenticated key record",
+                                      *meta, evidence))
+                continue
+            body = https(record, name)
+            if body is None:
+                raise DiscoveryError("Publisher HTTPS key line unavailable")
+            if not https_line_matches(body, key_line):
+                raise DiscoveryError("Publisher HTTPS key line differs from the DNS key record")
+            results.append(Result(VERIFIED_DNS_HTTPS,
+                                  "Enclosed key matches the DNS key record and the identical publisher HTTPS line",
+                                  *meta, evidence))
+        except Revoked as exc:
+            results.append(Result(REVOKED, str(exc), *meta, evidence))
         except DiscoveryError as exc:
-            report.records.append(Result("Revoked" if isinstance(exc, Revoked) else "Unable to verify", str(exc), *meta, evidence))
-    return report
+            results.append(Result(UNABLE_TO_VERIFY, str(exc), *meta, evidence))
+    return Report(binding, results, key_lookups, https_lookups)

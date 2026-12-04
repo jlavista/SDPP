@@ -4,11 +4,12 @@ Supported formats: PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3,
 DOCX, XLSX, PPTX, HTML, JavaScript, CSS and JSON.
 
 Each binding defines exactly one inert SDPP block. Its payload uses the
-detached sidecar framing (1 to 32 records, each terminated by LF). The
+detached sidecar framing (1 to 16 records, each terminated by LF). The
 protected bytes C are the file with that block removed, and records are signed
 with the binding identifier as F. A signed file is accepted only if inserting
 its payload into C at the binding's canonical position reproduces the file
-byte for byte, which rules out duplicate, misplaced or padded blocks.
+byte for byte, which rules out duplicate, misplaced or padded blocks. All SDPP
+data in a file (records, timestamps and framing) is at most 1048576 octets.
 """
 from __future__ import annotations
 
@@ -19,10 +20,9 @@ import struct
 import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-
-from .core import MAX_SIDECAR, FormatError, sign_line, split_sidecar
+from .core import MAX_SDPP, FormatError, sign_line, split_sidecar
 from .pdf import ProfileError, check_profile
 from .text_formats import (
     TextDuplicateKeyError,
@@ -34,7 +34,7 @@ from .text_formats import (
     parse_json_string_array,
 )
 
-SUPPORTED_FORMATS = (
+FORMAT_NAMES = (
     "PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3, "
     "DOCX, XLSX, PPTX, HTML, JavaScript, CSS and JSON"
 )
@@ -54,7 +54,9 @@ class UnsupportedProfile(EmbedError):
 
 @dataclass(frozen=True)
 class Extracted:
-    binding: str
+    """`format` (the binding identifier), `content` (C, the exact signed bytes) and `payload` (the record lines, or
+    None when the file carries no SDPP block)."""
+    format: str
     content: bytes
     payload: bytes | None
 
@@ -108,10 +110,11 @@ def _png_insert(content: bytes, payload: bytes) -> bytes:
     return content[:at] + chunk + content[at:]
 
 
-# --- JPEG: APP15 segment "SDPP\0" ending the leading APPn run ----------------
+# --- JPEG: consecutive APP15 segments "SDPP\0" seq count ending the leading APPn run ---
 
 JPEG_ID = b"SDPP\0"
-JPEG_MAX_PAYLOAD = 0xFFFF - 2 - len(JPEG_ID)
+JPEG_CHUNK = 0xFFFF - 2 - len(JPEG_ID) - 2  # 65526 payload octets in every segment but the last
+JPEG_MAX_SEGMENTS = 255
 
 
 def _jpeg_segments(data: bytes) -> list[tuple[int, int, int]]:
@@ -135,29 +138,44 @@ def _jpeg_segments(data: bytes) -> list[tuple[int, int, int]]:
 
 
 def _is_jpeg_block(data: bytes, segment: tuple[int, int, int]) -> bool:
-    marker, start, _ = segment
-    return marker == 0xEF and data[start + 4:start + 4 + len(JPEG_ID)] == JPEG_ID
+    marker, start, end = segment
+    return marker == 0xEF and data[start + 4:min(end, start + 4 + len(JPEG_ID))] == JPEG_ID
 
 
 def _jpeg_split(data: bytes) -> tuple[bytes, bytes | None]:
     found = [s for s in _jpeg_segments(data) if _is_jpeg_block(data, s)]
     if not found:
         return data, None
-    if len(found) > 1:
-        raise EmbedError("Multiple SDPP segments in JPEG")
-    _, start, end = found[0]
-    return data[:start] + data[end:], data[start + 4 + len(JPEG_ID):end]
+    chunks = []
+    for i, (_, start, end) in enumerate(found, 1):
+        body = data[start + 4:end]
+        if len(body) < len(JPEG_ID) + 3:
+            raise EmbedError("JPEG SDPP segment is shorter than 8 octets")
+        if body[len(JPEG_ID)] != i:
+            raise EmbedError("JPEG SDPP segment sequence number is missing, repeated or out of order")
+        if body[len(JPEG_ID) + 1] != len(found):
+            raise EmbedError("JPEG SDPP segment counts disagree with each other or with the number of segments")
+        if i > 1 and start != found[i - 2][2]:
+            raise EmbedError("JPEG SDPP segments are not adjacent")
+        chunk = body[len(JPEG_ID) + 2:]
+        if i < len(found) and len(chunk) != JPEG_CHUNK:
+            raise EmbedError(f"A non-final JPEG SDPP chunk is shorter than {JPEG_CHUNK} octets")
+        chunks.append(chunk)
+    start, end = found[0][1], found[-1][2]
+    return data[:start] + data[end:], b"".join(chunks)
 
 
 def _jpeg_insert(content: bytes, payload: bytes) -> bytes:
     segments = _jpeg_segments(content)
     if any(_is_jpeg_block(content, s) for s in segments):
         raise UnsupportedContainer("JPEG already contains an SDPP segment")
-    if len(payload) > JPEG_MAX_PAYLOAD:
-        raise UnsupportedContainer(f"JPEG SDPP payload is limited to {JPEG_MAX_PAYLOAD} bytes")
+    chunks = [payload[i:i + JPEG_CHUNK] for i in range(0, len(payload), JPEG_CHUNK)]
+    if not chunks or len(chunks) > JPEG_MAX_SEGMENTS:
+        raise UnsupportedContainer("JPEG SDPP payload does not fit in 1 to 255 APP15 segments")
     at = next(start for marker, start, _ in segments if not 0xE0 <= marker <= 0xEF)
-    segment = b"\xff\xef" + (2 + len(JPEG_ID) + len(payload)).to_bytes(2, "big") + JPEG_ID + payload
-    return content[:at] + segment + content[at:]
+    block = b"".join(b"\xff\xef" + (2 + len(JPEG_ID) + 2 + len(chunk)).to_bytes(2, "big") + JPEG_ID
+                     + bytes((i, len(chunks))) + chunk for i, chunk in enumerate(chunks, 1))
+    return content[:at] + block + content[at:]
 
 
 # --- WebP (RIFF): final "SDPP" RIFF chunk -------------------------------------
@@ -1207,8 +1225,10 @@ def extract(data: bytes, filename: str | None = None) -> Extracted | None:
         return Extracted(binding.name, data, None)
     if payload is None:
         return Extracted(binding.name, data, None)
-    if not 0 < len(payload) <= MAX_SIDECAR:
-        raise EmbedError("Embedded SDPP payload size out of range")
+    if not payload:
+        raise EmbedError("Empty SDPP block")
+    if len(payload) > MAX_SDPP or len(data) - len(content) > MAX_SDPP:
+        raise EmbedError(f"Embedded SDPP data exceeds {MAX_SDPP} octets")
     try:
         canonical = binding.insert(content, payload)
     except UnsupportedContainer as exc:
@@ -1218,19 +1238,27 @@ def extract(data: bytes, filename: str | None = None) -> Extracted | None:
     return Extracted(binding.name, content, payload)
 
 
-def sign_embedded(data: bytes, key: Ed25519PrivateKey, domain: str, selector: str,
-                  timestamp: int, source: str | None = None, filename: str | None = None) -> bytes:
-    """Embed a new record, appending to any existing block (co-signing the same C)."""
-    found = extract(data, filename)
-    if found is None:
-        raise UnsupportedContainer(f"Embedding supports {SUPPORTED_FORMATS} files")
-    binding = detect(data, filename)
-    assert binding is not None
-    line = sign_line(hashlib.sha256(found.content).digest(), key, domain, selector, timestamp, source, found.binding)
-    payload = (found.payload or b"") + line + b"\n"
+def rewrite(data: bytes, filename: str | None, found: Extracted, payload: bytes) -> bytes:
+    """The file with its SDPP block replaced by `payload` (record lines), checked to round-trip exactly."""
     split_sidecar(payload)
+    binding = detect(data, filename)
+    if binding is None or binding.name != found.format:
+        raise UnsupportedContainer("Cannot rewrite the SDPP block of this file")
     signed = binding.insert(found.content, payload)
+    if len(signed) - len(found.content) > MAX_SDPP:
+        raise UnsupportedContainer(f"The SDPP data would exceed {MAX_SDPP} octets")
     check = extract(signed, filename)
     if check is None or check.content != found.content or check.payload != payload:
         raise EmbedError("Embedded signature did not round-trip")
     return signed
+
+
+def sign_embedded(data: bytes, key: Any, domain: str, selector: str, timestamp: int, source: str | None = None,
+                  filename: str | None = None, deterministic: bool = False) -> bytes:
+    """Embed a new record, appending to any existing block (co-signing the same C)."""
+    found = extract(data, filename)
+    if found is None:
+        raise UnsupportedContainer(f"Embedding supports {FORMAT_NAMES} files")
+    line = sign_line(hashlib.sha512(found.content).digest(), key, domain, selector, timestamp, source, found.format,
+                     deterministic)
+    return rewrite(data, filename, found, (found.payload or b"") + line + b"\n")

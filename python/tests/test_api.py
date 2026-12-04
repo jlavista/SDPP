@@ -1,277 +1,244 @@
-"""Conformance tests for the public API facade (libraries/API.md)."""
+"""The package surface (API.md 0.2.0): exports and version, the signing conveniences, sign_folder and verify options."""
 
 import base64
-import hashlib
-import json
-import os
 from pathlib import Path
-import tempfile
-import unittest
+import re
 
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+import pytest
 
 import sdpp
 from sdpp import core
-from timestamp_fixture import GEN_TIME, issue_chain
+from support import DOMAIN, KEY65, KEY87, TIME, no_https, samples, secure
+from tsa_helper import issue_chain
 
-FIX = Path(__file__).resolve().parents[2] / "fixtures"
-V = json.loads((FIX / "sdpp-test-vectors-00.json").read_bytes())
-P = V["positive"]
-CONTENT = bytes.fromhex(P["content_hex"])
-SIDECAR = (P["record"] + "\n").encode()
-KEY = sdpp.load_private_key(bytes.fromhex(P["seed_hex"]))
-T = 1795284000
-SECURE = sdpp.Answer((P["dns_txt"],), "secure")
-EMBEDDED = json.loads((FIX / "sdpp-embedded-vectors-00.json").read_bytes())["cases"]
-STAMP = json.loads((FIX / "sdpp-timestamp-example-00.json").read_bytes())
-NAMES = {"html": "page.html", "js": "app.js", "css": "site.css", "json": "data.json"}
-# Offsets of one content byte per format (as in test_embedded.py).
-FLIP = {
-    "png": lambda u, s: 40, "jpeg": lambda u, s: len(s) - 40, "webp": lambda u, s: 24, "gif": lambda u, s: 24,
-    "pdf": lambda u, s: 200, "mov": lambda u, s: len(u) - 40, "mp4": lambda u, s: len(u) - 40, "webm": lambda u, s: 80,
-    "mp3": lambda u, s: 600, "docx": lambda u, s: 100, "xlsx": lambda u, s: 100, "pptx": lambda u, s: 100,
-    "html": lambda u, s: 60, "js": lambda u, s: 20, "css": lambda u, s: 15, "json": lambda u, s: 12,
-}
+PACKAGE = Path(sdpp.__file__).resolve().parent
+VERIFIED = "Verified (DNSSEC)"
 
 
-def no_network(*_):
-    raise AssertionError("Unexpected network access")
+def test_version_and_exports():
+    assert sdpp.__version__ == sdpp.VERSION == "0.2.0"
+    # Other libraries' interop tests read this exact line.
+    assert '__version__ = "0.2.0"' in (PACKAGE / "__init__.py").read_text().splitlines()
+    assert re.search(r'^version = "0\.2\.0"$', (PACKAGE.parent / "pyproject.toml").read_text(), re.M)
+    assert [name for name in sdpp.__all__ if not hasattr(sdpp, name)] == []
+    assert sdpp.ALGORITHMS == ("mldsa87", "mldsa65") and sdpp.DEFAULT_ALGORITHM == "mldsa87"
+    assert sdpp.SUPPORTED_FORMATS == ("png", "jpeg", "webp", "gif", "pdf", "mov", "mp4", "webm", "mp3", "docx",
+                                      "xlsx", "pptx", "html", "js", "css", "json")
+    assert list(sdpp.RESOLVERS) == ["cloudflare", "google", "quad9"]
+    assert sdpp.DEFAULT_TSA_URLS == ("http://timestamp.digicert.com", "https://timestamp.sectigo.com")
+    assert sdpp.STATUSES == ("Verified (DNSSEC)", "Verified (DNS + HTTPS)", "Invalid", "Revoked", "Unable to verify",
+                             "Unsigned")
+    source = "\n".join(p.read_text(encoding="utf-8") for p in [*PACKAGE.glob("*.py"), PACKAGE.parent / "pyproject.toml"])
+    assert not re.search(r"ed25519|nacl", source, re.I)
 
 
-def secure(_name):
-    return SECURE
+def test_sign_file_embeds_when_possible_and_otherwise_signs_detached():
+    png = samples()["png"]
+    result = sdpp.sign_file(png, DOMAIN, "key1", KEY87, time=TIME)
+    assert (result.mode, result.format, result.sidecar) == ("embedded", "png", None)
+    assert sdpp.strip_embedded(result.file) == png
+    for data, options in ((b"plain text\n", {}), (png, {"embed": False}), (b"[1]\n", {"filename": "list.json"})):
+        result = sdpp.sign_file(data, DOMAIN, "key1", KEY87, time=TIME, **options)
+        assert (result.mode, result.format, result.file) == ("detached", None, data)
+        assert sdpp.verify(data, sidecar=result.sidecar, lookup_txt=secure).records[0].status == VERIFIED
 
 
-class Keys(unittest.TestCase):
-    def test_key_formats_and_dns_helpers(self):
-        self.assertEqual(base64.b64encode(sdpp.public_key(KEY)).decode(), P["public_key_base64"])
-        self.assertEqual(sdpp.dns_name("example.org", "key1") + ".", P["dns_owner"])
-        self.assertEqual(sdpp.dns_txt_record(sdpp.public_key(KEY)), P["dns_txt"])
-        self.assertEqual(sdpp.revocation_txt_record(), "v=SDPP1; k=ed25519; p=")
-        self.assertEqual(sdpp.https_key_url("example.org", "key1"), P["https_url"])
-        self.assertEqual(sdpp.https_key_file(sdpp.public_key(KEY)), P["https_body"])
-        for bad in [("example", "key1"), ("Example.org", "key1"), ("example.123", "k"), ("example.org", "_k")]:
-            with self.assertRaises(sdpp.FormatError):
-                sdpp.dns_name(*bad)
-        plain = sdpp.export_private_key(KEY)
-        self.assertTrue(plain.startswith("-----BEGIN PRIVATE KEY-----"))
-        self.assertEqual(sdpp.public_key(sdpp.load_private_key(plain)), sdpp.public_key(KEY))
-        locked = sdpp.export_private_key(KEY, "correct horse")
-        self.assertTrue(locked.startswith("-----BEGIN ENCRYPTED PRIVATE KEY-----"))
-        self.assertEqual(sdpp.public_key(sdpp.load_private_key(locked.encode(), "correct horse")), sdpp.public_key(KEY))
-        reread = serialization.load_pem_private_key(locked.encode(), b"correct horse")
-        self.assertEqual(reread.public_key().public_bytes_raw(), sdpp.public_key(KEY))
-        for passphrase in (None, "wrong"):
-            with self.assertRaises(ValueError):
-                sdpp.load_private_key(locked, passphrase)
-        # The format `sdpp keygen` writes.
-        keygen = KEY.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
-                                   serialization.BestAvailableEncryption(b"pw"))
-        self.assertEqual(sdpp.public_key(sdpp.load_private_key(keygen, "pw")), sdpp.public_key(KEY))
-        from cryptography.hazmat.primitives.asymmetric import ec
-        other = ec.generate_private_key(ec.SECP256R1()).private_bytes(
-            serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
-        with self.assertRaises(ValueError):
-            sdpp.load_private_key(other)
-        self.assertEqual(len(sdpp.public_key(sdpp.generate_key())), 32)
+def test_co_signing_a_sidecar():
+    first = sdpp.sign_detached(b"text", DOMAIN, "key1", KEY87, time=TIME)
+    both = sdpp.sign_detached(b"text", DOMAIN, "key2", KEY65, existing_sidecar=first,
+                              source="https://example.org/text")
+    lines = sdpp.parse_sidecar(both)
+    assert both.startswith(first) and len(lines) == 2
+    assert sdpp.parse_record(lines[1]).source == "https://example.org/text"
+    report = sdpp.verify(b"text", sidecar=both, lookup_txt=secure)
+    assert [(r.status, r.algorithm) for r in report.records] == [(VERIFIED, "mldsa87"), (VERIFIED, "mldsa65")]
+    padded = first[:-1] + b"; tst=" + b"A" * (core.MAX_LINE - len(first) - 5) + b"\n"
+    sdpp.sign_detached(b"text", DOMAIN, "key1", KEY87, existing_sidecar=padded * 7)
+    with pytest.raises(sdpp.FormatError):
+        sdpp.sign_detached(b"text", DOMAIN, "key1", KEY87, existing_sidecar=padded * 8)
+    with pytest.raises(sdpp.FormatError):
+        sdpp.sign_detached(b"text", DOMAIN, "key1", KEY87, existing_sidecar=b"not a sidecar")
 
 
-class Vectors(unittest.TestCase):
-    def test_positive_vector_and_strict_ed25519(self):
-        self.assertEqual(sdpp.sign_detached(CONTENT, "example.org", "key1", KEY, time=T), SIDECAR)
-        record = sdpp.parse_record(P["record"])
-        self.assertEqual((record.domain, record.selector, record.time, record.source, record.timestamp_tokens),
-                         ("example.org", "key1", T, None, ()))
-        self.assertEqual(base64.b64encode(record.signature).decode(), P["signature_base64"])
-        self.assertEqual(record.unsigned.encode().hex(), P["signature_input_hex"][len("SDPP1\0detached\0".encode().hex()):])
-        self.assertEqual(sdpp.verify_offline(CONTENT, sidecar=SIDECAR)[0].valid, True)
-        for t in V["strict_ed25519_negative_tests"]:
-            with self.subTest(case=t["id"]):
-                self.assertFalse(sdpp.strict_verify(base64.b64decode(t["public_key_base64"]),
-                                                    base64.b64decode(t["signature_base64"]), bytes.fromhex(t["message_hex"])))
-        for t in json.loads((FIX / "ed25519-boundaries.json").read_bytes())["tests"]:
-            with self.subTest(case=t["name"]):
-                self.assertEqual(sdpp.strict_verify(bytes.fromhex(t["key"]), bytes.fromhex(t["sig"]), t["msg"].encode()),
-                                 t["accept"])
-
-    def test_version_envelopes(self):
-        for case in V["version_envelopes"]:
-            with self.subTest(record=case["record"]):
-                expected = case["expected"]
-                error = sdpp.Unsupported if expected == "Unable to verify" else sdpp.FormatError
-                with self.assertRaises(error):
-                    sdpp.parse_record(case["record"])
-                report = sdpp.verify(CONTENT, sidecar=(case["record"] + "\n").encode(), lookup_txt=no_network,
-                                     fetch_https_key=no_network)
-                self.assertEqual(report.records[0].status, expected)
-
-    def test_protocol_negative_cases(self):
-        def status(content, sidecar, resolve=secure, **kw):
-            return sdpp.verify(content, sidecar=sidecar, lookup_txt=resolve, fetch_https_key=no_network, **kw).records[0]
-        self.assertEqual(status(CONTENT + b"x", SIDECAR, no_network).status, "Invalid")
-        moved = SIDECAR.replace(b"t=1795284000", b"t=1795284001")
-        self.assertEqual(status(CONTENT, moved, no_network).reason, "Signature does not match the enclosed key")
-        noncanonical = SIDECAR.replace(b"p=A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=", b"p=A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbh=")
-        self.assertEqual(status(CONTENT, noncanonical, no_network).status, "Invalid")
-        self.assertEqual(status(CONTENT, SIDECAR, lambda _: sdpp.Answer((), "secure")).status, "Unable to verify")
-        self.assertEqual(status(CONTENT, SIDECAR, lambda _: sdpp.Answer((sdpp.revocation_txt_record(),), "insecure")).status,
-                         "Revoked")
-        stamped = (P["record"] + "; tst=" + STAMP["token_base64"] + "\n").encode()
-        result = status(CONTENT, stamped, tsa_roots="public")
-        self.assertEqual((result.status, result.time_evidence.status), ("Verified (DNSSEC)", "untrusted"))
-        self.assertEqual(sdpp.verify(CONTENT).records[0].status, "Unsigned")
-        self.assertFalse(sdpp.is_verified(sdpp.verify(CONTENT)))
-        # A detached record moved into a PDF block does not verify with the pdf binding.
-        pdf = next(c for c in EMBEDDED if c["binding"] == "pdf")
-        unsigned, signed = base64.b64decode(pdf["unsigned_base64"]), base64.b64decode(pdf["signed_base64"])
-        detached = sdpp.sign_detached(unsigned, "example.org", "key1", KEY, time=T)[:-1]
-        forged = signed.replace(pdf["record"].encode(), detached)
-        self.assertNotEqual(forged, signed)
-        self.assertEqual(status(forged, None, no_network).reason, "Signature does not match the enclosed key")
-        # A misplaced block is Invalid, not Unsigned.
-        html = next(c for c in EMBEDDED if c["binding"] == "html")
-        broken = base64.b64decode(html["signed_base64"]) + b"<p>after</p>\n"
-        self.assertEqual(status(broken, None, no_network, filename="page.html").status, "Invalid")
-
-    def test_dns_assurance_cases(self):
-        other = Ed25519PrivateKey.from_private_bytes(b"\x01" * 32).public_key().public_bytes_raw()
-        for case in json.loads((FIX / "sdpp-dns-assurance-cases-00.json").read_bytes())["cases"]:
-            with self.subTest(case=case["id"]):
-                def resolve(name):
-                    if (case.get("resolver_trusted") is False or case.get("transport") == "https-authentication-failed"
-                            or case.get("dnssec_status") in ("bogus", "resolver-error")):
-                        raise sdpp.DiscoveryError("Simulated discovery failure")
-                    txt = {"different": (sdpp.dns_txt_record(other),), "p=": (sdpp.revocation_txt_record(),),
-                           "invalid-base64": ("v=SDPP1; k=ed25519; p=!",), "missing": (),
-                           "two-sdpp-candidates": SECURE.txt * 2}.get(case.get("key_record"), SECURE.txt)
-                    state = case.get("dnssec_status")
-                    return sdpp.Answer(txt, state if state in ("secure", "insecure") else "indeterminate")
-
-                def confirm(domain, selector):
-                    self.assertIn("https_key", case, "Unexpected publisher contact")
-                    if case["https_key"] == "unavailable":
-                        raise sdpp.DiscoveryError("Simulated HTTPS failure")
-                    return sdpp.public_key(KEY) if case["https_key"] == "match" else other
-
-                content = CONTENT + b"!" if case.get("digest") == "mismatch" else CONTENT
-                report = sdpp.verify(content, sidecar=SIDECAR, lookup_txt=resolve, fetch_https_key=confirm)
-                self.assertEqual(report.records[0].status, case["expect"].split(";")[0])
-                if case.get("digest") == "mismatch":
-                    self.assertEqual(report.key_lookups, 0)
+def test_verify_options():
+    sidecar = sdpp.sign_detached(b"text", DOMAIN, "key1", KEY87, time=TIME)
+    with pytest.raises(ValueError, match="resolver"):
+        sdpp.verify(b"text", sidecar=sidecar, resolver="example", lookup_txt=secure)
+    for roots in ([], b"", "not PEM"):
+        with pytest.raises(ValueError):
+            sdpp.verify(b"text", sidecar=sidecar, tsa_roots=roots, lookup_txt=secure)
+    root, _ = issue_chain()
+    for roots in (None, "public", root, root.decode(), sdpp.load_tsa_roots(root)):
+        result = sdpp.verify(b"text", sidecar=sidecar, tsa_roots=roots, lookup_txt=secure).records[0]
+        assert (result.status, result.time_evidence.status) == (VERIFIED, "absent")
+    with pytest.raises(ValueError):
+        sdpp.load_tsa_roots(b"")
+    for resolver in sdpp.RESOLVERS:
+        assert sdpp.verify(b"text", sidecar=sidecar, resolver=resolver, lookup_txt=secure).key_lookups == 1
 
 
-class Timestamps(unittest.TestCase):
-    def test_published_timestamp_example(self):
-        token = base64.b64decode(STAMP["token_base64"])
-        signature = base64.b64decode(P["signature_base64"])
-        proof = sdpp.verify_timestamp(token, signature, STAMP["tsa_root_pem"])
-        self.assertEqual(proof.time, STAMP["trusted_time"])
-        self.assertIn("SDPP TEST ONLY", proof.authority)
-        with self.assertRaises(sdpp.EvidenceError):
-            sdpp.verify_timestamp(token, signature, "public")
-        with self.assertRaises(ValueError):
-            sdpp.load_tsa_roots(b"")
-        stamped = (P["record"] + "; tst=" + STAMP["token_base64"] + "\n").encode()
-        report = sdpp.verify(CONTENT, sidecar=stamped, tsa_roots=STAMP["tsa_root_pem"].encode(), lookup_txt=secure)
-        evidence = report.records[0].time_evidence
-        self.assertEqual((evidence.status, evidence.trusted_time), ("trusted", STAMP["trusted_time"]))
-        self.assertEqual(sdpp.parse_record(stamped[:-1]).timestamp_tokens, (STAMP["token_base64"],))
-
-    def test_request_and_attach_for_sidecar_and_embedded(self):
-        root, reply = issue_chain()
-        png = next(c for c in EMBEDDED if c["binding"] == "png")
-        signed_png = base64.b64decode(png["signed_base64"])
-        cosigned = sdpp.sign_embedded(signed_png, "example.com", "k2", sdpp.generate_key(), time=T)
-        for target in (SIDECAR, signed_png, cosigned):
-            with self.subTest(size=len(target)):
-                query = sdpp.timestamp_request(target, record="last")
-                out = sdpp.timestamp_attach(target, query, reply(query), root, record="last")
-                report = sdpp.verify(out if target is not SIDECAR else CONTENT, sidecar=out if target is SIDECAR else None,
-                                     tsa_roots=root, lookup_txt=lambda name: (
-                                         SECURE if name.endswith("example.org") else sdpp.Answer((), "secure")))
-                self.assertEqual(report.records[-1].time_evidence.trusted_time, GEN_TIME)
-                if target is not SIDECAR:
-                    self.assertEqual(sdpp.strip_embedded(out), base64.b64decode(png["unsigned_base64"]))
-        with self.assertRaises(ValueError):
-            sdpp.timestamp_request(SIDECAR.replace(b"t=1795284000", b"t=1795284001"))
+def files_in(root: Path) -> dict[str, bytes]:
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
 
 
-class Embedded(unittest.TestCase):
-    def test_all_embedded_vectors(self):
-        self.assertEqual(list(sdpp.SUPPORTED_FORMATS), [c["binding"] for c in EMBEDDED])
-        for case in EMBEDDED:
-            with self.subTest(binding=case["binding"]):
-                unsigned, signed = base64.b64decode(case["unsigned_base64"]), base64.b64decode(case["signed_base64"])
-                name = NAMES.get(case["binding"])
-                found = sdpp.extract_embedded(signed)
-                self.assertEqual((found.format, found.content, found.payload),
-                                 (case["binding"], unsigned, (case["record"] + "\n").encode()))
-                self.assertEqual(sdpp.detect_format(signed), case["binding"])
-                self.assertEqual(sdpp.strip_embedded(signed), unsigned)
-                self.assertEqual(sdpp.verify(signed, lookup_txt=secure).records[0].status, "Verified (DNSSEC)")
-                self.assertTrue(sdpp.verify_offline(signed)[0].valid)
-                self.assertEqual(sdpp.sign_embedded(unsigned, "example.org", "key1", KEY, time=T, filename=name), signed)
-                result = sdpp.sign_file(unsigned, "example.org", "key1", KEY, time=T, filename=name)
-                self.assertEqual((result.mode, result.format, result.file, result.sidecar),
-                                 ("embedded", case["binding"], signed, None))
-                flipped = bytearray(signed)
-                flipped[FLIP[case["binding"]](unsigned, signed)] ^= 0x01
-                status = sdpp.verify(bytes(flipped), lookup_txt=secure).records[0].status
-                self.assertEqual(status, "Invalid")
-
-    def test_sign_file_falls_back_and_extract_of_other_files(self):
-        self.assertIsNone(sdpp.extract_embedded(b"plain text"))
-        self.assertIsNone(sdpp.detect_format(b"plain text", "notes.txt"))
-        with self.assertRaises(sdpp.FormatError):
-            sdpp.strip_embedded(b"plain text")
-        result = sdpp.sign_file(b"plain text", "example.org", "key1", KEY, time=T)
-        self.assertEqual((result.mode, result.format, result.file), ("detached", None, b"plain text"))
-        self.assertTrue(sdpp.verify_offline(result.file, sidecar=result.sidecar)[0].valid)
-        cosigned = sdpp.sign_detached(b"plain text", "example.com", "k2", sdpp.generate_key(), existing_sidecar=result.sidecar,
-                                      source="https://example.com/notes.txt")
-        lines = sdpp.parse_sidecar(cosigned)
-        self.assertEqual(len(lines), 2)
-        self.assertEqual(sdpp.parse_record(lines[1]).source, "https://example.com/notes.txt")
-        png = base64.b64decode(next(c for c in EMBEDDED if c["binding"] == "png")["unsigned_base64"])
-        self.assertEqual(sdpp.sign_file(png, "example.org", "key1", KEY, embed=False, time=T).mode, "detached")
-
-    def test_sign_folder(self):
-        png = base64.b64decode(next(c for c in EMBEDDED if c["binding"] == "png")["unsigned_base64"])
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "sub").mkdir()
-            (root / "sub" / "image.png").write_bytes(png)
-            (root / "notes.txt").write_bytes(b"hello")
-            (root / ".hidden").write_bytes(b"skip")
-            written = sdpp.sign_folder(root, "example.org", "key1", KEY)
-            self.assertEqual(sorted(p.name for p in written), ["image.png", "notes.txt.sdpp"])
-            self.assertEqual(sdpp.sign_folder(root, "example.org", "key1", KEY), [])
-            self.assertTrue(sdpp.is_verified(sdpp.verify((root / "sub" / "image.png").read_bytes(), lookup_txt=secure)))
-            self.assertTrue(sdpp.is_verified(sdpp.verify(b"hello", sidecar=(root / "notes.txt.sdpp").read_bytes(),
-                                                         lookup_txt=secure)))
+def records(root: Path, name: str) -> list[tuple[str, str]]:
+    """(status, selector) of every record of `name`, from its sidecar when it has one."""
+    path = root / name
+    sidecar = Path(f"{path}.sdpp")
+    report = sdpp.verify(path.read_bytes(), filename=path.name, lookup_txt=secure, fetch_https_key=no_https,
+                         sidecar=sidecar.read_bytes() if sidecar.exists() else None)
+    return [(r.status, r.selector) for r in report.records]
 
 
-class Interop(unittest.TestCase):
-    def test_facade_matches_reference_modules(self):
-        sidecar = sdpp.sign_detached(b"data", "example.org", "key1", KEY, time=T)
-        self.assertEqual(sidecar, core.sign(hashlib.sha256(b"data").digest(), KEY, "example.org", "key1", T))
-        report = core.verify(hashlib.sha256(b"data").digest(), sidecar, secure, no_network)
-        self.assertEqual(report.records[0].status, "Verified (DNSSEC)")
+def test_sign_folder(tmp_path):
+    sample = samples()
+    tree = {
+        "reports/q4.txt": b"Q4 revenue: $12.4M\n", "photo.png": sample["png"], "release.pdf": sample["pdf"],
+        "memo.docx": sample["docx"], "page.html": sample["html"], "app.js": sample["js"],
+        "styles.css": sample["css"], "data.json": sample["json"], "array.json": b"[1, 2, 3]\n",
+        "broken.pdf": b"%PDF-1.7\nnot really a pdf\n", ".hidden": b"skip", ".git/config": b"skip",
+        "orphan.txt.sdpp": b"not a signature\n",
+    }
+    for name, data in tree.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_bytes(data)
+    warnings = []
+
+    def sign(selector="key1", key=KEY87, **options):
+        written = sdpp.sign_folder(tmp_path, DOMAIN, selector, key, time=TIME, warn=warnings.append, **options)
+        return [p.relative_to(tmp_path).as_posix() for p in written]
+
+    signed = ["app.js", "array.json.sdpp", "broken.pdf.sdpp", "data.json", "memo.docx", "page.html", "photo.png",
+              "release.pdf", "reports/q4.txt.sdpp", "styles.css"]
+    targets = [name.removesuffix(".sdpp") for name in signed]
+    assert sign() == signed
+    assert len(warnings) == 2
+    for warning, name in zip(warnings, ("array.json", "broken.pdf")):
+        assert warning.startswith(f"{tmp_path / name}: ") and warning.endswith(f"; signing in {name}.sdpp instead")
+    for name in targets:
+        assert records(tmp_path, name) == [(VERIFIED, "key1")], name
+    for name in (".hidden", ".git/config", "orphan.txt.sdpp"):
+        assert (tmp_path / name).read_bytes() == tree[name]
+    for name in ("photo.png", "release.pdf", "memo.docx", "page.html"):
+        assert sdpp.strip_embedded((tmp_path / name).read_bytes(), name) == tree[name]
+
+    # Nothing to do on a second run (and no repeated warnings); a changed file gets a fresh sidecar.
+    warnings.clear()
+    before = files_in(tmp_path)
+    assert sign() == [] and warnings == [] and files_in(tmp_path) == before
+    (tmp_path / "reports/q4.txt").write_bytes(b"Q4 revenue: $12.5M (restated)\n")
+    assert sign() == ["reports/q4.txt.sdpp"]
+    assert len(sdpp.parse_sidecar((tmp_path / "reports/q4.txt.sdpp").read_bytes())) == 1
+    assert records(tmp_path, "reports/q4.txt") == [(VERIFIED, "key1")]
+
+    # A second signer adds its record next to the first: embedded or in the sidecar.
+    assert sign("key2", KEY65) == signed
+    for name in targets:
+        assert records(tmp_path, name) == [(VERIFIED, "key1"), (VERIFIED, "key2")], name
+
+    # embed=False signs in sidecars but skips files that already carry an embedded record from this signer;
+    # embedding later moves the signature into the file and removes the sidecar.
+    (tmp_path / "late.png").write_bytes(sample["png"])
+    assert sign(embed=False) == ["late.png.sdpp"]
+    assert sign() == ["late.png"]
+    assert not (tmp_path / "late.png.sdpp").exists() and records(tmp_path, "late.png") == [(VERIFIED, "key1")]
+
+    # Embedding would invalidate another signer's sidecar record, so the file is co-signed in the sidecar instead.
+    (tmp_path / "shared.png").write_bytes(sample["png"])
+    (tmp_path / "shared.png.sdpp").write_bytes(sdpp.sign_detached(sample["png"], DOMAIN, "key2", KEY65, time=TIME))
+    warnings.clear()
+    assert sign() == ["shared.png.sdpp"]
+    assert (tmp_path / "shared.png").read_bytes() == sample["png"]
+    assert records(tmp_path, "shared.png") == [(VERIFIED, "key2"), (VERIFIED, "key1")]
+    assert len(warnings) == 1 and "other signers" in warnings[0]
+
+    # A stale sidecar is replaced by the embedded signature.
+    (tmp_path / "moved.png").write_bytes(sample["png"])
+    (tmp_path / "moved.png.sdpp").write_bytes(sdpp.sign_detached(b"old", DOMAIN, "key2", KEY65, time=TIME))
+    assert sign() == ["moved.png"] and not (tmp_path / "moved.png.sdpp").exists()
+
+    with pytest.raises(ValueError):
+        sdpp.sign_folder(tmp_path / "photo.png", DOMAIN, "key1", KEY87)
+    with pytest.raises(sdpp.Unsupported):
+        sdpp.sign_folder(tmp_path, DOMAIN, "key1", KEY87, deterministic=True)
+    with pytest.raises(sdpp.FormatError):
+        sdpp.sign_folder(tmp_path, "Example.org", "key1", KEY87)
 
 
-@unittest.skipUnless(os.environ.get("SDPP_LIVE") == "1", "set SDPP_LIVE=1 to run the live DNS/HTTPS check")
-class Live(unittest.TestCase):
-    def test_sdpp_net_dispatch(self):
-        import httpx
-        content = httpx.get("https://sdpp.net/examples/dispatch.txt").content
-        sidecar = httpx.get("https://sdpp.net/examples/dispatch.txt.sdpp").content
-        report = sdpp.verify(content, sidecar=sidecar)
-        self.assertEqual([(r.status, r.domain, r.selector) for r in report.records],
-                         [("Verified (DNS + HTTPS)", "sdpp.net", "demo1")])
-        self.assertEqual(sdpp.lookup_key("sdpp.net", "demo1").state, "insecure")
-        self.assertEqual(len(sdpp.fetch_https_key("sdpp.net", "demo1")), 32)
+# --- The four sign_folder cases every library runs (T1-T4) -------------------------------------------------------
+
+def photo_folder(folder: Path, png: bytes, sidecar: bytes | None = None) -> tuple[Path, Path]:
+    photo, sidecar_path = folder / "photo.png", folder / "photo.png.sdpp"
+    photo.write_bytes(png)
+    if sidecar is not None:
+        sidecar_path.write_bytes(sidecar)
+    return photo, sidecar_path
 
 
-if __name__ == "__main__":
-    unittest.main()
+def sign_as_key1(folder: Path, warnings: list[str], **options) -> list[Path]:
+    return sdpp.sign_folder(folder, DOMAIN, "key1", KEY87, time=TIME, warn=warnings.append, **options)
+
+
+def test_sign_folder_t1_co_signs_another_signers_sidecar(tmp_path):
+    png = samples()["png"]
+    theirs = sdpp.sign_detached(png, "other.example", "key2", KEY65, time=TIME)
+    photo, sidecar = photo_folder(tmp_path, png, theirs)
+    warnings = []
+    assert sign_as_key1(tmp_path, warnings) == [sidecar]
+    assert photo.read_bytes() == png and len(warnings) == 1
+    lines = sdpp.parse_sidecar(sidecar.read_bytes())
+    assert len(lines) == 2 and (lines[0] + "\n").encode() == theirs
+    assert records(tmp_path, "photo.png") == [("Unable to verify", "key2"), (VERIFIED, "key1")]
+
+
+def test_sign_folder_t2_second_run_is_idempotent(tmp_path):
+    png = samples()["png"]
+    photo_folder(tmp_path, png, sdpp.sign_detached(png, "other.example", "key2", KEY65, time=TIME))
+    warnings = []
+    assert len(sign_as_key1(tmp_path, warnings)) == 1 and len(warnings) == 1
+    warnings.clear()
+    before = files_in(tmp_path)
+    assert sign_as_key1(tmp_path, warnings) == [] and warnings == [] and files_in(tmp_path) == before
+
+
+def test_sign_folder_t3_embed_false_keeps_our_embedded_record(tmp_path):
+    signed = sdpp.sign_embedded(samples()["png"], DOMAIN, "key1", KEY87, time=TIME)
+    photo, sidecar = photo_folder(tmp_path, signed)
+    warnings = []
+    assert sign_as_key1(tmp_path, warnings, embed=False) == [] and warnings == []
+    assert photo.read_bytes() == signed and not sidecar.exists()
+
+
+def test_sign_folder_t4_moves_our_sidecar_record_into_the_file(tmp_path):
+    png = samples()["png"]
+    photo, sidecar = photo_folder(tmp_path, png, sdpp.sign_detached(png, DOMAIN, "key1", KEY87, time=TIME))
+    warnings = []
+    assert sign_as_key1(tmp_path, warnings) == [photo] and warnings == []
+    assert not sidecar.exists() and sdpp.strip_embedded(photo.read_bytes()) == png
+    assert records(tmp_path, "photo.png") == [(VERIFIED, "key1")]
+
+
+def test_report_binding():
+    """`detached` for a sidecar or a file of no supported format, otherwise the detected format, also for an unsigned
+    file or a signed one outside the profile (malformed blocks: test_embedded and the embedded vectors)."""
+    sample = samples()
+    pdf = sdpp.sign_embedded(sample["pdf"], DOMAIN, "key1", KEY87, time=TIME)
+    assert pdf.count(b"Acme Corp ") == 1
+    cases = [
+        (sample["png"], sdpp.sign_detached(sample["png"], DOMAIN, "key1", KEY87, time=TIME), "detached", VERIFIED),
+        (b"plain text\n", None, "detached", "Unsigned"),
+        (sample["png"], None, "png", "Unsigned"),
+        # Signed, then changed to name a /ByteRange (an existing digital signature), which the PDF profile excludes.
+        (pdf.replace(b"Acme Corp ", b"/ByteRange"), None, "pdf", "Unable to verify"),
+    ]
+    for data, sidecar, binding, status in cases:
+        report = sdpp.verify(data, sidecar=sidecar, lookup_txt=secure, fetch_https_key=no_https)
+        assert (report.binding, [r.status for r in report.records]) == (binding, [status])
+
+
+def test_records_and_sidecars_are_ascii():
+    line = sdpp.sign_detached(b"x", DOMAIN, "key1", KEY87, time=TIME)
+    with pytest.raises(sdpp.FormatError):
+        sdpp.parse_record(line[:-1] + "\u00e9".encode())
+    assert base64.b64decode(sdpp.parse_record(line[:-1]).unsigned.split("; p=")[1].split(";")[0]) == \
+        sdpp.public_key(KEY87)
