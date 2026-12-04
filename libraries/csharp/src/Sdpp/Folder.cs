@@ -3,27 +3,39 @@ using System.Text;
 
 namespace Sdpp;
 
-/// <summary>Port of cli.sign_folder.</summary>
+/// <summary>Port of <c>sdpp sign-folder</c> (Python <c>sign_folder</c>, the canonical behavior).</summary>
 internal static class Folder
 {
     private static readonly byte[] LF = { 10 };
 
-    // Records whose digest still matches the content; null if the payload is missing or any record is stale.
-    private static List<byte[]>? CurrentRecords(byte[]? payload, byte[] contentDigest)
+    // The payload's lines when every record parses and covers the digest; otherwise none (a stale set is replaced whole).
+    private static List<byte[]> CurrentRecords(byte[]? payload, byte[] digest)
     {
-        if (payload is null) return null;
-        List<byte[]> lines;
-        List<CoreRecord> records;
+        if (payload is null) return new List<byte[]>();
         try
         {
-            lines = Core.SplitSidecar(payload);
-            records = lines.Select(l => Core.Parse(Encoding.ASCII.GetString(l))).ToList();
+            var lines = Core.SplitSidecar(payload);
+            if (lines.All(l => B.Eq(Core.Parse(Encoding.ASCII.GetString(l)).Digest, digest))) return lines;
         }
-        catch (Exception ex) when (ex is SdppFormatException or SdppUnsupportedException) { return null; }
-        return records.All(r => B.Eq(r.Digest, contentDigest)) ? lines : null;
+        catch (Exception ex) when (ex is SdppFormatException or SdppUnsupportedException) { }
+        return new List<byte[]>();
     }
 
-    private static byte[] Lines(IEnumerable<byte[]> lines) => B.Cat(lines.Select(l => B.Cat(l, LF)).ToArray());
+    // At most MaxData + 1 octets (enough to tell an oversized sidecar), or null when the file does not exist.
+    private static byte[]? ReadOptional(string path)
+    {
+        FileStream stream;
+        try { stream = File.OpenRead(path); }
+        catch (FileNotFoundException) { return null; }
+        using (stream)
+        {
+            var buffer = new byte[(int)Math.Min(stream.Length, Core.MaxData + 1L)];
+            var n = stream.ReadAtLeast(buffer, buffer.Length, throwOnEndOfStream: false);
+            return n == buffer.Length ? buffer : buffer[..n];
+        }
+    }
+
+    private static byte[] Lines(List<byte[]> lines, byte[] line) => B.Cat(Core.JoinLines(lines), line, LF);
 
     private static int ComparePaths(string[] a, string[] b)
     {
@@ -38,11 +50,16 @@ internal static class Folder
     // pathlib compares Windows paths case-insensitively.
     private static string Norm(string s) => OperatingSystem.IsWindows() ? s.ToLowerInvariant() : s;
 
-    public static IReadOnlyList<string> Sign(string folder, PrivateKey key, string domain, string selector, bool embedFiles)
+    public static IReadOnlyList<string> Sign(string folder, PrivateKey key, string domain, string selector, bool embedFiles,
+        long now, bool deterministic, Action<string>? warn)
     {
+        ArgumentNullException.ThrowIfNull(folder);
+        ArgumentNullException.ThrowIfNull(key);
         if (!Directory.Exists(folder)) throw new SdppException($"{folder} is not a folder");
+        if (deterministic) throw new SdppUnsupportedException(Core.DeterministicUnavailable);
+        Core.Owner(domain, selector);
+        warn ??= m => Console.Error.WriteLine("warning: " + m);
         var mine = Encoding.ASCII.GetBytes($"; d={domain}; s={selector}; ");
-        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var written = new List<string>();
         var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0, IgnoreInaccessible = false };
         var root = Path.GetFullPath(folder);
@@ -55,55 +72,42 @@ internal static class Folder
             if (Embed.Suffix(Path.GetFileName(path)) == ".sdpp" || parts.Any(p => p.StartsWith('.'))) continue;
             var data = File.ReadAllBytes(path);
             var name = Path.GetFileName(path);
-            ExtractedRaw? found = null;
-            if (embedFiles)
+            var sidecar = path + ".sdpp";
+            var existing = ReadOptional(sidecar);
+            var whole = SHA512.HashData(data);
+            var detached = CurrentRecords(existing, whole);
+            string? fallback = null; // why a file that could carry an embedded signature gets a sidecar instead
+            ExtractedRaw? found;
+            try { found = Embed.Extract(data, name); }
+            catch (SdppFormatException ex) { found = null; fallback = ex.Message; }
+            var digest = found is null ? null : SHA512.HashData(found.Content);
+            var embedded = found is null ? new List<byte[]>() : CurrentRecords(found.Payload, digest!);
+            if (embedded.Any(l => B.Contains(l, mine))) continue;
+            if (embedFiles && found is not null && detached.Any(l => !B.Contains(l, mine)))
             {
-                try { found = Embed.Extract(data, name); }
-                catch (SdppFormatException ex) { Console.Error.WriteLine($"warning: {path}: {ex.Message}; using a .sdpp sidecar instead"); }
+                found = null;
+                fallback = $"{name}.sdpp holds other signers' signatures, which embedding would invalidate by changing the file";
             }
-            if (found is not null)
+            if (embedFiles && found is not null)
             {
-                var contentDigest = SHA256.HashData(found.Content);
-                var lines = CurrentRecords(found.Payload, contentDigest) ?? new List<byte[]>();
-                if (lines.Any(l => B.Contains(l, mine))) continue;
-                var payload = Lines(lines);
-                var line = Core.SignLine(contentDigest, key, domain, selector, now, null, found.Binding);
+                var line = Core.SignLine(digest!, key, domain, selector, now, null, found.Binding, deterministic);
                 byte[]? signed = null;
-                ExtractedRaw? check = null;
-                try
-                {
-                    var binding = Embed.Detect(data, name)!;
-                    signed = binding.Insert(found.Content, B.Cat(payload, line, LF));
-                    check = Embed.Extract(signed, name);
-                }
-                catch (SdppFormatException ex)
-                {
-                    Console.Error.WriteLine($"warning: {path}: {ex.Message}; using a .sdpp sidecar instead");
-                    signed = null;
-                }
+                try { signed = Embed.Rewrite(data, name, found, Lines(embedded, line)); }
+                catch (SdppFormatException ex) { fallback = ex.Message; }
                 if (signed is not null)
                 {
-                    if (check is null || !B.Eq(check.Content, found.Content))
-                        throw new SdppException($"{path}: embedded signature did not round-trip");
                     File.WriteAllBytes(path, signed);
-                    var embeddedSidecar = path + ".sdpp";
-                    if (File.Exists(embeddedSidecar))
-                    {
-                        var prior = CurrentRecords(File.ReadAllBytes(embeddedSidecar), contentDigest);
-                        if (prior is null || prior.All(l => B.Contains(l, mine))) File.Delete(embeddedSidecar);
-                        else Console.Error.WriteLine($"warning: {embeddedSidecar} has other domains' signatures; keeping it alongside embedded {path}");
-                    }
+                    if (existing is not null) File.Delete(sidecar);
                     written.Add(path);
                     continue;
                 }
             }
-            var sidecar = path + ".sdpp";
-            var digest = SHA256.HashData(data);
-            var existing = File.Exists(sidecar) ? File.ReadAllBytes(sidecar) : null;
-            var current = CurrentRecords(existing, digest) ?? new List<byte[]>();
-            if (current.Any(l => B.Contains(l, mine))) continue;
-            var record = Core.Sign(digest, key, domain, selector, now);
-            File.WriteAllBytes(sidecar, B.Cat(Lines(current), record));
+            if (detached.Any(l => B.Contains(l, mine))) continue;
+            if (embedFiles && fallback is not null) warn($"{path}: {fallback}; signing in {name}.sdpp instead");
+            var output = Lines(detached, Core.SignLine(whole, key, domain, selector, now, null, Core.Detached, deterministic));
+            try { Core.SplitSidecar(output); }
+            catch (SdppFormatException ex) { throw new SdppFormatException($"{sidecar}: {ex.Message}", ex); }
+            File.WriteAllBytes(sidecar, output);
             written.Add(sidecar);
         }
         return written;

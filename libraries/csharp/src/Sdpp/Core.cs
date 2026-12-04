@@ -1,66 +1,55 @@
+using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 
 namespace Sdpp;
 
-/// <summary>An Ed25519 private key (the 32-byte RFC 8032 seed).</summary>
-public sealed class PrivateKey
-{
-    private readonly byte[] _seed;
-    private byte[]? _public;
+/// <summary>A parsed DNS key record <c>v=SDPP1; a=&lt;alg&gt;; ph=&lt;fingerprint&gt;</c>; <c>Ph</c> is null for a revocation.</summary>
+internal sealed record KeyRecord(string Line, string Algorithm, byte[]? Ph);
 
-    public PrivateKey(byte[] seed)
-    {
-        if (seed is null || seed.Length != 32) throw new ArgumentException("An Ed25519 private key is a 32-byte seed");
-        _seed = (byte[])seed.Clone();
-    }
-
-    /// <summary>A copy of the 32-byte seed.</summary>
-    public byte[] Seed => (byte[])_seed.Clone();
-
-    /// <summary>The raw 32-byte public key.</summary>
-    public byte[] PublicKey => (byte[])(_public ??= Ed25519.PublicKey(_seed)).Clone();
-
-    internal byte[] Sign(byte[] message) => Ed25519.Sign(_seed, message);
-}
-
-internal sealed record CoreRecord(string Domain, string Selector, byte[] PublicKey, long Timestamp, byte[] Digest,
-    byte[] Signature, string Unsigned, string[] Tokens);
-
-internal sealed record CoreResult(string Status, string Reason, string? Domain = null, string? Selector = null,
-    long? Timestamp = null, TimeEvidence? TimeEvidence = null);
-
-internal sealed class CoreReport
-{
-    public List<CoreResult> Records { get; } = new();
-    public int KeyLookups { get; set; }
-    public int HttpsLookups { get; set; }
-}
-
-/// <summary>Port of sdpp/core.py.</summary>
+/// <summary>Record grammar, signing input, framing and the verification procedure of draft-lavista-sdpp-00.</summary>
 internal static class Core
 {
-    public const int MaxRecord = 32768;
-    public const int MaxSidecar = 32 * (MaxRecord + 1);
-    public const int MaxLookups = 8;
-    public const string KeyPrefix = "v=SDPP1; k=ed25519; p=";
+    public const int MaxSigned = 65536;
+    public const int MaxLine = 131072;
+    public const int MaxTokens = 4;
+    public const int MaxRecords = 16;
+    public const int MaxData = 1048576;
+    public const int MaxSource = 2048;
+    public const int MaxLookups = 16;
+    public const int MaxHttpsBody = 256;
+    public const long MaxTime = 253402300799;
+    public const string Detached = "detached";
+
+    public const string VerifiedDnssec = "Verified (DNSSEC)";
+    public const string VerifiedDnsHttps = "Verified (DNS + HTTPS)";
+    public const string Invalid = "Invalid";
+    public const string Revoked = "Revoked";
+    public const string UnableToVerify = "Unable to verify";
+    public const string Unsigned = "Unsigned";
+
+    public const string DeterministicUnavailable =
+        "Deterministic ML-DSA signing is not available in .NET (System.Security.Cryptography.MLDsa signs hedged only)";
+
+    private const string B64Text = @"(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{4}|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{2}==)";
 
     private static readonly Regex Label = new(@"\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z", RegexOptions.CultureInvariant);
-    private static readonly Regex RecordRe = new(
-        @"\Av=1; a=ed25519-sha256; d=([a-z0-9.-]+); s=([a-z0-9-]+); " +
-        @"p=([A-Za-z0-9+/=]+); t=(0|[1-9][0-9]{0,11})(?:; u=([A-Za-z0-9_-]+))?; bh=([A-Za-z0-9+/=]+); b=([A-Za-z0-9+/=]+)\z",
-        RegexOptions.CultureInvariant);
-    private static readonly Regex Version = new(@"\Av=([1-9][0-9]{0,3})(?:; [ -~]+)?\z", RegexOptions.CultureInvariant);
-    private static readonly Regex Token = new(@"\A[!-:<-~]+\z", RegexOptions.CultureInvariant);
-    private static readonly Regex BindingRe = new(@"\A[a-z][a-z0-9-]{0,31}\z", RegexOptions.CultureInvariant);
     private static readonly Regex NumericTld = new(@"\A(?:[0-9]+|0x[0-9a-f]*)\z", RegexOptions.CultureInvariant);
-    private static readonly Regex KeyCandidate = new(@"\Av=SDPP1(?:;|$)", RegexOptions.CultureInvariant);
-    private static readonly Regex Printable = new(@"\A[ -~]+\z", RegexOptions.CultureInvariant);
+    private static readonly Regex VersionRe = new(@"\Av=([1-9][0-9]{0,3})(?:; [ -~]+)?\z", RegexOptions.CultureInvariant);
+    private static readonly Regex RecordRe = new(
+        @"\Av=1; a=([a-z][a-z0-9-]{0,31}); d=([a-z0-9.-]+); s=([a-z0-9-]+); p=(" + B64Text + @"); t=(0|[1-9][0-9]{0,11})" +
+        @"(?:; u=([A-Za-z0-9_-]+))?; bh=([A-Za-z0-9+/]{86}==); b=(" + B64Text + @")\z",
+        RegexOptions.CultureInvariant);
+    private static readonly Regex KeyRecordRe = new(@"\Av=SDPP1; a=([a-z][a-z0-9-]{0,31}); ph=((?:[A-Za-z0-9+/]{86}==)?)\z",
+        RegexOptions.CultureInvariant);
+    private static readonly Regex TokenRe = new(@"\A[!-:<-~]+\z", RegexOptions.CultureInvariant);
+    private static readonly Regex BindingRe = new(@"\A[a-z][a-z0-9-]{0,31}\z", RegexOptions.CultureInvariant);
     private static readonly Regex StdB64 = new(@"\A[A-Za-z0-9+/]*={0,2}\z", RegexOptions.CultureInvariant);
 
     public static string B64(byte[] data) => Convert.ToBase64String(data);
 
-    /// <summary>base64.b64decode(validate=True) then the canonical/size check.</summary>
+    /// <summary>Canonical padded Base64; <paramref name="size"/> null means any length.</summary>
     public static byte[] Decode64(string value, int? size = null)
     {
         byte[] raw;
@@ -74,8 +63,11 @@ internal static class Core
 
     public static string UrlB64NoPad(byte[] data) => Convert.ToBase64String(data).Replace('+', '-').Replace('/', '_').TrimEnd('=');
 
+    /// <summary>The DNS owner name <c>&lt;selector&gt;._sdpp.&lt;domain&gt;</c> after validating both.</summary>
     public static string Owner(string domain, string selector)
     {
+        ArgumentNullException.ThrowIfNull(domain);
+        ArgumentNullException.ThrowIfNull(selector);
         var labels = domain.Split('.');
         var name = $"{selector}._sdpp.{domain}";
         if (labels.Length < 2 || !Label.IsMatch(selector) || !labels.All(Label.IsMatch) || name.Length > 253)
@@ -86,7 +78,7 @@ internal static class Core
             string again;
             try
             {
-                var idn = new System.Globalization.IdnMapping { UseStd3AsciiRules = true, AllowUnassigned = false };
+                var idn = new IdnMapping { UseStd3AsciiRules = true, AllowUnassigned = false };
                 again = idn.GetAscii(idn.GetUnicode(domain));
             }
             catch (ArgumentException ex) { throw new SdppFormatException("Invalid IDNA domain", ex); }
@@ -108,7 +100,7 @@ internal static class Core
         if (!valid) throw new SdppFormatException("Expected an absolute HTTP(S) source URI without userinfo");
     }
 
-    /// <summary>Enough of urllib.parse.urlsplit for check_source: (scheme, netloc, hostname).</summary>
+    /// <summary>Enough of urllib.parse.urlsplit for <see cref="CheckSource"/>: (scheme, netloc, hostname).</summary>
     private static (string scheme, string netloc, string? hostname) UrlSplit(string url)
     {
         url = url.Trim(Enumerable.Range(0, 33).Select(i => (char)i).ToArray());
@@ -150,243 +142,330 @@ internal static class Core
         return (scheme, netloc, host.Length == 0 ? null : host.ToLowerInvariant());
     }
 
-    public static CoreRecord Parse(string line)
+    /// <summary>
+    /// Parse one record line with the strict version 1 grammar and limits. A record whose algorithm this library does not
+    /// implement is returned as parsed (its <c>p</c> and <c>b</c> lengths unchecked); <see cref="Parse"/> rejects it.
+    /// </summary>
+    public static Record ParseAny(string line)
     {
-        if (line.Length > MaxRecord) throw new SdppFormatException("Record exceeds 32768 octets");
-        var version = Version.Match(line);
+        ArgumentNullException.ThrowIfNull(line);
+        if (line.Length > MaxLine) throw new SdppFormatException("Record line exceeds 131072 octets");
+        var version = VersionRe.Match(line);
         if (!version.Success) throw new SdppFormatException("Malformed version envelope");
-        if (version.Groups[1].Value != "1") throw new SdppUnsupportedException("Unsupported SDPP version");
+        if (version.Groups[1].Value != "1")
+            throw new SdppUnsupportedVersionException("Unsupported SDPP version " + version.Groups[1].Value);
         var parts = line.Split("; tst=");
         var signed = parts[0];
         var tokens = parts[1..];
+        if (tokens.Length > MaxTokens) throw new SdppFormatException("Record has more than four tst fields");
+        if (tokens.Any(t => !TokenRe.IsMatch(t))) throw new SdppFormatException("Malformed tst field");
+        if (signed.Length > MaxSigned) throw new SdppFormatException("Signed part exceeds 65536 octets");
         var m = RecordRe.Match(signed);
-        if (!m.Success || tokens.Any(t => !Token.IsMatch(t))) throw new SdppFormatException("Malformed SDPP record");
-        string domain = m.Groups[1].Value, selector = m.Groups[2].Value, p = m.Groups[3].Value, ts = m.Groups[4].Value;
-        string? url = m.Groups[5].Success ? m.Groups[5].Value : null;
-        string bh = m.Groups[6].Value, sig = m.Groups[7].Value;
+        if (!m.Success) throw new SdppFormatException("Malformed SDPP record");
+        string alg = m.Groups[1].Value, domain = m.Groups[2].Value, selector = m.Groups[3].Value, p = m.Groups[4].Value;
+        string ts = m.Groups[5].Value, bh = m.Groups[7].Value, sig = m.Groups[8].Value;
         Owner(domain, selector);
-        var timestamp = long.Parse(ts, System.Globalization.CultureInfo.InvariantCulture);
-        if (timestamp > 253402300799) throw new SdppFormatException("Timestamp out of range");
-        if (url is not null)
-        {
-            var raw = DecodeUrlB64(url);
-            if (UrlB64NoPad(raw) != url) throw new SdppFormatException("Noncanonical source URI encoding");
-            if (raw.Any(b => b > 0x7f)) throw new SdppFormatException("Invalid source URI encoding");
-            CheckSource(Encoding.ASCII.GetString(raw));
-        }
-        var publicKey = Decode64(p, 32);
-        var digest = Decode64(bh, 32);
-        var signature = Decode64(sig, 64);
-        return new CoreRecord(domain, selector, publicKey, timestamp, digest, signature, signed[..^sig.Length], tokens);
+        var time = long.Parse(ts, NumberStyles.None, CultureInfo.InvariantCulture);
+        if (time > MaxTime) throw new SdppFormatException("Timestamp out of range");
+        var source = m.Groups[6].Success ? DecodeSource(m.Groups[6].Value) : null;
+        var digest = Decode64(bh, 64);
+        var publicKey = Decode64(p);
+        var signature = Decode64(sig);
+        var record = new Record(alg, domain, selector, publicKey, time, digest, signature, source, tokens, signed[..^sig.Length]);
+        var info = Alg.ByName(alg);
+        if (info is null) return record;
+        if (publicKey.Length != info.PublicKeySize) throw new SdppFormatException("Public key length does not match " + alg);
+        if (signature.Length != info.SignatureSize) throw new SdppFormatException("Signature length does not match " + alg);
+        return record;
     }
 
-    /// <summary>base64.urlsafe_b64decode(url + padding) for a [A-Za-z0-9_-]+ string.</summary>
-    public static byte[] DecodeUrlB64(string url)
+    /// <summary><see cref="ParseAny"/>, raising <see cref="SdppUnsupportedAlgorithmException"/> for an algorithm this library lacks.</summary>
+    public static Record Parse(string line)
+    {
+        var record = ParseAny(line);
+        if (Alg.ByName(record.Algorithm) is null) throw UnsupportedAlgorithm(record.Algorithm);
+        return record;
+    }
+
+    public static SdppUnsupportedAlgorithmException UnsupportedAlgorithm(string algorithm) =>
+        new("Unsupported signature algorithm " + algorithm, algorithm);
+
+    /// <summary>Strict unpadded base64url (zero trailing bits), at most 2048 ASCII octets, then <see cref="CheckSource"/>.</summary>
+    private static string DecodeSource(string url)
     {
         if (url.Length % 4 == 1) throw new SdppFormatException("Invalid source URI encoding");
-        var s = url.Replace('-', '+').Replace('_', '/') + new string('=', (4 - url.Length % 4) % 4);
-        // Python's decoder ignores nonzero trailing bits; .NET does too.
-        return Convert.FromBase64String(s);
+        var raw = Convert.FromBase64String(url.Replace('-', '+').Replace('_', '/') + new string('=', (4 - url.Length % 4) % 4));
+        if (UrlB64NoPad(raw) != url) throw new SdppFormatException("Noncanonical source URI encoding");
+        if (raw.Length > MaxSource) throw new SdppFormatException("Source URI exceeds 2048 octets");
+        if (raw.Any(b => b > 0x7f)) throw new SdppFormatException("Invalid source URI encoding");
+        var source = Encoding.ASCII.GetString(raw);
+        CheckSource(source);
+        return source;
     }
 
-    public static byte[] Message(string unsigned, string binding = "detached")
+    /// <summary>I = "SDPP1" || 0x00 || binding || 0x00 || R.</summary>
+    public static byte[] SigningInput(string unsigned, string binding)
     {
-        if (!BindingRe.IsMatch(binding)) throw new ArgumentException("Invalid binding identifier");
-        return System.Security.Cryptography.SHA256.HashData(B.Cat(B.A("SDPP1\0" + binding + "\0"), Encoding.ASCII.GetBytes(unsigned)));
+        if (binding is null || !BindingRe.IsMatch(binding)) throw new SdppException("Invalid binding identifier");
+        return B.Cat(B.A("SDPP1\0" + binding + "\0"), Encoding.ASCII.GetBytes(unsigned));
     }
 
-    public static byte[] SignLine(byte[] digest, PrivateKey key, string domain, string selector, long timestamp,
-        string? source = null, string binding = "detached")
+    /// <summary>Pure ML-DSA (empty context) verification of a parsed record for a binding; false for an unknown algorithm.</summary>
+    public static bool SignatureValid(Record record, string binding)
     {
+        var info = Alg.ByName(record.Algorithm);
+        return info is not null && Alg.Verify(info, record.PublicKey, SigningInput(record.Unsigned, binding), record.Signature);
+    }
+
+    /// <summary>One signed record line (no line end) over a SHA-512 content digest.</summary>
+    public static byte[] SignLine(byte[] digest, PrivateKey key, string domain, string selector, long time, string? source,
+        string binding, bool deterministic)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        if (deterministic) throw new SdppUnsupportedException(DeterministicUnavailable);
+        if (digest is null || digest.Length != 64) throw new SdppException("Expected a 64-byte SHA-512 content digest");
         Owner(domain, selector);
+        if (time < 0 || time > MaxTime) throw new SdppFormatException("Timestamp out of range");
         var url = "";
-        if (source is not null)
+        if (!string.IsNullOrEmpty(source))
         {
+            if (source.Length > MaxSource) throw new SdppFormatException("Source URI exceeds 2048 octets");
             CheckSource(source);
             url = "; u=" + UrlB64NoPad(Encoding.ASCII.GetBytes(source));
         }
-        var unsigned = $"v=1; a=ed25519-sha256; d={domain}; s={selector}; p={B64(key.PublicKey)}; t={timestamp}{url}; bh={B64(digest)}; b=";
-        var line = unsigned + B64(key.Sign(Message(unsigned, binding)));
-        Parse(line);
+        var unsigned = $"v=1; a={key.Algorithm}; d={domain}; s={selector}; p={B64(key.PublicKey)}; " +
+                       $"t={time.ToString(CultureInfo.InvariantCulture)}{url}; bh={B64(digest)}; b=";
+        var line = unsigned + B64(key.Sign(SigningInput(unsigned, binding)));
+        var record = Parse(line);
+        if (!SignatureValid(record, binding)) throw new SdppException("The new signature does not verify");
         return Encoding.ASCII.GetBytes(line);
     }
 
-    public static byte[] Sign(byte[] digest, PrivateKey key, string domain, string selector, long timestamp, string? source = null) =>
-        B.Cat(SignLine(digest, key, domain, selector, timestamp, source), new byte[] { 10 });
+    /// <summary><see cref="SignLine"/> + LF.</summary>
+    public static byte[] Sign(byte[] digest, PrivateKey key, string domain, string selector, long time, string? source,
+        string binding, bool deterministic) =>
+        B.Cat(SignLine(digest, key, domain, selector, time, source, binding, deterministic), new byte[] { 10 });
 
-    public static bool ValidKey(byte[] key) => key.Length == 32 && Ed25519.ValidKey(key);
+    /// <summary>A TXT value that claims to be a key record: <c>v=SDPP1</c> followed by <c>;</c> or the end of the value.</summary>
+    public static bool IsKeyCandidate(string? txt) =>
+        txt is not null && (txt == "v=SDPP1" || txt.StartsWith("v=SDPP1;", StringComparison.Ordinal));
 
-    public static bool StrictVerify(byte[] key, byte[] signature, byte[] msg) => Ed25519.StrictVerify(key, signature, msg);
-
-    public static byte[] KeyFromTxt(IReadOnlyList<string> records)
+    /// <summary>The single key record among TXT values (candidate rule: <c>v=SDPP1</c> followed by <c>;</c> or the end).</summary>
+    public static KeyRecord ParseKeyRecord(IReadOnlyList<string>? txt)
     {
-        var candidates = records.Where(s => KeyCandidate.IsMatch(s)).ToList();
-        if (candidates.Count != 1) throw new SdppDiscoveryException("Expected exactly one SDPP key record");
-        var text = candidates[0];
-        if (!text.StartsWith(KeyPrefix, StringComparison.Ordinal)) throw new SdppDiscoveryException("Malformed DNS key record");
-        if (text == KeyPrefix) throw new SdppRevokedException("DNS explicitly revokes this selector (empty p=)");
-        byte[] key;
-        try { key = Decode64(text[KeyPrefix.Length..], 32); }
-        catch (SdppFormatException ex) { throw new SdppDiscoveryException("Malformed DNS public key", ex); }
-        if (!ValidKey(key)) throw new SdppDiscoveryException("Invalid DNS public key");
-        return key;
-    }
-
-    public static byte[] KeyFromHttps(byte[] body)
-    {
-        var text = B.Ends(body, B.A("\r\n")) ? body[..^2] : B.Ends(body, B.A("\n")) ? body[..^1] : body;
-        try
+        var candidates = (txt ?? Array.Empty<string>()).Where(IsKeyCandidate).ToList();
+        if (candidates.Count == 0) throw new SdppDiscoveryException("No SDPP key record");
+        if (candidates.Count > 1) throw new SdppDiscoveryException($"Expected exactly one SDPP key record; found {candidates.Count}");
+        var m = KeyRecordRe.Match(candidates[0]);
+        if (!m.Success) throw new SdppDiscoveryException("Malformed DNS key record");
+        byte[]? ph = null;
+        if (m.Groups[2].Value.Length > 0)
         {
-            if (text.Any(b => b > 0x7f)) throw new SdppFormatException("not ASCII");
-            return Decode64(Encoding.ASCII.GetString(text), 32);
+            try { ph = Decode64(m.Groups[2].Value, 64); }
+            catch (SdppFormatException ex) { throw new SdppDiscoveryException("Malformed DNS key fingerprint", ex); }
         }
-        catch (SdppFormatException ex) { throw new SdppDiscoveryException("Invalid publisher HTTPS public key", ex); }
+        return new KeyRecord(candidates[0], m.Groups[1].Value, ph);
     }
 
-    public static TimeEvidence CheckTime(CoreRecord record, Func<byte[], byte[], TimestampProof>? validate)
+    /// <summary>The publisher HTTPS body is exactly the DNS key record line, optionally followed by one LF or CRLF.</summary>
+    public static bool HttpsLineMatches(byte[]? body, string line)
     {
-        if (record.Tokens.Length == 0) return new TimeEvidence("absent", 0);
-        if (validate is null) return new TimeEvidence("not checked", record.Tokens.Length);
-        TimestampProof? best = null;
-        foreach (var token in record.Tokens.Distinct())
-        {
-            TimestampProof proof;
-            try { proof = validate(Decode64(token), record.Signature); }
-            catch (Exception ex) when (ex is SdppFormatException or SdppEvidenceException) { continue; }
-            if (best is null || proof.Time < best.Time) best = proof;
-        }
-        return best is not null
-            ? new TimeEvidence("trusted", record.Tokens.Length, best.Time, best.Authority)
-            : new TimeEvidence("untrusted", record.Tokens.Length);
+        if (body is null || body.Length > MaxHttpsBody) return false;
+        var l = B.A(line);
+        return B.Eq(body, l) || B.Eq(body, B.Cat(l, B.A("\n"))) || B.Eq(body, B.Cat(l, B.A("\r\n")));
     }
 
+    /// <summary>Strict detached framing: 1–16 printable-ASCII lines of at most 131072 octets, each ending in LF, ≤ 1 MiB.</summary>
     public static List<byte[]> SplitSidecar(byte[] sidecar)
     {
-        if (!(sidecar.Length > 0 && sidecar.Length <= MaxSidecar) || sidecar[^1] != 10)
-            throw new SdppFormatException("Invalid detached framing");
+        ArgumentNullException.ThrowIfNull(sidecar);
+        if (sidecar.Length > MaxData) throw new SdppFormatException("SDPP data exceeds 1048576 octets");
+        if (sidecar.Length == 0 || sidecar[^1] != 10) throw new SdppFormatException("Invalid detached framing");
         var lines = B.Split(sidecar[..^1], 10);
-        if (lines.Count > 32 || !lines.All(l => l.Length <= MaxRecord && l.Length > 0 && l.All(c => c >= 0x20 && c <= 0x7e)))
-            throw new SdppFormatException("Invalid detached framing");
+        if (lines.Count > MaxRecords) throw new SdppFormatException("More than 16 records");
+        foreach (var l in lines)
+        {
+            if (l.Length > MaxLine) throw new SdppFormatException("Record line exceeds 131072 octets");
+            if (l.Length == 0 || !Array.TrueForAll(l, c => c >= 0x20 && c <= 0x7e)) throw new SdppFormatException("Invalid detached framing");
+        }
         return lines;
     }
 
-    public static CoreReport Verify(byte[] digest, byte[]? sidecar, Func<string, Answer> resolve, Func<string, string, byte[]> confirm,
-        Func<byte[], byte[], TimestampProof>? validateTimestamp = null, string binding = "detached")
+    /// <summary>Record lines, each followed by LF.</summary>
+    public static byte[] JoinLines(IEnumerable<byte[]> lines) => B.Cat(lines.Select(l => B.Cat(l, new byte[] { 10 })).ToArray());
+
+    private static DateTimeOffset When(TimestampProof p) => p.GenTime == default ? DateTimeOffset.FromUnixTimeSeconds(p.Time) : p.GenTime;
+
+    /// <summary>The <c>tst</c> fields of a record whose signature verified (draft section "Verification of timestamps").</summary>
+    public static TimeEvidence CheckTime(Record record, Func<byte[], byte[], TimestampProof>? validate)
     {
-        var report = new CoreReport();
-        if (sidecar is null)
+        var tokens = record.TimestampTokens;
+        var n = tokens.Count;
+        if (n == 0) return new TimeEvidence("absent", 0, null, null, null, null, null, Array.Empty<string>());
+        if (validate is null) return new TimeEvidence("not checked", n, null, null, null, null, null, Array.Empty<string>());
+        var warnings = new List<string>();
+        var direct = SHA512.HashData(record.Signature);
+        var raws = new byte[]?[n];
+        var proofs = new TimestampProof?[n];
+        TimestampProof? original = null, renewed = null, latest = null;
+        for (var i = 0; i < n; i++)
         {
-            report.Records.Add(new CoreResult("Unsigned", binding == "detached" ? "No detached signature supplied" : "No embedded signature found"));
-            return report;
-        }
-        List<byte[]> lines;
-        try { lines = SplitSidecar(sidecar); }
-        catch (SdppFormatException ex)
-        {
-            report.Records.Add(new CoreResult("Invalid", ex.Message));
-            return report;
-        }
-        var answers = new Dictionary<string, object>();
-        var confirmations = new Dictionary<string, object>();
-        foreach (var line in lines)
-        {
-            CoreRecord record;
-            try { record = Parse(Encoding.ASCII.GetString(line)); }
-            catch (SdppFormatException ex) { report.Records.Add(new CoreResult("Invalid", ex.Message)); continue; }
-            catch (SdppUnsupportedException ex) { report.Records.Add(new CoreResult("Unable to verify", ex.Message)); continue; }
-            if (!B.Eq(digest, record.Digest))
+            byte[] raw, imprint;
+            try { raw = Decode64(tokens[i]); }
+            catch (SdppFormatException) { warnings.Add($"Timestamp {i + 1} is not canonical Base64; ignored"); continue; }
+            raws[i] = raw;
+            try { imprint = Timestamps.Imprint(raw); }
+            catch (SdppException ex) { warnings.Add($"Timestamp {i + 1}: {ex.Message}; ignored"); continue; }
+            var target = record.Signature;
+            var renewal = false;
+            if (!B.Eq(imprint, direct))
             {
-                report.Records.Add(new CoreResult("Invalid", "Content digest mismatch", record.Domain, record.Selector, record.Timestamp));
+                if (i == 0 || raws[i - 1] is null || !B.Eq(imprint, SHA512.HashData(raws[i - 1]!)))
+                {
+                    warnings.Add($"Timestamp {i + 1} covers neither the signature nor the preceding timestamp; ignored");
+                    continue;
+                }
+                if (proofs[i - 1] is null)
+                {
+                    warnings.Add($"Timestamp {i + 1} renews timestamp {i}, which did not pass; ignored");
+                    continue;
+                }
+                target = raws[i - 1]!;
+                renewal = true;
+            }
+            TimestampProof proof;
+            try { proof = validate(raw, target); }
+            catch (SdppException ex) { warnings.Add($"Timestamp {i + 1}: {ex.Message}; ignored"); continue; }
+            if (renewal && When(proof) < When(proofs[i - 1]!))
+            {
+                warnings.Add($"Timestamp {i + 1} renews timestamp {i} but has an earlier time; ignored");
                 continue;
             }
-            if (!StrictVerify(record.PublicKey, record.Signature, Message(record.Unsigned, binding)))
+            proofs[i] = proof;
+            if (renewal)
             {
-                report.Records.Add(new CoreResult("Invalid", "Signature does not match the enclosed key", record.Domain, record.Selector, record.Timestamp));
-                continue;
+                if (renewed is null || When(proof) > When(renewed)) renewed = proof;
             }
-            var evidence = CheckTime(record, validateTimestamp);
-            var name = Owner(record.Domain, record.Selector);
-            try
-            {
-                if (!answers.ContainsKey(name))
-                {
-                    if (report.KeyLookups >= MaxLookups) throw new SdppDiscoveryException("Lookup limit reached");
-                    report.KeyLookups++;
-                    try { answers[name] = resolve(name); }
-                    catch (SdppDiscoveryException ex) { answers[name] = ex; }
-                }
-                var answerObj = answers[name];
-                if (answerObj is SdppDiscoveryException aerr) throw Rethrow(aerr);
-                var answer = (Answer)answerObj;
-                if (answer.State != "secure" && answer.State != "insecure")
-                    throw new SdppDiscoveryException("DNSSEC state is indeterminate; no publisher lookup");
-                var key = KeyFromTxt(answer.Txt);
-                if (!B.Eq(key, record.PublicKey)) throw new SdppDiscoveryException("DNS key disagrees with the enclosed key");
-                if (answer.State == "secure")
-                {
-                    report.Records.Add(new CoreResult("Verified (DNSSEC)", "Enclosed key matches DNSSEC-authenticated TXT",
-                        record.Domain, record.Selector, record.Timestamp, evidence));
-                }
-                else
-                {
-                    if (!confirmations.ContainsKey(name))
-                    {
-                        report.HttpsLookups++;
-                        try { confirmations[name] = confirm(record.Domain, record.Selector); }
-                        catch (SdppDiscoveryException ex) { confirmations[name] = ex; }
-                    }
-                    var pub = confirmations[name];
-                    if (pub is SdppDiscoveryException perr) throw Rethrow(perr);
-                    if (!B.Eq((byte[])pub, key))
-                        throw new SdppDiscoveryException("Publisher HTTPS key disagrees with DNS and the enclosed key");
-                    report.Records.Add(new CoreResult("Verified (DNS + HTTPS)", "Enclosed key matches DNS TXT and publisher HTTPS",
-                        record.Domain, record.Selector, record.Timestamp, evidence));
-                }
-            }
-            catch (SdppDiscoveryException ex)
-            {
-                report.Records.Add(new CoreResult(ex is SdppRevokedException ? "Revoked" : "Unable to verify", ex.Message,
-                    record.Domain, record.Selector, record.Timestamp, evidence));
-            }
+            else if (original is null || When(proof) < When(original)) original = proof;
+            if (latest is null || When(proof) >= When(latest)) latest = proof;
         }
-        return report;
+        return new TimeEvidence(original is null ? "untrusted" : "trusted", n, original?.Time, original?.Authority,
+            renewed?.Time, renewed?.Authority, latest?.NotAfter, warnings);
     }
 
-    private static SdppDiscoveryException Rethrow(SdppDiscoveryException ex) => ex;
-}
+    /// <summary>The cached DNS answer and publisher HTTPS body of one owner name.</summary>
+    private sealed class Lookup
+    {
+        public Answer? Answer;
+        public string? Error;
+        public bool Fetched;
+        public byte[]? Body;
+        public string? FetchError;
+    }
 
-/// <summary>RFC 3986 URI grammar (port of rfc3986_validator, rule "URI").</summary>
-internal static class Rfc3986
-{
-    private const string Ipv6 =
-        @"(?:(?:[0-9A-Fa-f]{1,4}:){6}(?:[0-9A-Fa-f]{1,4}:[0-9A-Fa-f]{1,4}|(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?))" +
-        @"|::(?:[0-9A-Fa-f]{1,4}:){5}(?:[0-9A-Fa-f]{1,4}:[0-9A-Fa-f]{1,4}|(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?))" +
-        @"|(?:[0-9A-Fa-f]{1,4})?::(?:[0-9A-Fa-f]{1,4}:){4}(?:[0-9A-Fa-f]{1,4}:[0-9A-Fa-f]{1,4}|(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?))" +
-        @"|(?:(?:[0-9A-Fa-f]{1,4}:)?[0-9A-Fa-f]{1,4})?::(?:[0-9A-Fa-f]{1,4}:){3}(?:[0-9A-Fa-f]{1,4}:[0-9A-Fa-f]{1,4}|(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?))" +
-        @"|(?:(?:[0-9A-Fa-f]{1,4}:){0,2}[0-9A-Fa-f]{1,4})?::(?:[0-9A-Fa-f]{1,4}:){2}(?:[0-9A-Fa-f]{1,4}:[0-9A-Fa-f]{1,4}|(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?))" +
-        @"|(?:(?:[0-9A-Fa-f]{1,4}:){0,3}[0-9A-Fa-f]{1,4})?::(?:[0-9A-Fa-f]{1,4}:)(?:[0-9A-Fa-f]{1,4}:[0-9A-Fa-f]{1,4}|(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?))" +
-        @"|(?:(?:[0-9A-Fa-f]{1,4}:){0,4}[0-9A-Fa-f]{1,4})?::(?:[0-9A-Fa-f]{1,4}:[0-9A-Fa-f]{1,4}|(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?))" +
-        @"|(?:(?:[0-9A-Fa-f]{1,4}:){0,5}[0-9A-Fa-f]{1,4})?::[0-9A-Fa-f]{1,4}|(?:(?:[0-9A-Fa-f]{1,4}:){0,6}[0-9A-Fa-f]{1,4})?::)";
+    /// <summary>The draft's verification procedure over a framed payload (null: no signature) for content with this SHA-512 digest.</summary>
+    internal sealed class Verifier
+    {
+        public required Func<string, Answer> Resolve { get; init; }
+        public required Func<string, string, byte[]> Confirm { get; init; }
+        public Func<byte[], byte[], TimestampProof>? Validate { get; init; }
 
-    private const string Authority =
-        @"(?:(?:[a-zA-Z0-9_.~\-!$&'()*+,;=:]|%[0-9A-Fa-f]{2})*@)?" +
-        @"(?:\[(?:" + Ipv6 + @"|v[0-9A-Fa-f]+\.[a-zA-Z0-9_.~\-!$&'()*+,;=:]+)\]" +
-        @"|(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)" +
-        @"|(?:[a-zA-Z0-9_.~\-!$&'()*+,;=]|%[0-9A-Fa-f]{2})*)" +
-        @"(?::[0-9]*)?";
+        /// <summary>Accepted algorithm names; null accepts every supported algorithm.</summary>
+        public IReadOnlySet<string>? Allowed { get; init; }
 
-    private const string Pchar = @"(?:[a-zA-Z0-9_.~\-!$&'()*+,;=:@]|%[0-9A-Fa-f]{2})";
-    private const string Query = @"(?:[a-zA-Z0-9_.~\-!$&'()*+,;=:@/?]|%[0-9A-Fa-f]{2})*";
+        // Resolver and publisher failures (including test hooks that throw) are lookup errors, never exceptions of verify.
+        private static bool HookFailure(Exception ex) => ex is not (OutOfMemoryException or StackOverflowException or AccessViolationException);
 
-    private static readonly Regex Uri = new(
-        @"\A[a-zA-Z][a-zA-Z0-9+.-]*:" +
-        @"(?://" + Authority + @"(?:/" + Pchar + @"*)*" +
-        @"|/(?:" + Pchar + @"+(?:/" + Pchar + @"*)*)?" +
-        @"|" + Pchar + @"+(?:/" + Pchar + @"*)*" +
-        @"|)" +
-        @"(?:\?" + Query + @")?" +
-        @"(?:\#" + Query + @")?\n?\z",
-        RegexOptions.CultureInvariant);
+        private int _keyLookups;
+        private int _httpsLookups;
 
-    public static bool IsUri(string s) => Uri.IsMatch(s);
+        public Report Run(byte[] digest, byte[]? payload, string binding)
+        {
+            var results = new List<Result>();
+            if (payload is null)
+            {
+                results.Add(new Result(Unsigned, binding == Detached ? "No detached signature supplied" : "No embedded signature found"));
+                return new Report(binding, results, 0, 0);
+            }
+            List<byte[]> lines;
+            try { lines = SplitSidecar(payload); }
+            catch (SdppFormatException ex)
+            {
+                results.Add(new Result(Invalid, ex.Message));
+                return new Report(binding, results, 0, 0);
+            }
+            var lookups = new Dictionary<string, Lookup>(StringComparer.Ordinal);
+            foreach (var line in lines) results.Add(Check(Encoding.ASCII.GetString(line), digest, binding, lookups));
+            return new Report(binding, results, _keyLookups, _httpsLookups);
+        }
+
+        private Result Check(string line, byte[] digest, string binding, Dictionary<string, Lookup> lookups)
+        {
+            Record record;
+            try { record = ParseAny(line); }
+            catch (SdppUnsupportedException ex) { return new Result(UnableToVerify, ex.Message); }
+            catch (SdppFormatException ex) { return new Result(Invalid, ex.Message); }
+            Result Done(string status, string reason, TimeEvidence? evidence) =>
+                new(status, reason, record.Domain, record.Selector, record.Algorithm, record.Time, evidence);
+            if (Alg.ByName(record.Algorithm) is null)
+                return Done(UnableToVerify, UnsupportedAlgorithm(record.Algorithm).Message, null);
+            if (Allowed is not null && !Allowed.Contains(record.Algorithm))
+                return Done(UnableToVerify, $"Algorithm {record.Algorithm} is refused by local policy", null);
+            if (!B.Eq(digest, record.Digest)) return Done(Invalid, "Content digest mismatch", null);
+            if (!SignatureValid(record, binding)) return Done(Invalid, "Signature does not match the enclosed key", null);
+            var evidence = CheckTime(record, Validate);
+            var name = Owner(record.Domain, record.Selector);
+            if (!lookups.TryGetValue(name, out var lookup))
+            {
+                if (lookups.Count >= MaxLookups)
+                    return Done(UnableToVerify, "Lookup limit reached (16 owner names per file)", evidence);
+                lookup = new Lookup();
+                lookups[name] = lookup;
+                _keyLookups++;
+                try { lookup.Answer = Resolve(name) ?? throw new SdppDiscoveryException("no answer"); }
+                catch (Exception ex) when (HookFailure(ex)) { lookup.Error = ex.Message; }
+            }
+            var (status, reason) = Authorize(record, lookup);
+            return Done(status, reason, evidence);
+        }
+
+        /// <summary>The key-record outcomes of the draft's section "Discovery failures and fallback".</summary>
+        private (string Status, string Reason) Authorize(Record record, Lookup lookup)
+        {
+            if (lookup.Error is not null) return (UnableToVerify, "DNS lookup failed: " + lookup.Error);
+            var answer = lookup.Answer!;
+            var secure = answer.State == "secure";
+            if (!secure && answer.State != "insecure") return (UnableToVerify, "DNSSEC state is indeterminate; no publisher lookup");
+            KeyRecord key;
+            try { key = ParseKeyRecord(answer.Txt); }
+            catch (SdppDiscoveryException ex) { return (UnableToVerify, ex.Message); }
+            byte[]? Fetch()
+            {
+                if (!lookup.Fetched)
+                {
+                    lookup.Fetched = true;
+                    _httpsLookups++;
+                    try { lookup.Body = Confirm(record.Domain, record.Selector) ?? throw new SdppDiscoveryException("no body"); }
+                    catch (Exception ex) when (HookFailure(ex)) { lookup.FetchError = ex.Message; }
+                }
+                return lookup.Body;
+            }
+            if (key.Ph is null)
+            {
+                if (secure) return (Revoked, "DNSSEC-authenticated key record revokes this selector (empty ph=)");
+                if (HttpsLineMatches(Fetch(), key.Line))
+                    return (Revoked, "DNS key record and publisher HTTPS revoke this selector (empty ph=)");
+                return (UnableToVerify, "DNS key record revokes this selector, but publisher HTTPS does not confirm it (revocation not confirmed)");
+            }
+            if (key.Algorithm != record.Algorithm)
+                return (UnableToVerify, $"DNS key record algorithm {key.Algorithm} differs from the record's {record.Algorithm}");
+            if (!CryptographicOperations.FixedTimeEquals(key.Ph, SHA512.HashData(record.PublicKey)))
+                return (UnableToVerify, "DNS key fingerprint does not match the enclosed key");
+            if (secure) return (VerifiedDnssec, "Enclosed key matches the DNSSEC-authenticated key record");
+            var body = Fetch();
+            if (body is null) return (UnableToVerify, "Publisher HTTPS key file unavailable: " + lookup.FetchError);
+            if (!HttpsLineMatches(body, key.Line)) return (UnableToVerify, "Publisher HTTPS line differs from the DNS key record");
+            return (VerifiedDnsHttps, "Enclosed key matches the DNS key record and the identical publisher HTTPS line");
+        }
+    }
 }

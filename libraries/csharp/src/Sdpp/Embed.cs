@@ -87,7 +87,9 @@ internal static class Embed
     // --- JPEG -----------------------------------------------------------------------------------
 
     private static readonly byte[] JpegId = B.A("SDPP\0");
-    private static readonly int JpegMaxPayload = 0xFFFF - 2 - JpegId.Length;
+
+    /// <summary>The chunk carried by every APP15 segment except the last: 65535 − 2 − 7 octets (length, <c>SDPP\0</c>, sequence, count).</summary>
+    private const int JpegChunk = 0xFFFF - 2 - 7;
 
     private static List<(int marker, int start, int end)> JpegSegments(byte[] d)
     {
@@ -109,28 +111,62 @@ internal static class Embed
         }
     }
 
-    private static bool IsJpegBlock(byte[] d, (int marker, int start, int end) s) =>
-        s.marker == 0xEF && B.Eq(B.S(d, s.start + 4, s.start + 4 + JpegId.Length), JpegId);
+    private static bool IsAppN(int marker) => marker >= 0xE0 && marker <= 0xEF;
 
+    /// <summary>An APP15 segment whose data starts with <c>SDPP\0</c>.</summary>
+    private static bool IsJpegBlock(byte[] d, (int marker, int start, int end) s) =>
+        s.marker == 0xEF && s.end - s.start - 4 >= JpegId.Length && B.At(d, s.start + 4, JpegId);
+
+    /// <summary>Reassembles the block: adjacent APP15 <c>SDPP\0</c> segments with sequence numbers 1..n and count n, ending the leading APPn run.</summary>
     private static (byte[], byte[]?) JpegSplit(byte[] d)
     {
-        var found = JpegSegments(d).Where(s => IsJpegBlock(d, s)).ToList();
-        if (found.Count == 0) return (d, null);
-        if (found.Count > 1) throw new SdppEmbedException("Multiple SDPP segments in JPEG");
-        var (_, start, end) = found[0];
-        return (B.Cat(d[..start], d[end..]), B.S(d, start + 4 + JpegId.Length, end));
+        var segs = JpegSegments(d);
+        int first = -1, last = -1;
+        for (var i = 0; i < segs.Count; i++)
+        {
+            if (!IsJpegBlock(d, segs[i])) continue;
+            if (first < 0) first = i;
+            last = i;
+        }
+        if (first < 0) return (d, null);
+        var count = last - first + 1;
+        var payload = new MemoryStream();
+        for (var i = 0; i < count; i++)
+        {
+            var s = segs[first + i];
+            if (!IsJpegBlock(d, s)) throw new SdppEmbedException("SDPP segments in JPEG are not adjacent");
+            var body = d[(s.start + 4)..s.end];
+            if (body.Length < JpegId.Length + 3) throw new SdppEmbedException("Truncated SDPP segment in JPEG");
+            if (body[JpegId.Length + 1] != count) throw new SdppEmbedException("SDPP segment count mismatch in JPEG");
+            if (body[JpegId.Length] != i + 1) throw new SdppEmbedException("SDPP segments in JPEG are out of sequence");
+            var chunk = body.AsSpan(JpegId.Length + 2);
+            if (i < count - 1 && chunk.Length != JpegChunk) throw new SdppEmbedException("Short non-final SDPP segment in JPEG");
+            payload.Write(chunk);
+        }
+        if (segs.Take(first).Any(s => !IsAppN(s.marker)) || IsAppN(segs[last + 1].marker))
+            throw new SdppEmbedException("SDPP segments in JPEG are not at the end of the leading APPn segments");
+        return (B.Cat(d[..segs[first].start], d[segs[last].end..]), payload.ToArray());
     }
 
     private static byte[] JpegInsert(byte[] content, byte[] payload)
     {
         var segs = JpegSegments(content);
         if (segs.Any(s => IsJpegBlock(content, s))) throw UC("JPEG already contains an SDPP segment");
-        if (payload.Length > JpegMaxPayload) throw UC($"JPEG SDPP payload is limited to {JpegMaxPayload} bytes");
-        var at = segs.First(s => !(s.marker >= 0xE0 && s.marker <= 0xEF)).start;
-        var seg = B.Cat(new byte[] { 0xff, 0xef }, B.ToBe16(2 + JpegId.Length + payload.Length), JpegId, payload);
-        return B.Cat(content[..at], seg, content[at..]);
+        var n = (payload.Length + JpegChunk - 1) / JpegChunk;
+        if (n is 0 or > 0xFF) throw UC("JPEG SDPP payload must be 1 to 255 segments");
+        var at = segs.First(s => !IsAppN(s.marker)).start;
+        var block = new MemoryStream();
+        for (var i = 0; i < n; i++)
+        {
+            var chunk = payload.AsSpan(i * JpegChunk, Math.Min(JpegChunk, payload.Length - i * JpegChunk));
+            block.Write(new byte[] { 0xff, 0xef });
+            block.Write(B.ToBe16(2 + JpegId.Length + 2 + chunk.Length));
+            block.Write(JpegId);
+            block.Write(new[] { (byte)(i + 1), (byte)n });
+            block.Write(chunk);
+        }
+        return B.Cat(content[..at], block.ToArray(), content[at..]);
     }
-
     // --- WebP -----------------------------------------------------------------------------------
 
     private static readonly byte[] WebpChunk = B.A("SDPP");
@@ -1163,7 +1199,8 @@ internal static class Embed
             return new ExtractedRaw(binding.Name, d, null);
         }
         if (payload is null) return new ExtractedRaw(binding.Name, d, null);
-        if (!(payload.Length > 0 && payload.Length <= Core.MaxSidecar)) throw new SdppEmbedException("Embedded SDPP payload size out of range");
+        if (payload.Length == 0) throw new SdppEmbedException("Empty embedded SDPP payload");
+        if (d.Length - content.Length > Core.MaxData) throw new SdppEmbedException("SDPP data exceeds 1048576 octets");
         byte[] canonical;
         try { canonical = binding.Insert(content, payload); }
         catch (SdppUnsupportedContainerException ex)
@@ -1178,18 +1215,28 @@ internal static class Embed
     /// <summary>Re-insert a payload into C with the binding for (data, filename); maps the internal error type.</summary>
     public static byte[] InsertFor(Binding binding, byte[] content, byte[] payload) => binding.Insert(content, payload);
 
-    public static byte[] SignEmbedded(byte[] d, PrivateKey key, string domain, string selector, long timestamp,
-        string? source = null, string? filename = null)
+    /// <summary>The file with its SDPP block replaced by <paramref name="payload"/> (record lines), checked to round-trip exactly.</summary>
+    public static byte[] Rewrite(byte[] d, string? filename, ExtractedRaw found, byte[] payload)
     {
-        var found = Extract(d, filename) ?? throw new SdppUnsupportedContainerException($"Embedding supports {SupportedFormatsText} files");
-        var binding = Detect(d, filename)!;
-        var line = Core.SignLine(System.Security.Cryptography.SHA256.HashData(found.Content), key, domain, selector, timestamp, source, found.Binding);
-        var payload = B.Cat(found.Payload ?? Array.Empty<byte>(), line, LF);
         Core.SplitSidecar(payload);
+        var binding = Detect(d, filename);
+        if (binding is null || binding.Name != found.Binding)
+            throw new SdppUnsupportedContainerException("Cannot rewrite the SDPP block of this file");
         var signed = InsertFor(binding, found.Content, payload);
+        if (signed.Length - found.Content.Length > Core.MaxData)
+            throw new SdppUnsupportedContainerException($"The SDPP data would exceed {Core.MaxData} octets");
         var check = Extract(signed, filename);
         if (check is null || !B.Eq(check.Content, found.Content) || !B.Eq(check.Payload, payload))
             throw new SdppEmbedException("Embedded signature did not round-trip");
         return signed;
+    }
+
+    public static byte[] SignEmbedded(byte[] d, PrivateKey key, string domain, string selector, long timestamp,
+        string? source = null, string? filename = null, bool deterministic = false)
+    {
+        var found = Extract(d, filename) ?? throw new SdppUnsupportedContainerException($"Embedding supports {SupportedFormatsText} files");
+        var digest = System.Security.Cryptography.SHA512.HashData(found.Content);
+        var line = Core.SignLine(digest, key, domain, selector, timestamp, source, found.Binding, deterministic);
+        return Rewrite(d, filename, found, B.Cat(found.Payload ?? Array.Empty<byte>(), line, LF));
     }
 }

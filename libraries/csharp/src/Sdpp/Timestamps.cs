@@ -8,12 +8,23 @@ using System.Text.RegularExpressions;
 
 namespace Sdpp;
 
-/// <summary>Offline RFC 3161 operations (port of sdpp/timestamps.py). Only caller-supplied TSA roots confer trust.</summary>
+/// <summary>
+/// Offline RFC 3161 operations with SHA-512 imprints (port of sdpp/timestamps.py). Only caller-supplied TSA roots confer
+/// trust. Tokens signed with ML-DSA (RFC 9882) are recognized and reported as an unsupported token algorithm.
+/// </summary>
 internal static class Timestamps
 {
     private const string SignedDataOid = "1.2.840.113549.1.7.2";
     private const string TstInfoOid = "1.2.840.113549.1.9.16.1.4";
     private const string Sha256Oid = "2.16.840.1.101.3.4.2.1";
+    private const string Sha512Oid = "2.16.840.1.101.3.4.2.3";
+    public const string UnsupportedTokenAlgorithm = "unsupported token algorithm";
+
+    // id-ml-dsa-44, id-ml-dsa-65 and id-ml-dsa-87 (RFC 9882 signer algorithms).
+    private static readonly HashSet<string> MlDsaAlgorithms = new()
+    {
+        "2.16.840.1.101.3.4.3.17", "2.16.840.1.101.3.4.3.18", "2.16.840.1.101.3.4.3.19",
+    };
     private const string ContentTypeAttr = "1.2.840.113549.1.9.3";
     private const string MessageDigestAttr = "1.2.840.113549.1.9.4";
     private const string EssV1 = "1.2.840.113549.1.9.16.2.12";
@@ -27,17 +38,17 @@ internal static class Timestamps
         ["2.16.840.1.101.3.4.2.3"] = HashAlgorithmName.SHA512,
     };
 
-    // CMS signer and certificate signature algorithms built on SHA-2 (or hash-agnostic RSA/PSS/EdDSA identifiers).
+    // CMS signer and certificate signature algorithms built on SHA-2 (or hash-agnostic RSA/PSS identifiers).
     private static readonly HashSet<string> SignerAlgorithms = new()
     {
         "1.2.840.113549.1.1.1", "1.2.840.113549.1.1.10", "1.2.840.113549.1.1.11", "1.2.840.113549.1.1.12",
         "1.2.840.113549.1.1.13", "1.2.840.10045.2.1", "1.2.840.10045.4.3.2", "1.2.840.10045.4.3.3",
-        "1.2.840.10045.4.3.4", "1.3.101.112",
+        "1.2.840.10045.4.3.4",
     };
     private static readonly HashSet<string> CertSignatureAlgorithms = new()
     {
         "1.2.840.113549.1.1.10", "1.2.840.113549.1.1.11", "1.2.840.113549.1.1.12", "1.2.840.113549.1.1.13",
-        "1.2.840.10045.4.3.2", "1.2.840.10045.4.3.3", "1.2.840.10045.4.3.4", "1.3.101.112",
+        "1.2.840.10045.4.3.2", "1.2.840.10045.4.3.3", "1.2.840.10045.4.3.4",
     };
 
     private static readonly Regex CertPattern = new(
@@ -48,7 +59,7 @@ internal static class Timestamps
         var roots = new List<X509Certificate2>();
         foreach (Match m in CertPattern.Matches(pem))
         {
-            try { roots.Add(new X509Certificate2(Convert.FromBase64String(Regex.Replace(m.Groups[1].Value, @"\s", "")))); }
+            try { roots.Add(X509CertificateLoader.LoadCertificate(Convert.FromBase64String(Regex.Replace(m.Groups[1].Value, @"\s", "")))); }
             catch (Exception ex) when (ex is FormatException or CryptographicException)
             {
                 throw new SdppException($"Invalid PEM certificate: {ex.Message}", ex);
@@ -59,9 +70,13 @@ internal static class Timestamps
         return new TsaRoots(roots);
     }
 
-    public static byte[] Request(byte[] signature)
+    /// <summary>
+    /// A DER TimeStampReq v1 over SHA-512(<paramref name="target"/>): the decoded signature (direct token) or the decoded
+    /// preceding token (renewal); 128-bit random nonce, certReq true.
+    /// </summary>
+    public static byte[] Request(byte[] target)
     {
-        if (signature.Length != 64) throw new SdppException("Expected a decoded Ed25519 signature");
+        if (target is null || target.Length == 0) throw new SdppException("Nothing to timestamp");
         var nonce = new BigInteger(RandomNumberGenerator.GetBytes(16), isUnsigned: true, isBigEndian: true);
         var w = new AsnWriter(AsnEncodingRules.DER);
         using (w.PushSequence())
@@ -71,15 +86,48 @@ internal static class Timestamps
             {
                 using (w.PushSequence())
                 {
-                    w.WriteObjectIdentifier(Sha256Oid);
+                    w.WriteObjectIdentifier(Sha512Oid);
                     w.WriteNull();
                 }
-                w.WriteOctetString(SHA256.HashData(signature));
+                w.WriteOctetString(SHA512.HashData(target));
             }
             w.WriteInteger(nonce);
             w.WriteBoolean(true);
         }
         return w.Encode();
+    }
+
+    /// <summary>The SHA-512 hashed message of a request's message imprint.</summary>
+    public static byte[] RequestImprint(byte[] request)
+    {
+        try
+        {
+            var top = new AsnReader(request, AsnEncodingRules.BER);
+            var req = top.ReadSequence();
+            top.ThrowIfNotEmpty();
+            req.ReadInteger();
+            var mi = req.ReadSequence();
+            var alg = mi.ReadSequence().ReadObjectIdentifier();
+            var hashed = mi.ReadOctetString();
+            if (alg != Sha512Oid) throw new SdppEvidenceException("Timestamp request does not use a SHA-512 imprint");
+            return hashed;
+        }
+        catch (Exception ex) when (ex is AsnContentException or ArgumentException or InvalidOperationException)
+        {
+            throw new SdppEvidenceException($"Invalid timestamp request: {ex.Message}", ex);
+        }
+    }
+
+    /// <summary>The SHA-512 hashed message of a token's TSTInfo message imprint (no validation).</summary>
+    public static byte[] Imprint(byte[] token)
+    {
+        try { return Info(token).Info.Hashed; }
+        catch (SdppEvidenceException) { throw; }
+        catch (Exception ex) when (ex is AsnContentException or FormatException or ArgumentException or InvalidOperationException
+                                       or OverflowException)
+        {
+            throw new SdppEvidenceException($"Unusable RFC 3161 evidence: {ex.Message}", ex);
+        }
     }
 
     internal sealed class TstInfo
@@ -179,8 +227,8 @@ internal static class Timestamps
             }
         }
         s.ThrowIfNotEmpty();
-        if (version != 1 || hashOid != Sha256Oid)
-            throw new SdppEvidenceException("Expected version 1 TSTInfo with a SHA-256 imprint");
+        if (version != 1 || hashOid != Sha512Oid)
+            throw new SdppEvidenceException("Expected version 1 TSTInfo with a SHA-512 imprint");
         if (critical) throw new SdppEvidenceException("Unsupported critical TSTInfo extension");
         return new TstInfo { Policy = policy, Hashed = hashed, Nonce = nonce, GenTime = genTime, Tsa = tsa };
     }
@@ -319,23 +367,26 @@ internal static class Timestamps
         return r.ReadSequence().ReadObjectIdentifier();
     }
 
+    /// <summary>Validates one token whose imprint must be SHA-512(target) against the roots.</summary>
     public static Func<byte[], byte[], TimestampProof> Validator(TsaRoots roots)
     {
         if (roots.Certificates.Count == 0) throw new SdppException("No TSA trust anchor supplied");
-        return (raw, signature) => Validate(raw, signature, roots.Certificates);
+        return (raw, target) => Validate(raw, target, roots.Certificates);
     }
 
-    private static TimestampProof Validate(byte[] raw, byte[] signature, IReadOnlyList<X509Certificate2> roots)
+    private static TimestampProof Validate(byte[] raw, byte[] target, IReadOnlyList<X509Certificate2> roots)
     {
         try
         {
-            if (!(raw.Length > 0 && raw.Length <= Core.MaxRecord) || signature.Length != 64)
-                throw new SdppEvidenceException("Unexpected token or signature size");
+            if (raw is null || target is null || !(raw.Length > 0 && raw.Length <= Core.MaxLine) || target.Length == 0)
+                throw new SdppEvidenceException("Unexpected token or target size");
             var (signers, info) = Info(raw);
-            var imprint = SHA256.HashData(signature);
-            if (!B.Eq(info.Hashed, imprint)) throw new SdppEvidenceException("Timestamp imprint does not match the SDPP signature");
+            var imprint = SHA512.HashData(target);
+            if (!B.Eq(info.Hashed, imprint))
+                throw new SdppEvidenceException("Timestamp imprint does not match the SDPP signature or preceding token");
             if (signers.Count != 1) throw new FormatException("signer_infos should contain exactly one entry");
             var signer = ParseSigner(signers[0]);
+            if (MlDsaAlgorithms.Contains(signer.SignatureAlgorithm)) throw new SdppEvidenceException(UnsupportedTokenAlgorithm);
             var ess = signer.Attributes.Where(a => a.Oid is EssV1 or EssV2).ToList();
             if (ess.Count == 0 || ess.Select(a => a.Oid).Distinct().Count() != ess.Count)
                 throw new SdppEvidenceException("Missing or repeated signing-certificate attribute");
@@ -394,7 +445,8 @@ internal static class Timestamps
                 if (ids.Count == 0 || !MatchesId(ids[0], leaf) || ids.Skip(1).Any(id => !path.Any(c => MatchesId(id, c))))
                     throw new SdppEvidenceException("Signing-certificate identifier does not match TSA path");
             }
-            return new TimestampProof(moment.ToUnixTimeSeconds(), HumanFriendly(leaf.SubjectName.RawData));
+            var notAfter = path.Min(c => new DateTimeOffset(c.NotAfter.ToUniversalTime()).ToUnixTimeSeconds());
+            return new TimestampProof(moment.ToUnixTimeSeconds(), HumanFriendly(leaf.SubjectName.RawData), notAfter) { GenTime = moment };
         }
         catch (SdppEvidenceException) { throw; }
         catch (Exception ex) when (ex is AsnContentException or CryptographicException or FormatException or ArgumentException
@@ -492,7 +544,8 @@ internal static class Timestamps
     private static string Humanize(object value) =>
         value is List<object> list ? string.Join(", ", list.Select(Humanize).Reverse()) : (string)value;
 
-    public static byte[] ResponseToken(byte[] response, byte[] query, byte[] signature)
+    /// <summary>Checks a TimeStampResp against its request and the covered target bytes and returns the token.</summary>
+    public static byte[] ResponseToken(byte[] response, byte[] query, byte[] target)
     {
         try
         {
@@ -521,12 +574,12 @@ internal static class Timestamps
             var token = resp.ReadEncodedValue().ToArray();
             resp.ThrowIfNotEmpty();
             var (_, info) = Info(token);
-            if (reqVersion != 1 || !certReq || reqNonce is null || reqNonce != info.Nonce || reqAlg != Sha256Oid
-                || !B.Eq(reqHash, SHA256.HashData(signature)) || (reqPolicy is not null && reqPolicy != info.Policy))
+            if (reqVersion != 1 || !certReq || reqNonce is null || reqNonce != info.Nonce || reqAlg != Sha512Oid
+                || !B.Eq(reqHash, SHA512.HashData(target)) || (reqPolicy is not null && reqPolicy != info.Policy))
                 throw new SdppEvidenceException("Timestamp request, response nonce, policy or selected signature does not match");
             return token;
         }
-        catch (Exception ex) when (ex is SdppEvidenceException or AsnContentException or FormatException or ArgumentException
+        catch (Exception ex) when (ex is AsnContentException or FormatException or ArgumentException
                                        or InvalidOperationException or OverflowException)
         {
             throw new SdppEvidenceException($"Invalid timestamp exchange: {ex.Message}", ex);

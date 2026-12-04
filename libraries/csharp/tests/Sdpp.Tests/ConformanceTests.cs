@@ -4,268 +4,428 @@ using System.Text.Json;
 
 namespace Sdpp.Tests;
 
-public class KeyTests
+/// <summary>API.md "Conformance" 1: <c>sdpp-test-vectors-00.json</c> (vectors, key files, version envelopes).</summary>
+public class VectorConformance
 {
-    [Fact]
-    public void KeyFormatsAndDnsHelpers()
+    [SkippableFact]
+    public void ReferenceVectors()
     {
-        var p = Fx.P;
-        var pub = Sdpp.PublicKey(Fx.Key);
-        Assert.Equal(p.GetProperty("public_key_base64").GetString(), Convert.ToBase64String(pub));
-        Assert.Equal(p.GetProperty("dns_owner").GetString(), Sdpp.DnsName("example.org", "key1") + ".");
-        Assert.Equal(p.GetProperty("dns_txt").GetString(), Sdpp.DnsTxtRecord(pub));
-        Assert.Equal("v=SDPP1; k=ed25519; p=", Sdpp.RevocationTxtRecord());
-        Assert.Equal(p.GetProperty("https_url").GetString(), Sdpp.HttpsKeyUrl("example.org", "key1"));
-        Assert.Equal(p.GetProperty("https_body").GetString(), Sdpp.HttpsKeyFile(pub));
-        foreach (var (d, s) in new[] { ("example", "key1"), ("Example.org", "key1"), ("example.123", "k"), ("example.org", "_k") })
-            Assert.ThrowsAny<SdppFormatException>(() => Sdpp.DnsName(d, s));
+        var vectors = Fx.Vectors.GetProperty("vectors").EnumerateArray().ToList();
+        Assert.Contains(vectors, v => v.S("id") == "mldsa87-detached");
+        Assert.Equal(new[] { "mldsa65", "mldsa87" }, vectors.Select(v => v.S("algorithm")).Distinct().OrderBy(a => a, StringComparer.Ordinal));
+        foreach (var v in vectors)
+        {
+            var id = v.S("id");
+            var alg = v.S("algorithm");
+            var seed = Convert.FromHexString(v.S("seed_hex"));
+            var pub = Convert.FromBase64String(v.S("public_key_base64"));
+            var fromPem = Sdpp.LoadPrivateKey(v.S("private_key_pem"));
+            Assert.Equal(pub, new PrivateKey(alg, seed).PublicKey);
+            Assert.Equal(pub, Sdpp.PublicKey(fromPem));
+            Assert.Equal(seed, fromPem.Seed);
+            Assert.Equal(alg, Sdpp.KeyAlgorithm(fromPem));
+            Assert.Equal(alg, Sdpp.KeyAlgorithm(pub));
+            Assert.Equal(v.S("private_key_pem"), Sdpp.ExportPrivateKey(fromPem));
+            Assert.Equal(v.S("key_fingerprint_base64"), Sdpp.KeyFingerprint(pub));
 
-        var plain = Sdpp.ExportPrivateKey(Fx.Key);
-        Assert.StartsWith("-----BEGIN PRIVATE KEY-----", plain);
-        Assert.Equal(pub, Sdpp.PublicKey(Sdpp.LoadPrivateKey(plain)));
-        var locked = Sdpp.ExportPrivateKey(Fx.Key, "correct horse");
-        Assert.StartsWith("-----BEGIN ENCRYPTED PRIVATE KEY-----", locked);
-        Assert.Equal(pub, Sdpp.PublicKey(Sdpp.LoadPrivateKey(Encoding.ASCII.GetBytes(locked), "correct horse")));
-        foreach (var pw in new[] { null, "wrong" })
-            Assert.ThrowsAny<SdppException>(() => Sdpp.LoadPrivateKey(locked, pw));
+            var (domain, selector) = (v.S("domain"), v.S("selector"));
+            Assert.Equal(v.S("dns_owner"), Sdpp.DnsName(domain, selector));
+            Assert.Equal(v.S("dns_txt"), Sdpp.DnsTxtRecord(pub));
+            Assert.Equal(v.S("https_url"), Sdpp.HttpsKeyUrl(domain, selector));
+            Assert.Equal(v.S("https_body"), Sdpp.HttpsKeyFile(pub));
+            Assert.Equal(v.S("pub_url"), Sdpp.PublicKeyUrl(domain, selector));
+            Assert.Equal(v.S("pub_body"), Sdpp.PublicKeyFile(pub));
 
-        // .NET's own PKCS#8 reader accepts what we write (PBES2/PBKDF2-SHA256/AES-256-CBC).
-        var der = Convert.FromBase64String(string.Concat(locked.Split('\n').Where(l => !l.StartsWith("-----"))));
-        var info = System.Security.Cryptography.Pkcs.Pkcs8PrivateKeyInfo.DecryptAndDecode("correct horse".AsSpan(), der, out _);
-        Assert.Equal("1.3.101.112", info.AlgorithmId.Value);
+            var content = Convert.FromHexString(v.S("content_hex"));
+            Assert.Equal(v.S("content_hash_base64"), Convert.ToBase64String(SHA512.HashData(content)));
+            var line = v.S("record");
+            var record = Sdpp.ParseRecord(line);
+            var binding = v.S("binding");
+            var input = Encoding.ASCII.GetBytes("SDPP1\0" + binding + "\0" + record.Unsigned);
+            Assert.Equal(v.S("signing_input_hex"), Convert.ToHexString(input).ToLowerInvariant());
+            Assert.Equal(Convert.FromBase64String(v.S("signature_base64")), record.Signature);
+            Assert.Equal((alg, domain, selector, v.L("time"), v.Str("source")),
+                (record.Algorithm, record.Domain, record.Selector, record.Time, record.Source));
+            Assert.Equal(pub, record.PublicKey);
+            Assert.Equal(SHA512.HashData(content), record.Digest);
+            Assert.Empty(record.TimestampTokens);
 
-        using var ec = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        Assert.ThrowsAny<SdppException>(() => Sdpp.LoadPrivateKey(ec.ExportPkcs8PrivateKeyPem()));
-        Assert.Equal(32, Sdpp.PublicKey(Sdpp.GenerateKey()).Length);
+            // Pure ML-DSA with an empty context over I = "SDPP1" 0x00 binding 0x00 R.
+            using (var mldsa = MLDsa.ImportMLDsaPublicKey(alg == "mldsa87" ? MLDsaAlgorithm.MLDsa87 : MLDsaAlgorithm.MLDsa65, pub))
+                Assert.True(mldsa.VerifyData(input, record.Signature), id);
+            if (binding != "detached") continue;
+            var offline = Sdpp.VerifyOffline(content, Fx.Line(line)).Single();
+            Assert.True(offline.Valid, $"{id}: {offline.Reason}");
+            Assert.Equal((domain, selector, (long?)v.L("time"), alg), (offline.Domain, offline.Selector, offline.Time, offline.Algorithm));
+
+            // .NET signs hedged only: the record matches up to b=, and the new signature verifies.
+            var signed = Sdpp.SignDetached(content, domain, selector, fromPem, v.Str("source"), v.L("time"));
+            var mine = Sdpp.ParseSidecar(signed).Single();
+            Assert.Equal(record.Unsigned, Sdpp.ParseRecord(mine).Unsigned);
+            Assert.Equal(line.Length, mine.Length);
+            Assert.True(Sdpp.VerifyOffline(content, signed).Single().Valid, id);
+            Assert.Throws<SdppUnsupportedException>(() =>
+                Sdpp.SignDetached(content, domain, selector, fromPem, v.Str("source"), v.L("time"), deterministic: true));
+        }
     }
-}
 
-public class VectorTests
-{
-    [Fact]
-    public void PositiveVectorAndStrictEd25519()
+    [SkippableFact]
+    public void KeyFiles()
     {
-        var p = Fx.P;
-        Assert.Equal(Fx.Sidecar, Sdpp.SignDetached(Fx.Content, "example.org", "key1", Fx.Key, time: Fx.T));
-        var record = Sdpp.ParseRecord(p.GetProperty("record").GetString()!);
-        Assert.Equal(("example.org", "key1", Fx.T, (string?)null, 0),
-            (record.Domain, record.Selector, record.Time, record.Source, record.TimestampTokens.Count));
-        Assert.Equal(p.GetProperty("signature_base64").GetString(), Convert.ToBase64String(record.Signature));
-        var prefix = Convert.ToHexString(Encoding.ASCII.GetBytes("SDPP1\0detached\0")).ToLowerInvariant();
-        Assert.Equal(p.GetProperty("signature_input_hex").GetString()![prefix.Length..],
-            Convert.ToHexString(Encoding.UTF8.GetBytes(record.Unsigned)).ToLowerInvariant());
-        Assert.True(Sdpp.VerifyOffline(Fx.Content, Fx.Sidecar)[0].Valid);
-
-        foreach (var t in Fx.Vectors.GetProperty("strict_ed25519_negative_tests").EnumerateArray())
-            Assert.False(Sdpp.StrictVerify(Convert.FromBase64String(t.GetProperty("public_key_base64").GetString()!),
-                Convert.FromBase64String(t.GetProperty("signature_base64").GetString()!),
-                Convert.FromHexString(t.GetProperty("message_hex").GetString()!)), t.GetProperty("id").GetString());
-        foreach (var t in Fx.Load("ed25519-boundaries.json").GetProperty("tests").EnumerateArray())
-            Assert.Equal(t.GetProperty("accept").GetBoolean(), Sdpp.StrictVerify(Convert.FromHexString(t.GetProperty("key").GetString()!),
-                Convert.FromHexString(t.GetProperty("sig").GetString()!), Encoding.UTF8.GetBytes(t.GetProperty("msg").GetString()!)));
+        var files = Fx.Vectors.Items("key_files").ToList();
+        Assert.NotEmpty(files);
+        Assert.Contains(files, k => k.S("expect") == "reject");
+        foreach (var k in files)
+        {
+            var id = k.S("id");
+            var pem = k.S("pem");
+            var passphrase = k.Str("passphrase");
+            if (k.S("expect") == "load")
+            {
+                var key = Sdpp.LoadPrivateKey(pem, passphrase);
+                Assert.True(k.S("algorithm") == key.Algorithm, $"{id}: {key.Algorithm}");
+                Assert.True(k.S("seed_hex") == Convert.ToHexString(key.Seed).ToLowerInvariant(), id);
+                Assert.Equal(key.Seed, Sdpp.LoadPrivateKey(Encoding.ASCII.GetBytes(pem), passphrase).Seed);
+            }
+            else
+            {
+                var ex = Xunit.Record.Exception(() => Sdpp.LoadPrivateKey(pem, passphrase));
+                Assert.True(ex is SdppFormatException, $"{id}: expected SdppFormatException, got {ex?.GetType().Name ?? "a key"}: {ex?.Message}");
+            }
+        }
     }
 
-    [Fact]
+    [SkippableFact]
     public void VersionEnvelopes()
     {
-        foreach (var c in Fx.Vectors.GetProperty("version_envelopes").EnumerateArray())
+        var cases = Fx.Vectors.Items("version_envelopes").ToList();
+        Assert.NotEmpty(cases);
+        foreach (var c in cases)
         {
-            var line = c.GetProperty("record").GetString()!;
-            var expected = c.GetProperty("expected").GetString()!;
-            var ex = Assert.ThrowsAny<SdppException>(() => Sdpp.ParseRecord(line));
-            if (expected == "Unable to verify") Assert.IsType<SdppUnsupportedException>(ex);
-            else Assert.IsAssignableFrom<SdppFormatException>(ex);
-            var report = Sdpp.Verify(Fx.Content, Encoding.UTF8.GetBytes(line + "\n"), lookupTxt: Fx.NoNetwork, fetchHttpsKey: Fx.NoNetwork);
-            Assert.Equal(expected, report.Records[0].Status);
-        }
-    }
-
-    private static Result Status(byte[] content, byte[]? sidecar, Func<string, Answer>? resolve = null, TsaRoots? roots = null, string? filename = null) =>
-        Sdpp.Verify(content, sidecar, filename, tsaRoots: roots, lookupTxt: resolve ?? Fx.SecureLookup, fetchHttpsKey: Fx.NoNetwork).Records[0];
-
-    [Fact]
-    public void ProtocolNegativeCases()
-    {
-        Assert.Equal("Invalid", Status(Fx.Content.Concat("x"u8.ToArray()).ToArray(), Fx.Sidecar, Fx.NoNetwork).Status);
-        var moved = Fx.Replace(Fx.Sidecar, "t=1795284000", "t=1795284001");
-        Assert.Equal("Signature does not match the enclosed key", Status(Fx.Content, moved, Fx.NoNetwork).Reason);
-        var noncanonical = Fx.Replace(Fx.Sidecar, "p=A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=", "p=A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbh=");
-        Assert.Equal("Invalid", Status(Fx.Content, noncanonical, Fx.NoNetwork).Status);
-        Assert.Equal("Unable to verify", Status(Fx.Content, Fx.Sidecar, _ => new Answer(Array.Empty<string>(), "secure")).Status);
-        Assert.Equal("Revoked", Status(Fx.Content, Fx.Sidecar, _ => new Answer(new[] { Sdpp.RevocationTxtRecord() }, "insecure")).Status);
-
-        var stamped = Encoding.ASCII.GetBytes(Fx.P.GetProperty("record").GetString() + "; tst=" + Fx.Stamp.GetProperty("token_base64").GetString() + "\n");
-        var result = Status(Fx.Content, stamped, roots: "public");
-        Assert.Equal(("Verified (DNSSEC)", "untrusted"), (result.Status, result.TimeEvidence!.Status));
-        Assert.Equal("Unsigned", Sdpp.Verify(Fx.Content).Records[0].Status);
-        Assert.False(Sdpp.IsVerified(Sdpp.Verify(Fx.Content)));
-
-        var pdf = Fx.Case("pdf");
-        var unsigned = Fx.Unsigned("pdf");
-        var detached = Encoding.ASCII.GetString(Sdpp.SignDetached(unsigned, "example.org", "key1", Fx.Key, time: Fx.T)).TrimEnd('\n');
-        var forged = Fx.Replace(Fx.Signed("pdf"), pdf.GetProperty("record").GetString()!, detached);
-        Assert.NotEqual(Fx.Signed("pdf"), forged);
-        Assert.Equal("Signature does not match the enclosed key", Status(forged, null, Fx.NoNetwork).Reason);
-
-        var broken = Fx.Signed("html").Concat("<p>after</p>\n"u8.ToArray()).ToArray();
-        Assert.Equal("Invalid", Status(broken, null, Fx.NoNetwork, filename: "page.html").Status);
-    }
-
-    [Fact]
-    public void DnsAssuranceCases()
-    {
-        var other = Sdpp.PublicKey(Sdpp.LoadPrivateKey(Enumerable.Repeat((byte)1, 32).ToArray()));
-        foreach (var c in Fx.Load("sdpp-dns-assurance-cases-00.json").GetProperty("cases").EnumerateArray())
-        {
-            string? Get(string k) => c.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
-            var id = Get("id");
-            Answer Resolve(string name)
-            {
-                var state = Get("dnssec_status");
-                if ((c.TryGetProperty("resolver_trusted", out var rt) && rt.ValueKind == JsonValueKind.False)
-                    || Get("transport") == "https-authentication-failed" || state is "bogus" or "resolver-error")
-                    throw new SdppDiscoveryException("Simulated discovery failure");
-                IReadOnlyList<string> txt = Get("key_record") switch
-                {
-                    "different" => new[] { Sdpp.DnsTxtRecord(other) },
-                    "p=" => new[] { Sdpp.RevocationTxtRecord() },
-                    "invalid-base64" => new[] { "v=SDPP1; k=ed25519; p=!" },
-                    "missing" => Array.Empty<string>(),
-                    "two-sdpp-candidates" => Fx.Secure.Txt.Concat(Fx.Secure.Txt).ToArray(),
-                    _ => Fx.Secure.Txt,
-                };
-                return new Answer(txt, state is "secure" or "insecure" ? state : "indeterminate");
-            }
-            byte[] Confirm(string domain, string selector)
-            {
-                var https = Get("https_key");
-                Assert.True(https is not null, $"{id}: unexpected publisher contact");
-                if (https == "unavailable") throw new SdppDiscoveryException("Simulated HTTPS failure");
-                return https == "match" ? Sdpp.PublicKey(Fx.Key) : other;
-            }
-            var mismatch = Get("digest") == "mismatch";
-            var content = mismatch ? Fx.Content.Concat("!"u8.ToArray()).ToArray() : Fx.Content;
-            var report = Sdpp.Verify(content, Fx.Sidecar, lookupTxt: Resolve, fetchHttpsKey: Confirm);
-            Assert.True(Get("expect")!.Split(';')[0] == report.Records[0].Status, $"{id}: got {report.Records[0].Status} ({report.Records[0].Reason})");
-            if (mismatch) Assert.Equal(0, report.KeyLookups);
+            var line = c.S("record");
+            var expect = c.S("expect");
+            var net = Net.Secure();
+            var report = net.Verify(Fx.Content, Fx.Line(line));
+            var result = report.Records.Single();
+            Assert.True(expect == result.Status, $"{line}: {result.Status} ({result.Reason})");
+            Assert.Null(result.Algorithm);
+            Assert.Empty(net.Names);
+            var ex = Xunit.Record.Exception(() => Sdpp.ParseRecord(line));
+            Assert.True(expect == Sdpp.UnableToVerify ? ex is SdppUnsupportedVersionException : ex is SdppFormatException,
+                $"{line}: {ex?.GetType().Name}");
         }
     }
 }
 
-public class TimestampTests
+/// <summary>API.md "Conformance" 2: <c>sdpp-negative-vectors-00.json</c>.</summary>
+public class NegativeConformance
 {
-    [Fact]
-    public void PublishedTimestampExample()
+    internal static byte[]? Sidecar(JsonElement c)
     {
-        var token = Convert.FromBase64String(Fx.Stamp.GetProperty("token_base64").GetString()!);
-        var signature = Convert.FromBase64String(Fx.P.GetProperty("signature_base64").GetString()!);
-        var rootPem = Fx.Stamp.GetProperty("tsa_root_pem").GetString()!;
-        var proof = Sdpp.VerifyTimestamp(token, signature, rootPem);
-        Assert.Equal(Fx.Stamp.GetProperty("trusted_time").GetInt64(), proof.Time);
-        Assert.Contains("SDPP TEST ONLY", proof.Authority);
-        Assert.Throws<SdppEvidenceException>(() => Sdpp.VerifyTimestamp(token, signature, "public"));
-        Assert.ThrowsAny<SdppException>(() => Sdpp.LoadTsaRoots(Array.Empty<byte>()));
-        var badSig = (byte[])signature.Clone();
-        badSig[0] ^= 1;
-        Assert.Throws<SdppEvidenceException>(() => Sdpp.VerifyTimestamp(token, badSig, rootPem));
-
-        var stamped = Encoding.ASCII.GetBytes(Fx.P.GetProperty("record").GetString() + "; tst=" + Fx.Stamp.GetProperty("token_base64").GetString() + "\n");
-        var report = Sdpp.Verify(Fx.Content, stamped, tsaRoots: Encoding.ASCII.GetBytes(rootPem), lookupTxt: Fx.SecureLookup);
-        var ev = report.Records[0].TimeEvidence!;
-        Assert.Equal(("trusted", (long?)Fx.Stamp.GetProperty("trusted_time").GetInt64()), (ev.Status, ev.TrustedTime));
-        Assert.Equal(new[] { Fx.Stamp.GetProperty("token_base64").GetString()! }, Sdpp.ParseRecord(stamped[..^1]).TimestampTokens);
+        if (c.TryGetProperty("generate", out var g))
+        {
+            var line = g.S("base_record");
+            var fill = g.GetProperty("tst_fill").GetInt32();
+            if (fill > 0) line += "; tst=" + new string('A', fill);
+            return Encoding.ASCII.GetBytes(string.Concat(Enumerable.Repeat(line + "\n", g.GetProperty("lines").GetInt32())));
+        }
+        return c.Str("sidecar_base64") is { } b64 ? Convert.FromBase64String(b64) : null;
     }
 
-    [Fact]
-    public void RequestRejectsInvalidRecords()
+    [SkippableFact]
+    public void NegativeVectors()
     {
-        Assert.ThrowsAny<SdppException>(() => Sdpp.TimestampRequest(Fx.Replace(Fx.Sidecar, "t=1795284000", "t=1795284001")));
-        var query = Sdpp.TimestampRequest(Fx.Sidecar);
-        Assert.Equal(0x30, query[0]);
-        var imprint = SHA256.HashData(Convert.FromBase64String(Fx.P.GetProperty("signature_base64").GetString()!));
-        Assert.Equal(Fx.Stamp.GetProperty("signature_imprint_sha256").GetString(), Convert.ToHexString(imprint).ToLowerInvariant());
-        Assert.Contains(Convert.ToHexString(imprint), Convert.ToHexString(Sdpp.TimestampRequest(Fx.Sidecar, "last")));
+        var cases = Fx.Require(Fx.NegativeVectors, "cases").GetProperty("cases").EnumerateArray().ToList();
+        Assert.NotEmpty(cases);
+        var failures = new List<string>();
+        foreach (var c in cases)
+        {
+            var id = c.S("id");
+            var content = Convert.FromBase64String(c.S("content_base64"));
+            var algorithms = c.Has("algorithms") ? c.Items("algorithms").Select(a => a.GetString()!).ToArray() : null;
+            var net = Net.FromCase(c);
+            Report report;
+            try { report = net.Verify(content, Sidecar(c), c.Str("filename"), algorithms: algorithms); }
+            catch (Exception ex)
+            {
+                failures.Add($"{id}: threw {ex.GetType().Name}: {ex.Message}");
+                continue;
+            }
+            var expect = c.Items("expect").Select(e => e.GetString()!).ToArray();
+            if (!expect.SequenceEqual(report.Records.Select(r => r.Status)))
+                failures.Add($"{id}: expected [{string.Join(", ", expect)}], got [{string.Join(", ", report.Records.Select(r => $"{r.Status} ({r.Reason})"))}]");
+            var first = report.Records.FirstOrDefault()?.Reason ?? "";
+            if (c.Str("expect_reason_contains") is { } reason && !first.Contains(reason, StringComparison.Ordinal))
+                failures.Add($"{id}: reason '{first}' does not contain '{reason}'");
+            var lookups = c.GetProperty("expect_key_lookups").GetInt32();
+            if (report.KeyLookups != lookups || net.Names.Count != lookups)
+                failures.Add($"{id}: {report.KeyLookups} key lookups reported and {net.Names.Count} made; expected {lookups}");
+        }
+        Assert.True(failures.Count == 0, string.Join("\n", failures));
     }
 }
 
-public class EmbeddedTests
+/// <summary>API.md "Conformance" 3: <c>sdpp-dns-assurance-cases-00.json</c>.</summary>
+public class DnsConformance
 {
-    private static readonly Dictionary<string, Func<byte[], byte[], int>> Flip = new()
+    [SkippableFact]
+    public void AssuranceCases()
     {
-        ["png"] = (u, s) => 40, ["jpeg"] = (u, s) => s.Length - 40, ["webp"] = (u, s) => 24, ["gif"] = (u, s) => 24,
-        ["pdf"] = (u, s) => 200, ["mov"] = (u, s) => u.Length - 40, ["mp4"] = (u, s) => u.Length - 40, ["webm"] = (u, s) => 80,
-        ["mp3"] = (u, s) => 600, ["docx"] = (u, s) => 100, ["xlsx"] = (u, s) => 100, ["pptx"] = (u, s) => 100,
-        ["html"] = (u, s) => 60, ["js"] = (u, s) => 20, ["css"] = (u, s) => 15, ["json"] = (u, s) => 12,
+        var root = Fx.Require(Fx.DnsCases, "cases");
+        var vector = Fx.Vector(root.S("vector"));
+        var owner = root.S("dns_owner");
+        Assert.Equal(vector.S("dns_owner"), owner);
+        var sidecar = Fx.Line(vector.S("record"));
+        var publisher = vector.S("domain") + "/" + vector.S("selector");
+        var failures = new List<string>();
+        foreach (var c in root.GetProperty("cases").EnumerateArray())
+        {
+            var id = c.S("id");
+            var state = c.S("dns_state");
+            var txt = c.Items("dns_txt").Select(t => t.GetString()!).ToArray();
+            var body = c.Str("https_body");
+            var net = new Net
+            {
+                Dns = name => name != owner ? Fx.Empty
+                    : state == "error" ? throw new SdppDiscoveryException("Simulated resolver failure")
+                    : new Answer(txt, state),
+                Https = (_, _) => body is null ? throw new SdppDiscoveryException("Simulated HTTPS failure") : Encoding.UTF8.GetBytes(body),
+            };
+            var content = Convert.FromHexString(c.Str("content_hex") ?? vector.S("content_hex"));
+            var report = net.Verify(content, sidecar);
+            var r = report.Records.Single();
+            if (r.Status != c.S("expect")) failures.Add($"{id}: expected {c.S("expect")}, got {r.Status} ({r.Reason})");
+            if (c.Str("expect_reason_contains") is { } reason && !r.Reason.Contains(reason, StringComparison.Ordinal))
+                failures.Add($"{id}: reason '{r.Reason}' does not contain '{reason}'");
+            var (keys, https) = (c.GetProperty("expect_key_lookups").GetInt32(), c.GetProperty("expect_https_lookups").GetInt32());
+            if (report.KeyLookups != keys || net.Names.Count != keys || report.HttpsLookups != https || net.Fetches.Count != https)
+                failures.Add($"{id}: {report.KeyLookups}/{net.Names.Count} key and {report.HttpsLookups}/{net.Fetches.Count} HTTPS lookups; expected {keys} and {https}");
+            if (net.Names.Any(n => n != owner) || net.Fetches.Any(f => f != publisher))
+                failures.Add($"{id}: looked up {string.Join(", ", net.Names.Concat(net.Fetches))}");
+        }
+        Assert.True(failures.Count == 0, string.Join("\n", failures));
+    }
+
+    [SkippableFact]
+    public void RedirectCases()
+    {
+        var cases = Fx.Require(Fx.DnsCases, "redirect_cases").GetProperty("redirect_cases").EnumerateArray().ToList();
+        Assert.NotEmpty(cases);
+        var failures = new List<string>();
+        foreach (var c in cases)
+        {
+            var allowed = Sdpp.RedirectAllowed(c.S("domain"), c.S("selector"), c.GetProperty("status").GetInt32(), c.Str("location"));
+            if (allowed != (c.S("expect") == "follow"))
+                failures.Add($"{c.S("domain")} {c.GetProperty("status").GetInt32()} {c.Str("location")}: expected {c.S("expect")}");
+        }
+        Assert.True(failures.Count == 0, string.Join("\n", failures));
+    }
+}
+
+/// <summary>API.md "Conformance" 4: <c>sdpp-timestamp-example-00.json</c>.</summary>
+public class TimestampConformance
+{
+    private static long? N(JsonElement e, string name) =>
+        e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt64() : null;
+
+    private static void AssertEvidence(JsonElement expected, TimeEvidence got)
+    {
+        Assert.Equal(expected.S("status"), got.Status);
+        Assert.Equal(expected.GetProperty("tokens").GetInt32(), got.Tokens);
+        Assert.Equal(N(expected, "trusted_time"), got.TrustedTime);
+        Assert.Equal(expected.Str("authority"), got.Authority);
+        Assert.Equal(N(expected, "renewed_time"), got.RenewedTime);
+        Assert.Equal(expected.Str("renewed_authority"), got.RenewedAuthority);
+        Assert.Equal(N(expected, "renew_before"), got.RenewBefore);
+        Assert.Equal(expected.Items("warnings").Count(), got.Warnings.Count);
+    }
+
+    [SkippableFact]
+    public void TimestampExample()
+    {
+        var s = Fx.Stamp;
+        TsaRoots root = s.S("tsa_root_pem");
+        var signature = Convert.FromBase64String(Fx.Ref.S("signature_base64"));
+        var direct = Convert.FromBase64String(s.S("direct_token_base64"));
+        var renewal = Convert.FromBase64String(s.S("renewal_token_base64"));
+        var backdated = Convert.FromBase64String(s.S("backdated_renewal_token_base64"));
+
+        Assert.Equal(s.L("direct_time"), Sdpp.VerifyTimestamp(direct, signature, root).Time);
+        Assert.Equal(s.L("renewal_time"), Sdpp.VerifyTimestamp(renewal, direct, root).Time);
+        Assert.Equal(s.L("backdated_renewal_time"), Sdpp.VerifyTimestamp(backdated, direct, root).Time);
+        Assert.True(s.L("backdated_renewal_time") < s.L("direct_time"));
+        Assert.Throws<SdppEvidenceException>(() => Sdpp.VerifyTimestamp(direct, signature, "public"));
+        Assert.Throws<SdppEvidenceException>(() => Sdpp.VerifyTimestamp(renewal, direct, "public"));
+        Assert.Throws<SdppEvidenceException>(() => Sdpp.VerifyTimestamp(renewal, signature, root));
+        var flipped = (byte[])signature.Clone();
+        flipped[0] ^= 1;
+        Assert.Throws<SdppEvidenceException>(() => Sdpp.VerifyTimestamp(direct, flipped, root));
+
+        var net = Net.Secure();
+        var stamped = Fx.Line(s.S("record_with_tokens"));
+        Assert.Equal(new[] { s.S("direct_token_base64"), s.S("renewal_token_base64") }, Sdpp.ParseSidecar(stamped).Select(l => Sdpp.ParseRecord(l)).Single().TimestampTokens);
+        var result = net.Verify(Fx.Content, stamped, roots: root).Records.Single();
+        Assert.Equal(Sdpp.VerifiedDnssec, result.Status);
+        AssertEvidence(s.GetProperty("expected_time_evidence"), result.TimeEvidence!);
+
+        var back = net.Verify(Fx.Content, Fx.Line(s.S("record_with_backdated_renewal")), roots: root).Records.Single();
+        Assert.Equal(Sdpp.VerifiedDnssec, back.Status);
+        AssertEvidence(s.GetProperty("expected_backdated_time_evidence"), back.TimeEvidence!);
+
+        var untrusted = net.Verify(Fx.Content, stamped, roots: "public").Records.Single();
+        Assert.Equal((Sdpp.VerifiedDnssec, "untrusted", (long?)null), (untrusted.Status, untrusted.TimeEvidence!.Status, untrusted.TimeEvidence.TrustedTime));
+        Assert.Equal("not checked", net.Verify(Fx.Content, stamped).Records.Single().TimeEvidence!.Status);
+
+        // An ML-DSA-signed token establishes no trusted time outside Go.
+        var pq = s.GetProperty("pq");
+        TsaRoots pqRoot = pq.S("tsa_root_pem");
+        var pqToken = Convert.FromBase64String(pq.S("token_base64"));
+        var ex = Assert.Throws<SdppEvidenceException>(() => Sdpp.VerifyTimestamp(pqToken, signature, pqRoot));
+        Assert.Contains("unsupported token algorithm", ex.Message);
+        var pqResult = net.Verify(Fx.Content, Fx.Line(pq.S("record_with_token")), roots: pqRoot).Records.Single();
+        Assert.Equal(Sdpp.VerifiedDnssec, pqResult.Status);
+        Assert.Equal(("untrusted", (long?)null), (pqResult.TimeEvidence!.Status, pqResult.TimeEvidence.TrustedTime));
+        Assert.Contains(pqResult.TimeEvidence.Warnings, w => w.Contains("unsupported token algorithm", StringComparison.Ordinal));
+    }
+}
+
+/// <summary>API.md "Conformance" 5: <c>sdpp-embedded-vectors-00.json</c>.</summary>
+public class EmbeddedConformance
+{
+    /// <summary>An offset inside <c>C</c> for each binding (the offsets the Go reference test flips).</summary>
+    internal static int FlipOffset(string binding, byte[] unsigned, byte[] signed) => binding switch
+    {
+        "png" => 40,
+        "jpeg" or "mp3" => signed.Length - 40,
+        "webp" or "gif" => 24,
+        "pdf" => 200,
+        "mov" or "mp4" => unsigned.Length - 40,
+        "webm" => 80,
+        "docx" or "xlsx" or "pptx" => 100,
+        "html" => 60,
+        "js" => 20,
+        "css" => 15,
+        "json" => 12,
+        _ => throw new ArgumentException(binding),
     };
 
-    public static IEnumerable<object[]> Bindings() => Fx.Embedded.Select(c => new object[] { c.GetProperty("binding").GetString()! });
-
-    [Fact]
-    public void SupportedFormatsMatchVectors() =>
-        Assert.Equal(Fx.Embedded.Select(c => c.GetProperty("binding").GetString()!), Sdpp.SupportedFormats);
-
-    [Theory]
-    [MemberData(nameof(Bindings))]
-    public void EmbeddedVector(string binding)
+    [SkippableFact]
+    public void SupportedFormatsMatchVectors()
     {
-        var c = Fx.Case(binding);
-        var unsigned = Fx.Unsigned(binding);
-        var signed = Fx.Signed(binding);
-        var name = Fx.Names.GetValueOrDefault(binding);
-        var found = Sdpp.ExtractEmbedded(signed)!;
-        Assert.Equal(binding, found.Format);
-        Assert.Equal(unsigned, found.Content);
-        Assert.Equal(Encoding.UTF8.GetBytes(c.GetProperty("record").GetString() + "\n"), found.Payload);
-        Assert.Equal(c.GetProperty("content_sha256_base64").GetString(), Convert.ToBase64String(SHA256.HashData(unsigned)));
-        Assert.Equal(binding, Sdpp.DetectFormat(signed));
-        Assert.Equal(unsigned, Sdpp.StripEmbedded(signed));
-        Assert.Equal("Verified (DNSSEC)", Sdpp.Verify(signed, lookupTxt: Fx.SecureLookup).Records[0].Status);
-        Assert.True(Sdpp.VerifyOffline(signed)[0].Valid);
-        Assert.Equal(signed, Sdpp.SignEmbedded(unsigned, "example.org", "key1", Fx.Key, time: Fx.T, filename: name));
-        var result = Sdpp.SignFile(unsigned, "example.org", "key1", Fx.Key, time: Fx.T, filename: name);
-        Assert.Equal(("embedded", binding, (byte[]?)null), (result.Mode, result.Format, result.Sidecar));
-        Assert.Equal(signed, result.File);
-        var flipped = (byte[])signed.Clone();
-        flipped[Flip[binding](unsigned, signed)] ^= 1;
-        Assert.Equal("Invalid", Sdpp.Verify(flipped, lookupTxt: Fx.SecureLookup).Records[0].Status);
-        Assert.Equal("Unsigned", Sdpp.Verify(unsigned, filename: name, lookupTxt: Fx.NoNetwork).Records[0].Status);
+        var bindings = Fx.EmbeddedCases.Where(c => !c.Has("expect") && c.S("id") == c.S("binding")).Select(c => c.S("binding"));
+        Assert.Equal(Sdpp.SupportedFormats, bindings);
+        Assert.Contains(Fx.EmbeddedCases, c => c.S("id") == "jpeg-multisegment" && c.Items("records").Count() == 7);
+        var root = Fx.Load(Fx.EmbeddedVectors);
+        Assert.Equal(Fx.Vector(root.S("vector")).S("dns_txt"), root.S("dns_txt"));
+        Assert.Equal(Fx.Vector(root.S("vector")).S("dns_owner"), root.S("dns_owner"));
     }
 
-    [Fact]
-    public void SignFileFallsBackAndOtherFiles()
+    [SkippableFact]
+    public void EmbeddedCases()
     {
-        var text = "plain text"u8.ToArray();
-        Assert.Null(Sdpp.ExtractEmbedded(text));
-        Assert.Null(Sdpp.DetectFormat(text, "notes.txt"));
-        Assert.ThrowsAny<SdppFormatException>(() => Sdpp.StripEmbedded(text));
-        var result = Sdpp.SignFile(text, "example.org", "key1", Fx.Key, time: Fx.T);
-        Assert.Equal(("detached", (string?)null), (result.Mode, result.Format));
-        Assert.Equal(text, result.File);
-        Assert.True(Sdpp.VerifyOffline(result.File, result.Sidecar)[0].Valid);
-        var cosigned = Sdpp.SignDetached(text, "example.com", "k2", Sdpp.GenerateKey(), existingSidecar: result.Sidecar,
-            source: "https://example.com/notes.txt");
-        var lines = Sdpp.ParseSidecar(cosigned);
-        Assert.Equal(2, lines.Count);
-        Assert.Equal("https://example.com/notes.txt", Sdpp.ParseRecord(lines[1]).Source);
-        Assert.Equal("detached", Sdpp.SignFile(Fx.Unsigned("png"), "example.org", "key1", Fx.Key, embed: false, time: Fx.T).Mode);
-    }
-
-    [Fact]
-    public void SignFolder()
-    {
-        var root = Fx.Scratch("folder");
-        try
+        var failures = new List<string>();
+        var key = Fx.Key;
+        var owner = Fx.Ref.S("dns_owner");
+        foreach (var c in Fx.EmbeddedCases)
         {
-            Directory.CreateDirectory(Path.Combine(root, "sub"));
-            File.WriteAllBytes(Path.Combine(root, "sub", "image.png"), Fx.Unsigned("png"));
-            File.WriteAllBytes(Path.Combine(root, "notes.txt"), "hello"u8.ToArray());
-            File.WriteAllBytes(Path.Combine(root, ".hidden"), "skip"u8.ToArray());
-            var written = Sdpp.SignFolder(root, "example.org", "key1", Fx.Key);
-            Assert.Equal(new[] { "image.png", "notes.txt.sdpp" }, written.Select(Path.GetFileName).OrderBy(n => n, StringComparer.Ordinal));
-            Assert.Empty(Sdpp.SignFolder(root, "example.org", "key1", Fx.Key));
-            Assert.True(Sdpp.IsVerified(Sdpp.Verify(File.ReadAllBytes(Path.Combine(root, "sub", "image.png")), lookupTxt: Fx.SecureLookup)));
-            Assert.True(Sdpp.IsVerified(Sdpp.Verify("hello"u8.ToArray(), File.ReadAllBytes(Path.Combine(root, "notes.txt.sdpp")), lookupTxt: Fx.SecureLookup)));
+            var id = c.S("id");
+            var binding = c.S("binding");
+            var filename = c.Str("filename");
+            var signed = Convert.FromBase64String(c.S("signed_base64"));
+            var net = Net.Secure();
+            try
+            {
+                if (c.Has("expect"))
+                {
+                    var r = net.Verify(signed, null, filename);
+                    if (r.Records.Count != 1 || r.Records[0].Status != c.S("expect"))
+                        failures.Add($"{id}: expected {c.S("expect")}, got {string.Join(", ", r.Records.Select(x => $"{x.Status} ({x.Reason})"))}");
+                    if (r.Binding != binding) failures.Add($"{id}: binding {r.Binding}, expected {binding}");
+                    if (r.KeyLookups != 0 || net.Names.Count != 0) failures.Add($"{id}: {net.Names.Count} lookups");
+                    if (Xunit.Record.Exception(() => Sdpp.ExtractEmbedded(signed, filename)) is not SdppFormatException)
+                        failures.Add($"{id}: ExtractEmbedded did not raise a format error");
+                    if (Xunit.Record.Exception(() => Sdpp.VerifyOffline(signed, null, filename)) is not SdppFormatException)
+                        failures.Add($"{id}: VerifyOffline did not raise a format error");
+                    continue;
+                }
+                var unsigned = Convert.FromBase64String(c.S("unsigned_base64"));
+                var records = c.Items("records").Select(e => e.GetString()!).ToList();
+                var payload = Encoding.ASCII.GetBytes(string.Concat(records.Select(l => l + "\n")));
+                var report = net.Verify(signed, null, filename);
+                if (report.Binding != binding || report.Records.Count != records.Count || !Sdpp.IsVerified(report)
+                    || report.Records.Any(r => r.Status != Sdpp.VerifiedDnssec) || report.KeyLookups != 1 || net.Names.Count != 1)
+                    failures.Add($"{id}: verify {report.Binding}, {report.KeyLookups} lookups: {string.Join(", ", report.Records.Select(r => $"{r.Status} ({r.Reason})"))}");
+                if (c.S("content_sha512_base64") != Convert.ToBase64String(SHA512.HashData(unsigned))) failures.Add($"{id}: content_sha512_base64");
+                var found = Sdpp.ExtractEmbedded(signed, filename);
+                if (found is null || found.Format != binding || !found.Content.SequenceEqual(unsigned) || !(found.Payload ?? []).SequenceEqual(payload))
+                    failures.Add($"{id}: ExtractEmbedded differs");
+                if (Sdpp.DetectFormat(signed, filename) != binding || Sdpp.DetectFormat(unsigned, filename) != binding)
+                    failures.Add($"{id}: DetectFormat");
+                if (!Sdpp.StripEmbedded(signed, filename).SequenceEqual(unsigned)) failures.Add($"{id}: StripEmbedded");
+                if (Xunit.Record.Exception(() => Sdpp.StripEmbedded(unsigned, filename)) is not SdppFormatException)
+                    failures.Add($"{id}: StripEmbedded(unsigned) did not raise a format error");
+                var offline = Sdpp.VerifyOffline(signed, null, filename);
+                if (offline.Count != records.Count || offline.Any(o => !o.Valid || o.Algorithm != Fx.Ref.S("algorithm")))
+                    failures.Add($"{id}: VerifyOffline {string.Join(", ", offline.Select(o => o.Reason))}");
+
+                // Hedged re-signing (C# has no deterministic ML-DSA): the same length and the same text up to each b=.
+                var again = unsigned;
+                for (var i = 0; i < records.Count; i++)
+                {
+                    var rec = Sdpp.ParseRecord(records[i]);
+                    if (!rec.PublicKey.SequenceEqual(Sdpp.PublicKey(key)) || rec.Time != Fx.T + i) failures.Add($"{id}: record {i + 1} key or time");
+                    if (i == 0)
+                    {
+                        var res = Sdpp.SignFile(again, rec.Domain, rec.Selector, key, source: rec.Source, time: rec.Time, filename: filename);
+                        if (res.Mode != "embedded" || res.Format != binding || res.Sidecar is not null) failures.Add($"{id}: SignFile {res.Mode} {res.Format}");
+                    }
+                    again = Sdpp.SignEmbedded(again, rec.Domain, rec.Selector, key, rec.Source, rec.Time, filename: filename);
+                }
+                var mine = Sdpp.ExtractEmbedded(again, filename)!;
+                if (again.Length != signed.Length || !mine.Content.SequenceEqual(unsigned)
+                    || !Sdpp.ParseSidecar(mine.Payload!).Select(l => Sdpp.ParseRecord(l).Unsigned).SequenceEqual(records.Select(l => Sdpp.ParseRecord(l).Unsigned)))
+                    failures.Add($"{id}: re-signing differs ({again.Length} vs {signed.Length} octets)");
+                if (!Sdpp.VerifyOffline(again, null, filename).All(o => o.Valid)) failures.Add($"{id}: the re-signed file does not verify");
+
+                var flipped = (byte[])signed.Clone();
+                flipped[FlipOffset(binding, unsigned, signed)] ^= 1;
+                var x = Xunit.Record.Exception(() => Sdpp.ExtractEmbedded(flipped, filename)) is null ? Sdpp.ExtractEmbedded(flipped, filename) : null;
+                if (x is not null && (x.Content.SequenceEqual(unsigned) || !(x.Payload ?? []).SequenceEqual(payload)))
+                    failures.Add($"{id}: the flipped byte is not in C");
+                var bad = Net.Secure().Verify(flipped, null, filename);
+                if (bad.Records.Count == 0 || bad.Records[0].Status != Sdpp.Invalid)
+                    failures.Add($"{id}: flipped byte gives {string.Join(", ", bad.Records.Select(r => $"{r.Status} ({r.Reason})"))}");
+            }
+            catch (Exception ex) when (ex is not SkipException)
+            {
+                failures.Add($"{id}: {ex.GetType().Name}: {ex.Message}");
+            }
         }
-        finally { Directory.Delete(root, true); }
+        Assert.True(failures.Count == 0, string.Join("\n", failures));
+    }
+
+    /// <summary>The ZIP comment holds at most 65,535 octets: six mldsa87 records fit, a seventh does not, and
+    /// <see cref="Sdpp.SignFile"/> then falls back to a sidecar without touching the file.</summary>
+    internal static void AssertOfficeCapacity(byte[] signedOnce, string? filename)
+    {
+        var (key, domain, selector) = (Fx.Key, Fx.Ref.S("domain"), Fx.Ref.S("selector"));
+        var file = signedOnce;
+        for (var i = 1; i < 6; i++) file = Sdpp.SignEmbedded(file, domain, selector, key, time: Fx.T + i, filename: filename);
+        var before = (byte[])file.Clone();
+        Assert.ThrowsAny<SdppFormatException>(() => Sdpp.SignEmbedded(file, domain, selector, key, time: Fx.T + 6, filename: filename));
+        Assert.Equal(before, file);
+        var res = Sdpp.SignFile(file, domain, selector, key, time: Fx.T + 6, filename: filename);
+        Assert.Equal(("detached", (string?)null), (res.Mode, res.Format));
+        Assert.Equal(before, res.File);
+        Assert.Equal(before, file);
+        Assert.Equal(new[] { Sdpp.VerifiedDnssec }, Net.Secure().Verify(file, res.Sidecar, filename).Records.Select(r => r.Status));
+        Assert.Equal(Enumerable.Repeat(Sdpp.VerifiedDnssec, 6), Net.Secure().Verify(file, null, filename).Records.Select(r => r.Status));
+    }
+
+    [SkippableFact]
+    public void OfficeCapacity()
+    {
+        foreach (var c in Fx.EmbeddedCases.Where(c => c.S("id") is "docx" or "xlsx" or "pptx"))
+            AssertOfficeCapacity(Convert.FromBase64String(c.S("signed_base64")), c.Str("filename"));
     }
 }

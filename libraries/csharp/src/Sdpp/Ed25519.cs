@@ -3,11 +3,15 @@ using System.Security.Cryptography;
 
 namespace Sdpp;
 
-/// <summary>Minimal Ed25519 (RFC 8032) with the strict SDPP verification profile of core.strict_verify.</summary>
+/// <summary>
+/// Verify-only Ed25519 (RFC 8032) for DNSSEC algorithm 15 (RFC 8080), used solely by the NSEC3 opt-out check in
+/// <see cref="Doh"/> to validate a third-party parent zone's RRSIG. It is not an SDPP signature algorithm: SDPP records
+/// are ML-DSA only, and a record naming <c>a=ed25519</c> is an unknown algorithm.
+/// </summary>
 internal static class Ed25519
 {
     private static readonly BigInteger P = BigInteger.Pow(2, 255) - 19;
-    internal static readonly BigInteger L = BigInteger.Pow(2, 252) + BigInteger.Parse("27742317777372353535851937790883648493");
+    private static readonly BigInteger L = BigInteger.Pow(2, 252) + BigInteger.Parse("27742317777372353535851937790883648493");
     private static readonly BigInteger D = Mod(-121665 * Inv(121666));
     private static readonly BigInteger D2 = Mod(2 * D);
     private static readonly BigInteger SqrtM1 = BigInteger.ModPow(2, (P - 1) / 4, P);
@@ -51,27 +55,9 @@ internal static class Ed25519
     private static bool Equal(Point a, Point b) =>
         Mod(a.X * b.Z - b.X * a.Z).IsZero && Mod(a.Y * b.Z - b.Y * a.Z).IsZero;
 
-    private static byte[] Encode(Point p)
-    {
-        var zi = Inv(p.Z);
-        var x = Mod(p.X * zi);
-        var y = Mod(p.Y * zi);
-        var o = Le32(y);
-        if (!x.IsEven) o[31] |= 0x80;
-        return o;
-    }
-
-    private static byte[] Le32(BigInteger v)
-    {
-        var raw = v.ToByteArray(isUnsigned: true, isBigEndian: false);
-        var o = new byte[32];
-        Array.Copy(raw, o, Math.Min(32, raw.Length));
-        return o;
-    }
-
     private static BigInteger FromLe(ReadOnlySpan<byte> b) => new(b, isUnsigned: true, isBigEndian: false);
 
-    /// <summary>Strict decoding: rejects y ≥ p, non-squares and the negative-zero x encoding.</summary>
+    /// <summary>RFC 8032 section 5.1.3 decoding: rejects y ≥ p, non-squares and the negative-zero x encoding.</summary>
     private static Point? Decode(ReadOnlySpan<byte> s)
     {
         if (s.Length != 32) return null;
@@ -96,53 +82,10 @@ internal static class Ed25519
         return new Point(x, y, 1, Mod(x * y));
     }
 
-    /// <summary>The canonical-encoding check of core.canonical_point.</summary>
-    public static bool CanonicalPoint(ReadOnlySpan<byte> s) => Decode(s) is not null;
-
-    /// <summary>core.valid_key: canonical and [8]P is not the identity.</summary>
-    public static bool ValidKey(ReadOnlySpan<byte> s)
-    {
-        var p = Decode(s);
-        if (p is null) return false;
-        for (var i = 0; i < 3; i++) p = Add(p, p);
-        return !Equal(p, Identity);
-    }
-
-    public static bool StrictVerify(byte[] key, byte[] sig, byte[] msg)
-    {
-        if (key.Length != 32 || sig.Length != 64 || !ValidKey(key) || !ValidKey(sig.AsSpan(0, 32))) return false;
-        var s = FromLe(sig.AsSpan(32));
-        if (s >= L) return false;
-        var a = Decode(key)!;
-        var r = Decode(sig.AsSpan(0, 32))!;
-        var k = FromLe(SHA512.HashData(B.Cat(sig[..32], key, msg))) % L;
-        // Cofactorless equation, as OpenSSL checks it.
-        return Equal(Mul(s, Base), Add(r, Mul(k, a)));
-    }
-
-    private static (BigInteger a, byte[] prefix) Expand(byte[] seed)
-    {
-        var h = SHA512.HashData(seed);
-        h[0] &= 248;
-        h[31] &= 127;
-        h[31] |= 64;
-        return (FromLe(h.AsSpan(0, 32)), h[32..]);
-    }
-
-    public static byte[] PublicKey(byte[] seed) => Encode(Mul(Expand(seed).a, Base));
-
-    public static byte[] Sign(byte[] seed, byte[] msg)
-    {
-        var (a, prefix) = Expand(seed);
-        var pub = Encode(Mul(a, Base));
-        var r = FromLe(SHA512.HashData(B.Cat(prefix, msg))) % L;
-        var R = Encode(Mul(r, Base));
-        var k = FromLe(SHA512.HashData(B.Cat(R, pub, msg))) % L;
-        var S = (r + k * a) % L;
-        return B.Cat(R, Le32(S));
-    }
-
-    /// <summary>Plain RFC 8032 verification (used for DNSSEC algorithm 15).</summary>
+    /// <summary>
+    /// RFC 8032 section 5.1.7 verification of a 64-octet signature by a 32-octet public key, with S &lt; L and the
+    /// cofactorless equation [S]B = R + [k]A, as Go's crypto/ed25519 and OpenSSL check it.
+    /// </summary>
     public static bool Verify(byte[] key, byte[] sig, byte[] msg)
     {
         if (sig.Length != 64) return false;

@@ -14,10 +14,41 @@ public class SdppFormatException : SdppException
     public SdppFormatException(string message, Exception? inner) : base(message, inner) { }
 }
 
-/// <summary>A well-framed record with a future SDPP version (status <c>Unable to verify</c>).</summary>
+/// <summary>
+/// Something this library cannot do: a well-framed record with a future SDPP version
+/// (<see cref="SdppUnsupportedVersionException"/>), a well-formed version 1 record naming an algorithm it does not
+/// implement (<see cref="SdppUnsupportedAlgorithmException"/>) — status <c>Unable to verify</c>, never <c>Invalid</c> —
+/// or the <c>deterministic</c> signing option, which .NET's hedged-only ML-DSA cannot provide.
+/// </summary>
 public class SdppUnsupportedException : SdppException
 {
     public SdppUnsupportedException(string message) : base(message) { }
+    public SdppUnsupportedException(string message, Exception? inner) : base(message, inner) { }
+}
+
+/// <summary>A well-framed record with a future SDPP version (<c>v=2</c> and later).</summary>
+public sealed class SdppUnsupportedVersionException : SdppUnsupportedException
+{
+    public SdppUnsupportedVersionException(string message) : base(message) { }
+}
+
+/// <summary>A well-formed version 1 record whose <c>a=</c> names an algorithm this library does not implement.</summary>
+public sealed class SdppUnsupportedAlgorithmException : SdppUnsupportedException
+{
+    public SdppUnsupportedAlgorithmException(string message, string algorithm) : base(message) => Algorithm = algorithm;
+
+    /// <summary>The record's <c>a=</c> value.</summary>
+    public string Algorithm { get; }
+}
+
+/// <summary>
+/// ML-DSA is not available on this platform (<c>System.Security.Cryptography.MLDsa.IsSupported</c> is false). .NET 10
+/// implements ML-DSA with Windows CNG on Windows versions that provide it and with OpenSSL 3.5 or later on Linux;
+/// macOS is not supported.
+/// </summary>
+public sealed class SdppPlatformException : SdppException
+{
+    public SdppPlatformException(string message) : base(message) { }
 }
 
 /// <summary>A file carries an SDPP block that is malformed, duplicated or misplaced (status <c>Invalid</c>).</summary>
@@ -33,7 +64,7 @@ public sealed class SdppUnsupportedProfileException : SdppEmbedException
     public SdppUnsupportedProfileException(string message, Exception? inner = null) : base(message, inner) { }
 }
 
-/// <summary>The file is not a supported container, or is outside the structural profile for its binding.</summary>
+/// <summary>The file is not a supported container, is outside the structural profile for its binding, or the payload does not fit it.</summary>
 public sealed class SdppUnsupportedContainerException : SdppFormatException
 {
     public SdppUnsupportedContainerException(string message, Exception? inner = null) : base(message, inner) { }
@@ -46,13 +77,7 @@ public class SdppDiscoveryException : SdppException
     public SdppDiscoveryException(string message, Exception? inner) : base(message, inner) { }
 }
 
-/// <summary>DNS explicitly revokes the selector (empty <c>p=</c>).</summary>
-public sealed class SdppRevokedException : SdppDiscoveryException
-{
-    public SdppRevokedException(string message) : base(message) { }
-}
-
-/// <summary>RFC 3161 timestamp evidence is malformed, untrusted or does not match.</summary>
+/// <summary>RFC 3161 timestamp evidence is malformed, untrusted, uses an unsupported token algorithm or does not match.</summary>
 public sealed class SdppEvidenceException : SdppException
 {
     public SdppEvidenceException(string message) : base(message) { }
