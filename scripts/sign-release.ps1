@@ -23,7 +23,7 @@ New-Item -ItemType Directory -Force $out | Out-Null
 $pass = if ($PassphraseEnv) { @('--passphrase-env', $PassphraseEnv) } else { @() }
 
 # 1. Versioned Python CLI source archive with a detached signature. Never overwritten once published.
-$tar = Join-Path $out "sdpp-cli-$version.tar"
+$tar = Join-Path $out "sdpp-python-$version.tar"
 if (Test-Path $tar) { throw "$tar already exists; bump the version in python\pyproject.toml for a new release" }
 tar -cf $tar --exclude=__pycache__ --exclude=*.pyc -C (Join-Path $root 'python') pyproject.toml LICENSE sdpp
 & $Sdpp sign $tar --domain $Domain --selector $Selector --key $Key @pass
