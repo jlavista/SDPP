@@ -5,7 +5,7 @@ docname: draft-lavista-sdpp-pdf-00
 category: exp
 ipr: trust200902
 submissiontype: IETF
-date: 2026-11-25
+date: 2026-12-03
 workgroup: Individual Submission
 pi: [toc, sortrefs, symrefs]
 author:
@@ -16,13 +16,12 @@ normative:
   RFC8174:
   RFC5234:
   RFC7405:
-  RFC4648:
   SDPPCORE:
     title: "Simple Domain Provenance Protocol (SDPP): Domain-Based Content Authentication"
     author:
       - name: Juan Lavista Ferres
     seriesinfo:
-      Internet-Draft: draft-lavista-sdpp-04
+      Internet-Draft: draft-lavista-sdpp-00
   PDF17:
     title: "Document management -- Portable document format -- Part 1: PDF 1.7"
     author:
@@ -46,6 +45,7 @@ informative:
       - name: Vladislav Mladenov
       - name: Christian Mainka
       - name: Karsten Meyer zu Selhausen
+        ins: K. Meyer zu Selhausen
       - name: Martin Grothe
       - name: Juraj Somorovsky
     date: 2019
@@ -80,17 +80,19 @@ A signer inserts exactly one comment block directly before the final `startxref`
 
 ~~~
 %SDPP-BEGIN
-%SDPP v=1; a=ed25519-sha256; d=example.org; s=key1; p=BASE64_PUBLIC_KEY; t=1795284000; bh=BASE64_DIGEST; b=BASE64_SIGNATURE
+%SDPP v=1; a=mldsa87; d=example.org; s=key1; p=BASE64_PUBLIC_KEY;
+      t=1795284000; bh=BASE64_DIGEST; b=BASE64_SIGNATURE
 %SDPP-END
 startxref
 ~~~
 
-The shown Base64 fields are placeholders; the example is **not** a valid signed document. In the actual format:
+The shown Base64 fields are placeholders; the example is **not** a valid signed document. The record line is wrapped for display; in a file it is a single line. In the actual format:
 
 * The block starts with the exact ASCII line `%SDPP-BEGIN` followed by LF (`0x0A`).
-* Each record is prefixed with `%SDPP ` and ends in LF. The core record, including any inline `; tst=` tokens, is at most 32768 printable ASCII octets, excluding the prefix and LF.
+* Each record is prefixed with `%SDPP ` and ends in LF. The core record, including any inline `; tst=` tokens, is at most 131072 printable ASCII octets, excluding the prefix and LF.
 * The block ends with the exact line `%SDPP-END` followed by LF.
-* The block contains between 1 and 32 records. A second SDPP block is prohibited.
+* The block contains between 1 and 16 records. A second SDPP block is prohibited.
+* The block, including its delimiter lines, counts toward the core limit of 1048576 octets of SDPP data per file.
 * The signed representation preserves every non-SDPP octet of the original file exactly; no cross-reference or object offsets are rewritten.
 
 The block's delimiters and the exact removal rule are part of the binding. Records use the SDPP core signing input with `F = pdf`. Optional RFC 3161 evidence follows `b` on that same comment line, not in a second block. Its imprint is over the decoded PDF-binding signature; neither the token nor its delimiter enters the publisher signing input. The core version envelope and per-record unsupported-version handling apply.
@@ -129,7 +131,7 @@ A verifier then:
 
 1. Removes the entire block, including its final LF, leaving every other byte unchanged; the result is `C`.
 2. Confirms that `C` has the same valid supported PDF structure and that insertion/removal cannot change the active object graph or effective PDF content.
-3. Computes SHA-256(`C`) and performs SDPP core verification with `F = pdf`, independently for each record.
+3. Computes SHA-512(`C`) and performs SDPP core verification with `F = pdf`, independently for each record.
 4. Reports each signing domain and its core authorization path: matching DNSSEC-authenticated TXT, or matching TXT and publisher HTTPS for a confirmed unsigned delegation. An embedded key or optional timestamp cannot authorize a domain or override full revocation. Report trusted time separately. Verification is not proof that the PDF is safe, correct, or identically rendered by every PDF viewer.
 
 A verifier SHOULD provide a **view or save authenticated original** action that uses the reconstructed, cryptographically authenticated `C`, not an untrusted interpretation of the signed file. This is a user-interface safeguard rather than an additional user action required for cryptographic verification.
@@ -153,6 +155,7 @@ This proposal MUST be treated as provisional until the following experiments are
 * Test a representative corpus of PDF 1.7 and PDF 2.0 files, including xref tables, xref streams, incremental revisions, object streams, linearized PDFs, encrypted PDFs, and native signatures.
 * Verify identical original-byte reconstruction, active-object interpretation, and content rendering across independent implementations (for example, Acrobat, Chrome/Edge PDF viewers, PDF.js, Apple Preview, MuPDF, and Poppler).
 * Run malformed-file and malicious-revision tests, including trailing garbage, duplicate blocks, marker bytes inside streams, forged xref targets, and append-only modifications.
+* Check that viewers and PDF tools accept long comment lines: post-quantum records are about 7 to 10 KB, and up to 128 KiB with timestamps.
 * Measure the percentage of common PDFs accepted without rewriting and the implementation effort required for secure verification.
 * Compare the comment-block method with a profile of existing ISO PDF signature dictionaries or other safe embedded structures. Prefer the mechanism that achieves equivalent security and compatibility at the lowest deployment and implementation cost.
 
@@ -170,9 +173,9 @@ The ABNF uses {{RFC5234}} and case-sensitive literals {{RFC7405}}. `record-line`
 
 ~~~
 pdf-block = %s"%SDPP-BEGIN" LF
-            1*32( %s"%SDPP " record-line LF )
+            1*16( %s"%SDPP " record-line LF )
             %s"%SDPP-END" LF
-record-line = 1*32768( %x20-7E )
+record-line = 1*131072( %x20-7E )
 ~~~
 
 This grammar alone does not establish that the block is safely positioned in a valid PDF. Structural requirements in the body are mandatory. No arbitrary whitespace or additional comment lines are allowed inside a block.

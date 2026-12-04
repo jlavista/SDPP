@@ -294,7 +294,7 @@ test.describe('Reading guides without JavaScript', () => {
     await expect(page.getByRole('heading', { name: 'Signing Input and Protected Content' })).toBeInViewport();
     await expect(page.getByRole('heading', { name: 'Reference Positive Test Vector' })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-    await checkDownload('Download the core draft (IETF Markdown)', 'public/drafts/draft-lavista-sdpp-04.md');
+    await checkDownload('Download the core draft (IETF Markdown)', 'public/drafts/draft-lavista-sdpp-00.md');
     await checkDownload('Download the PDF-binding draft (IETF Markdown)', 'public/drafts/draft-lavista-sdpp-pdf-00.md');
     await page.getByText('Read the full experimental PDF proposal', { exact: true }).click();
     await expect(page.getByRole('heading', { name: 'PDF Comment Block Grammar' })).toBeVisible();

@@ -1,6 +1,6 @@
 # Simple Domain Provenance Protocol (SDPP)
 
-A static, local-first demonstration of the proposed **draft-lavista-sdpp-04** detached-file binding. It checks which domain signed the exact bytes, using either DNSSEC-authenticated TXT or matching DNS TXT and publisher HTTPS. Optional inline RFC 3161 evidence can show that the signature already existed by an independently attested time, not the exact signing time. Neither check certifies truth, authorship, or safety.
+A static, local-first demonstration of the proposed **draft-lavista-sdpp-00** detached-file binding. It checks which domain signed the exact bytes, using either DNSSEC-authenticated TXT or matching DNS TXT and publisher HTTPS. Optional inline RFC 3161 evidence can show that the signature already existed by an independently attested time, not the exact signing time. Neither check certifies truth, authorship, or safety.
 
 **Published site:** <https://sdpp.net/>, served by GitHub Pages from the `gh-pages` branch. `public/CNAME` keeps that custom domain in each build. The default **official sample** (`examples/dispatch.txt`) is signed by `sdpp.net` with selector `demo1` and verifies live as **Verified (DNS + HTTPS)**. The build also publishes it unchanged at <https://sdpp.net/examples/dispatch.txt>, with its signature at <https://sdpp.net/examples/dispatch.txt.sdpp>. The other examples use only the synthetic test key.
 

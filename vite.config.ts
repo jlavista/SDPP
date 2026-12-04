@@ -5,7 +5,7 @@ import { defineConfig, type Plugin } from 'vite';
 
 const SITE = 'https://sdpp.net';
 
-const DEFAULT_FOOTER_NOTE = 'SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-04), not an IETF standard. Reference code is BSD-3-Clause.';
+const DEFAULT_FOOTER_NOTE = 'SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-00), not an IETF standard. Reference code is BSD-3-Clause.';
 
 const NAV_ITEMS: ReadonlyArray<{ href: string; page: string; label: string }> = [
   { href: './basics.html', page: 'basics.html', label: 'How it works' },
@@ -154,17 +154,30 @@ function outputGuard(): Plugin {
   };
 }
 
+const BCP14_TEXT = 'The key words **MUST**, **MUST NOT**, **REQUIRED**, **SHALL**, **SHALL NOT**, **SHOULD**, **SHOULD NOT**, **RECOMMENDED**, **NOT RECOMMENDED**, **MAY**, and **OPTIONAL** in this document are to be interpreted as described in BCP 14 {{RFC2119}} {{RFC8174}} when, and only when, they appear in all capitals, as shown here.';
+
 function readingCopy(docname: string): string {
   const source = readFileSync(new URL(`./public/drafts/${docname}.md`, import.meta.url), 'utf8');
   const [, abstract, middle, back] = source.split(/^--- (?:abstract|middle|back)\r?$/m);
   if (!abstract || !middle || !back) throw new Error(`Missing a draft section in ${docname}`);
   const prefix = docname.includes('-pdf-') ? 'pdf' : 'core';
+  const slug = (text: string) => `${prefix}-${text.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
   const renderer = new Renderer();
   renderer.heading = function ({ depth, text, tokens }) {
-    const tag = `h${depth + 2}`, id = `${prefix}-${text.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+    const tag = `h${depth + 2}`, id = slug(text);
     return `<${tag} id="${id}">${this.parser.parseInline(tokens)}</${tag}>\n`;
   };
-  const body = `# Abstract\n${abstract}\n${middle}\n${back}`.replace(/\{\{([\w-]+)\}\}/g, (_, key: string) => {
+  // kramdown-rfc syntax: section anchors "{#name}", cross-references "{{name}}" and the BCP 14 boilerplate.
+  const sections = new Map<string, { id: string; title: string }>();
+  const body = `# Abstract\n${abstract}\n${middle}\n${back}`
+    .replace(/^\{::boilerplate bcp14-tagged\}(\r?)$/m, `${BCP14_TEXT}$1`)
+    .replace(/^(#+ )(.+?) \{#([\w-]+)\}(\r?)$/gm, (_, hashes: string, title: string, anchor: string, cr: string) => {
+      sections.set(anchor, { id: slug(title), title });
+      return `${hashes}${title}${cr}`;
+    })
+    .replace(/\{\{([\w-]+)\}\}/g, (_, key: string) => {
+    const section = sections.get(key);
+    if (section) return `[${section.title}](#${section.id})`;
     const rfc = /^RFC(\d+)$/.exec(key);
     if (rfc) return `[${key}](https://www.rfc-editor.org/rfc/rfc${rfc[1]})`;
     if (key === 'SDPPPDF' || key === 'SDPPCORE') return `[${key}](#${key === 'SDPPPDF' ? 'pdf' : 'core'})`;
