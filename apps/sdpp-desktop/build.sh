@@ -3,7 +3,7 @@
 #   sdpp-desktop-*  the app + command-line tool (default build)
 #   sdpp-cli-*      the command-line-only tool (go build -tags cli; smaller, no app window)
 #
-#   ./build.sh [VERSION] [OUT]        (defaults: 0.1.0, ./dist)
+#   ./build.sh [VERSION] [OUT]        (defaults: 0.3.0, ./dist)
 #
 # Windows and Linux builds are pure Go (CGO_ENABLED=0) and cross-compile from any OS with Go.
 # On a Mac (Xcode command-line tools), the macOS desktop builds use cgo for the WebKit app
@@ -11,7 +11,7 @@
 # desktop build is a pure-Go binary that opens the app in a browser window instead.
 set -eu
 cd "$(dirname "$0")"
-VERSION="${1:-0.1.0}"
+VERSION="${1:-0.3.0}"
 OUT="${2:-dist}"
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"

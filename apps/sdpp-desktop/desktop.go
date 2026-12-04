@@ -27,16 +27,11 @@ func (c *cli) app(args []string) int {
 	inBrowser := fs.Bool("browser", false, "")
 	port := fs.Int("port", 0, "")
 	noNative := fs.Bool("no-native-dialogs", false, "")
-	if _, err := c.parse(fs, args); err != nil {
-		if err.Error() == "flag: help requested" {
-			return 0
-		}
-		fmt.Fprintf(c.stderr, "sdpp: %s\n\n%s\n", err, commandHelp["app"])
-		return 2
+	if _, err := c.parse(fs, args, nil); err != nil {
+		return c.fail("app", err)
 	}
 	if *port < 0 || *port > 65535 {
-		fmt.Fprintln(c.stderr, "sdpp: --port must be between 0 and 65535")
-		return 2
+		return c.fail("app", usageError{"--port must be between 0 and 65535"})
 	}
 	ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(*port)))
 	if err != nil {
@@ -207,7 +202,7 @@ func nativePick(purpose string) (string, error) {
 			filter := "All files (*.*)|*.*"
 			switch purpose {
 			case "key":
-				filter = "Key files (*.pem;*.seed;*.key)|*.pem;*.seed;*.key|All files (*.*)|*.*"
+				filter = "Key files (*.pem;*.key)|*.pem;*.key|All files (*.*)|*.*"
 			case "sidecar":
 				filter = "SDPP signatures (*.sdpp)|*.sdpp|All files (*.*)|*.*"
 			}

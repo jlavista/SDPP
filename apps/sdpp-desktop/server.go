@@ -4,12 +4,10 @@ package main
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/subtle"
+	"crypto/x509"
 	"embed"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -21,6 +19,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -61,10 +60,12 @@ type server struct {
 	saveDir string
 	keysDir string
 
-	// Test hooks; nil uses the network.
+	// Test hooks; nil uses the network: the TXT lookup and HTTPS key fetch of verify, and the key
+	// lookup and publisher file fetch of check-domain. Timestamp requests use the hooks in tsa.go.
 	lookupTXT     func(name string) (sdpp.Answer, error)
 	fetchHTTPSKey func(domain, selector string) ([]byte, error)
 	lookupKey     func(domain, selector, resolver string) (sdpp.Answer, error)
+	get           func(host, path string, limit int) (*getResponse, error)
 
 	mu       sync.Mutex
 	entries  map[string]*entry
@@ -205,7 +206,7 @@ func fail(w http.ResponseWriter, field string, err error) {
 }
 
 func friendlyError(err error) string {
-	msg := strings.TrimPrefix(err.Error(), "sdpp: ")
+	msg := errorMessage(err)
 	if msg != "" {
 		msg = strings.ToUpper(msg[:1]) + msg[1:]
 	}
@@ -252,6 +253,17 @@ func (e *entry) read(limit int64) ([]byte, error) {
 	return readLimited(e.path, limit)
 }
 
+func (e *entry) size() int64 {
+	if e.path == "" {
+		return int64(len(e.data))
+	}
+	st, err := os.Stat(e.path)
+	if err != nil {
+		return 0
+	}
+	return st.Size()
+}
+
 func (s *server) addOutput(o *output) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -261,6 +273,14 @@ func (s *server) addOutput(o *output) string {
 		s.written[o.path] = true
 	}
 	return id
+}
+
+// guiAlgorithmLabel describes an algorithm in the app: "ML-DSA-87, post-quantum signature".
+func guiAlgorithmLabel(alg string) string {
+	if n, ok := algorithmNames[alg]; ok {
+		return n + ", post-quantum signature"
+	}
+	return algorithmLabel(alg)
 }
 
 // --- pages ---
@@ -319,20 +339,22 @@ func (s *server) handleDownload(w http.ResponseWriter, r *http.Request) {
 }
 
 type infoResponse struct {
-	Version    string   `json:"version"`
-	Library    string   `json:"library"`
-	Native     bool     `json:"native"`
-	Window     bool     `json:"window"`
-	SaveDir    string   `json:"saveDir"`
-	KeysDir    string   `json:"keysDir"`
-	Resolvers  []string `json:"resolvers"`
-	DefaultTSA string   `json:"defaultTsa"`
-	Formats    []string `json:"formats"`
+	Version          string   `json:"version"`
+	Library          string   `json:"library"`
+	Native           bool     `json:"native"`
+	Window           bool     `json:"window"`
+	SaveDir          string   `json:"saveDir"`
+	KeysDir          string   `json:"keysDir"`
+	Resolvers        []string `json:"resolvers"`
+	DefaultTSA       []string `json:"defaultTsa"`
+	Algorithms       []string `json:"algorithms"`
+	DefaultAlgorithm string   `json:"defaultAlgorithm"`
+	Formats          []string `json:"formats"`
 }
 
 func (s *server) handleInfo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, infoResponse{version, sdpp.Version, s.native, s.window.Load(), s.saveDir, s.keysDir,
-		sdpp.ResolverNames, DefaultTSA, sdpp.SupportedFormats})
+		sdpp.ResolverNames, defaultTSAURLs, sdpp.Algorithms, sdpp.DefaultAlgorithm, sdpp.SupportedFormats})
 }
 
 func (s *server) handlePing(w http.ResponseWriter, r *http.Request) {
@@ -389,14 +411,11 @@ type fileInfo struct {
 
 func describe(e *entry, data []byte) fileInfo {
 	info := fileInfo{ID: e.id, Name: e.name, Path: e.path, Size: int64(len(data))}
-	info.IsSidecar = strings.HasSuffix(strings.ToLower(e.name), ".sdpp")
-	if len(data) <= maxKeyFile && looksLikeKey(data) && !info.IsSidecar {
-		lower := strings.ToLower(e.name)
-		if strings.Contains(string(data), "PRIVATE KEY-----") || strings.HasSuffix(lower, ".seed") || strings.HasSuffix(lower, ".key") {
-			info.IsKey = true
-			info.Encrypted = isEncryptedKey(data)
-			info.Selector = selectorFromKeyName(e.name)
-		}
+	info.IsSidecar = isSidecarName(e.name)
+	if !info.IsSidecar && len(data) <= maxKeyFile && looksLikeKey(data) {
+		info.IsKey = true
+		info.Encrypted = isEncryptedKey(data)
+		info.Selector = selectorFromKeyName(e.name)
 	}
 	info.Format = sdpp.DetectFormat(data, e.name)
 	info.FormatLabel = formatLabel(info.Format)
@@ -549,47 +568,63 @@ type signRequest struct {
 	Domain     string `json:"domain"`
 	Selector   string `json:"selector"`
 	Embed      bool   `json:"embed"`
-	Timestamp  bool   `json:"timestamp"`
-	TSAURL     string `json:"tsaUrl"`
-	Source     string `json:"source"`
-	Folder     string `json:"folder"`
+	// Timestamp adds a trusted timestamp; omitted means yes.
+	Timestamp *bool `json:"timestamp"`
+	// TSAURL replaces the default authorities (DigiCert, then Sectigo) with one authority.
+	TSAURL string `json:"tsaUrl"`
+	Source string `json:"source"`
+	Folder string `json:"folder"`
 }
 
 type savedFile struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Path string `json:"path"`
-	Size int64  `json:"size"`
-	Role string `json:"role"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	DownloadName string `json:"downloadName"`
+	Path         string `json:"path"`
+	Size         int64  `json:"size"`
+	Role         string `json:"role"`
 }
 
+// timeInfo is a timestamp added while signing.
 type timeInfo struct {
-	Time      int64  `json:"time"`
-	Text      string `json:"text"`
-	Authority string `json:"authority"`
+	Time         int64  `json:"time"`
+	Text         string `json:"text"`
+	Authority    string `json:"authority"`
+	URL          string `json:"url"`
+	NotAfter     int64  `json:"notAfter"`
+	NotAfterText string `json:"notAfterText"`
+}
+
+func newTimeInfo(s *stampResult) *timeInfo {
+	if s == nil {
+		return nil
+	}
+	return &timeInfo{s.Proof.Time, formatTime(s.Proof.Time), s.Proof.Authority, s.URL, s.Proof.NotAfter, formatTime(s.Proof.NotAfter)}
 }
 
 type signResponse struct {
-	Mode        string      `json:"mode"`
-	Format      string      `json:"format"`
-	FormatLabel string      `json:"formatLabel"`
-	Domain      string      `json:"domain"`
-	Selector    string      `json:"selector"`
-	DNSName     string      `json:"dnsName"`
-	PublicKey   string      `json:"publicKey"`
-	Files       []savedFile `json:"files"`
-	Records     string      `json:"records"`
-	RecordCount int         `json:"recordCount"`
-	SignedBytes int         `json:"signedBytes"`
-	Timestamp   *timeInfo   `json:"timestamp"`
-	Warnings    []string    `json:"warnings"`
-	Folder      string      `json:"folder"`
-	NextTo      bool        `json:"nextToOriginal"`
-	Updated     bool        `json:"updatedSidecar"`
+	Mode               string      `json:"mode"`
+	Format             string      `json:"format"`
+	FormatLabel        string      `json:"formatLabel"`
+	Algorithm          string      `json:"algorithm"`
+	AlgorithmLabel     string      `json:"algorithmLabel"`
+	Domain             string      `json:"domain"`
+	Selector           string      `json:"selector"`
+	DNSName            string      `json:"dnsName"`
+	Files              []savedFile `json:"files"`
+	Records            string      `json:"records"`
+	RecordCount        int         `json:"recordCount"`
+	SignedBytes        int         `json:"signedBytes"`
+	TimestampRequested bool        `json:"timestampRequested"`
+	Timestamp          *timeInfo   `json:"timestamp"`
+	Warnings           []string    `json:"warnings"`
+	Folder             string      `json:"folder"`
+	NextTo             bool        `json:"nextToOriginal"`
+	Updated            bool        `json:"updatedSidecar"`
 }
 
 // loadKeyEntry loads the chosen key, reporting which field needs attention.
-func (s *server) loadKeyEntry(id, passphrase string) (key ed25519.PrivateKey, field string, err error) {
+func (s *server) loadKeyEntry(id, passphrase string) (*sdpp.PrivateKey, string, error) {
 	if id == "" {
 		return nil, "key", errors.New("Choose your private key file (.pem)")
 	}
@@ -597,22 +632,33 @@ func (s *server) loadKeyEntry(id, passphrase string) (key ed25519.PrivateKey, fi
 	if err != nil {
 		return nil, "key", err
 	}
+	if e.size() > maxKeyFile {
+		return nil, "key", fmt.Errorf("%s does not look like a key file (larger than %d KiB)", e.name, maxKeyFile/1024)
+	}
 	data, err := e.read(maxKeyFile)
 	if err != nil {
-		return nil, "key", errors.New("This does not look like a key file (larger than 16 KiB)")
+		return nil, "key", err
 	}
+	otherAlgorithm := func(err error) bool { return strings.Contains(err.Error(), "unsupported private key algorithm") }
+	notMLDSA := fmt.Errorf("%s is not an ML-DSA key. SDPP signs with ML-DSA-87 or ML-DSA-65 keys only: create one in Keys", e.name)
 	if isEncryptedKey(data) {
 		if passphrase == "" {
 			return nil, "passphrase", errors.New("This key is protected with a passphrase. Enter it to sign")
 		}
 		k, err := sdpp.LoadPrivateKey(data, []byte(passphrase))
 		if err != nil {
+			if otherAlgorithm(err) {
+				return nil, "key", notMLDSA
+			}
 			return nil, "passphrase", errors.New("Wrong passphrase, or the key file is not supported")
 		}
 		return k, "", nil
 	}
 	k, err := sdpp.LoadPrivateKey(data, nil)
 	if err != nil {
+		if otherAlgorithm(err) {
+			return nil, "key", notMLDSA
+		}
 		return nil, "key", fmt.Errorf("%s is not a usable private key: %s", e.name, friendlyError(err))
 	}
 	return k, "", nil
@@ -632,19 +678,46 @@ func checkSigner(domain, selector string) (string, string, error) {
 	return name, "", nil
 }
 
-// currentLines returns the sidecar's record lines when every one still matches digest.
-func currentLines(sidecar []byte, digest []byte) []string {
-	lines, err := sdpp.ParseSidecar(sidecar)
-	if err != nil {
-		return nil
+// timestampSetup returns the authorities to ask and the roots that must validate their tokens
+// (nil authorities: no timestamp), and the field to blame on error.
+func timestampSetup(req *signRequest) ([]string, []*x509.Certificate, string, error) {
+	if req.Timestamp != nil && !*req.Timestamp {
+		return nil, nil, "", nil
 	}
-	for _, l := range lines {
-		r, err := sdpp.ParseRecord(l)
-		if err != nil || !bytes.Equal(r.Digest, digest) {
-			return nil
+	urls := append([]string(nil), defaultTSAURLs...)
+	if u := strings.TrimSpace(req.TSAURL); u != "" {
+		if checkTSAURL(u) != nil {
+			return nil, nil, "tsa", errors.New("Enter an http:// or https:// timestamp authority URL, or leave it empty to use the default authorities")
+		}
+		urls = []string{u}
+	}
+	roots, err := tsaRoots(nil)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	return urls, roots, "", nil
+}
+
+// noTimestamp is the non-blocking warning for a file signed without its timestamp.
+func noTimestamp(path string, err error) string {
+	return fmt.Sprintf("No trusted timestamp was added: %s. The signature is valid without one; to add one later, run: sdpp timestamp \"%s\" --in-place",
+		strings.TrimSuffix(errorMessage(err), "."), path)
+}
+
+// freePair returns dir/name, or a numbered variant, such that neither the file nor its .sdpp exists.
+func freePair(dir, name string) string {
+	ext := filepath.Ext(name)
+	stem := strings.TrimSuffix(name, ext)
+	for i := 1; ; i++ {
+		n := name
+		if i > 1 {
+			n = fmt.Sprintf("%s-%d%s", stem, i, ext)
+		}
+		p := filepath.Join(dir, n)
+		if !fileExists(p) && !fileExists(p+".sdpp") {
+			return p
 		}
 	}
-	return lines
 }
 
 func (s *server) handleSign(w http.ResponseWriter, r *http.Request) {
@@ -673,20 +746,26 @@ func (s *server) handleSign(w http.ResponseWriter, r *http.Request) {
 		fail(w, field, err)
 		return
 	}
+	source := strings.TrimSpace(req.Source)
+	if source != "" {
+		if err := checkSourceURI(source); err != nil {
+			fail(w, "source", err)
+			return
+		}
+	}
+	urls, roots, field, err := timestampSetup(&req)
+	if err != nil {
+		fail(w, field, err)
+		return
+	}
 	data, err := fe.read(maxUpload)
 	if err != nil {
 		fail(w, "file", err)
 		return
 	}
-	res, err := sdpp.SignFile(data, domain, selector, key, &sdpp.SignOptions{
-		Filename: fe.name, Detached: !req.Embed, Source: strings.TrimSpace(req.Source)})
-	if err != nil {
-		fail(w, "file", err)
-		return
-	}
-	out := signResponse{Mode: res.Mode, Format: res.Format, FormatLabel: formatLabel(res.Format), Domain: domain,
-		Selector: selector, DNSName: dnsName, PublicKey: base64.StdEncoding.EncodeToString(sdpp.PublicKey(key)),
-		Warnings: []string{}, Files: []savedFile{}}
+	out := signResponse{Mode: "detached", Domain: domain, Selector: selector, DNSName: dnsName, Algorithm: key.Algorithm(),
+		AlgorithmLabel: guiAlgorithmLabel(key.Algorithm()), Files: []savedFile{}, Warnings: []string{}, TimestampRequested: urls != nil}
+	warn := func(m string) { out.Warnings = append(out.Warnings, m) }
 	dir := s.saveDir
 	if fe.path != "" {
 		dir, out.NextTo = filepath.Dir(fe.path), true
@@ -697,24 +776,43 @@ func (s *server) handleSign(w http.ResponseWriter, r *http.Request) {
 	}
 	out.Folder = dir
 
-	stamp := func(target []byte, name string) []byte {
-		if !req.Timestamp {
+	var signed []byte
+	if req.Embed {
+		var binding string
+		signed, binding, err = embedSign(data, fe.name, key, domain, selector, source, warn)
+		switch {
+		case err == nil:
+			out.Mode, out.Format = "embedded", binding
+		case cannotEmbed(err):
+			if f := sdpp.DetectFormat(data, fe.name); f != "" {
+				warn(fmt.Sprintf("This %s cannot carry its signature inside (%s), so the signature is in a separate .sdpp file.",
+					formatName(f), strings.TrimSuffix(errorMessage(err), ".")))
+			}
+		default:
+			fail(w, "file", err)
+			return
+		}
+	}
+	out.FormatLabel = formatLabel(out.Format)
+
+	var stampErr error
+	addStamp := func(target []byte, name string) []byte {
+		if urls == nil {
 			return target
 		}
-		stamped, proof, err := addTimestamp(target, name, strings.TrimSpace(req.TSAURL), nil)
+		stamped, st, err := stamp(target, name, newTSAClient(urls, nil), roots, sdpp.LastRecord, false)
 		if err != nil {
-			out.Warnings = append(out.Warnings, "The trusted timestamp could not be added, so the file was signed without it: "+friendlyError(err))
+			stampErr = err
 			return target
 		}
-		out.Timestamp = &timeInfo{proof.Time, formatTime(proof.Time), proof.Authority}
+		out.Timestamp = newTimeInfo(st)
 		return stamped
 	}
 
 	var payload []byte
-	if res.Mode == "embedded" {
-		signed := stamp(res.File, fe.name)
-		found, _ := sdpp.ExtractEmbedded(signed, fe.name)
-		if found != nil {
+	if out.Mode == "embedded" {
+		signed = addStamp(signed, fe.name)
+		if found, _ := sdpp.ExtractEmbedded(signed, fe.name); found != nil {
 			payload, out.SignedBytes = found.Payload, len(found.Content)
 		}
 		p, err := writeFree(dir, signedName(fe.name), signed, 0o666)
@@ -725,36 +823,48 @@ func (s *server) handleSign(w http.ResponseWriter, r *http.Request) {
 		out.Files = append(out.Files, s.saved(p, "signed"))
 	} else {
 		out.SignedBytes = len(data)
-		sidecar := res.Sidecar
-		var origPath string
-		if fe.path != "" {
-			origPath = fe.path
-			if existing, p, _ := sidecarFor(fe.path); p != "" {
-				sum := sha256.Sum256(data)
-				if lines := currentLines(existing, sum[:]); lines != nil {
-					sidecar = append([]byte(strings.Join(lines, "\n")+"\n"), res.Sidecar...)
-				}
-				out.Updated = true
+		origPath := fe.path
+		var existing []byte
+		if origPath != "" {
+			var p string
+			if existing, p, err = sidecarFor(origPath); err != nil {
+				fail(w, "", err)
+				return
 			}
+			out.Updated = p != ""
 		} else {
-			if origPath, err = writeFree(dir, fe.name, data, 0o666); err != nil {
+			origPath = freePair(dir, fe.name)
+		}
+		sidecarPath := origPath + ".sdpp"
+		sidecar, err := detachedSign(data, existing, filepath.Base(sidecarPath), key, domain, selector, source, warn)
+		if err != nil {
+			fail(w, "file", err)
+			return
+		}
+		sidecar = addStamp(sidecar, filepath.Base(sidecarPath))
+		payload = sidecar
+		if fe.path == "" {
+			if err := writeNew(origPath, data, 0o666); err != nil {
 				fail(w, "", err)
 				return
 			}
 		}
-		sidecar = stamp(sidecar, filepath.Base(origPath)+".sdpp")
-		payload = sidecar
-		sidecarPath := origPath + ".sdpp"
 		if out.Updated {
 			err = replaceFile(sidecarPath, sidecar)
 		} else {
 			err = writeNew(sidecarPath, sidecar, 0o666)
 		}
 		if err != nil {
+			if fe.path == "" {
+				os.Remove(origPath)
+			}
 			fail(w, "", err)
 			return
 		}
 		out.Files = append(out.Files, s.saved(origPath, "original"), s.saved(sidecarPath, "sidecar"))
+	}
+	if stampErr != nil {
+		warn(noTimestamp(out.Files[len(out.Files)-1].Path, stampErr))
 	}
 	out.Records = string(payload)
 	if lines, err := sdpp.ParseSidecar(payload); err == nil {
@@ -763,25 +873,38 @@ func (s *server) handleSign(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-func replaceFile(path string, data []byte) error {
-	tmp := path + ".tmp-" + randomHex(4)
-	if err := writeNew(tmp, data, 0o666); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	return nil
+func (s *server) saved(path, role string) savedFile {
+	return s.savedAs(path, filepath.Base(path), role)
 }
 
-func (s *server) saved(path, role string) savedFile {
+// savedAs registers a written file for download under name.
+func (s *server) savedAs(path, name, role string) savedFile {
 	var size int64
 	if st, err := os.Stat(path); err == nil {
 		size = st.Size()
 	}
-	id := s.addOutput(&output{name: filepath.Base(path), path: path})
-	return savedFile{ID: id, Name: filepath.Base(path), Path: path, Size: size, Role: role}
+	id := s.addOutput(&output{name: name, path: path})
+	return savedFile{ID: id, Name: filepath.Base(path), DownloadName: name, Path: path, Size: size, Role: role}
+}
+
+type folderFile struct {
+	Path      string    `json:"path"`
+	Timestamp *timeInfo `json:"timestamp"`
+}
+
+type signFolderResponse struct {
+	Folder             string       `json:"folder"`
+	Detached           bool         `json:"detached"`
+	Written            []string     `json:"written"`
+	Files              []folderFile `json:"files"`
+	Warnings           []string     `json:"warnings"`
+	Domain             string       `json:"domain"`
+	Selector           string       `json:"selector"`
+	Algorithm          string       `json:"algorithm"`
+	AlgorithmLabel     string       `json:"algorithmLabel"`
+	TimestampRequested bool         `json:"timestampRequested"`
+	Timestamped        int          `json:"timestamped"`
+	Error              string       `json:"error,omitempty"`
 }
 
 func (s *server) handleSignFolder(w http.ResponseWriter, r *http.Request) {
@@ -809,9 +932,14 @@ func (s *server) handleSignFolder(w http.ResponseWriter, r *http.Request) {
 		fail(w, field, err)
 		return
 	}
+	urls, roots, field, err := timestampSetup(&req)
+	if err != nil {
+		fail(w, field, err)
+		return
+	}
 	warnings := []string{}
-	written, err := sdpp.SignFolder(folder, domain, selector, key, &sdpp.SignFolderOptions{
-		Detached: !req.Embed, Warn: func(m string) { warnings = append(warnings, m) }})
+	warn := func(m string) { warnings = append(warnings, m) }
+	written, err := sdpp.SignFolder(folder, domain, selector, key, &sdpp.SignFolderOptions{Detached: !req.Embed, Warn: warn})
 	if written == nil {
 		written = []string{}
 	}
@@ -820,34 +948,76 @@ func (s *server) handleSignFolder(w http.ResponseWriter, r *http.Request) {
 		s.written[p] = true
 	}
 	s.mu.Unlock()
-	resp := map[string]any{"folder": folder, "written": written, "warnings": warnings, "domain": domain, "selector": selector}
+	stamps := map[string]*stampResult{}
+	if urls != nil && len(written) > 0 {
+		var failed []string
+		var first error
+		stamps = stampFolder(written, newTSAClient(urls, nil), roots, func(string) {}, nil)
+		for _, p := range written {
+			if stamps[p] == nil {
+				failed = append(failed, p)
+			}
+		}
+		if len(failed) > 0 {
+			first = errors.New("no timestamp authority answered")
+			msg := noTimestamp(failed[0], first)
+			if len(failed) > 1 {
+				msg = fmt.Sprintf("No trusted timestamp was added to %d of the %d signed files (no timestamp authority answered). "+
+					"The signatures are valid without one; to add one later, run: sdpp timestamp FILE --in-place", len(failed), len(written))
+			}
+			warn(msg)
+		}
+	}
+	files := []folderFile{}
+	for _, p := range written {
+		files = append(files, folderFile{Path: p, Timestamp: newTimeInfo(stamps[p])})
+	}
+	resp := signFolderResponse{Folder: folder, Detached: !req.Embed, Written: written, Files: files, Warnings: warnings, Domain: domain,
+		Selector: selector, Algorithm: key.Algorithm(), AlgorithmLabel: guiAlgorithmLabel(key.Algorithm()),
+		TimestampRequested: urls != nil, Timestamped: len(stamps)}
 	if err != nil {
-		resp["error"] = friendlyError(err)
+		resp.Error = friendlyError(err)
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
 // --- verifying ---
 
+type detailRow struct {
+	Label string `json:"label"`
+	Value string `json:"value"`
+}
+
 type verifyRecord struct {
-	Status        string `json:"status"`
-	Kind          string `json:"kind"`
-	Reason        string `json:"reason"`
-	Domain        string `json:"domain"`
-	Selector      string `json:"selector"`
-	Time          *int64 `json:"time"`
-	TimeText      string `json:"timeText"`
-	TimeStatus    string `json:"timeStatus"`
-	TrustedTime   string `json:"trustedTime"`
-	Authority     string `json:"authority"`
-	Tokens        int    `json:"tokens"`
-	OfflineValid  bool   `json:"offlineValid"`
-	OfflineReason string `json:"offlineReason"`
-	Record        string `json:"record"`
+	Status           string      `json:"status"`
+	Kind             string      `json:"kind"`
+	Reason           string      `json:"reason"`
+	Domain           string      `json:"domain"`
+	Selector         string      `json:"selector"`
+	Algorithm        string      `json:"algorithm"`
+	AlgorithmLabel   string      `json:"algorithmLabel"`
+	Authorization    string      `json:"authorization"`
+	Time             *int64      `json:"time"`
+	TimeText         string      `json:"timeText"`
+	TimeStatus       string      `json:"timeStatus"`
+	Tokens           int         `json:"tokens"`
+	TrustedTime      string      `json:"trustedTime"`
+	Authority        string      `json:"authority"`
+	RenewedTime      string      `json:"renewedTime"`
+	RenewedAuthority string      `json:"renewedAuthority"`
+	RenewBefore      string      `json:"renewBefore"`
+	TimeWarnings     []string    `json:"timeWarnings"`
+	Details          []detailRow `json:"details"`
+	OfflineValid     bool        `json:"offlineValid"`
+	OfflineReason    string      `json:"offlineReason"`
+	Record           string      `json:"record"`
 }
 
 type verifyResponse struct {
-	Name         string         `json:"name"`
+	Name string `json:"name"`
+	// Binding is the detected format ("detached" for a sidecar or an unsupported format), also for
+	// an unsigned file; Signature says where the signatures are: "embedded", "detached", "unreadable"
+	// (a malformed embedded block) or "none".
 	Binding      string         `json:"binding"`
 	BindingLabel string         `json:"bindingLabel"`
 	Signature    string         `json:"signature"`
@@ -867,6 +1037,47 @@ func statusKind(status string) string {
 		return "invalid"
 	}
 	return "other"
+}
+
+// detailRows are the rows of the Details disclosure: the command line's verify rows, with the
+// algorithm worded for the app.
+func detailRows(r sdpp.Result) []detailRow {
+	rows := []detailRow{}
+	for _, row := range resultRows(r) {
+		if row[0] == "Algorithm" {
+			row[1] = guiAlgorithmLabel(r.Algorithm)
+		}
+		rows = append(rows, detailRow{row[0], row[1]})
+	}
+	return rows
+}
+
+func newVerifyRecord(rec sdpp.Result) verifyRecord {
+	vr := verifyRecord{Status: rec.Status, Kind: statusKind(rec.Status), Reason: rec.Reason, Domain: rec.Domain,
+		Selector: rec.Selector, Algorithm: rec.Algorithm, Authorization: authorization(rec), Time: rec.Time,
+		TimeWarnings: []string{}, Details: detailRows(rec)}
+	if rec.Algorithm != "" {
+		vr.AlgorithmLabel = guiAlgorithmLabel(rec.Algorithm)
+	}
+	if rec.Time != nil {
+		vr.TimeText = formatTime(*rec.Time)
+	}
+	if te := rec.TimeEvidence; te != nil {
+		vr.TimeStatus, vr.Tokens, vr.Authority, vr.RenewedAuthority = te.Status, te.Tokens, te.Authority, te.RenewedAuthority
+		if te.TrustedTime != nil {
+			vr.TrustedTime = formatTime(*te.TrustedTime)
+		}
+		if te.RenewedTime != nil {
+			vr.RenewedTime = formatTime(*te.RenewedTime)
+		}
+		if te.RenewBefore != nil {
+			vr.RenewBefore = formatTime(*te.RenewBefore)
+		}
+		if te.Warnings != nil {
+			vr.TimeWarnings = te.Warnings
+		}
+	}
+	return vr
 }
 
 func (s *server) handleVerify(w http.ResponseWriter, r *http.Request) {
@@ -902,7 +1113,7 @@ func (s *server) handleVerify(w http.ResponseWriter, r *http.Request) {
 			fail(w, "sidecar", err)
 			return
 		}
-		if sidecar, err = se.read(sdpp.MaxSidecar); err != nil {
+		if sidecar, err = se.read(sdpp.MaxSDPPData + 1); err != nil {
 			fail(w, "sidecar", err)
 			return
 		}
@@ -916,12 +1127,12 @@ func (s *server) handleVerify(w http.ResponseWriter, r *http.Request) {
 		sidecarName = filepath.Base(p)
 	}
 	resolver := req.Resolver
-	if resolver == "" {
-		resolver = "cloudflare"
+	if !slices.Contains(sdpp.ResolverNames, resolver) {
+		resolver = sdpp.ResolverNames[0]
 	}
 	var roots []byte
 	if req.TSARoots != "none" {
-		roots = []byte(sdpp.PublicRoots)
+		roots = []byte(builtinTSARoots)
 	}
 	report, err := sdpp.Verify(data, &sdpp.VerifyOptions{Sidecar: sidecar, Filename: fe.name, Resolver: resolver,
 		TSARoots: roots, LookupTXT: s.lookupTXT, FetchHTTPSKey: s.fetchHTTPSKey})
@@ -933,21 +1144,16 @@ func (s *server) handleVerify(w http.ResponseWriter, r *http.Request) {
 		Verified: sdpp.IsVerified(report), Records: []verifyRecord{}, KeyLookups: report.KeyLookups,
 		HTTPSLookups: report.HTTPSLookups, Resolver: resolver, SidecarName: sidecarName, Signature: "none"}
 	insp, _ := inspectData(data, sidecar, fe.name)
-	if insp != nil {
-		out.Signature = insp.Location
+	switch {
+	case insp != nil:
+		out.Signature = insp.Signature
+	case sidecar != nil:
+		out.Signature = "detached"
+	case fileLevelFailure(report) && report.Binding != "detached":
+		out.Signature = "unreadable"
 	}
 	for i, rec := range report.Records {
-		vr := verifyRecord{Status: rec.Status, Kind: statusKind(rec.Status), Reason: rec.Reason, Domain: rec.Domain,
-			Selector: rec.Selector, Time: rec.Time}
-		if rec.Time != nil {
-			vr.TimeText = formatTime(*rec.Time)
-		}
-		if te := rec.TimeEvidence; te != nil {
-			vr.TimeStatus, vr.Tokens, vr.Authority = te.Status, te.Tokens, te.Authority
-			if te.TrustedTime != nil {
-				vr.TrustedTime = formatTime(*te.TrustedTime)
-			}
-		}
+		vr := newVerifyRecord(rec)
 		if insp != nil && i < len(insp.Records) && rec.Status != sdpp.StatusUnsigned {
 			vr.OfflineValid, vr.OfflineReason, vr.Record = insp.Records[i].Valid, insp.Records[i].Reason, insp.Records[i].Record
 		}
@@ -958,10 +1164,47 @@ func (s *server) handleVerify(w http.ResponseWriter, r *http.Request) {
 
 // --- keys ---
 
+// freeKeyBase returns selector, or selector-2, selector-3, ...: the first base name for which none
+// of the key's three files exists in dir.
+func freeKeyBase(dir, selector string) string {
+	for i := 1; ; i++ {
+		base := selector
+		if i > 1 {
+			base = fmt.Sprintf("%s-%d", selector, i)
+		}
+		if !fileExists(filepath.Join(dir, base+".pem")) && !fileExists(filepath.Join(dir, base+".txt")) &&
+			!fileExists(filepath.Join(dir, base+".pub")) {
+			return base
+		}
+	}
+}
+
+type keygenResponse struct {
+	KeyID          string      `json:"keyId"`
+	KeyName        string      `json:"keyName"`
+	Path           string      `json:"path"`
+	Folder         string      `json:"folder"`
+	Files          []savedFile `json:"files"`
+	Algorithm      string      `json:"algorithm"`
+	AlgorithmName  string      `json:"algorithmName"`
+	AlgorithmLabel string      `json:"algorithmLabel"`
+	Domain         string      `json:"domain"`
+	Selector       string      `json:"selector"`
+	DNSName        string      `json:"dnsName"`
+	TXT            string      `json:"txt"`
+	ZoneLine       string      `json:"zoneLine"`
+	HTTPSURL       string      `json:"httpsUrl"`
+	HTTPSBody      string      `json:"httpsBody"`
+	PubURL         string      `json:"pubUrl"`
+	PubBody        string      `json:"pubBody"`
+	Revocation     string      `json:"revocation"`
+}
+
 func (s *server) handleKeygen(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Domain     string `json:"domain"`
 		Selector   string `json:"selector"`
+		Algorithm  string `json:"alg"`
 		Passphrase string `json:"passphrase"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
@@ -969,150 +1212,85 @@ func (s *server) handleKeygen(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	domain, selector := normalizeDomain(req.Domain), strings.ToLower(strings.TrimSpace(req.Selector))
-	dnsName, field, err := checkSigner(domain, selector)
-	if err != nil {
+	if _, field, err := checkSigner(domain, selector); err != nil {
 		fail(w, field, err)
+		return
+	}
+	alg := strings.TrimSpace(req.Algorithm)
+	if alg == "" {
+		alg = sdpp.DefaultAlgorithm
+	}
+	if !slices.Contains(sdpp.Algorithms, alg) {
+		fail(w, "alg", errors.New("Choose ML-DSA-87 or ML-DSA-65"))
 		return
 	}
 	if len([]rune(req.Passphrase)) < 8 {
 		fail(w, "passphrase", errors.New("Choose a passphrase of at least 8 characters"))
 		return
 	}
-	key, err := sdpp.GenerateKey()
-	if err != nil {
-		fail(w, "", err)
-		return
-	}
-	pem, err := sdpp.ExportPrivateKey(key, []byte(req.Passphrase))
-	if err != nil {
-		fail(w, "", err)
-		return
-	}
 	if err := os.MkdirAll(s.keysDir, 0o700); err != nil {
 		fail(w, "", err)
 		return
 	}
-	path, err := writeFree(s.keysDir, selector+"-private.pem", []byte(pem), 0o600)
+	base := filepath.Join(s.keysDir, freeKeyBase(s.keysDir, selector))
+	k, err := createKey(alg, domain, selector, s.keysDir, base+".pem", base+".txt", base+".pub", []byte(req.Passphrase))
 	if err != nil {
 		fail(w, "", err)
 		return
 	}
-	pub := sdpp.PublicKey(key)
-	txt, _ := sdpp.DNSTxtRecord(pub)
-	url, _ := sdpp.HTTPSKeyURL(domain, selector)
-	body, _ := sdpp.HTTPSKeyFile(pub)
-	ke := &entry{name: filepath.Base(path), path: path}
+	ke := &entry{name: filepath.Base(k.KeyFile), path: k.KeyFile}
 	s.addEntry(ke)
-	pemID := s.addOutput(&output{name: filepath.Base(path), path: path})
-	httpsID := s.addOutput(&output{name: selector + ".txt", data: []byte(body)})
-	writeJSON(w, http.StatusOK, map[string]any{
-		"keyId": ke.id, "keyName": ke.name, "path": path, "downloadId": pemID, "httpsId": httpsID,
-		"dnsName": dnsName, "txt": txt, "zoneLine": fmt.Sprintf("%s. IN TXT \"%s\"", dnsName, txt),
-		"httpsUrl": url, "httpsBody": body, "publicKey": base64.StdEncoding.EncodeToString(pub),
-		"domain": domain, "selector": selector, "size": len(pem),
+	revocation, _ := sdpp.RevocationTXTRecord(k.Algorithm)
+	writeJSON(w, http.StatusOK, keygenResponse{
+		KeyID: ke.id, KeyName: ke.name, Path: k.KeyFile, Folder: s.keysDir,
+		Files: []savedFile{s.saved(k.KeyFile, "private"), s.savedAs(k.HTTPSFile, selector+".txt", "record"),
+			s.savedAs(k.PubFile, selector+".pub", "public")},
+		Algorithm: k.Algorithm, AlgorithmName: algorithmName(k.Algorithm), AlgorithmLabel: guiAlgorithmLabel(k.Algorithm),
+		Domain: domain, Selector: selector, DNSName: k.DNSName, TXT: k.DNSTXT,
+		ZoneLine: fmt.Sprintf("%s. IN TXT \"%s\"", k.DNSName, k.DNSTXT),
+		HTTPSURL: k.HTTPSURL, HTTPSBody: k.httpsBody, PubURL: k.PubURL, PubBody: k.pubBody, Revocation: revocation,
 	})
 }
 
-type checkPart struct {
-	Found   bool   `json:"found"`
-	Key     string `json:"key,omitempty"`
-	Matches *bool  `json:"matches"`
-	State   string `json:"state,omitempty"`
-	Revoked bool   `json:"revoked,omitempty"`
-	Problem string `json:"problem,omitempty"`
-	Error   string `json:"error,omitempty"`
+// checkResponse is the check-domain report (the keys of "sdpp check-domain --json") plus the card
+// kind for the app.
+type checkResponse struct {
+	*checkDomainResult
+	Kind string `json:"kind"`
 }
 
 func (s *server) handleCheckDomain(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Domain    string `json:"domain"`
-		Selector  string `json:"selector"`
-		Resolver  string `json:"resolver"`
-		PublicKey string `json:"publicKey"`
+		Domain   string `json:"domain"`
+		Selector string `json:"selector"`
+		Resolver string `json:"resolver"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		fail(w, "", err)
 		return
 	}
 	domain, selector := normalizeDomain(req.Domain), strings.ToLower(strings.TrimSpace(req.Selector))
-	dnsName, field, err := checkSigner(domain, selector)
-	if err != nil {
+	if _, field, err := checkSigner(domain, selector); err != nil {
 		fail(w, field, err)
 		return
 	}
-	expected := strings.TrimSpace(req.PublicKey)
-	lookup := s.lookupKey
-	if lookup == nil {
-		lookup = sdpp.LookupKey
+	resolver := req.Resolver
+	if !slices.Contains(sdpp.ResolverNames, resolver) {
+		resolver = sdpp.ResolverNames[0]
 	}
-	fetch := s.fetchHTTPSKey
-	if fetch == nil {
-		fetch = sdpp.FetchHTTPSKey
+	res, err := checkDomain(domain, selector, resolver, s.lookupKey, s.get)
+	if err != nil {
+		fail(w, "domain", err)
+		return
 	}
-	match := func(k string) *bool {
-		if expected == "" || k == "" {
-			return nil
-		}
-		m := k == expected
-		return &m
-	}
-	var dns, https checkPart
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		ans, err := lookup(domain, selector, req.Resolver)
-		if err != nil {
-			dns.Error = friendlyError(err)
-			return
-		}
-		dns.State = ans.State
-		dns.Key, dns.Revoked, dns.Problem = publishedKey(ans.TXT)
-		dns.Found = dns.Key != "" || dns.Revoked
-		dns.Matches = match(dns.Key)
-	}()
-	go func() {
-		defer wg.Done()
-		raw, err := fetch(domain, selector)
-		if err != nil {
-			https.Error = friendlyError(err)
-			return
-		}
-		https.Found, https.Key = true, base64.StdEncoding.EncodeToString(raw)
-		https.Matches = match(https.Key)
-	}()
-	wg.Wait()
-	httpsURL, _ := sdpp.HTTPSKeyURL(domain, selector)
-	kind, title, text := domainVerdict(dns, https, dnsName, httpsURL, expected != "")
-	writeJSON(w, http.StatusOK, map[string]any{"dnsName": dnsName, "httpsUrl": httpsURL, "dns": dns, "https": https,
-		"kind": kind, "title": title, "text": text})
-}
-
-func domainVerdict(dns, https checkPart, dnsName, httpsURL string, haveKey bool) (string, string, string) {
-	httpsOK := https.Found && (https.Matches == nil || *https.Matches) && dns.Key != "" && https.Key == dns.Key
+	kind := "other"
 	switch {
-	case dns.Error != "":
-		return "other", "Could not check DNS", "The DNS lookup failed: " + dns.Error
-	case dns.Problem != "":
-		return "invalid", "Key record problem", dns.Problem
-	case dns.Revoked:
-		return "invalid", "This key is revoked", dnsName + " publishes an empty key, which revokes every signature made with it."
-	case !dns.Found:
-		return "other", "No key published yet", "Nothing is published at " + dnsName + " yet. Add the TXT record above to your DNS, wait for it to propagate, then check again."
-	case dns.Matches != nil && !*dns.Matches:
-		return "invalid", "A different key is published", dnsName + " publishes another key, so signatures from this key will show as Invalid."
-	case dns.State == "secure":
-		msg := "DNSSEC protects " + dnsName + ". Signatures from this key will show Verified (DNSSEC)."
-		if !haveKey {
-			msg = "DNSSEC protects " + dnsName + ". Signatures from the published key will show Verified (DNSSEC)."
-		}
-		return "verified", "Ready: Verified (DNSSEC)", msg
-	case dns.State == "insecure" && httpsOK:
-		return "verified", "Ready: Verified (DNS + HTTPS)", "The zone is not DNSSEC-signed, but " + httpsURL + " confirms the same key."
-	case dns.State == "insecure":
-		return "other", "Almost there: publish the HTTPS key file", "The key is in DNS, but the zone is not DNSSEC-signed. Also serve the key at " + httpsURL + " (or enable DNSSEC) so verifiers can confirm it."
+	case res.Ready:
+		kind = "verified"
+	case res.Revoked:
+		kind = "invalid"
 	}
-	return "other", "DNSSEC status unknown", "The key is published, but the resolver could not prove whether the zone is DNSSEC-signed. Try another resolver or check again later."
+	writeJSON(w, http.StatusOK, checkResponse{res, kind})
 }
 
 // --- run ---

@@ -114,14 +114,14 @@
             <input id="sign-folder" type="text" placeholder="C:\Users\you\Documents\press-kit" autocomplete="off" spellcheck="false">
             <button type="button" id="sign-folder-btn">Browse…</button>
           </div>
-          <p class="hint">Every file inside (and in subfolders) that is not yet signed by you gets signed. Supported files are signed in place; others get a <code>.sdpp</code> file next to them. Hidden files are skipped.</p>
+          <p class="hint">Every file inside (and in subfolders) that is not yet signed by you gets signed. With “Put the signature inside the file”, supported files are signed in place; other files get a <code>.sdpp</code> file next to them. Files and folders whose names start with a dot are skipped.</p>
         </div>
 
         <p class="step"><span class="step-n">2</span> Your private key</p>
         <div class="keypick" id="sign-key" data-purpose="key">
           <div class="keypick-empty">
             <button type="button" class="pick-btn" id="sign-key-btn">Choose key file…</button>
-            <input type="file" class="sr file-input" id="sign-key-input" accept=".pem,.seed,.key" tabindex="-1" aria-label="Private key file">
+            <input type="file" class="sr file-input" id="sign-key-input" accept=".pem,.key" tabindex="-1" aria-label="Private key file">
             <span class="hint inline">No key yet? <a href="#keys" id="goto-keys">Create one in Keys</a>.</span>
           </div>
           <div class="file-chip" hidden>
@@ -144,18 +144,20 @@
 
         <div class="checks">
           <label class="check-row"><input type="checkbox" id="sign-embed" checked><span><strong>Put the signature inside the file</strong> when the format supports it (otherwise a <code>.sdpp</code> file is created)</span></label>
-          <label class="check-row" id="sign-ts-row"><input type="checkbox" id="sign-ts"><span><strong>Add a trusted timestamp</strong>, proof of when it was signed (contacts the timestamp authority; only the signature is sent)</span></label>
-          <div class="field indent" id="sign-tsa-wrap" hidden>
-            <label for="sign-tsa">Timestamp authority URL</label>
-            <input id="sign-tsa" type="text" autocomplete="off" spellcheck="false">
-          </div>
+          <label class="check-row" id="sign-ts-row"><input type="checkbox" id="sign-ts" checked aria-describedby="sign-ts-hint"><span><strong>Add a trusted timestamp</strong> (sends only a hash of the signature)</span></label>
+          <p class="hint indent" id="sign-ts-hint">Independent proof of when it was signed, from DigiCert (or Sectigo if DigiCert does not answer). If no authority answers, the file is still signed.</p>
         </div>
         <details class="options" id="sign-more">
           <summary>More options</summary>
           <div class="options-body">
-            <div class="field">
+            <div class="field" id="sign-source-wrap">
               <label for="sign-source">Source URL <span>(optional: where the file is published)</span></label>
               <input id="sign-source" type="text" placeholder="https://example.org/report.pdf" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="field">
+              <label for="sign-tsa">Timestamp authority URL <span>(optional)</span></label>
+              <input id="sign-tsa" type="text" placeholder="Default: DigiCert, then Sectigo" autocomplete="off" spellcheck="false" aria-describedby="sign-tsa-hint">
+              <p class="hint" id="sign-tsa-hint">Asks only this authority, with no fallback. Its timestamp is added only if it validates against the built-in public timestamp roots.</p>
             </div>
           </div>
         </details>
@@ -168,7 +170,7 @@
     <section class="panel" role="tabpanel" id="panel-keys" aria-labelledby="tab-keys" hidden>
       <header class="intro">
         <h1>Your signing key.</h1>
-        <p class="lede">Create a key, publish its public half in your domain's DNS, and check that the world can see it.</p>
+        <p class="lede">Create a key, publish its record in your domain's DNS, and check that verifiers can see it.</p>
       </header>
       <form class="card" id="keygen-form" novalidate>
         <h2>Create a new key</h2>
@@ -176,25 +178,28 @@
           <div class="field"><label for="kg-domain">Domain</label><input id="kg-domain" type="text" placeholder="example.org" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
           <div class="field"><label for="kg-selector">Key selector</label><input id="kg-selector" type="text" placeholder="press1" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
         </div>
+        <div class="field">
+          <span class="field-title" id="kg-alg-label">Algorithm <span class="muted">(post-quantum signatures)</span></span>
+          <div class="segmented" role="radiogroup" aria-labelledby="kg-alg-label" id="kg-alg">
+            <label><input type="radio" name="kg-alg" id="kg-alg-87" value="mldsa87" checked><span>ML-DSA-87 <span class="muted">(recommended)</span></span></label>
+            <label><input type="radio" name="kg-alg" id="kg-alg-65" value="mldsa65"><span>ML-DSA-65 <span class="muted">(smaller signatures)</span></span></label>
+          </div>
+        </div>
         <div class="pair">
           <div class="field"><label for="kg-pass">Passphrase <span>(8+ characters)</span></label><input id="kg-pass" type="password" autocomplete="new-password"></div>
           <div class="field"><label for="kg-pass2">Repeat passphrase</label><input id="kg-pass2" type="password" autocomplete="new-password"></div>
         </div>
-        <p class="hint">The private key is saved encrypted with this passphrase in <code id="kg-dir">your sdpp-keys folder</code>. Keep both safe: anyone with them can sign as your domain.</p>
+        <p class="hint">Three files are saved in <code id="kg-dir">your sdpp-keys folder</code>: the private key (<code>.pem</code>, encrypted with this passphrase) and two public files to publish (<code>.txt</code> and <code>.pub</code>). Keep the private key and its passphrase safe: anyone with both can sign as your domain.</p>
         <button class="primary cta" type="submit" id="keygen-btn">Create key</button>
       </form>
       <div class="result" id="keygen-result" aria-live="polite"></div>
 
       <form class="card spaced" id="check-form" novalidate>
         <h2>Check my domain</h2>
-        <p class="hint">Looks up the published key live (DNS-over-HTTPS, then the HTTPS key file) and compares it with your key.</p>
+        <p class="hint">Looks up your key record live (DNS-over-HTTPS) and the key files on your website (the <code>.txt</code> line is needed only when your domain is not DNSSEC-signed; the <code>.pub</code> file is optional), and tells you whether verifiers will confirm your signatures.</p>
         <div class="pair">
           <div class="field"><label for="ck-domain">Domain</label><input id="ck-domain" type="text" placeholder="example.org" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
           <div class="field"><label for="ck-selector">Key selector</label><input id="ck-selector" type="text" placeholder="press1" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
-        </div>
-        <div class="field">
-          <label for="ck-key">Expected public key <span>(optional; filled in after you create a key)</span></label>
-          <input id="ck-key" type="text" autocomplete="off" spellcheck="false" placeholder="Base64 public key">
         </div>
         <button class="cta" type="submit" id="check-btn">Check my domain</button>
       </form>
@@ -204,7 +209,7 @@
 
   <footer class="foot wrap">
     <p><span>SDPP Desktop <span id="app-version">{{VERSION}}</span></span> · <a href="https://sdpp.net" target="_blank" rel="noopener noreferrer">sdpp.net</a></p>
-    <p>Everything runs on this computer; files never leave it (except DNS lookups when verifying and the optional timestamp request).</p>
+    <p>Everything runs on this computer; your files never leave it. Only lookups (DNS, and the publisher's key files) and timestamp requests, which carry a hash of the signature, go out.</p>
   </footer>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script type="module" src="/assets/app.js?t={{TOKEN}}"></script>

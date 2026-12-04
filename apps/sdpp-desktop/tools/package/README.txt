@@ -6,10 +6,11 @@ Protocol (https://sdpp.net). It is one program that works two ways:
 
   * Double-click it (or run "sdpp" with no arguments) to open the app in
     its own window. The app runs only on this computer; your files never
-    leave it, except for DNS lookups when verifying and the optional
-    trusted-timestamp request when signing.
-  * Run "sdpp help" in a terminal for the command-line tool
-    (keygen, sign, sign-folder, verify, inspect, strip, timestamp, ...).
+    leave it. Only lookups (DNS, and the publisher's key files) and
+    trusted-timestamp requests, which carry only a hash of the signature,
+    go out.
+  * Run "sdpp help" in a terminal for the command-line tool (keygen, sign,
+    sign-folder, verify, inspect, check-domain, strip, timestamp, ...).
 
 Close the window or click "Quit" in the app to stop it. Run "sdpp app
 --browser" to use the app in your web browser instead.

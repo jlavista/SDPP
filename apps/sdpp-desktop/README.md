@@ -1,18 +1,28 @@
 # SDPP Desktop
 
 SDPP Desktop signs and verifies files with the
-[Simple Domain Provenance Protocol](https://sdpp.net). It is a single program, `sdpp`
-(`sdpp.exe` on Windows), that works two ways:
+[Simple Domain Provenance Protocol](https://sdpp.net), using post-quantum ML-DSA signatures
+(ML-DSA-87 by default, ML-DSA-65 as an option). It is a single program, `sdpp` (`sdpp.exe` on
+Windows), that works two ways:
 
 - **As an app.** Double-click it, or run `sdpp` with no arguments. The app opens in its own
   window with three screens: **Verify**, **Sign** and **Keys**.
-- **As a command-line tool.** Run `sdpp help`. The commands match the Python `sdpp` CLI
-  (`keygen`, `sign`, `sign-folder`, `verify`, `strip`, `timestamp-request`,
-  `timestamp-attach`, …).
+- **As a command-line tool.** Run `sdpp help`. The commands follow the same contract as the
+  Python `sdpp` CLI, and one reference page, [sdpp.net/cli.html](https://sdpp.net/cli.html),
+  documents both: `keygen`, `sign`, `sign-folder`, `verify`, `inspect`, `strip`, `timestamp`,
+  `timestamp-request` and `timestamp-attach`. `check-domain` and `app` are only in this tool.
 
-Everything runs on your computer. Files never leave it. The only network traffic is DNS
-lookups (plus the publisher's HTTPS key file) when verifying, and the optional trusted
-timestamp request when signing.
+Everything runs on your computer, and your files never leave it. The only network traffic is:
+
+- when verifying, DNS-over-HTTPS lookups of the publisher's key record, plus the publisher's
+  HTTPS key line when its zone is not DNSSEC-signed;
+- when checking a domain, the same lookups plus the publisher's optional `.pub` file;
+- when signing (and with `sdpp timestamp`), a trusted timestamp request. It is on by default and
+  sends only a hash of the signature; turn it off with `--no-timestamp`, or untick
+  **Add a trusted timestamp** in the app.
+
+Version 0.3.0 is the first post-quantum release. Keys made with 0.2.0 and earlier are refused,
+and signatures made with them do not verify: create a new key and sign again.
 
 It is built on the Go SDPP library in [`libraries/go`](../../libraries/go).
 
@@ -26,7 +36,7 @@ bundled browser engine:
 |---|---|
 | Windows 10 and 11 | Microsoft Edge **WebView2** (part of Windows), via the pure-Go [go-webview2](https://github.com/jchv/go-webview2) |
 | macOS 11 and later | **WebKit** (WKWebView), via [webview](https://github.com/webview/webview_go) (cgo), packaged as `SDPP Desktop.app` |
-| Linux | a standalone **app window** in Google Chrome, Chromium or Microsoft Edge when installed |
+| Linux | a standalone **app window** in Google Chrome, Chromium, Microsoft Edge or Brave when installed |
 
 When no window can be opened (for example, the WebView2 runtime was removed), the app opens in
 the default browser instead. `sdpp app --browser` always uses the browser, and
@@ -38,17 +48,20 @@ hidden when you double-click `sdpp.exe`; when started from a terminal it stays t
 
 | Platform | File |
 |---|---|
-| Windows (Intel/AMD) | `sdpp-desktop-0.2.0-windows-amd64.zip` |
-| Windows (ARM) | `sdpp-desktop-0.2.0-windows-arm64.zip` |
-| macOS (Apple silicon) | `sdpp-desktop-0.2.0-macos-arm64.tar.gz` |
-| macOS (Intel) | `sdpp-desktop-0.2.0-macos-amd64.tar.gz` |
-| Linux (x86-64) | `sdpp-desktop-0.2.0-linux-amd64.tar.gz` |
-| Linux (ARM64) | `sdpp-desktop-0.2.0-linux-arm64.tar.gz` |
+| Windows (Intel/AMD) | `sdpp-desktop-0.3.0-windows-amd64.zip` |
+| Windows (ARM) | `sdpp-desktop-0.3.0-windows-arm64.zip` |
+| macOS (Apple silicon) | `sdpp-desktop-0.3.0-macos-arm64.tar.gz` |
+| macOS (Intel) | `sdpp-desktop-0.3.0-macos-amd64.tar.gz` |
+| Linux (x86-64) | `sdpp-desktop-0.3.0-linux-amd64.tar.gz` |
+| Linux (ARM64) | `sdpp-desktop-0.3.0-linux-arm64.tar.gz` |
 
-The Windows and Linux archives contain the `sdpp` binary, `README.txt` and `LICENSE`; the macOS
-archives contain `SDPP Desktop.app` (the command-line tool is `SDPP Desktop.app/Contents/MacOS/sdpp`).
-Check your download against `sdpp-desktop-0.2.0-SHA256SUMS.txt`: use `Get-FileHash` on Windows
-or `shasum -a 256` on macOS and Linux.
+Each archive contains `README.txt`, `LICENSE` and the program: `sdpp` (`sdpp.exe` on Windows),
+or, in the macOS archives, `SDPP Desktop.app` (the command-line tool is
+`SDPP Desktop.app/Contents/MacOS/sdpp`). Check your download against
+`sdpp-desktop-0.3.0-SHA256SUMS.txt`: use `Get-FileHash` on Windows or `shasum -a 256` on macOS
+and Linux. The smaller command-line-only tool comes as `sdpp-cli-0.3.0-<platform>.zip` (Windows)
+or `sdpp-cli-0.3.0-<platform>.tar.gz` (macOS and Linux), with the plain `sdpp` program on every
+platform, checked against `sdpp-cli-0.3.0-SHA256SUMS.txt`.
 
 ## First run
 
@@ -70,39 +83,64 @@ To put the CLI on your PATH, copy the binary into a PATH folder, e.g. `/usr/loca
 ## Using the app
 
 - **Verify.** Choose a signed file, and add its `.sdpp` file if the signature is separate.
-  A `.sdpp` next to the file is found automatically. Click **Verify**. A large card shows the
-  verdict:
+  When you choose the file with the system file dialog, a `.sdpp` next to it is found
+  automatically. Click **Verify**. A large card shows the verdict:
   - **Verified (DNSSEC)** or **Verified (DNS + HTTPS)**
+  - **Revoked** (the publisher revoked the signing key)
+  - **Invalid** (the signature does not match the file, or is malformed)
   - **Not signed**
-  - **Invalid** (the file was changed)
-  - **Unable to verify** (the domain did not confirm the key)
+  - **Unable to verify** (for example, the domain did not confirm the key)
 
-  The card names the publishing domain. It also shows the trusted timestamp, with its time
-  and authority, when one is present. Record details are under **Technical details**, and
-  **Options** sets the DNS-over-HTTPS resolver (Cloudflare, Google, Quad9).
-- **Sign.** Fill in:
-  1. The file.
-  2. Your key file. A passphrase field appears if the key is encrypted.
-  3. Domain and key name. The key name is filled in from the key file name, so
-     `press1-private.pem` gives `press1`.
+  The card names the publishing domain and shows the timestamp: **Trusted** (with its time and
+  authority), **Not trusted**, **Not checked** or **None**. **Details** lists the signature
+  algorithm (for example "ML-DSA-87, post-quantum signature") and the record. **Options** sets
+  the DNS-over-HTTPS resolver (Cloudflare, Google, Quad9) and whether trusted timestamps are
+  checked against the built-in public timestamp authorities.
+- **Sign.** Choose **One file** or **A whole folder**, then fill in:
+  1. The file or folder.
+  2. Your private key file. A passphrase field appears if the key is encrypted.
+  3. Domain and key selector. The selector is filled in from the key file name, so
+     `press1.pem` (or `press1-private.pem`) gives `press1`.
 
   **Put the signature inside the file** is on by default. Formats that can carry a signature
-  inside them produce one file, `NAME-signed.EXT`, and the result says "your file is ready
-  (1 file)". Other formats get a `FILE.sdpp` next to the original: "keep these 2 files
-  together". Results are saved next to the original when you picked it with the native
-  dialog, otherwise in your Downloads folder. Each result has **Save as…** and **Show in
-  folder**.
+  inside them produce one file, `NAME-signed.EXT`, and the result says "Signed. Your file is
+  ready (1 file)." Other formats get a `FILE.sdpp` next to the original: "Signed. Keep these 2
+  files together." Results are saved next to the original when you picked it with the system
+  file dialog, otherwise in your Downloads folder (or your Desktop or home folder when there is
+  no Downloads folder). Each result has **Save as…** and **Show in folder**.
 
-  **Add a trusted timestamp** fetches an RFC 3161 token, by default from
-  `http://timestamp.sectigo.com`. The URL can be edited.
+  **Add a trusted timestamp** is on by default. Only a hash of the signature is sent, to
+  DigiCert, or to Sectigo if DigiCert does not answer, and the token is checked against the
+  built-in public timestamp roots before it is added. If no authority answers, the file is
+  still signed: the result shows the timestamp as **Not added**, with a note on how to add one
+  later. Under **More options**, **Timestamp authority URL** asks only that authority, with no
+  fallback, and **Source URL** records where the file is published.
 
-  Choose **A whole folder** to sign every file in a folder that lacks a current signature.
-- **Keys.** Generate a key from a domain, key name and passphrase. The key is saved,
-  encrypted, in `~/sdpp-keys`. The screen then shows:
-  - the DNS TXT record name and value, with copy buttons;
-  - the HTTPS key file to serve at `https://DOMAIN/.well-known/sdpp/NAME.txt`;
-  - **Check my domain**, which does a live lookup and reports whether the published key
-    matches.
+  **A whole folder** signs every file in the folder and its subfolders that is not yet signed
+  by you, skipping files and folders whose names start with a dot. With **Put the signature
+  inside the file**, supported files are signed in place and other files get a `.sdpp` file
+  next to them. A file whose `.sdpp` already holds another signer's current signature is
+  co-signed in that `.sdpp` instead, because signing inside the file would change it and
+  invalidate their signature. Newly signed files are timestamped one at a time. Signing the
+  same folder again reports **Nothing to sign**.
+- **Keys.** **Create a new key** takes a domain, a key selector, the algorithm (**ML-DSA-87**,
+  recommended, or **ML-DSA-65**, with smaller signatures) and a passphrase of at least 8
+  characters. Three files are saved in the `sdpp-keys` folder in your home folder:
+  `SELECTOR.pem` (the private key, encrypted with the passphrase), `SELECTOR.txt` (the key
+  record line) and `SELECTOR.pub` (the public key). If a file with one of those names already
+  exists, the three files are named `SELECTOR-2` (then `SELECTOR-3`, …) instead; the selector
+  itself stays the same. The result shows:
+  - the DNS TXT record to publish, with copy buttons: its name, `SELECTOR._sdpp.DOMAIN`, and
+    its value, `v=SDPP1; a=mldsa87; ph=…` (also in zone-file form);
+  - the same line, to serve at `https://DOMAIN/.well-known/sdpp/SELECTOR.txt` when the domain
+    is not DNSSEC-signed, and the public key, recommended at
+    `https://DOMAIN/.well-known/sdpp/SELECTOR.pub`;
+  - the revocation record to publish if the key is ever lost or stolen;
+  - **Use this key to sign** and **Check domain**.
+
+  **Check my domain** looks up a published key live and gives the verdict
+  **Ready (DNSSEC)**, **Ready (DNS + HTTPS)**, **Revoked** or **Not ready** with the reason,
+  with one line each for the DNS record, the HTTPS line and the public key file.
 - **Quit** (or closing the window) stops the app. In a browser, it also stops by itself
   shortly after its tab is closed.
 
@@ -110,53 +148,137 @@ To put the CLI on your PATH, copy the binary into a PATH folder, e.g. `/usr/loca
 
 ```
 sdpp                      start the app (same as "sdpp app")
-sdpp app [--browser | --no-browser] [--port N] [--no-native-dialogs]
-sdpp keygen --key FILE --domain DOMAIN --selector NAME [--https-out FILE] [--passphrase-env NAME] [--json]
+sdpp app [--browser | --no-browser] [--port N]
+sdpp keygen --domain DOMAIN --selector NAME [--alg mldsa87|mldsa65] [--out-dir DIR] [--key FILE]
+            [--passphrase-env NAME] [--insecure-plaintext] [--json]
 sdpp sign FILE --key KEY --domain DOMAIN --selector NAME [--embed] [--out FILE] [--source URL]
-          [--passphrase-env NAME] [--timestamp URL] [--tsa-roots public|PATH] [--json]
+          [--passphrase-env NAME] [--no-timestamp] [--tsa URL] [--tsa-ca PATH] [--json]
 sdpp sign-folder FOLDER --key KEY --domain DOMAIN --selector NAME [--embed] [--passphrase-env NAME]
-sdpp verify FILE [--sidecar FILE.sdpp] [--resolver cloudflare|google|quad9]
-          [--tsa-roots public|none|PATH] [--tsa-ca PATH] [--json]
+          [--no-timestamp] [--tsa URL] [--tsa-ca PATH] [--json]
+sdpp verify FILE [--sidecar FILE.sdpp] [--resolver cloudflare|google|quad9] [--tsa-ca PATH] [--no-tsa]
+          [--algorithms mldsa87,mldsa65] [--json]
 sdpp inspect FILE [--sidecar FILE.sdpp] [--json]
+sdpp check-domain DOMAIN SELECTOR [--resolver cloudflare|google|quad9] [--json]
 sdpp strip FILE --out FILE
-sdpp timestamp FILE (--out FILE | --in-place) [--tsa URL] [--record N|last] [--tsa-roots public|PATH]
-sdpp timestamp-request FILE --out REQUEST.tsq [--record N|last]
-sdpp timestamp-attach FILE --request REQUEST.tsq --response RESPONSE.tsr --out FILE
-          [--record N|last] [--tsa-roots public|PATH] [--tsa-ca PATH]
+sdpp timestamp FILE (--out FILE | --in-place) [--renew] [--record N|last] [--tsa URL] [--tsa-ca PATH]
+          [--json]
+sdpp timestamp-request FILE --out REQUEST.tsq [--record N|last] [--renew]
+sdpp timestamp-attach FILE --request REQUEST.tsq --response RESPONSE.tsr --out FILE [--record N|last]
+          [--tsa-ca PATH]
 sdpp version
 sdpp help [COMMAND]
 ```
 
-- **keygen** creates an Ed25519 key encrypted with your passphrase. It never overwrites an
-  existing file. It prints the TXT record to publish at `NAME._sdpp.DOMAIN`, and
-  `--https-out` writes the HTTPS key file.
-- **sign** works offline. Without `--embed` it writes `FILE.sdpp`, appending to an existing
-  one. With `--embed` it writes `NAME-signed.EXT`, falling back to `FILE.sdpp` for formats
-  that cannot carry an embedded signature. `--timestamp URL` adds a trusted timestamp; it is
-  the only network call.
-- **verify** discovers keys through DNS-over-HTTPS with DNSSEC, and through the publisher's
-  HTTPS key file for unsigned zones. Timestamps are checked against the built-in public TSA
-  roots.
-- **inspect** prints the format and every record, and checks each signature offline against
-  its enclosed key. This does *not* prove who signed.
+`sdpp help COMMAND` (or `sdpp COMMAND --help`) prints the full help of a command.
+
+- **keygen** creates an ML-DSA-87 key (`--alg mldsa65` for ML-DSA-65, with smaller
+  signatures) and writes three new files, never overwriting one:
+  - `NAME.pem`, the private key (PKCS#8), encrypted with a passphrase that is asked for twice
+    (`--insecure-plaintext` writes it unencrypted, which is not recommended);
+  - `NAME.txt`, the key record line `v=SDPP1; a=<alg>; ph=<Base64 SHA-512 of the public key>`;
+  - `NAME.pub`, the public key in Base64 (an optional discovery file).
+
+  It then prints what to publish: the DNS TXT record at `NAME._sdpp.DOMAIN` (the `NAME.txt`
+  line), and the URLs for `NAME.txt` (`https://DOMAIN/.well-known/sdpp/NAME.txt`, needed when
+  the zone is not DNSSEC-signed) and `NAME.pub` (`https://DOMAIN/.well-known/sdpp/NAME.pub`,
+  recommended). `--out-dir` chooses the folder (default: the current one).
+- **sign** signs offline with the key's algorithm. Without `--embed` the signature goes into
+  `FILE.sdpp`; when that file exists and all its records are current, the new record is
+  appended to them, and a `.sdpp` file with stale or unreadable records is replaced instead,
+  with a warning. With `--embed` it goes inside PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3,
+  DOCX, XLSX, PPTX, HTML, JavaScript, CSS and JSON files, and the signed copy is written to
+  `NAME-signed.EXT`; other files, and signatures that do not fit (an Office ZIP comment holds at
+  most 65,535 bytes), fall back to `FILE.sdpp` with a note saying why.
+- **Timestamps.** `sign` and `sign-folder` then add an RFC 3161 timestamp to each new
+  signature, sending only its hash: `http://timestamp.digicert.com`, falling back to
+  `https://timestamp.sectigo.com`. Each token is validated against the built-in public TSA roots
+  before it is attached. If no authority answers, the file is still signed, the exit code is 0,
+  and a warning says how to add the timestamp later (`sdpp timestamp FILE --in-place`).
+  - `--no-timestamp` signs fully offline.
+  - `--tsa URL` asks only that authority, with no fallback.
+  - `--tsa pq` selects the experimental post-quantum authority (BeatQuantum CNSA 2.0,
+    `https://tsa.beatquantum.com/cnsa`); it requires `--tsa-ca` and never falls back.
+  - `--tsa-ca PATH` validates against the CA certificates in that PEM file instead of the
+    built-in roots.
+- **sign-folder** signs every file in the folder (recursively) that lacks a current signature
+  from `DOMAIN`/`NAME`, skipping names that start with a dot and `.sdpp` files. Stale signatures
+  are dropped; other domains' current signatures are kept. With `--embed`, supported formats
+  are signed in place (a now-redundant `.sdpp` file is removed). A file whose `.sdpp` holds
+  another signer's current signature is co-signed in that `.sdpp` instead, with a warning,
+  because embedding would change the file and invalidate their signature. Running it again on
+  the same folder writes and prints nothing. Timestamps are requested one at a time, with
+  retries and backoff, honoring HTTP 429 and `Retry-After`, and at least 15 s between two
+  Sectigo requests. Each written path is printed on its own line on stdout; progress and
+  warnings go to stderr.
+- **verify** uses `--sidecar`, else `FILE.sdpp` when it exists, else the signature embedded in
+  the file. Each signing key must match the domain's DNS TXT record at `NAME._sdpp.DOMAIN`,
+  looked up with DNS-over-HTTPS and DNSSEC; when the zone is not DNSSEC-signed, the identical
+  line must also be served at `https://DOMAIN/.well-known/sdpp/NAME.txt`. For each signature it
+  shows the result, the signing domain and selector, the algorithm (for example
+  "ML-DSA-87 (post-quantum signature)"), how the key was authorized, the signer's claimed time
+  and the timestamp evidence: the trusted time and authority, any renewal, and the date to renew
+  it before. It never claims a blanket "post-quantum verified": the post-quantum part is the
+  signature algorithm.
+  - `--no-tsa` skips the timestamp checks, and `--tsa-ca PATH` replaces the built-in roots
+    (`--tsa-roots public|none|PATH` is the older spelling).
+  - `--algorithms` limits the accepted algorithms (default `mldsa87,mldsa65`); signatures with
+    other algorithms are reported as "Unable to verify".
+- **inspect** prints the format and every record (algorithm, domain, selector, claimed time,
+  source, number of timestamps), and checks each signature offline against its enclosed key.
+  It makes no network requests, so it does *not* show whether the domain authorized the key;
+  `verify` does.
+- **check-domain** checks that a domain publishes a key so that verifiers report Verified:
+  - the DNS TXT record at `SELECTOR._sdpp.DOMAIN` and its DNSSEC state: exactly one `v=SDPP1`
+    line with a registered algorithm, active or revoked;
+  - when the zone is not DNSSEC-signed, the HTTPS line at
+    `https://DOMAIN/.well-known/sdpp/SELECTOR.txt`: HTTP 200, `text/plain`, at most 256 bytes,
+    the same line byte for byte, `Access-Control-Allow-Origin: *`, and at most one redirect,
+    to the same path on the `www` or non-`www` host;
+  - the optional `https://DOMAIN/.well-known/sdpp/SELECTOR.pub`, whose SHA-512 must equal
+    `ph` (a missing file is only a warning).
+
+  It prints the verdict, Ready (DNSSEC), Ready (DNS + HTTPS), Revoked, or Not ready with the
+  reason, and, for a ready key, the record that would revoke it.
 - **strip** writes the exact signed original without its embedded signature.
-- **timestamp** requests, fetches and attaches a token in one step.
-  **timestamp-request** and **timestamp-attach** do the same in separate steps, for offline
-  use.
+- **timestamp** requests, fetches, validates and attaches a token in one step (default
+  record: the last), with the same authorities and fallback as `sign`. `--renew` adds a
+  renewal over the record's last timestamp, before its certificates expire. On any error the
+  file is left unchanged. **timestamp-request** and **timestamp-attach** do the same in
+  separate steps, for any authority and for offline use (default record: 1).
 - **Passphrases** are asked for without echo. For scripts, use `--passphrase-env NAME` to
-  read one from an environment variable. A passphrase can also be piped on stdin when stdin
-  is not a terminal.
+  read one from an environment variable. Passphrases can also be piped on stdin when stdin is
+  not a terminal, one line per prompt.
+- **Output.** Human-readable by default; `--json` prints one JSON document on stdout with
+  `snake_case` keys. Warnings go to stderr. Output files (`--out`, `NAME-signed.EXT`) are never
+  overwritten.
 - **Exit codes**:
-  - `verify` returns 0 when every signature is verified and 1 otherwise.
-  - Usage and other errors return 2.
+  - 0 on success;
+  - 1 when `verify` finds a signature that is not verified (including an unsigned file), or
+    `check-domain` finds the domain not ready;
+  - 2 for usage errors and failures (bad option, unreadable file, wrong passphrase, signing
+    error).
 
 Example:
 
 ```sh
-sdpp keygen --key press1-private.pem --domain example.org --selector press1
-sdpp sign report.pdf --embed --key press1-private.pem --domain example.org --selector press1
+sdpp keygen --domain example.org --selector press1    # writes press1.pem, press1.txt, press1.pub
+# Publish the press1.txt line as the TXT record press1._sdpp.example.org (without DNSSEC, also
+# serve press1.txt at https://example.org/.well-known/sdpp/press1.txt), then:
+sdpp check-domain example.org press1
+sdpp sign report.pdf --embed --key press1.pem --domain example.org --selector press1
 sdpp verify report-signed.pdf
 ```
+
+The repository's [`examples`](../../examples) folder holds files signed by `sdpp.net`:
+`dispatch.txt` (ML-DSA-87, selector `pq1`), `mldsa65.txt` (ML-DSA-65, selector `pq65`) and
+`revoked.txt` (selector `revoked-pq`). From the repository root:
+
+```sh
+sdpp check-domain sdpp.net pq1
+sdpp verify examples/dispatch.txt
+```
+
+The results depend on the key records that `sdpp.net` publishes at the time.
 
 ## Security model
 
@@ -175,31 +297,36 @@ sdpp verify report-signed.pdf
   external fonts.
 - **Folder access.** "Show in folder" only works for files the app itself wrote in this
   session.
-- **Keys.** New keys are always passphrase-encrypted and written with owner-only permissions
-  (0600). Keys are never sent anywhere.
+- **Keys.** Keys created in the app are always encrypted with a passphrase; on the command
+  line, only `--insecure-plaintext` writes an unencrypted key. Private key files are created
+  with owner-only permissions (mode 0600 on macOS and Linux), never replace an existing file,
+  and are never sent anywhere.
 - **Network traffic.** The only connections are:
-  - DNS-over-HTTPS queries to the chosen resolver;
-  - the publisher's `/.well-known/sdpp/` key file;
-  - the timestamp authority you chose.
+  - DNS-over-HTTPS queries to the chosen resolver (Cloudflare by default, Google or Quad9);
+  - the publisher's files under `https://DOMAIN/.well-known/sdpp/`: the key line (`.txt`)
+    when verifying or checking a domain without DNSSEC, and the public key (`.pub`) when
+    checking a domain;
+  - the timestamp authorities, when signing or timestamping: DigiCert, then Sectigo, or the
+    one authority you chose. Only a hash of the signature is sent.
 
 ## Build from source
 
-You need Go 1.22 or newer. The Windows and Linux builds are pure Go (`CGO_ENABLED=0`), so any
+You need Go 1.27 or newer. The Windows and Linux builds are pure Go (`CGO_ENABLED=0`), so any
 OS can cross-compile them. The macOS app window needs cgo and Apple's WebKit, so the macOS
 desktop app is built on a Mac (Xcode command-line tools); elsewhere the macOS desktop build is a
 pure-Go binary that opens a browser app window instead.
 
 ```powershell
 # Windows
-.\build.ps1 -Version 0.2.0 -Out dist
+.\build.ps1 -Version 0.3.0 -Out dist
 ```
 
 ```sh
 # macOS / Linux
-./build.sh 0.2.0 dist
+./build.sh 0.3.0 dist
 ```
 
-The build scripts:
+Both scripts default to version 0.3.0 and the `dist` folder. They:
 
 1. run `go vet` and `go test`, for both the default build and `-tags cli`;
 2. build windows, darwin and linux for amd64 and arm64 with
@@ -226,28 +353,44 @@ manifest (per-monitor DPI awareness) are in `rsrc_windows_*.syso`, generated fro
 
 `go build -tags cli -o sdpp.exe .` builds the same `sdpp` command without the app: the web UI,
 local server, app window and browser launcher are left out (`server.go`, `desktop.go`,
-`window*.go` and `reveal_*.go` are `//go:build !cli`; `clionly.go` replaces them). The commands, options, output and exit codes are
-identical. Running it with no arguments prints help, and `sdpp app` exits with code 2. The
-release archives are `sdpp-cli-<version>-<platform>.zip|.tar.gz`. Test it with `go test -tags cli .`.
+`window*.go` and `reveal_*.go` are `//go:build !cli`; `clionly.go` replaces them). The
+commands, options, output and exit codes are identical. Running it with no arguments prints
+help, and `sdpp app` exits with code 2. The release archives are
+`sdpp-cli-<version>-<platform>.zip|.tar.gz`. Test it with `go test -tags cli .`.
 
 ### Tests
 
 ```sh
-go test ./...                      # unit tests: HTTP security, sign → verify round trips, CLI
-SDPP_LIVE=1 go test ./...          # also verify the live sample https://sdpp.net/examples/dispatch.txt
+go test ./...                      # unit tests: HTTP security, sign → verify round trips, CLI,
+                                   # check-domain, timestamps, shared conformance fixtures
+go test -tags cli .                # the command-line tests against the command-line-only build
 node e2e/desktop.e2e.mjs [path/to/sdpp]   # Playwright run of the real binary (needs @playwright/test)
 ```
 
-The end-to-end script starts `sdpp app --no-browser --port N --no-native-dialogs` with a
-scratch home folder and walks through these steps:
+The unit tests run offline: timestamp authorities, DNS answers and publisher web servers are
+local mocks. They use the shared fixtures in [`fixtures`](../../fixtures): the DNS assurance and
+redirect cases (`sdpp-dns-assurance-cases-00.json`) and the negative and boundary cases
+(`sdpp-negative-vectors-00.json`) run through `sdpp verify --json` and the `check-domain`
+redirect rule, and `sdpp-test-vectors-00.json`, `sdpp-embedded-vectors-00.json` and
+`fixtures/embedded/` supply signed and unsigned sample files.
 
-1. Generate a key.
-2. Sign a PDF (embedded, one file).
-3. Sign a text file (detached, two files).
-4. Add a trusted timestamp.
-5. Verify the results.
-6. Verify a tampered copy.
-7. Verify the live sample.
-8. Quit.
+The end-to-end script starts `sdpp app --no-browser --no-native-dialogs` with a throwaway home
+folder and walks through these steps:
 
-`SDPP_E2E_SHOTS` selects where its screenshots go.
+1. Check that a request without the per-launch token is refused.
+2. Generate an ML-DSA-87 key (three files).
+3. Check the new key's domain (the key is not published, so Not ready).
+4. Sign a PDF (embedded, one file), and check that a wrong passphrase is reported on its field.
+5. Sign a text file (detached, two files).
+6. Sign a folder, then sign it again (nothing to sign).
+7. Sign an image with a trusted timestamp.
+8. Verify the signed PDF (its test domain cannot confirm the key), the timestamp of the signed
+   image, and a tampered copy (Invalid).
+9. Verify the live sample `examples/dispatch.txt` (sdpp.net, selector `pq1`).
+10. Check keyboard navigation, that there are no console errors, and that no screen claims a
+    blanket "post-quantum verified" or names the signature algorithm of earlier versions.
+11. Quit.
+
+Steps 3, 7 and 9 need the internet; when it is unavailable, or the live key is not published,
+they only print a note (and step 8 skips the timestamp). `SDPP_E2E_WORK` sets the scratch folder
+(default `e2e/e2e-work`) and `SDPP_E2E_SHOTS` the screenshot folder (default `<work>/shots`).

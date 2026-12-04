@@ -5,13 +5,17 @@ package main
 import (
 	"bytes"
 	"crypto/ed25519"
-	"encoding/base64"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/binary"
 	"encoding/json"
-	"io"
+	"encoding/pem"
+	"hash/crc32"
+	"maps"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,19 +25,16 @@ import (
 
 const testHost = "127.0.0.1:49999"
 
-func testServer(t *testing.T) *server {
+// testServer returns a server that saves into temporary folders and looks keys up in a
+// DNSSEC-signed fake zone.
+func testServer(t *testing.T) (*server, *zone) {
 	t.Helper()
 	s := newServer(testHost)
 	s.saveDir = t.TempDir()
 	s.keysDir = filepath.Join(t.TempDir(), "keys")
-	s.lookupTXT = func(name string) (sdpp.Answer, error) {
-		if name == "key1._sdpp.example.org" || name == "key1._sdpp.example.org." {
-			return sdpp.Answer{TXT: []string{sdpp.KeyPrefix + testPublic}, State: "secure"}, nil
-		}
-		return sdpp.Answer{State: "secure"}, nil
-	}
-	s.fetchHTTPSKey = func(domain, selector string) ([]byte, error) { return nil, os.ErrNotExist }
-	return s
+	z := newZone("secure")
+	s.lookupTXT, s.fetchHTTPSKey = z.lookupTXT, z.fetchHTTPSKey
+	return s, z
 }
 
 type call struct {
@@ -91,8 +92,31 @@ func (s *server) upload(t *testing.T, name string, data []byte) fileInfo {
 	return info
 }
 
+func (s *server) download(t *testing.T, id string) []byte {
+	t.Helper()
+	rec := s.do(call{method: "GET", path: "/download/" + id})
+	if rec.Code != 200 {
+		t.Fatalf("download: %d", rec.Code)
+	}
+	return rec.Body.Bytes()
+}
+
+// uploadKey uploads key as an unencrypted PEM file (or encrypted with passphrase).
+func (s *server) uploadKey(t *testing.T, name string, key *sdpp.PrivateKey, passphrase string) fileInfo {
+	t.Helper()
+	var pass []byte
+	if passphrase != "" {
+		pass = []byte(passphrase)
+	}
+	text, err := sdpp.ExportPrivateKey(key, pass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s.upload(t, name, []byte(text))
+}
+
 func TestSecurityChecks(t *testing.T) {
-	s := testServer(t)
+	s, _ := testServer(t)
 	cases := []struct {
 		name string
 		c    call
@@ -124,8 +148,13 @@ func TestSecurityChecks(t *testing.T) {
 		}
 	}
 	page := s.do(call{method: "GET", path: "/?t=" + s.token, token: "-"}).Body.String()
-	if !strings.Contains(page, s.token) || strings.Contains(page, "{{TOKEN}}") {
-		t.Error("index page does not carry the token")
+	if !strings.Contains(page, s.token) || strings.Contains(page, "{{TOKEN}}") || strings.Contains(page, "25519") {
+		t.Error("the index page does not carry the token, or mentions Ed25519")
+	}
+	for _, asset := range []string{"app.js", "app.css"} {
+		if body := s.do(call{method: "GET", path: "/assets/" + asset}).Body.String(); strings.Contains(body, "25519") {
+			t.Errorf("%s mentions Ed25519", asset)
+		}
 	}
 }
 
@@ -141,19 +170,21 @@ type verifyResult struct {
 }
 
 func TestSignVerifyRoundTrip(t *testing.T) {
-	s := testServer(t)
-	key := s.upload(t, "key1-private.seed", testSeed(t))
+	s, z := testServer(t)
+	k := newKey(t, sdpp.AlgorithmMLDSA87)
+	z.publish(t, "example.org", "key1", keyLine(t, k))
+	key := s.uploadKey(t, "key1.pem", k, "")
 	if !key.IsKey || key.Encrypted || key.Selector != "key1" {
 		t.Fatalf("key not recognised: %+v", key)
 	}
 	cases := []struct {
-		name     string
-		data     []byte
-		embed    bool
-		mode     string
-		files    []string
-		binding  string
-		location string
+		name      string
+		data      []byte
+		embed     bool
+		mode      string
+		files     []string
+		binding   string
+		signature string
 	}{
 		{"sample.png", fixture(t, "sample.png"), true, "embedded", []string{"sample-signed.png"}, "png", "embedded"},
 		{"notes.txt", []byte("hello from the desktop app\n"), true, "detached", []string{"notes.txt", "notes.txt.sdpp"}, "detached", "detached"},
@@ -164,11 +195,14 @@ func TestSignVerifyRoundTrip(t *testing.T) {
 			file := s.upload(t, tc.name, tc.data)
 			var res signResult
 			code := s.postJSON(t, "/api/sign", map[string]any{"file": file.ID, "key": key.ID, "domain": "Example.org",
-				"selector": "key1", "embed": tc.embed}, &res)
+				"selector": "key1", "embed": tc.embed, "timestamp": false}, &res)
 			if code != 200 {
 				t.Fatalf("sign: %d %s", code, res.Error)
 			}
-			if res.Mode != tc.mode || len(res.Files) != len(tc.files) || res.Domain != "example.org" || res.PublicKey != testPublic {
+			if res.Mode != tc.mode || len(res.Files) != len(tc.files) || res.Domain != "example.org" || res.DNSName != "key1._sdpp.example.org" ||
+				res.Algorithm != "mldsa87" || res.AlgorithmLabel != "ML-DSA-87, post-quantum signature" || res.TimestampRequested ||
+				res.Timestamp != nil || len(res.Warnings) != 0 || res.RecordCount != 1 ||
+				!strings.HasPrefix(res.Records, "v=1; a=mldsa87; d=example.org; s=key1; ") {
 				t.Fatalf("unexpected sign result: %+v", res.signResponse)
 			}
 			for i, f := range res.Files {
@@ -177,114 +211,263 @@ func TestSignVerifyRoundTrip(t *testing.T) {
 				}
 			}
 			// Download the outputs through the API, then verify them as a fresh upload.
-			get := func(id string) []byte {
-				rec := s.do(call{method: "GET", path: "/download/" + id})
-				if rec.Code != 200 {
-					t.Fatalf("download: %d", rec.Code)
-				}
-				return rec.Body.Bytes()
-			}
-			signed := s.upload(t, res.Files[0].Name, get(res.Files[0].ID))
+			signed := s.upload(t, res.Files[0].Name, s.download(t, res.Files[0].ID))
 			req := map[string]any{"file": signed.ID}
 			if len(res.Files) == 2 {
-				if !bytes.Equal(get(res.Files[0].ID), tc.data) {
+				if !bytes.Equal(s.download(t, res.Files[0].ID), tc.data) {
 					t.Fatal("detached signing changed the original")
 				}
-				req["sidecar"] = s.upload(t, res.Files[1].Name, get(res.Files[1].ID)).ID
+				req["sidecar"] = s.upload(t, res.Files[1].Name, s.download(t, res.Files[1].ID)).ID
 			}
 			var v verifyResult
 			if code := s.postJSON(t, "/api/verify", req, &v); code != 200 {
 				t.Fatalf("verify: %d %s", code, v.Error)
 			}
-			if !v.Verified || v.Binding != tc.binding || v.Signature != tc.location || len(v.Records) != 1 {
+			if !v.Verified || v.Binding != tc.binding || v.Signature != tc.signature || len(v.Records) != 1 || v.KeyLookups != 1 {
 				t.Fatalf("unexpected verify result: %+v", v.verifyResponse)
 			}
 			r := v.Records[0]
-			if r.Status != sdpp.StatusVerifiedDNSSEC || r.Kind != "verified" || r.Domain != "example.org" || !r.OfflineValid || r.Record == "" {
+			if r.Status != sdpp.StatusVerifiedDNSSEC || r.Kind != "verified" || r.Domain != "example.org" || r.Algorithm != "mldsa87" ||
+				r.AlgorithmLabel != "ML-DSA-87, post-quantum signature" || !r.OfflineValid || r.Record == "" || r.TimeStatus != "absent" ||
+				!slices.Contains(r.Details, detailRow{"Algorithm", "ML-DSA-87, post-quantum signature"}) {
 				t.Fatalf("unexpected record: %+v", r)
 			}
 
 			// A tampered file must come back Invalid.
-			bad := append([]byte(nil), get(res.Files[0].ID)...)
+			bad := s.download(t, res.Files[0].ID)
 			if tc.mode == "embedded" {
-				bad = append(bad[:len(bad)-1], bad[len(bad)-1]^1)
+				bad = tamperPNG(t, bad)
 			} else {
 				bad = append(bad, '!')
 			}
 			req["file"] = s.upload(t, tc.name, bad).ID
-			s.postJSON(t, "/api/verify", req, &v)
-			if v.Verified || v.Records[0].Kind != "invalid" {
-				t.Fatalf("tampered file not rejected: %+v", v.Records)
+			var tv verifyResult
+			s.postJSON(t, "/api/verify", req, &tv)
+			if tv.Verified || len(tv.Records) != 1 || tv.Records[0].Status != sdpp.StatusInvalid || tv.Records[0].Kind != "invalid" ||
+				tv.Records[0].Reason != "Content digest mismatch" {
+				t.Fatalf("tampered file not rejected: %+v", tv.Records)
 			}
 		})
 	}
 }
 
-func TestSignErrorsAndUnsigned(t *testing.T) {
-	s := testServer(t)
-	file := s.upload(t, "a.txt", []byte("x"))
-	var res signResult
-	if code := s.postJSON(t, "/api/sign", map[string]any{"file": file.ID, "domain": "example.org", "selector": "key1"}, &res); code != 400 || res.Field != "key" {
-		t.Fatalf("missing key: %d %+v", code, res)
+// tamperPNG changes one byte of the image data, keeping every chunk well formed.
+func tamperPNG(t *testing.T, png []byte) []byte {
+	t.Helper()
+	out := append([]byte(nil), png...)
+	for pos := 8; pos+12 <= len(out); {
+		n := int(binary.BigEndian.Uint32(out[pos:]))
+		end := pos + 12 + n
+		if end > len(out) {
+			break
+		}
+		if string(out[pos+4:pos+8]) == "IDAT" && n > 0 {
+			out[pos+8] ^= 1
+			binary.BigEndian.PutUint32(out[end-4:], crc32.ChecksumIEEE(out[pos+4:end-4]))
+			return out
+		}
+		pos = end
 	}
-	pem, err := sdpp.ExportPrivateKey(ed25519.NewKeyFromSeed(testSeed(t)), []byte("correct horse"))
+	t.Fatal("no IDAT chunk in the PNG")
+	return nil
+}
+
+// Timestamps are on by default: DigiCert, then Sectigo; a failure is only a warning.
+func TestSignTimestamps(t *testing.T) {
+	n := newFakeTSANet(t)
+	n.serve(sectigo, testTSA(t, "rsa"))
+	s, z := testServer(t)
+	k := newKey(t, sdpp.AlgorithmMLDSA65)
+	z.publish(t, "example.org", "key1", keyLine(t, k))
+	key := s.uploadKey(t, "key1.pem", k, "")
+	sign := func(extra map[string]any) (int, signResult) {
+		t.Helper()
+		body := map[string]any{"file": s.upload(t, "a.txt", []byte("a\n")).ID, "key": key.ID, "domain": "example.org", "selector": "key1"}
+		maps.Copy(body, extra)
+		var res signResult
+		return s.postJSON(t, "/api/sign", body, &res), res
+	}
+	code, res := sign(nil)
+	if code != 200 || !res.TimestampRequested || res.Timestamp == nil || res.Timestamp.URL != sectigo ||
+		!strings.Contains(res.Timestamp.Authority, "SDPP Test TSA") || res.Timestamp.Text != formatTime(res.Timestamp.Time) ||
+		res.Timestamp.NotAfterText == "" || len(res.Warnings) != 0 {
+		t.Fatalf("sign: %d %+v", code, res)
+	}
+	sameCalls(t, "sign", n.callLog(), digicert, sectigo)
+	req := map[string]any{"file": s.upload(t, "a.txt", []byte("a\n")).ID, "sidecar": s.upload(t, "a.txt.sdpp", s.download(t, res.Files[1].ID)).ID}
+	var v verifyResult
+	if s.postJSON(t, "/api/verify", req, &v); !v.Verified || v.Records[0].TimeStatus != "trusted" || v.Records[0].Tokens != 1 ||
+		v.Records[0].TrustedTime != res.Timestamp.Text || v.Records[0].RenewBefore != res.Timestamp.NotAfterText {
+		t.Errorf("verify: %+v", v.Records)
+	}
+	req["tsaRoots"] = "none"
+	var nv verifyResult
+	if s.postJSON(t, "/api/verify", req, &nv); !nv.Verified || nv.Records[0].TimeStatus != "not checked" || nv.Records[0].TrustedTime != "" {
+		t.Errorf("verify without roots: %+v", nv.Records)
+	}
+
+	n.reset()
+	n.serve(sectigo, testTSA(t, "rsa"), tsaStep{status: 400})
+	code, res = sign(nil)
+	if code != 200 || res.Timestamp != nil || len(res.Files) != 2 || len(res.Warnings) != 1 ||
+		!strings.HasPrefix(res.Warnings[0], "No trusted timestamp was added: no timestamp authority answered (") ||
+		!strings.HasSuffix(res.Warnings[0], ". The signature is valid without one; to add one later, run: sdpp timestamp \""+res.Files[1].Path+"\" --in-place") ||
+		!fileExists(res.Files[1].Path) {
+		t.Errorf("failed timestamp: %d %+v", code, res)
+	}
+
+	n.reset()
+	n.serve("https://tsa.example/tsr", testTSA(t, "rsa"))
+	if code, res := sign(map[string]any{"tsaUrl": "https://tsa.example/tsr"}); code != 200 || res.Timestamp == nil ||
+		res.Timestamp.URL != "https://tsa.example/tsr" {
+		t.Errorf("tsaUrl: %d %+v", code, res)
+	}
+	sameCalls(t, "tsaUrl", n.callLog(), "https://tsa.example/tsr")
+	n.reset()
+	if code, res := sign(map[string]any{"tsaUrl": "ftp://tsa.example"}); code != 400 || res.Field != "tsa" || len(n.callLog()) != 0 {
+		t.Errorf("bad tsaUrl: %d %+v", code, res)
+	}
+	if code, res := sign(map[string]any{"timestamp": false}); code != 200 || res.TimestampRequested || res.Timestamp != nil ||
+		len(res.Warnings) != 0 || len(n.callLog()) != 0 {
+		t.Errorf("no timestamp: %d %+v", code, res)
+	}
+}
+
+func TestSignErrors(t *testing.T) {
+	s, _ := testServer(t)
+	file := s.upload(t, "a.txt", []byte("x"))
+	sign := func(body map[string]any) (int, signResult) {
+		t.Helper()
+		var res signResult
+		body["file"], body["timestamp"] = file.ID, false
+		return s.postJSON(t, "/api/sign", body, &res), res
+	}
+	if code, res := sign(map[string]any{"domain": "example.org", "selector": "key1"}); code != 400 || res.Field != "key" ||
+		res.Error != "Choose your private key file (.pem)" {
+		t.Errorf("missing key: %d %+v", code, res)
+	}
+	key := s.uploadKey(t, "press1.pem", newKey(t, sdpp.AlgorithmMLDSA87), "correct horse")
+	if !key.IsKey || !key.Encrypted || key.Selector != "press1" {
+		t.Fatalf("encrypted key not detected: %+v", key)
+	}
+	body := map[string]any{"key": key.ID, "domain": "example.org", "selector": "press1"}
+	if code, res := sign(body); code != 400 || res.Field != "passphrase" || res.Error != "This key is protected with a passphrase. Enter it to sign" {
+		t.Errorf("missing passphrase: %d %+v", code, res)
+	}
+	body["passphrase"] = "wrong passphrase"
+	if code, res := sign(body); code != 400 || res.Field != "passphrase" || res.Error != "Wrong passphrase, or the key file is not supported" {
+		t.Errorf("wrong passphrase: %d %+v", code, res)
+	}
+	body["passphrase"] = "correct horse"
+	for _, c := range []struct{ field, value, want string }{
+		{"domain", "", "Enter the domain you are signing for"},
+		{"selector", " ", "Enter the key selector"},
+		{"source", "not a uri", ""},
+	} {
+		b := map[string]any{"key": key.ID, "passphrase": "correct horse", "domain": "example.org", "selector": "press1"}
+		b[c.field] = c.value
+		if code, res := sign(b); code != 400 || res.Field != c.field || (c.want != "" && res.Error != c.want) {
+			t.Errorf("%s %q: %d %+v", c.field, c.value, code, res)
+		}
+	}
+	if code, res := sign(body); code != 200 || res.Mode != "detached" || res.Algorithm != "mldsa87" {
+		t.Errorf("sign with passphrase: %d %+v", code, res)
+	}
+
+	_, edKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	key := s.upload(t, "press1-private.pem", []byte(pem))
-	if !key.Encrypted || key.Selector != "press1" {
-		t.Fatalf("encrypted key not detected: %+v", key)
+	der, err := x509.MarshalPKCS8PrivateKey(edKey)
+	if err != nil {
+		t.Fatal(err)
 	}
-	body := map[string]any{"file": file.ID, "key": key.ID, "domain": "example.org", "selector": "key1"}
-	if code := s.postJSON(t, "/api/sign", body, &res); code != 400 || res.Field != "passphrase" {
-		t.Fatalf("missing passphrase: %d %+v", code, res)
+	ed := s.upload(t, "Legacy.pem", pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+	if code, res := sign(map[string]any{"key": ed.ID, "domain": "example.org", "selector": "key1"}); code != 400 || res.Field != "key" ||
+		res.Error != "Legacy.pem is not an ML-DSA key. SDPP signs with ML-DSA-87 or ML-DSA-65 keys only: create one in Keys" {
+		t.Errorf("Ed25519 key: %d %+v", code, res)
 	}
-	body["passphrase"] = "wrong passphrase"
-	if code := s.postJSON(t, "/api/sign", body, &res); code != 400 || res.Field != "passphrase" {
-		t.Fatalf("wrong passphrase: %d %+v", code, res)
-	}
-	body["passphrase"] = "correct horse"
-	body["domain"] = ""
-	if code := s.postJSON(t, "/api/sign", body, &res); code != 400 || res.Field != "domain" {
-		t.Fatalf("missing domain: %d %+v", code, res)
-	}
-	body["domain"] = "example.org"
-	if code := s.postJSON(t, "/api/sign", body, &res); code != 200 || res.Mode != "detached" {
-		t.Fatalf("sign with passphrase: %d %+v", code, res)
-	}
+}
 
+func TestVerifyUnsignedAndUnreadable(t *testing.T) {
+	s, z := testServer(t)
+	k := newKey(t, sdpp.AlgorithmMLDSA87)
+	z.publish(t, "example.org", "key1", keyLine(t, k))
 	var v verifyResult
 	plain := s.upload(t, "plain.png", fixture(t, "sample.png"))
 	if code := s.postJSON(t, "/api/verify", map[string]any{"file": plain.ID}, &v); code != 200 {
 		t.Fatalf("verify unsigned: %d %s", code, v.Error)
 	}
-	if v.Verified || v.Signature != "none" || v.Records[0].Status != sdpp.StatusUnsigned {
-		t.Fatalf("unsigned: %+v", v.verifyResponse)
+	if v.Verified || v.Signature != "none" || v.Binding != "png" || v.BindingLabel != "PNG image" || v.Records[0].Status != sdpp.StatusUnsigned {
+		t.Errorf("unsigned: %+v", v.verifyResponse)
+	}
+	if plain.Signed != "" || plain.Format != "png" {
+		t.Errorf("unsigned upload: %+v", plain)
+	}
+
+	signed, err := sdpp.SignEmbedded(fixture(t, "sample.png"), "example.org", "key1", k, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info := s.upload(t, "signed.png", signed); info.Signed != "embedded" {
+		t.Errorf("signed upload: %+v", info)
+	}
+	bad := s.upload(t, "bad.png", duplicateSDPPChunk(t, signed))
+	if code := s.postJSON(t, "/api/verify", map[string]any{"file": bad.ID}, &v); code != 200 || v.Verified || v.Signature != "unreadable" ||
+		v.Binding != "png" || len(v.Records) != 1 || v.Records[0].Status != sdpp.StatusInvalid || v.Records[0].Kind != "invalid" {
+		t.Errorf("malformed: %d %+v", code, v.verifyResponse)
 	}
 }
 
 func TestSignNextToPickedFile(t *testing.T) {
-	s := testServer(t)
+	s, z := testServer(t)
+	k := newKey(t, sdpp.AlgorithmMLDSA87)
+	z.publish(t, "example.org", "key1", keyLine(t, k))
 	dir := t.TempDir()
-	orig := filepath.Join(dir, "report.txt")
-	os.WriteFile(orig, []byte("v1"), 0o644)
+	orig := writeFile(t, filepath.Join(dir, "report.txt"), []byte("v1"))
 	e := &entry{name: "report.txt", path: orig}
 	s.addEntry(e)
-	key := s.upload(t, "key1.seed", testSeed(t))
-	body := map[string]any{"file": e.id, "key": key.ID, "domain": "example.org", "selector": "key1", "embed": true}
+	key := s.uploadKey(t, "key1.pem", k, "")
+	body := map[string]any{"file": e.id, "key": key.ID, "domain": "example.org", "selector": "key1", "embed": true, "timestamp": false}
 	var res signResult
-	if code := s.postJSON(t, "/api/sign", body, &res); code != 200 || !res.NextTo || len(res.Files) != 2 || res.Files[0].Path != orig {
+	if code := s.postJSON(t, "/api/sign", body, &res); code != 200 || !res.NextTo || res.Folder != dir || len(res.Files) != 2 ||
+		res.Files[0].Path != orig || res.Files[1].Path != orig+".sdpp" || res.Updated || len(res.Warnings) != 0 {
 		t.Fatalf("sign next to: %d %+v", code, res)
 	}
-	// Signing again appends to the current sidecar instead of creating a second one.
-	if code := s.postJSON(t, "/api/sign", body, &res); code != 200 || !res.Updated || res.RecordCount != 2 {
-		t.Fatalf("second signature: %d %+v", code, res)
+	// A second signer appends to the current sidecar instead of creating another one.
+	k2 := newKey(t, sdpp.AlgorithmMLDSA65)
+	z.publish(t, "example.net", "press", keyLine(t, k2))
+	key2 := s.uploadKey(t, "press.pem", k2, "")
+	var res2 signResult
+	if code := s.postJSON(t, "/api/sign", map[string]any{"file": e.id, "key": key2.ID, "domain": "example.net", "selector": "press",
+		"timestamp": false}, &res2); code != 200 || !res2.Updated || res2.RecordCount != 2 || len(res2.Files) != 2 || res2.Files[1].Path != orig+".sdpp" {
+		t.Fatalf("second signature: %d %+v", code, res2)
+	}
+	if string(mustRead(t, orig)) != "v1" || fileExists(filepath.Join(dir, "report-2.txt")) {
+		t.Error("the picked original was changed or copied")
 	}
 	var v verifyResult
 	s.postJSON(t, "/api/verify", map[string]any{"file": e.id}, &v)
-	if !v.Verified || len(v.Records) != 2 || v.SidecarName != "report.txt.sdpp" {
+	if !v.Verified || len(v.Records) != 2 || v.SidecarName != "report.txt.sdpp" || v.Signature != "detached" ||
+		v.Records[0].Domain != "example.org" || v.Records[1].Domain != "example.net" || v.Records[1].Kind != "verified" {
 		t.Fatalf("verify next to: %+v", v.verifyResponse)
 	}
+
+	png := writeFile(t, filepath.Join(dir, "photo.png"), fixture(t, "sample.png"))
+	pe := &entry{name: "photo.png", path: png}
+	s.addEntry(pe)
+	body["file"] = pe.id
+	for _, want := range []string{"photo-signed.png", "photo-signed-2.png"} {
+		var res signResult
+		if code := s.postJSON(t, "/api/sign", body, &res); code != 200 || res.Mode != "embedded" || len(res.Files) != 1 ||
+			res.Files[0].Path != filepath.Join(dir, want) || res.FormatLabel != "PNG image" || res.Format != "png" {
+			t.Fatalf("embed next to: %d %+v", code, res)
+		}
+	}
+	if !bytes.Equal(mustRead(t, png), fixture(t, "sample.png")) || fileExists(png+".sdpp") {
+		t.Error("the picked original was changed")
+	}
+
 	if rec := s.do(call{path: "/api/reveal", body: []byte(`{"path":"C:\\Windows\\win.ini"}`)}); rec.Code != 400 {
 		t.Fatalf("reveal of an unknown path allowed: %d", rec.Code)
 	}
@@ -296,76 +479,183 @@ func TestSignNextToPickedFile(t *testing.T) {
 	}
 }
 
-func TestKeygenAndCheckDomain(t *testing.T) {
-	s := testServer(t)
-	var short apiError
-	if code := s.postJSON(t, "/api/keygen", map[string]any{"domain": "example.com", "selector": "press1", "passphrase": "short"}, &short); code != 400 || short.Field != "passphrase" {
-		t.Fatalf("short passphrase: %d %+v", code, short)
+func TestSignFolderAPI(t *testing.T) {
+	s, _ := testServer(t)
+	dir := t.TempDir()
+	a := newSigner(t, dir, sdpp.AlgorithmMLDSA87, "example.org", "key1")
+	b := newSigner(t, dir, sdpp.AlgorithmMLDSA65, "example.net", "press")
+	folder := filepath.Join(dir, "media")
+	photo := writeFile(t, filepath.Join(folder, "photo.jpg"), fixture(t, "sample.jpg"))
+	image := writeFile(t, filepath.Join(folder, "image.png"), fixture(t, "sample.png"))
+	notes := writeFile(t, filepath.Join(folder, "notes.txt"), []byte("notes"))
+	if code, _, errs := runCLI(t, "", argv("sign", photo, b.opts(), "--no-timestamp")...); code != 0 {
+		t.Fatal(errs)
 	}
-	var k map[string]any
-	if code := s.postJSON(t, "/api/keygen", map[string]any{"domain": "Example.com", "selector": "press1", "passphrase": "a long passphrase"}, &k); code != 200 {
-		t.Fatalf("keygen: %d %v", code, k)
+	key := s.uploadKey(t, "key1.pem", a.key, "")
+	body := map[string]any{"folder": folder, "key": key.ID, "domain": "Example.org", "selector": "key1", "embed": true, "timestamp": false}
+	signFolder := func(body map[string]any) (int, signFolderResponse) {
+		t.Helper()
+		var res signFolderResponse
+		return s.postJSON(t, "/api/sign-folder", body, &res), res
 	}
-	path := k["path"].(string)
-	if filepath.Base(path) != "press1-private.pem" || k["dnsName"] != "press1._sdpp.example.com" {
-		t.Fatalf("keygen result: %v", k)
+	if code, res := signFolder(body); code != 200 || res.Error != "" || res.Detached || res.Domain != "example.org" ||
+		!slices.Equal(res.Written, []string{image, notes + ".sdpp", photo + ".sdpp"}) || len(res.Files) != 3 || res.TimestampRequested ||
+		!slices.Equal(res.Warnings, []string{photo + ": photo.jpg.sdpp holds other signers' signatures, which embedding would invalidate by " +
+			"changing the file; signing in photo.jpg.sdpp instead"}) {
+		t.Fatalf("sign-folder: %d %+v", code, res)
 	}
-	pem, _ := os.ReadFile(path)
-	key, err := sdpp.LoadPrivateKey(pem, []byte("a long passphrase"))
-	if err != nil || !isEncryptedKey(pem) {
+	if code, res := signFolder(body); code != 200 || len(res.Written) != 0 || len(res.Warnings) != 0 {
+		t.Errorf("second run: %d %+v", code, res)
+	}
+	var e apiError
+	if code := s.postJSON(t, "/api/sign-folder", map[string]any{"key": key.ID, "domain": "example.org", "selector": "key1"}, &e); code != 400 ||
+		e.Field != "folder" || e.Error != "Choose the folder to sign" {
+		t.Errorf("no folder: %d %+v", code, e)
+	}
+	if code := s.postJSON(t, "/api/sign-folder", map[string]any{"folder": notes, "key": key.ID, "domain": "example.org", "selector": "key1"}, &e); code != 400 ||
+		e.Field != "folder" || e.Error != notes+" is not a folder" {
+		t.Errorf("a file: %d %+v", code, e)
+	}
+
+	// Timestamps: one per new file, at least 15 s apart at Sectigo; failures are one warning.
+	n := newFakeTSANet(t)
+	n.serve(sectigo, testTSA(t, "rsa"))
+	other := filepath.Join(dir, "other")
+	for _, name := range []string{"1.txt", "2.txt"} {
+		writeFile(t, filepath.Join(other, name), []byte(name))
+	}
+	body = map[string]any{"folder": other, "key": key.ID, "domain": "example.org", "selector": "key1"}
+	if code, res := signFolder(body); code != 200 || !res.Detached || !res.TimestampRequested || res.Timestamped != 2 ||
+		len(res.Files) != 2 || res.Files[0].Timestamp == nil || res.Files[1].Timestamp == nil || len(res.Warnings) != 0 {
+		t.Fatalf("timestamped folder: %d %+v", code, res)
+	}
+	sameCalls(t, "sign-folder", n.callLog(), digicert, sectigo, sectigo)
+	sameSleeps(t, "sign-folder", n.sleepLog(), 15*time.Second)
+	for _, name := range []string{"3.txt", "4.txt"} {
+		writeFile(t, filepath.Join(other, name), []byte(name))
+	}
+	n.serve(sectigo, testTSA(t, "rsa"), tsaStep{status: 400}, tsaStep{status: 400})
+	if code, res := signFolder(body); code != 200 || len(res.Written) != 2 || res.Timestamped != 0 ||
+		!slices.Equal(res.Warnings, []string{"No trusted timestamp was added to 2 of the 2 signed files (no timestamp authority answered). " +
+			"The signatures are valid without one; to add one later, run: sdpp timestamp FILE --in-place"}) {
+		t.Errorf("failed timestamps: %d %+v", code, res)
+	}
+}
+
+func TestKeygenAPI(t *testing.T) {
+	s, _ := testServer(t)
+	var e apiError
+	if code := s.postJSON(t, "/api/keygen", map[string]any{"domain": "example.com", "selector": "press1", "passphrase": "short"}, &e); code != 400 ||
+		e.Field != "passphrase" || e.Error != "Choose a passphrase of at least 8 characters" {
+		t.Errorf("short passphrase: %d %+v", code, e)
+	}
+	if code := s.postJSON(t, "/api/keygen", map[string]any{"domain": "example.com", "selector": "press1", "alg": "ed25519",
+		"passphrase": "a long passphrase"}, &e); code != 400 || e.Field != "alg" || e.Error != "Choose ML-DSA-87 or ML-DSA-65" {
+		t.Errorf("Ed25519: %d %+v", code, e)
+	}
+	if code := s.postJSON(t, "/api/keygen", map[string]any{"domain": "example.com", "passphrase": "a long passphrase"}, &e); code != 400 ||
+		e.Field != "selector" {
+		t.Errorf("no selector: %d %+v", code, e)
+	}
+	var raw json.RawMessage
+	if code := s.postJSON(t, "/api/keygen", map[string]any{"domain": "Example.com", "selector": "Press1", "passphrase": "a long passphrase"}, &raw); code != 200 {
+		t.Fatalf("keygen: %d %s", code, raw)
+	}
+	checkKeys(t, "keygen", raw, "keyId", "keyName", "path", "folder", "files", "algorithm", "algorithmName", "algorithmLabel", "domain",
+		"selector", "dnsName", "txt", "zoneLine", "httpsUrl", "httpsBody", "pubUrl", "pubBody", "revocation")
+	var k keygenResponse
+	json.Unmarshal(raw, &k)
+	pemText := mustRead(t, k.Path)
+	key, err := sdpp.LoadPrivateKey(pemText, []byte("a long passphrase"))
+	if err != nil || !isEncryptedKey(pemText) {
 		t.Fatalf("saved key: %v", err)
 	}
-	pub := k["publicKey"].(string)
-	if k["txt"] != sdpp.KeyPrefix+pub || !strings.Contains(k["httpsBody"].(string), pub) {
-		t.Fatalf("published forms: %v", k)
+	line := keyLine(t, key)
+	pub := pubFile(t, key)
+	if k.KeyName != "press1.pem" || k.Path != filepath.Join(s.keysDir, "press1.pem") || k.Folder != s.keysDir || k.Algorithm != "mldsa87" ||
+		k.AlgorithmName != "ML-DSA-87" || k.AlgorithmLabel != "ML-DSA-87, post-quantum signature" || k.Domain != "example.com" ||
+		k.Selector != "press1" || k.DNSName != "press1._sdpp.example.com" || k.TXT != line || !strings.HasPrefix(line, "v=SDPP1; a=mldsa87; ph=") ||
+		k.ZoneLine != `press1._sdpp.example.com. IN TXT "`+line+`"` || k.HTTPSURL != "https://example.com/.well-known/sdpp/press1.txt" ||
+		k.HTTPSBody != line+"\n" || k.PubURL != "https://example.com/.well-known/sdpp/press1.pub" || k.PubBody != pub ||
+		k.Revocation != "v=SDPP1; a=mldsa87; ph=" {
+		t.Errorf("keygen result: %s", raw)
 	}
-	if rec := s.do(call{method: "GET", path: "/download/" + k["httpsId"].(string)}); rec.Code != 200 || !strings.Contains(rec.Body.String(), pub) {
-		t.Fatalf("https file download: %d", rec.Code)
+	roles := []string{}
+	for _, f := range k.Files {
+		roles = append(roles, f.Role+" "+f.Name)
 	}
-	_ = key
+	if !slices.Equal(roles, []string{"private press1.pem", "record press1.txt", "public press1.pub"}) ||
+		string(s.download(t, k.Files[1].ID)) != line+"\n" || string(s.download(t, k.Files[2].ID)) != pub {
+		t.Errorf("key files: %v", roles)
+	}
 
-	published := ""
-	state := "insecure"
-	s.lookupKey = func(domain, selector, resolver string) (sdpp.Answer, error) {
-		if published == "" {
-			return sdpp.Answer{State: state}, nil
-		}
-		return sdpp.Answer{TXT: []string{sdpp.KeyPrefix + published}, State: state}, nil
+	// The new key can sign at once; a second key with the same selector does not overwrite it.
+	var res signResult
+	file := s.upload(t, "a.txt", []byte("a"))
+	if code := s.postJSON(t, "/api/sign", map[string]any{"file": file.ID, "key": k.KeyID, "passphrase": "a long passphrase",
+		"domain": "example.com", "selector": "press1", "timestamp": false}, &res); code != 200 {
+		t.Errorf("sign with the new key: %d %+v", code, res)
 	}
-	httpsKey := ""
-	s.fetchHTTPSKey = func(domain, selector string) ([]byte, error) {
-		if httpsKey == "" {
-			return nil, io.EOF
-		}
-		return base64.StdEncoding.DecodeString(httpsKey)
+	var k2 keygenResponse
+	if code := s.postJSON(t, "/api/keygen", map[string]any{"domain": "example.com", "selector": "press1", "alg": "mldsa65",
+		"passphrase": "a long passphrase"}, &k2); code != 200 || k2.KeyName != "press1-2.pem" || k2.Algorithm != "mldsa65" ||
+		!strings.HasPrefix(k2.TXT, "v=SDPP1; a=mldsa65; ph=") || k2.Revocation != "v=SDPP1; a=mldsa65; ph=" {
+		t.Errorf("second key: %d %+v", code, k2)
 	}
-	check := func() map[string]any {
-		var out map[string]any
-		if code := s.postJSON(t, "/api/check-domain", map[string]any{"domain": "example.com", "selector": "press1", "publicKey": pub}, &out); code != 200 {
-			t.Fatalf("check: %d %v", code, out)
-		}
-		return out
+	if !bytes.Equal(mustRead(t, k.Path), pemText) {
+		t.Error("the first key was overwritten")
 	}
-	steps := []struct {
-		published, httpsKey, state, kind, title string
-	}{
-		{"", "", "insecure", "other", "No key published yet"},
-		{testPublic, "", "secure", "invalid", "A different key is published"},
-		{pub, "", "insecure", "other", "Almost there: publish the HTTPS key file"},
-		{pub, pub, "insecure", "verified", "Ready: Verified (DNS + HTTPS)"},
-		{pub, "", "secure", "verified", "Ready: Verified (DNSSEC)"},
+}
+
+func TestCheckDomainAPI(t *testing.T) {
+	s, _ := testServer(t)
+	k := newKey(t, sdpp.AlgorithmMLDSA87)
+	z := newZone("secure")
+	p := publisher{pubPath: pubFile(t, k)}
+	s.lookupKey, s.get = z.lookupKey, p.get
+	// checkResponse embeds a pointer to an unexported type, which encoding/json cannot allocate.
+	type checkResult struct {
+		checkDomainResult
+		Kind string `json:"kind"`
 	}
-	for _, st := range steps {
-		published, httpsKey, state = st.published, st.httpsKey, st.state
-		out := check()
-		if out["kind"] != st.kind || out["title"] != st.title {
-			t.Errorf("published=%v https=%v state=%s: got %v / %v", st.published != "", st.httpsKey != "", st.state, out["kind"], out["title"])
+	check := func(want int) (checkResult, json.RawMessage) {
+		t.Helper()
+		var raw json.RawMessage
+		if code := s.postJSON(t, "/api/check-domain", map[string]any{"domain": "Example.org", "selector": "key1", "resolver": "google"}, &raw); code != want {
+			t.Fatalf("check: %d %s", code, raw)
 		}
+		var out checkResult
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out, raw
+	}
+	out, raw := check(200)
+	checkKeys(t, "check-domain", raw, "domain", "selector", "resolver", "verdict", "ready", "revoked", "summary", "dns", "https", "pub",
+		"revocation_record", "kind")
+	if out.Kind != "other" || out.Verdict != "Not ready: No SDPP key record at key1._sdpp.example.org." || out.Resolver != "google" {
+		t.Errorf("no key: %s", raw)
+	}
+	z.publish(t, "example.org", "key1", keyLine(t, k))
+	if out, raw := check(200); out.Kind != "verified" || out.Verdict != "Ready (DNSSEC)" || !out.Pub.OK {
+		t.Errorf("ready: %s", raw)
+	}
+	z.publish(t, "example.org", "key1", "v=SDPP1; a=mldsa87; ph=")
+	if out, raw := check(200); out.Kind != "invalid" || out.Verdict != "Revoked" {
+		t.Errorf("revoked: %s", raw)
+	}
+	var e apiError
+	if code := s.postJSON(t, "/api/check-domain", map[string]any{"domain": "printer.local", "selector": "key1"}, &e); code != 400 ||
+		e.Field != "domain" || e.Error != "Domain check requires a public DNS domain name" {
+		t.Errorf(".local: %d %+v", code, e)
+	}
+	if code := s.postJSON(t, "/api/check-domain", map[string]any{"domain": "example.org"}, &e); code != 400 || e.Field != "selector" {
+		t.Errorf("no selector: %d %+v", code, e)
 	}
 }
 
 func TestIdle(t *testing.T) {
-	s := testServer(t)
+	s, _ := testServer(t)
 	now := s.lastPing
 	if s.idle(now, 0, 0) {
 		t.Fatal("idle before the first ping")

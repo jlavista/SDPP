@@ -84,6 +84,7 @@ a.button:hover { background: var(--wash); border-color: #8f938b; }
 .input-row input { flex: 1; }
 .hint { margin-top: .5rem; color: var(--muted); font-size: .82rem; line-height: 1.5; }
 .hint.inline { margin: 0; }
+.hint.indent { margin: .2rem 0 0 1.65rem; }
 .step { display: flex; align-items: center; gap: .55rem; margin: 1.4rem 0 .55rem; font-weight: 650; font-size: .95rem; }
 .step:first-of-type { margin-top: 1rem; }
 .step-n { display: inline-grid; place-items: center; width: 1.55rem; height: 1.55rem; border-radius: 50%; background: var(--sage); color: var(--green); font: 700 .78rem/1 var(--mono); }
@@ -97,7 +98,8 @@ a.button:hover { background: var(--wash); border-color: #8f938b; }
 .segmented { display: inline-flex; padding: .2rem; background: var(--wash); border: 1px solid var(--line); border-radius: 2rem; }
 .segmented label { margin: 0; cursor: pointer; }
 .segmented input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-.segmented span { display: inline-block; padding: .35rem 1rem; border-radius: 2rem; color: var(--muted); font-size: .84rem; font-weight: 600; }
+.segmented label > span { display: inline-block; padding: .35rem 1rem; border-radius: 2rem; color: var(--muted); font-size: .84rem; font-weight: 600; }
+.segmented .muted { font-weight: 400; }
 .segmented input:checked + span { background: #fff; color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
 .segmented input:focus-visible + span { outline: 3px solid var(--focus); outline-offset: 1px; }
 
@@ -159,6 +161,7 @@ a.button:hover { background: var(--wash); border-color: #8f938b; }
 .badge.good { background: #edf6f0; color: var(--green); border: 1px solid #b5d6c1; }
 .badge.warn { background: #fdf6e8; color: var(--amber); border: 1px solid #e6d1a3; }
 .badge.plain { background: var(--wash); color: #565954; border: 1px solid var(--line); }
+.badge.bad { background: #fdf0ed; color: var(--red); border: 1px solid #e6b9ad; }
 .note { margin-top: .9rem; padding: .7rem .85rem; border-radius: .55rem; background: var(--wash); font-size: .85rem; color: #4d504b; line-height: 1.5; }
 .note.warn { background: #fdf6e8; color: #5c3a08; }
 .actions { margin-top: 1rem; display: flex; flex-wrap: wrap; gap: .5rem; }

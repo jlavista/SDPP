@@ -1,7 +1,7 @@
 // SDPP Desktop UI. Talks only to the local sdpp process (same origin, secret token).
 const TOKEN = document.querySelector('meta[name="sdpp-token"]').content;
 const $ = id => document.getElementById(id);
-let INFO = { native: false, window: false, defaultTsa: 'http://timestamp.sectigo.com', saveDir: '', keysDir: '' };
+let INFO = { native: false, window: false, defaultTsa: [], saveDir: '', keysDir: '' };
 
 // ---------- helpers ----------
 
@@ -143,14 +143,16 @@ function errorCard(title, err) {
 function markInvalid(form, field) {
   form.querySelectorAll('[aria-invalid=true]').forEach(el => el.removeAttribute('aria-invalid'));
   const map = {
-    sign: { file: 'sign-file-btn', key: 'sign-key-btn', passphrase: 'sign-pass', domain: 'sign-domain', selector: 'sign-selector', folder: 'sign-folder' },
-    keygen: { domain: 'kg-domain', selector: 'kg-selector', passphrase: 'kg-pass' },
+    sign: { file: 'sign-file-btn', key: 'sign-key-btn', passphrase: 'sign-pass', domain: 'sign-domain', selector: 'sign-selector', folder: 'sign-folder', source: 'sign-source', tsa: 'sign-tsa' },
+    keygen: { domain: 'kg-domain', selector: 'kg-selector', passphrase: 'kg-pass', alg: 'kg-alg-87' },
     check: { domain: 'ck-domain', selector: 'ck-selector' },
     verify: { file: 'verify-file-btn', sidecar: 'verify-sidecar-btn' },
   }[form.dataset.name] || {};
   const el = field && map[field] ? $(map[field]) : null;
   if (el) {
-    if (el.tagName === 'INPUT') el.setAttribute('aria-invalid', 'true');
+    if (el.tagName === 'INPUT' && el.type !== 'radio') el.setAttribute('aria-invalid', 'true');
+    const options = el.closest('details');
+    if (options) options.open = true;
     if (!el.closest('[hidden]')) el.focus();
   }
 }
@@ -162,7 +164,7 @@ function savedList(files) {
       h('span', { class: 'file-chip-meta', text: f.size ? formatBytes(f.size) : 'Saved', title: f.path })),
     h('div', { class: 'saved-actions' },
       h('button', { type: 'button', class: 'small', onclick: () => reveal(f.path) }, 'Show in folder'),
-      saveLink(f.id, f.name, 'Save as…', { 'aria-label': `Save a copy of ${f.name}` })))));
+      saveLink(f.id, f.downloadName || f.name, 'Save as…', { 'aria-label': `Save a copy of ${f.name}` })))));
 }
 
 async function reveal(path) {
@@ -275,7 +277,7 @@ function makePicker(root, { purpose, describe, onSet, onClear, onDrop }) {
   return { state, set, clear, take, choose };
 }
 
-const isKeyName = name => /\.(pem|seed|key)$/i.test(name);
+const isKeyName = name => /\.(pem|key)$/i.test(name);
 const isSidecarName = name => /\.sdpp$/i.test(name);
 
 // ---------- verify ----------
@@ -388,22 +390,31 @@ function wireVerify() {
 function whereText(r) {
   if (r.signature === 'embedded') return `Inside the file (${r.bindingLabel})`;
   if (r.signature === 'detached') return `In ${r.sidecarName || 'the .sdpp file'}`;
+  if (r.signature === 'unreadable') return `Inside the file (${r.bindingLabel}), but it could not be read`;
   return 'None found';
 }
 
-// "Common Name: X, Organization: Y, Country: Z" -> "X (Y)"
+// A field of the authority's name as the library writes it: "Common Name: X, Organization: Y", with
+// "; " between the fields instead when a value contains a comma ("Organization: DigiCert, Inc.").
+function dnField(dn, name) {
+  const m = new RegExp(`(?:^|[;,] )${name}: (.+?)(?=[;,] (?:[A-Z][A-Za-z/ ]*|\\d+(?:\\.\\d+)+): |$)`).exec(dn || '');
+  return m ? m[1] : null;
+}
+
+// -> "X (Y)"
 function authorityName(dn) {
-  const cn = /Common Name: ([^,]+)/.exec(dn || '');
-  const org = /Organization: ([^,]+)/.exec(dn || '');
+  const cn = dnField(dn, 'Common Name');
+  const org = dnField(dn, 'Organization');
   if (!cn) return dn || 'unknown authority';
-  return org && !cn[1].includes(org[1]) ? `${cn[1]} (${org[1]})` : cn[1];
+  return org && !cn.includes(org) ? `${cn} (${org})` : cn;
 }
 
 function timestampFact(rec) {
   switch (rec.timeStatus) {
     case 'trusted':
       return fact('Timestamp', h('span', { class: 'badge good', text: 'Trusted' }), rec.trustedTime,
-        h('small', { text: `by ${authorityName(rec.authority)}`, title: rec.authority }));
+        h('small', { text: `by ${authorityName(rec.authority)}`, title: rec.authority }),
+        rec.renewedTime ? h('small', { text: `renewed ${rec.renewedTime} by ${authorityName(rec.renewedAuthority)}`, title: rec.renewedAuthority }) : null);
     case 'untrusted':
       return fact('Timestamp', h('span', { class: 'badge warn', text: 'Not trusted' }),
         h('small', { text: 'A timestamp is attached, but it does not validate against the trusted timestamp authorities.' }));
@@ -461,13 +472,13 @@ function renderVerify(r) {
       fact('Signature', whereText(r)),
       fact('File', r.name),
     ];
-    const detailRows = [
-      ['Status', rec.status], ['Reason', rec.reason || '—'],
-      rec.record ? ['Offline check', rec.offlineValid ? 'Signature matches its enclosed key' : (rec.offlineReason || 'Failed')] : null,
-      ['Resolver', r.resolver], ['Lookups', `${r.keyLookups} DNS, ${r.httpsLookups} HTTPS`],
+    const more = [
+      rec.record ? { label: 'Offline check', value: rec.offlineValid ? 'The signature matches the public key it carries' : (rec.offlineReason || 'Failed') } : null,
+      { label: 'Resolver', value: r.resolver },
+      { label: 'Lookups', value: `${r.keyLookups} DNS, ${r.httpsLookups} HTTPS` },
     ].filter(Boolean);
-    const details = h('details', { class: 'details' }, h('summary', { text: 'Technical details' }),
-      h('dl', {}, detailRows.map(([k, v]) => h('div', {}, h('dt', { text: k }), h('dd', { text: v })))),
+    const details = h('details', { class: 'details' }, h('summary', { text: 'Details' }),
+      h('dl', {}, [...(rec.details || []), ...more].map(d => h('div', {}, h('dt', { text: d.label }), h('dd', { text: d.value })))),
       rec.record ? h('pre', { text: rec.record }) : null);
     return card(rec.kind, title, h('p', { class: 'verdict-headline' }, headline),
       h('p', { class: 'verdict-reason', text: reason }), extra, facts(...rows), details);
@@ -520,7 +531,7 @@ function wireSign() {
   signKeyPicker = makePicker($('sign-key'), {
     purpose: 'key',
     describe: info => {
-      if (!info.isKey) return h('span', { class: 'warn', text: 'This does not look like a private key file (.pem or .seed)' });
+      if (!info.isKey) return h('span', { class: 'warn', text: 'This does not look like a private key file (.pem)' });
       const where = info.path ? ` · in ${info.path.replace(/[\\/][^\\/]*$/, '')}` : '';
       return info.encrypted ? `Protected with a passphrase${where}` : `Unencrypted key file${where}`;
     },
@@ -542,9 +553,7 @@ function wireSign() {
     $('sign-folder-area').hidden = !folder;
     $('sign-step1-label').textContent = folder ? 'Folder to sign' : 'File to sign';
     $('sign-btn').textContent = folder ? 'Sign folder' : 'Sign file';
-    $('sign-ts-row').hidden = folder;
-    $('sign-tsa-wrap').hidden = folder || !$('sign-ts').checked;
-    $('sign-more').hidden = folder;
+    $('sign-source-wrap').hidden = folder;
     clear();
   }));
   $('sign-folder-btn').addEventListener('click', async () => {
@@ -554,7 +563,7 @@ function wireSign() {
       if (!r.cancelled) { $('sign-folder').value = r.path; clear(); }
     } catch (e) { toast(e.message); }
   });
-  $('sign-ts').addEventListener('change', () => { $('sign-tsa-wrap').hidden = !$('sign-ts').checked; clear(); });
+  $('sign-ts').addEventListener('change', clear);
   $('goto-keys').addEventListener('click', e => { e.preventDefault(); selectTab('keys', true); });
   for (const id of ['sign-pass', 'sign-domain', 'sign-selector', 'sign-folder', 'sign-source', 'sign-tsa']) {
     $(id).addEventListener('input', () => { $(id).removeAttribute('aria-invalid'); });
@@ -577,7 +586,10 @@ function wireSign() {
       folder: $('sign-folder').value,
     };
     btn.disabled = true;
-    result.replaceChildren(busyCard(folder ? 'Signing the folder…' : (body.timestamp ? 'Signing and fetching the timestamp…' : 'Signing…')));
+    const busy = folder
+      ? (body.timestamp ? 'Signing the folder and adding trusted timestamps…' : 'Signing the folder…')
+      : (body.timestamp ? 'Signing and adding a trusted timestamp…' : 'Signing…');
+    result.replaceChildren(busyCard(busy));
     try {
       const r = await api(folder ? '/api/sign-folder' : '/api/sign', body);
       result.replaceChildren(folder ? renderFolder(r) : renderSigned(r, filePicker.state.info));
@@ -593,8 +605,13 @@ function wireSign() {
 
 function domainCaveat(r) {
   return h('p', { class: 'note' }, 'Verifiers show "Verified" once ', h('code', { text: r.dnsName }),
-    ' publishes this public key. ',
-    h('a', { href: '#keys', onclick: e => { e.preventDefault(); prefillCheck(r.domain, r.selector, r.publicKey); selectTab('keys', true); $('check-btn').focus(); } }, 'Check your domain'), '.');
+    ' publishes the record of this key. ',
+    h('a', { href: '#keys', onclick: e => { e.preventDefault(); prefillCheck(r.domain, r.selector); selectTab('keys', true); $('check-btn').focus(); } }, 'Check your domain'), '.');
+}
+
+function stampFact(t) {
+  return fact('Timestamp', h('span', { class: 'badge good', text: 'Trusted' }), t.text,
+    h('small', { text: `by ${authorityName(t.authority)}`, title: `${t.authority} (${t.url})` }));
 }
 
 function renderSigned(r, info) {
@@ -603,12 +620,15 @@ function renderSigned(r, info) {
   const sidecar = r.files.find(f => f.role === 'sidecar');
   const reason = embedded
     ? `The signature is inside this ${r.formatLabel}. Share it as it is: it opens normally, and anyone can check it with SDPP.`
-    : `${info?.format && !embedded && r.format === '' && document.getElementById('sign-embed').checked && !info.format ? '' : ''}${
-      info && !info.format ? 'This file type cannot carry a signature inside it, so ' : 'Your file is unchanged; '}the signature is in ${sidecar?.name}. Publish both files side by side.`;
+    : `${info && !info.format ? 'This file type cannot carry a signature inside it, so ' : 'Your file is unchanged; '}the signature is in ${sidecar?.name}. Publish both files side by side.`;
   const where = r.nextToOriginal ? `Saved next to the original, in ${r.folder}:` : `Saved in ${r.folder}:`;
   const notes = [];
   if (r.updatedSidecar) notes.push(h('p', { class: 'note', text: `${sidecar?.name} already existed; your signature was added to it.` }));
   for (const w of r.warnings) notes.push(h('p', { class: 'note warn', text: w }));
+  let timestamp;
+  if (r.timestamp) timestamp = stampFact(r.timestamp);
+  else if (r.timestampRequested) timestamp = fact('Timestamp', h('span', { class: 'badge warn', text: 'Not added' }), h('small', { text: 'The signature is valid without one; see the note above.' }));
+  else timestamp = fact('Timestamp', h('span', { class: 'badge plain', text: 'None' }), h('small', { text: 'Not requested: the signing time is only your own claim.' }));
   return card('verified', title,
     h('p', { class: 'verdict-reason', text: reason }),
     h('p', { class: 'hint', text: where }),
@@ -616,8 +636,9 @@ function renderSigned(r, info) {
     ...notes,
     facts(
       fact('Signed by', r.domain, h('small', { text: `key "${r.selector}"` })),
-      fact('Covers', `${r.signedBytes.toLocaleString('en-US')} bytes (SHA-256)`),
-      r.timestamp ? fact('Timestamp', h('span', { class: 'badge good', text: 'Trusted' }), r.timestamp.text, h('small', { text: `by ${authorityName(r.timestamp.authority)}`, title: r.timestamp.authority })) : null,
+      fact('Algorithm', r.algorithmLabel),
+      fact('Covers', `${r.signedBytes.toLocaleString('en-US')} bytes (SHA-512)`),
+      timestamp,
       fact('Signatures', `${r.recordCount} in this ${embedded ? 'file' : '.sdpp file'}`),
     ),
     domainCaveat(r),
@@ -626,7 +647,9 @@ function renderSigned(r, info) {
 
 function renderFolder(r) {
   const n = r.written.length;
-  const rows = r.written.map(p => h('li', { text: p.startsWith(r.folder) ? p.slice(r.folder.length).replace(/^[\\/]/, '') : p }));
+  const rel = p => p.startsWith(r.folder) ? p.slice(r.folder.length).replace(/^[\\/]/, '') : p;
+  const rows = r.files.map(f => h('li', {}, rel(f.path),
+    f.timestamp ? h('span', { class: 'muted', text: ` · timestamp ${f.timestamp.text}` }) : null));
   const body = [];
   if (r.error) body.push(h('p', { class: 'note warn', text: `Stopped early: ${r.error}` }));
   for (const w of r.warnings) body.push(h('p', { class: 'note warn', text: w }));
@@ -634,25 +657,48 @@ function renderFolder(r) {
     return card('other', 'Nothing to sign', h('p', { class: 'verdict-headline', text: 'Every file is already signed by you.' }),
       h('p', { class: 'verdict-reason', text: `No file in ${r.folder} needed a new signature from ${r.domain}.` }), ...body);
   }
+  const stamps = r.timestampRequested
+    ? `${r.timestamped} of ${n} signed file${n === 1 ? '' : 's'} got a trusted timestamp`
+    : 'Not requested';
   return card(r.error ? 'other' : 'verified', r.error ? 'Partly signed' : 'Folder signed',
     h('p', { class: 'verdict-headline' }, `Signed ${n} file${n === 1 ? '' : 's'} as `, h('span', { class: 'verdict-domain', text: r.domain })),
-    h('p', { class: 'verdict-reason', text: `In ${r.folder}. Supported files carry the signature inside; others have a .sdpp file next to them.` }),
+    h('p', { class: 'verdict-reason', text: r.detached
+      ? `In ${r.folder}. Every file has a .sdpp signature file next to it.`
+      : `In ${r.folder}. Supported files carry the signature inside; others have a .sdpp file next to them.` }),
     ...body,
+    facts(fact('Algorithm', r.algorithmLabel), fact('Timestamps', stamps)),
     h('details', { class: 'details', open: n <= 12 }, h('summary', { text: `Written files (${n})` }), h('ul', { class: 'folder-list' }, rows)));
 }
 
 // ---------- keys ----------
 
-function prefillCheck(domain, selector, publicKey) {
+function prefillCheck(domain, selector) {
   $('ck-domain').value = domain || '';
   $('ck-selector').value = selector || '';
-  if (publicKey !== undefined) $('ck-key').value = publicKey || '';
   $('check-result').replaceChildren();
 }
 
 function codeRow(label, value, what) {
   return h('div', { class: 'code-row' }, h('span', { text: label }), h('code', { text: value }),
     h('button', { type: 'button', class: 'copy-btn', onclick: () => copyText(value, what) }, 'Copy'));
+}
+
+async function runCheck() {
+  const btn = $('check-btn');
+  const out = $('check-result');
+  btn.disabled = true;
+  out.replaceChildren(busyCard('Looking up your domain…'));
+  try {
+    const r = await api('/api/check-domain', {
+      domain: $('ck-domain').value, selector: $('ck-selector').value, resolver: $('verify-resolver').value,
+    });
+    out.replaceChildren(renderCheck(r));
+  } catch (err) {
+    out.replaceChildren(errorCard('Could not check', err));
+    markInvalid($('check-form'), err.field);
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 function wireKeys() {
@@ -675,10 +721,13 @@ function wireKeys() {
     btn.disabled = true;
     result.replaceChildren(busyCard('Creating and encrypting your key…'));
     try {
-      const r = await api('/api/keygen', { domain: $('kg-domain').value, selector: $('kg-selector').value, passphrase: $('kg-pass').value });
+      const r = await api('/api/keygen', {
+        domain: $('kg-domain').value, selector: $('kg-selector').value,
+        alg: form.querySelector('input[name=kg-alg]:checked').value, passphrase: $('kg-pass').value,
+      });
       $('kg-pass').value = $('kg-pass2').value = '';
       result.replaceChildren(renderKey(r));
-      prefillCheck(r.domain, r.selector, r.publicKey);
+      prefillCheck(r.domain, r.selector);
     } catch (err) {
       result.replaceChildren(errorCard('Key not created', err));
       markInvalid(form, err.field);
@@ -689,25 +738,14 @@ function wireKeys() {
 
   const check = $('check-form');
   check.dataset.name = 'check';
-  check.addEventListener('submit', async e => {
-    e.preventDefault();
-    const btn = $('check-btn');
-    const out = $('check-result');
-    btn.disabled = true;
-    out.replaceChildren(busyCard('Looking up your domain…'));
-    try {
-      const r = await api('/api/check-domain', {
-        domain: $('ck-domain').value, selector: $('ck-selector').value,
-        publicKey: $('ck-key').value, resolver: $('verify-resolver').value,
-      });
-      out.replaceChildren(renderCheck(r));
-    } catch (err) {
-      out.replaceChildren(errorCard('Could not check', err));
-      markInvalid(check, err.field);
-    } finally {
-      btn.disabled = false;
-    }
-  });
+  check.addEventListener('submit', e => { e.preventDefault(); runCheck(); });
+}
+
+function publishedFile(id, url, file, ...extra) {
+  return h('div', { class: 'code-box', id },
+    h('div', { class: 'code-head' }, h('strong', { text: url }),
+      h('span', { class: 'saved-actions' }, ...extra,
+        saveLink(file.id, file.downloadName || file.name, 'Download', { class: 'button copy-btn', 'aria-label': `Download ${file.downloadName || file.name}` }))));
 }
 
 function renderKey(r) {
@@ -718,39 +756,73 @@ function renderKey(r) {
     selectTab('sign', true);
     $('sign-pass').focus();
   };
+  const checkNow = () => {
+    prefillCheck(r.domain, r.selector);
+    $('check-form').scrollIntoView({ block: 'start' });
+    $('check-btn').focus();
+    runCheck();
+  };
+  const httpsFile = r.files.find(f => f.role === 'record');
+  const pubFile = r.files.find(f => f.role === 'public');
+  const lineBox = publishedFile('https-file', r.httpsUrl, httpsFile,
+    h('button', { type: 'button', class: 'copy-btn', onclick: () => copyText(r.httpsBody, 'Key record line') }, 'Copy'));
+  lineBox.append(h('pre', { text: r.httpsBody }));
   return card('verified', 'Key created',
-    h('p', { class: 'verdict-headline' }, 'New key ', h('span', { class: 'verdict-domain', text: r.selector }), ' for ', h('span', { class: 'verdict-domain', text: r.domain })),
-    h('p', { class: 'verdict-reason', text: 'Your private key is saved, encrypted with your passphrase. Keep it secret and back it up.' }),
-    h('p', { class: 'hint', text: `Saved in ${r.path.replace(/[\\/][^\\/]*$/, '')}:` }),
-    savedList([{ id: r.downloadId, name: r.keyName, path: r.path, size: r.size }]),
-    h('div', { class: 'actions' }, h('button', { type: 'button', class: 'primary', id: 'use-key-btn', onclick: useKey }, 'Use this key to sign')),
-    h('h3', { class: 'step', text: 'Publish the public key in DNS' }),
-    h('p', { class: 'hint', text: 'Add this TXT record at your DNS provider. This is what verifiers look up.' }),
+    h('p', { class: 'verdict-headline' }, `New ${r.algorithmName} key `, h('span', { class: 'verdict-domain', text: r.selector }), ' for ', h('span', { class: 'verdict-domain', text: r.domain })),
+    h('p', { class: 'verdict-reason', text: 'Your private key is saved, encrypted with your passphrase: keep it secret and back it up. The two public files are what you publish.' }),
+    h('p', { class: 'hint', text: `Saved in ${r.folder}:` }),
+    savedList(r.files),
+    facts(fact('Algorithm', r.algorithmLabel)),
+    h('div', { class: 'actions' },
+      h('button', { type: 'button', class: 'primary', id: 'use-key-btn', onclick: useKey }, 'Use this key to sign'),
+      h('button', { type: 'button', id: 'check-key-btn', onclick: checkNow }, 'Check domain')),
+    h('h3', { class: 'step', text: 'Publish the key record in DNS' }),
+    h('p', { class: 'hint', text: 'Add this TXT record at your DNS provider. Verifiers look it up to confirm that the key belongs to your domain.' }),
     h('div', { class: 'code-box', id: 'dns-record' },
       codeRow('Name', r.dnsName, 'Record name'), codeRow('Type', 'TXT', 'Record type'), codeRow('Value', r.txt, 'Record value')),
     h('p', { class: 'hint' }, 'Zone-file form: ', h('code', { text: r.zoneLine })),
-    h('h3', { class: 'step', text: 'No DNSSEC? Also publish this file' }),
-    h('p', { class: 'hint', text: 'If your domain is not DNSSEC-signed, also serve this text file on your website so verifiers can confirm the key (Verified (DNS + HTTPS)).' }),
-    h('div', { class: 'code-box' },
-      h('div', { class: 'code-head' }, h('strong', { text: r.httpsUrl }),
-        h('span', { class: 'saved-actions' },
-          h('button', { type: 'button', class: 'copy-btn', onclick: () => copyText(r.httpsBody, 'Key file contents') }, 'Copy'),
-          saveLink(r.httpsId, `${r.selector}.txt`, 'Download', { class: 'button copy-btn' }))),
-      h('pre', { text: r.httpsBody })));
+    h('h3', { class: 'step', text: 'No DNSSEC? Also publish the same line on your website' }),
+    h('p', { class: 'hint', text: 'If your domain is not DNSSEC-signed, serve this file at this address over HTTPS, as text/plain with the header Access-Control-Allow-Origin: *, so verifiers can confirm the key (Verified (DNS + HTTPS)).' }),
+    lineBox,
+    h('h3', { class: 'step', text: 'Recommended: publish the public key' }),
+    h('p', { class: 'hint', text: 'Verifiers do not need it, but tools that audit your setup use it. Serve it the same way.' }),
+    publishedFile('pub-file', r.pubUrl, pubFile,
+      h('button', { type: 'button', class: 'copy-btn', onclick: () => copyText(r.pubBody, 'Public key') }, 'Copy')),
+    h('details', { class: 'details' }, h('summary', { text: 'If this key is ever lost or stolen' }),
+      h('p', { class: 'hint', text: 'Revoke it: replace the TXT value (and, without DNSSEC, the line on your website) with this record. Every signature made with the key is then reported as Revoked.' }),
+      h('pre', { text: r.revocation })));
+}
+
+const LEVELS = { ok: ['good', 'OK'], warning: ['warn', 'Warning'], error: ['bad', 'Problem'], info: ['plain', 'Info'] };
+function levelBadge(level) {
+  const [cls, text] = LEVELS[level] || LEVELS.info;
+  return h('span', { class: `badge ${cls}`, text });
 }
 
 function renderCheck(r) {
-  const yesNo = m => m === null || m === undefined ? null : h('span', { class: `badge ${m ? 'good' : 'warn'}`, text: m ? 'Matches your key' : 'Different key' });
-  const dnsState = { secure: 'DNSSEC-signed', insecure: 'Not DNSSEC-signed', indeterminate: 'DNSSEC status unknown' }[r.dns.state] || '';
-  const dnsValue = r.dns.error ? h('span', { text: r.dns.error })
-    : r.dns.revoked ? h('span', { text: 'Revoked (empty key)' })
-      : r.dns.found ? [yesNo(r.dns.matches), h('code', { text: r.dns.key }), h('small', { text: dnsState })]
-        : [h('span', { text: 'Nothing published' }), h('small', { text: dnsState })];
-  const httpsValue = r.https.error ? [h('span', { text: 'Not found' }), h('small', { text: r.https.error })]
-    : [yesNo(r.https.matches), h('code', { text: r.https.key })];
-  return card(r.kind, r.title, h('p', { class: 'verdict-reason', text: r.text }),
-    facts(fact('DNS name', h('code', { text: r.dnsName })), fact('DNS key', ...[].concat(dnsValue)),
-      fact('HTTPS file', h('small', { text: r.httpsUrl }), ...[].concat(httpsValue))));
+  const domain = h('span', { class: 'verdict-domain', text: r.domain });
+  let title, headline;
+  if (r.ready) { title = r.verdict; headline = ['Signatures from ', domain, ' will verify']; }
+  else if (r.revoked) { title = 'Revoked'; headline = [`Key "${r.selector}" of `, domain, ' is revoked']; }
+  else { title = 'Not ready'; headline = ['Verifiers cannot confirm ', domain, ' yet']; }
+  const fileFact = (label, f) => fact(label, levelBadge(f.level), h('code', { text: f.url }),
+    h('small', { text: f.summary }), f.hint ? h('small', { text: f.hint }) : null);
+  const record = r.dns.record || (r.dns.txt.length ? r.dns.txt.join('\n') : '');
+  return card(r.kind, title,
+    h('p', { class: 'verdict-headline' }, ...headline),
+    h('p', { class: 'verdict-reason', text: r.summary }),
+    facts(
+      fact('DNS record', levelBadge(r.dns.level), h('code', { text: r.dns.name }), h('small', { text: r.dns.summary })),
+      fileFact('HTTPS line', r.https),
+      fileFact('Public key', r.pub),
+    ),
+    h('details', { class: 'details' }, h('summary', { text: 'Details' }),
+      h('dl', {}, [['Selector', r.selector], ['Resolver', r.resolver], ['Algorithm', r.dns.algorithm || '—'], ['DNSSEC', r.dns.state || '—']]
+        .map(([k, v]) => h('div', {}, h('dt', { text: k }), h('dd', { text: v })))),
+      record ? h('pre', { text: record }) : null),
+    r.revocation_record ? h('details', { class: 'details' }, h('summary', { text: 'How to revoke this key' }),
+      h('p', { class: 'hint', text: 'If the key is ever lost or stolen, publish this record instead of the current one (in DNS and, without DNSSEC, on your website).' }),
+      h('pre', { text: r.revocation_record })) : null);
 }
 
 // ---------- lifecycle ----------
@@ -780,7 +852,6 @@ async function init() {
     const res = await fetch('/api/info', { headers: { 'X-SDPP-Token': TOKEN } });
     if (res.ok) INFO = { ...INFO, ...(await res.json()) };
   } catch { /* keep defaults */ }
-  $('sign-tsa').value = INFO.defaultTsa;
   if (INFO.saveDir) $('sign-drop').querySelector('.dropzone-sub').append(' Files you drop here are saved in ', h('code', { text: INFO.saveDir }), '.');
   wireTabs();
   wireVerify();

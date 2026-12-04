@@ -5,6 +5,8 @@
 // Environment: SDPP_E2E_WORK (scratch folder, default ./e2e-work next to this script),
 // SDPP_E2E_SHOTS (screenshot folder, default <work>/shots), PLAYWRIGHT_BROWSERS_PATH as usual.
 // The app runs with a throwaway home folder so keys and signed files never touch the real one.
+// Steps marked "network; soft" need the internet (DNS over HTTPS, timestamp authorities) and only
+// print a note when it is unavailable; every other step works offline.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -29,6 +31,8 @@ mkdirSync(shots, { recursive: true });
 const vectors = JSON.parse(readFileSync(join(root, 'fixtures', 'sdpp-embedded-vectors-00.json'), 'utf8'));
 const pdf = Buffer.from(vectors.cases.find(c => c.binding === 'pdf').unsigned_base64, 'base64');
 const note = Buffer.from('Press release: SDPP desktop end-to-end test.\n');
+const sample = readFileSync(join(root, 'fixtures', 'embedded', 'sample.png'));
+const algLabel = 'ML-DSA-87, post-quantum signature';
 
 function startApp() {
   const child = spawn(exe, ['app', '--no-browser', '--no-native-dialogs'], {
@@ -81,24 +85,46 @@ try {
     await page.screenshot({ path: join(shots, '0-verify-start.png'), fullPage: true });
   });
 
-  await step('generate a key', async () => {
+  await step('generate an ML-DSA-87 key (three files)', async () => {
     await page.getByRole('tab', { name: 'Keys' }).click();
+    assert.ok(await page.locator('#kg-alg-87').isChecked(), 'ML-DSA-87 is the default algorithm');
     await page.locator('#kg-domain').fill('example.com');
     await page.locator('#kg-selector').fill('press1');
     await page.locator('#kg-pass').fill('correct horse battery');
     await page.locator('#kg-pass2').fill('correct horse battery');
     await page.locator('#keygen-btn').click();
     const result = page.locator('#keygen-result .verdict-card[data-kind=verified]');
-    await result.waitFor();
+    await result.waitFor({ timeout: 30000 });
     await assertText(result, 'Key created');
+    await assertText(result, algLabel);
+    assert.equal(await result.locator('.saved-list li').count(), 3);
     await assertText(page.locator('#dns-record'), 'press1._sdpp.example.com');
-    await assertText(page.locator('#dns-record'), 'v=SDPP1; k=ed25519; p=');
-    const keyFile = join(home, 'sdpp-keys', 'press1-private.pem');
-    assert.ok(existsSync(keyFile), 'key file saved');
+    await assertText(page.locator('#dns-record'), 'v=SDPP1; a=mldsa87; ph=');
+    const keys = join(home, 'sdpp-keys');
+    const keyFile = join(keys, 'press1.pem');
     assert.match(readFileSync(keyFile, 'utf8'), /ENCRYPTED PRIVATE KEY/);
+    const line = readFileSync(join(keys, 'press1.txt'), 'utf8');
+    assert.match(line, /^v=SDPP1; a=mldsa87; ph=[A-Za-z0-9+/]{86}==\n$/);
+    assert.match(readFileSync(join(keys, 'press1.pub'), 'utf8'), /^[A-Za-z0-9+/]{3456}\n$/);
     results.txt = (await page.locator('#dns-record .code-row').nth(2).locator('code').textContent()).trim();
+    assert.equal(`${results.txt}\n`, line, 'the website line is the DNS record');
     results.key = keyFile;
     await page.screenshot({ path: join(shots, '1-keys.png'), fullPage: true });
+  });
+
+  await step('check domain: the new key is not published (network; soft)', async () => {
+    assert.equal(await page.locator('#ck-domain').inputValue(), 'example.com');
+    assert.equal(await page.locator('#ck-selector').inputValue(), 'press1');
+    await page.locator('#check-btn').click();
+    const card = page.locator('#check-result .verdict-card:not([data-kind=busy])');
+    await card.first().waitFor({ timeout: 60000 });
+    const text = await card.first().innerText();
+    if (/Not ready/.test(text)) {
+      assert.match(text, /Verifiers cannot confirm example\.com yet/);
+      await page.screenshot({ path: join(shots, '1b-check-domain.png'), fullPage: true });
+    } else {
+      console.log(`(network unavailable? got "${text.split('\n')[0]}") `);
+    }
   });
 
   await step('sign a PDF (embedded, 1 file)', async () => {
@@ -107,14 +133,19 @@ try {
     assert.equal(await page.locator('#sign-domain').inputValue(), 'example.com');
     assert.equal(await page.locator('#sign-selector').inputValue(), 'press1');
     assert.ok(await page.locator('#sign-pass').isVisible(), 'passphrase field shown for the encrypted key');
+    assert.ok(await page.locator('#sign-ts').isChecked(), 'trusted timestamps are on by default');
+    await assertText(page.locator('#sign-ts-hint'), 'from DigiCert (or Sectigo if DigiCert does not answer)');
+    await page.locator('#sign-ts').uncheck(); // the offline steps sign without a timestamp
     await page.locator('#sign-pass').fill('correct horse battery');
     await page.locator('#sign-file-input').setInputFiles({ name: 'brochure.pdf', mimeType: 'application/pdf', buffer: pdf });
     await assertText(page.locator('#sign-drop'), 'signature goes inside the file');
     assert.ok(await page.locator('#sign-embed').isChecked());
     await page.locator('#sign-btn').click();
     const result = page.locator('#sign-result .verdict-card[data-kind=verified]');
-    await result.waitFor();
+    await result.waitFor({ timeout: 30000 });
     await assertText(result, 'Signed. Your file is ready (1 file).');
+    await assertText(result, algLabel);
+    await assertText(result, 'Not requested');
     assert.equal(await result.locator('.saved-list li').count(), 1);
     results.pdf = join(downloads, 'brochure-signed.pdf');
     assert.ok(existsSync(results.pdf), 'signed PDF saved in Downloads');
@@ -142,21 +173,50 @@ try {
     results.txtFile = join(downloads, 'press-note.txt');
     results.sidecar = join(downloads, 'press-note.txt.sdpp');
     assert.deepEqual(readFileSync(results.txtFile), note);
-    assert.match(readFileSync(results.sidecar, 'utf8'), /^v=1; a=ed25519-sha256; d=example\.com; s=press1;/);
+    assert.match(readFileSync(results.sidecar, 'utf8'), /^v=1; a=mldsa87; d=example\.com; s=press1;/);
     await page.screenshot({ path: join(shots, '3-sign-detached.png'), fullPage: true });
+  });
+
+  await step('sign a folder (signature inside where possible), then again: nothing to sign', async () => {
+    const kit = join(work, 'press-kit');
+    rmSync(kit, { recursive: true, force: true });
+    mkdirSync(kit, { recursive: true });
+    writeFileSync(join(kit, 'photo.png'), sample);
+    writeFileSync(join(kit, 'notes.txt'), note);
+    await page.locator('label', { hasText: 'A whole folder' }).click();
+    assert.equal(await page.locator('#sign-btn').innerText(), 'Sign folder');
+    await page.locator('#sign-folder').fill(kit);
+    assert.ok(!(await page.locator('#sign-ts').isChecked()), 'timestamps still off');
+    await page.locator('#sign-btn').click();
+    const result = page.locator('#sign-result .verdict-card[data-kind=verified]');
+    await result.waitFor({ timeout: 30000 });
+    await assertText(result, 'Folder signed');
+    await assertText(result, 'Signed 2 files as example.com');
+    await assertText(result, algLabel);
+    assert.ok(existsSync(join(kit, 'notes.txt.sdpp')), 'text file signed in a .sdpp file');
+    assert.ok(!existsSync(join(kit, 'photo.png.sdpp')), 'no .sdpp file for the PNG');
+    assert.notDeepEqual(readFileSync(join(kit, 'photo.png')), sample, 'signature embedded in the PNG');
+    await page.screenshot({ path: join(shots, '3b-sign-folder.png'), fullPage: true });
+    await page.locator('#sign-btn').click();
+    const again = page.locator('#sign-result .verdict-card[data-kind=other]');
+    await again.waitFor({ timeout: 30000 });
+    await assertText(again, 'Every file is already signed by you.');
+    await page.locator('label', { hasText: 'One file' }).click();
+    assert.equal(await page.locator('#sign-btn').innerText(), 'Sign file');
   });
 
   await step('sign with a trusted timestamp (network; soft)', async () => {
     await page.locator('#sign-ts').check();
-    assert.ok(await page.locator('#sign-tsa').isVisible());
     await page.locator('#sign-file-input').setInputFiles(join(root, 'fixtures', 'embedded', 'sample.png'));
     await page.locator('#sign-btn').click();
     const result = page.locator('#sign-result .verdict-card[data-kind=verified]');
-    await result.waitFor({ timeout: 60000 });
+    await result.waitFor({ timeout: 90000 });
     const text = await result.innerText();
     if (/TIMESTAMP\s+Trusted/i.test(text)) {
       results.stamped = join(downloads, 'sample-signed.png');
+      results.stampedBy = text.match(/by ([^\n]+)/)?.[1];
     } else {
+      assert.match(text, /Not added/);
       console.log('(timestamp authority unreachable; signed without it) ');
     }
     await page.locator('#sign-ts').uncheck();
@@ -174,6 +234,7 @@ try {
     assert.ok(['other', 'invalid'].includes(kind), `unexpected verdict ${kind}`);
     assert.match(text, /example\.com/);
     if (kind === 'other') assert.match(text, /signature itself is intact/);
+    assert.ok((await card.first().textContent()).includes(algLabel), 'algorithm named in the details');
     results.pdfVerdict = text.split('\n')[0];
     await page.screenshot({ path: join(shots, '4-verify-test-domain.png'), fullPage: true });
   });
@@ -186,6 +247,7 @@ try {
     await card.first().waitFor({ timeout: 30000 });
     await assertText(card.first(), 'Trusted');
     await assertText(card.first(), 'by ');
+    assert.doesNotMatch(await card.first().innerText(), /by [^\n]*(Common Name|Organization):/, 'authority shown by name');
     await page.screenshot({ path: join(shots, '4b-verify-timestamp.png'), fullPage: true });
   });
 
@@ -202,8 +264,8 @@ try {
     await page.locator('#verify-sidecar-clear').click();
   });
 
-  await step('verify the live sample (sdpp.net dispatch.txt)', async () => {
-    const live = join(root, 'public', 'examples');
+  await step('verify the live sample (sdpp.net dispatch.txt, key pq1; network; soft)', async () => {
+    const live = join(root, 'examples');
     await page.locator('#verify-file-input').setInputFiles(join(live, 'dispatch.txt'));
     await page.locator('#verify-sidecar-input').setInputFiles(join(live, 'dispatch.txt.sdpp'));
     await page.locator('#verify-btn').click();
@@ -215,7 +277,7 @@ try {
       await assertText(card.first(), 'sdpp.net');
       await page.screenshot({ path: join(shots, '5-verify-live.png'), fullPage: true });
     } else {
-      console.log(`(network unavailable? got "${results.liveVerdict}") `);
+      console.log(`(live key not confirmed: got "${results.liveVerdict}") `);
     }
   });
 
@@ -228,6 +290,12 @@ try {
 
   await step('no console errors', async () => {
     assert.deepEqual(consoleErrors.filter(e => !/Failed to load resource/.test(e)), []);
+  });
+
+  await step('wording: no blanket "post-quantum verified", no Ed25519', async () => {
+    const all = await page.locator('body').textContent();
+    assert.doesNotMatch(all, /post-quantum verified/i);
+    assert.doesNotMatch(all, /ed25519/i);
   });
 
   await step('Quit stops the app', async () => {

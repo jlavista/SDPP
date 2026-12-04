@@ -2,32 +2,56 @@ package main
 
 import (
 	"bufio"
-	"crypto/ed25519"
-	"encoding/base64"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 
 	sdpp "github.com/jlavista/SDPP/libraries/go"
 	"golang.org/x/term"
 )
 
-// usageError marks command-line usage problems (exit code 2, like argparse).
+// usageError marks command-line usage problems: exit code 2 with the command's synopsis.
 type usageError struct{ msg string }
 
 func (e usageError) Error() string { return e.msg }
+
+// strOpt is a string option that remembers whether it was given.
+type strOpt struct {
+	v   string
+	set bool
+}
+
+func (o *strOpt) String() string {
+	if o == nil {
+		return ""
+	}
+	return o.v
+}
+
+func (o *strOpt) Set(v string) error {
+	o.v, o.set = v, true
+	return nil
+}
 
 type cli struct {
 	stdin  io.Reader
 	stdout io.Writer
 	stderr io.Writer
-	// readSecret, when set, replaces the terminal passphrase prompt (tests).
+	// readSecret, when set, replaces the passphrase prompt (tests).
 	readSecret func(prompt string) (string, error)
+	// lines reads passphrases from a standard input that is not a terminal, one per line.
+	lines *bufio.Reader
 }
 
 const mainUsage = `sdpp %s - Simple Domain Provenance Protocol (https://sdpp.net)
@@ -38,20 +62,26 @@ Usage:
 
 Commands:
   app                Start the desktop app (its own window; --browser for a browser tab)
-  keygen             Create an encrypted private key and print its DNS TXT record
-  sign               Sign one file (signature inside the file with --embed, else a .sdpp file)
+  keygen             Create an ML-DSA signing key and the records to publish for it
+  sign               Sign one file (a .sdpp file, or inside the file with --embed) and timestamp it
   sign-folder        Sign every file in a folder that lacks a current signature
-  verify             Verify a file's signatures (DNS-over-HTTPS, DNSSEC, HTTPS key, timestamps)
+  verify             Verify a file's signatures (DNS-over-HTTPS, DNSSEC, HTTPS key line, timestamps)
   inspect            Show a file's format and signature records without network access
+  check-domain       Check a domain's published key: DNS TXT record, HTTPS line and .pub file
   strip              Write the exact signed original without its embedded signature
-  timestamp          Add a trusted RFC 3161 timestamp (request + fetch + attach)
+  timestamp          Add a trusted RFC 3161 timestamp to a signature (request, fetch, validate, attach)
   timestamp-request  Write an offline RFC 3161 request for a signature
   timestamp-attach   Validate a TSA response and attach its token
   version            Print the version
   help               Show help for a command: sdpp help <command>
 
-Exit codes: verify returns 0 when every signature is verified and 1 otherwise; errors return 2.
+Exit codes: 0 success; 1 when verify finds a signature that is not verified or check-domain finds the
+domain not ready; 2 for usage errors and failures.
 `
+
+const tsaHelp = `  --tsa URL               use only this RFC 3161 authority (no fallback)
+                          --tsa pq: the experimental post-quantum authority (BeatQuantum CNSA 2.0,
+                          https://tsa.beatquantum.com/cnsa); requires --tsa-ca and never falls back`
 
 var commandHelp = map[string]string{
 	"app": `Usage: sdpp app [--browser | --no-browser] [--port N]
@@ -62,130 +92,293 @@ Edge app window on Linux. When no window can be opened, the default browser is u
 
   --browser      open the app in your default browser instead of its own window
   --no-browser   only print the private address (open it yourself)
+  --port N       listen on this local port (default: any free port)
 
 Close the window, click Quit in the app, or press Ctrl+C to stop it.`,
-	"keygen": `Usage: sdpp keygen --key FILE --domain DOMAIN --selector NAME [--https-out FILE] [--passphrase-env NAME] [--json]
+	"keygen": `Usage: sdpp keygen --domain DOMAIN --selector NAME [--alg mldsa87|mldsa65] [--out-dir DIR] [--key FILE]
+                   [--passphrase-env NAME] [--insecure-plaintext] [--json]
 
-Creates a new Ed25519 private key encrypted with a passphrase (asked twice, or read from the
-environment variable NAME), writes it to FILE (never overwrites) and prints the DNS TXT record to
-publish at <selector>._sdpp.<domain>. --https-out also writes the HTTPS key file to serve at
-https://<domain>/.well-known/sdpp/<selector>.txt.`,
-	"sign": `Usage: sdpp sign FILE --key KEY --domain DOMAIN --selector NAME [--embed] [--out FILE]
-                 [--source URL] [--passphrase-env NAME] [--timestamp URL] [--tsa-roots public|PATH] [--json]
+Creates a new ML-DSA signing key for DOMAIN and writes three new files (it never overwrites one):
+  NAME.pem  the private key (PKCS#8, encrypted with a passphrase that is asked for twice)
+  NAME.txt  the key record line: v=SDPP1; a=ALG; ph=<Base64 SHA-512 of the public key>
+  NAME.pub  the public key in Base64 (an optional discovery file)
+Then prints what to publish: the DNS TXT record at NAME._sdpp.DOMAIN (the NAME.txt line), and the URLs for
+NAME.txt (https://DOMAIN/.well-known/sdpp/NAME.txt, needed when the zone is not DNSSEC-signed) and NAME.pub
+(https://DOMAIN/.well-known/sdpp/NAME.pub, recommended). Keep the .pem file private.
 
-Signs FILE without network access. By default writes a detached signature FILE.sdpp. With --embed
-the signature goes inside the file (PDF, Office, images, audio/video, HTML/JS/CSS/JSON) and the
-signed copy is written to NAME-signed.EXT; other types fall back to FILE.sdpp. --timestamp URL
-also adds a trusted RFC 3161 timestamp from that authority (e.g. ` + DefaultTSA + `),
-the only network call. The passphrase is asked for when the key is encrypted (or read from
---passphrase-env).`,
+Options:
+  --domain DOMAIN         signing domain, e.g. example.org
+  --selector NAME         key name (a DNS label), e.g. key1
+  --alg ALG               mldsa87 (ML-DSA-87, default) or mldsa65 (ML-DSA-65, smaller signatures)
+  --out-dir DIR           folder for the files (default: the current folder; created if missing)
+  --key FILE              private key path (default: DIR/NAME.pem)
+  --passphrase-env NAME   read the passphrase from environment variable NAME instead of asking
+  --insecure-plaintext    write the private key unencrypted, without a passphrase (not recommended)
+  --json                  print the result as JSON`,
+	"sign": `Usage: sdpp sign FILE --key KEY --domain DOMAIN --selector NAME [--embed] [--out FILE] [--source URL]
+                 [--passphrase-env NAME] [--no-timestamp] [--tsa URL] [--tsa-ca PATH] [--json]
+
+Signs FILE offline with the ML-DSA key KEY (the algorithm comes from the key). By default the signature goes
+into FILE.sdpp; when FILE.sdpp exists the new record is appended and its current records are kept (a file
+with stale or unreadable records is replaced). With --embed the signature goes inside PNG, JPEG, WebP, GIF,
+PDF, MOV, MP4, WebM, MP3, DOCX, XLSX, PPTX, HTML, JavaScript, CSS and JSON files and the signed copy is
+written to NAME-signed.EXT; other files, and signatures that do not fit (an Office ZIP comment holds at most
+65,535 bytes), fall back to FILE.sdpp with a note saying why.
+
+Then adds an RFC 3161 timestamp to the new signature (only its hash is sent): http://timestamp.digicert.com,
+falling back to https://timestamp.sectigo.com, validated against the built-in public TSA roots. If no
+authority answers, the file is still signed and a warning says how to add the timestamp later
+(sdpp timestamp FILE --in-place).
+
+Options:
+  --key KEY               private key file (PEM); the passphrase is asked for when it is encrypted
+  --domain DOMAIN         signing domain
+  --selector NAME         key name, published at NAME._sdpp.DOMAIN
+  --embed                 put the signature inside the file when its format allows
+  --out FILE              write the signed copy or the signature file here instead (must not exist)
+  --source URL            record the file's canonical http(s) URL in the signature (u=)
+  --passphrase-env NAME   read the key passphrase from environment variable NAME
+  --no-timestamp          sign fully offline, without contacting a timestamp authority
+` + tsaHelp + `
+  --tsa-ca PATH           validate the timestamp against the CA certificates in this PEM file instead
+  --json                  print the result as JSON`,
 	"sign-folder": `Usage: sdpp sign-folder FOLDER --key KEY --domain DOMAIN --selector NAME [--embed] [--passphrase-env NAME]
+                        [--no-timestamp] [--tsa URL] [--tsa-ca PATH] [--json]
 
-Signs every file in FOLDER (recursively) that lacks a current signature from DOMAIN/NAME. With
---embed, supported formats are signed in place and other files get a .sdpp sidecar.`,
-	"verify": `Usage: sdpp verify FILE [--sidecar FILE.sdpp] [--resolver cloudflare|google|quad9]
-                   [--tsa-roots public|none|PATH] [--json]
+Signs every file in FOLDER (recursively) that lacks a current signature from DOMAIN/NAME, skipping names that
+start with a dot and .sdpp files. Stale signatures are dropped; other domains' current signatures are kept.
+Signatures go into FILE.sdpp files; with --embed, supported formats are signed in place (a now-redundant
+.sdpp file is removed) and other files get a .sdpp file. Each newly signed file is then timestamped as by
+"sdpp sign", one request at a time (retries with backoff, HTTP 429 and Retry-After honored, at least 15 s
+between two Sectigo requests); a failed timestamp is only a warning.
 
-Verifies FILE's signatures: the embedded one, or the detached FILE.sdpp (or --sidecar). Keys are
-discovered with DNS-over-HTTPS (DNSSEC) and, for unsigned zones, the publisher HTTPS key file.
-Timestamps are checked against the built-in public TSA roots unless --tsa-roots says otherwise.
-Exit code 0 when every signature is verified, 1 otherwise.`,
+Prints each written path on its own line on stdout and nothing else; progress and warnings go to stderr.
+
+Options:
+  --key KEY               private key file (PEM)
+  --domain DOMAIN         signing domain
+  --selector NAME         key name
+  --embed                 sign supported formats in place instead of writing .sdpp files
+  --passphrase-env NAME   read the key passphrase from environment variable NAME
+  --no-timestamp          sign fully offline, without contacting a timestamp authority
+` + tsaHelp + `
+  --tsa-ca PATH           validate timestamps against the CA certificates in this PEM file instead
+  --json                  print {"folder", "files": [{"path", "timestamp"}], "warnings"} instead`,
+	"verify": `Usage: sdpp verify FILE [--sidecar FILE.sdpp] [--resolver cloudflare|google|quad9] [--tsa-ca PATH] [--no-tsa]
+                   [--algorithms mldsa87,mldsa65] [--json]
+
+Verifies FILE's signatures: those in --sidecar, else in FILE.sdpp when it exists, else the one embedded in
+FILE. Each signing key must match the domain's DNS TXT record at NAME._sdpp.DOMAIN (DNS-over-HTTPS with
+DNSSEC); when the zone is not DNSSEC-signed, the identical line must also be served at
+https://DOMAIN/.well-known/sdpp/NAME.txt. Timestamps are checked against the built-in public TSA roots.
+
+Shows, per signature: the result, the signing domain and key, the algorithm, how the key was authorized, the
+signer's claimed time and the timestamp evidence. Exit code 0 when every signature is Verified, 1 otherwise
+(including Unsigned).
+
+Options:
+  --sidecar FILE.sdpp     detached signature file to check
+  --resolver NAME         DNS-over-HTTPS resolver: cloudflare (default), google or quad9
+  --tsa-ca PATH           trust the TSA CA certificates in this PEM file instead of the built-in roots
+  --no-tsa                do not check timestamps (time evidence "not checked")
+  --tsa-roots WHICH       older spelling: public (the default), none (= --no-tsa) or PATH (= --tsa-ca PATH)
+  --algorithms LIST       accepted algorithms (default mldsa87,mldsa65); others are "Unable to verify"
+  --json                  print the report as JSON`,
 	"inspect": `Usage: sdpp inspect FILE [--sidecar FILE.sdpp] [--json]
 
-Shows the detected format and every signature record, with an offline check of each signature
-against its enclosed key (no DNS lookups: this does not prove who signed).`,
+Shows FILE's format and each signature record (algorithm, domain, key name, claimed time, source, number of
+timestamps) with an offline check of each signature against its enclosed key. Makes no network requests, so
+it does not show whether the domain authorized the key: "sdpp verify" does.`,
+	"check-domain": `Usage: sdpp check-domain DOMAIN SELECTOR [--resolver cloudflare|google|quad9] [--json]
+
+Checks that DOMAIN publishes the key SELECTOR so that verifiers report Verified, like the domain checker on
+sdpp.net: the DNS TXT record at SELECTOR._sdpp.DOMAIN and its DNSSEC state (exactly one v=SDPP1 line with a
+registered algorithm, active or revoked); when the zone is not DNSSEC-signed, the HTTPS line at
+https://DOMAIN/.well-known/sdpp/SELECTOR.txt (HTTP 200, text/plain, at most 256 bytes, the same line byte for
+byte, Access-Control-Allow-Origin: *, at most one redirect to the same path on the www or non-www host); and
+the optional https://DOMAIN/.well-known/sdpp/SELECTOR.pub (its SHA-512 must equal ph; missing is a warning).
+
+Prints the verdict: Ready (DNSSEC), Ready (DNS + HTTPS), Revoked, or Not ready with the reason. Exit code 0
+only when the domain is ready, 1 otherwise.
+
+Options:
+  --resolver NAME         DNS-over-HTTPS resolver: cloudflare (default), google or quad9
+  --json                  print the report as JSON`,
 	"strip": `Usage: sdpp strip FILE --out FILE
 
-Writes the exact signed original: FILE without its embedded SDPP signature (never overwrites).`,
-	"timestamp": `Usage: sdpp timestamp FILE (--out FILE | --in-place) [--tsa URL] [--record N|last] [--tsa-roots public|PATH]
+Writes the exact signed original of FILE, without its embedded SDPP signature, to --out (never overwrites).`,
+	"timestamp": `Usage: sdpp timestamp FILE (--out FILE | --in-place) [--renew] [--record N|last] [--tsa URL] [--tsa-ca PATH]
+                      [--json]
 
-Adds a trusted RFC 3161 timestamp to a signature in one step. FILE is a .sdpp sidecar or a file
-with an embedded signature. The default authority is ` + DefaultTSA + `
-and the default record is the last one.`,
-	"timestamp-request": `Usage: sdpp timestamp-request FILE --out REQUEST.tsq [--record N|last]
+Adds a trusted RFC 3161 timestamp to a signature in one step: request, fetch, validate, attach. FILE is a
+.sdpp file or a file with an embedded signature. Authorities, fallback and validation are as for
+"sdpp sign"; on any error FILE is left unchanged.
 
-Writes an RFC 3161 request over the selected signature (default record 1) for offline use.`,
-	"timestamp-attach": `Usage: sdpp timestamp-attach FILE --request REQUEST.tsq --response RESPONSE.tsr --out FILE
-                           [--record N|last] [--tsa-roots public|PATH]
+Options:
+  --out FILE              write the timestamped copy here (must not exist)
+  --in-place              replace FILE
+  --renew                 add a renewal over the record's last timestamp (before its certificates expire)
+  --record N|last         which signature record to timestamp (default: last)
+` + tsaHelp + `
+  --tsa-ca PATH           validate against the CA certificates in this PEM file instead
+  --json                  print the result as JSON`,
+	"timestamp-request": `Usage: sdpp timestamp-request FILE --out REQUEST.tsq [--record N|last] [--renew]
 
-Validates the TSA response against the request and trusted roots (default: the public roots) and
-appends its token to the selected record.`,
-	"version": "Usage: sdpp version",
+Writes an RFC 3161 request (SHA-512 imprint, random nonce) for a signature record of FILE (a .sdpp file or a
+file with an embedded signature) to send to any timestamp authority. Default record: 1. --renew requests a
+renewal over the record's last timestamp.`,
+	"timestamp-attach": `Usage: sdpp timestamp-attach FILE --request REQUEST.tsq --response RESPONSE.tsr --out FILE [--record N|last]
+                             [--tsa-ca PATH]
+
+Checks the authority's response against the request (status, nonce, imprint), validates the token against
+the built-in public TSA roots (or the CA certificates in --tsa-ca PATH), appends it to the record (default
+record: 1; a renewal request is recognized) and writes the result to --out (never overwrites).`,
+	"version": `Usage: sdpp version
+
+Prints the version.`,
+	"help": `Usage: sdpp help [COMMAND]
+
+Shows the list of commands, or the help for COMMAND.`,
 }
 
-// printUsage prints the main help, without the app lines in command-line-only builds.
-func (c *cli) printUsage() {
-	text := fmt.Sprintf(mainUsage, version)
-	if !guiAvailable {
-		var keep []string
-		for _, line := range strings.Split(text, "\n") {
-			if !strings.Contains(line, "desktop app") {
-				keep = append(keep, line)
-			}
-		}
-		text = strings.Join(keep, "\n")
+// helpFor returns the help text of a command.
+func helpFor(topic string) (string, bool) {
+	if topic == "gui" {
+		topic = "app"
 	}
-	fmt.Fprint(c.stdout, text)
+	if topic == "app" && !guiAvailable {
+		return "Usage: sdpp app\n\nThis is the command-line-only build of sdpp: the app window is in SDPP Desktop " +
+			"(https://sdpp.net/downloads.html).", true
+	}
+	h, ok := commandHelp[topic]
+	return h, ok
+}
+
+// usageText is the main help, without the app lines in command-line-only builds.
+func usageText() string {
+	text := fmt.Sprintf(mainUsage, version)
+	if guiAvailable {
+		return text
+	}
+	var keep []string
+	for _, line := range strings.Split(text, "\n") {
+		if !strings.Contains(line, "desktop app") {
+			keep = append(keep, line)
+		}
+	}
+	return strings.Join(keep, "\n")
+}
+
+func (c *cli) printUsage() { fmt.Fprint(c.stdout, usageText()) }
+
+var commands = map[string]func(c *cli, args []string) (int, error){
+	"keygen":            (*cli).keygen,
+	"sign":              (*cli).sign,
+	"sign-folder":       (*cli).signFolder,
+	"verify":            (*cli).verify,
+	"inspect":           (*cli).inspect,
+	"check-domain":      (*cli).checkDomain,
+	"strip":             (*cli).strip,
+	"timestamp":         (*cli).timestamp,
+	"timestamp-request": (*cli).timestampRequest,
+	"timestamp-attach":  (*cli).timestampAttach,
+}
+
+func isHelpFlag(a string) bool { return a == "-h" || a == "--help" }
+
+// wantsHelp reports -h or --help among the options (before any "--").
+func wantsHelp(args []string) bool {
+	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		if isHelpFlag(a) {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *cli) unknownCommand(name string) int {
+	fmt.Fprintf(c.stderr, "sdpp: unknown command '%s'\n\n%s", name, usageText())
+	return 2
 }
 
 func (c *cli) dispatch(cmd string, args []string) int {
-	var err error
 	switch cmd {
-	case "app", "gui":
-		return c.app(args)
-	case "version", "--version", "-version", "-v":
-		fmt.Fprintf(c.stdout, "sdpp %s (SDPP library %s)\n", version, sdpp.Version)
-		return 0
-	case "help", "--help", "-help", "-h":
-		if len(args) > 0 {
-			if h, ok := commandHelp[args[0]]; ok {
-				fmt.Fprintln(c.stdout, h)
-				return 0
+	case "help", "-h", "--help", "-help":
+		if cmd == "help" && len(args) > 0 {
+			topic := args[0]
+			if isHelpFlag(topic) {
+				topic = "help"
 			}
+			h, ok := helpFor(topic)
+			if !ok {
+				return c.unknownCommand(topic)
+			}
+			fmt.Fprintln(c.stdout, h)
+			return 0
 		}
 		c.printUsage()
 		return 0
-	case "keygen":
-		err = c.keygen(args)
-	case "sign":
-		err = c.sign(args)
-	case "sign-folder":
-		err = c.signFolder(args)
-	case "verify":
-		var code int
-		code, err = c.verify(args)
-		if err == nil {
-			return code
-		}
-	case "inspect":
-		err = c.inspect(args)
-	case "strip":
-		err = c.strip(args)
-	case "timestamp":
-		err = c.timestamp(args)
-	case "timestamp-request":
-		err = c.timestampRequest(args)
-	case "timestamp-attach":
-		err = c.timestampAttach(args)
-	default:
-		fmt.Fprintf(c.stderr, "sdpp: unknown command %q\n\n", cmd)
-		fmt.Fprintf(c.stderr, mainUsage, version)
-		return 2
-	}
-	if err != nil {
-		if errors.Is(err, flag.ErrHelp) {
+	case "version", "--version", "-version", "-v":
+		if wantsHelp(args) {
+			h, _ := helpFor("version")
+			fmt.Fprintln(c.stdout, h)
 			return 0
 		}
-		fmt.Fprintf(c.stderr, "sdpp: %s\n", strings.TrimPrefix(err.Error(), "sdpp: "))
-		var u usageError
-		if errors.As(err, &u) {
-			if h, ok := commandHelp[cmd]; ok {
-				fmt.Fprintf(c.stderr, "\n%s\n", h)
-			}
+		fmt.Fprintf(c.stdout, "sdpp %s (SDPP library %s)\n", version, sdpp.Version)
+		return 0
+	case "app", "gui":
+		if !guiAvailable {
+			return c.app(args)
 		}
+		if wantsHelp(args) {
+			h, _ := helpFor("app")
+			fmt.Fprintln(c.stdout, h)
+			return 0
+		}
+		return c.app(args)
+	}
+	run, ok := commands[cmd]
+	if !ok {
+		return c.unknownCommand(cmd)
+	}
+	if wantsHelp(args) {
+		h, _ := helpFor(cmd)
+		fmt.Fprintln(c.stdout, h)
+		return 0
+	}
+	code, err := run(c, args)
+	if err != nil {
+		return c.fail(cmd, err)
+	}
+	return code
+}
+
+// fail reports an error: a usage error with the command's synopsis, anything else as "sdpp: MESSAGE".
+func (c *cli) fail(cmd string, err error) int {
+	if errors.Is(err, flag.ErrHelp) {
+		h, _ := helpFor(cmd)
+		fmt.Fprintln(c.stdout, h)
+		return 0
+	}
+	var u usageError
+	if errors.As(err, &u) {
+		h, _ := helpFor(cmd)
+		synopsis, _, _ := strings.Cut(h, "\n\n")
+		fmt.Fprintf(c.stderr, "sdpp: %s\n%s\nRun \"sdpp help %s\" for details.\n", u.msg, synopsis, cmd)
 		return 2
 	}
-	return 0
+	fmt.Fprintf(c.stderr, "sdpp: %s\n", errorMessage(err))
+	return 2
+}
+
+func errorMessage(err error) string {
+	if pe, ok := err.(*fs.PathError); ok {
+		return pe.Path + ": " + pe.Err.Error()
+	}
+	return strings.TrimPrefix(err.Error(), "sdpp: ")
 }
 
 func (c *cli) flags(name string) *flag.FlagSet {
@@ -195,10 +388,22 @@ func (c *cli) flags(name string) *flag.FlagSet {
 	return fs
 }
 
-// parse parses flags interspersed with positional arguments (like argparse) and checks the count.
-func (c *cli) parse(fs *flag.FlagSet, args []string, positional ...string) ([]string, error) {
-	var pos []string
-	var rest []string
+// flagMessage words a flag package error the way the Python sdpp (argparse) does.
+func flagMessage(err error) string {
+	msg := err.Error()
+	if name, ok := strings.CutPrefix(msg, "flag provided but not defined: "); ok {
+		return "unrecognized arguments: --" + strings.TrimLeft(name, "-")
+	}
+	if name, ok := strings.CutPrefix(msg, "flag needs an argument: "); ok {
+		return "argument --" + strings.TrimLeft(name, "-") + ": expected one argument"
+	}
+	return msg
+}
+
+// parse parses options interspersed with positional arguments (like argparse), then checks the
+// positional count and the required options.
+func (c *cli) parse(fs *flag.FlagSet, args []string, positional []string, required ...string) ([]string, error) {
+	var pos, rest []string
 	for i, a := range args {
 		if a == "--" {
 			rest = args[i+1:]
@@ -209,10 +414,9 @@ func (c *cli) parse(fs *flag.FlagSet, args []string, positional ...string) ([]st
 	for {
 		if err := fs.Parse(args); err != nil {
 			if errors.Is(err, flag.ErrHelp) {
-				fmt.Fprintln(c.stdout, commandHelp[fs.Name()])
 				return nil, err
 			}
-			return nil, usageError{err.Error()}
+			return nil, usageError{flagMessage(err)}
 		}
 		args = fs.Args()
 		if len(args) == 0 {
@@ -222,27 +426,43 @@ func (c *cli) parse(fs *flag.FlagSet, args []string, positional ...string) ([]st
 		args = args[1:]
 	}
 	pos = append(pos, rest...)
-	if len(pos) != len(positional) {
-		if len(pos) < len(positional) {
-			return nil, usageError{"missing " + strings.Join(positional[len(pos):], " ")}
+	if len(pos) > len(positional) {
+		return nil, usageError{"unrecognized arguments: " + strings.Join(pos[len(positional):], " ")}
+	}
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	missing := append([]string(nil), positional[len(pos):]...)
+	for _, name := range required {
+		if !given[name] {
+			missing = append(missing, "--"+name)
 		}
-		return nil, usageError{"unexpected argument " + pos[len(positional)]}
+	}
+	if len(missing) > 0 {
+		return nil, usageError{"the following arguments are required: " + strings.Join(missing, ", ")}
 	}
 	return pos, nil
 }
 
-func required(values map[string]string) error {
-	for _, name := range []string{"key", "domain", "selector", "out", "request", "response"} {
-		if v, ok := values[name]; ok && v == "" {
-			return usageError{"the following option is required: --" + name}
-		}
+func choice(option, value string, choices []string) error {
+	if slices.Contains(choices, value) {
+		return nil
 	}
-	return nil
+	quoted := make([]string, len(choices))
+	for i, c := range choices {
+		quoted[i] = "'" + c + "'"
+	}
+	return usageError{fmt.Sprintf("argument --%s: invalid choice: '%s' (choose from %s)", option, value, strings.Join(quoted, ", "))}
 }
 
+// secret reads a passphrase: from the terminal without echo, or one line of a standard input that
+// is not a terminal.
 func (c *cli) secret(prompt string) (string, error) {
 	if c.readSecret != nil {
 		return c.readSecret(prompt)
+	}
+	noPassphrase := errors.New("no passphrase given (use --passphrase-env NAME when not running in a terminal)")
+	if c.stdin == nil {
+		return "", noPassphrase
 	}
 	if f, ok := c.stdin.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
 		fmt.Fprint(c.stderr, prompt)
@@ -250,25 +470,25 @@ func (c *cli) secret(prompt string) (string, error) {
 		fmt.Fprintln(c.stderr)
 		return string(b), err
 	}
-	line, err := bufio.NewReader(c.stdin).ReadString('\n')
+	if c.lines == nil {
+		c.lines = bufio.NewReader(c.stdin)
+	}
+	line, err := c.lines.ReadString('\n')
 	if err != nil && (err != io.EOF || line == "") {
-		return "", errors.New("no passphrase given (use --passphrase-env NAME when not running in a terminal)")
+		return "", noPassphrase
 	}
 	return strings.TrimRight(line, "\r\n"), nil
 }
 
-func (c *cli) passphrase(env, prompt string) (string, error) {
-	if env != "" {
-		v := os.Getenv(env)
-		if v == "" {
-			return "", fmt.Errorf("Environment variable %s is not set or empty", env)
-		}
-		return v, nil
+func envPassphrase(name string) (string, error) {
+	v := os.Getenv(name)
+	if v == "" {
+		return "", fmt.Errorf("Environment variable %s is not set or empty", name)
 	}
-	return c.secret(prompt)
+	return v, nil
 }
 
-func (c *cli) loadKey(path, passEnv string) (ed25519.PrivateKey, error) {
+func (c *cli) loadKey(path, passEnv string) (*sdpp.PrivateKey, error) {
 	data, err := readLimited(path, maxKeyFile)
 	if err != nil {
 		return nil, err
@@ -276,7 +496,12 @@ func (c *cli) loadKey(path, passEnv string) (ed25519.PrivateKey, error) {
 	if !isEncryptedKey(data) {
 		return sdpp.LoadPrivateKey(data, nil)
 	}
-	pass, err := c.passphrase(passEnv, "Key passphrase: ")
+	var pass string
+	if passEnv != "" {
+		pass, err = envPassphrase(passEnv)
+	} else {
+		pass, err = c.secret("Key passphrase: ")
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -290,267 +515,765 @@ func (c *cli) printJSON(v any) error {
 	return enc.Encode(v)
 }
 
-func rootsFlag(value string) ([]byte, error) {
-	switch value {
-	case "", "public":
-		return []byte(sdpp.PublicRoots), nil
-	case "none":
-		return nil, nil
-	}
-	return readLimited(value, 4<<20)
+func (c *cli) warn(message string) { fmt.Fprintf(c.stderr, "warning: %s\n", message) }
+
+func (c *cli) note(message string) { fmt.Fprintln(c.stderr, message) }
+
+func (c *cli) row(label, value string) { fmt.Fprintf(c.stdout, "  %-13s%s\n", label, value) }
+
+// --- keygen ---------------------------------------------------------------------------------------
+
+// createdKey describes a new key and its three files.
+type createdKey struct {
+	Algorithm string `json:"algorithm"`
+	Domain    string `json:"domain"`
+	Selector  string `json:"selector"`
+	DNSName   string `json:"dns_name"`
+	DNSTXT    string `json:"dns_txt"`
+	HTTPSURL  string `json:"https_url"`
+	HTTPSFile string `json:"https_file"`
+	PubURL    string `json:"pub_url"`
+	PubFile   string `json:"pub_file"`
+	KeyFile   string `json:"private_key"`
+	Encrypted bool   `json:"encrypted"`
+	httpsBody string
+	pubBody   string
 }
 
-// --- keygen ---
-
-func (c *cli) keygen(args []string) error {
-	fs := c.flags("keygen")
-	keyPath := fs.String("key", "", "")
-	domain := fs.String("domain", "", "")
-	selector := fs.String("selector", "", "")
-	httpsOut := fs.String("https-out", "", "")
-	passEnv := fs.String("passphrase-env", "", "")
-	asJSON := fs.Bool("json", false, "")
-	if _, err := c.parse(fs, args); err != nil {
-		return err
+// keyPaths returns the private key, key record and public key paths of a new key.
+func keyPaths(dir, selector, key string) (string, string, string, error) {
+	if key == "" {
+		key = filepath.Join(dir, selector+".pem")
 	}
-	if err := required(map[string]string{"key": *keyPath, "domain": *domain, "selector": *selector}); err != nil {
-		return err
-	}
-	name, err := sdpp.DNSName(*domain, *selector)
-	if err != nil {
-		return err
-	}
-	if *httpsOut != "" {
-		a, _ := filepath.Abs(*httpsOut)
-		b, _ := filepath.Abs(*keyPath)
-		if _, err := os.Lstat(*httpsOut); err == nil || a == b {
-			return errors.New("--https-out must be a new file distinct from the private key")
-		}
-	}
-	if _, err := os.Lstat(*keyPath); err == nil {
-		return fmt.Errorf("%s already exists; refusing to overwrite it", *keyPath)
-	}
-	var pass string
-	if *passEnv != "" {
-		if pass, err = c.passphrase(*passEnv, ""); err != nil {
-			return err
-		}
-	} else {
-		if pass, err = c.secret("New key passphrase: "); err != nil {
-			return err
-		}
-		confirm, err := c.secret("Confirm key passphrase: ")
+	txt, pub := filepath.Join(dir, selector+".txt"), filepath.Join(dir, selector+".pub")
+	norm := func(p string) string {
+		a, err := filepath.Abs(p)
 		if err != nil {
-			return err
+			a = filepath.Clean(p)
 		}
-		if pass == "" || pass != confirm {
-			return errors.New("Passphrases must be nonempty and match")
+		if runtime.GOOS == "windows" {
+			a = strings.ToLower(a)
+		}
+		return a
+	}
+	if norm(key) == norm(txt) || norm(key) == norm(pub) {
+		return "", "", "", usageError{fmt.Sprintf("--key must not be %s or %s", txt, pub)}
+	}
+	for _, p := range []string{key, txt, pub} {
+		if err := refuseExisting(p); err != nil {
+			return "", "", "", err
 		}
 	}
-	key, err := sdpp.GenerateKey()
+	return key, txt, pub, nil
+}
+
+// createKey generates a key and writes its three files (none may exist; nothing is left behind on
+// failure). A nil passphrase writes the private key unencrypted.
+func createKey(alg, domain, selector, dir, keyPath, txtPath, pubPath string, passphrase []byte) (*createdKey, error) {
+	owner, err := sdpp.DNSName(domain, selector)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	pem, err := sdpp.ExportPrivateKey(key, []byte(pass))
+	key, err := sdpp.GenerateKey(alg)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if err := writeNew(*keyPath, []byte(pem), 0o600); err != nil {
-		return err
+	public := sdpp.PublicKey(key)
+	pem, err := sdpp.ExportPrivateKey(key, passphrase)
+	if err != nil {
+		return nil, err
 	}
-	pub := sdpp.PublicKey(key)
-	txt, _ := sdpp.DNSTxtRecord(pub)
-	body, _ := sdpp.HTTPSKeyFile(pub)
-	url, _ := sdpp.HTTPSKeyURL(*domain, *selector)
-	if *httpsOut != "" {
-		if err := writeNew(*httpsOut, []byte(body), 0o644); err != nil {
-			return err
+	line, err := sdpp.DNSTXTRecord(public)
+	if err != nil {
+		return nil, err
+	}
+	httpsBody, err := sdpp.HTTPSKeyFile(public)
+	if err != nil {
+		return nil, err
+	}
+	pubBody, err := sdpp.PublicKeyFile(public)
+	if err != nil {
+		return nil, err
+	}
+	httpsURL, _ := sdpp.HTTPSKeyURL(domain, selector)
+	pubURL, _ := sdpp.PublicKeyURL(domain, selector)
+	if dir != "" {
+		if err := os.MkdirAll(dir, 0o777); err != nil {
+			return nil, err
 		}
+	}
+	var written []string
+	for _, f := range []struct {
+		path string
+		data string
+		perm os.FileMode
+	}{{keyPath, pem, 0o600}, {txtPath, httpsBody, 0o666}, {pubPath, pubBody, 0o666}} {
+		if err := writeNew(f.path, []byte(f.data), f.perm); err != nil {
+			for _, p := range written {
+				os.Remove(p)
+			}
+			return nil, err
+		}
+		written = append(written, f.path)
+	}
+	return &createdKey{Algorithm: key.Algorithm(), Domain: domain, Selector: selector, DNSName: owner, DNSTXT: line,
+		HTTPSURL: httpsURL, HTTPSFile: txtPath, PubURL: pubURL, PubFile: pubPath, KeyFile: keyPath,
+		Encrypted: passphrase != nil, httpsBody: httpsBody, pubBody: pubBody}, nil
+}
+
+func (c *cli) keygen(args []string) (int, error) {
+	fs := c.flags("keygen")
+	var domain, selector, outDir, key, passEnv strOpt
+	alg := strOpt{v: sdpp.AlgorithmMLDSA87}
+	fs.Var(&domain, "domain", "")
+	fs.Var(&selector, "selector", "")
+	fs.Var(&alg, "alg", "")
+	fs.Var(&outDir, "out-dir", "")
+	fs.Var(&key, "key", "")
+	fs.Var(&passEnv, "passphrase-env", "")
+	plaintext := fs.Bool("insecure-plaintext", false, "")
+	asJSON := fs.Bool("json", false, "")
+	if _, err := c.parse(fs, args, nil, "domain", "selector"); err != nil {
+		return 2, err
+	}
+	if err := choice("alg", alg.v, sdpp.Algorithms); err != nil {
+		return 2, err
+	}
+	if _, err := sdpp.DNSName(domain.v, selector.v); err != nil {
+		return 2, err
+	}
+	if *plaintext && passEnv.v != "" {
+		return 2, usageError{"--insecure-plaintext cannot be combined with --passphrase-env"}
+	}
+	dir := outDir.v
+	if dir == "" {
+		dir = "."
+	}
+	keyPath, txtPath, pubPath, err := keyPaths(dir, selector.v, key.v)
+	if err != nil {
+		return 2, err
+	}
+	var passphrase []byte
+	switch {
+	case passEnv.v != "":
+		p, err := envPassphrase(passEnv.v)
+		if err != nil {
+			return 2, err
+		}
+		passphrase = []byte(p)
+	case !*plaintext:
+		first, err := c.secret("New key passphrase: ")
+		if err != nil {
+			return 2, err
+		}
+		second := ""
+		if first != "" {
+			if second, err = c.secret("Confirm key passphrase: "); err != nil {
+				return 2, err
+			}
+		}
+		if first == "" || first != second {
+			return 2, errors.New("Passphrases must be nonempty and match")
+		}
+		passphrase = []byte(first)
+	}
+	k, err := createKey(alg.v, domain.v, selector.v, dir, keyPath, txtPath, pubPath, passphrase)
+	if err != nil {
+		return 2, err
+	}
+	if passphrase == nil {
+		c.warn(fmt.Sprintf("the private key %s is NOT encrypted (--insecure-plaintext): anyone who can read it can sign as %s",
+			keyPath, domain.v))
 	}
 	if *asJSON {
-		return c.printJSON(map[string]any{
-			"key": *keyPath, "dns_name": name, "dns_txt": txt, "https_url": url,
-			"https_body": body, "public_key": base64.StdEncoding.EncodeToString(pub),
-		})
+		return 0, c.printJSON(k)
 	}
-	fmt.Fprintf(c.stdout, "%s. IN TXT \"%s\"\n", name, txt)
-	fmt.Fprintf(c.stderr, "Saved the encrypted private key to %s (keep it secret).\n", *keyPath)
-	fmt.Fprintf(c.stderr, "Publish the TXT record above, or for a domain without DNSSEC also serve %s with:\n  %s", url, body)
+	state := "encrypted"
+	if passphrase == nil {
+		state = "NOT encrypted"
+	}
+	out := c.stdout
+	fmt.Fprintf(out, "Created an %s key (post-quantum signature) for %s, selector %s:\n", algorithmName(k.Algorithm), domain.v, selector.v)
+	fmt.Fprintf(out, "  %s  private key (%s): keep it private and backed up, never publish it\n", keyPath, state)
+	fmt.Fprintf(out, "  %s  key record\n", txtPath)
+	fmt.Fprintf(out, "  %s  public key\n", pubPath)
+	fmt.Fprintln(out)
+	fmt.Fprintln(out, "1. Publish this DNS TXT record:")
+	fmt.Fprintf(out, "     Name   %s\n", k.DNSName)
+	fmt.Fprintf(out, "     Value  %s\n", k.DNSTXT)
+	fmt.Fprintf(out, "2. If the zone is not DNSSEC-signed, also serve %s, unchanged, at\n", filepath.Base(txtPath))
+	fmt.Fprintf(out, "     %s\n", k.HTTPSURL)
+	fmt.Fprintf(out, "3. Recommended: serve %s at\n", filepath.Base(pubPath))
+	fmt.Fprintf(out, "     %s\n", k.PubURL)
+	return 0, nil
+}
+
+// --- sign / sign-folder ---------------------------------------------------------------------------
+
+var errNoEmbed = errors.New("not a format that can carry an embedded signature")
+
+// cannotEmbed reports an embedSign error after which the signature goes into a .sdpp file instead.
+func cannotEmbed(err error) bool { return errors.Is(err, errNoEmbed) || errors.Is(err, sdpp.ErrFormat) }
+
+// checkSourceURI checks a --source value before any work is done (the library checks it again).
+func checkSourceURI(uri string) error {
+	if len(uri) > 2048 {
+		return errors.New("Source URI exceeds 2048 octets")
+	}
+	bad := errors.New("Expected an absolute HTTP(S) source URI without userinfo")
+	for i := 0; i < len(uri); i++ {
+		if uri[i] < '!' || uri[i] > '~' {
+			return bad
+		}
+	}
+	u, err := url.Parse(uri)
+	if err != nil {
+		return errors.New("Invalid source URI")
+	}
+	if s := strings.ToLower(u.Scheme); (s != "http" && s != "https") || u.Host == "" || u.User != nil {
+		return bad
+	}
 	return nil
 }
 
-// --- sign ---
+// embedSign signs data inside its own format and returns the signed copy and the format. Current
+// embedded records are kept; stale or unreadable ones are replaced (with a warning). An error for
+// which cannotEmbed is true means the file cannot carry the signature.
+func embedSign(data []byte, name string, key *sdpp.PrivateKey, domain, selector, source string, warn func(string)) ([]byte, string, error) {
+	found, err := sdpp.ExtractEmbedded(data, name)
+	if err != nil {
+		return nil, "", err
+	}
+	if found == nil {
+		return nil, "", errNoEmbed
+	}
+	input := data
+	if found.Payload != nil && currentLines(found.Payload, found.Content) == nil {
+		warn(fmt.Sprintf("%s's embedded signature holds stale or unreadable signatures; replacing them", name))
+		input = found.Content
+	}
+	out, err := sdpp.SignEmbedded(input, domain, selector, key, &sdpp.SignOptions{Source: source, Filename: name})
+	if err != nil {
+		return nil, "", err
+	}
+	return out, found.Format, nil
+}
 
-func (c *cli) sign(args []string) error {
+// detachedSign appends a record for data to the current records of an existing .sdpp file (nil
+// for none); stale or unreadable records are dropped, with a warning naming where.
+func detachedSign(data, existing []byte, where string, key *sdpp.PrivateKey, domain, selector, source string, warn func(string)) ([]byte, error) {
+	lines := currentLines(existing, data)
+	if existing != nil && lines == nil {
+		warn(fmt.Sprintf("%s holds stale or unreadable signatures; replacing them", where))
+	}
+	return sdpp.SignDetached(data, domain, selector, key, &sdpp.SignOptions{Source: source, ExistingSidecar: joinRecords(lines)})
+}
+
+func fileExists(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
+}
+
+type signJSON struct {
+	Path      string     `json:"path"`
+	Mode      string     `json:"mode"`
+	Format    *string    `json:"format"`
+	Algorithm string     `json:"algorithm"`
+	Domain    string     `json:"domain"`
+	Selector  string     `json:"selector"`
+	Timestamp *stampJSON `json:"timestamp"`
+	Warnings  []string   `json:"warnings"`
+}
+
+func (c *cli) sign(args []string) (int, error) {
 	fs := c.flags("sign")
-	keyPath := fs.String("key", "", "")
-	domain := fs.String("domain", "", "")
-	selector := fs.String("selector", "", "")
+	var key, domain, selector, out, source, passEnv, tsa, tsaCA strOpt
+	fs.Var(&key, "key", "")
+	fs.Var(&domain, "domain", "")
+	fs.Var(&selector, "selector", "")
 	embed := fs.Bool("embed", false, "")
-	out := fs.String("out", "", "")
-	source := fs.String("source", "", "")
-	passEnv := fs.String("passphrase-env", "", "")
-	tsa := fs.String("timestamp", "", "")
-	tsaRoots := fs.String("tsa-roots", "public", "")
+	fs.Var(&out, "out", "")
+	fs.Var(&source, "source", "")
+	fs.Var(&passEnv, "passphrase-env", "")
+	noTimestamp := fs.Bool("no-timestamp", false, "")
+	fs.Var(&tsa, "tsa", "")
+	fs.Var(&tsaCA, "tsa-ca", "")
 	asJSON := fs.Bool("json", false, "")
-	pos, err := c.parse(fs, args, "FILE")
+	pos, err := c.parse(fs, args, []string{"FILE"}, "key", "domain", "selector")
 	if err != nil {
-		return err
+		return 2, err
 	}
-	if err := required(map[string]string{"key": *keyPath, "domain": *domain, "selector": *selector}); err != nil {
-		return err
+	urls, err := tsaURLs(*noTimestamp, &tsa, &tsaCA)
+	if err != nil {
+		return 2, err
 	}
-	file := pos[0]
-	if *out != "" {
-		if _, err := os.Lstat(*out); err == nil {
-			return fmt.Errorf("%s already exists; refusing to overwrite it", *out)
+	if _, err := sdpp.DNSName(domain.v, selector.v); err != nil {
+		return 2, err
+	}
+	if source.set {
+		if err := checkSourceURI(source.v); err != nil {
+			return 2, err
 		}
 	}
-	data, err := os.ReadFile(file)
+	path := pos[0]
+	name := filepath.Base(path)
+	data, err := os.ReadFile(path)
 	if err != nil {
-		return err
+		return 2, err
 	}
-	key, err := c.loadKey(*keyPath, *passEnv)
+	var roots []*x509.Certificate
+	if !*noTimestamp {
+		if roots, err = tsaRoots(&tsaCA); err != nil {
+			return 2, err
+		}
+	}
+	sidecarPath := path + ".sdpp"
+	embeddedPath := out.v
+	if !out.set {
+		embeddedPath = filepath.Join(filepath.Dir(path), signedName(name))
+	}
+	if *embed && sdpp.DetectFormat(data, name) != "" {
+		err = refuseExisting(embeddedPath)
+	} else if out.set {
+		err = refuseExisting(out.v)
+	}
 	if err != nil {
-		return err
+		return 2, err
 	}
-	name := filepath.Base(file)
-	opts := &sdpp.SignOptions{Source: *source, Filename: name}
-	var target string
+	k, err := c.loadKey(key.v, passEnv.v)
+	if err != nil {
+		return 2, err
+	}
+	warnings := []string{}
+	mode, binding, target := "detached", "", sidecarPath
 	var output []byte
-	mode := "detached"
-	format := ""
 	if *embed {
-		res, err := sdpp.SignFile(data, *domain, *selector, key, opts)
-		if err != nil {
-			return err
+		output, binding, err = embedSign(data, name, k, domain.v, selector.v, source.v, c.warn)
+		switch {
+		case err == nil:
+			mode, target = "embedded", embeddedPath
+		case cannotEmbed(err):
+			msg := fmt.Sprintf("%s cannot carry an embedded signature (%s); writing %s instead", name, errorMessage(err), sidecarPath)
+			c.note("note: " + msg)
+			warnings = append(warnings, msg)
+		default:
+			return 2, err
 		}
-		mode, format = res.Mode, res.Format
-		if res.Mode == "embedded" {
-			output = res.File
-			target = filepath.Join(filepath.Dir(file), signedName(name))
+	} else if out.set {
+		target = out.v
+	}
+	stampName := name
+	if mode == "detached" {
+		existing, _, err := sidecarFor(path)
+		if err != nil {
+			return 2, err
+		}
+		if output, err = detachedSign(data, existing, sidecarPath, k, domain.v, selector.v, source.v, c.warn); err != nil {
+			return 2, err
+		}
+		stampName = filepath.Base(target)
+		if !isSidecarName(stampName) {
+			stampName += ".sdpp"
+		}
+	}
+	var stamped *stampResult
+	if roots != nil {
+		o, s, err := stamp(output, stampName, newTSAClient(urls, c.note), roots, sdpp.LastRecord, false)
+		if err != nil {
+			msg := stampFailed(target, err)
+			c.warn(msg)
+			warnings = append(warnings, msg)
 		} else {
-			output = res.Sidecar
-			fmt.Fprintf(c.stderr, "note: %s cannot carry an embedded signature; writing a .sdpp sidecar instead\n", name)
+			output, stamped = o, s
 		}
+	}
+	if target == sidecarPath && fileExists(sidecarPath) {
+		err = replaceFile(target, output)
 	} else {
-		if output, err = sdpp.SignDetached(data, *domain, *selector, key, opts); err != nil {
-			return err
-		}
+		err = writeNew(target, output, 0o666)
 	}
-	if target == "" {
-		target = file + ".sdpp"
-	}
-	if *out != "" {
-		target = *out
-	}
-	var proof *sdpp.TimestampProof
-	if *tsa != "" {
-		roots, err := rootsFlag(*tsaRoots)
-		if err != nil {
-			return err
-		}
-		tsName := name
-		if mode == "detached" {
-			tsName = name + ".sdpp"
-		}
-		if output, proof, err = addTimestamp(output, tsName, *tsa, roots); err != nil {
-			return fmt.Errorf("could not add the timestamp (nothing was written): %w", err)
-		}
-	}
-	if err := writeNew(target, output, 0o666); err != nil {
-		return err
+	if err != nil {
+		return 2, err
 	}
 	if *asJSON {
-		res := map[string]any{"mode": mode, "format": format, "path": target}
-		if proof != nil {
-			res["timestamp"] = map[string]any{"time": proof.Time, "authority": proof.Authority}
-		}
-		return c.printJSON(res)
+		return 0, c.printJSON(signJSON{Path: target, Mode: mode, Format: strPtr(binding), Algorithm: k.Algorithm(),
+			Domain: domain.v, Selector: selector.v, Timestamp: stamped.json(), Warnings: warnings})
 	}
 	fmt.Fprintln(c.stdout, target)
-	if proof != nil {
-		fmt.Fprintf(c.stderr, "Timestamped %s by %s\n", formatTime(proof.Time), proof.Authority)
+	where := "detached (.sdpp)"
+	if mode == "embedded" {
+		where = "embedded in the " + formatName(binding)
 	}
-	return nil
+	c.row("Signature", where)
+	c.row("Algorithm", algorithmLabel(k.Algorithm()))
+	c.row("Signed by", fmt.Sprintf(`%s (selector "%s")`, domain.v, selector.v))
+	switch {
+	case stamped != nil:
+		c.row("Timestamp", stamped.text())
+	case *noTimestamp:
+		c.row("Timestamp", "none (--no-timestamp)")
+	default:
+		c.row("Timestamp", "none (see the warning)")
+	}
+	return 0, nil
 }
 
-func (c *cli) signFolder(args []string) error {
+type folderFileJSON struct {
+	Path      string     `json:"path"`
+	Timestamp *stampJSON `json:"timestamp"`
+}
+
+type signFolderJSON struct {
+	Folder   string           `json:"folder"`
+	Files    []folderFileJSON `json:"files"`
+	Warnings []string         `json:"warnings"`
+}
+
+// stampFolder timestamps each newly signed file of a folder in turn; failures are only warnings.
+func stampFolder(written []string, client *tsaClient, roots []*x509.Certificate, warn, note func(string)) map[string]*stampResult {
+	stamps := map[string]*stampResult{}
+	for _, p := range written {
+		data, err := readTarget(p)
+		var out []byte
+		var s *stampResult
+		if err == nil {
+			out, s, err = stamp(data, filepath.Base(p), client, roots, sdpp.LastRecord, false)
+		}
+		if err == nil {
+			err = replaceFile(p, out)
+		}
+		if err != nil {
+			warn(stampFailed(p, err))
+			continue
+		}
+		stamps[p] = s
+		if note != nil {
+			note(fmt.Sprintf("Timestamped %s: %s", p, s.text()))
+		}
+	}
+	return stamps
+}
+
+func (c *cli) signFolder(args []string) (int, error) {
 	fs := c.flags("sign-folder")
-	keyPath := fs.String("key", "", "")
-	domain := fs.String("domain", "", "")
-	selector := fs.String("selector", "", "")
+	var key, domain, selector, passEnv, tsa, tsaCA strOpt
+	fs.Var(&key, "key", "")
+	fs.Var(&domain, "domain", "")
+	fs.Var(&selector, "selector", "")
 	embed := fs.Bool("embed", false, "")
-	passEnv := fs.String("passphrase-env", "", "")
-	pos, err := c.parse(fs, args, "FOLDER")
+	fs.Var(&passEnv, "passphrase-env", "")
+	noTimestamp := fs.Bool("no-timestamp", false, "")
+	fs.Var(&tsa, "tsa", "")
+	fs.Var(&tsaCA, "tsa-ca", "")
+	asJSON := fs.Bool("json", false, "")
+	pos, err := c.parse(fs, args, []string{"FOLDER"}, "key", "domain", "selector")
 	if err != nil {
-		return err
+		return 2, err
 	}
-	if err := required(map[string]string{"key": *keyPath, "domain": *domain, "selector": *selector}); err != nil {
-		return err
-	}
-	if st, err := os.Stat(pos[0]); err != nil || !st.IsDir() {
-		return fmt.Errorf("%s is not a folder", pos[0])
-	}
-	key, err := c.loadKey(*keyPath, *passEnv)
+	urls, err := tsaURLs(*noTimestamp, &tsa, &tsaCA)
 	if err != nil {
-		return err
+		return 2, err
 	}
-	written, err := sdpp.SignFolder(pos[0], *domain, *selector, key, &sdpp.SignFolderOptions{
-		Detached: !*embed,
-		Warn:     func(m string) { fmt.Fprintln(c.stderr, "warning: "+m) },
-	})
+	if _, err := sdpp.DNSName(domain.v, selector.v); err != nil {
+		return 2, err
+	}
+	folder := pos[0]
+	if st, err := os.Stat(folder); err != nil || !st.IsDir() {
+		return 2, fmt.Errorf("%s is not a folder", folder)
+	}
+	var roots []*x509.Certificate
+	if !*noTimestamp {
+		if roots, err = tsaRoots(&tsaCA); err != nil {
+			return 2, err
+		}
+	}
+	k, err := c.loadKey(key.v, passEnv.v)
+	if err != nil {
+		return 2, err
+	}
+	warnings := []string{}
+	warn := func(message string) {
+		c.warn(message)
+		warnings = append(warnings, message)
+	}
+	written, err := sdpp.SignFolder(folder, domain.v, selector.v, k, &sdpp.SignFolderOptions{Detached: !*embed, Warn: warn})
+	if err != nil {
+		return 2, err
+	}
+	stamps := map[string]*stampResult{}
+	if roots != nil && len(written) > 0 {
+		stamps = stampFolder(written, newTSAClient(urls, c.note), roots, warn, c.note)
+	}
+	if *asJSON {
+		files := []folderFileJSON{}
+		for _, p := range written {
+			files = append(files, folderFileJSON{p, stamps[p].json()})
+		}
+		return 0, c.printJSON(signFolderJSON{folder, files, warnings})
+	}
 	for _, p := range written {
 		fmt.Fprintln(c.stdout, p)
 	}
-	return err
+	return 0, nil
 }
 
-// --- verify / inspect ---
+// --- verify ---------------------------------------------------------------------------------------
+
+// Hooks replaced by tests: the DNS TXT lookup and the publisher HTTPS fetch used by verify (nil
+// means the network).
+var (
+	verifyLookupTXT     func(name string) (sdpp.Answer, error)
+	verifyFetchHTTPSKey func(domain, selector string) ([]byte, error)
+)
+
+type timeEvidenceJSON struct {
+	Status           string   `json:"status"`
+	Tokens           int      `json:"tokens"`
+	TrustedTime      *int64   `json:"trusted_time"`
+	Authority        *string  `json:"authority"`
+	RenewedTime      *int64   `json:"renewed_time"`
+	RenewedAuthority *string  `json:"renewed_authority"`
+	RenewBefore      *int64   `json:"renew_before"`
+	Warnings         []string `json:"warnings"`
+}
+
+type verifyRecordJSON struct {
+	Status       string            `json:"status"`
+	Reason       string            `json:"reason"`
+	Domain       *string           `json:"domain"`
+	Selector     *string           `json:"selector"`
+	Algorithm    *string           `json:"algorithm"`
+	Time         *int64            `json:"time"`
+	TimeEvidence *timeEvidenceJSON `json:"time_evidence"`
+}
 
 type verifyJSON struct {
-	Resolver     string        `json:"resolver"`
-	Binding      string        `json:"binding"`
-	Records      []sdpp.Result `json:"records"`
-	KeyLookups   int           `json:"key_lookups"`
-	HTTPSLookups int           `json:"https_lookups"`
+	File         string             `json:"file"`
+	Binding      string             `json:"binding"`
+	Records      []verifyRecordJSON `json:"records"`
+	KeyLookups   int                `json:"key_lookups"`
+	HTTPSLookups int                `json:"https_lookups"`
+	Verified     bool               `json:"verified"`
+}
+
+func recordJSON(r sdpp.Result) verifyRecordJSON {
+	out := verifyRecordJSON{Status: r.Status, Reason: r.Reason, Domain: strPtr(r.Domain), Selector: strPtr(r.Selector),
+		Algorithm: strPtr(r.Algorithm), Time: r.Time}
+	if e := r.TimeEvidence; e != nil {
+		warnings := e.Warnings
+		if warnings == nil {
+			warnings = []string{}
+		}
+		out.TimeEvidence = &timeEvidenceJSON{Status: e.Status, Tokens: e.Tokens, TrustedTime: e.TrustedTime,
+			Authority: strPtr(e.Authority), RenewedTime: e.RenewedTime, RenewedAuthority: strPtr(e.RenewedAuthority),
+			RenewBefore: e.RenewBefore, Warnings: warnings}
+	}
+	return out
+}
+
+func reportJSON(file string, report *sdpp.Report) verifyJSON {
+	records := []verifyRecordJSON{}
+	for _, r := range report.Records {
+		records = append(records, recordJSON(r))
+	}
+	return verifyJSON{File: file, Binding: report.Binding, Records: records, KeyLookups: report.KeyLookups,
+		HTTPSLookups: report.HTTPSLookups, Verified: sdpp.IsVerified(report)}
+}
+
+// authorization describes how a Verified record's key was authorized ("" otherwise).
+func authorization(r sdpp.Result) string {
+	if r.Domain == "" || r.Selector == "" {
+		return ""
+	}
+	owner, err := sdpp.DNSName(r.Domain, r.Selector)
+	if err != nil {
+		return ""
+	}
+	switch r.Status {
+	case sdpp.StatusVerifiedDNSSEC:
+		return "DNSSEC-signed key record at " + owner
+	case sdpp.StatusVerifiedDNSHTTPS:
+		u, _ := sdpp.HTTPSKeyURL(r.Domain, r.Selector)
+		return fmt.Sprintf("key record at %s (zone not DNSSEC-signed) and the identical line at %s", owner, u)
+	}
+	return ""
+}
+
+// timeRows describes a record's time evidence as labeled rows.
+func timeRows(e *sdpp.TimeEvidence) [][2]string {
+	if e == nil {
+		return nil
+	}
+	count := fmt.Sprintf("%d token", e.Tokens)
+	if e.Tokens != 1 {
+		count += "s"
+	}
+	var rows [][2]string
+	switch e.Status {
+	case "absent":
+		rows = append(rows, [2]string{"Timestamp", "none (the signing time is only the signer's claim)"})
+	case "not checked":
+		rows = append(rows, [2]string{"Timestamp", count + ", not checked"})
+	case "untrusted":
+		rows = append(rows, [2]string{"Timestamp", count + ", none trusted"})
+	default:
+		rows = append(rows, [2]string{"Timestamp", fmt.Sprintf("%s by %s (trusted)", when(e.TrustedTime), e.Authority)})
+	}
+	if e.RenewedTime != nil {
+		rows = append(rows, [2]string{"Renewed", fmt.Sprintf("%s by %s", when(e.RenewedTime), e.RenewedAuthority)})
+	}
+	if e.RenewBefore != nil {
+		rows = append(rows, [2]string{"Renew before", when(e.RenewBefore)})
+	}
+	for _, w := range e.Warnings {
+		rows = append(rows, [2]string{"Warning", w})
+	}
+	return rows
+}
+
+// resultRows describes one verification result as labeled rows (the human-readable verify output).
+func resultRows(r sdpp.Result) [][2]string {
+	rows := [][2]string{{"Result", r.Status}}
+	if r.Domain != "" {
+		rows = append(rows, [2]string{"Signed by", fmt.Sprintf(`%s (selector "%s")`, r.Domain, r.Selector)})
+	}
+	if r.Algorithm != "" {
+		rows = append(rows, [2]string{"Algorithm", algorithmLabel(r.Algorithm)})
+	}
+	auth := authorization(r)
+	if auth != "" {
+		rows = append(rows, [2]string{"Authorized", auth})
+	}
+	if r.Time != nil {
+		rows = append(rows, [2]string{"Signed at", when(r.Time) + " (stated by the signer)"})
+	}
+	rows = append(rows, timeRows(r.TimeEvidence)...)
+	if auth == "" && r.Reason != "" {
+		rows = append(rows, [2]string{"Details", r.Reason})
+	}
+	return rows
+}
+
+func algorithmsOption(o *strOpt) ([]string, error) {
+	if !o.set {
+		return nil, nil
+	}
+	var names []string
+	for _, n := range strings.Split(o.v, ",") {
+		if n = strings.TrimSpace(n); n != "" {
+			names = append(names, n)
+		}
+	}
+	ok := len(names) > 0
+	for _, n := range names {
+		ok = ok && slices.Contains(sdpp.Algorithms, n)
+	}
+	if !ok {
+		return nil, usageError{"--algorithms takes a comma-separated list of " + strings.Join(sdpp.Algorithms, ", ")}
+	}
+	return names, nil
+}
+
+// verifyRoots returns VerifyOptions.TSARoots: the built-in public roots, a PEM bundle, or nil.
+func verifyRoots(noTSA bool, tsaCA, legacy *strOpt) ([]byte, error) {
+	if noTSA {
+		return nil, nil
+	}
+	path := ""
+	switch {
+	case tsaCA.set:
+		path = tsaCA.v
+	case legacy.set && legacy.v == "none":
+		return nil, nil
+	case legacy.set && legacy.v != sdpp.PublicRoots:
+		path = legacy.v
+	default:
+		return []byte(builtinTSARoots), nil
+	}
+	data, err := readLimited(path, maxRootsFile)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := sdpp.LoadTSARoots(data); err != nil {
+		return nil, fmt.Errorf("%s: %s", path, err)
+	}
+	return data, nil
+}
+
+// signatureSource reads the detached signature to check: --sidecar, else FILE.sdpp when it exists.
+func signatureSource(path string, option *strOpt) ([]byte, string, error) {
+	if option.set {
+		data, err := readHead(option.v, sdpp.MaxSDPPData+1)
+		return data, option.v, err
+	}
+	return sidecarFor(path)
+}
+
+// verifyData verifies data with the hooks above.
+func verifyData(data, sidecar []byte, name, resolver string, roots []byte, algorithms []string) (*sdpp.Report, error) {
+	return sdpp.Verify(data, &sdpp.VerifyOptions{Sidecar: sidecar, Filename: name, Resolver: resolver, TSARoots: roots,
+		Algorithms: algorithms, LookupTXT: verifyLookupTXT, FetchHTTPSKey: verifyFetchHTTPSKey})
+}
+
+// signatureWhere is the first line of the human verify output: where the signatures were found.
+// Report.Binding names the detected format even for an unsigned file, so it alone does not mean
+// that the file carries an embedded signature.
+func signatureWhere(report *sdpp.Report, sidecarPath string) string {
+	switch {
+	case sidecarPath != "":
+		return "signatures in " + sidecarPath
+	case len(report.Records) == 0 || report.Records[0].Status == sdpp.StatusUnsigned:
+		return "no signature found"
+	case fileLevelFailure(report) && (report.Binding == "" || report.Binding == "detached"):
+		return "the signature could not be read"
+	case fileLevelFailure(report):
+		return "the signature embedded in the " + formatName(report.Binding) + " could not be read"
+	}
+	return "signature embedded in the " + formatName(report.Binding)
 }
 
 func (c *cli) verify(args []string) (int, error) {
 	fs := c.flags("verify")
-	sidecarPath := fs.String("sidecar", "", "")
-	resolver := fs.String("resolver", "cloudflare", "")
-	tsaRoots := fs.String("tsa-roots", "public", "")
-	tsaCA := fs.String("tsa-ca", "", "")
+	var sidecar, tsaCA, legacyRoots, algorithms strOpt
+	resolver := strOpt{v: sdpp.ResolverNames[0]}
+	fs.Var(&sidecar, "sidecar", "")
+	fs.Var(&resolver, "resolver", "")
+	fs.Var(&tsaCA, "tsa-ca", "")
+	noTSA := fs.Bool("no-tsa", false, "")
+	fs.Var(&legacyRoots, "tsa-roots", "")
+	fs.Var(&algorithms, "algorithms", "")
 	asJSON := fs.Bool("json", false, "")
-	pos, err := c.parse(fs, args, "FILE")
+	pos, err := c.parse(fs, args, []string{"FILE"})
 	if err != nil {
 		return 2, err
 	}
-	if _, ok := sdpp.Resolvers[*resolver]; !ok {
-		return 2, usageError{fmt.Sprintf("--resolver must be one of %s", strings.Join(sdpp.ResolverNames, ", "))}
+	if err := choice("resolver", resolver.v, sdpp.ResolverNames); err != nil {
+		return 2, err
 	}
-	file := pos[0]
-	data, err := os.ReadFile(file)
+	if *noTSA && tsaCA.set {
+		return 2, usageError{"--no-tsa cannot be combined with --tsa-ca"}
+	}
+	if legacyRoots.set && (*noTSA || tsaCA.set) {
+		return 2, usageError{"--tsa-roots cannot be combined with --tsa-ca or --no-tsa"}
+	}
+	algs, err := algorithmsOption(&algorithms)
 	if err != nil {
 		return 2, err
 	}
-	var sidecar []byte
-	if *sidecarPath != "" {
-		if sidecar, err = readLimited(*sidecarPath, sdpp.MaxSidecar); err != nil {
-			return 2, err
-		}
-	} else if sidecar, _, err = sidecarFor(file); err != nil {
-		return 2, err
-	}
-	if *tsaCA != "" {
-		*tsaRoots = *tsaCA
-	}
-	roots, err := rootsFlag(*tsaRoots)
+	path := pos[0]
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return 2, err
 	}
-	report, err := sdpp.Verify(data, &sdpp.VerifyOptions{Sidecar: sidecar, Filename: filepath.Base(file), Resolver: *resolver, TSARoots: roots})
+	sidecarData, sidecarPath, err := signatureSource(path, &sidecar)
+	if err != nil {
+		return 2, err
+	}
+	roots, err := verifyRoots(*noTSA, &tsaCA, &legacyRoots)
+	if err != nil {
+		return 2, err
+	}
+	report, err := verifyData(data, sidecarData, filepath.Base(path), resolver.v, roots, algs)
 	if err != nil {
 		return 2, err
 	}
@@ -559,69 +1282,58 @@ func (c *cli) verify(args []string) (int, error) {
 		code = 0
 	}
 	if *asJSON {
-		return code, c.printJSON(verifyJSON{*resolver, report.Binding, report.Records, report.KeyLookups, report.HTTPSLookups})
+		return code, c.printJSON(reportJSON(path, report))
 	}
-	where := "embedded signature"
-	if sidecar != nil {
-		where = "detached .sdpp signature"
-	}
-	fmt.Fprintf(c.stdout, "%s (%s)\n", file, where)
+	fmt.Fprintf(c.stdout, "%s: %s\n", path, signatureWhere(report, sidecarPath))
 	for i, r := range report.Records {
+		fmt.Fprintln(c.stdout)
 		if len(report.Records) > 1 {
-			fmt.Fprintf(c.stdout, "\nSignature %d of %d\n", i+1, len(report.Records))
+			fmt.Fprintf(c.stdout, "Signature %d of %d\n", i+1, len(report.Records))
 		}
-		fmt.Fprintf(c.stdout, "  %-11s %s\n", "Result", r.Status)
-		if r.Domain != "" {
-			fmt.Fprintf(c.stdout, "  %-11s %s (key %q)\n", "Signed by", r.Domain, r.Selector)
-		}
-		if r.Time != nil {
-			fmt.Fprintf(c.stdout, "  %-11s %s (stated by the signer)\n", "Signed at", formatTime(*r.Time))
-		}
-		if te := r.TimeEvidence; te != nil && te.Status != "absent" {
-			line := te.Status
-			if te.TrustedTime != nil {
-				line = fmt.Sprintf("%s, %s by %s", formatTime(*te.TrustedTime), te.Status, te.Authority)
-			}
-			fmt.Fprintf(c.stdout, "  %-11s %s\n", "Timestamp", line)
-		}
-		if r.Reason != "" {
-			fmt.Fprintf(c.stdout, "  %-11s %s\n", "Details", r.Reason)
+		for _, row := range resultRows(r) {
+			c.row(row[0], row[1])
 		}
 	}
 	return code, nil
 }
 
+// --- inspect --------------------------------------------------------------------------------------
+
 type inspectRecord struct {
-	Domain     string `json:"domain,omitempty"`
-	Selector   string `json:"selector,omitempty"`
-	Time       *int64 `json:"time"`
-	PublicKey  string `json:"public_key,omitempty"`
-	Source     string `json:"source,omitempty"`
-	Timestamps int    `json:"timestamps"`
-	Valid      bool   `json:"signature_valid"`
-	Reason     string `json:"reason"`
-	Record     string `json:"record"`
+	Algorithm  *string `json:"algorithm"`
+	Domain     *string `json:"domain"`
+	Selector   *string `json:"selector"`
+	Time       *int64  `json:"time"`
+	Source     *string `json:"source"`
+	Timestamps *int    `json:"timestamps"`
+	Valid      bool    `json:"valid"`
+	Reason     string  `json:"reason"`
+	Record     string  `json:"record"`
 }
 
 type inspectResult struct {
-	File     string          `json:"file"`
-	Format   string          `json:"format"`
-	Location string          `json:"signature"`
-	Records  []inspectRecord `json:"records"`
+	File      string          `json:"file"`
+	Format    *string         `json:"format"`
+	Signature string          `json:"signature"`
+	Sidecar   *string         `json:"sidecar"`
+	Records   []inspectRecord `json:"records"`
 }
 
+// inspectData describes data's signature records offline: those of sidecar when given, else the
+// embedded ones.
 func inspectData(data, sidecar []byte, name string) (*inspectResult, error) {
-	res := &inspectResult{File: name, Format: sdpp.DetectFormat(data, name), Location: "none", Records: []inspectRecord{}}
+	format := sdpp.DetectFormat(data, name)
+	res := &inspectResult{Format: strPtr(format), Signature: "none", Records: []inspectRecord{}}
 	var payload []byte
 	if sidecar != nil {
-		res.Location, payload = "detached", sidecar
-	} else if res.Format != "" {
+		payload, res.Signature = sidecar, "detached"
+	} else if format != "" {
 		found, err := sdpp.ExtractEmbedded(data, name)
 		if err != nil {
 			return nil, err
 		}
 		if found != nil && found.Payload != nil {
-			res.Location, payload = "embedded", found.Payload
+			payload, res.Signature = found.Payload, "embedded"
 		}
 	}
 	if payload == nil {
@@ -636,245 +1348,311 @@ func inspectData(data, sidecar []byte, name string) (*inspectResult, error) {
 		return nil, err
 	}
 	for i, line := range lines {
-		ir := inspectRecord{Record: line}
+		if i >= len(offline) {
+			break
+		}
+		check := offline[i]
+		entry := inspectRecord{Algorithm: strPtr(check.Algorithm), Domain: strPtr(check.Domain),
+			Selector: strPtr(check.Selector), Time: check.Time, Valid: check.Valid, Reason: check.Reason, Record: line}
 		if rec, err := sdpp.ParseRecord(line); err == nil {
-			t := rec.Time
-			ir.Domain, ir.Selector, ir.Time, ir.Source = rec.Domain, rec.Selector, &t, rec.Source
-			ir.PublicKey = base64.StdEncoding.EncodeToString(rec.PublicKey)
-			ir.Timestamps = len(rec.TimestampTokens)
+			n := len(rec.TimestampTokens)
+			entry.Source, entry.Timestamps = strPtr(rec.Source), &n
 		}
-		if i < len(offline) {
-			ir.Valid, ir.Reason = offline[i].Valid, offline[i].Reason
-		}
-		res.Records = append(res.Records, ir)
+		res.Records = append(res.Records, entry)
 	}
 	return res, nil
 }
 
-func (c *cli) inspect(args []string) error {
+func (c *cli) inspect(args []string) (int, error) {
 	fs := c.flags("inspect")
-	sidecarPath := fs.String("sidecar", "", "")
+	var sidecar strOpt
+	fs.Var(&sidecar, "sidecar", "")
 	asJSON := fs.Bool("json", false, "")
-	pos, err := c.parse(fs, args, "FILE")
+	pos, err := c.parse(fs, args, []string{"FILE"})
 	if err != nil {
-		return err
+		return 2, err
 	}
-	data, err := os.ReadFile(pos[0])
+	path := pos[0]
+	data, err := os.ReadFile(path)
 	if err != nil {
-		return err
+		return 2, err
 	}
-	var sidecar []byte
-	if *sidecarPath != "" {
-		sidecar, err = readLimited(*sidecarPath, sdpp.MaxSidecar)
-	} else {
-		sidecar, _, err = sidecarFor(pos[0])
-	}
+	sidecarData, sidecarPath, err := signatureSource(path, &sidecar)
 	if err != nil {
-		return err
+		return 2, err
 	}
-	res, err := inspectData(data, sidecar, filepath.Base(pos[0]))
+	res, err := inspectData(data, sidecarData, filepath.Base(path))
 	if err != nil {
-		return err
+		return 2, err
 	}
-	res.File = pos[0]
+	res.File, res.Sidecar = path, strPtr(sidecarPath)
 	if *asJSON {
-		return c.printJSON(res)
+		return 0, c.printJSON(res)
 	}
-	format := "not an embeddable format (detached .sdpp signatures only)"
-	if res.Format != "" {
-		format = formatLabel(res.Format) + " (" + res.Format + ")"
+	fmt.Fprintln(c.stdout, path)
+	if res.Format != nil {
+		c.row("Format", fmt.Sprintf("%s (%s)", formatName(*res.Format), *res.Format))
+	} else {
+		c.row("Format", "not an embeddable format (.sdpp signatures only)")
 	}
-	fmt.Fprintf(c.stdout, "%s\n  %-11s %s\n", res.File, "Format", format)
-	switch res.Location {
+	count := fmt.Sprintf("%d record", len(res.Records))
+	if len(res.Records) != 1 {
+		count += "s"
+	}
+	switch res.Signature {
 	case "none":
-		fmt.Fprintf(c.stdout, "  %-11s none found\n", "Signature")
-		return nil
+		c.row("Signature", "none found")
 	case "embedded":
-		fmt.Fprintf(c.stdout, "  %-11s inside the file, %d record(s)\n", "Signature", len(res.Records))
+		c.row("Signature", "embedded, "+count)
 	default:
-		fmt.Fprintf(c.stdout, "  %-11s detached .sdpp file, %d record(s)\n", "Signature", len(res.Records))
+		c.row("Signature", sidecarPath+", "+count)
 	}
-	for i, r := range res.Records {
-		fmt.Fprintf(c.stdout, "\nRecord %d\n", i+1)
-		if r.Domain != "" {
-			fmt.Fprintf(c.stdout, "  %-11s %s\n  %-11s %s\n  %-11s %s\n  %-11s %s\n", "Domain", r.Domain, "Selector", r.Selector,
-				"Signed at", formatTime(*r.Time), "Public key", r.PublicKey)
-			if r.Source != "" {
-				fmt.Fprintf(c.stdout, "  %-11s %s\n", "Source", r.Source)
-			}
-			fmt.Fprintf(c.stdout, "  %-11s %d\n", "Timestamps", r.Timestamps)
+	for i, e := range res.Records {
+		fmt.Fprintln(c.stdout)
+		fmt.Fprintf(c.stdout, "Record %d\n", i+1)
+		if e.Algorithm != nil {
+			c.row("Algorithm", algorithmLabel(*e.Algorithm))
 		}
-		state := "INVALID"
-		if r.Valid {
-			state = "intact"
+		if e.Domain != nil {
+			c.row("Domain", *e.Domain)
+			c.row("Selector", deref(e.Selector))
 		}
-		fmt.Fprintf(c.stdout, "  %-11s %s: %s (offline check; run \"sdpp verify\" to confirm the domain)\n", "Signature", state, r.Reason)
+		if e.Time != nil {
+			c.row("Signed at", when(e.Time)+" (stated by the signer)")
+		}
+		if e.Source != nil {
+			c.row("Source", *e.Source)
+		}
+		if e.Timestamps != nil {
+			c.row("Timestamps", strconv.Itoa(*e.Timestamps))
+		}
+		state := "intact"
+		if !e.Valid {
+			state = "NOT VALID"
+		}
+		c.row("Signature", fmt.Sprintf(`%s: %s (offline check; "sdpp verify" checks the domain)`, state, e.Reason))
 	}
-	return nil
+	return 0, nil
 }
 
-// --- strip / timestamps ---
+// --- check-domain ---------------------------------------------------------------------------------
 
-func (c *cli) strip(args []string) error {
-	fs := c.flags("strip")
-	out := fs.String("out", "", "")
-	pos, err := c.parse(fs, args, "FILE")
+func (c *cli) checkDomain(args []string) (int, error) {
+	fs := c.flags("check-domain")
+	resolver := strOpt{v: sdpp.ResolverNames[0]}
+	fs.Var(&resolver, "resolver", "")
+	asJSON := fs.Bool("json", false, "")
+	pos, err := c.parse(fs, args, []string{"DOMAIN", "SELECTOR"})
 	if err != nil {
-		return err
+		return 2, err
 	}
-	if err := required(map[string]string{"out": *out}); err != nil {
-		return err
+	if err := choice("resolver", resolver.v, sdpp.ResolverNames); err != nil {
+		return 2, err
+	}
+	r, err := checkDomain(normalizeDomain(pos[0]), strings.ToLower(strings.TrimSpace(pos[1])), resolver.v, nil, nil)
+	if err != nil {
+		return 2, err
+	}
+	code := 1
+	if r.Ready {
+		code = 0
+	}
+	if *asJSON {
+		return code, c.printJSON(r)
+	}
+	writeCheckDomain(c.stdout, r)
+	return code, nil
+}
+
+// --- strip / timestamps ---------------------------------------------------------------------------
+
+func (c *cli) strip(args []string) (int, error) {
+	fs := c.flags("strip")
+	var out strOpt
+	fs.Var(&out, "out", "")
+	pos, err := c.parse(fs, args, []string{"FILE"}, "out")
+	if err != nil {
+		return 2, err
+	}
+	if err := refuseExisting(out.v); err != nil {
+		return 2, err
 	}
 	data, err := os.ReadFile(pos[0])
 	if err != nil {
-		return err
+		return 2, err
 	}
 	content, err := sdpp.StripEmbedded(data, filepath.Base(pos[0]))
 	if err != nil {
-		return err
+		return 2, err
 	}
-	if err := writeNew(*out, content, 0o666); err != nil {
-		return err
+	if err := writeNew(out.v, content, 0o666); err != nil {
+		return 2, err
 	}
-	fmt.Fprintln(c.stdout, *out)
-	return nil
+	fmt.Fprintln(c.stdout, out.v)
+	return 0, nil
 }
 
-func readTarget(path string) ([]byte, error) {
-	if strings.HasSuffix(strings.ToLower(path), ".sdpp") {
-		return readLimited(path, sdpp.MaxSidecar)
-	}
-	return os.ReadFile(path)
+type timestampJSON struct {
+	Path      string     `json:"path"`
+	Record    any        `json:"record"`
+	Renew     bool       `json:"renew"`
+	Timestamp *stampJSON `json:"timestamp"`
 }
 
-func (c *cli) timestamp(args []string) error {
+func (c *cli) timestamp(args []string) (int, error) {
 	fs := c.flags("timestamp")
-	out := fs.String("out", "", "")
+	var out, tsa, tsaCA strOpt
+	record := strOpt{v: sdpp.LastRecord}
+	fs.Var(&out, "out", "")
 	inPlace := fs.Bool("in-place", false, "")
-	tsa := fs.String("tsa", DefaultTSA, "")
-	record := fs.String("record", sdpp.LastRecord, "")
-	tsaRoots := fs.String("tsa-roots", "public", "")
-	pos, err := c.parse(fs, args, "FILE")
+	renew := fs.Bool("renew", false, "")
+	fs.Var(&record, "record", "")
+	fs.Var(&tsa, "tsa", "")
+	fs.Var(&tsaCA, "tsa-ca", "")
+	asJSON := fs.Bool("json", false, "")
+	pos, err := c.parse(fs, args, []string{"FILE"})
 	if err != nil {
-		return err
+		return 2, err
 	}
-	if (*out == "") == !*inPlace {
-		return usageError{"give exactly one of --out FILE or --in-place"}
+	if (out.v != "") == *inPlace {
+		return 2, usageError{"give exactly one of --out FILE or --in-place"}
 	}
-	data, err := readTarget(pos[0])
+	urls, err := tsaURLs(false, &tsa, &tsaCA)
 	if err != nil {
-		return err
+		return 2, err
 	}
-	roots, err := rootsFlag(*tsaRoots)
+	rec, err := recordOption(record.v)
 	if err != nil {
-		return err
+		return 2, err
 	}
-	rootCerts, err := loadRoots(roots)
-	if err != nil {
-		return err
-	}
-	opts := &sdpp.TimestampOptions{Record: *record, Filename: filepath.Base(pos[0])}
-	req, err := sdpp.TimestampRequest(data, opts)
-	if err != nil {
-		return err
-	}
-	resp, err := sdpp.FetchTimestamp(*tsa, req)
-	if err != nil {
-		return fmt.Errorf("timestamp authority %s: %w", *tsa, err)
-	}
-	updated, err := sdpp.TimestampAttach(data, req, resp, rootCerts, opts)
-	if err != nil {
-		return err
-	}
-	target := *out
-	if *inPlace {
-		target = pos[0]
-		tmp := target + ".sdpp-tmp"
-		if err := writeNew(tmp, updated, 0o666); err != nil {
-			return err
+	path := pos[0]
+	if out.v != "" {
+		if err := refuseExisting(out.v); err != nil {
+			return 2, err
 		}
-		if err := os.Rename(tmp, target); err != nil {
-			os.Remove(tmp)
-			return err
+	}
+	data, err := readTarget(path)
+	if err != nil {
+		return 2, err
+	}
+	roots, err := tsaRoots(&tsaCA)
+	if err != nil {
+		return 2, err
+	}
+	output, stamped, err := stamp(data, filepath.Base(path), newTSAClient(urls, c.note), roots, rec, *renew)
+	if err != nil {
+		var te *tsaError
+		if errors.As(err, &te) {
+			return 2, fmt.Errorf("no timestamp was added; %s is unchanged: %s", path, err)
 		}
-	} else if err := writeNew(target, updated, 0o666); err != nil {
-		return err
+		return 2, err
+	}
+	target := path
+	if out.v != "" {
+		target = out.v
+		err = writeNew(target, output, 0o666)
+	} else {
+		err = replaceFile(target, output)
+	}
+	if err != nil {
+		return 2, err
+	}
+	if *asJSON {
+		var recordValue any = rec
+		if n, err := strconv.Atoi(rec); err == nil {
+			recordValue = n
+		}
+		return 0, c.printJSON(timestampJSON{target, recordValue, *renew, stamped.json()})
 	}
 	fmt.Fprintln(c.stdout, target)
-	return nil
+	label := "Timestamp"
+	if *renew {
+		label = "Renewal"
+	}
+	c.row(label, stamped.text())
+	c.row("Renew before", formatTime(stamped.Proof.NotAfter))
+	return 0, nil
 }
 
-func (c *cli) timestampRequest(args []string) error {
+func (c *cli) timestampRequest(args []string) (int, error) {
 	fs := c.flags("timestamp-request")
-	out := fs.String("out", "", "")
-	record := fs.String("record", "1", "")
-	pos, err := c.parse(fs, args, "FILE")
+	var out strOpt
+	record := strOpt{v: "1"}
+	fs.Var(&out, "out", "")
+	fs.Var(&record, "record", "")
+	renew := fs.Bool("renew", false, "")
+	pos, err := c.parse(fs, args, []string{"FILE"}, "out")
 	if err != nil {
-		return err
+		return 2, err
 	}
-	if err := required(map[string]string{"out": *out}); err != nil {
-		return err
+	rec, err := recordOption(record.v)
+	if err != nil {
+		return 2, err
+	}
+	if err := refuseExisting(out.v); err != nil {
+		return 2, err
 	}
 	data, err := readTarget(pos[0])
 	if err != nil {
-		return err
+		return 2, err
 	}
-	req, err := sdpp.TimestampRequest(data, &sdpp.TimestampOptions{Record: *record, Filename: filepath.Base(pos[0])})
+	request, err := sdpp.TimestampRequest(data, &sdpp.TimestampOptions{Record: rec, Filename: filepath.Base(pos[0]), Renew: *renew})
 	if err != nil {
-		return err
+		return 2, err
 	}
-	if err := writeNew(*out, req, 0o666); err != nil {
-		return err
+	if err := writeNew(out.v, request, 0o666); err != nil {
+		return 2, err
 	}
-	fmt.Fprintln(c.stdout, *out)
-	return nil
+	fmt.Fprintln(c.stdout, out.v)
+	return 0, nil
 }
 
-func (c *cli) timestampAttach(args []string) error {
+func (c *cli) timestampAttach(args []string) (int, error) {
 	fs := c.flags("timestamp-attach")
-	out := fs.String("out", "", "")
-	record := fs.String("record", "1", "")
-	request := fs.String("request", "", "")
-	response := fs.String("response", "", "")
-	tsaRoots := fs.String("tsa-roots", "public", "")
-	tsaCA := fs.String("tsa-ca", "", "")
-	pos, err := c.parse(fs, args, "FILE")
+	var request, response, out, tsaCA strOpt
+	record := strOpt{v: "1"}
+	fs.Var(&request, "request", "")
+	fs.Var(&response, "response", "")
+	fs.Var(&out, "out", "")
+	fs.Var(&record, "record", "")
+	fs.Var(&tsaCA, "tsa-ca", "")
+	pos, err := c.parse(fs, args, []string{"FILE"}, "request", "response", "out")
 	if err != nil {
-		return err
+		return 2, err
 	}
-	if err := required(map[string]string{"out": *out, "request": *request, "response": *response}); err != nil {
-		return err
+	rec, err := recordOption(record.v)
+	if err != nil {
+		return 2, err
 	}
-	if *tsaCA != "" {
-		*tsaRoots = *tsaCA
+	if err := refuseExisting(out.v); err != nil {
+		return 2, err
+	}
+	req, err := readLimited(request.v, sdpp.MaxRecordLine)
+	if err != nil {
+		return 2, err
+	}
+	resp, err := readLimited(response.v, sdpp.MaxRecordLine)
+	if err != nil {
+		return 2, err
 	}
 	data, err := readTarget(pos[0])
 	if err != nil {
-		return err
+		return 2, err
 	}
-	req, err := readLimited(*request, sdpp.MaxRecord)
+	roots, err := tsaRoots(&tsaCA)
 	if err != nil {
-		return err
+		return 2, err
 	}
-	resp, err := readLimited(*response, sdpp.MaxRecord)
+	name := filepath.Base(pos[0])
+	// The library does not tell a renewal request from a first one; compare the request's imprint.
+	renew := isRenewalRequest(data, name, rec, req)
+	output, err := sdpp.TimestampAttach(data, req, resp, roots, &sdpp.TimestampOptions{Record: rec, Filename: name, Renew: renew})
 	if err != nil {
-		return err
+		return 2, err
 	}
-	roots, err := rootsFlag(*tsaRoots)
-	if err != nil {
-		return err
+	if err := writeNew(out.v, output, 0o666); err != nil {
+		return 2, err
 	}
-	rootCerts, err := loadRoots(roots)
-	if err != nil {
-		return err
-	}
-	updated, err := sdpp.TimestampAttach(data, req, resp, rootCerts, &sdpp.TimestampOptions{Record: *record, Filename: filepath.Base(pos[0])})
-	if err != nil {
-		return err
-	}
-	if err := writeNew(*out, updated, 0o666); err != nil {
-		return err
-	}
-	fmt.Fprintln(c.stdout, *out)
-	return nil
+	fmt.Fprintln(c.stdout, out.v)
+	return 0, nil
 }
