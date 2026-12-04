@@ -18,7 +18,6 @@
   },
   "dependencies": {
     "@leichtgewicht/dns-packet": "6.0.3",
-    "@noble/curves": "2.4.0",
     "@noble/hashes": "2.4.0",
     "@noble/post-quantum": "0.7.1",
     "asn1js": "^3.0.6",

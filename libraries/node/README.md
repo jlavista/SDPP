@@ -1,21 +1,27 @@
 # sdpp — Simple Domain Provenance Protocol for Node.js
 
-Sign files with your domain's Ed25519 key and verify signed files through DNS (DNSSEC, or DNS plus publisher
-HTTPS), with optional RFC 3161 trusted timestamps. This package implements the common SDPP library API
-(`libraries/API.md`, version 0.1.0). It has the same functions and behavior as the Python reference (`python/sdpp`)
-and the Go, Rust, C# and Java libraries, with names in camelCase.
+Sign files with your domain's post-quantum ML-DSA key (FIPS 204: ML-DSA-87 by default, ML-DSA-65 also supported)
+and verify signed files through DNS (DNSSEC, or DNS plus the publisher's HTTPS line), with optional RFC 3161 trusted
+timestamps. Every hash is SHA-512. This package implements the common SDPP library API (`libraries/API.md`, version
+0.2.0, for draft-lavista-sdpp-00). It has the same functions and behavior as the Go reference and the Python, Rust, C#
+and Java libraries, with names in camelCase.
 
-- ESM only, Node.js 20 or later (24 recommended), no runtime dependencies. The protocol code is the browser
-  reference implementation in `web/*.ts`, bundled into `dist/`.
-- Signing never touches the network. Verifying looks up DNS over HTTPS (Cloudflare, Google or Quad9) and, for unsigned
-  DNS delegations, the publisher's `/.well-known/sdpp/<selector>.txt`.
+- ESM only, Node.js 24 or later, no runtime dependencies. The protocol code is the site's browser verifier in
+  `web/*.ts` with `@noble/post-quantum` (ML-DSA), `@noble/hashes`, `pkijs` and `asn1js`, bundled into `dist/`: one
+  code path for the browser and Node.js, including deterministic signing for the test vectors.
+- Signing never touches the network. Verifying looks up DNS over HTTPS (Cloudflare, Google or Quad9) and, when the
+  zone is not DNSSEC-signed, the publisher's `https://<domain>/.well-known/sdpp/<selector>.txt`.
 - 16 embedded formats: png, jpeg, webp, gif, pdf, mov, mp4, webm, mp3, docx, xlsx, pptx, html, js, css and json. Any
   other file is signed with a detached `<file>.sdpp` sidecar.
+- Limits: at most 16 records per file and 1 MiB of signature data, record lines of at most 131,072 octets (signed part
+  at most 65,536), at most four `tst` timestamps per record, `u=` of at most 2,048 octets. An ML-DSA-87 record is
+  about 9,800 octets, so an Office file's ZIP comment (at most 65,535 octets) holds six; `signFile` then falls back to
+  a sidecar. A JPEG payload larger than one APP15 segment spans consecutive segments.
 
 ## Install
 
 ```sh
-npm install ./sdpp-0.1.0.tgz
+npm install ./sdpp-0.2.0.tgz
 ```
 
 To build the tarball from a checkout of the repository, run this inside `libraries/node`. It builds `dist/` with
@@ -31,27 +37,39 @@ npm pack
 import { readFile, writeFile } from 'node:fs/promises';
 import * as sdpp from 'sdpp';
 
-// 1. Once: create a key and publish it.
+// 1. Once: create a key (ML-DSA-87; generateKey('mldsa65') for ML-DSA-65) and publish its fingerprint.
 const key = sdpp.generateKey();
-await writeFile('sdpp-key.pem', sdpp.exportPrivateKey(key, process.env.SDPP_PASSPHRASE));
-const pub = sdpp.publicKey(key);
-console.log(`${sdpp.dnsName('example.com', 'key1')}. TXT "${sdpp.dnsTxtRecord(pub)}"`);
-// Without DNSSEC, also serve sdpp.httpsKeyFile(pub) at sdpp.httpsKeyUrl('example.com', 'key1').
+await writeFile('key1.pem', await sdpp.exportPrivateKey(key, process.env.SDPP_PASSPHRASE), { mode: 0o600 });
+console.log(`${sdpp.dnsName('example.com', 'key1')}. TXT "${sdpp.dnsTxtRecord(key)}"`);
+// → key1._sdpp.example.com. TXT "v=SDPP1; a=mldsa87; ph=<Base64 SHA-512 of the public key>"
+// Without DNSSEC, also serve the identical line at sdpp.httpsKeyUrl('example.com', 'key1'):
+await writeFile('key1.txt', sdpp.httpsKeyFile(key));
+// Optional discovery file (verifiers never need it), served at sdpp.publicKeyUrl('example.com', 'key1'):
+await writeFile('key1.pub', sdpp.publicKeyFile(key));
 
 // 2. Sign (offline). Embeds in supported formats, otherwise returns a detached sidecar.
-const signer = sdpp.loadPrivateKey(await readFile('sdpp-key.pem'), process.env.SDPP_PASSPHRASE);
+const signer = await sdpp.loadPrivateKey(await readFile('key1.pem'), process.env.SDPP_PASSPHRASE);
 const result = await sdpp.signFile(await readFile('photo.png'), 'example.com', 'key1', signer, { filename: 'photo.png' });
 await writeFile('photo-signed.png', result.file);
 if (result.sidecar) await writeFile('photo.png.sdpp', result.sidecar);
 
-// 3. Verify (DNS over HTTPS; publisher HTTPS when DNS is unsigned).
-const report = await sdpp.verify(await readFile('photo-signed.png'));
-for (const r of report.records) console.log(r.status, r.domain, r.selector, r.reason);
+// 3. Optional: an RFC 3161 timestamp (only the signature's hash is sent to the authority).
+const request = await sdpp.timestampRequest(result.file, { filename: 'photo-signed.png' });
+const response = await sdpp.fetchTimestamp(sdpp.DEFAULT_TSA_URLS[0], request);
+const stamped = await sdpp.timestampAttach(result.file, request, response, 'public', { filename: 'photo-signed.png' });
+
+// 4. Verify (DNS over HTTPS; the publisher's HTTPS line when the zone is not DNSSEC-signed).
+const report = await sdpp.verify(stamped, { filename: 'photo-signed.png', tsaRoots: 'public' });
+for (const r of report.records) {
+  console.log(r.status, r.algorithm, r.domain, r.selector, r.reason, r.timeEvidence?.trustedTime);
+}
 console.log(sdpp.isVerified(report)); // true when every record is Verified (DNSSEC) or Verified (DNS + HTTPS)
 ```
 
-Bytes are `Uint8Array` (a `Buffer` works too). Functions that parse containers or use the network return Promises.
-Errors are thrown as exceptions. Check them with `instanceof` against the exported error classes.
+Bytes are `Uint8Array` (a `Buffer` works too). Key loading and export, signing, container parsing, timestamps and
+network functions return Promises. Errors are thrown as exceptions; check them with `instanceof` against the exported
+error classes. Signatures are hedged (randomized, as FIPS 204 recommends) unless `deterministic: true` is given; both
+verify the same way.
 
 ## API reference
 
@@ -59,9 +77,12 @@ Errors are thrown as exceptions. Check them with `instanceof` against the export
 
 | Name | Value |
 |---|---|
-| `VERSION` | `'0.1.0'` |
+| `VERSION` | `'0.2.0'` |
+| `ALGORITHMS` | `['mldsa87', 'mldsa65']` |
+| `DEFAULT_ALGORITHM` | `'mldsa87'` |
 | `SUPPORTED_FORMATS` | `['png', 'jpeg', 'webp', 'gif', 'pdf', 'mov', 'mp4', 'webm', 'mp3', 'docx', 'xlsx', 'pptx', 'html', 'js', 'css', 'json']` |
 | `RESOLVERS` | `{ cloudflare, google, quad9 }`: the DNS-over-HTTPS endpoint URLs |
+| `DEFAULT_TSA_URLS` | `['http://timestamp.digicert.com', 'https://timestamp.sectigo.com']`: tool defaults, tried in this order (the protocol names no authority) |
 | `PUBLIC_TSA_ROOTS_PEM` | The built-in public RFC 3161 TSA roots, as used by `verify-file.html` |
 | `VERIFIED_DNSSEC`, `VERIFIED_DNS_HTTPS`, `INVALID`, `REVOKED`, `UNABLE_TO_VERIFY`, `UNSIGNED` | `'Verified (DNSSEC)'`, `'Verified (DNS + HTTPS)'`, `'Invalid'`, `'Revoked'`, `'Unable to verify'`, `'Unsigned'` |
 | `STATUSES` | All six status strings, in that order |
@@ -70,78 +91,109 @@ Error classes:
 
 | Class | Meaning |
 |---|---|
-| `FormatError` | Malformed record, sidecar or file structure |
+| `FormatError` | Malformed record, sidecar, file structure or signing input |
 | `EmbedError` | Embedded block is malformed, duplicated or misplaced (a `FormatError`) |
-| `UnsupportedContainer` | Not a supported container (a `FormatError`) |
-| `UnsupportedProfile` | Signed file is outside its profile (an `EmbedError`) |
-| `Unsupported` | Future SDPP record version |
+| `UnsupportedContainer` | Not a supported container, or the payload does not fit it (a `FormatError`) |
+| `UnsupportedProfile` | Signed file is outside its format's profile (an `EmbedError`) |
+| `Unsupported` | A future record version, or a `v=1` record with an algorithm this library does not implement (`.fields` then holds its `algorithm`, `domain`, `selector` and `time`) |
 | `DiscoveryError` | Key discovery failed |
 | `Revoked` | The selector is revoked (a `DiscoveryError`) |
-| `EvidenceError` | Invalid timestamp evidence |
+| `EvidenceError` | Invalid or untrusted timestamp evidence, or a failed TSA exchange |
+| `KeyFileError` | Not a supported ML-DSA private key file |
+| `PassphraseError` | An encrypted key file without a passphrase (`.needed` true) or with a wrong one (`.needed` false); a `KeyFileError` |
 
 ### 1. Keys
 
+A private key is `{ algorithm, seed }`: the registry name and the 32-byte FIPS 204 seed ξ. Functions that need only the
+public key also accept the raw public key bytes.
+
 | Signature | Description |
 |---|---|
-| `generateKey(): PrivateKey` | A new random Ed25519 private key (a `node:crypto` `KeyObject`). |
-| `loadPrivateKey(data: Uint8Array \| string, passphrase?: string \| Uint8Array): PrivateKey` | Loads a raw 32-byte seed, an unencrypted PKCS#8 PEM, or an encrypted PBES2 PKCS#8 PEM (the format `sdpp keygen` writes). A missing or wrong passphrase, or a non-Ed25519 key, throws. |
-| `exportPrivateKey(key: PrivateKey, passphrase?: string \| Uint8Array): string` | Returns PKCS#8 PEM. With a passphrase it uses PBES2, PBKDF2-HMAC-SHA256 (600,000 iterations, 16-byte salt) and AES-256-CBC. |
-| `publicKey(key: PrivateKey): Uint8Array` | The raw 32-byte public key. |
-| `dnsName(domain: string, selector: string): string` | Returns `<selector>._sdpp.<domain>` after strict label validation. |
-| `dnsTxtRecord(publicKey: Uint8Array): string` | Returns `v=SDPP1; k=ed25519; p=<Base64>`. |
-| `revocationTxtRecord(): string` | Returns `v=SDPP1; k=ed25519; p=`, which fully revokes a selector. |
-| `httpsKeyUrl(domain: string, selector: string): string` | Returns `https://<domain>/.well-known/sdpp/<selector>.txt`. |
-| `httpsKeyFile(publicKey: Uint8Array): string` | The Base64 key followed by LF: the body to serve at `httpsKeyUrl`. |
+| `generateKey(algorithm = 'mldsa87'): PrivateKey` | A new random key. |
+| `loadPrivateKey(data: Uint8Array \| string, passphrase?: string \| Uint8Array): Promise<PrivateKey>` | PEM `PRIVATE KEY` (PKCS#8 per RFC 9881, the `seed` or `both` form; `both` must match its seed, the expanded-only form is refused) or `ENCRYPTED PRIVATE KEY` (PBES2 with PBKDF2-HMAC-SHA256 or -SHA1 and AES-128/192/256-CBC). Byte passphrases must be UTF-8. |
+| `exportPrivateKey(key, passphrase?): Promise<string>` | Seed-only PKCS#8 PEM. With a passphrase: PBES2, PBKDF2-HMAC-SHA256 (600,000 iterations, 16-byte salt) and AES-256-CBC, readable by OpenSSL 3.5 and Python `cryptography`. |
+| `keyAlgorithm(key \| publicKey): Algorithm` | `'mldsa87'` or `'mldsa65'` (for a raw public key, from its length). |
+| `publicKey(key): Uint8Array` | The raw public key: 2,592 octets (ML-DSA-87) or 1,952 (ML-DSA-65). |
+| `keyFingerprint(key \| publicKey): string` | `Base64(SHA-512(public key))`, the 88-character `ph` value. |
+| `dnsName(domain, selector): string` | `<selector>._sdpp.<domain>`, after strict validation (lowercase A-labels; a `FormatError` otherwise). |
+| `dnsTxtRecord(key \| publicKey): string` | `v=SDPP1; a=<algorithm>; ph=<fingerprint>`: the TXT record to publish. |
+| `revocationTxtRecord(algorithm = 'mldsa87'): string` | `v=SDPP1; a=mldsa87; ph=`, which revokes a selector. Publish it in DNS and, for a zone without DNSSEC, also at `httpsKeyUrl`: a revocation seen on only one channel is reported as `Unable to verify` (revocation not confirmed). |
+| `httpsKeyUrl(domain, selector): string` | `https://<domain>/.well-known/sdpp/<selector>.txt` |
+| `httpsKeyFile(key \| publicKey): string` | The DNS line plus LF: the body to serve at `httpsKeyUrl`. |
+| `publicKeyUrl(domain, selector): string` | `https://<domain>/.well-known/sdpp/<selector>.pub` |
+| `publicKeyFile(key \| publicKey): string` | The Base64 public key plus LF: an optional discovery file (verifiers never use it). |
+
+To rotate, create a new key under a new selector and keep the old key record published for as long as files signed
+with it should verify.
 
 ### 2. Signing (offline)
 
 Options: `source` is an absolute HTTP(S) URI stored as `u=`. `time` is in Unix seconds and defaults to now.
-`filename` is used only to route the text formats `.html`, `.js`, `.css` and `.json`.
+`deterministic` selects FIPS 204 deterministic signing (default hedged). `filename` routes the text formats `.html`,
+`.js`, `.css` and `.json`.
 
 | Signature | Description |
 |---|---|
-| `signDetached(content, domain, selector, key, { source?, time?, existingSidecar? }): Uint8Array` | A sidecar of one record plus LF over SHA-256 of the content. With `existingSidecar`, its lines are kept and the new record is appended (co-signing). |
-| `signEmbedded(data, domain, selector, key, { source?, time?, filename? }): Promise<Uint8Array>` | The file with the record embedded in its format's one allowed position. Records already embedded are kept. Throws if the format is unsupported or outside its profile. |
-| `signFile(data, domain, selector, key, { embed = true, source?, time?, filename? }): Promise<SignResult>` | Embeds when possible, otherwise falls back to a detached sidecar. Returns `{ mode, format, file, sidecar }`. |
-| `signFolder(folder, domain, selector, key, { embed = true }): Promise<string[]>` | Like `sdpp sign-folder`: signs, recursively, every file that lacks a current record for this domain and selector. Returns the written paths. |
+| `signDetached(content, domain, selector, key, { source?, time?, deterministic?, existingSidecar? }): Promise<Uint8Array>` | A sidecar of one record plus LF over SHA-512 of the content. With `existingSidecar`, its lines are kept and the new record is appended (co-signing); an error beyond 16 records or 1 MiB. |
+| `signEmbedded(data, domain, selector, key, { source?, time?, deterministic?, filename? }): Promise<Uint8Array>` | A copy of the file with the record embedded in its format's one allowed position; records already embedded are kept. Throws if the format is unsupported, outside its profile, or the payload does not fit. The input is never modified. |
+| `signFile(data, domain, selector, key, { embed = true, source?, time?, deterministic?, filename? }): Promise<SignResult>` | Embeds when possible, otherwise falls back to a detached sidecar. Returns `{ mode, format, file, sidecar }`. |
+| `signFolder(folder, domain, selector, key, { embed = true, time?, deterministic?, warn? }): Promise<string[]>` | Like `sdpp sign-folder`: signs, recursively and in path order, every file that lacks a current record for this domain and selector (skipping dot-paths and `.sdpp` files). A sidecar or embedded record set counts only when all its records cover the current content; a stale set is replaced as a whole. Supported formats are embedded in place and a redundant sidecar is deleted; a malformed or out-of-profile block, a payload that does not fit, `embed: false`, or another signer's current record in the sidecar (embedding would invalidate it) means a co-signature in `<file>.sdpp` instead. With `embed`, `warn` says why a supported file got a sidecar, only when one is written, so a second run is silent. Returns the written paths. |
 
 ### 3. Inspecting files
 
 | Signature | Description |
 |---|---|
 | `detectFormat(data, filename?): string \| null` | The embedded binding identifier, or `null`. |
-| `extractEmbedded(data, filename?): Promise<Extracted \| null>` | Returns `{ format, content, payload }`, where `content` is C (the exact signed bytes). Returns `null` for unsupported files and throws for a malformed or misplaced block. |
+| `extractEmbedded(data, filename?): Promise<Extracted \| null>` | `{ format, content, payload }`, where `content` is C (the exact signed bytes) and `payload` the record lines (or `null` when unsigned). Returns `null` for unsupported files and throws for a malformed or misplaced block. |
 | `stripEmbedded(data, filename?): Promise<Uint8Array>` | C, the file without its SDPP block. Throws if the file has no embedded signature. |
-| `parseRecord(line: string \| Uint8Array): SdppRecord` | Parses with the strict grammar. Returns `{ domain, selector, publicKey, time, digest, signature, source, timestampTokens, unsigned }`. A future version throws `Unsupported`. |
+| `parseRecord(line: string \| Uint8Array): SdppRecord` | Parses with the strict grammar and limits. Returns `{ algorithm, domain, selector, publicKey, time, digest, signature, source, timestampTokens, unsigned }`. A future version or an unknown algorithm throws `Unsupported`. |
 | `parseSidecar(data): string[]` | The record lines of a detached sidecar, with strict framing. |
 
 ### 4. Verifying
 
 | Signature | Description |
 |---|---|
-| `verifyOffline(data, { sidecar?, filename? }): Promise<OfflineResult[]>` | Checks digests and strict Ed25519 signatures with the enclosed keys, offline. Says nothing about domain authorization. |
-| `verify(data, { sidecar?, filename?, resolver = 'cloudflare', tsaRoots?, lookupTxt?, fetchHttpsKey? }): Promise<Report>` | The full SDPP procedure: uses the sidecar if given, otherwise the embedded signature, otherwise reports `Unsigned`. `tsaRoots` is `'public'`, a PEM bundle or `TsaRoots`. The hooks `lookupTxt(name) → Answer` and `fetchHttpsKey(domain, selector) → bytes` replace the network. |
-| `lookupKey(domain, selector, { resolver? }): Promise<Answer>` | DNS-over-HTTPS TXT lookup with DNSSEC state (`secure`, `insecure` or `indeterminate`). |
-| `fetchHttpsKey(domain, selector): Promise<Uint8Array>` | The 32-byte key at `httpsKeyUrl`. Uses public destinations only, with no redirects, `text/plain` and a bounded size. |
+| `verifyOffline(data, { sidecar?, filename? }): Promise<OfflineResult[]>` | Checks digests and ML-DSA signatures with the enclosed keys, offline. Says nothing about domain authorization. |
+| `verify(data, { sidecar?, filename?, resolver = 'cloudflare', tsaRoots?, algorithms?, lookupTxt?, fetchHttpsKey? }): Promise<Report>` | The draft's full procedure: the sidecar if given, otherwise the embedded signature, otherwise `Unsigned`. `tsaRoots` is `'public'`, a PEM bundle or `loadTsaRoots` output (absent or `null` skips timestamps). `algorithms` is the local policy (default both). The hooks `lookupTxt(name) → Answer` and `fetchHttpsKey(domain, selector) → bytes or text` replace the network. |
+| `lookupKey(domain, selector, { resolver? }): Promise<Answer>` | DNS-over-HTTPS TXT lookup with its DNSSEC state (`secure`, `insecure` or `indeterminate`). |
+| `fetchHttpsKey(domain, selector): Promise<Uint8Array>` | The body at `httpsKeyUrl`: HTTPS only, public destinations only, at most 256 octets, HTTP 200 and `text/plain`, at most one redirect allowed by `redirectAllowed`. |
+| `redirectAllowed(domain, selector, status, location): boolean` | Whether a redirect may be followed: 301, 302, 307 or 308 to the same path on the alternate host (`www.<domain>`, or the domain without its leading `www.`), HTTPS on the default port, no userinfo, query or fragment. |
 | `isVerified(report): boolean` | True when the report has at least one record and every record is `Verified (DNSSEC)` or `Verified (DNS + HTTPS)`. |
-| `strictVerify(publicKey, signature, message): boolean` | Extension: the strict Ed25519 check over a raw message. |
+
+How a record's key is authorized: exactly one TXT record at `dnsName(d, s)` must begin with `v=SDPP1` and match
+`v=SDPP1; a=<the record's algorithm>; ph=<SHA-512 of the record's key>`. With a DNSSEC-secure answer the record is
+`Verified (DNSSEC)`. With an insecure answer the line served at `httpsKeyUrl` must be byte-identical (one optional
+trailing LF or CRLF) for `Verified (DNS + HTTPS)`. An empty `ph=` is `Revoked` when DNSSEC-secure, or when the HTTPS
+line is the same revocation; otherwise it is `Unable to verify` (revocation not confirmed). A record whose algorithm
+is unknown or refused by `algorithms` is `Unable to verify` without any lookup. At most 16 distinct owner names are
+looked up per file.
 
 The result objects:
 
 - **`Report`**: `{ binding, records: Result[], keyLookups, httpsLookups }`.
-- **`Result`**: `{ status, reason, domain, selector, time, timeEvidence }`.
-- **`TimeEvidence`**: `{ status: 'absent' | 'not checked' | 'untrusted' | 'trusted', tokens, trustedTime, authority }`.
+- **`Result`**: `{ status, reason, domain, selector, algorithm, time, timeEvidence }`.
+- **`TimeEvidence`**: `{ status: 'absent' | 'not checked' | 'untrusted' | 'trusted', tokens, trustedTime, authority,
+  renewedTime, renewedAuthority, renewBefore, warnings }`. `trustedTime` is the earliest passing direct token,
+  `renewedTime` the latest passing renewal, `renewBefore` the earliest certificate expiry in the latest passing
+  token's path (renew before then).
 - **`Answer`**: `{ txt: string[], state }`.
 
 ### 5. RFC 3161 timestamps
 
+A direct token covers SHA-512 of the decoded signature; a renewal covers SHA-512 of the record's previous decoded
+`tst`, so evidence can be renewed before its certificates expire or its algorithms weaken. Tokens signed with ML-DSA
+(RFC 9882) do not yet establish a trusted time in this library (warning: unsupported token algorithm).
+
 | Signature | Description |
 |---|---|
-| `timestampRequest(target, { record = 1, filename? }): Promise<Uint8Array>` | A DER `TimeStampReq` over the selected record's 64 signature bytes (SHA-256, random nonce, `certReq`), built after checking that record. `target` is a sidecar or an embedded-signature file; `record` can be a number or `'last'`. |
-| `fetchTimestamp(url, request, { timeout = 30 }): Promise<Uint8Array>` | POSTs the request to a TSA (`application/timestamp-query`) and returns the response bytes. `timeout` is in seconds. |
-| `timestampAttach(target, request, response, tsaRoots, { record = 1, filename? }): Promise<Uint8Array>` | Checks the response against the request and validates the token. Then appends `; tst=<token>` to the record and returns the new sidecar or file. |
-| `verifyTimestamp(token, signature, tsaRoots): Promise<TimestampProof>` | Validates one token for one signature. Returns `{ time, authority }`. |
-| `loadTsaRoots(pem: string \| Uint8Array): TsaRoots` | Parses a PEM bundle of TSA root certificates. Throws if the bundle is empty. |
+| `timestampRequest(target, { record = 1, filename?, renew = false }): Promise<Uint8Array>` | A DER `TimeStampReq` v1 (SHA-512 imprint, 128-bit random nonce, `certReq`) over the selected record's signature, or with `renew` over its last `tst`, after checking that record. `target` is a sidecar or an embedded-signature file; `record` is a 1-based number or `'last'`. |
+| `fetchTimestamp(url, request, { timeout = 30 }): Promise<Uint8Array>` | POSTs the request to a TSA (`application/timestamp-query`, no redirects) and returns the response (at most 131,072 octets). `timeout` is in seconds. The only signing-side network call; it sends only the request. |
+| `timestampAttach(target, request, response, tsaRoots, { record = 1, filename?, renew? }): Promise<Uint8Array>` | Checks the response against the request (status, nonce, imprint, policy), validates the token, appends `; tst=<token>` to the record and returns the new sidecar or file. `renew` is detected from the request when omitted. The input is never modified. |
+| `verifyTimestamp(token, target, tsaRoots): Promise<TimestampProof>` | Validates one token whose imprint must be SHA-512 of `target` (the decoded signature, or the decoded preceding token for a renewal). Returns `{ time, authority, notAfter }`. |
+| `loadTsaRoots(pem: string \| Uint8Array): TsaRoots` | Parses a PEM bundle of TSA root certificates (`{ pem, count }`). Throws if the bundle is empty. |
+
+Browsers cannot fetch timestamps (the public authorities send no CORS headers); use this library or the CLI
+(`sdpp timestamp <file>`).
 
 ## Tests
 
@@ -149,9 +201,14 @@ These commands run in `libraries/node`:
 
 ```sh
 npm run build
-SDPP_PYTHON=/path/to/python npm test   # Python interop tests need python/sdpp's dependencies
-SDPP_LIVE=1 npm test                   # also verify the live example on sdpp.net
+SDPP_PYTHON=/path/to/python npm test   # the Python interop tests need python/sdpp 0.2.0 with its dependencies
+SDPP_LIVE=1 npm test                   # also verify the live example on sdpp.net (selector pq1)
 ```
+
+`test/api.test.mjs` runs the shared fixtures in `fixtures/` as described in `libraries/API.md`, "Conformance": the
+test vectors (keys, key files, version envelopes, deterministic records), the negative vectors, the DNS and HTTPS
+assurance and redirect cases, the timestamp example and the embedded vectors (deterministic re-signing reproduces
+them byte for byte). `test/interop.test.mjs` signs, verifies and timestamps across this library and `python/sdpp`.
 
 ## License
 

@@ -1,11 +1,19 @@
-import { from64 } from './core';
+// ML-DSA private keys (libraries/API.md section 1): a key is an algorithm name plus the 32-byte FIPS 204 seed ξ.
+// PEM files are PKCS#8 per RFC 9881 (seed or both form), optionally encrypted with PBES2 / PBKDF2 / AES-CBC (WebCrypto).
+import { ALGORITHM_SPECS, ALGORITHMS, base64, DEFAULT_ALGORITHM, from64, type Algorithm } from './core';
 
-/** Thrown when a key file is passphrase-protected and no passphrase (or a wrong one) was supplied. */
-export class PassphraseError extends Error {
+export interface PrivateKey { algorithm: Algorithm; seed: Uint8Array }
+
+/** A key file that is not a supported ML-DSA private key. */
+export class KeyFileError extends Error {}
+/** A passphrase-protected key file without a passphrase (`needed` true) or with a wrong one (`needed` false). */
+export class PassphraseError extends KeyFileError {
   constructor(message: string, readonly needed: boolean) { super(message); }
 }
 
-const OID_AND_KEY_PREFIX = [0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20];
+/** PBKDF2 iteration count for exported encrypted keys. */
+export const KEY_ITERATIONS = 600000;
+
 const OID = {
   pbes2: '1.2.840.113549.1.5.13',
   pbkdf2: '1.2.840.113549.1.5.12',
@@ -17,26 +25,34 @@ const OID = {
 };
 const AES_KEY_BYTES: Record<string, number> = { [OID.aes128]: 16, [OID.aes192]: 24, [OID.aes256]: 32 };
 
+// --- DER ---------------------------------------------------------------------------------------------------------
+
 interface Tlv { tag: number; body: Uint8Array }
 
 function readTlv(data: Uint8Array, offset: number): [Tlv, number] {
-  if (offset + 2 > data.length) throw new Error('Truncated key file');
+  if (offset + 2 > data.length) throw new KeyFileError('Truncated key file');
   const tag = data[offset];
   let len = data[offset + 1];
   let pos = offset + 2;
   if (len & 0x80) {
     const n = len & 0x7f;
-    if (n < 1 || n > 3 || pos + n > data.length) throw new Error('Unsupported DER length in key file');
+    if (n < 1 || n > 3 || pos + n > data.length) throw new KeyFileError('Unsupported DER length in key file');
     len = 0;
     for (let i = 0; i < n; i++) len = (len << 8) | data[pos + i];
     pos += n;
   }
-  if (pos + len > data.length) throw new Error('Truncated key file');
+  if (pos + len > data.length) throw new KeyFileError('Truncated key file');
   return [{ tag, body: data.subarray(pos, pos + len) }, pos + len];
 }
 
+function single(data: Uint8Array): Tlv {
+  const [tlv, end] = readTlv(data, 0);
+  if (end !== data.length) throw new KeyFileError('Trailing data in key file');
+  return tlv;
+}
+
 function children(seq: Tlv): Tlv[] {
-  if (seq.tag !== 0x30) throw new Error('Expected a DER SEQUENCE in key file');
+  if (seq.tag !== 0x30) throw new KeyFileError('Expected a DER SEQUENCE in key file');
   const out: Tlv[] = [];
   for (let pos = 0; pos < seq.body.length;) {
     const [item, next] = readTlv(seq.body, pos);
@@ -46,9 +62,9 @@ function children(seq: Tlv): Tlv[] {
   return out;
 }
 
-function oid(t: Tlv): string {
-  if (t.tag !== 0x06 || !t.body.length) throw new Error('Expected an OID in key file');
-  const parts = [Math.floor(t.body[0] / 40), t.body[0] % 40];
+function oid(t: Tlv | undefined): string {
+  if (t?.tag !== 0x06 || !t.body.length) throw new KeyFileError('Expected an OID in key file');
+  const parts = [Math.min(2, Math.floor(t.body[0] / 40)), t.body[0] - Math.min(2, Math.floor(t.body[0] / 40)) * 40];
   let value = 0;
   for (const byte of t.body.subarray(1)) {
     value = value * 128 + (byte & 0x7f);
@@ -57,82 +73,185 @@ function oid(t: Tlv): string {
   return parts.join('.');
 }
 
-function integer(t: Tlv): number {
-  if (t.tag !== 0x02 || !t.body.length || t.body.length > 6) throw new Error('Unsupported integer in key file');
+function integer(t: Tlv | undefined): number {
+  if (t?.tag !== 0x02 || !t.body.length || t.body.length > 6 || t.body[0] & 0x80) throw new KeyFileError('Unsupported integer in key file');
   return t.body.reduce((acc, b) => acc * 256 + b, 0);
 }
 
-function seedFromPkcs8(der: Uint8Array): Uint8Array {
-  for (let i = 0; i <= der.length - OID_AND_KEY_PREFIX.length - 32; i++) {
-    if (OID_AND_KEY_PREFIX.every((b, idx) => der[i + idx] === b) && der[0] === 0x30) {
-      const start = i + OID_AND_KEY_PREFIX.length;
-      return der.slice(start, start + 32);
-    }
-  }
-  throw new Error('The key file is not an Ed25519 private key');
+function der(tag: number, ...parts: Uint8Array[]): Uint8Array {
+  const length = parts.reduce((n, p) => n + p.length, 0);
+  const head = length < 0x80 ? [tag, length] : length < 0x100 ? [tag, 0x81, length] : [tag, 0x82, length >> 8, length & 255];
+  const out = new Uint8Array(head.length + length);
+  out.set(head);
+  let at = head.length;
+  for (const part of parts) { out.set(part, at); at += part.length; }
+  return out;
 }
 
-/** Decrypts a PKCS#8 PBES2 (PBKDF2 + AES-CBC) EncryptedPrivateKeyInfo with WebCrypto. */
-async function decryptPbes2(der: Uint8Array, passphrase: string): Promise<Uint8Array> {
-  const [top] = readTlv(der, 0);
-  const [alg, data] = children(top);
+function oidBytes(dotted: string): Uint8Array {
+  const [a, b, ...rest] = dotted.split('.').map(Number);
+  const out = [40 * a + b];
+  for (const n of rest) {
+    const groups = [n & 0x7f];
+    for (let v = Math.floor(n / 128); v; v = Math.floor(v / 128)) groups.unshift((v & 0x7f) | 0x80);
+    out.push(...groups);
+  }
+  return der(0x06, new Uint8Array(out));
+}
+
+function intBytes(n: number): Uint8Array {
+  const bytes: number[] = [];
+  for (let v = n; v; v = Math.floor(v / 256)) bytes.unshift(v & 255);
+  if (!bytes.length || bytes[0] & 0x80) bytes.unshift(0);
+  return der(0x02, new Uint8Array(bytes));
+}
+
+// --- PKCS#8 (RFC 9881) ---------------------------------------------------------------------------------------------
+
+/** Seed-only PKCS#8: 30 34 02 01 00 30 0b 06 09 <id-ml-dsa> 04 22 80 20 <seed>. */
+export function seedPkcs8(key: PrivateKey): Uint8Array {
+  if (key.seed.length !== 32) throw new KeyFileError('An ML-DSA seed is 32 octets');
+  return der(0x30, intBytes(0), der(0x30, oidBytes(ALGORITHM_SPECS[key.algorithm].oid)), der(0x04, der(0x80, key.seed)));
+}
+
+function fromPkcs8(bytes: Uint8Array): PrivateKey {
+  const [version, alg, inner] = children(single(bytes));
+  const v = integer(version);
+  if (v !== 0 && v !== 1) throw new KeyFileError('Unsupported PKCS#8 version');
+  const params = children(alg ?? { tag: 0, body: new Uint8Array() });
+  const name = ALGORITHMS.find(a => ALGORITHM_SPECS[a].oid === oid(params[0]));
+  if (!name || params.length !== 1) throw new KeyFileError('The key file is not an ML-DSA-65 or ML-DSA-87 private key');
+  if (inner?.tag !== 0x04) throw new KeyFileError('Malformed PKCS#8 private key');
+  const choice = single(inner.body);
+  const spec = ALGORITHM_SPECS[name];
+  if (choice.tag === 0x80) {
+    if (choice.body.length !== 32) throw new KeyFileError('An ML-DSA seed is 32 octets');
+    return { algorithm: name, seed: choice.body.slice() };
+  }
+  if (choice.tag === 0x04) throw new KeyFileError('Expanded-only ML-DSA private keys are refused; export the key with its seed');
+  const [seed, expanded, extra] = children(choice);
+  if (seed?.tag !== 0x04 || seed.body.length !== 32 || expanded?.tag !== 0x04 || extra) {
+    throw new KeyFileError('Malformed ML-DSA private key (expected the seed or both form)');
+  }
+  const { secretKey } = spec.dsa.keygen(seed.body);
+  if (expanded.body.length !== secretKey.length || !expanded.body.every((b, i) => b === secretKey[i])) {
+    throw new KeyFileError('The expanded ML-DSA key does not match its seed');
+  }
+  return { algorithm: name, seed: seed.body.slice() };
+}
+
+function pem(label: string, body: Uint8Array): string {
+  return `-----BEGIN ${label}-----\n${base64(body).replace(/.{64}(?=.)/g, '$&\n')}\n-----END ${label}-----\n`;
+}
+
+function pemBody(text: string, label: string): Uint8Array | undefined {
+  const m = new RegExp(`-----BEGIN ${label}-----([A-Za-z0-9+/=\\s]+?)-----END ${label}-----`).exec(text);
+  if (!m) return undefined;
+  try { return from64(m[1].replace(/\s+/g, '')); } catch { throw new KeyFileError('Invalid Base64 in PEM key file'); }
+}
+
+// --- PBES2 ---------------------------------------------------------------------------------------------------------
+
+function subtle(): SubtleCrypto {
+  const s = globalThis.crypto?.subtle;
+  if (!s) throw new KeyFileError('Encrypted keys need WebCrypto (a secure context)');
+  return s;
+}
+
+async function pbkdf2Key(passphrase: string, salt: Uint8Array, iterations: number, hash: string, bytes: number, usage: KeyUsage) {
+  const base = await subtle().importKey('raw', new TextEncoder().encode(passphrase), 'PBKDF2', false, ['deriveKey']);
+  return subtle().deriveKey({ name: 'PBKDF2', salt: salt.slice(), iterations, hash }, base,
+    { name: 'AES-CBC', length: bytes * 8 }, false, [usage]);
+}
+
+/** Decrypts a PKCS#8 PBES2 (PBKDF2 + AES-CBC) EncryptedPrivateKeyInfo. */
+async function decryptPbes2(bytes: Uint8Array, passphrase: string): Promise<Uint8Array> {
+  const [alg, data, extra] = children(single(bytes));
+  if (data?.tag !== 0x04 || extra) throw new KeyFileError('Malformed encrypted key file');
   const [algOid, params] = children(alg);
-  if (oid(algOid) !== OID.pbes2) throw new Error('Only PBES2-encrypted keys are supported (the format sdpp keygen writes)');
+  if (oid(algOid) !== OID.pbes2) throw new KeyFileError('Only PBES2-encrypted keys are supported');
   const [kdf, enc] = children(params);
   const [kdfOid, kdfParams] = children(kdf);
-  if (oid(kdfOid) !== OID.pbkdf2) throw new Error('Only PBKDF2 key derivation is supported');
+  if (oid(kdfOid) !== OID.pbkdf2) throw new KeyFileError('Only PBKDF2 key derivation is supported');
   const kp = children(kdfParams);
-  const salt = kp[0].body;
-  const iterations = integer(kp[1]);
-  let hash = 'SHA-1';
+  if (kp[0]?.tag !== 0x04) throw new KeyFileError('Unsupported PBKDF2 salt');
+  const salt = kp[0].body, iterations = integer(kp[1]);
+  let hash = 'SHA-1', keyLength: number | undefined;
   for (const item of kp.slice(2)) {
-    if (item.tag === 0x30) {
+    if (item.tag === 0x02) keyLength = integer(item);
+    else if (item.tag === 0x30) {
       const prf = oid(children(item)[0]);
       if (prf === OID.hmacSha256) hash = 'SHA-256';
-      else if (prf !== OID.hmacSha1) throw new Error('Unsupported PBKDF2 hash in key file');
-    }
+      else if (prf !== OID.hmacSha1) throw new KeyFileError('Unsupported PBKDF2 hash in key file');
+    } else throw new KeyFileError('Malformed PBKDF2 parameters');
   }
   const [encOid, ivTlv] = children(enc);
   const keyBytes = AES_KEY_BYTES[oid(encOid)];
-  if (!keyBytes || ivTlv.tag !== 0x04 || ivTlv.body.length !== 16) throw new Error('Only AES-CBC encrypted keys are supported');
-  if (iterations < 1 || iterations > 10_000_000) throw new Error('Unreasonable PBKDF2 iteration count');
-
-  const subtle = globalThis.crypto.subtle;
-  const base = await subtle.importKey('raw', new TextEncoder().encode(passphrase), 'PBKDF2', false, ['deriveKey']);
-  const aes = await subtle.deriveKey(
-    { name: 'PBKDF2', salt: new Uint8Array(salt), iterations, hash },
-    base, { name: 'AES-CBC', length: keyBytes * 8 }, false, ['decrypt']);
+  if (!keyBytes || ivTlv?.tag !== 0x04 || ivTlv.body.length !== 16) throw new KeyFileError('Only AES-CBC encrypted keys are supported');
+  if (keyLength !== undefined && keyLength !== keyBytes) throw new KeyFileError('PBKDF2 key length does not match the cipher');
+  if (iterations < 1 || iterations > 10_000_000) throw new KeyFileError('Unreasonable PBKDF2 iteration count');
+  const aes = await pbkdf2Key(passphrase, salt, iterations, hash, keyBytes, 'decrypt');
   try {
-    return new Uint8Array(await subtle.decrypt({ name: 'AES-CBC', iv: new Uint8Array(ivTlv.body) }, aes, new Uint8Array(data.body)));
+    return new Uint8Array(await subtle().decrypt({ name: 'AES-CBC', iv: ivTlv.body.slice() }, aes, data.body.slice()));
   } catch {
-    throw new PassphraseError('Wrong passphrase for this key file', true);
+    throw new PassphraseError('Wrong passphrase for this key file', false);
   }
+}
+
+async function encryptPbes2(plain: Uint8Array, passphrase: string): Promise<Uint8Array> {
+  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(16));
+  const aes = await pbkdf2Key(passphrase, salt, KEY_ITERATIONS, 'SHA-256', 32, 'encrypt');
+  const encrypted = new Uint8Array(await subtle().encrypt({ name: 'AES-CBC', iv }, aes, plain.slice()));
+  const prf = der(0x30, oidBytes(OID.hmacSha256), new Uint8Array([0x05, 0x00]));
+  const kdf = der(0x30, oidBytes(OID.pbkdf2), der(0x30, der(0x04, salt), intBytes(KEY_ITERATIONS), prf));
+  const scheme = der(0x30, oidBytes(OID.aes256), der(0x04, iv));
+  return der(0x30, der(0x30, oidBytes(OID.pbes2), der(0x30, kdf, scheme)), der(0x04, encrypted));
+}
+
+// --- Public API ----------------------------------------------------------------------------------------------------
+
+export function generateKey(algorithm: string = DEFAULT_ALGORITHM): PrivateKey {
+  if (!ALGORITHMS.includes(algorithm as Algorithm)) throw new KeyFileError(`Unknown algorithm ${algorithm}`);
+  return { algorithm: algorithm as Algorithm, seed: crypto.getRandomValues(new Uint8Array(32)) };
+}
+
+/** The raw ML-DSA public key of a private key. */
+export function publicKeyOf(key: PrivateKey): Uint8Array {
+  return ALGORITHM_SPECS[key.algorithm].dsa.keygen(key.seed).publicKey;
+}
+
+/** Seed-only PKCS#8 PEM; with a passphrase, PBES2 / PBKDF2-HMAC-SHA256 (600,000 iterations) / AES-256-CBC. */
+export async function exportPrivateKey(key: PrivateKey, passphrase?: string): Promise<string> {
+  const plain = seedPkcs8(key);
+  if (passphrase === undefined || passphrase === null) return pem('PRIVATE KEY', plain);
+  if (!passphrase) throw new KeyFileError('Empty passphrase');
+  return pem('ENCRYPTED PRIVATE KEY', await encryptPbes2(plain, passphrase));
 }
 
 export function isEncryptedKey(bytes: Uint8Array): boolean {
   return new TextDecoder('utf-8', { fatal: false }).decode(bytes).includes('-----BEGIN ENCRYPTED PRIVATE KEY-----');
 }
 
-/**
- * Loads an Ed25519 private key seed from a 32-byte .seed file, an unencrypted PKCS#8 PEM,
- * or a passphrase-encrypted PKCS#8 PEM (PBES2/PBKDF2/AES-CBC, as written by `sdpp keygen`).
- */
-export async function loadPrivateKey(bytes: Uint8Array, passphrase?: string): Promise<Uint8Array> {
-  if (bytes.length === 32) return bytes.slice();
+/** Loads an ML-DSA private key from a PEM `PRIVATE KEY` or `ENCRYPTED PRIVATE KEY` file. */
+export async function loadPrivateKey(bytes: Uint8Array, passphrase?: string): Promise<PrivateKey> {
   const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
-  const encrypted = /-----BEGIN ENCRYPTED PRIVATE KEY-----\s*([A-Za-z0-9+/=\s]+?)\s*-----END ENCRYPTED PRIVATE KEY-----/.exec(text);
+  const encrypted = pemBody(text, 'ENCRYPTED PRIVATE KEY');
   if (encrypted) {
     if (!passphrase) throw new PassphraseError('This key file is protected with a passphrase', true);
-    const der = await decryptPbes2(from64(encrypted[1].replace(/\s+/g, '')), passphrase);
-    return seedFromPkcs8(der);
+    const plain = await decryptPbes2(encrypted, passphrase);
+    try { return fromPkcs8(plain); } catch (error) {
+      // AES-CBC padding accepts about 1 in 256 wrong passphrases; the DER check catches them.
+      if (error instanceof KeyFileError && !/ML-DSA/.test(error.message)) throw new PassphraseError('Wrong passphrase for this key file', false);
+      throw error;
+    }
   }
-  const plain = /-----BEGIN PRIVATE KEY-----\s*([A-Za-z0-9+/=\s]+?)\s*-----END PRIVATE KEY-----/.exec(text);
-  if (!plain) throw new Error('Expected an Ed25519 key: a .pem file (BEGIN PRIVATE KEY or BEGIN ENCRYPTED PRIVATE KEY) or a 32-byte .seed file');
-  return seedFromPkcs8(from64(plain[1].replace(/\s+/g, '')));
+  const plain = pemBody(text, 'PRIVATE KEY');
+  if (!plain) throw new KeyFileError('Expected an ML-DSA PEM key file (BEGIN PRIVATE KEY or BEGIN ENCRYPTED PRIVATE KEY)');
+  return fromPkcs8(plain);
 }
 
-/** Guesses the selector from a key filename such as "press1.pem", "press1-private.pem" or "press1.seed". */
+/** Guesses the selector from a key filename such as "press1.pem" or "press1-private.pem". */
 export function selectorFromKeyName(name: string): string | undefined {
-  const stem = name.toLowerCase().replace(/\.(pem|seed|key)$/, '').replace(/[-_.]?(private|priv|key|secret)$/, '');
+  const stem = name.toLowerCase().replace(/\.(pem|key)$/, '').replace(/[-_.]?(private|priv|key|secret)$/, '');
   return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(stem) ? stem : undefined;
 }

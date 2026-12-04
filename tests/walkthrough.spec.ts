@@ -13,6 +13,32 @@ async function downloadFile(page: Page, name: string) {
   return readFileSync(path);
 }
 
+// The Python reference library loads the demo key, rebuilds the key record and verifies the downloaded pair.
+const PYTHON_PARITY = `
+import base64, json, sys
+import sdpp
+x = json.load(sys.stdin)
+key = sdpp.load_private_key(base64.b64decode(x['pem']), None)
+pub = sdpp.public_key(key)
+assert base64.b64encode(pub).decode('ascii') + '\\n' == x['pub'], 'demo1.pub differs from the private key'
+line = x['txt'].removesuffix('\\n')
+assert sdpp.dns_txt_record(pub) == line, 'demo1.txt differs from the key record'
+lookups = []
+def lookup(name):
+    lookups.append(name.rstrip('.'))
+    return {'txt': [line], 'state': 'insecure'}
+def fetch(domain, selector):
+    assert (domain, selector) == ('publisher.example', 'demo1'), (domain, selector)
+    return (line + '\\n').encode('ascii')
+report = sdpp.verify(base64.b64decode(x['content']), sidecar=base64.b64decode(x['sidecar']), lookup_txt=lookup,
+                     fetch_https_key=fetch)
+assert len(report.records) == 1, report
+r = report.records[0]
+assert r.status == sdpp.VERIFIED_DNS_HTTPS, (r.status, r.reason)
+assert (r.domain, r.selector, r.algorithm) == ('publisher.example', 'demo1', 'mldsa87'), r
+assert lookups == ['demo1._sdpp.publisher.example'], lookups
+`;
+
 test('unsigned workshop signs exact text, checks edits offline, and exports an interoperable pair', async ({ page, context }) => {
   await page.setViewportSize({ width: 320, height: 720 });
   await page.goto('./');
@@ -25,18 +51,29 @@ test('unsigned workshop signs exact text, checks edits offline, and exports an i
   await context.setOffline(true);
   await expect(page.getByRole('button', { name: '03 Sign' })).toBeDisabled();
   await makeKeys.click();
-  const pub = (await downloadFile(page, 'demo1.txt')).toString('ascii');
-  const seed = await downloadFile(page, 'demo-private.seed');
+  const txt = (await downloadFile(page, 'demo1.txt')).toString('ascii');
+  const pub = (await downloadFile(page, 'demo1.pub')).toString('ascii');
+  const pem = await downloadFile(page, 'demo1.pem');
+  expect(txt).toMatch(/^v=SDPP1; a=mldsa87; ph=[A-Za-z0-9+/]{86}==\n$/);
+  expect(pub).toMatch(/^[A-Za-z0-9+/]+=*\n$/);
+  expect(Buffer.from(pub.trimEnd(), 'base64')).toHaveLength(2592);
+  expect(pem.toString('ascii')).toContain('-----BEGIN PRIVATE KEY-----');
+  const line = txt.trimEnd();
+  await expect(page.locator('#record-value')).toHaveText(line);
   await page.getByRole('button', { name: 'Choose a publication path' }).click();
   await page.getByText('See the TXT value', { exact: true }).click();
-  await expect(page.locator('#txt-value')).toHaveText(`v=SDPP1; k=ed25519; p=${pub.trimEnd()}`);
-  const installHttps = page.getByRole('button', { name: 'Install HTTPS key file' });
+  await expect(page.locator('#txt-value')).toHaveText(line);
+  await expect(page.locator('#dns-owner')).toHaveText('demo1._sdpp.publisher.example');
+  const installHttps = page.getByRole('button', { name: 'Install HTTPS line' });
   await expect(installHttps).toBeDisabled();
   await page.getByRole('button', { name: 'Install DNS TXT' }).click();
+  await expect(page.getByRole('button', { name: 'TXT installed' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Create a document' })).toBeHidden();
-  await page.getByText('See the public key file', { exact: true }).click();
-  await expect(page.locator('#https-value')).toHaveText(pub.trimEnd());
+  await page.getByText('See the HTTPS line', { exact: true }).click();
+  await expect(page.locator('#https-url')).toHaveText('https://publisher.example/.well-known/sdpp/demo1.txt');
+  await expect(page.locator('#https-value')).toHaveText(line);
   await installHttps.click();
+  await expect(page.getByRole('button', { name: 'HTTPS line installed' })).toBeVisible();
   await page.getByRole('button', { name: 'Create a document' }).click();
   const editor = page.getByRole('textbox', { name: 'Document text' });
   await expect(editor).toHaveValue('hello world SDPP');
@@ -46,9 +83,10 @@ test('unsigned workshop signs exact text, checks edits offline, and exports an i
   const check = page.getByRole('button', { name: 'Authenticate this text' }), result = page.locator('#check-result');
   await check.click();
   await expect(result.locator('strong')).toHaveText('Signature verified');
-  await expect(result).toContainText('Domain authorization (simulated): Verified (DNS + HTTPS)');
-  await expect(result).toContainText('DNS TXT 1; publisher HTTPS 1');
+  await expect(result).toContainText('Domain authorization (simulated): Verified (DNS + HTTPS) for publisher.example.');
+  await expect(result).toContainText('Simulated lookups: DNS TXT 1; publisher HTTPS 1. No network requests.');
   const sidecar = await downloadFile(page, 'document.txt.sdpp');
+  expect(sidecar.toString('ascii')).toMatch(/^v=1; a=mldsa87; d=publisher\.example; s=demo1; /);
   await editor.fill(text.replace('12.4', '19.4'));
   await expect(result).toBeEmpty();
   await check.click();
@@ -58,23 +96,16 @@ test('unsigned workshop signs exact text, checks edits offline, and exports an i
   expect((await downloadFile(page, 'document.txt.sdpp')).equals(sidecar)).toBe(true);
   const content = await downloadFile(page, 'document.txt');
   expect(content.toString('utf8')).toBe(text);
-  execFileSync('python', ['-c', `
-import base64, hashlib, json, sys
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from sdpp.core import b64, parse, sign
-x = json.load(sys.stdin)
-key = Ed25519PrivateKey.from_private_bytes(base64.b64decode(x['seed']))
-assert x['pub'] == b64(key.public_key().public_bytes_raw()) + '\\n'
-pair = base64.b64decode(x['sidecar'])
-r = parse(pair.decode('ascii').removesuffix('\\n'))
-assert pair == sign(hashlib.sha256(base64.b64decode(x['content'])).digest(), key, 'publisher.example', 'demo1', r.timestamp)
-`], { env: { ...process.env, PYTHONPATH: resolve('python') },
-    input: JSON.stringify({ seed: seed.toString('base64'), pub, sidecar: sidecar.toString('base64'), content: content.toString('base64') }) });
+  execFileSync('python', ['-c', PYTHON_PARITY], {
+    env: { ...process.env, PYTHONPATH: resolve('python') },
+    input: JSON.stringify({ pem: pem.toString('base64'), pub, txt, sidecar: sidecar.toString('base64'), content: content.toString('base64') }),
+  });
   await page.getByRole('button', { name: 'Restore signed text' }).click();
   await expect(editor).toHaveValue(text);
   await check.click();
   await expect(result.locator('strong')).toHaveText('Signature verified');
   await page.getByText('See inside the .sdpp file', { exact: true }).click();
+  await expect(page.locator('#signed-record')).toHaveText(sidecar.toString('ascii').trimEnd());
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   expect(requests).toEqual([]);
 });
@@ -82,10 +113,10 @@ assert pair == sign(hashlib.sha256(base64.b64decode(x['content'])).digest(), key
 test('DNSSEC needs only TXT; switching paths requires republishing, not re-signing', async ({ page }) => {
   await page.goto('./demo.html');
   await page.getByRole('button', { name: 'Create demo keys' }).click();
-  const publicKey = await page.locator('#public-value').innerText();
+  const keyRecord = await page.locator('#record-value').innerText();
   await page.getByRole('button', { name: 'Choose a publication path' }).click();
   await page.getByRole('radio', { name: /^DNSSEC/ }).check();
-  await expect(page.getByRole('button', { name: 'Install HTTPS key file' })).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Install HTTPS line' })).toBeHidden();
   await page.getByRole('button', { name: 'Install DNS TXT' }).click();
   await page.getByRole('button', { name: 'Create a document' }).click();
   await page.getByRole('button', { name: 'Sign and create .sdpp' }).click();
@@ -99,7 +130,7 @@ test('DNSSEC needs only TXT; switching paths requires republishing, not re-signi
   await expect(page.getByRole('button', { name: '04 Check' })).toBeDisabled();
   await page.getByRole('button', { name: 'Install DNS TXT' }).click();
   await expect(page.getByRole('button', { name: '04 Check' })).toBeDisabled();
-  await page.getByRole('button', { name: 'Install HTTPS key file' }).click();
+  await page.getByRole('button', { name: 'Install HTTPS line' }).click();
   await page.getByRole('button', { name: 'Return to authentication' }).click();
   await expect(result).toBeEmpty();
   await check.click();
@@ -108,5 +139,5 @@ test('DNSSEC needs only TXT; switching paths requires republishing, not re-signi
   await page.getByRole('link', { name: 'Start a fresh demo' }).click();
   await expect(page.getByRole('button', { name: '04 Check' })).toBeDisabled();
   await page.getByRole('button', { name: 'Create demo keys' }).click();
-  await expect(page.locator('#public-value')).not.toHaveText(publicKey);
+  await expect(page.locator('#record-value')).not.toHaveText(keyRecord);
 });

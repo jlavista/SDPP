@@ -6,7 +6,7 @@
 // The protected bytes C are the file without that block, and a signed file is
 // accepted only if re-inserting its payload into C at the canonical position
 // reproduces it byte for byte.
-import { FormatError, MAX_SIDECAR } from './core';
+import { FormatError, MAX_SDPP } from './core';
 import { checkProfile, ProfileError } from './pdf';
 import {
   checkCss, checkHtml, checkJs, parseJsonObject, parseJsonStringArray,
@@ -118,10 +118,12 @@ function pngInsert(content: Uint8Array, payload: Uint8Array) {
   return insertAt(content, chunks.at(-1)!.start, concat(be32(payload.length), typed, be32(crc32(typed))));
 }
 
-// --- JPEG: APP15 segment "SDPP\0" ending the leading APPn run ----------------
+// --- JPEG: APP15 segments "SDPP\0" <seq> <count> <chunk> ending the leading APPn run ---------
+// A payload larger than one segment is split across adjacent segments (libraries/API.md, "JPEG segmentation").
 
 const JPEG_ID = ascii('SDPP\0');
-const JPEG_MAX_PAYLOAD = 0xFFFF - 2 - JPEG_ID.length;
+/** Chunk bytes per APP15 segment: 65,535 − 2 (length) − 7 (`SDPP\0`, sequence, count). */
+export const JPEG_CHUNK = 0xFFFF - 2 - JPEG_ID.length - 2;
 
 function jpegSegments(data: Uint8Array) {
   if (data[0] !== 0xFF || data[1] !== 0xD8) throw new UnsupportedContainer('Not a JPEG file');
@@ -140,21 +142,45 @@ function jpegSegments(data: Uint8Array) {
     pos = end;
   }
 }
-const isJpegBlock = (d: Uint8Array, s: { marker: number; start: number }) => s.marker === 0xEF && startsWith(d, JPEG_ID, s.start + 4);
+const isJpegBlock = (d: Uint8Array, s: { marker: number; start: number; end: number }) =>
+  s.marker === 0xEF && s.end - s.start - 4 >= JPEG_ID.length && startsWith(d, JPEG_ID, s.start + 4);
+const isAppn = (marker: number) => marker >= 0xE0 && marker <= 0xEF;
 function jpegSplit(data: Uint8Array): [Uint8Array, Uint8Array?] {
-  const found = jpegSegments(data).filter(s => isJpegBlock(data, s));
-  if (!found.length) return [data];
-  if (found.length > 1) throw new EmbedError('Multiple SDPP segments in JPEG');
-  const { start, end } = found[0];
-  return [remove(data, start, end), data.slice(start + 4 + JPEG_ID.length, end)];
+  const segments = jpegSegments(data);
+  const indexes = segments.flatMap((s, i) => (isJpegBlock(data, s) ? [i] : []));
+  if (!indexes.length) return [data];
+  const found = indexes.map(i => segments[i]);
+  if (found.some(s => s.end - s.start - 4 < JPEG_ID.length + 3)) throw new EmbedError('JPEG SDPP segment is shorter than 8 octets');
+  const seqs = found.map(s => data[s.start + 4 + JPEG_ID.length]);
+  const counts = found.map(s => data[s.start + 5 + JPEG_ID.length]);
+  if (new Set(seqs).size !== seqs.length) throw new EmbedError('Duplicate JPEG SDPP segment sequence number');
+  if (seqs.some((seq, k) => k && seq < seqs[k - 1])) throw new EmbedError('JPEG SDPP segments are out of order');
+  if (seqs.some((seq, k) => seq !== k + 1)) throw new EmbedError('Missing JPEG SDPP segment (sequence gap)');
+  if (counts.some(count => count !== found.length)) throw new EmbedError('JPEG SDPP segment count mismatch');
+  if (indexes.some((i, k) => k && i !== indexes[k - 1] + 1)) throw new EmbedError('JPEG SDPP segments are not adjacent');
+  const last = indexes.at(-1)!;
+  if (isAppn(segments[last + 1].marker) || segments.slice(0, indexes[0]).some(s => !isAppn(s.marker))) {
+    throw new EmbedError('JPEG SDPP segments are not at the end of the leading APPn run');
+  }
+  const chunks = found.map(s => data.subarray(s.start + 4 + JPEG_ID.length + 2, s.end));
+  if (chunks.slice(0, -1).some(chunk => chunk.length !== JPEG_CHUNK)) {
+    throw new EmbedError(`Non-final JPEG SDPP chunk is not ${JPEG_CHUNK} octets`);
+  }
+  return [remove(data, found[0].start, found.at(-1)!.end), concat(...chunks)];
 }
 function jpegInsert(content: Uint8Array, payload: Uint8Array) {
   const segments = jpegSegments(content);
   if (segments.some(s => isJpegBlock(content, s))) throw new UnsupportedContainer('JPEG already contains an SDPP segment');
-  if (payload.length > JPEG_MAX_PAYLOAD) throw new UnsupportedContainer(`JPEG SDPP payload is limited to ${JPEG_MAX_PAYLOAD} bytes`);
-  const at = segments.find(s => s.marker < 0xE0 || s.marker > 0xEF)!.start;
-  const size = 2 + JPEG_ID.length + payload.length;
-  return insertAt(content, at, concat(new Uint8Array([0xFF, 0xEF, size >> 8, size & 255]), JPEG_ID, payload));
+  const count = Math.ceil(payload.length / JPEG_CHUNK);
+  if (!count || count > 255) throw new UnsupportedContainer('JPEG SDPP payload size out of range');
+  const at = segments.find(s => !isAppn(s.marker))!.start;
+  const parts: Uint8Array[] = [];
+  for (let k = 0; k < count; k++) {
+    const chunk = payload.subarray(k * JPEG_CHUNK, (k + 1) * JPEG_CHUNK);
+    const size = 2 + JPEG_ID.length + 2 + chunk.length;
+    parts.push(new Uint8Array([0xFF, 0xEF, size >> 8, size & 255]), JPEG_ID, new Uint8Array([k + 1, count]), chunk);
+  }
+  return insertAt(content, at, concat(...parts));
 }
 
 // --- WebP (RIFF): final "SDPP" RIFF chunk -------------------------------------
@@ -1192,7 +1218,10 @@ export async function extract(data: Uint8Array, filename?: string): Promise<Extr
     return { binding: binding.name, content: data };
   }
   if (!payload) return { binding: binding.name, content: data };
-  if (!payload.length || payload.length > MAX_SIDECAR) throw new EmbedError('Embedded SDPP payload size out of range');
+  if (!payload.length) throw new EmbedError('Empty embedded SDPP payload');
+  if (data.length - content.length > MAX_SDPP) {
+    throw new EmbedError(`Embedded SDPP data exceeds ${MAX_SDPP} octets including binding framing`);
+  }
   let canonical: Uint8Array;
   try {
     canonical = binding.insert(content, payload);
@@ -1225,6 +1254,9 @@ export async function embedPayload(binding: string, content: Uint8Array, payload
   const spec = BINDINGS.find(b => b.name === binding);
   if (!spec) throw new UnsupportedContainer('Unknown binding');
   const signed = spec.insert(content, payload);
+  if (signed.length - content.length > MAX_SDPP) {
+    throw new UnsupportedContainer(`Embedded SDPP data would exceed ${MAX_SDPP} octets including binding framing`);
+  }
   const check = await extract(signed);
   if (!check || !check.payload || !equal(check.content, content) || !equal(check.payload, payload)) {
     throw new EmbedError('Embedded signature did not round-trip');

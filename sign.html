@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
   <meta name="referrer" content="no-referrer">
-  <meta name="description" content="Generate Ed25519 keys, copy DNS TXT and web server configurations, and sign files offline in your browser to create .sdpp sidecars.">
-  <title>Browser Signer &amp; Config Generator | Simple Domain Provenance Protocol</title>
+  <meta name="description" content="Generate ML-DSA (post-quantum) signing keys, get the exact DNS TXT record, HTTPS file and web server configuration for your domain, and sign files offline in your browser.">
+  <title>Key &amp; DNS setup | Simple Domain Provenance Protocol</title>
   <link rel="icon" href="/favicon.ico" sizes="32x32">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -20,60 +20,72 @@
       <div>
         <p class="kicker">Publisher tools &middot; offline</p>
         <p class="hint">Just want to sign a file? Use the simpler <a href="./sign-file.html">Sign a file</a> page.</p>
-        <h1>Sign files &amp; generate domain configs.</h1>
-        <p class="lede">Generate an Ed25519 key pair, produce exact DNS TXT and web server snippets for your domain, and sign files locally. This page blocks all network requests (<code>connect-src &lsquo;none&rsquo;</code>), so your key and files never leave it. You are still trusting the code this page loaded: for a long-lived or high-value key, use the <a href="./publishers.html">Python CLI</a> on an offline machine.</p>
+        <h1>Create your key &amp; publish it.</h1>
+        <p class="lede">Generate a post-quantum ML-DSA key pair, get the exact DNS TXT record and HTTPS file for your domain, and sign files locally. This page blocks all network requests (<code>connect-src &lsquo;none&rsquo;</code>), so your key and files never leave it. You are still trusting the code this page loaded: for a long-lived or high-value key, run <code>sdpp keygen</code> from the <a href="./cli.html">command-line tool</a> on an offline machine.</p>
       </div>
       <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-00</code></a></p>
     </header>
-    <noscript><p>This workbench needs JavaScript to generate keys and sign files locally in your browser. Nothing is ever uploaded. You can still follow the <a href="./publishers.html">Python CLI publisher guide</a>.</p></noscript>
+    <noscript><p>This workbench needs JavaScript to generate keys and sign files locally in your browser. Nothing is ever uploaded. You can still follow the <a href="./publishers.html">publisher guide</a>.</p></noscript>
 
     <section class="verify-layout" aria-labelledby="keys-title">
       <div class="verify-card">
         <h2 id="keys-title">1. Domain, selector &amp; key</h2>
-        <p class="description">Generate a fresh key pair here, import an existing unencrypted <code>.pem</code> or <code>.seed</code>, or paste a Base64 public key from <code>sdpp keygen</code> to generate your DNS and server setup.</p>
+        <p class="description">Generate a fresh key pair here, load an existing private key (<code>.pem</code> from <code>sdpp keygen</code>), or paste a Base64 public key (the contents of a <code>.pub</code> file) to get your DNS and server setup.</p>
         <fieldset><legend class="sr">Identity and key inputs</legend>
           <div class="file-pair">
             <div><label for="domain">Signing domain</label><input id="domain" type="text" value="example.org" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
             <div><label for="selector">Key selector</label><input id="selector" type="text" value="press1" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
           </div>
-          <label for="public-key">Public key (44-char Base64 Ed25519)</label>
-          <input id="public-key" type="text" placeholder="Generate, import, or paste Base64 public key" autocomplete="off" autocapitalize="none" spellcheck="false">
-          <p class="hint" id="key-warning"><strong>Private keys downloaded from this page are not encrypted.</strong> Store them offline, outside your website and any synced folder. To get a passphrase-protected key instead, run <code>sdpp keygen</code>.</p>
+          <label for="algorithm">Algorithm</label>
+          <select id="algorithm" aria-describedby="algorithm-hint">
+            <option value="mldsa87" selected>ML-DSA-87 (default, post-quantum)</option>
+            <option value="mldsa65">ML-DSA-65 (smaller signatures, post-quantum)</option>
+          </select>
+          <p class="hint" id="algorithm-hint">ML-DSA (FIPS 204). ML-DSA-87 signatures are 4,627 bytes; ML-DSA-65 signatures are 3,309 bytes. Switching algorithm later means a new key and a new selector.</p>
           <div class="actions">
-            <button id="generate-key" class="primary" type="button" aria-describedby="key-warning">Generate Ed25519 key pair</button>
+            <button id="generate-key" class="primary" type="button">Generate ML-DSA key pair</button>
           </div>
           <div class="field-gap">
-            <label for="import-key">Or load an existing private key <span>(.pem from <code>sdpp keygen</code>, unencrypted .pem, or 32-byte .seed)</span></label>
-            <input id="import-key" type="file" accept=".pem,.seed,.key">
+            <label for="import-key">Or load an existing private key <span>(ML-DSA PKCS#8 <code>.pem</code>, encrypted or not)</span></label>
+            <input id="import-key" type="file" accept=".pem,.key">
           </div>
           <div class="field-gap" id="import-passphrase-wrap" hidden>
             <label for="import-passphrase">Key passphrase</label>
             <input id="import-passphrase" type="password" autocomplete="off">
           </div>
+          <label for="public-key" class="field-gap">Public key <span>(Base64, as in <code>&lt;selector&gt;.pub</code>)</span></label>
+          <textarea id="public-key" rows="3" placeholder="Generate, load, or paste a Base64 ML-DSA public key" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea>
         </fieldset>
         <div id="key-status" class="result" aria-live="polite"></div>
-        <p id="key-downloads" class="downloads" hidden>
-          Download key files:
-          <a id="download-pub-txt" download></a><span> / </span>
-          <a id="download-priv-pem" download></a><span> / </span>
-          <a id="download-priv-seed" download></a>
-        </p>
+        <div id="key-downloads" class="field-gap" hidden>
+          <h3>Save the private key</h3>
+          <p class="hint" id="export-hint">The private key is saved as <code>&lt;selector&gt;.pem</code>, encrypted with your passphrase (PKCS#8, PBKDF2-HMAC-SHA256 with 600,000 iterations, AES-256-CBC). Keep it offline, outside your website and any synced folder. If you lose it, publish a new key under a new selector.</p>
+          <div class="file-pair">
+            <div><label for="export-passphrase">Passphrase</label><input id="export-passphrase" type="password" autocomplete="new-password" aria-describedby="export-hint"></div>
+            <div><label for="export-passphrase-confirm">Repeat passphrase</label><input id="export-passphrase-confirm" type="password" autocomplete="new-password"></div>
+          </div>
+          <label class="check-row"><input id="export-plaintext" type="checkbox"><span><strong>Save without a passphrase (unencrypted).</strong> Anyone who copies an unencrypted key file can sign as your domain. Use only for tests or a key kept in a hardware-protected store.</span></label>
+          <div class="actions field-gap">
+            <button id="download-priv-pem" class="primary" type="button">Download private key</button>
+          </div>
+          <p id="export-status" class="result" aria-live="polite"></p>
+        </div>
 
         <hr class="field-gap">
         <h2 id="signer-title" class="field-gap">2. Sign a file offline</h2>
-        <p class="description">Computes SHA-256 and signs in memory. By default your file stays untouched and a companion <code>.sdpp</code> file is created. For 16 common formats (PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3, DOCX, XLSX, PPTX, HTML, JS, CSS and JSON) you can instead embed the signature inside a signed copy.</p>
+        <p class="description">Computes SHA-512 and signs in memory with ML-DSA. By default your file stays untouched and a companion <code>.sdpp</code> file is created. For 16 common formats (PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3, DOCX, XLSX, PPTX, HTML, JS, CSS and JSON) you can instead embed the signature inside a signed copy.</p>
         <form id="sign-form">
           <fieldset><legend class="sr">File signing controls</legend>
             <label for="sign-file">File to sign <span>(max 32 MiB in browser)</span></label>
             <input id="sign-file" type="file">
-            <label class="check-row"><input id="embed-mode" type="checkbox"><span>Embed the signature inside the file (PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3, DOCX, XLSX, PPTX, HTML, JS, CSS, JSON; experimental). If the file already carries an SDPP signature, yours is added alongside it.</span></label>
+            <label class="check-row"><input id="embed-mode" type="checkbox"><span>Embed the signature inside the file (PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3, DOCX, XLSX, PPTX, HTML, JS, CSS, JSON). If the file already carries SDPP signatures, yours is added alongside them (up to 16).</span></label>
             <label for="source-url" class="field-gap">Optional canonical HTTPS source URL <span>(u= field)</span></label>
             <input id="source-url" type="text" placeholder="https://example.org/press-release.pdf" autocomplete="off" spellcheck="false">
             <div id="existing-sidecar-wrap">
               <label for="existing-sidecar" class="field-gap">Optional existing .sdpp sidecar <span>(append a co-signature)</span></label>
               <input id="existing-sidecar" type="file" accept=".sdpp">
             </div>
-            <p class="hint">Need a passphrase-encrypted key on disk or RFC 3161 timestamps? Use the <a href="./cli.html">sdpp command-line tool</a>.</p>
+            <p class="hint">Browsers cannot request RFC 3161 timestamps: the DigiCert and Sectigo timestamp servers send no CORS headers. To add trusted time, run <code>sdpp timestamp &lt;signed file or .sdpp&gt; --in-place</code> with the <a href="./cli.html">sdpp command-line tool</a>.</p>
             <div class="actions"><button id="sign-btn" class="primary" type="submit" disabled>Sign file</button></div>
           </fieldset>
         </form>
@@ -82,10 +94,11 @@
 
       <aside class="verify-aside" id="config" aria-labelledby="config-title" tabindex="-1">
         <div class="aside-block">
-          <p class="kicker">DNS &amp; Server Config Generator</p>
+          <p class="kicker">DNS &amp; HTTPS publishing</p>
           <h3 id="config-title">Ready-to-publish records</h3>
           <p id="config-status" class="description"></p>
           <div id="config-panel" hidden>
+            <p class="domain-meta">Key: <span id="config-algorithm"></span></p>
             <p class="domain-meta">Full DNS record name: <code id="dns-owner-full"></code></p>
             <label for="dns-zone" class="field-gap">Zone your DNS provider appends <span>(optional)</span></label>
             <input id="dns-zone" type="text" placeholder="example.co.uk" autocomplete="off" autocapitalize="none" spellcheck="false">
@@ -99,13 +112,18 @@
               <div class="code-head"><strong>BIND zone entry</strong><button id="copy-bind-line" type="button" class="copy-btn">Copy</button></div>
               <pre id="dns-bind-line"></pre>
             </div>
+            <p>The TXT value is the key&rsquo;s algorithm and its SHA-512 fingerprint (<code>ph</code>); the public key itself travels in every signature.</p>
 
-            <p class="domain-meta field-gap">Unsigned DNS only &mdash; serve at:<br><code id="https-path-url"></code></p>
+            <p class="domain-meta field-gap">Without DNSSEC (most zones), also serve the <strong>same line</strong> at:<br><code id="https-path-url"></code></p>
             <div class="code-box">
               <div class="code-head"><strong>HTTPS key file contents</strong><button id="copy-https-key" type="button" class="copy-btn">Copy</button></div>
               <pre id="https-key-body"></pre>
             </div>
             <p class="downloads"><a id="download-https-key" download>Download key file</a></p>
+            <p>Verifiers then report <strong>Verified (DNS + HTTPS)</strong>; with a DNSSEC-signed zone they report <strong>Verified (DNSSEC)</strong> and never fetch the file.</p>
+
+            <p class="domain-meta field-gap">Optional: the public key itself, for people and tools that want to fetch it, at:<br><code id="pub-path-url"></code></p>
+            <p class="downloads"><a id="download-pub-key" download>Download public key</a></p>
 
             <label for="server-kind" class="field-gap">Web server / CDN snippet</label>
             <select id="server-kind">
@@ -121,9 +139,11 @@
               <pre id="server-snippet"></pre>
             </div>
 
+            <p class="field-gap">To revoke this key later, replace the TXT value (and the HTTPS file) with <code id="dns-revocation-value"></code>.</p>
+
             <div class="tool-strip">
               <a id="check-setup-link" href="./check-domain.html">Check live domain setup</a>
-              <a href="./rotate.html">Plan key rotation</a>
+              <a href="./rotate.html">Rotation &amp; revocation guide</a>
             </div>
           </div>
         </div>

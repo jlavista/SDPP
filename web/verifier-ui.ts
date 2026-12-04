@@ -1,14 +1,17 @@
-import { FormatError, MAX_SIDECAR, verify, type Report, type TimestampValidator } from './core';
+import {
+  algorithmLabel, fileReport, FormatError, MAX_SDPP, verify, type Report, type Result, type TimeEvidence,
+  type TimestampValidator,
+} from './core';
 import { el, element } from './dom';
 import { endpoints, liveResolver, type Provider } from './doh';
 import { bindingLabel, detect, extract, SUPPORTED_FORMATS, UnsupportedProfile } from './embed';
-import { publisherKey } from './network';
+import { publisherLine } from './network';
 
 export type TsaSource = 'public' | 'custom' | 'off';
 
 export function provider(): Provider {
   const val = el<HTMLSelectElement>('provider').value;
-  if (val === 'Cloudflare' || val === 'Google') return val;
+  if (val === 'Cloudflare' || val === 'Google' || val === 'Quad9') return val;
   throw new Error('Unrecognized resolver');
 }
 
@@ -42,6 +45,11 @@ function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+/** The authorization path as shown to people; never a blanket "post-quantum" claim (draft, Security Considerations). */
+export function pathLabel(path: Result['path']): string {
+  return path === 'dnssec' ? 'DNSSEC' : path === 'dns+https' ? 'DNS + HTTPS (classical)' : 'Not established';
 }
 
 function statusIcon(kind: 'verified' | 'fixture' | 'invalid' | 'other'): SVGSVGElement {
@@ -82,6 +90,87 @@ function factRow(term: string, ...nodes: (Node | string)[]): HTMLDivElement {
   return row;
 }
 
+function sub(text: string) {
+  const p = element('p', text);
+  p.className = 'ts-sub';
+  return p;
+}
+
+function badgeLine(text: string, badgeText: string, badgeClass: string) {
+  const badge = element('span', badgeText);
+  badge.className = `ts-badge ${badgeClass}`;
+  const line = document.createElement('div');
+  line.className = 'ts-primary';
+  line.append(badge, element('span', text));
+  return line;
+}
+
+function timestampFact(row: Result, time: TimeEvidence, tsaSource?: TsaSource): HTMLDivElement {
+  if (time.status === 'trusted' && time.trustedTime !== null) {
+    const ts = formatUtc(time.trustedTime);
+    const nodes: Node[] = [
+      badgeLine(`Signature existed by ${ts.iso} (${ts.human}).`, 'Verified', 'ts-trusted'),
+      sub(`Timestamp authority: ${time.authority}.`),
+    ];
+    if (time.renewedTime !== null) {
+      nodes.push(sub(`Renewed on ${formatUtc(time.renewedTime).iso} by ${time.renewedAuthority}.`));
+    }
+    if (time.renewBefore !== null) {
+      nodes.push(sub(`Renew before ${formatUtc(time.renewBefore).iso} (earliest certificate expiry in the latest timestamp's chain).`));
+    }
+    const trustNote = tsaSource === 'public' ? 'Checked locally against built-in public TSA roots.'
+      : tsaSource === 'custom' ? 'Checked locally against your selected TSA root file.' : '';
+    if (trustNote) nodes.push(sub(trustNote));
+    return factRow('Timestamp', ...nodes);
+  }
+  if (time.status === 'absent') {
+    const nodes: Node[] = [element('span', 'No independent timestamp supplied.')];
+    if (row.time !== null && row.status !== 'Invalid') {
+      nodes.push(sub(`Publisher claimed ${formatUtc(row.time).human} (self-reported, not independently verified).`));
+    }
+    return factRow('Timestamp', ...nodes);
+  }
+  if (time.status === 'not checked') {
+    return factRow('Timestamp', badgeLine('Timestamp present, not checked: no TSA trust anchor was selected.', 'Not checked', 'ts-muted'));
+  }
+  const nodes: Node[] = [badgeLine('No trusted timestamp: none of the supplied tokens validated for this signature and your TSA trust anchors.', 'Not trusted', 'ts-warn')];
+  if (tsaSource === 'public') nodes.push(sub('If this file was timestamped by a private or custom TSA, upload its root CA certificate (PEM) under Options.'));
+  return factRow('Timestamp', ...nodes);
+}
+
+/** The per-record details panel: algorithm, authorization path and time evidence, each reported separately. */
+function detailsPanel(row: Result, lookupNote: string): HTMLDetailsElement {
+  const details = document.createElement('details');
+  details.className = 'verdict-details';
+  const list = document.createElement('dl');
+  list.className = 'verdict-detail-list';
+  const add = (term: string, value: string) => {
+    const wrap = document.createElement('div');
+    wrap.append(element('dt', term), element('dd', value));
+    list.append(wrap);
+  };
+  const time = row.timeEvidence;
+  const at = (seconds: number | null | undefined) => (seconds === null || seconds === undefined ? '—' : formatUtc(seconds).iso);
+  add('Signature algorithm', row.algorithm ? algorithmLabel(row.algorithm) : '—');
+  add('Authorization path', pathLabel(row.path));
+  if (row.selector) add('Selector', row.selector);
+  if (row.time !== null) add('Publisher-claimed time', `${formatUtc(row.time).human} (Unix ${row.time})`);
+  add('Timestamp tokens', time ? String(time.tokens) : '—');
+  add('Timestamp authority (TSA)', time?.authority ?? '—');
+  add('Original time', at(time?.trustedTime));
+  add('Renewed time', time?.renewedTime != null ? `${at(time.renewedTime)} (${time.renewedAuthority})` : '—');
+  add('Renew before', at(time?.renewBefore));
+  details.append(element('summary', 'Verification details'), list);
+  if (time?.warnings.length) {
+    const warnings = document.createElement('ul');
+    warnings.className = 'verdict-warnings';
+    for (const w of time.warnings) warnings.append(element('li', w));
+    details.append(element('p', 'Timestamp warnings:'), warnings);
+  }
+  details.append(element('p', lookupNote));
+  return details;
+}
+
 export function show(
   target: HTMLElement,
   report: Report,
@@ -90,6 +179,11 @@ export function show(
   tsaSource?: TsaSource,
 ) {
   target.replaceChildren();
+  const lookupNote = fixture
+    ? 'Offline fixture, no real domain authorization.'
+    : report.keyLookups === 0 && report.httpsLookups === 0
+      ? 'No network lookup performed.'
+      : `Resolver: ${endpoints[provider()]}.`;
   for (const row of report.records) {
     const success = row.status.startsWith('Verified');
     const kind: 'verified' | 'fixture' | 'invalid' | 'other' =
@@ -112,8 +206,9 @@ export function show(
       const headline = document.createElement('p');
       headline.className = 'verdict-headline';
       if (success && !fixture) {
-        headline.append('Signed by ', element('span', `${row.domain}.`));
-        headline.querySelector('span')!.className = 'verdict-domain';
+        const domain = element('span', `${row.domain}.`);
+        domain.className = 'verdict-domain';
+        headline.append('Signed by ', domain);
       } else if (fixture && success) {
         headline.textContent = `Test fixture domain: ${row.domain} (simulated, not live).`;
       } else if (row.status === 'Revoked') {
@@ -121,15 +216,15 @@ export function show(
       } else {
         headline.textContent = `Claimed domain: ${row.domain} (not verified).`;
       }
-      const sub = element('p', success && !fixture
+      const reason = element('p', success && !fixture
         ? `Exact file match — no bytes changed since signing. ${row.reason}.`
         : row.reason);
-      sub.className = 'verdict-reason';
-      body.append(headline, sub);
+      reason.className = 'verdict-reason';
+      body.append(headline, reason);
     } else {
-      const sub = element('p', row.reason);
-      sub.className = 'verdict-reason';
-      body.append(sub);
+      const reason = element('p', row.reason);
+      reason.className = 'verdict-reason';
+      body.append(reason);
     }
 
     const facts = document.createElement('dl');
@@ -137,7 +232,7 @@ export function show(
 
     if (row.domain) {
       const authText = success && !fixture
-        ? (row.status === 'Verified (DNSSEC)' ? `${row.domain} · Authenticated via DNSSEC` : `${row.domain} · Confirmed via DNS TXT + HTTPS`)
+        ? (row.path === 'dnssec' ? `${row.domain} · Authenticated via DNSSEC` : `${row.domain} · Confirmed via DNS TXT + HTTPS`)
         : fixture && success
           ? `${row.domain} · Simulated test key (not live)`
           : row.status === 'Revoked'
@@ -145,67 +240,12 @@ export function show(
             : `${row.domain} · Not verified`;
       facts.append(factRow('Domain', authText));
     }
-
-    const time = row.time_evidence;
-    if (time) {
-      if (time.status === 'trusted') {
-        const ts = formatUtc(time.trusted_time);
-        const badge = element('span', 'Verified');
-        badge.className = 'ts-badge ts-trusted';
-        const main = element('span', `Signature existed by ${ts.iso} (${ts.human}).`);
-        const line1 = document.createElement('div');
-        line1.className = 'ts-primary';
-        line1.append(badge, main);
-        const auth = element('p', `Timestamp authority: ${time.authority}.`);
-        auth.className = 'ts-sub';
-        const trustNote = tsaSource === 'public'
-          ? 'Checked locally against built-in public TSA roots.'
-          : tsaSource === 'custom'
-            ? 'Checked locally against your selected TSA root file.'
-            : '';
-        const nodes: Node[] = [line1, auth];
-        if (trustNote) {
-          const note = element('p', trustNote);
-          note.className = 'ts-sub';
-          nodes.push(note);
-        }
-        facts.append(factRow('Timestamp', ...nodes));
-      } else if (time.status === 'absent') {
-        const nodes: Node[] = [element('span', 'No independent timestamp supplied.')];
-        if (row.timestamp && row.status !== 'Invalid') {
-          const claimed = formatUtc(row.timestamp);
-          const note = element('p', `Publisher claimed ${claimed.human} (self-reported, not independently verified).`);
-          note.className = 'ts-sub';
-          nodes.push(note);
-        }
-        facts.append(factRow('Timestamp', ...nodes));
-      } else if (time.status === 'not checked') {
-        const badge = element('span', 'Not checked');
-        badge.className = 'ts-badge ts-muted';
-        const line = document.createElement('div');
-        line.className = 'ts-primary';
-        line.append(badge, element('span', 'Timestamp present, not checked: no TSA trust anchor was selected.'));
-        facts.append(factRow('Timestamp', line));
-      } else {
-        const badge = element('span', 'Not trusted');
-        badge.className = 'ts-badge ts-warn';
-        const line = document.createElement('div');
-        line.className = 'ts-primary';
-        line.append(badge, element('span', 'No trusted timestamp: none of the supplied tokens validated for this signature and your TSA trust anchors.'));
-        const nodes: Node[] = [line];
-        if (tsaSource === 'public') {
-          const hint = element('p', 'If this file was timestamped by a private or custom TSA, upload its root CA certificate (PEM) under Options.');
-          hint.className = 'ts-sub';
-          nodes.push(hint);
-        }
-        facts.append(factRow('Timestamp', ...nodes));
-      }
+    if (row.algorithm) facts.append(factRow('Algorithm', algorithmLabel(row.algorithm)));
+    if (row.path && (success || row.status === 'Revoked')) {
+      facts.append(factRow('Authorization', fixture ? `${pathLabel(row.path)}, simulated` : pathLabel(row.path)));
     }
-
-    if (scope) {
-      facts.append(factRow('Signature', scope));
-    }
-
+    if (row.timeEvidence) facts.append(timestampFact(row, row.timeEvidence, tsaSource));
+    if (scope) facts.append(factRow('Signature', scope));
     if (facts.childElementCount > 0) body.append(facts);
 
     if (success && !fixture) {
@@ -214,29 +254,13 @@ export function show(
       body.append(caveat);
     }
 
-    const details = document.createElement('details');
-    details.className = 'verdict-details';
-    const lookupNote = fixture
-      ? 'Offline fixture, no real domain authorization.'
-      : report.key_lookups === 0 && report.https_lookups === 0
-        ? 'No network lookup performed.'
-        : `Resolver: ${endpoints[provider()]}.`;
-    const claimedDetail = row.timestamp
-      ? ` Publisher-claimed time: ${formatUtc(row.timestamp).human} (Unix ${row.timestamp}).`
-      : '';
-    const selectorDetail = row.selector ? ` Selector: ${row.selector}.` : '';
-    details.append(
-      element('summary', 'Verification details'),
-      element('p', `${lookupNote}${selectorDetail}${claimedDetail}`),
-    );
-    body.append(details);
-
+    body.append(detailsPanel(row, lookupNote));
     card.append(head, body);
     target.append(card);
   }
   const footer = element('p', fixture
-    ? `${report.key_lookups + report.https_lookups} fixture lookup(s); 0 network lookups.`
-    : `${report.key_lookups} DNS key lookup(s); ${report.https_lookups} publisher HTTPS lookup(s).`);
+    ? `${report.keyLookups + report.httpsLookups} fixture lookup(s); 0 network lookups.`
+    : `${report.keyLookups} DNS key lookup(s); ${report.httpsLookups} publisher HTTPS lookup(s).`);
   footer.className = 'result-lookups';
   target.append(footer);
   target.scrollIntoView?.({ block: 'nearest' });
@@ -244,11 +268,11 @@ export function show(
 
 let cachedPublicValidator: Promise<TimestampValidator> | undefined;
 
-function publicTsaValidator(): TimestampValidator {
-  return async (token, signature) => {
+export function publicTsaValidator(): TimestampValidator {
+  return async (token, target) => {
     cachedPublicValidator ??= Promise.all([import('./timestamps'), import('./public-tsa-roots')])
       .then(([ts, roots]) => ts.timestampValidator(roots.PUBLIC_TSA_ROOTS_PEM));
-    return (await cachedPublicValidator)(token, signature);
+    return (await cachedPublicValidator)(token, target);
   };
 }
 
@@ -411,9 +435,9 @@ export function wireFileVerifier(onChange?: () => void) {
   el('file-verify').addEventListener('click', () => void action(fileResult, async () => {
     const file = contentInput.files?.[0], sig = sigInput.files?.[0];
     if (!file) throw new Error('Choose a content file first');
-    if (file.size > 32 * 1024 * 1024) throw new Error('Browser limit is 32 MiB; use the Python CLI for larger files');
-    if (sig && sig.size > MAX_SIDECAR) {
-      show(fileResult, { records: [{ status: 'Invalid', reason: 'Detached signature exceeds the framing limit' }], key_lookups: 0, https_lookups: 0 }, false);
+    if (file.size > 32 * 1024 * 1024) throw new Error('Browser limit is 32 MiB; use the sdpp command-line tool for larger files');
+    if (sig && sig.size > MAX_SDPP) {
+      show(fileResult, fileReport('detached', 'Invalid', `Invalid detached framing: sidecar exceeds ${MAX_SDPP} octets`), false);
       return;
     }
     const bytes = new Uint8Array(await file.arrayBuffer());
@@ -430,7 +454,7 @@ export function wireFileVerifier(onChange?: () => void) {
     } else {
       effectiveSource = 'off';
     }
-    const resolver = liveResolver(provider());
+    const options = { resolve: liveResolver(provider()), confirm: publisherLine, validateTimestamp: tsa };
     let found, embedError: FormatError | undefined;
     try { found = await extract(bytes, file.name); } catch (error) {
       if (!(error instanceof FormatError)) throw error;
@@ -441,21 +465,22 @@ export function wireFileVerifier(onChange?: () => void) {
       if (found?.payload || embedError) {
         scope += ` This ${bindingLabel(detect(bytes, file.name)!.name)} file also carries an embedded SDPP block, which was not evaluated; clear the .sdpp field to check it.`;
       }
-      show(fileResult, await verify(bytes, new Uint8Array(await sig.arrayBuffer()), resolver, publisherKey, tsa), false, scope, effectiveSource);
+      show(fileResult, await verify(bytes, new Uint8Array(await sig.arrayBuffer()), options), false, scope, effectiveSource);
       return;
     }
     if (embedError) {
+      const binding = detect(bytes, file.name)?.name ?? 'detached';
       const status = embedError instanceof UnsupportedProfile ? 'Unable to verify' : 'Invalid';
-      show(fileResult, { records: [{ status, reason: embedError.message }], key_lookups: 0, https_lookups: 0 }, false,
-        scopeText(detect(bytes, file.name)?.name), effectiveSource);
+      show(fileResult, fileReport(binding, status, embedError.message), false, scopeText(binding), effectiveSource);
       return;
     }
     if (found?.payload) {
-      show(fileResult, await verify(found.content, found.payload, resolver, publisherKey, tsa, found.binding), false, scopeText(found.binding), effectiveSource);
+      show(fileResult, await verify(found.content, found.payload, { ...options, binding: found.binding }), false,
+        scopeText(found.binding), effectiveSource);
       return;
     }
     const reason = found ? `No .sdpp file selected and no signature embedded in this ${bindingLabel(found.binding)} file`
       : `No .sdpp file selected (embedded signatures are supported in ${SUPPORTED_FORMATS} files)`;
-    show(fileResult, { records: [{ status: 'Unsigned', reason }], key_lookups: 0, https_lookups: 0 }, false);
+    show(fileResult, fileReport(found?.binding ?? 'detached', 'Unsigned', reason), false);
   }));
 }

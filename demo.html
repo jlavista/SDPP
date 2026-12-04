@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
   <meta name="referrer" content="no-referrer">
-  <meta name="description" content="Create demo keys, publish a public key in simulated DNS, sign your own text, and see what happens when you change it.">
+  <meta name="description" content="Create a post-quantum demo key, publish its key record in simulated DNS, sign your own text, and see what happens when you change it.">
   <title>Guided demo | Simple Domain Provenance Protocol</title>
   <link rel="icon" href="/favicon.ico" sizes="32x32">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -21,8 +21,8 @@
       <div>
         <p class="kicker">Hands-on SDPP demo</p>
         <h1>Sign a document. Then change it.</h1>
-        <p class="lede">Your browser generates a real key pair, hashes your text with SHA-256, and signs it with Ed25519. When you check a copy, it verifies the signature with the public key in your <code>.sdpp</code> file.</p>
-        <p class="lede"><strong>Only domain authorization is simulated.</strong> To check whether <code>publisher.example</code> authorized that key, the demo uses the DNS record and, when needed, the HTTPS key file you install in this tab. It never contacts a live resolver or publisher.</p>
+        <p class="lede">Your browser generates a real key pair, hashes your text with SHA-512, and signs it with ML-DSA-87, a post-quantum signature algorithm. When you check a copy, it verifies the signature with the public key in your <code>.sdpp</code> file.</p>
+        <p class="lede"><strong>Only domain authorization is simulated.</strong> To check whether <code>publisher.example</code> authorized that key, the demo uses the DNS key record and, when needed, the identical HTTPS line you install in this tab. It never contacts a live resolver or publisher.</p>
       </div>
     </header>
     <noscript><p>This interactive demo needs JavaScript. You can still <a href="./basics.html#how-it-works">walk through the signing and verification steps</a> without it.</p></noscript>
@@ -39,21 +39,21 @@
         <section id="keys-panel" aria-labelledby="keys-title">
           <p class="kicker">Step 1 of 4 &middot; Publisher</p>
           <h2 tabindex="-1" id="keys-title">Create a key pair</h2>
-          <p class="description">One key signs; the other lets anyone check the signature. Generate a fresh pair for this demo. You won&rsquo;t need to download anything to continue.</p>
+          <p class="description">One key signs; the other lets anyone check the signature. Generate a fresh ML-DSA-87 pair for this demo. You won&rsquo;t need to download anything to continue.</p>
           <button type="button" class="primary" id="generate">Create demo keys</button>
           <div id="key-files" hidden>
-            <h3 id="files-ready" tabindex="-1">Your two key files</h3>
+            <h3 id="files-ready" tabindex="-1">Your key files</h3>
             <div class="key-pair">
               <div class="key-file byte-plate">
-                <p class="kicker">Public key &middot; share this one</p>
-                <a id="public-file" download="demo1.txt">demo1.txt</a>
-                <p>This is the key readers will look up.</p>
-                <code id="public-value"></code>
+                <p class="kicker">Public files &middot; share these</p>
+                <p class="downloads"><a id="public-file" download="demo1.txt">demo1.txt</a><span aria-hidden="true"> / </span><a id="pub-file" download="demo1.pub">demo1.pub</a></p>
+                <p><code>demo1.txt</code> holds the key record that readers look up. It names the algorithm and a SHA-512 fingerprint (<code>ph</code>) of the <span id="key-size">public key</span>, which travels inside every signature and is also in <code>demo1.pub</code>.</p>
+                <code id="record-value"></code>
               </div>
               <div class="key-file pair-plate">
                 <p class="kicker">Private key &middot; never publish</p>
-                <a id="private-file" download="demo-private.seed">demo-private.seed</a>
-                <p>Your signer uses this secret. If you download it, it is an unencrypted demo key. Never reuse it outside this exercise.</p>
+                <a id="private-file" download="demo1.pem">demo1.pem</a>
+                <p>Your signer uses this secret. If you download it, it is an unencrypted demo key. Never reuse it outside this exercise; real keys are encrypted with a passphrase.</p>
               </div>
             </div>
             <button type="button" class="primary" id="choose-path">Choose a publication path <span aria-hidden="true">&rarr;</span></button>
@@ -67,7 +67,7 @@
           <fieldset class="path-picker">
             <legend>Which DNS path do you want to try?</legend>
             <div class="path-options">
-              <label><input id="unsigned-path" type="radio" name="path" checked><span><strong>DNS (unsigned)</strong>TXT and a matching HTTPS key file</span></label>
+              <label><input id="unsigned-path" type="radio" name="path" checked><span><strong>DNS (unsigned)</strong>TXT and the identical HTTPS line</span></label>
               <label><input id="secure-path" type="radio" name="path"><span><strong>DNSSEC</strong>Authenticated TXT only</span></label>
             </div>
           </fieldset>
@@ -80,8 +80,8 @@
           <div class="install-target" id="website-target">
             <p class="kicker">Simulated publisher website &middot; HTTPS</p>
             <code id="https-url"></code>
-            <details><summary>See the public key file</summary><code id="https-value"></code></details>
-            <button type="button" id="install-https" disabled>Install HTTPS key file</button>
+            <details><summary>See the HTTPS line</summary><code id="https-value"></code></details>
+            <button type="button" id="install-https" disabled>Install HTTPS line</button>
           </div>
           <p class="hint" id="publication-hint" role="status"></p>
           <button type="button" class="primary" id="create-document" hidden>Create a document <span aria-hidden="true">&rarr;</span></button>
@@ -104,7 +104,7 @@
             <h3>Signed originals</h3>
             <p class="description">These downloads stay as they were when you signed, even if you edit the box. This walkthrough does not request a timestamp. To check a real RFC 3161 token offline, choose the timestamped example on the <a href="./verify-file.html#demo">Verify a file page</a>.</p>
             <p class="downloads"><a id="signed-document" download="document.txt">document.txt</a><span aria-hidden="true"> / </span><a id="signed-sidecar" download="document.txt.sdpp">document.txt.sdpp</a></p>
-            <details><summary>See inside the .sdpp file</summary><code id="signed-record"></code></details>
+            <details><summary>See inside the .sdpp file</summary><p class="hint" id="signed-size"></p><code id="signed-record"></code></details>
           </div>
         </section>
         <p id="workshop-error" role="alert"></p>

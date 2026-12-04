@@ -1,29 +1,31 @@
 /**
- * SDPP (Simple Domain Provenance Protocol) for Node.js — the public library API of libraries/API.md (version 0.1.0).
+ * SDPP (Simple Domain Provenance Protocol) for Node.js — the public library API of libraries/API.md (version 0.2.0).
  *
- * The protocol logic is the browser reference implementation in web/*.ts, bundled into this package at build time.
+ * Signatures are pure ML-DSA (FIPS 204, `@noble/post-quantum`) and every hash is SHA-512. The protocol logic is the
+ * browser reference implementation in web/*.ts, bundled into this package at build time.
  */
-import {
-  createCipheriv, createHash, createPrivateKey, createPublicKey, generateKeyPairSync, pbkdf2Sync, randomBytes,
-  sign as nodeSign, type KeyObject,
-} from 'node:crypto';
 import { promises as dnsPromises } from 'node:dns';
-import { existsSync, promises as fs } from 'node:fs';
+import { promises as fs } from 'node:fs';
 import { request as httpsRequest } from 'node:https';
 import { BlockList, isIP } from 'node:net';
 import { join, relative, sep } from 'node:path';
-import { Boolean as Asn1Boolean, fromBER, Integer, Null, ObjectIdentifier, OctetString, Sequence, type BaseBlock } from 'asn1js';
+import { Boolean as Asn1Boolean, fromBER, Integer, ObjectIdentifier, OctetString, Sequence } from 'asn1js';
 import { ContentInfo, SignedData, TimeStampReq, TimeStampResp, TSTInfo } from 'pkijs';
 import * as core from '../../../web/core';
 import * as embed from '../../../web/embed';
-import { endpoints, liveResolver } from '../../../web/doh';
+import * as keyfile from '../../../web/keyfile';
+import { liveResolver, type Provider } from '../../../web/doh';
 import { PUBLIC_TSA_ROOTS_PEM as PUBLIC_ROOTS } from '../../../web/public-tsa-roots';
+import { signRecord } from '../../../web/sign-core';
 import { timestampValidator } from '../../../web/timestamps';
+import { verifyInput } from '../../../web/verify-input';
 
 // --- Types and constants --------------------------------------------------------------------------------------
 
-/** An Ed25519 private key (a Node.js `KeyObject` of type `private`). */
-export type PrivateKey = KeyObject;
+/** A registry name: `mldsa87` (ML-DSA-87, the default) or `mldsa65` (ML-DSA-65). */
+export type Algorithm = 'mldsa87' | 'mldsa65';
+/** An ML-DSA private key: the algorithm and the 32-byte FIPS 204 seed ξ. */
+export interface PrivateKey { readonly algorithm: Algorithm; readonly seed: Uint8Array }
 export type Status = 'Verified (DNSSEC)' | 'Verified (DNS + HTTPS)' | 'Invalid' | 'Revoked' | 'Unable to verify' | 'Unsigned';
 export type ResolverName = 'cloudflare' | 'google' | 'quad9';
 export type DnssecState = 'secure' | 'insecure' | 'indeterminate';
@@ -31,44 +33,94 @@ export type DnssecState = 'secure' | 'insecure' | 'indeterminate';
 export interface Answer { txt: readonly string[]; state: DnssecState }
 export interface SignResult { mode: 'embedded' | 'detached'; format: string | null; file: Uint8Array; sidecar: Uint8Array | null }
 export interface Extracted { format: string; content: Uint8Array; payload: Uint8Array | null }
+/** A parsed signature record (`Record` in libraries/API.md). */
 export interface SdppRecord {
-  domain: string; selector: string; publicKey: Uint8Array; time: number; digest: Uint8Array; signature: Uint8Array;
-  source: string | null; timestampTokens: string[]; unsigned: string;
+  algorithm: Algorithm; domain: string; selector: string; publicKey: Uint8Array; time: number; digest: Uint8Array;
+  signature: Uint8Array; source: string | null; timestampTokens: string[]; unsigned: string;
 }
-export interface OfflineResult { domain: string | null; selector: string | null; time: number | null; valid: boolean; reason: string }
+export interface OfflineResult {
+  domain: string | null; selector: string | null; time: number | null; algorithm: string | null; valid: boolean; reason: string;
+}
 export interface TimeEvidence {
-  status: 'absent' | 'not checked' | 'untrusted' | 'trusted'; tokens: number; trustedTime: number | null; authority: string | null;
+  status: 'absent' | 'not checked' | 'untrusted' | 'trusted';
+  tokens: number;
+  /** Original time: the earliest passing direct token (Unix seconds). */
+  trustedTime: number | null;
+  authority: string | null;
+  /** The latest passing renewal (Unix seconds). */
+  renewedTime: number | null;
+  renewedAuthority: string | null;
+  /** Earliest certificate notAfter in the latest passing token's path (advisory, Unix seconds). */
+  renewBefore: number | null;
+  warnings: string[];
 }
 export interface Result {
-  status: Status; reason: string; domain: string | null; selector: string | null; time: number | null; timeEvidence: TimeEvidence | null;
+  status: Status; reason: string; domain: string | null; selector: string | null; algorithm: string | null;
+  time: number | null; timeEvidence: TimeEvidence | null;
 }
 export interface Report { binding: string; records: Result[]; keyLookups: number; httpsLookups: number }
-export interface TimestampProof { time: number; authority: string }
+export interface TimestampProof { time: number; authority: string; notAfter: number }
+/** The fields of a well-formed `v=1` record whose algorithm is not implemented. */
+export interface UnsupportedFields { algorithm: string; domain: string; selector: string; time: number }
 
-export interface SignOptions { source?: string | null; time?: number | null }
+export interface SignOptions {
+  /** Absolute HTTP(S) URI (≤ 2048 octets), stored as `u=`. */
+  source?: string | null;
+  /** Unix seconds (default now). */
+  time?: number | null;
+  /** FIPS 204 deterministic signing (test vectors); hedged by default. */
+  deterministic?: boolean;
+}
 export interface SignDetachedOptions extends SignOptions { existingSidecar?: Uint8Array | null }
 export interface SignEmbeddedOptions extends SignOptions { filename?: string | null }
 export interface SignFileOptions extends SignEmbeddedOptions { embed?: boolean }
-export interface SignFolderOptions { embed?: boolean }
+export interface SignFolderOptions {
+  embed?: boolean;
+  time?: number | null;
+  deterministic?: boolean;
+  /** Receives warnings such as a sidecar fallback (default: `warning: …` on stderr). */
+  warn?: (message: string) => void;
+}
 export interface FileOptions { sidecar?: Uint8Array | null; filename?: string | null }
 export type TsaRootsInput = 'public' | string | Uint8Array | TsaRoots;
 export interface VerifyOptions extends FileOptions {
   resolver?: ResolverName;
+  /** TSA trust anchors (`public`, PEM text or bytes, or loadTsaRoots output); null or absent skips timestamps. */
   tsaRoots?: TsaRootsInput | null;
+  /** Local policy: the accepted algorithm names (default both). */
+  algorithms?: readonly string[] | null;
+  /** Testing hook replacing DNS: receives the owner name without a trailing dot. */
   lookupTxt?: (name: string) => Answer | Promise<Answer>;
-  fetchHttpsKey?: (domain: string, selector: string) => Uint8Array | Promise<Uint8Array>;
+  /** Testing hook replacing the publisher HTTPS GET: returns the body (a string is encoded as UTF-8) or throws. */
+  fetchHttpsKey?: (domain: string, selector: string) => Uint8Array | string | Promise<Uint8Array | string>;
 }
-export interface TimestampTargetOptions { record?: number | 'last'; filename?: string | null }
+export interface TimestampTargetOptions {
+  /** 1-based record number or `last` (default 1). */
+  record?: number | string;
+  filename?: string | null;
+}
+export interface TimestampRequestOptions extends TimestampTargetOptions {
+  /** Cover the record's last `tst` (a renewal) instead of its signature. */
+  renew?: boolean;
+}
+export interface TimestampAttachOptions extends TimestampTargetOptions {
+  /** Whether the request is a renewal; undefined detects it from the request imprint. */
+  renew?: boolean | null;
+}
 
 interface ErrorClass<T extends Error = Error> { new (message?: string): T; readonly prototype: T }
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.2.0';
+export const ALGORITHMS: readonly Algorithm[] = Object.freeze(['mldsa87', 'mldsa65'] as const);
+export const DEFAULT_ALGORITHM: Algorithm = 'mldsa87';
 export const SUPPORTED_FORMATS: readonly string[] = Object.freeze(embed.BINDINGS.map(b => b.name));
 export const RESOLVERS: Readonly<Record<ResolverName, string>> = Object.freeze({
   cloudflare: 'https://cloudflare-dns.com/dns-query',
   google: 'https://dns.google/dns-query',
   quad9: 'https://dns.quad9.net/dns-query',
 });
+/** Tool default authorities, tried in this order (the protocol names no TSA). */
+export const DEFAULT_TSA_URLS: readonly string[] = Object.freeze(['http://timestamp.digicert.com', 'https://timestamp.sectigo.com']);
 export const PUBLIC_TSA_ROOTS_PEM: string = PUBLIC_ROOTS;
 
 export const VERIFIED_DNSSEC = 'Verified (DNSSEC)';
@@ -83,311 +135,323 @@ export const STATUSES: readonly Status[] = Object.freeze([
 
 /** Malformed record, sidecar, file structure or signing input (verification result `Invalid`). */
 export const FormatError: ErrorClass = core.FormatError;
+/** A well-framed future version, or a `v=1` record with an unknown algorithm (result `Unable to verify`). */
+export const Unsupported = core.Unsupported as unknown as ErrorClass<Error & { readonly fields?: UnsupportedFields }>;
 /** Key discovery failed (verification result `Unable to verify`). */
 export const DiscoveryError: ErrorClass = core.DiscoveryError;
-/** The DNS key record revokes the selector (a `DiscoveryError`; verification result `Revoked`). */
+/** The key record revokes the selector (a `DiscoveryError`; verification result `Revoked`). */
 export const Revoked: ErrorClass = core.Revoked;
-/** Invalid or untrusted RFC 3161 timestamp evidence. */
+/** Invalid or untrusted RFC 3161 timestamp evidence, or a failed TSA exchange. */
 export const EvidenceError: ErrorClass = core.EvidenceError;
 /** Malformed, duplicated or misplaced embedded SDPP block (a `FormatError`). */
 export const EmbedError: ErrorClass = embed.EmbedError;
-/** The bytes are not a supported container, or are outside its structure profile (a `FormatError`). */
+/** The bytes are not a supported container, or the payload does not fit it (a `FormatError`). */
 export const UnsupportedContainer: ErrorClass = embed.UnsupportedContainer;
 /** A signed file is outside its format's profile (an `EmbedError`; verification result `Unable to verify`). */
 export const UnsupportedProfile: ErrorClass = embed.UnsupportedProfile;
-/** A well-framed record of a future SDPP version (verification result `Unable to verify`). */
-export class Unsupported extends Error {}
+/** A key file that is not a supported ML-DSA private key, or malformed DER. */
+export const KeyFileError: ErrorClass = keyfile.KeyFileError;
+/** A key file needs a passphrase (`needed` true) or the passphrase is wrong (`needed` false); a `KeyFileError`. */
+export const PassphraseError = keyfile.PassphraseError as unknown as ErrorClass<Error & { readonly needed: boolean }>;
 
-const LF = 0x0a;
-const SHA256_OID = '2.16.840.1.101.3.4.2.1';
-const PBKDF2_ITERATIONS = 600_000;
-const PKCS8_SEED_PREFIX = Uint8Array.from([0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20]);
-const PROVIDERS: Record<ResolverName, string> = { cloudflare: 'Cloudflare', google: 'Google', quad9: 'Quad9' };
-// The bundled web/doh.ts knows Cloudflare and Google; the library also offers Quad9 (as python/sdpp/doh.py does).
-(endpoints as Record<string, string>).Quad9 = RESOLVERS.quad9;
+for (const [name, error] of Object.entries({
+  FormatError, Unsupported, DiscoveryError, Revoked, EvidenceError, ImprintMismatch: core.ImprintMismatch, EmbedError,
+  UnsupportedContainer, UnsupportedProfile, KeyFileError, PassphraseError,
+})) Object.defineProperty(error.prototype, 'name', { value: name, writable: true, configurable: true });
 
-const ascii = new TextEncoder();
+const SHA512_OID = '2.16.840.1.101.3.4.2.3';
+const HTTPS_DEADLINE_MS = 8000;
+const PROVIDERS: Readonly<Record<ResolverName, Provider>> = { cloudflare: 'Cloudflare', google: 'Google', quad9: 'Quad9' };
+
 const latin1 = (bytes: Uint8Array) => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('latin1');
-const b64 = (bytes: Uint8Array) => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
-const sha256 = (data: Uint8Array) => new Uint8Array(createHash('sha256').update(data).digest());
+const fromLatin1 = (text: string) => new Uint8Array(Buffer.from(text, 'latin1'));
 const plain = (data: Uint8Array) => new Uint8Array(data);
-function equal(a: Uint8Array, b: Uint8Array) {
-  return a.length === b.length && Buffer.compare(a, b) === 0;
+const lines = (records: readonly string[]) => fromLatin1(records.map(line => line + '\n').join(''));
+
+function bytesArg(value: Uint8Array, name: string): Uint8Array {
+  if (!(value instanceof Uint8Array)) throw new TypeError(`${name} must be a Uint8Array`);
+  return value;
 }
+
 function concat(...parts: Uint8Array[]) {
   return new Uint8Array(Buffer.concat(parts));
-}
-function bytesArg(value: Uint8Array, name: string): Uint8Array<ArrayBuffer> {
-  if (!(value instanceof Uint8Array)) throw new TypeError(`${name} must be a Uint8Array`);
-  return new Uint8Array(value);
 }
 
 // --- 1. Keys ---------------------------------------------------------------------------------------------------
 
-function checkPrivate(key: PrivateKey): KeyObject {
-  if (!key || key.type !== 'private' || key.asymmetricKeyType !== 'ed25519') throw new TypeError('Expected an Ed25519 private key');
-  return key;
-}
-
-function secret(passphrase: string | Uint8Array): Buffer {
-  const value = typeof passphrase === 'string' ? Buffer.from(passphrase, 'utf8') : Buffer.from(passphrase);
-  if (!value.length) throw new Error('Passphrase must be nonempty');
-  return value;
-}
-
-/** A new random Ed25519 private key. */
-export function generateKey(): PrivateKey {
-  return generateKeyPairSync('ed25519').privateKey;
-}
-
-/** Load a raw 32-byte seed, an unencrypted PKCS#8 PEM or an encrypted (PBES2) PKCS#8 PEM. */
-export function loadPrivateKey(data: Uint8Array | string, passphrase?: string | Uint8Array | null): PrivateKey {
-  const raw = typeof data === 'string' ? Buffer.from(data, 'latin1') : Buffer.from(data);
-  if (raw.length === 32 && !raw.subarray(0, 5).equals(Buffer.from('-----'))) {
-    return createPrivateKey({ key: Buffer.concat([PKCS8_SEED_PREFIX, raw]), format: 'der', type: 'pkcs8' });
+function algorithmArg(algorithm: string): Algorithm {
+  if (!ALGORITHMS.includes(algorithm as Algorithm)) {
+    throw new Error(`Unknown algorithm '${algorithm}'; expected one of ${ALGORITHMS.join(', ')}`);
   }
-  const encrypted = raw.includes('-----BEGIN ENCRYPTED PRIVATE KEY-----');
-  if (encrypted && passphrase == null) throw new Error('This private key is encrypted; a passphrase is required');
-  let key: KeyObject;
-  try {
-    key = createPrivateKey({ key: raw, format: 'pem', ...(encrypted ? { passphrase: secret(passphrase!) } : {}) });
-  } catch (error) {
-    throw new Error(`Cannot load private key (wrong passphrase or unsupported key file): ${(error as Error).message}`);
+  return algorithm as Algorithm;
+}
+
+function checkKey(key: PrivateKey): keyfile.PrivateKey {
+  if (!key || typeof key !== 'object' || !(key.seed instanceof Uint8Array) || key.seed.length !== 32 ||
+      !ALGORITHMS.includes(key.algorithm)) {
+    throw new TypeError('Expected an ML-DSA private key ({ algorithm, seed } from generateKey or loadPrivateKey)');
   }
-  if (key.asymmetricKeyType !== 'ed25519') throw new Error('Expected an Ed25519 private key');
-  return key;
+  return { algorithm: key.algorithm, seed: key.seed };
 }
 
-function der(block: BaseBlock): Uint8Array {
-  return new Uint8Array(block.toBER(false));
+function passphraseArg(passphrase: string | Uint8Array | null | undefined): string | undefined {
+  if (passphrase == null) return undefined;
+  if (typeof passphrase === 'string') return passphrase;
+  if (passphrase instanceof Uint8Array) {
+    try { return new TextDecoder('utf-8', { fatal: true }).decode(passphrase); } catch {
+      throw new TypeError('A passphrase given as bytes must be UTF-8');
+    }
+  }
+  throw new TypeError('passphrase must be a string or a Uint8Array');
 }
 
-/** PKCS#8 PEM; encrypted with PBES2 / PBKDF2-HMAC-SHA256 (600,000 iterations) / AES-256-CBC if a passphrase is given. */
-export function exportPrivateKey(key: PrivateKey, passphrase?: string | Uint8Array | null): string {
-  checkPrivate(key);
-  if (passphrase == null) return key.export({ type: 'pkcs8', format: 'pem' }) as string;
-  const salt = randomBytes(16), iv = randomBytes(16);
-  const aesKey = pbkdf2Sync(secret(passphrase), salt, PBKDF2_ITERATIONS, 32, 'sha256');
-  const cipher = createCipheriv('aes-256-cbc', aesKey, iv);
-  const plaintext = key.export({ type: 'pkcs8', format: 'der' });
-  const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()]);
-  const info = new Sequence({ value: [
-    new Sequence({ value: [
-      new ObjectIdentifier({ value: '1.2.840.113549.1.5.13' }), // PBES2
-      new Sequence({ value: [
-        new Sequence({ value: [
-          new ObjectIdentifier({ value: '1.2.840.113549.1.5.12' }), // PBKDF2
-          new Sequence({ value: [
-            new OctetString({ valueHex: salt }),
-            new Integer({ value: PBKDF2_ITERATIONS }),
-            new Sequence({ value: [new ObjectIdentifier({ value: '1.2.840.113549.2.9' }), new Null()] }), // HMAC-SHA256
-          ] }),
-        ] }),
-        new Sequence({ value: [new ObjectIdentifier({ value: '2.16.840.1.101.3.4.1.42' }), new OctetString({ valueHex: iv })] }),
-      ] }),
-    ] }),
-    new OctetString({ valueHex: encrypted }),
-  ] });
-  const body = b64(der(info)).replace(/.{1,64}/g, '$&\n');
-  return `-----BEGIN ENCRYPTED PRIVATE KEY-----\n${body}-----END ENCRYPTED PRIVATE KEY-----\n`;
+/** Raw public key bytes of a private key, or a raw public key validated by its length. */
+function rawPublicKey(key: PrivateKey | Uint8Array): Uint8Array {
+  if (key instanceof Uint8Array) {
+    keyAlgorithm(key);
+    return key;
+  }
+  return publicKey(key);
 }
 
-/** The raw 32-byte Ed25519 public key. */
+/** A new random private key (`mldsa87` by default). */
+export function generateKey(algorithm: Algorithm | string = DEFAULT_ALGORITHM): PrivateKey {
+  return keyfile.generateKey(algorithmArg(algorithm));
+}
+
+/** Load a PEM `PRIVATE KEY` (RFC 9881 seed or both form) or `ENCRYPTED PRIVATE KEY` (PBES2). */
+export async function loadPrivateKey(data: Uint8Array | string, passphrase?: string | Uint8Array | null): Promise<PrivateKey> {
+  const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : bytesArg(data, 'data');
+  return keyfile.loadPrivateKey(bytes, passphraseArg(passphrase));
+}
+
+/**
+ * Seed-only PKCS#8 PEM. With a passphrase: `ENCRYPTED PRIVATE KEY`, PBES2 / PBKDF2-HMAC-SHA256 (600,000 iterations)
+ * / AES-256-CBC. Without one the PEM is unencrypted.
+ */
+export async function exportPrivateKey(key: PrivateKey, passphrase?: string | Uint8Array | null): Promise<string> {
+  return keyfile.exportPrivateKey(checkKey(key), passphraseArg(passphrase));
+}
+
+/** `mldsa65` or `mldsa87` for a private key, or for a raw public key (from its length). */
+export function keyAlgorithm(key: PrivateKey | Uint8Array): Algorithm {
+  if (key instanceof Uint8Array) {
+    const algorithm = core.publicKeyAlgorithm(key);
+    if (!algorithm) throw new TypeError('Expected a raw ML-DSA-65 (1952-octet) or ML-DSA-87 (2592-octet) public key');
+    return algorithm;
+  }
+  return checkKey(key).algorithm;
+}
+
+/** The raw ML-DSA public key (1952 or 2592 octets). */
 export function publicKey(key: PrivateKey): Uint8Array {
-  const spki = createPublicKey(checkPrivate(key)).export({ type: 'spki', format: 'der' });
-  return new Uint8Array(spki.subarray(spki.length - 32));
+  return plain(keyfile.publicKeyOf(checkKey(key)));
 }
 
-/** `<selector>._sdpp.<domain>`, validated like core.owner. */
+/** `Base64(SHA-512(publicKey))`, the `ph` value of the key record (88 characters). */
+export function keyFingerprint(key: Uint8Array | PrivateKey): string {
+  return core.fingerprint(rawPublicKey(key));
+}
+
+/** `<selector>._sdpp.<domain>` (a FormatError for an invalid domain or selector). */
 export function dnsName(domain: string, selector: string): string {
   return core.owner(domain, selector);
 }
 
-function keyBytes(publicKeyBytes: Uint8Array) {
-  if (!(publicKeyBytes instanceof Uint8Array) || publicKeyBytes.length !== 32) throw new TypeError('Expected a 32-byte Ed25519 public key');
-  return publicKeyBytes;
+/** `v=SDPP1; a=<algorithm>; ph=<keyFingerprint>`. */
+export function dnsTxtRecord(key: Uint8Array | PrivateKey): string {
+  const raw = rawPublicKey(key);
+  return core.keyRecordLine(keyAlgorithm(raw), raw);
 }
 
-/** `v=SDPP1; k=ed25519; p=<Base64>`. */
-export function dnsTxtRecord(publicKeyBytes: Uint8Array): string {
-  return core.keyPrefix + b64(keyBytes(publicKeyBytes));
-}
-
-/** `v=SDPP1; k=ed25519; p=` (full revocation of a selector). */
-export function revocationTxtRecord(): string {
-  return core.keyPrefix;
+/** `v=SDPP1; a=<algorithm>; ph=` (an empty `ph` revokes the selector). */
+export function revocationTxtRecord(algorithm: Algorithm | string = DEFAULT_ALGORITHM): string {
+  return core.revocationLine(algorithmArg(algorithm));
 }
 
 /** `https://<domain>/.well-known/sdpp/<selector>.txt`. */
 export function httpsKeyUrl(domain: string, selector: string): string {
   core.owner(domain, selector);
-  return `https://${domain}/.well-known/sdpp/${selector}.txt`;
+  return core.httpsKeyUrl(domain, selector);
 }
 
-/** The body to serve at httpsKeyUrl: Base64 key + LF. */
-export function httpsKeyFile(publicKeyBytes: Uint8Array): string {
-  return b64(keyBytes(publicKeyBytes)) + '\n';
+/** The body to serve at httpsKeyUrl: the DNS line plus LF. */
+export function httpsKeyFile(key: Uint8Array | PrivateKey): string {
+  return dnsTxtRecord(key) + '\n';
+}
+
+/** `https://<domain>/.well-known/sdpp/<selector>.pub`. */
+export function publicKeyUrl(domain: string, selector: string): string {
+  core.owner(domain, selector);
+  return core.publicKeyUrl(domain, selector);
+}
+
+/** `Base64(publicKey)` plus LF: the optional discovery file at publicKeyUrl (verifiers never use it). */
+export function publicKeyFile(key: Uint8Array | PrivateKey): string {
+  return core.base64(rawPublicKey(key)) + '\n';
 }
 
 // --- 2. Signing ------------------------------------------------------------------------------------------------
 
 function when(time?: number | null): number {
   if (time == null) return Math.floor(Date.now() / 1000);
-  if (!Number.isSafeInteger(time)) throw new TypeError('time must be an integer number of Unix seconds');
+  if (!Number.isSafeInteger(time) || time < 0) throw new TypeError('time must be a nonnegative integer number of Unix seconds');
   return time;
 }
 
-function splitSidecar(sidecar: Uint8Array): string[] {
-  if (!sidecar.length || sidecar.length > core.MAX_SIDECAR || sidecar[sidecar.length - 1] !== LF) {
-    throw new core.FormatError('Invalid detached framing');
-  }
-  const lines = latin1(sidecar.subarray(0, -1)).split('\n');
-  if (lines.length > 32 || lines.some(line => !line.length || line.length > core.MAX_RECORD || /[^ -~]/.test(line))) {
-    throw new core.FormatError('Invalid detached framing');
-  }
-  return lines;
+/** One canonical record line (without LF) over `content` with binding F. */
+function signLine(content: Uint8Array, key: PrivateKey, domain: string, selector: string, binding: string,
+                  options: SignOptions): Promise<string> {
+  if (options.source != null && typeof options.source !== 'string') throw new TypeError('source must be a string');
+  return signRecord(content, checkKey(key), domain, selector, {
+    binding, source: options.source ?? undefined, time: when(options.time), deterministic: options.deterministic === true,
+  });
 }
 
-/** One canonical record line (without LF), byte-identical to python core.sign_line. */
-function signLine(digest: Uint8Array, key: PrivateKey, domain: string, selector: string, time: number,
-                  source: string | null | undefined, binding: string): string {
-  checkPrivate(key);
-  core.owner(domain, selector);
-  let url = '';
-  if (source != null) {
-    if (/[^\x00-\x7f]/.test(source)) throw new core.FormatError('Invalid HTTP(S) source URI');
-    const encoded = Buffer.from(source, 'latin1').toString('base64url');
-    core.checkSource(encoded);
-    url = `; u=${encoded}`;
-  }
-  const unsigned = `v=1; a=ed25519-sha256; d=${domain}; s=${selector}; p=${b64(publicKey(key))}; t=${time}${url}; bh=${b64(digest)}; b=`;
-  const line = unsigned + b64(nodeSign(null, core.signingMessage(unsigned, binding), key));
-  core.parse(line);
-  return line;
-}
-
-/** A detached sidecar (record + LF); `existingSidecar` lines are kept and the new record appended. */
-export function signDetached(content: Uint8Array, domain: string, selector: string, key: PrivateKey,
-                             options: SignDetachedOptions = {}): Uint8Array {
-  const lines = options.existingSidecar != null ? splitSidecar(bytesArg(options.existingSidecar, 'existingSidecar')) : [];
-  const line = signLine(sha256(bytesArg(content, 'content')), key, domain, selector, when(options.time), options.source, 'detached');
-  const sidecar = ascii.encode([...lines, line].join('\n') + '\n');
-  splitSidecar(sidecar);
+/** One record line + LF over SHA-512 of `content` (binding `detached`); `existingSidecar` lines are kept first. */
+export async function signDetached(content: Uint8Array, domain: string, selector: string, key: PrivateKey,
+                                   options: SignDetachedOptions = {}): Promise<Uint8Array> {
+  const existing = options.existingSidecar != null ? core.splitLines(bytesArg(options.existingSidecar, 'existingSidecar')) : [];
+  const line = await signLine(bytesArg(content, 'content'), key, domain, selector, 'detached', options);
+  const sidecar = lines([...existing, line]);
+  core.splitLines(sidecar);
   return sidecar;
 }
 
-/** The file with the record embedded (appended to any existing embedded payload). */
+/** A copy of the file with a new record embedded (appended to any existing embedded payload). */
 export async function signEmbedded(data: Uint8Array, domain: string, selector: string, key: PrivateKey,
                                    options: SignEmbeddedOptions = {}): Promise<Uint8Array> {
-  const input = bytesArg(data, 'data'), filename = options.filename ?? undefined;
-  const found = await embed.prepareForSigning(input, filename);
-  if (!found) throw new embed.UnsupportedContainer(`Embedding supports ${embed.SUPPORTED_FORMATS} files`);
-  const binding = embed.BINDINGS.find(b => b.name === found.binding)!;
-  const line = signLine(sha256(found.content), key, domain, selector, when(options.time), options.source, found.binding);
-  const payload = concat(found.payload ?? new Uint8Array(), ascii.encode(line + '\n'));
-  splitSidecar(payload);
-  const signed = binding.insert(found.content, payload);
-  const check = await embed.extract(signed, filename);
-  if (!check || !check.payload || !equal(check.content, found.content) || !equal(check.payload, payload)) {
-    throw new embed.EmbedError('Embedded signature did not round-trip');
-  }
-  return plain(signed);
+  const found = await embed.prepareForSigning(bytesArg(data, 'data'), options.filename ?? undefined);
+  if (!found) throw new embed.UnsupportedContainer(`Embedding supports ${SUPPORTED_FORMATS.join(', ')} files`);
+  const line = await signLine(found.content, key, domain, selector, found.binding, options);
+  const payload = lines([...(found.payload ? core.splitLines(found.payload) : []), line]);
+  core.splitLines(payload);
+  return plain(await embed.embedPayload(found.binding, found.content, payload));
 }
 
-/** Embed when possible (default), otherwise produce a detached sidecar. */
+/** Embed when possible (default); otherwise, or when the payload does not fit, a detached sidecar. */
 export async function signFile(data: Uint8Array, domain: string, selector: string, key: PrivateKey,
                                options: SignFileOptions = {}): Promise<SignResult> {
-  const time = when(options.time), input = bytesArg(data, 'data');
+  const input = bytesArg(data, 'data');
+  const signing = { ...options, time: when(options.time) };
   if (options.embed ?? true) {
     try {
-      const file = await signEmbedded(input, domain, selector, key, { ...options, time });
+      const file = await signEmbedded(input, domain, selector, key, signing);
       return { mode: 'embedded', format: detectFormat(input, options.filename), file, sidecar: null };
     } catch (error) {
       if (!(error instanceof core.FormatError)) throw error;
     }
   }
-  const sidecar = signDetached(input, domain, selector, key, { source: options.source, time });
-  return { mode: 'detached', format: null, file: input, sidecar };
+  const sidecar = await signDetached(input, domain, selector, key, { source: signing.source, time: signing.time,
+    deterministic: signing.deterministic });
+  return { mode: 'detached', format: null, file: plain(input), sidecar };
 }
 
-/** Records whose digest still matches the content; undefined if the payload is missing or any record is stale. */
-function currentRecords(payload: Uint8Array | null | undefined, digest: Uint8Array): string[] | undefined {
-  if (payload == null) return undefined;
+/** The payload's lines when every record parses and covers `digest`; otherwise none (stale records are dropped). */
+function currentRecords(payload: Uint8Array | null | undefined, digest: Uint8Array): string[] {
+  if (payload == null) return [];
   try {
-    const lines = splitSidecar(payload);
-    return lines.every(line => equal(core.parse(line).digest, digest)) ? lines : undefined;
+    const records = core.splitLines(payload);
+    return records.every(line => core.equalBytes(core.parse(line).digest, digest)) ? records : [];
   } catch (error) {
-    if (error instanceof Error) return undefined;
+    if (error instanceof core.FormatError || error instanceof core.Unsupported) return [];
     throw error;
   }
 }
 
-async function listFiles(folder: string): Promise<string[]> {
+async function folderFiles(folder: string): Promise<string[]> {
   const out: string[] = [];
-  for (const entry of await fs.readdir(folder, { withFileTypes: true })) {
-    const full = join(folder, entry.name);
-    if (entry.isDirectory()) out.push(...await listFiles(full));
-    else if (entry.isFile() || (entry.isSymbolicLink() && (await fs.stat(full).catch(() => undefined))?.isFile())) out.push(full);
-  }
-  return out;
+  const walk = async (dir: string) => {
+    for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+      if (entry.name.startsWith('.')) continue;
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) await walk(full);
+      else if (!entry.name.endsWith('.sdpp') &&
+               (entry.isFile() || (entry.isSymbolicLink() && (await fs.stat(full).catch(() => undefined))?.isFile()))) {
+        out.push(full);
+      }
+    }
+  };
+  await walk(folder);
+  const key = (path: string) => relative(folder, path).split(sep).map(part => process.platform === 'win32' ? part.toLowerCase() : part);
+  const order = (a: string[], b: string[]) => {
+    for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
+    return a.length - b.length;
+  };
+  return out.map(path => ({ path, key: key(path) })).sort((a, b) => order(a.key, b.key)).map(item => item.path);
 }
 
-const warn = (message: string) => process.stderr.write(`warning: ${message}\n`);
+async function readOptional(path: string): Promise<Uint8Array | null> {
+  try { return new Uint8Array(await fs.readFile(path)); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+}
 
-/** Sign every file in a folder that lacks a current signature (same as `sdpp sign-folder`); returns written paths. */
+/**
+ * Sign every file in `folder` (recursively) that lacks a current record from `domain`/`selector`; returns the written
+ * paths (the signed file when embedded in place, otherwise its `.sdpp` sidecar). Dot-paths and `.sdpp` files are
+ * skipped. A sidecar set or embedded set counts only when every record in it parses and covers the current content;
+ * otherwise it is replaced as a whole. Supported formats are embedded in place (unless `embed` is false) and a
+ * now-redundant sidecar is deleted; a file whose sidecar holds another signer's current record is co-signed in the
+ * sidecar instead, because embedding would change the file and invalidate that record.
+ */
 export async function signFolder(folder: string, domain: string, selector: string, key: PrivateKey,
                                  options: SignFolderOptions = {}): Promise<string[]> {
   if (!(await fs.stat(folder).catch(() => undefined))?.isDirectory()) throw new Error(`${folder} is not a folder`);
-  const embedFiles = options.embed ?? true;
+  core.owner(domain, selector);
+  checkKey(key);
+  const embedding = options.embed ?? true;
+  const warn = options.warn ?? ((message: string) => { process.stderr.write(`warning: ${message}\n`); });
+  const signing: SignOptions = { time: when(options.time), deterministic: options.deterministic };
   const mine = `; d=${domain}; s=${selector}; `;
-  const now = when();
   const written: string[] = [];
-  const files = (await listFiles(folder)).sort();
-  for (const path of files) {
-    if (path.endsWith('.sdpp') || relative(folder, path).split(sep).some(part => part.startsWith('.'))) continue;
+  for (const path of await folderFiles(folder)) {
     const data = new Uint8Array(await fs.readFile(path));
     const name = path.slice(path.lastIndexOf(sep) + 1);
     const sidecarPath = `${path}.sdpp`;
-    let found: Awaited<ReturnType<typeof embed.extract>>;
-    if (embedFiles) {
-      try { found = await embed.extract(data, name); } catch (error) {
-        if (!(error instanceof core.FormatError)) throw error;
-        warn(`${path}: ${error.message}; using a .sdpp sidecar instead`);
-      }
+    const existing = await readOptional(sidecarPath);
+    const detached = currentRecords(existing, await core.digest(data));
+    // Why a file that could carry an embedded signature gets a sidecar instead.
+    let fallback: string | undefined;
+    let found: embed.Extracted | undefined;
+    try {
+      found = await (embedding ? embed.prepareForSigning(data, name) : embed.extract(data, name));
+    } catch (error) {
+      if (!(error instanceof core.FormatError)) throw error;
+      fallback = error.message;
     }
-    if (found) {
-      const digest = sha256(found.content);
-      const lines = currentRecords(found.payload, digest) ?? [];
-      if (lines.some(line => line.includes(mine))) continue;
-      const binding = embed.BINDINGS.find(b => b.name === found.binding)!;
-      const line = signLine(digest, key, domain, selector, now, undefined, found.binding);
-      let signed: Uint8Array | undefined, check: Awaited<ReturnType<typeof embed.extract>>;
+    const embedded = found ? currentRecords(found.payload, await core.digest(found.content)) : [];
+    if (embedded.some(line => line.includes(mine))) continue;
+    if (embedding && found && detached.some(line => !line.includes(mine))) {
+      found = undefined;
+      fallback = `${name}.sdpp holds other signers' signatures, which embedding would invalidate by changing the file`;
+    }
+    if (embedding && found) {
+      let signed: Uint8Array | undefined;
       try {
-        signed = binding.insert(found.content, ascii.encode([...lines, line].join('\n') + '\n'));
-        check = await embed.extract(signed, name);
+        const payload = lines([...embedded, await signLine(found.content, key, domain, selector, found.binding, signing)]);
+        core.splitLines(payload);
+        signed = await embed.embedPayload(found.binding, found.content, payload);
       } catch (error) {
         if (!(error instanceof core.FormatError)) throw error;
-        warn(`${path}: ${error.message}; using a .sdpp sidecar instead`);
-        signed = undefined;
+        fallback = error.message;
       }
       if (signed) {
-        if (!check || !equal(check.content, found.content)) throw new Error(`${path}: embedded signature did not round-trip`);
         await fs.writeFile(path, signed);
-        if (existsSync(sidecarPath)) {
-          const prior = currentRecords(new Uint8Array(await fs.readFile(sidecarPath)), digest);
-          if (!prior || prior.every(record => record.includes(mine))) await fs.unlink(sidecarPath);
-          else warn(`${sidecarPath} has other domains' signatures; keeping it alongside embedded ${path}`);
-        }
+        if (existing !== null) await fs.unlink(sidecarPath);
         written.push(path);
         continue;
       }
     }
-    const digest = sha256(data);
-    const existing = existsSync(sidecarPath) ? new Uint8Array(await fs.readFile(sidecarPath)) : undefined;
-    const lines = currentRecords(existing, digest) ?? [];
-    if (lines.some(line => line.includes(mine))) continue;
-    const record = signLine(digest, key, domain, selector, now, undefined, 'detached');
-    await fs.writeFile(sidecarPath, [...lines, record].join('\n') + '\n', 'latin1');
+    if (detached.some(line => line.includes(mine))) continue;
+    if (embedding && fallback !== undefined) warn(`${path}: ${fallback}; signing in ${name}.sdpp instead`);
+    const out = lines([...detached, await signLine(data, key, domain, selector, 'detached', signing)]);
+    try { core.splitLines(out); } catch (error) {
+      if (error instanceof core.FormatError) throw new core.FormatError(`${sidecarPath}: ${error.message}`);
+      throw error;
+    }
+    await fs.writeFile(sidecarPath, out);
     written.push(sidecarPath);
   }
   return written;
@@ -400,49 +464,37 @@ export function detectFormat(data: Uint8Array, filename?: string | null): string
   return embed.detect(bytesArg(data, 'data'), filename ?? undefined)?.name ?? null;
 }
 
-/** C and the embedded payload, or null if the file is not a supported container. */
+/** `C` and the embedded payload, or null when the file is not a supported container. */
 export async function extractEmbedded(data: Uint8Array, filename?: string | null): Promise<Extracted | null> {
   const found = await embed.extract(bytesArg(data, 'data'), filename ?? undefined);
   return found ? { format: found.binding, content: plain(found.content), payload: found.payload ? plain(found.payload) : null } : null;
 }
 
-/** The exact signed bytes C (the file without its SDPP block). */
+/** `C`, the exact signed bytes (an error if no embedded signature is present). */
 export async function stripEmbedded(data: Uint8Array, filename?: string | null): Promise<Uint8Array> {
   const found = await embed.extract(bytesArg(data, 'data'), filename ?? undefined);
   if (!found?.payload) throw new core.FormatError('No embedded SDPP signature found');
   return plain(found.content);
 }
 
-function parseLine(line: string): ReturnType<typeof core.parse> {
-  try { return core.parse(line); } catch (error) {
-    if (error instanceof Error && !(error instanceof core.FormatError) && error.message === 'Unsupported SDPP version') {
-      throw new Unsupported(error.message);
-    }
-    throw error;
-  }
-}
-
-/** Parse one record line with the strict SDPP grammar. */
+/** Parse one record line with the strict version 1 grammar and limits (`Unsupported` for a future version or algorithm). */
 export function parseRecord(line: string | Uint8Array): SdppRecord {
-  const text = typeof line === 'string' ? line : latin1(line);
-  const record = parseLine(text);
-  const u = /; u=([A-Za-z0-9_-]+); bh=/.exec(record.unsigned);
+  const record = core.parse(typeof line === 'string' ? line : latin1(bytesArg(line, 'line')));
   return {
-    domain: record.domain, selector: record.selector, publicKey: plain(record.publicKey), time: record.timestamp,
-    digest: plain(record.digest), signature: plain(record.signature),
-    source: u ? Buffer.from(u[1], 'base64url').toString('latin1') : null,
+    algorithm: record.algorithm, domain: record.domain, selector: record.selector, publicKey: plain(record.publicKey),
+    time: record.time, digest: plain(record.digest), signature: plain(record.signature), source: record.source,
     timestampTokens: [...record.tokens], unsigned: record.unsigned,
   };
 }
 
 /** The record lines of a detached sidecar (strict framing). */
 export function parseSidecar(data: Uint8Array): string[] {
-  return splitSidecar(bytesArg(data, 'data'));
+  return core.splitLines(bytesArg(data, 'data'));
 }
 
 // --- 4. Verifying ----------------------------------------------------------------------------------------------
 
-/** (binding, C, payload) as `sdpp verify` selects them; payload undefined means unsigned. */
+/** (binding, C, payload) as verify selects them; payload undefined means unsigned. */
 async function signedTarget(data: Uint8Array, sidecar: Uint8Array | null | undefined, filename: string | null | undefined):
     Promise<[string, Uint8Array, Uint8Array | undefined]> {
   if (sidecar != null) return ['detached', data, bytesArg(sidecar, 'sidecar')];
@@ -451,30 +503,43 @@ async function signedTarget(data: Uint8Array, sidecar: Uint8Array | null | undef
   return ['detached', data, undefined];
 }
 
-/** Check digests and strict Ed25519 signatures without any network access (no domain authorization). */
+/**
+ * Check digests and ML-DSA signatures with the enclosed keys, without network access (no domain authorization).
+ * An unsigned file gives an empty list; malformed framing throws a FormatError.
+ */
 export async function verifyOffline(data: Uint8Array, options: FileOptions = {}): Promise<OfflineResult[]> {
   const [binding, content, payload] = await signedTarget(bytesArg(data, 'data'), options.sidecar, options.filename);
   if (!payload) return [];
-  const digest = sha256(content);
-  return splitSidecar(payload).map((line): OfflineResult => {
-    let record;
-    try { record = parseLine(line); } catch (error) {
-      if (!(error instanceof core.FormatError || error instanceof Unsupported)) throw error;
-      return { domain: null, selector: null, time: null, valid: false, reason: error.message };
+  const records = core.splitLines(payload);
+  const digest = await core.digest(content);
+  return records.map((line): OfflineResult => {
+    let record: core.SdppRecord;
+    try { record = core.parse(line); } catch (error) {
+      if (error instanceof core.Unsupported) {
+        const f = error.fields;
+        return { domain: f?.domain ?? null, selector: f?.selector ?? null, time: f?.time ?? null, algorithm: f?.algorithm ?? null,
+          valid: false, reason: error.message };
+      }
+      if (!(error instanceof core.FormatError)) throw error;
+      return { domain: null, selector: null, time: null, algorithm: null, valid: false, reason: error.message };
     }
-    const meta = { domain: record.domain, selector: record.selector, time: record.timestamp };
-    if (!equal(record.digest, digest)) return { ...meta, valid: false, reason: 'Content digest mismatch' };
-    if (!core.strictVerify(record.publicKey, record.signature, core.signingMessage(record.unsigned, binding))) {
-      return { ...meta, valid: false, reason: 'Signature does not match the enclosed key' };
-    }
-    return { ...meta, valid: true, reason: 'Signature verifies with the enclosed key' };
+    const meta = { domain: record.domain, selector: record.selector, time: record.time, algorithm: record.algorithm };
+    if (!core.equalBytes(record.digest, digest)) return { ...meta, valid: false, reason: 'Content digest mismatch' };
+    if (!core.verifySignature(record, binding)) return { ...meta, valid: false, reason: 'Signature does not match the enclosed key' };
+    return { ...meta, valid: true, reason: `Signature verifies with the enclosed ${record.algorithm} key` };
   });
 }
 
-function resolverName(name: string | undefined): ResolverName {
-  const value = name ?? 'cloudflare';
+function resolverName(name: string | null | undefined): ResolverName {
+  const value = name || 'cloudflare';
   if (!Object.hasOwn(RESOLVERS, value)) throw new Error(`Unknown resolver '${value}'; expected one of ${Object.keys(RESOLVERS).join(', ')}`);
   return value as ResolverName;
+}
+
+function policy(algorithms: readonly string[] | null | undefined): readonly string[] | undefined {
+  if (algorithms == null || !algorithms.length) return undefined;
+  if (typeof algorithms === 'string' || !Array.isArray(algorithms)) throw new TypeError('algorithms must be an array of algorithm names');
+  return [...new Set(algorithms.map(name => algorithmArg(name)))];
 }
 
 /** Parsed TSA trust anchors (from loadTsaRoots). */
@@ -485,59 +550,77 @@ export class TsaRoots {
   readonly count: number;
   readonly #validate: core.TimestampValidator;
   constructor(pem: string | Uint8Array) {
-    const text = typeof pem === 'string' ? pem : latin1(pem);
+    const text = typeof pem === 'string' ? pem : latin1(bytesArg(pem, 'pem'));
     this.#validate = timestampValidator(text);
     this.pem = text;
     this.count = text.match(/-----BEGIN CERTIFICATE-----/g)?.length ?? 0;
   }
-  /** @internal */
-  validate(token: Uint8Array, signature: Uint8Array): Promise<{ trusted_time: number; authority: string }> {
-    return this.#validate(token, signature);
+  /** @internal Validates one token whose imprint must be SHA-512(target). */
+  validate(token: Uint8Array, target: Uint8Array): Promise<{ time: number; exactTime: number; authority: string; notAfter: number }> {
+    return this.#validate(token, target);
   }
 }
 
 function roots(input: TsaRootsInput): TsaRoots {
   if (input instanceof TsaRoots) return input;
+  if (input == null) throw new TypeError('No TSA trust anchors supplied');
   return loadTsaRoots(input === 'public' ? PUBLIC_TSA_ROOTS_PEM : input);
 }
 
-function evidence(value: core.Result['time_evidence']): TimeEvidence | null {
-  if (!value) return null;
-  const proof = value.status === 'trusted' ? value : undefined;
-  return { status: value.status, tokens: value.tokens, trustedTime: proof?.trusted_time ?? null, authority: proof?.authority ?? null };
+function evidence(value: core.TimeEvidence | null): TimeEvidence | null {
+  return value && { ...value, warnings: [...value.warnings] };
 }
 
-/** The full SDPP verification procedure, like `sdpp verify`. */
-export async function verify(data: Uint8Array, options: VerifyOptions = {}): Promise<Report> {
-  const provider = resolverName(options.resolver);
-  const anchors = options.tsaRoots != null ? roots(options.tsaRoots) : undefined;
-  const validate: core.TimestampValidator | undefined = anchors && ((token, signature) => anchors.validate(token, signature));
-  const lookupTxt = options.lookupTxt, fetchKey = options.fetchHttpsKey;
-  const resolve: core.Resolver = lookupTxt ? async name => lookupTxt(name) : liveResolver(PROVIDERS[provider] as keyof typeof endpoints);
-  const confirm: core.Confirm = fetchKey ? async (domain, selector) => fetchKey(domain, selector) : fetchHttpsKey;
-  const input = bytesArg(data, 'data');
-  let binding = 'detached', report: core.Report;
-  try {
-    const [name, content, payload] = await signedTarget(input, options.sidecar, options.filename);
-    binding = name;
-    report = await core.verify(content, payload, resolve, confirm, validate, binding);
-  } catch (error) {
-    if (!(error instanceof core.FormatError)) throw error;
-    const status: Status = error instanceof embed.UnsupportedProfile ? 'Unable to verify' : 'Invalid';
-    report = { records: [{ status, reason: error.message }], key_lookups: 0, https_lookups: 0 };
-  }
-  const records = report.records.map((r): Result => ({
-    status: r.status, reason: r.reason, domain: r.domain ?? null, selector: r.selector ?? null, time: r.timestamp ?? null,
-    timeEvidence: evidence(r.time_evidence),
+function report(value: core.Report): Report {
+  const records = value.records.map((r): Result => ({
+    status: r.status, reason: r.reason, domain: r.domain, selector: r.selector, algorithm: r.algorithm, time: r.time,
+    timeEvidence: evidence(r.timeEvidence),
   }));
-  return { binding, records, keyLookups: report.key_lookups, httpsLookups: report.https_lookups };
+  return { binding: value.binding, records, keyLookups: value.keyLookups, httpsLookups: value.httpsLookups };
 }
 
-/** DNS-over-HTTPS TXT lookup at dnsName(domain, selector) with DNSSEC state. */
+/** The draft's full verification procedure: `sidecar` if given, otherwise the embedded signature, otherwise `Unsigned`. */
+export async function verify(data: Uint8Array, options: VerifyOptions = {}): Promise<Report> {
+  const input = bytesArg(data, 'data');
+  const provider = resolverName(options.resolver);
+  const accepted = policy(options.algorithms);
+  const anchors = options.tsaRoots != null ? roots(options.tsaRoots) : undefined;
+  const lookupTxt = options.lookupTxt, fetchKey = options.fetchHttpsKey;
+  const resolve: core.Resolver = lookupTxt
+    ? async name => { const answer = await lookupTxt(name); return { txt: [...answer.txt], state: answer.state }; }
+    : liveResolver(PROVIDERS[provider]);
+  const confirm: core.Confirm = fetchKey
+    ? async (domain, selector) => {
+      const body = await fetchKey(domain, selector);
+      return typeof body === 'string' ? new TextEncoder().encode(body) : bytesArg(body, 'body');
+    }
+    : fetchHttpsKey;
+  return report(await verifyInput(input, {
+    sidecar: options.sidecar != null ? bytesArg(options.sidecar, 'sidecar') : undefined, filename: options.filename ?? undefined,
+    resolve, confirm, algorithms: accepted,
+    validateTimestamp: anchors && ((token, target) => anchors.validate(token, target)),
+  }));
+}
+
+/** DNS-over-HTTPS (RFC 8484, DO bit) TXT lookup at dnsName(domain, selector) with its DNSSEC state. */
 export async function lookupKey(domain: string, selector: string, options: { resolver?: ResolverName } = {}): Promise<Answer> {
   const provider = resolverName(options.resolver);
-  const answer = await liveResolver(PROVIDERS[provider] as keyof typeof endpoints)(core.owner(domain, selector));
+  const answer = await liveResolver(PROVIDERS[provider])(core.owner(domain, selector));
   return { txt: [...answer.txt], state: answer.state };
+}
+
+/**
+ * Whether a redirect from httpsKeyUrl(domain, selector) may be followed: status 301, 302, 307 or 308 to the same path
+ * on the alternate host (`www.<domain>`, or `<domain>` without its leading `www.`), default port, no userinfo, query or
+ * fragment. A relative Location is resolved against the request URL first.
+ */
+export function redirectAllowed(domain: string, selector: string, status: number, location: string): boolean {
+  return core.redirectAllowed(domain, selector, status, location);
+}
+
+/** True when the report has at least one record and every record is Verified (DNSSEC or DNS + HTTPS). */
+export function isVerified(value: Report): boolean {
+  return value.records.length > 0 && value.records.every(r => r.status === VERIFIED_DNSSEC || r.status === VERIFIED_DNS_HTTPS);
 }
 
 const nonPublic = new BlockList();
@@ -558,35 +641,50 @@ function isPublicAddress(address: string): boolean {
   return family === 6 && globalUnicast6.check(address, 'ipv6') && !nonPublic.check(address, 'ipv6');
 }
 
-function httpsGet(domain: string, address: string, family: number, path: string, timeout: number): Promise<Uint8Array> {
+interface HttpsReply { status: number; location?: string; body?: Uint8Array }
+
+/** One GET pinned to a checked address; the body is read only for HTTP 200 (text/plain, identity, ≤ 256 octets). */
+function httpsGet(host: string, address: string, family: number, path: string, timeout: number): Promise<HttpsReply> {
   return new Promise((resolve, reject) => {
     const req = httpsRequest({
-      host: domain, servername: domain, path, method: 'GET', agent: false, timeout,
+      host, servername: host, path, method: 'GET', agent: false,
       headers: { Accept: 'text/plain', 'Accept-Encoding': 'identity' },
-      // Pin the connection to the address checked above; TLS still authenticates the signing domain.
+      // Pin the connection to the address checked by publicGet; TLS still authenticates the host name.
       lookup: ((_host: string, opts: { all?: boolean }, callback: (...args: unknown[]) => void) => {
         if (opts?.all) callback(null, [{ address, family }]);
         else callback(null, address, family);
       }) as never,
     }, res => {
-      const type = (res.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
-      const encoding = res.headers['content-encoding'] ?? 'identity';
-      if (res.statusCode !== 200 || type !== 'text/plain' || encoding !== 'identity') {
+      const status = res.statusCode ?? 0;
+      if (status !== 200) {
+        const location = res.headers.location;
         res.destroy();
-        reject(new core.DiscoveryError(`Unexpected response (HTTP ${res.statusCode}; expected text/plain)`));
+        resolve({ status, location: typeof location === 'string' ? location : undefined });
+        return;
+      }
+      const type = (res.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+      const encoding = (res.headers['content-encoding'] ?? 'identity').trim().toLowerCase();
+      if (type !== 'text/plain' || encoding !== 'identity') {
+        res.destroy();
+        reject(new core.DiscoveryError(`Publisher HTTPS response is not identity-encoded text/plain (${type || 'no media type'})`));
         return;
       }
       const chunks: Buffer[] = [];
       let size = 0;
       res.on('data', (chunk: Buffer) => {
         size += chunk.length;
-        if (size > 46) { res.destroy(); reject(new core.DiscoveryError('Response exceeds size or time limit')); return; }
+        if (size > core.MAX_HTTPS_LINE) {
+          res.destroy();
+          reject(new core.DiscoveryError(`Publisher HTTPS response exceeds ${core.MAX_HTTPS_LINE} octets`));
+          return;
+        }
         chunks.push(chunk);
       });
-      res.on('end', () => resolve(new Uint8Array(Buffer.concat(chunks))));
+      res.on('end', () => resolve({ status, body: new Uint8Array(Buffer.concat(chunks)) }));
       res.on('error', reject);
     });
-    req.on('timeout', () => req.destroy(Object.assign(new Error('Publisher HTTPS deadline exceeded'), { code: 'ETIMEDOUT' })));
+    const timer = setTimeout(() => req.destroy(Object.assign(new Error('Publisher HTTPS deadline exceeded'), { code: 'ETIMEDOUT' })), timeout);
+    req.on('close', () => clearTimeout(timer));
     req.on('error', reject);
     req.end();
   });
@@ -594,98 +692,122 @@ function httpsGet(domain: string, address: string, family: number, path: string,
 
 const connectErrors = new Set(['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH', 'EADDRNOTAVAIL']);
 
-/** The 32-byte key served at httpsKeyUrl (no redirects, size-bounded, public destinations only). */
+/** GET https://<host><path> on port 443, only when every address of the host is public. */
+async function publicGet(host: string, path: string, deadline: number): Promise<HttpsReply> {
+  if (/(?:^|\.)(?:localhost|local|internal|home\.arpa)$/.test(host)) {
+    throw new core.DiscoveryError('Publisher HTTPS requires a public DNS hostname');
+  }
+  const found = await dnsPromises.lookup(`${host}.`, { all: true, verbatim: true });
+  if (!found.length || found.some(a => !isPublicAddress(a.address))) {
+    throw new core.DiscoveryError('Publisher HTTPS destination is not public');
+  }
+  const addresses = [...new Map(found.map(a => [a.address, a])).values()];
+  for (const [i, { address, family }] of addresses.entries()) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    try {
+      return await httpsGet(host, address, family, path, Math.min(remaining, 4000));
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+      if (!(code && connectErrors.has(code)) || i === addresses.length - 1) throw error;
+    }
+  }
+  throw new core.DiscoveryError('Publisher HTTPS deadline exceeded');
+}
+
+/**
+ * GET httpsKeyUrl(domain, selector): HTTPS only, no credentials, query or referrer, ≤ 256 octets, HTTP 200 and
+ * `text/plain`, public destinations only, at most one redirect allowed by redirectAllowed. Returns the body.
+ */
 export async function fetchHttpsKey(domain: string, selector: string): Promise<Uint8Array> {
   core.owner(domain, selector);
-  if (/(?:^|\.)(?:localhost|local|internal|home\.arpa)$/.test(domain)) {
-    throw new core.DiscoveryError('Publisher key requires a public DNS hostname');
-  }
-  const deadline = Date.now() + 6000;
+  const deadline = Date.now() + HTTPS_DEADLINE_MS;
+  const path = `/.well-known/sdpp/${selector}.txt`;
+  const redirect = (status: number) => [301, 302, 303, 307, 308].includes(status) || (status >= 300 && status < 400);
   try {
-    const found = await dnsPromises.lookup(`${domain}.`, { all: true, verbatim: true });
-    if (!found.length || found.some(a => !isPublicAddress(a.address))) {
-      throw new core.DiscoveryError('Publisher HTTPS destination is not public');
-    }
-    const addresses = [...new Map(found.map(a => [a.address, a])).values()];
-    for (const [i, { address, family }] of addresses.entries()) {
-      const remaining = deadline - Date.now();
-      if (remaining <= 0) throw new core.DiscoveryError('Publisher HTTPS deadline exceeded');
-      try {
-        const body = await httpsGet(domain, address, family, `/.well-known/sdpp/${selector}.txt`, Math.min(remaining, 3000));
-        return plain(core.keyFromHttps(body));
-      } catch (error) {
-        const code = (error as { code?: string }).code;
-        if (!(code && connectErrors.has(code)) || i === addresses.length - 1) throw error;
+    let reply = await publicGet(domain, path, deadline);
+    if (!reply.body) {
+      if (!redirect(reply.status)) throw new core.DiscoveryError(`Publisher HTTPS returned HTTP ${reply.status}`);
+      if (!core.redirectAllowed(domain, selector, reply.status, reply.location ?? '')) {
+        throw new core.DiscoveryError(`Publisher HTTPS redirect is not allowed (HTTP ${reply.status})`);
+      }
+      reply = await publicGet(core.alternateHost(domain)!, path, deadline);
+      if (!reply.body) {
+        throw new core.DiscoveryError(redirect(reply.status) ? 'Publisher HTTPS redirected more than once'
+          : `Publisher HTTPS returned HTTP ${reply.status}`);
       }
     }
-    throw new core.DiscoveryError('Publisher HTTPS could not connect');
+    return reply.body;
   } catch (error) {
     if (error instanceof core.DiscoveryError) throw error;
-    throw new core.DiscoveryError(`Publisher HTTPS key unavailable or invalid: ${(error as Error).message}`);
+    throw new core.DiscoveryError(`Publisher HTTPS key line unavailable: ${(error as Error).message}`);
   }
-}
-
-/** True when every record (at least one) is Verified (DNSSEC) or Verified (DNS + HTTPS). */
-export function isVerified(report: Report): boolean {
-  return report.records.length > 0 && report.records.every(r => r.status === VERIFIED_DNSSEC || r.status === VERIFIED_DNS_HTTPS);
-}
-
-/** SDPP's strict Ed25519 check (canonical, non-small-order A and R; S < L) of a raw message (extension). */
-export function strictVerify(publicKeyBytes: Uint8Array, signature: Uint8Array, message: Uint8Array): boolean {
-  return core.strictVerify(bytesArg(publicKeyBytes, 'publicKey'), bytesArg(signature, 'signature'), bytesArg(message, 'message'));
 }
 
 // --- 5. RFC 3161 timestamps ------------------------------------------------------------------------------------
 
-function selectRecord(spec: number | string, count: number): number {
-  if (spec === 'last') return count - 1;
-  const n = typeof spec === 'number' ? spec : /^[0-9]+$/.test(spec) ? Number(spec) : NaN;
+function selectRecord(spec: number | string | undefined, count: number): number {
+  const value = spec ?? 1;
+  if (value === 'last') return count - 1;
+  const n = typeof value === 'number' ? value : /^\s*[0-9]+\s*$/.test(value) ? Number(value) : NaN;
   if (!Number.isInteger(n)) throw new Error("record must be a positive integer or 'last'");
   if (n < 1 || n > count) throw new Error('record must identify a line in the supplied signature (starting at 1)');
   return n - 1;
 }
 
-interface Target { lines: string[]; index: number; record: ReturnType<typeof core.parse>; embedded?: embed.Extracted }
+interface Target { lines: string[]; index: number; record: core.SdppRecord; embedded?: embed.Extracted }
 
-/** Lines, selected index and parsed record of a sidecar or embedded-signature file, checking its signature. */
+/** Lines, selected index and parsed record of a sidecar or embedded-signature file, after checking that record. */
 async function timestampTarget(target: Uint8Array, options: TimestampTargetOptions): Promise<Target> {
   const filename = options.filename ?? undefined;
-  let lines: string[], binding = 'detached', embedded: embed.Extracted | undefined;
+  let records: string[], binding = 'detached', embedded: embed.Extracted | undefined;
   if (!(filename ?? '').toLowerCase().endsWith('.sdpp') && embed.detect(target, filename)) {
     const found = await embed.extract(target, filename);
-    if (!found?.payload) throw new Error('No embedded SDPP signature found');
-    lines = splitSidecar(found.payload);
+    if (!found?.payload) throw new core.FormatError('No embedded SDPP signature found');
+    records = core.splitLines(found.payload);
     binding = found.binding;
     embedded = found;
   } else {
-    lines = splitSidecar(target);
+    records = core.splitLines(target);
   }
-  const index = selectRecord(options.record ?? 1, lines.length);
-  const record = parseLine(lines[index]);
-  if (embedded && !equal(record.digest, sha256(embedded.content))) {
+  const index = selectRecord(options.record, records.length);
+  const record = core.parse(records[index]);
+  if (embedded && !core.equalBytes(record.digest, await core.digest(embedded.content))) {
     throw new Error('Selected record digest does not match embedded file content');
   }
-  if (!core.strictVerify(record.publicKey, record.signature, core.signingMessage(record.unsigned, binding))) {
-    throw new Error('Selected record has an invalid signature');
-  }
-  return { lines, index, record, embedded };
+  if (!core.verifySignature(record, binding)) throw new Error('Selected record has an invalid signature');
+  if (record.tokens.length >= core.MAX_TIMESTAMPS) throw new Error(`Selected record already has ${core.MAX_TIMESTAMPS} timestamps`);
+  return { lines: records, index, record, embedded };
 }
 
-/** A DER RFC 3161 TimeStampReq over the selected record's 64 signature bytes. */
-export async function timestampRequest(target: Uint8Array, options: TimestampTargetOptions = {}): Promise<Uint8Array> {
+/** The bytes a new token covers: the decoded signature, or for a renewal the record's last decoded `tst`. */
+function covered(record: core.SdppRecord, renew: boolean): Uint8Array {
+  if (!renew) return record.signature;
+  const last = record.tokens.at(-1);
+  if (last === undefined) throw new Error('Selected record has no timestamp to renew');
+  try { return core.from64(last); } catch {
+    throw new Error("Selected record's last timestamp is not canonical Base64");
+  }
+}
+
+/**
+ * A DER TimeStampReq (v1, SHA-512 imprint, 128-bit random nonce, certReq) over the selected record's decoded
+ * signature, or with `renew` over its last decoded `tst`.
+ */
+export async function timestampRequest(target: Uint8Array, options: TimestampRequestOptions = {}): Promise<Uint8Array> {
   const { record } = await timestampTarget(bytesArg(target, 'target'), options);
-  const nonce = randomBytes(16);
+  const nonce = crypto.getRandomValues(new Uint8Array(16));
   if (nonce[0] === 0) nonce[0] = 1;
   const request = new Sequence({ value: [
     new Integer({ value: 1 }),
     new Sequence({ value: [
-      new Sequence({ value: [new ObjectIdentifier({ value: SHA256_OID })] }),
-      new OctetString({ valueHex: sha256(record.signature) }),
+      new Sequence({ value: [new ObjectIdentifier({ value: SHA512_OID })] }),
+      new OctetString({ valueHex: core.sha512(covered(record, options.renew === true)) }),
     ] }),
     new Integer({ valueHex: nonce[0] & 0x80 ? concat(Uint8Array.of(0), nonce) : nonce }),
     new Asn1Boolean({ value: true }),
   ] });
-  return der(request);
+  return new Uint8Array(request.toBER(false));
 }
 
 async function readLimited(res: Response, limit: number): Promise<Uint8Array> {
@@ -694,22 +816,38 @@ async function readLimited(res: Response, limit: number): Promise<Uint8Array> {
   let size = 0;
   for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
     size += chunk.length;
-    if (size > limit) throw new core.EvidenceError(`TSA response exceeds ${limit} bytes`);
+    if (size > limit) throw new core.EvidenceError(`TSA response exceeds ${limit} octets`);
     chunks.push(chunk);
   }
   return concat(...chunks);
 }
 
-/** POST a TimeStampReq to a TSA and return its TimeStampResp bytes (`timeout` in seconds, default 30). */
+/** POST a TimeStampReq to an HTTP(S) TSA (no redirects) and return its TimeStampResp (≤ 131,072 octets; `timeout` in seconds). */
 export async function fetchTimestamp(url: string, request: Uint8Array, options: { timeout?: number } = {}): Promise<Uint8Array> {
-  if (!/^https?:\/\//.test(url)) throw new Error('Expected an HTTP(S) TSA URL');
-  const res = await fetch(url, {
-    method: 'POST', body: bytesArg(request, 'request'), redirect: 'manual',
-    headers: { 'Content-Type': 'application/timestamp-query', Accept: 'application/timestamp-reply' },
-    signal: AbortSignal.timeout((options.timeout ?? 30) * 1000),
-  });
-  if (res.status !== 200) throw new core.EvidenceError(`TSA returned HTTP ${res.status}`);
-  return readLimited(res, core.MAX_RECORD);
+  let host: string;
+  try {
+    const parsed = new URL(url);
+    if (!/^https?:$/.test(parsed.protocol) || !parsed.hostname) throw new Error();
+    host = parsed.hostname;
+  } catch {
+    throw new TypeError('Expected an HTTP(S) TSA URL');
+  }
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: 'POST', body: plain(bytesArg(request, 'request')), redirect: 'manual',
+      headers: { 'Content-Type': 'application/timestamp-query', Accept: 'application/timestamp-reply' },
+      signal: AbortSignal.timeout((options.timeout ?? 30) * 1000),
+    });
+  } catch (error) {
+    const cause = (error as { cause?: { message?: string } }).cause?.message ?? (error as Error).message;
+    throw new core.EvidenceError(`TSA request to ${host} failed: ${cause}`);
+  }
+  if (res.status !== 200) {
+    await res.body?.cancel();
+    throw new core.EvidenceError(`TSA returned HTTP ${res.status}`);
+  }
+  return readLimited(res, core.MAX_LINE);
 }
 
 function strictSchema(bytes: Uint8Array) {
@@ -722,30 +860,46 @@ function intBytes(value: Integer | undefined) {
   return value ? new Uint8Array(value.valueBlock.valueHexView) : undefined;
 }
 
-/** The exact TimeStampToken bytes of a granted response that matches the request and the selected signature. */
-function responseToken(response: Uint8Array, query: Uint8Array, signature: Uint8Array): Uint8Array {
+/** A version 1 TimeStampReq with a SHA-512 imprint, a nonce and certReq (anything else is an EvidenceError). */
+function parseRequest(query: Uint8Array): TimeStampReq {
+  let req: TimeStampReq;
+  try { req = new TimeStampReq({ schema: strictSchema(query) }); } catch (error) {
+    throw new core.EvidenceError(`Invalid timestamp request: ${(error as Error).message}`);
+  }
+  if (req.version !== 1 || req.certReq !== true || !req.nonce || req.messageImprint.hashAlgorithm.algorithmId !== SHA512_OID ||
+      req.messageImprint.hashedMessage.valueBlock.valueHexView.length !== 64) {
+    throw new core.EvidenceError('Expected a version 1 TimeStampReq with a SHA-512 imprint, a nonce and certReq');
+  }
+  return req;
+}
+
+/** The exact TimeStampToken bytes of a granted response that answers `query` for `target`. */
+function responseToken(response: Uint8Array, query: Uint8Array, target: Uint8Array): Uint8Array {
+  const req = parseRequest(query);
   try {
-    const req = new TimeStampReq({ schema: strictSchema(query) });
     const respSchema = strictSchema(response);
     const resp = new TimeStampResp({ schema: respSchema });
     if (resp.status.status !== 0 && resp.status.status !== 1) {
       throw new core.EvidenceError('The authority did not grant the timestamp request');
     }
-    if (!resp.timeStampToken) throw new Error('Missing timeStampToken');
+    if (!resp.timeStampToken) throw new core.EvidenceError('The response carries no timestamp token');
     const tokenBlock = (respSchema as Sequence).valueBlock.value[1];
     const token = new Uint8Array(tokenBlock.valueBeforeDecodeView);
     const ci = new ContentInfo({ schema: strictSchema(token) });
     const sd = new SignedData({ schema: ci.content });
     const eContent = sd.encapContentInfo.eContent;
-    if (!eContent) throw new Error('Missing TSTInfo');
+    if (!eContent) throw new core.EvidenceError('Token does not contain TSTInfo');
     const info = new TSTInfo({ schema: strictSchema(new Uint8Array(eContent.getValue())) });
+    const imprint = core.sha512(target);
     const reqNonce = intBytes(req.nonce), infoNonce = intBytes(info.nonce);
-    if (req.version !== 1 || req.certReq !== true || !reqNonce || !infoNonce || !equal(reqNonce, infoNonce) ||
-        req.messageImprint.hashAlgorithm.algorithmId !== SHA256_OID ||
-        !equal(new Uint8Array(req.messageImprint.hashedMessage.valueBlock.valueHexView), sha256(signature)) ||
+    if (!reqNonce || !infoNonce || !core.equalBytes(reqNonce, infoNonce) ||
+        !core.equalBytes(new Uint8Array(req.messageImprint.hashedMessage.valueBlock.valueHexView), imprint) ||
+        info.messageImprint.hashAlgorithm.algorithmId !== SHA512_OID ||
+        !core.equalBytes(new Uint8Array(info.messageImprint.hashedMessage.valueBlock.valueHexView), imprint) ||
         (req.reqPolicy !== undefined && req.reqPolicy !== info.policy)) {
-      throw new core.EvidenceError('Timestamp request, response nonce, policy or selected signature does not match');
+      throw new core.EvidenceError('Timestamp request, response nonce, imprint or policy does not match');
     }
+    if (token.length > core.MAX_LINE) throw new core.EvidenceError('Timestamp token is too large');
     return token;
   } catch (error) {
     if (error instanceof core.EvidenceError || !(error instanceof Error)) throw error;
@@ -753,35 +907,46 @@ function responseToken(response: Uint8Array, query: Uint8Array, signature: Uint8
   }
 }
 
-/** Validate a TSA response and append `; tst=<token>` to the selected record (sidecar or embedded file). */
+/**
+ * Check a TSA response against its request (status, nonce, imprint, policy), validate the token against `tsaRoots`,
+ * append `; tst=<Base64 token>` to the selected record and return the new sidecar or file. `renew` undefined detects
+ * a renewal request from its imprint. The input is never modified; a broken limit or a payload that does not fit the
+ * container is an error.
+ */
 export async function timestampAttach(target: Uint8Array, request: Uint8Array, response: Uint8Array, tsaRoots: TsaRootsInput,
-                                      options: TimestampTargetOptions = {}): Promise<Uint8Array> {
-  const input = bytesArg(target, 'target');
-  const { lines, index, record, embedded } = await timestampTarget(input, options);
-  const token = responseToken(bytesArg(response, 'response'), bytesArg(request, 'request'), record.signature);
-  await roots(tsaRoots).validate(token, record.signature);
-  const updated = [...lines];
-  updated[index] += `; tst=${b64(token)}`;
-  if (updated[index].length > core.MAX_RECORD) throw new Error('Timestamp would exceed the 32768-byte record limit');
-  core.parse(updated[index]);
-  const payload = ascii.encode(updated.join('\n') + '\n');
-  if (!embedded) return payload;
-  const binding = embed.BINDINGS.find(b => b.name === embedded.binding)!;
-  const data = binding.insert(embedded.content, payload);
-  const check = await embed.extract(data, options.filename ?? undefined);
-  if (!check?.payload || !equal(check.content, embedded.content) || !equal(check.payload, payload)) {
-    throw new Error('Timestamped embedded signature did not round-trip');
+                                      options: TimestampAttachOptions = {}): Promise<Uint8Array> {
+  const t = await timestampTarget(bytesArg(target, 'target'), options);
+  const anchors = roots(tsaRoots);
+  const query = bytesArg(request, 'request');
+  let renew = options.renew;
+  if (renew == null) {
+    const imprint = new Uint8Array(parseRequest(query).messageImprint.hashedMessage.valueBlock.valueHexView);
+    renew = !core.equalBytes(imprint, core.sha512(t.record.signature)) && t.record.tokens.length > 0 &&
+      core.equalBytes(imprint, core.sha512(covered(t.record, true)));
   }
-  return plain(data);
+  const target64 = covered(t.record, renew);
+  const token = responseToken(bytesArg(response, 'response'), query, target64);
+  await anchors.validate(token, target64);
+  const updated = [...t.lines];
+  updated[t.index] += `; tst=${core.base64(token)}`;
+  if (updated[t.index].length > core.MAX_LINE) throw new core.FormatError(`Timestamp would exceed the ${core.MAX_LINE}-octet record line limit`);
+  core.parse(updated[t.index]);
+  const payload = lines(updated);
+  core.splitLines(payload);
+  if (!t.embedded) return payload;
+  return plain(await embed.embedPayload(t.embedded.binding, t.embedded.content, payload));
 }
 
-/** Validate one RFC 3161 token for one 64-byte SDPP signature against TSA roots. */
-export async function verifyTimestamp(token: Uint8Array, signature: Uint8Array, tsaRoots: TsaRootsInput): Promise<TimestampProof> {
-  const proof = await roots(tsaRoots).validate(bytesArg(token, 'token'), bytesArg(signature, 'signature'));
-  return { time: proof.trusted_time, authority: proof.authority };
+/**
+ * Validate one token whose imprint must be SHA-512(`target`) — the decoded signature for a direct token, the decoded
+ * preceding token for a renewal — against TSA roots.
+ */
+export async function verifyTimestamp(token: Uint8Array, target: Uint8Array, tsaRoots: TsaRootsInput): Promise<TimestampProof> {
+  const proof = await roots(tsaRoots).validate(bytesArg(token, 'token'), bytesArg(target, 'target'));
+  return { time: proof.time, authority: proof.authority, notAfter: proof.notAfter };
 }
 
-/** Parse a PEM bundle of TSA root certificates (error if empty). */
+/** Parse a PEM bundle of TSA root certificates (an EvidenceError if it holds none). */
 export function loadTsaRoots(pem: string | Uint8Array): TsaRoots {
   return new TsaRoots(pem);
 }

@@ -1,27 +1,17 @@
-import { ed25519 } from '@noble/curves/ed25519.js';
-import { equalBytes } from '@noble/curves/utils.js';
-import { sha256 } from '@noble/hashes/sha2.js';
 import {
-  base64, canonicalPoint, checkSource, FormatError, from64, keyPrefix,
-  MAX_RECORD, MAX_SIDECAR, octets, owner, parse, signingMessage, utf8,
+  ALGORITHM_SPECS, algorithmLabel, base64, DEFAULT_ALGORITHM, equalBytes, fingerprint, FormatError, from64,
+  keyRecordLine, owner, publicKeyAlgorithm, revocationLine, utf8, type Algorithm,
 } from './core';
 import { wireCopyButton } from './clipboard';
 import { download, el, element } from './dom';
-import { bindingLabel, embedPayload, prepareForSigning, SUPPORTED_FORMATS } from './embed';
-import { isEncryptedKey, loadPrivateKey, PassphraseError } from './keyfile';
+import { bindingLabel } from './embed';
+import {
+  exportPrivateKey, generateKey, isEncryptedKey, KEY_ITERATIONS, loadPrivateKey, PassphraseError, publicKeyOf,
+  type PrivateKey,
+} from './keyfile';
+import { signFile } from './sign-core';
 
-const PKCS8_ED25519_PREFIX = new Uint8Array([
-  0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06,
-  0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20,
-]);
-
-function encodePkcs8Pem(seed: Uint8Array): string {
-  const der = new Uint8Array(PKCS8_ED25519_PREFIX.length + seed.length);
-  der.set(PKCS8_ED25519_PREFIX);
-  der.set(seed, PKCS8_ED25519_PREFIX.length);
-  const b64 = base64(der).match(/.{1,64}/g)!.join('\n');
-  return `-----BEGIN PRIVATE KEY-----\n${b64}\n-----END PRIVATE KEY-----\n`;
-}
+const MIN_PASSPHRASE = 8;
 
 /** The record name relative to the zone a DNS console appends, or an explanation if it can't be derived. */
 function relativeHostLabel(domain: string, selector: string, zone: string): { label?: string; note?: string } {
@@ -32,13 +22,14 @@ function relativeHostLabel(domain: string, selector: string, zone: string): { la
   return { note: `${domain} is not inside the zone ${zone}. Check which zone your DNS provider manages for this domain.` };
 }
 
-function serverSnippet(kind: string, domain: string, selector: string): { label: string; code: string } {
-  const path = `/.well-known/sdpp/${selector}.txt`;
+function serverSnippet(kind: string, domain: string, selector: string, line: string): { label: string; code: string } {
+  const dir = '/.well-known/sdpp/';
   switch (kind) {
     case 'nginx':
       return {
         label: 'nginx server block',
-        code: `location = ${path} {\n` +
+        code: `location ^~ ${dir} {\n` +
+              `    types { text/plain txt pub; }\n` +
               `    default_type text/plain;\n` +
               `    add_header Access-Control-Allow-Origin "*" always;\n` +
               `    add_header X-Content-Type-Options "nosniff" always;\n` +
@@ -48,16 +39,16 @@ function serverSnippet(kind: string, domain: string, selector: string): { label:
     case 'apache':
       return {
         label: 'Apache (.htaccess or vhost)',
-        code: `<Location "${path}">\n` +
+        code: `<LocationMatch "^/\\.well-known/sdpp/[a-z0-9-]+\\.(txt|pub)$">\n` +
               `    ForceType text/plain\n` +
               `    Header always set Access-Control-Allow-Origin "*"\n` +
               `    Header always set X-Content-Type-Options "nosniff"\n` +
-              `</Location>`,
+              `</LocationMatch>`,
       };
     case 'cloudflare-pages':
       return {
         label: 'Cloudflare Pages / Netlify (_headers)',
-        code: `/.well-known/sdpp/*\n` +
+        code: `${dir}*\n` +
               `  Content-Type: text/plain; charset=utf-8\n` +
               `  Access-Control-Allow-Origin: *\n` +
               `  X-Content-Type-Options: nosniff`,
@@ -65,8 +56,9 @@ function serverSnippet(kind: string, domain: string, selector: string): { label:
     case 'cloudflare-worker':
       return {
         label: 'Cloudflare Worker',
-        code: `if (url.pathname === "${path}") {\n` +
-              `  return new Response(PUBLIC_KEY + "\\n", {\n` +
+        code: `const KEY_RECORD = "${line}";\n` +
+              `if (url.pathname === "${dir}${selector}.txt") {\n` +
+              `  return new Response(KEY_RECORD + "\\n", {\n` +
               `    headers: {\n` +
               `      "Content-Type": "text/plain; charset=utf-8",\n` +
               `      "Access-Control-Allow-Origin": "*",\n` +
@@ -79,7 +71,7 @@ function serverSnippet(kind: string, domain: string, selector: string): { label:
       return {
         label: 'Caddy (Caddyfile)',
         code: `${domain} {\n` +
-              `    @sdpp path ${path}\n` +
+              `    @sdpp path ${dir}*\n` +
               `    header @sdpp Content-Type "text/plain; charset=utf-8"\n` +
               `    header @sdpp Access-Control-Allow-Origin "*"\n` +
               `}`,
@@ -87,28 +79,32 @@ function serverSnippet(kind: string, domain: string, selector: string): { label:
     default:
       return {
         label: 'GitHub Pages / static hosting',
-        code: `# Place the ${selector}.txt file at:\n` +
-              `public/.well-known/sdpp/${selector}.txt   (or .well-known/sdpp/${selector}.txt)\n\n` +
+        code: `# Place ${selector}.txt (and optionally ${selector}.pub) at:\n` +
+              `.well-known/sdpp/${selector}.txt   (Jekyll: add include: [".well-known"] to _config.yml)\n\n` +
               `# Requirements checked by SDPP verifiers:\n` +
-              `# - Exact domain (${domain}) with HTTPS 200 and NO redirects\n` +
+              `# - https://${domain}${dir}${selector}.txt answers HTTP 200 over HTTPS\n` +
+              `# - At most one redirect, only to the same path on the www / non-www host\n` +
               `# - Content-Type: text/plain\n` +
-              `# - Access-Control-Allow-Origin: *\n` +
-              `# - Body: bare 44-char padded Base64 key only`,
+              `# - Body: exactly the DNS TXT line plus one LF (at most 256 octets)\n` +
+              `# - Access-Control-Allow-Origin: * (lets browser verifiers read it)`,
       };
   }
-}
-
-function urlBase64(text: string): string {
-  return base64(utf8.encode(text)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
 export function wireSigner() {
   const domainInput = el<HTMLInputElement>('domain');
   const selectorInput = el<HTMLInputElement>('selector');
-  const pubInput = el<HTMLInputElement>('public-key');
+  const algorithmInput = el<HTMLSelectElement>('algorithm');
+  const pubInput = el<HTMLTextAreaElement>('public-key');
   const importInput = el<HTMLInputElement>('import-key');
+  const importPass = el<HTMLInputElement>('import-passphrase');
   const keyStatus = el('key-status');
   const keyDownloads = el('key-downloads');
+  const exportPass = el<HTMLInputElement>('export-passphrase');
+  const exportConfirm = el<HTMLInputElement>('export-passphrase-confirm');
+  const exportPlain = el<HTMLInputElement>('export-plaintext');
+  const exportStatus = el('export-status');
+  const privButton = el<HTMLButtonElement>('download-priv-pem');
   const serverKind = el<HTMLSelectElement>('server-kind');
   const zoneInput = el<HTMLInputElement>('dns-zone');
   const configStatus = el('config-status');
@@ -123,7 +119,7 @@ export function wireSigner() {
   const signBtn = el<HTMLButtonElement>('sign-btn');
   const signResult = el('sign-result');
 
-  let activeSeed: Uint8Array | undefined;
+  let activeKey: PrivateKey | undefined;
   let activePublicKeyText = '';
   let generatedRecordText = '';
 
@@ -135,8 +131,19 @@ export function wireSigner() {
     return {
       domain: domainInput.value.trim().replace(/\.+$/, '').toLowerCase(),
       selector: selectorInput.value.trim().toLowerCase(),
-      pubText: pubInput.value.trim(),
+      pubText: pubInput.value.replace(/\s+/g, ''),
     };
+  }
+
+  function pastedKey(pubText: string): { publicKey?: Uint8Array; algorithm?: Algorithm } {
+    if (!pubText) return {};
+    try {
+      const publicKey = from64(pubText);
+      const algorithm = publicKeyAlgorithm(publicKey);
+      return algorithm ? { publicKey, algorithm } : {};
+    } catch {
+      return {};
+    }
   }
 
   function updateConfig() {
@@ -150,20 +157,11 @@ export function wireSigner() {
       return;
     }
 
-    let pubValid = false;
-    if (pubText) {
-      try {
-        const raw = from64(pubText);
-        const point = canonicalPoint(raw);
-        pubValid = raw.length === 32 && !!point && !point.isSmallOrder();
-      } catch {
-        pubValid = false;
-      }
-    }
-    if (!pubValid) {
+    const { publicKey, algorithm } = pastedKey(pubText);
+    if (!publicKey || !algorithm) {
       configStatus.textContent = pubText
-        ? 'Public key must be a valid 44-character Base64 Ed25519 key.'
-        : 'Generate a key pair or paste an existing Base64 public key to generate DNS and server configs.';
+        ? `The public key must be the Base64 of an ML-DSA-87 (${ALGORITHM_SPECS.mldsa87.publicKeyLength}-octet) or ML-DSA-65 (${ALGORITHM_SPECS.mldsa65.publicKeyLength}-octet) public key.`
+        : 'Generate a key pair, load a private key, or paste a Base64 public key (the contents of a .pub file) to get your DNS and web server records.';
       configPanel.hidden = true;
       return;
     }
@@ -171,22 +169,28 @@ export function wireSigner() {
     configStatus.textContent = '';
     configPanel.hidden = false;
 
-    const txtVal = `${keyPrefix}${pubText}`;
+    const line = keyRecordLine(algorithm, publicKey);
     const zone = zoneInput.value.trim().replace(/\.+$/, '').toLowerCase();
     const relative = relativeHostLabel(domain, selector, zone);
+    el('config-algorithm').textContent = algorithmLabel(algorithm);
     el('dns-owner-full').textContent = ownerName;
     el('dns-owner-short').textContent = relative.label ?? '';
     el('dns-owner-short-row').hidden = !relative.label;
     el('dns-zone-note').textContent = relative.note ?? '';
-    el('dns-txt-value').textContent = txtVal;
-    el('dns-bind-line').textContent = `${ownerName}. 300 IN TXT "${txtVal}"`;
+    el('dns-txt-value').textContent = line;
+    el('dns-bind-line').textContent = `${ownerName}. 300 IN TXT "${line}"`;
+    el('dns-revocation-value').textContent = revocationLine(algorithm);
 
     el('https-path-url').textContent = `https://${domain}/.well-known/sdpp/${selector}.txt`;
-    el('https-key-body').textContent = pubText;
-    download('download-https-key', `${selector}.txt`, utf8.encode(pubText + '\n'));
+    el('https-key-body').textContent = line;
+    download('download-https-key', `${selector}.txt`, utf8.encode(line + '\n'));
     el('download-https-key').textContent = `Download ${selector}.txt`;
 
-    const snippet = serverSnippet(serverKind.value, domain, selector);
+    el('pub-path-url').textContent = `https://${domain}/.well-known/sdpp/${selector}.pub`;
+    download('download-pub-key', `${selector}.pub`, utf8.encode(base64(publicKey) + '\n'));
+    el('download-pub-key').textContent = `Download ${selector}.pub`;
+
+    const snippet = serverSnippet(serverKind.value, domain, selector, line);
     el('server-snippet-label').textContent = snippet.label;
     el('server-snippet').textContent = snippet.code;
 
@@ -194,41 +198,100 @@ export function wireSigner() {
     verifyLink.href = `./check-domain.html?domain=${encodeURIComponent(domain)}&selector=${encodeURIComponent(selector)}`;
   }
 
+  function forgetKey() {
+    activeKey?.seed.fill(0);
+    activeKey = undefined;
+    activePublicKeyText = '';
+    keyDownloads.hidden = true;
+  }
+
   function updateSignerAvailability() {
     const { pubText } = normalizedInputs();
-    if (activeSeed && pubText !== activePublicKeyText) {
-      activeSeed = undefined;
-      activePublicKeyText = '';
-      keyDownloads.hidden = true;
+    if (activeKey && pubText !== activePublicKeyText) {
+      forgetKey();
       keyStatus.replaceChildren(element('strong', 'Public key edited manually'));
-      keyStatus.append(element('p', 'DNS and server configs updated for this public key. Generate or import the matching private key to sign files in this browser.'));
+      keyStatus.append(element('p', 'DNS and server records now follow the pasted public key. Generate or load the matching private key to sign files in this browser.'));
     }
-    signBtn.disabled = !activeSeed;
+    signBtn.disabled = !activeKey;
+  }
+
+  function activate(key: PrivateKey) {
+    forgetKey();
+    activeKey = key;
+    activePublicKeyText = base64(publicKeyOf(key));
+    pubInput.value = activePublicKeyText;
+  }
+
+  function keySummary(key: PrivateKey) {
+    const publicKey = publicKeyOf(key);
+    const p = document.createElement('p');
+    p.append(`${algorithmLabel(key.algorithm)}. Key fingerprint (`, element('code', 'ph'), '): ', element('code', fingerprint(publicKey)));
+    return p;
+  }
+
+  function selectorOrDefault() {
+    const { selector } = normalizedInputs();
+    const sel = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(selector) ? selector : 'press1';
+    if (!selectorInput.value.trim()) selectorInput.value = sel;
+    return sel;
   }
 
   el('generate-key').addEventListener('click', () => {
     signResult.replaceChildren();
-    const { selector } = normalizedInputs();
-    const sel = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(selector) ? selector : 'press1';
-    if (!selectorInput.value.trim()) selectorInput.value = sel;
-    const pair = ed25519.keygen();
-    const pubText = base64(pair.publicKey);
-    activeSeed = pair.secretKey;
-    activePublicKeyText = pubText;
-    pubInput.value = pubText;
-
-    download('download-pub-txt', `${sel}.txt`, utf8.encode(pubText + '\n'));
-    download('download-priv-pem', `${sel}-private.pem`, utf8.encode(encodePkcs8Pem(pair.secretKey)));
-    download('download-priv-seed', `${sel}.seed`, pair.secretKey);
-    el('download-pub-txt').textContent = `${sel}.txt (public)`;
-    el('download-priv-pem').textContent = `${sel}-private.pem (unencrypted PKCS#8)`;
-    el('download-priv-seed').textContent = `${sel}.seed (32-byte raw)`;
+    const sel = selectorOrDefault();
+    activate(generateKey(algorithmInput.value || DEFAULT_ALGORITHM));
+    const key = activeKey!;
+    privButton.textContent = `Download ${sel}.pem (private key)`;
+    exportStatus.replaceChildren();
     keyDownloads.hidden = false;
     const note = document.createElement('p');
-    note.append('Save the public .txt file for your site, and store the private key offline outside your website folder. Browser-exported private keys are unencrypted; use ', element('code', 'sdpp keygen'), ' if you prefer a passphrase-encrypted key.');
-    keyStatus.replaceChildren(element('strong', 'Ed25519 key pair ready in memory'), note);
+    note.append(`Download ${sel}.pem now and keep it offline, outside your website and any synced folder: the key exists only in this tab. `,
+      'Publish the DNS record on the right, and serve the same line over HTTPS if your zone has no DNSSEC.');
+    keyStatus.replaceChildren(element('strong', `${algorithmLabel(key.algorithm)} key pair ready in memory`), keySummary(key), note);
     updateConfig();
     updateSignerAvailability();
+  });
+
+  const syncPlain = () => {
+    exportPass.disabled = exportPlain.checked;
+    exportConfirm.disabled = exportPlain.checked;
+  };
+  exportPlain.addEventListener('change', syncPlain);
+  syncPlain();
+
+  privButton.addEventListener('click', async () => {
+    exportStatus.replaceChildren();
+    const key = activeKey;
+    if (!key) return;
+    try {
+      let passphrase: string | undefined;
+      if (!exportPlain.checked) {
+        passphrase = exportPass.value;
+        if (passphrase.length < MIN_PASSPHRASE) throw new Error(`Choose a passphrase of at least ${MIN_PASSPHRASE} characters, or tick the unencrypted option.`);
+        if (passphrase !== exportConfirm.value) throw new Error('The two passphrases differ.');
+      }
+      privButton.disabled = true;
+      exportStatus.textContent = passphrase ? `Encrypting (PBKDF2-HMAC-SHA256, ${KEY_ITERATIONS.toLocaleString('en-US')} iterations)…` : '';
+      const pem = await exportPrivateKey(key, passphrase);
+      const sel = selectorOrDefault();
+      const a = document.createElement('a');
+      a.download = `${sel}.pem`;
+      a.href = URL.createObjectURL(new Blob([pem], { type: 'application/x-pem-file' }));
+      a.hidden = true;
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+      exportStatus.textContent = passphrase
+        ? `Saved ${sel}.pem, encrypted with your passphrase (PKCS#8, AES-256-CBC). It loads in sdpp, OpenSSL 3.5+ and this page.`
+        : `Saved ${sel}.pem WITHOUT encryption. Anyone who copies this file can sign as ${normalizedInputs().domain || 'your domain'}.`;
+      exportStatus.dataset.kind = passphrase ? 'verified' : 'warn';
+    } catch (error) {
+      exportStatus.textContent = error instanceof Error ? error.message : String(error);
+      exportStatus.dataset.kind = 'invalid';
+    } finally {
+      privButton.disabled = false;
+    }
   });
 
   importInput.addEventListener('change', async () => {
@@ -238,33 +301,24 @@ export function wireSigner() {
     try {
       if (file.size > 16 * 1024) throw new Error('Key file exceeds 16 KiB');
       const raw = new Uint8Array(await file.arrayBuffer());
-      const passphrase = el<HTMLInputElement>('import-passphrase');
       el('import-passphrase-wrap').hidden = !isEncryptedKey(raw);
-      const seed = await loadPrivateKey(raw, passphrase.value || undefined);
-      const pub = ed25519.getPublicKey(seed);
-      const point = canonicalPoint(pub);
-      if (!point || point.isSmallOrder()) throw new Error('Derived public key is invalid');
-      const pubText = base64(pub);
-      activeSeed = seed;
-      activePublicKeyText = pubText;
-      pubInput.value = pubText;
-      keyDownloads.hidden = true;
-      keyStatus.replaceChildren(element('strong', `Private key loaded (${file.name})`));
-      keyStatus.append(element('p', 'Derived the matching Base64 public key automatically. Ready to sign files locally.'));
+      const key = await loadPrivateKey(raw, importPass.value || undefined);
+      activate(key);
+      keyStatus.replaceChildren(element('strong', `Private key loaded (${file.name})`), keySummary(key));
+      keyStatus.append(element('p', 'Derived the matching public key automatically. Ready to sign files locally.'));
       updateConfig();
       updateSignerAvailability();
     } catch (error) {
-      activeSeed = undefined;
-      activePublicKeyText = '';
-      keyDownloads.hidden = true;
-      keyStatus.replaceChildren(element('strong', error instanceof PassphraseError && error.message.startsWith('This key')
+      forgetKey();
+      keyStatus.replaceChildren(element('strong', error instanceof PassphraseError && !importPass.value
         ? 'This key is protected with a passphrase. Enter it below.'
         : `Could not load key: ${error instanceof Error ? error.message : String(error)}`));
+      if (error instanceof PassphraseError) importPass.focus();
       updateSignerAvailability();
     }
   });
 
-  el('import-passphrase').addEventListener('change', () => importInput.dispatchEvent(new Event('change')));
+  importPass.addEventListener('change', () => importInput.dispatchEvent(new Event('change')));
 
   for (const input of [domainInput, selectorInput, pubInput, serverKind, zoneInput]) {
     input.addEventListener('input', () => {
@@ -286,76 +340,30 @@ export function wireSigner() {
     event.preventDefault();
     signResult.replaceChildren();
     try {
-      if (!activeSeed) throw new Error('Generate or import an Ed25519 private key first');
-      const { domain, selector } = normalizedInputs();
+      const key = activeKey;
+      if (!key) throw new Error('Generate or load an ML-DSA private key first');
+      const { domain, selector, pubText } = normalizedInputs();
       owner(domain, selector);
       const file = signFileInput.files?.[0];
       if (!file) throw new Error('Choose a file to sign first');
       if (file.size > 32 * 1024 * 1024) throw new Error('Browser limit is 32 MiB; use "sdpp sign" for larger files');
+      if (!equalBytes(publicKeyOf(key), from64(pubText))) throw new Error('Public key field does not match the active private key');
 
-      const pub = ed25519.getPublicKey(activeSeed);
-      const pubText = base64(pub);
-      if (!equalBytes(pub, from64(pubInput.value.trim()))) {
-        throw new Error('Public key field does not match the active private key');
-      }
-
-      const fileBytes = new Uint8Array(await file.arrayBuffer());
-      const embedMode = embedInput.checked;
-      let binding = 'detached', existingPayload = '';
-      let contentBytes: Uint8Array = fileBytes;
-      if (embedMode) {
-        const found = await prepareForSigning(fileBytes, file.name);
-        if (!found) throw new Error(`Embedding supports ${SUPPORTED_FORMATS} files; use a .sdpp file for other types`);
-        binding = found.binding;
-        contentBytes = found.content;
-        existingPayload = found.payload ? octets(found.payload) : '';
-      }
-      const contentHash = base64(sha256(contentBytes));
-      const ts = Math.floor(Date.now() / 1000);
-
-      let urlField = '';
-      const rawUrl = sourceUrlInput.value.trim();
-      if (rawUrl) {
-        const encoded = urlBase64(rawUrl);
-        checkSource(encoded);
-        urlField = `; u=${encoded}`;
-      }
-
-      const unsigned = `v=1; a=ed25519-sha256; d=${domain}; s=${selector}; p=${pubText}; t=${ts}${urlField}; bh=${contentHash}; b=`;
-      const sig = base64(ed25519.sign(signingMessage(unsigned, binding), activeSeed));
-      const line = unsigned + sig;
-      parse(line);
-
-      let prefixLines = existingPayload;
-      const existingFile = embedMode ? undefined : existingSidecarInput.files?.[0];
-      if (existingFile) {
-        if (existingFile.size > MAX_SIDECAR) throw new Error('Existing .sdpp file exceeds sidecar limit');
-        const existingBytes = new Uint8Array(await existingFile.arrayBuffer());
-        if (!existingBytes.length || existingBytes.at(-1) !== 10) {
-          throw new Error('Existing .sdpp file must end with a single LF newline');
-        }
-        prefixLines = new TextDecoder('ascii', { fatal: false }).decode(existingBytes);
-      }
-      if (prefixLines) {
-        const lines = prefixLines.slice(0, -1).split('\n');
-        if (lines.length >= 32) throw new Error('The signature already has the maximum 32 records');
-        if (lines.some(s => !s.length || s.length > MAX_RECORD || /[^ -~]/.test(s))) {
-          throw new Error('Existing signature records have invalid framing');
-        }
-      }
-
-      const fullSidecar = prefixLines + line + '\n';
-      if (fullSidecar.length > MAX_SIDECAR) throw new Error('Combined signature exceeds maximum size');
-
-      generatedRecordText = fullSidecar;
-      const dot = file.name.lastIndexOf('.');
-      const outName = embedMode
-        ? (dot > 0 ? `${file.name.slice(0, dot)}-signed${file.name.slice(dot)}` : `${file.name}-signed`)
-        : `${file.name}.sdpp`;
-      const outBytes = embedMode ? await embedPayload(binding, contentBytes, utf8.encode(fullSidecar)) : utf8.encode(fullSidecar);
-      const ok = element('strong', prefixLines
+      const existingFile = embedInput.checked ? undefined : existingSidecarInput.files?.[0];
+      if (existingFile && existingFile.size > 1048576) throw new Error('Existing .sdpp file exceeds the 1 MiB limit');
+      const res = await signFile(new Uint8Array(await file.arrayBuffer()), file.name, key, domain, selector, {
+        embed: embedInput.checked,
+        requireEmbed: embedInput.checked,
+        source: sourceUrlInput.value,
+        existingSidecar: existingFile ? new Uint8Array(await existingFile.arrayBuffer()) : undefined,
+      });
+      const appended = res.records.trimEnd().includes('\n');
+      generatedRecordText = res.records;
+      const outName = res.mode === 'embedded' ? res.fileName : res.sidecarName!;
+      const outBytes = res.mode === 'embedded' ? res.file : res.sidecar!;
+      const ok = element('strong', appended
         ? 'Appended signature record'
-        : embedMode ? `Signed and embedded in the ${bindingLabel(binding)} file` : 'Signed successfully offline');
+        : res.mode === 'embedded' ? `Signed and embedded in the ${bindingLabel(res.binding)} file` : 'Signed successfully offline');
       ok.dataset.kind = 'verified';
 
       const dlWrap = document.createElement('p');
@@ -374,18 +382,22 @@ export function wireSigner() {
       copyOut.className = 'copy-btn';
       const pre = document.createElement('pre');
       pre.id = 'generated-record';
-      pre.textContent = fullSidecar;
+      pre.textContent = res.records;
       wireCopyButton(copyOut, () => generatedRecordText, pre);
-      head.append(element('strong', embedMode ? 'Embedded signature records' : outName), copyOut);
+      head.append(element('strong', res.mode === 'embedded' ? 'Embedded signature records' : outName), copyOut);
       box.append(head, pre);
 
+      const stamp = document.createElement('p');
+      stamp.className = 'hint';
+      stamp.append('Browsers cannot request RFC 3161 timestamps (the DigiCert and Sectigo timestamp servers send no CORS headers). For trusted time, run ',
+        element('code', `sdpp timestamp ${outName} --in-place`), ' with the command-line tool.');
       signResult.replaceChildren(
         ok,
-        element('p', embedMode
-          ? `SHA-256 computed over the ${contentBytes.length.toLocaleString('en-US')} original bytes for ${domain} (selector "${selector}"). The signature travels inside the downloaded file. Zero network requests made.`
-          : `SHA-256 computed over ${file.size.toLocaleString('en-US')} bytes for ${domain} (selector "${selector}"). Zero network requests made.`),
+        element('p', `${algorithmLabel(key.algorithm)} signature over the SHA-512 of ${res.signedBytes.toLocaleString('en-US')} bytes for ${domain} (selector "${selector}"). ` +
+          (res.mode === 'embedded' ? 'The signature travels inside the downloaded file. ' : '') + 'Zero network requests made.'),
         dlWrap,
         box,
+        stamp,
       );
       download('download-sidecar-out', outName, outBytes);
     } catch (error) {

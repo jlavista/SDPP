@@ -1,12 +1,13 @@
-import { equalBytes } from '@noble/curves/utils.js';
 import { BitString, fromBER, ObjectIdentifier, OctetString, Sequence } from 'asn1js';
 import {
   AlgorithmIdentifier, AltName, Certificate, ContentInfo, ECPublicKey, ExtKeyUsage, getCrypto, IssuerSerial, PolicyInformation,
   RSAPublicKey, SignedData, TSTInfo, type Attribute, type GeneralName,
 } from 'pkijs';
-import { EvidenceError, from64, type TimestampValidator } from './core';
+import { equalBytes, EvidenceError, from64, ImprintMismatch, sha512, type TimestampValidator } from './core';
 
-const tstInfo = '1.2.840.113549.1.9.16.1.4', sha256 = '2.16.840.1.101.3.4.2.1';
+const tstInfo = '1.2.840.113549.1.9.16.1.4', sha256 = '2.16.840.1.101.3.4.2.1', sha512Oid = '2.16.840.1.101.3.4.2.3';
+// id-ml-dsa-44/65/87: TSAs signing with ML-DSA (RFC 9882) are not supported here yet.
+const mldsa = ['2.16.840.1.101.3.4.3.17', '2.16.840.1.101.3.4.3.18', '2.16.840.1.101.3.4.3.19'];
 const hashes: Readonly<Record<string, string>> = {
   [sha256]: 'SHA-256', '2.16.840.1.101.3.4.2.2': 'SHA-384', '2.16.840.1.101.3.4.2.3': 'SHA-512',
 };
@@ -70,22 +71,61 @@ function strongKey(cert: Certificate) {
   return first >= 0 && (bytes.length - first - 1) * 8 + 32 - Math.clz32(bytes[first]) >= 2048;
 }
 
+const NAME_FIELDS: Readonly<Record<string, string>> = {
+  '2.5.4.3': 'Common Name', '2.5.4.4': 'Surname', '2.5.4.5': 'Serial Number', '2.5.4.6': 'Country',
+  '2.5.4.7': 'Locality', '2.5.4.8': 'State/Province', '2.5.4.9': 'Street Address', '2.5.4.10': 'Organization',
+  '2.5.4.11': 'Organizational Unit', '2.5.4.12': 'Title', '2.5.4.15': 'Business Category', '2.5.4.17': 'Postal Code',
+  '2.5.4.20': 'Telephone Number', '2.5.4.41': 'Name', '2.5.4.42': 'Given Name', '2.5.4.43': 'Initials',
+  '2.5.4.44': 'Generation Qualifier', '2.5.4.45': 'Unique Identifier', '2.5.4.46': 'DN Qualifier',
+  '2.5.4.65': 'Pseudonym', '2.5.4.97': 'Organization Identifier', '1.2.840.113549.1.9.1': 'Email Address',
+  '1.3.6.1.4.1.311.60.2.1.1': 'Incorporation Locality', '1.3.6.1.4.1.311.60.2.1.2': 'Incorporation State/Province',
+  '1.3.6.1.4.1.311.60.2.1.3': 'Incorporation Country', '0.9.2342.19200300.100.1.1': 'User ID',
+  '0.9.2342.19200300.100.1.25': 'Domain Component', '2.23.133.2.1': 'TPM Manufacturer', '2.23.133.2.2': 'TPM Model',
+  '2.23.133.2.3': 'TPM Version', '2.23.133.2.4': 'Platform Manufacturer', '2.23.133.2.5': 'Platform Model',
+  '2.23.133.2.6': 'Platform Version', '0.2.262.1.10.7.20': 'Name Distinguisher',
+};
+
+/** The TSA name as every SDPP library reports it (asn1crypto's `Name.human_friendly`, like the Go reference). */
+export function humanFriendlyName(name: Certificate['subject']): string {
+  const keys: string[] = [];
+  const values = new Map<string, string[]>();
+  let last = '';
+  for (const attr of name.typesAndValues) {
+    const field = NAME_FIELDS[attr.type] ?? attr.type;
+    last = field;
+    if (!values.has(field)) {
+      keys.push(field);
+      values.set(field, []);
+    }
+    const value = (attr.value as { valueBlock?: { value?: unknown } }).valueBlock?.value;
+    values.get(field)!.push(typeof value === 'string' ? value : '');
+  }
+  if (last === 'Country') keys.reverse();
+  const parts = keys.map(k => `${k}: ${[...values.get(k)!].reverse().join(', ')}`);
+  const separator = parts.some(p => p.includes(',')) ? '; ' : ', ';
+  return parts.reverse().join(separator);
+}
+
 export function timestampValidator(pem: string): TimestampValidator {
   const certPattern = /-----BEGIN CERTIFICATE-----([\s\S]*?)-----END CERTIFICATE-----/g;
   const roots = Array.from(pem.matchAll(certPattern), m =>
     new Certificate({ schema: schema(from64(m[1].replace(/\s/g, ''))) }));
   requireProof(roots.length && !pem.replace(certPattern, '').trim(), 'Expected a PEM bundle of independently trusted TSA CA certificates');
 
-  return async (token, signature) => {
+  return async (token, target) => {
     try {
       const ci = new ContentInfo({ schema: schema(token) });
       requireProof(ci.contentType === ContentInfo.SIGNED_DATA, 'Expected a CMS SignedData token');
       const sd = new SignedData({ schema: ci.content }), enc = sd.encapContentInfo;
       requireProof(sd.signerInfos.length === 1 && enc.eContent && enc.eContentType === tstInfo, 'Expected one signer and TSTInfo');
       const info = new TSTInfo({ schema: schema(new Uint8Array(enc.eContent.getValue())) });
-      requireProof(info.version === 1 && info.messageImprint.hashAlgorithm.algorithmId === sha256 &&
-        !info.extensions?.some(e => e.critical), 'Unsupported timestamp imprint or extension');
+      requireProof(info.version === 1 && !info.extensions?.some(e => e.critical), 'Unsupported timestamp version or critical extension');
+      requireProof(info.messageImprint.hashAlgorithm.algorithmId === sha512Oid, 'Timestamp imprint is not SHA-512');
+      if (!equalBytes(new Uint8Array(info.messageImprint.hashedMessage.valueBlock.valueHexView), sha512(target))) {
+        throw new ImprintMismatch('Timestamp imprint does not match');
+      }
       const signer = sd.signerInfos[0], attrs = signer.signedAttrs?.attributes;
+      requireProof(!mldsa.includes(signer.signatureAlgorithm.algorithmId), 'unsupported token algorithm (ML-DSA TSA signature)');
       requireProof(attrs && hashes[signer.digestAlgorithm.algorithmId], 'Missing signed attributes or unsupported digest');
       const hashName = (alg: typeof signer.signatureAlgorithm) => getCrypto(true).getHashAlgorithm(alg);
       requireProof(signer.signatureAlgorithm.algorithmId === '1.2.840.113549.1.1.1' ||
@@ -97,7 +137,7 @@ export function timestampValidator(pem: string): TimestampValidator {
       requireProof(refs.length, 'Missing signing-certificate attribute');
 
       // PKI.js checks the imprint over data, CMS signature and certificate path at TSTInfo.genTime.
-      const result = await sd.verify({ signer: 0, data: signature.slice().buffer, trustedCerts: roots,
+      const result = await sd.verify({ signer: 0, data: target.slice().buffer, trustedCerts: roots,
         checkChain: true, extendedMode: true });
       const leaf = result.signerCertificate, path = result.certificatePath, anchor = path.at(-1);
       requireProof(result.signatureVerified && result.signerCertificateVerified && leaf && anchor &&
@@ -118,12 +158,15 @@ export function timestampValidator(pem: string): TimestampValidator {
           requireProof((await Promise.all(path.map(cert => matchesId(id, cert)))).includes(true), 'TSA path identifier mismatch');
         }
       }
-      const authority = leaf.subject.typesAndValues.map(a => a.value.valueBlock.value).join(', ');
-      return { trusted_time: Math.floor(info.genTime.getTime() / 1000), authority };
+      const authority = humanFriendlyName(leaf.subject);
+      const exactTime = info.genTime.getTime();
+      const notAfter = Math.min(...path.map(cert => cert.notAfter.value.getTime()));
+      return { time: Math.floor(exactTime / 1000), exactTime, authority, notAfter: Math.floor(notAfter / 1000) };
     } catch (error) {
+      if (error instanceof EvidenceError) throw error;
       // ASN.1, CMS and WebCrypto report malformed or unsupported token data with different Error types.
       if (error instanceof Error) throw new EvidenceError(error.message);
-      throw error;
+      throw new EvidenceError(String(error));
     }
   };
 }

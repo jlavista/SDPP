@@ -1,142 +1,170 @@
-import { equalBytes } from '@noble/curves/utils.js';
-import { base64, FormatError, owner } from './core';
+import {
+  algorithmLabel, algorithmSpec, FormatError, fingerprint, from64, httpsKeyUrl, httpsLineMatches, octets, owner,
+  publicKeyUrl, revocationLine, type KeyRecord,
+} from './core';
 import { el, element } from './dom';
-import { classifyDnsRecord, diagnoseDns, endpoints, type DnsDiagnosis } from './doh';
-import { inspectPublisherHttps, type HttpsCheck } from './network';
+import { classifyDnsRecord, diagnoseDns, endpoints, type ClassifiedDns } from './doh';
+import { inspectPublicKeyFile, inspectPublisherHttps, type HttpsCheck } from './network';
 import { action, provider } from './verifier-ui';
 
-function stepSection(heading: string, kind: 'verified' | 'invalid' | 'other' | 'warn', summaryText: string, extra?: HTMLElement[]) {
+type Kind = 'verified' | 'invalid' | 'other' | 'warn';
+interface Finding { kind: Kind; summary: string; extras?: HTMLElement[] }
+interface Verdict { badge: string; kind: Kind; summary: string }
+
+const code = (text: string) => element('code', text);
+const quoted = (bytes: Uint8Array) => JSON.stringify(octets(bytes));
+
+function section(heading: string, finding: Finding) {
   const sec = document.createElement('section');
   const title = element('strong', heading);
-  title.dataset.kind = kind;
-  sec.append(title, element('p', summaryText));
-  if (extra) sec.append(...extra);
+  title.dataset.kind = finding.kind;
+  sec.append(title, element('p', finding.summary));
+  if (finding.extras) sec.append(...finding.extras);
   return sec;
 }
 
-function renderReport(
-  target: HTMLElement,
-  domain: string,
-  selector: string,
-  ownerName: string,
-  resolverUrl: string,
-  diag: DnsDiagnosis,
-  dnsKey: Uint8Array | undefined,
-  dnsError: string | undefined,
-  revoked: boolean,
-  observedEmpty: boolean,
-  httpsCheck: HttpsCheck | undefined,
-  keysMatch: boolean | undefined,
-) {
-  target.replaceChildren();
-  const httpsUrl = `https://${domain}/.well-known/sdpp/${selector}.txt`;
-
-  let badgeText = 'Setup incomplete';
-  let badgeKind: 'verified' | 'invalid' | 'other' | 'warn' = 'invalid';
-  let summary = '';
-
-  // Same order as the verifier: an indeterminate DNSSEC state stops everything, including revocation.
-  if (diag.state === 'indeterminate') {
-    badgeText = 'DNSSEC indeterminate';
-    summary = `${domain} could not be verified as either DNSSEC-authenticated or cleanly unsigned. Verifiers stop here: they make no publisher HTTPS request and report Unable to verify. Fix DNSSEC validation first.`;
-  } else if (revoked) {
-    badgeText = 'Revoked selector';
-    summary = `${ownerName} explicitly revokes selector "${selector}" (empty p= in DNS TXT). All signatures with this selector fail as Revoked.`;
-  } else if (diag.state === 'secure' && dnsKey) {
-    badgeText = 'Ready (DNSSEC)';
-    badgeKind = 'verified';
-    summary = `${domain} (selector "${selector}") is ready for Verified (DNSSEC) checks. No publisher HTTPS file is required.`;
-  } else if (diag.state === 'insecure' && dnsKey && httpsCheck?.ok && keysMatch) {
-    badgeText = 'Ready (DNS + HTTPS)';
-    badgeKind = 'verified';
-    summary = `${domain} (selector "${selector}") is ready for Verified (DNS + HTTPS) checks. Both DNS TXT and publisher HTTPS match.`;
-  } else if (diag.rcode === 'NXDOMAIN') {
-    summary = `No DNS TXT record was found at ${ownerName} (NXDOMAIN).`;
-  } else if (dnsError) {
-    summary = dnsError;
-  } else if (httpsCheck && !httpsCheck.ok) {
-    summary = `DNS TXT is valid on an unsigned delegation, but the publisher HTTPS check failed: ${httpsCheck.reason}`;
-  } else if (keysMatch === false) {
-    summary = 'The DNS TXT public key and the publisher HTTPS key file do not match.';
+function lineDetails(summary: string, lines: [string, string][]) {
+  const details = document.createElement('details');
+  details.append(element('summary', summary));
+  for (const [label, value] of lines) {
+    const p = document.createElement('p');
+    p.className = 'domain-line';
+    p.append(`${label}: `, code(value));
+    details.append(p);
   }
+  return details;
+}
 
-  const head = document.createElement('section');
-  const badge = element('strong', badgeText);
-  badge.dataset.kind = badgeKind;
-  head.append(badge, element('p', summary));
-  const targets = document.createElement('p');
-  targets.className = 'domain-meta';
-  targets.append('DNS record: ', element('code', ownerName), document.createElement('br'), 'HTTPS path: ', element('code', httpsUrl));
-  head.append(targets);
-  target.append(head);
+/** Checks the body of the optional `.pub` file against the key record's `ph`. */
+function checkPublicKeyFile(body: Uint8Array, key: KeyRecord): Finding {
+  let text = octets(body);
+  if (text.endsWith('\n')) text = text.slice(0, -1);
+  let publicKey: Uint8Array;
+  try {
+    publicKey = from64(text);
+  } catch {
+    return { kind: 'invalid', summary: 'The .pub file must contain only the canonical padded Base64 public key, optionally followed by one LF.' };
+  }
+  const spec = algorithmSpec(key.algorithm);
+  if (spec && publicKey.length !== spec.publicKeyLength) {
+    return { kind: 'invalid', summary: `The .pub key has ${publicKey.length} octets; ${spec.label} public keys have ${spec.publicKeyLength}.` };
+  }
+  if (fingerprint(publicKey) !== key.fingerprint) {
+    return { kind: 'invalid', summary: 'The SHA-512 of the .pub key does not equal ph in the DNS record: it is a different key.' };
+  }
+  return { kind: 'verified', summary: `Present; its SHA-512 equals ph (${spec?.label ?? key.algorithm} public key).` };
+}
 
-  // Step 1: DNS TXT & DNSSEC
-  let dnsKind: 'verified' | 'invalid' | 'other' | 'warn' = 'invalid';
-  let dnsSummary: string;
-  const dnsExtras: HTMLElement[] = [];
-  const stateLabel = diag.state === 'secure'
-    ? 'DNSSEC authenticated (AD=1)'
+function dnsFinding(dns: ClassifiedDns, ownerName: string): Finding {
+  const { diag, key, dnsError } = dns;
+  const state = diag.state === 'secure'
+    ? 'DNSSEC authenticated (AD=1).'
     : diag.state === 'insecure'
-      ? 'Confirmed unsigned delegation (no DS record)'
-      : 'DNSSEC state indeterminate (broken DNSSEC chain or resolver could not prove unsigned status)';
+      ? 'Confirmed unsigned delegation (no DNSSEC).'
+      : 'DNSSEC state indeterminate (a broken DNSSEC chain, or the resolver could not prove the zone unsigned).';
+  const extras = diag.txt.length ? [lineDetails(`TXT values returned (${diag.txt.length})`, diag.txt.map((t, i) => [`TXT ${i + 1}`, t]))] : [];
+  if (diag.rcode === 'NXDOMAIN') return { kind: 'invalid', summary: `${state} No record exists at ${ownerName} (NXDOMAIN).` };
+  if (!key) return { kind: 'invalid', summary: `${state} ${dnsError ?? 'Expected exactly one v=SDPP1 TXT record.'}`, extras };
+  if (diag.state === 'indeterminate') {
+    return { kind: 'warn', summary: `${state} A key record is present, but verifiers cannot rely on it until the DNSSEC state is established.`, extras };
+  }
+  if (key.revoked) return { kind: 'other', summary: `${state} The key record revokes the selector (empty ph=).`, extras };
+  if (!algorithmSpec(key.algorithm)) {
+    return { kind: 'invalid', summary: `${state} The key record names a=${key.algorithm}, which is not a registered algorithm (mldsa87 or mldsa65).`, extras };
+  }
+  return { kind: 'verified', summary: `${state} One well-formed key record for ${algorithmLabel(key.algorithm)}.`, extras };
+}
 
-  if (revoked) {
-    dnsSummary = `${stateLabel}. Explicit revocation record found (v=SDPP1; k=ed25519; p=).`;
-  } else if (observedEmpty) {
-    dnsKind = 'warn';
-    dnsSummary = `${stateLabel}. The TXT record has an empty p=, but revocation isn't established while DNSSEC status is indeterminate.`;
-  } else if (dnsKey) {
-    dnsKind = diag.state === 'indeterminate' ? 'warn' : 'verified';
-    dnsSummary = `${stateLabel}. Valid SDPP1 Ed25519 public key found in TXT.`;
-    const details = document.createElement('details');
-    details.append(
-      element('summary', 'DNS TXT details'),
-      element('p', `Public key (Base64): ${base64(dnsKey)}`),
-      element('p', `TXT record: ${diag.txt.find(t => t.startsWith('v=SDPP1')) ?? ''}`),
-    );
-    dnsExtras.push(details);
-  } else if (diag.rcode === 'NXDOMAIN') {
-    dnsSummary = `${stateLabel}. No record exists at ${ownerName} yet (NXDOMAIN).`;
-  } else {
-    dnsSummary = `${stateLabel}. ${dnsError ?? 'Expected one valid v=SDPP1 TXT record.'}`;
-    if (diag.txt.length) {
-      const details = document.createElement('details');
-      details.append(element('summary', `TXT values returned (${diag.txt.length})`), element('p', diag.txt.join(' | ')));
-      dnsExtras.push(details);
+function httpsFinding(dns: ClassifiedDns, https: HttpsCheck | undefined): Finding {
+  const { diag, key } = dns;
+  if (!https) {
+    if (diag.state === 'secure') return { kind: 'verified', summary: 'Not required: DNSSEC already authenticates the key record. Verifiers never contact your server on this path.' };
+    return { kind: 'other', summary: diag.state === 'indeterminate'
+      ? 'Not checked: verifiers never contact the publisher while the DNSSEC state is indeterminate.'
+      : 'Not checked: there is no usable DNS key record to confirm.' };
+  }
+  const extras: HTMLElement[] = https.hint ? [element('p', https.hint)] : [];
+  if (!https.ok || !https.body || !key) return { kind: 'invalid', summary: https.reason, extras };
+  if (httpsLineMatches(https.body, key.line)) {
+    return { kind: 'verified', summary: `${https.reason} The line is byte-identical to the DNS key record${https.redirectedTo ? ` (after an allowed redirect to ${https.redirectedTo})` : ''}.` };
+  }
+  extras.push(lineDetails('Compare the two lines', [['DNS TXT', key.line], ['HTTPS body', quoted(https.body)]]));
+  return {
+    kind: 'invalid',
+    summary: `${https.reason} But the body is not the DNS line byte for byte (optionally followed by one LF or CRLF, at most 256 octets).`,
+    extras,
+  };
+}
+
+function pubFinding(dns: ClassifiedDns, pub: HttpsCheck | undefined): Finding {
+  if (!dns.key || dns.key.revoked || !pub) return { kind: 'other', summary: 'Not checked: there is no active key record.' };
+  if (!pub.ok || !pub.body) {
+    return {
+      kind: 'warn',
+      summary: `Not available (optional): ${pub.reason} Verifiers do not need it; publishing the Base64 public key here helps tools that audit your setup.`,
+    };
+  }
+  const finding = checkPublicKeyFile(pub.body, dns.key);
+  if (finding.kind === 'verified' && pub.contentType !== 'text/plain') {
+    return { kind: 'warn', summary: `${finding.summary} Consider serving it as text/plain (the server sent ${pub.contentType}).` };
+  }
+  return finding;
+}
+
+function verdict(dns: ClassifiedDns, https: HttpsCheck | undefined, pub: Finding, domain: string, selector: string, ownerName: string): Verdict {
+  const { diag, key, dnsError } = dns;
+  const httpsUrl = httpsKeyUrl(domain, selector);
+  const notReady = (summary: string): Verdict => ({ badge: 'Not ready', kind: 'invalid', summary });
+  if (diag.state === 'indeterminate') {
+    return notReady(`The DNSSEC state of ${ownerName} could not be established. Verifiers stop here and report Unable to verify, without contacting your server (not even for a revocation). Fix DNSSEC validation first.`);
+  }
+  if (!key) return notReady(diag.rcode === 'NXDOMAIN' ? `No DNS TXT record exists at ${ownerName}.` : `${dnsError ?? 'No SDPP key record'} at ${ownerName}.`);
+  const httpsMatches = !!https?.ok && !!https.body && httpsLineMatches(https.body, key.line);
+  if (key.revoked) {
+    if (diag.state === 'secure') {
+      return { badge: 'Revoked (DNSSEC)', kind: 'invalid', summary: `Selector "${selector}" is revoked, authenticated by DNSSEC. Every signature under it is reported as Revoked.` };
     }
+    if (httpsMatches) {
+      return { badge: 'Revoked (DNS + HTTPS)', kind: 'invalid', summary: `Selector "${selector}" is revoked and the revocation is confirmed on both channels. Every signature under it is reported as Revoked.` };
+    }
+    return {
+      badge: 'Revocation not confirmed', kind: 'warn',
+      summary: `DNS revokes selector "${selector}", but ${domain} has no DNSSEC and ${httpsUrl} does not serve the same revocation line. Verifiers report Unable to verify (revocation not confirmed) until both channels agree.`,
+    };
   }
-  target.append(stepSection('1. DNS TXT & DNSSEC', dnsKind, dnsSummary, dnsExtras));
-
-  // Step 2: HTTPS .well-known
-  let httpsKind: 'verified' | 'invalid' | 'other' | 'warn' = 'other';
-  let httpsSummary: string;
-  const httpsExtras: HTMLElement[] = [];
-  if (!httpsCheck) {
-    httpsKind = diag.state === 'secure' ? 'verified' : 'other';
-    httpsSummary = diag.state === 'secure'
-      ? 'Not required — DNSSEC already authenticates the TXT key.'
-      : diag.state === 'indeterminate'
-        ? 'Not checked: verifiers never contact the publisher while DNSSEC status is indeterminate.'
-        : 'Not checked: the selector is revoked.';
-  } else if (httpsCheck.ok && keysMatch === true) {
-    httpsKind = 'verified';
-    httpsSummary = `${httpsCheck.reason} Exact byte match with the DNS TXT key.`;
-  } else if (httpsCheck.ok && keysMatch === false) {
-    httpsKind = 'invalid';
-    httpsSummary = 'HTTPS file returned a valid key, but it does not match the DNS TXT public key.';
-    if (httpsCheck.key) httpsExtras.push(element('p', `HTTPS key (Base64): ${base64(httpsCheck.key)}`));
-  } else if (httpsCheck.ok) {
-    httpsKind = 'warn';
-    httpsSummary = `${httpsCheck.reason} Waiting for a valid matching DNS TXT key.`;
-    if (httpsCheck.key) httpsExtras.push(element('p', `HTTPS key (Base64): ${base64(httpsCheck.key)}`));
-  } else {
-    httpsKind = diag.state === 'secure' ? 'warn' : 'invalid';
-    httpsSummary = httpsCheck.reason;
-    if (httpsCheck.hint) httpsExtras.push(element('p', httpsCheck.hint));
+  if (!algorithmSpec(key.algorithm)) return notReady(`The key record names an unregistered algorithm (a=${key.algorithm}).`);
+  if (pub.kind === 'invalid') return notReady(`The optional .pub file is present but wrong: ${pub.summary}`);
+  if (diag.state === 'secure') {
+    return { badge: 'Ready (DNSSEC)', kind: 'verified', summary: `${domain} (selector "${selector}") is ready: files signed with this ${algorithmLabel(key.algorithm)} key verify as Verified (DNSSEC). No HTTPS file is required.` };
   }
-  target.append(stepSection('2. Publisher HTTPS file', httpsKind, httpsSummary, httpsExtras));
+  if (httpsMatches) {
+    return { badge: 'Ready (DNS + HTTPS)', kind: 'verified', summary: `${domain} (selector "${selector}") is ready: files signed with this ${algorithmLabel(key.algorithm)} key verify as Verified (DNS + HTTPS). The HTTPS line matches the DNS record byte for byte.` };
+  }
+  return notReady(`${domain} has no DNSSEC, so the same line must also be served at ${httpsUrl}. ${https?.ok ? 'The served line differs from the DNS record.' : https?.reason ?? ''}`.trim());
+}
 
-  target.append(element('p', `Resolver: ${resolverUrl}.`));
+function render(target: HTMLElement, domain: string, selector: string, ownerName: string, resolverUrl: string,
+  dns: ClassifiedDns, https: HttpsCheck | undefined, pubCheck: HttpsCheck | undefined) {
+  const pub = pubFinding(dns, pubCheck);
+  const v = verdict(dns, https, pub, domain, selector, ownerName);
+  const head = document.createElement('section');
+  const badge = element('strong', v.badge);
+  badge.dataset.kind = v.kind;
+  head.append(badge, element('p', v.summary));
+  const where = document.createElement('p');
+  where.className = 'domain-meta';
+  where.append('DNS record: ', code(ownerName), document.createElement('br'),
+    'HTTPS line: ', code(httpsKeyUrl(domain, selector)), document.createElement('br'),
+    'Public key file: ', code(publicKeyUrl(domain, selector)));
+  head.append(where);
+  if (dns.key?.revoked === false && v.kind === 'verified') {
+    head.append(lineDetails('How to revoke this selector later', [['Publish this line instead', revocationLine(dns.key.algorithm)]]));
+  }
+  target.replaceChildren(head,
+    section('1. DNS TXT record and DNSSEC', dnsFinding(dns, ownerName)),
+    section('2. Publisher HTTPS line', httpsFinding(dns, https)),
+    section('3. Public key file (.pub, optional)', pub),
+    element('p', `Resolver: ${resolverUrl}.`));
 }
 
 export function wireDomainChecker() {
@@ -158,32 +186,33 @@ export function wireDomainChecker() {
   }
 
   const runCheck = () => void action(resultEl, async () => {
-    const rawDomain = domainInput.value.trim().replace(/\.+$/, '').toLowerCase();
-    const rawSelector = selectorInput.value.trim().toLowerCase();
-    if (!rawDomain) throw new Error('Enter a signing domain name (for example, sdpp.net)');
-    if (!rawSelector) throw new Error('Enter a key selector (for example, demo1)');
-    domainInput.value = rawDomain;
-    selectorInput.value = rawSelector;
+    const domain = domainInput.value.trim().replace(/\.+$/, '').toLowerCase();
+    const selector = selectorInput.value.trim().toLowerCase();
+    if (!domain) throw new Error('Enter a signing domain name (for example, sdpp.net)');
+    if (!selector) throw new Error('Enter a key selector (for example, pq1)');
+    domainInput.value = domain;
+    selectorInput.value = selector;
 
     let ownerName: string;
     try {
-      ownerName = owner(rawDomain, rawSelector);
+      ownerName = owner(domain, selector);
     } catch (error) {
       if (error instanceof FormatError) throw error;
       throw new Error('Invalid signing domain or selector');
     }
-    if (/(?:^|\.)(?:localhost|local|internal|home\.arpa)$/.test(rawDomain)) {
+    if (/(?:^|\.)(?:localhost|local|internal|home\.arpa)$/.test(domain)) {
       throw new Error('Domain check requires a public DNS domain name');
     }
 
     const activeProvider = provider();
-    const { diag, dnsKey, dnsError, revoked, observedEmpty } = classifyDnsRecord(await diagnoseDns(ownerName, activeProvider));
-    // Publisher HTTPS is part of setup only for a confirmed unsigned delegation.
-    const httpsCheck = diag.state === 'insecure' && !revoked ? await inspectPublisherHttps(rawDomain, rawSelector) : undefined;
-    const keysMatch = dnsKey && httpsCheck?.key ? equalBytes(dnsKey, httpsCheck.key) : undefined;
-
-    renderReport(resultEl, rawDomain, rawSelector, ownerName, endpoints[activeProvider], diag, dnsKey, dnsError,
-      revoked, observedEmpty, httpsCheck, keysMatch);
+    const dns = classifyDnsRecord(await diagnoseDns(ownerName, activeProvider));
+    const classified = dns.diag.state !== 'indeterminate' && !!dns.key;
+    // The HTTPS line is part of the setup only for a confirmed unsigned delegation (for a key or a revocation).
+    const [https, pub] = await Promise.all([
+      classified && dns.diag.state === 'insecure' ? inspectPublisherHttps(domain, selector) : undefined,
+      classified && !dns.key!.revoked ? inspectPublicKeyFile(domain, selector) : undefined,
+    ]);
+    render(resultEl, domain, selector, ownerName, endpoints[activeProvider], dns, https, pub);
   });
 
   form.addEventListener('submit', event => {
@@ -193,7 +222,7 @@ export function wireDomainChecker() {
 
   el('load-official').addEventListener('click', () => {
     domainInput.value = 'sdpp.net';
-    selectorInput.value = 'demo1';
+    selectorInput.value = 'pq1';
     runCheck();
   });
 }

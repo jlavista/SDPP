@@ -1,11 +1,12 @@
 import { AUTHENTIC_DATA, decode, DNSSEC_OK, encode, RECURSION_DESIRED, type Packet } from '@leichtgewicht/dns-packet';
-import { base64, DiscoveryError, keyFromTxt, octets, Revoked, type Answer, type Resolver } from './core';
+import { base64, DiscoveryError, isKeyCandidate, keyCandidate, octets, type Answer, type KeyRecord, type Resolver } from './core';
 import { fetchBytes } from './network';
 import { authenticatedOptOut } from './optout';
 
 export const endpoints = {
   Cloudflare: 'https://cloudflare-dns.com/dns-query',
   Google: 'https://dns.google/dns-query',
+  Quad9: 'https://dns.quad9.net/dns-query',
 } as const;
 export type Provider = keyof typeof endpoints;
 const maxBytes = 65535;
@@ -109,7 +110,7 @@ export function liveResolver(provider: Provider): Resolver {
     const fetchMsg = makeQuery(provider, AbortSignal.timeout(10000));
     const query: Query = (name, type) => fetchMsg(name, type, false);
     const answer = readTxt(owner, await query(owner, 'TXT'));
-    if (answer.state !== 'secure' && answer.txt.some(v => v.startsWith('v=SDPP1;')) && await unsignedDelegation(owner, query)) {
+    if (answer.state !== 'secure' && answer.txt.some(isKeyCandidate) && await unsignedDelegation(owner, query)) {
       return { txt: answer.txt, state: 'insecure' };
     }
     return answer;
@@ -126,28 +127,32 @@ export interface DnsDiagnosis {
 
 export interface ClassifiedDns {
   diag: DnsDiagnosis;
-  dnsKey?: Uint8Array;
+  /** The selector's single well-formed key record (possibly a revocation). */
+  key?: KeyRecord;
   dnsError?: string;
+  /** A revocation observed on a classified (secure or insecure) DNS path. */
   revoked: boolean;
+  /** A revocation seen in indeterminate DNS, which establishes nothing. */
   observedEmpty: boolean;
 }
 
 export function classifyDnsRecord(diag: DnsDiagnosis): ClassifiedDns {
-  let dnsKey: Uint8Array | undefined;
+  let key: KeyRecord | undefined;
   let dnsError = diag.aliasError;
-  let emptyKey = false;
   if (!dnsError && diag.rcode === 'NOERROR') {
     try {
-      dnsKey = keyFromTxt(diag.txt);
+      key = keyCandidate(diag.txt);
     } catch (error) {
-      if (error instanceof Revoked) emptyKey = true;
-      else if (error instanceof DiscoveryError) dnsError = error.message;
+      if (error instanceof DiscoveryError) dnsError = error.message;
       else throw error;
     }
+  } else if (!dnsError) {
+    dnsError = `DNS answered ${diag.rcode}`;
   }
+  const emptyKey = !!key?.revoked;
   // Revocation counts only on a classified DNS path, exactly as in verification.
   const revoked = emptyKey && diag.state !== 'indeterminate';
-  return { diag, dnsKey, dnsError, revoked, observedEmpty: emptyKey && !revoked };
+  return { diag, key, dnsError, revoked, observedEmpty: emptyKey && !revoked };
 }
 
 export async function diagnoseDns(owner: string, provider: Provider): Promise<DnsDiagnosis> {

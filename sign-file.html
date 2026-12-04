@@ -51,8 +51,8 @@
           <p class="sign-step">2. Your private key</p>
           <div class="sidecar-bar">
             <div class="sidecar-field">
-              <label for="sign-key">Key file <span>(<code>.pem</code> or <code>.seed</code>)</span></label>
-              <input id="sign-key" type="file" accept=".pem,.seed,.key">
+              <label for="sign-key">Key file <span>(ML-DSA <code>.pem</code>, usually passphrase-protected)</span></label>
+              <input id="sign-key" type="file" accept=".pem,.key">
             </div>
           </div>
           <div id="sign-passphrase-wrap" class="field-gap" hidden>
@@ -78,7 +78,7 @@
           <div class="verify-actions">
             <button id="simple-sign-btn" class="primary verify-cta" type="submit">Sign file</button>
           </div>
-          <p class="hint">Signed locally. To add a trusted RFC 3161 timestamp, use <code>sdpp timestamp-request</code> or the <a href="./publishers.html#github-actions">GitHub Action</a>.</p>
+          <p class="hint">Signed locally with ML-DSA (post-quantum). Browsers cannot request RFC 3161 timestamps (the DigiCert and Sectigo timestamp servers send no CORS headers); to add trusted time, run <code>sdpp timestamp &lt;signed file or .sdpp&gt; --in-place</code> or use the <a href="./publishers.html#github-actions">GitHub Action</a>.</p>
         </fieldset>
       </form>
       <div id="simple-sign-result" class="result" aria-live="polite"></div>

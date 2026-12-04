@@ -1,8 +1,7 @@
-import { ed25519 } from '@noble/curves/ed25519.js';
-import { base64, canonicalPoint, FormatError, owner } from './core';
+import { algorithmLabel, fingerprint, FormatError, keyRecordLine, owner } from './core';
 import { el, element } from './dom';
 import { bindingLabel, detect } from './embed';
-import { isEncryptedKey, loadPrivateKey, PassphraseError, selectorFromKeyName } from './keyfile';
+import { isEncryptedKey, loadPrivateKey, PassphraseError, publicKeyOf, selectorFromKeyName, type PrivateKey } from './keyfile';
 import { signFile, type SignResult } from './sign-core';
 
 const MAX_FILE = 32 * 1024 * 1024;
@@ -73,7 +72,7 @@ export function wireSimpleSigner() {
   const chip = el('sign-content-chip');
   const chipName = el('sign-content-name');
   const chipMeta = el('sign-content-meta');
-  const keyHelp = keyStatus.innerHTML;
+  const keyHelp = Array.from(keyStatus.childNodes, n => n.cloneNode(true));
 
   const params = new URLSearchParams(window.location.search);
   try {
@@ -111,7 +110,7 @@ export function wireSimpleSigner() {
     keyStatus.dataset.kind = '';
     if (!file) {
       passWrap.hidden = true;
-      keyStatus.innerHTML = keyHelp;
+      keyStatus.replaceChildren(...keyHelp.map(n => n.cloneNode(true)));
       return;
     }
     const guess = selectorFromKeyName(file.name);
@@ -124,7 +123,7 @@ export function wireSimpleSigner() {
     passWrap.hidden = !encrypted;
     keyStatus.textContent = encrypted
       ? `${file.name} is protected with a passphrase. Enter it above; it is used only in this tab.`
-      : `${file.name} selected.`;
+      : `${file.name} selected (not passphrase-protected).`;
     if (encrypted) passInput.focus();
   }
 
@@ -146,7 +145,7 @@ export function wireSimpleSigner() {
     e.preventDefault();
     setDrag(false);
     const dropped = Array.from(e.dataTransfer?.files ?? []);
-    const key = dropped.find(f => /\.(pem|seed|key)$/i.test(f.name));
+    const key = dropped.find(f => /\.(pem|key)$/i.test(f.name));
     const main = dropped.find(f => f !== key);
     if (main) setInputFile(contentInput, main);
     if (key) setInputFile(keyInput, key);
@@ -155,7 +154,7 @@ export function wireSimpleSigner() {
     if (key) void describeKey();
   });
 
-  function showSuccess(res: SignResult, domain: string, selector: string) {
+  function showSuccess(res: SignResult, domain: string, selector: string, key: PrivateKey, publicKey: Uint8Array) {
     const downloads = document.createElement('div');
     downloads.className = 'actions';
     let headline: string, explain: (Node | string)[];
@@ -171,17 +170,20 @@ export function wireSimpleSigner() {
       );
       downloads.querySelector('#download-original')!.classList.remove('primary');
       explain = [
-        res.fellBack ? 'This file type cannot carry a signature inside it, so ' : 'Your file is unchanged; ',
+        res.fellBack ? 'The signature cannot go inside this file, so ' : 'Your file is unchanged; ',
         'the signature is in ', code(res.sidecarName!), '. Publish both files side by side. Anyone can check them on the ',
         linkTo('./verify-file.html', 'verify page'), '.',
       ];
+      if (res.fallbackReason) explain.push(` (${res.fallbackReason.replace(/\.$/, '')}.)`);
     }
+    const count = res.records.trimEnd().split('\n').length;
     const facts = document.createElement('dl');
     facts.className = 'verdict-facts';
     facts.append(
       fact('Signed by', `${domain} (key "${selector}")`),
-      fact('Covers', `${res.signedBytes.toLocaleString('en-US')} bytes, SHA-256`),
-      fact('Records', `${res.records.trimEnd().split('\n').length} signature${res.records.trimEnd().includes('\n') ? 's' : ''} in this ${res.mode === 'embedded' ? 'file' : '.sdpp file'}`),
+      fact('Algorithm', algorithmLabel(key.algorithm)),
+      fact('Covers', `${res.signedBytes.toLocaleString('en-US')} bytes, SHA-512`),
+      fact('Records', `${count} signature${count === 1 ? '' : 's'} in this ${res.mode === 'embedded' ? 'file' : '.sdpp file'}`),
     );
     const details = document.createElement('details');
     details.className = 'verdict-details';
@@ -190,8 +192,13 @@ export function wireSimpleSigner() {
     pre.id = 'simple-sign-record';
     details.append(summary, pre);
     const caveat = para('verdict-caveat', 'Verifiers will only show "Verified" once ', code(`${selector}._sdpp.${domain}`),
-      ' publishes this public key in DNS. ', linkTo(`./check-domain.html?domain=${encodeURIComponent(domain)}&selector=${encodeURIComponent(selector)}`, 'Check your domain setup'), '.');
-    result.replaceChildren(card('verified', headline, para('verdict-reason', ...explain), downloads, facts, caveat, details));
+      ' publishes the key record ', code(keyRecordLine(key.algorithm, publicKey)),
+      ' (without DNSSEC, the same line must also be served at ', code(`https://${domain}/.well-known/sdpp/${selector}.txt`), '). ',
+      linkTo(`./check-domain.html?domain=${encodeURIComponent(domain)}&selector=${encodeURIComponent(selector)}`, 'Check your domain setup'), '.');
+    const stamp = para('hint', 'Trusted time is optional. Browsers cannot request RFC 3161 timestamps (the DigiCert and Sectigo ',
+      'timestamp servers send no CORS headers), so add one with the command-line tool: ', code(`sdpp timestamp ${res.mode === 'embedded' ? res.fileName : res.sidecarName} --in-place`), '.');
+    stamp.id = 'simple-sign-timestamp';
+    result.replaceChildren(card('verified', headline, para('verdict-reason', ...explain), downloads, facts, caveat, stamp, details));
   }
 
   form.addEventListener('submit', async event => {
@@ -204,17 +211,17 @@ export function wireSimpleSigner() {
       if (!file) throw new Error('Choose a file to sign.');
       if (file.size > MAX_FILE) throw new Error('The browser signer handles files up to 32 MiB. Use "sdpp sign" for larger files.');
       const keyFile = keyInput.files?.[0];
-      if (!keyFile) throw new Error('Choose your private key file (.pem or .seed).');
-      if (keyFile.size > 16 * 1024) throw new Error('The key file is larger than 16 KiB; choose your .pem or .seed key file.');
+      if (!keyFile) throw new Error('Choose your private key file (.pem).');
+      if (keyFile.size > 16 * 1024) throw new Error('The key file is larger than 16 KiB; choose your .pem key file.');
       const domain = domainInput.value.trim().replace(/\.+$/, '').toLowerCase();
       const selector = selectorInput.value.trim().toLowerCase();
       if (!domain) throw new Error('Enter the domain you are signing for.');
       if (!selector) throw new Error('Enter the key selector.');
       owner(domain, selector);
 
-      let seed: Uint8Array;
+      let key: PrivateKey;
       try {
-        seed = await loadPrivateKey(new Uint8Array(await keyFile.arrayBuffer()), passInput.value || undefined);
+        key = await loadPrivateKey(new Uint8Array(await keyFile.arrayBuffer()), passInput.value || undefined);
       } catch (error) {
         if (error instanceof PassphraseError) {
           passWrap.hidden = false;
@@ -222,19 +229,17 @@ export function wireSimpleSigner() {
         }
         throw error;
       }
-      const pub = ed25519.getPublicKey(seed);
-      const point = canonicalPoint(pub);
-      if (!point || point.isSmallOrder()) throw new Error('The key file holds an invalid Ed25519 key.');
-
+      const publicKey = publicKeyOf(key);
       const data = new Uint8Array(await file.arrayBuffer());
-      const res = await signFile(data, file.name, seed, domain, selector, {
-        embed: embedInput.checked,
-        source: sourceInput.value,
-      });
-      seed.fill(0);
+      let res: SignResult;
+      try {
+        res = await signFile(data, file.name, key, domain, selector, { embed: embedInput.checked, source: sourceInput.value });
+      } finally {
+        key.seed.fill(0);
+      }
       try { localStorage.setItem(DOMAIN_KEY, domain); } catch { /* storage may be disabled */ }
-      keyStatus.textContent = `Key loaded. Public key: ${base64(pub)}`;
-      showSuccess(res, domain, selector);
+      keyStatus.textContent = `Key loaded: ${algorithmLabel(key.algorithm)}, fingerprint (ph) ${fingerprint(publicKey)}`;
+      showSuccess(res, domain, selector, key, publicKey);
     } catch (error) {
       const message = error instanceof FormatError || error instanceof Error ? error.message : String(error);
       result.replaceChildren(card('invalid', 'Not signed', para('verdict-reason', message)));

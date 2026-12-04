@@ -34,7 +34,8 @@
 .workbench .hint { margin-block: .5rem; }
 .workbench .actions { margin-top: .75rem; }
 .signed-files { padding-top: 1rem; border-top: 1px solid var(--line); }
-.signed-files .downloads { margin-top: .4rem; }
+.signed-files .downloads, .key-file .downloads { margin-top: .4rem; }
+#signed-record { max-height: 14rem; overflow: auto; }
 #workshop-error:not(:empty) { margin-top: 1rem; color: #963924; }
 @media (max-width: 48rem) {
   .workshop { grid-template-columns: minmax(0, 1fr); gap: 1rem; padding-top: .9rem; }

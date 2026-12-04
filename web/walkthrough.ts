@@ -1,7 +1,7 @@
-import { ed25519 } from '@noble/curves/ed25519.js';
-import { sha256 } from '@noble/hashes/sha2.js';
-import { base64, detachedMessage, DiscoveryError, keyFromHttps, keyPrefix, utf8, verify, type Answer } from './core';
+import { ALGORITHM_SPECS, algorithmLabel, base64, DiscoveryError, keyRecordLine, utf8, verify, type Answer } from './core';
 import { download, el, element } from './dom';
+import { exportPrivateKey, generateKey, publicKeyOf, type PrivateKey } from './keyfile';
+import { signRecord } from './sign-core';
 
 const domain = 'publisher.example', selector = 'demo1', filename = 'document.txt';
 const owner = `${selector}._sdpp.${domain}`, endpoint = `https://${domain}/.well-known/sdpp/${selector}.txt`;
@@ -11,7 +11,7 @@ const button = (id: string) => el<HTMLButtonElement>(id);
 const secure = el<HTMLInputElement>('secure-path'), unsigned = el<HTMLInputElement>('unsigned-path');
 const editor = el<HTMLTextAreaElement>('document-text'), result = el('check-result');
 let step: Step = 'keys', documentStarted = false;
-let keys: ReturnType<typeof ed25519.keygen> | undefined;
+let keys: { key: PrivateKey; publicKey: Uint8Array; line: string } | undefined;
 let dns: Answer | undefined, httpsFile: Uint8Array | undefined;
 let signed: { original: string; sidecar: Uint8Array } | undefined;
 
@@ -44,13 +44,13 @@ function render() {
   button('install-txt').disabled = !!dns;
   button('install-txt').textContent = dns ? 'TXT installed' : 'Install DNS TXT';
   button('install-https').disabled = !dns || !!httpsFile;
-  button('install-https').textContent = httpsFile ? 'HTTPS file installed' : 'Install HTTPS key file';
+  button('install-https').textContent = httpsFile ? 'HTTPS line installed' : 'Install HTTPS line';
   el('publication-hint').textContent = secure.checked
     ? (dns ? 'The simulated resolver marks this TXT record as DNSSEC-authenticated. No publisher HTTPS lookup is needed.'
-      : 'This path models a DNSSEC-authenticated answer. Install the public key in DNS only.')
-    : (httpsFile ? 'Both copies are installed. The verifier can now compare the enclosed key with DNS and HTTPS.'
-      : dns ? 'TXT installed. Now serve the same public key on the simulated website.'
-      : 'This path models a confirmed unsigned delegation. Install the TXT record first, then the HTTPS key file.');
+      : 'This path models a DNSSEC-authenticated answer. Install the key record in DNS only.')
+    : (httpsFile ? 'Both copies are installed. The verifier can now check that DNS and HTTPS serve the identical line.'
+      : dns ? 'TXT installed. Now serve the same line on the simulated website.'
+      : 'This path models a confirmed unsigned delegation. Install the TXT record first, then the identical HTTPS line.');
   button('create-document').hidden = !published();
   button('create-document').textContent = signed ? 'Return to authentication' : documentStarted ? 'Return to your document' : 'Create a document';
 
@@ -87,13 +87,14 @@ function action(id: string, work: () => void | Promise<void>) {
 }
 
 for (const id of steps) action(`jump-${id}`, () => go(id));
-action('generate', () => {
-  const pair = ed25519.keygen(), pub = base64(pair.publicKey);
-  download('public-file', `${selector}.txt`, utf8.encode(pub + '\n'));
-  download('private-file', 'demo-private.seed', pair.secretKey);
-  el('public-value').textContent = el('https-value').textContent = pub;
-  el('txt-value').textContent = keyPrefix + pub;
-  keys = pair;
+action('generate', async () => {
+  const key = generateKey('mldsa87'), publicKey = publicKeyOf(key), line = keyRecordLine(key.algorithm, publicKey);
+  download('public-file', `${selector}.txt`, utf8.encode(line + '\n'));
+  download('pub-file', `${selector}.pub`, utf8.encode(base64(publicKey) + '\n'));
+  download('private-file', `${selector}.pem`, utf8.encode(await exportPrivateKey(key)));
+  el('record-value').textContent = el('txt-value').textContent = el('https-value').textContent = line;
+  el('key-size').textContent = `${ALGORITHM_SPECS[key.algorithm].publicKeyLength.toLocaleString('en-US')}-byte ${ALGORITHM_SPECS[key.algorithm].label} public key`;
+  keys = { key, publicKey, line };
   render();
   el('files-ready').focus();
 });
@@ -106,26 +107,26 @@ for (const radio of [unsigned, secure]) radio.addEventListener('change', () => {
 });
 action('install-txt', () => {
   if (!keys) throw new Error('Create a key pair first.');
-  dns = { txt: [keyPrefix + base64(keys.publicKey)], state: secure.checked ? 'secure' : 'insecure' };
+  dns = { txt: [keys.line], state: secure.checked ? 'secure' : 'insecure' };
   render();
   button(secure.checked ? 'create-document' : 'install-https').focus();
 });
 action('install-https', () => {
   if (!keys || dns?.state !== 'insecure') throw new Error('Install TXT for the unsigned delegation first.');
-  httpsFile = utf8.encode(base64(keys.publicKey) + '\n');
+  httpsFile = utf8.encode(keys.line + '\n');
   render();
   button('create-document').focus();
 });
 action('create-document', () => go(signed ? 'check' : 'sign'));
-action('sign', () => {
-  if (!keys || !published()) throw new Error('Publish the demo public key first.');
+action('sign', async () => {
+  if (!keys || !published()) throw new Error('Publish the demo key record first.');
   const original = editor.value, content = utf8.encode(original);
-  const record = `v=1; a=ed25519-sha256; d=${domain}; s=${selector}; p=${base64(keys.publicKey)}; t=${Math.floor(Date.now() / 1000)}; bh=${base64(sha256(content))}; b=`;
-  const line = record + base64(ed25519.sign(detachedMessage(record), keys.secretKey));
+  const line = await signRecord(content, keys.key, domain, selector);
   const sidecar = utf8.encode(line + '\n');
   download('signed-document', filename, content);
   download('signed-sidecar', `${filename}.sdpp`, sidecar);
   el('signed-record').textContent = line;
+  el('signed-size').textContent = `${sidecar.length.toLocaleString('en-US')} bytes, most of them the public key (p=) and the signature (b=).`;
   signed = { original, sidecar };
   go('check');
 });
@@ -142,24 +143,27 @@ action('restore-text', () => {
 });
 action('authenticate', async () => {
   if (!signed || !published()) throw new Error('Sign the document and publish the key first.');
-  const report = await verify(utf8.encode(editor.value), signed.sidecar, async name => {
-    if (name !== owner || !dns) throw new DiscoveryError('No matching TXT record in the demo DNS');
-    return dns;
-  }, async (d, s) => {
-    if (d !== domain || s !== selector || !httpsFile) throw new DiscoveryError('No matching key file on the demo website');
-    return keyFromHttps(httpsFile);
+  const report = await verify(utf8.encode(editor.value), signed.sidecar, {
+    resolve: async name => {
+      if (name !== owner || !dns) throw new DiscoveryError('No matching TXT record in the demo DNS');
+      return dns;
+    },
+    confirm: async (d, s) => {
+      if (d !== domain || s !== selector || !httpsFile) throw new DiscoveryError('No matching line on the demo website');
+      return httpsFile;
+    },
   });
   const [row] = report.records, matches = row.status.startsWith('Verified');
   const title = element('strong', matches ? 'Signature verified' : row.status);
   title.dataset.kind = matches ? 'fixture' : row.status === 'Invalid' ? 'invalid' : 'other';
   result.replaceChildren(title, element('p', matches
-    ? 'The text matches the signed SHA-256 hash. The Ed25519 signature is valid for the public key in your .sdpp file.'
+    ? `The text matches the signed SHA-512 hash. The ${algorithmLabel(row.algorithm)} signature is valid for the public key in your .sdpp file.`
     : row.reason === 'Content digest mismatch'
-      ? 'The SHA-256 hash of this text differs from the signed hash. Verification stopped before the signature and domain checks.'
+      ? 'The SHA-512 hash of this text differs from the signed hash. Verification stopped before the signature and domain checks.'
       : row.reason));
   if (matches) result.append(element('p', `Domain authorization (simulated): ${row.status} for ${row.domain}.`),
     element('p', 'Signing time: publisher claim only. No independent timestamp was requested.'));
-  result.append(element('p', `Simulated lookups: DNS TXT ${report.key_lookups}; publisher HTTPS ${report.https_lookups}. No network requests.`));
+  result.append(element('p', `Simulated lookups: DNS TXT ${report.keyLookups}; publisher HTTPS ${report.httpsLookups}. No network requests.`));
 });
 
 el('dns-owner').textContent = owner;

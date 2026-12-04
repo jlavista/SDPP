@@ -1,13 +1,16 @@
-import { parse, verify } from './core';
+import { verify } from './core';
 import { download, el, element } from './dom';
 import { liveResolver } from './doh';
-import { publisherKey } from './network';
-import { action, provider, show } from './verifier-ui';
+import { publisherLine } from './network';
+import { action, provider, publicTsaValidator, show } from './verifier-ui';
 import officialContent from '../examples/dispatch.txt?url&no-inline';
 
 const official = import.meta.glob<string>('/examples/dispatch.txt.sdpp', {
   eager: true, import: 'default', query: '?url&no-inline',
 })['/examples/dispatch.txt.sdpp'];
+
+/** The domain that signs the official sample (any of its current selectors). */
+export const OFFICIAL_DOMAIN = 'sdpp.net';
 
 export function wireSampleDemo(): () => void {
   const mode = el<HTMLSelectElement>('sample');
@@ -44,7 +47,11 @@ export function wireSampleDemo(): () => void {
     return new Uint8Array(await res.arrayBuffer());
   }
 
+  // Overlapping selections (a quick change while the previous sample loads) keep only the latest one.
+  let generation = 0;
+
   async function selectSample() {
+    const run = ++generation;
     ready = false;
     changed = false;
     for (const id of ['download-content', 'download-sidecar']) {
@@ -53,24 +60,35 @@ export function wireSampleDemo(): () => void {
       link.removeAttribute('href');
     }
     displaySample();
-    const isOfficial = mode.value === 'official';
+    const sample = mode.value;
+    const isOfficial = sample === 'official';
     el('sample-note').textContent = isOfficial
-      ? 'Live example: checks DNS and, only for a confirmed unsigned delegation, the publisher HTTPS key.'
-      : mode.value === 'stamped'
-        ? 'Real RFC 3161 token, checked offline against a test-only TSA root. Domain authorization is simulated.'
-        : 'Test data only: both DNS and publisher HTTPS are simulated. No live authorization for example.org.';
+      ? 'Live example: looks up the sdpp.net key record in DNS and, because sdpp.net is not DNSSEC-signed, the identical line at its HTTPS address.'
+      : sample === 'stamped'
+        ? 'Real RFC 3161 tokens (an original timestamp and a renewal), checked offline against a test-only TSA root. Domain authorization is simulated.'
+        : 'Test data only: the DNS key record and the publisher HTTPS line are simulated. No live authorization for example.org.';
+    let content: Uint8Array, signature: Uint8Array;
     if (isOfficial) {
       if (!official) throw new Error('The official signed sample is not installed');
-      [original, sidecar] = await Promise.all([localAsset(officialContent), localAsset(official)]);
-      const text = new TextDecoder().decode(sidecar);
+      [content, signature] = await Promise.all([localAsset(officialContent), localAsset(official)]);
+      if (run !== generation) return;
+      const text = new TextDecoder().decode(signature);
       if (!text.endsWith('\n')) throw new Error('Malformed official sidecar');
-      const r = parse(text.slice(0, -1));
-      if (r.domain !== 'sdpp.net' || r.selector !== 'demo1') throw new Error('Unexpected official sample identity');
+      const domain = /(?:^|; )d=([^;]+)/.exec(text.split('\n')[0])?.[1];
+      if (domain !== OFFICIAL_DOMAIN) throw new Error('Unexpected official sample identity');
     } else {
-      const f = await import('./fixtures');
-      original = f.fixtureBytes;
-      sidecar = mode.value === 'stamped' ? f.stampedSidecar : f.fixtureSidecar;
+      const f = (await import('./fixtures')).demoFixture();
+      if (run !== generation) return;
+      content = f.content;
+      if (sample === 'stamped') {
+        if (!f.stampedSidecar) throw new Error('The timestamp fixture has not been regenerated yet');
+        signature = f.stampedSidecar;
+      } else {
+        signature = f.sidecar;
+      }
     }
+    original = content;
+    sidecar = signature;
     const filename = isOfficial ? 'dispatch.txt' : 'hello-sdpp.txt';
     download('download-content', filename, original);
     download('download-sidecar', filename + '.sdpp', sidecar);
@@ -93,17 +111,20 @@ export function wireSampleDemo(): () => void {
   el('tamper').addEventListener('click', () => { changed = true; displaySample(); });
   el('restore').addEventListener('click', () => { changed = false; displaySample(); });
   el('demo-verify').addEventListener('click', () => void action(demoResult, async () => {
-    const fixture = mode.value !== 'official';
-    if (fixture) {
-      const f = await import('./fixtures');
-      const tsa = mode.value === 'stamped' ? (await import('./timestamps')).timestampValidator(f.testTsaRoot) : undefined;
-      show(demoResult, await verify(current(), sidecar, f.fixtureResolver, f.fixtureConfirmation, tsa), true);
+    if (mode.value !== 'official') {
+      const f = (await import('./fixtures')).demoFixture();
+      const validateTimestamp = mode.value === 'stamped' && f.testTsaRoot
+        ? (await import('./timestamps')).timestampValidator(f.testTsaRoot) : undefined;
+      show(demoResult, await verify(current(), sidecar, { resolve: f.resolve, confirm: f.confirm, validateTimestamp }), true);
       return;
     }
-    show(demoResult, await verify(current(), sidecar, liveResolver(provider()), publisherKey), false);
+    show(demoResult, await verify(current(), sidecar, {
+      resolve: liveResolver(provider()), confirm: publisherLine, validateTimestamp: publicTsaValidator(),
+    }), false);
   }));
 
   return () => {
     if (mode.value === 'official') demoResult.replaceChildren();
   };
 }
+

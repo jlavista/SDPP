@@ -7,7 +7,7 @@ const out = 'public/downloads';
 // (libraries, desktop app and CLI) are built into libraries/packages and copied below.
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
-execFileSync('tar', ['-cf', `${out}/sdpp-cli.tar`, '--exclude=__pycache__', '--exclude=*.pyc', '-C', 'python',
+execFileSync('tar', ['-cf', `${out}/sdpp-python.tar`, '--exclude=__pycache__', '--exclude=*.pyc', '-C', 'python',
   'pyproject.toml', 'LICENSE', 'sdpp'], { stdio: 'inherit' });
 copyFileSync('web/core.ts', `${out}/core.ts.txt`);
 copyFileSync('examples/github-action/sign-documents.yml', `${out}/sign-documents.yml`);

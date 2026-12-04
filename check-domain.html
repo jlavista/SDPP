@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://cloudflare-dns.com/dns-query https://dns.google/dns-query https://*:443/.well-known/sdpp/; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://cloudflare-dns.com/dns-query https://dns.google/dns-query https://dns.quad9.net/dns-query https://*:443/.well-known/sdpp/; base-uri 'none'; form-action 'none'; object-src 'none'">
   <meta name="referrer" content="no-referrer">
-  <meta name="description" content="Test whether your domain's SDPP DNS TXT record, DNSSEC status, and .well-known HTTPS key file are configured properly before publishing signed files.">
+  <meta name="description" content="Test whether your domain's SDPP key record, its DNSSEC status, the matching .well-known HTTPS line and the optional public key file are configured properly before publishing signed files.">
   <title>Domain Setup Checker | Simple Domain Provenance Protocol</title>
   <link rel="icon" href="/favicon.ico" sizes="32x32">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -20,7 +20,7 @@
       <div>
         <p class="kicker">Publisher diagnostic</p>
         <h1>Check your domain&rsquo;s SDPP setup.</h1>
-        <p class="lede">Enter your domain and key selector to inspect the live DNS TXT record, its DNSSEC status, and, when your DNS is unsigned, the required <code>.well-known</code> HTTPS key file. The checker follows exactly the same rules as the verifier.</p>
+        <p class="lede">Enter your domain and key selector to inspect the live DNS key record, its DNSSEC status, the identical <code>.well-known</code> HTTPS line that an unsigned zone also needs, and the optional <code>.pub</code> public key file. The checker follows exactly the same rules as the verifier.</p>
       </div>
       <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-00</code></a></p>
     </header>
@@ -34,12 +34,12 @@
           <fieldset><legend class="sr">Domain setup diagnostic controls</legend>
             <div class="file-pair">
               <div><label for="domain">Signing domain</label><input id="domain" type="text" placeholder="sdpp.net" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
-              <div><label for="selector">Key selector</label><input id="selector" type="text" placeholder="demo1" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+              <div><label for="selector">Key selector</label><input id="selector" type="text" placeholder="pq1" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
             </div>
             <label for="provider">Trusted DNS-over-HTTPS resolver</label>
-            <select id="provider" aria-describedby="lookup-note"><option>Cloudflare</option><option>Google</option></select>
-            <p class="hint" id="lookup-note">Checking contacts the selected DNS-over-HTTPS resolver for <code>&lt;selector&gt;._sdpp.&lt;domain&gt;</code> and, only for a confirmed unsigned delegation, <code>https://&lt;domain&gt;/.well-known/sdpp/&lt;selector&gt;.txt</code>.</p>
-            <div class="actions"><button id="domain-check" class="primary" type="submit">Check domain setup</button><button id="load-official" type="button">Try sdpp.net (demo1)</button></div>
+            <select id="provider" aria-describedby="lookup-note"><option>Cloudflare</option><option>Google</option><option>Quad9</option></select>
+            <p class="hint" id="lookup-note">Checking contacts the selected DNS-over-HTTPS resolver for <code>&lt;selector&gt;._sdpp.&lt;domain&gt;</code>, then your server for <code>https://&lt;domain&gt;/.well-known/sdpp/&lt;selector&gt;.pub</code> and, only for a confirmed unsigned delegation, <code>&lt;selector&gt;.txt</code> at the same place.</p>
+            <div class="actions"><button id="domain-check" class="primary" type="submit">Check domain setup</button><button id="load-official" type="button">Try sdpp.net (pq1)</button></div>
           </fieldset>
         </form>
         <div id="domain-result" class="result" aria-live="polite"></div>
@@ -50,9 +50,10 @@
           <p class="kicker">Publication checklist</p>
           <h3>What your domain needs</h3>
           <ol>
-            <li><strong>DNS TXT record:</strong> publish one record at <code>&lt;selector&gt;._sdpp.&lt;domain&gt;</code> with value <code>v=SDPP1; k=ed25519; p=&lt;base64-key&gt;</code>.</li>
+            <li><strong>DNS TXT record:</strong> publish one record at <code>&lt;selector&gt;._sdpp.&lt;domain&gt;</code> with the key record line from your <code>&lt;selector&gt;.txt</code> file: <code>v=SDPP1; a=mldsa87; ph=&lt;Base64 SHA-512 of the public key&gt;</code>.</li>
             <li><strong>DNSSEC path:</strong> if DNSSEC validates that TXT record (<code>AD=1</code>), setup is complete &mdash; no HTTPS file is needed.</li>
-            <li><strong>Unsigned DNS path:</strong> if DNS has no DNSSEC, also serve the bare 44-character Base64 key at <code>https://&lt;domain&gt;/.well-known/sdpp/&lt;selector&gt;.txt</code> with HTTP 200, <code>Content-Type: text/plain</code>, no redirects, and <code>Access-Control-Allow-Origin: *</code>.</li>
+            <li><strong>Unsigned DNS path:</strong> if DNS has no DNSSEC, also serve the same line, byte for byte (optionally followed by one line break, at most 256 bytes), at <code>https://&lt;domain&gt;/.well-known/sdpp/&lt;selector&gt;.txt</code> with HTTP 200, <code>Content-Type: text/plain</code> and <code>Access-Control-Allow-Origin: *</code>. At most one redirect, to the same path on the <code>www.</code> (or bare) host, is allowed.</li>
+            <li><strong>Public key file (recommended):</strong> serve the Base64 public key from your <code>&lt;selector&gt;.pub</code> file at <code>https://&lt;domain&gt;/.well-known/sdpp/&lt;selector&gt;.pub</code>. Verifiers never need it; its SHA-512 must equal <code>ph</code>.</li>
           </ol>
         </div>
 
@@ -61,10 +62,10 @@
           <h3>Diagnostic results</h3>
           <dl class="compact-dl">
             <div><dt>Ready (DNSSEC)</dt><dd>DNSSEC-authenticated TXT key is valid; no HTTPS file needed.</dd></div>
-            <div><dt>Ready (DNS + HTTPS)</dt><dd>Unsigned DNS TXT and HTTPS key file both exist, pass headers, and match.</dd></div>
-            <div><dt>DNSSEC indeterminate</dt><dd>Broken DNSSEC chain or missing proof. Verifiers stop here; HTTPS can&rsquo;t override it, and even an empty <code>p=</code> isn&rsquo;t treated as revocation.</dd></div>
-            <div><dt>Revoked selector</dt><dd>DNS TXT intentionally sets <code>p=</code> empty to reject all signatures under this selector.</dd></div>
-            <div><dt>Setup incomplete</dt><dd>Missing/malformed TXT record or HTTPS endpoint mismatch.</dd></div>
+            <div><dt>Ready (DNS + HTTPS)</dt><dd>Unsigned DNS TXT record and the HTTPS line both exist, pass the checks, and are byte-identical. This path relies on classical HTTPS (TLS) for the unsigned zone.</dd></div>
+            <div><dt>Revoked</dt><dd>The key record has an empty <code>ph=</code> (for example <code>v=SDPP1; a=mldsa87; ph=</code>), authenticated by DNSSEC or served identically on DNS and HTTPS. Every signature under the selector is rejected.</dd></div>
+            <div><dt>Revocation not confirmed</dt><dd>An unsigned zone revokes in DNS but not at the HTTPS location (or the reverse). Verifiers report Unable to verify until both channels agree.</dd></div>
+            <div><dt>Not ready</dt><dd>The specific problem: no or several key records, an unknown algorithm, an indeterminate DNSSEC state (verifiers stop there; HTTPS cannot override it), an HTTPS line that is missing or differs, or a <code>.pub</code> file for another key. A missing <code>.pub</code> is only a warning.</dd></div>
           </dl>
         </div>
       </aside>

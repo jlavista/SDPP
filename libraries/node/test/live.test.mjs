@@ -1,4 +1,4 @@
-// Conformance item 7: the live example on sdpp.net (DNS-over-HTTPS and publisher HTTPS). Run with SDPP_LIVE=1.
+// Conformance item 7: the live example on sdpp.net (DNS-over-HTTPS and the publisher HTTPS line). Run with SDPP_LIVE=1.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as sdpp from '../dist/index.js';
@@ -14,10 +14,14 @@ test('https://sdpp.net/examples/dispatch.txt verifies as Verified (DNS + HTTPS)'
   const content = await get('https://sdpp.net/examples/dispatch.txt');
   const sidecar = await get('https://sdpp.net/examples/dispatch.txt.sdpp');
   const report = await sdpp.verify(content, { sidecar });
-  assert.deepEqual(report.records.map(r => [r.status, r.domain, r.selector]), [['Verified (DNS + HTTPS)', 'sdpp.net', 'demo1']]);
+  assert.deepEqual(report.records.map(r => [r.status, r.domain, r.selector, r.algorithm]),
+    [['Verified (DNS + HTTPS)', 'sdpp.net', 'pq1', 'mldsa87']]);
   assert.ok(sdpp.isVerified(report));
   assert.equal((await sdpp.verify(content, { sidecar, resolver: 'quad9' })).records[0].status, 'Verified (DNS + HTTPS)');
-  assert.equal((await sdpp.lookupKey('sdpp.net', 'demo1', { resolver: 'google' })).state, 'insecure');
-  assert.equal((await sdpp.fetchHttpsKey('sdpp.net', 'demo1')).length, 32);
-  await assert.rejects(sdpp.fetchHttpsKey('printer.local', 'demo1'), sdpp.DiscoveryError);
+  const answer = await sdpp.lookupKey('sdpp.net', 'pq1', { resolver: 'google' });
+  assert.equal(answer.state, 'insecure');
+  const line = Buffer.from(await sdpp.fetchHttpsKey('sdpp.net', 'pq1')).toString('latin1');
+  assert.match(line, /^v=SDPP1; a=mldsa87; ph=[A-Za-z0-9+/]{86}==\r?\n?$/);
+  assert.ok(answer.txt.includes(line.replace(/\r?\n$/, '')), JSON.stringify(answer.txt));
+  await assert.rejects(sdpp.fetchHttpsKey('printer.local', 'pq1'), sdpp.DiscoveryError);
 });

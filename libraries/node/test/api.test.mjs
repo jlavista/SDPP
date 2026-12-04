@@ -1,240 +1,760 @@
-// Conformance items 1–5 of libraries/API.md plus keys, signing, inspection and sign-folder behavior.
+// Conformance items 1–5 of libraries/API.md (fixture-driven; each part is skipped while its fixture file still predates
+// ML-DSA) plus self-contained tests of keys, signing, verification, embedding, timestamp requests and signFolder.
 import assert from 'node:assert/strict';
-import { createPrivateKey, generateKeyPairSync } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, getHashes } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, test } from 'node:test';
 import * as sdpp from '../dist/index.js';
 import {
-  b64, BOUNDARIES, CONTENT, DNS_CASES, EMBEDDED, FLIP, hex, KEY, NAMES, noNetwork, P, SECURE, secure, SIDECAR, STAMP, str, T, text, V,
+  answers, b64, DNS, EMBEDDED, hex, KEY65, KEY87, NEGATIVE, noNetwork, PENDING, REF, same, SAMPLES, STAMP, str, T, text, toB64,
+  unsignedPart, V,
 } from './helpers.mjs';
 
-const same = (a, b) => assert.equal(Buffer.compare(Buffer.from(a), Buffer.from(b)), 0);
+const sha512 = data => createHash('sha512').update(data).digest();
+const utf8 = value => new TextEncoder().encode(value);
+const CONTENT = text('hello, post-quantum world\n');
+const D = 'example.org', S = 'key1';
+const LINE87 = sdpp.dnsTxtRecord(KEY87);
+const LINE65 = sdpp.dnsTxtRecord(KEY65);
+const secure87 = answers({ [`${S}._sdpp.${D}`]: [LINE87] });
+// Offsets of one byte of C per format (as in python/tests/test_embedded.py).
+const FLIP = {
+  png: () => 40, jpeg: (u, s) => s.length - 40, webp: () => 24, gif: () => 24, pdf: () => 200,
+  mov: u => u.length - 40, mp4: u => u.length - 40, webm: () => 80, mp3: () => 600,
+  docx: () => 100, xlsx: () => 100, pptx: () => 100, html: () => 60, js: () => 20, css: () => 15, json: () => 12,
+};
+const statuses = report => report.records.map(r => r.status);
+/** A lookupTxt table for records whose keys are known: owner name → the key record of the record's own key. */
+const ownKeys = lines => answers(Object.fromEntries(lines.map(line => {
+  const r = sdpp.parseRecord(line);
+  return [sdpp.dnsName(r.domain, r.selector), [sdpp.dnsTxtRecord(r.publicKey)]];
+})));
 
 describe('constants', () => {
-  test('formats, resolvers, statuses, roots', () => {
-    assert.equal(sdpp.VERSION, '0.1.0');
-    assert.deepEqual([...sdpp.SUPPORTED_FORMATS], EMBEDDED.map(c => c.binding));
+  test('versions, algorithms, formats, resolvers, TSAs, statuses', () => {
+    assert.equal(sdpp.VERSION, '0.2.0');
+    assert.deepEqual([...sdpp.ALGORITHMS], ['mldsa87', 'mldsa65']);
+    assert.equal(sdpp.DEFAULT_ALGORITHM, 'mldsa87');
+    assert.deepEqual([...sdpp.SUPPORTED_FORMATS],
+      ['png', 'jpeg', 'webp', 'gif', 'pdf', 'mov', 'mp4', 'webm', 'mp3', 'docx', 'xlsx', 'pptx', 'html', 'js', 'css', 'json']);
     assert.deepEqual({ ...sdpp.RESOLVERS }, {
       cloudflare: 'https://cloudflare-dns.com/dns-query', google: 'https://dns.google/dns-query', quad9: 'https://dns.quad9.net/dns-query',
     });
+    assert.deepEqual([...sdpp.DEFAULT_TSA_URLS], ['http://timestamp.digicert.com', 'https://timestamp.sectigo.com']);
     assert.deepEqual([...sdpp.STATUSES], ['Verified (DNSSEC)', 'Verified (DNS + HTTPS)', 'Invalid', 'Revoked', 'Unable to verify', 'Unsigned']);
-    assert.equal(sdpp.loadTsaRoots(sdpp.PUBLIC_TSA_ROOTS_PEM).count, 16);
+    assert.ok(sdpp.loadTsaRoots(sdpp.PUBLIC_TSA_ROOTS_PEM).count >= 2);
+    assert.throws(() => sdpp.loadTsaRoots(''), sdpp.EvidenceError);
+    assert.equal(new sdpp.FormatError('x').name, 'FormatError');
   });
 });
 
 describe('keys', () => {
-  test('key formats and DNS helpers', () => {
-    const pub = sdpp.publicKey(KEY);
-    assert.equal(Buffer.from(pub).toString('base64'), P.public_key_base64);
-    assert.equal(sdpp.dnsName('example.org', 'key1') + '.', P.dns_owner);
-    assert.equal(sdpp.dnsTxtRecord(pub), P.dns_txt);
-    assert.equal(sdpp.revocationTxtRecord(), 'v=SDPP1; k=ed25519; p=');
-    assert.equal(sdpp.httpsKeyUrl('example.org', 'key1'), P.https_url);
-    assert.equal(sdpp.httpsKeyFile(pub), P.https_body);
-    for (const [domain, selector] of [['example', 'key1'], ['Example.org', 'key1'], ['example.123', 'k'], ['example.org', '_k']]) {
-      assert.throws(() => sdpp.dnsName(domain, selector), sdpp.FormatError);
+  test('generateKey, publicKey, keyAlgorithm and the key records', () => {
+    for (const [algorithm, length] of [['mldsa87', 2592], ['mldsa65', 1952]]) {
+      const key = sdpp.generateKey(algorithm);
+      assert.deepEqual([key.algorithm, key.seed.length], [algorithm, 32]);
+      const pub = sdpp.publicKey(key);
+      assert.equal(pub.length, length);
+      assert.equal(sdpp.keyAlgorithm(key), algorithm);
+      assert.equal(sdpp.keyAlgorithm(pub), algorithm);
+      const ph = sha512(pub).toString('base64');
+      assert.equal(ph.length, 88);
+      assert.equal(sdpp.keyFingerprint(pub), ph);
+      assert.equal(sdpp.keyFingerprint(key), ph);
+      assert.equal(sdpp.dnsTxtRecord(pub), `v=SDPP1; a=${algorithm}; ph=${ph}`);
+      assert.equal(sdpp.dnsTxtRecord(key), sdpp.dnsTxtRecord(pub));
+      assert.equal(sdpp.httpsKeyFile(key), `v=SDPP1; a=${algorithm}; ph=${ph}\n`);
+      assert.equal(sdpp.publicKeyFile(pub), `${toB64(pub)}\n`);
+      assert.equal(sdpp.revocationTxtRecord(algorithm), `v=SDPP1; a=${algorithm}; ph=`);
     }
-    const plain = sdpp.exportPrivateKey(KEY);
-    assert.match(plain, /^-----BEGIN PRIVATE KEY-----/);
-    same(sdpp.publicKey(sdpp.loadPrivateKey(plain)), pub);
-    const locked = sdpp.exportPrivateKey(KEY, 'correct horse');
+    assert.equal(sdpp.generateKey().algorithm, 'mldsa87');
+    assert.equal(sdpp.revocationTxtRecord(), 'v=SDPP1; a=mldsa87; ph=');
+    for (const name of ['mldsa44', 'MLDSA87', 'slhdsa128s']) {
+      assert.throws(() => sdpp.generateKey(name));
+      assert.throws(() => sdpp.revocationTxtRecord(name));
+    }
+    assert.throws(() => sdpp.keyAlgorithm(new Uint8Array(32)), TypeError);
+    assert.throws(() => sdpp.publicKey({ algorithm: 'mldsa87', seed: new Uint8Array(31) }), TypeError);
+    same(sdpp.publicKey(KEY87), sdpp.publicKey({ algorithm: 'mldsa87', seed: new Uint8Array(32).fill(7) }));
+  });
+
+  test('DNS names and URLs', () => {
+    assert.equal(sdpp.dnsName('example.org', 'key1'), 'key1._sdpp.example.org');
+    assert.equal(sdpp.httpsKeyUrl('example.org', 'key1'), 'https://example.org/.well-known/sdpp/key1.txt');
+    assert.equal(sdpp.publicKeyUrl('example.org', 'key1'), 'https://example.org/.well-known/sdpp/key1.pub');
+    for (const [domain, selector] of [['example', 'key1'], ['Example.org', 'key1'], ['example.123', 'k'], ['example.org', '_k'], ['example.org.', 'k']]) {
+      assert.throws(() => sdpp.dnsName(domain, selector), sdpp.FormatError, `${domain}/${selector}`);
+      assert.throws(() => sdpp.httpsKeyUrl(domain, selector), sdpp.FormatError, `${domain}/${selector}`);
+    }
+  });
+
+  test('private key files: seed-only PKCS#8, encrypted PBES2 export, passphrases', async () => {
+    const plainPem = await sdpp.exportPrivateKey(KEY87);
+    assert.match(plainPem, /^-----BEGIN PRIVATE KEY-----\n/);
+    const der = Buffer.from(plainPem.replace(/-----[^-]+-----|\s/g, ''), 'base64');
+    assert.equal(der.toString('hex'), `3034020100300b060960864801650304031304228020${'07'.repeat(32)}`);
+    const loaded = await sdpp.loadPrivateKey(plainPem);
+    assert.deepEqual([loaded.algorithm, toB64(loaded.seed)], ['mldsa87', toB64(KEY87.seed)]);
+    const locked = await sdpp.exportPrivateKey(KEY65, 'correct horse');
     assert.match(locked, /^-----BEGIN ENCRYPTED PRIVATE KEY-----\n/);
-    same(sdpp.publicKey(sdpp.loadPrivateKey(text(locked), 'correct horse')), pub);
-    // OpenSSL (node:crypto) reads it too.
-    const reread = createPrivateKey({ key: locked, format: 'pem', passphrase: 'correct horse' });
-    same(sdpp.publicKey(reread), pub);
-    for (const passphrase of [undefined, 'wrong']) assert.throws(() => sdpp.loadPrivateKey(locked, passphrase));
-    // Older/other PBES2 profiles (OpenSSL default AES-256-CBC with HMAC-SHA256) load as well.
-    const openssl = KEY.export({ type: 'pkcs8', format: 'pem', cipher: 'aes-128-cbc', passphrase: 'pw' });
-    same(sdpp.publicKey(sdpp.loadPrivateKey(openssl, 'pw')), pub);
+    for (const passphrase of ['correct horse', utf8('correct horse')]) {
+      const key = await sdpp.loadPrivateKey(text(locked), passphrase);
+      assert.deepEqual([key.algorithm, toB64(key.seed)], ['mldsa65', toB64(KEY65.seed)]);
+    }
+    await assert.rejects(sdpp.loadPrivateKey(locked), e => e instanceof sdpp.PassphraseError && e.needed === true);
+    await assert.rejects(sdpp.loadPrivateKey(locked, 'wrong'), e => e instanceof sdpp.PassphraseError && e.needed === false);
+    await assert.rejects(sdpp.exportPrivateKey(KEY87, ''), sdpp.KeyFileError);
+    const params = Buffer.from(locked.replace(/-----[^-]+-----|\s/g, ''), 'base64').toString('hex');
+    // PBES2, PBKDF2, INTEGER 600000, HMAC-SHA256, AES-256-CBC
+    for (const oid of ['06092a864886f70d01050d', '06092a864886f70d01050c', '02030927c0', '06082a864886f70d0209', '060960864801650304012a']) {
+      assert.ok(params.includes(oid), oid);
+    }
     const ec = generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ type: 'pkcs8', format: 'pem' });
-    assert.throws(() => sdpp.loadPrivateKey(ec));
-    assert.equal(sdpp.publicKey(sdpp.generateKey()).length, 32);
+    await assert.rejects(sdpp.loadPrivateKey(ec), sdpp.KeyFileError);
+    await assert.rejects(sdpp.loadPrivateKey('not a key'), sdpp.KeyFileError);
   });
 
-  test('encrypted export uses PBKDF2-HMAC-SHA256 with 600,000 iterations and AES-256-CBC', () => {
-    const der = Buffer.from(sdpp.exportPrivateKey(KEY, 'pw').replace(/-----[^-]+-----|\s/g, ''), 'base64');
-    const hexText = der.toString('hex');
-    assert.ok(hexText.includes('06092a864886f70d01050d')); // PBES2
-    assert.ok(hexText.includes('06092a864886f70d01050c')); // PBKDF2
-    assert.ok(hexText.includes('02030927c0')); // INTEGER 600000
-    assert.ok(hexText.includes('06082a864886f70d0209')); // HMAC-SHA256
-    assert.ok(hexText.includes('060960864801650304012a')); // AES-256-CBC
+  const opensslMlDsa = (() => {
+    try { generateKeyPairSync('ml-dsa-65'); return false; } catch { return 'node:crypto has no ML-DSA (OpenSSL 3.5)'; }
+  })();
+  test('OpenSSL (node:crypto) reads exported keys, and its ML-DSA keys load', { skip: opensslMlDsa }, async () => {
+    const theirs = generateKeyPairSync('ml-dsa-87');
+    const raw = jwk => Buffer.from(jwk.pub, 'base64url');
+    for (const pem of [
+      theirs.privateKey.export({ type: 'pkcs8', format: 'pem' }),
+      theirs.privateKey.export({ type: 'pkcs8', format: 'pem', cipher: 'aes-256-cbc', passphrase: 'pw' }),
+    ]) {
+      const key = await sdpp.loadPrivateKey(pem, 'pw');
+      same(sdpp.publicKey(key), raw(theirs.publicKey.export({ format: 'jwk' })));
+    }
+    const mine = createPrivateKey({ key: await sdpp.exportPrivateKey(KEY65, 'pw'), format: 'pem', passphrase: 'pw' });
+    assert.equal(mine.asymmetricKeyType, 'ml-dsa-65');
+    same(raw(createPublicKey(mine).export({ format: 'jwk' })), sdpp.publicKey(KEY65));
   });
 });
 
-describe('conformance 1–2: test vectors and strict Ed25519', () => {
-  test('positive vector and strict Ed25519 negatives', async () => {
-    same(sdpp.signDetached(CONTENT, 'example.org', 'key1', KEY, { time: T }), SIDECAR);
-    const record = sdpp.parseRecord(P.record);
-    assert.deepEqual([record.domain, record.selector, record.time, record.source, record.timestampTokens],
-      ['example.org', 'key1', T, null, []]);
-    assert.equal(Buffer.from(record.signature).toString('base64'), P.signature_base64);
-    assert.equal(Buffer.from(record.unsigned).toString('hex'),
-      P.signature_input_hex.slice(Buffer.from('SDPP1\0detached\0').toString('hex').length));
-    assert.equal((await sdpp.verifyOffline(CONTENT, { sidecar: SIDECAR }))[0].valid, true);
-    for (const t of V.strict_ed25519_negative_tests) {
-      assert.equal(sdpp.strictVerify(b64(t.public_key_base64), b64(t.signature_base64), hex(t.message_hex)), false, t.id);
+describe('signing and verification', () => {
+  test('signDetached: deterministic and hedged records, parseRecord, verifyOffline', async () => {
+    const sidecar = await sdpp.signDetached(CONTENT, D, S, KEY87, { time: T, deterministic: true });
+    same(sidecar, await sdpp.signDetached(CONTENT, D, S, KEY87, { time: T, deterministic: true }));
+    const hedged = await sdpp.signDetached(CONTENT, D, S, KEY87, { time: T });
+    assert.notEqual(str(hedged), str(sidecar));
+    assert.equal(unsignedPart(str(hedged)), unsignedPart(str(sidecar)));
+    const [line] = sdpp.parseSidecar(sidecar);
+    assert.equal(str(sidecar), `${line}\n`);
+    assert.ok(line.startsWith(`v=1; a=mldsa87; d=${D}; s=${S}; p=`), line.slice(0, 60));
+    const r = sdpp.parseRecord(line);
+    assert.deepEqual([r.algorithm, r.domain, r.selector, r.time, r.source, r.timestampTokens], ['mldsa87', D, S, T, null, []]);
+    same(r.publicKey, sdpp.publicKey(KEY87));
+    same(r.digest, sha512(CONTENT));
+    assert.equal(r.signature.length, 4627);
+    assert.equal(r.unsigned, unsignedPart(line));
+    same(sdpp.parseRecord(text(line)).signature, r.signature);
+    assert.deepEqual(await sdpp.verifyOffline(CONTENT, { sidecar }), [
+      { domain: D, selector: S, time: T, algorithm: 'mldsa87', valid: true, reason: 'Signature verifies with the enclosed mldsa87 key' },
+    ]);
+    assert.deepEqual((await sdpp.verifyOffline(text('other'), { sidecar })).map(o => [o.valid, o.reason]), [[false, 'Content digest mismatch']]);
+    assert.deepEqual(await sdpp.verifyOffline(CONTENT), []);
+    await assert.rejects(sdpp.verifyOffline(CONTENT, { sidecar: text(`${line}\r\n`) }), sdpp.FormatError);
+    assert.throws(() => sdpp.parseSidecar(text(line)), sdpp.FormatError);
+
+    const withSource = await sdpp.signDetached(CONTENT, 'example.com', 'k65', KEY65, { time: T, source: 'https://example.com/hello.txt' });
+    const r65 = sdpp.parseRecord(sdpp.parseSidecar(withSource)[0]);
+    assert.deepEqual([r65.algorithm, r65.source, r65.signature.length, r65.publicKey.length], ['mldsa65', 'https://example.com/hello.txt', 3309, 1952]);
+    assert.equal((await sdpp.verifyOffline(CONTENT, { sidecar: withSource }))[0].reason, 'Signature verifies with the enclosed mldsa65 key');
+    await assert.rejects(sdpp.signDetached(CONTENT, D, S, KEY87, { source: 'ftp://example.org/x' }), sdpp.FormatError);
+    await assert.rejects(sdpp.signDetached(CONTENT, 'Example.org', S, KEY87), sdpp.FormatError);
+    await assert.rejects(sdpp.signDetached(CONTENT, D, S, KEY87, { time: -1 }), TypeError);
+  });
+
+  test('co-signing keeps existing lines; at most 16 records', async () => {
+    let sidecar = await sdpp.signDetached(CONTENT, D, S, KEY87, { time: T });
+    for (let i = 1; i < 16; i++) sidecar = await sdpp.signDetached(CONTENT, 'example.com', `k${i}`, KEY65, { time: T, existingSidecar: sidecar });
+    const lines = sdpp.parseSidecar(sidecar);
+    assert.equal(lines.length, 16);
+    assert.equal(sdpp.parseRecord(lines[0]).algorithm, 'mldsa87');
+    await assert.rejects(sdpp.signDetached(CONTENT, D, 'k16', KEY65, { time: T, existingSidecar: sidecar }), sdpp.FormatError);
+    const report = await sdpp.verify(CONTENT, { sidecar, lookupTxt: ownKeys(lines), fetchHttpsKey: noNetwork });
+    assert.deepEqual(statuses(report), lines.map(() => 'Verified (DNSSEC)'));
+    assert.equal(report.keyLookups, 16);
+  });
+
+  test('key record outcomes (the table of API.md section 4)', async () => {
+    const sidecar = await sdpp.signDetached(CONTENT, D, S, KEY87, { time: T });
+    const owner = `${S}._sdpp.${D}`;
+    const revoked = sdpp.revocationTxtRecord();
+    const otherKey = sdpp.dnsTxtRecord(sdpp.generateKey());
+    const otherAlgorithm = LINE87.replace('a=mldsa87', 'a=mldsa65');
+    const cases = [
+      // DNS state, TXT strings, HTTPS body (null = fails), status, HTTPS contacted, reason substring
+      ['secure', [LINE87], null, 'Verified (DNSSEC)', 0],
+      ['secure', ['v=spf1 -all', LINE87, 'v=SDPP10; a=mldsa87; ph=', 'v=SDPP1x'], null, 'Verified (DNSSEC)', 0],
+      // Anything beginning with `v=SDPP1` and then `;` or the end is a candidate, even when malformed.
+      ['secure', [`${LINE87}x`, LINE87], null, 'Unable to verify', 0, 'ambiguous'],
+      ['secure', ['v=SDPP1', LINE87], null, 'Unable to verify', 0, 'ambiguous'],
+      ['secure', [`${LINE87}x`], null, 'Unable to verify', 0],
+      ['insecure', [LINE87], `${LINE87}\n`, 'Verified (DNS + HTTPS)', 1],
+      ['insecure', [LINE87], `${LINE87}\r\n`, 'Verified (DNS + HTTPS)', 1],
+      ['insecure', [LINE87], LINE87, 'Verified (DNS + HTTPS)', 1],
+      ['insecure', [LINE87], utf8(`${LINE87}\n`), 'Verified (DNS + HTTPS)', 1],
+      ['insecure', [LINE87], `${LINE87}\n\n`, 'Unable to verify', 1],
+      ['insecure', [LINE87], `${LINE87} \n`, 'Unable to verify', 1],
+      ['insecure', [LINE87], `${otherKey}\n`, 'Unable to verify', 1],
+      ['insecure', [LINE87], null, 'Unable to verify', 1],
+      ['secure', [revoked], null, 'Revoked', 0],
+      ['secure', [sdpp.revocationTxtRecord('mldsa65')], null, 'Revoked', 0],
+      ['insecure', [revoked], `${revoked}\n`, 'Revoked', 1],
+      ['insecure', [revoked], `${LINE87}\n`, 'Unable to verify', 1, 'revocation not confirmed'],
+      ['insecure', [revoked], null, 'Unable to verify', 1, 'revocation not confirmed'],
+      ['secure', [otherAlgorithm], null, 'Unable to verify', 0],
+      ['secure', [otherKey], null, 'Unable to verify', 0],
+      ['insecure', [otherKey], `${otherKey}\n`, 'Unable to verify', 0],
+      ['secure', [], null, 'Unable to verify', 0],
+      ['secure', [LINE87, LINE87], null, 'Unable to verify', 0],
+      ['secure', [`${LINE87} `], null, 'Unable to verify', 0],
+      ['indeterminate', [LINE87], `${LINE87}\n`, 'Unable to verify', 0],
+      ['error', [LINE87], `${LINE87}\n`, 'Unable to verify', 0, 'DNS'],
+    ];
+    for (const [state, txt, body, status, contacted, reason] of cases) {
+      const label = `${state} ${JSON.stringify(txt).slice(0, 50)} ${typeof body === 'string' ? JSON.stringify(body.slice(0, 30)) : body}`;
+      let https = 0;
+      const report = await sdpp.verify(CONTENT, {
+        sidecar,
+        lookupTxt: name => {
+          assert.equal(name, owner);
+          if (state === 'error') throw new Error('resolver down');
+          return { txt, state };
+        },
+        fetchHttpsKey: (domain, selector) => {
+          https++;
+          assert.deepEqual([domain, selector], [D, S]);
+          if (body === null) throw new Error('unavailable');
+          return body;
+        },
+      });
+      const [r] = report.records;
+      assert.equal(r.status, status, `${label}: ${r.reason}`);
+      assert.deepEqual([report.keyLookups, report.httpsLookups, https], [1, contacted, contacted], label);
+      if (reason) assert.ok(r.reason.includes(reason), `${label}: ${r.reason}`);
+      assert.deepEqual([r.domain, r.selector, r.algorithm, r.time], [D, S, 'mldsa87', T]);
+      assert.deepEqual(r.timeEvidence, {
+        status: 'absent', tokens: 0, trustedTime: null, authority: null, renewedTime: null, renewedAuthority: null, renewBefore: null, warnings: [],
+      });
     }
   });
 
-  test('ed25519-boundaries.json', () => {
-    for (const t of BOUNDARIES) {
-      assert.equal(sdpp.strictVerify(hex(t.key), hex(t.sig), text(t.msg)), t.accept, t.name);
-    }
+  test('several records: results per record, deduplicated lookups', async () => {
+    let sidecar = await sdpp.signDetached(CONTENT, D, S, KEY87, { time: T });
+    sidecar = await sdpp.signDetached(CONTENT, D, S, KEY87, { time: T + 1, existingSidecar: sidecar });
+    sidecar = await sdpp.signDetached(CONTENT, 'example.com', 'k65', KEY65, { time: T, existingSidecar: sidecar });
+    const lines = sdpp.parseSidecar(sidecar);
+    const flipped = lines[0].replace(/; b=(.)/, (_, c) => `; b=${c === 'A' ? 'B' : 'A'}`);
+    const all = text([...lines, flipped].map(line => `${line}\n`).join(''));
+    const report = await sdpp.verify(CONTENT, {
+      sidecar: all,
+      lookupTxt: name => name === 'k65._sdpp.example.com' ? { txt: [LINE65], state: 'insecure' } : { txt: [LINE87], state: 'secure' },
+      fetchHttpsKey: () => `${LINE65}\n`,
+    });
+    assert.deepEqual(report.records.map(r => [r.status, r.algorithm]), [
+      ['Verified (DNSSEC)', 'mldsa87'], ['Verified (DNSSEC)', 'mldsa87'], ['Verified (DNS + HTTPS)', 'mldsa65'], ['Invalid', 'mldsa87'],
+    ]);
+    assert.deepEqual([report.binding, report.keyLookups, report.httpsLookups], ['detached', 2, 1]);
+    assert.equal(sdpp.isVerified(report), false);
+    report.records.pop();
+    assert.equal(sdpp.isVerified(report), true);
   });
 
-  test('version envelopes', async () => {
-    for (const c of V.version_envelopes) {
-      assert.throws(() => sdpp.parseRecord(c.record), c.expected === 'Unable to verify' ? sdpp.Unsupported : sdpp.FormatError, c.record);
-      const report = await sdpp.verify(CONTENT, { sidecar: text(c.record + '\n'), lookupTxt: noNetwork, fetchHttpsKey: noNetwork });
-      assert.equal(report.records[0].status, c.expected, c.record);
+  test('local policy, unknown algorithms, future versions, unsigned files', async () => {
+    const sidecar = await sdpp.signDetached(CONTENT, D, S, KEY87, { time: T });
+    const refused = await sdpp.verify(CONTENT, { sidecar, algorithms: ['mldsa65'], lookupTxt: noNetwork, fetchHttpsKey: noNetwork });
+    assert.equal(refused.records[0].status, 'Unable to verify');
+    assert.match(refused.records[0].reason, /policy/);
+    assert.equal(refused.keyLookups, 0);
+    for (const algorithms of [['mldsa87'], ['mldsa65', 'mldsa87'], [], null]) {
+      assert.equal((await sdpp.verify(CONTENT, { sidecar, algorithms, lookupTxt: secure87 })).records[0].status, 'Verified (DNSSEC)');
     }
+    await assert.rejects(sdpp.verify(CONTENT, { sidecar, algorithms: ['mldsa44'], lookupTxt: noNetwork }));
+    await assert.rejects(sdpp.verify(CONTENT, { sidecar, resolver: 'opendns', lookupTxt: noNetwork }));
+
+    const [line] = sdpp.parseSidecar(sidecar);
+    const unknown = line.replace('; a=mldsa87; ', '; a=slhdsa256s; ');
+    assert.throws(() => sdpp.parseRecord(unknown),
+      e => e instanceof sdpp.Unsupported && !(e instanceof sdpp.FormatError) && e.fields?.algorithm === 'slhdsa256s' && e.fields.domain === D);
+    // A well-formed record with an algorithm this library does not implement (including the retired Ed25519 design)
+    // is Unable to verify, without any lookup.
+    for (const name of ['slhdsa256s', 'ed25519']) {
+      const report = await sdpp.verify(CONTENT, { sidecar: text(`${line.replace('; a=mldsa87; ', `; a=${name}; `)}\n`), lookupTxt: noNetwork, fetchHttpsKey: noNetwork });
+      const [r] = report.records;
+      assert.deepEqual([r.status, r.algorithm, r.domain, r.selector, r.time, report.keyLookups], ['Unable to verify', name, D, S, T, 0]);
+      const [offline] = await sdpp.verifyOffline(CONTENT, { sidecar: text(`${line.replace('; a=mldsa87; ', `; a=${name}; `)}\n`) });
+      assert.deepEqual([offline.valid, offline.algorithm, offline.domain], [false, name, D]);
+    }
+    const future = await sdpp.verify(CONTENT, { sidecar: text('v=2; whatever comes next\n'), lookupTxt: noNetwork });
+    assert.deepEqual([statuses(future), future.keyLookups], [['Unable to verify'], 0]);
+    assert.throws(() => sdpp.parseRecord('v=2; whatever comes next'), sdpp.Unsupported);
+
+    const unsigned = await sdpp.verify(CONTENT, { lookupTxt: noNetwork });
+    assert.deepEqual([unsigned.binding, statuses(unsigned)], ['detached', ['Unsigned']]);
+    assert.equal(sdpp.isVerified(unsigned), false);
+    const malformed = await sdpp.verify(CONTENT, { sidecar: text('not a record\n'), lookupTxt: noNetwork });
+    assert.deepEqual(malformed.records.map(r => [r.status, r.domain, r.algorithm]), [['Invalid', null, null]]);
   });
 
-  test('protocol negative cases', async () => {
-    const status = async (content, sidecar, resolve = secure, extra = {}) =>
-      (await sdpp.verify(content, { sidecar, lookupTxt: resolve, fetchHttpsKey: noNetwork, ...extra })).records[0];
-    assert.equal((await status(text(str(CONTENT) + 'x'), SIDECAR, noNetwork)).status, 'Invalid');
-    const moved = text(str(SIDECAR).replace('t=1795284000', 't=1795284001'));
-    assert.equal((await status(CONTENT, moved, noNetwork)).reason, 'Signature does not match the enclosed key');
-    const noncanonical = text(str(SIDECAR).replace('p=A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=', 'p=A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbh='));
-    assert.equal((await status(CONTENT, noncanonical, noNetwork)).status, 'Invalid');
-    assert.equal((await status(CONTENT, SIDECAR, () => ({ txt: [], state: 'secure' }))).status, 'Unable to verify');
-    assert.equal((await status(CONTENT, SIDECAR, () => ({ txt: [sdpp.revocationTxtRecord()], state: 'insecure' }))).status, 'Revoked');
-    const stamped = text(`${P.record}; tst=${STAMP.token_base64}\n`);
-    const result = await status(CONTENT, stamped, secure, { tsaRoots: 'public' });
-    assert.deepEqual([result.status, result.timeEvidence.status], ['Verified (DNSSEC)', 'untrusted']);
-    assert.equal((await sdpp.verify(CONTENT)).records[0].status, 'Unsigned');
-    assert.equal(sdpp.isVerified(await sdpp.verify(CONTENT)), false);
-    // A detached record moved into a PDF block does not verify with the pdf binding.
-    const pdf = EMBEDDED.find(c => c.binding === 'pdf');
-    const detached = str(sdpp.signDetached(b64(pdf.unsigned_base64), 'example.org', 'key1', KEY, { time: T })).slice(0, -1);
-    const forged = text(str(b64(pdf.signed_base64)).replace(pdf.record, detached));
-    assert.notEqual(str(forged), str(b64(pdf.signed_base64)));
-    assert.equal((await status(forged, undefined, noNetwork)).reason, 'Signature does not match the enclosed key');
-    // A misplaced block is Invalid, not Unsigned.
-    const html = EMBEDDED.find(c => c.binding === 'html');
-    const broken = text(str(b64(html.signed_base64)) + '<p>after</p>\n');
-    assert.equal((await status(broken, undefined, noNetwork, { filename: 'page.html' })).status, 'Invalid');
+  test('redirectAllowed', () => {
+    const url = (host, selector = 'key1') => `https://${host}/.well-known/sdpp/${selector}.txt`;
+    for (const status of [301, 302, 307, 308]) assert.equal(sdpp.redirectAllowed(D, 'key1', status, url('www.example.org')), true, String(status));
+    assert.equal(sdpp.redirectAllowed('www.example.org', 'key1', 301, url('example.org')), true);
+    assert.equal(sdpp.redirectAllowed(D, 'key1', 301, url('www.example.org:443')), true);
+    assert.equal(sdpp.redirectAllowed(D, 'key1', 301, '//www.example.org/.well-known/sdpp/key1.txt'), true);
+    for (const [status, location] of [
+      [303, url('www.example.org')], [300, url('www.example.org')], [200, url('www.example.org')],
+      [301, url('www.example.org').replace('https:', 'http:')], [301, url('www.example.org', 'key2')], [301, url('cdn.example.org')],
+      [301, url('www.example.org:8443')], [301, url('user@www.example.org')], [301, `${url('www.example.org')}?x=1`],
+      [301, `${url('www.example.org')}#f`], [301, '/.well-known/sdpp/key1.txt'], [301, url('example.org')], [301, 'not a url'],
+    ]) assert.equal(sdpp.redirectAllowed(D, 'key1', status, location), false, `${status} ${location}`);
+    assert.equal(sdpp.redirectAllowed('www.example', 'key1', 301, url('example')), false);
+  });
+
+  test('fetchHttpsKey refuses names that are not public DNS hostnames', async () => {
+    await assert.rejects(sdpp.fetchHttpsKey('printer.local', 'key1'), sdpp.DiscoveryError);
+    await assert.rejects(sdpp.fetchHttpsKey('Example.org', 'key1'), sdpp.FormatError);
   });
 });
 
-describe('conformance 3: DNS assurance cases', () => {
-  test('every case with the hooks', async () => {
-    const other = sdpp.publicKey(sdpp.loadPrivateKey(new Uint8Array(32).fill(1)));
-    for (const c of DNS_CASES) {
-      const lookupTxt = () => {
-        if (c.resolver_trusted === false || c.transport === 'https-authentication-failed' ||
-            ['bogus', 'resolver-error'].includes(c.dnssec_status)) throw new sdpp.DiscoveryError('Simulated discovery failure');
-        const txt = {
-          different: [sdpp.dnsTxtRecord(other)], 'p=': [sdpp.revocationTxtRecord()], 'invalid-base64': ['v=SDPP1; k=ed25519; p=!'],
-          missing: [], 'two-sdpp-candidates': [...SECURE.txt, ...SECURE.txt],
-        }[c.key_record] ?? SECURE.txt;
-        return { txt, state: ['secure', 'insecure'].includes(c.dnssec_status) ? c.dnssec_status : 'indeterminate' };
-      };
-      const fetchHttpsKey = async () => {
-        assert.ok('https_key' in c, `${c.id}: unexpected publisher contact`);
-        if (c.https_key === 'unavailable') throw new sdpp.DiscoveryError('Simulated HTTPS failure');
-        return c.https_key === 'match' ? sdpp.publicKey(KEY) : other;
-      };
-      const content = c.digest === 'mismatch' ? text(str(CONTENT) + '!') : CONTENT;
-      const report = await sdpp.verify(content, { sidecar: SIDECAR, lookupTxt, fetchHttpsKey });
-      assert.equal(report.records[0].status, c.expect.split(';')[0], c.id);
-      if (c.digest === 'mismatch') assert.equal(report.keyLookups, 0, c.id);
-    }
-  });
-});
+const sampleSkip = SAMPLES.size === 16 ? false : 'fixtures/sdpp-embedded-vectors-00.json does not provide 16 unsigned sample files';
 
-describe('conformance 4: timestamp example', () => {
-  test('verifyTimestamp with and without the test root', async () => {
-    const token = b64(STAMP.token_base64), signature = b64(P.signature_base64);
-    const proof = await sdpp.verifyTimestamp(token, signature, STAMP.tsa_root_pem);
-    assert.equal(proof.time, STAMP.trusted_time);
-    assert.match(proof.authority, /SDPP TEST ONLY/);
-    await assert.rejects(sdpp.verifyTimestamp(token, signature, 'public'), sdpp.EvidenceError);
-    assert.throws(() => sdpp.loadTsaRoots(''));
-    const stamped = text(`${P.record}; tst=${STAMP.token_base64}\n`);
-    const report = await sdpp.verify(CONTENT, { sidecar: stamped, tsaRoots: text(STAMP.tsa_root_pem), lookupTxt: secure });
-    const evidence = report.records[0].timeEvidence;
-    assert.deepEqual([evidence.status, evidence.trustedTime], ['trusted', STAMP.trusted_time]);
-    assert.deepEqual(sdpp.parseRecord(stamped.subarray(0, -1)).timestampTokens, [STAMP.token_base64]);
-  });
+describe('embedding', { skip: sampleSkip }, () => {
+  test('all 16 formats: sign, detect, extract, strip, verify, co-sign, tamper', async () => {
+    assert.deepEqual([...SAMPLES.keys()].sort(), [...sdpp.SUPPORTED_FORMATS].sort());
+    const both = answers({ [`${S}._sdpp.${D}`]: [LINE87], 'k65._sdpp.example.com': [LINE65] });
+    for (const [binding, { filename, data }] of SAMPLES) {
+      const copy = new Uint8Array(data);
+      assert.equal(sdpp.detectFormat(data, filename), binding);
+      const unsignedFound = await sdpp.extractEmbedded(data, filename);
+      assert.deepEqual([unsignedFound.format, unsignedFound.payload], [binding, null], binding);
+      await assert.rejects(sdpp.stripEmbedded(data, filename), sdpp.FormatError, binding);
+      const signed = await sdpp.signEmbedded(data, D, S, KEY87, { time: T, filename });
+      same(data, copy, `${binding}: input unchanged`);
+      assert.equal(sdpp.detectFormat(signed, filename), binding);
+      const found = await sdpp.extractEmbedded(signed, filename);
+      assert.equal(found.format, binding);
+      same(found.content, unsignedFound.content, binding);
+      same(await sdpp.stripEmbedded(signed, filename), unsignedFound.content, binding);
+      assert.equal(sdpp.parseSidecar(found.payload).length, 1);
+      const report = await sdpp.verify(signed, { filename, lookupTxt: secure87, fetchHttpsKey: noNetwork });
+      assert.deepEqual([report.binding, statuses(report)], [binding, ['Verified (DNSSEC)']], binding);
+      assert.equal((await sdpp.verifyOffline(signed, { filename }))[0].valid, true, binding);
+      // The record is bound to the format: as a detached sidecar over C it does not verify.
+      const asSidecar = await sdpp.verifyOffline(found.content, { sidecar: found.payload });
+      assert.deepEqual(asSidecar.map(o => [o.valid, o.reason]), [[false, 'Signature does not match the enclosed key']], binding);
+      const deterministic = await sdpp.signEmbedded(data, D, S, KEY87, { time: T, filename, deterministic: true });
+      same(deterministic, await sdpp.signEmbedded(data, D, S, KEY87, { time: T, filename, deterministic: true }), binding);
+      assert.equal(deterministic.length, signed.length, binding);
 
-  test('timestampRequest checks the selected record and encodes a v1 request', async () => {
-    const query = Buffer.from(await sdpp.timestampRequest(SIDECAR, { record: 'last' }));
-    assert.equal(query[0], 0x30);
-    assert.ok(query.includes(Buffer.from('0609608648016503040201', 'hex'))); // SHA-256 imprint
-    assert.ok(query.subarray(-3).equals(Buffer.from('0101ff', 'hex'))); // certReq TRUE
-    await assert.rejects(sdpp.timestampRequest(text(str(SIDECAR).replace('t=1795284000', 't=1795284001'))));
-    await assert.rejects(sdpp.timestampRequest(SIDECAR, { record: 2 }));
-  });
-});
+      const cosigned = await sdpp.signEmbedded(signed, 'example.com', 'k65', KEY65, { time: T, filename });
+      const cosignedReport = await sdpp.verify(cosigned, { filename, lookupTxt: both, fetchHttpsKey: noNetwork });
+      assert.deepEqual(cosignedReport.records.map(r => [r.status, r.algorithm]),
+        [['Verified (DNSSEC)', 'mldsa87'], ['Verified (DNSSEC)', 'mldsa65']], binding);
+      same(await sdpp.stripEmbedded(cosigned, filename), unsignedFound.content, binding);
 
-describe('conformance 5: embedded vectors', () => {
-  test('all 16 formats', async () => {
-    for (const c of EMBEDDED) {
-      const unsigned = b64(c.unsigned_base64), signed = b64(c.signed_base64), filename = NAMES[c.binding];
-      const found = await sdpp.extractEmbedded(signed);
-      assert.equal(found.format, c.binding);
-      same(found.content, unsigned);
-      same(found.payload, text(c.record + '\n'));
-      assert.equal(sdpp.detectFormat(signed), c.binding);
-      same(await sdpp.stripEmbedded(signed), unsigned);
-      const report = await sdpp.verify(signed, { lookupTxt: secure });
-      assert.deepEqual([report.binding, report.records[0].status], [c.binding, 'Verified (DNSSEC)'], c.binding);
-      assert.equal((await sdpp.verifyOffline(signed))[0].valid, true, c.binding);
-      same(await sdpp.signEmbedded(unsigned, 'example.org', 'key1', KEY, { time: T, filename }), signed);
-      const result = await sdpp.signFile(unsigned, 'example.org', 'key1', KEY, { time: T, filename });
-      assert.deepEqual([result.mode, result.format, result.sidecar], ['embedded', c.binding, null], c.binding);
-      same(result.file, signed);
       const flipped = new Uint8Array(signed);
-      flipped[FLIP[c.binding](unsigned, signed)] ^= 0x01;
-      assert.equal((await sdpp.verify(flipped, { lookupTxt: secure })).records[0].status, 'Invalid', c.binding);
+      flipped[FLIP[binding](data, signed)] ^= 1;
+      assert.deepEqual(statuses(await sdpp.verify(flipped, { filename, lookupTxt: secure87, fetchHttpsKey: noNetwork })), ['Invalid'], binding);
     }
   });
 
-  test('signFile falls back to a sidecar; co-signing and source', async () => {
+  test('JPEG payloads larger than one APP15 segment span consecutive segments', async () => {
+    const { filename, data } = SAMPLES.get('jpeg');
+    let file = data;
+    for (let i = 1; i <= 7; i++) file = await sdpp.signEmbedded(file, D, `k${i}`, KEY87, { time: T, filename });
+    const buffer = Buffer.from(file);
+    const segments = [];
+    for (let at = buffer.indexOf(Buffer.from([0xff, 0xef])); at !== -1; at = buffer.indexOf(Buffer.from([0xff, 0xef]), at + 2)) {
+      if (buffer.subarray(at + 4, at + 9).equals(Buffer.from('SDPP\0', 'latin1'))) {
+        segments.push({ at, length: buffer.readUInt16BE(at + 2), sequence: buffer[at + 9], count: buffer[at + 10] });
+      }
+    }
+    assert.deepEqual(segments.map(s => [s.sequence, s.count]), [[1, 2], [2, 2]]);
+    assert.equal(segments[0].length, 0xffff);
+    assert.equal(segments[1].at, segments[0].at + 2 + segments[0].length);
+    const found = await sdpp.extractEmbedded(file, filename);
+    const lines = sdpp.parseSidecar(found.payload);
+    assert.equal(lines.length, 7);
+    assert.ok(found.payload.length > 65526);
+    same(found.content, data);
+    const report = await sdpp.verify(file, { filename, lookupTxt: ownKeys(lines), fetchHttpsKey: noNetwork });
+    assert.deepEqual(statuses(report), lines.map(() => 'Verified (DNSSEC)'));
+    // Removing the second segment leaves a count mismatch: Invalid.
+    const truncated = Buffer.concat([buffer.subarray(0, segments[1].at), buffer.subarray(segments[1].at + 2 + segments[1].length)]);
+    assert.deepEqual(statuses(await sdpp.verify(truncated, { filename, lookupTxt: noNetwork })), ['Invalid']);
+  });
+
+  test('Office: a ZIP comment over 65,535 octets is an error and signFile falls back to a sidecar', async () => {
+    const { filename, data } = SAMPLES.get('docx');
+    let file = data, error;
+    for (let i = 1; i <= 16 && !error; i++) {
+      try { file = await sdpp.signEmbedded(file, D, `k${i}`, KEY87, { time: T, filename }); } catch (e) { error = e; }
+    }
+    assert.ok(error instanceof sdpp.UnsupportedContainer, String(error));
+    const embedded = sdpp.parseSidecar((await sdpp.extractEmbedded(file, filename)).payload);
+    assert.equal(embedded.length, 6);
+    const result = await sdpp.signFile(file, D, 'k7', KEY87, { time: T, filename });
+    assert.deepEqual([result.mode, result.format], ['detached', null]);
+    same(result.file, file);
+    const report = await sdpp.verify(file, { sidecar: result.sidecar, lookupTxt: answers({ [`k7._sdpp.${D}`]: [LINE87] }) });
+    assert.deepEqual(statuses(report), ['Verified (DNSSEC)']);
+  });
+
+  test('signFile: embedded when possible, otherwise detached; malformed blocks are Invalid', async () => {
     const plainText = text('plain text');
-    assert.equal(await sdpp.extractEmbedded(plainText), null);
+    assert.equal(await sdpp.extractEmbedded(plainText, 'notes.txt'), null);
     assert.equal(sdpp.detectFormat(plainText, 'notes.txt'), null);
     await assert.rejects(sdpp.stripEmbedded(plainText), sdpp.FormatError);
-    const result = await sdpp.signFile(plainText, 'example.org', 'key1', KEY, { time: T });
-    assert.deepEqual([result.mode, result.format, str(result.file)], ['detached', null, 'plain text']);
-    assert.equal((await sdpp.verifyOffline(result.file, { sidecar: result.sidecar }))[0].valid, true);
-    const cosigned = sdpp.signDetached(plainText, 'example.com', 'k2', sdpp.generateKey(),
-      { existingSidecar: result.sidecar, source: 'https://example.com/notes.txt' });
-    const lines = sdpp.parseSidecar(cosigned);
-    assert.equal(lines.length, 2);
-    assert.equal(sdpp.parseRecord(lines[1]).source, 'https://example.com/notes.txt');
-    assert.throws(() => sdpp.signDetached(plainText, 'example.org', 'key1', KEY, { source: 'ftp://example.org/x' }), sdpp.FormatError);
-    assert.throws(() => sdpp.parseSidecar(text('no final newline')), sdpp.FormatError);
-    const png = b64(EMBEDDED.find(c => c.binding === 'png').unsigned_base64);
-    assert.equal((await sdpp.signFile(png, 'example.org', 'key1', KEY, { embed: false, time: T })).mode, 'detached');
-    await assert.rejects(sdpp.signEmbedded(plainText, 'example.org', 'key1', KEY), sdpp.UnsupportedContainer);
+    await assert.rejects(sdpp.signEmbedded(plainText, D, S, KEY87), sdpp.UnsupportedContainer);
+    const detached = await sdpp.signFile(plainText, D, S, KEY87, { time: T, filename: 'notes.txt' });
+    assert.deepEqual([detached.mode, detached.format, str(detached.file)], ['detached', null, 'plain text']);
+    assert.ok(sdpp.isVerified(await sdpp.verify(plainText, { sidecar: detached.sidecar, lookupTxt: secure87 })));
+    const { filename, data } = SAMPLES.get('png');
+    const embedded = await sdpp.signFile(data, D, S, KEY87, { time: T, filename });
+    assert.deepEqual([embedded.mode, embedded.format, embedded.sidecar], ['embedded', 'png', null]);
+    const forced = await sdpp.signFile(data, D, S, KEY87, { time: T, embed: false });
+    assert.equal(forced.mode, 'detached');
+    same(forced.file, data);
+    const html = SAMPLES.get('html');
+    const signedHtml = await sdpp.signEmbedded(html.data, D, S, KEY87, { time: T, filename: html.filename });
+    const broken = text(`${str(signedHtml)}<p>after</p>\n`);
+    const report = await sdpp.verify(broken, { filename: html.filename, lookupTxt: noNetwork });
+    assert.deepEqual([report.binding, report.records.map(r => [r.status, r.domain])], ['html', [['Invalid', null]]]);
   });
 
   test('signFolder', async () => {
-    const png = b64(EMBEDDED.find(c => c.binding === 'png').unsigned_base64);
+    const png = SAMPLES.get('png').data;
     const root = mkdtempSync(join(dirname(fileURLToPath(import.meta.url)), '..', '.test-'));
+    const warnings = [];
+    const options = { time: T, warn: message => warnings.push(message) };
     try {
       mkdirSync(join(root, 'sub'));
       writeFileSync(join(root, 'sub', 'image.png'), png);
       writeFileSync(join(root, 'notes.txt'), 'hello');
       writeFileSync(join(root, '.hidden'), 'skip');
-      const written = await sdpp.signFolder(root, 'example.org', 'key1', KEY);
-      assert.deepEqual(written.map(p => basename(p)).sort(), ['image.png', 'notes.txt.sdpp']);
-      assert.deepEqual(await sdpp.signFolder(root, 'example.org', 'key1', KEY), []);
-      assert.ok(sdpp.isVerified(await sdpp.verify(readFileSync(join(root, 'sub', 'image.png')), { lookupTxt: secure })));
-      assert.ok(sdpp.isVerified(await sdpp.verify(text('hello'), { sidecar: readFileSync(join(root, 'notes.txt.sdpp')), lookupTxt: secure })));
-      // A changed file is re-signed and its stale record dropped.
+      const written = await sdpp.signFolder(root, D, S, KEY87, options);
+      assert.deepEqual(written.map(p => basename(p)), ['notes.txt.sdpp', 'image.png']);
+      assert.deepEqual(await sdpp.signFolder(root, D, S, KEY87, options), []);
+      assert.ok(sdpp.isVerified(await sdpp.verify(readFileSync(join(root, 'sub', 'image.png')), { lookupTxt: secure87 })));
+      assert.ok(sdpp.isVerified(await sdpp.verify(text('hello'), { sidecar: readFileSync(join(root, 'notes.txt.sdpp')), lookupTxt: secure87 })));
+      // A co-signer appends; a changed file is re-signed and its stale records dropped.
+      assert.deepEqual((await sdpp.signFolder(root, 'example.com', 'k65', KEY65, options)).map(p => basename(p)), ['notes.txt.sdpp', 'image.png']);
+      assert.equal(sdpp.parseSidecar(readFileSync(join(root, 'notes.txt.sdpp'))).length, 2);
       writeFileSync(join(root, 'notes.txt'), 'hello again');
-      assert.deepEqual((await sdpp.signFolder(root, 'example.org', 'key1', KEY)).map(p => basename(p)), ['notes.txt.sdpp']);
+      assert.deepEqual((await sdpp.signFolder(root, D, S, KEY87, options)).map(p => basename(p)), ['notes.txt.sdpp']);
       assert.equal(sdpp.parseSidecar(readFileSync(join(root, 'notes.txt.sdpp'))).length, 1);
+      // embed: false signs supported formats with a sidecar too, but not files already carrying this signer's record.
+      writeFileSync(join(root, 'second.png'), png);
+      assert.deepEqual((await sdpp.signFolder(root, D, S, KEY87, { ...options, embed: false })).map(p => basename(p)),
+        ['second.png.sdpp']);
+      assert.deepEqual(warnings, []);
+      await assert.rejects(sdpp.signFolder(join(root, 'missing'), D, S, KEY87, options));
     } finally {
       rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('signFolder with co-signers (the mldsa87 vector key)', { skip: PENDING.vectors || PENDING.embedded }, () => {
+  const key = () => ({ algorithm: 'mldsa87', seed: hex(REF.seed_hex) });
+  const both = () => answers({ [REF.dns_owner]: [REF.dns_txt], 'k._sdpp.other.example': [REF.dns_txt] });
+  const noWarning = message => assert.fail(`unexpected warning: ${message}`);
+  const withFolder = async run => {
+    const root = mkdtempSync(join(dirname(fileURLToPath(import.meta.url)), '..', '.test-'));
+    try { await run(root); } finally { rmSync(root, { recursive: true, force: true }); }
+  };
+
+  test('T1 co-signer and T2 second run: another signer\'s sidecar keeps the PNG unchanged', () => withFolder(async root => {
+    const png = SAMPLES.get('png').data;
+    const image = join(root, 'image.png'), sidecar = `${image}.sdpp`;
+    writeFileSync(image, png);
+    writeFileSync(sidecar, await sdpp.signDetached(png, 'other.example', 'k', key(), { time: T }));
+    const warnings = [];
+    const options = { time: T, warn: message => warnings.push(message) };
+    assert.deepEqual(await sdpp.signFolder(root, D, S, key(), options), [sidecar]);
+    same(readFileSync(image), png, 'PNG unchanged');
+    const lines = sdpp.parseSidecar(readFileSync(sidecar));
+    assert.deepEqual(lines.map(line => sdpp.parseRecord(line).domain), ['other.example', D]);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /image\.png\.sdpp holds other signers' signatures, which embedding would invalidate by changing the file; signing in image\.png\.sdpp instead$/);
+    const report = await sdpp.verify(png, { sidecar: readFileSync(sidecar), lookupTxt: both() });
+    assert.deepEqual(statuses(report), ['Verified (DNSSEC)', 'Verified (DNSSEC)']);
+    assert.deepEqual(await sdpp.signFolder(root, D, S, key(), options), []);
+    assert.equal(warnings.length, 1, 'the second run is silent');
+  }));
+
+  test('T3 embed=false: a PNG already carrying this signer\'s embedded record gets no sidecar', () => withFolder(async root => {
+    const { filename, data } = SAMPLES.get('png');
+    const image = join(root, 'image.png');
+    writeFileSync(image, await sdpp.signEmbedded(data, D, S, key(), { time: T, filename }));
+    assert.deepEqual(await sdpp.signFolder(root, D, S, key(), { time: T, embed: false, warn: noWarning }), []);
+    assert.equal(existsSync(`${image}.sdpp`), false);
+  }));
+
+  test('T4 move: a sidecar holding only this signer\'s record is replaced by an embedded record', () => withFolder(async root => {
+    const png = SAMPLES.get('png').data;
+    const image = join(root, 'image.png'), sidecar = `${image}.sdpp`;
+    writeFileSync(image, png);
+    writeFileSync(sidecar, await sdpp.signDetached(png, D, S, key(), { time: T }));
+    assert.deepEqual(await sdpp.signFolder(root, D, S, key(), { time: T, warn: noWarning }), [image]);
+    assert.equal(existsSync(sidecar), false);
+    const report = await sdpp.verify(readFileSync(image), { filename: 'image.png', lookupTxt: both() });
+    assert.deepEqual([report.binding, statuses(report)], ['png', ['Verified (DNSSEC)']]);
+  }));
+});
+
+describe('timestamp requests', () => {
+  test('timestampRequest: v1, SHA-512 imprint, nonce, certReq; record selection and renewals', async () => {
+    const first = await sdpp.signDetached(CONTENT, D, S, KEY87, { time: T });
+    const sidecar = await sdpp.signDetached(CONTENT, 'example.com', 'k65', KEY65, { time: T, existingSidecar: first });
+    const [line1, line2] = sdpp.parseSidecar(sidecar);
+    const imprint = data => Buffer.concat([Buffer.from('304f300b06096086480165030402030440', 'hex'), sha512(data)]);
+    const query = Buffer.from(await sdpp.timestampRequest(sidecar, { record: 'last' }));
+    assert.equal(query[0], 0x30);
+    assert.equal(query.subarray(2, 5).toString('hex'), '020101');
+    assert.ok(query.includes(imprint(sdpp.parseRecord(line2).signature)));
+    assert.equal(query.subarray(-3).toString('hex'), '0101ff');
+    const nonce = query.subarray(2 + 3 + 81);
+    assert.equal(nonce[0], 0x02);
+    assert.ok(nonce[1] === 16 || (nonce[1] === 17 && nonce[2] === 0 && nonce[3] >= 0x80));
+    const again = Buffer.from(await sdpp.timestampRequest(sidecar, { record: '1' }));
+    assert.ok(again.includes(imprint(sdpp.parseRecord(line1).signature)));
+    assert.notDeepEqual(again, Buffer.from(await sdpp.timestampRequest(sidecar)));
+    await assert.rejects(sdpp.timestampRequest(sidecar, { record: 3 }));
+    await assert.rejects(sdpp.timestampRequest(sidecar, { record: 0 }));
+    await assert.rejects(sdpp.timestampRequest(sidecar, { renew: true }), /no timestamp to renew/);
+    await assert.rejects(sdpp.timestampRequest(text(str(first).replace(`t=${T}`, `t=${T + 1}`))), /invalid signature/);
+    const renewal = Buffer.from(await sdpp.timestampRequest(text(`${line1}; tst=AAECAw==\n`), { renew: true }));
+    assert.ok(renewal.includes(imprint(Buffer.from([0, 1, 2, 3]))));
+    await assert.rejects(sdpp.timestampRequest(text(`${line1}${'; tst=AAECAw=='.repeat(4)}\n`)), /already has 4 timestamps/);
+    if (SAMPLES.has('png')) {
+      const { filename, data } = SAMPLES.get('png');
+      const signed = await sdpp.signEmbedded(data, D, S, KEY87, { time: T, filename });
+      const embedded = Buffer.from(await sdpp.timestampRequest(signed, { filename }));
+      const signature = sdpp.parseRecord(sdpp.parseSidecar((await sdpp.extractEmbedded(signed, filename)).payload)[0]).signature;
+      assert.ok(embedded.includes(imprint(signature)));
+      await assert.rejects(sdpp.timestampRequest(data, { filename }), sdpp.FormatError);
+    }
+  });
+
+  test('fetchTimestamp and timestampAttach reject bad input before any exchange', async () => {
+    await assert.rejects(sdpp.fetchTimestamp('ftp://example.org/tsa', new Uint8Array(1)), TypeError);
+    const sidecar = await sdpp.signDetached(CONTENT, D, S, KEY87, { time: T });
+    const request = await sdpp.timestampRequest(sidecar);
+    await assert.rejects(sdpp.timestampAttach(sidecar, request, text('not a response'), 'public'), sdpp.EvidenceError);
+    await assert.rejects(sdpp.timestampAttach(sidecar, text('not a request'), text('not a response'), 'public'), sdpp.EvidenceError);
+    assert.ok(getHashes().includes('sha512'));
+  });
+});
+
+// --- Fixture conformance (libraries/API.md "Conformance" 1–5) ----------------------------------------------------
+
+describe('conformance 1: test vectors', { skip: PENDING.vectors }, () => {
+  test('vectors: keys, key records, signing input, records', async () => {
+    for (const v of V.vectors) {
+      const key = { algorithm: v.algorithm, seed: hex(v.seed_hex) };
+      const pub = b64(v.public_key_base64);
+      same(sdpp.publicKey(key), pub, `${v.id}: public key from the seed`);
+      const fromPem = await sdpp.loadPrivateKey(v.private_key_pem);
+      assert.deepEqual([fromPem.algorithm, Buffer.from(fromPem.seed).toString('hex')], [v.algorithm, v.seed_hex], v.id);
+      const derOf = pem => Buffer.from(pem.replace(/-----[^-]+-----|\s/g, ''), 'base64').toString('hex');
+      assert.equal(derOf(await sdpp.exportPrivateKey(key)), derOf(v.private_key_pem), `${v.id}: seed-only PKCS#8`);
+      assert.equal(sdpp.keyAlgorithm(pub), v.algorithm);
+      assert.equal(sdpp.keyFingerprint(pub), v.key_fingerprint_base64, v.id);
+      assert.equal(sdpp.dnsName(v.domain, v.selector), v.dns_owner.replace(/\.$/, ''), v.id);
+      assert.equal(sdpp.dnsTxtRecord(pub), v.dns_txt, v.id);
+      assert.equal(sdpp.httpsKeyUrl(v.domain, v.selector), v.https_url, v.id);
+      assert.equal(sdpp.httpsKeyFile(pub), v.https_body, v.id);
+      assert.equal(sdpp.publicKeyUrl(v.domain, v.selector), v.pub_url, v.id);
+      assert.equal(sdpp.publicKeyFile(pub), v.pub_body, v.id);
+      const content = hex(v.content_hex);
+      assert.equal(toB64(sha512(content)), v.content_hash_base64, v.id);
+      const record = sdpp.parseRecord(v.record);
+      assert.equal(Buffer.from(`SDPP1\0${v.binding}\0${record.unsigned}`, 'latin1').toString('hex'), v.signing_input_hex, v.id);
+      assert.equal(toB64(record.signature), v.signature_base64, v.id);
+      assert.deepEqual([record.algorithm, record.domain, record.selector, record.time, record.source],
+        [v.algorithm, v.domain, v.selector, v.time, v.source], v.id);
+      same(record.publicKey, pub, v.id);
+      assert.equal(v.binding, 'detached', `${v.id}: only detached vectors are signed here`);
+      const options = { time: v.time, source: v.source };
+      assert.equal(unsignedPart(str(await sdpp.signDetached(content, v.domain, v.selector, key, options))), unsignedPart(v.record), v.id);
+      assert.equal(str(await sdpp.signDetached(content, v.domain, v.selector, key, { ...options, deterministic: true })), `${v.record}\n`,
+        `${v.id}: deterministic record`);
+      const sidecar = text(`${v.record}\n`);
+      assert.equal((await sdpp.verifyOffline(content, { sidecar }))[0].valid, true, v.id);
+      const report = await sdpp.verify(content, { sidecar, lookupTxt: answers({ [sdpp.dnsName(v.domain, v.selector)]: [v.dns_txt] }), fetchHttpsKey: noNetwork });
+      assert.deepEqual(report.records.map(r => [r.status, r.algorithm]), [['Verified (DNSSEC)', v.algorithm]], v.id);
+    }
+  });
+
+  test('key files', async () => {
+    for (const k of V.key_files) {
+      const work = sdpp.loadPrivateKey(k.pem, k.passphrase ?? undefined);
+      if (k.expect === 'load') {
+        const key = await work;
+        assert.deepEqual([key.algorithm, Buffer.from(key.seed).toString('hex')], [k.algorithm, k.seed_hex], `${k.id}: ${k.description}`);
+      } else {
+        await assert.rejects(work, e => e instanceof sdpp.KeyFileError || e instanceof sdpp.PassphraseError, `${k.id}: ${k.description}`);
+      }
+    }
+  });
+
+  test('version envelopes', async () => {
+    const content = hex(REF.content_hex);
+    for (const e of V.version_envelopes) {
+      const report = await sdpp.verify(content, { sidecar: text(`${e.record}\n`), lookupTxt: noNetwork, fetchHttpsKey: noNetwork });
+      assert.deepEqual(statuses(report), [e.expect], JSON.stringify(e.record));
+      assert.throws(() => sdpp.parseRecord(e.record), e.expect === 'Unable to verify' ? sdpp.Unsupported : sdpp.FormatError, JSON.stringify(e.record));
+    }
+  });
+});
+
+describe('conformance 2: negative vectors', { skip: PENDING.negative }, () => {
+  test('every case with the hooks', async () => {
+    for (const c of NEGATIVE.cases) {
+      const lookupTxt = name => {
+        const answer = c.dns?.[name] ?? c.dns?.[`${name}.`];
+        if (!answer) return { state: 'secure', txt: [] };
+        if (answer.state === 'error') throw new Error('Simulated DNS failure');
+        return { state: answer.state, txt: answer.txt };
+      };
+      const fetchHttpsKey = (domain, selector) => {
+        const body = c.https?.[`${domain}/${selector}`];
+        if (body == null) throw new Error('Simulated HTTPS failure');
+        return utf8(body);
+      };
+      const g = c.generate;
+      const sidecar = g ? text(`${g.tst_fill ? `${g.base_record}; tst=${'A'.repeat(g.tst_fill)}` : g.base_record}\n`.repeat(g.lines))
+        : c.sidecar_base64 == null ? undefined : b64(c.sidecar_base64);
+      const report = await sdpp.verify(b64(c.content_base64), {
+        sidecar, filename: c.filename, lookupTxt, fetchHttpsKey, algorithms: c.algorithms, tsaRoots: null,
+      });
+      const label = `${c.id}: ${c.description} (${report.records[0]?.reason})`;
+      assert.deepEqual(statuses(report), c.expect, label);
+      if (c.expect_reason_contains !== undefined) assert.ok(report.records[0].reason.includes(c.expect_reason_contains), label);
+      if (c.expect_key_lookups !== undefined) assert.equal(report.keyLookups, c.expect_key_lookups, label);
+    }
+  });
+});
+
+describe('conformance 3: DNS and HTTPS assurance', { skip: PENDING.dns }, () => {
+  test('assurance cases', async () => {
+    const vector = V.vectors.find(v => v.id === (typeof DNS.vector === 'string' ? DNS.vector : 'mldsa87-detached')) ?? REF;
+    const owner = sdpp.dnsName(vector.domain, vector.selector);
+    for (const c of DNS.cases) {
+      const report = await sdpp.verify(c.content_hex === undefined ? hex(vector.content_hex) : hex(c.content_hex), {
+        sidecar: text(`${vector.record}\n`),
+        lookupTxt: name => {
+          assert.equal(name, owner);
+          if (c.dns_state === 'error') throw new Error('Simulated DNS failure');
+          return { state: c.dns_state, txt: c.dns_txt };
+        },
+        fetchHttpsKey: () => {
+          if (c.https_body === null) throw new Error('Simulated HTTPS failure');
+          return utf8(c.https_body);
+        },
+      });
+      const [r] = report.records;
+      const label = `${c.id}: ${c.description} (${r.reason})`;
+      assert.equal(r.status, c.expect, label);
+      if (c.expect_reason_contains !== undefined) assert.ok(r.reason.includes(c.expect_reason_contains), label);
+      if (c.expect_key_lookups !== undefined) assert.equal(report.keyLookups, c.expect_key_lookups, label);
+      if (c.expect_https_lookups !== undefined) assert.equal(report.httpsLookups, c.expect_https_lookups, label);
+    }
+  });
+
+  test('redirect cases', () => {
+    for (const r of DNS.redirect_cases) {
+      assert.equal(sdpp.redirectAllowed(r.domain, r.selector, r.status, r.location) ? 'follow' : 'reject', r.expect,
+        `${r.domain}/${r.selector}: HTTP ${r.status} to ${r.location}`);
+    }
+  });
+});
+
+describe('conformance 4: timestamp example', { skip: PENDING.timestamp }, () => {
+  const evidence = e => ({
+    status: e.status, tokens: e.tokens, trustedTime: e.trusted_time, authority: e.authority, renewedTime: e.renewed_time,
+    renewedAuthority: e.renewed_authority, renewBefore: e.renew_before, warnings: e.warnings,
+  });
+
+  test('verifyTimestamp: direct token, renewal, backdated renewal', async () => {
+    const signature = sdpp.parseRecord(REF.record).signature;
+    const direct = b64(STAMP.direct_token_base64);
+    assert.equal((await sdpp.verifyTimestamp(direct, signature, STAMP.tsa_root_pem)).time, STAMP.direct_time);
+    assert.equal((await sdpp.verifyTimestamp(direct, signature, sdpp.loadTsaRoots(text(STAMP.tsa_root_pem)))).time, STAMP.direct_time);
+    await assert.rejects(sdpp.verifyTimestamp(direct, signature, 'public'), sdpp.EvidenceError);
+    assert.equal((await sdpp.verifyTimestamp(b64(STAMP.renewal_token_base64), direct, STAMP.tsa_root_pem)).time, STAMP.renewal_time);
+    assert.equal((await sdpp.verifyTimestamp(b64(STAMP.backdated_renewal_token_base64), direct, STAMP.tsa_root_pem)).time,
+      STAMP.backdated_renewal_time);
+    await assert.rejects(sdpp.verifyTimestamp(b64(STAMP.renewal_token_base64), signature, STAMP.tsa_root_pem), sdpp.EvidenceError);
+  });
+
+  test('verify reports the expected time evidence', async () => {
+    const content = hex(REF.content_hex);
+    const lookupTxt = answers({ [sdpp.dnsName(REF.domain, REF.selector)]: [REF.dns_txt] });
+    const run = async (record, tsaRoots) => (await sdpp.verify(content, { sidecar: text(`${record}\n`), tsaRoots, lookupTxt })).records[0];
+    const main = await run(STAMP.record_with_tokens, text(STAMP.tsa_root_pem));
+    assert.equal(main.status, 'Verified (DNSSEC)');
+    assert.deepEqual(main.timeEvidence, evidence(STAMP.expected_time_evidence));
+    const backdated = (await run(STAMP.record_with_backdated_renewal, STAMP.tsa_root_pem)).timeEvidence;
+    const expected = evidence(STAMP.expected_backdated_time_evidence);
+    assert.deepEqual({ ...backdated, warnings: backdated.warnings.length }, { ...expected, warnings: expected.warnings.length });
+    assert.equal((await run(STAMP.record_with_tokens, null)).timeEvidence.status, 'not checked');
+    assert.equal((await run(STAMP.record_with_tokens, 'public')).timeEvidence.status, 'untrusted');
+    if (STAMP.pq) {
+      const pq = await run(STAMP.pq.record_with_token, STAMP.pq.tsa_root_pem);
+      assert.equal(pq.timeEvidence.trustedTime, null);
+      assert.notEqual(pq.timeEvidence.status, 'trusted');
+      assert.ok(pq.timeEvidence.warnings.some(w => w.includes('unsupported token algorithm')), JSON.stringify(pq.timeEvidence.warnings));
+      await assert.rejects(sdpp.verifyTimestamp(b64(STAMP.pq.token_base64), sdpp.parseRecord(STAMP.pq.record_with_token).signature,
+        STAMP.pq.tsa_root_pem), /unsupported token algorithm/);
+    }
+  });
+});
+
+describe('conformance 5: embedded vectors', { skip: PENDING.embedded }, () => {
+  test('every case', async () => {
+    const keys = new Map(V.vectors.map(v => [v.public_key_base64, { algorithm: v.algorithm, seed: hex(v.seed_hex) }]));
+    for (const c of EMBEDDED.cases) {
+      const signed = b64(c.signed_base64);
+      if (c.expect) {
+        const report = await sdpp.verify(signed, { filename: c.filename, lookupTxt: noNetwork, fetchHttpsKey: noNetwork });
+        assert.deepEqual([report.binding, statuses(report)], [c.binding, [c.expect]], `${c.id} (${report.records[0].reason})`);
+        continue;
+      }
+      const unsigned = b64(c.unsigned_base64);
+      const found = await sdpp.extractEmbedded(signed, c.filename);
+      assert.equal(found.format, c.binding, c.id);
+      same(found.content, unsigned, c.id);
+      assert.equal(toB64(sha512(found.content)), c.content_sha512_base64, c.id);
+      assert.deepEqual(sdpp.parseSidecar(found.payload), c.records, c.id);
+      same(await sdpp.stripEmbedded(signed, c.filename), unsigned, c.id);
+      assert.equal(sdpp.detectFormat(signed, c.filename), c.binding, c.id);
+      assert.deepEqual((await sdpp.verifyOffline(signed, { filename: c.filename })).map(o => o.valid), c.records.map(() => true), c.id);
+      const lookupTxt = EMBEDDED.dns_owner && EMBEDDED.dns_txt
+        ? answers({ [EMBEDDED.dns_owner.replace(/\.$/, '')]: [EMBEDDED.dns_txt] })
+        : ownKeys(c.records);
+      const report = await sdpp.verify(signed, { filename: c.filename, lookupTxt, fetchHttpsKey: noNetwork });
+      assert.deepEqual([report.binding, statuses(report)], [c.binding, c.records.map(() => 'Verified (DNSSEC)')], c.id);
+      let file = unsigned;
+      for (const line of c.records) {
+        const r = sdpp.parseRecord(line);
+        const key = keys.get(toB64(r.publicKey));
+        assert.ok(key, `${c.id}: record key is a vector key`);
+        file = await sdpp.signEmbedded(file, r.domain, r.selector, key, { time: r.time, source: r.source, filename: c.filename, deterministic: true });
+      }
+      same(file, signed, `${c.id}: deterministic re-signing`);
+      const flipped = new Uint8Array(signed);
+      flipped[FLIP[c.binding](unsigned, signed)] ^= 1;
+      const tampered = await sdpp.verify(flipped, { filename: c.filename, lookupTxt, fetchHttpsKey: noNetwork });
+      assert.ok(tampered.records.every(r => r.status === 'Invalid'), `${c.id}: ${statuses(tampered)}`);
     }
   });
 });

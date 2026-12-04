@@ -1,17 +1,27 @@
-import { ed25519 } from '@noble/curves/ed25519.js';
-import { sha256 } from '@noble/hashes/sha2.js';
-import { base64, checkSource, MAX_RECORD, MAX_SIDECAR, octets, owner, parse, signingMessage, utf8 } from './core';
-import { embedPayload, prepareForSigning, UnsupportedContainer } from './embed';
+// In-memory ML-DSA signing shared by the signing pages and the Node.js library.
+import {
+  ALGORITHM_SPECS, base64, digest, encodeSource, FormatError, MAX_RECORDS, MAX_SDPP, octets, owner, parse,
+  signingInput, splitLines, utf8,
+} from './core';
+import { embedPayload, prepareForSigning, UnsupportedContainer, UnsupportedProfile } from './embed';
+import type { PrivateKey } from './keyfile';
 
-export interface SignOptions {
-  /** Embed inside supported formats (default true); otherwise, or if unsupported, write a .sdpp sidecar. */
-  embed?: boolean;
-  /** Fail instead of falling back to a sidecar when embedding is requested but unsupported. */
-  requireEmbed?: boolean;
+export interface RecordOptions {
+  /** Binding identifier F (default `detached`). */
+  binding?: string;
   /** Optional publisher-declared HTTP(S) URI (u=). */
   source?: string;
   /** Unix seconds; defaults to now. */
   time?: number;
+  /** FIPS 204 deterministic signing (test vectors); hedged by default. */
+  deterministic?: boolean;
+}
+
+export interface SignOptions extends Omit<RecordOptions, 'binding'> {
+  /** Embed inside supported formats (default true); otherwise, or if unsupported, write a .sdpp sidecar. */
+  embed?: boolean;
+  /** Fail instead of falling back to a sidecar when embedding is requested but unsupported. */
+  requireEmbed?: boolean;
   /** Existing sidecar to append a co-signature to (detached mode only). */
   existingSidecar?: Uint8Array;
 }
@@ -30,22 +40,46 @@ export interface SignResult {
   records: string;
   /** Bytes covered by the signature (C for embedded). */
   signedBytes: number;
-  /** True when embedding was requested but the file type needs a sidecar instead. */
+  /** True when embedding was requested but the file needs a sidecar instead. */
   fellBack: boolean;
+  /** Why embedding was not possible, when it fell back. */
+  fallbackReason?: string;
 }
 
-function urlBase64(text: string): string {
-  return base64(utf8.encode(text)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+/** Signs `content` with binding F and returns one record line (without LF). */
+export async function signRecord(content: Uint8Array, key: PrivateKey, domain: string, selector: string,
+  options: RecordOptions = {}): Promise<string> {
+  owner(domain, selector);
+  const spec = ALGORITHM_SPECS[key.algorithm];
+  if (!spec) throw new Error(`Unknown algorithm ${key.algorithm}`);
+  const time = options.time ?? Math.floor(Date.now() / 1000);
+  if (!Number.isSafeInteger(time) || time < 0 || time > 253402300799) throw new Error('Signing time out of range');
+  const source = options.source?.trim();
+  const u = source ? `; u=${encodeSource(source)}` : '';
+  const { publicKey, secretKey } = spec.dsa.keygen(key.seed);
+  const unsigned = `v=1; a=${key.algorithm}; d=${domain}; s=${selector}; p=${base64(publicKey)}; t=${time}${u}; ` +
+    `bh=${base64(await digest(content))}; b=`;
+  const message = signingInput(unsigned, options.binding ?? 'detached');
+  const signature = options.deterministic ? spec.dsa.sign(message, secretKey, { extraEntropy: false }) : spec.dsa.sign(message, secretKey);
+  const line = unsigned + base64(signature);
+  parse(line);
+  return line;
 }
 
-function checkExisting(payload: string) {
-  if (!payload) return;
-  if (!payload.endsWith('\n')) throw new Error('Existing .sdpp file must end with a single LF newline');
-  const lines = payload.slice(0, -1).split('\n');
-  if (lines.length >= 32) throw new Error('The signature already has the maximum 32 records');
-  if (lines.some(s => !s.length || s.length > MAX_RECORD || /[^ -~]/.test(s))) {
-    throw new Error('Existing signature records have invalid framing');
+/** Appends one record line to existing record lines (sidecar framing), enforcing the per-file limits. */
+export function appendRecord(existing: Uint8Array | string | undefined, line: string): string {
+  const text = typeof existing === 'string' ? existing : existing?.length ? octets(existing) : '';
+  let count = 0;
+  if (text) {
+    try { count = splitLines(utf8.encode(text)).length; } catch (error) {
+      if (error instanceof FormatError) throw new Error(`Existing signature records are malformed: ${error.message}`);
+      throw error;
+    }
   }
+  if (count >= MAX_RECORDS) throw new Error(`The file already carries the maximum of ${MAX_RECORDS} records`);
+  const records = text + line + '\n';
+  if (records.length > MAX_SDPP) throw new Error(`The signature records would exceed ${MAX_SDPP} octets`);
+  return records;
 }
 
 export function signedName(name: string) {
@@ -54,53 +88,31 @@ export function signedName(name: string) {
 }
 
 /** Signs a file entirely in memory, returning one output (embedded) or two (original + .sdpp). */
-export async function signFile(data: Uint8Array, name: string, seed: Uint8Array, domain: string, selector: string,
+export async function signFile(data: Uint8Array, name: string, key: PrivateKey, domain: string, selector: string,
   options: SignOptions = {}): Promise<SignResult> {
   owner(domain, selector);
   const wantEmbed = options.embed ?? true;
-  let found: Awaited<ReturnType<typeof prepareForSigning>>;
+  let fallbackReason: string | undefined;
   if (wantEmbed) {
     try {
-      found = await prepareForSigning(data, name);
+      const found = await prepareForSigning(data, name);
+      if (!found) throw new UnsupportedContainer('This file type cannot carry an embedded signature');
+      const line = await signRecord(found.content, key, domain, selector, { ...options, binding: found.binding });
+      const records = appendRecord(found.payload, line);
+      return {
+        mode: 'embedded', binding: found.binding, records, signedBytes: found.content.length, fellBack: false,
+        file: await embedPayload(found.binding, found.content, utf8.encode(records)), fileName: signedName(name),
+      };
     } catch (error) {
-      // A supported type whose structure is outside the embedding profile still gets a sidecar.
-      if (!(error instanceof UnsupportedContainer) || options.requireEmbed) throw error;
+      // An unsupported type, a structure outside the profile or a payload that does not fit gets a sidecar instead.
+      if (!(error instanceof UnsupportedContainer || error instanceof UnsupportedProfile) || options.requireEmbed) throw error;
+      fallbackReason = error.message;
     }
   }
-  if (wantEmbed && !found && options.requireEmbed) throw new Error('This file type cannot carry an embedded signature; use a .sdpp file');
-  const embedded = !!found;
-  const binding = found?.binding ?? 'detached';
-  const content = found?.content ?? data;
-  let existing = found?.payload ? octets(found.payload) : '';
-  if (!embedded && options.existingSidecar) {
-    if (options.existingSidecar.length > MAX_SIDECAR) throw new Error('Existing .sdpp file exceeds sidecar limit');
-    existing = new TextDecoder('ascii', { fatal: false }).decode(options.existingSidecar);
-  }
-  checkExisting(existing);
-
-  const pub = base64(ed25519.getPublicKey(seed));
-  const time = options.time ?? Math.floor(Date.now() / 1000);
-  let urlField = '';
-  const rawUrl = options.source?.trim();
-  if (rawUrl) {
-    const encoded = urlBase64(rawUrl);
-    checkSource(encoded);
-    urlField = `; u=${encoded}`;
-  }
-  const unsigned = `v=1; a=ed25519-sha256; d=${domain}; s=${selector}; p=${pub}; t=${time}${urlField}; bh=${base64(sha256(content))}; b=`;
-  const line = unsigned + base64(ed25519.sign(signingMessage(unsigned, binding), seed));
-  parse(line);
-  const records = existing + line + '\n';
-  if (records.length > MAX_SIDECAR) throw new Error('Combined signature exceeds maximum size');
-
-  if (embedded) {
-    return {
-      mode: 'embedded', binding, records, signedBytes: content.length, fellBack: false,
-      file: await embedPayload(binding, content, utf8.encode(records)), fileName: signedName(name),
-    };
-  }
+  const line = await signRecord(data, key, domain, selector, options);
+  const records = appendRecord(options.existingSidecar, line);
   return {
-    mode: 'detached', binding, records, signedBytes: data.length, fellBack: wantEmbed,
+    mode: 'detached', binding: 'detached', records, signedBytes: data.length, fellBack: wantEmbed, fallbackReason,
     file: data, fileName: name, sidecar: utf8.encode(records), sidecarName: `${name}.sdpp`,
   };
 }
