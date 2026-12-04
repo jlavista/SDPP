@@ -1,10 +1,14 @@
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 
+const LIBRARY_VERSION = '0.2.0';
 const out = 'public/downloads';
+// Rebuilt from scratch so files from older releases are never published. Release archives
+// (libraries, desktop app and CLI) are built into libraries/packages and copied below.
+rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
-execFileSync('tar', ['-cf', `${out}/sdpp-cli.tar`, '-C', 'python',
-  'pyproject.toml', 'LICENSE', 'sdpp/__init__.py', 'sdpp/api.py', 'sdpp/cli.py', 'sdpp/core.py', 'sdpp/doh.py', 'sdpp/embed.py', 'sdpp/pdf.py', 'sdpp/public_tsa_roots.py', 'sdpp/text_formats.py', 'sdpp/timestamps.py'], { stdio: 'inherit' });
+execFileSync('tar', ['-cf', `${out}/sdpp-cli.tar`, '--exclude=__pycache__', '--exclude=*.pyc', '-C', 'python',
+  'pyproject.toml', 'LICENSE', 'sdpp'], { stdio: 'inherit' });
 copyFileSync('web/core.ts', `${out}/core.ts.txt`);
 copyFileSync('examples/github-action/sign-documents.yml', `${out}/sign-documents.yml`);
 copyFileSync('web/timestamps.ts', `${out}/timestamps.ts.txt`);
@@ -17,14 +21,15 @@ writeFileSync(`${out}/public-tsa-roots.pem`, roots[1].trim() + '\n');
 // Source archives for each language library (packages built by the library toolchains, if present).
 for (const lang of ['go', 'rust', 'csharp', 'java', 'node']) {
   if (!existsSync(`libraries/${lang}`)) continue;
-  execFileSync('tar', ['-cf', `${out}/sdpp-${lang}-0.1.0-src.tar`, '--exclude=node_modules', '--exclude=target', '--exclude=bin', '--exclude=obj', '--exclude=dist',
+  execFileSync('tar', ['-cf', `${out}/sdpp-${lang}-${LIBRARY_VERSION}-src.tar`, '--exclude=node_modules', '--exclude=target', '--exclude=bin', '--exclude=obj', '--exclude=dist',
     '-C', 'libraries', lang], { stdio: 'inherit' });
 }
 copyFileSync('libraries/API.md', `${out}/sdpp-library-api.md`);
 if (existsSync('libraries/packages')) {
   for (const name of readdirSync('libraries/packages')) copyFileSync(`libraries/packages/${name}`, `${out}/${name}`);
 }
-for (const name of ['sdpp-test-vectors-00.json', 'sdpp-dns-assurance-cases-00.json', 'sdpp-timestamp-example-00.json', 'sdpp-embedded-vectors-00.json']) {
+for (const name of ['sdpp-test-vectors-00.json', 'sdpp-negative-vectors-00.json', 'sdpp-dns-assurance-cases-00.json',
+  'sdpp-timestamp-example-00.json', 'sdpp-embedded-vectors-00.json']) {
   copyFileSync(`fixtures/${name}`, `${out}/${name}`);
 }
 

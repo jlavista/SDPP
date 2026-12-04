@@ -40,7 +40,7 @@
             <p>Your browser does not support inline video. <a href="./media/sdpp-explainer.mp4" download>Download the explainer video (MP4)</a>.</p>
           </video>
         </div>
-        <p class="hint video-meta">Narrated with on-screen captions (12.7 MB MP4). <a href="./media/sdpp-explainer.mp4" download>Download video</a><span aria-hidden="true"> &middot; </span><a href="./media/sdpp-explainer.vtt" download>Captions (VTT)</a></p>
+        <p class="hint video-meta">Narrated with on-screen captions (12.8 MB MP4). <a href="./media/sdpp-explainer.mp4" download>Download video</a><span aria-hidden="true"> &middot; </span><a href="./media/sdpp-explainer.vtt" download>Captions (VTT)</a></p>
       </div>
     </section>
 
@@ -64,7 +64,7 @@
         <li>
           <span class="step-number" aria-hidden="true">02</span>
           <h3>The website lists its key publicly</h3>
-          <p>The website adds its public key to its domain&rsquo;s settings in DNS, the Internet&rsquo;s directory that already tells your browser where the site lives. If those settings aren&rsquo;t cryptographically protected, it also posts the same key on its own secure website.</p>
+          <p>The website adds a short fingerprint of its public key to its domain&rsquo;s settings in DNS, the Internet&rsquo;s directory that already tells your browser where the site lives. If those settings aren&rsquo;t cryptographically protected, it also posts the same line on its own secure website.</p>
         </li>
         <li>
           <span class="step-number" aria-hidden="true">03</span>
@@ -92,7 +92,7 @@
               <li>Whether the content is true or accurate.</li>
               <li>Who originally wrote or created it.</li>
               <li>Whether the file is safe to open.</li>
-              <li>Exactly when it was signed. The date is the website&rsquo;s own claim, unless the signature file includes a receipt from an independent timestamp service.</li>
+              <li>Exactly when it was signed. The date is the website&rsquo;s own claim. A receipt from an independent timestamp service, which the signing tools add by default, proves only that the signature existed by a certain time.</li>
             </ul>
           </div>
         </div>
@@ -107,6 +107,7 @@
         <ul>
           <li><strong>For readers:</strong> no account and no central authority. A web page or a small command-line tool can do the check.</li>
           <li><strong>For websites:</strong> one DNS entry per key. A website whose DNS isn&rsquo;t protected by DNSSEC also posts one small text file.</li>
+          <li><strong>Built to last:</strong> signatures use ML-DSA, the post-quantum algorithm standardized by NIST in 2024, designed to resist forgery even by future quantum computers.</li>
           <li><strong>For everyone:</strong> an open protocol, written up as an individual Internet-Draft (not an IETF standard), with open reference code.</li>
         </ul>
       </div>

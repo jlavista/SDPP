@@ -82,7 +82,7 @@
             <dt>Public-key digital signatures (1970s&ndash;1990s)</dt>
             <dd>Digital files can be copied identically without disturbing paper or clay, so mathematics took over: a private key signs the exact bytes of a file, and anyone holding the public key detects even a one-bit edit.</dd>
             <dt>Domain-anchored keys &mdash; DKIM to SDPP (2000s&ndash;present)</dt>
-            <dd>Email authentication (<a href="https://www.rfc-editor.org/rfc/rfc6376">DKIM</a>) showed that organizations do not need a new central registry to connect a public key to an identity &mdash; they can publish the key under their own domain name in DNS. <strong>SDPP</strong> brings that model to files: an unchanged document accompanied by a small <code>.sdpp</code> signature file whose public key is authorized directly by the publisher&rsquo;s domain.</dd>
+            <dd>Email authentication (<a href="https://www.rfc-editor.org/rfc/rfc6376">DKIM</a>) showed that organizations do not need a new central registry to connect a public key to an identity &mdash; they can publish the key under their own domain name in DNS. <strong>SDPP</strong> brings that model to files: an unchanged document accompanied by a small <code>.sdpp</code> signature file whose public key is authorized directly by the publisher&rsquo;s domain. Its signatures use ML-DSA, the post-quantum algorithm NIST standardized in 2024, so that a seal made today should still resist forgery after large quantum computers arrive.</dd>
           </dl>
         </section>
       </article>
