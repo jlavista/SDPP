@@ -1,5 +1,5 @@
-# Signs and externally timestamps every new or changed file under documents/ with SDPP
-# and commits the results back.
+# Signs and timestamps every new or changed file under documents/ with SDPP (post-quantum
+# ML-DSA signatures and RFC 3161 timestamps) and commits the results back.
 #
 # Copy this file to .github/workflows/sign-documents.yml in the repository that holds your documents,
 # then edit the values under env:. One-time setup: https://sdpp.net/publishers.html#github-actions
@@ -33,22 +33,30 @@ jobs:
       SDPP_SELECTOR: ci1         # selector of the CI-only key
       SDPP_FOLDER: documents     # folder to sign
       SDPP_EMBED: 'true'         # embed signatures in 16 supported formats (PNG/JPEG/WebP/GIF, PDF, DOCX/XLSX/PPTX, MP4/MOV/WebM/MP3, HTML/JS/CSS/JSON); others get .sdpp
-      # External RFC 3161 timestamping (optional - leave SDPP_TSA_URL empty to skip).
-      # Only a SHA-256 hash of the signature and a nonce are sent to the TSA, never the document.
-      SDPP_TSA_URL: https://timestamp.sectigo.com
-      SDPP_TSA_CA: /etc/ssl/certs/USERTrust_RSA_Certification_Authority.pem # or a PEM root file in this repo
+      # RFC 3161 timestamps from DigiCert, falling back to Sectigo. Only a SHA-512 hash of the
+      # signature and a nonce are sent, never the document. A failed timestamp never blocks signing.
+      SDPP_TIMESTAMP: 'true'
+      SDPP_TSA_CA: ''            # optional PEM file of TSA roots to trust instead of the built-in public roots
+      # The SDPP command-line tool, pinned by version and SHA-256 (from sdpp-cli-<version>-SHA256SUMS.txt).
+      SDPP_CLI_VERSION: 0.3.0
+      SDPP_CLI_SHA256: dabd4c93bb35ad50457a27fda32a90b393839e66ae176a33bde7e46495e6e86c
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.12'
-      - name: Install the SDPP signer (pinned to a reviewed commit)
-        run: python -m pip install "sdpp @ git+https://github.com/jlavista/SDPP@1d1cf255a752e24854186bfb4997c67b7921920b#subdirectory=python"
-      - name: Sign new or changed files
+      - name: Install the SDPP command-line tool (pinned version and SHA-256)
+        run: |
+          archive="sdpp-cli-$SDPP_CLI_VERSION-linux-amd64.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            -o "$RUNNER_TEMP/$archive" "https://sdpp.net/downloads/$archive"
+          echo "$SDPP_CLI_SHA256  $RUNNER_TEMP/$archive" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/sdpp-cli"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/sdpp-cli" --strip-components=1
+          echo "$RUNNER_TEMP/sdpp-cli" >> "$GITHUB_PATH"
+      - name: Sign and timestamp new or changed files
         env:
           SDPP_KEY_PEM: ${{ secrets.SDPP_KEY_PEM }}
           SDPP_KEY_PASSPHRASE: ${{ secrets.SDPP_KEY_PASSPHRASE }}
         run: |
+          sdpp version
           key="$RUNNER_TEMP/sdpp-key.pem"
           trap 'rm -f "$key"' EXIT
           (umask 077; printf '%s\n' "$SDPP_KEY_PEM" > "$key")
@@ -56,27 +64,12 @@ jobs:
           if [ "${SDPP_EMBED:-true}" = "true" ]; then
             args+=(--embed)
           fi
-          sdpp sign-folder "$SDPP_FOLDER" "${args[@]}" | tee "$RUNNER_TEMP/sdpp-signed.txt"
-      - name: Attach external RFC 3161 timestamps
-        if: ${{ env.SDPP_TSA_URL != '' }}
-        run: |
-          [ -s "$RUNNER_TEMP/sdpp-signed.txt" ] || exit 0
-          work="$(mktemp -d "$RUNNER_TEMP/sdpp-tsa.XXXXXX")"
-          trap 'rm -rf "$work"' EXIT
-          while IFS= read -r file; do
-            [ -n "$file" ] || continue
-            rm -f "$work/req.tsq" "$work/res.tsr" "$work/out"
-            sdpp timestamp-request "$file" --record last --out "$work/req.tsq"
-            curl --fail --silent --show-error --retry 3 --retry-delay 5 --max-time 30 \
-              -H 'Content-Type: application/timestamp-query' \
-              --data-binary "@$work/req.tsq" \
-              "$SDPP_TSA_URL" -o "$work/res.tsr"
-            sdpp timestamp-attach "$file" --record last \
-              --request "$work/req.tsq" --response "$work/res.tsr" \
-              --tsa-ca "$SDPP_TSA_CA" --out "$work/out"
-            mv -f "$work/out" "$file"
-            echo "Timestamped $file"
-          done < "$RUNNER_TEMP/sdpp-signed.txt"
+          if [ "${SDPP_TIMESTAMP:-true}" != "true" ]; then
+            args+=(--no-timestamp)
+          elif [ -n "${SDPP_TSA_CA:-}" ]; then
+            args+=(--tsa-ca "$SDPP_TSA_CA")
+          fi
+          sdpp sign-folder "$SDPP_FOLDER" "${args[@]}"
       - name: Commit the signatures
         run: |
           git config user.name "github-actions[bot]"
