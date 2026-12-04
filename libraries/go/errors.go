@@ -8,8 +8,14 @@ import "errors"
 var (
 	// ErrFormat: malformed input (record, sidecar, key, domain, embedded block, ...).
 	ErrFormat = errors.New("sdpp: format error")
-	// ErrUnsupportedVersion: a well-framed record with a future version (v=2 ...).
+	// ErrUnsupported: a well-framed record this library cannot evaluate (status Unable to verify, no
+	// lookup). Matched by every ErrUnsupportedVersion and ErrUnsupportedAlgorithm error.
+	ErrUnsupported = errors.New("sdpp: unsupported record")
+	// ErrUnsupportedVersion: a well-framed record with a future version (v=2 ...). Also matches ErrUnsupported.
 	ErrUnsupportedVersion = errors.New("sdpp: unsupported version")
+	// ErrUnsupportedAlgorithm: a well-formed v=1 record whose a= names an algorithm this library does
+	// not implement. Also matches ErrUnsupported.
+	ErrUnsupportedAlgorithm = errors.New("sdpp: unsupported algorithm")
 	// ErrEmbed: an embedded SDPP block is malformed, duplicated or misplaced (status Invalid). Also matches ErrFormat.
 	ErrEmbed = errors.New("sdpp: invalid embedded block")
 	// ErrUnsupportedProfile: a signed file's content is outside its binding profile (status Unable to verify).
@@ -47,7 +53,8 @@ func (e *Error) Is(target error) bool {
 func newErr(msg string, kinds ...error) *Error { return &Error{Msg: msg, kinds: kinds} }
 
 func formatErr(msg string) error      { return newErr(msg, ErrFormat) }
-func unsupportedErr(msg string) error { return newErr(msg, ErrUnsupportedVersion) }
+func unsupportedErr(msg string) error { return newErr(msg, ErrUnsupportedVersion, ErrUnsupported) }
+func algorithmErr(msg string) error   { return newErr(msg, ErrUnsupportedAlgorithm, ErrUnsupported) }
 func embedErr(msg string) error       { return newErr(msg, ErrEmbed, ErrFormat) }
 func profileErr(msg string) error     { return newErr(msg, ErrUnsupportedProfile, ErrEmbed, ErrFormat) }
 func containerErr(msg string) error   { return newErr(msg, ErrUnsupportedContainer, ErrFormat) }

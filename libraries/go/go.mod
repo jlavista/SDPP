@@ -1,9 +1,8 @@
 module github.com/jlavista/SDPP/libraries/go
 
-go 1.22
+go 1.27
 
 require (
-	filippo.io/edwards25519 v1.1.0
 	github.com/miekg/dns v1.1.62
 	golang.org/x/net v0.27.0
 	golang.org/x/text v0.16.0

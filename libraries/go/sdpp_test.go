@@ -1,100 +1,530 @@
 package sdpp
 
+// Conformance tests: every fixture in ../../fixtures, run as libraries/API.md "Conformance" describes.
+
 import (
 	"bytes"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"testing"
 )
 
-func fixturesDir() string {
-	if d := os.Getenv("SDPP_FIXTURES"); d != "" {
-		return d
-	}
-	return filepath.Join("..", "..", "fixtures")
+const fixtureProtocol = "draft-lavista-sdpp-00"
+
+type fixtureHeader struct {
+	Protocol    string `json:"protocol"`
+	Description string `json:"description"`
+	Caveat      string `json:"caveat"`
 }
 
-func loadFixture(t *testing.T, name string, v any) {
+func readFixture(t *testing.T, name string, v any) {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(fixturesDir(), name))
+	data, err := os.ReadFile(filepath.Join("..", "..", "fixtures", name))
 	if err != nil {
-		t.Skipf("fixtures not found (set SDPP_FIXTURES): %v", err)
-	}
-	if err := json.Unmarshal(raw, v); err != nil {
 		t.Fatal(err)
 	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	var h fixtureHeader
+	_ = json.Unmarshal(data, &h)
+	if h.Protocol != fixtureProtocol || h.Description == "" || !strings.Contains(h.Caveat, "TEST") {
+		t.Fatalf("%s: bad header %+v", name, h)
+	}
 }
 
-type vectors struct {
-	Positive struct {
-		SeedHex         string `json:"seed_hex"`
-		PublicKeyBase64 string `json:"public_key_base64"`
-		DNSOwner        string `json:"dns_owner"`
-		DNSTxt          string `json:"dns_txt"`
-		ContentHex      string `json:"content_hex"`
-		HTTPSURL        string `json:"https_url"`
-		HTTPSBody       string `json:"https_body"`
-		SignatureInput  string `json:"signature_input_hex"`
-		SignatureBase64 string `json:"signature_base64"`
-		Record          string `json:"record"`
-	} `json:"positive"`
-	Strict []struct {
-		ID        string `json:"id"`
-		Message   string `json:"message_hex"`
-		PublicKey string `json:"public_key_base64"`
-		Signature string `json:"signature_base64"`
-	} `json:"strict_ed25519_negative_tests"`
-	Envelopes []struct {
-		Record   string `json:"record"`
-		Expected string `json:"expected"`
+func mustB64(t *testing.T, s string) []byte {
+	t.Helper()
+	b, err := base64.StdEncoding.Strict().DecodeString(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func mustHex(t *testing.T, s string) []byte {
+	t.Helper()
+	b, err := hex.DecodeString(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// --- Hooks ---
+
+type fixtureAnswer struct {
+	State string   `json:"state"`
+	TXT   []string `json:"txt"`
+}
+
+// fixtureNet implements the lookupTxt and fetchHttpsKey hooks and counts their calls.
+type fixtureNet struct {
+	t          *testing.T
+	dns        func(name string) (Answer, error)
+	https      func(domain, selector string) ([]byte, error)
+	keyCalls   int
+	httpsCalls int
+}
+
+func (n *fixtureNet) options(o VerifyOptions) *VerifyOptions {
+	o.LookupTXT = func(name string) (Answer, error) {
+		n.keyCalls++
+		if strings.HasSuffix(name, ".") {
+			n.t.Errorf("lookup name %q has a trailing dot", name)
+		}
+		return n.dns(name)
+	}
+	o.FetchHTTPSKey = func(domain, selector string) ([]byte, error) {
+		n.httpsCalls++
+		return n.https(domain, selector)
+	}
+	return &o
+}
+
+var errHook = errors.New("unavailable (test hook)")
+
+func answerFor(a fixtureAnswer) (Answer, error) {
+	if a.State == "error" {
+		return Answer{}, errHook
+	}
+	return Answer{TXT: a.TXT, State: a.State}, nil
+}
+
+func checkReport(t *testing.T, report *Report, err error, expect []string, reason string) {
+	t.Helper()
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	got := make([]string, len(report.Records))
+	for i, r := range report.Records {
+		got[i] = r.Status
+	}
+	if strings.Join(got, "|") != strings.Join(expect, "|") {
+		t.Fatalf("statuses %q, want %q (first reason: %s)", got, expect, report.Records[0].Reason)
+	}
+	if reason != "" && !strings.Contains(report.Records[0].Reason, reason) {
+		t.Fatalf("reason %q does not contain %q", report.Records[0].Reason, reason)
+	}
+}
+
+// --- sdpp-test-vectors-00.json ---
+
+type fixtureVector struct {
+	ID                   string  `json:"id"`
+	Algorithm            string  `json:"algorithm"`
+	SeedHex              string  `json:"seed_hex"`
+	PrivateKeyPEM        string  `json:"private_key_pem"`
+	PublicKeyBase64      string  `json:"public_key_base64"`
+	KeyFingerprintBase64 string  `json:"key_fingerprint_base64"`
+	Domain               string  `json:"domain"`
+	Selector             string  `json:"selector"`
+	DNSOwner             string  `json:"dns_owner"`
+	DNSTXT               string  `json:"dns_txt"`
+	HTTPSURL             string  `json:"https_url"`
+	HTTPSBody            string  `json:"https_body"`
+	PubURL               string  `json:"pub_url"`
+	PubBody              string  `json:"pub_body"`
+	Binding              string  `json:"binding"`
+	Time                 int64   `json:"time"`
+	Source               *string `json:"source"`
+	ContentHex           string  `json:"content_hex"`
+	ContentHashBase64    string  `json:"content_hash_base64"`
+	SigningInputHex      string  `json:"signing_input_hex"`
+	SignatureBase64      string  `json:"signature_base64"`
+	Record               string  `json:"record"`
+}
+
+type testVectorsFixture struct {
+	fixtureHeader
+	Vectors  []fixtureVector `json:"vectors"`
+	KeyFiles []struct {
+		ID          string  `json:"id"`
+		Description string  `json:"description"`
+		PEM         string  `json:"pem"`
+		Passphrase  *string `json:"passphrase"`
+		Expect      string  `json:"expect"`
+		Algorithm   string  `json:"algorithm"`
+		SeedHex     string  `json:"seed_hex"`
+	} `json:"key_files"`
+	VersionEnvelopes []struct {
+		Record string `json:"record"`
+		Expect string `json:"expect"`
 	} `json:"version_envelopes"`
 }
 
-type embeddedCase struct {
-	Binding  string `json:"binding"`
-	Record   string `json:"record"`
-	Unsigned string `json:"unsigned_base64"`
-	Signed   string `json:"signed_base64"`
+func loadTestVectors(t *testing.T) *testVectorsFixture {
+	t.Helper()
+	var f testVectorsFixture
+	readFixture(t, "sdpp-test-vectors-00.json", &f)
+	return &f
 }
 
-type stampFixture struct {
-	TrustedTime int64  `json:"trusted_time"`
-	RootPEM     string `json:"tsa_root_pem"`
-	Token       string `json:"token_base64"`
+func vectorByID(t *testing.T, id string) fixtureVector {
+	t.Helper()
+	for _, v := range loadTestVectors(t).Vectors {
+		if v.ID == id {
+			return v
+		}
+	}
+	t.Fatalf("vector %s not found", id)
+	return fixtureVector{}
 }
 
-const vectorTime = 1795284000
+// secureNet answers every owner with a DNSSEC-secure answer holding the given key lines and fails HTTPS.
+func secureNet(t *testing.T, lines map[string]string) *fixtureNet {
+	return &fixtureNet{t: t,
+		dns: func(name string) (Answer, error) {
+			if l, ok := lines[name]; ok {
+				return Answer{TXT: []string{l}, State: "secure"}, nil
+			}
+			return Answer{TXT: []string{}, State: "secure"}, nil
+		},
+		https: func(string, string) ([]byte, error) {
+			t.Error("HTTPS contacted on the DNSSEC path")
+			return nil, errHook
+		},
+	}
+}
 
-var textNames = map[string]string{"html": "page.html", "js": "app.js", "css": "site.css", "json": "data.json"}
+func TestFixtureTestVectors(t *testing.T) {
+	f := loadTestVectors(t)
+	if len(f.Vectors) < 2 || f.Vectors[0].ID != "mldsa87-detached" {
+		t.Fatalf("unexpected vectors")
+	}
+	for _, v := range f.Vectors {
+		t.Run(v.ID, func(t *testing.T) {
+			key, err := NewPrivateKey(v.Algorithm, mustHex(t, v.SeedHex))
+			if err != nil {
+				t.Fatal(err)
+			}
+			pk := key.PublicKey()
+			if b64(pk) != v.PublicKeyBase64 {
+				t.Fatal("public key from seed differs")
+			}
+			loaded, err := LoadPrivateKey([]byte(v.PrivateKeyPEM), nil)
+			if err != nil || loaded.Algorithm() != v.Algorithm || !bytes.Equal(loaded.Seed(), key.Seed()) {
+				t.Fatalf("private_key_pem: %v", err)
+			}
+			if pem, err := ExportPrivateKey(key, nil); err != nil || pem != v.PrivateKeyPEM {
+				t.Fatalf("ExportPrivateKey differs: %v", err)
+			}
+			if a, err := KeyAlgorithm(pk); err != nil || a != v.Algorithm {
+				t.Fatalf("KeyAlgorithm = %q, %v", a, err)
+			}
+			text := map[string][2]string{}
+			fp, _ := KeyFingerprint(pk)
+			text["key_fingerprint_base64"] = [2]string{fp, v.KeyFingerprintBase64}
+			name, _ := DNSName(v.Domain, v.Selector)
+			text["dns_owner"] = [2]string{name, v.DNSOwner}
+			txt, _ := DNSTXTRecord(pk)
+			text["dns_txt"] = [2]string{txt, v.DNSTXT}
+			u, _ := HTTPSKeyURL(v.Domain, v.Selector)
+			text["https_url"] = [2]string{u, v.HTTPSURL}
+			body, _ := HTTPSKeyFile(pk)
+			text["https_body"] = [2]string{body, v.HTTPSBody}
+			u, _ = PublicKeyURL(v.Domain, v.Selector)
+			text["pub_url"] = [2]string{u, v.PubURL}
+			body, _ = PublicKeyFile(pk)
+			text["pub_body"] = [2]string{body, v.PubBody}
+			content := mustHex(t, v.ContentHex)
+			digest := sha512.Sum512(content)
+			text["content_hash_base64"] = [2]string{b64(digest[:]), v.ContentHashBase64}
+			for field, got := range text {
+				if got[0] != got[1] {
+					t.Errorf("%s = %q, want %q", field, got[0], got[1])
+				}
+			}
 
-func flipOffset(format string, u, s []byte) int {
-	switch format {
+			r, err := ParseRecord(v.Record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			input := "SDPP1\x00" + v.Binding + "\x00" + r.Unsigned
+			if hex.EncodeToString([]byte(input)) != v.SigningInputHex || v.Record != r.Unsigned+v.SignatureBase64 {
+				t.Fatal("signing input or record differs")
+			}
+			source := ""
+			if v.Source != nil {
+				source = *v.Source
+			}
+			if r.Algorithm != v.Algorithm || r.Time != v.Time || !bytes.Equal(r.PublicKey, pk) || r.Source != source ||
+				r.Domain != v.Domain || r.Selector != v.Selector || !bytes.Equal(r.Digest, digest[:]) {
+				t.Fatalf("parsed record differs: %+v", r)
+			}
+			opts := &SignOptions{Time: Int64(v.Time), Deterministic: true, Source: source}
+			sidecar, err := SignDetached(content, v.Domain, v.Selector, key, opts)
+			if err != nil || string(sidecar) != v.Record+"\n" {
+				t.Fatalf("deterministic record differs: %v", err)
+			}
+			opts.Deterministic = false
+			hedged, err := SignDetached(content, v.Domain, v.Selector, key, opts)
+			if err != nil || bytes.Equal(hedged, sidecar) || !strings.HasPrefix(string(hedged), r.Unsigned) ||
+				len(hedged) != len(sidecar) {
+				t.Fatalf("hedged record: %v", err)
+			}
+			for _, sc := range [][]byte{sidecar, hedged} {
+				res, err := VerifyOffline(content, sc, "")
+				if err != nil || len(res) != 1 || !res[0].Valid || res[0].Algorithm != v.Algorithm {
+					t.Fatalf("VerifyOffline: %v %+v", err, res)
+				}
+				n := secureNet(t, map[string]string{v.DNSOwner: v.DNSTXT})
+				report, err := Verify(content, n.options(VerifyOptions{Sidecar: sc}))
+				checkReport(t, report, err, []string{StatusVerifiedDNSSEC}, "")
+				if report.Records[0].Algorithm != v.Algorithm || report.Records[0].Domain != v.Domain {
+					t.Fatalf("result %+v", report.Records[0])
+				}
+			}
+		})
+	}
+	for _, k := range f.KeyFiles {
+		t.Run("key-"+k.ID, func(t *testing.T) {
+			var pass []byte
+			if k.Passphrase != nil {
+				pass = []byte(*k.Passphrase)
+			}
+			key, err := LoadPrivateKey([]byte(k.PEM), pass)
+			switch k.Expect {
+			case "load":
+				if err != nil {
+					t.Fatal(err)
+				}
+				if key.Algorithm() != k.Algorithm || hex.EncodeToString(key.Seed()) != k.SeedHex {
+					t.Fatalf("loaded %s %x", key.Algorithm(), key.Seed())
+				}
+			case "reject":
+				if err == nil {
+					t.Fatal("loaded a key that must be refused")
+				}
+			default:
+				t.Fatalf("expect %q", k.Expect)
+			}
+		})
+	}
+	hello := []byte("Hello, SDPP!\n")
+	for i, e := range f.VersionEnvelopes {
+		n := &fixtureNet{t: t,
+			dns: func(string) (Answer, error) {
+				t.Errorf("envelope %d: lookup", i)
+				return Answer{}, errHook
+			},
+			https: func(string, string) ([]byte, error) { return nil, errHook },
+		}
+		report, err := Verify(hello, n.options(VerifyOptions{Sidecar: []byte(e.Record + "\n")}))
+		if err != nil || len(report.Records) != 1 || report.Records[0].Status != e.Expect {
+			t.Errorf("envelope %q: %v %+v, want %s", e.Record, err, report, e.Expect)
+		}
+	}
+}
+
+// --- sdpp-negative-vectors-00.json ---
+
+type negativeFixture struct {
+	fixtureHeader
+	Cases []struct {
+		ID            string          `json:"id"`
+		Description   string          `json:"description"`
+		ContentBase64 string          `json:"content_base64"`
+		Filename      string          `json:"filename"`
+		SidecarBase64 json.RawMessage `json:"sidecar_base64"`
+		Generate      *struct {
+			BaseRecord string `json:"base_record"`
+			Lines      int    `json:"lines"`
+			TSTFill    int    `json:"tst_fill"`
+		} `json:"generate"`
+		DNS                  map[string]fixtureAnswer `json:"dns"`
+		HTTPS                map[string]string        `json:"https"`
+		Algorithms           []string                 `json:"algorithms"`
+		Expect               []string                 `json:"expect"`
+		ExpectReasonContains string                   `json:"expect_reason_contains"`
+		ExpectKeyLookups     int                      `json:"expect_key_lookups"`
+	} `json:"cases"`
+}
+
+func TestFixtureNegativeVectors(t *testing.T) {
+	var f negativeFixture
+	readFixture(t, "sdpp-negative-vectors-00.json", &f)
+	seen := map[string]bool{}
+	for _, c := range f.Cases {
+		if seen[c.ID] {
+			t.Fatalf("duplicate id %s", c.ID)
+		}
+		seen[c.ID] = true
+		t.Run(c.ID, func(t *testing.T) {
+			var sidecar []byte
+			switch {
+			case c.Generate != nil:
+				if c.SidecarBase64 != nil {
+					t.Fatal("generate and sidecar_base64")
+				}
+				line := c.Generate.BaseRecord
+				if c.Generate.TSTFill > 0 {
+					line += "; tst=" + strings.Repeat("A", c.Generate.TSTFill)
+				}
+				sidecar = []byte(strings.Repeat(line+"\n", c.Generate.Lines))
+			case string(c.SidecarBase64) == "null":
+			default:
+				var s string
+				if err := json.Unmarshal(c.SidecarBase64, &s); err != nil {
+					t.Fatal(err)
+				}
+				sidecar = mustB64(t, s)
+			}
+			n := &fixtureNet{t: t,
+				dns: func(name string) (Answer, error) {
+					if a, ok := c.DNS[name]; ok {
+						return answerFor(a)
+					}
+					return Answer{TXT: []string{}, State: "secure"}, nil
+				},
+				https: func(domain, selector string) ([]byte, error) {
+					if b, ok := c.HTTPS[domain+"/"+selector]; ok {
+						return []byte(b), nil
+					}
+					return nil, errHook
+				},
+			}
+			report, err := Verify(mustB64(t, c.ContentBase64), n.options(VerifyOptions{
+				Sidecar: sidecar, Filename: c.Filename, Algorithms: c.Algorithms}))
+			checkReport(t, report, err, c.Expect, c.ExpectReasonContains)
+			if report.KeyLookups != c.ExpectKeyLookups || n.keyCalls != c.ExpectKeyLookups {
+				t.Fatalf("key lookups %d (hook %d), want %d", report.KeyLookups, n.keyCalls, c.ExpectKeyLookups)
+			}
+		})
+	}
+}
+
+// --- sdpp-dns-assurance-cases-00.json ---
+
+type dnsFixture struct {
+	fixtureHeader
+	Vector   string `json:"vector"`
+	DNSOwner string `json:"dns_owner"`
+	Cases    []struct {
+		ID                   string   `json:"id"`
+		Description          string   `json:"description"`
+		DNSState             string   `json:"dns_state"`
+		DNSTXT               []string `json:"dns_txt"`
+		HTTPSBody            *string  `json:"https_body"`
+		ContentHex           string   `json:"content_hex"`
+		Expect               string   `json:"expect"`
+		ExpectReasonContains string   `json:"expect_reason_contains"`
+		ExpectKeyLookups     int      `json:"expect_key_lookups"`
+		ExpectHTTPSLookups   int      `json:"expect_https_lookups"`
+	} `json:"cases"`
+	RedirectCases []struct {
+		Domain   string `json:"domain"`
+		Selector string `json:"selector"`
+		Status   int    `json:"status"`
+		Location string `json:"location"`
+		Expect   string `json:"expect"`
+	} `json:"redirect_cases"`
+}
+
+func TestFixtureDNSAssurance(t *testing.T) {
+	var f dnsFixture
+	readFixture(t, "sdpp-dns-assurance-cases-00.json", &f)
+	v := vectorByID(t, "mldsa87-detached")
+	if f.Vector != v.ID || f.DNSOwner != v.DNSOwner {
+		t.Fatalf("vector %s, owner %s", f.Vector, f.DNSOwner)
+	}
+	for _, c := range f.Cases {
+		t.Run(c.ID, func(t *testing.T) {
+			content := mustHex(t, v.ContentHex)
+			if c.ContentHex != "" {
+				content = mustHex(t, c.ContentHex)
+			}
+			n := &fixtureNet{t: t,
+				dns: func(name string) (Answer, error) {
+					if name != v.DNSOwner {
+						t.Fatalf("lookup of %s", name)
+					}
+					return answerFor(fixtureAnswer{State: c.DNSState, TXT: c.DNSTXT})
+				},
+				https: func(domain, selector string) ([]byte, error) {
+					if domain != v.Domain || selector != v.Selector {
+						t.Fatalf("fetch of %s/%s", domain, selector)
+					}
+					if c.HTTPSBody == nil {
+						return nil, errHook
+					}
+					return []byte(*c.HTTPSBody), nil
+				},
+			}
+			report, err := Verify(content, n.options(VerifyOptions{Sidecar: []byte(v.Record + "\n")}))
+			checkReport(t, report, err, []string{c.Expect}, c.ExpectReasonContains)
+			if report.KeyLookups != c.ExpectKeyLookups || report.HTTPSLookups != c.ExpectHTTPSLookups ||
+				n.keyCalls != c.ExpectKeyLookups || n.httpsCalls != c.ExpectHTTPSLookups {
+				t.Fatalf("lookups %d/%d (hooks %d/%d), want %d/%d", report.KeyLookups, report.HTTPSLookups,
+					n.keyCalls, n.httpsCalls, c.ExpectKeyLookups, c.ExpectHTTPSLookups)
+			}
+		})
+	}
+	for _, c := range f.RedirectCases {
+		if got := RedirectAllowed(c.Domain, c.Selector, c.Status, c.Location); got != (c.Expect == "follow") {
+			t.Errorf("RedirectAllowed(%s, %s, %d, %s) = %v, want %s", c.Domain, c.Selector, c.Status, c.Location,
+				got, c.Expect)
+		}
+	}
+}
+
+// --- sdpp-embedded-vectors-00.json ---
+
+type embeddedVector struct {
+	ID                  string   `json:"id"`
+	Binding             string   `json:"binding"`
+	Filename            string   `json:"filename"`
+	ContentSHA512Base64 string   `json:"content_sha512_base64"`
+	Records             []string `json:"records"`
+	UnsignedBase64      string   `json:"unsigned_base64"`
+	SignedBase64        string   `json:"signed_base64"`
+	Expect              string   `json:"expect"`
+}
+
+type embeddedFixture struct {
+	fixtureHeader
+	Vector   string           `json:"vector"`
+	DNSOwner string           `json:"dns_owner"`
+	DNSTXT   string           `json:"dns_txt"`
+	Cases    []embeddedVector `json:"cases"`
+}
+
+// embeddedCase returns a case of the embedded fixture by id.
+func embeddedCase(t *testing.T, id string) embeddedVector {
+	t.Helper()
+	for _, c := range loadEmbedded(t).Cases {
+		if c.ID == id {
+			return c
+		}
+	}
+	t.Fatalf("embedded case %s not found", id)
+	return embeddedVector{}
+}
+
+// flipOffset is a byte of C (outside the SDPP payload and the container fields that frame it) per binding.
+func flipOffset(binding string, unsigned, signed []byte) int {
+	switch binding {
 	case "png":
 		return 40
-	case "jpeg":
-		return len(s) - 40
+	case "jpeg", "mp3":
+		return len(signed) - 40
 	case "webp", "gif":
 		return 24
 	case "pdf":
 		return 200
 	case "mov", "mp4":
-		return len(u) - 40
+		return len(unsigned) - 40
 	case "webm":
 		return 80
-	case "mp3":
-		return 600
 	case "docx", "xlsx", "pptx":
 		return 100
 	case "html":
@@ -106,564 +536,307 @@ func flipOffset(format string, u, s []byte) int {
 	case "json":
 		return 12
 	}
-	panic(format)
+	panic(binding)
 }
 
-type env struct {
-	v        vectors
-	key      []byte
-	content  []byte
-	sidecar  []byte
-	public   []byte
-	other    []byte
-	secure   func(string) (Answer, error)
-	embedded []embeddedCase
-	stamp    stampFixture
-}
-
-func setup(t *testing.T) *env {
+func loadEmbedded(t *testing.T) *embeddedFixture {
 	t.Helper()
-	e := &env{}
-	loadFixture(t, "sdpp-test-vectors-00.json", &e.v)
-	var emb struct {
-		Cases []embeddedCase `json:"cases"`
+	var f embeddedFixture
+	readFixture(t, "sdpp-embedded-vectors-00.json", &f)
+	return &f
+}
+
+func TestFixtureEmbeddedVectors(t *testing.T) {
+	f := loadEmbedded(t)
+	v := vectorByID(t, f.Vector)
+	if f.DNSOwner != v.DNSOwner || f.DNSTXT != v.DNSTXT {
+		t.Fatal("dns_owner or dns_txt differ from the vector")
 	}
-	loadFixture(t, "sdpp-embedded-vectors-00.json", &emb)
-	e.embedded = emb.Cases
-	loadFixture(t, "sdpp-timestamp-example-00.json", &e.stamp)
-	seed, _ := hex.DecodeString(e.v.Positive.SeedHex)
-	key, err := LoadPrivateKey(seed, nil)
+	key, err := NewPrivateKey(v.Algorithm, mustHex(t, v.SeedHex))
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.key = key
-	e.content, _ = hex.DecodeString(e.v.Positive.ContentHex)
-	e.sidecar = []byte(e.v.Positive.Record + "\n")
-	e.public, _ = base64.StdEncoding.DecodeString(e.v.Positive.PublicKeyBase64)
-	otherKey, _ := LoadPrivateKey(bytes.Repeat([]byte{1}, 32), nil)
-	e.other = PublicKey(otherKey)
-	txt := e.v.Positive.DNSTxt
-	e.secure = func(string) (Answer, error) { return Answer{TXT: []string{txt}, State: "secure"}, nil }
-	return e
-}
-
-func noLookup(t *testing.T) func(string) (Answer, error) {
-	return func(string) (Answer, error) {
-		t.Error("unexpected DNS lookup")
-		return Answer{}, errors.New("no network")
-	}
-}
-
-func noHTTPS(t *testing.T) func(string, string) ([]byte, error) {
-	return func(string, string) ([]byte, error) {
-		t.Error("unexpected HTTPS lookup")
-		return nil, errors.New("no network")
-	}
-}
-
-func unb64(s string) []byte {
-	b, err := base64.StdEncoding.DecodeString(s)
-	if err != nil {
-		panic(err)
-	}
-	return b
-}
-
-func mustHex(s string) []byte {
-	b, err := hex.DecodeString(s)
-	if err != nil {
-		panic(err)
-	}
-	return b
-}
-
-// --- 1, 2: vectors and strict Ed25519 ---
-
-func TestKeyHelpers(t *testing.T) {
-	e := setup(t)
-	p := e.v.Positive
-	if b64(PublicKey(e.key)) != p.PublicKeyBase64 {
-		t.Fatal("public key")
-	}
-	if n, _ := DNSName("example.org", "key1"); n+"." != p.DNSOwner {
-		t.Fatal("dns name", n)
-	}
-	if r, _ := DNSTxtRecord(PublicKey(e.key)); r != p.DNSTxt {
-		t.Fatal("txt", r)
-	}
-	if RevocationTxtRecord() != "v=SDPP1; k=ed25519; p=" {
-		t.Fatal("revocation")
-	}
-	if u, _ := HTTPSKeyURL("example.org", "key1"); u != p.HTTPSURL {
-		t.Fatal("url", u)
-	}
-	if f, _ := HTTPSKeyFile(PublicKey(e.key)); f != p.HTTPSBody {
-		t.Fatal("body", f)
-	}
-	for _, bad := range [][2]string{{"example", "key1"}, {"Example.org", "key1"}, {"example.123", "k"}, {"example.org", "_k"}} {
-		if _, err := DNSName(bad[0], bad[1]); !errors.Is(err, ErrFormat) {
-			t.Errorf("DNSName%v = %v", bad, err)
-		}
-	}
-	plain, err := ExportPrivateKey(e.key, nil)
-	if err != nil || !strings.HasPrefix(plain, "-----BEGIN PRIVATE KEY-----") {
-		t.Fatal(plain, err)
-	}
-	if k, err := LoadPrivateKey([]byte(plain), nil); err != nil || !bytes.Equal(PublicKey(k), e.public) {
-		t.Fatal("reload plain", err)
-	}
-	locked, err := ExportPrivateKey(e.key, []byte("correct horse"))
-	if err != nil || !strings.HasPrefix(locked, "-----BEGIN ENCRYPTED PRIVATE KEY-----") {
-		t.Fatal(locked, err)
-	}
-	if k, err := LoadPrivateKey([]byte(locked), []byte("correct horse")); err != nil || !bytes.Equal(PublicKey(k), e.public) {
-		t.Fatal("reload locked", err)
-	}
-	for _, pass := range [][]byte{nil, []byte("wrong")} {
-		if _, err := LoadPrivateKey([]byte(locked), pass); err == nil {
-			t.Errorf("loaded with passphrase %q", pass)
-		}
-	}
-	ec, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	der, _ := x509.MarshalPKCS8PrivateKey(ec)
-	if _, err := LoadPrivateKey(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), nil); err == nil {
-		t.Error("loaded an EC key")
-	}
-	if k, err := GenerateKey(); err != nil || len(PublicKey(k)) != 32 {
-		t.Fatal("generate", err)
-	}
-}
-
-func TestPositiveVectorAndStrictEd25519(t *testing.T) {
-	e := setup(t)
-	p := e.v.Positive
-	out, err := SignDetached(e.content, "example.org", "key1", e.key, &SignOptions{Time: Int64(vectorTime)})
-	if err != nil || !bytes.Equal(out, e.sidecar) {
-		t.Fatalf("SignDetached = %q, %v", out, err)
-	}
-	r, err := ParseRecord(p.Record)
-	if err != nil || r.Domain != "example.org" || r.Selector != "key1" || r.Time != vectorTime || r.Source != "" || len(r.TimestampTokens) != 0 {
-		t.Fatalf("ParseRecord = %+v, %v", r, err)
-	}
-	if b64(r.Signature) != p.SignatureBase64 {
-		t.Fatal("signature")
-	}
-	if hex.EncodeToString([]byte("SDPP1\x00detached\x00"+r.Unsigned)) != p.SignatureInput {
-		t.Fatal("signature input")
-	}
-	if res, err := VerifyOffline(e.content, e.sidecar, ""); err != nil || len(res) != 1 || !res[0].Valid {
-		t.Fatal("offline", res, err)
-	}
-	for _, c := range e.v.Strict {
-		if StrictVerify(unb64(c.PublicKey), unb64(c.Signature), mustHex(c.Message)) {
-			t.Errorf("%s accepted", c.ID)
-		}
-	}
-	var bounds struct {
-		Tests []struct {
-			Name, Key, Sig, Msg string
-			Accept              bool
-		} `json:"tests"`
-	}
-	loadFixture(t, "ed25519-boundaries.json", &bounds)
-	for _, c := range bounds.Tests {
-		if StrictVerify(mustHex(c.Key), mustHex(c.Sig), []byte(c.Msg)) != c.Accept {
-			t.Errorf("%s: want %v", c.Name, c.Accept)
-		}
-	}
-}
-
-func TestVersionEnvelopes(t *testing.T) {
-	e := setup(t)
-	for _, c := range e.v.Envelopes {
-		_, err := ParseRecord(c.Record)
-		want := ErrFormat
-		if c.Expected == StatusUnableToVerify {
-			want = ErrUnsupportedVersion
-		}
-		if !errors.Is(err, want) {
-			t.Errorf("%q: %v", c.Record, err)
-		}
-		if c.Expected != StatusUnableToVerify && errors.Is(err, ErrUnsupportedVersion) {
-			t.Errorf("%q: unsupported, want format", c.Record)
-		}
-		rep, err := Verify(e.content, &VerifyOptions{Sidecar: []byte(c.Record + "\n"), LookupTXT: noLookup(t), FetchHTTPSKey: noHTTPS(t)})
-		if err != nil || rep.Records[0].Status != c.Expected {
-			t.Errorf("%q: %+v %v", c.Record, rep, err)
-		}
-	}
-}
-
-func TestFramingAndLookupOrder(t *testing.T) {
-	e := setup(t)
-	s := e.sidecar
-	rep := func(b []byte) string { return string(b) }
-	cases := []struct {
-		data   []byte
-		status string
-	}{
-		{nil, StatusUnsigned}, {[]byte{}, StatusInvalid}, {s[:len(s)-1], StatusInvalid},
-		{bytes.ReplaceAll(s, []byte("\n"), []byte("\r\n")), StatusInvalid}, {bytes.Repeat(s, 33), StatusInvalid},
-		{[]byte("v=2; other\n"), StatusUnableToVerify}, {bytes.Replace(s, []byte("ed25519-sha256"), []byte("future"), 1), StatusInvalid},
-		{bytes.Replace(s, []byte("example.org"), []byte("xn--a.org"), 1), StatusInvalid},
-		{bytes.Replace(s, []byte("; p="+e.v.Positive.PublicKeyBase64), nil, 1), StatusInvalid},
-		{bytes.Replace(s, []byte(e.v.Positive.PublicKeyBase64), []byte(b64(e.other)), 1), StatusInvalid},
-	}
-	for _, c := range cases {
-		r := verifyCore(sha(e.content), c.data, noLookup(t), noHTTPS(t), nil, "detached")
-		if r.Records[0].Status != c.status {
-			t.Errorf("%q: %s", rep(c.data), r.Records[0].Status)
-		}
-	}
-	data := append(append(append(append([]byte{}, s...), "bad\n"...), bytes.Replace(s, []byte("1795284000"), []byte("1795284001"), 1)...), s...)
-	r := verifyCore(sha(e.content), data, e.secure, noHTTPS(t), nil, "detached")
-	var got []string
-	for _, x := range r.Records {
-		got = append(got, x.Status)
-	}
-	if strings.Join(got, ",") != "Verified (DNSSEC),Invalid,Invalid,Verified (DNSSEC)" || r.KeyLookups != 1 {
-		t.Fatal(got, r.KeyLookups)
-	}
-	prefix := append(append([]byte{}, s[:len(s)-1]...), "; tst="...)
-	longest := append(prefix, bytes.Repeat([]byte("!"), MaxRecord-len(prefix))...)
-	full := bytes.Repeat(append(append([]byte{}, longest...), '\n'), 32)
-	if r := verifyCore(sha(e.content), full, e.secure, noHTTPS(t), nil, "detached"); r.Records[31].Status != StatusVerifiedDNSSEC {
-		t.Error("longest record", r.Records[31])
-	}
-	if r := verifyCore(sha(e.content), append(append([]byte{}, longest...), "!\n"...), e.secure, noHTTPS(t), nil, "detached"); r.Records[0].Status != StatusInvalid {
-		t.Error("over-long record")
-	}
-	for _, suffix := range []string{"; p=other", "; tst=AA==; b=extra", "; tst=", "; tst=has space"} {
-		d := append(append(append([]byte{}, s[:len(s)-1]...), suffix...), '\n')
-		if r := verifyCore(sha(e.content), d, e.secure, noHTTPS(t), nil, "detached"); r.Records[0].Status != StatusInvalid {
-			t.Errorf("%s: %s", suffix, r.Records[0].Status)
-		}
-	}
-}
-
-func sha(b []byte) []byte { s := sha256.Sum256(b); return s[:] }
-
-func TestProtocolNegativeCases(t *testing.T) {
-	e := setup(t)
-	status := func(content, sidecar []byte, resolve func(string) (Answer, error), opts VerifyOptions) Result {
-		opts.Sidecar, opts.LookupTXT, opts.FetchHTTPSKey = sidecar, resolve, noHTTPS(t)
-		rep, err := Verify(content, &opts)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return rep.Records[0]
-	}
-	if r := status(append(append([]byte{}, e.content...), 'x'), e.sidecar, noLookup(t), VerifyOptions{}); r.Status != StatusInvalid {
-		t.Error("modified content", r)
-	}
-	moved := bytes.Replace(e.sidecar, []byte("t=1795284000"), []byte("t=1795284001"), 1)
-	if r := status(e.content, moved, noLookup(t), VerifyOptions{}); r.Reason != "Signature does not match the enclosed key" {
-		t.Error("moved time", r)
-	}
-	nonc := bytes.Replace(e.sidecar, []byte("p=A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg="), []byte("p=A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbh="), 1)
-	if r := status(e.content, nonc, noLookup(t), VerifyOptions{}); r.Status != StatusInvalid {
-		t.Error("noncanonical", r)
-	}
-	if r := status(e.content, e.sidecar, func(string) (Answer, error) { return Answer{State: "secure"}, nil }, VerifyOptions{}); r.Status != StatusUnableToVerify {
-		t.Error("missing key", r)
-	}
-	if r := status(e.content, e.sidecar, func(string) (Answer, error) {
-		return Answer{TXT: []string{RevocationTxtRecord()}, State: "insecure"}, nil
-	}, VerifyOptions{}); r.Status != StatusRevoked {
-		t.Error("revoked", r)
-	}
-	stamped := []byte(e.v.Positive.Record + "; tst=" + e.stamp.Token + "\n")
-	if r := status(e.content, stamped, e.secure, VerifyOptions{TSARoots: []byte(PublicRoots)}); r.Status != StatusVerifiedDNSSEC || r.TimeEvidence.Status != "untrusted" {
-		t.Error("untrusted timestamp", r, r.TimeEvidence)
-	}
-	if rep, _ := Verify(e.content, nil); rep.Records[0].Status != StatusUnsigned || IsVerified(rep) {
-		t.Error("unsigned", rep)
-	}
-	var pdfCase, htmlCase embeddedCase
-	for _, c := range e.embedded {
-		switch c.Binding {
-		case "pdf":
-			pdfCase = c
-		case "html":
-			htmlCase = c
-		}
-	}
-	unsigned, signed := unb64(pdfCase.Unsigned), unb64(pdfCase.Signed)
-	det, _ := SignDetached(unsigned, "example.org", "key1", e.key, &SignOptions{Time: Int64(vectorTime)})
-	forged := bytes.Replace(signed, []byte(pdfCase.Record), det[:len(det)-1], 1)
-	if bytes.Equal(forged, signed) {
-		t.Fatal("forgery unchanged")
-	}
-	if r := status(forged, nil, noLookup(t), VerifyOptions{}); r.Reason != "Signature does not match the enclosed key" {
-		t.Error("pdf binding", r)
-	}
-	broken := append(unb64(htmlCase.Signed), "<p>after</p>\n"...)
-	if r := status(broken, nil, noLookup(t), VerifyOptions{Filename: "page.html"}); r.Status != StatusInvalid {
-		t.Error("misplaced html block", r)
-	}
-	if _, err := Verify(e.content, &VerifyOptions{Resolver: "nope"}); err == nil || err.Error() != "Unknown resolver 'nope'; expected one of cloudflare, google, quad9" {
-		t.Error(err)
-	}
-}
-
-// --- 3: DNS assurance cases ---
-
-func TestDNSAssuranceCases(t *testing.T) {
-	e := setup(t)
-	var f struct {
-		Cases []map[string]any `json:"cases"`
-	}
-	loadFixture(t, "sdpp-dns-assurance-cases-00.json", &f)
+	var bindings []string
 	for _, c := range f.Cases {
-		t.Run(c["id"].(string), func(t *testing.T) {
-			str := func(k string) string { s, _ := c[k].(string); return s }
-			_, hasHTTPS := c["https_key"]
-			resolve := func(name string) (Answer, error) {
-				if name+"." != e.v.Positive.DNSOwner {
-					t.Error("owner", name)
+		if c.Expect == "" && c.ID == c.Binding {
+			bindings = append(bindings, c.Binding)
+		}
+	}
+	if strings.Join(bindings, ",") != strings.Join(SupportedFormats, ",") {
+		t.Fatalf("bindings %v, want %v", bindings, SupportedFormats)
+	}
+	for _, c := range f.Cases {
+		t.Run(c.ID, func(t *testing.T) {
+			signed := mustB64(t, c.SignedBase64)
+			n := secureNet(t, map[string]string{f.DNSOwner: f.DNSTXT})
+			report, err := Verify(signed, n.options(VerifyOptions{Filename: c.Filename}))
+			if c.Expect != "" {
+				checkReport(t, report, err, []string{c.Expect}, "")
+				if report.Binding != c.Binding || report.Records[0].Domain != "" || report.Records[0].Algorithm != "" || n.keyCalls != 0 {
+					t.Fatalf("file-level failure: %+v, %d lookups", report, n.keyCalls)
 				}
-				if c["resolver_trusted"] == false || str("transport") == "https-authentication-failed" || str("dnssec_status") == "bogus" || str("dnssec_status") == "resolver-error" {
-					return Answer{}, discoveryErr("Simulated discovery failure")
+				if _, err := ExtractEmbedded(signed, c.Filename); !errors.Is(err, ErrFormat) {
+					t.Fatalf("ExtractEmbedded: %v", err)
 				}
-				txt := map[string][]string{
-					"different": {KeyPrefix + b64(e.other)}, "p=": {KeyPrefix}, "invalid-base64": {KeyPrefix + "!"},
-					"missing": {}, "two-sdpp-candidates": {e.v.Positive.DNSTxt, e.v.Positive.DNSTxt},
-				}[str("key_record")]
-				if txt == nil {
-					txt = []string{e.v.Positive.DNSTxt}
+				if res, err := VerifyOffline(signed, nil, c.Filename); !errors.Is(err, ErrFormat) {
+					t.Fatalf("VerifyOffline: %v %+v", err, res)
 				}
-				state := str("dnssec_status")
-				if state != "secure" && state != "insecure" {
-					state = "indeterminate"
-				}
-				return Answer{TXT: txt, State: state}, nil
+				return
 			}
-			confirm := func(domain, selector string) ([]byte, error) {
-				if !hasHTTPS {
-					t.Error("unexpected publisher contact")
-				}
-				switch str("https_key") {
-				case "unavailable":
-					return nil, errors.New("Simulated HTTPS failure")
-				case "match":
-					return e.public, nil
-				}
-				return e.other, nil
+			unsigned := mustB64(t, c.UnsignedBase64)
+			payload := strings.Join(c.Records, "\n") + "\n"
+			want := make([]string, len(c.Records))
+			for i := range want {
+				want[i] = StatusVerifiedDNSSEC
 			}
-			content := e.content
-			changed := str("digest") == "mismatch"
-			if changed {
-				content = append(append([]byte{}, content...), '!')
+			checkReport(t, report, err, want, "")
+			if report.Binding != c.Binding || n.keyCalls != 1 {
+				t.Fatalf("binding %s, %d lookups", report.Binding, n.keyCalls)
 			}
-			rep, err := Verify(content, &VerifyOptions{Sidecar: e.sidecar, LookupTXT: resolve, FetchHTTPSKey: confirm})
+			digest := sha512.Sum512(unsigned)
+			if b64(digest[:]) != c.ContentSHA512Base64 {
+				t.Fatal("content_sha512_base64")
+			}
+			found, err := ExtractEmbedded(signed, c.Filename)
+			if err != nil || found.Format != c.Binding || !bytes.Equal(found.Content, unsigned) || string(found.Payload) != payload {
+				t.Fatalf("ExtractEmbedded: %v", err)
+			}
+			if DetectFormat(signed, c.Filename) != c.Binding || DetectFormat(unsigned, c.Filename) != c.Binding {
+				t.Fatal("DetectFormat")
+			}
+			if s, err := StripEmbedded(signed, c.Filename); err != nil || !bytes.Equal(s, unsigned) {
+				t.Fatalf("StripEmbedded: %v", err)
+			}
+			if _, err := StripEmbedded(unsigned, c.Filename); !errors.Is(err, ErrFormat) {
+				t.Fatalf("StripEmbedded(unsigned): %v", err)
+			}
+			offline, err := VerifyOffline(signed, nil, c.Filename)
+			if err != nil || len(offline) != len(c.Records) {
+				t.Fatalf("VerifyOffline: %v", err)
+			}
+			for _, r := range offline {
+				if !r.Valid || r.Algorithm != v.Algorithm {
+					t.Fatalf("VerifyOffline: %+v", r)
+				}
+			}
+			again := unsigned
+			for i := range c.Records {
+				opts := &SignOptions{Time: Int64(v.Time + int64(i)), Deterministic: true, Filename: c.Filename}
+				if i == 0 {
+					res, err := SignFile(again, v.Domain, v.Selector, key, opts)
+					if err != nil || res.Mode != "embedded" || res.Format != c.Binding || res.Sidecar != nil {
+						t.Fatalf("SignFile: %v", err)
+					}
+				}
+				if again, err = SignEmbedded(again, v.Domain, v.Selector, key, opts); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !bytes.Equal(again, signed) {
+				t.Fatal("deterministic re-signing differs")
+			}
+			flipped := append([]byte(nil), signed...)
+			flipped[flipOffset(c.Binding, unsigned, signed)] ^= 1
+			if x, err := ExtractEmbedded(flipped, c.Filename); err == nil && (x == nil || bytes.Equal(x.Content, unsigned) || string(x.Payload) != payload) {
+				t.Fatal("the flip is not in C")
+			}
+			report, err = Verify(flipped, secureNet(t, nil).options(VerifyOptions{Filename: c.Filename}))
+			if err != nil || len(report.Records) == 0 || report.Records[0].Status != StatusInvalid {
+				t.Fatalf("flipped: %v %+v", err, report)
+			}
+		})
+	}
+}
+
+// The ZIP comment of an Office file holds at most 65,535 octets: six mldsa87 records fit, a seventh does
+// not, and SignFile then falls back to a sidecar without touching the file.
+func TestOfficeCapacity(t *testing.T) {
+	f := loadEmbedded(t)
+	v := vectorByID(t, f.Vector)
+	key, _ := NewPrivateKey(v.Algorithm, mustHex(t, v.SeedHex))
+	for _, c := range f.Cases {
+		if c.ID != "docx" && c.ID != "xlsx" && c.ID != "pptx" {
+			continue
+		}
+		file := mustB64(t, c.SignedBase64)
+		for i := 1; i < 6; i++ {
+			var err error
+			if file, err = SignEmbedded(file, v.Domain, v.Selector, key, &SignOptions{Time: Int64(v.Time + int64(i))}); err != nil {
+				t.Fatalf("%s record %d: %v", c.ID, i+1, err)
+			}
+		}
+		before := append([]byte(nil), file...)
+		if _, err := SignEmbedded(file, v.Domain, v.Selector, key, &SignOptions{Time: Int64(v.Time + 6)}); !errors.Is(err, ErrFormat) {
+			t.Fatalf("%s: seventh record: %v", c.ID, err)
+		}
+		res, err := SignFile(file, v.Domain, v.Selector, key, &SignOptions{Time: Int64(v.Time + 6)})
+		if err != nil || res.Mode != "detached" || res.Format != "" || !bytes.Equal(res.File, before) || !bytes.Equal(file, before) {
+			t.Fatalf("%s: SignFile: %v %+v", c.ID, err, res)
+		}
+		report, err := Verify(file, secureNet(t, map[string]string{f.DNSOwner: f.DNSTXT}).options(VerifyOptions{Sidecar: res.Sidecar}))
+		checkReport(t, report, err, []string{StatusVerifiedDNSSEC}, "")
+		report, err = Verify(file, secureNet(t, map[string]string{f.DNSOwner: f.DNSTXT}).options(VerifyOptions{}))
+		checkReport(t, report, err, []string{StatusVerifiedDNSSEC, StatusVerifiedDNSSEC, StatusVerifiedDNSSEC,
+			StatusVerifiedDNSSEC, StatusVerifiedDNSSEC, StatusVerifiedDNSSEC}, "")
+	}
+}
+
+// --- sdpp-timestamp-example-00.json ---
+
+type fixtureEvidence struct {
+	Status           string   `json:"status"`
+	Tokens           int      `json:"tokens"`
+	TrustedTime      *int64   `json:"trusted_time"`
+	Authority        *string  `json:"authority"`
+	RenewedTime      *int64   `json:"renewed_time"`
+	RenewedAuthority *string  `json:"renewed_authority"`
+	RenewBefore      *int64   `json:"renew_before"`
+	Warnings         []string `json:"warnings"`
+}
+
+type timestampFixture struct {
+	fixtureHeader
+	Vector                     string          `json:"vector"`
+	TSARootPEM                 string          `json:"tsa_root_pem"`
+	DirectToken                string          `json:"direct_token_base64"`
+	DirectTime                 int64           `json:"direct_time"`
+	RenewalToken               string          `json:"renewal_token_base64"`
+	RenewalTime                int64           `json:"renewal_time"`
+	BackdatedRenewalToken      string          `json:"backdated_renewal_token_base64"`
+	BackdatedRenewalTime       int64           `json:"backdated_renewal_time"`
+	RecordWithTokens           string          `json:"record_with_tokens"`
+	ExpectedTimeEvidence       fixtureEvidence `json:"expected_time_evidence"`
+	RecordWithBackdatedRenewal string          `json:"record_with_backdated_renewal"`
+	ExpectedBackdatedEvidence  fixtureEvidence `json:"expected_backdated_time_evidence"`
+	PQ                         struct {
+		TSARootPEM      string `json:"tsa_root_pem"`
+		Token           string `json:"token_base64"`
+		Time            int64  `json:"time"`
+		Authority       string `json:"authority"`
+		RecordWithToken string `json:"record_with_token"`
+	} `json:"pq"`
+}
+
+func sameInt64(a, b *int64) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+func jsonText(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+// checkEvidence compares TimeEvidence with an expectation; warnings are compared by count.
+func checkEvidence(t *testing.T, got *TimeEvidence, want fixtureEvidence) {
+	t.Helper()
+	if got == nil || got.Status != want.Status || got.Tokens != want.Tokens || !sameInt64(got.TrustedTime, want.TrustedTime) ||
+		got.Authority != deref(want.Authority) || !sameInt64(got.RenewedTime, want.RenewedTime) ||
+		got.RenewedAuthority != deref(want.RenewedAuthority) || !sameInt64(got.RenewBefore, want.RenewBefore) ||
+		got.Warnings == nil || len(got.Warnings) != len(want.Warnings) {
+		t.Fatalf("time evidence %s, want %s", jsonText(got), jsonText(want))
+	}
+}
+
+func TestFixtureTimestampExample(t *testing.T) {
+	var f timestampFixture
+	readFixture(t, "sdpp-timestamp-example-00.json", &f)
+	v := vectorByID(t, f.Vector)
+	if f.RecordWithTokens != v.Record+"; tst="+f.DirectToken+"; tst="+f.RenewalToken ||
+		f.RecordWithBackdatedRenewal != v.Record+"; tst="+f.DirectToken+"; tst="+f.BackdatedRenewalToken ||
+		f.PQ.RecordWithToken != v.Record+"; tst="+f.PQ.Token {
+		t.Fatal("the records are not the vector's record followed by the listed tokens")
+	}
+	if !(f.BackdatedRenewalTime < f.DirectTime && f.DirectTime < f.RenewalTime) {
+		t.Fatal("times")
+	}
+	roots, err := LoadTSARoots([]byte(f.TSARootPEM))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pqRoots, err := LoadTSARoots([]byte(f.PQ.TSARootPEM))
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, err := LoadTSARoots([]byte(PublicTSARootsPEM))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadTSARoots(nil); err == nil {
+		t.Fatal("LoadTSARoots accepted an empty bundle")
+	}
+	sig, direct, pqToken := mustB64(t, v.SignatureBase64), mustB64(t, f.DirectToken), mustB64(t, f.PQ.Token)
+	for _, c := range []struct {
+		name          string
+		token, target []byte
+		roots, other  []*x509.Certificate
+		time          int64
+		authority     string
+	}{
+		{"direct", direct, sig, roots, pqRoots, f.DirectTime, deref(f.ExpectedTimeEvidence.Authority)},
+		{"renewal", mustB64(t, f.RenewalToken), direct, roots, pqRoots, f.RenewalTime, deref(f.ExpectedTimeEvidence.RenewedAuthority)},
+		{"backdated-renewal", mustB64(t, f.BackdatedRenewalToken), direct, roots, pqRoots, f.BackdatedRenewalTime, deref(f.ExpectedTimeEvidence.Authority)},
+		{"pq", pqToken, sig, pqRoots, roots, f.PQ.Time, f.PQ.Authority},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			proof, err := VerifyTimestamp(c.token, c.target, c.roots)
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := strings.Split(str("expect"), ";")[0]
-			if rep.Records[0].Status != want {
-				t.Errorf("status %q, want %q (%s)", rep.Records[0].Status, want, rep.Records[0].Reason)
+			if proof.Time != c.time || proof.Authority != c.authority || proof.NotAfter <= proof.Time ||
+				(c.name != "pq" && proof.NotAfter != *f.ExpectedTimeEvidence.RenewBefore) {
+				t.Fatalf("proof %+v", proof)
 			}
-			lookups := 1
-			if changed {
-				lookups = 0
+			if _, err := VerifyTimestamp(c.token, c.target, nil); err == nil {
+				t.Error("verified without roots")
 			}
-			https := 0
-			if hasHTTPS {
-				https = 1
+			for _, other := range [][]*x509.Certificate{c.other, public} {
+				if _, err := VerifyTimestamp(c.token, c.target, other); !errors.Is(err, ErrEvidence) {
+					t.Errorf("verified with another root: %v", err)
+				}
 			}
-			if rep.KeyLookups != lookups || rep.HTTPSLookups != https {
-				t.Errorf("lookups %d/%d", rep.KeyLookups, rep.HTTPSLookups)
-			}
-		})
-	}
-}
-
-// --- 4: timestamp fixture ---
-
-func TestPublishedTimestampExample(t *testing.T) {
-	e := setup(t)
-	token := unb64(e.stamp.Token)
-	sig := unb64(e.v.Positive.SignatureBase64)
-	roots, err := LoadTSARoots([]byte(e.stamp.RootPEM))
-	if err != nil {
-		t.Fatal(err)
-	}
-	proof, err := VerifyTimestamp(token, sig, roots)
-	if err != nil || proof.Time != e.stamp.TrustedTime || !strings.Contains(proof.Authority, "SDPP TEST ONLY") {
-		t.Fatal(proof, err)
-	}
-	public, err := LoadTSARoots([]byte(PublicTSARootsPEM))
-	if err != nil || len(public) < 10 {
-		t.Fatal(len(public), err)
-	}
-	if _, err := VerifyTimestamp(token, sig, public); !errors.Is(err, ErrEvidence) {
-		t.Error("public roots accepted the test token", err)
-	}
-	if _, err := VerifyTimestamp(token, sig, nil); err == nil {
-		t.Error("no roots")
-	}
-	if _, err := LoadTSARoots(nil); err == nil {
-		t.Error("empty bundle")
-	}
-	stamped := []byte(e.v.Positive.Record + "; tst=" + e.stamp.Token + "\n")
-	rep, err := Verify(e.content, &VerifyOptions{Sidecar: stamped, TSARoots: []byte(e.stamp.RootPEM), LookupTXT: e.secure})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ev := rep.Records[0].TimeEvidence
-	if ev.Status != "trusted" || ev.TrustedTime == nil || *ev.TrustedTime != e.stamp.TrustedTime {
-		t.Fatal(ev)
-	}
-	if r, _ := ParseRecord(string(stamped[:len(stamped)-1])); len(r.TimestampTokens) != 1 || r.TimestampTokens[0] != e.stamp.Token {
-		t.Fatal("tokens")
-	}
-	bad := append([]byte{}, sig...)
-	bad[0] ^= 1
-	if _, err := VerifyTimestamp(token, bad, roots); err == nil || err.Error() != "Timestamp imprint does not match the SDPP signature" {
-		t.Error(err)
-	}
-}
-
-// --- 5: embedded vectors ---
-
-func TestAllEmbeddedVectors(t *testing.T) {
-	e := setup(t)
-	var names []string
-	for _, c := range e.embedded {
-		names = append(names, c.Binding)
-	}
-	if strings.Join(names, ",") != strings.Join(SupportedFormats, ",") {
-		t.Fatal(names, SupportedFormats)
-	}
-	for _, c := range e.embedded {
-		t.Run(c.Binding, func(t *testing.T) {
-			unsigned, signed := unb64(c.Unsigned), unb64(c.Signed)
-			name := textNames[c.Binding]
-			found, err := ExtractEmbedded(signed, "")
-			if err != nil || found.Format != c.Binding || !bytes.Equal(found.Content, unsigned) || string(found.Payload) != c.Record+"\n" {
-				t.Fatal("extract", err)
-			}
-			if DetectFormat(signed, "") != c.Binding {
-				t.Error("detect")
-			}
-			if s, err := StripEmbedded(signed, ""); err != nil || !bytes.Equal(s, unsigned) {
-				t.Error("strip", err)
-			}
-			rep, err := Verify(signed, &VerifyOptions{LookupTXT: e.secure, FetchHTTPSKey: noHTTPS(t)})
-			if err != nil || rep.Binding != c.Binding || rep.Records[0].Status != StatusVerifiedDNSSEC {
-				t.Error("verify", rep, err)
-			}
-			if res, err := VerifyOffline(signed, nil, ""); err != nil || !res[0].Valid {
-				t.Error("offline", res, err)
-			}
-			again, err := SignEmbedded(unsigned, "example.org", "key1", e.key, &SignOptions{Time: Int64(vectorTime), Filename: name})
-			if err != nil || !bytes.Equal(again, signed) {
-				t.Error("re-sign", err)
-			}
-			res, err := SignFile(unsigned, "example.org", "key1", e.key, &SignOptions{Time: Int64(vectorTime), Filename: name})
-			if err != nil || res.Mode != "embedded" || res.Format != c.Binding || !bytes.Equal(res.File, signed) || res.Sidecar != nil {
-				t.Error("SignFile", err)
-			}
-			flipped := append([]byte{}, signed...)
-			flipped[flipOffset(c.Binding, unsigned, signed)] ^= 1
-			rep, err = Verify(flipped, &VerifyOptions{LookupTXT: e.secure, FetchHTTPSKey: noHTTPS(t)})
-			if err != nil || rep.Records[0].Status != StatusInvalid {
-				t.Error("flipped", rep.Records[0], err)
+			bad := append([]byte(nil), c.target...)
+			bad[0] ^= 1
+			if _, err := VerifyTimestamp(c.token, bad, c.roots); !errors.Is(err, ErrEvidence) {
+				t.Errorf("verified over another target: %v", err)
 			}
 		})
 	}
-}
 
-func TestSignFileFallbackAndCoSigning(t *testing.T) {
-	e := setup(t)
-	plain := []byte("plain text")
-	if x, err := ExtractEmbedded(plain, ""); x != nil || err != nil {
-		t.Fatal(x, err)
+	content := mustHex(t, v.ContentHex)
+	evidence := func(record string, tsaRoots []byte) *TimeEvidence {
+		t.Helper()
+		n := secureNet(t, map[string]string{v.DNSOwner: v.DNSTXT})
+		report, err := Verify(content, n.options(VerifyOptions{Sidecar: []byte(record + "\n"), TSARoots: tsaRoots}))
+		checkReport(t, report, err, []string{StatusVerifiedDNSSEC}, "")
+		return report.Records[0].TimeEvidence
 	}
-	if DetectFormat(plain, "notes.txt") != "" {
-		t.Fatal("detect")
-	}
-	if _, err := StripEmbedded(plain, ""); !errors.Is(err, ErrFormat) {
-		t.Fatal(err)
-	}
-	res, err := SignFile(plain, "example.org", "key1", e.key, &SignOptions{Time: Int64(vectorTime)})
-	if err != nil || res.Mode != "detached" || res.Format != "" || !bytes.Equal(res.File, plain) {
-		t.Fatal(res, err)
-	}
-	if r, _ := VerifyOffline(res.File, res.Sidecar, ""); !r[0].Valid {
-		t.Fatal("offline")
-	}
-	k2, _ := GenerateKey()
-	co, err := SignDetached(plain, "example.com", "k2", k2, &SignOptions{ExistingSidecar: res.Sidecar, Source: "https://example.com/notes.txt"})
+	rootPEM := []byte(f.TSARootPEM)
+	checkEvidence(t, evidence(f.RecordWithTokens, rootPEM), f.ExpectedTimeEvidence)
+	checkEvidence(t, evidence(f.RecordWithBackdatedRenewal, rootPEM), f.ExpectedBackdatedEvidence)
+	// Without roots the tokens are not checked; with other roots none passes.
+	checkEvidence(t, evidence(f.RecordWithTokens, nil), fixtureEvidence{Status: "not checked", Tokens: 2, Warnings: []string{}})
+	untrusted := fixtureEvidence{Status: "untrusted", Tokens: 2, Warnings: []string{}}
+	checkEvidence(t, evidence(f.RecordWithTokens, []byte(f.PQ.TSARootPEM)), untrusted)
+	checkEvidence(t, evidence(f.RecordWithTokens, []byte(PublicRoots)), untrusted)
+	// A renewal passes only when the token it covers passes.
+	checkEvidence(t, evidence(v.Record+"; tst="+f.RenewalToken, rootPEM), fixtureEvidence{Status: "untrusted", Tokens: 1, Warnings: []string{}})
+	checkEvidence(t, evidence(v.Record+"; tst="+f.PQ.Token+"; tst="+f.RenewalToken, rootPEM), untrusted)
+
+	// Go verifies the RFC 9882 ML-DSA-87 token.
+	pqProof, err := VerifyTimestamp(pqToken, sig, pqRoots)
 	if err != nil {
 		t.Fatal(err)
 	}
-	lines, err := ParseSidecar(co)
-	if err != nil || len(lines) != 2 {
-		t.Fatal(lines, err)
-	}
-	if r, _ := ParseRecord(lines[1]); r.Source != "https://example.com/notes.txt" {
-		t.Fatal(r.Source)
-	}
-	png := unb64(e.embedded[0].Unsigned)
-	if r, _ := SignFile(png, "example.org", "key1", e.key, &SignOptions{Detached: true, Time: Int64(vectorTime)}); r.Mode != "detached" {
-		t.Fatal(r.Mode)
-	}
-}
-
-func TestSignFolder(t *testing.T) {
-	e := setup(t)
-	root := t.TempDir()
-	png := unb64(e.embedded[0].Unsigned)
-	os.Mkdir(filepath.Join(root, "sub"), 0o755)
-	os.WriteFile(filepath.Join(root, "sub", "image.png"), png, 0o644)
-	os.WriteFile(filepath.Join(root, "notes.txt"), []byte("hello"), 0o644)
-	os.WriteFile(filepath.Join(root, ".hidden"), []byte("skip"), 0o644)
-	os.Mkdir(filepath.Join(root, ".git"), 0o755)
-	os.WriteFile(filepath.Join(root, ".git", "x.txt"), []byte("skip"), 0o644)
-	written, err := SignFolder(root, "example.org", "key1", e.key, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var base []string
-	for _, w := range written {
-		base = append(base, filepath.Base(w))
-	}
-	sort.Strings(base)
-	if strings.Join(base, ",") != "image.png,notes.txt.sdpp" {
-		t.Fatal(base)
-	}
-	if again, err := SignFolder(root, "example.org", "key1", e.key, nil); err != nil || len(again) != 0 {
-		t.Fatal(again, err)
-	}
-	img, _ := os.ReadFile(filepath.Join(root, "sub", "image.png"))
-	if rep, _ := Verify(img, &VerifyOptions{LookupTXT: e.secure}); !IsVerified(rep) {
-		t.Fatal("image", rep)
-	}
-	sc, _ := os.ReadFile(filepath.Join(root, "notes.txt.sdpp"))
-	if rep, _ := Verify([]byte("hello"), &VerifyOptions{Sidecar: sc, LookupTXT: e.secure}); !IsVerified(rep) {
-		t.Fatal("notes", rep)
-	}
-	// A changed file is re-signed, dropping its stale record; another signer's current record is kept.
-	os.WriteFile(filepath.Join(root, "notes.txt"), []byte("hello!"), 0o644)
-	k2, _ := GenerateKey()
-	if w, err := SignFolder(root, "example.com", "k2", k2, &SignFolderOptions{Detached: true}); err != nil || len(w) != 2 {
-		t.Fatal(w, err)
-	}
-	if w, err := SignFolder(root, "example.org", "key1", e.key, &SignFolderOptions{Detached: true}); err != nil || len(w) != 2 {
-		t.Fatal(w, err)
-	}
-	sc, _ = os.ReadFile(filepath.Join(root, "notes.txt.sdpp"))
-	if lines, _ := ParseSidecar(sc); len(lines) != 2 || !strings.Contains(lines[0], "d=example.com") {
-		t.Fatal(lines)
-	}
-	if _, err := SignFolder(filepath.Join(root, "missing"), "example.org", "key1", e.key, nil); err == nil {
-		t.Fatal("missing folder")
-	}
-}
-
-func TestDNSWireHelpers(t *testing.T) {
-	if got := unescapeTXT(`a\"b\\c\009`); string(got) != "a\"b\\c\t" {
-		t.Fatalf("%q", got)
-	}
+	checkEvidence(t, evidence(f.PQ.RecordWithToken, []byte(f.PQ.TSARootPEM)), fixtureEvidence{Status: "trusted", Tokens: 1,
+		TrustedTime: &f.PQ.Time, Authority: &f.PQ.Authority, RenewBefore: &pqProof.NotAfter, Warnings: []string{}})
+	// With both roots: the trusted time is the earliest passing direct token, whatever the order, and
+	// renew_before comes from the latest passing token.
+	both := append(append([]byte(nil), rootPEM...), f.PQ.TSARootPEM...)
+	checkEvidence(t, evidence(v.Record+"; tst="+f.PQ.Token+"; tst="+f.DirectToken, both), fixtureEvidence{Status: "trusted", Tokens: 2,
+		TrustedTime: &f.DirectTime, Authority: f.ExpectedTimeEvidence.Authority, RenewBefore: &pqProof.NotAfter, Warnings: []string{}})
 }

@@ -2,8 +2,7 @@ package sdpp
 
 import (
 	"bytes"
-	"crypto/ed25519"
-	"crypto/sha256"
+	"crypto/sha512"
 	"errors"
 	"regexp"
 	"strings"
@@ -413,8 +412,11 @@ func extract(data []byte, filename string) (*Extracted, error) {
 	if !found {
 		return &Extracted{b.name, data, nil}, nil
 	}
-	if !(len(payload) > 0 && len(payload) <= MaxSidecar) {
-		return nil, embedErr("Embedded SDPP payload size out of range")
+	if len(payload) == 0 {
+		return nil, embedErr("Empty embedded SDPP payload")
+	}
+	if len(data)-len(content) > MaxSDPPData {
+		return nil, embedErr("SDPP data exceeds 1048576 octets")
 	}
 	canonical, err := b.insert(content, payload)
 	if err != nil {
@@ -429,7 +431,7 @@ func extract(data []byte, filename string) (*Extracted, error) {
 	return &Extracted{b.name, content, payload}, nil
 }
 
-func signEmbedded(data []byte, key ed25519.PrivateKey, domain, selector string, timestamp int64, source, filename string) ([]byte, error) {
+func signEmbedded(data []byte, key *PrivateKey, domain, selector string, timestamp int64, source, filename string, deterministic bool) ([]byte, error) {
 	found, err := extract(data, filename)
 	if err != nil {
 		return nil, err
@@ -437,19 +439,30 @@ func signEmbedded(data []byte, key ed25519.PrivateKey, domain, selector string, 
 	if found == nil {
 		return nil, containerErr("Embedding supports " + supportedFormatsText + " files")
 	}
-	b := detectBinding(data, filename)
-	digest := sha256.Sum256(found.Content)
-	line, err := signLine(digest[:], key, domain, selector, timestamp, source, found.Format)
+	digest := sha512.Sum512(found.Content)
+	line, err := signLine(digest[:], key, domain, selector, timestamp, source, found.Format, deterministic)
 	if err != nil {
 		return nil, err
 	}
-	payload := cat(found.Payload, line, []byte("\n"))
+	return rewriteEmbedded(data, filename, found, cat(found.Payload, line, []byte("\n")))
+}
+
+// rewriteEmbedded returns data with its SDPP block replaced by payload (record lines), checked to
+// round-trip exactly; found is extract(data, filename). Every failure is an ErrFormat.
+func rewriteEmbedded(data []byte, filename string, found *Extracted, payload []byte) ([]byte, error) {
 	if _, err := splitSidecar(payload); err != nil {
 		return nil, err
+	}
+	b := detectBinding(data, filename)
+	if b == nil || b.name != found.Format {
+		return nil, containerErr("Cannot rewrite the SDPP block of this file")
 	}
 	signed, err := b.insert(found.Content, payload)
 	if err != nil {
 		return nil, err
+	}
+	if len(signed)-len(found.Content) > MaxSDPPData {
+		return nil, containerErr("The SDPP data would exceed 1048576 octets")
 	}
 	check, err := extract(signed, filename)
 	if err != nil {

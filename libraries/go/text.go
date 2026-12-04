@@ -17,7 +17,8 @@ func (e *textFormatError) Error() string { return e.msg }
 
 func terr(msg string) error { return &textFormatError{msg: msg} }
 
-// --- Python str predicates (Unicode 15.0, matching CPython 3.12) ---
+// --- Python str predicates. isalpha, isalnum and isdigit use Go's unicode tables (unicode.Version), so code
+// points assigned after the Unicode version of the Python reference's interpreter may classify differently. ---
 
 func pyIsSpace(r rune) bool {
 	switch {

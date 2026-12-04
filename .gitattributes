@@ -9,6 +9,6 @@ public/.well-known/sdpp/*.pub -text
 *.png -text
 *.ico -text
 fixtures/embedded/* -text
-fixtures/sdpp-embedded-vectors-00.json -text
+fixtures/*.json -text
 releases/* -text
 *.tar -text

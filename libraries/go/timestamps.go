@@ -4,12 +4,12 @@ import (
 	"bytes"
 	"crypto"
 	"crypto/ecdsa"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	_ "crypto/sha1"
-	"crypto/sha256"
-	_ "crypto/sha512"
+	_ "crypto/sha256"
+	"crypto/sha512"
 	"crypto/x509"
 	"encoding/asn1"
 	"encoding/pem"
@@ -147,6 +147,9 @@ const (
 	oidSignedData   = "1.2.840.113549.1.7.2"
 	oidTSTInfo      = "1.2.840.113549.1.9.16.1.4"
 	oidSHA256       = "2.16.840.1.101.3.4.2.1"
+	oidSHA512       = "2.16.840.1.101.3.4.2.3"
+	oidMLDSA65      = "2.16.840.1.101.3.4.3.18"
+	oidMLDSA87      = "2.16.840.1.101.3.4.3.19"
 	oidContentType  = "1.2.840.113549.1.9.3"
 	oidMessageDig   = "1.2.840.113549.1.9.4"
 	oidSigningCert  = "1.2.840.113549.1.9.16.2.12"
@@ -158,7 +161,7 @@ var digestByOID = map[string]crypto.Hash{
 	"2.16.840.1.101.3.4.2.4": crypto.SHA224,
 	oidSHA256:                crypto.SHA256,
 	"2.16.840.1.101.3.4.2.2": crypto.SHA384,
-	"2.16.840.1.101.3.4.2.3": crypto.SHA512,
+	oidSHA512:                crypto.SHA512,
 }
 
 var sigHashByOID = map[string]crypto.Hash{
@@ -202,17 +205,27 @@ type tsReq struct {
 	CertReq bool
 }
 
-// timestampRequestFor builds a DER TimeStampReq v1 over SHA-256(signature).
-func timestampRequestFor(signature []byte) ([]byte, error) {
-	if len(signature) != 64 {
-		return nil, errors.New("Expected a decoded Ed25519 signature")
+// timestampRequestFor builds a DER TimeStampReq v1 over SHA-512(target), where target is the decoded
+// signature (direct token) or the decoded preceding token (renewal).
+func timestampRequestFor(target []byte) ([]byte, error) {
+	if len(target) == 0 {
+		return nil, errors.New("Nothing to timestamp")
 	}
 	nonce, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	if err != nil {
 		return nil, err
 	}
-	h := sha256.Sum256(signature)
-	return asn1.Marshal(tsReq{1, tsReqImprint{tsAlg{asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 2, 1}, asn1.NullRawValue}, h[:]}, nonce, true})
+	h := sha512.Sum512(target)
+	return asn1.Marshal(tsReq{1, tsReqImprint{tsAlg{asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 2, 3}, asn1.NullRawValue}, h[:]}, nonce, true})
+}
+
+// tokenImprint returns the hashedMessage of a token's SHA-512 message imprint.
+func tokenImprint(token []byte) ([]byte, error) {
+	_, info, err := tokenInfo(token)
+	if err != nil {
+		return nil, err
+	}
+	return info.hashed, nil
 }
 
 // --- token parsing ---
@@ -428,8 +441,8 @@ func parseTSTInfo(der []byte) (*tstInfo, error) {
 	if len(rest) != 0 {
 		return nil, errors.New("malformed TSTInfo")
 	}
-	if version.Cmp(big.NewInt(1)) != 0 || alg != oidSHA256 {
-		return nil, evidenceErr("Expected version 1 TSTInfo with a SHA-256 imprint")
+	if version.Cmp(big.NewInt(1)) != 0 || alg != oidSHA512 || len(info.hashed) != sha512.Size {
+		return nil, evidenceErr("Expected version 1 TSTInfo with a SHA-512 imprint")
 	}
 	if critical {
 		return nil, evidenceErr("Unsupported critical TSTInfo extension")
@@ -641,6 +654,9 @@ func parseSignerInfo(t tlv) (*signerInfo, error) {
 	if !ok {
 		return nil, fmt.Errorf("unsupported digest algorithm %s", dOID)
 	}
+	if h == crypto.SHA1 {
+		return nil, evidenceErr("SHA-1 signer digest is not acceptable")
+	}
 	si.digest = h
 	rest := c[3:]
 	if len(rest) > 0 && rest[0].is(2, 0) {
@@ -691,15 +707,17 @@ func verifyCMSSignature(cert *x509.Certificate, si *signerInfo, signed []byte) e
 		return err
 	}
 	switch pub := cert.PublicKey.(type) {
-	case ed25519.PublicKey:
-		if alg != "1.3.101.112" {
+	case *mldsa.PublicKey:
+		// RFC 9882: pure ML-DSA with an empty context over DER(signedAttrs); parameters absent.
+		want := map[int]string{mldsa.MLDSA65().PublicKeySize(): oidMLDSA65, mldsa.MLDSA87().PublicKeySize(): oidMLDSA87}
+		if expected, ok := want[len(pub.Bytes())]; !ok || alg != expected || len(params) != 0 {
 			return errors.New("signature algorithm does not match key")
 		}
-		if !ed25519.Verify(pub, signed, si.signature) {
-			return errors.New("invalid signature")
-		}
-		return nil
+		return mldsa.Verify(pub, signed, si.signature, nil)
 	case *rsa.PublicKey:
+		if pub.N.BitLen() < 2048 {
+			return errors.New("RSA signer key under 2048 bits")
+		}
 		if alg == "1.2.840.113549.1.1.10" {
 			h, salt := crypto.SHA1, 20
 			if len(params) == 1 {
@@ -737,6 +755,9 @@ func verifyCMSSignature(cert *x509.Certificate, si *signerInfo, signed []byte) e
 			if err != nil {
 				return err
 			}
+			if h == crypto.SHA1 {
+				return errors.New("SHA-1 signatures are not acceptable")
+			}
 			return rsa.VerifyPSS(pub, h, d, si.signature, &rsa.PSSOptions{SaltLength: salt, Hash: h})
 		}
 		h := si.digest
@@ -745,6 +766,9 @@ func verifyCMSSignature(cert *x509.Certificate, si *signerInfo, signed []byte) e
 			if h, ok = sigHashByOID[alg]; !ok || strings.HasPrefix(alg, "1.2.840.10045") {
 				return errors.New("unsupported RSA signature algorithm")
 			}
+		}
+		if h == crypto.SHA1 {
+			return errors.New("SHA-1 signatures are not acceptable")
 		}
 		d, err := hashBytes(h, signed)
 		if err != nil {
@@ -758,6 +782,9 @@ func verifyCMSSignature(cert *x509.Certificate, si *signerInfo, signed []byte) e
 			if h, ok = sigHashByOID[alg]; !ok || !strings.HasPrefix(alg, "1.2.840.10045") {
 				return errors.New("unsupported ECDSA signature algorithm")
 			}
+		}
+		if h == crypto.SHA1 {
+			return errors.New("SHA-1 signatures are not acceptable")
 		}
 		d, err := hashBytes(h, signed)
 		if err != nil {
@@ -878,34 +905,42 @@ func findExt(c *x509.Certificate, oid asn1.ObjectIdentifier) (critical bool, val
 	return false, nil, false
 }
 
-// validateTimestamp mirrors timestamps.validator(roots)(raw, signature).
-func validateTimestamp(roots []*x509.Certificate, raw, signature []byte) (int64, string, error) {
-	t, a, err := validateTimestampInner(roots, raw, signature)
+// validateTimestamp validates one token whose imprint must be SHA-512(target) against TSA roots.
+func validateTimestamp(roots []*x509.Certificate, raw, target []byte) (*TimestampProof, error) {
+	p, err := validateTimestampInner(roots, raw, target)
 	if err != nil && !errors.Is(err, ErrEvidence) {
-		return 0, "", evidenceErr("Unusable RFC 3161 evidence: " + err.Error())
+		return nil, evidenceErr("Unusable RFC 3161 evidence: " + err.Error())
 	}
-	return t, a, err
+	return p, err
 }
 
-func validateTimestampInner(roots []*x509.Certificate, raw, signature []byte) (int64, string, error) {
-	if !(len(raw) > 0 && len(raw) <= MaxRecord) || len(signature) != 64 {
-		return 0, "", evidenceErr("Unexpected token or signature size")
+func weakCertSignature(a x509.SignatureAlgorithm) bool {
+	switch a {
+	case x509.MD2WithRSA, x509.MD5WithRSA, x509.SHA1WithRSA, x509.DSAWithSHA1, x509.ECDSAWithSHA1:
+		return true
+	}
+	return false
+}
+
+func validateTimestampInner(roots []*x509.Certificate, raw, target []byte) (*TimestampProof, error) {
+	if !(len(raw) > 0 && len(raw) <= MaxRecordLine) || len(target) == 0 {
+		return nil, evidenceErr("Unexpected token or target size")
 	}
 	sd, info, err := tokenInfo(raw)
 	if err != nil {
-		return 0, "", err
+		return nil, err
 	}
-	imprint := sha256.Sum256(signature)
+	imprint := sha512.Sum512(target)
 	if !bytes.Equal(info.hashed, imprint[:]) {
-		return 0, "", evidenceErr("Timestamp imprint does not match the SDPP signature")
+		return nil, evidenceErr("Timestamp imprint does not match the SDPP signature")
 	}
 	si, err := parseSignerInfo(sd.signerInfo)
 	if err != nil {
-		return 0, "", err
+		return nil, err
 	}
 	attrs, err := si.attrs()
 	if err != nil {
-		return 0, "", err
+		return nil, err
 	}
 	type essAttr struct {
 		v2     bool
@@ -921,7 +956,7 @@ func validateTimestampInner(roots []*x509.Certificate, raw, signature []byte) (i
 		}
 	}
 	if len(ess) == 0 || len(seenType) != len(ess) {
-		return 0, "", evidenceErr("Missing or repeated signing-certificate attribute")
+		return nil, evidenceErr("Missing or repeated signing-certificate attribute")
 	}
 	moment := info.genTime
 
@@ -930,13 +965,13 @@ func validateTimestampInner(roots []*x509.Certificate, raw, signature []byte) (i
 	for _, der := range sd.certs {
 		c, err := x509.ParseCertificate(der)
 		if err != nil {
-			return 0, "", err
+			return nil, err
 		}
 		certs = append(certs, c)
 	}
 	leaf := findSigner(certs, si)
 	if leaf == nil {
-		return 0, "", errors.New("signer certificate not found in token")
+		return nil, errors.New("signer certificate not found in token")
 	}
 	// Integrity: content-type and message-digest attributes, then the signature.
 	var ctVals, mdVals [][]tlv
@@ -949,21 +984,21 @@ func validateTimestampInner(roots []*x509.Certificate, raw, signature []byte) (i
 		}
 	}
 	if len(ctVals) != 1 || len(ctVals[0]) != 1 {
-		return 0, "", errors.New("Content type not found in signature, or multiple content-type attributes present.")
+		return nil, errors.New("Content type not found in signature, or multiple content-type attributes present.")
 	}
 	if o, err := ctVals[0][0].oid(); err != nil || o != oidTSTInfo {
-		return 0, "", errors.New("Content type did not match expected value tst_info")
+		return nil, errors.New("Content type did not match expected value tst_info")
 	}
 	if len(mdVals) != 1 || len(mdVals[0]) != 1 || !mdVals[0][0].universal(4) {
-		return 0, "", errors.New("Message digest not found in signature, or multiple message digest attributes present.")
+		return nil, errors.New("Message digest not found in signature, or multiple message digest attributes present.")
 	}
 	contentDigest, err := hashBytes(si.digest, sd.eContent)
 	if err != nil {
-		return 0, "", err
+		return nil, err
 	}
 	signedAttrs := append([]byte{0x31}, si.signedAttrs.full[1:]...)
 	if err := verifyCMSSignature(leaf, si, signedAttrs); err != nil || !bytes.Equal(contentDigest, mdVals[0][0].body) {
-		return 0, "", untrusted
+		return nil, untrusted
 	}
 	pool := x509.NewCertPool()
 	for _, r := range roots {
@@ -978,23 +1013,23 @@ func validateTimestampInner(roots []*x509.Certificate, raw, signature []byte) (i
 		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageTimeStamping},
 	})
 	if err != nil || len(chains) == 0 {
-		return 0, "", untrusted
+		return nil, untrusted
 	}
 	path := chains[0]
 
 	critical, _, has := findExt(leaf, oidEKU)
 	if !has || !critical || len(leaf.ExtKeyUsage) != 1 || leaf.ExtKeyUsage[0] != x509.ExtKeyUsageTimeStamping ||
 		len(leaf.UnknownExtKeyUsage) != 0 {
-		return 0, "", evidenceErr("TSA signer must have critical, exclusive timestamp-signing EKU")
+		return nil, evidenceErr("TSA signer must have critical, exclusive timestamp-signing EKU")
 	}
 	if _, _, has := findExt(leaf, oidKU); has && leaf.KeyUsage&(x509.KeyUsageDigitalSignature|x509.KeyUsageContentCommitment) == 0 {
-		return 0, "", evidenceErr("TSA key usage does not permit signing")
+		return nil, evidenceErr("TSA key usage does not permit signing")
 	}
 	if info.tsa != nil {
 		match := false
 		gn, err := readOne(info.tsa)
 		if err != nil {
-			return 0, "", err
+			return nil, err
 		}
 		if gn.is(2, 4) {
 			if inner, err := readOne(gn.body); err == nil && namesEqual(inner.full, leaf.RawSubject) {
@@ -1013,21 +1048,31 @@ func validateTimestampInner(roots []*x509.Certificate, raw, signature []byte) (i
 			}
 		}
 		if !match {
-			return 0, "", evidenceErr("TSA name does not identify signer")
+			return nil, evidenceErr("TSA name does not identify signer")
 		}
 	}
-	for _, c := range path {
+	notAfter := path[0].NotAfter
+	for i, c := range path {
 		if moment.Before(c.NotBefore) || moment.After(c.NotAfter) {
-			return 0, "", evidenceErr("TSA certificate path not valid at genTime")
+			return nil, evidenceErr("TSA certificate path not valid at genTime")
+		}
+		if k, ok := c.PublicKey.(*rsa.PublicKey); ok && k.N.BitLen() < 2048 {
+			return nil, evidenceErr("TSA certificate path uses an RSA key under 2048 bits")
+		}
+		if i < len(path)-1 && weakCertSignature(c.SignatureAlgorithm) {
+			return nil, evidenceErr("TSA certificate path uses an MD5 or SHA-1 signature")
+		}
+		if c.NotAfter.Before(notAfter) {
+			notAfter = c.NotAfter
 		}
 	}
 	for _, attr := range ess {
 		if len(attr.values) != 1 {
-			return 0, "", evidenceErr("Invalid signing-certificate attribute")
+			return nil, evidenceErr("Invalid signing-certificate attribute")
 		}
 		ids, err := parseESSIDs(attr.values[0], attr.v2)
 		if err != nil {
-			return 0, "", err
+			return nil, err
 		}
 		bad := len(ids) == 0 || !essMatches(leaf, ids[0])
 		for _, ref := range ids[min(1, len(ids)):] {
@@ -1038,22 +1083,23 @@ func validateTimestampInner(roots []*x509.Certificate, raw, signature []byte) (i
 			bad = bad || !found
 		}
 		if bad {
-			return 0, "", evidenceErr("Signing-certificate identifier does not match TSA path")
+			return nil, evidenceErr("Signing-certificate identifier does not match TSA path")
 		}
 	}
-	return moment.Unix(), humanFriendlyName(leaf.RawSubject), nil
+	return &TimestampProof{Time: moment.Unix(), Authority: humanFriendlyName(leaf.RawSubject), NotAfter: notAfter.Unix()}, nil
 }
 
-// responseToken mirrors timestamps.response_token.
-func responseToken(response, query, signature []byte) ([]byte, error) {
-	tok, err := responseTokenInner(response, query, signature)
+// responseToken checks a TimeStampResp against its request and the covered target bytes and
+// returns the token.
+func responseToken(response, query, target []byte) ([]byte, error) {
+	tok, err := responseTokenInner(response, query, target)
 	if err != nil && !errors.Is(err, ErrEvidence) {
 		return nil, evidenceErr("Invalid timestamp exchange: " + err.Error())
 	}
 	return tok, err
 }
 
-func responseTokenInner(response, query, signature []byte) ([]byte, error) {
+func responseTokenInner(response, query, target []byte) ([]byte, error) {
 	reqT, err := readOne(query)
 	if err != nil {
 		return nil, err
@@ -1118,9 +1164,9 @@ func responseTokenInner(response, query, signature []byte) ([]byte, error) {
 			certReq = len(f.body) == 1 && f.body[0] != 0
 		}
 	}
-	h := sha256.Sum256(signature)
+	h := sha512.Sum512(target)
 	if version.Cmp(big.NewInt(1)) != 0 || !certReq || nonce == nil || info.nonce == nil || nonce.Cmp(info.nonce) != 0 ||
-		alg != oidSHA256 || !mi[1].universal(4) || !bytes.Equal(mi[1].body, h[:]) ||
+		alg != oidSHA512 || !mi[1].universal(4) || !bytes.Equal(mi[1].body, h[:]) ||
 		(policy != "" && policy != info.policy) {
 		return nil, evidenceErr("Timestamp request, response nonce, policy or selected signature does not match")
 	}

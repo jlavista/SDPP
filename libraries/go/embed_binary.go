@@ -149,7 +149,9 @@ func pngInsert(content, payload []byte) ([]byte, error) {
 
 var jpegID = []byte("SDPP\x00")
 
-const jpegMaxPayload = 0xFFFF - 2 - 5
+// jpegChunk is the payload carried by every APP15 segment except the last: 65535 - 2 - 7 octets
+// (length field, "SDPP\0", sequence number and count).
+const jpegChunk = 0xFFFF - 2 - 7
 
 type seg struct{ marker, start, end int }
 
@@ -180,29 +182,63 @@ func jpegSegments(data []byte) ([]seg, error) {
 	}
 }
 
+func isAPPn(marker int) bool { return marker >= 0xE0 && marker <= 0xEF }
+
+// isJpegBlock reports whether a segment is an APP15 segment whose data starts with "SDPP\0".
 func isJpegBlock(data []byte, s seg) bool {
-	return s.marker == 0xEF && bytes.Equal(sl(data, s.start+4, s.start+4+len(jpegID)), jpegID)
+	return s.marker == 0xEF && s.end-s.start-4 >= len(jpegID) && bytes.Equal(data[s.start+4:s.start+4+len(jpegID)], jpegID)
 }
 
+// jpegSplit reassembles the SDPP block: one or more adjacent APP15 "SDPP\0" segments, each with a
+// 1-based sequence number and the segment count, at the end of the leading run of APPn segments.
 func jpegSplit(data []byte) ([]byte, []byte, bool, error) {
 	segs, err := jpegSegments(data)
 	if err != nil {
 		return nil, nil, false, err
 	}
-	var found []seg
-	for _, s := range segs {
+	first, last := -1, -1
+	for i, s := range segs {
 		if isJpegBlock(data, s) {
-			found = append(found, s)
+			if first < 0 {
+				first = i
+			}
+			last = i
 		}
 	}
-	if len(found) == 0 {
+	if first < 0 {
 		return data, nil, false, nil
 	}
-	if len(found) > 1 {
-		return nil, nil, false, embedErr("Multiple SDPP segments in JPEG")
+	block := segs[first : last+1]
+	var payload []byte
+	for i, s := range block {
+		if !isJpegBlock(data, s) {
+			return nil, nil, false, embedErr("SDPP segments in JPEG are not adjacent")
+		}
+		body := data[s.start+4 : s.end]
+		if len(body) < len(jpegID)+3 {
+			return nil, nil, false, embedErr("Truncated SDPP segment in JPEG")
+		}
+		if int(body[len(jpegID)+1]) != len(block) {
+			return nil, nil, false, embedErr("SDPP segment count mismatch in JPEG")
+		}
+		if int(body[len(jpegID)]) != i+1 {
+			return nil, nil, false, embedErr("SDPP segments in JPEG are out of sequence")
+		}
+		chunk := body[len(jpegID)+2:]
+		if i < len(block)-1 && len(chunk) != jpegChunk {
+			return nil, nil, false, embedErr("Short non-final SDPP segment in JPEG")
+		}
+		payload = append(payload, chunk...)
 	}
-	s := found[0]
-	return cat(data[:s.start], data[s.end:]), cat(sl(data, s.start+4+len(jpegID), s.end)), true, nil
+	for _, s := range segs[:first] {
+		if !isAPPn(s.marker) {
+			return nil, nil, false, embedErr("SDPP segments in JPEG are not at the end of the leading APPn segments")
+		}
+	}
+	if isAPPn(segs[last+1].marker) {
+		return nil, nil, false, embedErr("SDPP segments in JPEG are not at the end of the leading APPn segments")
+	}
+	return cat(data[:block[0].start], data[block[len(block)-1].end:]), payload, true, nil
 }
 
 func jpegInsert(content, payload []byte) ([]byte, error) {
@@ -215,19 +251,27 @@ func jpegInsert(content, payload []byte) ([]byte, error) {
 			return nil, containerErr("JPEG already contains an SDPP segment")
 		}
 	}
-	if len(payload) > jpegMaxPayload {
-		return nil, containerErr(fmt.Sprintf("JPEG SDPP payload is limited to %d bytes", jpegMaxPayload))
+	n := (len(payload) + jpegChunk - 1) / jpegChunk
+	if n == 0 || n > 0xFF {
+		return nil, containerErr("JPEG SDPP payload must be 1 to 255 segments")
 	}
 	at := 0
 	for _, s := range segs {
-		if !(s.marker >= 0xE0 && s.marker <= 0xEF) {
+		if !isAPPn(s.marker) {
 			at = s.start
 			break
 		}
 	}
-	l := 2 + len(jpegID) + len(payload)
-	segment := cat([]byte{0xFF, 0xEF, byte(l >> 8), byte(l)}, jpegID, payload)
-	return cat(content[:at], segment, content[at:]), nil
+	block := make([]byte, 0, len(payload)+n*(4+len(jpegID)+2))
+	for i := 0; i < n; i++ {
+		chunk := payload[i*jpegChunk : min((i+1)*jpegChunk, len(payload))]
+		l := 2 + len(jpegID) + 2 + len(chunk)
+		block = append(block, 0xFF, 0xEF, byte(l>>8), byte(l))
+		block = append(block, jpegID...)
+		block = append(block, byte(i+1), byte(n))
+		block = append(block, chunk...)
+	}
+	return cat(content[:at], block, content[at:]), nil
 }
 
 // --- WebP ---

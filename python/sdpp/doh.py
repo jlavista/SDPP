@@ -245,7 +245,7 @@ def redirect_allowed(domain: str, selector: str, status: int, location: str | No
     host, colon, port_text = netloc.rpartition(":") if ":" in netloc else (netloc, "", "")
     if colon and (port_text != "443" or port != 443):
         return False
-    if host != alternate:
+    if host.lower() != alternate:
         return False
     return _remove_dot_segments(target.path) == f"/.well-known/sdpp/{selector}.txt"
 

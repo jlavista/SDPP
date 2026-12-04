@@ -1,10 +1,16 @@
 # SDPP for Go
 
-Go implementation of the **Simple Domain Provenance Protocol** (SDPP v1) library API
-([`libraries/API.md`](../API.md), version 0.1.0). It produces byte-identical records to the Python
-reference (`python/sdpp`) and implements every API function: keys, detached and embedded signing for all
-16 embedded formats, folder signing, offline and full verification (DNS-over-HTTPS with DNSSEC, proven
-unsigned delegations including NSEC3 opt-out, publisher HTTPS keys) and RFC 3161 timestamps.
+Go implementation of the **Simple Domain Provenance Protocol**
+([`draft-lavista-sdpp-00`](../../public/drafts/draft-lavista-sdpp-00.md)) library API
+([`libraries/API.md`](../API.md), version 0.2.0). Version 0.2.0 is post-quantum: records are signed with pure ML-DSA
+(FIPS 204), ML-DSA-87 (`mldsa87`) by default or ML-DSA-65 (`mldsa65`), and every SDPP hash is SHA-512. SDPP keys and
+records have no Ed25519 support.
+
+The package covers the whole API.md contract: keys, detached and embedded signing for all 16 embedded formats, folder
+signing, offline and full verification (DNS-over-HTTPS with DNSSEC, proven unsigned delegations including NSEC3
+opt-out, the publisher HTTPS line) and RFC 3161 timestamps, including ML-DSA-signed tokens (RFC 9882). Its generator
+writes the shared conformance fixtures in [`fixtures/`](../../fixtures) (`go run ./cmd/sdpp-vectors`). The Python
+reference is [`python/sdpp`](../../python/sdpp).
 
 ## Install
 
@@ -16,154 +22,324 @@ go get github.com/jlavista/SDPP/libraries/go
 import sdpp "github.com/jlavista/SDPP/libraries/go"
 ```
 
-Requires Go 1.22+. Dependencies: `filippo.io/edwards25519` (strict Ed25519 checks), `github.com/miekg/dns`
-(DNS wire format and DNSSEC), `golang.org/x/net/idna` and `golang.org/x/text` (domain validation).
+Requires Go 1.27 or later (`go 1.27` in `go.mod`) for `crypto/mldsa` and ML-DSA certificates in `crypto/x509`.
+ML-DSA, SHA-512, PBES2 and the CMS/X.509 checks use only the standard library. Dependencies:
+`github.com/miekg/dns` (DNS wire format and the RRSIG check of NSEC3 opt-out proofs), `golang.org/x/net/idna`
+(IDNA A-labels) and `golang.org/x/text` (Unicode normalization in the source-URI check).
 
 ## Quick start
 
 ```go
-key, err := sdpp.LoadPrivateKey(pemBytes, []byte("passphrase")) // or sdpp.GenerateKey()
+// A new ML-DSA-87 key, saved encrypted; later: sdpp.LoadPrivateKey(pemBytes, passphrase).
+key, err := sdpp.GenerateKey("")
+pemText, err := sdpp.ExportPrivateKey(key, []byte("passphrase"))
 
-// Sign: embeds into PNG/JPEG/…/JSON, otherwise returns a detached sidecar.
+// Publish the key: this TXT record at key1._sdpp.example.org (sdpp.DNSName) and, for a zone without
+// DNSSEC, the identical line at https://example.org/.well-known/sdpp/key1.txt (sdpp.HTTPSKeyURL).
+txt, err := sdpp.DNSTXTRecord(key.PublicKey())  // v=SDPP1; a=mldsa87; ph=<Base64 SHA-512 of the key>
+body, err := sdpp.HTTPSKeyFile(key.PublicKey()) // the same line + LF
+
+// Sign: embeds into PNG, JPEG, ..., JSON; otherwise returns a detached sidecar.
 res, err := sdpp.SignFile(data, "example.org", "key1", key, &sdpp.SignOptions{Filename: "photo.png"})
 // res.Mode == "embedded": write res.File; res.Mode == "detached": write res.Sidecar to photo.png.sdpp
 
-// Publish the key: TXT at key1._sdpp.example.org and/or https://example.org/.well-known/sdpp/key1.txt
-txt, _ := sdpp.DNSTxtRecord(sdpp.PublicKey(key))
+// Verify (network: DNS-over-HTTPS and, for a zone without DNSSEC, the publisher HTTPS line).
+report, err := sdpp.Verify(res.File, &sdpp.VerifyOptions{Sidecar: res.Sidecar, Filename: "photo.png",
+	TSARoots: []byte(sdpp.PublicRoots)})
+if err == nil && sdpp.IsVerified(report) {
+	fmt.Println(report.Records[0].Status, report.Records[0].Domain) // for example: Verified (DNSSEC) example.org
+}
+```
 
-// Verify (network: DNS-over-HTTPS and, for unsigned zones, the publisher HTTPS key).
-report, err := sdpp.Verify(res.File, &sdpp.VerifyOptions{Sidecar: res.Sidecar, TSARoots: []byte(sdpp.PublicRoots)})
-if sdpp.IsVerified(report) {
-	fmt.Println(report.Records[0].Status, report.Records[0].Domain) // Verified (DNSSEC) example.org
+Timestamping a signed file or sidecar; the library has no built-in fallback, so the caller tries the default TSAs in
+order:
+
+```go
+opts := &sdpp.TimestampOptions{Filename: "photo.png"} // the first record; Record: sdpp.LastRecord for the last
+req, err := sdpp.TimestampRequest(signed, opts)
+roots, err := sdpp.LoadTSARoots([]byte(sdpp.PublicTSARootsPEM))
+for _, url := range sdpp.DefaultTSAURLs { // DigiCert, then Sectigo
+	resp, err := sdpp.FetchTimestamp(url, req)
+	if err != nil {
+		continue
+	}
+	if stamped, err := sdpp.TimestampAttach(signed, req, resp, roots, opts); err == nil {
+		signed = stamped
+		break
+	}
 }
 ```
 
 ## API reference
 
-Errors are returned as `error`. Every SDPP error is an `*sdpp.Error` whose message equals the Python
-reference's exception text and that matches one or more sentinels with `errors.Is`:
-`ErrFormat`, `ErrUnsupportedVersion`, `ErrEmbed`, `ErrUnsupportedProfile`, `ErrUnsupportedContainer`,
-`ErrDiscovery`, `ErrRevoked`, `ErrEvidence` (the Python `FormatError`, `Unsupported`, `EmbedError`,
-`UnsupportedProfile`, `UnsupportedContainer`, `DiscoveryError`, `Revoked`, `EvidenceError`). Optional
-arguments are passed in an options struct; a nil pointer means all defaults.
+Errors are returned as `error`. Protocol-level errors are `*sdpp.Error` values that match one or more sentinels with
+`errors.Is`:
+
+| Sentinel | Meaning | Also matches |
+|---|---|---|
+| `ErrFormat` | Malformed input: record, sidecar, key, domain, embedded block, ... (status `Invalid`) | |
+| `ErrUnsupported` | A well-framed record this library cannot evaluate (status `Unable to verify`, no lookup) | |
+| `ErrUnsupportedVersion` | A well-framed record with a future version (`v=2`, ...) | `ErrUnsupported` |
+| `ErrUnsupportedAlgorithm` | A well-formed `v=1` record whose `a=` this library does not implement | `ErrUnsupported` |
+| `ErrEmbed` | A malformed, duplicated or misplaced embedded block (status `Invalid`) | `ErrFormat` |
+| `ErrUnsupportedProfile` | A signed file whose content is outside its binding profile (status `Unable to verify`) | `ErrEmbed`, `ErrFormat` |
+| `ErrUnsupportedContainer` | Not a supported container, or outside its structural profile | `ErrFormat` |
+| `ErrDiscovery` | DNS or HTTPS key discovery failed | |
+| `ErrRevoked` | DNS revokes the selector | `ErrDiscovery` |
+| `ErrEvidence` | An unusable RFC 3161 token or TSA exchange | |
+
+Some usage errors are plain errors: an unknown resolver or algorithm name in `VerifyOptions`, the checks of the
+selected record in `TimestampRequest` and `TimestampAttach` (record number, digest, signature, four `tst` fields,
+nothing to renew), an empty or unparsable TSA root bundle, and a TSA URL that is not `http://` or `https://`.
+Optional arguments are passed in an options struct; a nil pointer means all defaults.
 
 ### Constants and variables
 
 | Name | Value |
 |---|---|
-| `Version` | `"0.1.0"` |
+| `Version` | `"0.2.0"` |
+| `AlgorithmMLDSA87`, `AlgorithmMLDSA65` | `"mldsa87"` (ML-DSA-87: 2592-octet public key, 4627-octet signature), `"mldsa65"` (ML-DSA-65: 1952, 3309) |
+| `DefaultAlgorithm` | `AlgorithmMLDSA87` |
+| `Algorithms []string` | `mldsa87, mldsa65` (default first) |
 | `SupportedFormats []string` | `png, jpeg, webp, gif, pdf, mov, mp4, webm, mp3, docx, xlsx, pptx, html, js, css, json` |
-| `Resolvers map[string]string`, `ResolverNames []string` | `cloudflare`, `google`, `quad9` DoH endpoints |
-| `PublicTSARootsPEM` | Built-in public RFC 3161 TSA roots (copied from `web/public-tsa-roots.ts`) |
-| `PublicRoots` | `"public"`: pass `[]byte(PublicRoots)` as `VerifyOptions.TSARoots` to use `PublicTSARootsPEM` |
-| `StatusVerifiedDNSSEC`, `StatusVerifiedDNSHTTPS`, `StatusInvalid`, `StatusRevoked`, `StatusUnableToVerify`, `StatusUnsigned`; `Statuses` | `Verified (DNSSEC)`, `Verified (DNS + HTTPS)`, `Invalid`, `Revoked`, `Unable to verify`, `Unsigned` |
-| `MaxRecord`, `MaxSidecar`, `MaxLookups`, `KeyPrefix`, `PBKDF2Iterations` | 32768, 1048608, 8, `v=SDPP1; k=ed25519; p=`, 600000 |
+| `Resolvers map[string]string`, `ResolverNames []string` | `cloudflare` (`https://cloudflare-dns.com/dns-query`), `google` (`https://dns.google/dns-query`), `quad9` (`https://dns.quad9.net/dns-query`) |
+| `DefaultTSAURLs []string` | `http://timestamp.digicert.com`, then `https://timestamp.sectigo.com` (tool default; the protocol names no TSA) |
+| `PublicTSARootsPEM` | Built-in public RFC 3161 TSA roots, copied from `web/public-tsa-roots.ts`: 16 RSA and ECDSA roots (USERTrust, DigiCert, GlobalSign, Certum, SSL.com, QuoVadis) |
+| `PublicRoots` | `"public"`: `[]byte(PublicRoots)` as `VerifyOptions.TSARoots` selects `PublicTSARootsPEM` |
+| `StatusVerifiedDNSSEC`, `StatusVerifiedDNSHTTPS`, `StatusInvalid`, `StatusRevoked`, `StatusUnableToVerify`, `StatusUnsigned`; `Statuses []string` | `Verified (DNSSEC)`, `Verified (DNS + HTTPS)`, `Invalid`, `Revoked`, `Unable to verify`, `Unsigned` |
+| `MaxSignedPart`, `MaxRecordLine`, `MaxTimestamps`, `MaxRecords`, `MaxSDPPData`, `MaxSourceURI` | 65536 (signed part, `v=` through the end of `b`), 131072 (record line including `tst` fields), 4 (`tst` per record), 16 (records per file), 1048576 (SDPP data per file: lines, line ends and framing), 2048 (decoded `u`). Exceeding one is `Invalid`. |
+| `MaxLookups`, `MaxHTTPSKeyFile` | 16 (distinct DNS owner names looked up per file), 256 (octets of the publisher HTTPS key file) |
+| `PBKDF2Iterations` | 600000 (`ExportPrivateKey`) |
 | `LastRecord` | `"last"`, for `TimestampOptions.Record` |
 
 ### 1. Keys
 
+A `*PrivateKey` is an algorithm name plus a 32-byte ML-DSA seed (FIPS 204 ξ); it has no exported fields.
+
 | Signature | Description |
 |---|---|
-| `func GenerateKey() (ed25519.PrivateKey, error)` | A new random Ed25519 private key. |
-| `func LoadPrivateKey(data, passphrase []byte) (ed25519.PrivateKey, error)` | Load a raw 32-byte seed, an unencrypted PKCS#8 PEM, or an encrypted PBES2 PKCS#8 PEM (PBKDF2-HMAC-SHA256/SHA1, AES-128/192/256-CBC — the `sdpp keygen` format). |
-| `func ExportPrivateKey(key ed25519.PrivateKey, passphrase []byte) (string, error)` | PKCS#8 PEM; with a passphrase, encrypted with PBES2 / PBKDF2-HMAC-SHA256 (600,000 iterations, 16-byte salt) / AES-256-CBC. |
-| `func PublicKey(key ed25519.PrivateKey) []byte` | The raw 32-byte public key. |
-| `func DNSName(domain, selector string) (string, error)` | `<selector>._sdpp.<domain>`, validated like `core.owner`. |
-| `func DNSTxtRecord(public []byte) (string, error)` | `v=SDPP1; k=ed25519; p=<Base64>`. |
-| `func RevocationTxtRecord() string` | `v=SDPP1; k=ed25519; p=` (full revocation). |
-| `func HTTPSKeyURL(domain, selector string) (string, error)` | `https://<domain>/.well-known/sdpp/<selector>.txt`. |
-| `func HTTPSKeyFile(public []byte) (string, error)` | The body to serve at `HTTPSKeyURL`: Base64 key + LF. |
+| `func GenerateKey(algorithm string) (*PrivateKey, error)` | A new random key; `""` means `mldsa87`; an unknown name is an error. |
+| `func NewPrivateKey(algorithm string, seed []byte) (*PrivateKey, error)` | The key for a 32-byte seed; `""` means `mldsa87`. |
+| `func LoadPrivateKey(data, passphrase []byte) (*PrivateKey, error)` | PEM only. `PRIVATE KEY`: PKCS#8 (RFC 9881) with id-ml-dsa-65 or id-ml-dsa-87, in the seed form or the `both` form; for `both`, the expanded key must have the parameter set's length and start with the `ρ ‖ K ‖ tr` derived from the seed (Go cannot expand a full private key, so only those 128 octets are compared). `ENCRYPTED PRIVATE KEY`: the same inside PBES2 / PBKDF2 (HMAC-SHA256 or HMAC-SHA1) / AES-128/192/256-CBC; the passphrase is required there and ignored for an unencrypted key. Every failure matches `ErrFormat`: the expanded-only form, other algorithms (ML-DSA-44, Ed25519, ...), a missing or wrong passphrase, malformed DER, and raw seeds or bare DER (use `NewPrivateKey` for a raw seed). |
+| `func ExportPrivateKey(key *PrivateKey, passphrase []byte) (string, error)` | Seed-only PKCS#8 PEM. A nil passphrase gives an unencrypted `PRIVATE KEY`; otherwise an `ENCRYPTED PRIVATE KEY` with PBES2 / PBKDF2-HMAC-SHA256 (16-byte random salt, 600,000 iterations) / AES-256-CBC (16-byte random IV). An empty passphrase is an error. |
+| `func (k *PrivateKey) Algorithm() string` | `mldsa65` or `mldsa87`. |
+| `func (k *PrivateKey) PublicKey() []byte`, `func PublicKey(key *PrivateKey) []byte` | The raw public key (1952 or 2592 octets). |
+| `func (k *PrivateKey) Seed() []byte` | A copy of the 32-byte seed. |
+| `func KeyAlgorithm(publicKey []byte) (string, error)` | The algorithm of a raw public key, from its length. |
+| `func KeyFingerprint(publicKey []byte) (string, error)` | `Base64(SHA-512(publicKey))`, the `ph` value (88 characters). |
+| `func DNSName(domain, selector string) (string, error)` | `<selector>._sdpp.<domain>`, validated like record parsing: lowercase LDH labels, at least two domain labels, no numeric top-level label, canonical IDNA2008 A-labels, the whole name at most 253 octets. |
+| `func DNSTXTRecord(publicKey []byte) (string, error)` | The key record `v=SDPP1; a=<algorithm>; ph=<KeyFingerprint>`. |
+| `func RevocationTXTRecord(algorithm string) (string, error)` | The revocation record `v=SDPP1; a=<algorithm>; ph=`; `""` means `mldsa87`. |
+| `func HTTPSKeyURL(domain, selector string) (string, error)` | `https://<domain>/.well-known/sdpp/<selector>.txt` |
+| `func HTTPSKeyFile(publicKey []byte) (string, error)` | `DNSTXTRecord(publicKey)` + LF: the body to serve at `HTTPSKeyURL`. |
+| `func PublicKeyURL(domain, selector string) (string, error)` | `https://<domain>/.well-known/sdpp/<selector>.pub` |
+| `func PublicKeyFile(publicKey []byte) (string, error)` | `Base64(publicKey)` + LF: the optional discovery file at `PublicKeyURL`. Verifiers never use it. |
 
 ### 2. Signing (offline)
 
-`SignOptions{Source string; Time *int64; Filename string; ExistingSidecar []byte; Detached bool}` —
-`Source` is an absolute HTTP(S) URI stored as `u=`; `Time` is Unix seconds (nil = now; use `sdpp.Int64(t)`);
-`Filename` routes text formats; `ExistingSidecar` applies to `SignDetached`; `Detached` disables embedding
-in `SignFile`.
+A record is signed with pure ML-DSA and an empty context over `"SDPP1" || 0x00 || binding || 0x00 || R`, where `R`
+is the record text through `"; b="` and `binding` is `detached` or the format identifier; the content digest `bh` is
+SHA-512. Signing is hedged (randomized) unless `Deterministic` is set (FIPS 204 deterministic signing, used for the
+test vectors). The algorithm comes from the key. Signing never uses the network.
+
+`SignOptions{Source string; Time *int64; Deterministic bool; Filename string; ExistingSidecar []byte; Detached bool}`:
+`Source` is an absolute HTTP(S) URI of at most 2048 octets stored as `u=` (`""` for none); `Time` is Unix seconds
+(nil means now; use `sdpp.Int64(t)`); `Filename` routes text formats (`.html`, `.js`, `.css`, `.json`);
+`ExistingSidecar` applies to `SignDetached`; `Detached` disables embedding in `SignFile` (the API's `embed` option,
+inverted).
 
 | Signature | Description |
 |---|---|
-| `func SignDetached(content []byte, domain, selector string, key ed25519.PrivateKey, opts *SignOptions) ([]byte, error)` | A detached sidecar (record + LF); lines of `ExistingSidecar` are kept and the new record appended. |
-| `func SignEmbedded(data []byte, domain, selector string, key ed25519.PrivateKey, opts *SignOptions) ([]byte, error)` | The file with a record embedded in its format's one allowed position (appended to any existing payload). |
-| `func SignFile(data []byte, domain, selector string, key ed25519.PrivateKey, opts *SignOptions) (*SignResult, error)` | Embeds when possible (default), otherwise falls back to a detached sidecar. |
-| `func SignFolder(folder, domain, selector string, key ed25519.PrivateKey, opts *SignFolderOptions) ([]string, error)` | Like `sdpp sign-folder`: signs every file lacking a current record from domain/selector; returns written paths. |
-| `func Int64(v int64) *int64` | Helper for `SignOptions.Time` / `SignFolderOptions.Time`. |
+| `func SignDetached(content []byte, domain, selector string, key *PrivateKey, opts *SignOptions) ([]byte, error)` | A sidecar: one record line + LF over SHA-512 of `content`, binding `detached`. The lines of `ExistingSidecar` are kept and the new record appended (co-signature). An error if the result would exceed 16 records or 1,048,576 octets. |
+| `func SignEmbedded(data []byte, domain, selector string, key *PrivateKey, opts *SignOptions) ([]byte, error)` | A copy of `data` with a record over `C` (signed with the format's binding) in the format's one allowed position; an existing embedded payload is kept and the new record appended. An error matching `ErrFormat` if the format is unsupported, the file is outside its profile, or the payload does not fit. The input is never modified. |
+| `func SignFile(data []byte, domain, selector string, key *PrivateKey, opts *SignOptions) (*SignResult, error)` | Embeds unless `Detached`; when `SignEmbedded` fails with an `ErrFormat` error (unsupported format, outside a profile, payload does not fit), returns a new detached sidecar instead (`ExistingSidecar` is not used). |
+| `func SignFolder(folder, domain, selector string, key *PrivateKey, opts *SignFolderOptions) ([]string, error)` | Signs every file of a folder that lacks a current record from this domain and selector (below) and returns the written paths (signed files and sidecars). |
+| `func Int64(v int64) *int64` | A pointer to `v`, for the `Time` options. |
 
-`SignResult{Mode, Format string; File, Sidecar []byte}` — `Mode` is `embedded` or `detached`; `Format` is
-`""` and `Sidecar` nil when not applicable. `SignFolderOptions{Detached bool; Time *int64; Warn func(string)}`
-— `Warn` receives warnings (default: `warning: …` on standard error).
+`SignResult{Mode, Format string; File, Sidecar []byte}`: `Mode` is `embedded` or `detached`; `Format` is the binding
+identifier, or `""` in detached mode; `File` is the signed copy, or the unchanged original in detached mode; `Sidecar`
+is nil in embedded mode.
+
+Containers: a JPEG payload larger than one APP15 segment is split across adjacent segments, each but the last
+carrying exactly 65,526 payload octets (API.md "JPEG segmentation"). DOCX, XLSX and PPTX carry the payload in the ZIP
+comment, which holds at most 65,535 octets. PDF carries a `%SDPP-BEGIN` ... `%SDPP-END` comment block with one
+`%SDPP <record>` line per record ([`draft-lavista-sdpp-pdf-00`](../../public/drafts/draft-lavista-sdpp-pdf-00.md)).
+
+`SignFolderOptions{Detached bool; Time *int64; Deterministic bool; Warn func(message string)}`: `Detached` writes
+sidecars instead of embedding; `Warn` receives warnings (nil writes `warning: ...` lines to standard error).
+
+`SignFolder` walks `folder` recursively in path order (case-insensitive on Windows), skipping every name that starts
+with `.` (files and folders) and `.sdpp` files. Its records carry no `u=`. For each file:
+
+1. The sidecar set (the records of `<file>.sdpp`) and the embedded set each count only when every record parses and
+   covers the current content (SHA-512 of the file, or of `C`); otherwise the set is stale and is replaced as a whole.
+2. If the embedded set holds a record for this domain and selector, the file is skipped.
+3. Unless `Detached`, a supported file whose block is well formed and inside the profile, and whose sidecar set holds
+   no other signer's record, gets the new record appended to its embedded set, and its `<file>.sdpp`, if any, is
+   deleted.
+4. Otherwise the file is skipped if its sidecar set holds a record for this domain and selector; else the new detached
+   record is appended to the sidecar set. When embedding was requested and the file is a supported format, `Warn`
+   receives `<path>: <reason>; signing in <file>.sdpp instead`, where the reason is the format error, the payload
+   that does not fit, or `<file>.sdpp holds other signers' signatures, which embedding would invalidate by changing
+   the file`.
+
+Running it again with the same options on unchanged files writes nothing and warns nothing. Any other error (reading
+or writing a file, a sidecar that would exceed the limits) stops the walk; `SignFolder` returns it with the paths
+written so far.
 
 ### 3. Inspecting files
 
 | Signature | Description |
 |---|---|
-| `func DetectFormat(data []byte, filename string) string` | The embedded binding identifier, or `""`. |
-| `func ExtractEmbedded(data []byte, filename string) (*Extracted, error)` | `C` and the embedded payload; nil when not a supported container; an error for a malformed, duplicated or misplaced block or a profile violation. |
-| `func StripEmbedded(data []byte, filename string) ([]byte, error)` | `C`, the exact signed bytes; error if no embedded signature is present. |
-| `func ParseRecord(line string) (*Record, error)` | Parse one record with the strict grammar; a well-framed future version matches `ErrUnsupportedVersion`, anything else `ErrFormat`. |
-| `func ParseSidecar(sidecar []byte) ([]string, error)` | The record lines of a detached sidecar (strict framing). |
+| `func DetectFormat(data []byte, filename string) string` | The embedded binding identifier, or `""`. Binary signatures first (a ZIP is DOCX, XLSX or PPTX by its main part), then signed HTML/JS/CSS/JSON blocks, then the filename extension (`.html`, `.htm`, `.js`, `.mjs`, `.cjs`, `.css`, `.json`), then SDPP block markers and, without a filename, HTML/JSON sniffing. |
+| `func ExtractEmbedded(data []byte, filename string) (*Extracted, error)` | `C` and the embedded payload; nil when the file is not a supported format. An `ErrFormat` error for a malformed container or a malformed, duplicated, misplaced or (JPEG) out-of-sequence SDPP block, and `ErrUnsupportedProfile` for a signed file outside its profile. |
+| `func StripEmbedded(data []byte, filename string) ([]byte, error)` | `C`, the exact signed bytes; an error if no embedded signature is present. |
+| `func ParseRecord(line string) (*Record, error)` | One record line with the strict version 1 grammar and limits; for `mldsa65` and `mldsa87`, `p` and `b` must decode to the exact lengths, and `bh` must decode to 64 octets. A well-framed future version gives `ErrUnsupportedVersion`, a well-formed record with another algorithm `ErrUnsupportedAlgorithm`, anything else `ErrFormat`. |
+| `func ParseSidecar(sidecar []byte) ([]string, error)` | Strict detached framing: 1 to 16 printable-ASCII lines, each at most 131,072 octets and ending in LF, at most 1,048,576 octets in total. Returns the lines without LF. |
 
-`Extracted{Format string; Content, Payload []byte}` (`Payload` nil when unsigned).
-`Record{Domain, Selector string; PublicKey []byte; Time int64; Digest, Signature []byte; Source string; TimestampTokens []string; Unsigned string}`
-(`Source` is `""` when absent).
+`Extracted{Format string; Content, Payload []byte}`: `Payload` is nil when the file has no SDPP block.
+
+`Record{Algorithm, Domain, Selector string; PublicKey []byte; Time int64; Digest, Signature []byte; Source string; TimestampTokens []string; Unsigned string}`:
+`Digest` is the 64-octet SHA-512 `bh`; `Source` is the decoded `u=`, or `""` when absent; `TimestampTokens` are the
+Base64 `tst` values; `Unsigned` is `R`, the record text through `"; b="`.
 
 ### 4. Verifying
 
-`VerifyOptions{Sidecar []byte; Filename, Resolver string; TSARoots []byte; LookupTXT func(name string) (Answer, error); FetchHTTPSKey func(domain, selector string) ([]byte, error)}`
-— `Resolver` defaults to `cloudflare`; `TSARoots` is a PEM bundle, `[]byte(sdpp.PublicRoots)`, or nil to
-skip timestamp validation; the two hooks replace the network (for tests).
+`VerifyOptions{Sidecar []byte; Filename, Resolver string; TSARoots []byte; Algorithms []string; LookupTXT func(name string) (Answer, error); FetchHTTPSKey func(domain, selector string) ([]byte, error)}`:
+`Sidecar` selects detached verification (nil: the embedded signature); `Resolver` defaults to `cloudflare`;
+`TSARoots` is a PEM bundle, `[]byte(sdpp.PublicRoots)`, or nil to skip timestamp validation; `Algorithms` is the local
+policy (nil or empty accepts both; an unknown name is an error; a refused record is `Unable to verify` with a reason
+containing `policy`, and causes no lookup); the two hooks replace the network in tests (`LookupTXT` receives the
+owner name without a trailing dot).
 
 | Signature | Description |
 |---|---|
-| `func VerifyOffline(data, sidecar []byte, filename string) ([]OfflineResult, error)` | Digest and strict Ed25519 check of every record with no network access (no domain authorization). |
-| `func Verify(data []byte, opts *VerifyOptions) (*Report, error)` | The full SDPP procedure, like `sdpp verify`; the error is only for invalid options (unknown resolver, unusable TSA roots). |
-| `func LookupKey(domain, selector, resolver string) (Answer, error)` | DNS-over-HTTPS TXT lookup at `DNSName` with DNSSEC state (`secure`, `insecure` for a proven unsigned delegation, or `indeterminate`). |
-| `func FetchHTTPSKey(domain, selector string) ([]byte, error)` | The 32-byte key served at `HTTPSKeyURL` (pinned public IP, no redirects, `text/plain`, size-bounded). |
-| `func IsVerified(report *Report) bool` | True when every record (at least one) is `Verified (DNSSEC)` or `Verified (DNS + HTTPS)`. |
-| `func StrictVerify(publicKey, signature, msg []byte) bool` | SDPP's strict Ed25519 check (canonical, non-small-order A and R; S < L) of a raw message. |
+| `func VerifyOffline(data, sidecar []byte, filename string) ([]OfflineResult, error)` | Checks the digest and the ML-DSA signature of every record with the enclosed key, without network access; says nothing about domain authorization. An unsigned file gives an empty list; malformed framing (sidecar or embedded block) is an `ErrFormat` error. |
+| `func Verify(data []byte, opts *VerifyOptions) (*Report, error)` | The draft's full verification procedure. The error is only for invalid options (unknown resolver or algorithm, unusable TSA roots); every verification outcome is a status. |
+| `func LookupKey(domain, selector, resolver string) (Answer, error)` | The DNS-over-HTTPS TXT lookup at `DNSName(domain, selector)` with its DNSSEC state: `secure`, `insecure` (only for a proven unsigned delegation) or `indeterminate`. `""` means `cloudflare`. |
+| `func FetchHTTPSKey(domain, selector string) ([]byte, error)` | GETs `HTTPSKeyURL` and returns the body, the key-record line: HTTPS only, no credentials, query or referrer, HTTP 200 `text/plain` of at most 256 octets, following at most one redirect and only one that `RedirectAllowed` accepts. |
+| `func RedirectAllowed(domain, selector string, status int, location string) bool` | True only for status 301, 302, 307 or 308 to `https://<alternate>/.well-known/sdpp/<selector>.txt` on the default port (absent or `:443`), without userinfo, query or fragment, where the alternate is `www.<domain>`, or `<domain>` without its leading `www.` label when the rest still has at least two labels. A relative `Location` is resolved against the request URL first. |
+| `func IsVerified(report *Report) bool` | True when the report has at least one record and every record is `Verified (DNSSEC)` or `Verified (DNS + HTTPS)`. |
 
-`Report{Binding string; Records []Result; KeyLookups, HTTPSLookups int}`;
-`Result{Status, Reason, Domain, Selector string; Time *int64; TimeEvidence *TimeEvidence}`;
-`TimeEvidence{Status string; Tokens int; TrustedTime *int64; Authority string}` (status `absent`,
-`not checked`, `untrusted` or `trusted`); `Answer{TXT []string; State string}`;
-`OfflineResult{Domain, Selector string; Time *int64; Valid bool; Reason string}`.
+`Report{Binding string; Records []Result; KeyLookups, HTTPSLookups int}`: `Binding` is `detached` when a sidecar is
+given or `DetectFormat` finds no supported format, and otherwise the detected format, also when the file is unsigned,
+its block is malformed, or it is a signed file outside the profile. `KeyLookups` counts the DNS owner names looked up
+(deduplicated, at most 16 per file) and `HTTPSLookups` the publisher HTTPS fetches (at most one per owner name).
+
+`Result{Status, Reason, Domain, Selector, Algorithm string; Time *int64; TimeEvidence *TimeEvidence}`: `Time` is the
+publisher's `t`; `Algorithm` is `""` and `Time` nil when the record could not be parsed. A file-level failure is one
+`Result` with empty fields: `Invalid` for a malformed sidecar, container or block, `Unable to verify` for a signed
+file outside its profile. An unsigned file gives one `Unsigned` result with the reason `No embedded signature found`
+for a supported format, or `No detached signature supplied` otherwise.
+
+`TimeEvidence{Status string; Tokens int; TrustedTime *int64; Authority string; RenewedTime *int64; RenewedAuthority string; RenewBefore *int64; Warnings []string}`:
+`Status` is `absent`, `not checked` (nil `TSARoots`), `untrusted` or `trusted` (at least one direct token passes);
+`Tokens` counts the `tst` fields; `TrustedTime` is the earliest passing direct token and `RenewedTime` the latest
+passing renewal; `RenewBefore` is the earliest certificate `notAfter` in the validated path of the latest passing
+token (advisory); `Warnings` lists ignored tokens, such as a renewal earlier than the token it covers. Times are Unix
+seconds; `Authority` and `RenewedAuthority` name the TSA, formatted like asn1crypto's `Name.human_friendly`.
+
+`Answer{TXT []string; State string}`;
+`OfflineResult{Domain, Selector, Algorithm string; Time *int64; Valid bool; Reason string}` (`Valid`: the digest
+matches and the signature verifies with the enclosed key).
+
+Per record, `Verify` follows the draft's order: parse (a future version, an unknown algorithm or a policy refusal is
+`Unable to verify` with no lookup; any other defect is `Invalid`) → SHA-512 digest (`Invalid`, no lookup) → ML-DSA
+signature (`Invalid`, no lookup) → timestamps (they fill `TimeEvidence` and never change the status) → key record:
+
+| DNS | Key record | HTTPS | Result |
+|---|---|---|---|
+| `secure` | matches (`a` equal and `ph` = SHA-512(`p`)) | not contacted | `Verified (DNSSEC)` |
+| `insecure` | matches | the same line, optionally followed by one LF or CRLF (at most 256 octets) | `Verified (DNS + HTTPS)` |
+| `insecure` | matches | different, missing or failed | `Unable to verify` |
+| `secure` | revoked (`ph=` empty; its `a` is not compared) | not contacted | `Revoked` |
+| `insecure` | revoked | identical revoked line | `Revoked` |
+| `insecure` | revoked | anything else | `Unable to verify` (reason contains `revocation not confirmed`) |
+| any | `a` differs or `ph` differs | not contacted | `Unable to verify` |
+| any | none, malformed, or several candidates | not contacted | `Unable to verify` |
+| `indeterminate` or lookup error | any | not contacted | `Unable to verify` |
+
+A candidate is a TXT value that starts with `v=SDPP1` followed by `;` or the end of the value; other values (an
+unrelated TXT record, `v=SDPP10...`) are ignored, and exactly one candidate must remain.
+
+Network behavior:
+
+- DNS: RFC 8484 GET requests to the chosen resolver with the AD and DO bits set (EDNS0, 1232 octets), no redirects,
+  5 s per query and 10 s per lookup, responses up to 65,535 octets. `secure` means the resolver set AD; a CNAME
+  chain in the answer is accepted only with AD set. When the answer is not authenticated but holds a candidate,
+  `insecure` requires proof of an unsigned delegation of the zone that holds the name or of an ancestor zone
+  (walking up at most 8 zone cuts): an authenticated denial of the zone's DS record, or an NSEC3 opt-out record (hash
+  algorithm 1, at most 50 iterations) covering the zone whose RRSIG this package verifies with `miekg/dns` against
+  the parent's authenticated DNSKEY set within its validity period, plus an unauthenticated SOA answer confirming the
+  zone cut. Everything else is `indeterminate`.
+- Publisher HTTPS (only for `insecure` answers): hosts ending in `.localhost`, `.local`, `.internal` or `.home.arpa`,
+  and `home.arpa` itself, are refused; the host is resolved with the system resolver and every address must be
+  public; the request goes only to those addresses on port 443 (no proxy, TLS 1.2 or later with SNI, 3 s per address,
+  8 s in total).
 
 ### 5. RFC 3161 timestamps
 
-`TimestampOptions{Record string; Filename string}` — `Record` is a 1-based number or `sdpp.LastRecord`
-(`""` = `"1"`); a `Filename` ending in `.sdpp` forces sidecar handling.
+Imprints are SHA-512. A direct token covers SHA-512 of the decoded `b`; a renewal covers SHA-512 of the exact decoded
+octets of the preceding `tst`. A renewal passes only when the token it covers passes and its genTime is not earlier;
+an earlier renewal is ignored with a warning.
+
+`TimestampOptions{Record string; Filename string; Renew bool}`: `Record` is a 1-based number or `sdpp.LastRecord`
+(`""` means `"1"`); a `Filename` ending in `.sdpp` forces sidecar handling; `Renew` covers the record's last `tst`
+instead of its signature. Use the same options for `TimestampRequest` and `TimestampAttach`.
 
 | Signature | Description |
 |---|---|
-| `func TimestampRequest(target []byte, opts *TimestampOptions) ([]byte, error)` | DER `TimeStampReq` v1 (SHA-256 of the selected record's 64 signature bytes, 128-bit nonce, `certReq`) for a sidecar or embedded-signature file, after checking that record's signature. |
-| `func FetchTimestamp(url string, request []byte) ([]byte, error)` | POSTs the request to an HTTP(S) TSA (`application/timestamp-query`, no redirects, 30 s, ≤32768-byte reply). |
-| `func TimestampAttach(target, request, response []byte, roots []*x509.Certificate, opts *TimestampOptions) ([]byte, error)` | Checks the response against the request, validates the token, appends `; tst=<token>` and returns the new sidecar or file. |
-| `func VerifyTimestamp(token, signature []byte, roots []*x509.Certificate) (*TimestampProof, error)` | Validates one token for one 64-byte signature (imprint, ESS signing-certificate v1/v2, critical exclusive timeStamping EKU, path valid at genTime, TSA name). |
-| `func LoadTSARoots(pem []byte) ([]*x509.Certificate, error)` | Parses a PEM bundle of TSA roots (error if empty). |
+| `func TimestampRequest(target []byte, opts *TimestampOptions) ([]byte, error)` | A DER `TimeStampReq` v1 (SHA-512 imprint, 128-bit random nonce, `certReq` true) for the selected record of a sidecar or embedded-signature file, after checking its digest (embedded) and signature. An error if the record already has four `tst` fields, or with `Renew` if it has none. |
+| `func FetchTimestamp(url string, request []byte) ([]byte, error)` | POSTs the request with `Content-Type: application/timestamp-query` and `Accept: application/timestamp-reply` to an `http://` or `https://` TSA URL (no redirects, 30 s timeout) and returns the response; a status other than 200 or a response over 131,072 octets is an `ErrEvidence` error. The only signing-side function that uses the network; it sends only the request. |
+| `func TimestampAttach(target, request, response []byte, roots []*x509.Certificate, opts *TimestampOptions) ([]byte, error)` | Checks the response against the request (status, nonce, imprint, policy), validates the token against `roots`, appends `; tst=<token>` to the selected record and returns the new sidecar or file. On any error, including a broken limit or a payload that no longer fits the container, nothing is returned and the input is unchanged. |
+| `func VerifyTimestamp(token, target []byte, roots []*x509.Certificate) (*TimestampProof, error)` | Validates one token whose imprint must be SHA-512 of `target` (the decoded signature for a direct token, the decoded preceding token for a renewal): imprint, ESS signing-certificate v1/v2, critical and exclusive timeStamping EKU, TSA name, a path to `roots` valid at genTime, acceptable algorithms. |
+| `func LoadTSARoots(pem []byte) ([]*x509.Certificate, error)` | Parses the `CERTIFICATE` blocks of a PEM bundle of TSA roots; an error if a certificate does not parse or there is none. |
 
-`TimestampProof{Time int64; Authority string}` — `Authority` is the TSA subject formatted like
-asn1crypto's `Name.human_friendly`.
+`TimestampProof{Time int64; Authority string; NotAfter int64}`: `Time` is genTime in Unix seconds (fraction
+discarded), `Authority` names the TSA, and `NotAfter` is the earliest `notAfter` in the validated path.
+
+Token signatures may use RSA (2048 bits or more, PKCS #1 v1.5 or PSS), ECDSA, or ML-DSA-65/ML-DSA-87 per RFC 9882
+(`signatureAlgorithm` id-ml-dsa-65 or id-ml-dsa-87 with absent parameters; pure ML-DSA with an empty context over the
+DER of the signed attributes). SHA-1 signer digests and signatures, RSA keys under 2048 bits anywhere in the path,
+and MD5 or SHA-1 certificate signatures below the root are refused. `PublicTSARootsPEM` holds only RSA and ECDSA
+roots.
 
 ## Tests
 
 ```sh
-go test ./...                                   # fixtures from ../../fixtures (override: SDPP_FIXTURES)
-SDPP_PYTHON=/path/to/python go test ./...       # + interoperability with python/sdpp (override: SDPP_PYTHON_SRC)
-SDPP_LIVE=1 go test -run Live ./...             # + live check of https://sdpp.net/examples/dispatch.txt
+go vet ./...
+go test ./...                                       # unit tests, every fixture in ../../fixtures, generator check
+go run ./cmd/sdpp-vectors [-root <repository>] [-only <file>[,<file>...]]  # rewrite the fixtures
+SDPP_PYTHON=/path/to/python go test -run Interop .  # interoperability with python/sdpp (SDPP_PYTHON_SRC overrides ../../python)
+SDPP_LIVE=1 go test -run Live .                     # live check of https://sdpp.net/examples/dispatch.txt
 ```
 
-The suite covers the conformance list of `API.md`: the positive and negative vectors, Ed25519
-boundaries, DNS assurance cases, the published timestamp example, all 16 embedded vectors (extract,
-strip, verify, byte-identical re-signing, one-byte tamper), Python interoperability in both directions
-(keys, signatures for every format, timestamp requests/tokens/authorities, NSEC3 opt-out proofs) and the
-live sdpp.net example.
+`go test ./...` needs no Internet access: it uses the verification hooks and local test servers only. It runs the
+conformance list of `API.md`: the test vectors (keys, key files, version envelopes), the negative vectors, the DNS
+assurance and redirect cases, the timestamp example (including the ML-DSA-87 token), and the embedded vectors
+(extract, strip, offline and full verification, byte-identical deterministic re-signing, a one-bit change in `C`,
+the JPEG segmentation errors, and the Office capacity limit with the sidecar fallback). Unit tests cover key formats,
+limits at their exact boundaries, the redirect and HTTPS fetch rules, DoH responses and DNSSEC opt-out proofs
+(DNSSEC algorithms 8, 13 and 15), `SignFolder`, and timestamp chains with RSA and ML-DSA test TSAs. The generator
+writes its expectations by hand from the draft, never by running this verifier; `cmd/sdpp-vectors` checks that the
+four deterministic fixtures (all but the timestamp example) regenerate byte for byte.
+
+The interoperability tests run `testdata/pyref.py` (key files, files signed by each library in every format,
+unsigned and malformed files, timestamp requests and tokens, NSEC3 opt-out proofs) and are skipped unless
+`SDPP_PYTHON` names an interpreter with the dependencies of `python/sdpp` and `python/sdpp/__init__.py` declares
+`__version__ = "0.2.0"`. The live test runs only with `SDPP_LIVE=1`, expects `Verified (DNS + HTTPS)` for
+`sdpp.net` / `pq1`, and is skipped until `https://sdpp.net/examples/dispatch.txt.sdpp` holds a post-quantum record.
 
 ## Notes
 
-- Certificate path building for RFC 3161 tokens uses Go's `crypto/x509` with the token's certificates as
-  intermediates and only the supplied roots as anchors, checked at the token's genTime; pyhanko and Go may
-  differ on unusual certificate profiles.
-- Unicode classification used by the HTML/JS/CSS profile checks follows Python 3.12 (Unicode 15.0).
+- Certificate paths of RFC 3161 tokens, ML-DSA ones included, are built by `crypto/x509` with the token's
+  certificates as intermediates and only the supplied roots as anchors, checked at the token's genTime.
+- The only DNSSEC signature this package checks itself is the RRSIG of an NSEC3 opt-out proof, verified by
+  `miekg/dns` for the zone's DNSSEC algorithm (the tests cover algorithms 8, 13 and 15; 15 is Ed25519, used here
+  only as a DNSSEC algorithm). Everything else relies on the resolver's AD bit.
+- The text-format profile checks classify characters like Python's `str` methods but use Go's `unicode` tables
+  (Unicode 17.0.0 in Go 1.27), so code points newer than the Python interpreter's Unicode version can classify
+  differently.
 
 ## License
 

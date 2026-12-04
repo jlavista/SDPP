@@ -2,10 +2,10 @@ package sdpp
 
 import (
 	"bytes"
-	"crypto/ed25519"
-	"crypto/sha256"
+	"crypto/sha512"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -14,9 +14,9 @@ import (
 	"strings"
 )
 
-// currentRecords mirrors cli._current_records: nil if the payload is missing, unparsable or any
-// record is stale.
-func currentRecords(payload, contentDigest []byte) [][]byte {
+// currentRecords returns the lines of payload when every record parses and covers digest, and nil
+// otherwise: a missing, malformed or stale set is replaced as a whole.
+func currentRecords(payload, digest []byte) [][]byte {
 	if payload == nil {
 		return nil
 	}
@@ -26,13 +26,14 @@ func currentRecords(payload, contentDigest []byte) [][]byte {
 	}
 	for _, l := range lines {
 		r, err := ParseRecord(string(l))
-		if err != nil || !bytes.Equal(r.Digest, contentDigest) {
+		if err != nil || !bytes.Equal(r.Digest, digest) {
 			return nil
 		}
 	}
 	return lines
 }
 
+// hasMine reports whether a line holds the signer's "; d=<domain>; s=<selector>; ".
 func hasMine(lines [][]byte, mine []byte) bool {
 	for _, l := range lines {
 		if bytes.Contains(l, mine) {
@@ -42,13 +43,14 @@ func hasMine(lines [][]byte, mine []byte) bool {
 	return false
 }
 
-func allMine(lines [][]byte, mine []byte) bool {
+// hasOther reports whether a line belongs to another signer.
+func hasOther(lines [][]byte, mine []byte) bool {
 	for _, l := range lines {
 		if !bytes.Contains(l, mine) {
-			return false
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 func joinLines(lines [][]byte) []byte {
@@ -59,33 +61,26 @@ func joinLines(lines [][]byte) []byte {
 	return out
 }
 
+// readOptional reads at most MaxSDPPData+1 octets of path, which may be missing.
 func readOptional(path string) ([]byte, bool, error) {
-	data, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, false, nil
 	}
-	return data, err == nil, err
+	if err != nil {
+		return nil, false, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, MaxSDPPData+1))
+	if err != nil {
+		return nil, false, err
+	}
+	return data, true, nil
 }
 
-// SignFolder signs every file in folder (recursively) that lacks a current signature from
-// domain/selector, like `sdpp sign-folder`, and returns the written paths. Dot-paths and .sdpp files
-// are skipped, stale records are dropped, other domains' current records are kept, supported formats
-// are embedded in place (unless opts.Detached) with a sidecar fallback, and a now-redundant sidecar is
-// removed.
-func SignFolder(folder, domain, selector string, key ed25519.PrivateKey, opts *SignFolderOptions) ([]string, error) {
-	if opts == nil {
-		opts = &SignFolderOptions{}
-	}
-	warn := opts.Warn
-	if warn == nil {
-		warn = func(m string) { fmt.Fprintln(os.Stderr, "warning: "+m) }
-	}
-	if st, err := os.Stat(folder); err != nil || !st.IsDir() {
-		return nil, fmt.Errorf("%s is not a folder", folder)
-	}
-	mine := []byte("; d=" + domain + "; s=" + selector + "; ")
-	now := when(opts.Time)
-
+// folderFiles lists the files under folder in path order (case-insensitive on Windows), skipping
+// every name that starts with "." (files and folders) and .sdpp files.
+func folderFiles(folder string) ([]string, error) {
 	type entry struct {
 		path  string
 		parts []string
@@ -104,13 +99,10 @@ func SignFolder(folder, domain, selector string, key ed25519.PrivateKey, opts *S
 			}
 			return nil
 		}
-		if d.IsDir() {
+		if d.IsDir() || filepath.Ext(path) == ".sdpp" {
 			return nil
 		}
 		if st, err := os.Stat(path); err != nil || !st.Mode().IsRegular() {
-			return nil
-		}
-		if filepath.Ext(path) == ".sdpp" {
 			return nil
 		}
 		rel, err := filepath.Rel(folder, path)
@@ -138,88 +130,123 @@ func SignFolder(folder, domain, selector string, key ed25519.PrivateKey, opts *S
 		}
 		return len(a) < len(b)
 	})
+	paths := make([]string, len(files))
+	for i, f := range files {
+		paths[i] = f.path
+	}
+	return paths, nil
+}
 
+// SignFolder signs every file in folder (recursively) that lacks a current record from
+// domain/selector, like `sdpp sign-folder`, and returns the written paths (signed files and
+// sidecars). Names starting with "." and .sdpp files are skipped.
+//
+// Per file, the sidecar set (the records of <file>.sdpp) and the embedded set each count only when
+// every record parses and covers the current content; otherwise the set is replaced as a whole. A
+// file whose embedded set holds this signer's record is skipped. Unless opts.Detached, a supported
+// file whose block is well formed and inside the profile, and whose sidecar set holds no other
+// signer's record, gets the new record appended to its embedded set, and its sidecar (now only this
+// signer's or stale records) is deleted. Otherwise the file is skipped when its sidecar set holds
+// this signer's record, and else the new detached record is appended to the sidecar set; when
+// embedding was requested, a warning then says why a supported file got a sidecar.
+func SignFolder(folder, domain, selector string, key *PrivateKey, opts *SignFolderOptions) ([]string, error) {
+	if opts == nil {
+		opts = &SignFolderOptions{}
+	}
+	warn := opts.Warn
+	if warn == nil {
+		warn = func(m string) { fmt.Fprintln(os.Stderr, "warning: "+m) }
+	}
+	if st, err := os.Stat(folder); err != nil || !st.IsDir() {
+		return nil, fmt.Errorf("%s is not a folder", folder)
+	}
+	if !key.valid() {
+		return nil, formatErr("Expected an ML-DSA private key")
+	}
+	if _, err := owner(domain, selector); err != nil {
+		return nil, err
+	}
+	embed := !opts.Detached
+	mine := []byte("; d=" + domain + "; s=" + selector + "; ")
+	now := when(opts.Time)
+	files, err := folderFiles(folder)
+	if err != nil {
+		return nil, err
+	}
 	written := []string{}
-	for _, f := range files {
-		path := f.path
+	for _, path := range files {
+		name := filepath.Base(path)
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return written, err
 		}
-		var found *Extracted
-		if !opts.Detached {
-			found, err = extract(data, filepath.Base(path))
-			if err != nil {
-				if !errors.Is(err, ErrFormat) {
-					return written, err
-				}
-				warn(fmt.Sprintf("%s: %s; using a .sdpp sidecar instead", path, err))
-				found = nil
-			}
+		sidecar := path + ".sdpp"
+		existing, exists, err := readOptional(sidecar)
+		if err != nil {
+			return written, err
 		}
-		if found != nil {
-			sum := sha256.Sum256(found.Content)
-			lines := currentRecords(found.Payload, sum[:])
-			if hasMine(lines, mine) {
-				continue
+		whole := sha512.Sum512(data)
+		detached := currentRecords(existing, whole[:])
+		// fallback says why a file that could carry an embedded signature gets a sidecar instead.
+		fallback := ""
+		found, err := extract(data, name)
+		if err != nil {
+			if !errors.Is(err, ErrFormat) {
+				return written, err
 			}
-			line, err := signLine(sum[:], key, domain, selector, now, "", found.Format)
+			found, fallback = nil, err.Error()
+		}
+		var digest []byte
+		var embedded [][]byte
+		if found != nil {
+			digest = sha512Of(found.Content)
+			embedded = currentRecords(found.Payload, digest)
+		}
+		if hasMine(embedded, mine) {
+			continue
+		}
+		if embed && found != nil && hasOther(detached, mine) {
+			found = nil
+			fallback = name + ".sdpp holds other signers' signatures, which embedding would invalidate by changing the file"
+		}
+		if embed && found != nil {
+			line, err := signLine(digest, key, domain, selector, now, "", found.Format, opts.Deterministic)
 			if err != nil {
 				return written, err
 			}
-			payload := append(joinLines(lines), append(line, '\n')...)
-			b := detectBinding(data, filepath.Base(path))
-			signed, err := b.insert(found.Content, payload)
-			var check *Extracted
+			signed, err := rewriteEmbedded(data, name, found, append(joinLines(embedded), append(line, '\n')...))
 			if err == nil {
-				check, err = extract(signed, filepath.Base(path))
-			}
-			if err != nil {
-				if !errors.Is(err, ErrFormat) {
-					return written, err
-				}
-				warn(fmt.Sprintf("%s: %s; using a .sdpp sidecar instead", path, err))
-			} else {
-				if check == nil || !bytes.Equal(check.Content, found.Content) {
-					return written, fmt.Errorf("%s: embedded signature did not round-trip", path)
-				}
 				if err := os.WriteFile(path, signed, 0o666); err != nil {
 					return written, err
 				}
-				sidecar := path + ".sdpp"
-				existing, ok, err := readOptional(sidecar)
-				if err != nil {
-					return written, err
-				}
-				if ok {
-					prior := currentRecords(existing, sum[:])
-					if prior == nil || allMine(prior, mine) {
-						if err := os.Remove(sidecar); err != nil {
-							return written, err
-						}
-					} else {
-						warn(fmt.Sprintf("%s has other domains' signatures; keeping it alongside embedded %s", sidecar, path))
+				if exists {
+					if err := os.Remove(sidecar); err != nil {
+						return written, err
 					}
 				}
 				written = append(written, path)
 				continue
 			}
+			if !errors.Is(err, ErrFormat) {
+				return written, err
+			}
+			fallback = err.Error()
 		}
-		sidecar := path + ".sdpp"
-		sum := sha256.Sum256(data)
-		existing, _, err := readOptional(sidecar)
-		if err != nil {
-			return written, err
-		}
-		lines := currentRecords(existing, sum[:])
-		if hasMine(lines, mine) {
+		if hasMine(detached, mine) {
 			continue
 		}
-		line, err := signLine(sum[:], key, domain, selector, now, "", detachedBinding)
+		if embed && fallback != "" {
+			warn(fmt.Sprintf("%s: %s; signing in %s.sdpp instead", path, fallback, name))
+		}
+		line, err := signLine(whole[:], key, domain, selector, now, "", detachedBinding, opts.Deterministic)
 		if err != nil {
 			return written, err
 		}
-		if err := os.WriteFile(sidecar, append(joinLines(lines), append(line, '\n')...), 0o666); err != nil {
+		out := append(joinLines(detached), append(line, '\n')...)
+		if _, err := splitSidecar(out); err != nil {
+			return written, fmt.Errorf("%s: %w", sidecar, err)
+		}
+		if err := os.WriteFile(sidecar, out, 0o666); err != nil {
 			return written, err
 		}
 		written = append(written, sidecar)

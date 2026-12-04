@@ -2,8 +2,7 @@ package sdpp
 
 import (
 	"bytes"
-	"crypto/ed25519"
-	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/x509"
 	"errors"
 	"fmt"
@@ -15,7 +14,7 @@ import (
 )
 
 // Version is the SDPP library API version (libraries/API.md).
-const Version = "0.1.0"
+const Version = "0.2.0"
 
 // PublicRoots selects PublicTSARootsPEM when passed as VerifyOptions.TSARoots.
 const PublicRoots = "public"
@@ -25,6 +24,9 @@ const LastRecord = "last"
 
 // Statuses lists every verification status string in documented order.
 var Statuses = []string{StatusVerifiedDNSSEC, StatusVerifiedDNSHTTPS, StatusInvalid, StatusRevoked, StatusUnableToVerify, StatusUnsigned}
+
+// DefaultTSAURLs are the tool-default RFC 3161 TSAs, in order of preference. The protocol names no TSA.
+var DefaultTSAURLs = []string{"http://timestamp.digicert.com", "https://timestamp.sectigo.com"}
 
 // SignResult is the outcome of SignFile.
 type SignResult struct {
@@ -42,24 +44,33 @@ type SignResult struct {
 type OfflineResult struct {
 	Domain   string
 	Selector string
+	// Algorithm is the record's a= value, or "" when the record could not be parsed.
+	Algorithm string
 	// Time is nil when the record could not be parsed.
-	Time   *int64
+	Time *int64
+	// Valid reports that the digest matches and the ML-DSA signature verifies with the enclosed key.
 	Valid  bool
 	Reason string
 }
 
 // TimestampProof is the outcome of VerifyTimestamp.
 type TimestampProof struct {
-	Time      int64
+	// Time is the token's genTime in Unix seconds (fraction discarded).
+	Time int64
+	// Authority names the TSA signer certificate subject.
 	Authority string
+	// NotAfter is the earliest certificate notAfter in the validated path, in Unix seconds.
+	NotAfter int64
 }
 
 // SignOptions are the optional arguments of the signing functions.
 type SignOptions struct {
-	// Source is an absolute HTTP(S) URI stored as u=; "" for none.
+	// Source is an absolute HTTP(S) URI of at most 2048 octets stored as u=; "" for none.
 	Source string
 	// Time is the signing time in Unix seconds; nil means now.
 	Time *int64
+	// Deterministic selects FIPS 204 deterministic signing (for test vectors); the default is hedged.
+	Deterministic bool
 	// Filename routes text formats such as .html, .js, .css and .json.
 	Filename string
 	// ExistingSidecar (SignDetached only) keeps its lines and appends the new record.
@@ -74,6 +85,8 @@ type SignFolderOptions struct {
 	Detached bool
 	// Time is the signing time in Unix seconds; nil means now.
 	Time *int64
+	// Deterministic selects FIPS 204 deterministic signing; the default is hedged.
+	Deterministic bool
 	// Warn receives warnings; nil writes "warning: ..." lines to standard error.
 	Warn func(message string)
 }
@@ -88,9 +101,12 @@ type VerifyOptions struct {
 	Resolver string
 	// TSARoots is a PEM bundle, []byte(PublicRoots) for PublicTSARootsPEM, or nil to skip timestamps.
 	TSARoots []byte
-	// LookupTXT replaces the DNS-over-HTTPS lookup (for tests).
+	// Algorithms is the local policy: the accepted algorithm names (nil or empty accepts both). A
+	// refused record is Unable to verify, with a reason containing "policy", and causes no lookup.
+	Algorithms []string
+	// LookupTXT replaces the DNS-over-HTTPS lookup (for tests). name has no trailing dot.
 	LookupTXT func(name string) (Answer, error)
-	// FetchHTTPSKey replaces the publisher HTTPS key fetch (for tests).
+	// FetchHTTPSKey replaces the publisher HTTPS key fetch (for tests); it returns the body.
 	FetchHTTPSKey func(domain, selector string) ([]byte, error)
 }
 
@@ -100,6 +116,8 @@ type TimestampOptions struct {
 	Record string
 	// Filename routes text formats; a name ending in .sdpp forces sidecar handling.
 	Filename string
+	// Renew covers the record's last tst (a renewal) instead of its signature.
+	Renew bool
 }
 
 // Int64 returns a pointer to v, for SignOptions.Time.
@@ -114,9 +132,10 @@ func when(t *int64) int64 {
 
 // --- 2. Signing ---
 
-// SignDetached returns a detached sidecar (record + LF) over SHA-256 of content, appending to
-// opts.ExistingSidecar when given.
-func SignDetached(content []byte, domain, selector string, key ed25519.PrivateKey, opts *SignOptions) ([]byte, error) {
+// SignDetached returns a detached sidecar (record + LF) over SHA-512 of content with binding
+// "detached", appending to opts.ExistingSidecar when given. It is an error if the result would exceed
+// 16 records or 1048576 octets.
+func SignDetached(content []byte, domain, selector string, key *PrivateKey, opts *SignOptions) ([]byte, error) {
 	if opts == nil {
 		opts = &SignOptions{}
 	}
@@ -127,32 +146,30 @@ func SignDetached(content []byte, domain, selector string, key ed25519.PrivateKe
 			return nil, err
 		}
 	}
-	digest := sha256.Sum256(content)
-	line, err := signLine(digest[:], key, domain, selector, when(opts.Time), opts.Source, detachedBinding)
+	digest := sha512.Sum512(content)
+	line, err := signLine(digest[:], key, domain, selector, when(opts.Time), opts.Source, detachedBinding, opts.Deterministic)
 	if err != nil {
 		return nil, err
 	}
-	var out []byte
-	for _, l := range lines {
-		out = append(append(out, l...), '\n')
-	}
-	out = append(append(out, line...), '\n')
+	out := append(joinLines(lines), append(line, '\n')...)
 	if _, err := splitSidecar(out); err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-// SignEmbedded returns data with a new record embedded (appended to any existing embedded payload).
-func SignEmbedded(data []byte, domain, selector string, key ed25519.PrivateKey, opts *SignOptions) ([]byte, error) {
+// SignEmbedded returns a copy of data with a new record embedded (appended to any existing embedded
+// payload). The input is never modified.
+func SignEmbedded(data []byte, domain, selector string, key *PrivateKey, opts *SignOptions) ([]byte, error) {
 	if opts == nil {
 		opts = &SignOptions{}
 	}
-	return signEmbedded(data, key, domain, selector, when(opts.Time), opts.Source, opts.Filename)
+	return signEmbedded(data, key, domain, selector, when(opts.Time), opts.Source, opts.Filename, opts.Deterministic)
 }
 
-// SignFile embeds a signature when possible (default) and otherwise produces a detached sidecar.
-func SignFile(data []byte, domain, selector string, key ed25519.PrivateKey, opts *SignOptions) (*SignResult, error) {
+// SignFile embeds a signature when possible (default) and otherwise produces a detached sidecar:
+// when the file is not a supported format, is outside a profile, or the payload does not fit.
+func SignFile(data []byte, domain, selector string, key *PrivateKey, opts *SignOptions) (*SignResult, error) {
 	o := SignOptions{}
 	if opts != nil {
 		o = *opts
@@ -168,7 +185,7 @@ func SignFile(data []byte, domain, selector string, key ed25519.PrivateKey, opts
 			return nil, err
 		}
 	}
-	sidecar, err := SignDetached(data, domain, selector, key, &SignOptions{Source: o.Source, Time: &t})
+	sidecar, err := SignDetached(data, domain, selector, key, &SignOptions{Source: o.Source, Time: &t, Deterministic: o.Deterministic})
 	if err != nil {
 		return nil, err
 	}
@@ -204,22 +221,33 @@ func StripEmbedded(data []byte, filename string) ([]byte, error) {
 
 // --- 4. Verifying ---
 
+// signedTarget returns the binding, the protected bytes and the SDPP payload (nil when unsigned). The
+// binding is "detached" when a sidecar is given or the file is not a supported format, and otherwise
+// the detected format: also when the file is unsigned or extract fails (a malformed or out-of-profile
+// block), so that a file-level failure reports it.
 func signedTarget(data, sidecar []byte, filename string) (string, []byte, []byte, error) {
 	if sidecar != nil {
 		return detachedBinding, data, sidecar, nil
 	}
 	found, err := extract(data, filename)
 	if err != nil {
-		return detachedBinding, nil, nil, err
+		binding := detachedBinding
+		if b := detectBinding(data, filename); b != nil {
+			binding = b.name
+		}
+		return binding, nil, nil, err
 	}
-	if found != nil && found.Payload != nil {
-		return found.Format, found.Content, found.Payload, nil
+	if found == nil {
+		return detachedBinding, data, nil, nil
 	}
-	return detachedBinding, data, nil, nil
+	if found.Payload == nil {
+		return found.Format, data, nil, nil
+	}
+	return found.Format, found.Content, found.Payload, nil
 }
 
-// VerifyOffline checks digests and strict Ed25519 signatures without network access. It says nothing
-// about domain authorization. An unsigned file yields an empty list.
+// VerifyOffline checks digests and ML-DSA signatures with the enclosed keys, without network access.
+// It says nothing about domain authorization. An unsigned file yields an empty list.
 func VerifyOffline(data, sidecar []byte, filename string) ([]OfflineResult, error) {
 	binding, content, payload, err := signedTarget(data, sidecar, filename)
 	if err != nil {
@@ -233,23 +261,24 @@ func VerifyOffline(data, sidecar []byte, filename string) ([]OfflineResult, erro
 	if err != nil {
 		return nil, err
 	}
-	digest := sha256.Sum256(content)
+	digest := sha512.Sum512(content)
 	for _, line := range lines {
-		r, err := ParseRecord(string(line))
-		if err != nil {
+		r, err := parseRecord(string(line))
+		if r == nil {
 			results = append(results, OfflineResult{Reason: err.Error()})
 			continue
 		}
 		t := r.Time
-		res := OfflineResult{Domain: r.Domain, Selector: r.Selector, Time: &t}
-		msg, merr := message(r.Unsigned, binding)
+		res := OfflineResult{Domain: r.Domain, Selector: r.Selector, Algorithm: r.Algorithm, Time: &t}
 		switch {
+		case err != nil:
+			res.Reason = err.Error()
 		case !bytes.Equal(r.Digest, digest[:]):
 			res.Reason = "Content digest mismatch"
-		case merr != nil || !StrictVerify(r.PublicKey, r.Signature, msg):
+		case !signatureValid(r, binding):
 			res.Reason = "Signature does not match the enclosed key"
 		default:
-			res.Valid, res.Reason = true, "Signature verifies with the enclosed key"
+			res.Valid, res.Reason = true, "Signature verifies with the enclosed "+r.Algorithm+" key"
 		}
 		results = append(results, res)
 	}
@@ -264,6 +293,20 @@ func checkResolver(name string) (string, error) {
 		return "", fmt.Errorf("Unknown resolver '%s'; expected one of %s", name, strings.Join(ResolverNames, ", "))
 	}
 	return name, nil
+}
+
+func checkPolicy(names []string) (map[string]bool, error) {
+	if len(names) == 0 {
+		return nil, nil
+	}
+	allowed := map[string]bool{}
+	for _, n := range names {
+		if lookupAlgorithm(n) == nil {
+			return nil, fmt.Errorf("Unknown algorithm '%s'; expected one of %s", n, strings.Join(Algorithms, ", "))
+		}
+		allowed[n] = true
+	}
+	return allowed, nil
 }
 
 func rootsFrom(pem []byte) ([]*x509.Certificate, error) {
@@ -281,7 +324,8 @@ func checkRoots(roots []*x509.Certificate) error {
 }
 
 // Verify runs the full SDPP verification procedure, like `sdpp verify`. The error is non-nil only
-// for invalid options (unknown resolver, unusable TSA roots); verification failures are statuses.
+// for invalid options (unknown resolver or algorithm, unusable TSA roots); verification failures are
+// statuses.
 func Verify(data []byte, opts *VerifyOptions) (*Report, error) {
 	if opts == nil {
 		opts = &VerifyOptions{}
@@ -290,23 +334,25 @@ func Verify(data []byte, opts *VerifyOptions) (*Report, error) {
 	if err != nil {
 		return nil, err
 	}
-	var validate timestampValidator
+	allowed, err := checkPolicy(opts.Algorithms)
+	if err != nil {
+		return nil, err
+	}
+	v := &verifier{resolve: opts.LookupTXT, confirm: opts.FetchHTTPSKey, allowed: allowed}
 	if opts.TSARoots != nil {
 		roots, err := rootsFrom(opts.TSARoots)
 		if err != nil {
 			return nil, err
 		}
-		validate = func(token, signature []byte) (int64, string, error) {
-			return validateTimestamp(roots, token, signature)
+		v.validate = func(token, target []byte) (*TimestampProof, error) {
+			return validateTimestamp(roots, token, target)
 		}
 	}
-	resolve := resolveFunc(opts.LookupTXT)
-	if resolve == nil {
-		resolve = func(name string) (Answer, error) { return dohLookup(name, resolver) }
+	if v.resolve == nil {
+		v.resolve = func(name string) (Answer, error) { return dohLookup(name, resolver) }
 	}
-	confirm := confirmFunc(opts.FetchHTTPSKey)
-	if confirm == nil {
-		confirm = publisherKey
+	if v.confirm == nil {
+		v.confirm = fetchHTTPSKey
 	}
 	binding, content, payload, err := signedTarget(data, opts.Sidecar, opts.Filename)
 	if err != nil {
@@ -317,10 +363,10 @@ func Verify(data []byte, opts *VerifyOptions) (*Report, error) {
 		if errors.Is(err, ErrUnsupportedProfile) {
 			status = StatusUnableToVerify
 		}
-		return &Report{Binding: detachedBinding, Records: []Result{{Status: status, Reason: err.Error()}}}, nil
+		return &Report{Binding: binding, Records: []Result{{Status: status, Reason: err.Error()}}}, nil
 	}
-	digest := sha256.Sum256(content)
-	return verifyCore(digest[:], payload, resolve, confirm, validate, binding), nil
+	digest := sha512.Sum512(content)
+	return verifyCore(digest[:], payload, binding, v), nil
 }
 
 // LookupKey performs the DNS-over-HTTPS TXT lookup at DNSName(domain, selector) with DNSSEC state.
@@ -336,9 +382,11 @@ func LookupKey(domain, selector, resolver string) (Answer, error) {
 	return dohLookup(name, resolver)
 }
 
-// FetchHTTPSKey returns the 32-byte key served at HTTPSKeyURL (no redirects, size-bounded).
+// FetchHTTPSKey GETs HTTPSKeyURL(domain, selector) and returns the body: HTTPS only, no credentials,
+// query or referrer, at most 256 octets, HTTP 200 and text/plain, following at most one redirect
+// allowed by RedirectAllowed.
 func FetchHTTPSKey(domain, selector string) ([]byte, error) {
-	return publisherKey(domain, selector)
+	return fetchHTTPSKey(domain, selector)
 }
 
 // IsVerified reports whether every record (at least one) is Verified (DNSSEC) or Verified (DNS + HTTPS).
@@ -379,6 +427,7 @@ type tsTarget struct {
 	record   *Record
 	embedded *Extracted
 	binding  *bindingDef
+	covered  []byte // the decoded signature, or with Renew the decoded last tst
 }
 
 func timestampTarget(target []byte, opts *TimestampOptions) (*tsTarget, error) {
@@ -410,30 +459,44 @@ func timestampTarget(target []byte, opts *TimestampOptions) (*tsTarget, error) {
 		return nil, err
 	}
 	if t.embedded != nil {
-		digest := sha256.Sum256(t.embedded.Content)
+		digest := sha512.Sum512(t.embedded.Content)
 		if !bytes.Equal(t.record.Digest, digest[:]) {
 			return nil, errors.New("Selected record digest does not match embedded file content")
 		}
 	}
-	msg, err := message(t.record.Unsigned, bindingName)
-	if err != nil || !StrictVerify(t.record.PublicKey, t.record.Signature, msg) {
+	if !signatureValid(t.record, bindingName) {
 		return nil, errors.New("Selected record has an invalid signature")
+	}
+	if len(t.record.TimestampTokens) >= MaxTimestamps {
+		return nil, errors.New("Selected record already has four timestamps")
+	}
+	t.covered = t.record.Signature
+	if opts.Renew {
+		n := len(t.record.TimestampTokens)
+		if n == 0 {
+			return nil, errors.New("Selected record has no timestamp to renew")
+		}
+		if t.covered, err = decode64(t.record.TimestampTokens[n-1], -1); err != nil {
+			return nil, errors.New("Selected record's last timestamp is not canonical Base64")
+		}
 	}
 	return t, nil
 }
 
-// TimestampRequest returns a DER RFC 3161 TimeStampReq over the selected record's 64 signature bytes
-// (sidecar or embedded-signature file), after checking that record's signature.
+// TimestampRequest returns a DER RFC 3161 TimeStampReq (v1, SHA-512 imprint, 128-bit random nonce,
+// certReq true) for the selected record of a sidecar or embedded-signature file, after checking that
+// record's digest (embedded) and signature. The imprint covers the decoded signature, or with
+// opts.Renew the record's last decoded tst. It is an error if the record already has four tst fields.
 func TimestampRequest(target []byte, opts *TimestampOptions) ([]byte, error) {
 	t, err := timestampTarget(target, opts)
 	if err != nil {
 		return nil, err
 	}
-	return timestampRequestFor(t.record.Signature)
+	return timestampRequestFor(t.covered)
 }
 
 // FetchTimestamp POSTs a TimeStampReq to an HTTP(S) TSA URL (no redirects, 30 s timeout) and returns
-// the TimeStampResp bytes.
+// the TimeStampResp bytes (at most 131072 octets).
 func FetchTimestamp(url string, request []byte) ([]byte, error) {
 	if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://") {
 		return nil, errors.New("Expected an HTTP(S) TSA URL")
@@ -453,43 +516,49 @@ func FetchTimestamp(url string, request []byte) ([]byte, error) {
 	if res.StatusCode != http.StatusOK {
 		return nil, evidenceErr(fmt.Sprintf("TSA returned HTTP %d", res.StatusCode))
 	}
-	body, err := io.ReadAll(io.LimitReader(res.Body, MaxRecord+1))
+	body, err := io.ReadAll(io.LimitReader(res.Body, MaxRecordLine+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(body) > MaxRecord {
-		return nil, evidenceErr("TSA response exceeds 32768 bytes")
+	if len(body) > MaxRecordLine {
+		return nil, evidenceErr("TSA response exceeds 131072 bytes")
 	}
 	return body, nil
 }
 
-// TimestampAttach validates a TSA response against the request and roots, appends "; tst=<token>" to
-// the selected record and returns the new sidecar or embedded-signature file.
+// TimestampAttach checks a TSA response against the request (status, nonce, imprint, policy),
+// validates the token against roots, appends "; tst=<token>" to the selected record and returns the
+// new sidecar or embedded-signature file. Use the same opts as for TimestampRequest. On any error,
+// including a broken limit or a payload that no longer fits the container, nothing is returned and
+// the input is unchanged.
 func TimestampAttach(target, request, response []byte, roots []*x509.Certificate, opts *TimestampOptions) ([]byte, error) {
 	t, err := timestampTarget(target, opts)
 	if err != nil {
 		return nil, err
 	}
-	token, err := responseToken(response, request, t.record.Signature)
+	token, err := responseToken(response, request, t.covered)
 	if err != nil {
 		return nil, err
 	}
 	if err := checkRoots(roots); err != nil {
 		return nil, err
 	}
-	if _, _, err := validateTimestamp(roots, token, t.record.Signature); err != nil {
+	if _, err := validateTimestamp(roots, token, t.covered); err != nil {
 		return nil, err
 	}
 	lines := make([][]byte, len(t.lines))
 	copy(lines, t.lines)
 	lines[t.index] = append(append([]byte(nil), lines[t.index]...), "; tst="+b64(token)...)
-	if len(lines[t.index]) > MaxRecord {
-		return nil, errors.New("Timestamp would exceed the 32768-byte record limit")
+	if len(lines[t.index]) > MaxRecordLine {
+		return nil, formatErr("Timestamp would exceed the 131072-octet record line limit")
 	}
 	if _, err := ParseRecord(string(lines[t.index])); err != nil {
 		return nil, err
 	}
-	payload := append(bytes.Join(lines, []byte("\n")), '\n')
+	payload := joinLines(lines)
+	if _, err := splitSidecar(payload); err != nil {
+		return nil, err
+	}
 	if t.embedded == nil {
 		return payload, nil
 	}
@@ -502,22 +571,22 @@ func TimestampAttach(target, request, response []byte, roots []*x509.Certificate
 		return nil, err
 	}
 	check, err := extract(data, filename)
-	if err != nil || check == nil || !bytes.Equal(check.Content, t.embedded.Content) || !bytes.Equal(check.Payload, payload) {
+	if err != nil {
+		return nil, err
+	}
+	if check == nil || !bytes.Equal(check.Content, t.embedded.Content) || !bytes.Equal(check.Payload, payload) {
 		return nil, errors.New("Timestamped embedded signature did not round-trip")
 	}
 	return data, nil
 }
 
-// VerifyTimestamp validates one RFC 3161 token for one 64-byte SDPP signature against TSA roots.
-func VerifyTimestamp(token, signature []byte, roots []*x509.Certificate) (*TimestampProof, error) {
+// VerifyTimestamp validates one RFC 3161 token whose imprint must be SHA-512 of target (the decoded
+// signature for a direct token, the decoded preceding token for a renewal) against TSA roots.
+func VerifyTimestamp(token, target []byte, roots []*x509.Certificate) (*TimestampProof, error) {
 	if err := checkRoots(roots); err != nil {
 		return nil, err
 	}
-	t, authority, err := validateTimestamp(roots, token, signature)
-	if err != nil {
-		return nil, err
-	}
-	return &TimestampProof{Time: t, Authority: authority}, nil
+	return validateTimestamp(roots, token, target)
 }
 
 // LoadTSARoots parses a PEM bundle of TSA root certificates (error if empty).

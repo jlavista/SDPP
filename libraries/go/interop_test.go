@@ -1,14 +1,18 @@
 package sdpp
 
+// Interoperability with the Python library (libraries/API.md "Conformance" item 6): keys, signed files and timestamp
+// tokens made by one library are read by the other, and both report the same results. The tests run
+// testdata/pyref.py and are skipped unless SDPP_PYTHON names a Python interpreter with the dependencies of
+// python/sdpp and python/sdpp/__init__.py declares __version__ = "0.2.0". SDPP_PYTHON_SRC overrides ../../python.
+
 import (
 	"bytes"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"io"
-	"net/http"
-	"net/netip"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,26 +20,36 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jlavista/SDPP/libraries/go/internal/testtsa"
 	"github.com/miekg/dns"
 )
 
-// pyRef runs testdata/pyref.py with the Python reference implementation. Set SDPP_PYTHON to a Python
-// interpreter that has the reference package's dependencies (cryptography, asn1crypto, pyhanko,
-// dnspython, httpx); SDPP_PYTHON_SRC overrides the default ../../python source folder.
-func pyRef(t *testing.T, req map[string]any) map[string]any {
+// python runs testdata/pyref.py on one JSON request and returns the JSON reply.
+func python(t *testing.T, req any) []byte {
 	t.Helper()
-	python := os.Getenv("SDPP_PYTHON")
-	if python == "" {
+	interpreter := os.Getenv("SDPP_PYTHON")
+	if interpreter == "" {
 		t.Skip("set SDPP_PYTHON to run the Python interoperability tests")
 	}
 	src := os.Getenv("SDPP_PYTHON_SRC")
 	if src == "" {
 		src = filepath.Join("..", "..", "python")
 	}
-	src, _ = filepath.Abs(src)
-	in, _ := json.Marshal(req)
-	cmd := exec.Command(python, filepath.Join("testdata", "pyref.py"))
-	cmd.Env = append(os.Environ(), "PYTHONPATH="+src+string(os.PathListSeparator)+filepath.Join(src, "tests"), "PYTHONIOENCODING=utf-8")
+	src, err := filepath.Abs(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if version, err := os.ReadFile(filepath.Join(src, "sdpp", "__init__.py")); err != nil ||
+		!bytes.Contains(version, []byte(`__version__ = "0.2.0"`)) {
+		t.Skip(`python/sdpp does not declare __version__ = "0.2.0"`)
+	}
+	in, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(interpreter, filepath.Join("testdata", "pyref.py"))
+	cmd.Env = append(os.Environ(), "PYTHONPATH="+src+string(os.PathListSeparator)+filepath.Join(src, "tests"),
+		"PYTHONIOENCODING=utf-8")
 	cmd.Stdin = bytes.NewReader(in)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -43,258 +57,595 @@ func pyRef(t *testing.T, req map[string]any) map[string]any {
 	if err != nil {
 		t.Fatalf("python: %v\n%s", err, stderr.String())
 	}
-	var res map[string]any
-	if err := json.Unmarshal(out, &res); err != nil {
-		t.Fatalf("python output %q: %v", out, err)
-	}
-	if msg, ok := res["error"]; ok {
-		t.Fatalf("python error: %v", msg)
-	}
-	return res
-}
-
-func enc(b []byte) any {
-	if b == nil {
-		return nil
-	}
-	return base64.StdEncoding.EncodeToString(b)
-}
-
-func dec(v any) []byte {
-	s, _ := v.(string)
-	if s == "" {
-		return nil
-	}
-	return unb64(s)
-}
-
-func pyStatuses(res map[string]any) []string {
-	var out []string
-	for _, r := range res["records"].([]any) {
-		out = append(out, r.(map[string]any)["status"].(string))
-	}
 	return out
 }
 
-// --- 6: interoperability with the Python reference ---
-
-func TestInteropKeys(t *testing.T) {
-	e := setup(t)
-	locked, _ := ExportPrivateKey(e.key, []byte("correct horse"))
-	res := pyRef(t, map[string]any{"op": "load_key", "pem": locked, "passphrase": "correct horse"})
-	if res["public"] != hex.EncodeToString(e.public) {
-		t.Fatal("Python could not read the Go-encrypted key", res)
+// pyDecode fails on a Python error reply and otherwise decodes the reply into out (nil discards it).
+func pyDecode(t *testing.T, raw []byte, out any) {
+	t.Helper()
+	var failed struct {
+		Error *string `json:"error"`
 	}
-	plain, _ := ExportPrivateKey(e.key, nil)
-	if res := pyRef(t, map[string]any{"op": "load_key", "pem": plain}); res["public"] != hex.EncodeToString(e.public) {
-		t.Fatal("plain", res)
+	if err := json.Unmarshal(raw, &failed); err != nil {
+		t.Fatalf("python reply %.200q: %v", raw, err)
 	}
-	pyPEM := pyRef(t, map[string]any{"op": "export_key", "seed": e.v.Positive.SeedHex, "passphrase": "pw"})["pem"].(string)
-	k, err := LoadPrivateKey([]byte(pyPEM), []byte("pw"))
-	if err != nil || !bytes.Equal(PublicKey(k), e.public) {
-		t.Fatal("Go could not read the `sdpp keygen` key", err)
+	if failed.Error != nil {
+		t.Fatalf("python: %s", *failed.Error)
+	}
+	if out != nil {
+		if err := json.Unmarshal(raw, out); err != nil {
+			t.Fatalf("python reply: %v", err)
+		}
 	}
 }
 
-func interopInputs(t *testing.T, e *env) []struct {
+// pyRef runs one request; []byte values travel as Base64, as pyref.py expects.
+func pyRef(t *testing.T, req map[string]any, out any) {
+	t.Helper()
+	pyDecode(t, python(t, req), out)
+}
+
+// pyBatch runs independent requests in one Python process and returns the raw replies in order.
+func pyBatch(t *testing.T, reqs []map[string]any) []json.RawMessage {
+	t.Helper()
+	var res struct {
+		Results []json.RawMessage `json:"results"`
+	}
+	pyDecode(t, python(t, map[string]any{"batch": reqs}), &res)
+	if len(res.Results) != len(reqs) {
+		t.Fatalf("python returned %d replies for %d requests", len(res.Results), len(reqs))
+	}
+	return res.Results
+}
+
+func optional(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+// pyVerify is a verify request whose lookupTxt hook answers lines[name] as DNSSEC-secure (missing names: no TXT)
+// and whose fetchHttpsKey hook fails, like secureNet.
+func pyVerify(data, sidecar []byte, filename string, lines map[string]string, tsaRoots string) map[string]any {
+	answers := map[string][]string{}
+	for name, line := range lines {
+		answers[name] = []string{line}
+	}
+	return map[string]any{"op": "verify", "data": data, "sidecar": sidecar, "filename": optional(filename),
+		"dns": answers, "tsa_roots": optional(tsaRoots)}
+}
+
+func goVerify(t *testing.T, data, sidecar []byte, filename string, lines map[string]string, tsaRoots string) *Report {
+	t.Helper()
+	o := VerifyOptions{Sidecar: sidecar, Filename: filename}
+	if tsaRoots != "" {
+		o.TSARoots = []byte(tsaRoots)
+	}
+	report, err := Verify(data, secureNet(t, lines).options(o))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return report
+}
+
+// sameReport fails unless Go and Python report the same binding, lookup counts and per-record results. Reason and
+// warning texts may differ between libraries, so warnings are only counted.
+func sameReport(t *testing.T, name string, goReport, pyReport *Report) {
+	t.Helper()
+	norm := func(r *Report) string {
+		c := *r
+		c.Records = make([]Result, len(r.Records))
+		for i, x := range r.Records {
+			x.Reason = ""
+			if x.TimeEvidence != nil {
+				ev := *x.TimeEvidence
+				ev.Warnings = make([]string, len(ev.Warnings))
+				x.TimeEvidence = &ev
+			}
+			c.Records[i] = x
+		}
+		return jsonText(c)
+	}
+	if norm(goReport) != norm(pyReport) {
+		t.Errorf("%s: the reports differ\nGo:     %s\nPython: %s", name, jsonText(goReport), jsonText(pyReport))
+	}
+}
+
+// interopKeys returns both test-vector keys and the DNS lines that authorize them.
+func interopKeys(t *testing.T) ([]fixtureVector, []*PrivateKey, map[string]string) {
+	t.Helper()
+	v87, k87 := vectorKey(t, "mldsa87-detached")
+	v65, k65 := vectorKey(t, "mldsa65-detached-source")
+	return []fixtureVector{v87, v65}, []*PrivateKey{k87, k65}, map[string]string{v87.DNSOwner: v87.DNSTXT, v65.DNSOwner: v65.DNSTXT}
+}
+
+type interopInput struct {
 	name, filename string
 	data           []byte
-} {
-	inputs := []struct {
-		name, filename string
-		data           []byte
-	}{
-		{"text", "notes.txt", []byte("Interop sample\r\n")},
+}
+
+// interopInputs is a text file plus the unsigned sample of every embedded binding.
+func interopInputs(t *testing.T) []interopInput {
+	t.Helper()
+	inputs := []interopInput{{"text", "notes.txt", []byte("Interop sample\r\n")}}
+	for _, c := range loadEmbedded(t).Cases {
+		if c.ID == c.Binding {
+			inputs = append(inputs, interopInput{c.Binding, c.Filename, mustB64(t, c.UnsignedBase64)})
+		}
 	}
-	for _, c := range e.embedded {
-		inputs = append(inputs, struct {
-			name, filename string
-			data           []byte
-		}{c.Binding, textNames[c.Binding], unb64(c.Unsigned)})
+	if len(inputs) != 1+len(SupportedFormats) {
+		t.Fatalf("%d inputs", len(inputs))
 	}
 	return inputs
 }
 
-func TestInteropGoSignsPythonVerifies(t *testing.T) {
-	e := setup(t)
-	key, _ := GenerateKey()
-	txt, _ := DNSTxtRecord(PublicKey(key))
-	for _, in := range interopInputs(t, e) {
-		t.Run(in.name, func(t *testing.T) {
-			res, err := SignFile(in.data, "interop.example", "go1", key, &SignOptions{Filename: in.filename, Source: "https://interop.example/x"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			py := pyRef(t, map[string]any{"op": "verify", "data": enc(res.File), "sidecar": enc(res.Sidecar), "filename": in.filename, "txt": []string{txt}})
-			if got := strings.Join(pyStatuses(py), ","); got != StatusVerifiedDNSSEC {
-				t.Fatalf("Python verify: %v", py)
-			}
-			if in.name != "text" && (py["binding"] != in.name || res.Mode != "embedded") {
-				t.Fatalf("binding %v mode %s", py["binding"], res.Mode)
-			}
-			// Same inputs, same bytes: the Python reference reproduces the Go signature exactly.
-			seed := key.Seed()
-			r, _ := ParseRecord(strings.Split(string(firstPayload(t, res)), "\n")[0])
-			again := pyRef(t, map[string]any{"op": "sign", "seed": hex.EncodeToString(seed), "data": enc(in.data), "domain": "interop.example",
-				"selector": "go1", "time": r.Time, "filename": in.filename, "source": "https://interop.example/x"})
-			if !bytes.Equal(dec(again["file"]), res.File) || !bytes.Equal(dec(again["sidecar"]), res.Sidecar) {
-				t.Fatal("Python signature bytes differ from Go")
-			}
-		})
+func (in interopInput) binding() string {
+	if in.name == "text" {
+		return detachedBinding
 	}
+	return in.name
 }
 
-func firstPayload(t *testing.T, res *SignResult) []byte {
-	if res.Sidecar != nil {
-		return res.Sidecar
+// payloadOf returns the record lines of a signed result: the sidecar or the embedded payload.
+func payloadOf(t *testing.T, file, sidecar []byte, filename string) []string {
+	t.Helper()
+	payload := sidecar
+	if payload == nil {
+		found, err := ExtractEmbedded(file, filename)
+		if err != nil || found == nil || found.Payload == nil {
+			t.Fatalf("no embedded payload: %v", err)
+		}
+		payload = found.Payload
 	}
-	x, err := ExtractEmbedded(res.File, "")
-	if err != nil || x == nil {
+	lines, err := ParseSidecar(payload)
+	if err != nil {
 		t.Fatal(err)
 	}
-	return x.Payload
+	return lines
 }
 
-func TestInteropPythonSignsGoVerifies(t *testing.T) {
-	e := setup(t)
-	seed := bytes.Repeat([]byte{7}, 32)
-	key, _ := LoadPrivateKey(seed, nil)
-	txt, _ := DNSTxtRecord(PublicKey(key))
-	lookup := func(string) (Answer, error) { return Answer{TXT: []string{txt}, State: "secure"}, nil }
-	for _, in := range interopInputs(t, e) {
-		t.Run(in.name, func(t *testing.T) {
-			py := pyRef(t, map[string]any{"op": "sign", "seed": hex.EncodeToString(seed), "data": enc(in.data), "domain": "interop.example",
-				"selector": "py1", "time": 1795284000, "filename": in.filename})
-			file, sidecar := dec(py["file"]), dec(py["sidecar"])
-			rep, err := Verify(file, &VerifyOptions{Sidecar: sidecar, Filename: in.filename, LookupTXT: lookup, FetchHTTPSKey: noHTTPS(t)})
-			if err != nil || !IsVerified(rep) {
-				t.Fatalf("Go verify: %+v %v", rep, err)
-			}
-			if py["mode"] == "embedded" && rep.Binding != py["format"] {
-				t.Fatal(rep.Binding, py["format"])
-			}
-			mine, err := SignFile(in.data, "interop.example", "py1", key, &SignOptions{Time: Int64(1795284000), Filename: in.filename})
-			if err != nil || !bytes.Equal(mine.File, file) || !bytes.Equal(mine.Sidecar, sidecar) {
-				t.Fatal("Go signature bytes differ from Python", err)
-			}
+func TestInteropKeys(t *testing.T) {
+	vectors, keys, _ := interopKeys(t)
+	for i, v := range vectors {
+		key := keys[i]
+		locked, err := ExportPrivateKey(key, []byte("correct horse"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		plain, err := ExportPrivateKey(key, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := pyBatch(t, []map[string]any{
+			{"op": "load_key", "pem": locked, "passphrase": "correct horse"},
+			{"op": "load_key", "pem": plain},
+			{"op": "export_key", "seed": v.SeedHex, "algorithm": v.Algorithm, "passphrase": "pw"},
+			{"op": "export_key", "seed": v.SeedHex, "algorithm": v.Algorithm},
 		})
+		for _, raw := range res[:2] {
+			var loaded struct {
+				Algorithm string `json:"algorithm"`
+				Public    string `json:"public"`
+			}
+			pyDecode(t, raw, &loaded)
+			if loaded.Algorithm != v.Algorithm || loaded.Public != hex.EncodeToString(key.PublicKey()) {
+				t.Fatalf("%s: Python read the Go-exported key as %s %.32s", v.ID, loaded.Algorithm, loaded.Public)
+			}
+		}
+		for j, pass := range [][]byte{[]byte("pw"), nil} {
+			var exported struct {
+				PEM string `json:"pem"`
+			}
+			pyDecode(t, res[2+j], &exported)
+			got, err := LoadPrivateKey([]byte(exported.PEM), pass)
+			if err != nil || got.Algorithm() != v.Algorithm || !bytes.Equal(got.Seed(), key.Seed()) {
+				t.Fatalf("%s: Go could not read the Python-exported key: %v", v.ID, err)
+			}
+			if pass == nil && exported.PEM != plain {
+				t.Errorf("%s: the seed-only PKCS#8 PEM differs between Go and Python", v.ID)
+			}
+			if pass != nil {
+				if _, err := LoadPrivateKey([]byte(exported.PEM), []byte("wrong")); !errors.Is(err, ErrFormat) {
+					t.Errorf("%s: wrong passphrase: %v", v.ID, err)
+				}
+			}
+		}
 	}
+}
+
+// Go signs every input twice (a hedged record, then a deterministic one with the other key); Python reports
+// exactly what Go reports.
+func TestInteropGoSignsPythonVerifies(t *testing.T) {
+	vectors, keys, lines := interopKeys(t)
+	inputs := interopInputs(t)
+	var reqs []map[string]any
+	var want []*Report
+	for i, in := range inputs {
+		a, b := i%2, 1-i%2
+		res, err := SignFile(in.data, vectors[a].Domain, vectors[a].Selector, keys[a],
+			&SignOptions{Filename: in.filename, Source: "https://example.org/files/" + in.filename, Time: Int64(vectors[a].Time)})
+		if err != nil {
+			t.Fatalf("%s: %v", in.name, err)
+		}
+		file, sidecar := res.File, res.Sidecar
+		o := &SignOptions{Filename: in.filename, Time: Int64(vectors[b].Time + 1), Deterministic: true}
+		if sidecar != nil {
+			o.ExistingSidecar = sidecar
+			sidecar, err = SignDetached(file, vectors[b].Domain, vectors[b].Selector, keys[b], o)
+		} else {
+			file, err = SignEmbedded(file, vectors[b].Domain, vectors[b].Selector, keys[b], o)
+		}
+		if err != nil {
+			t.Fatalf("%s: %v", in.name, err)
+		}
+		report := goVerify(t, file, sidecar, in.filename, lines, "")
+		checkReport(t, report, nil, []string{StatusVerifiedDNSSEC, StatusVerifiedDNSSEC}, "")
+		if report.Binding != in.binding() || report.KeyLookups != 2 {
+			t.Fatalf("%s: binding %s, %d key lookups", in.name, report.Binding, report.KeyLookups)
+		}
+		want = append(want, report)
+		reqs = append(reqs, pyVerify(file, sidecar, in.filename, lines, ""))
+	}
+	for i, raw := range pyBatch(t, reqs) {
+		var got Report
+		pyDecode(t, raw, &got)
+		sameReport(t, inputs[i].name, want[i], &got)
+	}
+}
+
+type pySigned struct {
+	Mode    string  `json:"mode"`
+	Format  *string `json:"format"`
+	File    []byte  `json:"file"`
+	Sidecar []byte  `json:"sidecar"`
+}
+
+// Python signs every input; Go verifies it, lays out its own signature identically, and adds a second record that
+// Python verifies. Python also adds a record to Go's embedded block.
+func TestInteropPythonSignsGoVerifies(t *testing.T) {
+	vectors, keys, lines := interopKeys(t)
+	inputs := interopInputs(t)
+	var reqs []map[string]any
+	for i, in := range inputs {
+		v := vectors[i%2]
+		reqs = append(reqs, map[string]any{"op": "sign", "seed": v.SeedHex, "algorithm": v.Algorithm, "data": in.data,
+			"domain": v.Domain, "selector": v.Selector, "time": v.Time, "filename": in.filename,
+			"source": "https://example.org/files/" + in.filename})
+	}
+	var second []map[string]any
+	var want []*Report
+	var names []string
+	for i, raw := range pyBatch(t, reqs) {
+		in, a, b := inputs[i], i%2, 1-i%2
+		v := vectors[a]
+		var py pySigned
+		pyDecode(t, raw, &py)
+		wantMode := "embedded"
+		if in.name == "text" {
+			wantMode = "detached"
+		}
+		if py.Mode != wantMode || (py.Format == nil) != (wantMode == "detached") || (py.Format != nil && *py.Format != in.name) {
+			t.Fatalf("%s: Python mode %s format %v", in.name, py.Mode, py.Format)
+		}
+		report := goVerify(t, py.File, py.Sidecar, in.filename, lines, "")
+		checkReport(t, report, nil, []string{StatusVerifiedDNSSEC}, "")
+		r := report.Records[0]
+		if report.Binding != in.binding() || r.Domain != v.Domain || r.Selector != v.Selector || r.Algorithm != v.Algorithm ||
+			r.Time == nil || *r.Time != v.Time {
+			t.Fatalf("%s: %s", in.name, jsonText(report))
+		}
+		if wantMode == "embedded" {
+			if c, err := StripEmbedded(py.File, in.filename); err != nil || !bytes.Equal(c, in.data) {
+				t.Fatalf("%s: C differs from the unsigned input: %v", in.name, err)
+			}
+		}
+
+		// Go lays out the same signature identically: same lengths and the same record text up to b=.
+		mine, err := SignFile(in.data, v.Domain, v.Selector, keys[a],
+			&SignOptions{Filename: in.filename, Time: Int64(v.Time), Source: "https://example.org/files/" + in.filename})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pyLines, goLines := payloadOf(t, py.File, py.Sidecar, in.filename), payloadOf(t, mine.File, mine.Sidecar, in.filename)
+		if mine.Mode != py.Mode || len(mine.File) != len(py.File) || len(mine.Sidecar) != len(py.Sidecar) ||
+			len(pyLines) != 1 || len(goLines) != 1 {
+			t.Fatalf("%s: Go and Python layouts differ", in.name)
+		}
+		pr, err := ParseRecord(pyLines[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		gr, err := ParseRecord(goLines[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pr.Unsigned != gr.Unsigned {
+			t.Fatalf("%s: records differ before b=\nGo:     %.120s\nPython: %.120s", in.name, gr.Unsigned, pr.Unsigned)
+		}
+
+		// Go adds a record to Python's block or sidecar; Python adds one to Go's embedded block.
+		o := &SignOptions{Filename: in.filename, Time: Int64(vectors[b].Time + 1)}
+		file, sidecar := py.File, py.Sidecar
+		if sidecar != nil {
+			o.ExistingSidecar = sidecar
+			sidecar, err = SignDetached(file, vectors[b].Domain, vectors[b].Selector, keys[b], o)
+		} else {
+			file, err = SignEmbedded(file, vectors[b].Domain, vectors[b].Selector, keys[b], o)
+		}
+		if err != nil {
+			t.Fatalf("%s: %v", in.name, err)
+		}
+		report = goVerify(t, file, sidecar, in.filename, lines, "")
+		checkReport(t, report, nil, []string{StatusVerifiedDNSSEC, StatusVerifiedDNSSEC}, "")
+		want = append(want, report)
+		names = append(names, in.name)
+		second = append(second, pyVerify(file, sidecar, in.filename, lines, ""))
+		if wantMode == "embedded" {
+			second = append(second, map[string]any{"op": "sign", "seed": vectors[b].SeedHex, "algorithm": vectors[b].Algorithm,
+				"data": mine.File, "domain": vectors[b].Domain, "selector": vectors[b].Selector, "time": vectors[b].Time + 1,
+				"filename": in.filename})
+			want = append(want, nil)
+			names = append(names, in.name)
+		}
+	}
+	for i, raw := range pyBatch(t, second) {
+		if want[i] != nil {
+			var got Report
+			pyDecode(t, raw, &got)
+			sameReport(t, names[i], want[i], &got)
+			continue
+		}
+		var py pySigned
+		pyDecode(t, raw, &py)
+		report := goVerify(t, py.File, py.Sidecar, second[i]["filename"].(string), lines, "")
+		checkReport(t, report, nil, []string{StatusVerifiedDNSSEC, StatusVerifiedDNSSEC}, "")
+		if py.Mode != "embedded" || report.Binding != names[i] {
+			t.Fatalf("%s: Python did not add its record to Go's embedded block: %s %s", names[i], py.Mode, report.Binding)
+		}
+	}
+}
+
+// Unsigned files and malformed JPEG segmentation get the same report from both libraries.
+func TestInteropUnsignedAndMalformed(t *testing.T) {
+	png, _ := embeddedInput(t, "png")
+	inputs := []interopInput{{"sample.png", "sample.png", png}, {"data.bin", "data.bin", []byte{0, 1, 2, 3}}}
+	for _, c := range loadEmbedded(t).Cases {
+		if c.Expect != "" {
+			inputs = append(inputs, interopInput{c.ID, c.Filename, mustB64(t, c.SignedBase64)})
+		}
+	}
+	var reqs []map[string]any
+	for _, in := range inputs {
+		reqs = append(reqs, pyVerify(in.data, nil, in.filename, nil, ""))
+	}
+	for i, raw := range pyBatch(t, reqs) {
+		in := inputs[i]
+		var got Report
+		pyDecode(t, raw, &got)
+		report := goVerify(t, in.data, nil, in.filename, nil, "")
+		sameReport(t, in.name, report, &got)
+		reason := map[string]string{"sample.png": "No embedded signature found", "data.bin": "No detached signature supplied"}[in.name]
+		if reason != "" && (report.Records[0].Reason != reason || got.Records[0].Reason != reason) {
+			t.Errorf("%s: reasons %q (Go) and %q (Python), want %q", in.name, report.Records[0].Reason, got.Records[0].Reason, reason)
+		}
+	}
+}
+
+// pyStamp has a fresh Python test TSA (python/tests/tsa_helper.py) answer Go's request and attaches the token
+// with Go. It returns the new target and the TSA root.
+func pyStamp(t *testing.T, target []byte, opts *TimestampOptions, epoch int64, v2 bool) ([]byte, string) {
+	t.Helper()
+	query, err := TimestampRequest(target, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tsa struct {
+		Root  string `json:"root"`
+		Reply []byte `json:"reply"`
+	}
+	pyRef(t, map[string]any{"op": "tsa", "request": query, "epoch": epoch, "v2": v2}, &tsa)
+	roots, err := LoadTSARoots([]byte(tsa.Root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := TimestampAttach(target, query, tsa.Reply, roots, opts)
+	if err != nil {
+		t.Fatalf("attach: %v", err)
+	}
+	return out, tsa.Root
 }
 
 func TestInteropTimestamps(t *testing.T) {
-	e := setup(t)
-	sig := unb64(e.v.Positive.SignatureBase64)
-	query, err := TimestampRequest(e.sidecar, nil)
+	const genTime, renewTime = 1795284060, 1795285060 // tsa_helper.GEN_TIME and 1000 s later
+	v, _ := vectorKey(t, "mldsa87-detached")
+	v65, key65 := vectorKey(t, "mldsa65-detached-source")
+	lines := map[string]string{v.DNSOwner: v.DNSTXT, v65.DNSOwner: v65.DNSTXT}
+	content, sig := mustHex(t, v.ContentHex), mustB64(t, v.SignatureBase64)
+	sidecar := []byte(v.Record + "\n")
+
+	// Go's TimeStampReq is the one Python builds for the same imprint, apart from the random nonce.
+	query, err := TimestampRequest(sidecar, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res := pyRef(t, map[string]any{"op": "request_check", "request": enc(query), "signature": enc(sig)}); res["same"] != true {
-		t.Fatal("TimeStampReq differs from timestamps.request")
+	var same struct {
+		Same bool `json:"same"`
 	}
-	py := pyRef(t, map[string]any{"op": "verify_timestamp", "token": e.stamp.Token, "signature": enc(sig), "roots": e.stamp.RootPEM})
-	roots, _ := LoadTSARoots([]byte(e.stamp.RootPEM))
-	proof, err := VerifyTimestamp(unb64(e.stamp.Token), sig, roots)
-	if err != nil || proof.Authority != py["authority"] || float64(proof.Time) != py["time"] {
-		t.Fatalf("Go %+v vs Python %v (%v)", proof, py, err)
+	if pyRef(t, map[string]any{"op": "request_check", "request": query, "covered": sig}, &same); !same.Same {
+		t.Fatal("Go's TimeStampReq differs from Python's")
 	}
 
-	var png embeddedCase
-	for _, c := range e.embedded {
-		if c.Binding == "png" {
-			png = c
-		}
-	}
-	signedPNG := unb64(png.Signed)
-	k2, _ := GenerateKey()
-	cosigned, err := SignEmbedded(signedPNG, "example.com", "k2", k2, &SignOptions{Time: Int64(vectorTime)})
+	png := embeddedCase(t, "png")
+	signedPNG := mustB64(t, png.SignedBase64)
+	cosigned, err := SignEmbedded(signedPNG, v65.Domain, v65.Selector, key65,
+		&SignOptions{Time: Int64(v65.Time), Deterministic: true, Filename: png.Filename})
 	if err != nil {
 		t.Fatal(err)
 	}
-	lookup := func(name string) (Answer, error) {
-		if strings.HasSuffix(name, "example.org") {
-			return Answer{TXT: []string{e.v.Positive.DNSTxt}, State: "secure"}, nil
-		}
-		return Answer{State: "secure"}, nil
-	}
-	for i, target := range [][]byte{e.sidecar, signedPNG, cosigned} {
-		opts := &TimestampOptions{Record: LastRecord}
-		query, err := TimestampRequest(target, opts)
-		if err != nil {
-			t.Fatal(err)
-		}
-		tsa := pyRef(t, map[string]any{"op": "tsa", "request": enc(query), "v2": i != 1})
-		rootPEM := tsa["root"].(string)
-		roots, _ := LoadTSARoots([]byte(rootPEM))
-		out, err := TimestampAttach(target, query, dec(tsa["reply"]), roots, opts)
-		if err != nil {
-			t.Fatalf("attach %d: %v", i, err)
-		}
-		var vo VerifyOptions
-		data := out
-		if i == 0 {
-			data, vo.Sidecar = e.content, out
-		}
-		vo.TSARoots, vo.LookupTXT = []byte(rootPEM), lookup
-		rep, err := Verify(data, &vo)
-		if err != nil {
-			t.Fatal(err)
-		}
-		ev := rep.Records[len(rep.Records)-1].TimeEvidence
-		if ev.Status != "trusted" || *ev.TrustedTime != 1795284060 {
-			t.Fatalf("target %d: %+v", i, ev)
-		}
-		if i > 0 {
-			if c, err := StripEmbedded(out, ""); err != nil || !bytes.Equal(c, unb64(png.Unsigned)) {
-				t.Fatal("strip after attach", err)
+	for _, c := range []struct {
+		name     string
+		target   []byte
+		filename string
+		v2       bool
+	}{
+		{"sidecar", sidecar, "", true},
+		{"png", signedPNG, png.Filename, false}, // ESS signing-certificate v1
+		{"png-cosigned", cosigned, png.Filename, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			// A direct token from one Python TSA and a renewal from another, both attached by Go.
+			direct, rootA := pyStamp(t, c.target, &TimestampOptions{Record: LastRecord, Filename: c.filename}, genTime, c.v2)
+			renewed, rootB := pyStamp(t, direct, &TimestampOptions{Record: LastRecord, Filename: c.filename, Renew: true}, renewTime, true)
+			data, side := renewed, []byte(nil)
+			if c.name == "sidecar" {
+				data, side = content, renewed
+			} else if before, err := StripEmbedded(c.target, c.filename); err != nil || !bytes.Equal(before, mustB64(t, png.UnsignedBase64)) {
+				t.Fatalf("C changed: %v", err)
 			}
-		}
-		pv := pyRef(t, map[string]any{"op": "verify", "data": enc(data), "sidecar": enc(vo.Sidecar), "tsa_roots": rootPEM, "txt": []string{e.v.Positive.DNSTxt}})
-		recs := pv["records"].([]any)
-		pev := recs[len(recs)-1].(map[string]any)["evidence"].([]any)
-		if pev[0] != "trusted" || pev[1] != float64(1795284060) || pev[2] != ev.Authority {
-			t.Fatalf("Python evidence %v vs Go %+v", pev, ev)
-		}
-		// A different TSA root does not validate the response.
-		other := pyRef(t, map[string]any{"op": "tsa", "request": enc(query)})
-		if _, err := TimestampAttach(target, query, dec(tsa["reply"]), mustRoots(other["root"].(string)), opts); err == nil {
-			t.Fatal("attached with the wrong root")
-		}
-	}
-	query, _ = TimestampRequest(e.sidecar, nil)
-	tsa := pyRef(t, map[string]any{"op": "tsa", "request": enc(query), "eku_critical": false})
-	if _, err := TimestampAttach(e.sidecar, query, dec(tsa["reply"]), mustRoots(tsa["root"].(string)), nil); err == nil ||
-		err.Error() != "TSA signer must have critical, exclusive timestamp-signing EKU" {
-		t.Fatal(err)
-	}
-	other, _ := TimestampRequest(e.sidecar, nil)
-	if _, err := TimestampAttach(e.sidecar, other, dec(tsa["reply"]), mustRoots(tsa["root"].(string)), nil); err == nil {
-		t.Fatal("attached a response to a different request")
-	}
-	if _, err := TimestampRequest(bytes.Replace(e.sidecar, []byte("t=1795284000"), []byte("t=1795284001"), 1), nil); err == nil ||
-		err.Error() != "Selected record has an invalid signature" {
-		t.Fatal(err)
-	}
-	if _, err := TimestampRequest(e.sidecar, &TimestampOptions{Record: "2"}); err == nil {
-		t.Fatal("record 2")
-	}
-}
+			roots := rootA + rootB
+			report := goVerify(t, data, side, c.filename, lines, roots)
+			ev := report.Records[len(report.Records)-1].TimeEvidence
+			if !IsVerified(report) || ev == nil || ev.Status != "trusted" || ev.Tokens != 2 || ev.TrustedTime == nil ||
+				*ev.TrustedTime != genTime || ev.RenewedTime == nil || *ev.RenewedTime != renewTime ||
+				!strings.Contains(ev.Authority, "SDPP TEST ONLY") || ev.RenewBefore == nil {
+				t.Fatalf("Go evidence %s", jsonText(report))
+			}
+			var got Report
+			pyRef(t, pyVerify(data, side, c.filename, lines, roots), &got)
+			sameReport(t, c.name, report, &got)
 
-func mustRoots(pem string) []*x509.Certificate {
-	r, err := LoadTSARoots([]byte(pem))
+			// verifyTimestamp agrees on the direct token.
+			pl := payloadOf(t, data, side, c.filename)
+			r, err := ParseRecord(pl[len(pl)-1])
+			if err != nil || len(r.TimestampTokens) != 2 {
+				t.Fatal(err)
+			}
+			token := mustB64(t, r.TimestampTokens[0])
+			proof, err := VerifyTimestamp(token, r.Signature, mustRoots(t, rootA))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var pyProof struct {
+				Time      int64  `json:"time"`
+				Authority string `json:"authority"`
+				NotAfter  int64  `json:"not_after"`
+			}
+			pyRef(t, map[string]any{"op": "verify_timestamp", "token": token, "target": r.Signature, "roots": rootA}, &pyProof)
+			if proof.Time != pyProof.Time || proof.Authority != pyProof.Authority || proof.NotAfter != pyProof.NotAfter {
+				t.Fatalf("Go %+v, Python %+v", proof, pyProof)
+			}
+		})
+	}
+
+	// Go refuses a response under another root, a response to another request and a TSA certificate whose
+	// timeStamping EKU is not critical; the input is left unchanged.
+	original := bytes.Clone(sidecar)
+	var good, lax struct {
+		Root  string `json:"root"`
+		Reply []byte `json:"reply"`
+	}
+	res := pyBatch(t, []map[string]any{{"op": "tsa", "request": query}, {"op": "tsa", "request": query, "eku_critical": false}})
+	pyDecode(t, res[0], &good)
+	pyDecode(t, res[1], &lax)
+	if _, err := TimestampAttach(sidecar, query, good.Reply, mustRoots(t, lax.Root), nil); !errors.Is(err, ErrEvidence) {
+		t.Errorf("another root: %v", err)
+	}
+	other, err := TimestampRequest(sidecar, nil)
 	if err != nil {
-		panic(err)
+		t.Fatal(err)
 	}
-	return r
+	if _, err := TimestampAttach(sidecar, other, good.Reply, mustRoots(t, good.Root), nil); err == nil {
+		t.Error("attached a response to another request")
+	}
+	if _, err := TimestampAttach(sidecar, query, lax.Reply, mustRoots(t, lax.Root), nil); err == nil ||
+		err.Error() != "TSA signer must have critical, exclusive timestamp-signing EKU" {
+		t.Errorf("non-critical EKU: %v", err)
+	}
+	if !bytes.Equal(sidecar, original) {
+		t.Error("input modified")
+	}
 }
 
+// Python requests and attaches a token from Go's test TSA; both libraries verify it. Python reports no trusted
+// time for the fixture's ML-DSA-87 token, which Go verifies (libraries/API.md, Conformance item 4).
+func TestInteropGoTSA(t *testing.T) {
+	v, _ := vectorKey(t, "mldsa87-detached")
+	lines := map[string]string{v.DNSOwner: v.DNSTXT}
+	content, sidecar := mustHex(t, v.ContentHex), []byte(v.Record+"\n")
+	tsa, err := testtsa.New(testtsa.Config{
+		Algorithm:    testtsa.RSA,
+		RootName:     pkix.Name{Organization: []string{"SDPP TEST ONLY"}, CommonName: "SDPP TEST ONLY Go interop root"},
+		LeafName:     pkix.Name{Organization: []string{"SDPP TEST ONLY"}, CommonName: "SDPP TEST ONLY Go interop TSA"},
+		NotBefore:    time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		RootNotAfter: time.Date(2036, 1, 1, 0, 0, 0, 0, time.UTC),
+		LeafNotAfter: time.Date(2031, 1, 1, 0, 0, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := string(tsa.RootPEM())
+	var req struct {
+		Request []byte `json:"request"`
+	}
+	pyRef(t, map[string]any{"op": "request", "target": sidecar}, &req)
+	response, err := tsa.Respond(req.Request, time.Unix(1795284060, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var attached struct {
+		Out []byte `json:"out"`
+	}
+	pyRef(t, map[string]any{"op": "attach", "target": sidecar, "request": req.Request, "response": response, "roots": root}, &attached)
+	report := goVerify(t, content, attached.Out, "", lines, root)
+	ev := report.Records[0].TimeEvidence
+	if !IsVerified(report) || ev == nil || ev.Status != "trusted" || ev.TrustedTime == nil || *ev.TrustedTime != 1795284060 ||
+		ev.RenewBefore == nil || *ev.RenewBefore != tsa.Leaf.NotAfter.Unix() {
+		t.Fatalf("Go evidence %s", jsonText(report))
+	}
+
+	var f timestampFixture
+	readFixture(t, "sdpp-timestamp-example-00.json", &f)
+	pqSidecar := []byte(f.PQ.RecordWithToken + "\n")
+	res := pyBatch(t, []map[string]any{
+		pyVerify(content, attached.Out, "", lines, root),
+		pyVerify(content, pqSidecar, "", lines, f.PQ.TSARootPEM),
+	})
+	var got, pq Report
+	pyDecode(t, res[0], &got)
+	sameReport(t, "go-tsa", report, &got)
+	pyDecode(t, res[1], &pq)
+	if !IsVerified(&pq) || pq.Records[0].TimeEvidence == nil || pq.Records[0].TimeEvidence.Status != "untrusted" {
+		t.Fatalf("Python on the ML-DSA token: %s", jsonText(pq))
+	}
+	if goPQ := goVerify(t, content, pqSidecar, "", lines, f.PQ.TSARootPEM); goPQ.Records[0].TimeEvidence.Status != "trusted" {
+		t.Fatalf("Go on the ML-DSA token: %s", jsonText(goPQ))
+	}
+}
+
+func mustRoots(t *testing.T, pem string) []*x509.Certificate {
+	t.Helper()
+	roots, err := LoadTSARoots([]byte(pem))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return roots
+}
+
+// An NSEC3 opt-out proof signed by dnspython (python/tests/wire_fixture.py) is accepted, and rejected when the
+// parent key is not authenticated or the signature is forged.
 func TestInteropOptOutProof(t *testing.T) {
-	for _, alg := range []int{8, 13} {
-		res := pyRef(t, map[string]any{"op": "opt_out", "algorithm": alg})
+	for _, alg := range []uint8{dns.RSASHA256, dns.ECDSAP256SHA256} {
+		var res struct {
+			Denial []byte `json:"denial"`
+			Keys   []byte `json:"keys"`
+		}
+		pyRef(t, map[string]any{"op": "opt_out", "algorithm": alg}, &res)
 		denial, keys := new(dns.Msg), new(dns.Msg)
-		if err := denial.Unpack(dec(res["denial"])); err != nil {
+		if err := denial.Unpack(res.Denial); err != nil {
 			t.Fatal(err)
 		}
-		if err := keys.Unpack(dec(res["keys"])); err != nil {
+		if err := keys.Unpack(res.Keys); err != nil {
 			t.Fatal(err)
 		}
 		if !authenticatedOptOut(denial, "example.org.", "org.", keys) {
@@ -310,146 +661,6 @@ func TestInteropOptOutProof(t *testing.T) {
 		sig.Signature = base64.StdEncoding.EncodeToString(make([]byte, len(raw)))
 		if authenticatedOptOut(denial, "example.org.", "org.", keys) {
 			t.Fatalf("alg %d: forged proof accepted", alg)
-		}
-	}
-}
-
-// --- DNS wire handling (offline) ---
-
-func TestReadResponseAliasChunkedTXTAndEDE(t *testing.T) {
-	e := setup(t)
-	name := e.v.Positive.DNSOwner
-	query := new(dns.Msg)
-	query.SetQuestion(name, dns.TypeTXT)
-	query.Id = 0
-	query.SetEdns0(1232, true)
-	reply := new(dns.Msg)
-	reply.SetReply(query)
-	reply.AuthenticatedData, reply.RecursionAvailable = true, true
-	reply.Extra = nil
-	txt := e.v.Positive.DNSTxt
-	reply.Answer = []dns.RR{
-		&dns.CNAME{Hdr: dns.RR_Header{Name: name, Rrtype: dns.TypeCNAME, Class: dns.ClassINET, Ttl: 60}, Target: "alias.example.org."},
-		&dns.TXT{Hdr: dns.RR_Header{Name: "alias.example.org.", Rrtype: dns.TypeTXT, Class: dns.ClassINET, Ttl: 60}, Txt: []string{txt[:6], txt[6:]}},
-	}
-	wire := func(m *dns.Msg) []byte {
-		b, err := m.Pack()
-		if err != nil {
-			t.Fatal(err)
-		}
-		return b
-	}
-	msg, err := readResponse(query, wire(reply))
-	if err != nil {
-		t.Fatal(err)
-	}
-	a, err := readTXT(name, msg)
-	if err != nil || len(a.TXT) != 1 || a.TXT[0] != txt || a.State != "secure" {
-		t.Fatal(a, err)
-	}
-	wrong := new(dns.Msg)
-	wrong.SetQuestion("wrong.example.org.", dns.TypeTXT)
-	wrong.Id = 0
-	if _, err := readResponse(wrong, wire(reply)); err == nil {
-		t.Fatal("mismatched question accepted")
-	}
-	withEDE := func(code uint16, text string) *dns.Msg {
-		m := reply.Copy()
-		opt := &dns.OPT{Hdr: dns.RR_Header{Name: ".", Rrtype: dns.TypeOPT}}
-		opt.SetUDPSize(1232)
-		opt.Option = append(opt.Option, &dns.EDNS0_EDE{InfoCode: code, ExtraText: text})
-		m.Extra = []dns.RR{opt}
-		return m
-	}
-	for _, code := range []uint16{dns.ExtendedErrorCodeDNSBogus, dns.ExtendedErrorCodeStaleAnswer} {
-		if _, err := readResponse(query, wire(withEDE(code, ""))); err == nil {
-			t.Errorf("EDE %d accepted", code)
-		}
-	}
-	if _, err := readResponse(query, wire(withEDE(dns.ExtendedErrorCodeSynthesized, "Result from negative cache"))); err != nil {
-		t.Error("synthesized EDE rejected", err)
-	}
-}
-
-func TestUnsignedDelegationRequiresZoneCut(t *testing.T) {
-	name := "key1._sdpp.example.org."
-	zone := "example.org."
-	soa := func(owner string) dns.RR {
-		rr, _ := dns.NewRR(owner + " 60 IN SOA ns.example. hostmaster.example. 1 1 1 1 1")
-		return rr
-	}
-	resolver := func(proven, zoneCut bool) dnsQuery {
-		return func(qname string, qtype uint16) (*dns.Msg, error) {
-			m := new(dns.Msg)
-			m.SetQuestion(qname, qtype)
-			m.Response = true
-			switch {
-			case qtype == dns.TypeSOA && qname == name:
-				m.Ns = append(m.Ns, soa(zone))
-			case qtype == dns.TypeDS && qname == zone:
-				m.Ns = append(m.Ns, soa("org."))
-				m.AuthenticatedData = proven
-			case qtype == dns.TypeSOA && qname == zone && zoneCut:
-				m.Answer = append(m.Answer, soa(zone))
-			}
-			return m, nil
-		}
-	}
-	for _, c := range []struct{ proven, cut, want bool }{{true, true, true}, {false, true, false}, {true, false, false}} {
-		if got, err := unsignedDelegation(name, resolver(c.proven, c.cut)); err != nil || got != c.want {
-			t.Errorf("%+v: %v %v", c, got, err)
-		}
-	}
-}
-
-func TestPublicAddressFilter(t *testing.T) {
-	for addr, want := range map[string]bool{"9.9.9.9": true, "127.0.0.1": false, "10.1.2.3": false, "192.168.1.1": false,
-		"169.254.1.1": false, "100.64.0.1": false, "::1": false, "fe80::1": false, "2606:4700::1111": true, "224.0.0.1": false} {
-		if got := publicAddress(netip.MustParseAddr(addr)); got != want {
-			t.Errorf("%s: %v", addr, got)
-		}
-	}
-}
-
-// --- 7: live check ---
-
-func TestLiveSDPPNet(t *testing.T) {
-	if os.Getenv("SDPP_LIVE") != "1" {
-		t.Skip("set SDPP_LIVE=1 to run the live DNS/HTTPS check")
-	}
-	get := func(url string) []byte {
-		c := &http.Client{Timeout: 20 * time.Second}
-		res, err := c.Get(url)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer res.Body.Close()
-		b, _ := io.ReadAll(res.Body)
-		if res.StatusCode != 200 {
-			t.Fatalf("%s: HTTP %d", url, res.StatusCode)
-		}
-		return b
-	}
-	content := get("https://sdpp.net/examples/dispatch.txt")
-	sidecar := get("https://sdpp.net/examples/dispatch.txt.sdpp")
-	rep, err := Verify(content, &VerifyOptions{Sidecar: sidecar})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(rep.Records) != 1 || rep.Records[0].Status != StatusVerifiedDNSHTTPS || rep.Records[0].Domain != "sdpp.net" || rep.Records[0].Selector != "demo1" {
-		t.Fatalf("%+v", rep.Records)
-	}
-	t.Logf("live: %s — %s", rep.Records[0].Status, rep.Records[0].Reason)
-	a, err := LookupKey("sdpp.net", "demo1", "")
-	if err != nil || a.State != "insecure" {
-		t.Fatal(a, err)
-	}
-	if k, err := FetchHTTPSKey("sdpp.net", "demo1"); err != nil || len(k) != 32 {
-		t.Fatal(k, err)
-	}
-	for _, r := range ResolverNames[1:] {
-		if a, err := LookupKey("sdpp.net", "demo1", r); err != nil || a.State != "insecure" {
-			t.Errorf("%s: %+v %v", r, a, err)
 		}
 	}
 }

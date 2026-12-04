@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strings"
 	"time"
 
@@ -411,7 +412,7 @@ func dohLookup(name, resolver string) (Answer, error) {
 	if answer.State != "secure" {
 		hasKey := false
 		for _, v := range answer.TXT {
-			hasKey = hasKey || strings.HasPrefix(v, "v=SDPP1;")
+			hasKey = hasKey || keyCandidate(v)
 		}
 		if hasKey {
 			ok, err := unsignedDelegation(qname, query)
@@ -473,34 +474,88 @@ func publicAddress(ip netip.Addr) bool {
 	return !private && !v6Multicast.Contains(ip) && !inAny(ip, v6Reserved)
 }
 
-func publisherKey(domain, selector string) ([]byte, error) {
-	if _, err := owner(domain, selector); err != nil {
-		return nil, err
+// alternateHost returns the one host a publisher HTTPS redirect may target: www.<domain>, or <domain>
+// without its leading "www." label when the remainder still has at least two labels ("" when none).
+func alternateHost(domain string) string {
+	if rest, ok := strings.CutPrefix(domain, "www."); ok {
+		if strings.Contains(rest, ".") {
+			return rest
+		}
+		return ""
 	}
-	for _, s := range []string{".localhost", ".local", ".internal", ".home.arpa"} {
-		if strings.HasSuffix(domain, s) {
-			return nil, discoveryErr("Publisher key requires a public DNS hostname")
+	return "www." + domain
+}
+
+// RedirectAllowed reports whether a publisher HTTPS key redirect may be followed: status 301, 302, 307
+// or 308 to https://<alternate>/.well-known/sdpp/<selector>.txt on the default port (absent or :443),
+// without userinfo, query or fragment, where the alternate is www.<domain>, or <domain> without its
+// leading "www." label when the remainder still has at least two labels. A relative Location is
+// resolved against the request URL first.
+func RedirectAllowed(domain, selector string, status int, location string) bool {
+	if !redirectStatus(status) {
+		return false
+	}
+	if _, err := owner(domain, selector); err != nil {
+		return false
+	}
+	alt := alternateHost(domain)
+	if alt == "" || strings.ContainsAny(location, "?#\\") {
+		return false
+	}
+	for i := 0; i < len(location); i++ {
+		if location[i] < '!' || location[i] > '~' {
+			return false
 		}
 	}
-	if domain == "home.arpa" {
-		return nil, discoveryErr("Publisher key requires a public DNS hostname")
+	path := "/.well-known/sdpp/" + selector + ".txt"
+	base, err := url.Parse("https://" + domain + path)
+	if err != nil {
+		return false
 	}
-	deadline := time.Now().Add(6 * time.Second)
+	ref, err := url.Parse(location)
+	if err != nil {
+		return false
+	}
+	u := base.ResolveReference(ref)
+	host := strings.ToLower(u.Host)
+	return u.Scheme == "https" && u.User == nil && (host == alt || host == alt+":443") &&
+		u.EscapedPath() == path && u.RawQuery == "" && !u.ForceQuery && u.Fragment == ""
+}
+
+func publicHost(host string) error {
+	for _, s := range []string{".localhost", ".local", ".internal", ".home.arpa"} {
+		if strings.HasSuffix(host, s) {
+			return discoveryErr("Publisher key requires a public DNS hostname")
+		}
+	}
+	if host == "home.arpa" {
+		return discoveryErr("Publisher key requires a public DNS hostname")
+	}
+	return nil
+}
+
+// publisherGet performs one GET of https://<host><path> from a public address of host, without
+// following redirects. For a 301, 302, 307 or 308 response it returns the status and Location;
+// otherwise it requires HTTP 200 text/plain of at most MaxHTTPSKeyFile octets and returns the body.
+func publisherGet(host, path string, deadline time.Time) (int, string, []byte, error) {
+	if err := publicHost(host); err != nil {
+		return 0, "", nil, err
+	}
 	wrap := func(err error) error {
 		return discoveryErr("Publisher HTTPS key unavailable or invalid: " + err.Error())
 	}
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
-	addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip", domain+".")
+	addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host+".")
 	if err != nil {
-		return nil, wrap(err)
+		return 0, "", nil, wrap(err)
 	}
 	if len(addrs) == 0 {
-		return nil, discoveryErr("Publisher HTTPS destination is not public")
+		return 0, "", nil, discoveryErr("Publisher HTTPS destination is not public")
 	}
 	for _, a := range addrs {
 		if !publicAddress(a) {
-			return nil, discoveryErr("Publisher HTTPS destination is not public")
+			return 0, "", nil, discoveryErr("Publisher HTTPS destination is not public")
 		}
 	}
 	var unique []netip.Addr
@@ -514,7 +569,7 @@ func publisherKey(domain, selector string) ([]byte, error) {
 	for i, ip := range unique {
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
-			return nil, discoveryErr("Publisher HTTPS deadline exceeded")
+			return 0, "", nil, discoveryErr("Publisher HTTPS deadline exceeded")
 		}
 		if remaining > 3*time.Second {
 			remaining = 3 * time.Second
@@ -530,14 +585,14 @@ func publisherKey(domain, selector string) ([]byte, error) {
 				}
 				return c, err
 			},
-			TLSClientConfig:    &tls.Config{ServerName: domain, MinVersion: tls.VersionTLS12},
+			TLSClientConfig:    &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12},
 			DisableCompression: true,
 			DisableKeepAlives:  true,
 		}
 		client := &http.Client{Transport: transport, CheckRedirect: noRedirect, Timeout: remaining}
-		req, err := http.NewRequest("GET", "https://"+domain+"/.well-known/sdpp/"+selector+".txt", nil)
+		req, err := http.NewRequest("GET", "https://"+host+path, nil)
 		if err != nil {
-			return nil, wrap(err)
+			return 0, "", nil, wrap(err)
 		}
 		req.Header.Set("Accept", "text/plain")
 		req.Header.Set("Accept-Encoding", "identity")
@@ -546,17 +601,61 @@ func publisherKey(domain, selector string) ([]byte, error) {
 			if dialFailed && i < len(unique)-1 {
 				continue
 			}
-			return nil, wrap(err)
+			return 0, "", nil, wrap(err)
 		}
-		body, err := responseBytes(res, "text/plain", 46, deadline)
+		if redirectStatus(res.StatusCode) {
+			res.Body.Close()
+			return res.StatusCode, res.Header.Get("Location"), nil, nil
+		}
+		body, err := responseBytes(res, "text/plain", MaxHTTPSKeyFile, deadline)
 		res.Body.Close()
 		if err != nil {
 			if errors.Is(err, ErrDiscovery) {
-				return nil, err
+				return 0, "", nil, err
 			}
-			return nil, wrap(err)
+			return 0, "", nil, wrap(err)
 		}
-		return keyFromHTTPS(body)
+		return res.StatusCode, "", body, nil
 	}
-	return nil, discoveryErr("Publisher HTTPS could not connect")
+	return 0, "", nil, discoveryErr("Publisher HTTPS could not connect")
+}
+
+func redirectStatus(status int) bool {
+	switch status {
+	case 301, 302, 307, 308:
+		return true
+	}
+	return false
+}
+
+// getPublisher is the single-request primitive used by fetchHTTPSKey; tests replace it to exercise
+// the redirect rules offline.
+var getPublisher = publisherGet
+
+// fetchHTTPSKey GETs https://<domain>/.well-known/sdpp/<selector>.txt, follows at most one redirect
+// allowed by RedirectAllowed, and returns the body.
+func fetchHTTPSKey(domain, selector string) ([]byte, error) {
+	if _, err := owner(domain, selector); err != nil {
+		return nil, err
+	}
+	deadline := time.Now().Add(8 * time.Second)
+	path := "/.well-known/sdpp/" + selector + ".txt"
+	status, location, body, err := getPublisher(domain, path, deadline)
+	if err != nil {
+		return nil, err
+	}
+	if !redirectStatus(status) {
+		return body, nil
+	}
+	if !RedirectAllowed(domain, selector, status, location) {
+		return nil, discoveryErr(fmt.Sprintf("Publisher HTTPS redirect (HTTP %d) is not allowed", status))
+	}
+	status, _, body, err = getPublisher(alternateHost(domain), path, deadline)
+	if err != nil {
+		return nil, err
+	}
+	if redirectStatus(status) {
+		return nil, discoveryErr("Publisher HTTPS redirected more than once")
+	}
+	return body, nil
 }

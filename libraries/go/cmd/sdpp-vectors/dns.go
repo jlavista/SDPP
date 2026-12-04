@@ -1,0 +1,209 @@
+package main
+
+import "encoding/hex"
+
+const (
+	stateSecure        = "secure"
+	stateInsecure      = "insecure"
+	stateIndeterminate = "indeterminate"
+	stateError         = "error"
+)
+
+type dnsFile struct {
+	Protocol      string         `json:"protocol"`
+	Description   string         `json:"description"`
+	Caveat        string         `json:"caveat"`
+	Vector        string         `json:"vector"`
+	DNSOwner      string         `json:"dns_owner"`
+	Cases         []dnsCase      `json:"cases"`
+	RedirectCases []redirectCase `json:"redirect_cases"`
+}
+
+type dnsCase struct {
+	ID                   string   `json:"id"`
+	Description          string   `json:"description"`
+	DNSState             string   `json:"dns_state"`
+	DNSTXT               []string `json:"dns_txt"`
+	HTTPSBody            *string  `json:"https_body"`
+	ContentHex           string   `json:"content_hex,omitempty"`
+	Expect               string   `json:"expect"`
+	ExpectReasonContains string   `json:"expect_reason_contains,omitempty"`
+	ExpectKeyLookups     int      `json:"expect_key_lookups"`
+	ExpectHTTPSLookups   int      `json:"expect_https_lookups"`
+}
+
+type redirectCase struct {
+	Domain   string `json:"domain"`
+	Selector string `json:"selector"`
+	Status   int    `json:"status"`
+	Location string `json:"location"`
+	Expect   string `json:"expect"`
+}
+
+const notConfirmed = "revocation not confirmed"
+
+func buildDNSCases() *dnsFile {
+	k87 := key87()
+	line := k87.dnsLine()
+	fp := k87.fingerprint()
+	revoked87 := "v=SDPP1; a=mldsa87; ph="
+	revoked65 := "v=SDPP1; a=mldsa65; ph="
+	otherKey := "v=SDPP1; a=mldsa87; ph=" + newMLKey("mldsa87", seedFrom(0x40)).fingerprint()
+	otherAlg := "v=SDPP1; a=mldsa65; ph=" + fp
+	none := []string{}
+	var cases []dnsCase
+	add := func(id, description, state string, txt []string, https *string, expect string, keyLookups, httpsLookups int) *dnsCase {
+		cases = append(cases, dnsCase{ID: id, Description: description, DNSState: state, DNSTXT: txt, HTTPSBody: https,
+			Expect: expect, ExpectKeyLookups: keyLookups, ExpectHTTPSLookups: httpsLookups})
+		return &cases[len(cases)-1]
+	}
+	body := strPtr
+
+	// Matching key record.
+	add("secure-match", "DNSSEC-secure matching key record: Verified (DNSSEC); HTTPS is not contacted.",
+		stateSecure, []string{line}, nil, statusDNSSEC, 1, 0)
+	add("secure-match-https-differs", "DNSSEC-secure matching key record; the HTTPS body (never fetched) is a "+
+		"revoked line.",
+		stateSecure, []string{line}, body(revoked87+"\n"), statusDNSSEC, 1, 0)
+	add("insecure-https-lf", "Proven-insecure matching key record and the identical HTTPS line with LF.",
+		stateInsecure, []string{line}, body(line+"\n"), statusHTTPS, 1, 1)
+	add("insecure-https-crlf", "Proven-insecure matching key record and the identical HTTPS line with CRLF.",
+		stateInsecure, []string{line}, body(line+"\r\n"), statusHTTPS, 1, 1)
+	add("insecure-https-no-line-end", "Proven-insecure matching key record and the identical HTTPS line without "+
+		"a line end.",
+		stateInsecure, []string{line}, body(line), statusHTTPS, 1, 1)
+	add("insecure-https-different-line", "Proven-insecure matching key record; HTTPS serves another key's line.",
+		stateInsecure, []string{line}, body(otherKey+"\n"), statusUnable, 1, 1)
+	add("insecure-https-two-lf", "Proven-insecure matching key record; the HTTPS line ends in two LFs.",
+		stateInsecure, []string{line}, body(line+"\n\n"), statusUnable, 1, 1)
+	add("insecure-https-cr-only", "Proven-insecure matching key record; the HTTPS line ends in a lone CR.",
+		stateInsecure, []string{line}, body(line+"\r"), statusUnable, 1, 1)
+	add("insecure-https-trailing-space", "Proven-insecure matching key record; the HTTPS line has a trailing space.",
+		stateInsecure, []string{line}, body(line+" \n"), statusUnable, 1, 1)
+	add("insecure-https-bom", "Proven-insecure matching key record; the HTTPS body starts with a UTF-8 BOM.",
+		stateInsecure, []string{line}, body("\ufeff"+line+"\n"), statusUnable, 1, 1)
+	add("insecure-https-unavailable", "Proven-insecure matching key record; the HTTPS fetch fails.",
+		stateInsecure, []string{line}, nil, statusUnable, 1, 1)
+
+	// Key record that does not match.
+	add("secure-ph-mismatch", "DNSSEC-secure key record with the fingerprint of another key.",
+		stateSecure, []string{otherKey}, nil, statusUnable, 1, 0)
+	add("secure-a-mismatch", "DNSSEC-secure key record with the right fingerprint but a=mldsa65.",
+		stateSecure, []string{otherAlg}, nil, statusUnable, 1, 0)
+	add("insecure-ph-mismatch", "Proven-insecure key record with another key's fingerprint, served identically "+
+		"over HTTPS: HTTPS is not contacted.",
+		stateInsecure, []string{otherKey}, body(otherKey+"\n"), statusUnable, 1, 0)
+	add("insecure-a-mismatch", "Proven-insecure key record with a=mldsa65, served identically over HTTPS: HTTPS "+
+		"is not contacted.",
+		stateInsecure, []string{otherAlg}, body(otherAlg+"\n"), statusUnable, 1, 0)
+
+	// DNS failures.
+	add("indeterminate", "The DNSSEC state is not established: no HTTPS fallback.",
+		stateIndeterminate, []string{line}, body(line+"\n"), statusUnable, 1, 0)
+	add("resolver-error", "The lookup fails: no HTTPS fallback.",
+		stateError, none, body(line+"\n"), statusUnable, 1, 0)
+
+	// Revocation.
+	add("secure-revoked", "DNSSEC-secure revoked key record (empty ph=).",
+		stateSecure, []string{revoked87}, nil, statusRevoked, 1, 0)
+	add("secure-revoked-other-algorithm", "DNSSEC-secure revoked key record naming mldsa65: the a value of a "+
+		"revoked record is not compared.",
+		stateSecure, []string{revoked65}, nil, statusRevoked, 1, 0)
+	add("insecure-revoked-confirmed", "Proven-insecure revoked key record and the identical revoked HTTPS line.",
+		stateInsecure, []string{revoked87}, body(revoked87+"\n"), statusRevoked, 1, 1)
+	add("insecure-revoked-other-algorithm-confirmed", "Proven-insecure revoked key record naming mldsa65 and the "+
+		"identical HTTPS line.",
+		stateInsecure, []string{revoked65}, body(revoked65+"\n"), statusRevoked, 1, 1)
+	add("insecure-revoked-https-valid", "Proven-insecure revoked key record; HTTPS still serves the valid line.",
+		stateInsecure, []string{revoked87}, body(line+"\n"), statusUnable, 1, 1).ExpectReasonContains = notConfirmed
+	add("insecure-revoked-https-unavailable", "Proven-insecure revoked key record; the HTTPS fetch fails.",
+		stateInsecure, []string{revoked87}, nil, statusUnable, 1, 1).ExpectReasonContains = notConfirmed
+	add("insecure-revoked-https-other-algorithm", "Proven-insecure revoked key record; HTTPS serves a revoked "+
+		"line with another a value, which is not byte-identical.",
+		stateInsecure, []string{revoked87}, body(revoked65+"\n"), statusUnable, 1, 1).ExpectReasonContains = notConfirmed
+	add("indeterminate-revoked", "A revoked key record with an indeterminate DNSSEC state does not establish "+
+		"revocation.",
+		stateIndeterminate, []string{revoked87}, body(revoked87+"\n"), statusUnable, 1, 0)
+
+	// Missing, malformed and ambiguous key records.
+	add("secure-no-txt", "No TXT record at the owner name.", stateSecure, none, nil, statusUnable, 1, 0)
+	add("insecure-no-txt", "No TXT record on a proven-insecure delegation: an HTTPS line alone does not "+
+		"authorize a key.",
+		stateInsecure, none, body(line+"\n"), statusUnable, 1, 0)
+	add("malformed-ph-truncated", "A key record whose ph is truncated to 84 characters.",
+		stateSecure, []string{line[:len(line)-4]}, nil, statusUnable, 1, 0)
+	add("malformed-ph-nonzero-pad-bits", "A key record whose ph has a nonzero unused bit (noncanonical Base64).",
+		stateSecure, []string{"v=SDPP1; a=mldsa87; ph=" + setPadBit(fp, len(fp)-3, b64Std)}, nil, statusUnable, 1, 0)
+	add("malformed-trailing-space", "The key record followed by a space.",
+		stateSecure, []string{line + " "}, nil, statusUnable, 1, 0)
+	add("malformed-extra-tag", "The key record followed by an extra tag.",
+		stateSecure, []string{line + "; x=1"}, nil, statusUnable, 1, 0)
+	add("malformed-bare-version", "The only candidate is v=SDPP1 alone.",
+		stateSecure, []string{"v=SDPP1"}, nil, statusUnable, 1, 0)
+	add("two-identical-candidates", "Two TXT records with the same key record line are ambiguous.",
+		stateSecure, []string{line, line}, nil, statusUnable, 1, 0)
+	add("two-candidates-one-malformed", "The key record and a malformed candidate v=SDPP1;junk are ambiguous.",
+		stateSecure, []string{line, "v=SDPP1;junk"}, nil, statusUnable, 1, 0)
+	add("uppercase-tag-not-candidate", "A V=SDPP1 record is not a candidate, so no key record exists.",
+		stateSecure, []string{"V=SDPP1; a=mldsa87; ph=" + fp}, nil, statusUnable, 1, 0)
+	add("sdpp10-not-candidate", "A v=SDPP10 record is not a candidate; the key record next to it verifies.",
+		stateSecure, []string{"v=SDPP10; a=mldsa87; ph=" + fp, line}, nil, statusDNSSEC, 1, 0)
+	add("unrelated-txt-ignored", "An unrelated TXT record next to the key record is ignored.",
+		stateSecure, []string{"google-site-verification=sdpp-test", line}, nil, statusDNSSEC, 1, 0)
+
+	// The content check comes before any lookup.
+	add("digest-mismatch", "The vector record over modified content: Invalid, without a lookup.",
+		stateSecure, []string{line}, nil, statusInvalid, 0, 0).ContentHex = hex.EncodeToString([]byte("Hello, SDPP?\n"))
+
+	return &dnsFile{
+		Protocol: protocol,
+		Description: "Key-record and publisher HTTPS outcomes for the mldsa87-detached vector of " +
+			"sdpp-test-vectors-00.json: verify its record (or content_hex) with lookupTxt answering dns_state and " +
+			"dns_txt at dns_owner (state error makes it fail) and fetchHttpsKey returning https_body (failing when " +
+			"null). redirect_cases test redirectAllowed. Generated by libraries/go/cmd/sdpp-vectors.",
+		Caveat:        caveat,
+		Vector:        "mldsa87-detached",
+		DNSOwner:      "key1._sdpp.example.org",
+		Cases:         cases,
+		RedirectCases: buildRedirectCases(),
+	}
+}
+
+func buildRedirectCases() []redirectCase {
+	const www = "https://www.example.org/.well-known/sdpp/key1.txt"
+	follow, reject := "follow", "reject"
+	c := func(domain string, status int, location, expect string) redirectCase {
+		return redirectCase{Domain: domain, Selector: "key1", Status: status, Location: location, Expect: expect}
+	}
+	return []redirectCase{
+		c("example.org", 301, www, follow),
+		c("example.org", 302, www, follow),
+		c("example.org", 307, www, follow),
+		c("example.org", 308, www, follow),
+		c("example.org", 303, www, reject),
+		c("example.org", 300, www, reject),
+		c("example.org", 301, "https://www.example.org:443/.well-known/sdpp/key1.txt", follow),
+		c("example.org", 301, "//www.example.org/.well-known/sdpp/key1.txt", follow),
+		c("www.example.org", 301, "https://example.org/.well-known/sdpp/key1.txt", follow),
+		c("www.example.org", 301, "https://www.www.example.org/.well-known/sdpp/key1.txt", reject),
+		c("www.org", 301, "https://org/.well-known/sdpp/key1.txt", reject),
+		c("example.org", 301, "https://example.org/.well-known/sdpp/key1.txt", reject),
+		c("example.org", 301, "/.well-known/sdpp/key1.txt", reject),
+		c("example.org", 301, "https://example.net/.well-known/sdpp/key1.txt", reject),
+		c("example.org", 301, "https://www.example.org.evil.example/.well-known/sdpp/key1.txt", reject),
+		c("example.org", 301, "http://www.example.org/.well-known/sdpp/key1.txt", reject),
+		c("example.org", 301, "https://www.example.org:8443/.well-known/sdpp/key1.txt", reject),
+		c("example.org", 301, "https://www.example.org/.well-known/sdpp/key1.txt?x=1", reject),
+		c("example.org", 301, "https://www.example.org/.well-known/sdpp/key1.txt#x", reject),
+		c("example.org", 301, "https://user@www.example.org/.well-known/sdpp/key1.txt", reject),
+		c("example.org", 301, "https://www.example.org/.well-known/sdpp/key2.txt", reject),
+		c("example.org", 301, "https://www.example.org/", reject),
+		// Scheme and host compare case-insensitively (RFC 3986 Sections 3.1 and 3.2.2); the path does not.
+		c("example.org", 301, "HTTPS://WWW.Example.ORG/.well-known/sdpp/key1.txt", follow),
+		c("example.org", 301, "https://www.example.org/.WELL-KNOWN/sdpp/key1.txt", reject),
+		// A Location is an ASCII URI-reference: no Unicode case folding (U+212A KELVIN SIGN lowercases to "k") and no
+		// backslash-as-slash parsing.
+		c("kiwi.example", 301, "https://www.\u212aiwi.example/.well-known/sdpp/key1.txt", reject),
+		c("example.org", 301, `https:\\www.example.org\.well-known\sdpp\key1.txt`, reject),
+	}
+}
