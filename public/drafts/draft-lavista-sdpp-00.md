@@ -57,6 +57,7 @@ informative:
   RFC7929:
   RFC8018:
   RFC8767:
+  RFC8792:
   RFC8932:
   RFC9421:
   RFC9530:
@@ -538,13 +539,200 @@ Every line must match `versioned-record`; only version 1 must additionally match
 
 # Reference Test Vector
 
-The following is synthetic test material only. Never use the fixed seed in a real deployment. There is no live DNS authorization for `example.org`. The signature uses the deterministic ML-DSA variant so that it can be reproduced; hedged signatures from the same key differ but verify identically.
+The following is synthetic test material only. Never use the fixed seed in a real deployment. There is no live DNS authorization for `example.org`. The signature uses the deterministic ML-DSA variant so that it can be reproduced; hedged signatures from the same key differ but verify identically. Lines longer than 69 characters are wrapped using the single backslash strategy of {{RFC8792}}.
+
+The inputs are:
 
 ~~~
-TEST-VECTOR-PLACEHOLDER
+Algorithm  mldsa87 (ML-DSA-87), deterministic, empty context
+Seed       the 32 octets 0x00, 0x01, ..., 0x1f
+Domain     example.org
+Selector   key1
+t          1795284000 (2026-11-21T18:00:00Z)
+F          detached
+C          the 13 octets "Hello, SDPP!" followed by LF
+           (hex 48656c6c6f2c2053445050210a)
 ~~~
 
-The complete record, keys, signatures, and negative cases are in the accompanying machine-readable vectors {{SDPPVECTORS}}. `sdpp-timestamp-example-00.json` supplies a test-only TSA root, a direct token over this signature, a renewal token over that token, and the expected original and renewed times. With that root, the stamped and unstamped forms have the same domain result; only the stamped form establishes trusted time. Without independent trust configuration the embedded certificates alone establish no time. Required negative cases cover algorithm mismatch between the record and the key record, unknown algorithms, fingerprint mismatch, incorrect key and signature lengths, oversized records and files, too many timestamps, invalid version envelopes, changed content or signed fields, ambiguous, revoked and unconfirmed-revocation key records, and DNSSEC failures.
+The private key, in the seed-only PKCS#8 form of {{RFC9881}}, is:
+
+~~~
+-----BEGIN PRIVATE KEY-----
+MDQCAQAwCwYJYIZIAWUDBAMTBCKAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZ
+GhscHR4f
+-----END PRIVATE KEY-----
+~~~
+
+The key record, published as the TXT record at `key1._sdpp.example.org` and as the body of `https://example.org/.well-known/sdpp/key1.txt`, is:
+
+~~~
+NOTE: '\' line wrapping per RFC 8792
+
+v=SDPP1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9\
+DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==
+~~~
+
+The content digest `bh`, the Base64 encoding of SHA-512(C), is:
+
+~~~
+NOTE: '\' line wrapping per RFC 8792
+
+pfimKsOq+hx+l/ehkDR/HL7q58aqwK45VRwuHFj2ZlBdjvaxN01Qrl3wW3C2W7PAwU7x\
+BWP6TFzVstQvAjmmRw==
+~~~
+
+The detached file is the following record followed by LF. The public key is 2,592 octets, the signature is 4,627 octets, and the signing input `I` is 3,623 octets: `SDPP1`, 0x00, `detached`, 0x00, and the record through `b=`.
+
+~~~
+NOTE: '\' line wrapping per RFC 8792
+
+v=1; a=mldsa87; d=example.org; s=key1; p=l5K87C8kMGhqgvzPPC9f9mXncde\
+rQbkCWM+n6Q7JcSSnOzI7m6Iatk12fEM/WlIe/+GPhuRqGIlSxEZ+BItynn/E0RXn5I2\
+hiW1f4RmxDc3e9iyzB5VAdLQjNuUoNt5h2pQfjTfqaKyBBvq+GQcGea9gCFNxIPcHk7j\
+qnMDm57e0yaXHQhxg8kRRuh6TPbGi7hbHlVnyGz0bgwWFCqQq+7E/H01bn0g1+dh9/Os\
+WLQ70p/3Ey6F0PNHIe7SWfaFsyHZLZWnfjuW9y//ppOBXSOb98iWvnk7rd3O2Lo+F+bV\
+rVIlFVRhE+9iYBqSsNpvtLSVhAPaIpq1eCnCYJtxESekeI8VQbmQjYe9aMTcS95vEsxh\
+oYcqFpLqxfn+UPRuKMzqjrnzha0QNYBj54E2vVyXH8ak/rRpaJ7Z4lb0kmqkWhd4grzL\
+It+Jox/lod9DIUAETWk8KjxuCZPpuvlo0nYrsrRoWKZzPL9nHuFus4s7TqhJ2umHueO1\
++XKW2fN1FipNUAw5qu7q/VqCiMW/snbqDtR1C/TFn8eD5CFXVxmUJshAmXcHlTsRLQ7p\
+8+a7xGLRNgJEs51FmpmUeEWzr5JIppwYsCZMfcavSKT929+/DIVupeAADfljkcL27tDw\
+bBDnq95xU2TtEqsnv6fvhUYdM+ypky+4ozEwP53deXYcPHALlsuPFAEyZXyTJt3nLdTo\
+nfQ5x/UJetrwspWzhKdtR9wdA8x5jl2tQxzEul5fXjFsawkpfo0fMkW4Kg/XDtnXNMLg\
+eP6ELk0ROBzl1cczpiyjaUduQVrxyjFsLEYHi+9OHtMeasaX+/s43Fnr3ct2tFOtMOYL\
+aWlnQ6esXPsYxUJEXACejq172qhKcuFhXJ7k1iihQHXE6cvPx2zFxQob5tkCAE68GBF1\
+1WS/At91Hxz7Zx1sR6dfGn3yt/DKAqQYsUnPEO+HDT4dEiGTOp7XJfW0y9ZvV8lOEZTu\
+1xPqkW+qLiUAoQ+ZFtrkmnivZiN2ssDMyj/sGBFD33wgAU+aWmyUeh17Owyz8WShA1pq\
+2mnXgazecU12VJmsIL08JyTFiszsNn3MHpOqqUhBEN/7Wb47j6rvUXWeyWoEz9JZGi1K\
+6/9v62T7vGpgYteQuxyJ4ij2NNSn8d30rpXCAHfrgHsiDAoN8H7ngNVcnZF7hBGw/kV9\
+q6C2tT7awNWpGUY/8g0FVw7T+ba+mzIpcz1PHOghJ2NRPfc9ydU5w4bfftEe7TvSdGnG\
+PYXG7ziAJUODOkmEGsVGj6HHVzklzG9ZlCpsMqXLaHF8TbUSCDqY4PAjzs4TPIzjnicU\
+T9hjMVpSm8M7hBFEeHtfF8joev9ig24QkVTJAFW2/YigxsMZD0cVRtvP3qY0puFwt4Fp\
+l+mFe7hZJW9kHN2chFbU+kcXZACjPPxqTlToVPeU7RAhOnM/2tzZpOSba7+uy13qlrWi\
+bkvMWhmad8W0XFcxY96LPty3RpR6S+CWZOnQCK+fp62BUZURXCU0Uko8gIV57IirFa1G\
+tvsjYvbaYOXmn46IbRLXRUYypfQtRlfUe1qJDUMiXR+Ht6lG0SOPpFHBUzpJ4c8kNs5T\
+YaIjgff8XdZPW954VIwIgSusDviOGrz4kB4vQKLFon14UfJ9FLIzrAuxZzJ22OgNXbO6\
+v6YI5AjiX2gI2YwpTwN5/Q1oZhpeS+rNue55jV2DwkGnmQy5wADWsKgKHn/8KHhvsUiB\
+HGT2U613x79U+6hFEyniUCFL17JcnkEs2bt5PXi0zH61fwoLqLEfpIxQnccPddahzV0h\
+975nl8Y6dntYjwXXQKIjFH4LAeoDVRxazw8K9vi6fCpu6rr601Sk2h2QG9cAOjku9Cl7\
+AV5fmIHxatsiPGmiEIb0FoRT0194qwkH6Dovt/0f3Yt3L6qkQBPjTHoUJXIEFSZStOCb\
+jRLqWBAgQ/Asq0d5Iz63gAsYuWkmgcxqzg0S8FjbfFr9gfVaFXlbWhAA8cY5LrZ5aCZl\
+5/N3uscSnd2zTejQXyw4YTinvm8DodHW6ZjvgngCrVi63wPcWX5aam0JBQZjM8b/yosj\
+WiaQU7OdmKSdmVonpTblh667FYVy8GniVxoUayWFDL/ERjUYH0y753HMtUTM75LTQ4w3\
+ep4TsqL5H50G+nBljHcRwpS703BOk82M/1DTXh8Fwl3tBffWY4dDd5Qa7cdbwvBfscOO\
+wPNwZZcs2mT9jOwRy5Q0JI6xsZv3x0+ZFnMEh8PX5TQnp289daQ4jIzg4oLrLfGONGyZ\
+QpDCM0XG2hVEm0dpnKm7YWo14wob7VvSrPSFJdSgEXGMmLIpCry+YAsU7e7i+KOeP4LX\
+ORfu3oa8aOyio2Ut4kOPIguObyY6fCtdgJb8N0vACmOcUGiJrPXzuQU9gTR4LpU0R1f5\
+YvM6mrXetLowcqs8yRZAUt7kQAbHvqK0XKlI/uONltXcSG/n9iKLGDCHoIde2rLR6Wpl\
+eQMrO1cIjuP5t5eGOnS5Yk67+u3quf/GhRiYOLxEOk5UoIToAJaOOx5qryGGyXrxQmkZ\
+0wTKqrLfgFG8U79Ec/K9Mqk93WnFs4yXgpDWk00nXILzxN0UK/EUEb8Gh+DqdMpd3pwh\
+OSq2ucSLOlwBZMFKOs8f38RKbNyiHo3EVWjuiAaJcvx3LZOfN7gksMUH7VVD+PQ3YLoc\
+OV4srRlAIGBE7j2Vpdzxnc4W2mkK3fcunrP/ZX9RFLiOqodN+HaIVHqZY1Ao1lrJ6yfg\
+SncbPBkN3JiS1n09GEjDfRxyiYIfDlC1cZoffYIKDWTWj+Hy3YrDDsdDdpKZTOWW+8be\
+4KS4lTAFNCQ/thXxEwYOcaUwKZOP62QoR9TRyK27hV08uFJ1V10TeSIcCTghRFDHAYnU\
+OFsdKufMkLy2z/7EqjWEH+qIp1vY3OwfzbTkys72wTBndZOrdf5PDxWTDWKHIHc8cnDH\
+lsGVo+XVEwX3BVpjFyziYOpr8Qng/qnc6UsnYJgaQvp4xVqpbwVCd6j9pWHaVzW/xcrq\
+D5qbYp9a767vNo2cnMZg/ibxYMdw3w/PFxW+sxpfzyyC9Xbrb1wLlSESsL2JpAf4Vnbk\
+9/Udz2P5zViuEbB/IVtGAJ2KEDrxy15iL3nXLynDTGdMs4MwCU7sq1FVyPuDH9HNs5uZ\
+mXFrKMqSBxTg5vCWRZ7AT0EIzle65qq7jIGFJp9VQ1n/F/f5Kilw10lELZkN5q49yhVo\
+q9Hq84qYyBI6vieXLSojevFOllRA6zOTxz/GKz/B6/h61cWqh5AtjE0w6OulXn6h/UVv\
+gk8LSnbbWtlyTZh4AY2tZJwTQk8xnFsI0LrGFPUjIXGOsiihURix7d+fjvR6sW8oo/6o\
+AtdNJ+KVHrYdblqjCspEMkwEwmj+ROKVpMRH1WzwAnKlHw538gtmOscqkqcvohfeG+ob\
+lW+BiIi+LqQqXQHMyazEhKuzgo0pg; t=1795284000; bh=pfimKsOq+hx+l/ehkDR/\
+HL7q58aqwK45VRwuHFj2ZlBdjvaxN01Qrl3wW3C2W7PAwU7xBWP6TFzVstQvAjmmRw==\
+; b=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
+~~~
+
+The same values, an ML-DSA-65 record with a `u=` field, encrypted and other private key forms, and the negative cases are in the accompanying machine-readable vectors {{SDPPVECTORS}}. `sdpp-timestamp-example-00.json` supplies a test-only TSA root, a direct token over this signature, a renewal token over that token, and the expected original and renewed times. With that root, the stamped and unstamped forms have the same domain result; only the stamped form establishes trusted time. Without independent trust configuration the embedded certificates alone establish no time. Required negative cases cover algorithm mismatch between the record and the key record, unknown algorithms, fingerprint mismatch, incorrect key and signature lengths, oversized records and files, too many timestamps, invalid version envelopes, changed content or signed fields, ambiguous, revoked and unconfirmed-revocation key records, and DNSSEC failures.
 
 # Acknowledgments
 
