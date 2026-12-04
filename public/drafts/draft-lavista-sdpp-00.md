@@ -328,7 +328,7 @@ A successful response MUST be HTTP 200, media type `text/plain` (parameters perm
 
 ## Public key file
 
-A publisher SHOULD also serve the full public key at `https://<d>/.well-known/sdpp/<s>.pub`: the canonical padded Base64 of the raw public key (the same text as `p`), optionally followed by one LF. This file supports discovery and auditing, for example by tools that check a publisher's configuration. Its SHA-512 equals the decoded `ph`. Verifiers MUST NOT require it and MUST NOT use it to authorize a key.
+A publisher SHOULD also serve the full public key at `https://<d>/.well-known/sdpp/<s>.pub`: the canonical padded Base64 of the raw public key (the same text as `p`), optionally followed by one LF. This file supports discovery and auditing, for example by tools that check a publisher's configuration. The SHA-512 digest of the public key it encodes equals the decoded `ph`. Verifiers MUST NOT require it and MUST NOT use it to authorize a key.
 
 ## DNS transport for browser verifiers
 
