@@ -11,10 +11,10 @@ supported anywhere.
 
 | Language | Package | ML-DSA backend | Naming style | Example |
 |---|---|---|---|---|
-| Python 3.11+ | `sdpp` (`python/`) | `cryptography` 47+ | `snake_case` functions | `sdpp.sign_file(...)` |
+| Python 3.11+ | `sdpp` (`python/`) | `cryptography` 48+ | `snake_case` functions | `sdpp.sign_file(...)` |
 | Node.js 24+ | `sdpp` (`libraries/node`) | `@noble/post-quantum` (bundled) | `camelCase` functions | `signFile(...)` |
 | Go 1.27+ | `github.com/jlavista/SDPP/libraries/go` (package `sdpp`) | `crypto/mldsa` | exported `PascalCase` | `sdpp.SignFile(...)` |
-| Rust 1.85+ | crate `sdpp` (`libraries/rust`) | `ml-dsa` crate | `snake_case` | `sdpp::sign_file(...)` |
+| Rust 1.87+ | crate `sdpp` (`libraries/rust`) | `ml-dsa` crate | `snake_case` | `sdpp::sign_file(...)` |
 | C# (.NET 10) | `Sdpp` (`libraries/csharp`) | `System.Security.Cryptography.MLDsa` (Windows, Linux; not macOS) | static class `Sdpp`, `PascalCase` | `Sdpp.SignFile(...)` |
 | Java 25+ | `net.sdpp:sdpp` (`libraries/java`) | JDK `ML-DSA` (JEP 497) | class `net.sdpp.Sdpp`, `camelCase` | `Sdpp.signFile(...)` |
 
@@ -47,7 +47,7 @@ Signing is pure ML-DSA (`ML-DSA.Sign`, FIPS 204 Algorithm 2) with an **empty con
 Limits (draft section "Size limits"; exceeding any of them is `Invalid`): signed part (from `v=` through the end of the
 `b` value) ≤ 65,536 octets; record line including `tst` fields ≤ 131,072 octets; ≤ 4 `tst` per record; ≤ 16 records per
 file; ≤ 1,048,576 octets of SDPP data per file (all record lines, their line ends and the binding's framing); decoded
-`u` ≤ 2,048 octets. A verifier looks up at most 16 distinct DNS owner names per file.
+`u` ≤ 2,048 octets. Key lookups are deduplicated by DNS owner name, so a file causes at most 16 of them.
 
 ## 1. Keys
 
@@ -56,7 +56,7 @@ A private key is an algorithm name plus a 32-byte ML-DSA seed (FIPS 204 `ξ`).
 | Canonical name | Inputs → output | Behavior |
 |---|---|---|
 | `generateKey` | algorithm? (default `mldsa87`) → private key | A new random key. Unknown algorithm is an error. |
-| `loadPrivateKey` | key file bytes, passphrase? → private key | PEM `PRIVATE KEY`: PKCS#8 per RFC 9881 with OID id-ml-dsa-65 or id-ml-dsa-87, in the `seed` form (`80 20 <seed>`) or the `both` form (`SEQUENCE { OCTET STRING seed, OCTET STRING expandedKey }`). For `both`, the expanded key must match the seed: compare it with the key expanded from the seed where the backend exposes it, otherwise at least compare its first 128 octets (`ρ ‖ K ‖ tr`, where `ρ` and `K` are octets 0–31 and 96–127 of `SHAKE256(seed ‖ k ‖ l, 128)` with `(k, l) = (6, 5)` for ML-DSA-65 and `(8, 7)` for ML-DSA-87, and `tr = SHAKE256(publicKey, 64)`). The `expandedKey`-only form is refused. PEM `ENCRYPTED PRIVATE KEY`: PKCS#8 PBES2 with PBKDF2 (HMAC-SHA256 or HMAC-SHA1) and AES-128/192/256-CBC. A missing or wrong passphrase, another algorithm, or malformed DER is an error. |
+| `loadPrivateKey` | key file bytes, passphrase? → private key | PEM `PRIVATE KEY`: PKCS#8 per RFC 9881 with OID id-ml-dsa-65 or id-ml-dsa-87, in the `seed` form (`80 20 <seed>`) or the `both` form (`SEQUENCE { OCTET STRING seed, OCTET STRING expandedKey }`). For `both`, the expanded key must match the seed: compare it with the key expanded from the seed where the backend exposes it, otherwise at least compare its first 128 octets (`ρ ‖ K ‖ tr`, where `ρ` and `K` are octets 0–31 and 96–127 of `SHAKE256(seed ‖ k ‖ l, 128)` with `(k, l) = (6, 5)` for ML-DSA-65 and `(8, 7)` for ML-DSA-87, and `tr = SHAKE256(publicKey, 64)`); a library limited to the prefix may accept a `both` key that differs only after octet 127, which no conforming tool writes. The `expandedKey`-only form is refused. PEM `ENCRYPTED PRIVATE KEY`: PKCS#8 PBES2 with PBKDF2 (HMAC-SHA256 or HMAC-SHA1) and AES-128/192/256-CBC. A missing or wrong passphrase, another algorithm, or malformed DER is an error. |
 | `exportPrivateKey` | private key, passphrase? → PEM text | Seed-only PKCS#8: `30 34 02 01 00 30 0b 06 09 60 86 48 01 65 03 04 03 <12 or 13> 04 22 80 20 <seed>`. With a passphrase: `ENCRYPTED PRIVATE KEY`, PBES2 / PBKDF2-HMAC-SHA256 (16-byte random salt, 600,000 iterations) / AES-256-CBC (16-byte random IV), readable by `loadPrivateKey`, OpenSSL 3.5 and Python `cryptography`. Without one the PEM is unencrypted; tools write unencrypted keys only with an explicit `--insecure-plaintext`. |
 | `keyAlgorithm` | private key or public key → algorithm | `mldsa65` or `mldsa87` (a public key's algorithm follows from its length). |
 | `publicKey` | private key → bytes | Raw ML-DSA public key (1952 or 2592 octets). |
@@ -83,7 +83,7 @@ the `b=` value.
 | `signDetached` | sidecar bytes | One record line + LF over SHA-512 of the exact content bytes, binding `detached`. Option `existingSidecar` keeps its lines and appends the new record (co-signature); an error if the result would exceed 16 records or 1,048,576 octets. |
 | `signEmbedded` | signed file bytes | Extracts `C`, signs it with the format's binding identifier, and writes the payload into the one allowed position; an existing embedded payload is kept and the new record appended. JPEG payloads larger than one APP15 segment are split across consecutive segments. Error if the format is unsupported, outside its strict profile, or the payload does not fit the container (DOCX/XLSX/PPTX: the ZIP comment holds at most 65,535 octets) — the input is never partially modified. |
 | `signFile` | `SignResult` | Convenience: option `embed` (default **true**). Tries `signEmbedded`; if the file is not a supported format, is outside a profile, or the payload does not fit, falls back to `signDetached`. Returns `mode` (`embedded` or `detached`), `format` (binding or null), `file` (the signed copy, or the unchanged original) and `sidecar` (bytes or null). |
-| `signFolder` | list of written paths | Recursive, skips dot-paths and `.sdpp` files, skips files that already carry a current record for this domain+selector, drops stale records, keeps other domains' current records, embeds in place when `embed` is true with sidecar fallback, and removes a now-redundant sidecar. |
+| `signFolder` | list of written paths | Recursive; skips every name starting with `.` (files and folders) and `.sdpp` files; handles files in path order (case-insensitive on Windows). Per file, the **sidecar set** (the records of `<file>.sdpp`) and the **embedded set** (the records of its embedded block) each count only when every record in them parses and covers the current content (SHA-512 of the whole file, or of `C`); otherwise that set is stale and is replaced as a whole. (1) If the embedded set holds a record for this domain+selector, the file is skipped. (2) With `embed` (default true), a supported file whose block is well formed and inside the profile, and whose sidecar set holds no other signer's record, gets the new record appended to its embedded set; its sidecar, if any (now only this signer's or stale records), is deleted. (3) Otherwise — `embed` false, an unsupported format, a malformed or out-of-profile block, another signer's record in the sidecar set (embedding would change the file and invalidate it), or a payload that does not fit — the file is skipped if its sidecar set holds a record for this domain+selector, else the new detached record is appended to the sidecar set. With `embed`, a warning says why a supported file got a sidecar, only when one is written, so a second run is silent. Returns the written paths (signed files and sidecars). |
 
 **JPEG segmentation.** The JPEG payload (the record lines, each ending in LF) is carried in one or more APP15
 segments: `FF EF`, a 2-octet big-endian length that counts itself, `SDPP\0` (`53 44 50 50 00`), a 1-octet sequence
@@ -110,8 +110,8 @@ segments, the segments are not adjacent or not at that position, or a non-final 
 
 | Canonical name | Output | Behavior |
 |---|---|---|
-| `verifyOffline` | list of `OfflineResult` | No network. For each record: `domain`, `selector`, `time`, `algorithm`, `valid` (digest matches and the ML-DSA signature verifies with the enclosed key) and `reason`. Says nothing about domain authorization. |
-| `verify` | `Report` | The full procedure of the draft: uses `sidecar` if given, otherwise the embedded signature, otherwise `Unsigned`. Options: `sidecar`, `filename`, `resolver` (default `cloudflare`), `tsaRoots` (PEM bytes, the string `public` for `PUBLIC_TSA_ROOTS_PEM`, or null to skip timestamps), `algorithms` (local policy: the accepted algorithm names, default both; a refused record is `Unable to verify` with a reason containing `policy`), and two hooks for testing — `lookupTxt(name) → Answer` and `fetchHttpsKey(domain, selector) → bytes` — that replace the network. |
+| `verifyOffline` | list of `OfflineResult` | No network. For each record: `domain`, `selector`, `time`, `algorithm`, `valid` (digest matches and the ML-DSA signature verifies with the enclosed key) and `reason`. Says nothing about domain authorization. An unsigned file gives an empty list; malformed framing (sidecar or embedded block) is a *format* error. A record that cannot be parsed gives `valid` false, with null for the fields that could not be read. |
+| `verify` | `Report` | The full procedure of the draft: uses `sidecar` if given, otherwise the embedded signature, otherwise `Unsigned`. Options: `sidecar`, `filename`, `resolver` (default `cloudflare`), `tsaRoots` (PEM bytes, the string `public` for `PUBLIC_TSA_ROOTS_PEM`, or null to skip timestamps), `algorithms` (local policy: the accepted algorithm names, default both; an empty list is the same as omitting it, and an unknown name is an error; a refused record is `Unable to verify` with a reason containing `policy`), and two hooks for testing — `lookupTxt(name) → Answer` and `fetchHttpsKey(domain, selector) → bytes` — that replace the network. |
 | `lookupKey` | `Answer` | DNS-over-HTTPS (RFC 8484 wire format, DO bit set) TXT lookup at `dnsName`. `state` is `secure` (AD set), `insecure` (only for a *proven* unsigned delegation, including authenticated NSEC3 opt-out) or `indeterminate`. |
 | `fetchHttpsKey` | bytes | GET `httpsKeyUrl`: HTTPS only, no credentials, query or referrer, ≤ 256 octets, HTTP 200 and `text/plain`. Follows at most one redirect, and only one allowed by `redirectAllowed`. Returns the body; `verify` requires it to be the DNS line, byte for byte, plus at most one LF or CRLF. |
 | `redirectAllowed` | domain, selector, HTTP status, `Location` → bool | True only for status 301, 302, 307 or 308 to `https://<alternate>/.well-known/sdpp/<selector>.txt`, where the alternate is `www.<domain>`, or `<domain>` without its leading `www.` label when the remainder still has at least two labels. The default port (absent or `:443`) only; no userinfo, query or fragment. A relative `Location` is resolved against the request URL first. |
@@ -133,9 +133,12 @@ lookup; policy refusal → `Unable to verify`, no lookup) → SHA-512 digest (`I
 | any | none, malformed, or several candidates | not contacted | `Unable to verify` |
 | `indeterminate` or lookup error | any | not contacted | `Unable to verify` |
 
-`Report` = `binding` (`detached` or a format), `records` (list of `Result`), `keyLookups`, `httpsLookups`.
+`Report` = `binding` (`detached` when a sidecar is given or `detectFormat` finds none of the supported formats;
+otherwise the detected format, also when the file carries no signature or its block is malformed or outside the
+profile), `records` (list of `Result`), `keyLookups`, `httpsLookups`.
 `Result` = `status`, `reason`, `domain`, `selector`, `algorithm` (null when unparsable), `time` (the publisher's `t`),
-`timeEvidence`. A file-level failure (malformed sidecar or block) is one `Result` with status `Invalid` and null fields.
+`timeEvidence`. A file-level failure is one `Result` with null fields: `Invalid` for a malformed sidecar or block,
+`Unable to verify` for a signed file outside its profile.
 `TimeEvidence` = `status` (`absent`, `not checked`, `untrusted`, `trusted`), `tokens` (count), `trustedTime` (original
 time: earliest passing direct token, Unix seconds, or null), `authority` (its TSA), `renewedTime` (latest passing
 renewal, or null), `renewedAuthority`, `renewBefore` (earliest certificate `notAfter` in the latest passing token's

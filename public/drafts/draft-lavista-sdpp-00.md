@@ -199,7 +199,7 @@ The order, tag spelling, punctuation, spaces, and encodings are fixed by version
 
 `a` MUST match the `alg-name` syntax in {{abnf}}. For a registered algorithm the verifier knows, `p` MUST decode to exactly the public key length and `b` to exactly the signature length of that algorithm; otherwise the record is Invalid.
 
-`d` MUST be a lowercase DNS hostname with at least two labels; each label follows conventional ASCII hostname syntax, and internationalized domains use valid IDNA2008 A-labels {{RFC5890}} {{RFC5891}}. IP literals, trailing dots, non-ASCII Unicode labels, and invalid A-labels are rejected. `s` MUST be a single lowercase DNS hostname label. The complete DNS owner name (including `s`, `_sdpp`, and `d`) MUST fit DNS wire-format limits {{RFC1035}}. A selector MUST NOT identify different key material over time.
+`d` MUST be a lowercase DNS hostname with at least two labels; each label follows conventional ASCII hostname syntax, and internationalized domains use valid IDNA2008 A-labels {{RFC5890}} {{RFC5891}}. IP literals, trailing dots, non-ASCII Unicode labels, and invalid A-labels are rejected; in particular, the last label MUST NOT consist only of digits, or of `0x` followed only by hexadecimal digits, because URL parsers read such names as IPv4 addresses. `s` MUST be a single lowercase DNS hostname label. The complete DNS owner name (including `s`, `_sdpp`, and `d`) MUST fit DNS wire-format limits {{RFC1035}}. A selector MUST NOT identify different key material over time.
 
 `t` MUST be an unpadded decimal representation of an integer in the range 0 through 253402300799 (no leading zeros except `0`). It is a **publisher assertion**, not an independently trusted timestamp. Future-dated records MAY be flagged separately from cryptographic validity.
 
@@ -380,7 +380,7 @@ A conforming verifier:
 2. Dispatches on the bounded version envelope and parses each supported record before any DNS lookup. Records whose algorithm is unknown or refused by local policy are Unable to verify without any lookup.
 3. Computes SHA-512(`C`) once and compares it with `bh`. A digest mismatch is **Invalid** and MUST NOT cause a key lookup for that record.
 4. Verifies the signature over `I` with the enclosed key. Failure is **Invalid** and MUST NOT cause a network lookup for that record. Success alone is not domain authorization.
-5. Optionally checks inline timestamps. Independently resolves the mandatory key record, distinguishes revocation from a missing key, and applies the DNSSEC or DNS + HTTPS path above. No required source can be ignored to obtain a match. Lookups are deduplicated; a verifier looks up at most 16 distinct owner names per file.
+5. Optionally checks inline timestamps. Independently resolves the mandatory key record, distinguishes revocation from a missing key, and applies the DNSSEC or DNS + HTTPS path above. No required source can be ignored to obtain a match. Lookups are deduplicated by owner name, so a file (at most 16 records) causes at most 16 key-record lookups.
 6. Reports each signature independently, including the signing domain, the algorithm, the authorization path, the publisher-claimed time, the domain result and, separately, any trusted original and renewed times and their TSAs. Distinguish no token, a token not checked, and a checked token that established no trusted time.
 
 The following outcomes are required semantically (exact display labels are not specified):

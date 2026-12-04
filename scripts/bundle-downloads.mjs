@@ -33,11 +33,12 @@ for (const name of ['sdpp-test-vectors-00.json', 'sdpp-negative-vectors-00.json'
   copyFileSync(`fixtures/${name}`, `${out}/${name}`);
 }
 
-// Stable, byte-exact URLs for the official sample: /examples/dispatch.txt and its detached signature.
+// Stable, byte-exact URLs for the live samples and their detached signatures: /examples/dispatch.txt (pq1, the
+// official sample), /examples/mldsa65.txt (pq65) and /examples/revoked.txt (revoked-pq).
 const examples = 'public/examples';
 rmSync(examples, { recursive: true, force: true });
 mkdirSync(examples);
-for (const name of ['dispatch.txt', 'dispatch.txt.sdpp']) {
+for (const name of ['dispatch.txt', 'dispatch.txt.sdpp', 'mldsa65.txt', 'mldsa65.txt.sdpp', 'revoked.txt', 'revoked.txt.sdpp']) {
   if (existsSync(`examples/${name}`)) copyFileSync(`examples/${name}`, `${examples}/${name}`);
 }
 
