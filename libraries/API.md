@@ -85,6 +85,17 @@ the `b=` value.
 | `signFile` | `SignResult` | Convenience: option `embed` (default **true**). Tries `signEmbedded`; if the file is not a supported format, is outside a profile, or the payload does not fit, falls back to `signDetached`. Returns `mode` (`embedded` or `detached`), `format` (binding or null), `file` (the signed copy, or the unchanged original) and `sidecar` (bytes or null). |
 | `signFolder` | list of written paths | Recursive, skips dot-paths and `.sdpp` files, skips files that already carry a current record for this domain+selector, drops stale records, keeps other domains' current records, embeds in place when `embed` is true with sidecar fallback, and removes a now-redundant sidecar. |
 
+**JPEG segmentation.** The JPEG payload (the record lines, each ending in LF) is carried in one or more APP15
+segments: `FF EF`, a 2-octet big-endian length that counts itself, `SDPP\0` (`53 44 50 50 00`), a 1-octet sequence
+number starting at 1, a 1-octet segment count, then a chunk of the payload. Writers fill every segment except the last
+with exactly 65,526 octets (65,535 − 2 − 7) and put the remaining 1–65,526 octets in the last; the count is the number
+of segments. The segments are adjacent and in order, at the position a single segment used before: after the leading
+run of APPn segments that follows SOI, before the first other marker. Every APP15 segment whose data starts with
+`SDPP\0` belongs to the block; the block is malformed (`Invalid`) if a segment's data is shorter than 8 octets, a
+sequence number is missing, repeated or out of order, the counts disagree with each other or with the number of
+segments, the segments are not adjacent or not at that position, or a non-final chunk is shorter than 65,526 octets.
+`C` is the file with all SDPP segments removed.
+
 ## 3. Inspecting files
 
 | Canonical name | Output | Behavior |
@@ -152,21 +163,23 @@ trusted time (reason: unsupported token algorithm) until they add support.
 The fixtures use the hooks of `verify`: `lookupTxt(name)` receives the owner name without a trailing dot
 (`key1._sdpp.example.org`), and `fetchHttpsKey(domain, selector)` returns the given body or fails when it is null.
 
-1. **`fixtures/sdpp-test-vectors-00.json`** — `vectors[]`, one per algorithm and option set, each with `id`,
+1. **`fixtures/sdpp-test-vectors-00.json`** — `vectors[]`, one per algorithm and option set (the reference vector, which
+   the other fixtures build on, has `id` `mldsa87-detached`: `example.org`, selector `key1`), each with `id`,
    `algorithm`, `seed_hex`, `private_key_pem` (seed-only PKCS#8), `public_key_base64`, `key_fingerprint_base64`,
    `domain`, `selector`, `dns_owner`, `dns_txt`, `https_url`, `https_body`, `pub_url`, `pub_body`, `binding`, `time`,
    `source` (or null), `content_hex`, `content_hash_base64`, `signing_input_hex`, `signature_base64` and `record`.
    Derive the public key from the seed and from `private_key_pem`; reproduce `key_fingerprint_base64`, `dns_txt`,
    `https_body`, `pub_body`, `content_hash_base64`, `signing_input_hex` and the record up to `b=`; verify the signature;
-   with `deterministic` (where supported) reproduce `record` byte for byte. `key_files` lists PEM keys that must load to
-   the given seed (`encrypted` with its `passphrase`, the RFC 9881 `both` form) or must be refused (`expect: reject`:
-   `both` with a mismatched expanded key, expanded-only, wrong passphrase, another algorithm). `version_envelopes` lists
-   records with the expected status.
+   with `deterministic` (where supported) reproduce `record` byte for byte. `key_files[]` (`id`, `description`, `pem`,
+   `passphrase` or null, `expect`: `load` or `reject`, and for `load` the `algorithm` and `seed_hex`) lists PEM keys
+   that must load to the given seed (encrypted with its passphrase, the RFC 9881 `both` form) or must be refused
+   (`both` with a mismatched expanded key, expanded-only, wrong passphrase, another algorithm). `version_envelopes[]`
+   (`record`, `expect`) lists record lines with the expected status of a sidecar holding that one line.
 2. **`fixtures/sdpp-negative-vectors-00.json`** — `cases[]`, each with `id`, `description`, `content_base64`,
    `filename`, `sidecar_base64` (or null for an embedded file), `dns` (owner name → `{state, txt[]}`; a missing name
    answers `{state: "secure", txt: []}`; state `error` makes the hook fail), `https` (`"<domain>/<selector>"` → body;
-   missing means the hook fails), `algorithms` (policy, or null for the default), `expect` (statuses in record order)
-   and `expect_key_lookups`. Some cases are too large to store and carry a `generate` recipe instead of
+   missing means the hook fails), `algorithms` (policy, or null for the default), `expect` (statuses in record order),
+   optional `expect_reason_contains` (a substring of the first record's reason) and `expect_key_lookups`. Some cases are too large to store and carry a `generate` recipe instead of
    `sidecar_base64`: `{"base_record": <line>, "lines": n, "tst_fill": m}` builds `n` copies of `base_record` followed
    by `; tst=` and `m` `A` characters (`tst_fill` 0 adds nothing), each line ending in LF. Run `verify` with the hooks
    and `tsaRoots` null.
@@ -176,14 +189,19 @@ The fixtures use the hooks of `verify`: `lookupTxt(name)` receives the owner nam
    `expect_key_lookups` and `expect_https_lookups`. `redirect_cases[]` (`domain`, `selector`, `status`, `location`,
    `expect`: `follow` or `reject`) test `redirectAllowed`.
 4. **`fixtures/sdpp-timestamp-example-00.json`** — test-only TSA root and tokens for the `mldsa87` detached vector:
-   `direct_token_base64` (`direct_time`), `renewal_token_base64` over the direct token (`renewal_time`),
-   `backdated_renewal_token_base64` (ignored with a warning), `record_with_tokens`, `expected_time_evidence`, and `pq`
-   (an ML-DSA-87 test TSA root and token: Go must verify it; the others must report no trusted time). `verifyTimestamp`
-   returns the listed times with the test root and fails without it; `verify` of `record_with_tokens` with the test
-   root reports `expected_time_evidence`.
+   `tsa_root_pem`, `direct_token_base64` (`direct_time`), `renewal_token_base64` over the direct token
+   (`renewal_time`), `backdated_renewal_token_base64` (`backdated_renewal_time`, earlier than `direct_time`; ignored with
+   a warning), `record_with_tokens` (direct then renewal), `expected_time_evidence` (`status`, `tokens`,
+   `trusted_time`, `authority`, `renewed_time`, `renewed_authority`, `renew_before`, `warnings`),
+   `record_with_backdated_renewal` and `expected_backdated_time_evidence` (compare `warnings` by count only), and `pq`
+   (`tsa_root_pem`, `token_base64`, `time`, `authority`, `record_with_token`: an ML-DSA-87 test TSA; Go must verify it;
+   the others must report no trusted time). `verifyTimestamp` returns the listed times with the test root and fails
+   without it; `verify` of `record_with_tokens` with the test root reports `expected_time_evidence`.
 5. **`fixtures/sdpp-embedded-vectors-00.json`** — `cases[]` with `id`, `binding`, `filename`, `content_sha512_base64`,
-   `records[]`, `unsigned_base64` and `signed_base64`, for all 16 formats, plus a JPEG whose payload spans several
-   APP15 segments and negative cases (`expect`: JPEG segment gap, duplicate, wrong count, non-consecutive segments).
+   `records[]`, `unsigned_base64` and `signed_base64`, for all 16 formats (signed with the `mldsa87` vector key), plus
+   `jpeg-multisegment` (seven records, two APP15 segments) and negative cases that carry only `id`, `binding`,
+   `filename`, `signed_base64` and `expect` (`Invalid`: JPEG segment gap, duplicate, count mismatch, segments not
+   adjacent, short non-final chunk).
    `extractEmbedded(signed).content == unsigned`, `stripEmbedded` matches, each record verifies (offline, and with the
    `mldsa87` vector's DNS line as a secure answer), deterministic re-signing of `unsigned` reproduces `signed` byte for
    byte where supported (otherwise the same length and the same text up to each `b=`), and flipping one byte of `C` is
