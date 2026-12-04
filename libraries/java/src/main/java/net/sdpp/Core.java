@@ -1,6 +1,5 @@
 package net.sdpp;
 
-import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -9,25 +8,35 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Port of sdpp/core.py. */
+/** SDPP version 1 records, the signing input, key records and the verification procedure (draft-lavista-sdpp-00). */
 final class Core {
-    static final int MAX_RECORD = 32768;
-    static final int MAX_SIDECAR = 32 * (MAX_RECORD + 1);
-    static final int MAX_LOOKUPS = 8;
+    /** Maximum octets of a record's signed part, from {@code v=} through the end of the {@code b} value. */
+    static final int MAX_SIGNED = 65536;
+    /** Maximum octets of one record line, including every {@code tst} field. */
+    static final int MAX_LINE = 131072;
+    static final int MAX_TST = 4;
+    static final int MAX_RECORDS = 16;
+    /** Maximum octets of SDPP data per file: record lines, line ends and binding framing. */
+    static final int MAX_DATA = 1048576;
+    static final int MAX_SOURCE = 2048;
+    static final int MAX_LOOKUPS = 16;
+    static final int MAX_HTTPS_KEY_FILE = 256;
     static final long MAX_TIME = 253402300799L;
-    static final String KEY_PREFIX = "v=SDPP1; k=ed25519; p=";
     static final Pattern LABEL = Pattern.compile("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?");
-    static final Pattern RECORD = Pattern.compile(
-            "v=1; a=ed25519-sha256; d=([a-z0-9.-]+); s=([a-z0-9-]+); "
-            + "p=([A-Za-z0-9+/=]+); t=(0|[1-9][0-9]{0,11})(?:; u=([A-Za-z0-9_-]+))?; bh=([A-Za-z0-9+/=]+); b=([A-Za-z0-9+/=]+)");
+    // Base64 fields are matched loosely here and then checked against the strict ABNF without backtracking.
+    private static final Pattern RECORD = Pattern.compile(
+            "v=1; a=([a-z][a-z0-9-]{0,31}); d=([a-z0-9.-]+); s=([a-z0-9-]+); p=([A-Za-z0-9+/=]+); "
+            + "t=(0|[1-9][0-9]{0,11})(?:; u=([A-Za-z0-9_-]+))?; bh=([A-Za-z0-9+/=]+); b=([A-Za-z0-9+/=]+)");
+    private static final Pattern KEY_RECORD = Pattern.compile(
+            "v=SDPP1; a=([a-z][a-z0-9-]{0,31}); ph=((?:[A-Za-z0-9+/]{86}==)?)");
     private static final Pattern VERSION = Pattern.compile("v=([1-9][0-9]{0,3})(?:; [ -~]+)?");
     private static final Pattern TOKEN = Pattern.compile("[!-:<-~]+");
     private static final Pattern NUMERIC = Pattern.compile("[0-9]+|0x[0-9a-f]*");
@@ -38,14 +47,10 @@ final class Core {
     private Core() {
     }
 
-    /** Internal parsed record (core.Record). */
-    record Parsed(String domain, String selector, byte[] publicKey, long timestamp, byte[] digest, byte[] signature,
-                  String unsigned, List<String> tokens, String source) {
-    }
-
+    /** Validates one RFC 3161 token whose imprint must be SHA-512 of {@code target}. */
     @FunctionalInterface
     interface Validator {
-        TimestampProof validate(byte[] token, byte[] signature);
+        TimestampProof validate(byte[] token, byte[] target);
     }
 
     static String b64(byte[] data) {
@@ -72,9 +77,9 @@ final class Core {
         return decode64(value, -1);
     }
 
-    static byte[] sha256(byte[]... parts) {
+    static byte[] sha512(byte[]... parts) {
         try {
-            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            MessageDigest md = MessageDigest.getInstance("SHA-512");
             for (byte[] p : parts) {
                 md.update(p);
             }
@@ -131,17 +136,24 @@ final class Core {
             + "|(?:(?:" + H + ":){0,4}" + H + ")?::" + LS32
             + "|(?:(?:" + H + ":){0,5}" + H + ")?::" + H
             + "|(?:(?:" + H + ":){0,6}" + H + ")?::)";
-    private static final String AUTHORITY_RE = "(?:(?:[a-zA-Z0-9_.~\\-!$&'()*+,;=:]|%[0-9A-Fa-f]{2})*@)?"
-            + "(?:\\[(?:" + IPV6_RE + "|v[0-9A-Fa-f]+\\.[a-zA-Z0-9_.~\\-!$&'()*+,;=:]+)\\]"
+    // URI is matched after each pct-encoded triplet has been replaced by PCT, a character that cannot occur in a
+    // source, so that every repetition below is a character-class loop (java.util.regex recurses once per
+    // iteration of a group loop, which overflows the stack on a 2,048-octet URI).
+    private static final char PCT = '\u0001';
+    private static final Pattern PCT_ENCODED = Pattern.compile("%[0-9A-Fa-f]{2}");
+    private static final String SUB = "a-zA-Z0-9_.~\\-!$&'()*+,;=";
+    private static final String AUTHORITY_RE = "(?:[" + SUB + ":" + PCT + "]*@)?"
+            + "(?:\\[(?:" + IPV6_RE + "|v[0-9A-Fa-f]+\\.[" + SUB + ":]+)\\]"
             + "|" + IPV4_RE
-            + "|(?:[a-zA-Z0-9_.~\\-!$&'()*+,;=]|%[0-9A-Fa-f]{2})*)"
+            + "|[" + SUB + PCT + "]*)"
             + "(?::[0-9]*)?";
-    private static final String PCHAR = "(?:[a-zA-Z0-9_.~\\-!$&'()*+,;=:@]|%[0-9A-Fa-f]{2})";
-    private static final String QUERY = "(?:[a-zA-Z0-9_.~\\-!$&'()*+,;=:@/?]|%[0-9A-Fa-f]{2})*";
+    private static final String PCHAR = "[" + SUB + ":@" + PCT + "]";
+    private static final String PATH_CHAR = "[" + SUB + ":@/" + PCT + "]";
+    private static final String QUERY = "[" + SUB + ":@/?" + PCT + "]*";
     private static final Pattern URI = Pattern.compile("[a-zA-Z][a-zA-Z0-9+.-]*:"
-            + "(?://" + AUTHORITY_RE + "(?:/" + PCHAR + "*)*"
-            + "|/(?:" + PCHAR + "+(?:/" + PCHAR + "*)*)?"
-            + "|" + PCHAR + "+(?:/" + PCHAR + "*)*"
+            + "(?://" + AUTHORITY_RE + "(?:/" + PATH_CHAR + "*)?"
+            + "|/(?:" + PCHAR + PATH_CHAR + "*)?"
+            + "|" + PCHAR + PATH_CHAR + "*"
             + "|)"
             + "(?:\\?" + QUERY + ")?"
             + "(?:#" + QUERY + ")?");
@@ -325,7 +337,8 @@ final class Core {
         } catch (IllegalArgumentException e) {
             throw new SdppFormatException("Invalid source URI", e);
         }
-        boolean valid = uri.chars().allMatch(c -> c >= '!' && c <= '~') && URI.matcher(uri).matches()
+        boolean valid = uri.chars().allMatch(c -> c >= '!' && c <= '~')
+                && URI.matcher(PCT_ENCODED.matcher(uri).replaceAll(String.valueOf(PCT))).matches()
                 && (parts[0].equals("http") || parts[0].equals("https"));
         if (valid) {
             String netloc = parts[1];
@@ -346,50 +359,90 @@ final class Core {
         }
     }
 
-    static Parsed parse(String line) {
-        if (line.length() > MAX_RECORD) {
-            throw new SdppFormatException("Record exceeds 32768 octets");
+    private static boolean b64Char(char c) {
+        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '/';
+    }
+
+    /** ABNF {@code b64text}: padded Base64 of at least one octet. */
+    private static boolean b64Text(String s) {
+        int n = s.length();
+        if (n == 0 || n % 4 != 0) {
+            return false;
+        }
+        int pad = s.endsWith("==") ? 2 : s.endsWith("=") ? 1 : 0;
+        for (int i = 0; i < n - pad; i++) {
+            if (!b64Char(s.charAt(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** ABNF {@code hash512}: 86 Base64 characters and {@code ==}. */
+    private static boolean hash512(String s) {
+        return s.length() == 88 && s.endsWith("==") && b64Text(s);
+    }
+
+    /**
+     * Parses one record line with the strict version 1 grammar and limits. A well-framed future version, or a
+     * well-formed record whose algorithm is not implemented, throws {@link SdppUnsupportedException} (the latter
+     * carrying the parsed record); every other problem throws {@link SdppFormatException}.
+     */
+    static Record parse(String line) {
+        if (line.length() > MAX_LINE) {
+            throw new SdppFormatException("Record line exceeds 131072 octets");
         }
         Matcher version = VERSION.matcher(line);
         if (!version.matches()) {
             throw new SdppFormatException("Malformed version envelope");
         }
         if (!version.group(1).equals("1")) {
-            throw new SdppUnsupportedException("Unsupported SDPP version");
+            throw new SdppUnsupportedException("Unsupported SDPP version " + version.group(1));
         }
         String[] pieces = line.split("; tst=", -1);
         String signed = pieces[0];
         List<String> tokens = List.of(Arrays.copyOfRange(pieces, 1, pieces.length));
-        Matcher m = RECORD.matcher(signed);
-        boolean ok = m.matches();
-        for (String t : tokens) {
-            ok = ok && TOKEN.matcher(t).matches();
+        if (tokens.size() > MAX_TST) {
+            throw new SdppFormatException("Record has more than four tst fields");
         }
-        if (!ok) {
+        for (String t : tokens) {
+            if (!TOKEN.matcher(t).matches()) {
+                throw new SdppFormatException("Malformed tst field");
+            }
+        }
+        if (signed.length() > MAX_SIGNED) {
+            throw new SdppFormatException("Signed part exceeds 65536 octets");
+        }
+        Matcher m = RECORD.matcher(signed);
+        if (!m.matches() || !b64Text(m.group(4)) || !hash512(m.group(7)) || !b64Text(m.group(8))) {
             throw new SdppFormatException("Malformed SDPP record");
         }
-        String domain = m.group(1);
-        String selector = m.group(2);
-        String p = m.group(3);
-        String ts = m.group(4);
-        String url = m.group(5);
-        String bh = m.group(6);
-        String sig = m.group(7);
+        String alg = m.group(1);
+        String domain = m.group(2);
+        String selector = m.group(3);
+        String sig = m.group(8);
         owner(domain, selector);
-        long timestamp = Long.parseLong(ts);
+        long timestamp = Long.parseLong(m.group(5));
         if (timestamp > MAX_TIME) {
             throw new SdppFormatException("Timestamp out of range");
         }
-        String source = null;
-        if (url != null) {
-            source = decodeSource(url);
-            checkSource(source);
+        String source = m.group(6) == null ? null : decodeSource(m.group(6));
+        byte[] digest = decode64(m.group(7), 64);
+        byte[] publicKey = decode64(m.group(4));
+        byte[] signature = decode64(sig);
+        Record r = new Record(alg, domain, selector, publicKey, timestamp, digest, signature, source, tokens,
+                signed.substring(0, signed.length() - sig.length()));
+        MlDsa.Alg a = MlDsa.byName(alg);
+        if (a == null) {
+            throw new SdppUnsupportedException("Unsupported signature algorithm " + alg, r);
         }
-        byte[] publicKey = decode64(p, 32);
-        byte[] digest = decode64(bh, 32);
-        byte[] signature = decode64(sig, 64);
-        return new Parsed(domain, selector, publicKey, timestamp, digest, signature,
-                signed.substring(0, signed.length() - sig.length()), tokens, source);
+        if (publicKey.length != a.publicKeyLength()) {
+            throw new SdppFormatException("Public key length does not match " + alg);
+        }
+        if (signature.length != a.signatureLength()) {
+            throw new SdppFormatException("Signature length does not match " + alg);
+        }
+        return r;
     }
 
     private static String decodeSource(String url) {
@@ -400,230 +453,424 @@ final class Core {
         if (!Base64.getUrlEncoder().withoutPadding().encodeToString(raw).equals(url)) {
             throw new SdppFormatException("Noncanonical source URI encoding");
         }
+        if (raw.length > MAX_SOURCE) {
+            throw new SdppFormatException("Source URI exceeds 2048 octets");
+        }
         for (byte b : raw) {
             if (b < 0) {
                 throw new SdppFormatException("Invalid source URI encoding");
             }
         }
-        return new String(raw, StandardCharsets.US_ASCII);
+        String source = new String(raw, StandardCharsets.US_ASCII);
+        checkSource(source);
+        return source;
     }
 
+    /** The signing input {@code I = "SDPP1" || 0x00 || binding || 0x00 || R}. */
     static byte[] message(String unsigned, String binding) {
         if (binding == null || !BINDING.matcher(binding).matches()) {
             throw new IllegalArgumentException("Invalid binding identifier");
         }
-        return sha256("SDPP1\0".getBytes(StandardCharsets.US_ASCII), binding.getBytes(StandardCharsets.US_ASCII),
-                new byte[]{0}, unsigned.getBytes(StandardCharsets.US_ASCII));
+        return ("SDPP1\0" + binding + "\0" + unsigned).getBytes(StandardCharsets.US_ASCII);
+    }
+
+    /** Pure ML-DSA verification (empty context) of a parsed record for a binding. */
+    static boolean signatureValid(Record r, String binding) {
+        return MlDsa.verify(MlDsa.byName(r.algorithm()), r.publicKey(), message(r.unsigned(), binding), r.signature());
     }
 
     /** One canonical record line (without LF). */
     static byte[] signLine(byte[] digest, SigningKey key, String domain, String selector, long timestamp,
-                           String source, String binding) {
+                           String source, String binding, boolean deterministic) {
+        if (key == null) {
+            throw new IllegalArgumentException("Expected an ML-DSA private key");
+        }
         owner(domain, selector);
+        if (timestamp < 0 || timestamp > MAX_TIME) {
+            throw new SdppFormatException("Timestamp out of range");
+        }
         String url = "";
         if (source != null) {
+            if (source.length() > MAX_SOURCE) {
+                throw new SdppFormatException("Source URI exceeds 2048 octets");
+            }
             checkSource(source);
             url = "; u=" + Base64.getUrlEncoder().withoutPadding()
                     .encodeToString(source.getBytes(StandardCharsets.US_ASCII));
         }
-        String unsigned = "v=1; a=ed25519-sha256; d=" + domain + "; s=" + selector + "; p=" + b64(key.publicKey())
-                + "; t=" + timestamp + url + "; bh=" + b64(digest) + "; b=";
-        String line = unsigned + b64(key.sign(message(unsigned, binding)));
-        parse(line);
+        String unsigned = "v=1; a=" + key.algorithm() + "; d=" + domain + "; s=" + selector + "; p="
+                + b64(key.publicKey()) + "; t=" + timestamp + url + "; bh=" + b64(digest) + "; b=";
+        String line = unsigned + b64(key.sign(message(unsigned, binding), deterministic));
+        if (!signatureValid(parse(line), binding)) {
+            throw new IllegalStateException("The new signature does not verify");
+        }
         return line.getBytes(StandardCharsets.US_ASCII);
     }
 
-    static byte[] sign(byte[] digest, SigningKey key, String domain, String selector, long timestamp, String source) {
-        return Bytes.concat(signLine(digest, key, domain, selector, timestamp, source, "detached"), new byte[]{'\n'});
+    /** A detached record line + LF. */
+    static byte[] sign(byte[] digest, SigningKey key, String domain, String selector, long timestamp, String source,
+                       boolean deterministic) {
+        return Bytes.concat(signLine(digest, key, domain, selector, timestamp, source, "detached", deterministic),
+                new byte[]{'\n'});
     }
 
-    static boolean strictVerify(byte[] key, byte[] signature, byte[] msg) {
-        return Ed25519Strict.verify(key, signature, msg);
+    // ---- key records ----
+
+    /**
+     * A parsed DNS key record {@code v=SDPP1; a=<alg>; ph=<fingerprint>}.
+     *
+     * @param ph the fingerprint, or null for a revocation (empty {@code ph=})
+     */
+    record KeyRecord(String line, String algorithm, byte[] ph) {
     }
 
-    static boolean validKey(byte[] key) {
-        return Ed25519Strict.validKey(key);
-    }
-
-    static byte[] keyFromTxt(List<String> records) {
+    /** The single candidate key record of a TXT answer (a value beginning {@code v=SDPP1} then {@code ;} or end). */
+    static KeyRecord keyRecord(List<String> txt) {
         List<String> candidates = new ArrayList<>();
-        for (String s : records) {
-            if (s.startsWith("v=SDPP1;") || s.equals("v=SDPP1") || s.equals("v=SDPP1\n")) {
+        for (String s : txt) {
+            if (s.equals("v=SDPP1") || s.startsWith("v=SDPP1;")) {
                 candidates.add(s);
             }
         }
-        if (candidates.size() != 1) {
-            throw new SdppDiscoveryException("Expected exactly one SDPP key record");
+        if (candidates.isEmpty()) {
+            throw new SdppDiscoveryException("No SDPP key record");
         }
-        String text = candidates.get(0);
-        if (!text.startsWith(KEY_PREFIX)) {
+        if (candidates.size() > 1) {
+            throw new SdppDiscoveryException("Expected exactly one SDPP key record; found " + candidates.size());
+        }
+        Matcher m = KEY_RECORD.matcher(candidates.get(0));
+        if (!m.matches()) {
             throw new SdppDiscoveryException("Malformed DNS key record");
         }
-        if (text.equals(KEY_PREFIX)) {
-            throw new SdppRevokedException("DNS explicitly revokes this selector (empty p=)");
-        }
-        byte[] key;
-        try {
-            key = decode64(text.substring(KEY_PREFIX.length()), 32);
-        } catch (SdppFormatException e) {
-            throw new SdppDiscoveryException("Malformed DNS public key", e);
-        }
-        if (!validKey(key)) {
-            throw new SdppDiscoveryException("Invalid DNS public key");
-        }
-        return key;
-    }
-
-    static byte[] keyFromHttps(byte[] body) {
-        byte[] text = body;
-        if (Bytes.endsWith(body, new byte[]{'\r', '\n'})) {
-            text = Arrays.copyOf(body, body.length - 2);
-        } else if (Bytes.endsWith(body, new byte[]{'\n'})) {
-            text = Arrays.copyOf(body, body.length - 1);
-        }
-        for (byte b : text) {
-            if (b < 0) {
-                throw new SdppDiscoveryException("Invalid publisher HTTPS public key");
-            }
-        }
-        try {
-            return decode64(new String(text, StandardCharsets.US_ASCII), 32);
-        } catch (SdppFormatException e) {
-            throw new SdppDiscoveryException("Invalid publisher HTTPS public key", e);
-        }
-    }
-
-    static TimeEvidence checkTime(Parsed record, Validator validate) {
-        if (record.tokens().isEmpty()) {
-            return new TimeEvidence("absent", 0, null, null);
-        }
-        int n = record.tokens().size();
-        if (validate == null) {
-            return new TimeEvidence("not checked", n, null, null);
-        }
-        TimestampProof best = null;
-        for (String token : new LinkedHashSet<>(record.tokens())) {
-            TimestampProof proof;
+        byte[] ph = null;
+        if (!m.group(2).isEmpty()) {
             try {
-                proof = validate.validate(decode64(token), record.signature());
-            } catch (SdppFormatException | SdppEvidenceException e) {
-                continue;
-            }
-            if (best == null || proof.time() < best.time()) {
-                best = proof;
+                ph = decode64(m.group(2), 64);
+            } catch (SdppFormatException e) {
+                throw new SdppDiscoveryException("Malformed DNS key fingerprint", e);
             }
         }
-        return best != null ? new TimeEvidence("trusted", n, best.time(), best.authority())
-                : new TimeEvidence("untrusted", n, null, null);
+        return new KeyRecord(candidates.get(0), m.group(1), ph);
     }
 
+    /** Whether a publisher HTTPS body is exactly the DNS key record line plus at most one LF or CRLF. */
+    static boolean httpsLineMatches(byte[] body, String line) {
+        if (body == null || body.length > MAX_HTTPS_KEY_FILE) {
+            return false;
+        }
+        byte[] l = line.getBytes(StandardCharsets.US_ASCII);
+        return Arrays.equals(body, l) || Arrays.equals(body, Bytes.concat(l, new byte[]{'\n'}))
+                || Arrays.equals(body, Bytes.concat(l, new byte[]{'\r', '\n'}));
+    }
+
+    static String keyRecordLine(byte[] publicKey) {
+        MlDsa.Alg a = publicKeyAlg(publicKey);
+        return "v=SDPP1; a=" + a.name() + "; ph=" + b64(sha512(publicKey));
+    }
+
+    static MlDsa.Alg publicKeyAlg(byte[] publicKey) {
+        MlDsa.Alg a = publicKey == null ? null : MlDsa.byPublicKeyLength(publicKey.length);
+        if (a == null) {
+            throw new IllegalArgumentException(
+                    "Expected a raw ML-DSA-65 (1952-octet) or ML-DSA-87 (2592-octet) public key");
+        }
+        return a;
+    }
+
+    // ---- detached framing ----
+
+    /** Strict detached framing: 1 to 16 printable lines, each at most 131072 octets and ending in LF, at most 1 MiB. */
     static List<byte[]> splitSidecar(byte[] sidecar) {
-        if (sidecar.length == 0 || sidecar.length > MAX_SIDECAR || sidecar[sidecar.length - 1] != '\n') {
+        if (sidecar.length > MAX_DATA) {
+            throw new SdppFormatException("SDPP data exceeds 1048576 octets");
+        }
+        if (sidecar.length == 0 || sidecar[sidecar.length - 1] != '\n') {
             throw new SdppFormatException("Invalid detached framing");
         }
         List<byte[]> lines = Bytes.split(Arrays.copyOf(sidecar, sidecar.length - 1), (byte) '\n');
-        if (lines.size() > 32) {
-            throw new SdppFormatException("Invalid detached framing");
+        if (lines.size() > MAX_RECORDS) {
+            throw new SdppFormatException("More than 16 records");
         }
         for (byte[] line : lines) {
-            if (line.length > MAX_RECORD || line.length == 0
-                    || !PRINTABLE.matcher(new String(line, StandardCharsets.ISO_8859_1)).matches()) {
+            if (line.length > MAX_LINE) {
+                throw new SdppFormatException("Record line exceeds 131072 octets");
+            }
+            if (line.length == 0 || !PRINTABLE.matcher(new String(line, StandardCharsets.ISO_8859_1)).matches()) {
                 throw new SdppFormatException("Invalid detached framing");
             }
         }
         return lines;
     }
 
-    private static Result result(String status, String reason, Parsed r, TimeEvidence ev) {
-        return new Result(status, reason, r == null ? null : r.domain(), r == null ? null : r.selector(),
-                r == null ? null : r.timestamp(), ev);
+    // ---- timestamps ----
+
+    /** The time evidence of a record whose signature verified (draft section "Verification of timestamps"). */
+    static TimeEvidence checkTime(Record record, Validator validate) {
+        int n = record.timestampTokens().size();
+        List<String> warnings = new ArrayList<>();
+        if (n == 0) {
+            return new TimeEvidence("absent", 0, null, null, null, null, null, warnings);
+        }
+        if (validate == null) {
+            return new TimeEvidence("not checked", n, null, null, null, null, null, warnings);
+        }
+        byte[] direct = sha512(record.signature());
+        byte[][] raws = new byte[n][];
+        TimestampProof[] proofs = new TimestampProof[n];
+        TimestampProof trusted = null;
+        TimestampProof renewed = null;
+        TimestampProof latest = null;
+        for (int i = 0; i < n; i++) {
+            byte[] raw;
+            byte[] imprint;
+            try {
+                raw = decode64(record.timestampTokens().get(i));
+            } catch (SdppFormatException e) {
+                continue;
+            }
+            raws[i] = raw;
+            try {
+                imprint = Timestamps.imprint(raw);
+            } catch (RuntimeException e) {
+                continue;
+            }
+            byte[] target = record.signature();
+            boolean renewal = false;
+            if (!MessageDigest.isEqual(imprint, direct)) {
+                if (i == 0 || raws[i - 1] == null || !MessageDigest.isEqual(imprint, sha512(raws[i - 1]))) {
+                    continue;
+                }
+                target = raws[i - 1];
+                renewal = true;
+                if (proofs[i - 1] == null) {
+                    continue;
+                }
+            }
+            TimestampProof proof;
+            try {
+                proof = validate.validate(raw, target);
+            } catch (SdppEvidenceException e) {
+                if (Timestamps.UNSUPPORTED_TOKEN_ALGORITHM.equals(e.getMessage())) {
+                    warnings.add("Timestamp " + (i + 1) + " ignored: " + Timestamps.UNSUPPORTED_TOKEN_ALGORITHM);
+                }
+                continue;
+            } catch (SdppFormatException | IllegalArgumentException e) {
+                continue;
+            }
+            if (renewal && proof.time() < proofs[i - 1].time()) {
+                warnings.add("Timestamp " + (i + 1) + " renews timestamp " + i + " but has an earlier time; ignored");
+                continue;
+            }
+            proofs[i] = proof;
+            if (renewal) {
+                if (renewed == null || proof.time() > renewed.time()) {
+                    renewed = proof;
+                }
+            } else if (trusted == null || proof.time() < trusted.time()) {
+                trusted = proof;
+            }
+            if (latest == null || proof.time() >= latest.time()) {
+                latest = proof;
+            }
+        }
+        return new TimeEvidence(trusted != null ? "trusted" : "untrusted", n,
+                trusted == null ? null : trusted.time(), trusted == null ? null : trusted.authority(),
+                renewed == null ? null : renewed.time(), renewed == null ? null : renewed.authority(),
+                latest == null ? null : latest.notAfter(), warnings);
     }
 
-    static Report verify(byte[] digest, byte[] sidecar, Function<String, Answer> resolve,
-                         BiFunction<String, String, byte[]> confirm, Validator validate, String binding) {
-        if (sidecar == null) {
+    // ---- verification ----
+
+    /** Cached DNS answer and publisher HTTPS body of one owner name. */
+    private static final class Lookup {
+        Answer answer;
+        String error;
+        boolean fetched;
+        byte[] body;
+        String fetchError;
+    }
+
+    private static final class Counters {
+        int keyLookups;
+        int httpsLookups;
+    }
+
+    private static String describe(RuntimeException e) {
+        return e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+    }
+
+    private static Result result(String status, String reason, Record r, TimeEvidence ev) {
+        return new Result(status, reason, r.domain(), r.selector(), r.algorithm(), r.time(), ev);
+    }
+
+    /**
+     * The verification procedure over content with the given SHA-512 digest; {@code payload} null means unsigned.
+     *
+     * @param allowed accepted algorithm names (local policy), or null for every supported algorithm
+     */
+    static Report verify(byte[] digest, byte[] payload, Function<String, Answer> resolve,
+                         BiFunction<String, String, byte[]> confirm, Validator validate, String binding,
+                         Set<String> allowed) {
+        if (payload == null) {
             return new Report(binding, List.of(new Result("Unsigned", binding.equals("detached")
-                    ? "No detached signature supplied" : "No embedded signature found", null, null, null, null)), 0, 0);
+                    ? "No detached signature supplied" : "No embedded signature found", null, null, null, null, null)),
+                    0, 0);
         }
         List<byte[]> lines;
         try {
-            lines = splitSidecar(sidecar);
+            lines = splitSidecar(payload);
         } catch (SdppFormatException e) {
-            return new Report(binding, List.of(new Result("Invalid", e.getMessage(), null, null, null, null)), 0, 0);
+            return new Report(binding, List.of(new Result("Invalid", e.getMessage(), null, null, null, null, null)), 0, 0);
         }
         List<Result> records = new ArrayList<>();
-        int keyLookups = 0;
-        int httpsLookups = 0;
-        Map<String, Object> answers = new HashMap<>();
-        Map<String, Object> confirmations = new HashMap<>();
+        Map<String, Lookup> lookups = new HashMap<>();
+        Counters counters = new Counters();
         for (byte[] line : lines) {
-            Parsed record;
+            records.add(verifyRecord(new String(line, StandardCharsets.US_ASCII), digest, binding, resolve, confirm,
+                    validate, allowed, lookups, counters));
+        }
+        return new Report(binding, records, counters.keyLookups, counters.httpsLookups);
+    }
+
+    private static Result verifyRecord(String line, byte[] digest, String binding, Function<String, Answer> resolve,
+                                       BiFunction<String, String, byte[]> confirm, Validator validate,
+                                       Set<String> allowed, Map<String, Lookup> lookups, Counters counters) {
+        Record record;
+        try {
+            record = parse(line);
+        } catch (SdppUnsupportedException e) {
+            Record r = e.record();
+            return r == null ? new Result("Unable to verify", e.getMessage(), null, null, null, null, null)
+                    : result("Unable to verify", e.getMessage(), r, null);
+        } catch (SdppFormatException e) {
+            return new Result("Invalid", e.getMessage(), null, null, null, null, null);
+        }
+        if (allowed != null && !allowed.contains(record.algorithm())) {
+            return result("Unable to verify", "Algorithm " + record.algorithm() + " is refused by local policy", record,
+                    null);
+        }
+        if (!MessageDigest.isEqual(digest, record.digest())) {
+            return result("Invalid", "Content digest mismatch", record, null);
+        }
+        if (!signatureValid(record, binding)) {
+            return result("Invalid", "Signature does not match the enclosed key", record, null);
+        }
+        TimeEvidence evidence = checkTime(record, validate);
+        String name = owner(record.domain(), record.selector());
+        Lookup lk = lookups.get(name);
+        if (lk == null) {
+            if (lookups.size() >= MAX_LOOKUPS) {
+                return result("Unable to verify", "Lookup limit reached (16 owner names per file)", record, evidence);
+            }
+            lk = new Lookup();
+            lookups.put(name, lk);
+            counters.keyLookups++;
             try {
-                record = parse(new String(line, StandardCharsets.US_ASCII));
-            } catch (SdppFormatException | SdppUnsupportedException e) {
-                records.add(new Result(e instanceof SdppUnsupportedException ? "Unable to verify" : "Invalid",
-                        e.getMessage(), null, null, null, null));
-                continue;
-            }
-            if (!Arrays.equals(digest, record.digest())) {
-                records.add(result("Invalid", "Content digest mismatch", record, null));
-                continue;
-            }
-            if (!strictVerify(record.publicKey(), record.signature(), message(record.unsigned(), binding))) {
-                records.add(result("Invalid", "Signature does not match the enclosed key", record, null));
-                continue;
-            }
-            TimeEvidence evidence = checkTime(record, validate);
-            String name = owner(record.domain(), record.selector());
-            try {
-                if (!answers.containsKey(name)) {
-                    if (keyLookups >= MAX_LOOKUPS) {
-                        throw new SdppDiscoveryException("Lookup limit reached");
-                    }
-                    keyLookups++;
-                    try {
-                        answers.put(name, resolve.apply(name));
-                    } catch (SdppDiscoveryException e) {
-                        answers.put(name, e);
-                    }
+                lk.answer = resolve.apply(name);
+                if (lk.answer == null) {
+                    lk.error = "no answer";
                 }
-                Object answerObj = answers.get(name);
-                if (answerObj instanceof SdppDiscoveryException e) {
-                    throw e;
-                }
-                Answer answer = (Answer) answerObj;
-                if (!answer.state().equals("secure") && !answer.state().equals("insecure")) {
-                    throw new SdppDiscoveryException("DNSSEC state is indeterminate; no publisher lookup");
-                }
-                byte[] key = keyFromTxt(answer.txt());
-                if (!Arrays.equals(key, record.publicKey())) {
-                    throw new SdppDiscoveryException("DNS key disagrees with the enclosed key");
-                }
-                if (answer.state().equals("secure")) {
-                    records.add(result("Verified (DNSSEC)", "Enclosed key matches DNSSEC-authenticated TXT", record, evidence));
-                } else {
-                    if (!confirmations.containsKey(name)) {
-                        httpsLookups++;
-                        try {
-                            confirmations.put(name, confirm.apply(record.domain(), record.selector()));
-                        } catch (SdppDiscoveryException e) {
-                            confirmations.put(name, e);
-                        }
-                    }
-                    Object pub = confirmations.get(name);
-                    if (pub instanceof SdppDiscoveryException e) {
-                        throw e;
-                    }
-                    if (!Arrays.equals((byte[]) pub, key)) {
-                        throw new SdppDiscoveryException("Publisher HTTPS key disagrees with DNS and the enclosed key");
-                    }
-                    records.add(result("Verified (DNS + HTTPS)", "Enclosed key matches DNS TXT and publisher HTTPS", record, evidence));
-                }
-            } catch (SdppDiscoveryException e) {
-                records.add(result(e instanceof SdppRevokedException ? "Revoked" : "Unable to verify", e.getMessage(),
-                        record, evidence));
+            } catch (RuntimeException e) {
+                lk.error = describe(e);
             }
         }
-        return new Report(binding, records, keyLookups, httpsLookups);
+        String[] outcome = authorize(record, lk, confirm, counters);
+        return result(outcome[0], outcome[1], record, evidence);
+    }
+
+    /** The key-record outcomes of the draft's "Discovery failures and fallback" table. */
+    private static String[] authorize(Record record, Lookup lk, BiFunction<String, String, byte[]> confirm,
+                                      Counters counters) {
+        if (lk.error != null) {
+            return new String[]{"Unable to verify", "DNS lookup failed: " + lk.error};
+        }
+        boolean secure = lk.answer.state().equals("secure");
+        if (!secure && !lk.answer.state().equals("insecure")) {
+            return new String[]{"Unable to verify", "DNSSEC state is indeterminate; no publisher lookup"};
+        }
+        KeyRecord key;
+        try {
+            key = keyRecord(lk.answer.txt());
+        } catch (SdppDiscoveryException e) {
+            return new String[]{"Unable to verify", e.getMessage()};
+        }
+        if (key.ph() == null) {
+            if (secure) {
+                return new String[]{"Revoked", "DNSSEC-authenticated key record revokes this selector (empty ph=)"};
+            }
+            if (fetch(record, lk, confirm, counters) && httpsLineMatches(lk.body, key.line())) {
+                return new String[]{"Revoked", "DNS key record and publisher HTTPS revoke this selector (empty ph=)"};
+            }
+            return new String[]{"Unable to verify", "DNS key record revokes this selector, but publisher HTTPS does not "
+                    + "confirm it (revocation not confirmed)"};
+        }
+        if (!key.algorithm().equals(record.algorithm())) {
+            return new String[]{"Unable to verify", "DNS key record algorithm " + key.algorithm()
+                    + " differs from the record's " + record.algorithm()};
+        }
+        if (!MessageDigest.isEqual(key.ph(), sha512(record.publicKey()))) {
+            return new String[]{"Unable to verify", "DNS key fingerprint does not match the enclosed key"};
+        }
+        if (secure) {
+            return new String[]{"Verified (DNSSEC)", "Enclosed key matches the DNSSEC-authenticated key record"};
+        }
+        if (!fetch(record, lk, confirm, counters)) {
+            return new String[]{"Unable to verify", "Publisher HTTPS key file unavailable: " + lk.fetchError};
+        }
+        if (!httpsLineMatches(lk.body, key.line())) {
+            return new String[]{"Unable to verify", "Publisher HTTPS line differs from the DNS key record"};
+        }
+        return new String[]{"Verified (DNS + HTTPS)",
+            "Enclosed key matches the DNS key record and the identical publisher HTTPS line"};
+    }
+
+    /** Fetches the publisher HTTPS key file once per owner name; false when it is unavailable. */
+    private static boolean fetch(Record record, Lookup lk, BiFunction<String, String, byte[]> confirm,
+                                 Counters counters) {
+        if (!lk.fetched) {
+            lk.fetched = true;
+            counters.httpsLookups++;
+            try {
+                lk.body = confirm.apply(record.domain(), record.selector());
+                if (lk.body == null) {
+                    lk.fetchError = "no body";
+                }
+            } catch (RuntimeException e) {
+                lk.fetchError = describe(e);
+            }
+        }
+        return lk.fetchError == null;
+    }
+
+    /** Offline digest and signature checks of every record (no key discovery). */
+    static List<OfflineResult> offline(byte[] digest, byte[] payload, String binding) {
+        List<OfflineResult> results = new ArrayList<>();
+        for (byte[] line : splitSidecar(payload)) {
+            Record r;
+            try {
+                r = parse(new String(line, StandardCharsets.US_ASCII));
+            } catch (SdppUnsupportedException e) {
+                Record u = e.record();
+                results.add(u == null ? new OfflineResult(null, null, null, null, false, e.getMessage())
+                        : new OfflineResult(u.domain(), u.selector(), u.time(), u.algorithm(), false, e.getMessage()));
+                continue;
+            } catch (SdppFormatException e) {
+                results.add(new OfflineResult(null, null, null, null, false, e.getMessage()));
+                continue;
+            }
+            String reason;
+            boolean valid = false;
+            if (!MessageDigest.isEqual(r.digest(), digest)) {
+                reason = "Content digest mismatch";
+            } else if (!signatureValid(r, binding)) {
+                reason = "Signature does not match the enclosed key";
+            } else {
+                valid = true;
+                reason = "Signature verifies with the enclosed " + r.algorithm() + " key";
+            }
+            results.add(new OfflineResult(r.domain(), r.selector(), r.time(), r.algorithm(), valid, reason));
+        }
+        return results;
     }
 }
+

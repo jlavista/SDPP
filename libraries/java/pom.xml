@@ -6,11 +6,11 @@
 
   <groupId>net.sdpp</groupId>
   <artifactId>sdpp</artifactId>
-  <version>0.1.0</version>
+  <version>0.2.0</version>
   <packaging>jar</packaging>
 
   <name>SDPP</name>
-  <description>Simple Domain Provenance Protocol (SDPP) signing and verification library</description>
+  <description>Simple Domain Provenance Protocol (SDPP) signing and verification library (ML-DSA, FIPS 204)</description>
   <url>https://sdpp.net</url>
 
   <licenses>
@@ -22,7 +22,7 @@
 
   <properties>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-    <maven.compiler.release>17</maven.compiler.release>
+    <maven.compiler.release>25</maven.compiler.release>
     <bouncycastle.version>1.79</bouncycastle.version>
     <junit.version>5.11.3</junit.version>
   </properties>

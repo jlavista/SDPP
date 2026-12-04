@@ -9,6 +9,7 @@ public final class SignOptions {
     private final String filename;
     private final byte[] existingSidecar;
     private final boolean embed;
+    private final boolean deterministic;
 
     private SignOptions(Builder b) {
         this.source = b.source;
@@ -16,6 +17,7 @@ public final class SignOptions {
         this.filename = b.filename;
         this.existingSidecar = b.existingSidecar == null ? null : b.existingSidecar.clone();
         this.embed = b.embed;
+        this.deterministic = b.deterministic;
     }
 
     public static SignOptions defaults() {
@@ -51,6 +53,14 @@ public final class SignOptions {
         return embed;
     }
 
+    /**
+     * Whether to use FIPS 204 deterministic ML-DSA signing (default false: hedged, with fresh randomness). Meant for
+     * reproducible test vectors; both forms verify identically.
+     */
+    public boolean deterministic() {
+        return deterministic;
+    }
+
     long timeOrNow() {
         return time != null ? time : System.currentTimeMillis() / 1000L;
     }
@@ -61,6 +71,7 @@ public final class SignOptions {
         private String filename;
         private byte[] existingSidecar;
         private boolean embed = true;
+        private boolean deterministic;
 
         private Builder() {
         }
@@ -87,6 +98,11 @@ public final class SignOptions {
 
         public Builder embed(boolean embed) {
             this.embed = embed;
+            return this;
+        }
+
+        public Builder deterministic(boolean deterministic) {
+            this.deterministic = deterministic;
             return this;
         }
 

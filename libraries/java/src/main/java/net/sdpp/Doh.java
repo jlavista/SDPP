@@ -10,6 +10,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -422,8 +423,8 @@ final class Doh {
             Client client = new Client(RESOLVERS.get(resolver), deadline);
             Name qname = Name.fromString(name, Name.root);
             Answer answer = readTxt(qname, client.query(qname, Type.TXT));
-            if (!answer.state().equals("secure") && answer.txt().stream().anyMatch(v -> v.startsWith("v=SDPP1;"))
-                    && unsignedDelegation(qname, client)) {
+            boolean candidate = answer.txt().stream().anyMatch(v -> v.equals("v=SDPP1") || v.startsWith("v=SDPP1;"));
+            if (!answer.state().equals("secure") && candidate && unsignedDelegation(qname, client)) {
                 return new Answer(answer.txt(), "insecure");
             }
             return answer;
@@ -487,15 +488,96 @@ final class Doh {
         }
     }
 
-    static byte[] publisherKey(String domain, String selector) {
+    /**
+     * The one host a publisher HTTPS redirect may target: {@code www.<domain>}, or {@code <domain>} without its
+     * leading {@code www.} label when the rest still has at least two labels (null when there is none).
+     */
+    static String alternateHost(String domain) {
+        if (domain.startsWith("www.")) {
+            String rest = domain.substring(4);
+            return rest.contains(".") ? rest : null;
+        }
+        return "www." + domain;
+    }
+
+    /** See {@link Sdpp#redirectAllowed(String, String, int, String)}. */
+    static boolean redirectAllowed(String domain, String selector, int status, String location) {
+        if (status != 301 && status != 302 && status != 307 && status != 308) {
+            return false;
+        }
+        try {
+            Core.owner(domain, selector);
+        } catch (RuntimeException e) {
+            return false;
+        }
+        String alt = alternateHost(domain);
+        if (alt == null || location == null || location.contains("?") || location.contains("#")) {
+            return false;
+        }
+        String path = "/.well-known/sdpp/" + selector + ".txt";
+        try {
+            URI u = new URI("https://" + domain + path).resolve(new URI(location)).normalize();
+            String authority = asciiLower(u.getRawAuthority());
+            return "https".equals(asciiLower(u.getScheme())) && (alt.equals(authority) || (alt + ":443").equals(authority))
+                    && path.equals(u.getRawPath()) && u.getRawQuery() == null && u.getRawFragment() == null;
+        } catch (URISyntaxException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    private static String asciiLower(String s) {
+        if (s == null) {
+            return null;
+        }
+        StringBuilder out = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c > 0x7f) {
+                return null;
+            }
+            out.append(c >= 'A' && c <= 'Z' ? (char) (c + 32) : c);
+        }
+        return out.toString();
+    }
+
+    /**
+     * GETs {@code https://<domain>/.well-known/sdpp/<selector>.txt} (8-second budget) and returns the body, following
+     * at most one redirect allowed by {@link #redirectAllowed}.
+     */
+    static byte[] fetchHttpsKey(String domain, String selector) {
         Core.owner(domain, selector);
-        if (domain.endsWith(".localhost") || domain.endsWith(".local") || domain.endsWith(".internal")
-                || domain.endsWith(".home.arpa") || domain.equals("home.arpa")) {
+        long deadline = System.nanoTime() + Duration.ofSeconds(8).toNanos();
+        String path = "/.well-known/sdpp/" + selector + ".txt";
+        Got got = publisherGet(domain, path, deadline);
+        if (got.body() != null) {
+            return got.body();
+        }
+        if (!redirectAllowed(domain, selector, got.status(), got.location())) {
+            throw new SdppDiscoveryException("Publisher HTTPS redirect (HTTP " + got.status() + ") is not allowed");
+        }
+        got = publisherGet(alternateHost(domain), path, deadline);
+        if (got.body() == null) {
+            throw new SdppDiscoveryException("Publisher HTTPS redirected more than once");
+        }
+        return got.body();
+    }
+
+    /** One publisher response: a redirect (status and Location, null body) or an accepted body. */
+    private record Got(int status, String location, byte[] body) {
+    }
+
+    /**
+     * One GET of {@code https://<host><path>} from a public address of host, without following redirects: a 301, 302,
+     * 307 or 308 response yields its status and Location; anything else must be HTTP 200 {@code text/plain} of at
+     * most 256 octets.
+     */
+    private static Got publisherGet(String host, String path, long deadline) {
+        if (host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")
+                || host.endsWith(".home.arpa") || host.equals("home.arpa")) {
             throw new SdppDiscoveryException("Publisher key requires a public DNS hostname");
         }
-        long deadline = System.nanoTime() + Duration.ofSeconds(6).toNanos();
         try {
-            InetAddress[] resolved = InetAddress.getAllByName(domain);
+            InetAddress[] resolved = InetAddress.getAllByName(host);
             if (resolved.length == 0) {
                 throw new SdppDiscoveryException("Publisher HTTPS destination is not public");
             }
@@ -505,18 +587,16 @@ final class Doh {
                 }
             }
             List<InetAddress> addresses = new ArrayList<>(new LinkedHashSet<>(List.of(resolved)));
-            InetAddress last = resolved[resolved.length - 1];
-            for (InetAddress ip : addresses) {
+            for (int i = 0; i < addresses.size(); i++) {
                 long remaining = deadline - System.nanoTime();
                 if (remaining <= 0) {
                     throw new SdppDiscoveryException("Publisher HTTPS deadline exceeded");
                 }
                 int timeoutMs = (int) Math.max(1, Math.min(remaining / 1_000_000L, 3000));
                 try {
-                    byte[] body = httpsGet(ip, domain, "/.well-known/sdpp/" + selector + ".txt", timeoutMs, deadline);
-                    return Core.keyFromHttps(body);
+                    return httpsGet(addresses.get(i), host, path, timeoutMs, deadline);
                 } catch (ConnectFailure e) {
-                    if (ip.equals(last)) {
+                    if (i == addresses.size() - 1) {
                         throw e;
                     }
                 }
@@ -526,8 +606,7 @@ final class Doh {
             throw new SdppDiscoveryException("Publisher HTTPS key unavailable or invalid: " + e.getMessage(), e);
         }
     }
-
-    private static byte[] httpsGet(InetAddress ip, String host, String path, int timeoutMs, long deadline)
+    private static Got httpsGet(InetAddress ip, String host, String path, int timeoutMs, long deadline)
             throws IOException {
         Socket raw = new Socket();
         SSLSocket tls;
@@ -589,6 +668,9 @@ final class Doh {
                 }
                 break;
             }
+            if (status == 301 || status == 302 || status == 307 || status == 308) {
+                return new Got(status, headers.getOrDefault("location", ""), null);
+            }
             checkResponse(status, headers.getOrDefault("content-type", ""),
                     headers.getOrDefault("content-encoding", "identity"), "text/plain");
             String te = headers.getOrDefault("transfer-encoding", "").toLowerCase(Locale.ROOT);
@@ -600,7 +682,7 @@ final class Doh {
             } else {
                 body = in;
             }
-            return readLimited(body, 46, deadline);
+            return new Got(status, null, readLimited(body, Core.MAX_HTTPS_KEY_FILE, deadline));
         }
     }
 

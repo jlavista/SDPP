@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
+import java.security.interfaces.RSAPublicKey;
 import java.security.cert.CertPathBuilder;
 import java.security.cert.CertStore;
 import java.security.cert.CertificateFactory;
@@ -67,21 +68,25 @@ import org.bouncycastle.cms.SignerInformation;
 import org.bouncycastle.cms.jcajce.JcaSimpleSignerInfoVerifierBuilder;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 
-/** RFC 3161 operations (port of sdpp/timestamps.py). Only caller-supplied TSA roots confer trust. */
+/** RFC 3161 operations. Only caller-supplied TSA roots confer trust; imprints are SHA-512. */
 final class Timestamps {
     static final String OID_SIGNED_DATA = "1.2.840.113549.1.7.2";
     static final String OID_TST_INFO = "1.2.840.113549.1.9.16.1.4";
-    static final String OID_SHA256 = "2.16.840.1.101.3.4.2.1";
+    static final String OID_SHA512 = "2.16.840.1.101.3.4.2.3";
     static final String OID_SIGNING_CERT = "1.2.840.113549.1.9.16.2.12";
     static final String OID_SIGNING_CERT_V2 = "1.2.840.113549.1.9.16.2.47";
     static final String OID_TIME_STAMPING = "1.3.6.1.5.5.7.3.8";
+    /** The reason given for tokens signed with ML-DSA (RFC 9882), which this library does not verify yet. */
+    static final String UNSUPPORTED_TOKEN_ALGORITHM = "unsupported token algorithm";
+    private static final Set<String> ML_DSA_SIGNATURES = Set.of(
+            "2.16.840.1.101.3.4.3.17", "2.16.840.1.101.3.4.3.18", "2.16.840.1.101.3.4.3.19");
     private static final Pattern CERT = Pattern.compile(
             "-----BEGIN CERTIFICATE-----\\r?\\n([A-Za-z0-9+/=\\s]*?)-----END CERTIFICATE-----");
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final BouncyCastleProvider BC = new BouncyCastleProvider();
     static final String PUBLIC_PEM = loadResource();
-    private static final Set<String> WEAK_DIGESTS = Set.of(
-            "1.3.14.3.2.26", "1.2.840.113549.2.5", "1.2.840.113549.2.2");
+    private static final String SHA1 = "1.3.14.3.2.26";
+    private static final Set<String> WEAK_DIGESTS = Set.of("1.2.840.113549.2.5", "1.2.840.113549.2.2");
     private static final Set<String> WEAK_SIGNATURES = Set.of(
             "1.2.840.113549.1.1.5", "1.2.840.113549.1.1.4", "1.2.840.113549.1.1.2", "1.2.840.10045.4.1",
             "1.2.840.10040.4.3", "1.3.14.3.2.29");
@@ -122,14 +127,15 @@ final class Timestamps {
         return loadRoots(PUBLIC_PEM.getBytes(StandardCharsets.US_ASCII));
     }
 
-    static byte[] request(byte[] signature) {
-        if (signature == null || signature.length != 64) {
-            throw new IllegalArgumentException("Expected a decoded Ed25519 signature");
+    /** A DER TimeStampReq v1 over SHA-512 of {@code target} with a 128-bit nonce and certReq true. */
+    static byte[] request(byte[] target) {
+        if (target == null || target.length == 0) {
+            throw new IllegalArgumentException("Nothing to timestamp");
         }
         BigInteger nonce = new BigInteger(128, RANDOM);
         ASN1EncodableVector imprint = new ASN1EncodableVector();
-        imprint.add(new DERSequence(new ASN1ObjectIdentifier(OID_SHA256)));
-        imprint.add(new DEROctetString(Core.sha256(signature)));
+        imprint.add(new DERSequence(new ASN1ObjectIdentifier(OID_SHA512)));
+        imprint.add(new DEROctetString(Core.sha512(target)));
         ASN1EncodableVector req = new ASN1EncodableVector();
         req.add(new ASN1Integer(1));
         req.add(new DERSequence(imprint));
@@ -139,6 +145,17 @@ final class Timestamps {
             return new DERSequence(req).getEncoded("DER");
         } catch (IOException e) {
             throw new IllegalStateException(e);
+        }
+    }
+
+    /** The hashedMessage of a token's SHA-512 message imprint. */
+    static byte[] imprint(byte[] token) {
+        try {
+            return info(ContentInfo.getInstance(strict(token))).info().getMessageImprint().getHashedMessage();
+        } catch (SdppEvidenceException e) {
+            throw e;
+        } catch (Exception | StackOverflowError e) {
+            throw new SdppEvidenceException("Unusable RFC 3161 evidence: " + e.getMessage(), e);
         }
     }
 
@@ -167,8 +184,8 @@ final class Timestamps {
             throw new IllegalArgumentException(e.getMessage(), e);
         }
         if (!info.getVersion().getValue().equals(BigInteger.ONE)
-                || !info.getMessageImprint().getHashAlgorithm().getAlgorithm().getId().equals(OID_SHA256)) {
-            throw new SdppEvidenceException("Expected version 1 TSTInfo with a SHA-256 imprint");
+                || !info.getMessageImprint().getHashAlgorithm().getAlgorithm().getId().equals(OID_SHA512)) {
+            throw new SdppEvidenceException("Expected version 1 TSTInfo with a SHA-512 imprint");
         }
         Extensions exts = info.getExtensions();
         if (exts != null) {
@@ -252,9 +269,9 @@ final class Timestamps {
             throw new IllegalArgumentException("No TSA trust anchor supplied");
         }
         List<X509Certificate> trusted = List.copyOf(roots);
-        return (raw, signature) -> {
+        return (raw, target) -> {
             try {
-                return validate(trusted, raw, signature);
+                return validate(trusted, raw, target);
             } catch (SdppEvidenceException e) {
                 throw e;
             } catch (Exception | StackOverflowError e) {
@@ -263,15 +280,14 @@ final class Timestamps {
         };
     }
 
-    private static TimestampProof validate(List<X509Certificate> roots, byte[] raw, byte[] signature) throws Exception {
-        if (raw == null || raw.length == 0 || raw.length > Core.MAX_RECORD || signature == null || signature.length != 64) {
-            throw new SdppEvidenceException("Unexpected token or signature size");
+    private static TimestampProof validate(List<X509Certificate> roots, byte[] raw, byte[] target) throws Exception {
+        if (raw == null || raw.length == 0 || raw.length > Core.MAX_LINE || target == null || target.length == 0) {
+            throw new SdppEvidenceException("Unexpected token or target size");
         }
         ContentInfo ci = ContentInfo.getInstance(strict(raw));
         Info parsed = info(ci);
         TSTInfo info = parsed.info();
-        byte[] imprint = Core.sha256(signature);
-        if (!java.util.Arrays.equals(info.getMessageImprint().getHashedMessage(), imprint)) {
+        if (!java.util.Arrays.equals(info.getMessageImprint().getHashedMessage(), Core.sha512(target))) {
             throw new SdppEvidenceException("Timestamp imprint does not match the SDPP signature");
         }
         CMSSignedData cms = new CMSSignedData(ci);
@@ -280,6 +296,12 @@ final class Timestamps {
             throw new IllegalArgumentException("signer_infos should contain exactly one entry");
         }
         SignerInformation si = signers.iterator().next();
+        if (ML_DSA_SIGNATURES.contains(si.getEncryptionAlgOID())) {
+            throw new SdppEvidenceException(UNSUPPORTED_TOKEN_ALGORITHM);
+        }
+        if (SHA1.equals(si.getDigestAlgOID())) {
+            throw new SdppEvidenceException("SHA-1 signer digest is not acceptable");
+        }
         AttributeTable signedAttrs = si.getSignedAttributes();
         List<Attribute> ess = new ArrayList<>();
         Set<String> essTypes = new HashSet<>();
@@ -318,6 +340,9 @@ final class Timestamps {
         if (WEAK_DIGESTS.contains(si.getDigestAlgOID())) {
             throw new SdppEvidenceException(failure);
         }
+        if (leaf.getPublicKey() instanceof RSAPublicKey rsa && rsa.getModulus().bitLength() < 2048) {
+            throw new SdppEvidenceException(failure);
+        }
         boolean ok;
         try {
             ok = si.verify(new JcaSimpleSignerInfoVerifierBuilder().setProvider(BC).build(leaf));
@@ -330,11 +355,6 @@ final class Timestamps {
         List<X509Certificate> path = certPath(leaf, certs, roots, moment);
         if (path == null) {
             throw new SdppEvidenceException(failure);
-        }
-        for (int i = 0; i < path.size() - 1; i++) {
-            if (WEAK_SIGNATURES.contains(path.get(i).getSigAlgOID())) {
-                throw new SdppEvidenceException(failure);
-            }
         }
 
         Set<String> critical = leaf.getCriticalExtensionOIDs();
@@ -372,10 +392,19 @@ final class Timestamps {
                 throw new SdppEvidenceException("TSA name does not identify signer");
             }
         }
-        for (X509Certificate c : path) {
+        long notAfter = path.get(0).getNotAfter().getTime();
+        for (int i = 0; i < path.size(); i++) {
+            X509Certificate c = path.get(i);
             if (moment.before(c.getNotBefore()) || moment.after(c.getNotAfter())) {
                 throw new SdppEvidenceException("TSA certificate path not valid at genTime");
             }
+            if (c.getPublicKey() instanceof RSAPublicKey rsa && rsa.getModulus().bitLength() < 2048) {
+                throw new SdppEvidenceException("TSA certificate path uses an RSA key under 2048 bits");
+            }
+            if (i < path.size() - 1 && WEAK_SIGNATURES.contains(c.getSigAlgOID())) {
+                throw new SdppEvidenceException("TSA certificate path uses an MD5 or SHA-1 signature");
+            }
+            notAfter = Math.min(notAfter, c.getNotAfter().getTime());
         }
         for (Attribute attr : ess) {
             if (attr.getAttrValues().size() != 1) {
@@ -398,7 +427,8 @@ final class Timestamps {
             }
         }
         long seconds = Math.floorDiv(moment.getTime(), 1000L);
-        return new TimestampProof(seconds, humanFriendly(X500Name.getInstance(leaf.getSubjectX500Principal().getEncoded())));
+        return new TimestampProof(seconds, humanFriendly(X500Name.getInstance(leaf.getSubjectX500Principal().getEncoded())),
+                Math.floorDiv(notAfter, 1000L));
     }
 
     /** Leaf-to-root path including the trust anchor, or null. */
@@ -565,7 +595,7 @@ final class Timestamps {
         return new int[]{p, len};
     }
 
-    static byte[] responseToken(byte[] response, byte[] query, byte[] signature) {
+    static byte[] responseToken(byte[] response, byte[] query, byte[] target) {
         try {
             TimeStampReq req = TimeStampReq.getInstance(strict(query));
             TimeStampResp reply = TimeStampResp.getInstance(strict(response));
@@ -582,8 +612,8 @@ final class Timestamps {
             boolean bad = !req.getVersion().getValue().equals(BigInteger.ONE)
                     || req.getCertReq() == null || !req.getCertReq().isTrue()
                     || nonce == null || info.getNonce() == null || !nonce.getValue().equals(info.getNonce().getValue())
-                    || !req.getMessageImprint().getHashAlgorithm().getAlgorithm().getId().equals(OID_SHA256)
-                    || !java.util.Arrays.equals(req.getMessageImprint().getHashedMessage(), Core.sha256(signature))
+                    || !req.getMessageImprint().getHashAlgorithm().getAlgorithm().getId().equals(OID_SHA512)
+                    || !java.util.Arrays.equals(req.getMessageImprint().getHashedMessage(), Core.sha512(target))
                     || (req.getReqPolicy() != null && !req.getReqPolicy().equals(info.getPolicy()));
             if (bad) {
                 throw new SdppEvidenceException(

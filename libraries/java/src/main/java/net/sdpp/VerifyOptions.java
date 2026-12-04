@@ -1,7 +1,10 @@
 package net.sdpp;
 
 import java.security.cert.X509Certificate;
+import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 
@@ -11,6 +14,7 @@ public final class VerifyOptions {
     private final String filename;
     private final String resolver;
     private final List<X509Certificate> tsaRoots;
+    private final Set<String> algorithms;
     private final Function<String, Answer> lookupTxt;
     private final BiFunction<String, String, byte[]> fetchHttpsKey;
 
@@ -19,6 +23,7 @@ public final class VerifyOptions {
         this.filename = b.filename;
         this.resolver = b.resolver;
         this.tsaRoots = b.tsaRoots == null ? null : List.copyOf(b.tsaRoots);
+        this.algorithms = b.algorithms == null ? null : Set.copyOf(b.algorithms);
         this.lookupTxt = b.lookupTxt;
         this.fetchHttpsKey = b.fetchHttpsKey;
     }
@@ -50,6 +55,11 @@ public final class VerifyOptions {
         return tsaRoots;
     }
 
+    /** Accepted algorithm names (local policy), or null for every supported algorithm. */
+    public Set<String> algorithms() {
+        return algorithms;
+    }
+
     public Function<String, Answer> lookupTxt() {
         return lookupTxt;
     }
@@ -63,6 +73,7 @@ public final class VerifyOptions {
         private String filename;
         private String resolver = "cloudflare";
         private List<X509Certificate> tsaRoots;
+        private Set<String> algorithms;
         private Function<String, Answer> lookupTxt;
         private BiFunction<String, String, byte[]> fetchHttpsKey;
 
@@ -111,13 +122,25 @@ public final class VerifyOptions {
             return this;
         }
 
+        /**
+         * Local policy: the accepted algorithm names (default: both {@link Sdpp#ALGORITHMS}, or null). A record whose
+         * algorithm is refused is {@code Unable to verify} with a reason containing {@code policy}, and no lookup.
+         */
+        public Builder algorithms(Collection<String> algorithms) {
+            this.algorithms = algorithms == null ? null : new LinkedHashSet<>(algorithms);
+            return this;
+        }
+
         /** Test hook replacing the DoH TXT lookup for an owner name such as {@code key1._sdpp.example.org}. */
         public Builder lookupTxt(Function<String, Answer> lookupTxt) {
             this.lookupTxt = lookupTxt;
             return this;
         }
 
-        /** Test hook replacing the publisher HTTPS key fetch (domain, selector) returning 32 bytes. */
+        /**
+         * Test hook replacing the publisher HTTPS fetch: (domain, selector) returns the body of
+         * {@code https://<domain>/.well-known/sdpp/<selector>.txt}; throwing or returning null means unavailable.
+         */
         public Builder fetchHttpsKey(BiFunction<String, String, byte[]> fetchHttpsKey) {
             this.fetchHttpsKey = fetchHttpsKey;
             return this;

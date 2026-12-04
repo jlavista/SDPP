@@ -4,10 +4,12 @@ package net.sdpp;
 public final class TimestampOptions {
     private final String record;
     private final String filename;
+    private final boolean renew;
 
     private TimestampOptions(Builder b) {
         this.record = b.record;
         this.filename = b.filename;
+        this.renew = b.renew;
     }
 
     public static TimestampOptions defaults() {
@@ -28,9 +30,18 @@ public final class TimestampOptions {
         return filename;
     }
 
+    /**
+     * Whether the request renews the record's last {@code tst} (imprint over its decoded octets) instead of covering
+     * the signature (default false).
+     */
+    public boolean renew() {
+        return renew;
+    }
+
     public static final class Builder {
         private String record = "1";
         private String filename;
+        private boolean renew;
 
         private Builder() {
         }
@@ -52,6 +63,11 @@ public final class TimestampOptions {
 
         public Builder filename(String filename) {
             this.filename = filename;
+            return this;
+        }
+
+        public Builder renew(boolean renew) {
+            this.renew = renew;
             return this;
         }
 

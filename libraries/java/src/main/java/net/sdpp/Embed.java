@@ -2,7 +2,6 @@ package net.sdpp;
 
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -138,9 +137,14 @@ final class Embed {
     // --- JPEG ---
 
     static final byte[] JPEG_ID = {'S', 'D', 'P', 'P', 0};
-    static final int JPEG_MAX_PAYLOAD = 0xFFFF - 2 - JPEG_ID.length;
+    /** Payload octets in every APP15 segment except the last: 65535 - 2 - 7 (length, "SDPP\0", sequence, count). */
+    static final int JPEG_CHUNK = 0xFFFF - 2 - JPEG_ID.length - 2;
 
     private record Seg(int marker, int start, int end) {
+    }
+
+    private static boolean isAppn(int marker) {
+        return marker >= 0xE0 && marker <= 0xEF;
     }
 
     private static List<Seg> jpegSegments(byte[] data) {
@@ -170,21 +174,64 @@ final class Embed {
         }
     }
 
+    /** An APP15 segment whose data starts with "SDPP\0". */
     private static boolean isJpegBlock(byte[] data, Seg s) {
-        return s.marker() == 0xEF && Bytes.sliceEquals(data, s.start() + 4, s.start() + 4 + JPEG_ID.length, JPEG_ID);
+        return s.marker() == 0xEF && s.end() - s.start() - 4 >= JPEG_ID.length
+                && Bytes.sliceEquals(data, s.start() + 4, s.start() + 4 + JPEG_ID.length, JPEG_ID);
     }
 
+    /**
+     * Reassembles the SDPP block: one or more adjacent APP15 "SDPP\0" segments, each with a 1-based sequence
+     * number and the segment count, at the end of the leading run of APPn segments.
+     */
     private static Split jpegSplit(byte[] data) {
-        List<Seg> found = jpegSegments(data).stream().filter(s -> isJpegBlock(data, s)).toList();
-        if (found.isEmpty()) {
+        List<Seg> segs = jpegSegments(data);
+        int first = -1;
+        int last = -1;
+        for (int i = 0; i < segs.size(); i++) {
+            if (isJpegBlock(data, segs.get(i))) {
+                if (first < 0) {
+                    first = i;
+                }
+                last = i;
+            }
+        }
+        if (first < 0) {
             return new Split(data, null);
         }
-        if (found.size() > 1) {
-            throw embedError("Multiple SDPP segments in JPEG");
+        List<Seg> block = segs.subList(first, last + 1);
+        Bytes.Builder payload = new Bytes.Builder();
+        for (int i = 0; i < block.size(); i++) {
+            Seg s = block.get(i);
+            if (!isJpegBlock(data, s)) {
+                throw embedError("SDPP segments in JPEG are not adjacent");
+            }
+            int body = s.start() + 4;
+            if (s.end() - body < JPEG_ID.length + 3) {
+                throw embedError("Truncated SDPP segment in JPEG");
+            }
+            if (Bytes.u8(data, body + JPEG_ID.length + 1) != block.size()) {
+                throw embedError("SDPP segment count mismatch in JPEG");
+            }
+            if (Bytes.u8(data, body + JPEG_ID.length) != i + 1) {
+                throw embedError("SDPP segments in JPEG are out of sequence");
+            }
+            int chunk = body + JPEG_ID.length + 2;
+            if (i < block.size() - 1 && s.end() - chunk != JPEG_CHUNK) {
+                throw embedError("Short non-final SDPP segment in JPEG");
+            }
+            payload.add(Bytes.slice(data, chunk, s.end()));
         }
-        Seg s = found.get(0);
-        return new Split(Bytes.concat(Bytes.slice(data, 0, s.start()), Bytes.slice(data, s.end())),
-                Bytes.slice(data, s.start() + 4 + JPEG_ID.length, s.end()));
+        for (Seg s : segs.subList(0, first)) {
+            if (!isAppn(s.marker())) {
+                throw embedError("SDPP segments in JPEG are not at the end of the leading APPn segments");
+            }
+        }
+        if (isAppn(segs.get(last + 1).marker())) {
+            throw embedError("SDPP segments in JPEG are not at the end of the leading APPn segments");
+        }
+        return new Split(Bytes.concat(Bytes.slice(data, 0, block.get(0).start()),
+                Bytes.slice(data, block.get(block.size() - 1).end())), payload.toByteArray());
     }
 
     private static byte[] jpegInsert(byte[] content, byte[] payload) {
@@ -192,13 +239,18 @@ final class Embed {
         if (segs.stream().anyMatch(s -> isJpegBlock(content, s))) {
             throw unsupported("JPEG already contains an SDPP segment");
         }
-        if (payload.length > JPEG_MAX_PAYLOAD) {
-            throw unsupported("JPEG SDPP payload is limited to " + JPEG_MAX_PAYLOAD + " bytes");
+        int n = (payload.length + JPEG_CHUNK - 1) / JPEG_CHUNK;
+        if (n == 0 || n > 0xFF) {
+            throw unsupported("JPEG SDPP payload must be 1 to 255 segments");
         }
-        int at = segs.stream().filter(s -> !(s.marker() >= 0xE0 && s.marker() <= 0xEF)).findFirst().get().start();
-        byte[] seg = Bytes.concat(new byte[] {(byte) 0xFF, (byte) 0xEF},
-                Bytes.be(2 + JPEG_ID.length + payload.length, 2), JPEG_ID, payload);
-        return Bytes.concat(Bytes.slice(content, 0, at), seg, Bytes.slice(content, at));
+        int at = segs.stream().filter(s -> !isAppn(s.marker())).findFirst().get().start();
+        Bytes.Builder block = new Bytes.Builder();
+        for (int i = 0; i < n; i++) {
+            byte[] chunk = Bytes.slice(payload, (long) i * JPEG_CHUNK, Math.min((long) (i + 1) * JPEG_CHUNK, payload.length));
+            block.add(new byte[] {(byte) 0xFF, (byte) 0xEF}).add(Bytes.be(2 + JPEG_ID.length + 2 + chunk.length, 2))
+                    .add(JPEG_ID).add(new byte[] {(byte) (i + 1), (byte) n}).add(chunk);
+        }
+        return Bytes.concat(Bytes.slice(content, 0, at), block.toByteArray(), Bytes.slice(content, at));
     }
 
     // --- WebP ---
@@ -1625,8 +1677,11 @@ final class Embed {
         if (split.payload() == null) {
             return new Found(binding.name(), data, null);
         }
-        if (split.payload().length == 0 || split.payload().length > Core.MAX_SIDECAR) {
-            throw embedError("Embedded SDPP payload size out of range");
+        if (split.payload().length == 0) {
+            throw embedError("Empty embedded SDPP payload");
+        }
+        if (data.length - split.content().length > Core.MAX_DATA) {
+            throw embedError("SDPP data exceeds " + Core.MAX_DATA + " octets");
         }
         byte[] canonical;
         try {
@@ -1642,13 +1697,14 @@ final class Embed {
     }
 
     static byte[] signEmbedded(byte[] data, SigningKey key, String domain, String selector, long timestamp,
-                               String source, String filename) {
+                               String source, String filename, boolean deterministic) {
         Found found = extract(data, filename);
         if (found == null) {
             throw unsupported("Embedding supports " + SUPPORTED_TEXT + " files");
         }
         Binding binding = detect(data, filename);
-        byte[] line = Core.signLine(sha256(found.content()), key, domain, selector, timestamp, source, found.binding());
+        byte[] line = Core.signLine(Core.sha512(found.content()), key, domain, selector, timestamp, source,
+                found.binding(), deterministic);
         byte[] payload = Bytes.concat(found.payload() == null ? new byte[0] : found.payload(), line, new byte[] {'\n'});
         Core.splitSidecar(payload);
         byte[] signed = binding.insert().insert(found.content(), payload);
@@ -1657,13 +1713,5 @@ final class Embed {
             throw embedError("Embedded signature did not round-trip");
         }
         return signed;
-    }
-
-    static byte[] sha256(byte[] data) {
-        try {
-            return MessageDigest.getInstance("SHA-256").digest(data);
-        } catch (java.security.NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
     }
 }

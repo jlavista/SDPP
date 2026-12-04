@@ -1,6 +1,7 @@
 package net.sdpp;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -13,33 +14,43 @@ import java.security.cert.X509Certificate;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Base64;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.Function;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
- * The SDPP (Simple Domain Provenance Protocol) library API, version 0.1.0.
+ * The SDPP (Simple Domain Provenance Protocol) library API, version 0.2.0 (post-quantum: pure ML-DSA, SHA-512).
  *
- * <p>Every method mirrors the function of the same name in {@code libraries/API.md} and behaves like the Python
- * reference ({@code sdpp.api}). Signing never touches the network; {@link #verify}, {@link #lookupKey},
- * {@link #fetchHttpsKey} and {@link #fetchTimestamp} do.
+ * <p>Every method mirrors the function of the same name in {@code libraries/API.md}. Signing never touches the
+ * network; {@link #verify}, {@link #lookupKey}, {@link #fetchHttpsKey} and {@link #fetchTimestamp} do. Requires
+ * Java 25+ (JDK ML-DSA, JEP 497).
  */
 public final class Sdpp {
     /** Library version. */
-    public static final String VERSION = "0.1.0";
+    public static final String VERSION = "0.2.0";
+
+    /** Registry names of the supported signature algorithms, default first. */
+    public static final List<String> ALGORITHMS = List.of("mldsa87", "mldsa65");
+
+    /** The algorithm of {@link #generateKey()}. */
+    public static final String DEFAULT_ALGORITHM = "mldsa87";
 
     /** Embedded binding identifiers, in routing order. */
     public static final List<String> SUPPORTED_FORMATS;
 
     /** DNS-over-HTTPS resolvers by name. */
     public static final Map<String, String> RESOLVERS = Doh.RESOLVERS;
+
+    /** The tools' default RFC 3161 TSAs, in order (the protocol names no TSA). */
+    public static final List<String> DEFAULT_TSA_URLS = List.of("http://timestamp.digicert.com",
+            "https://timestamp.sectigo.com");
 
     /** The built-in public RFC 3161 TSA roots (PEM). */
     public static final String PUBLIC_TSA_ROOTS_PEM = Timestamps.PUBLIC_PEM;
@@ -66,29 +77,35 @@ public final class Sdpp {
         SUPPORTED_FORMATS = Collections.unmodifiableList(names);
     }
 
-    private static final Pattern SOURCE = Pattern.compile("; u=([A-Za-z0-9_-]+); bh=");
-
     private Sdpp() {
     }
 
     // ---- 1. Keys ----
 
-    /** A new random Ed25519 private key. */
+    /** A new random {@code mldsa87} private key. */
     public static SigningKey generateKey() {
-        return Keys.generate();
+        return Keys.generate(DEFAULT_ALGORITHM);
     }
 
-    /** Loads a raw 32-byte seed or an unencrypted PKCS#8 PEM. */
+    /** A new random private key for {@code mldsa87} or {@code mldsa65}; any other name is an error. */
+    public static SigningKey generateKey(String algorithm) {
+        if (algorithm == null) {
+            throw new IllegalArgumentException("Unknown algorithm None; expected one of mldsa87, mldsa65");
+        }
+        return Keys.generate(algorithm);
+    }
+
+    /** Loads an unencrypted PKCS#8 PEM ({@code seed} or {@code both} form, RFC 9881). */
     public static SigningKey loadPrivateKey(byte[] data) {
         return Keys.load(data, null);
     }
 
-    /** Loads a raw seed, an unencrypted PKCS#8 PEM or an encrypted (PBES2) PKCS#8 PEM (UTF-8 passphrase). */
+    /** Loads an unencrypted or encrypted (PBES2) PKCS#8 PEM; the passphrase is UTF-8 encoded. */
     public static SigningKey loadPrivateKey(byte[] data, String passphrase) {
         return Keys.load(data, passphrase == null ? null : passphrase.getBytes(StandardCharsets.UTF_8));
     }
 
-    /** Loads a raw seed, an unencrypted PKCS#8 PEM or an encrypted (PBES2) PKCS#8 PEM. */
+    /** Loads an unencrypted or encrypted (PBES2) PKCS#8 PEM. */
     public static SigningKey loadPrivateKey(byte[] data, byte[] passphrase) {
         return Keys.load(data, passphrase == null ? null : passphrase.clone());
     }
@@ -98,12 +115,15 @@ public final class Sdpp {
         return loadPrivateKey(ascii(pem), passphrase);
     }
 
-    /** Unencrypted PKCS#8 PEM text. */
+    /** Unencrypted seed-only PKCS#8 PEM text. */
     public static String exportPrivateKey(SigningKey key) {
         return Keys.export(key, null);
     }
 
-    /** PKCS#8 PEM; PBES2 / PBKDF2-HMAC-SHA256 (600,000 iterations) / AES-256-CBC when a passphrase is given. */
+    /**
+     * Seed-only PKCS#8 PEM; with a passphrase {@code ENCRYPTED PRIVATE KEY}, PBES2 / PBKDF2-HMAC-SHA256 (600,000
+     * iterations, 16-byte random salt) / AES-256-CBC.
+     */
     public static String exportPrivateKey(SigningKey key, String passphrase) {
         return Keys.export(key, passphrase == null ? null : passphrase.getBytes(StandardCharsets.UTF_8));
     }
@@ -113,24 +133,45 @@ public final class Sdpp {
         return Keys.export(key, passphrase == null ? null : passphrase.clone());
     }
 
-    /** The raw 32-byte Ed25519 public key. */
+    /** {@code mldsa87} or {@code mldsa65}. */
+    public static String keyAlgorithm(SigningKey key) {
+        return key.algorithm();
+    }
+
+    /** {@code mldsa65} or {@code mldsa87}, from the length of a raw public key (1952 or 2592 octets). */
+    public static String keyAlgorithm(byte[] publicKey) {
+        return Core.publicKeyAlg(publicKey).name();
+    }
+
+    /** The raw ML-DSA public key (1952 or 2592 octets). */
     public static byte[] publicKey(SigningKey key) {
         return key.publicKey();
     }
 
-    /** {@code <selector>._sdpp.<domain>}, validated like {@code core.owner}. */
+    /** {@code Base64(SHA-512(publicKey))}, the {@code ph} value of the DNS key record (88 characters). */
+    public static String keyFingerprint(byte[] publicKey) {
+        Core.publicKeyAlg(publicKey);
+        return Core.b64(Core.sha512(publicKey));
+    }
+
+    /** {@code <selector>._sdpp.<domain>}, with strict label validation. */
     public static String dnsName(String domain, String selector) {
         return Core.owner(domain, selector);
     }
 
-    /** {@code v=SDPP1; k=ed25519; p=<Base64>}. */
+    /** {@code v=SDPP1; a=<algorithm>; ph=<keyFingerprint>}. */
     public static String dnsTxtRecord(byte[] publicKey) {
-        return Core.KEY_PREFIX + Core.b64(keyBytes(publicKey));
+        return Core.keyRecordLine(publicKey);
     }
 
-    /** {@code v=SDPP1; k=ed25519; p=} (full revocation of a selector). */
+    /** {@code v=SDPP1; a=mldsa87; ph=} (revocation of a selector). */
     public static String revocationTxtRecord() {
-        return Core.KEY_PREFIX;
+        return revocationTxtRecord(DEFAULT_ALGORITHM);
+    }
+
+    /** {@code v=SDPP1; a=<algorithm>; ph=} (revocation of a selector). */
+    public static String revocationTxtRecord(String algorithm) {
+        return "v=SDPP1; a=" + Keys.algorithm(algorithm == null ? DEFAULT_ALGORITHM : algorithm).name() + "; ph=";
     }
 
     /** {@code https://<domain>/.well-known/sdpp/<selector>.txt}. */
@@ -139,16 +180,21 @@ public final class Sdpp {
         return "https://" + domain + "/.well-known/sdpp/" + selector + ".txt";
     }
 
-    /** The body to serve at {@link #httpsKeyUrl}: Base64 key + LF. */
+    /** The body to serve at {@link #httpsKeyUrl}: {@link #dnsTxtRecord} + LF, byte-identical to the DNS line. */
     public static String httpsKeyFile(byte[] publicKey) {
-        return Core.b64(keyBytes(publicKey)) + "\n";
+        return dnsTxtRecord(publicKey) + "\n";
     }
 
-    private static byte[] keyBytes(byte[] publicKey) {
-        if (publicKey == null || publicKey.length != 32) {
-            throw new IllegalArgumentException("Expected a 32-byte Ed25519 public key");
-        }
-        return publicKey.clone();
+    /** {@code https://<domain>/.well-known/sdpp/<selector>.pub}. */
+    public static String publicKeyUrl(String domain, String selector) {
+        Core.owner(domain, selector);
+        return "https://" + domain + "/.well-known/sdpp/" + selector + ".pub";
+    }
+
+    /** {@code Base64(publicKey)} + LF: the optional discovery file at {@link #publicKeyUrl}; verifiers never use it. */
+    public static String publicKeyFile(byte[] publicKey) {
+        Core.publicKeyAlg(publicKey);
+        return Core.b64(publicKey) + "\n";
     }
 
     // ---- 2. Signing ----
@@ -159,14 +205,17 @@ public final class Sdpp {
     }
 
     /**
-     * A detached sidecar (record + LF) over SHA-256 of {@code content}; option {@code existingSidecar} lines are kept
-     * and the new record appended. Uses options {@code source}, {@code time} and {@code existingSidecar}.
+     * A detached sidecar (record + LF) over SHA-512 of {@code content}, binding {@code detached}. Option
+     * {@code existingSidecar} keeps its lines and appends the new record (co-signature); an error if the result would
+     * exceed 16 records or 1,048,576 octets. Uses options {@code source}, {@code time}, {@code deterministic} and
+     * {@code existingSidecar}.
      */
     public static byte[] signDetached(byte[] content, String domain, String selector, SigningKey key,
                                       SignOptions options) {
         byte[] existing = options.existingSidecar();
         List<byte[]> lines = existing != null ? Core.splitSidecar(existing) : List.of();
-        byte[] record = Core.sign(Core.sha256(content), key, domain, selector, options.timeOrNow(), options.source());
+        byte[] record = Core.sign(Core.sha512(content), key, domain, selector, options.timeOrNow(), options.source(),
+                options.deterministic());
         Bytes.Builder out = new Bytes.Builder();
         for (byte[] line : lines) {
             out.add(line).add('\n');
@@ -182,13 +231,13 @@ public final class Sdpp {
     }
 
     /**
-     * The file with the record embedded (appended to any existing embedded payload). Uses options {@code source},
-     * {@code time} and {@code filename}.
+     * The file with the record embedded (appended to any existing embedded payload); the input is never modified.
+     * Uses options {@code source}, {@code time}, {@code deterministic} and {@code filename}.
      */
     public static byte[] signEmbedded(byte[] data, String domain, String selector, SigningKey key,
                                       SignOptions options) {
         return Embed.signEmbedded(data, key, domain, selector, options.timeOrNow(), options.source(),
-                options.filename());
+                options.filename(), options.deterministic());
     }
 
     /** Embeds when possible, otherwise produces a detached sidecar (default options). */
@@ -196,36 +245,49 @@ public final class Sdpp {
         return signFile(data, domain, selector, key, SignOptions.defaults());
     }
 
-    /** Embeds when possible (option {@code embed}, default true), otherwise produces a detached sidecar. */
+    /**
+     * Embeds when possible (option {@code embed}, default true); if the file is not a supported format, is outside a
+     * profile, or the payload does not fit, produces a detached sidecar instead.
+     */
     public static SignResult signFile(byte[] data, String domain, String selector, SigningKey key,
                                       SignOptions options) {
         long when = options.timeOrNow();
         if (options.embed()) {
             try {
                 byte[] signed = Embed.signEmbedded(data, key, domain, selector, when, options.source(),
-                        options.filename());
+                        options.filename(), options.deterministic());
                 return new SignResult("embedded", detectFormat(data, options.filename()), signed, null);
             } catch (SdppFormatException e) {
                 // fall back to a detached sidecar
             }
         }
-        byte[] sidecar = signDetached(data, domain, selector, key,
-                SignOptions.builder().source(options.source()).time(when).build());
+        byte[] sidecar = signDetached(data, domain, selector, key, SignOptions.builder().source(options.source())
+                .time(when).deterministic(options.deterministic()).build());
         return new SignResult("detached", null, data.clone(), sidecar);
     }
 
     /** Signs every file in a folder that lacks a current signature, embedding when possible. */
     public static List<Path> signFolder(Path folder, String domain, String selector, SigningKey key) {
-        return signFolder(folder, domain, selector, key, true);
+        return signFolder(folder, domain, selector, key, SignOptions.defaults());
+    }
+
+    /** Like {@link #signFolder(Path, String, String, SigningKey, SignOptions)} with only option {@code embed}. */
+    public static List<Path> signFolder(Path folder, String domain, String selector, SigningKey key, boolean embed) {
+        return signFolder(folder, domain, selector, key, SignOptions.builder().embed(embed).build());
     }
 
     /**
      * Signs every file in {@code folder} (recursively) that lacks a current signature from domain/selector, like
-     * {@code sdpp sign-folder}. Returns the written files (embedded files and sidecars).
+     * {@code sdpp sign-folder}: skips dot-paths and {@code .sdpp} files, drops stale records, keeps other domains'
+     * current records, embeds in place when option {@code embed} is true (sidecar fallback) and removes a
+     * now-redundant sidecar. Uses options {@code embed}, {@code time} and {@code deterministic}. Returns the written
+     * files (embedded files and sidecars).
      */
-    public static List<Path> signFolder(Path folder, String domain, String selector, SigningKey key, boolean embed) {
+    public static List<Path> signFolder(Path folder, String domain, String selector, SigningKey key,
+                                        SignOptions options) {
         try {
-            return FolderSigner.sign(folder, key, domain, selector, embed);
+            return FolderSigner.sign(folder, key, domain, selector, options.embed(), options.timeOrNow(),
+                    options.deterministic());
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
@@ -269,19 +331,16 @@ public final class Sdpp {
         return found.content();
     }
 
-    /** Parses one record line with the strict SDPP grammar. */
+    /**
+     * Parses one record line with the strict version 1 grammar and limits. A well-framed future version or an
+     * algorithm this library does not implement raises {@link SdppUnsupportedException}; anything else malformed
+     * raises {@link SdppFormatException}.
+     */
     public static Record parseRecord(String line) {
-        Core.Parsed r = Core.parse(line);
-        Matcher m = SOURCE.matcher(r.unsigned());
-        String source = null;
-        if (m.find()) {
-            source = new String(Base64.getUrlDecoder().decode(m.group(1)), StandardCharsets.US_ASCII);
-        }
-        return new Record(r.domain(), r.selector(), r.publicKey(), r.timestamp(), r.digest(), r.signature(), source,
-                List.copyOf(r.tokens()), r.unsigned());
+        return Core.parse(line);
     }
 
-    /** Parses one ASCII record line with the strict SDPP grammar. */
+    /** Parses one ASCII record line (see {@link #parseRecord(String)}). */
     public static Record parseRecord(byte[] line) {
         return parseRecord(asciiText(line));
     }
@@ -300,54 +359,34 @@ public final class Sdpp {
     private record Target(String binding, byte[] content, byte[] payload) {
     }
 
+    /** The binding, C and payload that verify selects; an unsigned file of a known format keeps its format. */
     private static Target signedTarget(byte[] data, byte[] sidecar, String filename) {
         if (sidecar != null) {
             return new Target("detached", data, sidecar);
         }
         Embed.Found found = Embed.extract(data, filename);
-        if (found != null && found.payload() != null) {
+        if (found != null) {
             return new Target(found.binding(), found.content(), found.payload());
         }
         return new Target("detached", data, null);
     }
 
-    /** Offline digest and strict signature checks of the embedded signature (no domain authorization). */
+    /** Offline digest and signature checks of the embedded signature (no domain authorization). */
     public static List<OfflineResult> verifyOffline(byte[] data) {
         return verifyOffline(data, VerifyOptions.defaults());
     }
 
     /**
-     * Checks digests and strict Ed25519 signatures without any network access; says nothing about domain
-     * authorization. Uses options {@code sidecar} and {@code filename}.
+     * Checks digests and ML-DSA signatures with the enclosed keys without any network access; says nothing about
+     * domain authorization. An unsigned file yields an empty list; malformed framing throws
+     * {@link SdppFormatException}. Uses options {@code sidecar} and {@code filename}.
      */
     public static List<OfflineResult> verifyOffline(byte[] data, VerifyOptions options) {
         Target t = signedTarget(data, options.sidecar(), options.filename());
         if (t.payload() == null) {
             return List.of();
         }
-        byte[] digest = Core.sha256(t.content());
-        List<OfflineResult> results = new ArrayList<>();
-        for (byte[] line : Core.splitSidecar(t.payload())) {
-            Core.Parsed r;
-            try {
-                r = Core.parse(new String(line, StandardCharsets.US_ASCII));
-            } catch (SdppFormatException | SdppUnsupportedException e) {
-                results.add(new OfflineResult(null, null, null, false, e.getMessage()));
-                continue;
-            }
-            String reason;
-            boolean valid = false;
-            if (!Arrays.equals(r.digest(), digest)) {
-                reason = "Content digest mismatch";
-            } else if (!Core.strictVerify(r.publicKey(), r.signature(), Core.message(r.unsigned(), t.binding()))) {
-                reason = "Signature does not match the enclosed key";
-            } else {
-                valid = true;
-                reason = "Signature verifies with the enclosed key";
-            }
-            results.add(new OfflineResult(r.domain(), r.selector(), r.timestamp(), valid, reason));
-        }
-        return Collections.unmodifiableList(results);
+        return Collections.unmodifiableList(Core.offline(Core.sha512(t.content()), t.payload(), t.binding()));
     }
 
     /** Full verification of the embedded signature with default options. */
@@ -357,23 +396,27 @@ public final class Sdpp {
 
     /**
      * The full SDPP verification procedure, like {@code sdpp verify}: the {@code sidecar} if given, otherwise the
-     * embedded signature, otherwise {@code Unsigned}.
+     * embedded signature, otherwise {@code Unsigned} (reason "No embedded signature found" for a file of a supported
+     * format, else "No detached signature supplied"). Throws only for invalid options (unknown resolver or
+     * algorithm); verification failures are statuses.
      */
     public static Report verify(byte[] data, VerifyOptions options) {
         String resolver = resolverName(options.resolver());
+        Set<String> allowed = policy(options.algorithms());
         Core.Validator validate = options.tsaRoots() == null ? null : Timestamps.validator(options.tsaRoots());
         Function<String, Answer> resolve = options.lookupTxt() != null ? options.lookupTxt()
                 : name -> Doh.lookup(name, resolver);
         BiFunction<String, String, byte[]> confirm = options.fetchHttpsKey() != null ? options.fetchHttpsKey()
-                : Doh::publisherKey;
+                : Doh::fetchHttpsKey;
         Target t;
         try {
             t = signedTarget(data, options.sidecar(), options.filename());
         } catch (SdppFormatException e) {
             String status = e instanceof SdppProfileException ? UNABLE_TO_VERIFY : INVALID;
-            return new Report("detached", List.of(new Result(status, e.getMessage(), null, null, null, null)), 0, 0);
+            return new Report("detached", List.of(new Result(status, e.getMessage(), null, null, null, null, null)), 0,
+                    0);
         }
-        return Core.verify(Core.sha256(t.content()), t.payload(), resolve, confirm, validate, t.binding());
+        return Core.verify(Core.sha512(t.content()), t.payload(), resolve, confirm, validate, t.binding(), allowed);
     }
 
     /** DNS-over-HTTPS TXT lookup at {@link #dnsName} with DNSSEC state, using the Cloudflare resolver. */
@@ -387,20 +430,28 @@ public final class Sdpp {
         return Doh.lookup(name, resolverName(resolver));
     }
 
-    /** The 32-byte key served at {@link #httpsKeyUrl} (no redirects, size-bounded). */
+    /**
+     * GETs {@link #httpsKeyUrl} and returns the body: HTTPS only, no credentials, query or referrer, at most 256
+     * octets, HTTP 200 and {@code text/plain}, following at most one redirect allowed by {@link #redirectAllowed}.
+     */
     public static byte[] fetchHttpsKey(String domain, String selector) {
-        return Doh.publisherKey(domain, selector);
+        return Doh.fetchHttpsKey(domain, selector);
+    }
+
+    /**
+     * Whether the publisher HTTPS fetch may follow a redirect: status 301, 302, 307 or 308 to
+     * {@code https://<alternate>/.well-known/sdpp/<selector>.txt} on the default port, where the alternate is
+     * {@code www.<domain>} or {@code <domain>} without its leading {@code www.} label (at least two labels remaining);
+     * no userinfo, query or fragment. A relative {@code location} is resolved against the request URL.
+     */
+    public static boolean redirectAllowed(String domain, String selector, int status, String location) {
+        return Doh.redirectAllowed(domain, selector, status, location);
     }
 
     /** True when the report has at least one record and every record is a Verified status. */
     public static boolean isVerified(Report report) {
-        return !report.records().isEmpty() && report.records().stream()
+        return report != null && !report.records().isEmpty() && report.records().stream()
                 .allMatch(r -> r.status().equals(VERIFIED_DNSSEC) || r.status().equals(VERIFIED_DNS_HTTPS));
-    }
-
-    /** SDPP's strict Ed25519 check of a raw message (extension). */
-    public static boolean strictVerify(byte[] publicKey, byte[] signature, byte[] message) {
-        return Core.strictVerify(publicKey.clone(), signature.clone(), message.clone());
     }
 
     private static String resolverName(String name) {
@@ -409,6 +460,22 @@ public final class Sdpp {
                     + String.join(", ", RESOLVERS.keySet()));
         }
         return name;
+    }
+
+    /** The accepted algorithms, or null (every supported algorithm) when the policy is null or empty. */
+    private static Set<String> policy(Collection<String> names) {
+        if (names == null || names.isEmpty()) {
+            return null;
+        }
+        Set<String> allowed = new HashSet<>();
+        for (String n : names) {
+            if (n == null || !ALGORITHMS.contains(n)) {
+                throw new IllegalArgumentException("Unknown algorithm " + pyRepr(n) + "; expected one of "
+                        + String.join(", ", ALGORITHMS));
+            }
+            allowed.add(n);
+        }
+        return allowed;
     }
 
     private static String pyRepr(String s) {
@@ -438,37 +505,65 @@ public final class Sdpp {
 
     // ---- 5. RFC 3161 timestamps ----
 
-    private record StampTarget(List<byte[]> lines, int index, Core.Parsed parsed, Embed.Found embedded) {
+    /**
+     * The record selected for timestamping.
+     *
+     * @param covered the decoded signature (direct token) or, with {@code renew}, the decoded last {@code tst}
+     */
+    private record StampTarget(List<byte[]> lines, int index, Record record, Embed.Found embedded,
+                               Embed.Binding binding, byte[] covered) {
     }
 
-    private static StampTarget timestampTarget(byte[] target, String record, String filename) {
+    private static StampTarget timestampTarget(byte[] target, TimestampOptions options) {
+        String filename = options.filename();
         Embed.Found embedded = null;
-        String binding = "detached";
+        Embed.Binding binding = null;
+        String bindingName = "detached";
         List<byte[]> lines;
         boolean sidecarName = filename != null && filename.toLowerCase(Locale.ROOT).endsWith(".sdpp");
-        if (!sidecarName && Embed.detect(target, filename) != null) {
+        Embed.Binding detected = Embed.detect(target, filename);
+        if (!sidecarName && detected != null) {
             Embed.Found found = Embed.extract(target, filename);
             if (found == null || found.payload() == null) {
                 throw new IllegalArgumentException("No embedded SDPP signature found");
             }
             lines = Core.splitSidecar(found.payload());
-            binding = found.binding();
+            bindingName = found.binding();
             embedded = found;
+            binding = detected;
         } else {
             lines = Core.splitSidecar(target);
         }
-        int i = selectRecord(record, lines.size());
-        Core.Parsed parsed = Core.parse(new String(lines.get(i), StandardCharsets.US_ASCII));
-        if (embedded != null && !Arrays.equals(parsed.digest(), Core.sha256(embedded.content()))) {
+        int i = selectRecord(options.record(), lines.size());
+        Record record = Core.parse(new String(lines.get(i), StandardCharsets.US_ASCII));
+        if (embedded != null && !Arrays.equals(record.digest(), Core.sha512(embedded.content()))) {
             throw new IllegalArgumentException("Selected record digest does not match embedded file content");
         }
-        if (!Core.strictVerify(parsed.publicKey(), parsed.signature(), Core.message(parsed.unsigned(), binding))) {
+        if (!Core.signatureValid(record, bindingName)) {
             throw new IllegalArgumentException("Selected record has an invalid signature");
         }
-        return new StampTarget(lines, i, parsed, embedded);
+        int n = record.timestampTokens().size();
+        if (n >= Core.MAX_TST) {
+            throw new IllegalArgumentException("Selected record already has four timestamps");
+        }
+        byte[] covered = record.signature();
+        if (options.renew()) {
+            if (n == 0) {
+                throw new IllegalArgumentException("Selected record has no timestamp to renew");
+            }
+            try {
+                covered = Core.decode64(record.timestampTokens().get(n - 1));
+            } catch (SdppFormatException e) {
+                throw new IllegalArgumentException("Selected record's last timestamp is not canonical Base64", e);
+            }
+        }
+        return new StampTarget(lines, i, record, embedded, binding, covered);
     }
 
     static int selectRecord(String spec, int count) {
+        if (spec == null) {
+            spec = "1";
+        }
         if (spec.equals("last")) {
             return count - 1;
         }
@@ -528,15 +623,19 @@ public final class Sdpp {
         return value.longValue();
     }
 
-    /** A DER RFC 3161 TimeStampReq over the first record's 64 signature bytes. */
+    /** A DER RFC 3161 TimeStampReq for the first record's signature. */
     public static byte[] timestampRequest(byte[] target) {
         return timestampRequest(target, TimestampOptions.defaults());
     }
 
-    /** A DER RFC 3161 TimeStampReq over the selected record's 64 signature bytes (options {@code record}, {@code filename}). */
+    /**
+     * A DER RFC 3161 TimeStampReq (v1, SHA-512 imprint, 128-bit random nonce, certReq true) for the selected record of
+     * a sidecar or embedded-signature file, after checking that record's digest (embedded) and signature. The imprint
+     * covers the decoded signature or, with option {@code renew}, the record's last decoded {@code tst}. An error if
+     * the record already has four {@code tst} fields. Options {@code record}, {@code filename}, {@code renew}.
+     */
     public static byte[] timestampRequest(byte[] target, TimestampOptions options) {
-        StampTarget t = timestampTarget(target, options.record(), options.filename());
-        return Timestamps.request(t.parsed().signature());
+        return Timestamps.request(timestampTarget(target, options).covered());
     }
 
     /** POSTs a TimeStampReq to a TSA (30-second timeout, no redirects) and returns its TimeStampResp bytes. */
@@ -544,7 +643,7 @@ public final class Sdpp {
         return fetchTimestamp(url, request, Duration.ofSeconds(30));
     }
 
-    /** POSTs a TimeStampReq to a TSA (no redirects) and returns its TimeStampResp bytes. */
+    /** POSTs a TimeStampReq to an HTTP(S) TSA (no redirects) and returns at most 131,072 octets of TimeStampResp. */
     public static byte[] fetchTimestamp(String url, byte[] request, Duration timeout) {
         if (!url.startsWith("https://") && !url.startsWith("http://")) {
             throw new IllegalArgumentException("Expected an HTTP(S) TSA URL");
@@ -555,22 +654,26 @@ public final class Sdpp {
                 .header("Content-Type", "application/timestamp-query")
                 .header("Accept", "application/timestamp-reply")
                 .POST(HttpRequest.BodyPublishers.ofByteArray(request)).build();
-        HttpResponse<byte[]> res;
         try {
-            res = client.send(req, HttpResponse.BodyHandlers.ofByteArray());
+            HttpResponse<InputStream> res = client.send(req, HttpResponse.BodyHandlers.ofInputStream());
+            try (InputStream in = res.body()) {
+                if (res.statusCode() != 200) {
+                    throw new SdppEvidenceException("TSA returned HTTP " + res.statusCode());
+                }
+                byte[] body = in.readNBytes(Core.MAX_LINE + 1);
+                if (body.length > Core.MAX_LINE) {
+                    throw new SdppEvidenceException("TSA response exceeds 131072 bytes");
+                }
+                return body;
+            }
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new UncheckedIOException(new IOException("interrupted", e));
+        } finally {
+            client.close();
         }
-        if (res.statusCode() != 200) {
-            throw new SdppEvidenceException("TSA returned HTTP " + res.statusCode());
-        }
-        if (res.body().length > Core.MAX_RECORD) {
-            throw new SdppEvidenceException("TSA response exceeds 32768 bytes");
-        }
-        return res.body();
     }
 
     /** Like {@link #timestampAttach(byte[], byte[], byte[], List, TimestampOptions)} for the first record. */
@@ -585,18 +688,20 @@ public final class Sdpp {
     }
 
     /**
-     * Validates a TSA response against the request and TSA roots, appends {@code ; tst=<token>} to the selected
-     * record and returns the new sidecar or embedded file bytes.
+     * Checks a TSA response against the request (status, nonce, imprint, policy), validates the token against the TSA
+     * roots, appends {@code ; tst=<token>} to the selected record and returns the new sidecar or embedded file bytes.
+     * Use the same options as for {@link #timestampRequest(byte[], TimestampOptions)}. On any error, including a broken
+     * limit or a payload that no longer fits the container, the input is unchanged.
      */
     public static byte[] timestampAttach(byte[] target, byte[] request, byte[] response, List<X509Certificate> tsaRoots,
                                          TimestampOptions options) {
-        StampTarget t = timestampTarget(target, options.record(), options.filename());
-        byte[] token = Timestamps.responseToken(response, request, t.parsed().signature());
-        Timestamps.validator(roots(tsaRoots)).validate(token, t.parsed().signature());
+        StampTarget t = timestampTarget(target, options);
+        byte[] token = Timestamps.responseToken(response, request, t.covered());
+        Timestamps.validator(roots(tsaRoots)).validate(token, t.covered());
         List<byte[]> lines = new ArrayList<>(t.lines());
         byte[] line = Bytes.concat(lines.get(t.index()), ascii("; tst=" + Core.b64(token)));
-        if (line.length > Core.MAX_RECORD) {
-            throw new IllegalArgumentException("Timestamp would exceed the 32768-byte record limit");
+        if (line.length > Core.MAX_LINE) {
+            throw new SdppFormatException("Timestamp would exceed the 131072-octet record line limit");
         }
         Core.parse(new String(line, StandardCharsets.US_ASCII));
         lines.set(t.index(), line);
@@ -605,11 +710,11 @@ public final class Sdpp {
             out.add(l).add('\n');
         }
         byte[] payload = out.toByteArray();
+        Core.splitSidecar(payload);
         if (t.embedded() == null) {
             return payload;
         }
-        Embed.Binding binding = Embed.detect(target, options.filename());
-        byte[] data = binding.insert().insert(t.embedded().content(), payload);
+        byte[] data = t.binding().insert().insert(t.embedded().content(), payload);
         Embed.Found check = Embed.extract(data, options.filename());
         if (check == null || !Arrays.equals(check.content(), t.embedded().content())
                 || !Arrays.equals(check.payload(), payload)) {
@@ -618,14 +723,18 @@ public final class Sdpp {
         return data;
     }
 
-    /** Validates one RFC 3161 token for one 64-byte SDPP signature against TSA roots. */
-    public static TimestampProof verifyTimestamp(byte[] token, byte[] signature, List<X509Certificate> tsaRoots) {
-        return Timestamps.validator(roots(tsaRoots)).validate(token, signature);
+    /**
+     * Validates one RFC 3161 token whose imprint must be SHA-512 of {@code target} (the decoded signature for a direct
+     * token, the decoded preceding token for a renewal) against TSA roots. Tokens signed with ML-DSA are not supported
+     * yet ({@link SdppEvidenceException}: unsupported token algorithm).
+     */
+    public static TimestampProof verifyTimestamp(byte[] token, byte[] target, List<X509Certificate> tsaRoots) {
+        return Timestamps.validator(roots(tsaRoots)).validate(token, target);
     }
 
     /** Like {@link #verifyTimestamp(byte[], byte[], List)} with PEM text or the string {@code public}. */
-    public static TimestampProof verifyTimestamp(byte[] token, byte[] signature, String tsaRoots) {
-        return verifyTimestamp(token, signature, roots(tsaRoots));
+    public static TimestampProof verifyTimestamp(byte[] token, byte[] target, String tsaRoots) {
+        return verifyTimestamp(token, target, roots(tsaRoots));
     }
 
     /** Parses a PEM bundle of TSA root certificates (error if empty). */
@@ -670,18 +779,17 @@ public final class Sdpp {
         return new String(b, StandardCharsets.US_ASCII);
     }
 
-    /** Port of {@code cli.sign_folder}. */
+    /** The folder signer of {@code sdpp sign-folder}. */
     private static final class FolderSigner {
         private FolderSigner() {
         }
 
-        static List<Path> sign(Path folder, SigningKey key, String domain, String selector, boolean embedFiles)
-                throws IOException {
+        static List<Path> sign(Path folder, SigningKey key, String domain, String selector, boolean embedFiles,
+                               long now, boolean deterministic) throws IOException {
             if (!Files.isDirectory(folder)) {
                 throw new IllegalArgumentException(folder + " is not a folder");
             }
             byte[] mine = ascii("; d=" + domain + "; s=" + selector + "; ");
-            long now = System.currentTimeMillis() / 1000;
             List<Path> written = new ArrayList<>();
             List<Path> files;
             try (Stream<Path> walk = Files.walk(folder)) {
@@ -704,7 +812,7 @@ public final class Sdpp {
                 }
                 Path sidecar = path.resolveSibling(name + ".sdpp");
                 if (found != null) {
-                    byte[] contentDigest = Core.sha256(found.content());
+                    byte[] contentDigest = Core.sha512(found.content());
                     List<byte[]> lines = orEmpty(currentRecords(found.payload(), contentDigest));
                     if (lines.stream().anyMatch(l -> Bytes.contains(l, mine))) {
                         continue;
@@ -713,12 +821,14 @@ public final class Sdpp {
                     for (byte[] l : lines) {
                         payload.add(l).add('\n');
                     }
-                    byte[] line = Core.signLine(contentDigest, key, domain, selector, now, null, found.binding());
+                    byte[] line = Core.signLine(contentDigest, key, domain, selector, now, null, found.binding(),
+                            deterministic);
                     byte[] signed = null;
                     Embed.Found check = null;
                     try {
-                        Embed.Binding binding = Embed.detect(data, name);
-                        signed = binding.insert().insert(found.content(), payload.add(line).add('\n').toByteArray());
+                        byte[] block = payload.add(line).add('\n').toByteArray();
+                        Core.splitSidecar(block);
+                        signed = Embed.detect(data, name).insert().insert(found.content(), block);
                         check = Embed.extract(signed, name);
                     } catch (SdppFormatException e) {
                         warn(path + ": " + e.getMessage() + "; using a .sdpp sidecar instead");
@@ -741,18 +851,24 @@ public final class Sdpp {
                         continue;
                     }
                 }
-                byte[] contentDigest = Core.sha256(data);
+                byte[] contentDigest = Core.sha512(data);
                 byte[] existing = Files.exists(sidecar) ? Files.readAllBytes(sidecar) : null;
                 List<byte[]> lines = orEmpty(currentRecords(existing, contentDigest));
                 if (lines.stream().anyMatch(l -> Bytes.contains(l, mine))) {
                     continue;
                 }
-                byte[] record = Core.sign(contentDigest, key, domain, selector, now, null);
+                byte[] record = Core.sign(contentDigest, key, domain, selector, now, null, deterministic);
                 Bytes.Builder out = new Bytes.Builder();
                 for (byte[] l : lines) {
                     out.add(l).add('\n');
                 }
-                Files.write(sidecar, out.add(record).toByteArray());
+                byte[] sidecarBytes = out.add(record).toByteArray();
+                try {
+                    Core.splitSidecar(sidecarBytes);
+                } catch (SdppFormatException e) {
+                    throw new SdppFormatException(sidecar + ": " + e.getMessage(), e);
+                }
+                Files.write(sidecar, sidecarBytes);
                 written.add(sidecar);
             }
             return written;
@@ -762,7 +878,7 @@ public final class Sdpp {
             return lines == null || lines.isEmpty() ? List.of() : lines;
         }
 
-        /** Port of {@code cli._current_records}: null unless every record parses and matches the digest. */
+        /** Null unless every record parses and matches the digest. */
         static List<byte[]> currentRecords(byte[] payload, byte[] digest) {
             if (payload == null) {
                 return null;

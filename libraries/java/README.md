@@ -1,16 +1,22 @@
 # SDPP for Java
 
-Java implementation of the Simple Domain Provenance Protocol (SDPP). It signs
-files with Ed25519 keys published under a domain, and verifies them through
-DNS-over-HTTPS (DNSSEC) or DNS + HTTPS key discovery. RFC 3161 timestamps are
-optional. The library follows the cross-language API in `../API.md` and
-produces output that is byte-for-byte identical to the Python reference
-implementation.
+Java implementation of the Simple Domain Provenance Protocol (SDPP), library version 0.2.0
+([`draft-lavista-sdpp-00`](../../public/drafts/draft-lavista-sdpp-00.md)). A domain signs files with a post-quantum
+ML-DSA key (FIPS 204: `mldsa87`, the default, or `mldsa65`) and authorizes the key with a DNS TXT record. Verifiers
+check that record over DNSSEC-validated DNS-over-HTTPS or, for zones without DNSSEC, DNS plus the identical line served
+over HTTPS. Every hash is SHA-512. Records live in a `.sdpp` sidecar or are embedded in one of 16 file formats, and can
+carry RFC 3161 timestamps.
 
-- Coordinates: `net.sdpp:sdpp:0.1.0`
+The library implements the cross-language contract in [`../API.md`](../API.md). With the `deterministic` option its
+records are byte-identical to the Go reference library, which generates the shared conformance fixtures in
+[`fixtures/`](../../fixtures).
+
+- Coordinates: `net.sdpp:sdpp:0.2.0`
 - License: BSD-3-Clause
-- Runtime: Java 17 or newer
-- Dependencies: BouncyCastle `bcprov-jdk18on` / `bcpkix-jdk18on` 1.79 and dnsjava 3.6.2
+- Runtime: Java 25 or newer. ML-DSA comes from the JDK itself (JEP 497, provider `SUN`). The library always uses the
+  JDK's implementation, even when another ML-DSA provider such as Bouncy Castle is registered ahead of it.
+- Dependencies: Bouncy Castle `bcprov-jdk18on` / `bcpkix-jdk18on` 1.79 (CMS for timestamp tokens, PBKDF2, SHAKE256)
+  and dnsjava 3.6.2 (DNS messages and DNSSEC records for DNS-over-HTTPS)
 
 ## Install
 
@@ -20,19 +26,18 @@ implementation.
 <dependency>
   <groupId>net.sdpp</groupId>
   <artifactId>sdpp</artifactId>
-  <version>0.1.0</version>
+  <version>0.2.0</version>
 </dependency>
 ```
 
-To build and install it into your local repository from this directory, run
-`mvn install`.
+To build and install it into your local repository from this directory, run `mvn install`.
 
 ### Downloaded jar
 
-Put `sdpp-0.1.0.jar` on the classpath together with its runtime dependencies:
+Put `sdpp-0.2.0.jar` on the classpath together with its runtime dependencies:
 
 ```
-sdpp-0.1.0.jar
+sdpp-0.2.0.jar
 bcprov-jdk18on-1.79.jar
 bcpkix-jdk18on-1.79.jar
 bcutil-jdk18on-1.79.jar
@@ -48,170 +53,247 @@ The automatic module name is `net.sdpp`.
 import net.sdpp.*;
 import java.nio.file.*;
 
+// A new ML-DSA-87 key, stored encrypted. Use Sdpp.generateKey("mldsa65") for ML-DSA-65.
 SigningKey key = Sdpp.generateKey();
-Files.writeString(Path.of("sdpp.key"), Sdpp.exportPrivateKey(key, "correct horse"));
+Files.writeString(Path.of("news.key"), Sdpp.exportPrivateKey(key, "correct horse battery staple"));
 
-// Publish this TXT record at Sdpp.dnsName("example.com", "news"):
-System.out.println(Sdpp.dnsTxtRecord(Sdpp.publicKey(key)));
+// Authorize it with a TXT record. For a zone without DNSSEC, also serve the same line over HTTPS.
+byte[] publicKey = Sdpp.publicKey(key);
+System.out.println(Sdpp.dnsName("example.com", "news"));     // news._sdpp.example.com
+System.out.println(Sdpp.dnsTxtRecord(publicKey));            // v=SDPP1; a=mldsa87; ph=<Base64 SHA-512 of the key>
+System.out.println(Sdpp.httpsKeyUrl("example.com", "news")); // serve Sdpp.httpsKeyFile(publicKey) here as text/plain
 
-// Sign a file with an embedded record (PNG, JPEG, PDF, MP4, DOCX, HTML, ...).
-byte[] png = Files.readAllBytes(Path.of("photo.png"));
-byte[] signed = Sdpp.signEmbedded(png, "example.com", "news", key);
-Files.write(Path.of("photo.signed.png"), signed);
+// Sign. The record is embedded when the format allows it; otherwise signFile returns a detached .sdpp sidecar.
+byte[] photo = Files.readAllBytes(Path.of("photo.png"));
+SignResult signed = Sdpp.signFile(photo, "example.com", "news", key,
+        SignOptions.builder().filename("photo.png").source("https://example.com/news/photo").build());
+Files.write(Path.of("photo.signed.png"), signed.file());
+if (signed.sidecar() != null) {
+    Files.write(Path.of("photo.signed.png.sdpp"), signed.sidecar());
+}
 
-// Verify the file.
-Report report = Sdpp.verify(signed);
+// Verify.
+Report report = Sdpp.verify(signed.file(), VerifyOptions.builder()
+        .filename("photo.signed.png")
+        .sidecar(signed.sidecar())   // null: use the embedded signature
+        .tsaRoots("public")          // check RFC 3161 timestamps against the bundled TSA roots
+        .build());
 for (Result r : report.records()) {
-    System.out.println(r.status() + "  " + r.domain() + "  " + r.reason());
+    System.out.println(r.status() + "  " + r.domain() + "  " + r.algorithm() + "  " + r.reason());
 }
 boolean ok = Sdpp.isVerified(report);
 ```
 
-For formats that can't carry an embedded record, use `signFile`. It embeds
-when it can and otherwise returns a detached `.sdpp` sidecar. Pass the
-sidecar back through `VerifyOptions.builder().sidecar(bytes)`.
+To load the key later, call
+`Sdpp.loadPrivateKey(Files.readAllBytes(Path.of("news.key")), "correct horse battery staple")`.
+
+Add an RFC 3161 timestamp, and later a renewal token, to a sidecar (or to a file with an embedded signature):
+
+```java
+List<X509Certificate> roots = Sdpp.loadTsaRoots(Sdpp.PUBLIC_TSA_ROOTS_PEM);
+byte[] sidecar = Sdpp.signDetached(content, "example.com", "news", key);
+
+byte[] request = Sdpp.timestampRequest(sidecar);           // SHA-512 imprint of record 1's signature
+byte[] response = Sdpp.fetchTimestamp(Sdpp.DEFAULT_TSA_URLS.get(0), request);
+sidecar = Sdpp.timestampAttach(sidecar, request, response, roots);
+
+// Before Result.timeEvidence().renewBefore(), cover the last token with a renewal token.
+TimestampOptions renew = TimestampOptions.builder().renew(true).build();
+request = Sdpp.timestampRequest(sidecar, renew);
+response = Sdpp.fetchTimestamp(Sdpp.DEFAULT_TSA_URLS.get(0), request);
+sidecar = Sdpp.timestampAttach(sidecar, request, response, roots, renew);
+```
 
 ## API reference
 
-Every method is a static method on `net.sdpp.Sdpp`. Byte data is `byte[]`.
-Times are Unix seconds.
+Every method is a static method on `net.sdpp.Sdpp`. Byte data is `byte[]` and times are Unix seconds. Optional
+arguments are overloads or an options builder (`SignOptions`, `VerifyOptions`, `TimestampOptions`).
 
 ### Constants
 
-| Name | Description |
+| Name | Value |
 |---|---|
-| `String VERSION` | Library version, `"0.1.0"`. |
-| `List<String> SUPPORTED_FORMATS` | The 16 embedded formats: png, jpeg, webp, gif, pdf, mov, mp4, webm, mp3, docx, xlsx, pptx, html, js, css, json. |
-| `Map<String,String> RESOLVERS` | Named DoH resolvers (`cloudflare`, `google`, `quad9`) mapped to their URLs. |
-| `String PUBLIC_TSA_ROOTS_PEM` | Bundled public RFC 3161 TSA trust roots (PEM). |
-| `VERIFIED_DNSSEC`, `VERIFIED_DNS_HTTPS`, `INVALID`, `REVOKED`, `UNABLE_TO_VERIFY`, `UNSIGNED` | Exact status strings: `Verified (DNSSEC)`, `Verified (DNS + HTTPS)`, `Invalid`, `Revoked`, `Unable to verify`, `Unsigned`. |
-| `List<String> STATUSES` | All six status strings. |
-| `int PBKDF2_ITERATIONS` | PBKDF2 iteration count for encrypted key export (600000). |
+| `String VERSION` | `"0.2.0"` |
+| `List<String> ALGORITHMS` | `mldsa87`, `mldsa65` (default first) |
+| `String DEFAULT_ALGORITHM` | `mldsa87` |
+| `List<String> SUPPORTED_FORMATS` | The 16 embedded bindings: png, jpeg, webp, gif, pdf, mov, mp4, webm, mp3, docx, xlsx, pptx, html, js, css, json |
+| `Map<String,String> RESOLVERS` | DoH resolvers `cloudflare` (default), `google` and `quad9`, mapped to their URLs |
+| `List<String> DEFAULT_TSA_URLS` | `http://timestamp.digicert.com`, then `https://timestamp.sectigo.com` |
+| `String PUBLIC_TSA_ROOTS_PEM` | The bundled public RFC 3161 TSA roots, including DigiCert Trusted Root G4 and USERTrust RSA |
+| `VERIFIED_DNSSEC`, `VERIFIED_DNS_HTTPS`, `INVALID`, `REVOKED`, `UNABLE_TO_VERIFY`, `UNSIGNED` | `Verified (DNSSEC)`, `Verified (DNS + HTTPS)`, `Invalid`, `Revoked`, `Unable to verify`, `Unsigned` |
+| `List<String> STATUSES` | All six status strings |
+| `int PBKDF2_ITERATIONS` | 600000, for encrypted key export |
+
+| Algorithm | Parameter set | Public key | Signature |
+|---|---|---|---|
+| `mldsa87` | ML-DSA-87 | 2592 octets | 4627 octets |
+| `mldsa65` | ML-DSA-65 | 1952 octets | 3309 octets |
+
+Signatures are pure ML-DSA with an empty context over `"SDPP1" || 0x00 || binding || 0x00 || record through "; b="`.
+Signing is hedged (randomized) unless the `deterministic` option is set.
 
 ### Keys
 
-| Signature | Description |
-|---|---|
-| `SigningKey generateKey()` | Creates a new random Ed25519 signing key. |
-| `SigningKey loadPrivateKey(byte[] pem)` | Loads an unencrypted PKCS#8 PEM Ed25519 key. |
-| `SigningKey loadPrivateKey(byte[] pem, String passphrase)` | Loads a PEM key, decrypting PBES2 PKCS#8 with a UTF-8 passphrase. The passphrase is ignored when the key isn't encrypted. |
-| `SigningKey loadPrivateKey(byte[] pem, byte[] passphrase)` | Same as above, with a raw passphrase. |
-| `SigningKey loadPrivateKey(String pem, String passphrase)` | Same as above, with the PEM as text. `passphrase` may be null. |
-| `String exportPrivateKey(SigningKey key)` | Exports an unencrypted PKCS#8 PEM. |
-| `String exportPrivateKey(SigningKey key, String passphrase)` | Exports an encrypted PKCS#8 PEM (PBES2, PBKDF2-SHA256, AES-256-CBC). |
-| `String exportPrivateKey(SigningKey key, byte[] passphrase)` | Same as above, with a raw passphrase. |
-| `byte[] publicKey(SigningKey key)` | Returns the 32-byte raw Ed25519 public key. |
-| `String dnsName(String domain, String selector)` | Returns the DNS owner name for the key's TXT record. |
-| `String dnsTxtRecord(byte[] publicKey)` | Returns the TXT record value that publishes the key. |
-| `String revocationTxtRecord()` | Returns the TXT record value that revokes a selector. |
-| `String httpsKeyUrl(String domain, String selector)` | Returns the well-known HTTPS URL for the key file. |
-| `String httpsKeyFile(byte[] publicKey)` | Returns the content of the HTTPS key file. |
-
-`SigningKey` also has `fromSeed(byte[] 32)`, `seed()` and `publicKey()`.
-
-### Signing
+A `SigningKey` is an algorithm name and a 32-byte ML-DSA seed (FIPS 204 `ξ`). It has `SigningKey.fromSeed(algorithm,
+seed)`, `algorithm()`, `seed()` and `publicKey()`, and `toString()` never shows the seed.
 
 | Signature | Description |
 |---|---|
-| `byte[] signDetached(byte[] content, String domain, String selector, SigningKey key[, SignOptions o])` | Returns a detached sidecar. Records are appended when `o.existingSidecar` is set. |
-| `byte[] signEmbedded(byte[] data, String domain, String selector, SigningKey key[, SignOptions o])` | Returns the file with an embedded record (co-signs when records already exist). Throws `SdppUnsupportedException` for unsupported formats. |
-| `SignResult signFile(byte[] data, String domain, String selector, SigningKey key[, SignOptions o])` | Embeds when supported and `o.embed` is set, otherwise falls back to a detached sidecar. Returns `SignResult(mode, format, file, sidecar)`. |
-| `List<Path> signFolder(Path folder, String domain, String selector, SigningKey key[, boolean embed])` | Recursively signs every file that lacks a current signature from domain/selector, like `sdpp sign-folder`. Embeds by default. Returns the written files. |
+| `SigningKey generateKey([String algorithm])` | Creates a new random key, `mldsa87` by default. |
+| `SigningKey loadPrivateKey(byte[] pem[, String \| byte[] passphrase])`, `loadPrivateKey(String pem, String passphrase)` | Loads PEM `PRIVATE KEY` (RFC 9881 PKCS#8 in the `seed` form, or the `both` form when its expanded key matches the seed; expanded-only keys are refused) or `ENCRYPTED PRIVATE KEY` (PBES2 with PBKDF2 HMAC-SHA256 or HMAC-SHA1 and AES-128/192/256-CBC). Throws on a missing or wrong passphrase, another algorithm or malformed DER. A passphrase is ignored for an unencrypted key. |
+| `String exportPrivateKey(SigningKey key[, String \| byte[] passphrase])` | Exports seed-only PKCS#8 PEM. With a passphrase it exports `ENCRYPTED PRIVATE KEY` (PBKDF2-HMAC-SHA256, 600,000 iterations, random 16-byte salt, AES-256-CBC, random 16-byte IV). |
+| `String keyAlgorithm(SigningKey key)`, `keyAlgorithm(byte[] publicKey)` | Returns `mldsa87` or `mldsa65`. |
+| `byte[] publicKey(SigningKey key)` | Returns the raw ML-DSA public key. |
+| `String keyFingerprint(byte[] publicKey)` | Returns `Base64(SHA-512(publicKey))`, the `ph` value. |
+| `String dnsName(String domain, String selector)` | Returns `<selector>._sdpp.<domain>` after validating both. |
+| `String dnsTxtRecord(byte[] publicKey)` | Returns `v=SDPP1; a=<algorithm>; ph=<fingerprint>`. |
+| `String revocationTxtRecord([String algorithm])` | Returns `v=SDPP1; a=<algorithm>; ph=`, which revokes the selector. |
+| `String httpsKeyUrl(String domain, String selector)` | Returns `https://<domain>/.well-known/sdpp/<selector>.txt`. |
+| `String httpsKeyFile(byte[] publicKey)` | Returns the DNS line + LF, the body to serve at `httpsKeyUrl`. |
+| `String publicKeyUrl(String domain, String selector)` | Returns `https://<domain>/.well-known/sdpp/<selector>.pub`. |
+| `String publicKeyFile(byte[] publicKey)` | Returns `Base64(publicKey)` + LF, an optional discovery file. Verifiers never use it. |
 
-`SignOptions.builder()` has `.source(String)`, `.time(long)`,
-`.filename(String)`, `.existingSidecar(byte[])`, `.embed(boolean)` and
-`.build()`. `SignOptions.defaults()` returns the defaults.
+### Signing (offline)
+
+| Signature | Description |
+|---|---|
+| `byte[] signDetached(byte[] content, String domain, String selector, SigningKey key[, SignOptions o])` | Returns a sidecar: one record + LF over SHA-512 of `content`, binding `detached`. With `existingSidecar`, keeps its lines and appends the new record (co-signature). |
+| `byte[] signEmbedded(byte[] data, String domain, String selector, SigningKey key[, SignOptions o])` | Returns the file with the record embedded, appended to any existing payload. JPEG payloads span consecutive APP15 segments. Throws if the format is unsupported, outside its profile, or the payload does not fit (for example, an Office ZIP comment holds at most 65,535 octets). The input is never modified. |
+| `SignResult signFile(byte[] data, String domain, String selector, SigningKey key[, SignOptions o])` | Embeds when possible (`embed`, default true), otherwise signs detached. Returns `SignResult(mode, format, file, sidecar)`. |
+| `List<Path> signFolder(Path folder, String domain, String selector, SigningKey key[, boolean embed \| SignOptions o])` | Recursively signs every file that lacks a current record for this domain and selector, like `sdpp sign-folder`. Returns the files it wrote. |
+
+`SignOptions.builder()` has `.source(String)` (an absolute HTTP(S) URI of at most 2,048 octets, stored as `u=`),
+`.time(long)`, `.deterministic(boolean)` (FIPS 204 deterministic signing, for test vectors), `.filename(String)` (routes
+text formats such as `.html` and `.json`), `.existingSidecar(byte[])`, `.embed(boolean)` and `.build()`.
+`SignOptions.defaults()` returns the defaults.
 
 ### Inspecting
 
 | Signature | Description |
 |---|---|
-| `String detectFormat(byte[] data[, String filename])` | Detects the embedded format name, or returns `null`. |
-| `Extracted extractEmbedded(byte[] data[, String filename])` | Returns `Extracted(format, content, payload)`: the canonical content and the embedded SDPP payload. |
-| `byte[] stripEmbedded(byte[] data[, String filename])` | Returns the file with its embedded SDPP payload removed. |
-| `Record parseRecord(String line)` / `parseRecord(byte[] line)` | Parses one SDPP record line and validates it strictly. |
-| `List<String> parseSidecar(byte[] data)` | Splits a sidecar into its record lines and validates them. |
+| `String detectFormat(byte[] data[, String filename])` | Returns the binding identifier, or null. |
+| `Extracted extractEmbedded(byte[] data[, String filename])` | Returns `Extracted(format, content, payload)`, where `payload` is null for an unsigned file. Returns null for an unsupported container and throws for a malformed block. |
+| `byte[] stripEmbedded(byte[] data[, String filename])` | Returns the signed content `C`. Throws when the file has no embedded signature. |
+| `Record parseRecord(String line)`, `parseRecord(byte[] line)` | Parses one record under the strict grammar and limits. Throws `SdppUnsupportedException` for a future version or an unimplemented algorithm, and `SdppFormatException` for anything else that is malformed. |
+| `List<String> parseSidecar(byte[] data)` | Splits a sidecar into record lines under strict framing: 1–16 printable-ASCII LF-terminated lines, at most 1 MiB. |
 
 ### Verifying
 
 | Signature | Description |
 |---|---|
-| `List<OfflineResult> verifyOffline(byte[] data[, VerifyOptions o])` | Checks signatures against the public keys in the records, without network access. |
-| `Report verify(byte[] data[, VerifyOptions o])` | Full verification: discovers keys over DoH (DNSSEC) or DNS + HTTPS, checks revocation, and checks timestamps. |
-| `Answer lookupKey(String domain, String selector[, String resolver])` | Looks up the key TXT record over DoH. Returns `Answer(txt, state)`, where `state` is `secure`, `insecure` or `indeterminate`. |
-| `byte[] fetchHttpsKey(String domain, String selector)` | Fetches the publisher's HTTPS key file. Redirects are never followed and responses are size-limited. |
+| `List<OfflineResult> verifyOffline(byte[] data[, VerifyOptions o])` | Checks each record's digest and signature against the key it encloses, without network access. Throws `SdppFormatException` for malformed framing. |
+| `Report verify(byte[] data[, VerifyOptions o])` | Runs the draft's full procedure: parse, policy, digest, signature, timestamps and key record (DNSSEC, or DNS + HTTPS), including revocation. |
+| `Answer lookupKey(String domain, String selector[, String resolver])` | Looks up the TXT record over DoH (RFC 8484, DO bit set). `state` is `secure`, `insecure` (proven unsigned delegation) or `indeterminate`. |
+| `byte[] fetchHttpsKey(String domain, String selector)` | Fetches the HTTPS key file: HTTPS only, at most 256 octets, `text/plain`, at most one allowed redirect. |
+| `boolean redirectAllowed(String domain, String selector, int status, String location)` | True only for a 301, 302, 307 or 308 redirect between `<domain>` and `www.<domain>` for the same key file. |
 | `boolean isVerified(Report report)` | True when the report has at least one record and every record is verified. |
-| `boolean strictVerify(byte[] publicKey, byte[] signature, byte[] message)` | Strict Ed25519 verification: canonical S, no small-order points, no non-canonical encodings. |
 
-`VerifyOptions.builder()` has `.sidecar(byte[])`, `.filename(String)`,
-`.resolver(String name or URL)`, `.tsaRoots(byte[] | String | List<X509Certificate>)`,
-`.lookupTxt(Function<String,Answer>)`, `.fetchHttpsKey(BiFunction<String,String,byte[]>)`
-and `.build()`. The last two inject discovery, for tests or custom transports.
+`VerifyOptions.builder()` has `.sidecar(byte[])`, `.filename(String)`, `.resolver(String)` (a `RESOLVERS` name),
+`.tsaRoots(byte[] pem | String pemOrPublic | List<X509Certificate>)` (null skips timestamps; `"public"` uses
+`PUBLIC_TSA_ROOTS_PEM`), `.algorithms(Collection<String>)` (local policy; a refused record is `Unable to verify` with
+a reason containing `policy`), `.lookupTxt(Function<String,Answer>)`, `.fetchHttpsKey(BiFunction<String,String,byte[]>)`
+and `.build()`. The last two replace the network, for tests or custom transports.
 
 ### Timestamps (RFC 3161)
 
 | Signature | Description |
 |---|---|
-| `byte[] timestampRequest(byte[] target[, TimestampOptions o])` | Builds a DER TimeStampReq over the selected record's signature. |
-| `byte[] fetchTimestamp(String url, byte[] request[, Duration timeout])` | POSTs the request to a TSA and returns the response bytes. |
-| `byte[] timestampAttach(byte[] target, byte[] request, byte[] response, List<X509Certificate> \| String tsaRoots[, TimestampOptions o])` | Validates the response and attaches the token to the selected record. |
-| `TimestampProof verifyTimestamp(byte[] token, byte[] signature, List<X509Certificate> \| String tsaRoots)` | Validates a token against a signature and returns `TimestampProof(time, authority)`. |
-| `List<X509Certificate> loadTsaRoots(byte[] pem)` / `loadTsaRoots(String pem)` | Parses PEM trust roots. |
+| `byte[] timestampRequest(byte[] target[, TimestampOptions o])` | Builds a DER `TimeStampReq` with a SHA-512 imprint of the selected record's signature, or of its last token with `renew`. Checks the record's digest and signature first. Throws if the record already has four `tst` fields. |
+| `byte[] fetchTimestamp(String url, byte[] request[, Duration timeout])` | POSTs the request to a TSA and returns the response, at most 131,072 octets. This is the only signing-side network call. |
+| `byte[] timestampAttach(byte[] target, byte[] request, byte[] response, List<X509Certificate> tsaRoots[, TimestampOptions o])`, `timestampAttach(..., String tsaRoots, TimestampOptions o)` | Validates the response against the request and the TSA roots, then appends `; tst=` to the selected record. Throws, leaving the input unchanged, if the result breaks a limit or does not fit. |
+| `TimestampProof verifyTimestamp(byte[] token, byte[] target, List<X509Certificate> \| String tsaRoots)` | Validates one token over `target` (the decoded signature, or the decoded preceding token for a renewal). |
+| `List<X509Certificate> loadTsaRoots(byte[] \| String pem)` | Parses PEM trust roots and throws if there are none. |
 
-`TimestampOptions.builder()` has `.record(int)`, `.record("last")`, `.last()`,
-`.filename(String)` and `.build()`.
+`TimestampOptions.builder()` has `.record(int)`, `.record(String)` (a number or `last`), `.last()`, `.filename(String)`,
+`.renew(boolean)` and `.build()`.
 
 ### Result types (records)
 
-- `Report(binding, records, keyLookups, httpsLookups)`
-- `Result(status, reason, domain, selector, time, timeEvidence)`
-- `TimeEvidence(status, tokens, trustedTime, authority)`
-- `OfflineResult(domain, selector, time, valid, reason)`
-- `Record(domain, selector, publicKey, time, digest, signature, source, timestampTokens, unsigned)`
+- `Report(binding, records, keyLookups, httpsLookups)`: `binding` is `detached` or a format.
+- `Result(status, reason, domain, selector, algorithm, time, timeEvidence)`: a file-level failure (a malformed sidecar
+  or block) is one `Invalid` result with null fields.
+- `TimeEvidence(status, tokens, trustedTime, authority, renewedTime, renewedAuthority, renewBefore, warnings)`:
+  `status` is `absent`, `not checked`, `untrusted` or `trusted`, and it is `trusted` when at least one direct token
+  passes. `trustedTime` is the earliest passing direct token. `renewedTime` is the latest passing renewal.
+  `renewBefore` is the earliest certificate `notAfter` in the latest passing token's path.
+- `OfflineResult(domain, selector, time, algorithm, valid, reason)`
+- `Record(algorithm, domain, selector, publicKey, time, digest, signature, source, timestampTokens, unsigned)`
 - `Extracted(format, content, payload)`
 - `SignResult(mode, format, file, sidecar)`
 - `Answer(txt, state)`
-- `TimestampProof(time, authority)`
+- `TimestampProof(time, authority, notAfter)`
 
 ### Exceptions
 
 All library exceptions are unchecked and extend `SdppException`:
 
-- `SdppFormatException`, with subclasses `SdppEmbedException`, `SdppProfileException` and `SdppContainerException`
-- `SdppUnsupportedException`
-- `SdppDiscoveryException`, with subclass `SdppRevokedException`
-- `SdppEvidenceException`
+- `SdppFormatException`: malformed records, sidecars or blocks. Its subclasses are `SdppContainerException` and
+  `SdppEmbedException`, and `SdppEmbedException` has the subclass `SdppProfileException` (a signed file outside its
+  profile).
+- `SdppUnsupportedException`: a future version, or an algorithm this library does not implement. It carries the parsed
+  record when there is one.
+- `SdppDiscoveryException`, with the subclass `SdppRevokedException`.
+- `SdppEvidenceException`: timestamp responses and tokens.
 
-Invalid arguments, such as a bad key, wrong passphrase, bad domain or bad
-selector, throw `IllegalArgumentException`, matching Python's `ValueError`.
-I/O failures throw `UncheckedIOException`.
+Invalid arguments throw `IllegalArgumentException`. These include a bad key, a wrong passphrase, a bad domain or
+selector, and unknown option values. I/O failures throw `UncheckedIOException`.
 
 ## Testing
 
 ```
-mvn test                                              # conformance, edge cases, timestamp attach
-mvn test -Dsdpp.python=path\to\python.exe             # + Python interop (needs PYTHONPATH with sdpp)
-mvn test -Dsdpp.live=true                             # + live DNS/HTTPS check against sdpp.net
-mvn test -Dsdpp.fixtures=path\to\fixtures             # if fixtures/ isn't found by walking up
+mvn test                                                      # conformance, edge cases, timestamp attach
+mvn test -Dtest=PythonInteropTest -Dsdpp.python=<python.exe>  # + interop with the Python 0.2.0 library
+mvn test -Dtest=LiveTest -Dsdpp.live=true                     # + live DNS/HTTPS check against sdpp.net
+mvn test -Dsdpp.fixtures=<path to fixtures>                   # if fixtures/ isn't found by walking up
 ```
 
-The tests cover all seven conformance items in `API.md`:
+The default run uses no network. `LiveTest` and `PythonInteropTest` are reported as skipped unless enabled:
 
-- key vectors and strict Ed25519
-- envelopes and negatives
-- DNS assurance
-- timestamps
-- all 16 embedded formats, including tamper detection
-- sign-file fallback and folder signing
-- interop with the Python reference in both directions (identical bytes)
-- the live check
+- `PythonInteropTest` also needs `python/sdpp/__init__.py` at version 0.2.0 and an interpreter with that library's
+  dependencies.
+- `LiveTest` verifies `https://sdpp.net/examples/dispatch.txt` (selector `pq1`) and needs the published sdpp.net
+  records.
+
+`ConformanceTest` runs everything in the "Conformance" section of `API.md` over the shared fixtures:
+
+- `sdpp-test-vectors-00.json`: keys from seeds and PEM files, fingerprints, DNS and HTTPS bodies, content hashes,
+  signing inputs and signatures. Deterministic signing reproduces every record byte for byte. It also covers the key
+  files that must load or be refused, and the version envelopes.
+- `sdpp-negative-vectors-00.json`: every case through `verify` with the hooks, checking statuses, reasons and key
+  lookups.
+- `sdpp-dns-assurance-cases-00.json`: the key-record assurance table with lookup counts, and the `redirectAllowed`
+  cases.
+- `sdpp-timestamp-example-00.json`: a direct token and its renewal, a backdated renewal (ignored with a warning), and
+  an ML-DSA-signed token (no trusted time).
+- `sdpp-embedded-vectors-00.json`: all 16 bindings, including multi-segment JPEG and malformed blocks.
+
+`EdgeCaseTest` covers behavior the fixtures don't:
+
+- key export formats
+- provider selection
+- option validation
+- co-signatures
+- folder signing
+- source URIs
+- NSEC3 hashing
+- IDNA
+
+`TimestampAttachTest` requests, attaches and renews tokens from a local test TSA, including one that signs with ML-DSA.
 
 ## Limitations and deviations
 
+- Timestamp tokens signed with ML-DSA (RFC 9882) are not validated yet. They establish no trusted time and add the
+  warning "unsupported token algorithm". Only the Go library supports them.
+- Keys from a seed and deterministic signing rely on the `SUN` provider drawing exactly the 32 random octets FIPS 204
+  specifies (`ξ`, `rnd`). The library fails loudly if it draws anything else.
+- The whole expanded key of a `both` key is compared with the seed's. JDK 25.0.4 and later compare it in their RFC 9881
+  parser. On earlier JDK 25 updates, the library compares it with the JDK's own expanded encoding of the key.
+- `verifyOffline` throws `SdppFormatException` for malformed framing.
+- An unsigned file of a supported format reports its format as `binding`, with the reason "No embedded signature
+  found".
+- IDNA uses the JDK's Unicode data, which approximates the tables of the Python `idna` package. CONTEXTJ code points
+  are always rejected.
+- The HTTPS key fetch refuses non-global addresses using a table modelled on Python's `ipaddress.is_global`. It uses
+  the JDK default trust store.
 - dnsjava prints a harmless SLF4J "StaticLoggerBinder" warning unless an SLF4J binding is on the classpath.
-- IDNA is implemented with JDK Unicode data, which approximates the Python `idna` package tables. CONTEXTJ code points are always rejected.
-- CMS checks on timestamp tokens (signing time, weak algorithms) are ported to BouncyCastle and approximate pyHanko's validator.
-- Public-address checks for the HTTPS key host approximate Python's `ipaddress.is_global`.
-- `fetchHttpsKey` uses the JDK default trust store.
-- Some exception messages, including those for wrapped lower-level errors and for unsupported key types, differ in wording from Python. Exception categories and verification statuses and reasons match.
 - String passphrases are encoded as UTF-8.

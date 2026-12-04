@@ -1,14 +1,274 @@
 package net.sdpp;
 
-import static net.sdpp.Fixtures.*;
-import static org.junit.jupiter.api.Assertions.*;
-
+import com.fasterxml.jackson.databind.JsonNode;
+import org.bouncycastle.asn1.ASN1OctetString;
+import org.bouncycastle.asn1.nist.NISTObjectIdentifiers;
+import org.bouncycastle.asn1.pkcs.EncryptedPrivateKeyInfo;
+import org.bouncycastle.asn1.pkcs.PBES2Parameters;
+import org.bouncycastle.asn1.pkcs.PBKDF2Params;
+import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.junit.jupiter.api.Test;
 
-/** Edge cases of source URIs and domain names, matching the Python reference's observed behavior. */
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.Security;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.List;
+import java.util.Map;
+
+import static net.sdpp.Fixtures.ALG;
+import static net.sdpp.Fixtures.CONTENT;
+import static net.sdpp.Fixtures.DNS_OWNER;
+import static net.sdpp.Fixtures.DNS_TXT;
+import static net.sdpp.Fixtures.DOMAIN;
+import static net.sdpp.Fixtures.KEY;
+import static net.sdpp.Fixtures.RECORD;
+import static net.sdpp.Fixtures.SELECTOR;
+import static net.sdpp.Fixtures.SIDECAR;
+import static net.sdpp.Fixtures.T;
+import static net.sdpp.Fixtures.ascii;
+import static net.sdpp.Fixtures.offlineHooks;
+import static net.sdpp.Fixtures.secure;
+import static net.sdpp.Fixtures.statuses;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** Behavior the shared fixtures do not cover: key export, options, co-signing, folders and name edge cases. */
 class EdgeCaseTest {
+    private static final SignOptions AT_T = SignOptions.builder().time(T).build();
+
+    private static byte[] pemBody(String pem, String label) {
+        String begin = "-----BEGIN " + label + "-----\n";
+        String end = "-----END " + label + "-----\n";
+        assertTrue(pem.startsWith(begin) && pem.endsWith(end), pem);
+        return Base64.getMimeDecoder().decode(pem.substring(begin.length(), pem.length() - end.length()));
+    }
+
+    @Test
+    void generatedKeysExportSeedOnlyPkcs8() {
+        assertEquals(Sdpp.DEFAULT_ALGORITHM, Sdpp.generateKey().algorithm());
+        for (String alg : Sdpp.ALGORITHMS) {
+            SigningKey key = Sdpp.generateKey(alg);
+            byte[] pk = Sdpp.publicKey(key);
+            assertEquals(alg.equals("mldsa87") ? 2592 : 1952, pk.length);
+            assertEquals(alg, Sdpp.keyAlgorithm(pk));
+            String pem = Sdpp.exportPrivateKey(key);
+            byte[] der = pemBody(pem, "PRIVATE KEY");
+            assertEquals(54, der.length, "RFC 9881 seed-only PrivateKeyInfo");
+            assertArrayEquals(new byte[]{(byte) 0x80, 0x20}, Arrays.copyOfRange(der, 20, 22), "seed [0] choice");
+            assertArrayEquals(key.seed(), Arrays.copyOfRange(der, 22, 54));
+            SigningKey loaded = Sdpp.loadPrivateKey(ascii(pem));
+            assertEquals(key, loaded);
+            assertArrayEquals(pk, loaded.publicKey());
+            String seedHex = Fixtures.hex(key.seed());
+            String seedB64 = Fixtures.b64(key.seed());
+            assertFalse(key.toString().contains(seedHex) || key.toString().contains(seedB64), "toString leaks the seed");
+            byte[] sidecar = Sdpp.signDetached(CONTENT, "example.com", "k2", key);
+            Report report = Sdpp.verify(CONTENT, secure(Map.of("k2._sdpp.example.com", Sdpp.dnsTxtRecord(pk)))
+                    .options(VerifyOptions.builder().sidecar(sidecar)));
+            assertEquals(List.of(Sdpp.VERIFIED_DNSSEC), statuses(report));
+            assertEquals(alg, report.records().get(0).algorithm());
+        }
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> Sdpp.generateKey("mldsa44"));
+        assertEquals("Unknown algorithm 'mldsa44'; expected one of mldsa87, mldsa65", e.getMessage());
+        assertThrows(IllegalArgumentException.class, () -> Sdpp.generateKey(null));
+        assertThrows(IllegalArgumentException.class, () -> Sdpp.revocationTxtRecord("ed25519"));
+        assertEquals("v=SDPP1; a=mldsa65; ph=", Sdpp.revocationTxtRecord("mldsa65"));
+    }
+
+    @Test
+    void encryptedExportUsesPbes2Pbkdf2HmacSha256Aes256Cbc() {
+        String pem = Sdpp.exportPrivateKey(KEY, "correct horse");
+        EncryptedPrivateKeyInfo info = EncryptedPrivateKeyInfo.getInstance(pemBody(pem, "ENCRYPTED PRIVATE KEY"));
+        assertEquals(PKCSObjectIdentifiers.id_PBES2, info.getEncryptionAlgorithm().getAlgorithm());
+        PBES2Parameters pbes2 = PBES2Parameters.getInstance(info.getEncryptionAlgorithm().getParameters());
+        assertEquals(PKCSObjectIdentifiers.id_PBKDF2, pbes2.getKeyDerivationFunc().getAlgorithm());
+        PBKDF2Params kdf = PBKDF2Params.getInstance(pbes2.getKeyDerivationFunc().getParameters());
+        assertEquals(Sdpp.PBKDF2_ITERATIONS, kdf.getIterationCount().intValue());
+        assertEquals(600_000, kdf.getIterationCount().intValue());
+        assertEquals(16, kdf.getSalt().length);
+        assertEquals(PKCSObjectIdentifiers.id_hmacWithSHA256, kdf.getPrf().getAlgorithm());
+        assertEquals(NISTObjectIdentifiers.id_aes256_CBC, pbes2.getEncryptionScheme().getAlgorithm());
+        assertEquals(16, ASN1OctetString.getInstance(pbes2.getEncryptionScheme().getParameters()).getOctets().length);
+        assertNotEquals(pem, Sdpp.exportPrivateKey(KEY, "correct horse"), "salt and IV are random");
+        assertEquals(KEY, Sdpp.loadPrivateKey(pem, "correct horse"));
+        assertEquals(KEY, Sdpp.loadPrivateKey(ascii(pem), "correct horse".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        assertEquals("Passphrase must be nonempty", assertThrows(IllegalArgumentException.class,
+                () -> Sdpp.loadPrivateKey(ascii(pem), "")).getMessage());
+        assertEquals("Passphrase must be nonempty", assertThrows(IllegalArgumentException.class,
+                () -> Sdpp.exportPrivateKey(KEY, "")).getMessage());
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> Sdpp.loadPrivateKey(pem, "wrong"))
+                .getMessage().startsWith("Cannot load private key: "));
+        String plain = Sdpp.exportPrivateKey(KEY);
+        assertEquals(KEY, Sdpp.loadPrivateKey(plain, "ignored for an unencrypted key"));
+        assertEquals("Expected one PEM PRIVATE KEY or ENCRYPTED PRIVATE KEY block", assertThrows(
+                IllegalArgumentException.class, () -> Sdpp.loadPrivateKey(ascii(plain + plain))).getMessage());
+    }
+
+    /** Applications often register Bouncy Castle, which also implements ML-DSA, ahead of the JDK's providers. */
+    @Test
+    void mlDsaStaysOnTheJdkProviderWhenBouncyCastleIsRegisteredFirst() {
+        assertEquals(1, Security.insertProviderAt(new BouncyCastleProvider(), 1));
+        try {
+            SigningKey key = SigningKey.fromSeed(ALG, KEY.seed());
+            assertArrayEquals(KEY.publicKey(), key.publicKey());
+            assertArrayEquals(SIDECAR, Sdpp.signDetached(CONTENT, DOMAIN, SELECTOR, key,
+                    SignOptions.builder().time(T).deterministic(true).build()));
+            assertTrue(Sdpp.verifyOffline(CONTENT, VerifyOptions.builder().sidecar(SIDECAR).build()).get(0).valid());
+            for (JsonNode file : Fixtures.V.get("key_files")) {
+                if (file.get("id").asText().endsWith("-both")) {
+                    assertArrayEquals(Fixtures.hex(file.get("seed_hex").asText()),
+                            Sdpp.loadPrivateKey(file.get("pem").asText(), null).seed(), file.get("id").asText());
+                }
+            }
+        } finally {
+            Security.removeProvider(BouncyCastleProvider.PROVIDER_NAME);
+        }
+    }
+
+    @Test
+    void invalidOptionsThrowInsteadOfReportingAStatus() {
+        IllegalArgumentException policy = assertThrows(IllegalArgumentException.class, () -> Sdpp.verify(CONTENT,
+                offlineHooks(VerifyOptions.builder().sidecar(SIDECAR).algorithms(List.of("mldsa87", "ed25519")))
+                        .build()));
+        assertEquals("Unknown algorithm 'ed25519'; expected one of mldsa87, mldsa65", policy.getMessage());
+        IllegalArgumentException resolver = assertThrows(IllegalArgumentException.class, () -> Sdpp.verify(CONTENT,
+                VerifyOptions.builder().sidecar(SIDECAR).resolver("nope").build()));
+        assertTrue(resolver.getMessage().startsWith("Unknown resolver 'nope'; expected one of "));
+        assertThrows(IllegalArgumentException.class, () -> Sdpp.lookupKey(DOMAIN, SELECTOR, "nope"));
+        assertThrows(IllegalArgumentException.class, () -> new Answer(List.of(), "bogus"));
+        assertThrows(IllegalArgumentException.class, () -> VerifyOptions.builder().tsaRoots(List.of()));
+        Report all = Fixtures.verifySecure(CONTENT, VerifyOptions.builder().sidecar(SIDECAR).algorithms(List.of()));
+        assertEquals(List.of(Sdpp.VERIFIED_DNSSEC), statuses(all), "an empty policy accepts every algorithm");
+    }
+
+    @Test
+    void unsupportedAlgorithmCarriesTheParsedRecord() {
+        String line = RECORD.replace("; a=mldsa87; ", "; a=slhdsa256s; ");
+        SdppUnsupportedException e = assertThrows(SdppUnsupportedException.class, () -> Sdpp.parseRecord(line));
+        assertEquals("slhdsa256s", e.record().algorithm());
+        assertEquals(DOMAIN, e.record().domain());
+        assertEquals(T, e.record().time());
+        assertTrue(Sdpp.verifyOffline(CONTENT, VerifyOptions.builder().sidecar(ascii(line + "\n")).build()).stream()
+                .noneMatch(OfflineResult::valid));
+        SdppUnsupportedException v = assertThrows(SdppUnsupportedException.class,
+                () -> Sdpp.parseRecord("v=2; a=mldsa87"));
+        assertNull(v.record());
+    }
+
+    @Test
+    void unsignedInputsAndIsVerified() {
+        Report detached = Sdpp.verify(CONTENT, offlineHooks(VerifyOptions.builder()).build());
+        assertEquals(List.of(Sdpp.UNSIGNED), statuses(detached));
+        assertEquals("No detached signature supplied", detached.records().get(0).reason());
+        assertEquals(0, detached.keyLookups());
+        assertFalse(Sdpp.isVerified(detached));
+        Report png = Sdpp.verify(Fixtures.unsigned("png"), offlineHooks(VerifyOptions.builder()).build());
+        assertEquals(List.of(Sdpp.UNSIGNED), statuses(png));
+        assertEquals("No embedded signature found", png.records().get(0).reason());
+        assertEquals("png", png.binding());
+        assertTrue(Sdpp.verifyOffline(Fixtures.unsigned("png")).isEmpty());
+        assertFalse(Sdpp.isVerified(new Report("detached", List.of(), 0, 0)));
+        assertTrue(Sdpp.isVerified(Fixtures.verifySecure(CONTENT, VerifyOptions.builder().sidecar(SIDECAR))));
+    }
+
+    @Test
+    void signFileFallsBackToADetachedSidecar() {
+        SignResult r = Sdpp.signFile(CONTENT, DOMAIN, SELECTOR, KEY,
+                SignOptions.builder().time(T).deterministic(true).build());
+        assertEquals("detached", r.mode());
+        assertNull(r.format());
+        assertArrayEquals(CONTENT, r.file());
+        assertArrayEquals(SIDECAR, r.sidecar(), "deterministic signing reproduces the reference sidecar");
+        SignResult png = Sdpp.signFile(Fixtures.unsigned("png"), DOMAIN, SELECTOR, KEY,
+                SignOptions.builder().time(T).embed(false).build());
+        assertEquals("detached", png.mode());
+        assertArrayEquals(Fixtures.unsigned("png"), png.file());
+    }
+
+    @Test
+    void coSignaturesAppendUpToSixteenRecords() {
+        SigningKey other = Sdpp.generateKey("mldsa65");
+        byte[] two = Sdpp.signDetached(CONTENT, "example.com", "k2", other,
+                SignOptions.builder().existingSidecar(SIDECAR).build());
+        assertEquals(List.of(RECORD), Sdpp.parseSidecar(two).subList(0, 1));
+        Fixtures.Net net = secure(Map.of(DNS_OWNER, DNS_TXT, "k2._sdpp.example.com",
+                Sdpp.dnsTxtRecord(other.publicKey())));
+        Report report = Sdpp.verify(CONTENT, net.options(VerifyOptions.builder().sidecar(two)));
+        assertEquals(List.of(Sdpp.VERIFIED_DNSSEC, Sdpp.VERIFIED_DNSSEC), statuses(report));
+        assertEquals(List.of("mldsa87", "mldsa65"), report.records().stream().map(Result::algorithm).toList());
+        assertEquals(2, report.keyLookups());
+        byte[] sidecar = SIDECAR;
+        for (int i = 1; i < 16; i++) {
+            sidecar = Sdpp.signDetached(CONTENT, DOMAIN, SELECTOR, KEY,
+                    SignOptions.builder().time(T + i).existingSidecar(sidecar).build());
+        }
+        assertEquals(16, Sdpp.parseSidecar(sidecar).size());
+        byte[] full = sidecar;
+        SdppFormatException e = assertThrows(SdppFormatException.class, () -> Sdpp.signDetached(CONTENT, DOMAIN,
+                SELECTOR, KEY, SignOptions.builder().existingSidecar(full).build()));
+        assertEquals("More than 16 records", e.getMessage());
+        assertThrows(SdppFormatException.class, () -> Sdpp.signDetached(CONTENT, DOMAIN, SELECTOR, KEY,
+                SignOptions.builder().existingSidecar(ascii(RECORD)).build()), "existing sidecar framing is strict");
+    }
+
+    @Test
+    void signFolderSignsOnlyWhatLacksACurrentSignature() throws IOException {
+        Path dir = Fixtures.work("sign-folder");
+        Files.write(dir.resolve("d.gif"), Fixtures.unsigned("gif"));
+        assertEquals(List.of(dir.resolve("d.gif.sdpp")), Sdpp.signFolder(dir, DOMAIN, SELECTOR, KEY,
+                SignOptions.builder().time(T).embed(false).build()));
+        Files.write(dir.resolve("a.txt"), CONTENT);
+        Files.write(dir.resolve("b.png"), Fixtures.unsigned("png"));
+        Files.write(dir.resolve(".hidden.txt"), CONTENT);
+        Files.createDirectories(dir.resolve(".git"));
+        Files.write(dir.resolve(".git").resolve("x.txt"), CONTENT);
+        Files.createDirectories(dir.resolve("sub"));
+        Files.write(dir.resolve("sub").resolve("c.json"), Fixtures.unsigned("json"));
+
+        List<Path> written = Sdpp.signFolder(dir, DOMAIN, SELECTOR, KEY, AT_T);
+        assertEquals(List.of(dir.resolve("a.txt.sdpp"), dir.resolve("b.png"), dir.resolve("d.gif"),
+                dir.resolve("sub").resolve("c.json")), written);
+        assertFalse(Files.exists(dir.resolve("d.gif.sdpp")), "a sidecar made redundant by embedding is removed");
+        assertFalse(Files.exists(dir.resolve(".hidden.txt.sdpp")));
+        assertFalse(Files.exists(dir.resolve(".git").resolve("x.txt.sdpp")));
+        assertArrayEquals(CONTENT, Files.readAllBytes(dir.resolve("a.txt")));
+        assertEquals(List.of(Sdpp.VERIFIED_DNSSEC), statuses(Fixtures.verifySecure(CONTENT,
+                VerifyOptions.builder().sidecar(Files.readAllBytes(dir.resolve("a.txt.sdpp"))))));
+        for (String name : List.of("b.png", "d.gif", "sub/c.json")) {
+            Path p = dir.resolve(name);
+            assertEquals(List.of(Sdpp.VERIFIED_DNSSEC), statuses(Fixtures.verifySecure(Files.readAllBytes(p),
+                    VerifyOptions.builder().filename(p.getFileName().toString()))), name);
+        }
+        assertEquals(List.of(), Sdpp.signFolder(dir, DOMAIN, SELECTOR, KEY, AT_T), "everything is current");
+
+        SigningKey other = Sdpp.generateKey("mldsa65");
+        assertEquals(List.of(dir.resolve("a.txt.sdpp"), dir.resolve("b.png.sdpp"), dir.resolve("d.gif.sdpp"),
+                dir.resolve("sub").resolve("c.json.sdpp")), Sdpp.signFolder(dir, "example.com", "k2", other, false));
+        assertEquals(2, Sdpp.parseSidecar(Files.readAllBytes(dir.resolve("a.txt.sdpp"))).size(), "co-signed");
+
+        Files.write(dir.resolve("a.txt"), Fixtures.utf8("changed\n"));
+        assertEquals(List.of(dir.resolve("a.txt.sdpp")), Sdpp.signFolder(dir, DOMAIN, SELECTOR, KEY, AT_T));
+        List<String> lines = Sdpp.parseSidecar(Files.readAllBytes(dir.resolve("a.txt.sdpp")));
+        assertEquals(1, lines.size(), "stale records are dropped");
+        assertEquals(DOMAIN, Sdpp.parseRecord(lines.get(0)).domain());
+        assertThrows(IllegalArgumentException.class,
+                () -> Sdpp.signFolder(dir.resolve("a.txt"), DOMAIN, SELECTOR, KEY));
+    }
+
+    // ---- source URIs and domain names ----
+
     private static void source(String uri) {
-        Sdpp.signDetached(CONTENT, "example.org", "key1", KEY, SignOptions.builder().time(T).source(uri).build());
+        Sdpp.signDetached(CONTENT, DOMAIN, SELECTOR, KEY, SignOptions.builder().time(T).source(uri).build());
     }
 
     private static String sourceError(String uri) {
@@ -29,9 +289,10 @@ class EdgeCaseTest {
                 "http://a@b/", "http://[fe80::1%25eth0]/", "http://a/[", "ftp://a/"}) {
             assertEquals("Expected an absolute HTTP(S) source URI without userinfo", sourceError(bad), bad);
         }
-        byte[] sidecar = Sdpp.signDetached(CONTENT, "example.org", "key1", KEY,
+        byte[] sidecar = Sdpp.signDetached(CONTENT, DOMAIN, SELECTOR, KEY,
                 SignOptions.builder().time(T).source("https://example.org/a?b=c").build());
         assertEquals("https://example.org/a?b=c", Sdpp.parseRecord(Sdpp.parseSidecar(sidecar).get(0)).source());
+        assertEquals("Source URI exceeds 2048 octets", sourceError("https://example.org/" + "a".repeat(2029)));
     }
 
     @Test

@@ -1,311 +1,545 @@
 package net.sdpp;
 
-import static net.sdpp.Fixtures.*;
-import static org.junit.jupiter.api.Assertions.*;
-
 import com.fasterxml.jackson.databind.JsonNode;
+import org.junit.jupiter.api.DynamicTest;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestFactory;
 
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.security.cert.X509Certificate;
 import java.util.ArrayList;
-import java.util.Base64;
-import java.util.HexFormat;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.function.BiFunction;
-import java.util.function.Function;
+import java.util.Set;
+import java.util.stream.Stream;
 
-import org.junit.jupiter.api.Test;
+import static net.sdpp.Fixtures.ALG;
+import static net.sdpp.Fixtures.CONTENT;
+import static net.sdpp.Fixtures.DNS_OWNER;
+import static net.sdpp.Fixtures.DNS_TXT;
+import static net.sdpp.Fixtures.DOMAIN;
+import static net.sdpp.Fixtures.KEY;
+import static net.sdpp.Fixtures.Net;
+import static net.sdpp.Fixtures.RECORD;
+import static net.sdpp.Fixtures.REF;
+import static net.sdpp.Fixtures.SELECTOR;
+import static net.sdpp.Fixtures.SIDECAR;
+import static net.sdpp.Fixtures.T;
+import static net.sdpp.Fixtures.V;
+import static net.sdpp.Fixtures.ascii;
+import static net.sdpp.Fixtures.b64;
+import static net.sdpp.Fixtures.hex;
+import static net.sdpp.Fixtures.read;
+import static net.sdpp.Fixtures.secure;
+import static net.sdpp.Fixtures.statuses;
+import static net.sdpp.Fixtures.strings;
+import static net.sdpp.Fixtures.text;
+import static net.sdpp.Fixtures.unavailable;
+import static net.sdpp.Fixtures.utf8;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import static org.junit.jupiter.api.DynamicTest.dynamicTest;
 
-/** Conformance items 1-5 of libraries/API.md (port of python/tests/test_api.py). */
+/** The shared fixtures, run as libraries/API.md "Conformance" describes. */
 class ConformanceTest {
-    private static final Map<String, BiFunction<byte[], byte[], Integer>> FLIP = Map.ofEntries(
-            Map.entry("png", (u, s) -> 40), Map.entry("jpeg", (u, s) -> s.length - 40),
-            Map.entry("webp", (u, s) -> 24), Map.entry("gif", (u, s) -> 24), Map.entry("pdf", (u, s) -> 200),
-            Map.entry("mov", (u, s) -> u.length - 40), Map.entry("mp4", (u, s) -> u.length - 40),
-            Map.entry("webm", (u, s) -> 80), Map.entry("mp3", (u, s) -> 600), Map.entry("docx", (u, s) -> 100),
-            Map.entry("xlsx", (u, s) -> 100), Map.entry("pptx", (u, s) -> 100), Map.entry("html", (u, s) -> 60),
-            Map.entry("js", (u, s) -> 20), Map.entry("css", (u, s) -> 15), Map.entry("json", (u, s) -> 12));
-
-    private static VerifyOptions.Builder hooks(Function<String, Answer> resolve) {
-        return VerifyOptions.builder().lookupTxt(resolve).fetchHttpsKey(Fixtures::noNetwork);
-    }
-
-    private static Result status(byte[] content, byte[] sidecar, Function<String, Answer> resolve) {
-        return Sdpp.verify(content, hooks(resolve).sidecar(sidecar).build()).records().get(0);
-    }
-
-    private static byte[] replace(byte[] data, String from, String to) {
-        return replace(data, from.getBytes(StandardCharsets.US_ASCII), to.getBytes(StandardCharsets.US_ASCII));
-    }
-
-    private static byte[] replace(byte[] data, byte[] from, byte[] to) {
-        int i = Bytes.find(data, from);
-        assertTrue(i >= 0);
-        return Bytes.concat(Bytes.slice(data, 0, i), to, Bytes.slice(data, i + from.length));
-    }
-
-    @Test
-    void keyFormatsAndDnsHelpers() {
-        assertEquals(P.get("public_key_base64").asText(), Base64.getEncoder().encodeToString(Sdpp.publicKey(KEY)));
-        assertEquals(P.get("dns_owner").asText(), Sdpp.dnsName("example.org", "key1") + ".");
-        assertEquals(P.get("dns_txt").asText(), Sdpp.dnsTxtRecord(Sdpp.publicKey(KEY)));
-        assertEquals("v=SDPP1; k=ed25519; p=", Sdpp.revocationTxtRecord());
-        assertEquals(P.get("https_url").asText(), Sdpp.httpsKeyUrl("example.org", "key1"));
-        assertEquals(P.get("https_body").asText(), Sdpp.httpsKeyFile(Sdpp.publicKey(KEY)));
-        for (String[] bad : new String[][]{{"example", "key1"}, {"Example.org", "key1"}, {"example.123", "k"},
-                {"example.org", "_k"}}) {
-            assertThrows(SdppFormatException.class, () -> Sdpp.dnsName(bad[0], bad[1]));
-        }
-        assertThrows(IllegalArgumentException.class, () -> Sdpp.dnsTxtRecord(new byte[31]));
-        String plain = Sdpp.exportPrivateKey(KEY);
-        assertTrue(plain.startsWith("-----BEGIN PRIVATE KEY-----\n"));
-        assertArrayEquals(Sdpp.publicKey(KEY), Sdpp.publicKey(Sdpp.loadPrivateKey(plain, null)));
-        String locked = Sdpp.exportPrivateKey(KEY, "correct horse");
-        assertTrue(locked.startsWith("-----BEGIN ENCRYPTED PRIVATE KEY-----\n"));
-        assertArrayEquals(Sdpp.publicKey(KEY), Sdpp.publicKey(Sdpp.loadPrivateKey(locked, "correct horse")));
-        IllegalArgumentException missing = assertThrows(IllegalArgumentException.class,
-                () -> Sdpp.loadPrivateKey(locked, null));
-        assertEquals("This private key is encrypted; a passphrase is required", missing.getMessage());
-        IllegalArgumentException wrong = assertThrows(IllegalArgumentException.class,
-                () -> Sdpp.loadPrivateKey(locked, "wrong"));
-        assertTrue(wrong.getMessage().startsWith("Cannot load private key (wrong passphrase or unsupported key file)"));
-        assertThrows(IllegalArgumentException.class, () -> Sdpp.loadPrivateKey(locked, ""));
-        assertArrayEquals(Sdpp.publicKey(KEY), Sdpp.publicKey(Sdpp.loadPrivateKey(plain, "ignored")));
-        assertEquals(32, Sdpp.publicKey(Sdpp.generateKey()).length);
-    }
-
-    @Test
-    void positiveVectorAndStrictEd25519() {
-        assertArrayEquals(SIDECAR, Sdpp.signDetached(CONTENT, "example.org", "key1", KEY,
-                SignOptions.builder().time(T).build()));
-        Record record = Sdpp.parseRecord(P.get("record").asText());
-        assertEquals("example.org", record.domain());
-        assertEquals("key1", record.selector());
-        assertEquals(T, record.time());
-        assertNull(record.source());
-        assertEquals(List.of(), record.timestampTokens());
-        assertEquals(P.get("signature_base64").asText(), Base64.getEncoder().encodeToString(record.signature()));
-        String prefix = HexFormat.of().formatHex("SDPP1\0detached\0".getBytes(StandardCharsets.US_ASCII));
-        assertEquals(P.get("signature_input_hex").asText().substring(prefix.length()),
-                HexFormat.of().formatHex(record.unsigned().getBytes(StandardCharsets.US_ASCII)));
-        assertTrue(Sdpp.verifyOffline(CONTENT, VerifyOptions.builder().sidecar(SIDECAR).build()).get(0).valid());
-        for (JsonNode t : V.get("strict_ed25519_negative_tests")) {
-            assertFalse(Sdpp.strictVerify(b64(t.get("public_key_base64").asText()),
-                    b64(t.get("signature_base64").asText()), HexFormat.of().parseHex(t.get("message_hex").asText())),
-                    t.get("id").asText());
-        }
-        for (JsonNode t : Fixtures.read("ed25519-boundaries.json").get("tests")) {
-            assertEquals(t.get("accept").asBoolean(), Sdpp.strictVerify(HexFormat.of().parseHex(t.get("key").asText()),
-                    HexFormat.of().parseHex(t.get("sig").asText()),
-                    t.get("msg").asText().getBytes(StandardCharsets.UTF_8)), t.get("name").asText());
-        }
-    }
-
-    @Test
-    void versionEnvelopes() {
-        for (JsonNode c : V.get("version_envelopes")) {
-            String line = c.get("record").asText();
-            String expected = c.get("expected").asText();
-            Class<? extends SdppException> error = expected.equals("Unable to verify")
-                    ? SdppUnsupportedException.class : SdppFormatException.class;
-            assertThrows(error, () -> Sdpp.parseRecord(line), line);
-            Report report = Sdpp.verify(CONTENT, hooks(Fixtures::noNetwork)
-                    .sidecar((line + "\n").getBytes(StandardCharsets.US_ASCII)).build());
-            assertEquals(expected, report.records().get(0).status(), line);
-        }
-    }
-
-    @Test
-    void protocolNegativeCases() {
-        assertEquals("Invalid", status(Bytes.concat(CONTENT, new byte[]{'x'}), SIDECAR, Fixtures::noNetwork).status());
-        byte[] moved = replace(SIDECAR, "t=1795284000", "t=1795284001");
-        assertEquals("Signature does not match the enclosed key", status(CONTENT, moved, Fixtures::noNetwork).reason());
-        byte[] noncanonical = replace(SIDECAR, "p=A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg=",
-                "p=A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbh=");
-        assertEquals("Invalid", status(CONTENT, noncanonical, Fixtures::noNetwork).status());
-        assertEquals("Unable to verify", status(CONTENT, SIDECAR, n -> new Answer(List.of(), "secure")).status());
-        assertEquals("Revoked", status(CONTENT, SIDECAR,
-                n -> new Answer(List.of(Sdpp.revocationTxtRecord()), "insecure")).status());
-        byte[] stamped = (P.get("record").asText() + "; tst=" + STAMP.get("token_base64").asText() + "\n")
-                .getBytes(StandardCharsets.US_ASCII);
-        Result result = Sdpp.verify(CONTENT, hooks(Fixtures::secure).sidecar(stamped).tsaRoots("public").build())
-                .records().get(0);
-        assertEquals("Verified (DNSSEC)", result.status());
-        assertEquals("untrusted", result.timeEvidence().status());
-        assertEquals("Unsigned", Sdpp.verify(CONTENT).records().get(0).status());
-        assertFalse(Sdpp.isVerified(Sdpp.verify(CONTENT)));
-        JsonNode pdf = embedded("pdf");
-        byte[] unsigned = b64(pdf.get("unsigned_base64").asText());
-        byte[] signed = b64(pdf.get("signed_base64").asText());
-        byte[] detached = Sdpp.signDetached(unsigned, "example.org", "key1", KEY, SignOptions.builder().time(T).build());
-        byte[] forged = replace(signed, pdf.get("record").asText().getBytes(StandardCharsets.US_ASCII),
-                Bytes.slice(detached, 0, detached.length - 1));
-        assertEquals("Signature does not match the enclosed key", status(forged, null, Fixtures::noNetwork).reason());
-        byte[] broken = Bytes.concat(b64(embedded("html").get("signed_base64").asText()),
-                "<p>after</p>\n".getBytes(StandardCharsets.US_ASCII));
-        assertEquals("Invalid", Sdpp.verify(broken, hooks(Fixtures::noNetwork).filename("page.html").build())
-                .records().get(0).status());
-        IllegalArgumentException bad = assertThrows(IllegalArgumentException.class,
-                () -> Sdpp.verify(CONTENT, VerifyOptions.builder().resolver("opendns").build()));
-        assertEquals("Unknown resolver 'opendns'; expected one of cloudflare, google, quad9", bad.getMessage());
-    }
-
-    @Test
-    void dnsAssuranceCases() {
-        byte[] other = SigningKey.fromSeed(filled(32, (byte) 1)).publicKey();
-        for (JsonNode c : Fixtures.read("sdpp-dns-assurance-cases-00.json").get("cases")) {
-            String id = c.get("id").asText();
-            String state = c.path("dnssec_status").asText(null);
-            String keyRecord = c.path("key_record").asText(null);
-            Function<String, Answer> resolve = name -> {
-                if (c.path("resolver_trusted").isBoolean() && !c.get("resolver_trusted").asBoolean()
-                        || "https-authentication-failed".equals(c.path("transport").asText(null))
-                        || "bogus".equals(state) || "resolver-error".equals(state)) {
-                    throw new SdppDiscoveryException("Simulated discovery failure");
-                }
-                List<String> txt = keyRecord == null ? SECURE.txt() : switch (keyRecord) {
-                    case "different" -> List.of(Sdpp.dnsTxtRecord(other));
-                    case "p=" -> List.of(Sdpp.revocationTxtRecord());
-                    case "invalid-base64" -> List.of("v=SDPP1; k=ed25519; p=!");
-                    case "missing" -> List.of();
-                    case "two-sdpp-candidates" -> List.of(SECURE.txt().get(0), SECURE.txt().get(0));
-                    default -> SECURE.txt();
-                };
-                return new Answer(txt, "secure".equals(state) || "insecure".equals(state) ? state : "indeterminate");
-            };
-            BiFunction<String, String, byte[]> confirm = (domain, selector) -> {
-                assertTrue(c.has("https_key"), "Unexpected publisher contact in " + id);
-                String https = c.get("https_key").asText();
-                if (https.equals("unavailable")) {
-                    throw new SdppDiscoveryException("Simulated HTTPS failure");
-                }
-                return https.equals("match") ? Sdpp.publicKey(KEY) : other;
-            };
-            boolean mismatch = "mismatch".equals(c.path("digest").asText(null));
-            byte[] content = mismatch ? Bytes.concat(CONTENT, new byte[]{'!'}) : CONTENT;
-            Report report = Sdpp.verify(content, VerifyOptions.builder().sidecar(SIDECAR).lookupTxt(resolve)
-                    .fetchHttpsKey(confirm).build());
-            assertEquals(c.get("expect").asText().split(";")[0], report.records().get(0).status(), id);
-            if (mismatch) {
-                assertEquals(0, report.keyLookups());
-            }
-        }
-    }
-
-    @Test
-    void publishedTimestampExample() {
-        byte[] token = b64(STAMP.get("token_base64").asText());
-        byte[] signature = b64(P.get("signature_base64").asText());
-        TimestampProof proof = Sdpp.verifyTimestamp(token, signature, STAMP.get("tsa_root_pem").asText());
-        assertEquals(STAMP.get("trusted_time").asLong(), proof.time());
-        assertTrue(proof.authority().contains("SDPP TEST ONLY"), proof.authority());
-        assertThrows(SdppEvidenceException.class, () -> Sdpp.verifyTimestamp(token, signature, "public"));
-        assertThrows(IllegalArgumentException.class, () -> Sdpp.loadTsaRoots(new byte[0]));
-        byte[] stamped = (P.get("record").asText() + "; tst=" + STAMP.get("token_base64").asText() + "\n")
-                .getBytes(StandardCharsets.US_ASCII);
-        Report report = Sdpp.verify(CONTENT, VerifyOptions.builder().sidecar(stamped)
-                .tsaRoots(STAMP.get("tsa_root_pem").asText().getBytes(StandardCharsets.US_ASCII))
-                .lookupTxt(Fixtures::secure).build());
-        TimeEvidence evidence = report.records().get(0).timeEvidence();
-        assertEquals("trusted", evidence.status());
-        assertEquals(STAMP.get("trusted_time").asLong(), evidence.trustedTime());
-        assertEquals(List.of(STAMP.get("token_base64").asText()),
-                Sdpp.parseRecord(Bytes.slice(stamped, 0, stamped.length - 1)).timestampTokens());
-    }
-
-    @Test
-    void allEmbeddedVectors() {
-        List<String> bindings = new ArrayList<>();
-        EMBEDDED.forEach(c -> bindings.add(c.get("binding").asText()));
-        assertEquals(bindings, Sdpp.SUPPORTED_FORMATS);
-        VerifyOptions secure = VerifyOptions.builder().lookupTxt(Fixtures::secure).build();
-        for (JsonNode c : EMBEDDED) {
-            String binding = c.get("binding").asText();
-            byte[] unsigned = b64(c.get("unsigned_base64").asText());
-            byte[] signed = b64(c.get("signed_base64").asText());
-            String name = NAMES.get(binding);
-            Extracted found = Sdpp.extractEmbedded(signed);
-            assertEquals(binding, found.format());
-            assertArrayEquals(unsigned, found.content(), binding);
-            assertArrayEquals((c.get("record").asText() + "\n").getBytes(StandardCharsets.US_ASCII), found.payload());
-            assertEquals(binding, Sdpp.detectFormat(signed));
-            assertArrayEquals(unsigned, Sdpp.stripEmbedded(signed));
-            assertEquals("Verified (DNSSEC)", Sdpp.verify(signed, secure).records().get(0).status(), binding);
-            assertTrue(Sdpp.verifyOffline(signed).get(0).valid());
-            SignOptions opts = SignOptions.builder().time(T).filename(name).build();
-            assertArrayEquals(signed, Sdpp.signEmbedded(unsigned, "example.org", "key1", KEY, opts), binding);
-            SignResult result = Sdpp.signFile(unsigned, "example.org", "key1", KEY, opts);
-            assertEquals("embedded", result.mode());
-            assertEquals(binding, result.format());
-            assertArrayEquals(signed, result.file());
-            assertNull(result.sidecar());
-            byte[] flipped = signed.clone();
-            flipped[FLIP.get(binding).apply(unsigned, signed)] ^= 0x01;
-            assertEquals("Invalid", Sdpp.verify(flipped, secure).records().get(0).status(), binding);
-        }
-    }
-
-    @Test
-    void signFileFallsBackAndExtractOfOtherFiles() {
-        byte[] plain = "plain text".getBytes(StandardCharsets.US_ASCII);
-        assertNull(Sdpp.extractEmbedded(plain));
-        assertNull(Sdpp.detectFormat(plain, "notes.txt"));
-        assertThrows(SdppFormatException.class, () -> Sdpp.stripEmbedded(plain));
-        SignResult result = Sdpp.signFile(plain, "example.org", "key1", KEY, SignOptions.builder().time(T).build());
-        assertEquals("detached", result.mode());
-        assertNull(result.format());
-        assertArrayEquals(plain, result.file());
-        assertTrue(Sdpp.verifyOffline(result.file(), VerifyOptions.builder().sidecar(result.sidecar()).build())
-                .get(0).valid());
-        byte[] cosigned = Sdpp.signDetached(plain, "example.com", "k2", Sdpp.generateKey(), SignOptions.builder()
-                .existingSidecar(result.sidecar()).source("https://example.com/notes.txt").build());
-        List<String> lines = Sdpp.parseSidecar(cosigned);
-        assertEquals(2, lines.size());
-        assertEquals("https://example.com/notes.txt", Sdpp.parseRecord(lines.get(1)).source());
-        byte[] png = b64(embedded("png").get("unsigned_base64").asText());
-        assertEquals("detached", Sdpp.signFile(png, "example.org", "key1", KEY,
-                SignOptions.builder().embed(false).time(T).build()).mode());
-    }
-
-    @Test
-    void signFolder() throws Exception {
-        byte[] png = b64(embedded("png").get("unsigned_base64").asText());
-        Path root = Fixtures.work("sign-folder");
-        Files.createDirectories(root.resolve("sub"));
-        Files.write(root.resolve("sub").resolve("image.png"), png);
-        Files.write(root.resolve("notes.txt"), "hello".getBytes(StandardCharsets.US_ASCII));
-        Files.write(root.resolve(".hidden"), "skip".getBytes(StandardCharsets.US_ASCII));
-        List<String> names = new ArrayList<>();
-        Sdpp.signFolder(root, "example.org", "key1", KEY).forEach(p -> names.add(p.getFileName().toString()));
-        names.sort(null);
-        assertEquals(List.of("image.png", "notes.txt.sdpp"), names);
-        assertEquals(List.of(), Sdpp.signFolder(root, "example.org", "key1", KEY));
-        VerifyOptions secure = VerifyOptions.builder().lookupTxt(Fixtures::secure).build();
-        assertTrue(Sdpp.isVerified(Sdpp.verify(Files.readAllBytes(root.resolve("sub").resolve("image.png")), secure)));
-        assertTrue(Sdpp.isVerified(Sdpp.verify("hello".getBytes(StandardCharsets.US_ASCII), VerifyOptions.builder()
-                .sidecar(Files.readAllBytes(root.resolve("notes.txt.sdpp"))).lookupTxt(Fixtures::secure).build())));
-        // Changed content gets a fresh signature; another domain co-signs alongside.
-        Files.write(root.resolve("notes.txt"), "hello again".getBytes(StandardCharsets.US_ASCII));
-        assertEquals(List.of(root.resolve("notes.txt.sdpp")), Sdpp.signFolder(root, "example.org", "key1", KEY));
-        assertEquals(List.of(root.resolve("sub").resolve("image.png"), root.resolve("notes.txt.sdpp")),
-                sorted(Sdpp.signFolder(root, "example.com", "k2", Sdpp.generateKey(), true)));
-        assertEquals(2, Sdpp.parseSidecar(Files.readAllBytes(root.resolve("notes.txt.sdpp"))).size());
-        assertThrows(IllegalArgumentException.class,
-                () -> Sdpp.signFolder(root.resolve("notes.txt"), "example.org", "key1", KEY));
-        assertFalse(Files.exists(root.resolve(".hidden.sdpp")));
-    }
-
-    private static List<Path> sorted(List<Path> paths) {
-        List<Path> out = new ArrayList<>(paths);
-        out.sort((a, b) -> a.getFileName().toString().compareTo(b.getFileName().toString()));
+    private static List<JsonNode> list(JsonNode array) {
+        List<JsonNode> out = new ArrayList<>();
+        array.forEach(out::add);
         return out;
     }
 
-    private static byte[] filled(int n, byte v) {
-        byte[] b = new byte[n];
-        java.util.Arrays.fill(b, v);
-        return b;
+    private static void assertStatuses(List<String> expect, Report report, String reasonContains) {
+        assertEquals(expect, statuses(report),
+                () -> "first reason: " + (report.records().isEmpty() ? "-" : report.records().get(0).reason()));
+        if (reasonContains != null && !reasonContains.isEmpty()) {
+            String reason = report.records().get(0).reason();
+            assertTrue(reason != null && reason.contains(reasonContains),
+                    () -> "reason " + reason + " does not contain " + reasonContains);
+        }
+    }
+
+    // ---- 1. sdpp-test-vectors-00.json ----
+
+    @TestFactory
+    Stream<DynamicTest> referenceVectors() {
+        List<JsonNode> vectors = list(V.get("vectors"));
+        assertTrue(vectors.size() >= 2);
+        assertEquals("mldsa87-detached", vectors.get(0).get("id").asText());
+        Set<String> algorithms = new HashSet<>();
+        vectors.forEach(v -> algorithms.add(v.get("algorithm").asText()));
+        assertEquals(Set.copyOf(Sdpp.ALGORITHMS), algorithms, "one vector per algorithm at least");
+        return vectors.stream().map(v -> dynamicTest(v.get("id").asText(), () -> checkVector(v)));
+    }
+
+    private static void checkVector(JsonNode v) {
+        String alg = v.get("algorithm").asText();
+        String domain = v.get("domain").asText();
+        String selector = v.get("selector").asText();
+        String source = text(v, "source");
+        String record = v.get("record").asText();
+        SigningKey key = Fixtures.key(v);
+        byte[] pk = key.publicKey();
+        assertEquals(v.get("public_key_base64").asText(), b64(pk), "public key from the seed");
+
+        String pem = v.get("private_key_pem").asText();
+        SigningKey loaded = Sdpp.loadPrivateKey(utf8(pem));
+        assertEquals(alg, loaded.algorithm());
+        assertArrayEquals(key.seed(), loaded.seed());
+        assertArrayEquals(pk, Sdpp.publicKey(loaded), "public key from private_key_pem");
+        assertEquals(key, loaded);
+        assertEquals(pem, Sdpp.exportPrivateKey(key), "seed-only PKCS#8 export");
+        assertEquals(alg, Sdpp.keyAlgorithm(key));
+        assertEquals(alg, Sdpp.keyAlgorithm(pk));
+
+        Map<String, String> got = new HashMap<>();
+        got.put("key_fingerprint_base64", Sdpp.keyFingerprint(pk));
+        got.put("dns_owner", Sdpp.dnsName(domain, selector));
+        got.put("dns_txt", Sdpp.dnsTxtRecord(pk));
+        got.put("https_url", Sdpp.httpsKeyUrl(domain, selector));
+        got.put("https_body", Sdpp.httpsKeyFile(pk));
+        got.put("pub_url", Sdpp.publicKeyUrl(domain, selector));
+        got.put("pub_body", Sdpp.publicKeyFile(pk));
+        byte[] content = hex(v.get("content_hex").asText());
+        byte[] digest = Core.sha512(content);
+        got.put("content_hash_base64", b64(digest));
+        for (Map.Entry<String, String> e : got.entrySet()) {
+            assertEquals(v.get(e.getKey()).asText(), e.getValue(), e.getKey());
+        }
+
+        Record r = Sdpp.parseRecord(record);
+        byte[] input = Bytes.concat(ascii("SDPP1"), new byte[]{0}, ascii(v.get("binding").asText()), new byte[]{0},
+                ascii(r.unsigned()));
+        assertEquals(v.get("signing_input_hex").asText(), hex(input), "signing input");
+        assertEquals(record, r.unsigned() + v.get("signature_base64").asText(), "record up to b=");
+        assertEquals(alg, r.algorithm());
+        assertEquals(domain, r.domain());
+        assertEquals(selector, r.selector());
+        assertEquals(v.get("time").asLong(), r.time());
+        assertEquals(source, r.source());
+        assertArrayEquals(pk, r.publicKey());
+        assertArrayEquals(digest, r.digest());
+        assertArrayEquals(b64(v.get("signature_base64").asText()), r.signature());
+        assertTrue(r.timestampTokens().isEmpty());
+        assertTrue(MlDsa.verify(MlDsa.byName(alg), pk, input, r.signature()), "signature");
+
+        SignOptions.Builder opts = SignOptions.builder().time(v.get("time").asLong()).source(source);
+        byte[] sidecar = Sdpp.signDetached(content, domain, selector, key, opts.deterministic(true).build());
+        assertEquals(record + "\n", ascii(sidecar), "deterministic record");
+        byte[] hedged = Sdpp.signDetached(content, domain, selector, key, opts.deterministic(false).build());
+        assertFalse(Arrays.equals(sidecar, hedged), "hedged signing must be randomized");
+        assertEquals(sidecar.length, hedged.length);
+        assertTrue(ascii(hedged).startsWith(r.unsigned()));
+        for (byte[] sc : List.of(sidecar, hedged)) {
+            List<OfflineResult> offline = Sdpp.verifyOffline(content, VerifyOptions.builder().sidecar(sc).build());
+            assertEquals(1, offline.size());
+            assertTrue(offline.get(0).valid(), offline.get(0).reason());
+            assertEquals(alg, offline.get(0).algorithm());
+            Net net = secure(Map.of(v.get("dns_owner").asText(), v.get("dns_txt").asText()));
+            Report report = Sdpp.verify(content, net.options(VerifyOptions.builder().sidecar(sc)));
+            assertStatuses(List.of(Sdpp.VERIFIED_DNSSEC), report, null);
+            Result res = report.records().get(0);
+            assertEquals(alg, res.algorithm());
+            assertEquals(domain, res.domain());
+            assertEquals(selector, res.selector());
+            assertEquals(v.get("time").asLong(), res.time());
+            assertEquals("absent", res.timeEvidence().status());
+            assertEquals(1, report.keyLookups());
+            assertEquals(1, net.keyCalls);
+            assertEquals(0, net.httpsCalls);
+            assertTrue(Sdpp.isVerified(report));
+        }
+    }
+
+    @TestFactory
+    Stream<DynamicTest> keyFiles() {
+        List<JsonNode> files = list(V.get("key_files"));
+        assertTrue(files.stream().anyMatch(k -> k.get("expect").asText().equals("load")));
+        assertTrue(files.stream().anyMatch(k -> k.get("expect").asText().equals("reject")));
+        return files.stream().map(k -> dynamicTest("key-" + k.get("id").asText(), () -> {
+            byte[] pem = utf8(k.get("pem").asText());
+            String passphrase = text(k, "passphrase");
+            switch (k.get("expect").asText()) {
+                case "load" -> {
+                    SigningKey key = Sdpp.loadPrivateKey(pem, passphrase);
+                    assertEquals(k.get("algorithm").asText(), key.algorithm());
+                    assertEquals(k.get("seed_hex").asText(), hex(key.seed()));
+                    if (passphrase != null) {
+                        assertArrayEquals(key.seed(), Sdpp.loadPrivateKey(pem, utf8(passphrase)).seed());
+                    }
+                }
+                case "reject" -> assertThrows(IllegalArgumentException.class,
+                        () -> Sdpp.loadPrivateKey(pem, passphrase));
+                default -> throw new AssertionError("expect " + k.get("expect").asText());
+            }
+        }));
+    }
+
+    @TestFactory
+    Stream<DynamicTest> versionEnvelopes() {
+        byte[] hello = ascii("Hello, SDPP!\n");
+        return list(V.get("version_envelopes")).stream().map(e -> dynamicTest(e.get("record").asText(), () -> {
+            Report report = Sdpp.verify(hello, Fixtures.offlineHooks(VerifyOptions.builder()
+                    .sidecar(ascii(e.get("record").asText() + "\n"))).build());
+            assertStatuses(List.of(e.get("expect").asText()), report, null);
+            assertEquals(0, report.keyLookups());
+        }));
+    }
+
+    // ---- 2. sdpp-negative-vectors-00.json ----
+
+    @TestFactory
+    Stream<DynamicTest> negativeVectors() {
+        JsonNode f = read("sdpp-negative-vectors-00.json");
+        List<JsonNode> cases = list(f.get("cases"));
+        Set<String> ids = new HashSet<>();
+        for (JsonNode c : cases) {
+            assertTrue(ids.add(c.get("id").asText()), "duplicate id " + c.get("id").asText());
+        }
+        return cases.stream().map(c -> dynamicTest(c.get("id").asText(), () -> negativeCase(c)));
+    }
+
+    private static void negativeCase(JsonNode c) {
+        byte[] sidecar = null;
+        JsonNode gen = c.get("generate");
+        if (gen != null && !gen.isNull()) {
+            assertTrue(!c.has("sidecar_base64") || c.get("sidecar_base64").isNull(), "generate and sidecar_base64");
+            String line = gen.get("base_record").asText();
+            int fill = gen.path("tst_fill").asInt(0);
+            if (fill > 0) {
+                line += "; tst=" + "A".repeat(fill);
+            }
+            sidecar = ascii((line + "\n").repeat(gen.get("lines").asInt()));
+        } else if (c.has("sidecar_base64") && !c.get("sidecar_base64").isNull()) {
+            sidecar = b64(c.get("sidecar_base64").asText());
+        }
+        JsonNode dns = c.path("dns");
+        JsonNode https = c.path("https");
+        Net net = new Net(name -> {
+            JsonNode a = dns.get(name);
+            if (a == null) {
+                return new Answer(List.of(), "secure");
+            }
+            if (a.get("state").asText().equals("error")) {
+                throw unavailable();
+            }
+            return new Answer(strings(a.get("txt")), a.get("state").asText());
+        }, (domain, selector) -> {
+            JsonNode body = https.get(domain + "/" + selector);
+            if (body == null || body.isNull()) {
+                throw unavailable();
+            }
+            return utf8(body.asText());
+        });
+        VerifyOptions.Builder b = VerifyOptions.builder().sidecar(sidecar).filename(text(c, "filename"));
+        JsonNode algorithms = c.get("algorithms");
+        if (algorithms != null && !algorithms.isNull()) {
+            b.algorithms(strings(algorithms));
+        }
+        Report report = Sdpp.verify(b64(c.get("content_base64").asText()), net.options(b));
+        assertStatuses(strings(c.get("expect")), report, text(c, "expect_reason_contains"));
+        int lookups = c.path("expect_key_lookups").asInt(0);
+        assertEquals(lookups, report.keyLookups(), "keyLookups");
+        assertEquals(lookups, net.keyCalls, "lookupTxt calls");
+    }
+
+    // ---- 3. sdpp-dns-assurance-cases-00.json ----
+
+    @TestFactory
+    Stream<DynamicTest> dnsAssurance() {
+        JsonNode f = read("sdpp-dns-assurance-cases-00.json");
+        assertEquals(REF.get("id").asText(), f.get("vector").asText());
+        assertEquals(DNS_OWNER, f.get("dns_owner").asText());
+        return list(f.get("cases")).stream().map(c -> dynamicTest(c.get("id").asText(), () -> dnsCase(c)));
+    }
+
+    private static void dnsCase(JsonNode c) {
+        byte[] content = c.hasNonNull("content_hex") ? hex(c.get("content_hex").asText()) : CONTENT;
+        String state = c.get("dns_state").asText();
+        String body = text(c, "https_body");
+        Net net = new Net(name -> {
+            assertEquals(DNS_OWNER, name, "lookup name");
+            if (state.equals("error")) {
+                throw unavailable();
+            }
+            return new Answer(strings(c.get("dns_txt")), state);
+        }, (domain, selector) -> {
+            assertEquals(DOMAIN + "/" + SELECTOR, domain + "/" + selector, "HTTPS fetch");
+            if (body == null) {
+                throw unavailable();
+            }
+            return utf8(body);
+        });
+        Report report = Sdpp.verify(content, net.options(VerifyOptions.builder().sidecar(SIDECAR)));
+        assertStatuses(List.of(c.get("expect").asText()), report, text(c, "expect_reason_contains"));
+        int keys = c.path("expect_key_lookups").asInt(0);
+        int fetches = c.path("expect_https_lookups").asInt(0);
+        assertEquals(keys, report.keyLookups(), "keyLookups");
+        assertEquals(fetches, report.httpsLookups(), "httpsLookups");
+        assertEquals(keys, net.keyCalls, "lookupTxt calls");
+        assertEquals(fetches, net.httpsCalls, "fetchHttpsKey calls");
+    }
+
+    @TestFactory
+    Stream<DynamicTest> redirectCases() {
+        JsonNode f = read("sdpp-dns-assurance-cases-00.json");
+        List<JsonNode> cases = list(f.get("redirect_cases"));
+        assertFalse(cases.isEmpty());
+        return cases.stream().map(c -> dynamicTest(c.get("status").asInt() + " " + c.get("domain").asText() + " -> "
+                + c.get("location").asText(), () -> assertEquals(c.get("expect").asText().equals("follow"),
+                Sdpp.redirectAllowed(c.get("domain").asText(), c.get("selector").asText(), c.get("status").asInt(),
+                        c.get("location").asText()))));
+    }
+
+    // ---- 4. sdpp-timestamp-example-00.json ----
+
+    private static JsonNode timestampFixture() {
+        JsonNode f = read("sdpp-timestamp-example-00.json");
+        assumeTrue(f.has("direct_token_base64"), "sdpp-timestamp-example-00.json has not been regenerated yet");
+        return f;
+    }
+
+    private static Long longOrNull(JsonNode node, String field) {
+        JsonNode v = node.get(field);
+        return v == null || v.isNull() ? null : v.asLong();
+    }
+
+    private static void assertEvidence(JsonNode expect, TimeEvidence got, boolean exactWarnings) {
+        assertEquals(expect.get("status").asText(), got.status(), "status");
+        assertEquals(expect.get("tokens").asInt(), got.tokens(), "tokens");
+        assertEquals(longOrNull(expect, "trusted_time"), got.trustedTime(), "trusted_time");
+        assertEquals(text(expect, "authority"), got.authority(), "authority");
+        assertEquals(longOrNull(expect, "renewed_time"), got.renewedTime(), "renewed_time");
+        assertEquals(text(expect, "renewed_authority"), got.renewedAuthority(), "renewed_authority");
+        assertEquals(longOrNull(expect, "renew_before"), got.renewBefore(), "renew_before");
+        if (exactWarnings) {
+            assertEquals(strings(expect.get("warnings")), got.warnings(), "warnings");
+        } else {
+            assertEquals(expect.get("warnings").size(), got.warnings().size(), () -> "warnings " + got.warnings());
+        }
+    }
+
+    private static Report verifyWithRoots(String record, List<X509Certificate> roots) {
+        VerifyOptions.Builder b = VerifyOptions.builder().sidecar(ascii(record + "\n"));
+        if (roots != null) {
+            b.tsaRoots(roots);
+        }
+        Net net = secure();
+        Report report = Sdpp.verify(CONTENT, net.options(b));
+        assertEquals(0, net.httpsCalls);
+        return report;
+    }
+
+    @Test
+    void timestampExample() {
+        JsonNode f = timestampFixture();
+        List<X509Certificate> roots = Sdpp.loadTsaRoots(f.get("tsa_root_pem").asText());
+        byte[] signature = Sdpp.parseRecord(RECORD).signature();
+        byte[] direct = b64(f.get("direct_token_base64").asText());
+        byte[] renewal = b64(f.get("renewal_token_base64").asText());
+        byte[] backdated = b64(f.get("backdated_renewal_token_base64").asText());
+        JsonNode expect = f.get("expected_time_evidence");
+
+        TimestampProof p = Sdpp.verifyTimestamp(direct, signature, roots);
+        assertEquals(f.get("direct_time").asLong(), p.time());
+        assertEquals(text(expect, "authority"), p.authority());
+        assertTrue(p.notAfter() > p.time());
+        p = Sdpp.verifyTimestamp(renewal, direct, roots);
+        assertEquals(f.get("renewal_time").asLong(), p.time());
+        assertEquals(text(expect, "renewed_authority"), p.authority());
+        p = Sdpp.verifyTimestamp(backdated, direct, roots);
+        assertEquals(f.get("backdated_renewal_time").asLong(), p.time());
+        assertTrue(p.time() < f.get("direct_time").asLong());
+        assertThrows(SdppEvidenceException.class, () -> Sdpp.verifyTimestamp(direct, signature, "public"));
+        assertThrows(SdppEvidenceException.class, () -> Sdpp.verifyTimestamp(renewal, signature, roots));
+        assertThrows(SdppEvidenceException.class, () -> Sdpp.verifyTimestamp(direct, direct, roots));
+
+        String withTokens = f.get("record_with_tokens").asText();
+        assertEquals(List.of(b64(direct), b64(renewal)), Sdpp.parseRecord(withTokens).timestampTokens());
+        Report report = verifyWithRoots(withTokens, roots);
+        assertStatuses(List.of(Sdpp.VERIFIED_DNSSEC), report, null);
+        assertEvidence(expect, report.records().get(0).timeEvidence(), true);
+        TimeEvidence unchecked = verifyWithRoots(withTokens, null).records().get(0).timeEvidence();
+        assertEquals("not checked", unchecked.status());
+        assertEquals(2, unchecked.tokens());
+        TimeEvidence untrusted = verifyWithRoots(withTokens, Sdpp.loadTsaRoots(Sdpp.PUBLIC_TSA_ROOTS_PEM))
+                .records().get(0).timeEvidence();
+        assertEquals("untrusted", untrusted.status());
+        assertNull(untrusted.trustedTime());
+
+        report = verifyWithRoots(f.get("record_with_backdated_renewal").asText(), roots);
+        assertStatuses(List.of(Sdpp.VERIFIED_DNSSEC), report, null);
+        assertEvidence(f.get("expected_backdated_time_evidence"), report.records().get(0).timeEvidence(), false);
+    }
+
+    @Test
+    void timestampExamplePostQuantumToken() {
+        JsonNode pq = timestampFixture().get("pq");
+        assertNotEquals(null, pq);
+        List<X509Certificate> roots = Sdpp.loadTsaRoots(pq.get("tsa_root_pem").asText());
+        byte[] token = b64(pq.get("token_base64").asText());
+        byte[] signature = Sdpp.parseRecord(RECORD).signature();
+        SdppEvidenceException e = assertThrows(SdppEvidenceException.class,
+                () -> Sdpp.verifyTimestamp(token, signature, roots));
+        assertTrue(e.getMessage().contains("unsupported token algorithm"), e.getMessage());
+        Report report = verifyWithRoots(pq.get("record_with_token").asText(), roots);
+        assertStatuses(List.of(Sdpp.VERIFIED_DNSSEC), report, null);
+        TimeEvidence ev = report.records().get(0).timeEvidence();
+        assertEquals("untrusted", ev.status());
+        assertEquals(1, ev.tokens());
+        assertNull(ev.trustedTime());
+        assertNull(ev.renewBefore());
+        assertEquals(List.of("Timestamp 1 ignored: unsupported token algorithm"), ev.warnings());
+    }
+
+    // ---- 5. sdpp-embedded-vectors-00.json ----
+
+    /** A byte of C (outside the SDPP payload and the container fields that frame it) per binding. */
+    private static int flipOffset(String binding, byte[] unsigned, byte[] signed) {
+        return switch (binding) {
+            case "png" -> 40;
+            case "jpeg", "mp3" -> signed.length - 40;
+            case "webp", "gif" -> 24;
+            case "pdf" -> 200;
+            case "mov", "mp4" -> unsigned.length - 40;
+            case "webm" -> 80;
+            case "docx", "xlsx", "pptx" -> 100;
+            case "html" -> 60;
+            case "js" -> 20;
+            case "css" -> 15;
+            case "json" -> 12;
+            default -> throw new IllegalArgumentException(binding);
+        };
+    }
+
+    @TestFactory
+    Stream<DynamicTest> embeddedVectors() {
+        JsonNode f = Fixtures.embedded();
+        assertEquals(REF.get("id").asText(), f.get("vector").asText());
+        assertEquals(DNS_OWNER, f.get("dns_owner").asText());
+        assertEquals(DNS_TXT, f.get("dns_txt").asText());
+        List<JsonNode> cases = list(f.get("cases"));
+        List<String> bindings = new ArrayList<>();
+        for (JsonNode c : cases) {
+            if (!c.has("expect") && c.get("id").asText().equals(c.get("binding").asText())) {
+                bindings.add(c.get("binding").asText());
+            }
+        }
+        assertEquals(Sdpp.SUPPORTED_FORMATS, bindings, "one case per binding, in routing order");
+        assertTrue(cases.stream().anyMatch(c -> c.get("id").asText().equals("jpeg-multisegment")));
+        assertTrue(cases.stream().anyMatch(c -> c.has("expect")));
+        return cases.stream().map(c -> dynamicTest(c.get("id").asText(), () -> embeddedCase(c)));
+    }
+
+    private static void embeddedCase(JsonNode c) {
+        String binding = c.get("binding").asText();
+        String filename = c.get("filename").asText();
+        byte[] signed = b64(c.get("signed_base64").asText());
+        Net net = secure();
+        Report report = Sdpp.verify(signed, net.options(VerifyOptions.builder().filename(filename)));
+        if (c.has("expect")) {
+            assertStatuses(List.of(c.get("expect").asText()), report, null);
+            assertEquals(0, net.keyCalls);
+            assertThrows(SdppFormatException.class, () -> Sdpp.extractEmbedded(signed, filename));
+            assertThrows(SdppFormatException.class,
+                    () -> Sdpp.verifyOffline(signed, VerifyOptions.builder().filename(filename).build()));
+            return;
+        }
+        List<String> records = strings(c.get("records"));
+        byte[] unsigned = b64(c.get("unsigned_base64").asText());
+        String payload = String.join("\n", records) + "\n";
+        assertStatuses(Collections.nCopies(records.size(), Sdpp.VERIFIED_DNSSEC), report, null);
+        assertEquals(binding, report.binding());
+        assertEquals(1, report.keyLookups(), "one owner name, looked up once");
+        assertEquals(1, net.keyCalls);
+        assertEquals(c.get("content_sha512_base64").asText(), b64(Core.sha512(unsigned)));
+
+        Extracted found = Sdpp.extractEmbedded(signed, filename);
+        assertEquals(binding, found.format());
+        assertArrayEquals(unsigned, found.content());
+        assertEquals(payload, ascii(found.payload()));
+        assertEquals(records, Sdpp.parseSidecar(found.payload()));
+        assertEquals(binding, Sdpp.detectFormat(signed, filename));
+        assertEquals(binding, Sdpp.detectFormat(unsigned, filename));
+        assertArrayEquals(unsigned, Sdpp.stripEmbedded(signed, filename));
+        assertThrows(SdppFormatException.class, () -> Sdpp.stripEmbedded(unsigned, filename));
+        Extracted bare = Sdpp.extractEmbedded(unsigned, filename);
+        assertNull(bare.payload());
+        assertArrayEquals(unsigned, bare.content());
+
+        List<OfflineResult> offline = Sdpp.verifyOffline(signed, VerifyOptions.builder().filename(filename).build());
+        assertEquals(records.size(), offline.size());
+        for (OfflineResult r : offline) {
+            assertTrue(r.valid(), r.reason());
+            assertEquals(ALG, r.algorithm());
+        }
+
+        byte[] again = unsigned;
+        for (int i = 0; i < records.size(); i++) {
+            SignOptions opts = SignOptions.builder().time(T + i).deterministic(true).filename(filename).build();
+            if (i == 0) {
+                SignResult res = Sdpp.signFile(again, DOMAIN, SELECTOR, KEY, opts);
+                assertEquals("embedded", res.mode());
+                assertEquals(binding, res.format());
+                assertNull(res.sidecar());
+            }
+            byte[] before = again.clone();
+            byte[] next = Sdpp.signEmbedded(again, DOMAIN, SELECTOR, KEY, opts);
+            assertArrayEquals(before, again, "the input is never modified");
+            again = next;
+        }
+        assertArrayEquals(signed, again, "deterministic re-signing reproduces signed_base64");
+
+        byte[] flipped = signed.clone();
+        flipped[flipOffset(binding, unsigned, signed)] ^= 1;
+        try {
+            Extracted x = Sdpp.extractEmbedded(flipped, filename);
+            assertTrue(x != null && !Arrays.equals(unsigned, x.content()) && payload.equals(ascii(x.payload())),
+                    "the flipped byte is in C");
+        } catch (SdppFormatException expected) {
+            // the container no longer parses: also Invalid
+        }
+        Report bad = Sdpp.verify(flipped, secure(Map.of()).options(VerifyOptions.builder().filename(filename)));
+        assertFalse(bad.records().isEmpty());
+        assertEquals(Sdpp.INVALID, bad.records().get(0).status());
+    }
+
+    /**
+     * The ZIP comment of an Office file holds at most 65,535 octets: six mldsa87 records fit, a seventh does not, and
+     * signFile then falls back to a sidecar without touching the file.
+     */
+    @Test
+    void officeCapacity() {
+        for (String id : List.of("docx", "xlsx", "pptx")) {
+            JsonNode c = list(Fixtures.embedded().get("cases")).stream()
+                    .filter(x -> x.get("id").asText().equals(id)).findFirst().orElseThrow();
+            byte[] file = b64(c.get("signed_base64").asText());
+            for (int i = 1; i < 6; i++) {
+                file = Sdpp.signEmbedded(file, DOMAIN, SELECTOR, KEY, SignOptions.builder().time(T + i).build());
+            }
+            byte[] before = file.clone();
+            byte[] full = file;
+            SdppFormatException e = assertThrows(SdppFormatException.class,
+                    () -> Sdpp.signEmbedded(full, DOMAIN, SELECTOR, KEY, SignOptions.builder().time(T + 6).build()));
+            assertTrue(e.getMessage().contains("65535") || e.getMessage().contains("65,535"), e.getMessage());
+            assertArrayEquals(before, file);
+            SignResult res = Sdpp.signFile(file, DOMAIN, SELECTOR, KEY, SignOptions.builder().time(T + 6).build());
+            assertEquals("detached", res.mode());
+            assertNull(res.format());
+            assertArrayEquals(before, res.file());
+            assertArrayEquals(before, file);
+            assertStatuses(List.of(Sdpp.VERIFIED_DNSSEC),
+                    Fixtures.verifySecure(file, VerifyOptions.builder().sidecar(res.sidecar())), null);
+            assertStatuses(Collections.nCopies(6, Sdpp.VERIFIED_DNSSEC),
+                    Fixtures.verifySecure(file, VerifyOptions.builder()), null);
+        }
     }
 }
