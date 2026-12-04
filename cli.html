@@ -110,7 +110,7 @@ sdpp sign dataset.csv --domain example.org --selector press1 --key press1.pem --
           <pre><code>sdpp sign-folder FOLDER --domain DOMAIN --selector SELECTOR --key KEY.pem [--embed] [--passphrase-env NAME]
                  [--no-timestamp] [--tsa URL] [--tsa-ca PATH] [--json]</code></pre>
           <p>Signs every file under <code>FOLDER</code> (including subfolders) that does not yet carry a current signature from this domain and selector, timestamps each new signature, and prints each file it wrote. With <code>--embed</code>, supported files are signed in place and other files get a <code>.sdpp</code> file. It skips hidden paths and <code>.sdpp</code> files, re-signs files whose bytes changed, and keeps other domains&rsquo; signatures. Timestamps are requested one at a time, at least 15 seconds apart when Sectigo is used; a failed timestamp is only a warning. Standard output lists only the written paths, one per line (progress and warnings go to standard error); <code>--json</code> prints <code>{"folder", "files": [{"path", "timestamp"}], "warnings"}</code> instead. This is what the <a href="./publishers.html#github-actions">GitHub Action</a> runs.</p>
-          <pre><code>SDPP_PASS='...' sdpp sign-folder documents --embed --domain example.org --selector ci1 --key ci1.pem --passphrase-env SDPP_PASS</code></pre>
+          <pre><code>SDPP_PASS='...' sdpp sign-folder documents --embed --domain example.org --selector press1 --key press1.pem --passphrase-env SDPP_PASS</code></pre>
         </section>
 
         <section>

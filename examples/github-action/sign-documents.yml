@@ -30,7 +30,7 @@ jobs:
     environment: document-signing
     env:
       SDPP_DOMAIN: example.org   # your domain
-      SDPP_SELECTOR: ci1         # selector of the CI-only key
+      SDPP_SELECTOR: press1      # selector of your signing key
       SDPP_FOLDER: documents     # folder to sign
       SDPP_EMBED: 'true'         # embed signatures in 16 supported formats (PNG/JPEG/WebP/GIF, PDF, DOCX/XLSX/PPTX, MP4/MOV/WebM/MP3, HTML/JS/CSS/JSON); others get .sdpp
       # RFC 3161 timestamps from DigiCert, falling back to Sectigo. Only a SHA-512 hash of the
