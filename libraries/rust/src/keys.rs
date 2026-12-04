@@ -1,15 +1,16 @@
-//! Ed25519 private keys: raw seeds and PKCS#8 PEM, optionally PBES2-encrypted.
+//! ML-DSA private keys (a parameter set plus the 32-byte FIPS 204 seed `ξ`) in PKCS#8 PEM per RFC 9881,
+//! optionally PBES2-encrypted.
 
-use aes::cipher::{block_padding::Pkcs7, BlockDecryptMut, BlockEncryptMut, KeyIvInit};
+use aes::cipher::{BlockDecryptMut, BlockEncryptMut, KeyIvInit, block_padding::Pkcs7};
 use base64::Engine;
-use ed25519_dalek::SigningKey;
-use rand_core::{OsRng, RngCore};
+use sha2::{Digest, Sha512};
+use zeroize::Zeroizing;
 
 use crate::core::b64;
 use crate::der;
 use crate::error::{Error, Result};
+use crate::mldsa::{self, Algorithm};
 
-const ED25519_OID: &str = "1.3.101.112";
 const PBES2_OID: &str = "1.2.840.113549.1.5.13";
 const PBKDF2_OID: &str = "1.2.840.113549.1.5.12";
 const HMAC_SHA1_OID: &str = "1.2.840.113549.2.7";
@@ -17,42 +18,78 @@ const HMAC_SHA256_OID: &str = "1.2.840.113549.2.9";
 const AES128_CBC: &str = "2.16.840.1.101.3.4.1.2";
 const AES192_CBC: &str = "2.16.840.1.101.3.4.1.22";
 const AES256_CBC: &str = "2.16.840.1.101.3.4.1.42";
-/// PBKDF2 iterations used by [`export_private_key`].
+/// PBKDF2 iterations used by [`export_private_key`](crate::export_private_key).
 pub const PBKDF2_ITERATIONS: u32 = 600_000;
 const MAX_ITERATIONS: u64 = 10_000_000;
 
-/// An Ed25519 private key (32-byte seed).
+/// An ML-DSA private key: the algorithm (`mldsa87` or `mldsa65`) and the 32-byte seed (FIPS 204 `ξ`).
 #[derive(Clone)]
-pub struct PrivateKey(pub(crate) SigningKey);
+pub struct PrivateKey {
+    algorithm: Algorithm,
+    seed: Zeroizing<[u8; 32]>,
+    public: Vec<u8>,
+}
 
 impl PrivateKey {
-    /// The key from a 32-byte seed.
-    pub fn from_seed(seed: &[u8; 32]) -> Self {
-        PrivateKey(SigningKey::from_bytes(seed))
+    /// The key generated from a 32-byte seed for `algorithm` (`mldsa87` or `mldsa65`).
+    pub fn from_seed(algorithm: &str, seed: &[u8; 32]) -> Result<Self> {
+        Ok(PrivateKey::new(algorithm_named(algorithm)?, seed))
     }
 
-    /// The 32-byte seed.
+    pub(crate) fn new(algorithm: Algorithm, seed: &[u8; 32]) -> Self {
+        PrivateKey { algorithm, seed: Zeroizing::new(*seed), public: mldsa::public_key(algorithm, seed) }
+    }
+
+    /// `mldsa87` or `mldsa65`.
+    pub fn algorithm(&self) -> &'static str {
+        self.algorithm.name()
+    }
+
+    /// The 32-byte seed (FIPS 204 `ξ`).
     pub fn seed(&self) -> [u8; 32] {
-        self.0.to_bytes()
+        *self.seed
     }
 
-    /// The raw 32-byte public key.
-    pub fn public_key(&self) -> [u8; 32] {
-        self.0.verifying_key().to_bytes()
+    /// The raw public key (1952 octets for `mldsa65`, 2592 for `mldsa87`).
+    pub fn public_key(&self) -> &[u8] {
+        &self.public
+    }
+
+    /// Pure ML-DSA signature of `message` with an empty context: hedged unless `deterministic`.
+    pub(crate) fn sign(&self, message: &[u8], deterministic: bool) -> Result<Vec<u8>> {
+        mldsa::sign(self.algorithm, &self.seed, message, deterministic)
     }
 }
 
 impl std::fmt::Debug for PrivateKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "PrivateKey(public={})", b64(&self.public_key()))
+        write!(f, "PrivateKey({}, ph={})", self.algorithm.name(), b64(&Sha512::digest(&self.public)))
     }
 }
 
-/// A new random Ed25519 private key.
-pub fn generate_key() -> PrivateKey {
-    let mut seed = [0u8; 32];
-    OsRng.fill_bytes(&mut seed);
-    PrivateKey::from_seed(&seed)
+/// The algorithm for a registry name accepted by this library.
+pub(crate) fn algorithm_named(name: &str) -> Result<Algorithm> {
+    Algorithm::from_name(name).ok_or_else(|| {
+        Error::InvalidArgument(format!("Unknown algorithm '{name}'; expected one of mldsa87, mldsa65"))
+    })
+}
+
+/// The algorithm of a raw ML-DSA public key, from its length.
+pub(crate) fn public_algorithm(public: &[u8]) -> Result<Algorithm> {
+    Algorithm::from_public_key_len(public.len()).ok_or_else(|| {
+        Error::InvalidArgument(format!(
+            "Expected a raw ML-DSA public key (1952 octets for mldsa65 or 2592 for mldsa87), got {} octets",
+            public.len()
+        ))
+    })
+}
+
+/// A new key from operating-system randomness.
+pub fn generate_key(algorithm: Option<&str>) -> Result<PrivateKey> {
+    let algorithm = algorithm_named(algorithm.unwrap_or(crate::DEFAULT_ALGORITHM))?;
+    let mut seed = Zeroizing::new([0u8; 32]);
+    mldsa::random(&mut seed[..])?;
+    Ok(PrivateKey::new(algorithm, &seed))
 }
 
 fn secret(passphrase: &str) -> Result<&[u8]> {
@@ -64,6 +101,10 @@ fn secret(passphrase: &str) -> Result<&[u8]> {
 
 fn cannot(detail: &str) -> Error {
     Error::Key(format!("Cannot load private key (wrong passphrase or unsupported key file): {detail}"))
+}
+
+fn malformed() -> Error {
+    cannot("Could not deserialize key data")
 }
 
 fn pem_block(text: &str, label: &str) -> Option<Vec<u8>> {
@@ -81,72 +122,90 @@ fn pem(label: &str, der: &[u8]) -> String {
     format!("-----BEGIN {label}-----\n{}\n-----END {label}-----\n", lines.join("\n"))
 }
 
-/// Loads a raw 32-byte `.seed`, an unencrypted PKCS#8 PEM (`PRIVATE KEY`) or a PBES2-encrypted PKCS#8 PEM
-/// (`ENCRYPTED PRIVATE KEY`).
+/// Loads a PKCS#8 PEM (`PRIVATE KEY`, RFC 9881 `seed` or `both` form) or a PBES2-encrypted PKCS#8 PEM
+/// (`ENCRYPTED PRIVATE KEY`) holding an ML-DSA-65 or ML-DSA-87 key.
 pub fn load_private_key(data: &[u8], passphrase: Option<&str>) -> Result<PrivateKey> {
-    if data.len() == 32 && !data.starts_with(b"-----") {
-        return Ok(PrivateKey::from_seed(data.try_into().expect("32 bytes")));
-    }
-    let encrypted = data.windows(37).any(|w| w == b"-----BEGIN ENCRYPTED PRIVATE KEY-----");
-    let text = std::str::from_utf8(data).map_err(|_| cannot("Could not deserialize key data"))?;
-    let der = if encrypted {
+    let text = std::str::from_utf8(data).map_err(|_| malformed())?;
+    let der = if text.contains("-----BEGIN ENCRYPTED PRIVATE KEY-----") {
         let Some(passphrase) = passphrase else {
             return Err(Error::Key("This private key is encrypted; a passphrase is required".into()));
         };
         let secret = secret(passphrase)?;
-        let der = pem_block(text, "ENCRYPTED PRIVATE KEY").ok_or_else(|| cannot("Could not deserialize key data"))?;
-        decrypt(&der, secret)?
+        let der = pem_block(text, "ENCRYPTED PRIVATE KEY").ok_or_else(malformed)?;
+        Zeroizing::new(decrypt(&der, secret)?)
+    } else if text.contains("-----BEGIN PRIVATE KEY-----") {
+        Zeroizing::new(pem_block(text, "PRIVATE KEY").ok_or_else(malformed)?)
     } else {
-        pem_block(text, "PRIVATE KEY").ok_or_else(|| cannot("Could not deserialize key data"))?
+        return Err(cannot("Expected a PEM PRIVATE KEY or ENCRYPTED PRIVATE KEY"));
     };
-    pkcs8_seed(&der).map(|seed| PrivateKey::from_seed(&seed))
+    pkcs8_key(&der)
 }
 
-fn pkcs8_seed(der: &[u8]) -> Result<[u8; 32]> {
-    let bad = || cannot("Could not deserialize key data");
-    let info = der::parse_tag(der, der::SEQUENCE).map_err(|_| bad())?;
-    let fields = info.children().map_err(|_| bad())?;
+/// Parses an RFC 9881 OneAsymmetricKey.
+fn pkcs8_key(der: &[u8]) -> Result<PrivateKey> {
+    let info = der::parse_tag(der, der::SEQUENCE).map_err(|_| malformed())?;
+    let fields = info.children().map_err(|_| malformed())?;
     if fields.len() < 3 {
-        return Err(bad());
+        return Err(malformed());
     }
-    let version = fields[0].uint().map_err(|_| bad())?;
-    if version > 1 {
-        return Err(bad());
+    if fields[0].uint().map_err(|_| malformed())? > 1 {
+        return Err(malformed());
     }
-    let alg = fields[1].expect(der::SEQUENCE).and_then(|t| t.children()).map_err(|_| bad())?;
+    let alg = fields[1].expect(der::SEQUENCE).and_then(|t| t.children()).map_err(|_| malformed())?;
     if alg.is_empty() {
-        return Err(bad());
+        return Err(malformed());
     }
-    if alg[0].oid().map_err(|_| bad())? != ED25519_OID {
-        return Err(Error::Key("Expected an Ed25519 private key".into()));
-    }
+    let Some(algorithm) = Algorithm::from_oid(&alg[0].oid().map_err(|_| malformed())?) else {
+        return Err(Error::Key("Expected an ML-DSA-65 or ML-DSA-87 private key".into()));
+    };
     if alg.len() != 1 {
-        return Err(bad());
+        return Err(malformed());
     }
-    let inner = fields[2].expect(der::OCTET_STRING).map_err(|_| bad())?;
-    let seed = der::parse_tag(inner.value, der::OCTET_STRING).map_err(|_| bad())?;
-    let seed: [u8; 32] = seed.value.try_into().map_err(|_| bad())?;
+    let inner = fields[2].expect(der::OCTET_STRING).map_err(|_| malformed())?;
+    let choice = der::parse(inner.value).map_err(|_| malformed())?;
+    let seed: [u8; 32] = match choice.tag {
+        // seed [0] IMPLICIT OCTET STRING (SIZE (32))
+        0x80 => choice.value.try_into().map_err(|_| malformed())?,
+        der::OCTET_STRING => {
+            return Err(Error::Key(
+                "Expanded-only ML-DSA private keys are not supported; export the key with its seed".into(),
+            ));
+        }
+        der::SEQUENCE => {
+            let both = choice.children().map_err(|_| malformed())?;
+            let [seed, expanded] = both.as_slice() else { return Err(malformed()) };
+            let seed: [u8; 32] =
+                seed.expect(der::OCTET_STRING).map_err(|_| malformed())?.value.try_into().map_err(|_| malformed())?;
+            let expanded = expanded.expect(der::OCTET_STRING).map_err(|_| malformed())?.value;
+            if *Zeroizing::new(mldsa::expanded_key(algorithm, &seed)) != expanded {
+                return Err(cannot("The expanded private key does not match the seed"));
+            }
+            seed
+        }
+        _ => return Err(malformed()),
+    };
+    let key = PrivateKey::new(algorithm, &seed);
     let mut rest = &fields[3..];
     if rest.first().is_some_and(|t| t.tag == 0xa0) {
         rest = &rest[1..];
     }
     if let Some(public) = rest.first() {
         if public.tag != 0x81 || public.value.first() != Some(&0) {
-            return Err(bad());
+            return Err(malformed());
         }
-        if public.value[1..] != SigningKey::from_bytes(&seed).verifying_key().to_bytes() {
+        if public.value[1..] != key.public[..] {
             return Err(cannot("Public key does not match the private key"));
         }
         rest = &rest[1..];
     }
     if !rest.is_empty() {
-        return Err(bad());
+        return Err(malformed());
     }
-    Ok(seed)
+    Ok(key)
 }
 
 fn decrypt(der: &[u8], passphrase: &[u8]) -> Result<Vec<u8>> {
-    let bad = || cannot("Could not deserialize key data");
+    let bad = malformed;
     let info = der::parse_tag(der, der::SEQUENCE).map_err(|_| bad())?;
     let fields = info.children().map_err(|_| bad())?;
     let [alg, data] = fields.as_slice() else { return Err(bad()) };
@@ -204,7 +263,7 @@ fn decrypt(der: &[u8], passphrase: &[u8]) -> Result<Vec<u8>> {
         return Err(bad());
     }
     let iv: [u8; 16] = scheme[1].expect(der::OCTET_STRING).map_err(|_| bad())?.value.try_into().map_err(|_| bad())?;
-    let mut key = vec![0u8; key_size];
+    let mut key = Zeroizing::new(vec![0u8; key_size]);
     let rounds = iterations as u32;
     match prf.as_str() {
         HMAC_SHA1_OID => pbkdf2::pbkdf2_hmac::<sha1::Sha1>(passphrase, salt, rounds, &mut key),
@@ -226,17 +285,22 @@ fn decrypt(der: &[u8], passphrase: &[u8]) -> Result<Vec<u8>> {
     plain.map_err(|_| wrong())
 }
 
-fn pkcs8_der(key: &PrivateKey) -> Vec<u8> {
-    let mut der = hex16("302e020100300506032b657004220420");
-    der.extend_from_slice(&key.seed());
-    der
+/// The seed-only RFC 9881 PKCS#8 encoding.
+fn pkcs8_der(key: &PrivateKey) -> Zeroizing<Vec<u8>> {
+    let last = match key.algorithm {
+        Algorithm::Mldsa65 => 0x12,
+        Algorithm::Mldsa87 => 0x13,
+    };
+    let mut der = vec![
+        0x30, 0x34, 0x02, 0x01, 0x00, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, last, 0x04,
+        0x22, 0x80, 0x20,
+    ];
+    der.extend_from_slice(&key.seed[..]);
+    Zeroizing::new(der)
 }
 
-fn hex16(s: &str) -> Vec<u8> {
-    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).expect("hex")).collect()
-}
-
-/// Unencrypted PKCS#8 PEM, or PBES2 / PBKDF2-HMAC-SHA256 (600,000 iterations) / AES-256-CBC with a passphrase.
+/// Seed-only PKCS#8 PEM, or with a passphrase PBES2 / PBKDF2-HMAC-SHA256 (600,000 iterations, 16-byte salt) /
+/// AES-256-CBC (16-byte IV).
 pub fn export_private_key(key: &PrivateKey, passphrase: Option<&str>) -> Result<String> {
     let der = pkcs8_der(key);
     let Some(passphrase) = passphrase else {
@@ -245,11 +309,11 @@ pub fn export_private_key(key: &PrivateKey, passphrase: Option<&str>) -> Result<
     let secret = secret(passphrase)?;
     let mut salt = [0u8; 16];
     let mut iv = [0u8; 16];
-    OsRng.fill_bytes(&mut salt);
-    OsRng.fill_bytes(&mut iv);
-    let mut aes_key = [0u8; 32];
-    pbkdf2::pbkdf2_hmac::<sha2::Sha256>(secret, &salt, PBKDF2_ITERATIONS, &mut aes_key);
-    let ciphertext = cbc::Encryptor::<aes::Aes256>::new_from_slices(&aes_key, &iv)
+    mldsa::random(&mut salt)?;
+    mldsa::random(&mut iv)?;
+    let mut aes_key = Zeroizing::new([0u8; 32]);
+    pbkdf2::pbkdf2_hmac::<sha2::Sha256>(secret, &salt, PBKDF2_ITERATIONS, &mut aes_key[..]);
+    let ciphertext = cbc::Encryptor::<aes::Aes256>::new_from_slices(&aes_key[..], &iv)
         .expect("key and IV sizes")
         .encrypt_padded_vec_mut::<Pkcs7>(&der);
     let kdf = der::seq(&[
@@ -257,7 +321,7 @@ pub fn export_private_key(key: &PrivateKey, passphrase: Option<&str>) -> Result<
         &der::seq(&[
             &der::tlv(der::OCTET_STRING, &salt),
             &der::uint(&PBKDF2_ITERATIONS.to_be_bytes()),
-            &der::seq(&[&der::encode_oid(HMAC_SHA256_OID)]),
+            &der::seq(&[&der::encode_oid(HMAC_SHA256_OID), &der::tlv(der::NULL, &[])]),
         ]),
     ]);
     let scheme = der::seq(&[&der::encode_oid(AES256_CBC), &der::tlv(der::OCTET_STRING, &iv)]);
@@ -266,4 +330,95 @@ pub fn export_private_key(key: &PrivateKey, passphrase: Option<&str>) -> Result<
         &der::tlv(der::OCTET_STRING, &ciphertext),
     ]);
     Ok(pem("ENCRYPTED PRIVATE KEY", &info))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hex(s: &str) -> Vec<u8> {
+        (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+    }
+
+    fn pem_of(der: &[u8]) -> String {
+        pem("PRIVATE KEY", der)
+    }
+
+    const SEED: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+
+    #[test]
+    fn seed_form_round_trips_for_both_algorithms() {
+        let seed: [u8; 32] = hex(SEED).try_into().unwrap();
+        for (name, last) in [("mldsa65", 0x12), ("mldsa87", 0x13)] {
+            let key = PrivateKey::from_seed(name, &seed).unwrap();
+            let text = export_private_key(&key, None).unwrap();
+            let der = pem_block(&text, "PRIVATE KEY").unwrap();
+            assert_eq!(der.len(), 54);
+            assert_eq!(der[17], last);
+            assert_eq!(&der[22..], &seed);
+            let loaded = load_private_key(text.as_bytes(), None).unwrap();
+            assert_eq!(loaded.algorithm(), name);
+            assert_eq!(loaded.seed(), seed);
+            assert_eq!(loaded.public_key(), key.public_key());
+        }
+    }
+
+    #[test]
+    fn both_form_requires_the_matching_expanded_key() {
+        let seed: [u8; 32] = hex(SEED).try_into().unwrap();
+        let algorithm = Algorithm::Mldsa65;
+        let expanded = mldsa::expanded_key(algorithm, &seed);
+        assert_eq!(expanded.len(), 4032);
+        let wrap = |expanded: &[u8]| {
+            let both = der::seq(&[&der::tlv(der::OCTET_STRING, &seed), &der::tlv(der::OCTET_STRING, expanded)]);
+            der::seq(&[
+                &der::uint(&[0]),
+                &der::seq(&[&der::encode_oid(algorithm.oid())]),
+                &der::tlv(der::OCTET_STRING, &both),
+            ])
+        };
+        let good = load_private_key(pem_of(&wrap(&expanded)).as_bytes(), None).unwrap();
+        assert_eq!(good.seed(), seed);
+        let mut bad = expanded.clone();
+        bad[200] ^= 1;
+        assert!(load_private_key(pem_of(&wrap(&bad)).as_bytes(), None).is_err());
+        let expanded_only = der::seq(&[
+            &der::uint(&[0]),
+            &der::seq(&[&der::encode_oid(algorithm.oid())]),
+            &der::tlv(der::OCTET_STRING, &der::tlv(der::OCTET_STRING, &expanded)),
+        ]);
+        let err = load_private_key(pem_of(&expanded_only).as_bytes(), None).unwrap_err();
+        assert!(err.message().contains("Expanded-only"), "{err}");
+    }
+
+    #[test]
+    fn other_algorithms_and_garbage_are_refused() {
+        let ed25519 = hex("302e020100300506032b657004220420000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f");
+        let err = load_private_key(pem_of(&ed25519).as_bytes(), None).unwrap_err();
+        assert!(err.message().contains("ML-DSA"), "{err}");
+        assert!(load_private_key(b"not a key", None).is_err());
+        assert!(load_private_key(&[7u8; 32], None).is_err());
+    }
+
+    #[test]
+    fn encrypted_export_round_trips() {
+        let key = generate_key(Some("mldsa65")).unwrap();
+        let text = export_private_key(&key, Some("correct horse")).unwrap();
+        assert!(text.starts_with("-----BEGIN ENCRYPTED PRIVATE KEY-----\n"));
+        let loaded = load_private_key(text.as_bytes(), Some("correct horse")).unwrap();
+        assert_eq!(loaded.seed(), key.seed());
+        assert_eq!(loaded.algorithm(), "mldsa65");
+        assert!(load_private_key(text.as_bytes(), Some("wrong")).is_err());
+        assert!(load_private_key(text.as_bytes(), None).is_err());
+        assert!(export_private_key(&key, Some("")).is_err());
+    }
+
+    #[test]
+    fn generate_defaults_to_mldsa87_and_rejects_unknown_names() {
+        let key = generate_key(None).unwrap();
+        assert_eq!(key.algorithm(), "mldsa87");
+        assert_eq!(key.public_key().len(), 2592);
+        assert!(generate_key(Some("ed25519")).is_err());
+        assert!(PrivateKey::from_seed("mldsa44", &[0; 32]).is_err());
+    }
 }

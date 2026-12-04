@@ -6,7 +6,8 @@ use std::fmt;
 pub enum Error {
     /// Malformed record, framing, Base64, domain or source URI (`core.FormatError`).
     Format(String),
-    /// A well-framed record with a future SDPP version (`core.Unsupported`).
+    /// A well-framed record with a future SDPP version, or a well-formed record whose signature algorithm this
+    /// library does not implement (`core.Unsupported`) — `Unable to verify`.
     Unsupported(String),
     /// A malformed, duplicated or misplaced embedded SDPP block (`embed.EmbedError`) — `Invalid`.
     Embed(String),

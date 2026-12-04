@@ -1,25 +1,39 @@
-//! Record grammar, signing, strict Ed25519 verification and the verification procedure
-//! (a port of `python/sdpp/core.py`).
+//! Record grammar, signing input, key records and the verification procedure of draft-lavista-sdpp-00
+//! (version 1: pure ML-DSA signatures, SHA-512 digests).
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use base64::alphabet;
-use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig};
-use base64::engine::DecodePaddingMode;
 use base64::Engine;
-use curve25519_dalek::edwards::{CompressedEdwardsY, EdwardsPoint};
-use curve25519_dalek::scalar::Scalar;
-use ed25519_dalek::{Signer, SigningKey};
+use base64::alphabet;
+use base64::engine::DecodePaddingMode;
+use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig};
 use regex::Regex;
-use sha2::{Digest, Sha256, Sha512};
+use sha2::{Digest, Sha512};
 
 use crate::error::{Error, Result};
+use crate::keys::PrivateKey;
+use crate::mldsa::{self, Algorithm};
+use crate::timestamps::TimestampProof;
 
-pub const MAX_RECORD: usize = 32768;
-pub const MAX_SIDECAR: usize = 32 * (MAX_RECORD + 1);
-pub const MAX_LOOKUPS: u32 = 8;
-pub const KEY_PREFIX: &str = "v=SDPP1; k=ed25519; p=";
+/// Octets of the signed part, from `v=` through the end of the `b` value.
+pub const MAX_SIGNED: usize = 65_536;
+/// Octets of one record line, including every `tst` field and excluding the line end.
+pub const MAX_LINE: usize = 131_072;
+/// `tst` fields per record.
+pub const MAX_TOKENS: usize = 4;
+/// Records per file.
+pub const MAX_RECORDS: usize = 16;
+/// Octets of SDPP data per file: every record line, its line end and the binding's framing.
+pub const MAX_FILE_DATA: usize = 1_048_576;
+/// Octets of the decoded `u` value.
+pub const MAX_SOURCE: usize = 2_048;
+/// Distinct DNS owner names looked up per file.
+pub const MAX_LOOKUPS: usize = 16;
+/// Octets of a publisher HTTPS key-record response.
+pub const MAX_HTTPS_BODY: usize = 256;
+/// The largest `t` value (9999-12-31T23:59:59Z).
+pub const LATEST_TIME: u64 = 253_402_300_799;
 
 const LENIENT: GeneralPurpose = GeneralPurpose::new(
     &alphabet::STANDARD,
@@ -256,13 +270,15 @@ fn urlsplit(uri: &str) -> Result<(String, String, Option<String>), ()> {
     Ok((scheme, netloc, hostname))
 }
 
-/// Validates an absolute HTTP(S) source URI without userinfo (`core.check_source`).
+/// Validates an absolute HTTP(S) source URI of at most 2048 octets without userinfo (`core.check_source`).
 pub fn check_source(uri: &str) -> Result<()> {
+    if uri.len() > MAX_SOURCE {
+        return Err(Error::Format("Source URI exceeds 2048 octets".into()));
+    }
     let Ok((scheme, netloc, hostname)) = urlsplit(uri) else {
         return Err(Error::Format("Invalid source URI".into()));
     };
     let valid = uri.bytes().all(|c| (b'!'..=b'~').contains(&c))
-        && uri.is_ascii()
         && rfc3986_uri(uri)
         && (scheme == "http" || scheme == "https")
         && hostname.is_some()
@@ -273,91 +289,140 @@ pub fn check_source(uri: &str) -> Result<()> {
     Ok(())
 }
 
-/// A parsed SDPP record line.
+/// A parsed SDPP version 1 record line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Record {
+    /// Signature algorithm (`a=`): `mldsa87` or `mldsa65`.
+    pub algorithm: String,
     pub domain: String,
     pub selector: String,
-    /// Raw 32-byte Ed25519 public key (`p=`).
+    /// Raw ML-DSA public key (`p=`).
     pub public_key: Vec<u8>,
-    /// Signing time in Unix seconds (`t=`).
+    /// Publisher-declared signing time in Unix seconds (`t=`).
     pub time: u64,
-    /// SHA-256 content digest (`bh=`).
+    /// SHA-512 content digest (`bh=`, 64 octets).
     pub digest: Vec<u8>,
-    /// 64-byte Ed25519 signature (`b=`).
+    /// ML-DSA signature (`b=`).
     pub signature: Vec<u8>,
     /// Decoded publisher-declared source URI (`u=`), if any.
     pub source: Option<String>,
     /// Base64 RFC 3161 tokens (`tst=`), in order.
     pub timestamp_tokens: Vec<String>,
-    /// The signing input text, through `b=`.
+    /// The signed part through `; b=` (`R` of the signing input).
     pub unsigned: String,
 }
 
-/// Strict record grammar (`core.parse`).
-pub fn parse(line: &str) -> Result<Record> {
+/// A line matching the version 1 grammar; `known` is `None` for an algorithm this library does not implement.
+pub(crate) struct Parsed {
+    pub record: Record,
+    pub known: Option<Algorithm>,
+}
+
+fn malformed(msg: impl Into<String>) -> Error {
+    Error::Format(msg.into())
+}
+
+fn unsupported_algorithm(name: &str) -> Error {
+    Error::Unsupported(format!("Unsupported signature algorithm '{name}'"))
+}
+
+/// Canonical Base64 with an exact decoded length when `size` is given.
+fn binary_field(value: &str, size: Option<usize>, what: &str) -> Result<Vec<u8>> {
+    let raw = decode64(value, None).map_err(|_| malformed(format!("Noncanonical Base64 in {what}")))?;
+    match size {
+        Some(n) if raw.len() != n => Err(malformed(format!("{what} must decode to {n} octets, not {}", raw.len()))),
+        _ => Ok(raw),
+    }
+}
+
+/// The version envelope and the version 1 grammar and limits; an unknown algorithm is not an error here.
+pub(crate) fn parse_any(line: &str) -> Result<Parsed> {
     static VERSION: OnceLock<Regex> = OnceLock::new();
     static RECORD: OnceLock<Regex> = OnceLock::new();
     static TOKEN: OnceLock<Regex> = OnceLock::new();
-    if line.chars().count() > MAX_RECORD {
-        return Err(Error::Format("Record exceeds 32768 octets".into()));
+    if line.len() > MAX_LINE {
+        return Err(malformed("Record line exceeds 131072 octets"));
+    }
+    if !line.bytes().all(|c| (b' '..=b'~').contains(&c)) {
+        return Err(malformed("Record line is not printable ASCII"));
     }
     let version = re(&VERSION, r"\Av=([1-9][0-9]{0,3})(?:; [ -~]+)?\z")
         .captures(line)
-        .ok_or_else(|| Error::Format("Malformed version envelope".into()))?;
+        .ok_or_else(|| malformed("Malformed version envelope"))?;
     if &version[1] != "1" {
-        return Err(Error::Unsupported("Unsupported SDPP version".into()));
+        return Err(Error::Unsupported(format!("Unsupported SDPP version {}", &version[1])));
     }
     let mut parts = line.split("; tst=");
     let signed = parts.next().unwrap_or("");
     let tokens: Vec<String> = parts.map(str::to_string).collect();
-    let record = re(
-        &RECORD,
-        r"\Av=1; a=ed25519-sha256; d=([a-z0-9.-]+); s=([a-z0-9-]+); p=([A-Za-z0-9+/=]+); t=(0|[1-9][0-9]{0,11})(?:; u=([A-Za-z0-9_-]+))?; bh=([A-Za-z0-9+/=]+); b=([A-Za-z0-9+/=]+)\z",
-    );
+    if tokens.len() > MAX_TOKENS {
+        return Err(malformed("A record carries at most 4 tst fields"));
+    }
     let token_re = re(&TOKEN, r"\A[!-:<-~]+\z");
-    let caps = match record.captures(signed) {
-        Some(c) if tokens.iter().all(|t| token_re.is_match(t)) => c,
-        _ => return Err(Error::Format("Malformed SDPP record".into())),
-    };
-    let domain = caps[1].to_string();
-    let selector = caps[2].to_string();
+    if !tokens.iter().all(|t| token_re.is_match(t)) {
+        return Err(malformed("Malformed tst field"));
+    }
+    let caps = re(
+        &RECORD,
+        r"\Av=1; a=([a-z][a-z0-9-]{0,31}); d=([a-z0-9.-]+); s=([a-z0-9-]+); p=([A-Za-z0-9+/]+={0,2}); t=(0|[1-9][0-9]{0,11})(?:; u=([A-Za-z0-9_-]+))?; bh=([A-Za-z0-9+/]{86}==); b=([A-Za-z0-9+/]+={0,2})\z",
+    )
+    .captures(signed)
+    .ok_or_else(|| malformed("Malformed SDPP record"))?;
+    if signed.len() > MAX_SIGNED {
+        return Err(malformed("Signed part exceeds 65536 octets"));
+    }
+    let domain = caps[2].to_string();
+    let selector = caps[3].to_string();
     owner(&domain, &selector)?;
-    let time: u64 = caps[4].parse().map_err(|_| Error::Format("Timestamp out of range".into()))?;
-    if time > 253402300799 {
-        return Err(Error::Format("Timestamp out of range".into()));
+    let time: u64 = caps[5].parse().map_err(|_| malformed("Timestamp out of range"))?;
+    if time > LATEST_TIME {
+        return Err(malformed("Timestamp out of range"));
     }
     let mut source = None;
-    if let Some(url) = caps.get(5) {
+    if let Some(url) = caps.get(6) {
         let url = url.as_str();
-        let raw = LENIENT_URL
-            .decode(url)
-            .map_err(|_| Error::Format("Invalid source URI encoding".into()))?;
+        let raw = LENIENT_URL.decode(url).map_err(|_| malformed("Invalid source URI encoding"))?;
         if URL_NO_PAD.encode(&raw) != url {
-            return Err(Error::Format("Noncanonical source URI encoding".into()));
+            return Err(malformed("Noncanonical source URI encoding"));
         }
-        if !raw.is_ascii() {
-            return Err(Error::Format("Invalid source URI encoding".into()));
+        if raw.len() > MAX_SOURCE {
+            return Err(malformed("Source URI exceeds 2048 octets"));
         }
-        let text = String::from_utf8(raw).map_err(|_| Error::Format("Invalid source URI encoding".into()))?;
+        let text = String::from_utf8(raw).ok().filter(|t| t.is_ascii());
+        let text = text.ok_or_else(|| malformed("Invalid source URI encoding"))?;
         check_source(&text)?;
         source = Some(text);
     }
-    let public_key = decode64(&caps[3], Some(32))?;
-    let digest = decode64(&caps[6], Some(32))?;
-    let sig = &caps[7];
-    let signature = decode64(sig, Some(64))?;
-    Ok(Record {
-        domain,
-        selector,
-        public_key,
-        time,
-        digest,
-        signature,
-        source,
-        timestamp_tokens: tokens,
-        unsigned: signed[..signed.len() - sig.len()].to_string(),
+    let digest = binary_field(&caps[7], Some(64), "bh")?;
+    let known = Algorithm::from_name(&caps[1]);
+    let public_key = binary_field(&caps[4], known.map(Algorithm::public_key_len), "p")?;
+    let sig = &caps[8];
+    let signature = binary_field(sig, known.map(Algorithm::signature_len), "b")?;
+    Ok(Parsed {
+        record: Record {
+            algorithm: caps[1].to_string(),
+            domain,
+            selector,
+            public_key,
+            time,
+            digest,
+            signature,
+            source,
+            timestamp_tokens: tokens,
+            unsigned: signed[..signed.len() - sig.len()].to_string(),
+        },
+        known,
     })
+}
+
+/// Strict record grammar (`core.parse`): a future version or an algorithm this library does not implement is
+/// [`Error::Unsupported`]; anything else malformed is [`Error::Format`].
+pub fn parse(line: &str) -> Result<Record> {
+    let parsed = parse_any(line)?;
+    match parsed.known {
+        Some(_) => Ok(parsed.record),
+        None => Err(unsupported_algorithm(&parsed.record.algorithm)),
+    }
 }
 
 /// True if `binding` is a valid binding identifier.
@@ -366,109 +431,110 @@ pub fn valid_binding(binding: &str) -> bool {
     re(&BINDING, r"\A[a-z][a-z0-9-]{0,31}\z").is_match(binding)
 }
 
-/// The 32-byte Ed25519 message: SHA-256 of `SDPP1\0<binding>\0<unsigned>` (`core.message`).
-pub fn message(unsigned: &str, binding: &str) -> Result<[u8; 32]> {
+/// The signing input `I = "SDPP1" || 0x00 || binding || 0x00 || R`.
+pub fn signing_input(unsigned: &str, binding: &str) -> Result<Vec<u8>> {
     if !valid_binding(binding) {
         return Err(Error::InvalidArgument("Invalid binding identifier".into()));
     }
-    let mut h = Sha256::new();
-    h.update(b"SDPP1\0");
-    h.update(binding.as_bytes());
-    h.update(b"\0");
-    h.update(unsigned.as_bytes());
-    Ok(h.finalize().into())
+    let mut input = Vec::with_capacity(7 + binding.len() + unsigned.len());
+    input.extend_from_slice(b"SDPP1\0");
+    input.extend_from_slice(binding.as_bytes());
+    input.push(0);
+    input.extend_from_slice(unsigned.as_bytes());
+    Ok(input)
 }
 
-/// One canonical record line without LF (`core.sign_line`).
-pub fn sign_line(
-    digest: &[u8],
-    key: &SigningKey,
-    domain: &str,
-    selector: &str,
-    timestamp: u64,
-    source: Option<&str>,
-    binding: &str,
-) -> Result<String> {
+/// Signing-time parameters shared by every binding.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SignParams<'a> {
+    pub time: u64,
+    pub source: Option<&'a str>,
+    pub deterministic: bool,
+}
+
+/// The `R` part of a record (through `; b=`).
+pub(crate) fn unsigned_record(digest: &[u8], key: &PrivateKey, domain: &str, selector: &str, params: SignParams) -> Result<String> {
     owner(domain, selector)?;
+    if params.time > LATEST_TIME {
+        return Err(Error::InvalidArgument(format!("Signing time must be at most {LATEST_TIME}")));
+    }
     let mut url = String::new();
-    if let Some(s) = source {
+    if let Some(s) = params.source {
         check_source(s)?;
         url = format!("; u={}", URL_NO_PAD.encode(s.as_bytes()));
     }
-    let p = b64(key.verifying_key().as_bytes());
-    let unsigned = format!(
-        "v=1; a=ed25519-sha256; d={domain}; s={selector}; p={p}; t={timestamp}{url}; bh={}; b=",
+    Ok(format!(
+        "v=1; a={}; d={domain}; s={selector}; p={}; t={}{url}; bh={}; b=",
+        key.algorithm(),
+        b64(key.public_key()),
+        params.time,
         b64(digest)
-    );
-    let sig = key.sign(&message(&unsigned, binding)?);
-    let line = format!("{unsigned}{}", b64(&sig.to_bytes()));
+    ))
+}
+
+/// One canonical record line without LF (`core.sign_line`).
+pub(crate) fn sign_line(
+    digest: &[u8],
+    key: &PrivateKey,
+    domain: &str,
+    selector: &str,
+    params: SignParams,
+    binding: &str,
+) -> Result<String> {
+    let unsigned = unsigned_record(digest, key, domain, selector, params)?;
+    let signature = key.sign(&signing_input(&unsigned, binding)?, params.deterministic)?;
+    let line = format!("{unsigned}{}", b64(&signature));
     parse(&line)?;
     Ok(line)
 }
 
-fn canonical_point(point: &[u8]) -> Option<EdwardsPoint> {
-    let bytes: [u8; 32] = point.try_into().ok()?;
-    let decoded = CompressedEdwardsY(bytes).decompress()?;
-    (decoded.compress().to_bytes() == bytes).then_some(decoded)
+/// Pure ML-DSA verification of a parsed record for `binding`.
+pub(crate) fn verify_signature(algorithm: Algorithm, record: &Record, binding: &str) -> Result<bool> {
+    Ok(mldsa::verify(algorithm, &record.public_key, &signing_input(&record.unsigned, binding)?, &record.signature))
 }
 
-/// Canonical encoding and not of small order (`core.valid_key`).
-pub fn valid_key(key: &[u8]) -> bool {
-    canonical_point(key).is_some_and(|p| !p.is_small_order())
+/// The single key record of a selector (`v=SDPP1; a=<alg>; ph=<fingerprint>`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct KeyRecord {
+    /// The exact TXT value, compared byte for byte with the publisher HTTPS line.
+    pub line: String,
+    pub algorithm: String,
+    /// SHA-512 of the public key; `None` for a revocation (`ph=` empty).
+    pub fingerprint: Option<Vec<u8>>,
 }
 
-/// Strict Ed25519 verification (`core.strict_verify`): canonical A and R, neither of small order,
-/// S < L, and the cofactorless equation.
-pub fn strict_verify(key: &[u8], signature: &[u8], msg: &[u8]) -> bool {
-    if !valid_key(key) || signature.len() != 64 || !valid_key(&signature[..32]) {
+/// A TXT value that begins with `v=SDPP1` followed by `;` or the end of the value.
+pub(crate) fn is_candidate(value: &str) -> bool {
+    value == "v=SDPP1" || value.starts_with("v=SDPP1;")
+}
+
+/// The key record in a TXT RRset: exactly one candidate that matches `key-record`.
+pub(crate) fn key_record(txt: &[String]) -> Result<KeyRecord> {
+    static KEY: OnceLock<Regex> = OnceLock::new();
+    let candidates: Vec<&String> = txt.iter().filter(|s| is_candidate(s)).collect();
+    match candidates.len() {
+        0 => return Err(Error::Discovery("No SDPP key record for this selector".into())),
+        1 => {}
+        n => return Err(Error::Discovery(format!("Expected exactly one SDPP key record, found {n}"))),
+    }
+    let line = candidates[0];
+    let caps = re(&KEY, r"\Av=SDPP1; a=([a-z][a-z0-9-]{0,31}); ph=((?:[A-Za-z0-9+/]{86}==)?)\z")
+        .captures(line)
+        .ok_or_else(|| Error::Discovery("Malformed SDPP key record".into()))?;
+    let fingerprint = match &caps[2] {
+        "" => None,
+        ph => Some(decode64(ph, Some(64)).map_err(|_| Error::Discovery("Malformed SDPP key record (ph)".into()))?),
+    };
+    Ok(KeyRecord { line: line.clone(), algorithm: caps[1].to_string(), fingerprint })
+}
+
+/// True when `body` is exactly `line`, optionally followed by one LF or CRLF, in at most 256 octets.
+pub(crate) fn https_line_matches(body: &[u8], line: &str) -> bool {
+    if body.len() > MAX_HTTPS_BODY {
         return false;
     }
-    let s_bytes: [u8; 32] = signature[32..].try_into().expect("32 bytes");
-    let Some(s) = Option::<Scalar>::from(Scalar::from_canonical_bytes(s_bytes)) else {
-        return false;
-    };
-    let a = canonical_point(key).expect("checked");
-    let mut h = Sha512::new();
-    h.update(&signature[..32]);
-    h.update(key);
-    h.update(msg);
-    let k = Scalar::from_hash(h);
-    let r = EdwardsPoint::vartime_double_scalar_mul_basepoint(&k, &(-a), &s);
-    r.compress().to_bytes() == signature[..32]
-}
-
-/// The key in a DNS TXT RRset (`core.key_from_txt`).
-pub fn key_from_txt(records: &[String]) -> Result<Vec<u8>> {
-    static CAND: OnceLock<Regex> = OnceLock::new();
-    let cand = re(&CAND, r"\Av=SDPP1(?:;|\n?\z)");
-    let candidates: Vec<&String> = records.iter().filter(|s| cand.is_match(s)).collect();
-    if candidates.len() != 1 {
-        return Err(Error::Discovery("Expected exactly one SDPP key record".into()));
-    }
-    let text = candidates[0];
-    let Some(rest) = text.strip_prefix(KEY_PREFIX) else {
-        return Err(Error::Discovery("Malformed DNS key record".into()));
-    };
-    if rest.is_empty() {
-        return Err(Error::Revoked("DNS explicitly revokes this selector (empty p=)".into()));
-    }
-    let key = decode64(rest, Some(32)).map_err(|_| Error::Discovery("Malformed DNS public key".into()))?;
-    if !valid_key(&key) {
-        return Err(Error::Discovery("Invalid DNS public key".into()));
-    }
-    Ok(key)
-}
-
-/// The key in a publisher HTTPS body (`core.key_from_https`).
-pub fn key_from_https(body: &[u8]) -> Result<Vec<u8>> {
-    let text = if let Some(t) = body.strip_suffix(b"\r\n") {
-        t
-    } else {
-        body.strip_suffix(b"\n").unwrap_or(body)
-    };
-    let err = || Error::Discovery("Invalid publisher HTTPS public key".into());
-    let s = std::str::from_utf8(text).ok().filter(|s| s.is_ascii()).ok_or_else(err)?;
-    decode64(s, Some(32)).map_err(|_| err())
+    let text = body.strip_suffix(b"\r\n").or_else(|| body.strip_suffix(b"\n")).unwrap_or(body);
+    text == line.as_bytes()
 }
 
 /// DNSSEC state of a TXT answer.
@@ -522,13 +588,37 @@ impl TimeStatus {
 /// Time evidence of one record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TimeEvidence {
+    /// `trusted` when at least one direct token passes.
     pub status: TimeStatus,
-    /// Number of `tst=` tokens on the record.
+    /// Number of `tst=` fields on the record.
     pub tokens: usize,
-    /// Earliest trusted genTime (Unix seconds).
+    /// Original time: the earliest genTime of a passing direct token (Unix seconds).
     pub trusted_time: Option<i64>,
     /// Subject of the TSA that produced `trusted_time`.
     pub authority: Option<String>,
+    /// The latest genTime of a passing renewal.
+    pub renewed_time: Option<i64>,
+    /// Subject of the TSA that produced `renewed_time`.
+    pub renewed_authority: Option<String>,
+    /// Advisory: the earliest certificate `notAfter` in the validated path of the latest passing token.
+    pub renew_before: Option<i64>,
+    /// For example a renewal earlier than the token it covers (ignored).
+    pub warnings: Vec<String>,
+}
+
+impl TimeEvidence {
+    fn new(status: TimeStatus, tokens: usize) -> Self {
+        TimeEvidence {
+            status,
+            tokens,
+            trusted_time: None,
+            authority: None,
+            renewed_time: None,
+            renewed_authority: None,
+            renew_before: None,
+            warnings: vec![],
+        }
+    }
 }
 
 /// Verification status of one record.
@@ -573,66 +663,134 @@ pub struct RecordResult {
     pub reason: String,
     pub domain: Option<String>,
     pub selector: Option<String>,
+    /// The record's `a` value; `None` when the line could not be parsed.
+    pub algorithm: Option<String>,
+    /// The publisher-declared `t`.
     pub time: Option<u64>,
     pub time_evidence: Option<TimeEvidence>,
 }
 
 impl RecordResult {
     pub(crate) fn bare(status: Status, reason: impl Into<String>) -> Self {
-        RecordResult { status, reason: reason.into(), domain: None, selector: None, time: None, time_evidence: None }
+        RecordResult {
+            status,
+            reason: reason.into(),
+            domain: None,
+            selector: None,
+            algorithm: None,
+            time: None,
+            time_evidence: None,
+        }
     }
 }
 
 /// A verification report (`core.Report` plus the binding).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Report {
-    /// `detached` or the embedded format's binding identifier.
+    /// `detached` when a sidecar is given or the file is not a supported format; otherwise the file's binding
+    /// identifier, also when it carries no embedded signature or its block is malformed or outside the profile.
     pub binding: String,
     pub records: Vec<RecordResult>,
+    /// Distinct DNS owner names looked up.
     pub key_lookups: u32,
+    /// Publisher HTTPS fetches.
     pub https_lookups: u32,
 }
 
-/// Strict detached framing (`core.split_sidecar`).
+/// Strict detached framing: 1–16 printable-ASCII lines of at most 131072 octets, each ending in LF, at most
+/// 1048576 octets in total (`core.split_sidecar`).
 pub fn split_sidecar(sidecar: &[u8]) -> Result<Vec<Vec<u8>>> {
-    let err = || Error::Format("Invalid detached framing".into());
-    if sidecar.is_empty() || sidecar.len() > MAX_SIDECAR || !sidecar.ends_with(b"\n") {
-        return Err(err());
+    if sidecar.len() > MAX_FILE_DATA {
+        return Err(malformed("SDPP data exceeds 1048576 octets"));
+    }
+    if sidecar.is_empty() || !sidecar.ends_with(b"\n") {
+        return Err(malformed("Invalid detached framing"));
     }
     let lines: Vec<Vec<u8>> = sidecar[..sidecar.len() - 1].split(|c| *c == b'\n').map(<[u8]>::to_vec).collect();
-    if lines.len() > 32
-        || !lines.iter().all(|l| !l.is_empty() && l.len() <= MAX_RECORD && l.iter().all(|c| (b' '..=b'~').contains(c)))
-    {
-        return Err(err());
+    if lines.len() > MAX_RECORDS {
+        return Err(malformed("A file carries at most 16 records"));
+    }
+    if lines.iter().any(|l| l.len() > MAX_LINE) {
+        return Err(malformed("Record line exceeds 131072 octets"));
+    }
+    if !lines.iter().all(|l| !l.is_empty() && l.iter().all(|c| (b' '..=b'~').contains(c))) {
+        return Err(malformed("Invalid detached framing"));
     }
     Ok(lines)
 }
 
-pub(crate) type Validator<'a> = &'a dyn Fn(&[u8], &[u8]) -> Result<(i64, String)>;
+/// Validates one token against TSA roots: `(token, target)` where the imprint must be SHA-512 of `target`.
+pub(crate) type Validator<'a> = &'a dyn Fn(&[u8], &[u8]) -> Result<TimestampProof>;
 
 fn check_time(record: &Record, validate: Option<Validator>) -> TimeEvidence {
     let n = record.timestamp_tokens.len();
     if n == 0 {
-        return TimeEvidence { status: TimeStatus::Absent, tokens: 0, trusted_time: None, authority: None };
+        return TimeEvidence::new(TimeStatus::Absent, 0);
     }
     let Some(validate) = validate else {
-        return TimeEvidence { status: TimeStatus::NotChecked, tokens: n, trusted_time: None, authority: None };
+        return TimeEvidence::new(TimeStatus::NotChecked, n);
     };
-    let mut best: Option<(i64, String)> = None;
-    let mut seen = std::collections::HashSet::new();
-    for token in &record.timestamp_tokens {
-        if !seen.insert(token) {
-            continue;
+    let mut evidence = TimeEvidence::new(TimeStatus::Untrusted, n);
+    let signature_hash = Sha512::digest(&record.signature);
+    let mut decoded: Vec<Option<Vec<u8>>> = Vec::with_capacity(n);
+    let mut passed: Vec<Option<TimestampProof>> = Vec::with_capacity(n);
+    let mut latest: Option<TimestampProof> = None;
+    for (i, token) in record.timestamp_tokens.iter().enumerate() {
+        let raw = decode64(token, None).ok();
+        let mut proof = None;
+        let imprint = raw.as_deref().and_then(|r| crate::timestamps::imprint(r).ok());
+        if let (Some(raw), Some(imprint)) = (raw.as_deref(), imprint) {
+            let previous = if i > 0 { decoded[i - 1].as_deref() } else { None };
+            if imprint == signature_hash.as_slice() {
+                match validate(raw, &record.signature) {
+                    Ok(p) => {
+                        if evidence.trusted_time.is_none_or(|t| p.time < t) {
+                            evidence.trusted_time = Some(p.time);
+                            evidence.authority = Some(p.authority.clone());
+                        }
+                        proof = Some(p);
+                    }
+                    Err(e) => note_failure(&mut evidence, i, &e),
+                }
+            } else if let Some(previous) = previous.filter(|prev| Sha512::digest(prev).as_slice() == imprint) {
+                match (validate(raw, previous), &passed[i - 1]) {
+                    (Ok(p), Some(covered)) if p.time >= covered.time => {
+                        if evidence.renewed_time.is_none_or(|t| p.time >= t) {
+                            evidence.renewed_time = Some(p.time);
+                            evidence.renewed_authority = Some(p.authority.clone());
+                        }
+                        proof = Some(p);
+                    }
+                    (Ok(_), Some(_)) => evidence.warnings.push(format!(
+                        "tst {}: renewal genTime is earlier than the token it covers; ignored",
+                        i + 1
+                    )),
+                    (Ok(_), None) => {}
+                    (Err(e), _) => note_failure(&mut evidence, i, &e),
+                }
+            }
         }
-        let Ok(raw) = decode64(token, None) else { continue };
-        let Ok(proof) = validate(&raw, &record.signature) else { continue };
-        if best.as_ref().map_or(true, |b| proof.0 < b.0) {
-            best = Some(proof);
+        if let Some(p) = &proof {
+            if latest.as_ref().is_none_or(|l| p.time >= l.time) {
+                latest = Some(p.clone());
+            }
         }
+        decoded.push(raw);
+        passed.push(proof);
     }
-    match best {
-        Some((t, a)) => TimeEvidence { status: TimeStatus::Trusted, tokens: n, trusted_time: Some(t), authority: Some(a) },
-        None => TimeEvidence { status: TimeStatus::Untrusted, tokens: n, trusted_time: None, authority: None },
+    if evidence.trusted_time.is_some() {
+        evidence.status = TimeStatus::Trusted;
+        evidence.renew_before = latest.map(|l| l.not_after);
+    } else {
+        evidence.renewed_time = None;
+        evidence.renewed_authority = None;
+    }
+    evidence
+}
+
+fn note_failure(evidence: &mut TimeEvidence, index: usize, err: &Error) {
+    if err.message().starts_with(crate::timestamps::UNSUPPORTED_TOKEN_ALGORITHM) {
+        evidence.warnings.push(format!("tst {}: {}", index + 1, err.message()));
     }
 }
 
@@ -643,106 +801,278 @@ fn discovery(err: Error) -> Error {
     }
 }
 
-/// The verification procedure (`core.verify`).
+/// Deduplicated DNS and publisher HTTPS lookups for one file.
+struct Lookups<'a> {
+    resolve: &'a mut dyn FnMut(&str) -> Result<Answer>,
+    confirm: &'a mut dyn FnMut(&str, &str) -> Result<Vec<u8>>,
+    answers: HashMap<String, Result<Answer>>,
+    confirmations: HashMap<String, Result<Vec<u8>>>,
+    key_lookups: u32,
+    https_lookups: u32,
+}
+
+impl Lookups<'_> {
+    fn answer(&mut self, name: &str) -> Result<Answer> {
+        if !self.answers.contains_key(name) {
+            if self.answers.len() >= MAX_LOOKUPS {
+                return Err(Error::Discovery("A verifier looks up at most 16 distinct owner names per file".into()));
+            }
+            self.key_lookups += 1;
+            let answer = (self.resolve)(name).map_err(discovery);
+            self.answers.insert(name.to_string(), answer);
+        }
+        self.answers[name].clone()
+    }
+
+    fn https(&mut self, name: &str, domain: &str, selector: &str) -> Result<Vec<u8>> {
+        if !self.confirmations.contains_key(name) {
+            self.https_lookups += 1;
+            let body = (self.confirm)(domain, selector).map_err(discovery);
+            self.confirmations.insert(name.to_string(), body);
+        }
+        self.confirmations[name].clone()
+    }
+
+    /// The key-record outcome of a record whose digest and signature verified.
+    fn authorize(&mut self, record: &Record) -> Result<(Status, String)> {
+        let name = owner(&record.domain, &record.selector)?;
+        let answer = self.answer(&name)?;
+        if answer.state == DnsState::Indeterminate {
+            return Err(Error::Discovery("DNSSEC status of the key record is indeterminate; no publisher lookup".into()));
+        }
+        let secure = answer.state == DnsState::Secure;
+        let key = key_record(&answer.txt)?;
+        let Some(fingerprint) = &key.fingerprint else {
+            if secure {
+                return Ok((Status::Revoked, "The DNSSEC-authenticated key record revokes this selector".into()));
+            }
+            let confirmed = self
+                .https(&name, &record.domain, &record.selector)
+                .is_ok_and(|body| https_line_matches(&body, &key.line));
+            if confirmed {
+                return Ok((Status::Revoked, "The DNS key record and the identical publisher HTTPS line revoke this selector".into()));
+            }
+            return Err(Error::Discovery(
+                "The DNS key record revokes this selector, but revocation not confirmed: the publisher HTTPS line is missing or differs"
+                    .into(),
+            ));
+        };
+        if key.algorithm != record.algorithm {
+            return Err(Error::Discovery(format!(
+                "Key record algorithm {} differs from the signature algorithm {}",
+                key.algorithm, record.algorithm
+            )));
+        }
+        if fingerprint.as_slice() != Sha512::digest(&record.public_key).as_slice() {
+            return Err(Error::Discovery("Key record fingerprint (ph) does not match the enclosed key".into()));
+        }
+        if secure {
+            return Ok((Status::VerifiedDnssec, "Enclosed key matches the DNSSEC-authenticated key record".into()));
+        }
+        let body = self
+            .https(&name, &record.domain, &record.selector)
+            .map_err(|e| Error::Discovery(format!("Publisher HTTPS confirmation failed: {}", e.message())))?;
+        if !https_line_matches(&body, &key.line) {
+            return Err(Error::Discovery("The publisher HTTPS line is not identical to the DNS key record".into()));
+        }
+        Ok((Status::VerifiedDnsHttps, "Enclosed key matches the DNS key record and the identical publisher HTTPS line".into()))
+    }
+}
+
+/// The verification procedure (`core.verify`) for the SHA-512 `digest` of `C` and its payload.
 pub(crate) fn verify_records(
     digest: &[u8],
-    sidecar: Option<&[u8]>,
+    payload: Option<&[u8]>,
+    binding: &str,
+    policy: Option<&[Algorithm]>,
+    validate: Option<Validator>,
     resolve: &mut dyn FnMut(&str) -> Result<Answer>,
     confirm: &mut dyn FnMut(&str, &str) -> Result<Vec<u8>>,
-    validate: Option<Validator>,
-    binding: &str,
 ) -> Report {
     let mut report = Report { binding: binding.to_string(), records: vec![], key_lookups: 0, https_lookups: 0 };
-    let Some(sidecar) = sidecar else {
+    let Some(payload) = payload else {
         let reason = if binding == "detached" { "No detached signature supplied" } else { "No embedded signature found" };
         report.records.push(RecordResult::bare(Status::Unsigned, reason));
         return report;
     };
-    let lines = match split_sidecar(sidecar) {
+    let lines = match split_sidecar(payload) {
         Ok(l) => l,
         Err(e) => {
             report.records.push(RecordResult::bare(Status::Invalid, e.message()));
             return report;
         }
     };
-    let mut answers: HashMap<String, Result<Answer>> = HashMap::new();
-    let mut confirmations: HashMap<String, Result<Vec<u8>>> = HashMap::new();
+    let mut lookups = Lookups {
+        resolve,
+        confirm,
+        answers: HashMap::new(),
+        confirmations: HashMap::new(),
+        key_lookups: 0,
+        https_lookups: 0,
+    };
     for line in lines {
-        let record = match parse(std::str::from_utf8(&line).unwrap_or("")) {
-            Ok(r) => r,
+        let parsed = match parse_any(std::str::from_utf8(&line).unwrap_or("")) {
+            Ok(p) => p,
             Err(e) => {
                 let status = if matches!(e, Error::Unsupported(_)) { Status::UnableToVerify } else { Status::Invalid };
                 report.records.push(RecordResult::bare(status, e.message()));
                 continue;
             }
         };
-        let meta = |status: Status, reason: &str, evidence: Option<TimeEvidence>| RecordResult {
+        let record = &parsed.record;
+        let meta = |status: Status, reason: String, evidence: Option<TimeEvidence>| RecordResult {
             status,
-            reason: reason.to_string(),
+            reason,
             domain: Some(record.domain.clone()),
             selector: Some(record.selector.clone()),
+            algorithm: Some(record.algorithm.clone()),
             time: Some(record.time),
             time_evidence: evidence,
         };
-        if digest != record.digest.as_slice() {
-            report.records.push(meta(Status::Invalid, "Content digest mismatch", None));
+        let Some(algorithm) = parsed.known else {
+            report.records.push(meta(Status::UnableToVerify, unsupported_algorithm(&record.algorithm).to_string(), None));
+            continue;
+        };
+        if policy.is_some_and(|accepted| !accepted.contains(&algorithm)) {
+            let reason = format!("Algorithm {} is refused by local policy", record.algorithm);
+            report.records.push(meta(Status::UnableToVerify, reason, None));
             continue;
         }
-        let msg = match message(&record.unsigned, binding) {
-            Ok(m) => m,
-            Err(e) => {
-                report.records.push(meta(Status::Invalid, e.message(), None));
+        if digest != record.digest.as_slice() {
+            report.records.push(meta(Status::Invalid, "Content digest mismatch".into(), None));
+            continue;
+        }
+        match verify_signature(algorithm, record, binding) {
+            Ok(true) => {}
+            Ok(false) => {
+                report.records.push(meta(Status::Invalid, "Signature does not match the enclosed key".into(), None));
                 continue;
             }
-        };
-        if !strict_verify(&record.public_key, &record.signature, &msg) {
-            report.records.push(meta(Status::Invalid, "Signature does not match the enclosed key", None));
-            continue;
+            Err(e) => {
+                report.records.push(meta(Status::Invalid, e.message().to_string(), None));
+                continue;
+            }
         }
-        let evidence = check_time(&record, validate);
-        let name = owner(&record.domain, &record.selector).expect("validated by parse");
-        let outcome: Result<RecordResult> = (|| {
-            if !answers.contains_key(&name) {
-                if report.key_lookups >= MAX_LOOKUPS {
-                    return Err(Error::Discovery("Lookup limit reached".into()));
-                }
-                report.key_lookups += 1;
-                let answer = resolve(&name).map_err(discovery);
-                answers.insert(name.clone(), answer);
-            }
-            let answer = answers[&name].clone()?;
-            if answer.state == DnsState::Indeterminate {
-                return Err(Error::Discovery("DNSSEC state is indeterminate; no publisher lookup".into()));
-            }
-            let key = key_from_txt(&answer.txt)?;
-            if key != record.public_key {
-                return Err(Error::Discovery("DNS key disagrees with the enclosed key".into()));
-            }
-            if answer.state == DnsState::Secure {
-                return Ok(meta(
-                    Status::VerifiedDnssec,
-                    "Enclosed key matches DNSSEC-authenticated TXT",
-                    Some(evidence.clone()),
-                ));
-            }
-            if !confirmations.contains_key(&name) {
-                report.https_lookups += 1;
-                let public = confirm(&record.domain, &record.selector).map_err(discovery);
-                confirmations.insert(name.clone(), public);
-            }
-            let public = confirmations[&name].clone()?;
-            if public != key {
-                return Err(Error::Discovery("Publisher HTTPS key disagrees with DNS and the enclosed key".into()));
-            }
-            Ok(meta(Status::VerifiedDnsHttps, "Enclosed key matches DNS TXT and publisher HTTPS", Some(evidence.clone())))
-        })();
-        report.records.push(match outcome {
-            Ok(r) => r,
+        let evidence = check_time(record, validate);
+        let (status, reason) = match lookups.authorize(record) {
+            Ok(outcome) => outcome,
             Err(e) => {
                 let status = if matches!(e, Error::Revoked(_)) { Status::Revoked } else { Status::UnableToVerify };
-                meta(status, e.message(), Some(evidence.clone()))
+                (status, e.message().to_string())
             }
-        });
+        };
+        report.records.push(meta(status, reason, Some(evidence)));
     }
+    report.key_lookups = lookups.key_lookups;
+    report.https_lookups = lookups.https_lookups;
     report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(alg: &str, pk: usize, sig: usize) -> String {
+        format!(
+            "v=1; a={alg}; d=example.org; s=key1; p={}; t=1795284000; bh={}; b={}",
+            b64(&vec![1u8; pk]),
+            b64(&[2u8; 64]),
+            b64(&vec![3u8; sig])
+        )
+    }
+
+    #[test]
+    fn version_envelopes() {
+        for unsupported in ["v=2", "v=9999; future", "v=10; x"] {
+            assert!(matches!(parse(unsupported), Err(Error::Unsupported(_))), "{unsupported}");
+        }
+        for invalid in ["v=0", "v=02", "v=10000", "v=1; ", "v=1", "v=2;", "v=1;x", " v=1", "v=1; a=mldsa87"] {
+            assert!(matches!(parse(invalid), Err(Error::Format(_))), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn algorithm_lengths_and_unknown_algorithms() {
+        assert_eq!(parse(&line("mldsa87", 2592, 4627)).unwrap().algorithm, "mldsa87");
+        assert_eq!(parse(&line("mldsa65", 1952, 3309)).unwrap().algorithm, "mldsa65");
+        for (alg, pk, sig) in [("mldsa87", 1952, 4627), ("mldsa87", 2592, 3309), ("mldsa65", 2592, 3309), ("mldsa65", 1952, 4627)] {
+            assert!(matches!(parse(&line(alg, pk, sig)), Err(Error::Format(_))), "{alg} {pk} {sig}");
+        }
+        assert!(matches!(parse(&line("mldsa44", 1312, 2420)), Err(Error::Unsupported(_))));
+        assert!(matches!(parse(&line("slh-dsa-x", 32, 7856)), Err(Error::Unsupported(_))));
+        for bad in ["MLDSA87", "9mldsa", "ed25519_sha256", "abcdefghijabcdefghijabcdefghijabc"] {
+            assert!(matches!(parse(&line(bad, 2592, 4627)), Err(Error::Format(_))), "{bad}");
+        }
+    }
+
+    #[test]
+    fn size_limits() {
+        let base = line("mldsa87", 2592, 4627);
+        let four = format!("{base}{}", "; tst=AAAA".repeat(4));
+        assert_eq!(parse(&four).unwrap().timestamp_tokens.len(), 4);
+        assert!(matches!(parse(&format!("{four}; tst=AAAA")), Err(Error::Format(_))));
+        let long = format!("{base}; tst={}", "A".repeat(MAX_LINE - base.len() - 6));
+        assert_eq!(long.len(), MAX_LINE);
+        assert!(parse(&long).is_ok());
+        assert!(matches!(parse(&format!("{long}A")), Err(Error::Format(_))));
+        let signed = line("future-alg", 30_000, MAX_SIGNED);
+        assert!(matches!(parse(&signed), Err(Error::Format(_))));
+        assert!(matches!(parse(&line("future-alg", 20_000, 20_000)), Err(Error::Unsupported(_))));
+        let source = format!("https://example.org/{}", "a".repeat(MAX_SOURCE - 20));
+        assert_eq!(source.len(), MAX_SOURCE);
+        assert!(check_source(&source).is_ok());
+        assert!(check_source(&format!("{source}a")).is_err());
+    }
+
+    #[test]
+    fn sidecar_framing() {
+        let one = format!("{}\n", line("mldsa87", 2592, 4627));
+        assert_eq!(split_sidecar(one.as_bytes()).unwrap().len(), 1);
+        assert_eq!(split_sidecar(one.repeat(16).as_bytes()).unwrap().len(), 16);
+        assert!(split_sidecar(one.repeat(17).as_bytes()).is_err());
+        assert!(split_sidecar(b"").is_err());
+        assert!(split_sidecar(b"v=2\r\n").is_err());
+        assert!(split_sidecar(b"v=2\n\n").is_err());
+        let wide = format!("v=2; {}\n", "x".repeat(MAX_LINE - 5));
+        assert!(split_sidecar(wide.as_bytes()).is_ok());
+        assert!(split_sidecar(format!("x{wide}").as_bytes()).is_err());
+        let big = wide.repeat(8);
+        assert!(big.len() > MAX_FILE_DATA && split_sidecar(big.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn key_record_candidates() {
+        let ph = b64(&[9u8; 64]);
+        let good = format!("v=SDPP1; a=mldsa87; ph={ph}");
+        let txt = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let k = key_record(&txt(&[&good, "v=spf1 -all", "v=SDPP10", "v=SDPP1x"])).unwrap();
+        assert_eq!((k.algorithm.as_str(), k.fingerprint.unwrap()), ("mldsa87", vec![9u8; 64]));
+        assert_eq!(key_record(&txt(&["v=SDPP1; a=mldsa65; ph="])).unwrap().fingerprint, None);
+        for bad in [vec![], vec![good.as_str(), "v=SDPP1"], vec!["v=SDPP1"], vec!["v=SDPP1; a=mldsa87; ph=AAAA"]] {
+            assert!(key_record(&txt(&bad)).is_err(), "{bad:?}");
+        }
+        assert!(key_record(&txt(&[&format!("{good} ")])).is_err());
+        assert!(key_record(&txt(&[&format!("v=SDPP1; a=mldsa87; ph={}B==", &ph[..85])])).is_err());
+    }
+
+    #[test]
+    fn https_line_comparison() {
+        let l = "v=SDPP1; a=mldsa87; ph=";
+        assert!(https_line_matches(l.as_bytes(), l));
+        assert!(https_line_matches(format!("{l}\n").as_bytes(), l));
+        assert!(https_line_matches(format!("{l}\r\n").as_bytes(), l));
+        for bad in [format!("{l}\r"), format!("{l}\n\n"), format!("{l} "), format!("\u{feff}{l}"), format!("{l}\r\n\n")] {
+            assert!(!https_line_matches(bad.as_bytes(), l), "{bad:?}");
+        }
+        let long = "x".repeat(255);
+        assert!(https_line_matches(format!("{long}\n").as_bytes(), &long));
+        assert!(!https_line_matches(format!("{long}\r\n").as_bytes(), &long));
+    }
+
+    #[test]
+    fn signing_input_layout() {
+        assert_eq!(signing_input("v=1; b=", "detached").unwrap(), b"SDPP1\0detached\0v=1; b=".to_vec());
+        assert!(signing_input("x", "Detached").is_err());
+        assert!(signing_input("x", &"a".repeat(33)).is_err());
+    }
 }

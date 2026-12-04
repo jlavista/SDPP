@@ -1,14 +1,18 @@
 //! Offline RFC 3161 operations (a port of `python/sdpp/timestamps.py` and `web/timestamps.ts`).
 //! Only caller-supplied TSA roots confer trust.
 
-use crate::core::MAX_RECORD;
+use crate::core::MAX_LINE;
 use crate::der::{self, Tlv};
 use crate::error::{Error, Result};
 use sha2::{Digest, Sha256, Sha384, Sha512};
 
 const TST_INFO: &str = "1.2.840.113549.1.9.16.1.4";
 const SIGNED_DATA: &str = "1.2.840.113549.1.7.2";
-const SHA256_OID: &str = "2.16.840.1.101.3.4.2.1";
+const SHA512_OID: &str = "2.16.840.1.101.3.4.2.3";
+const ML_DSA_OIDS: [&str; 3] = ["2.16.840.1.101.3.4.3.17", "2.16.840.1.101.3.4.3.18", "2.16.840.1.101.3.4.3.19"];
+
+/// The start of the reason for a token signed with ML-DSA (RFC 9882), which this library does not verify yet.
+pub(crate) const UNSUPPORTED_TOKEN_ALGORITHM: &str = "Unsupported token algorithm";
 const ESS_V1: &str = "1.2.840.113549.1.9.16.2.12";
 const ESS_V2: &str = "1.2.840.113549.1.9.16.2.47";
 const CONTENT_TYPE: &str = "1.2.840.113549.1.9.3";
@@ -356,20 +360,25 @@ pub fn load_roots(pem: &[u8]) -> Result<TsaRoots> {
     Ok(TsaRoots { certs })
 }
 
-/// A DER RFC 3161 TimeStampReq over the 64 signature bytes (SHA-256 imprint, random 128-bit nonce, certReq).
-pub fn request(signature: &[u8]) -> Result<Vec<u8>> {
-    if signature.len() != 64 {
-        return Err(Error::InvalidArgument("Expected a decoded Ed25519 signature".into()));
+/// A DER RFC 3161 TimeStampReq for `target` (SHA-512 imprint, random 128-bit nonce, certReq true).
+pub fn request(target: &[u8]) -> Result<Vec<u8>> {
+    if target.is_empty() {
+        return Err(Error::InvalidArgument("Nothing to timestamp".into()));
     }
     let mut nonce = [0u8; 16];
-    rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut nonce);
-    Ok(request_with_nonce(signature, &nonce))
+    crate::mldsa::random(&mut nonce)?;
+    Ok(request_with_nonce(target, &nonce))
 }
 
-pub(crate) fn request_with_nonce(signature: &[u8], nonce: &[u8]) -> Vec<u8> {
-    let alg = der::seq(&[&der::encode_oid(SHA256_OID), &[der::NULL, 0]]);
-    let imprint = der::seq(&[&alg, &der::tlv(der::OCTET_STRING, &Sha256::digest(signature))]);
+pub(crate) fn request_with_nonce(target: &[u8], nonce: &[u8]) -> Vec<u8> {
+    let alg = der::seq(&[&der::encode_oid(SHA512_OID), &[der::NULL, 0]]);
+    let imprint = der::seq(&[&alg, &der::tlv(der::OCTET_STRING, &Sha512::digest(target))]);
     der::seq(&[&[2, 1, 1], &imprint, &der::uint(nonce), &[der::BOOLEAN, 1, 0xff]])
+}
+
+/// The SHA-512 message imprint of a token (an error for anything but a version 1 TSTInfo with a SHA-512 imprint).
+pub(crate) fn imprint(raw: &[u8]) -> Result<Vec<u8>> {
+    Ok(parse_token(raw)?.info.imprint.to_vec())
 }
 
 struct Info<'a> {
@@ -482,8 +491,8 @@ fn parse_info(econtent: &[u8]) -> Result<Info<'_>> {
             _ => {}
         }
     }
-    if version != 1 || hash_alg != SHA256_OID {
-        return ev("Expected version 1 TSTInfo with a SHA-256 imprint");
+    if version != 1 || hash_alg != SHA512_OID {
+        return ev("Expected version 1 TSTInfo with a SHA-512 imprint");
     }
     if critical {
         return ev("Unsupported critical TSTInfo extension");
@@ -496,9 +505,21 @@ struct Attr<'a> {
     values: Vec<Tlv<'a>>,
 }
 
-/// Validates one token for one 64-byte signature; returns (trusted Unix time, TSA subject).
-pub fn validate(roots: &TsaRoots, raw: &[u8], signature: &[u8]) -> Result<(i64, String)> {
-    validate_inner(roots, raw, signature).map_err(|e| match e {
+/// A validated RFC 3161 token (`verifyTimestamp`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TimestampProof {
+    /// `genTime` in Unix seconds.
+    pub time: i64,
+    /// The TSA certificate subject.
+    pub authority: String,
+    /// The earliest certificate `notAfter` in the validated path, in Unix seconds.
+    pub not_after: i64,
+}
+
+/// Validates one token whose imprint must be SHA-512 of `target` (the decoded signature for a direct token, the
+/// decoded preceding token for a renewal).
+pub fn validate(roots: &TsaRoots, raw: &[u8], target: &[u8]) -> Result<TimestampProof> {
+    validate_inner(roots, raw, target).map_err(|e| match e {
         Error::Evidence(m) if m == "Invalid or trailing ASN.1 data" => {
             Error::Evidence(format!("Unusable RFC 3161 evidence: {m}"))
         }
@@ -506,14 +527,24 @@ pub fn validate(roots: &TsaRoots, raw: &[u8], signature: &[u8]) -> Result<(i64, 
     })
 }
 
-fn validate_inner(roots: &TsaRoots, raw: &[u8], signature: &[u8]) -> Result<(i64, String)> {
-    if raw.is_empty() || raw.len() > MAX_RECORD || signature.len() != 64 {
-        return ev("Unexpected token or signature size");
+fn is_ml_dsa_key(spki: &Tlv) -> bool {
+    let Ok(parts) = spki.children() else { return false };
+    let Some(Ok(alg)) = parts.first().map(Tlv::children) else { return false };
+    matches!(alg.first().map(Tlv::oid), Some(Ok(oid)) if ML_DSA_OIDS.contains(&oid.as_str()))
+}
+
+fn unsupported_token() -> Error {
+    Error::Evidence(format!("{UNSUPPORTED_TOKEN_ALGORITHM} (ML-DSA, RFC 9882): no trusted time"))
+}
+
+fn validate_inner(roots: &TsaRoots, raw: &[u8], target: &[u8]) -> Result<TimestampProof> {
+    if raw.is_empty() || raw.len() > MAX_LINE || target.is_empty() {
+        return ev("Unexpected token or target size");
     }
     let token = parse_token(raw)?;
     let info = &token.info;
-    if info.imprint != Sha256::digest(signature).as_slice() {
-        return ev("Timestamp imprint does not match the SDPP signature");
+    if info.imprint != Sha512::digest(target).as_slice() {
+        return ev("Timestamp imprint does not match the SDPP signature or the preceding token");
     }
     if token.signer_count != 1 {
         return ev("Unusable RFC 3161 evidence: exactly one SignerInfo is required");
@@ -531,6 +562,9 @@ fn validate_inner(roots: &TsaRoots, raw: &[u8], signature: &[u8]) -> Result<(i64
         return ev("Unusable RFC 3161 evidence: missing signed attributes");
     };
     let sig_alg = alg_oid(&si[4])?;
+    if ML_DSA_OIDS.contains(&sig_alg.as_str()) {
+        return Err(unsupported_token());
+    }
     let sig_value = si.get(5).ok_or_else(|| Error::Evidence("Invalid or trailing ASN.1 data".into()))?.expect(der::OCTET_STRING)?.value;
     let mut attrs = vec![];
     for a in attrs_t.children()? {
@@ -552,6 +586,9 @@ fn validate_inner(roots: &TsaRoots, raw: &[u8], signature: &[u8]) -> Result<(i64
     let certs: Vec<Cert> = token.certificates.iter().filter_map(|c| Cert::parse(c).ok()).collect();
     let root_certs: Vec<Cert> = roots.certs.iter().filter_map(|c| Cert::parse(c).ok()).collect();
     let leaf = find_signer(&sid, &certs, &root_certs).ok_or_else(untrusted)?;
+    if is_ml_dsa_key(&leaf.spki) {
+        return Err(unsupported_token());
+    }
     let hash = Hash::from_digest_oid(&digest_alg).filter(|h| *h != Hash::Sha1).ok_or_else(untrusted)?;
     let kind = match signature_algorithm(&sig_alg) {
         Some((kind, None)) => kind,
@@ -570,7 +607,10 @@ fn validate_inner(roots: &TsaRoots, raw: &[u8], signature: &[u8]) -> Result<(i64
     if !content_type_ok || !digest_ok || !verify_with_spki(&leaf.spki, kind, hash, &signed_attrs, sig_value) {
         return Err(untrusted());
     }
-    let path = build_path(&leaf, &certs, &root_certs, moment).ok_or_else(untrusted)?;
+    let path = build_path(&leaf, &certs, &root_certs, moment).ok_or_else(|| {
+        let ml_dsa = certs.iter().chain(&root_certs).any(|c| ML_DSA_OIDS.contains(&c.sig_alg.as_str()) || is_ml_dsa_key(&c.spki));
+        if ml_dsa { unsupported_token() } else { untrusted() }
+    })?;
 
     // SDPP's additional TSA checks.
     let eku_ok = leaf.ext("2.5.29.37").is_some_and(|e| {
@@ -607,7 +647,8 @@ fn validate_inner(roots: &TsaRoots, raw: &[u8], signature: &[u8]) -> Result<(i64
             return ev("Signing-certificate identifier does not match TSA path");
         }
     }
-    Ok((moment.0, human_friendly(leaf.subject_value)?))
+    let not_after = path.iter().map(|c| c.not_after.0).min().unwrap_or(leaf.not_after.0);
+    Ok(TimestampProof { time: moment.0, authority: human_friendly(leaf.subject_value)?, not_after })
 }
 
 fn find_signer<'a>(sid: &Tlv, certs: &[Cert<'a>], roots: &[Cert<'a>]) -> Option<Cert<'a>> {
@@ -853,12 +894,12 @@ pub(crate) fn human_friendly(name_value: &[u8]) -> Result<String> {
     Ok(to_join.join(sep))
 }
 
-/// Checks a TimeStampResp against its request and signature and returns the token DER.
-pub fn response_token(response: &[u8], query: &[u8], signature: &[u8]) -> Result<Vec<u8>> {
-    response_token_inner(response, query, signature).map_err(|e| Error::Evidence(format!("Invalid timestamp exchange: {}", e.message())))
+/// Checks a TimeStampResp against its request and `target` and returns the token DER.
+pub fn response_token(response: &[u8], query: &[u8], target: &[u8]) -> Result<Vec<u8>> {
+    response_token_inner(response, query, target).map_err(|e| Error::Evidence(format!("Invalid timestamp exchange: {}", e.message())))
 }
 
-fn response_token_inner(response: &[u8], query: &[u8], signature: &[u8]) -> Result<Vec<u8>> {
+fn response_token_inner(response: &[u8], query: &[u8], target: &[u8]) -> Result<Vec<u8>> {
     let req = der::parse_tag(query, der::SEQUENCE)?.children()?;
     if req.len() < 2 {
         return ev("Invalid or trailing ASN.1 data");
@@ -898,8 +939,8 @@ fn response_token_inner(response: &[u8], query: &[u8], signature: &[u8]) -> Resu
     if req_version != 1
         || !cert_req
         || !same_nonce
-        || req_hash_alg != SHA256_OID
-        || req_imprint != Sha256::digest(signature).as_slice()
+        || req_hash_alg != SHA512_OID
+        || req_imprint != Sha512::digest(target).as_slice()
         || req_policy.is_some_and(|p| p != info.policy)
     {
         return ev("Timestamp request, response nonce, policy or selected signature does not match");

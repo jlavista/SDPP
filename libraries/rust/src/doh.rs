@@ -1,7 +1,7 @@
 //! DNS-over-HTTPS TXT lookup with DNSSEC state, and the publisher HTTPS key fetch
 //! (a port of `python/sdpp/doh.py`).
 
-use crate::core::{key_from_https, owner, Answer, DnsState};
+use crate::core::{Answer, DnsState, MAX_HTTPS_BODY, is_candidate, owner};
 use crate::error::{Error, Result};
 use sha2::Digest;
 use std::io::Read;
@@ -590,6 +590,11 @@ fn response_bytes(
         Err(ureq::Error::Status(_, r)) => r,
         Err(ureq::Error::Transport(t)) => return Ok(Err(t)),
     };
+    read_body(response, media_type, limit, deadline).map(Ok)
+}
+
+/// Reads a 200 response body of the expected media type within the size and time limits.
+fn read_body(response: ureq::Response, media_type: &str, limit: usize, deadline: Instant) -> Result<Vec<u8>> {
     let status = response.status();
     let ctype = response.header("content-type").unwrap_or("").split(';').next().unwrap_or("").trim().to_ascii_lowercase();
     let encoding = response.header("content-encoding").unwrap_or("identity");
@@ -609,7 +614,7 @@ fn response_bytes(
         }
         body.extend_from_slice(&chunk[..n]);
     }
-    Ok(Ok(body))
+    Ok(body)
 }
 
 /// The URL of a built-in resolver name.
@@ -643,7 +648,7 @@ pub fn lookup(name: &str, resolver: &str) -> Result<Answer> {
     let qname = Name::from_text(name);
     let answer = read_txt(qname.clone(), &query(&qname, TXT)?)?;
     if answer.state != DnsState::Secure
-        && answer.txt.iter().any(|v| v.starts_with("v=SDPP1;"))
+        && answer.txt.iter().any(|v| is_candidate(v))
         && unsigned_delegation(&qname, &mut query)?
     {
         return Ok(Answer { txt: answer.txt, state: DnsState::Insecure });
@@ -689,15 +694,17 @@ fn public_ip(ip: &IpAddr) -> bool {
     }
 }
 
-/// Fetches the publisher key from `https://<domain>/.well-known/sdpp/<selector>.txt`, pinned to public addresses.
-pub fn publisher_key(domain: &str, selector: &str) -> Result<Vec<u8>> {
-    owner(domain, selector)?;
-    if [".localhost", ".local", ".internal", ".home.arpa"].iter().any(|s| domain.ends_with(s)) || domain == "home.arpa" {
-        return disc("Publisher key requires a public DNS hostname");
+fn https_failure(e: &dyn std::fmt::Display) -> Error {
+    Error::Discovery(format!("Publisher HTTPS key unavailable or invalid: {e}"))
+}
+
+/// Resolves `host` for port 443 and returns its addresses, all of which must be public.
+fn public_addresses(host: &str) -> Result<Vec<IpAddr>> {
+    if [".localhost", ".local", ".internal", ".home.arpa"].iter().any(|s| host.ends_with(s)) || host == "home.arpa" {
+        return disc("Publisher HTTPS key requires a public DNS hostname");
     }
-    let deadline = Instant::now() + Duration::from_secs(6);
-    let fail = |e: &dyn std::fmt::Display| Error::Discovery(format!("Publisher HTTPS key unavailable or invalid: {e}"));
-    let resolved: Vec<SocketAddr> = (format!("{domain}."), 443).to_socket_addrs().map_err(|e| fail(&e))?.collect();
+    let resolved: Vec<SocketAddr> =
+        (format!("{host}."), 443).to_socket_addrs().map_err(|e| https_failure(&e))?.collect();
     let mut addresses: Vec<IpAddr> = vec![];
     for a in &resolved {
         if !addresses.contains(&a.ip()) {
@@ -707,25 +714,146 @@ pub fn publisher_key(domain: &str, selector: &str) -> Result<Vec<u8>> {
     if addresses.is_empty() || !addresses.iter().all(public_ip) {
         return disc("Publisher HTTPS destination is not public");
     }
-    let url = format!("https://{domain}/.well-known/sdpp/{selector}.txt");
+    Ok(addresses)
+}
+
+enum Fetched {
+    Body(Vec<u8>),
+    Redirect(u16, String),
+}
+
+/// One credential-free GET of `https://<host><path>` pinned to the checked public addresses of `host`.
+fn fetch_once(host: &str, path: &str, deadline: Instant) -> Result<Fetched> {
+    let addresses = public_addresses(host)?;
+    let url = format!("https://{host}{path}");
     for (i, ip) in addresses.iter().enumerate() {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             return disc("Publisher HTTPS deadline exceeded");
         }
-        // Pin the TCP address to the checked resolution; TLS and Host use the signing domain.
+        // Pin the TCP address to the checked resolution; TLS and Host use the requested host name.
         let pinned = SocketAddr::new(*ip, 443);
         let client = agent(remaining.min(Duration::from_secs(3)))
             .resolver(move |_: &str| -> std::io::Result<Vec<SocketAddr>> { Ok(vec![pinned]) })
             .build();
         let result = client.get(&url).set("Accept", "text/plain").set("Accept-Encoding", "identity").call();
-        match response_bytes(result, "text/plain", 46, deadline)? {
-            Ok(body) => return key_from_https(&body),
-            Err(t) if t.kind() == ureq::ErrorKind::ConnectionFailed && i + 1 < addresses.len() => continue,
-            Err(t) => return Err(fail(&t)),
+        let response = match result {
+            Ok(r) => r,
+            Err(ureq::Error::Status(_, r)) => r,
+            Err(ureq::Error::Transport(t))
+                if t.kind() == ureq::ErrorKind::ConnectionFailed && i + 1 < addresses.len() =>
+            {
+                continue;
+            }
+            Err(ureq::Error::Transport(t)) => return Err(https_failure(&t)),
+        };
+        let status = response.status();
+        if matches!(status, 301 | 302 | 307 | 308) {
+            return Ok(Fetched::Redirect(status, response.header("location").unwrap_or("").to_string()));
         }
+        return read_body(response, "text/plain", MAX_HTTPS_BODY, deadline).map(Fetched::Body);
     }
     disc("Publisher HTTPS could not connect")
+}
+
+/// The one alternate host of the redirect rule: `www.<domain>`, or `<domain>` without its leading `www.` label
+/// when at least two labels remain.
+fn alternate_host(domain: &str) -> Option<String> {
+    match domain.strip_prefix("www.") {
+        Some(rest) if rest.contains('.') => Some(rest.to_string()),
+        Some(_) => None,
+        None if domain.len() + 4 <= 253 => Some(format!("www.{domain}")),
+        None => None,
+    }
+}
+
+/// RFC 3986 section 5.2.4.
+fn remove_dot_segments(path: &str) -> String {
+    let mut input = path;
+    let mut output: Vec<&str> = vec![];
+    while !input.is_empty() {
+        if let Some(rest) = input.strip_prefix("../").or_else(|| input.strip_prefix("./")) {
+            input = rest;
+        } else if input.starts_with("/./") {
+            input = &input[2..];
+        } else if input == "/." {
+            input = "/";
+        } else if input.starts_with("/../") || input == "/.." {
+            input = if input == "/.." { "/" } else { &input[3..] };
+            output.pop();
+        } else if input == "." || input == ".." {
+            input = "";
+        } else {
+            let start = usize::from(input.starts_with('/'));
+            let end = input[start..].find('/').map_or(input.len(), |i| i + start);
+            output.push(&input[..end]);
+            input = &input[end..];
+        }
+    }
+    output.concat()
+}
+
+/// The host to follow a publisher HTTPS redirect to, if [`redirect_allowed`] permits it.
+fn redirect_target(domain: &str, selector: &str, status: u16, location: &str) -> Option<String> {
+    if !matches!(status, 301 | 302 | 307 | 308) || owner(domain, selector).is_err() {
+        return None;
+    }
+    let alternate = alternate_host(domain)?;
+    if !location.bytes().all(|c| (b'!'..=b'~').contains(&c)) || location.contains(['?', '#']) {
+        return None;
+    }
+    // Only an absolute or network-path reference can name another host; any other relative reference resolves
+    // against https://<domain>/... and so stays on the original host.
+    let rest = match location.split_once(':') {
+        Some((scheme, rest)) if !scheme.contains('/') => {
+            if !scheme.eq_ignore_ascii_case("https") {
+                return None;
+            }
+            rest
+        }
+        _ => location,
+    };
+    let rest = rest.strip_prefix("//")?;
+    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    if authority.contains('@') {
+        return None;
+    }
+    let host = match authority.split_once(':') {
+        Some((host, "443")) => host,
+        Some(_) => return None,
+        None => authority,
+    };
+    let expected = format!("/.well-known/sdpp/{selector}.txt");
+    (host.eq_ignore_ascii_case(&alternate) && remove_dot_segments(path) == expected).then_some(alternate)
+}
+
+/// True when a publisher HTTPS key response with `status` and `Location` may be followed: status 301, 302, 307
+/// or 308 to `https://<alternate>/.well-known/sdpp/<selector>.txt` on the default port, without userinfo, query or
+/// fragment, where the alternate is `www.<domain>` or `<domain>` without its leading `www.` label (at least two
+/// labels remaining). A relative `Location` is resolved against the request URL first.
+pub fn redirect_allowed(domain: &str, selector: &str, status: u16, location: &str) -> bool {
+    redirect_target(domain, selector, status, location).is_some()
+}
+
+/// GETs `https://<domain>/.well-known/sdpp/<selector>.txt` (HTTPS only, no credentials, query or referrer, at most
+/// 256 octets, HTTP 200 and `text/plain`), following at most one redirect allowed by [`redirect_allowed`], and
+/// returns the body. Connections are pinned to the checked public addresses of the host.
+pub fn fetch_https_key(domain: &str, selector: &str) -> Result<Vec<u8>> {
+    owner(domain, selector)?;
+    let deadline = Instant::now() + Duration::from_secs(6);
+    let path = format!("/.well-known/sdpp/{selector}.txt");
+    match fetch_once(domain, &path, deadline)? {
+        Fetched::Body(body) => Ok(body),
+        Fetched::Redirect(status, location) => {
+            let Some(alternate) = redirect_target(domain, selector, status, &location) else {
+                return disc(format!("Publisher HTTPS redirect is not allowed (HTTP {status})"));
+            };
+            match fetch_once(&alternate, &path, deadline)? {
+                Fetched::Body(body) => Ok(body),
+                Fetched::Redirect(..) => disc("Publisher HTTPS redirected more than once"),
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -737,6 +865,58 @@ mod tests {
         // RFC 5155 Appendix A: example, salt aabbccdd, 12 iterations.
         let h = nsec3_hash(&Name::from_text("example"), &[0xaa, 0xbb, 0xcc, 0xdd], 12);
         assert_eq!(h, b"0P9MHAVEQVM6T7VBL5LOP2U3T2RP3TOM".to_vec());
+    }
+
+    /// RFC 8080 Section 6.1 (both Ed25519 examples) with the RRSIGs of verified Erratum 4935: the published RRSIGs
+    /// omit the algorithm and were signed with a label count of 3, so they do not validate.
+    #[test]
+    fn rrsig_ed25519_rfc8080() {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        const MX: u16 = 15;
+        let owner = Name::from_text("example.com");
+        // "MX 10 mail.example.com." is already in canonical form (lowercase, uncompressed).
+        let mx = [&[0, 10][..], &Name::from_text("mail.example.com").canonical_wire()].concat();
+        let rrset = RRset { name: owner.clone(), rclass: IN, rtype: MX, covers: 0, rdatas: vec![Rdata::Raw(mx)] };
+        let examples = [
+            (
+                3613u16,
+                "l02Woi0iS8Aa25FQkUd9RMzZHJpBoRQwAQEX1SxZJA4=",
+                "oL9krJun7xfBOIWcGHi7mag5/hdZrKWw15jPGrHpjQeRAvTdszaPD+QLs3fx8A4M3e23mRZ9VrbpMngwcrqNAg==",
+            ),
+            (
+                35217,
+                "zPnZ/QwEe7S8C5SPz2OfS5RR40ATk2/rYnE9xHIEijs=",
+                "zXQ0bkYgQTEFyfLyi9QoiY6D8ZdYo4wyUhVioYZXFdT410QPRITQSqJSnzQoSm5poJ7gD7AQR0O7KuI5k2pcBg==",
+            ),
+        ];
+        for (tag, key, signature) in examples {
+            // DNSKEY 257 3 15
+            let dnskey = [&[1, 1, 3, 15][..], &STANDARD.decode(key).unwrap()].concat();
+            let keys =
+                RRset { name: owner.clone(), rclass: IN, rtype: DNSKEY, covers: 0, rdatas: vec![Rdata::Raw(dnskey)] };
+            // RRSIG MX 15 2 3600 1440021600 1438207200 <tag> example.com.
+            let header = [
+                &MX.to_be_bytes()[..],
+                &[15, 2],
+                &3600u32.to_be_bytes(),
+                &1440021600u32.to_be_bytes(),
+                &1438207200u32.to_be_bytes(),
+                &tag.to_be_bytes(),
+            ]
+            .concat();
+            let rrsig = |signature: Vec<u8>| Rdata::Rrsig {
+                raw: [&header[..], &owner.canonical_wire(), &signature].concat(),
+                header: header.clone(),
+                labels: 2,
+                signer: owner.clone(),
+                signature,
+            };
+            let now = 1439000000; // 2015-08-08, inside the validity window
+            let mut signature = STANDARD.decode(signature).unwrap();
+            assert!(validate_rrsig(&rrset, &rrsig(signature.clone()), &keys, now), "key tag {tag}");
+            signature[17] ^= 0x01;
+            assert!(!validate_rrsig(&rrset, &rrsig(signature), &keys, now), "key tag {tag}");
+        }
     }
 
     #[test]
@@ -754,5 +934,39 @@ mod tests {
         assert!(!public_ip(&"::1".parse().unwrap()));
         assert!(public_ip(&"1.1.1.1".parse().unwrap()));
         assert!(public_ip(&"2606:4700::1111".parse().unwrap()));
+    }
+
+    #[test]
+    fn redirect_rules() {
+        let ok = |d: &str, status: u16, loc: &str| redirect_allowed(d, "key1", status, loc);
+        assert!(ok("example.org", 301, "https://www.example.org/.well-known/sdpp/key1.txt"));
+        assert!(ok("example.org", 308, "https://www.example.org:443/.well-known/sdpp/key1.txt"));
+        assert!(ok("example.org", 302, "//www.example.org/.well-known/sdpp/key1.txt"));
+        assert!(ok("www.example.org", 307, "https://example.org/.well-known/sdpp/key1.txt"));
+        assert!(ok("example.org", 301, "https://www.example.org/.well-known/x/../sdpp/key1.txt"));
+        assert!(!ok("example.org", 303, "https://www.example.org/.well-known/sdpp/key1.txt"));
+        assert!(!ok("example.org", 200, "https://www.example.org/.well-known/sdpp/key1.txt"));
+        assert!(!ok("example.org", 301, "http://www.example.org/.well-known/sdpp/key1.txt"));
+        assert!(!ok("example.org", 301, "https://www.example.org:8443/.well-known/sdpp/key1.txt"));
+        assert!(!ok("example.org", 301, "https://www.example.org:/.well-known/sdpp/key1.txt"));
+        assert!(!ok("example.org", 301, "https://u@www.example.org/.well-known/sdpp/key1.txt"));
+        assert!(!ok("example.org", 301, "https://www.example.org/.well-known/sdpp/key1.txt?x=1"));
+        assert!(!ok("example.org", 301, "https://www.example.org/.well-known/sdpp/key1.txt#f"));
+        assert!(!ok("example.org", 301, "https://www.example.org/.well-known/sdpp/key2.txt"));
+        assert!(!ok("example.org", 301, "https://evil.example/.well-known/sdpp/key1.txt"));
+        assert!(!ok("example.org", 301, "https://example.org/.well-known/sdpp/key1.txt"));
+        assert!(!ok("example.org", 301, "/.well-known/sdpp/key1.txt"));
+        assert!(!ok("example.org", 301, "key1.txt"));
+        assert!(!ok("example.org", 301, ""));
+        assert!(!ok("www.org", 301, "https://org/.well-known/sdpp/key1.txt"));
+        assert!(!ok("www.example.org", 301, "https://www.www.example.org/.well-known/sdpp/key1.txt"));
+        assert!(!ok("Example.org", 301, "https://www.example.org/.well-known/sdpp/key1.txt"));
+    }
+
+    #[test]
+    fn dot_segments() {
+        assert_eq!(remove_dot_segments("/a/b/c/./../../g"), "/a/g");
+        assert_eq!(remove_dot_segments("mid/content=5/../6"), "mid/6");
+        assert_eq!(remove_dot_segments("/.."), "/");
     }
 }

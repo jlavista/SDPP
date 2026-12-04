@@ -1,10 +1,11 @@
-//! `sign_folder` (a port of `cli.sign_folder`).
+//! `sign_folder` (API.md section 2; the same rules as Python's `sign_folder`).
 
-use crate::core::{parse, sign_line, split_sidecar};
+use crate::core::{MAX_FILE_DATA, SignParams, parse, sign_line, split_sidecar};
 use crate::embed;
 use crate::error::{Error, Result};
-use ed25519_dalek::SigningKey;
-use sha2::{Digest, Sha256};
+use crate::keys::PrivateKey;
+use sha2::{Digest, Sha512};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// Records whose digest still matches the content; `None` if the payload is missing or any record is stale.
@@ -23,23 +24,28 @@ fn contains(h: &[u8], n: &[u8]) -> bool {
     h.windows(n.len()).any(|w| w == n)
 }
 
+fn joined(lines: &[Vec<u8>]) -> Vec<u8> {
+    lines.iter().flat_map(|l| l.iter().copied().chain(std::iter::once(b'\n'))).collect()
+}
+
 fn sort_key(rel: &Path) -> Vec<String> {
     rel.components()
         .map(|c| {
             let s = c.as_os_str().to_string_lossy().into_owned();
-            if cfg!(windows) {
-                s.to_lowercase()
-            } else {
-                s
-            }
+            if cfg!(windows) { s.to_lowercase() } else { s }
         })
         .collect()
 }
 
+/// Regular files below `dir`, without following directory symlinks and without dot-named entries.
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
     for entry in std::fs::read_dir(dir)? {
-        let path = entry?.path();
-        if path.is_dir() {
+        let entry = entry?;
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
             walk(&path, out)?;
         } else if path.is_file() {
             out.push(path);
@@ -54,87 +60,98 @@ fn sidecar_path(path: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
-pub(crate) fn sign_folder(folder: &Path, key: &SigningKey, domain: &str, selector: &str, embed_files: bool) -> Result<Vec<PathBuf>> {
+/// The first `MAX_FILE_DATA + 1` octets of `path` (enough to reject an oversized sidecar), or `None` if it is absent.
+fn read_optional(path: &Path) -> Result<Option<Vec<u8>>> {
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    let mut data = vec![];
+    file.take(MAX_FILE_DATA as u64 + 1).read_to_end(&mut data)?;
+    Ok(Some(data))
+}
+
+/// Per file: the sidecar set S (records of `<file>.sdpp`) and the embedded set E each count only when all their
+/// records are current. Skip if E holds this signer; with `embed_files`, embed when the block is usable and S holds
+/// no other signer (then delete the sidecar); otherwise co-sign in the sidecar unless S already holds this signer.
+pub(crate) fn sign_folder(
+    folder: &Path,
+    key: &PrivateKey,
+    domain: &str,
+    selector: &str,
+    params: SignParams,
+    embed_files: bool,
+    warn: &dyn Fn(&str),
+) -> Result<Vec<PathBuf>> {
     if !folder.is_dir() {
         return Err(Error::InvalidArgument(format!("{} is not a folder", folder.display())));
     }
+    crate::core::owner(domain, selector)?;
     let mine = format!("; d={domain}; s={selector}; ").into_bytes();
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let has_mine = |lines: &[Vec<u8>]| lines.iter().any(|l| contains(l, &mine));
     let mut files = vec![];
     walk(folder, &mut files)?;
+    files.retain(|p| !p.extension().is_some_and(|e| e == "sdpp"));
     files.sort_by_cached_key(|p| sort_key(p.strip_prefix(folder).unwrap_or(p)));
     let mut written = vec![];
     for path in files {
-        let rel = path.strip_prefix(folder).unwrap_or(&path);
-        let dot = rel.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.'));
-        if path.extension().is_some_and(|e| e == "sdpp") || dot {
-            continue;
-        }
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
         let data = std::fs::read(&path)?;
-        let mut found = None;
-        if embed_files {
-            match embed::extract(&data, name.as_deref()) {
-                Ok(f) => found = f,
-                Err(e) if e.is_format() => {
-                    eprintln!("warning: {}: {e}; using a .sdpp sidecar instead", path.display());
-                }
-                Err(e) => return Err(e),
+        let sidecar = sidecar_path(&path);
+        let sidecar_name = sidecar.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let existing = read_optional(&sidecar)?;
+        let whole = Sha512::digest(&data);
+        let detached = current_records(existing.as_deref(), &whole).unwrap_or_default();
+        // Why a file that could carry an embedded signature gets a sidecar instead.
+        let mut fallback = None;
+        let mut found = match embed::extract(&data, name.as_deref()) {
+            Ok(found) => found,
+            Err(e) if e.is_format() => {
+                fallback = Some(e.to_string());
+                None
             }
+            Err(e) => return Err(e),
+        };
+        let digest = found.as_ref().map(|f| Sha512::digest(&f.content)).unwrap_or_default();
+        let embedded = found.as_ref().and_then(|f| current_records(f.payload.as_deref(), &digest)).unwrap_or_default();
+        if has_mine(&embedded) {
+            continue;
         }
-        if let Some(found) = found {
-            let digest = Sha256::digest(&found.content);
-            let lines = current_records(found.payload.as_deref(), &digest).unwrap_or_default();
-            if lines.iter().any(|l| contains(l, &mine)) {
-                continue;
-            }
-            let mut payload: Vec<u8> = lines.iter().flat_map(|l| l.iter().copied().chain([b'\n'])).collect();
-            let line = sign_line(&digest, key, domain, selector, now, None, &found.format)?;
+        if embed_files && found.is_some() && detached.iter().any(|l| !contains(l, &mine)) {
+            found = None;
+            fallback = Some(format!(
+                "{sidecar_name} holds other signers' signatures, which embedding would invalidate by changing the file"
+            ));
+        }
+        if let Some(found) = found.filter(|_| embed_files) {
+            let line = sign_line(&digest, key, domain, selector, params, &found.format)?;
+            let mut payload = joined(&embedded);
             payload.extend_from_slice(line.as_bytes());
             payload.push(b'\n');
-            let attempt = embed::insert(&data, name.as_deref(), &found.content, &payload)
-                .and_then(|signed| embed::extract(&signed, name.as_deref()).map(|check| (signed, check)));
-            match attempt {
-                Err(e) if e.is_format() => {
-                    eprintln!("warning: {}: {e}; using a .sdpp sidecar instead", path.display());
-                }
-                Err(e) => return Err(e),
-                Ok((signed, check)) => {
-                    if check.map_or(true, |c| c.content != found.content) {
-                        return Err(Error::InvalidArgument(format!(
-                            "{}: embedded signature did not round-trip",
-                            path.display()
-                        )));
-                    }
+            match embed::rewrite(&data, name.as_deref(), &found, &payload) {
+                Ok(signed) => {
                     std::fs::write(&path, signed)?;
-                    let sidecar = sidecar_path(&path);
-                    if sidecar.exists() {
-                        let prior = current_records(Some(&std::fs::read(&sidecar)?), &digest);
-                        if prior.map_or(true, |p| p.iter().all(|l| contains(l, &mine))) {
-                            std::fs::remove_file(&sidecar)?;
-                        } else {
-                            eprintln!(
-                                "warning: {} has other domains' signatures; keeping it alongside embedded {}",
-                                sidecar.display(),
-                                path.display()
-                            );
-                        }
+                    if existing.is_some() {
+                        std::fs::remove_file(&sidecar)?;
                     }
                     written.push(path);
                     continue;
                 }
+                Err(e) if e.is_format() => fallback = Some(e.to_string()),
+                Err(e) => return Err(e),
             }
         }
-        let sidecar = sidecar_path(&path);
-        let digest = Sha256::digest(&data);
-        let existing = if sidecar.exists() { Some(std::fs::read(&sidecar)?) } else { None };
-        let lines = current_records(existing.as_deref(), &digest).unwrap_or_default();
-        if lines.iter().any(|l| contains(l, &mine)) {
+        if has_mine(&detached) {
             continue;
         }
-        let mut out: Vec<u8> = lines.iter().flat_map(|l| l.iter().copied().chain([b'\n'])).collect();
-        out.extend_from_slice(sign_line(&digest, key, domain, selector, now, None, "detached")?.as_bytes());
+        if let Some(reason) = fallback.filter(|_| embed_files) {
+            warn(&format!("{}: {reason}; signing in {sidecar_name} instead", path.display()));
+        }
+        let mut out = joined(&detached);
+        out.extend_from_slice(sign_line(&whole, key, domain, selector, params, "detached")?.as_bytes());
         out.push(b'\n');
+        split_sidecar(&out).map_err(|e| Error::Format(format!("{}: {e}", sidecar.display())))?;
         std::fs::write(&sidecar, out)?;
         written.push(sidecar);
     }

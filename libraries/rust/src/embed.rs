@@ -1,11 +1,11 @@
 //! Embedded SDPP bindings for 16 file formats (a port of `python/sdpp/embed.py`).
 
-use crate::core::{sign_line, split_sidecar, MAX_SIDECAR};
+use crate::core::{MAX_FILE_DATA, SignParams, sign_line, split_sidecar};
 use crate::error::{Error, Result};
+use crate::keys::PrivateKey;
 use crate::pdf::check_profile;
 use crate::text_formats::{self, TextError};
-use ed25519_dalek::SigningKey;
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha512};
 
 const SUPPORTED_FORMATS_TEXT: &str =
     "PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3, DOCX, XLSX, PPTX, HTML, JavaScript, CSS and JSON";
@@ -148,7 +148,8 @@ fn png_insert(content: &[u8], payload: &[u8]) -> Result<Vec<u8>> {
 // --- JPEG --------------------------------------------------------------------
 
 const JPEG_ID: &[u8] = b"SDPP\0";
-const JPEG_MAX_PAYLOAD: usize = 0xFFFF - 2 - 5;
+/// Payload octets per APP15 segment: 65,535 minus the length field (2) and the `SDPP\0`, sequence and count octets (7).
+pub(crate) const JPEG_CHUNK: usize = 0xFFFF - 2 - 7;
 
 fn jpeg_segments(data: &[u8]) -> Result<Vec<(u8, usize, usize)>> {
     if !data.starts_with(b"\xff\xd8") {
@@ -178,19 +179,48 @@ fn jpeg_segments(data: &[u8]) -> Result<Vec<(u8, usize, usize)>> {
 }
 
 fn is_jpeg_block(data: &[u8], seg: &(u8, usize, usize)) -> bool {
-    seg.0 == 0xEF && sl(data, seg.1 + 4, seg.1 + 4 + JPEG_ID.len()) == JPEG_ID
+    seg.0 == 0xEF && sl(data, seg.1 + 4, seg.2).starts_with(JPEG_ID)
 }
 
+fn is_app(marker: u8) -> bool {
+    (0xE0..=0xEF).contains(&marker)
+}
+
+/// Reassembles the SDPP APP15 segments: adjacent, at the end of the leading run of APPn segments, sequence numbers
+/// from 1, one count equal to the number of segments, full non-final chunks.
 fn jpeg_split(data: &[u8]) -> Result<Split> {
-    let found: Vec<_> = jpeg_segments(data)?.into_iter().filter(|s| is_jpeg_block(data, s)).collect();
-    match found.len() {
-        0 => Ok((data.to_vec(), None)),
-        1 => {
-            let (_, start, end) = found[0];
-            Ok((cat(&[&data[..start], &data[end..]]), Some(sl(data, start + 4 + JPEG_ID.len(), end).to_vec())))
+    let segments = jpeg_segments(data)?;
+    let Some(first) = segments.iter().position(|s| is_jpeg_block(data, s)) else {
+        return Ok((data.to_vec(), None));
+    };
+    let last = segments.iter().rposition(|s| is_jpeg_block(data, s)).expect("first");
+    let block = &segments[first..=last];
+    let mut payload = vec![];
+    for (i, seg) in block.iter().enumerate() {
+        if !is_jpeg_block(data, seg) {
+            return ee("JPEG SDPP segments are not adjacent");
         }
-        _ => ee("Multiple SDPP segments in JPEG"),
+        let body = &data[seg.1 + 4..seg.2];
+        if body.len() < JPEG_ID.len() + 3 {
+            return ee("JPEG SDPP segment is too short");
+        }
+        let (seq, total) = (body[JPEG_ID.len()] as usize, body[JPEG_ID.len() + 1] as usize);
+        if total != block.len() {
+            return ee("JPEG SDPP segment count does not match the segments");
+        }
+        if seq != i + 1 {
+            return ee("JPEG SDPP segment sequence number is missing, repeated or out of order");
+        }
+        let chunk = &body[JPEG_ID.len() + 2..];
+        if i + 1 < block.len() && chunk.len() != JPEG_CHUNK {
+            return ee("JPEG SDPP non-final segment is not full");
+        }
+        payload.extend_from_slice(chunk);
     }
+    if segments[..first].iter().any(|s| !is_app(s.0)) || is_app(segments[last + 1].0) {
+        return ee("JPEG SDPP segments are not at the end of the leading APPn segments");
+    }
+    Ok((cat(&[&data[..block[0].1], &data[block[block.len() - 1].2..]]), Some(payload)))
 }
 
 fn jpeg_insert(content: &[u8], payload: &[u8]) -> Result<Vec<u8>> {
@@ -198,12 +228,22 @@ fn jpeg_insert(content: &[u8], payload: &[u8]) -> Result<Vec<u8>> {
     if segments.iter().any(|s| is_jpeg_block(content, s)) {
         return uc("JPEG already contains an SDPP segment");
     }
-    if payload.len() > JPEG_MAX_PAYLOAD {
-        return uc(format!("JPEG SDPP payload is limited to {JPEG_MAX_PAYLOAD} bytes"));
+    let chunks: Vec<&[u8]> = payload.chunks(JPEG_CHUNK).collect();
+    if chunks.is_empty() || chunks.len() > 255 {
+        return uc("JPEG SDPP payload does not fit in 255 APP15 segments");
     }
-    let at = segments.iter().find(|s| !(0xE0..=0xEF).contains(&s.0)).expect("SOS").1;
-    let len = ((2 + JPEG_ID.len() + payload.len()) as u16).to_be_bytes();
-    Ok(cat(&[&content[..at], b"\xff\xef", &len, JPEG_ID, payload, &content[at..]]))
+    let at = segments.iter().find(|s| !is_app(s.0)).expect("SOS").1;
+    let mut out = Vec::with_capacity(content.len() + payload.len() + 11 * chunks.len());
+    out.extend_from_slice(&content[..at]);
+    for (i, chunk) in chunks.iter().enumerate() {
+        out.extend_from_slice(b"\xff\xef");
+        out.extend_from_slice(&((2 + JPEG_ID.len() + 2 + chunk.len()) as u16).to_be_bytes());
+        out.extend_from_slice(JPEG_ID);
+        out.extend_from_slice(&[(i + 1) as u8, chunks.len() as u8]);
+        out.extend_from_slice(chunk);
+    }
+    out.extend_from_slice(&content[at..]);
+    Ok(out)
 }
 
 // --- WebP --------------------------------------------------------------------
@@ -1605,8 +1645,8 @@ pub(crate) fn extract(data: &[u8], filename: Option<&str>) -> Result<Option<Extr
     let Some(payload) = payload else {
         return Ok(Some(Extracted { format: name.into(), content: data.to_vec(), payload: None }));
     };
-    if payload.is_empty() || payload.len() > MAX_SIDECAR {
-        return ee("Embedded SDPP payload size out of range");
+    if payload.is_empty() || payload.len() > MAX_FILE_DATA || data.len().saturating_sub(content.len()) > MAX_FILE_DATA {
+        return ee("Embedded SDPP data size out of range");
     }
     let canonical = match binding.insert(&content, &payload) {
         Ok(c) => c,
@@ -1624,38 +1664,118 @@ pub(crate) fn extract(data: &[u8], filename: Option<&str>) -> Result<Option<Extr
     Ok(Some(Extracted { format: name.into(), content, payload: Some(payload) }))
 }
 
-/// The payload that a successful insertion would carry; used by `sign_folder`.
-pub(crate) fn insert(data: &[u8], filename: Option<&str>, content: &[u8], payload: &[u8]) -> Result<Vec<u8>> {
-    let Some(binding) = detect(data, filename) else {
-        return uc(format!("Embedding supports {SUPPORTED_FORMATS_TEXT} files"));
+/// The file `found` was extracted from, with its SDPP block replaced by `payload` (record lines), checked to
+/// round-trip exactly. A format error when the payload breaks a limit or does not fit the container.
+pub(crate) fn rewrite(data: &[u8], filename: Option<&str>, found: &Extracted, payload: &[u8]) -> Result<Vec<u8>> {
+    split_sidecar(payload)?;
+    let binding = match detect(data, filename) {
+        Some(b) if b.name() == found.format => b,
+        _ => return uc("Cannot rewrite the SDPP block of this file"),
     };
-    binding.insert(content, payload)
+    let signed = binding.insert(&found.content, payload)?;
+    if signed.len().saturating_sub(found.content.len()) > MAX_FILE_DATA {
+        return uc("Embedded SDPP data would exceed 1048576 octets");
+    }
+    match extract(&signed, filename)? {
+        Some(c) if c.content == found.content && c.payload.as_deref() == Some(payload) => Ok(signed),
+        _ => ee("Embedded signature did not round-trip"),
+    }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn sign_embedded(
     data: &[u8],
-    key: &SigningKey,
+    key: &PrivateKey,
     domain: &str,
     selector: &str,
-    timestamp: u64,
-    source: Option<&str>,
+    params: SignParams,
     filename: Option<&str>,
 ) -> Result<Vec<u8>> {
     let Some(found) = extract(data, filename)? else {
         return uc(format!("Embedding supports {SUPPORTED_FORMATS_TEXT} files"));
     };
-    let binding = detect(data, filename).expect("detected");
-    let digest = Sha256::digest(&found.content);
-    let line = sign_line(&digest, key, domain, selector, timestamp, source, &found.format)?;
+    let line = sign_line(&Sha512::digest(&found.content), key, domain, selector, params, &found.format)?;
     let mut payload = found.payload.clone().unwrap_or_default();
     payload.extend_from_slice(line.as_bytes());
     payload.push(b'\n');
-    split_sidecar(&payload)?;
-    let signed = binding.insert(&found.content, &payload)?;
-    let check = extract(&signed, filename)?;
-    match check {
-        Some(c) if c.content == found.content && c.payload.as_deref() == Some(&payload[..]) => Ok(signed),
-        _ => ee("Embedded signature did not round-trip"),
+    rewrite(data, filename, &found, &payload)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// SOI, APP0 (JFIF), DQT, SOS, three scan octets, EOI.
+    fn jpeg() -> Vec<u8> {
+        let mut d = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00".to_vec();
+        d.extend_from_slice(b"\xff\xdb\x00\x43\x00");
+        d.extend_from_slice(&[1u8; 64]);
+        d.extend_from_slice(b"\xff\xda\x00\x08\x01\x01\x00\x00\x3f\x00\x12\x34\x56\xff\xd9");
+        d
+    }
+
+    /// End of the APP0 segment, where writers put the SDPP block.
+    const AT: usize = 20;
+    /// End of the DQT segment.
+    const AFTER_DQT: usize = AT + 69;
+
+    fn segment(seq: u8, count: u8, chunk: &[u8]) -> Vec<u8> {
+        cat(&[b"\xff\xef", &((2 + JPEG_ID.len() + 2 + chunk.len()) as u16).to_be_bytes(), JPEG_ID, &[seq, count], chunk])
+    }
+
+    fn with(at: usize, segments: &[Vec<u8>]) -> Vec<u8> {
+        let content = jpeg();
+        cat(&[&content[..at], &segments.concat(), &content[at..]])
+    }
+
+    #[test]
+    fn jpeg_payloads_span_consecutive_app15_segments() {
+        let content = jpeg();
+        for len in [1, 2, JPEG_CHUNK - 1, JPEG_CHUNK, JPEG_CHUNK + 1, 2 * JPEG_CHUNK, 2 * JPEG_CHUNK + 7] {
+            let payload: Vec<u8> = (0..len).map(|i| b'a' + (i % 26) as u8).collect();
+            let signed = jpeg_insert(&content, &payload).unwrap();
+            let count = len.div_ceil(JPEG_CHUNK);
+            let block: Vec<_> = jpeg_segments(&signed).unwrap().into_iter().filter(|s| is_jpeg_block(&signed, s)).collect();
+            assert_eq!(block.len(), count, "{len}");
+            assert_eq!(block[0].1, AT, "{len}");
+            let mut expected = AT;
+            for (i, &(_, start, end)) in block.iter().enumerate() {
+                assert_eq!(start, expected, "{len}: adjacent");
+                assert_eq!(&signed[start + 4..start + 11], &cat(&[JPEG_ID, &[i as u8 + 1, count as u8]])[..]);
+                let chunk = end - start - 11;
+                assert_eq!(chunk, if i + 1 < count { JPEG_CHUNK } else { len - JPEG_CHUNK * (count - 1) }, "{len}");
+                expected = end;
+            }
+            assert_eq!(jpeg_split(&signed).unwrap(), (content.clone(), Some(payload)), "{len}");
+        }
+        assert!(matches!(jpeg_insert(&content, b""), Err(Error::UnsupportedContainer(_))));
+        let once = jpeg_insert(&content, b"x\n").unwrap();
+        assert!(matches!(jpeg_insert(&once, b"y\n"), Err(Error::UnsupportedContainer(_))));
+        assert!(matches!(jpeg_insert(&content, &vec![b'a'; 255 * JPEG_CHUNK + 1]), Err(Error::UnsupportedContainer(_))));
+        assert_eq!(jpeg_split(&content).unwrap(), (content.clone(), None));
+    }
+
+    #[test]
+    fn malformed_jpeg_blocks_are_invalid() {
+        let full = vec![b'a'; JPEG_CHUNK];
+        let app1 = b"\xff\xe1\x00\x04\x00\x00".to_vec();
+        let cases = [
+            ("gap", with(AT, &[segment(1, 2, &full), segment(3, 2, b"b\n")])),
+            ("duplicate", with(AT, &[segment(1, 2, &full), segment(1, 2, b"b\n")])),
+            ("out of order", with(AT, &[segment(2, 2, b"b\n"), segment(1, 2, &full)])),
+            ("count too large", with(AT, &[segment(1, 3, &full), segment(2, 3, b"b\n")])),
+            ("counts disagree", with(AT, &[segment(1, 2, &full), segment(2, 3, b"b\n")])),
+            ("short non-final", with(AT, &[segment(1, 2, b"a\n"), segment(2, 2, b"b\n")])),
+            ("no chunk", with(AT, &[segment(1, 1, b"")])),
+            ("too short", with(AT, &[b"\xff\xef\x00\x07SDPP\x00".to_vec()])),
+            ("not adjacent", with(AT, &[segment(1, 2, &full), app1.clone(), segment(2, 2, b"b\n")])),
+            ("followed by APPn", with(AT, &[segment(1, 1, b"a\n"), app1])),
+            ("after DQT", with(AFTER_DQT, &[segment(1, 1, b"a\n")])),
+        ];
+        for (name, data) in cases {
+            assert!(matches!(jpeg_split(&data), Err(Error::Embed(_))), "{name}");
+            assert!(matches!(extract(&data, None), Err(Error::Embed(_))), "{name}");
+        }
+        let good = with(AT, &[segment(1, 2, &full), segment(2, 2, b"b\n")]);
+        assert_eq!(extract(&good, None).unwrap().unwrap().payload.unwrap().len(), JPEG_CHUNK + 2);
     }
 }

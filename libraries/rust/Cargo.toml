@@ -1,13 +1,16 @@
 [package]
 name = "sdpp"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
+rust-version = "1.87"
+# MSRV-aware dependency resolution: `cargo update` keeps Cargo.lock buildable with `rust-version`.
+resolver = "3"
 license = "BSD-3-Clause"
-description = "Simple Domain Provenance Protocol (SDPP): sign files offline and verify them against DNS/HTTPS-published Ed25519 keys"
+description = "Simple Domain Provenance Protocol (SDPP): sign files offline with post-quantum ML-DSA keys and verify them against key records published in DNS (DNSSEC) or DNS plus HTTPS"
 repository = "https://github.com/jlavista/SDPP"
 homepage = "https://sdpp.net/"
 readme = "README.md"
-keywords = ["provenance", "signature", "ed25519", "dnssec", "rfc3161"]
+keywords = ["provenance", "signature", "ml-dsa", "dnssec", "rfc3161"]
 categories = ["cryptography", "authentication"]
 include = ["src/**/*", "tests/**/*", "Cargo.toml", "Cargo.lock", "README.md", "LICENSE"]
 
@@ -16,23 +19,28 @@ aes = "0.8"
 base64 = "0.22"
 cbc = { version = "0.1", features = ["alloc", "block-padding"] }
 crc32fast = "1"
-curve25519-dalek = "4"
 ecdsa = { version = "0.16", features = ["verifying"] }
+# Only for DNSSEC algorithm 15 (Ed25519, RFC 8080) in third-party zones; SDPP signatures are ML-DSA only.
 ed25519-dalek = { version = "2", features = ["rand_core"] }
 flate2 = "1"
-hmac = "0.12"
+getrandom = { version = "0.4", features = ["sys_rng"] }
 idna = "1"
 indexmap = "2"
+ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc", "getrandom", "zeroize"] }
 p256 = { version = "0.13", features = ["ecdsa"] }
 p384 = { version = "0.13", features = ["ecdsa"] }
 p521 = { version = "0.13", features = ["ecdsa"] }
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
-rand_core = { version = "0.6", features = ["getrandom"] }
 regex = "1"
 rsa = { version = "0.9", default-features = false, features = ["std", "sha2"] }
 sha1 = { version = "0.10", features = ["oid"] }
 sha2 = "0.10"
 ureq = { version = "2", default-features = false, features = ["tls"] }
+zeroize = "1"
 
 [dev-dependencies]
 serde_json = "1"
+
+# Test builds only (ignored when the crate is a dependency): ML-DSA, PBKDF2 and RSA are slow without optimization.
+[profile.dev.package."*"]
+opt-level = 3

@@ -1,14 +1,16 @@
 //! # SDPP — Simple Domain Provenance Protocol
 //!
-//! Sign files offline with an Ed25519 key and verify them against keys published in DNS (DNSSEC) or DNS plus
-//! publisher HTTPS. This crate implements the cross-language SDPP library API (`libraries/API.md`) with the same
-//! behavior as the Python reference implementation: records are byte-identical for the same inputs.
+//! Sign files offline with a post-quantum ML-DSA key (FIPS 204; `mldsa87` by default, or `mldsa65`) and verify
+//! them against key records published in DNS (DNSSEC) or DNS plus publisher HTTPS. Every hash is SHA-512. This
+//! crate implements version 0.2.0 of the cross-language SDPP library API (`libraries/API.md`) and the protocol of
+//! `draft-lavista-sdpp-00`; with the `deterministic` option its records are byte-identical to the Go reference.
 //!
 //! ```no_run
-//! let key = sdpp::generate_key();
+//! let key = sdpp::generate_key(None)?; // mldsa87
+//! println!("{} TXT \"{}\"", sdpp::dns_name("example.com", "s1")?, sdpp::dns_txt_record(key.public_key())?);
 //! let signed = sdpp::sign_file(b"<html><body>Hi</body></html>", "example.com", "s1", &key,
 //!     &sdpp::SignOptions { filename: Some("page.html".into()), ..Default::default() })?;
-//! let report = sdpp::verify(&signed.file, &sdpp::VerifyOptions::default())?;
+//! let report = sdpp::verify(&signed.file, &sdpp::VerifyOptions { filename: Some("page.html".into()), ..Default::default() })?;
 //! println!("{}", report.records[0].status);
 //! # Ok::<(), sdpp::Error>(())
 //! ```
@@ -22,22 +24,32 @@ mod embed;
 mod error;
 mod folder;
 mod keys;
+mod mldsa;
 mod pdf;
 mod text_formats;
 mod timestamps;
 
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha512};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+use crate::core::{SignParams, b64, owner, sign_line, split_sidecar};
+use crate::mldsa::Algorithm;
 
 pub use crate::core::{Answer, DnsState, Record, RecordResult, Report, Status, TimeEvidence, TimeStatus};
 pub use crate::embed::Extracted;
 pub use crate::error::{Error, Result};
-pub use crate::keys::{PrivateKey, PBKDF2_ITERATIONS};
-pub use crate::timestamps::TsaRoots;
+pub use crate::keys::{PBKDF2_ITERATIONS, PrivateKey};
+pub use crate::timestamps::{TimestampProof, TsaRoots};
 
-/// Library version.
-pub const VERSION: &str = "0.1.0";
+/// Library API version (`libraries/API.md`).
+pub const VERSION: &str = "0.2.0";
+
+/// Signature algorithm registry names, default first.
+pub const ALGORITHMS: [&str; 2] = ["mldsa87", "mldsa65"];
+
+/// The algorithm of [`generate_key`] and [`revocation_txt_record`] when none is given.
+pub const DEFAULT_ALGORITHM: &str = "mldsa87";
 
 /// Embedded binding identifiers, in routing order.
 pub const SUPPORTED_FORMATS: [&str; 16] =
@@ -46,11 +58,28 @@ pub const SUPPORTED_FORMATS: [&str; 16] =
 /// Built-in DNS-over-HTTPS resolvers as (name, URL).
 pub const RESOLVERS: [(&str, &str); 3] = doh::RESOLVERS;
 
-/// The built-in public RFC 3161 TSA roots (the bundle used by `verify-file.html`).
+/// Tool-default RFC 3161 TSAs, in order of preference (the protocol names no TSA).
+pub const DEFAULT_TSA_URLS: [&str; 2] = ["http://timestamp.digicert.com", "https://timestamp.sectigo.com"];
+
+/// The built-in public RFC 3161 TSA roots (copied from `web/public-tsa-roots.ts`).
 pub const PUBLIC_TSA_ROOTS_PEM: &str = include_str!("public_tsa_roots.pem");
 
-/// Maximum octets of one record line.
-pub const MAX_RECORD: usize = crate::core::MAX_RECORD;
+/// Maximum octets of the signed part of a record (from `v=` through the end of the `b` value).
+pub const MAX_SIGNED_PART: usize = crate::core::MAX_SIGNED;
+/// Maximum octets of one record line, including its `tst` fields.
+pub const MAX_RECORD_LINE: usize = crate::core::MAX_LINE;
+/// Maximum `tst` fields per record.
+pub const MAX_TIMESTAMPS: usize = crate::core::MAX_TOKENS;
+/// Maximum records per file.
+pub const MAX_RECORDS: usize = crate::core::MAX_RECORDS;
+/// Maximum octets of SDPP data per file (record lines, line ends and the binding's framing).
+pub const MAX_SDPP_DATA: usize = crate::core::MAX_FILE_DATA;
+/// Maximum octets of a decoded source URI (`u=`).
+pub const MAX_SOURCE_URI: usize = crate::core::MAX_SOURCE;
+/// Maximum distinct DNS owner names a verifier looks up per file.
+pub const MAX_LOOKUPS: usize = crate::core::MAX_LOOKUPS;
+/// Maximum octets of the publisher HTTPS key file.
+pub const MAX_HTTPS_KEY_FILE: usize = crate::core::MAX_HTTPS_BODY;
 
 pub const VERIFIED_DNSSEC: &str = "Verified (DNSSEC)";
 pub const VERIFIED_DNS_HTTPS: &str = "Verified (DNS + HTTPS)";
@@ -97,45 +126,65 @@ pub struct SignResult {
 pub struct OfflineResult {
     pub domain: Option<String>,
     pub selector: Option<String>,
+    /// The record's `a` value; `None` when the line could not be parsed.
+    pub algorithm: Option<String>,
     pub time: Option<u64>,
+    /// The digest matches and the ML-DSA signature verifies with the enclosed key.
     pub valid: bool,
     pub reason: String,
 }
 
-/// A validated RFC 3161 time ([`verify_timestamp`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TimestampProof {
-    /// The token's genTime in Unix seconds.
-    pub time: i64,
-    /// The TSA certificate subject (asn1crypto `human_friendly` form).
-    pub authority: String,
-}
-
 /// Options for the signing functions.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct SignOptions {
-    /// An absolute HTTP(S) URI stored as `u=`.
+    /// An absolute HTTP(S) URI of at most 2,048 octets, stored as `u=`.
     pub source: Option<String>,
     /// Signing time in Unix seconds (default: now).
     pub time: Option<u64>,
+    /// FIPS 204 deterministic signing (for test vectors); the default is hedged (randomized).
+    pub deterministic: bool,
     /// File name used to route text formats (`.html`, `.js`, `.css`, `.json`).
     pub filename: Option<String>,
     /// [`sign_file`] and [`sign_folder`]: embed when possible (default `true`).
     pub embed: bool,
     /// [`sign_detached`]: an existing sidecar whose lines are kept (co-signature).
     pub existing_sidecar: Option<Vec<u8>>,
+    /// [`sign_folder`]: receives each warning; `None` writes `warning: ...` lines to standard error.
+    pub warn: Option<WarnHook>,
 }
 
 impl Default for SignOptions {
     fn default() -> Self {
-        SignOptions { source: None, time: None, filename: None, embed: true, existing_sidecar: None }
+        SignOptions {
+            source: None,
+            time: None,
+            deterministic: false,
+            filename: None,
+            embed: true,
+            existing_sidecar: None,
+            warn: None,
+        }
+    }
+}
+
+impl std::fmt::Debug for SignOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SignOptions")
+            .field("source", &self.source)
+            .field("time", &self.time)
+            .field("deterministic", &self.deterministic)
+            .field("filename", &self.filename)
+            .field("embed", &self.embed)
+            .field("existing_sidecar", &self.existing_sidecar)
+            .field("warn", &self.warn.is_some())
+            .finish()
     }
 }
 
 /// TSA trust anchors for timestamp validation.
 #[derive(Debug, Clone)]
 pub enum TsaTrust {
-    /// [`PUBLIC_TSA_ROOTS_PEM`].
+    /// [`PUBLIC_TSA_ROOTS_PEM`] (the API's `public`).
     Public,
     /// A PEM bundle.
     Pem(Vec<u8>),
@@ -145,6 +194,7 @@ pub enum TsaTrust {
 
 type LookupHook = Box<dyn Fn(&str) -> Result<Answer>>;
 type FetchHook = Box<dyn Fn(&str, &str) -> Result<Vec<u8>>>;
+type WarnHook = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
 
 /// Options for [`verify`].
 pub struct VerifyOptions {
@@ -155,9 +205,12 @@ pub struct VerifyOptions {
     pub resolver: String,
     /// Validate `tst=` tokens against these roots; `None` skips timestamps (`not checked`).
     pub tsa_roots: Option<TsaTrust>,
-    /// Test hook replacing the DoH TXT lookup.
+    /// Local policy: the accepted algorithm names (`None` or empty accepts both). A refused record is
+    /// `Unable to verify` with a reason containing `policy`, and causes no lookup.
+    pub algorithms: Option<Vec<String>>,
+    /// Test hook replacing the DoH TXT lookup; receives the owner name without a trailing dot.
     pub lookup_txt: Option<LookupHook>,
-    /// Test hook replacing the publisher HTTPS key fetch.
+    /// Test hook replacing the publisher HTTPS key fetch; returns the body.
     pub fetch_https_key: Option<FetchHook>,
 }
 
@@ -168,6 +221,7 @@ impl Default for VerifyOptions {
             filename: None,
             resolver: "cloudflare".into(),
             tsa_roots: None,
+            algorithms: None,
             lookup_txt: None,
             fetch_https_key: None,
         }
@@ -181,6 +235,7 @@ impl std::fmt::Debug for VerifyOptions {
             .field("filename", &self.filename)
             .field("resolver", &self.resolver)
             .field("tsa_roots", &self.tsa_roots)
+            .field("algorithms", &self.algorithms)
             .field("lookup_txt", &self.lookup_txt.is_some())
             .field("fetch_https_key", &self.fetch_https_key.is_some())
             .finish()
@@ -195,17 +250,20 @@ pub enum RecordSelector {
     Last,
 }
 
-/// Options for [`timestamp_request`] and [`timestamp_attach`].
+/// Options for [`timestamp_request`] and [`timestamp_attach`] (use the same options for both).
 #[derive(Debug, Clone)]
 pub struct TimestampOptions {
     /// Default: the first record.
     pub record: RecordSelector,
+    /// Routes text formats; a name ending in `.sdpp` forces sidecar handling.
     pub filename: Option<String>,
+    /// Cover the record's last `tst` (a renewal) instead of its signature.
+    pub renew: bool,
 }
 
 impl Default for TimestampOptions {
     fn default() -> Self {
-        TimestampOptions { record: RecordSelector::Number(1), filename: None }
+        TimestampOptions { record: RecordSelector::Number(1), filename: None, renew: false }
     }
 }
 
@@ -217,99 +275,143 @@ fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-// --- 1. Keys -------------------------------------------------------------------
-
-/// A new random Ed25519 private key.
-pub fn generate_key() -> PrivateKey {
-    keys::generate_key()
+fn params(options: &SignOptions) -> SignParams<'_> {
+    SignParams { time: options.time.unwrap_or_else(now), source: options.source.as_deref(), deterministic: options.deterministic }
 }
 
-/// Loads a raw 32-byte seed, an unencrypted PKCS#8 PEM or an encrypted (PBES2) PKCS#8 PEM.
+fn joined(lines: &[Vec<u8>]) -> Vec<u8> {
+    lines.iter().flat_map(|l| l.iter().copied().chain(std::iter::once(b'\n'))).collect()
+}
+
+// --- 1. Keys -------------------------------------------------------------------
+
+/// A private key or a raw public key ([`key_algorithm`]).
+#[derive(Debug, Clone, Copy)]
+pub enum KeyRef<'a> {
+    Private(&'a PrivateKey),
+    Public(&'a [u8]),
+}
+
+impl<'a> From<&'a PrivateKey> for KeyRef<'a> {
+    fn from(key: &'a PrivateKey) -> Self {
+        KeyRef::Private(key)
+    }
+}
+
+impl<'a> From<&'a [u8]> for KeyRef<'a> {
+    fn from(key: &'a [u8]) -> Self {
+        KeyRef::Public(key)
+    }
+}
+
+impl<'a> From<&'a Vec<u8>> for KeyRef<'a> {
+    fn from(key: &'a Vec<u8>) -> Self {
+        KeyRef::Public(key)
+    }
+}
+
+/// A new random key from operating-system randomness; `algorithm` defaults to [`DEFAULT_ALGORITHM`].
+pub fn generate_key(algorithm: Option<&str>) -> Result<PrivateKey> {
+    keys::generate_key(algorithm)
+}
+
+/// Loads a PEM `PRIVATE KEY` (RFC 9881 PKCS#8, seed or both form) or `ENCRYPTED PRIVATE KEY` (PBES2).
 pub fn load_private_key(data: &[u8], passphrase: Option<&str>) -> Result<PrivateKey> {
     keys::load_private_key(data, passphrase)
 }
 
-/// PKCS#8 PEM; encrypted with PBES2 / PBKDF2-HMAC-SHA256 (600,000 iterations) / AES-256-CBC if a passphrase is given.
+/// Seed-only PKCS#8 PEM; encrypted with PBES2 / PBKDF2-HMAC-SHA256 (600,000 iterations) / AES-256-CBC if a
+/// passphrase is given.
 pub fn export_private_key(key: &PrivateKey, passphrase: Option<&str>) -> Result<String> {
     keys::export_private_key(key, passphrase)
 }
 
-/// The raw 32-byte Ed25519 public key.
-pub fn public_key(key: &PrivateKey) -> [u8; 32] {
-    key.public_key()
-}
-
-/// `<selector>._sdpp.<domain>`, validated like `core.owner`.
-pub fn dns_name(domain: &str, selector: &str) -> Result<String> {
-    crate::core::owner(domain, selector)
-}
-
-fn key_bytes(public: &[u8]) -> Result<&[u8]> {
-    if public.len() != 32 {
-        return invalid("Expected a 32-byte Ed25519 public key");
+/// `mldsa65` or `mldsa87`; a public key's algorithm follows from its length.
+pub fn key_algorithm<'a>(key: impl Into<KeyRef<'a>>) -> Result<&'static str> {
+    match key.into() {
+        KeyRef::Private(k) => Ok(k.algorithm()),
+        KeyRef::Public(p) => Ok(keys::public_algorithm(p)?.name()),
     }
-    Ok(public)
 }
 
-/// `v=SDPP1; k=ed25519; p=<Base64>`.
+/// The raw ML-DSA public key (1952 or 2592 octets).
+pub fn public_key(key: &PrivateKey) -> Vec<u8> {
+    key.public_key().to_vec()
+}
+
+/// `Base64(SHA-512(publicKey))`, the `ph` value of the key record (88 characters).
+pub fn key_fingerprint(public: &[u8]) -> Result<String> {
+    keys::public_algorithm(public)?;
+    Ok(b64(&Sha512::digest(public)))
+}
+
+/// `<selector>._sdpp.<domain>`, validated like record parsing.
+pub fn dns_name(domain: &str, selector: &str) -> Result<String> {
+    owner(domain, selector)
+}
+
+/// The key record `v=SDPP1; a=<algorithm>; ph=<key_fingerprint>`.
 pub fn dns_txt_record(public: &[u8]) -> Result<String> {
-    Ok(format!("{}{}", crate::core::KEY_PREFIX, crate::core::b64(key_bytes(public)?)))
+    let algorithm = keys::public_algorithm(public)?;
+    Ok(format!("v=SDPP1; a={}; ph={}", algorithm.name(), key_fingerprint(public)?))
 }
 
-/// `v=SDPP1; k=ed25519; p=` (full revocation of a selector).
-pub fn revocation_txt_record() -> String {
-    crate::core::KEY_PREFIX.to_string()
+/// The revocation record `v=SDPP1; a=<algorithm>; ph=`; `algorithm` defaults to [`DEFAULT_ALGORITHM`].
+pub fn revocation_txt_record(algorithm: Option<&str>) -> Result<String> {
+    let algorithm = keys::algorithm_named(algorithm.unwrap_or(DEFAULT_ALGORITHM))?;
+    Ok(format!("v=SDPP1; a={}; ph=", algorithm.name()))
+}
+
+fn well_known(domain: &str, selector: &str, extension: &str) -> Result<String> {
+    owner(domain, selector)?;
+    Ok(format!("https://{domain}/.well-known/sdpp/{selector}{extension}"))
 }
 
 /// `https://<domain>/.well-known/sdpp/<selector>.txt`.
 pub fn https_key_url(domain: &str, selector: &str) -> Result<String> {
-    crate::core::owner(domain, selector)?;
-    Ok(format!("https://{domain}/.well-known/sdpp/{selector}.txt"))
+    well_known(domain, selector, ".txt")
 }
 
-/// The body to serve at [`https_key_url`]: Base64 key + LF.
+/// The body to serve at [`https_key_url`]: [`dns_txt_record`] + LF (byte-identical to the DNS line).
 pub fn https_key_file(public: &[u8]) -> Result<String> {
-    Ok(format!("{}\n", crate::core::b64(key_bytes(public)?)))
+    Ok(format!("{}\n", dns_txt_record(public)?))
+}
+
+/// `https://<domain>/.well-known/sdpp/<selector>.pub`.
+pub fn public_key_url(domain: &str, selector: &str) -> Result<String> {
+    well_known(domain, selector, ".pub")
+}
+
+/// The optional discovery file at [`public_key_url`]: `Base64(publicKey)` + LF. Verifiers never use it.
+pub fn public_key_file(public: &[u8]) -> Result<String> {
+    keys::public_algorithm(public)?;
+    Ok(format!("{}\n", b64(public)))
 }
 
 // --- 2. Signing ----------------------------------------------------------------
 
-/// A detached sidecar (record + LF); `existing_sidecar` lines are kept and the new record appended.
+/// A detached sidecar (record + LF) over SHA-512 of `content`; `existing_sidecar` lines are kept and the new record
+/// appended. An error if the result would exceed 16 records or 1,048,576 octets.
 pub fn sign_detached(content: &[u8], domain: &str, selector: &str, key: &PrivateKey, options: &SignOptions) -> Result<Vec<u8>> {
     let lines = match &options.existing_sidecar {
-        Some(s) => crate::core::split_sidecar(s)?,
+        Some(s) => split_sidecar(s)?,
         None => vec![],
     };
-    let line = crate::core::sign_line(
-        &Sha256::digest(content),
-        &key.0,
-        domain,
-        selector,
-        options.time.unwrap_or_else(now),
-        options.source.as_deref(),
-        "detached",
-    )?;
-    let mut sidecar: Vec<u8> = lines.iter().flat_map(|l| l.iter().copied().chain([b'\n'])).collect();
+    let line = sign_line(&Sha512::digest(content), key, domain, selector, params(options), "detached")?;
+    let mut sidecar = joined(&lines);
     sidecar.extend_from_slice(line.as_bytes());
     sidecar.push(b'\n');
-    crate::core::split_sidecar(&sidecar)?;
+    split_sidecar(&sidecar)?;
     Ok(sidecar)
 }
 
-/// The file with the record embedded (appended to any existing embedded payload).
+/// The file with a new record embedded (appended to any existing embedded payload); the input is never modified.
 pub fn sign_embedded(data: &[u8], domain: &str, selector: &str, key: &PrivateKey, options: &SignOptions) -> Result<Vec<u8>> {
-    embed::sign_embedded(
-        data,
-        &key.0,
-        domain,
-        selector,
-        options.time.unwrap_or_else(now),
-        options.source.as_deref(),
-        options.filename.as_deref(),
-    )
+    embed::sign_embedded(data, key, domain, selector, params(options), options.filename.as_deref())
 }
 
-/// Embeds when possible (default), otherwise produces a detached sidecar.
+/// Embeds when possible (default); otherwise (unsupported format, outside a profile, payload does not fit) produces
+/// a detached sidecar.
 pub fn sign_file(data: &[u8], domain: &str, selector: &str, key: &PrivateKey, options: &SignOptions) -> Result<SignResult> {
     let options = SignOptions { time: Some(options.time.unwrap_or_else(now)), existing_sidecar: None, ..options.clone() };
     if options.embed {
@@ -320,7 +422,7 @@ pub fn sign_file(data: &[u8], domain: &str, selector: &str, key: &PrivateKey, op
                     format: detect_format(data, options.filename.as_deref()),
                     file: signed,
                     sidecar: None,
-                })
+                });
             }
             Err(e) if e.is_format() => {}
             Err(e) => return Err(e),
@@ -330,9 +432,23 @@ pub fn sign_file(data: &[u8], domain: &str, selector: &str, key: &PrivateKey, op
     Ok(SignResult { mode: SignMode::Detached, format: None, file: data.to_vec(), sidecar: Some(sidecar) })
 }
 
-/// Signs every file in a folder that lacks a current signature (same as `sdpp sign-folder`); returns written paths.
-pub fn sign_folder(folder: impl AsRef<Path>, domain: &str, selector: &str, key: &PrivateKey, embed: bool) -> Result<Vec<PathBuf>> {
-    folder::sign_folder(folder.as_ref(), &key.0, domain, selector, embed)
+/// Signs every file in a folder that lacks a current record for `domain`/`selector` (like `sdpp sign-folder`) and
+/// returns the written paths (signed files and sidecars). Uses `source`, `time`, `deterministic`, `embed` and `warn`
+/// from `options`.
+///
+/// Recursive, in path order (case-insensitive on Windows), skipping names that start with `.` and `.sdpp` files. A
+/// file whose embedded signature already holds this signer is skipped. With `embed`, a supported file whose block is
+/// usable gets the record embedded unless its sidecar holds another signer's current record (embedding would change
+/// the file and invalidate it); a sidecar left with only this signer's or stale records is then deleted. Otherwise
+/// the record is appended to `<file>.sdpp` unless that already holds this signer. Stale record sets are replaced as a
+/// whole. With `embed`, a warning says why a supported file got a sidecar, only when one is written.
+pub fn sign_folder(folder: impl AsRef<Path>, domain: &str, selector: &str, key: &PrivateKey, options: &SignOptions) -> Result<Vec<PathBuf>> {
+    let stderr = |message: &str| eprintln!("warning: {message}");
+    let warn: &dyn Fn(&str) = match &options.warn {
+        Some(hook) => hook.as_ref(),
+        None => &stderr,
+    };
+    folder::sign_folder(folder.as_ref(), key, domain, selector, params(options), options.embed, warn)
 }
 
 // --- 3. Inspecting -------------------------------------------------------------
@@ -355,56 +471,72 @@ pub fn strip_embedded(data: &[u8], filename: Option<&str>) -> Result<Vec<u8>> {
     }
 }
 
-/// Parses one record line with the strict SDPP grammar.
+/// Parses one record line with the strict SDPP grammar and limits.
 pub fn parse_record(line: &str) -> Result<Record> {
     crate::core::parse(line)
 }
 
 /// The record lines of a detached sidecar (strict framing).
 pub fn parse_sidecar(data: &[u8]) -> Result<Vec<String>> {
-    Ok(crate::core::split_sidecar(data)?.into_iter().map(|l| String::from_utf8(l).expect("printable ASCII")).collect())
+    Ok(split_sidecar(data)?.into_iter().map(|l| String::from_utf8(l).expect("printable ASCII")).collect())
 }
 
 // --- 4. Verifying --------------------------------------------------------------
 
-/// (binding, C, payload) as `sdpp verify` selects them.
+/// (binding, C, payload) as `sdpp verify` selects them: a sidecar is `detached`; otherwise a supported format is its
+/// binding identifier, also without an embedded payload (then `C` is the whole file); any other file is `detached`
+/// without a payload.
 fn signed_target(data: &[u8], sidecar: Option<&[u8]>, filename: Option<&str>) -> Result<(String, Vec<u8>, Option<Vec<u8>>)> {
     if let Some(s) = sidecar {
         return Ok(("detached".into(), data.to_vec(), Some(s.to_vec())));
     }
     match embed::extract(data, filename)? {
-        Some(found) if found.payload.is_some() => Ok((found.format, found.content, found.payload)),
-        _ => Ok(("detached".into(), data.to_vec(), None)),
+        Some(found) => Ok((found.format, found.content, found.payload)),
+        None => Ok(("detached".into(), data.to_vec(), None)),
     }
 }
 
-/// Checks digests and strict Ed25519 signatures without network access (no domain authorization).
+/// Checks digests and ML-DSA signatures with the enclosed keys, without network access. Says nothing about domain
+/// authorization; an unsigned file yields an empty list.
 pub fn verify_offline(data: &[u8], sidecar: Option<&[u8]>, filename: Option<&str>) -> Result<Vec<OfflineResult>> {
     let (binding, content, payload) = signed_target(data, sidecar, filename)?;
     let Some(payload) = payload else { return Ok(vec![]) };
-    let digest = Sha256::digest(&content);
+    let digest = Sha512::digest(&content);
     let mut results = vec![];
-    for line in crate::core::split_sidecar(&payload)? {
-        let record = match crate::core::parse(std::str::from_utf8(&line).unwrap_or("")) {
-            Ok(r) => r,
+    for line in split_sidecar(&payload)? {
+        let parsed = match crate::core::parse_any(std::str::from_utf8(&line).unwrap_or("")) {
+            Ok(p) => p,
             Err(e) => {
-                results.push(OfflineResult { domain: None, selector: None, time: None, valid: false, reason: e.to_string() });
+                results.push(OfflineResult {
+                    domain: None,
+                    selector: None,
+                    algorithm: None,
+                    time: None,
+                    valid: false,
+                    reason: e.to_string(),
+                });
                 continue;
             }
         };
-        let result = |valid: bool, reason: &str| OfflineResult {
+        let record = &parsed.record;
+        let result = |valid: bool, reason: String| OfflineResult {
             domain: Some(record.domain.clone()),
             selector: Some(record.selector.clone()),
+            algorithm: Some(record.algorithm.clone()),
             time: Some(record.time),
             valid,
-            reason: reason.into(),
+            reason,
+        };
+        let Some(algorithm) = parsed.known else {
+            results.push(result(false, format!("Unsupported signature algorithm '{}'", record.algorithm)));
+            continue;
         };
         if record.digest != digest.as_slice() {
-            results.push(result(false, "Content digest mismatch"));
-        } else if !crate::core::strict_verify(&record.public_key, &record.signature, &crate::core::message(&record.unsigned, &binding)?) {
-            results.push(result(false, "Signature does not match the enclosed key"));
+            results.push(result(false, "Content digest mismatch".into()));
+        } else if !crate::core::verify_signature(algorithm, record, &binding)? {
+            results.push(result(false, "Signature does not match the enclosed key".into()));
         } else {
-            results.push(result(true, "Signature verifies with the enclosed key"));
+            results.push(result(true, format!("Signature verifies with the enclosed {} key", record.algorithm)));
         }
     }
     Ok(results)
@@ -427,12 +559,20 @@ fn check_resolver(name: &str) -> Result<&str> {
     Ok(name)
 }
 
-/// The full SDPP verification procedure, like `sdpp verify`.
+/// The accepted algorithms of a local policy; `None` accepts every implemented algorithm.
+fn check_policy(names: Option<&[String]>) -> Result<Option<Vec<Algorithm>>> {
+    let Some(names) = names.filter(|n| !n.is_empty()) else { return Ok(None) };
+    names.iter().map(|n| keys::algorithm_named(n)).collect::<Result<Vec<_>>>().map(Some)
+}
+
+/// The full SDPP verification procedure, like `sdpp verify`. An error only for invalid options (unknown resolver
+/// or algorithm, unusable TSA roots); verification failures are statuses.
 pub fn verify(data: &[u8], options: &VerifyOptions) -> Result<Report> {
     let resolver = check_resolver(&options.resolver)?.to_string();
+    let policy = check_policy(options.algorithms.as_deref())?;
     let tsa = options.tsa_roots.as_ref().map(roots).transpose()?;
-    let validate = |token: &[u8], signature: &[u8]| -> Result<(i64, String)> {
-        timestamps::validate(tsa.as_ref().expect("roots"), token, signature)
+    let validate = |token: &[u8], target: &[u8]| -> Result<TimestampProof> {
+        timestamps::validate(tsa.as_ref().expect("roots"), token, target)
     };
     let mut resolve = |name: &str| match &options.lookup_txt {
         Some(hook) => hook(name),
@@ -440,21 +580,23 @@ pub fn verify(data: &[u8], options: &VerifyOptions) -> Result<Report> {
     };
     let mut confirm = |domain: &str, selector: &str| match &options.fetch_https_key {
         Some(hook) => hook(domain, selector),
-        None => doh::publisher_key(domain, selector),
+        None => doh::fetch_https_key(domain, selector),
     };
     match signed_target(data, options.sidecar.as_deref(), options.filename.as_deref()) {
         Ok((binding, content, payload)) => Ok(crate::core::verify_records(
-            &Sha256::digest(&content),
+            &Sha512::digest(&content),
             payload.as_deref(),
+            &binding,
+            policy.as_deref(),
+            tsa.as_ref().map(|_| &validate as crate::core::Validator),
             &mut resolve,
             &mut confirm,
-            tsa.as_ref().map(|_| &validate as crate::core::Validator),
-            &binding,
         )),
         Err(e) if e.is_format() => {
             let status = if matches!(e, Error::UnsupportedProfile(_)) { Status::UnableToVerify } else { Status::Invalid };
+            let format = if options.sidecar.is_some() { None } else { detect_format(data, options.filename.as_deref()) };
             Ok(Report {
-                binding: "detached".into(),
+                binding: format.unwrap_or_else(|| "detached".into()),
                 records: vec![RecordResult::bare(status, e.message())],
                 key_lookups: 0,
                 https_lookups: 0,
@@ -464,25 +606,28 @@ pub fn verify(data: &[u8], options: &VerifyOptions) -> Result<Report> {
     }
 }
 
-/// DNS-over-HTTPS TXT lookup at [`dns_name`] with DNSSEC state.
+/// DNS-over-HTTPS (RFC 8484, DO bit) TXT lookup at [`dns_name`] with DNSSEC state.
 pub fn lookup_key(domain: &str, selector: &str, resolver: &str) -> Result<Answer> {
-    let name = crate::core::owner(domain, selector)?;
+    let name = owner(domain, selector)?;
     doh::lookup(&name, check_resolver(resolver)?)
 }
 
-/// The 32-byte key served at [`https_key_url`] (no redirects, size-bounded).
+/// GETs [`https_key_url`] and returns the body: HTTPS only, at most 256 octets, HTTP 200 and `text/plain`,
+/// following at most one redirect allowed by [`redirect_allowed`].
 pub fn fetch_https_key(domain: &str, selector: &str) -> Result<Vec<u8>> {
-    doh::publisher_key(domain, selector)
+    doh::fetch_https_key(domain, selector)
 }
 
-/// True when every record (at least one) is `Verified (DNSSEC)` or `Verified (DNS + HTTPS)`.
+/// True only for status 301, 302, 307 or 308 to `https://<alternate>/.well-known/sdpp/<selector>.txt`, where the
+/// alternate is `www.<domain>` or `<domain>` without its leading `www.` label (at least two labels remaining), on
+/// the default port, without userinfo, query or fragment. A relative `location` is resolved against the request URL.
+pub fn redirect_allowed(domain: &str, selector: &str, status: u16, location: &str) -> bool {
+    doh::redirect_allowed(domain, selector, status, location)
+}
+
+/// True when the report has at least one record and every record is `Verified (DNSSEC)` or `Verified (DNS + HTTPS)`.
 pub fn is_verified(report: &Report) -> bool {
     !report.records.is_empty() && report.records.iter().all(|r| r.status.is_verified())
-}
-
-/// SDPP's strict Ed25519 check (canonical, non-small-order A and R; S < L) of a raw message.
-pub fn strict_verify(public: &[u8], signature: &[u8], message: &[u8]) -> bool {
-    crate::core::strict_verify(public, signature, message)
 }
 
 // --- 5. RFC 3161 timestamps ----------------------------------------------------
@@ -490,8 +635,9 @@ pub fn strict_verify(public: &[u8], signature: &[u8], message: &[u8]) -> bool {
 struct TimestampTarget {
     lines: Vec<Vec<u8>>,
     index: usize,
-    record: Record,
     embedded: Option<Extracted>,
+    /// The decoded signature, or with `renew` the record's last decoded `tst`.
+    covered: Vec<u8>,
 }
 
 fn select_record(selector: RecordSelector, count: usize) -> Result<usize> {
@@ -508,34 +654,52 @@ fn timestamp_target(target: &[u8], options: &TimestampOptions) -> Result<Timesta
     let (lines, binding, embedded) = if !sidecar_name && embed::detect(target, filename).is_some() {
         match embed::extract(target, filename)? {
             Some(found) if found.payload.is_some() => {
-                let lines = crate::core::split_sidecar(found.payload.as_deref().expect("payload"))?;
+                let lines = split_sidecar(found.payload.as_deref().expect("payload"))?;
                 (lines, found.format.clone(), Some(found))
             }
             _ => return invalid("No embedded SDPP signature found"),
         }
     } else {
-        (crate::core::split_sidecar(target)?, "detached".to_string(), None)
+        (split_sidecar(target)?, "detached".to_string(), None)
     };
     let index = select_record(options.record, lines.len())?;
-    let record = crate::core::parse(std::str::from_utf8(&lines[index]).unwrap_or(""))?;
+    let parsed = crate::core::parse_any(std::str::from_utf8(&lines[index]).unwrap_or(""))?;
+    let record = parsed.record;
+    let Some(algorithm) = parsed.known else {
+        return Err(Error::Unsupported(format!("Unsupported signature algorithm '{}'", record.algorithm)));
+    };
     if let Some(found) = &embedded {
-        if record.digest != Sha256::digest(&found.content).as_slice() {
+        if record.digest != Sha512::digest(&found.content).as_slice() {
             return invalid("Selected record digest does not match embedded file content");
         }
     }
-    if !crate::core::strict_verify(&record.public_key, &record.signature, &crate::core::message(&record.unsigned, &binding)?) {
+    if !crate::core::verify_signature(algorithm, &record, &binding)? {
         return invalid("Selected record has an invalid signature");
     }
-    Ok(TimestampTarget { lines, index, record, embedded })
+    if record.timestamp_tokens.len() >= MAX_TIMESTAMPS {
+        return invalid("Selected record already has four timestamps");
+    }
+    let covered = if options.renew {
+        let Some(last) = record.timestamp_tokens.last() else {
+            return invalid("Selected record has no timestamp to renew");
+        };
+        crate::core::decode64(last, None)
+            .map_err(|_| Error::InvalidArgument("Selected record's last timestamp is not canonical Base64".into()))?
+    } else {
+        record.signature
+    };
+    Ok(TimestampTarget { lines, index, embedded, covered })
 }
 
-/// A DER RFC 3161 TimeStampReq over the selected record's 64 signature bytes.
+/// A DER RFC 3161 TimeStampReq (v1, SHA-512 imprint, 128-bit random nonce, certReq true) for the selected record of
+/// a sidecar or embedded-signature file, after checking its digest and signature. The imprint covers the decoded
+/// signature, or with `renew` the record's last decoded `tst`. An error if the record already has four `tst` fields.
 pub fn timestamp_request(target: &[u8], options: &TimestampOptions) -> Result<Vec<u8>> {
-    let t = timestamp_target(target, options)?;
-    timestamps::request(&t.record.signature)
+    timestamps::request(&timestamp_target(target, options)?.covered)
 }
 
-/// POSTs a TimeStampReq to a TSA and returns its TimeStampResp bytes (default timeout 30 s).
+/// POSTs a TimeStampReq to an HTTP(S) TSA URL (no redirects; default timeout 30 s) and returns the TimeStampResp
+/// bytes (at most 131,072 octets). The only signing-side function that uses the network; it sends only the request.
 pub fn fetch_timestamp(url: &str, request: &[u8], timeout: Option<Duration>) -> Result<Vec<u8>> {
     if !url.starts_with("https://") && !url.starts_with("http://") {
         return invalid("Expected an HTTP(S) TSA URL");
@@ -555,40 +719,44 @@ pub fn fetch_timestamp(url: &str, request: &[u8], timeout: Option<Duration>) -> 
         return Err(Error::Evidence(format!("TSA returned HTTP {}", response.status())));
     }
     let mut body = vec![];
-    std::io::Read::read_to_end(&mut std::io::Read::take(response.into_reader(), MAX_RECORD as u64 + 1), &mut body)
+    std::io::Read::read_to_end(&mut std::io::Read::take(response.into_reader(), MAX_RECORD_LINE as u64 + 1), &mut body)
         .map_err(|e| Error::Network(e.to_string()))?;
-    if body.len() > MAX_RECORD {
-        return Err(Error::Evidence("TSA response exceeds 32768 bytes".into()));
+    if body.len() > MAX_RECORD_LINE {
+        return Err(Error::Evidence("TSA response exceeds 131072 bytes".into()));
     }
     Ok(body)
 }
 
-/// Validates a TSA response and appends `; tst=<token>` to the selected record (sidecar or embedded file).
-pub fn timestamp_attach(target: &[u8], request: &[u8], response: &[u8], tsa_roots: &TsaTrust, options: &TimestampOptions) -> Result<Vec<u8>> {
-    let TimestampTarget { mut lines, index, record, embedded } = timestamp_target(target, options)?;
-    let token = timestamps::response_token(response, request, &record.signature)?;
-    timestamps::validate(&roots(tsa_roots)?, &token, &record.signature)?;
+/// Checks a TSA response against the request (status, nonce, imprint, policy), validates the token against
+/// `tsa_roots`, appends `; tst=<token>` to the selected record and returns the new sidecar or embedded-signature
+/// file. Use the same options as for [`timestamp_request`]. On any error (including a broken limit or a payload
+/// that no longer fits the container) nothing is returned.
+pub fn timestamp_attach(
+    target: &[u8],
+    request: &[u8],
+    response: &[u8],
+    tsa_roots: &TsaTrust,
+    options: &TimestampOptions,
+) -> Result<Vec<u8>> {
+    let TimestampTarget { mut lines, index, embedded, covered } = timestamp_target(target, options)?;
+    let token = timestamps::response_token(response, request, &covered)?;
+    timestamps::validate(&roots(tsa_roots)?, &token, &covered)?;
     lines[index].extend_from_slice(b"; tst=");
-    lines[index].extend_from_slice(crate::core::b64(&token).as_bytes());
-    if lines[index].len() > MAX_RECORD {
-        return invalid("Timestamp would exceed the 32768-byte record limit");
+    lines[index].extend_from_slice(b64(&token).as_bytes());
+    if lines[index].len() > MAX_RECORD_LINE {
+        return Err(Error::Format("Timestamp would exceed the 131072-octet record line limit".into()));
     }
     crate::core::parse(std::str::from_utf8(&lines[index]).unwrap_or(""))?;
-    let mut payload = lines.join(&b'\n');
-    payload.push(b'\n');
+    let payload = joined(&lines);
+    split_sidecar(&payload)?;
     let Some(found) = embedded else { return Ok(payload) };
-    let filename = options.filename.as_deref();
-    let data = embed::insert(target, filename, &found.content, &payload)?;
-    match embed::extract(&data, filename)? {
-        Some(c) if c.content == found.content && c.payload.as_deref() == Some(&payload[..]) => Ok(data),
-        _ => invalid("Timestamped embedded signature did not round-trip"),
-    }
+    embed::rewrite(target, options.filename.as_deref(), &found, &payload)
 }
 
-/// Validates one RFC 3161 token for one 64-byte SDPP signature against TSA roots.
-pub fn verify_timestamp(token: &[u8], signature: &[u8], tsa_roots: &TsaTrust) -> Result<TimestampProof> {
-    let (time, authority) = timestamps::validate(&roots(tsa_roots)?, token, signature)?;
-    Ok(TimestampProof { time, authority })
+/// Validates one RFC 3161 token whose imprint must be SHA-512 of `target` (the decoded signature for a direct token,
+/// the decoded preceding token for a renewal) against TSA roots.
+pub fn verify_timestamp(token: &[u8], target: &[u8], tsa_roots: &TsaTrust) -> Result<TimestampProof> {
+    timestamps::validate(&roots(tsa_roots)?, token, target)
 }
 
 /// Parses a PEM bundle of TSA root certificates (error if empty).
