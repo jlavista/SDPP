@@ -8,6 +8,8 @@ __pycache__/
 .venv/
 *.egg-info/
 *.pem
+!/libraries/java/src/main/resources/net/sdpp/public-tsa-roots.pem
+!/libraries/rust/src/public_tsa_roots.pem
 *.key
 .env
 build/

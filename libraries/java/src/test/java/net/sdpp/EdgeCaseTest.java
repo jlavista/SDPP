@@ -14,6 +14,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.Security;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
@@ -263,6 +264,127 @@ class EdgeCaseTest {
         assertEquals(DOMAIN, Sdpp.parseRecord(lines.get(0)).domain());
         assertThrows(IllegalArgumentException.class,
                 () -> Sdpp.signFolder(dir.resolve("a.txt"), DOMAIN, SELECTOR, KEY));
+    }
+
+    private static SignOptions folderOptions(boolean embed, List<String> warnings) {
+        return SignOptions.builder().time(T).embed(embed).warn(warnings::add).build();
+    }
+
+    /** T1 and T2: another signer's current record in the sidecar is co-signed there, once and silently thereafter. */
+    @Test
+    void signFolderCoSignsASidecarThatHoldsAnotherSignersRecord() throws IOException {
+        Path dir = Fixtures.work("sign-folder-cosigner");
+        byte[] png = Fixtures.unsigned("png");
+        Path file = dir.resolve("a.png");
+        Path sidecar = dir.resolve("a.png.sdpp");
+        Files.write(file, png);
+        byte[] others = Sdpp.signDetached(png, "other.example", "k", KEY, AT_T);
+        Files.write(sidecar, others);
+
+        List<String> warnings = new ArrayList<>();
+        assertEquals(List.of(sidecar), Sdpp.signFolder(dir, DOMAIN, SELECTOR, KEY, folderOptions(true, warnings)));
+        assertArrayEquals(png, Files.readAllBytes(file), "embedding would have invalidated the other signer");
+        List<String> lines = Sdpp.parseSidecar(Files.readAllBytes(sidecar));
+        assertEquals(2, lines.size());
+        assertEquals(ascii(others), lines.get(0) + "\n");
+        Record ours = Sdpp.parseRecord(lines.get(1));
+        assertEquals(List.of(DOMAIN, SELECTOR), List.of(ours.domain(), ours.selector()));
+        assertEquals(List.of(file + ": a.png.sdpp holds other signers' signatures, which embedding would invalidate "
+                + "by changing the file; signing in a.png.sdpp instead"), warnings);
+        Fixtures.Net net = secure(Map.of(DNS_OWNER, DNS_TXT, "k._sdpp.other.example", DNS_TXT));
+        assertEquals(List.of(Sdpp.VERIFIED_DNSSEC, Sdpp.VERIFIED_DNSSEC), statuses(Sdpp.verify(png,
+                net.options(VerifyOptions.builder().sidecar(Files.readAllBytes(sidecar))))));
+
+        warnings.clear();
+        byte[] before = Files.readAllBytes(sidecar);
+        assertEquals(List.of(), Sdpp.signFolder(dir, DOMAIN, SELECTOR, KEY, folderOptions(true, warnings)));
+        assertEquals(List.of(), warnings, "a second run is silent");
+        assertArrayEquals(png, Files.readAllBytes(file));
+        assertArrayEquals(before, Files.readAllBytes(sidecar));
+    }
+
+    /** T3: without embedding, a file whose embedded block holds this signer's current record gets no sidecar. */
+    @Test
+    void signFolderSkipsAFileAlreadySignedInPlace() throws IOException {
+        Path dir = Fixtures.work("sign-folder-detached-skip");
+        byte[] png = Sdpp.signEmbedded(Fixtures.unsigned("png"), DOMAIN, SELECTOR, KEY, AT_T);
+        Files.write(dir.resolve("a.png"), png);
+        List<String> warnings = new ArrayList<>();
+        assertEquals(List.of(), Sdpp.signFolder(dir, DOMAIN, SELECTOR, KEY, folderOptions(false, warnings)));
+        assertFalse(Files.exists(dir.resolve("a.png.sdpp")));
+        assertArrayEquals(png, Files.readAllBytes(dir.resolve("a.png")));
+        assertEquals(List.of(), warnings);
+    }
+
+    /** T4: a sidecar holding only this signer's current record is replaced by an embedded signature. */
+    @Test
+    void signFolderMovesThisSignersSidecarRecordIntoTheFile() throws IOException {
+        Path dir = Fixtures.work("sign-folder-move");
+        byte[] png = Fixtures.unsigned("png");
+        Path file = dir.resolve("a.png");
+        Path sidecar = dir.resolve("a.png.sdpp");
+        Files.write(file, png);
+        Files.write(sidecar, Sdpp.signDetached(png, DOMAIN, SELECTOR, KEY, AT_T));
+        List<String> warnings = new ArrayList<>();
+        assertEquals(List.of(file), Sdpp.signFolder(dir, DOMAIN, SELECTOR, KEY, folderOptions(true, warnings)));
+        assertFalse(Files.exists(sidecar));
+        assertEquals(List.of(), warnings);
+        byte[] signed = Files.readAllBytes(file);
+        assertArrayEquals(png, Sdpp.stripEmbedded(signed, "a.png"));
+        assertEquals(List.of(Sdpp.VERIFIED_DNSSEC), statuses(Fixtures.verifySecure(signed,
+                VerifyOptions.builder().filename("a.png"))));
+    }
+
+    /** A malformed block cannot be embedded into: the record goes to the sidecar, with one warning when embedding. */
+    @Test
+    void signFolderSignsAMalformedBlockInASidecar() throws IOException {
+        byte[] jpeg = null;
+        for (JsonNode c : Fixtures.embedded().get("cases")) {
+            if (c.get("id").asText().equals("jpeg-segment-gap")) {
+                jpeg = Fixtures.b64(c.get("signed_base64").asText());
+            }
+        }
+        byte[] malformed = jpeg;
+        String reason = assertThrows(SdppFormatException.class, () -> Sdpp.extractEmbedded(malformed, "a.jpg"))
+                .getMessage();
+        for (boolean embed : new boolean[]{true, false}) {
+            Path dir = Fixtures.work("sign-folder-malformed-" + embed);
+            Path file = dir.resolve("a.jpg");
+            Files.write(file, malformed);
+            List<String> warnings = new ArrayList<>();
+            assertEquals(List.of(dir.resolve("a.jpg.sdpp")),
+                    Sdpp.signFolder(dir, DOMAIN, SELECTOR, KEY, folderOptions(embed, warnings)));
+            assertEquals(embed ? List.of(file + ": " + reason + "; signing in a.jpg.sdpp instead") : List.of(),
+                    warnings);
+            assertArrayEquals(malformed, Files.readAllBytes(file));
+            assertEquals(List.of(Sdpp.VERIFIED_DNSSEC), statuses(Fixtures.verifySecure(malformed,
+                    VerifyOptions.builder().sidecar(Files.readAllBytes(dir.resolve("a.jpg.sdpp"))))));
+            warnings.clear();
+            assertEquals(List.of(), Sdpp.signFolder(dir, DOMAIN, SELECTOR, KEY, folderOptions(embed, warnings)));
+            assertEquals(List.of(), warnings, "a second run is silent");
+        }
+    }
+
+    /** {@code Report.binding} is the detected format for file-level failures, and {@code detached} otherwise. */
+    @Test
+    void fileLevelFailuresReportTheDetectedFormat() {
+        byte[] outside = Sdpp.signEmbedded(Fixtures.unsigned("pdf"), DOMAIN, SELECTOR, KEY, AT_T);
+        System.arraycopy(ascii("/Encrypt"), 0, outside, 200, 8);
+        Report report = Sdpp.verify(outside, offlineHooks(VerifyOptions.builder()).build());
+        assertEquals(List.of(Sdpp.UNABLE_TO_VERIFY), statuses(report));
+        assertEquals("Signed PDF content is outside the supported profile: Encrypted PDFs are not supported",
+                report.records().get(0).reason());
+        assertNull(report.records().get(0).algorithm());
+        assertEquals("pdf", report.binding());
+        assertThrows(SdppProfileException.class, () -> Sdpp.verifyOffline(outside));
+
+        Report sidecar = Sdpp.verify(outside, offlineHooks(VerifyOptions.builder().sidecar(SIDECAR)).build());
+        assertEquals(List.of(Sdpp.INVALID), statuses(sidecar));
+        assertEquals("detached", sidecar.binding());
+        Report malformed = Sdpp.verify(outside, offlineHooks(VerifyOptions.builder().sidecar(ascii(RECORD))).build());
+        assertEquals(List.of(Sdpp.INVALID), statuses(malformed));
+        assertEquals("detached", malformed.binding());
+        assertEquals("detached", Sdpp.verify(CONTENT, offlineHooks(VerifyOptions.builder()).build()).binding());
     }
 
     // ---- source URIs and domain names ----

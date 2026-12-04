@@ -447,6 +447,7 @@ class ConformanceTest {
         Report report = Sdpp.verify(signed, net.options(VerifyOptions.builder().filename(filename)));
         if (c.has("expect")) {
             assertStatuses(List.of(c.get("expect").asText()), report, null);
+            assertEquals(binding, report.binding(), "a file-level failure keeps the detected format");
             assertEquals(0, net.keyCalls);
             assertThrows(SdppFormatException.class, () -> Sdpp.extractEmbedded(signed, filename));
             assertThrows(SdppFormatException.class,

@@ -1702,12 +1702,23 @@ final class Embed {
         if (found == null) {
             throw unsupported("Embedding supports " + SUPPORTED_TEXT + " files");
         }
-        Binding binding = detect(data, filename);
         byte[] line = Core.signLine(Core.sha512(found.content()), key, domain, selector, timestamp, source,
                 found.binding(), deterministic);
         byte[] payload = Bytes.concat(found.payload() == null ? new byte[0] : found.payload(), line, new byte[] {'\n'});
+        return rewrite(data, filename, found, payload);
+    }
+
+    /** The file with its SDPP block replaced by {@code payload} (record lines), checked to round-trip exactly. */
+    static byte[] rewrite(byte[] data, String filename, Found found, byte[] payload) {
         Core.splitSidecar(payload);
+        Binding binding = detect(data, filename);
+        if (binding == null || !binding.name().equals(found.binding())) {
+            throw unsupported("Cannot rewrite the SDPP block of this file");
+        }
         byte[] signed = binding.insert().insert(found.content(), payload);
+        if (signed.length - found.content().length > Core.MAX_DATA) {
+            throw unsupported("The SDPP data would exceed " + Core.MAX_DATA + " octets");
+        }
         Found check = extract(signed, filename);
         if (check == null || !Arrays.equals(check.content(), found.content()) || !Arrays.equals(check.payload(), payload)) {
             throw embedError("Embedded signature did not round-trip");

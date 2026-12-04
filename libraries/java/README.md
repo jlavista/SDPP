@@ -160,12 +160,13 @@ seed)`, `algorithm()`, `seed()` and `publicKey()`, and `toString()` never shows 
 | `byte[] signDetached(byte[] content, String domain, String selector, SigningKey key[, SignOptions o])` | Returns a sidecar: one record + LF over SHA-512 of `content`, binding `detached`. With `existingSidecar`, keeps its lines and appends the new record (co-signature). |
 | `byte[] signEmbedded(byte[] data, String domain, String selector, SigningKey key[, SignOptions o])` | Returns the file with the record embedded, appended to any existing payload. JPEG payloads span consecutive APP15 segments. Throws if the format is unsupported, outside its profile, or the payload does not fit (for example, an Office ZIP comment holds at most 65,535 octets). The input is never modified. |
 | `SignResult signFile(byte[] data, String domain, String selector, SigningKey key[, SignOptions o])` | Embeds when possible (`embed`, default true), otherwise signs detached. Returns `SignResult(mode, format, file, sidecar)`. |
-| `List<Path> signFolder(Path folder, String domain, String selector, SigningKey key[, boolean embed \| SignOptions o])` | Recursively signs every file that lacks a current record for this domain and selector, like `sdpp sign-folder`. Returns the files it wrote. |
+| `List<Path> signFolder(Path folder, String domain, String selector, SigningKey key[, boolean embed \| SignOptions o])` | Recursively signs every file that lacks a current record for this domain and selector, like `sdpp sign-folder`, in path order (case-insensitive on Windows). Skips names starting with `.` and `.sdpp` files. A stale sidecar or embedded record set (any record that does not parse or cover the current content) is replaced as a whole. With `embed` (default true), a supported file with a well-formed block is signed in place and its sidecar deleted, unless the sidecar holds another signer's current record (embedding would invalidate it). Otherwise the record is appended to `<file>.sdpp`, unless the sidecar or the embedded block already holds one from this signer. With `embed`, each sidecar written for a supported file comes with a warning that says why, so a second run is silent. Returns the files it wrote. |
 
 `SignOptions.builder()` has `.source(String)` (an absolute HTTP(S) URI of at most 2,048 octets, stored as `u=`),
 `.time(long)`, `.deterministic(boolean)` (FIPS 204 deterministic signing, for test vectors), `.filename(String)` (routes
-text formats such as `.html` and `.json`), `.existingSidecar(byte[])`, `.embed(boolean)` and `.build()`.
-`SignOptions.defaults()` returns the defaults.
+text formats such as `.html` and `.json`), `.existingSidecar(byte[])`, `.embed(boolean)`, `.warn(Consumer<String>)`
+(receives `signFolder`'s warnings; by default they are printed to standard error as `warning: <message>`) and
+`.build()`. `SignOptions.defaults()` returns the defaults.
 
 ### Inspecting
 
@@ -209,9 +210,11 @@ and `.build()`. The last two replace the network, for tests or custom transports
 
 ### Result types (records)
 
-- `Report(binding, records, keyLookups, httpsLookups)`: `binding` is `detached` or a format.
-- `Result(status, reason, domain, selector, algorithm, time, timeEvidence)`: a file-level failure (a malformed sidecar
-  or block) is one `Invalid` result with null fields.
+- `Report(binding, records, keyLookups, httpsLookups)`: `binding` is `detached` when a sidecar is given or the file is
+  not a supported format. Otherwise it is the detected format, even when the file is unsigned (reason "No embedded
+  signature found") or has a file-level failure.
+- `Result(status, reason, domain, selector, algorithm, time, timeEvidence)`: a file-level failure is one result with
+  null fields: `Invalid` for a malformed sidecar or block, `Unable to verify` for a signed file outside its profile.
 - `TimeEvidence(status, tokens, trustedTime, authority, renewedTime, renewedAuthority, renewBefore, warnings)`:
   `status` is `absent`, `not checked`, `untrusted` or `trusted`, and it is `trusted` when at least one direct token
   passes. `trustedTime` is the earliest passing direct token. `renewedTime` is the latest passing renewal.
@@ -289,8 +292,6 @@ The default run uses no network. `LiveTest` and `PythonInteropTest` are reported
 - The whole expanded key of a `both` key is compared with the seed's. JDK 25.0.4 and later compare it in their RFC 9881
   parser. On earlier JDK 25 updates, the library compares it with the JDK's own expanded encoding of the key.
 - `verifyOffline` throws `SdppFormatException` for malformed framing.
-- An unsigned file of a supported format reports its format as `binding`, with the reason "No embedded signature
-  found".
 - IDNA uses the JDK's Unicode data, which approximates the tables of the Python `idna` package. CONTEXTJ code points
   are always rejected.
 - The HTTPS key fetch refuses non-global addresses using a table modelled on Python's `ipaddress.is_global`. It uses

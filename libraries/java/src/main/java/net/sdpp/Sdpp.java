@@ -8,8 +8,12 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.cert.X509Certificate;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -22,8 +26,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.stream.Stream;
 
 /**
  * The SDPP (Simple Domain Provenance Protocol) library API, version 0.2.0 (post-quantum: pure ML-DSA, SHA-512).
@@ -277,17 +281,27 @@ public final class Sdpp {
     }
 
     /**
-     * Signs every file in {@code folder} (recursively) that lacks a current signature from domain/selector, like
-     * {@code sdpp sign-folder}: skips dot-paths and {@code .sdpp} files, drops stale records, keeps other domains'
-     * current records, embeds in place when option {@code embed} is true (sidecar fallback) and removes a
-     * now-redundant sidecar. Uses options {@code embed}, {@code time} and {@code deterministic}. Returns the written
-     * files (embedded files and sidecars).
+     * Signs every file in {@code folder} (recursively) that lacks a current record from domain/selector, like
+     * {@code sdpp sign-folder}, and returns the written paths (the signed file when embedded in place, otherwise its
+     * {@code .sdpp} sidecar), in path order (case-insensitive on Windows).
+     *
+     * <p>Names starting with {@code .} (files and folders) and {@code .sdpp} files are skipped, and so is a file whose
+     * embedded signature already holds a current record from this signer. The records of a sidecar, and those of an
+     * embedded block, count only when every one of them parses and covers the current content; otherwise the set is
+     * stale and is replaced as a whole, while other signers' current records are kept. With option {@code embed}
+     * (default true) a supported file whose block is well formed and inside the profile, and whose sidecar holds no
+     * other signer's record, is signed in place and its now-redundant sidecar deleted. Otherwise (embed false, an
+     * unsupported format, a malformed or out-of-profile block, another signer's record in the sidecar, which embedding
+     * would invalidate by changing the file, or a payload that does not fit) the record goes to the sidecar unless it
+     * already holds one from this signer. With {@code embed}, each sidecar written for a supported file comes with a
+     * warning saying why (option {@code warn}; default standard error), so a second run is silent. Uses options
+     * {@code embed}, {@code time}, {@code deterministic} and {@code warn}.
      */
     public static List<Path> signFolder(Path folder, String domain, String selector, SigningKey key,
                                         SignOptions options) {
         try {
             return FolderSigner.sign(folder, key, domain, selector, options.embed(), options.timeOrNow(),
-                    options.deterministic());
+                    options.deterministic(), options.warn());
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
@@ -398,7 +412,10 @@ public final class Sdpp {
      * The full SDPP verification procedure, like {@code sdpp verify}: the {@code sidecar} if given, otherwise the
      * embedded signature, otherwise {@code Unsigned} (reason "No embedded signature found" for a file of a supported
      * format, else "No detached signature supplied"). Throws only for invalid options (unknown resolver or
-     * algorithm); verification failures are statuses.
+     * algorithm); verification failures are statuses. The report's binding is {@code detached} when a sidecar is
+     * given or the file is not a supported format, otherwise the detected format, also for an unsigned file or a
+     * file-level failure (one {@code Invalid} result for a malformed block, {@code Unable to verify} for a signed file
+     * outside its profile).
      */
     public static Report verify(byte[] data, VerifyOptions options) {
         String resolver = resolverName(options.resolver());
@@ -413,10 +430,23 @@ public final class Sdpp {
             t = signedTarget(data, options.sidecar(), options.filename());
         } catch (SdppFormatException e) {
             String status = e instanceof SdppProfileException ? UNABLE_TO_VERIFY : INVALID;
-            return new Report("detached", List.of(new Result(status, e.getMessage(), null, null, null, null, null)), 0,
-                    0);
+            return new Report(failureBinding(data, options), List.of(new Result(status, e.getMessage(), null, null,
+                    null, null, null)), 0, 0);
         }
         return Core.verify(Core.sha512(t.content()), t.payload(), resolve, confirm, validate, t.binding(), allowed);
+    }
+
+    /** The binding of a file whose signature block cannot be read: its detected format, else {@code detached}. */
+    private static String failureBinding(byte[] data, VerifyOptions options) {
+        if (options.sidecar() != null) {
+            return "detached";
+        }
+        try {
+            String format = detectFormat(data, options.filename());
+            return format != null ? format : "detached";
+        } catch (SdppFormatException e) {
+            return "detached";
+        }
     }
 
     /** DNS-over-HTTPS TXT lookup at {@link #dnsName} with DNSSEC state, using the Cloudflare resolver. */
@@ -779,130 +809,145 @@ public final class Sdpp {
         return new String(b, StandardCharsets.US_ASCII);
     }
 
-    /** The folder signer of {@code sdpp sign-folder}. */
+    /** The folder signer of {@code sdpp sign-folder} (API.md {@code signFolder}). */
     private static final class FolderSigner {
         private FolderSigner() {
         }
 
-        static List<Path> sign(Path folder, SigningKey key, String domain, String selector, boolean embedFiles,
-                               long now, boolean deterministic) throws IOException {
+        static List<Path> sign(Path folder, SigningKey key, String domain, String selector, boolean embed, long now,
+                               boolean deterministic, Consumer<String> warn) throws IOException {
             if (!Files.isDirectory(folder)) {
                 throw new IllegalArgumentException(folder + " is not a folder");
             }
+            Core.owner(domain, selector);
+            if (key == null) {
+                throw new IllegalArgumentException("Expected an ML-DSA private key");
+            }
+            Consumer<String> sink = warn != null ? warn : message -> System.err.println("warning: " + message);
             byte[] mine = ascii("; d=" + domain + "; s=" + selector + "; ");
             List<Path> written = new ArrayList<>();
-            List<Path> files;
-            try (Stream<Path> walk = Files.walk(folder)) {
-                files = new ArrayList<>(walk.filter(Files::isRegularFile).toList());
-            }
-            files.sort(FolderSigner::compare);
-            for (Path path : files) {
+            for (Path path : files(folder)) {
                 String name = path.getFileName().toString();
-                if (name.endsWith(".sdpp") || dotted(folder.relativize(path))) {
+                byte[] data = Files.readAllBytes(path);
+                Path sidecar = path.resolveSibling(name + ".sdpp");
+                byte[] existing = readOptional(sidecar);
+                byte[] whole = Core.sha512(data);
+                List<byte[]> detached = currentRecords(existing, whole);
+                String fallback = null; // why a file that could carry an embedded signature gets a sidecar instead
+                Embed.Found found;
+                try {
+                    found = Embed.extract(data, name);
+                } catch (SdppFormatException e) {
+                    found = null;
+                    fallback = e.getMessage();
+                }
+                byte[] digest = found == null ? null : Core.sha512(found.content());
+                List<byte[]> embedded = found == null ? List.of() : currentRecords(found.payload(), digest);
+                if (holds(embedded, mine)) {
                     continue;
                 }
-                byte[] data = Files.readAllBytes(path);
-                Embed.Found found = null;
-                if (embedFiles) {
-                    try {
-                        found = Embed.extract(data, name);
-                    } catch (SdppFormatException e) {
-                        warn(path + ": " + e.getMessage() + "; using a .sdpp sidecar instead");
-                    }
+                if (embed && found != null && detached.stream().anyMatch(l -> !Bytes.contains(l, mine))) {
+                    found = null;
+                    fallback = sidecar.getFileName() + " holds other signers' signatures, which embedding would "
+                            + "invalidate by changing the file";
                 }
-                Path sidecar = path.resolveSibling(name + ".sdpp");
-                if (found != null) {
-                    byte[] contentDigest = Core.sha512(found.content());
-                    List<byte[]> lines = orEmpty(currentRecords(found.payload(), contentDigest));
-                    if (lines.stream().anyMatch(l -> Bytes.contains(l, mine))) {
-                        continue;
-                    }
-                    Bytes.Builder payload = new Bytes.Builder();
-                    for (byte[] l : lines) {
-                        payload.add(l).add('\n');
-                    }
-                    byte[] line = Core.signLine(contentDigest, key, domain, selector, now, null, found.binding(),
+                if (embed && found != null) {
+                    byte[] line = Core.signLine(digest, key, domain, selector, now, null, found.binding(),
                             deterministic);
                     byte[] signed = null;
-                    Embed.Found check = null;
                     try {
-                        byte[] block = payload.add(line).add('\n').toByteArray();
-                        Core.splitSidecar(block);
-                        signed = Embed.detect(data, name).insert().insert(found.content(), block);
-                        check = Embed.extract(signed, name);
+                        signed = Embed.rewrite(data, name, found, lines(embedded, line));
                     } catch (SdppFormatException e) {
-                        warn(path + ": " + e.getMessage() + "; using a .sdpp sidecar instead");
-                        signed = null;
+                        fallback = e.getMessage();
                     }
                     if (signed != null) {
-                        if (check == null || !Arrays.equals(check.content(), found.content())) {
-                            throw new IllegalArgumentException(path + ": embedded signature did not round-trip");
-                        }
                         Files.write(path, signed);
-                        if (Files.exists(sidecar)) {
-                            List<byte[]> prior = currentRecords(Files.readAllBytes(sidecar), contentDigest);
-                            if (prior == null || prior.stream().allMatch(l -> Bytes.contains(l, mine))) {
-                                Files.delete(sidecar);
-                            } else {
-                                warn(sidecar + " has other domains' signatures; keeping it alongside embedded " + path);
-                            }
+                        if (existing != null) {
+                            Files.deleteIfExists(sidecar);
                         }
                         written.add(path);
                         continue;
                     }
                 }
-                byte[] contentDigest = Core.sha512(data);
-                byte[] existing = Files.exists(sidecar) ? Files.readAllBytes(sidecar) : null;
-                List<byte[]> lines = orEmpty(currentRecords(existing, contentDigest));
-                if (lines.stream().anyMatch(l -> Bytes.contains(l, mine))) {
+                if (holds(detached, mine)) {
                     continue;
                 }
-                byte[] record = Core.sign(contentDigest, key, domain, selector, now, null, deterministic);
-                Bytes.Builder out = new Bytes.Builder();
-                for (byte[] l : lines) {
-                    out.add(l).add('\n');
+                if (embed && fallback != null) {
+                    sink.accept(path + ": " + fallback + "; signing in " + sidecar.getFileName() + " instead");
                 }
-                byte[] sidecarBytes = out.add(record).toByteArray();
+                byte[] out = lines(detached, Core.signLine(whole, key, domain, selector, now, null, "detached",
+                        deterministic));
                 try {
-                    Core.splitSidecar(sidecarBytes);
+                    Core.splitSidecar(out);
                 } catch (SdppFormatException e) {
                     throw new SdppFormatException(sidecar + ": " + e.getMessage(), e);
                 }
-                Files.write(sidecar, sidecarBytes);
+                Files.write(sidecar, out);
                 written.add(sidecar);
             }
             return written;
         }
 
-        private static List<byte[]> orEmpty(List<byte[]> lines) {
-            return lines == null || lines.isEmpty() ? List.of() : lines;
+        /** The regular files to sign, in path order: no dot-names (files or folders) and no {@code .sdpp} files. */
+        private static List<Path> files(Path folder) throws IOException {
+            List<Path> found = new ArrayList<>();
+            Files.walkFileTree(folder, new SimpleFileVisitor<>() {
+                @Override
+                public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+                    return !dir.equals(folder) && dir.getFileName().toString().startsWith(".")
+                            ? FileVisitResult.SKIP_SUBTREE : FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                    String name = file.getFileName().toString();
+                    if (!name.startsWith(".") && !name.endsWith(".sdpp") && Files.isRegularFile(file)) {
+                        found.add(file);
+                    }
+                    return FileVisitResult.CONTINUE;
+                }
+            });
+            found.sort((a, b) -> compare(folder.relativize(a), folder.relativize(b)));
+            return found;
         }
 
-        /** Null unless every record parses and matches the digest. */
+        /** The first {@code MAX_DATA + 1} octets of a sidecar (enough to detect an oversized one), or null. */
+        private static byte[] readOptional(Path path) throws IOException {
+            try (InputStream in = Files.newInputStream(path)) {
+                return in.readNBytes(Core.MAX_DATA + 1);
+            } catch (NoSuchFileException e) {
+                return null;
+            }
+        }
+
+        private static boolean holds(List<byte[]> lines, byte[] mine) {
+            return lines.stream().anyMatch(l -> Bytes.contains(l, mine));
+        }
+
+        private static byte[] lines(List<byte[]> lines, byte[] line) {
+            Bytes.Builder out = new Bytes.Builder();
+            for (byte[] l : lines) {
+                out.add(l).add('\n');
+            }
+            return out.add(line).add('\n').toByteArray();
+        }
+
+        /** The payload's lines when every record parses and covers {@code digest}; otherwise none (stale). */
         static List<byte[]> currentRecords(byte[] payload, byte[] digest) {
             if (payload == null) {
-                return null;
+                return List.of();
             }
             try {
                 List<byte[]> lines = Core.splitSidecar(payload);
                 for (byte[] line : lines) {
                     if (!Arrays.equals(Core.parse(new String(line, StandardCharsets.US_ASCII)).digest(), digest)) {
-                        return null;
+                        return List.of();
                     }
                 }
                 return lines;
             } catch (SdppFormatException | SdppUnsupportedException e) {
-                return null;
+                return List.of();
             }
-        }
-
-        private static boolean dotted(Path relative) {
-            for (Path part : relative) {
-                if (part.toString().startsWith(".")) {
-                    return true;
-                }
-            }
-            return false;
         }
 
         private static final boolean WINDOWS = System.getProperty("os.name", "").toLowerCase(Locale.ROOT)
@@ -924,10 +969,6 @@ public final class Sdpp {
                 }
             }
             return Integer.compare(a.getNameCount(), b.getNameCount());
-        }
-
-        private static void warn(String message) {
-            System.err.println("warning: " + message);
         }
     }
 }

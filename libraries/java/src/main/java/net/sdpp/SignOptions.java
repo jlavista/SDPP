@@ -1,5 +1,7 @@
 package net.sdpp;
 
+import java.util.function.Consumer;
+
 /**
  * Options for the signing functions. Build with {@link #builder()}; {@link #defaults()} uses the current time.
  */
@@ -10,6 +12,7 @@ public final class SignOptions {
     private final byte[] existingSidecar;
     private final boolean embed;
     private final boolean deterministic;
+    private final Consumer<String> warn;
 
     private SignOptions(Builder b) {
         this.source = b.source;
@@ -18,6 +21,7 @@ public final class SignOptions {
         this.existingSidecar = b.existingSidecar == null ? null : b.existingSidecar.clone();
         this.embed = b.embed;
         this.deterministic = b.deterministic;
+        this.warn = b.warn;
     }
 
     public static SignOptions defaults() {
@@ -61,6 +65,14 @@ public final class SignOptions {
         return deterministic;
     }
 
+    /**
+     * Receives the warnings of {@code signFolder} (why a supported file was signed in a sidecar instead of embedded),
+     * or null (the default) to print them to standard error as {@code warning: <message>}.
+     */
+    public Consumer<String> warn() {
+        return warn;
+    }
+
     long timeOrNow() {
         return time != null ? time : System.currentTimeMillis() / 1000L;
     }
@@ -72,6 +84,7 @@ public final class SignOptions {
         private byte[] existingSidecar;
         private boolean embed = true;
         private boolean deterministic;
+        private Consumer<String> warn;
 
         private Builder() {
         }
@@ -103,6 +116,11 @@ public final class SignOptions {
 
         public Builder deterministic(boolean deterministic) {
             this.deterministic = deterministic;
+            return this;
+        }
+
+        public Builder warn(Consumer<String> warn) {
+            this.warn = warn;
             return this;
         }
 
