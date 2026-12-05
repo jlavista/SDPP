@@ -31,6 +31,7 @@ const FOOTER_GROUPS: ReadonlyArray<{ heading: string; links: ReadonlyArray<{ hre
   {
     heading: 'Tools',
     links: [
+      { href: './setup.html', label: 'Setup wizard' },
       { href: './downloads.html', label: 'Downloads' },
       { href: './verify-file.html', label: 'Verify a file' },
       { href: './sign-file.html', label: 'Sign a file' },
@@ -279,7 +280,7 @@ export default defineConfig({
   }, socialMeta(), outputGuard()],
   build: {
     target: 'es2022',
-    rolldownOptions: { input: ['index.html', 'verify-file.html', 'check-domain.html', 'sign.html', 'sign-file.html', 'cli.html', 'desktop.html', 'downloads.html', 'rotate.html', 'verify.html', 'demo.html', 'basics.html', 'principles.html', 'history.html', 'faq.html', 'publishers.html', 'users.html', 'developers.html', 'specifications.html', '404.html'] },
+    rolldownOptions: { input: ['index.html', 'setup.html', 'verify-file.html', 'check-domain.html', 'sign.html', 'sign-file.html', 'cli.html', 'desktop.html', 'downloads.html', 'rotate.html', 'verify.html', 'demo.html', 'basics.html', 'principles.html', 'history.html', 'faq.html', 'publishers.html', 'users.html', 'developers.html', 'specifications.html', '404.html'] },
     license: { fileName: 'notices/dependencies.md' },
   },
 });

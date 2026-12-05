@@ -169,41 +169,209 @@
     <!-- Keys -->
     <section class="panel" role="tabpanel" id="panel-keys" aria-labelledby="tab-keys" hidden>
       <header class="intro">
-        <h1>Your signing key.</h1>
-        <p class="lede">Create a key, publish its record in your domain's DNS, and check that verifiers can see it.</p>
+        <h1>Set up your domain.</h1>
+        <p class="lede">Follow 4 simple steps: create your signing key, add one DNS record, check DNS live, and place your public files on your website.</p>
       </header>
-      <form class="card" id="keygen-form" novalidate>
-        <h2>Create a new key</h2>
-        <div class="pair">
-          <div class="field"><label for="kg-domain">Domain</label><input id="kg-domain" type="text" placeholder="example.org" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
-          <div class="field"><label for="kg-selector">Key selector</label><input id="kg-selector" type="text" placeholder="press1" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+
+      <div class="segmented mode-switch" role="radiogroup" aria-label="Keys mode">
+        <label><input type="radio" name="keys-mode" id="keys-mode-wizard" value="wizard" checked><span>Set up a domain (wizard)</span></label>
+        <label><input type="radio" name="keys-mode" id="keys-mode-check" value="check"><span>Check an existing domain</span></label>
+      </div>
+
+      <div id="keys-wizard-area">
+        <nav class="wiz-stepper" aria-label="Setup steps">
+          <ol>
+            <li><button type="button" class="wiz-step-btn" id="wiz-nav-1" data-step="1" aria-current="step"><span class="wiz-num" aria-hidden="true">1</span><span>Create key</span></button></li>
+            <li><button type="button" class="wiz-step-btn" id="wiz-nav-2" data-step="2" disabled><span class="wiz-num" aria-hidden="true">2</span><span>Update DNS</span></button></li>
+            <li><button type="button" class="wiz-step-btn" id="wiz-nav-3" data-step="3" disabled><span class="wiz-num" aria-hidden="true">3</span><span>Check DNS</span></button></li>
+            <li><button type="button" class="wiz-step-btn" id="wiz-nav-4" data-step="4" disabled><span class="wiz-num" aria-hidden="true">4</span><span>Website files</span></button></li>
+          </ol>
+        </nav>
+
+        <!-- Step 1: Create key -->
+        <div class="card wiz-panel" id="wiz-step-1">
+          <h2 id="wiz-h1" tabindex="-1">1. Create your signing key</h2>
+          <p class="hint">Enter your domain and choose a passphrase to lock your private key file.</p>
+          <form id="keygen-form" novalidate>
+            <div class="pair">
+              <div class="field"><label for="kg-domain">Your website domain</label><input id="kg-domain" type="text" placeholder="example.org" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+              <div class="field"><label for="kg-selector">Key name (selector)</label><input id="kg-selector" type="text" value="press1" placeholder="press1" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+            </div>
+            <div class="pair">
+              <div class="field"><label for="kg-pass">Passphrase <span>(8+ characters)</span></label><input id="kg-pass" type="password" autocomplete="new-password"></div>
+              <div class="field"><label for="kg-pass2">Repeat passphrase</label><input id="kg-pass2" type="password" autocomplete="new-password"></div>
+            </div>
+            <p class="hint">Saved in <code id="kg-dir">your sdpp-keys folder</code>: your encrypted private key (<code>.pem</code> &mdash; keep secret!) and two public files (<code>.txt</code> and <code>.pub</code>).</p>
+            <details class="options">
+              <summary>More options (algorithm)</summary>
+              <div class="options-body">
+                <div class="field">
+                  <span class="field-title" id="kg-alg-label">Algorithm <span class="muted">(post-quantum signatures)</span></span>
+                  <div class="segmented" role="radiogroup" aria-labelledby="kg-alg-label" id="kg-alg">
+                    <label><input type="radio" name="kg-alg" id="kg-alg-87" value="mldsa87" checked><span>ML-DSA-87 <span class="muted">(recommended)</span></span></label>
+                    <label><input type="radio" name="kg-alg" id="kg-alg-65" value="mldsa65"><span>ML-DSA-65 <span class="muted">(smaller signatures)</span></span></label>
+                  </div>
+                </div>
+              </div>
+            </details>
+            <button class="primary cta" type="submit" id="keygen-btn">Create key</button>
+          </form>
+
+          <details class="options" id="wiz-existing-box">
+            <summary>Already have a key? Use an existing .pem file</summary>
+            <div class="options-body">
+              <p class="hint">Enter your domain and key name above, choose your existing <code>.pem</code> file, and skip straight to DNS setup.</p>
+              <div class="keypick" id="wiz-existing-key" data-purpose="key">
+                <div class="keypick-empty">
+                  <button type="button" class="pick-btn" id="wiz-existing-pick-btn">Choose key file (.pem)&hellip;</button>
+                  <input type="file" class="sr file-input" id="wiz-existing-input" accept=".pem,.key" tabindex="-1" aria-label="Existing private key file">
+                </div>
+                <div class="file-chip" hidden>
+                  <svg class="chip-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 8.2-8.2"/><path d="m16 7 2 2"/><path d="m18 5 2 2"/></svg>
+                  <div class="file-chip-info"><span class="file-chip-name"></span><span class="file-chip-meta"></span></div>
+                  <button type="button" class="chip-clear">Change</button>
+                </div>
+              </div>
+              <div class="field" id="wiz-existing-pass-wrap" hidden>
+                <label for="wiz-existing-pass">Passphrase for this key</label>
+                <input id="wiz-existing-pass" type="password" autocomplete="off">
+              </div>
+              <button type="button" class="cta" id="wiz-existing-btn">Use this existing key &rarr;</button>
+            </div>
+          </details>
+
+          <div class="result" id="keygen-result" aria-live="polite"></div>
         </div>
-        <div class="field">
-          <span class="field-title" id="kg-alg-label">Algorithm <span class="muted">(post-quantum signatures)</span></span>
-          <div class="segmented" role="radiogroup" aria-labelledby="kg-alg-label" id="kg-alg">
-            <label><input type="radio" name="kg-alg" id="kg-alg-87" value="mldsa87" checked><span>ML-DSA-87 <span class="muted">(recommended)</span></span></label>
-            <label><input type="radio" name="kg-alg" id="kg-alg-65" value="mldsa65"><span>ML-DSA-65 <span class="muted">(smaller signatures)</span></span></label>
+
+        <!-- Step 2: Update DNS -->
+        <div class="card wiz-panel" id="wiz-step-2" hidden>
+          <h2 id="wiz-h2" tabindex="-1">2. Add one TXT record to your DNS</h2>
+          <p class="hint">Sign in where you manage DNS for <strong id="wiz-domain-label">your domain</strong> (GoDaddy, Cloudflare, Namecheap, etc.) and add this <strong>TXT</strong> record:</p>
+          <div class="code-box" id="dns-record">
+            <div class="code-row"><span>Type</span><code>TXT</code><span></span></div>
+            <div class="code-row">
+              <span>Name / Host</span>
+              <div class="wiz-host-cell"><code id="wiz-host-short"></code><small class="hint" id="wiz-host-hint"></small></div>
+              <button type="button" class="copy-btn" id="wiz-copy-short">Copy</button>
+            </div>
+            <div class="code-row"><span>Value</span><code id="wiz-txt-val"></code><button type="button" class="copy-btn" id="wiz-copy-val">Copy</button></div>
+            <div class="code-row"><span>TTL</span><span class="wiz-plain">Default (or 300 seconds / &frac12; hour)</span><span></span></div>
+          </div>
+          <p class="hint" id="wiz-full-line">If your DNS panel asks for the full domain name instead, use <code id="wiz-host-full"></code> <button type="button" class="copy-btn" id="wiz-copy-full">Copy full name</button></p>
+
+          <details class="options">
+            <summary>Quick tips for GoDaddy, Cloudflare, Namecheap &amp; BIND</summary>
+            <div class="options-body">
+              <ul class="wiz-tips">
+                <li><strong>GoDaddy:</strong> Domain &rarr; <em>DNS</em> &rarr; <em>Add New Record</em> &rarr; Type <code>TXT</code>, Name <code id="wiz-tip-gd"></code>, paste Value, TTL Default &rarr; Save.</li>
+                <li><strong>Cloudflare:</strong> Domain &rarr; <em>DNS &rarr; Records</em> &rarr; <em>Add record</em> &rarr; Type <code>TXT</code>, Name <code id="wiz-tip-cf"></code>, paste Content &rarr; Save.</li>
+                <li><strong>Namecheap:</strong> Domain List &rarr; <em>Manage</em> &rarr; <em>Advanced DNS</em> &rarr; <em>Add New Record</em> &rarr; <code>TXT Record</code>, Host <code id="wiz-tip-nc"></code>, paste Value &rarr; Save.</li>
+              </ul>
+              <div class="code-box">
+                <div class="code-head"><strong>Zone-file form (Route 53 / Azure DNS / BIND)</strong><button type="button" class="copy-btn" id="wiz-copy-zone">Copy</button></div>
+                <pre id="wiz-zone-line"></pre>
+              </div>
+            </div>
+          </details>
+
+          <div class="wiz-nav">
+            <button type="button" id="wiz-2-back">&larr; Back</button>
+            <button type="button" class="primary" id="wiz-2-next">I updated DNS &mdash; Check DNS &rarr;</button>
           </div>
         </div>
-        <div class="pair">
-          <div class="field"><label for="kg-pass">Passphrase <span>(8+ characters)</span></label><input id="kg-pass" type="password" autocomplete="new-password"></div>
-          <div class="field"><label for="kg-pass2">Repeat passphrase</label><input id="kg-pass2" type="password" autocomplete="new-password"></div>
-        </div>
-        <p class="hint">Three files are saved in <code id="kg-dir">your sdpp-keys folder</code>: the private key (<code>.pem</code>, encrypted with this passphrase) and two public files to publish (<code>.txt</code> and <code>.pub</code>). Keep the private key and its passphrase safe: anyone with both can sign as your domain.</p>
-        <button class="primary cta" type="submit" id="keygen-btn">Create key</button>
-      </form>
-      <div class="result" id="keygen-result" aria-live="polite"></div>
 
-      <form class="card spaced" id="check-form" novalidate>
-        <h2>Check my domain</h2>
-        <p class="hint">Looks up your key record live (DNS-over-HTTPS) and the key files on your website (the <code>.txt</code> line is needed only when your domain is not DNSSEC-signed; the <code>.pub</code> file is optional), and tells you whether verifiers will confirm your signatures.</p>
-        <div class="pair">
-          <div class="field"><label for="ck-domain">Domain</label><input id="ck-domain" type="text" placeholder="example.org" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
-          <div class="field"><label for="ck-selector">Key selector</label><input id="ck-selector" type="text" placeholder="press1" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+        <!-- Step 3: Check DNS -->
+        <div class="card wiz-panel" id="wiz-step-3" hidden>
+          <h2 id="wiz-h3" tabindex="-1">3. Check your DNS record</h2>
+          <p class="hint">Checking live DNS for <code id="wiz-dns-owner"></code> to confirm your record is visible and matches your key.</p>
+          <div class="result" id="wiz-dns-result" aria-live="polite"></div>
+          <div class="actions">
+            <button type="button" id="wiz-3-recheck">Check DNS again</button>
+          </div>
+          <div class="wiz-nav">
+            <button type="button" id="wiz-3-back">&larr; Back to DNS values</button>
+            <button type="button" class="primary" id="wiz-3-next">Next: Website files &rarr;</button>
+          </div>
         </div>
-        <button class="cta" type="submit" id="check-btn">Check my domain</button>
-      </form>
-      <div class="result" id="check-result" aria-live="polite"></div>
+
+        <!-- Step 4: Website files & verify -->
+        <div class="card wiz-panel" id="wiz-step-4" hidden>
+          <h2 id="wiz-h4" tabindex="-1">4. Put your files on your website</h2>
+          <p class="hint" id="wiz-4-intro">Create a folder named <code>.well-known/sdpp/</code> at the root of your website and put these two public files inside it.</p>
+
+          <div class="note wiz-dnssec-note" id="wiz-4-dnssec" hidden>
+            <strong>Good news: your domain uses DNSSEC.</strong> Verifiers already trust your DNS record directly, so website files are optional. You can still publish <code id="wiz-4-dnssec-pub"></code> below if you want audit tools to find your public key.
+          </div>
+
+          <div class="code-box">
+            <div class="code-head"><strong>Where the files go on your website</strong></div>
+            <pre id="wiz-4-tree"></pre>
+          </div>
+
+          <div class="wiz-export-box">
+            <h3>Save both files directly into your website folder</h3>
+            <p class="hint">Pick your website&rsquo;s root folder and SDPP Desktop will create <code>.well-known/sdpp/</code> and save both files inside it for you.</p>
+            <div class="folder-pick" id="wiz-export-row">
+              <button type="button" class="primary" id="wiz-export-pick">Choose website folder &amp; save files&hellip;</button>
+              <input id="wiz-export-folder" type="text" placeholder="Or type/paste your website root folder path" autocomplete="off" spellcheck="false">
+              <button type="button" id="wiz-export-go">Save files</button>
+            </div>
+            <div class="result" id="wiz-export-result" aria-live="polite"></div>
+          </div>
+
+          <div id="wiz-4-files"></div>
+
+          <div class="field wiz-host-field">
+            <label for="wiz-4-host">Where is your website hosted?</label>
+            <select id="wiz-4-host">
+              <option value="static" selected>GitHub Pages / Static site</option>
+              <option value="cf-netlify">Cloudflare Pages / Netlify</option>
+              <option value="azure">Azure Static Web Apps</option>
+              <option value="nginx">nginx</option>
+              <option value="apache">Apache / cPanel (.htaccess)</option>
+              <option value="caddy">Caddy</option>
+            </select>
+            <p class="hint" id="wiz-4-host-note"></p>
+            <div class="code-box" id="wiz-4-host-code-wrap" hidden>
+              <div class="code-head"><strong id="wiz-4-host-code-title">Config</strong><button type="button" class="copy-btn" id="wiz-4-copy-host">Copy</button></div>
+              <pre id="wiz-4-host-code"></pre>
+            </div>
+          </div>
+
+          <div class="wiz-final">
+            <h3>Verify your live setup</h3>
+            <p class="hint">Once your site is deployed, click below to check DNS, HTTPS, and your public key file together.</p>
+            <div class="actions">
+              <button type="button" class="primary" id="wiz-verify-btn">Check my setup live</button>
+            </div>
+            <div class="result" id="wiz-verify-result" aria-live="polite"></div>
+          </div>
+
+          <details class="details" id="wiz-rev-details">
+            <summary>Save for emergencies: how to revoke this key</summary>
+            <p class="hint">If this private key is ever lost or exposed, replace your DNS TXT record (and, without DNSSEC, <code id="wiz-rev-url"></code>) with this line:</p>
+            <pre id="wiz-rev-line"></pre>
+          </details>
+
+          <div class="wiz-nav">
+            <button type="button" id="wiz-4-back">&larr; Back to DNS check</button>
+            <button type="button" id="wiz-4-restart">Start over</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="keys-check-area" hidden>
+        <form class="card" id="check-form" novalidate>
+          <h2>Check an existing domain</h2>
+          <p class="hint">Looks up your key record live (DNS-over-HTTPS) and the key files on your website (the <code>.txt</code> line is needed only when your domain is not DNSSEC-signed; the <code>.pub</code> file is optional), and tells you whether verifiers will confirm your signatures.</p>
+          <div class="pair">
+            <div class="field"><label for="ck-domain">Domain</label><input id="ck-domain" type="text" placeholder="example.org" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+            <div class="field"><label for="ck-selector">Key selector</label><input id="ck-selector" type="text" placeholder="press1" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+          </div>
+          <button class="primary cta" type="submit" id="check-btn">Check my domain</button>
+        </form>
+        <div class="result" id="check-result" aria-live="polite"></div>
+      </div>
     </section>
   </main>
 

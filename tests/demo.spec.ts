@@ -381,7 +381,7 @@ test('every page passes an automated WCAG 2.2 AA accessibility check', async ({ 
   test.skip(browserName !== 'chromium', 'Page structure is browser-independent');
   test.setTimeout(150_000);
   await page.route(/^https:\/\//, route => route.abort());
-  const pages = ['./', 'verify-file.html', 'check-domain.html', 'sign.html', 'sign-file.html', 'cli.html', 'desktop.html',
+  const pages = ['./', 'setup.html', 'verify-file.html', 'check-domain.html', 'sign.html', 'sign-file.html', 'cli.html', 'desktop.html',
     'downloads.html', 'rotate.html', 'demo.html', 'basics.html', 'principles.html', 'history.html', 'faq.html',
     'publishers.html', 'users.html', 'developers.html', 'specifications.html', '404.html'];
   const failures: string[] = [];

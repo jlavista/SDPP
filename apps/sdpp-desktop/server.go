@@ -136,6 +136,8 @@ func newServer(host string) *server {
 	s.mux.HandleFunc("POST /api/sign-folder", s.handleSignFolder)
 	s.mux.HandleFunc("POST /api/verify", s.handleVerify)
 	s.mux.HandleFunc("POST /api/keygen", s.handleKeygen)
+	s.mux.HandleFunc("POST /api/load-key", s.handleLoadKey)
+	s.mux.HandleFunc("POST /api/export-web-files", s.handleExportWebFiles)
 	s.mux.HandleFunc("POST /api/check-domain", s.handleCheckDomain)
 	s.mux.HandleFunc("POST /api/reveal", s.handleReveal)
 	s.mux.HandleFunc("POST /api/save-as", s.handleSaveAs)
@@ -1182,6 +1184,7 @@ func freeKeyBase(dir, selector string) string {
 type keygenResponse struct {
 	KeyID          string      `json:"keyId"`
 	KeyName        string      `json:"keyName"`
+	Encrypted      bool        `json:"encrypted"`
 	Path           string      `json:"path"`
 	Folder         string      `json:"folder"`
 	Files          []savedFile `json:"files"`
@@ -1242,13 +1245,155 @@ func (s *server) handleKeygen(w http.ResponseWriter, r *http.Request) {
 	s.addEntry(ke)
 	revocation, _ := sdpp.RevocationTXTRecord(k.Algorithm)
 	writeJSON(w, http.StatusOK, keygenResponse{
-		KeyID: ke.id, KeyName: ke.name, Path: k.KeyFile, Folder: s.keysDir,
+		KeyID: ke.id, KeyName: ke.name, Encrypted: true, Path: k.KeyFile, Folder: s.keysDir,
 		Files: []savedFile{s.saved(k.KeyFile, "private"), s.savedAs(k.HTTPSFile, selector+".txt", "record"),
 			s.savedAs(k.PubFile, selector+".pub", "public")},
 		Algorithm: k.Algorithm, AlgorithmName: algorithmName(k.Algorithm), AlgorithmLabel: guiAlgorithmLabel(k.Algorithm),
 		Domain: domain, Selector: selector, DNSName: k.DNSName, TXT: k.DNSTXT,
 		ZoneLine: fmt.Sprintf("%s. IN TXT \"%s\"", k.DNSName, k.DNSTXT),
 		HTTPSURL: k.HTTPSURL, HTTPSBody: k.httpsBody, PubURL: k.PubURL, PubBody: k.pubBody, Revocation: revocation,
+	})
+}
+
+func (s *server) handleLoadKey(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Key        string `json:"key"`
+		Passphrase string `json:"passphrase"`
+		Domain     string `json:"domain"`
+		Selector   string `json:"selector"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		fail(w, "", err)
+		return
+	}
+	domain, selector := normalizeDomain(req.Domain), strings.ToLower(strings.TrimSpace(req.Selector))
+	dnsName, field, err := checkSigner(domain, selector)
+	if err != nil {
+		fail(w, field, err)
+		return
+	}
+	key, field, err := s.loadKeyEntry(req.Key, req.Passphrase)
+	if err != nil {
+		fail(w, field, err)
+		return
+	}
+	ke, _ := s.entry(req.Key)
+	public := sdpp.PublicKey(key)
+	txt, err := sdpp.DNSTXTRecord(public)
+	if err != nil {
+		fail(w, "key", err)
+		return
+	}
+	httpsBody, err := sdpp.HTTPSKeyFile(public)
+	if err != nil {
+		fail(w, "key", err)
+		return
+	}
+	pubBody, err := sdpp.PublicKeyFile(public)
+	if err != nil {
+		fail(w, "key", err)
+		return
+	}
+	httpsURL, _ := sdpp.HTTPSKeyURL(domain, selector)
+	pubURL, _ := sdpp.PublicKeyURL(domain, selector)
+	revocation, _ := sdpp.RevocationTXTRecord(key.Algorithm())
+	txtBytes, pubBytes := []byte(httpsBody), []byte(pubBody)
+	txtID := s.addOutput(&output{name: selector + ".txt", data: txtBytes})
+	pubID := s.addOutput(&output{name: selector + ".pub", data: pubBytes})
+	folder := ""
+	if ke.path != "" {
+		folder = filepath.Dir(ke.path)
+	}
+	writeJSON(w, http.StatusOK, keygenResponse{
+		KeyID: ke.id, KeyName: ke.name, Encrypted: req.Passphrase != "", Path: ke.path, Folder: folder,
+		Files: []savedFile{
+			{ID: txtID, Name: selector + ".txt", DownloadName: selector + ".txt", Size: int64(len(txtBytes)), Role: "record"},
+			{ID: pubID, Name: selector + ".pub", DownloadName: selector + ".pub", Size: int64(len(pubBytes)), Role: "public"},
+		},
+		Algorithm: key.Algorithm(), AlgorithmName: algorithmName(key.Algorithm()), AlgorithmLabel: guiAlgorithmLabel(key.Algorithm()),
+		Domain: domain, Selector: selector, DNSName: dnsName, TXT: txt,
+		ZoneLine: fmt.Sprintf("%s. IN TXT \"%s\"", dnsName, txt),
+		HTTPSURL: httpsURL, HTTPSBody: httpsBody, PubURL: pubURL, PubBody: pubBody, Revocation: revocation,
+	})
+}
+
+func (s *server) outputBytes(id, suffix string) ([]byte, error) {
+	s.mu.Lock()
+	o, ok := s.outputs[id]
+	s.mu.Unlock()
+	if !ok || (suffix != "" && !strings.HasSuffix(o.name, suffix)) {
+		return nil, errors.New("Unknown generated file; create or load your key again")
+	}
+	if o.path != "" {
+		return os.ReadFile(o.path)
+	}
+	return o.data, nil
+}
+
+// handleExportWebFiles writes the generated <selector>.txt and <selector>.pub files directly into
+// <folder>/.well-known/sdpp/ so publishers do not have to create nested folders by hand.
+func (s *server) handleExportWebFiles(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Folder   string `json:"folder"`
+		Selector string `json:"selector"`
+		TxtID    string `json:"txtId"`
+		PubID    string `json:"pubId"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		fail(w, "", err)
+		return
+	}
+	folder := strings.TrimSpace(req.Folder)
+	if folder == "" {
+		fail(w, "folder", errors.New("Choose your website's root folder"))
+		return
+	}
+	st, err := os.Stat(folder)
+	if err != nil || !st.IsDir() {
+		fail(w, "folder", errors.New("That folder does not exist"))
+		return
+	}
+	selector := strings.ToLower(strings.TrimSpace(req.Selector))
+	if _, err := sdpp.DNSName("example.org", selector); err != nil {
+		fail(w, "selector", errors.New("Invalid key selector"))
+		return
+	}
+	txtData, err := s.outputBytes(req.TxtID, ".txt")
+	if err != nil {
+		fail(w, "", err)
+		return
+	}
+	pubData, err := s.outputBytes(req.PubID, ".pub")
+	if err != nil {
+		fail(w, "", err)
+		return
+	}
+	destDir := filepath.Join(folder, ".well-known", "sdpp")
+	if err := os.MkdirAll(destDir, 0o755); err != nil {
+		fail(w, "folder", err)
+		return
+	}
+	txtPath := filepath.Join(destDir, selector+".txt")
+	pubPath := filepath.Join(destDir, selector+".pub")
+	if err := os.WriteFile(txtPath, txtData, 0o644); err != nil {
+		fail(w, "folder", err)
+		return
+	}
+	if err := os.WriteFile(pubPath, pubData, 0o644); err != nil {
+		fail(w, "folder", err)
+		return
+	}
+	s.mu.Lock()
+	s.written[destDir] = true
+	s.written[txtPath] = true
+	s.written[pubPath] = true
+	s.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"dir": destDir,
+		"files": []savedFile{
+			s.savedAs(txtPath, selector+".txt", "record"),
+			s.savedAs(pubPath, selector+".pub", "public"),
+		},
 	})
 }
 

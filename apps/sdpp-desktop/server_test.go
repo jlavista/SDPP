@@ -561,7 +561,7 @@ func TestKeygenAPI(t *testing.T) {
 	if code := s.postJSON(t, "/api/keygen", map[string]any{"domain": "Example.com", "selector": "Press1", "passphrase": "a long passphrase"}, &raw); code != 200 {
 		t.Fatalf("keygen: %d %s", code, raw)
 	}
-	checkKeys(t, "keygen", raw, "keyId", "keyName", "path", "folder", "files", "algorithm", "algorithmName", "algorithmLabel", "domain",
+	checkKeys(t, "keygen", raw, "keyId", "keyName", "encrypted", "path", "folder", "files", "algorithm", "algorithmName", "algorithmLabel", "domain",
 		"selector", "dnsName", "txt", "zoneLine", "httpsUrl", "httpsBody", "pubUrl", "pubBody", "revocation")
 	var k keygenResponse
 	json.Unmarshal(raw, &k)
@@ -604,6 +604,65 @@ func TestKeygenAPI(t *testing.T) {
 	}
 	if !bytes.Equal(mustRead(t, k.Path), pemText) {
 		t.Error("the first key was overwritten")
+	}
+}
+
+func TestLoadKeyAndExportWebFilesAPI(t *testing.T) {
+	s, _ := testServer(t)
+	var k keygenResponse
+	if code := s.postJSON(t, "/api/keygen", map[string]any{"domain": "example.com", "selector": "press1",
+		"passphrase": "a long passphrase"}, &k); code != 200 {
+		t.Fatalf("keygen: %d", code)
+	}
+	// Load an existing encrypted key into the wizard.
+	var e apiError
+	if code := s.postJSON(t, "/api/load-key", map[string]any{"key": k.KeyID, "passphrase": "wrong",
+		"domain": "example.com", "selector": "press1"}, &e); code != 400 || e.Field != "passphrase" {
+		t.Errorf("wrong passphrase: %d %+v", code, e)
+	}
+	var loaded keygenResponse
+	if code := s.postJSON(t, "/api/load-key", map[string]any{"key": k.KeyID, "passphrase": "a long passphrase",
+		"domain": "example.com", "selector": "press1"}, &loaded); code != 200 || !loaded.Encrypted ||
+		loaded.TXT != k.TXT || loaded.PubBody != k.PubBody || loaded.DNSName != k.DNSName || len(loaded.Files) != 2 {
+		t.Fatalf("load-key: %d %+v", code, loaded)
+	}
+
+	// Export website files into <site>/.well-known/sdpp/.
+	siteDir := t.TempDir()
+	var exported struct {
+		Dir   string      `json:"dir"`
+		Files []savedFile `json:"files"`
+	}
+	if code := s.postJSON(t, "/api/export-web-files", map[string]any{
+		"folder": siteDir, "selector": "press1", "txtId": loaded.Files[0].ID, "pubId": loaded.Files[1].ID,
+	}, &exported); code != 200 {
+		t.Fatalf("export-web-files: %d", code)
+	}
+	wantDir := filepath.Join(siteDir, ".well-known", "sdpp")
+	if exported.Dir != wantDir || len(exported.Files) != 2 {
+		t.Fatalf("export result: %+v", exported)
+	}
+	if string(mustRead(t, filepath.Join(wantDir, "press1.txt"))) != k.HTTPSBody {
+		t.Errorf("exported .txt mismatch")
+	}
+	if string(mustRead(t, filepath.Join(wantDir, "press1.pub"))) != k.PubBody {
+		t.Errorf("exported .pub mismatch")
+	}
+	// Refuse private .pem output IDs and invalid selectors.
+	if code := s.postJSON(t, "/api/export-web-files", map[string]any{
+		"folder": siteDir, "selector": "press1", "txtId": k.Files[0].ID, "pubId": loaded.Files[1].ID,
+	}, &e); code != 400 {
+		t.Errorf("exporting private key as txtId should fail: %d", code)
+	}
+	if code := s.postJSON(t, "/api/export-web-files", map[string]any{
+		"folder": siteDir, "selector": "../evil", "txtId": loaded.Files[0].ID, "pubId": loaded.Files[1].ID,
+	}, &e); code != 400 {
+		t.Errorf("invalid selector should fail: %d", code)
+	}
+	if code := s.postJSON(t, "/api/export-web-files", map[string]any{
+		"folder": filepath.Join(siteDir, "does-not-exist"), "selector": "press1", "txtId": loaded.Files[0].ID, "pubId": loaded.Files[1].ID,
+	}, &e); code != 400 {
+		t.Errorf("missing folder should fail: %d", code)
 	}
 }
 

@@ -22,11 +22,13 @@
         <h1>Publish a signed file</h1>
         <p class="lede">Give readers a way to check a copy of your file, even after someone forwards it. Sign on a device you control; your web server only needs to serve static files.</p>
         <ul class="cards path-cards" aria-label="Choose a publishing path">
-          <li><a href="./sign-file.html"><strong>1. Sign in the browser</strong><span>Choose a file and your key file, and sign. Nothing leaves your computer. Use the <em>key &amp; DNS setup</em> page to create a key and its DNS record.</span></a></li>
-          <li><a href="#install"><strong>2. Sign locally with the CLI (recommended)</strong><span>The <code>sdpp</code> tool: passphrase-encrypted keys, signing on your computer, folders, and automatic RFC 3161 timestamps. See the <em>full command reference</em>.</span></a></li>
-          <li><a href="#github-actions"><strong>3. Auto-sign a GitHub folder</strong><span>Push documents to a repository folder and let GitHub Actions sign and timestamp them automatically.</span></a></li>
+          <li><a href="./setup.html"><strong>1. Guided setup wizard (easiest)</strong><span>Step-by-step setup in 4 screens: create your key, copy your DNS record, check DNS live, and place your website files.</span></a></li>
+          <li><a href="./sign-file.html"><strong>2. Sign in the browser</strong><span>Already set up? Choose a file and your key file, and sign. Nothing leaves your computer.</span></a></li>
+          <li><a href="#install"><strong>3. Sign locally with Desktop or CLI</strong><span>Use <em>SDPP Desktop</em> (which also includes the setup wizard) or the <code>sdpp</code> CLI for folders and automatic RFC 3161 timestamps.</span></a></li>
+          <li><a href="#github-actions"><strong>4. Auto-sign a GitHub folder</strong><span>Push documents to a repository folder and let GitHub Actions sign and timestamp them automatically.</span></a></li>
         </ul>
         <div class="tool-strip">
+          <a href="./setup.html">Setup wizard</a>
           <a href="./check-domain.html">Check domain setup</a>
           <a href="./rotate.html">Key rotation &amp; revocation</a>
           <a href="./sign-file.html">Sign a file in the browser</a>

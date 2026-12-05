@@ -607,7 +607,7 @@ function wireSign() {
 function domainCaveat(r) {
   return h('p', { class: 'note' }, 'Verifiers show "Verified" once ', h('code', { text: r.dnsName }),
     ' publishes the record of this key. ',
-    h('a', { href: '#keys', onclick: e => { e.preventDefault(); prefillCheck(r.domain, r.selector); selectTab('keys', true); $('check-btn').focus(); } }, 'Check your domain'), '.');
+    h('a', { href: '#keys', onclick: e => { e.preventDefault(); openCheckMode(r.domain, r.selector); selectTab('keys', true); $('check-btn').focus(); } }, 'Check your domain'), '.');
 }
 
 function stampFact(t) {
@@ -671,7 +671,20 @@ function renderFolder(r) {
     h('details', { class: 'details', open: n <= 12 }, h('summary', { text: `Written files (${n})` }), h('ul', { class: 'folder-list' }, rows)));
 }
 
-// ---------- keys ----------
+// ---------- keys (4-step setup wizard + domain checker) ----------
+
+let wizState = null;
+let wizStep = 1;
+let wizHostSnippet = '';
+let wizExistingPicker;
+
+function setKeysMode(mode) {
+  const isCheck = mode === 'check';
+  $('keys-mode-wizard').checked = !isCheck;
+  $('keys-mode-check').checked = isCheck;
+  $('keys-wizard-area').hidden = isCheck;
+  $('keys-check-area').hidden = !isCheck;
+}
 
 function prefillCheck(domain, selector) {
   $('ck-domain').value = domain || '';
@@ -679,9 +692,284 @@ function prefillCheck(domain, selector) {
   $('check-result').replaceChildren();
 }
 
-function codeRow(label, value, what) {
-  return h('div', { class: 'code-row' }, h('span', { text: label }), h('code', { text: value }),
-    h('button', { type: 'button', class: 'copy-btn', onclick: () => copyText(value, what) }, 'Copy'));
+function openCheckMode(domain, selector) {
+  prefillCheck(domain, selector);
+  setKeysMode('check');
+}
+
+function suggestedDnsHost(domain, selector) {
+  const fullHost = `${selector}._sdpp.${domain}`;
+  const parts = domain.split('.');
+  if (parts.length <= 2) {
+    return {
+      shortHost: `${selector}._sdpp`,
+      fullHost,
+      hint: `Most DNS providers (GoDaddy, Cloudflare, Namecheap) add .${domain} automatically.`,
+    };
+  }
+  const sub = parts.slice(0, -2).join('.');
+  const root = parts.slice(-2).join('.');
+  return {
+    shortHost: `${selector}._sdpp.${sub}`,
+    fullHost,
+    hint: `Use ${selector}._sdpp.${sub} if your DNS zone is ${root}, or ${selector}._sdpp if your DNS zone is ${domain}.`,
+  };
+}
+
+function wizHostGuide(host, domain, selector) {
+  const txtPath = `.well-known/sdpp/${selector}.txt`;
+  const pubPath = `.well-known/sdpp/${selector}.pub`;
+  switch (host) {
+    case 'static':
+      return { note: `Put ${txtPath} and ${pubPath} in your published site folder. On GitHub Pages, make sure an empty .nojekyll file sits at your site root (otherwise Jekyll skips dot-folders).` };
+    case 'cf-netlify':
+      return {
+        note: 'Place both files under .well-known/sdpp/ in your output folder, and add a _headers file at the site root:',
+        title: '_headers (site root)',
+        snippet: '/.well-known/sdpp/*.txt\n  Content-Type: text/plain; charset=utf-8\n  Access-Control-Allow-Origin: *\n\n/.well-known/sdpp/*.pub\n  Content-Type: text/plain; charset=utf-8\n  Access-Control-Allow-Origin: *',
+      };
+    case 'azure':
+      return {
+        note: 'Place both files under .well-known/sdpp/ in your output folder, and add this route to staticwebapp.config.json:',
+        title: 'staticwebapp.config.json',
+        snippet: JSON.stringify({ routes: [{ route: '/.well-known/sdpp/*', headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Access-Control-Allow-Origin': '*' } }] }, null, 2),
+      };
+    case 'nginx':
+      return {
+        note: `Place both files under .well-known/sdpp/ in your web root and add this block to your ${domain} server config:`,
+        title: 'nginx',
+        snippet: 'location ^~ /.well-known/sdpp/ {\n  default_type text/plain;\n  add_header Access-Control-Allow-Origin "*" always;\n}',
+      };
+    case 'apache':
+      return {
+        note: 'Upload both files to .well-known/sdpp/ in your document root, and add a .htaccess file inside .well-known/sdpp/:',
+        title: '.well-known/sdpp/.htaccess',
+        snippet: 'ForceType text/plain\nHeader set Access-Control-Allow-Origin "*"',
+      };
+    case 'caddy':
+      return {
+        note: `Place both files under .well-known/sdpp/ in your site root and add this matcher to your ${domain} block:`,
+        title: 'Caddyfile',
+        snippet: 'handle /.well-known/sdpp/* {\n  header Content-Type "text/plain; charset=utf-8"\n  header Access-Control-Allow-Origin "*"\n  file_server\n}',
+      };
+    default:
+      return { note: `Place ${txtPath} and ${pubPath} in your website root.` };
+  }
+}
+
+function useKeyForSigning(r) {
+  const encrypted = r.encrypted !== false;
+  signKeyPicker.set({ id: r.keyId, name: r.keyName, path: r.path, isKey: true, encrypted, selector: r.selector, size: 0 });
+  $('sign-domain').value = r.domain;
+  $('sign-selector').value = r.selector;
+  selectTab('sign', true);
+  if (encrypted) $('sign-pass').focus();
+}
+
+function wizUpdateStepper() {
+  for (const s of [1, 2, 3, 4]) {
+    const btn = $(`wiz-nav-${s}`);
+    const panel = $(`wiz-step-${s}`);
+    const active = s === wizStep;
+    const done = wizState !== null && (s < wizStep || (s === 3 && wizState.dnsMatched));
+    btn.disabled = s > 1 && wizState === null;
+    btn.dataset.done = done ? 'true' : 'false';
+    if (active) btn.setAttribute('aria-current', 'step');
+    else btn.removeAttribute('aria-current');
+    panel.hidden = !active;
+  }
+}
+
+function wizRefreshHostGuide() {
+  if (!wizState) return;
+  const g = wizHostGuide($('wiz-4-host').value, wizState.r.domain, wizState.r.selector);
+  $('wiz-4-host-note').textContent = g.note;
+  const wrap = $('wiz-4-host-code-wrap');
+  if (g.snippet) {
+    wizHostSnippet = g.snippet;
+    $('wiz-4-host-code-title').textContent = g.title || 'Config';
+    $('wiz-4-host-code').textContent = g.snippet;
+    wrap.hidden = false;
+  } else {
+    wizHostSnippet = '';
+    wrap.hidden = true;
+  }
+}
+
+function wizPopulateOutputs() {
+  if (!wizState) return;
+  const r = wizState.r;
+  const { shortHost, fullHost, hint } = suggestedDnsHost(r.domain, r.selector);
+
+  // Step 2: DNS values
+  $('wiz-domain-label').textContent = r.domain;
+  $('wiz-host-short').textContent = shortHost;
+  $('wiz-host-hint').textContent = hint;
+  $('wiz-txt-val').textContent = r.txt;
+  $('wiz-host-full').textContent = fullHost;
+  $('wiz-tip-gd').textContent = shortHost;
+  $('wiz-tip-cf').textContent = shortHost;
+  $('wiz-tip-nc').textContent = shortHost;
+  $('wiz-zone-line').textContent = r.zoneLine;
+
+  // Step 3 header
+  $('wiz-dns-owner').textContent = r.dnsName;
+
+  // Step 4: Website files
+  const dnssec = wizState.dnsState === 'secure';
+  $('wiz-4-dnssec').hidden = !dnssec;
+  $('wiz-4-dnssec-pub').textContent = `${r.selector}.pub`;
+  const intro = $('wiz-4-intro');
+  if (dnssec) {
+    intro.replaceChildren('Your DNS is protected by DNSSEC. If you also want audit tools to find your public key, place ',
+      h('code', { text: `${r.selector}.pub` }), ' inside ', h('code', { text: '.well-known/sdpp/' }), ':');
+  } else {
+    intro.replaceChildren('Create a folder named ', h('code', { text: '.well-known/sdpp/' }),
+      ' at the root of your website and put these two public files inside it:');
+  }
+  const txtNote = dnssec ? 'optional (DNSSEC is active)' : 'required (matches your DNS record)';
+  $('wiz-4-tree').textContent =
+    `your-website-root/\n` +
+    `└── .well-known/\n` +
+    `    └── sdpp/\n` +
+    `        ├── ${r.selector}.txt   (${txtNote})\n` +
+    `        └── ${r.selector}.pub   (recommended public key)`;
+
+  const httpsFile = r.files.find(f => f.role === 'record');
+  const pubFile = r.files.find(f => f.role === 'public');
+  const filesWrap = $('wiz-4-files');
+  const lineBox = publishedFile('https-file', r.httpsUrl, httpsFile,
+    h('button', { type: 'button', class: 'copy-btn', onclick: () => copyText(r.httpsBody, 'Key record line') }, 'Copy'));
+  lineBox.append(h('pre', { text: r.httpsBody }));
+  const pubBox = publishedFile('pub-file', r.pubUrl, pubFile,
+    h('button', { type: 'button', class: 'copy-btn', onclick: () => copyText(r.pubBody, 'Public key') }, 'Copy'));
+  filesWrap.replaceChildren(lineBox, pubBox);
+
+  $('wiz-rev-url').textContent = r.httpsUrl;
+  $('wiz-rev-line').textContent = r.revocation;
+  wizRefreshHostGuide();
+}
+
+function wizGo(step, focusHeading = true) {
+  if (step > 1 && !wizState) return;
+  wizStep = step;
+  wizPopulateOutputs();
+  wizUpdateStepper();
+  if (focusHeading) $(`wiz-h${step}`).focus();
+  if (step === 3) void wizRunDnsCheck();
+}
+
+async function wizRunDnsCheck() {
+  if (!wizState) return;
+  const current = wizState;
+  const btn = $('wiz-3-recheck');
+  const out = $('wiz-dns-result');
+  const nextBtn = $('wiz-3-next');
+  btn.disabled = true;
+  out.replaceChildren(busyCard(`Checking DNS for ${current.r.dnsName}…`));
+  try {
+    const chk = await api('/api/check-domain', {
+      domain: current.r.domain, selector: current.r.selector, resolver: $('verify-resolver').value,
+    });
+    if (wizState !== current) return;
+    current.dnsState = chk.dns.state || 'unknown';
+    current.dnsMatched = false;
+    const { shortHost } = suggestedDnsHost(current.r.domain, current.r.selector);
+
+    if (!chk.dns.record) {
+      out.replaceChildren(card('other', 'Not visible in DNS yet',
+        h('p', { class: 'verdict-reason', text: `No TXT record was found at ${current.r.dnsName} yet. New DNS records usually take 1–5 minutes to appear.` }),
+        h('p', { class: 'note' }, 'Double-check that your DNS Name is ', h('code', { text: shortHost }),
+          ' (not ', h('code', { text: `${shortHost}.${current.r.domain}` }), ' twice), then click Check DNS again.')));
+      nextBtn.textContent = 'Continue to website files anyway →';
+    } else if (chk.dns.state === 'indeterminate') {
+      out.replaceChildren(card('invalid', 'DNSSEC validation problem',
+        h('p', { class: 'verdict-reason', text: chk.dns.summary })));
+      nextBtn.textContent = 'Continue to website files →';
+    } else if (chk.dns.record !== current.r.txt) {
+      out.replaceChildren(card('invalid', 'DNS record does not match this key',
+        h('p', { class: 'verdict-reason', text: 'A TXT record exists at this name, but its value is different from the key in Step 1.' }),
+        h('details', { class: 'details', open: true }, h('summary', { text: 'Compare expected vs found' }),
+          h('pre', { text: `Expected:\n${current.r.txt}\n\nFound in DNS:\n${chk.dns.record}` }))));
+      nextBtn.textContent = 'Continue to website files anyway →';
+    } else if (chk.dns.state === 'secure') {
+      current.dnsMatched = true;
+      out.replaceChildren(card('verified', 'DNS verified (DNSSEC) — your domain is ready!',
+        h('p', { class: 'verdict-reason', text: `Your TXT record matches your key and is protected by DNSSEC. You do not need to upload website files (Step 4 is optional if you want to publish ${current.r.selector}.pub too).` })));
+      nextBtn.textContent = 'Next: Finish & optional file →';
+    } else {
+      current.dnsMatched = true;
+      out.replaceChildren(card('verified', 'DNS record found and matches your key!',
+        h('p', { class: 'verdict-reason', text: `${current.r.domain} does not use DNSSEC (most domains don't). One last step: put 2 tiny public files on your website so verifiers confirm both DNS and HTTPS.` })));
+      nextBtn.textContent = 'Next: Put files on your website →';
+    }
+    wizPopulateOutputs();
+    wizUpdateStepper();
+  } catch (err) {
+    if (wizState !== current) return;
+    out.replaceChildren(errorCard('Could not check DNS', err));
+    nextBtn.textContent = 'Continue to website files anyway →';
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function wizRunFinalVerify() {
+  if (!wizState) return;
+  const current = wizState;
+  const btn = $('wiz-verify-btn');
+  const out = $('wiz-verify-result');
+  btn.disabled = true;
+  out.replaceChildren(busyCard(`Checking DNS and HTTPS for ${current.r.domain}…`));
+  try {
+    const chk = await api('/api/check-domain', {
+      domain: current.r.domain, selector: current.r.selector, resolver: $('verify-resolver').value,
+    });
+    if (wizState !== current) return;
+    const matches = chk.dns.record === current.r.txt;
+    if (chk.ready && matches) {
+      out.replaceChildren(card('verified', `All set! ${current.r.domain} is ready.`,
+        h('p', { class: 'verdict-headline' }, 'Signatures from ', h('span', { class: 'verdict-domain', text: current.r.domain }), ' will verify'),
+        h('p', { class: 'verdict-reason', text: chk.summary }),
+        facts(
+          fact('DNS record', levelBadge(chk.dns.level), h('code', { text: chk.dns.name }), h('small', { text: chk.dns.summary })),
+          fact('HTTPS line', levelBadge(chk.https.level), h('code', { text: chk.https.url }), h('small', { text: chk.https.summary })),
+          fact('Public key', levelBadge(chk.pub.level), h('code', { text: chk.pub.url }), h('small', { text: chk.pub.summary })),
+        ),
+        h('div', { class: 'actions' },
+          h('button', { type: 'button', class: 'primary', onclick: () => useKeyForSigning(current.r) }, 'Sign a file with this key →'))));
+    } else if (chk.ready && !matches) {
+      out.replaceChildren(card('invalid', 'Different key is live',
+        h('p', { class: 'verdict-reason', text: 'Your domain has a working SDPP setup, but it points to a different key than the one in Step 1.' }),
+        renderCheck(chk)));
+    } else {
+      out.replaceChildren(renderCheck(chk));
+    }
+  } catch (err) {
+    if (wizState !== current) return;
+    out.replaceChildren(errorCard('Could not check setup', err));
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function wizExportToFolder(folder) {
+  if (!wizState) return;
+  const r = wizState.r;
+  const httpsFile = r.files.find(f => f.role === 'record');
+  const pubFile = r.files.find(f => f.role === 'public');
+  const out = $('wiz-export-result');
+  out.replaceChildren(busyCard('Saving website files…'));
+  try {
+    const res = await api('/api/export-web-files', {
+      folder, selector: r.selector, txtId: httpsFile.id, pubId: pubFile.id,
+    });
+    out.replaceChildren(card('verified', 'Website files saved',
+      h('p', { class: 'verdict-reason', text: `Saved in ${res.dir}. Publish or deploy your site, then click "Check my setup live" below.` }),
+      savedList(res.files)));
+  } catch (err) {
+    out.replaceChildren(errorCard('Could not save website files', err));
+  }
 }
 
 async function runCheck() {
@@ -707,9 +995,19 @@ function wireKeys() {
   form.dataset.name = 'keygen';
   const result = $('keygen-result');
   $('kg-dir').textContent = INFO.keysDir || 'your sdpp-keys folder';
+  if (INFO.native) {
+    $('wiz-export-folder').hidden = true;
+    $('wiz-export-go').hidden = true;
+  } else {
+    $('wiz-export-pick').hidden = true;
+  }
+
+  document.querySelectorAll('input[name=keys-mode]').forEach(r => r.addEventListener('change', () => setKeysMode(r.value)));
+
   for (const id of ['kg-domain', 'kg-selector', 'kg-pass', 'kg-pass2', 'ck-domain', 'ck-selector']) {
     $(id).addEventListener('input', () => $(id).removeAttribute('aria-invalid'));
   }
+
   form.addEventListener('submit', async e => {
     e.preventDefault();
     const btn = $('keygen-btn');
@@ -727,8 +1025,14 @@ function wireKeys() {
         alg: form.querySelector('input[name=kg-alg]:checked').value, passphrase: $('kg-pass').value,
       });
       $('kg-pass').value = $('kg-pass2').value = '';
-      result.replaceChildren(renderKey(r));
+      wizState = { r, dnsState: 'unknown', dnsMatched: false };
+      $('wiz-dns-result').replaceChildren();
+      $('wiz-export-result').replaceChildren();
+      $('wiz-verify-result').replaceChildren();
+      result.replaceChildren(renderStep1Created(r));
       prefillCheck(r.domain, r.selector);
+      wizPopulateOutputs();
+      wizUpdateStepper();
     } catch (err) {
       result.replaceChildren(errorCard('Key not created', err));
       markInvalid(form, err.field);
@@ -737,9 +1041,97 @@ function wireKeys() {
     }
   });
 
+  wizExistingPicker = makePicker($('wiz-existing-key'), {
+    purpose: 'key',
+    describe: info => info.isKey ? (info.encrypted ? 'Encrypted key file' : 'Unencrypted key file') : 'Not a private key (.pem)',
+    onSet: info => {
+      $('wiz-existing-pass-wrap').hidden = !info.encrypted;
+      if (info.selector && (!$('kg-selector').value.trim() || $('kg-selector').value.trim() === 'press1')) {
+        $('kg-selector').value = info.selector;
+      }
+      if (info.encrypted) $('wiz-existing-pass').focus();
+    },
+    onClear: () => { $('wiz-existing-pass-wrap').hidden = true; $('wiz-existing-pass').value = ''; },
+  });
+
+  $('wiz-existing-btn').addEventListener('click', async () => {
+    const info = wizExistingPicker.state.info;
+    if (!info) { result.replaceChildren(errorCard('Choose a key file', new Error('Choose your existing .pem private key file first.'))); return; }
+    const btn = $('wiz-existing-btn');
+    btn.disabled = true;
+    result.replaceChildren(busyCard('Reading your key…'));
+    try {
+      const r = await api('/api/load-key', {
+        key: info.id, passphrase: $('wiz-existing-pass').value,
+        domain: $('kg-domain').value, selector: $('kg-selector').value,
+      });
+      $('wiz-existing-pass').value = '';
+      $('wiz-existing-box').open = false;
+      wizState = { r, dnsState: 'unknown', dnsMatched: false };
+      $('wiz-dns-result').replaceChildren();
+      $('wiz-export-result').replaceChildren();
+      $('wiz-verify-result').replaceChildren();
+      result.replaceChildren();
+      prefillCheck(r.domain, r.selector);
+      wizGo(2);
+    } catch (err) {
+      result.replaceChildren(errorCard('Could not load key', err));
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  // Step 2 copy & navigation
+  $('wiz-copy-short').addEventListener('click', () => copyText($('wiz-host-short').textContent, 'Record name'));
+  $('wiz-copy-val').addEventListener('click', () => wizState && copyText(wizState.r.txt, 'Record value'));
+  $('wiz-copy-full').addEventListener('click', () => wizState && copyText(wizState.r.dnsName, 'Full DNS name'));
+  $('wiz-copy-zone').addEventListener('click', () => wizState && copyText(wizState.r.zoneLine, 'Zone line'));
+  $('wiz-2-back').addEventListener('click', () => wizGo(1));
+  $('wiz-2-next').addEventListener('click', () => wizGo(3));
+
+  // Step 3 navigation
+  $('wiz-3-recheck').addEventListener('click', () => void wizRunDnsCheck());
+  $('wiz-3-back').addEventListener('click', () => wizGo(2));
+  $('wiz-3-next').addEventListener('click', () => wizGo(4));
+
+  // Step 4 export, host guide, verify & reset
+  $('wiz-export-pick').addEventListener('click', async () => {
+    try {
+      const p = await api('/api/pick', { purpose: 'folder' });
+      if (!p.cancelled && p.path) {
+        $('wiz-export-folder').value = p.path;
+        await wizExportToFolder(p.path);
+      }
+    } catch (err) { toast(err.message); }
+  });
+  $('wiz-export-go').addEventListener('click', () => {
+    const folder = $('wiz-export-folder').value.trim();
+    if (!folder) { toast('Enter or choose your website root folder'); $('wiz-export-folder').focus(); return; }
+    void wizExportToFolder(folder);
+  });
+  $('wiz-4-host').addEventListener('change', wizRefreshHostGuide);
+  $('wiz-4-copy-host').addEventListener('click', () => wizHostSnippet && copyText(wizHostSnippet, 'Host config'));
+  $('wiz-verify-btn').addEventListener('click', () => void wizRunFinalVerify());
+  $('wiz-4-back').addEventListener('click', () => wizGo(3));
+  $('wiz-4-restart').addEventListener('click', () => {
+    wizState = null;
+    wizStep = 1;
+    result.replaceChildren();
+    $('wiz-dns-result').replaceChildren();
+    $('wiz-export-result').replaceChildren();
+    $('wiz-verify-result').replaceChildren();
+    wizUpdateStepper();
+    $('kg-domain').focus();
+  });
+
+  for (const s of [1, 2, 3, 4]) {
+    $(`wiz-nav-${s}`).addEventListener('click', () => { if (s === 1 || wizState) wizGo(s); });
+  }
+
   const check = $('check-form');
   check.dataset.name = 'check';
   check.addEventListener('submit', e => { e.preventDefault(); runCheck(); });
+  wizUpdateStepper();
 }
 
 function publishedFile(id, url, file, ...extra) {
@@ -749,49 +1141,16 @@ function publishedFile(id, url, file, ...extra) {
         saveLink(file.id, file.downloadName || file.name, 'Download', { class: 'button copy-btn', 'aria-label': `Download ${file.downloadName || file.name}` }))));
 }
 
-function renderKey(r) {
-  const useKey = () => {
-    signKeyPicker.set({ id: r.keyId, name: r.keyName, path: r.path, isKey: true, encrypted: true, selector: r.selector, size: 0 });
-    $('sign-domain').value = r.domain;
-    $('sign-selector').value = r.selector;
-    selectTab('sign', true);
-    $('sign-pass').focus();
-  };
-  const checkNow = () => {
-    prefillCheck(r.domain, r.selector);
-    $('check-form').scrollIntoView({ block: 'start' });
-    $('check-btn').focus();
-    runCheck();
-  };
-  const httpsFile = r.files.find(f => f.role === 'record');
-  const pubFile = r.files.find(f => f.role === 'public');
-  const lineBox = publishedFile('https-file', r.httpsUrl, httpsFile,
-    h('button', { type: 'button', class: 'copy-btn', onclick: () => copyText(r.httpsBody, 'Key record line') }, 'Copy'));
-  lineBox.append(h('pre', { text: r.httpsBody }));
+function renderStep1Created(r) {
   return card('verified', 'Key created',
     h('p', { class: 'verdict-headline' }, `New ${r.algorithmName} key `, h('span', { class: 'verdict-domain', text: r.selector }), ' for ', h('span', { class: 'verdict-domain', text: r.domain })),
-    h('p', { class: 'verdict-reason', text: 'Your private key is saved, encrypted with your passphrase: keep it secret and back it up. The two public files are what you publish.' }),
+    h('p', { class: 'verdict-reason', text: 'Keep the private key (.pem) secret and backed up — never upload it to your website. The two public files (.txt and .pub) are what you publish next.' }),
     h('p', { class: 'hint', text: `Saved in ${r.folder}:` }),
     savedList(r.files),
     facts(fact('Algorithm', r.algorithmLabel)),
     h('div', { class: 'actions' },
-      h('button', { type: 'button', class: 'primary', id: 'use-key-btn', onclick: useKey }, 'Use this key to sign'),
-      h('button', { type: 'button', id: 'check-key-btn', onclick: checkNow }, 'Check domain')),
-    h('h3', { class: 'step', text: 'Publish the key record in DNS' }),
-    h('p', { class: 'hint', text: 'Add this TXT record at your DNS provider. Verifiers look it up to confirm that the key belongs to your domain.' }),
-    h('div', { class: 'code-box', id: 'dns-record' },
-      codeRow('Name', r.dnsName, 'Record name'), codeRow('Type', 'TXT', 'Record type'), codeRow('Value', r.txt, 'Record value')),
-    h('p', { class: 'hint' }, 'Zone-file form: ', h('code', { text: r.zoneLine })),
-    h('h3', { class: 'step', text: 'No DNSSEC? Also publish the same line on your website' }),
-    h('p', { class: 'hint', text: 'If your domain is not DNSSEC-signed, serve this file at this address over HTTPS, as text/plain with the header Access-Control-Allow-Origin: *, so verifiers can confirm the key (Verified (DNS + HTTPS)).' }),
-    lineBox,
-    h('h3', { class: 'step', text: 'Recommended: publish the public key' }),
-    h('p', { class: 'hint', text: 'Verifiers do not need it, but tools that audit your setup use it. Serve it the same way.' }),
-    publishedFile('pub-file', r.pubUrl, pubFile,
-      h('button', { type: 'button', class: 'copy-btn', onclick: () => copyText(r.pubBody, 'Public key') }, 'Copy')),
-    h('details', { class: 'details' }, h('summary', { text: 'If this key is ever lost or stolen' }),
-      h('p', { class: 'hint', text: 'Revoke it: replace the TXT value (and, without DNSSEC, the line on your website) with this record. Every signature made with the key is then reported as Revoked.' }),
-      h('pre', { text: r.revocation })));
+      h('button', { type: 'button', class: 'primary', id: 'wiz-1-next', onclick: () => wizGo(2) }, 'Next: Update DNS →'),
+      h('button', { type: 'button', id: 'use-key-btn', onclick: () => useKeyForSigning(r) }, 'Use this key to sign')));
 }
 
 const LEVELS = { ok: ['good', 'OK'], warning: ['warn', 'Warning'], error: ['bad', 'Problem'], info: ['plain', 'Info'] };

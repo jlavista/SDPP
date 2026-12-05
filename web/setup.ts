@@ -1,0 +1,730 @@
+import {
+  algorithmLabel, base64, DEFAULT_ALGORITHM, FormatError, from64, httpsKeyUrl, httpsLineMatches, keyRecordLine, owner,
+  publicKeyUrl, revocationLine, utf8, type Algorithm,
+} from './core';
+import { checkPublicKeyFile, pubFinding, verdict } from './check-domain';
+import { wireCopyButton } from './clipboard';
+import { download, el, element } from './dom';
+import { classifyDnsRecord, diagnoseDns, endpoints, type ClassifiedDns } from './doh';
+import {
+  exportPrivateKey, generateKey, isEncryptedKey, loadPrivateKey, PassphraseError, publicKeyOf, selectorFromKeyName,
+} from './keyfile';
+import { inspectPublicKeyFile, inspectPublisherHttps, type HttpsCheck } from './network';
+import { provider } from './verifier-ui';
+
+type Step = 1 | 2 | 3 | 4;
+
+interface WizardState {
+  domain: string;
+  selector: string;
+  algorithm: Algorithm;
+  ownerName: string;
+  keyLine: string;
+  pubBase64: string;
+  zoneLine: string;
+  revLine: string;
+  hasGeneratedPem: boolean;
+  pemDownloaded: boolean;
+  dnsState: 'unknown' | 'secure' | 'insecure' | 'indeterminate';
+  dnsMatched: boolean;
+}
+
+const MAX_KEY_BYTES = 128 * 1024;
+
+function code(text: string) {
+  return element('code', text);
+}
+
+/** Suggests the short Name/Host most DNS consoles expect (e.g. `press1._sdpp` for `example.org`). */
+export function suggestedDnsHost(domain: string, selector: string): { shortHost: string; fullHost: string; hint: string } {
+  const fullHost = owner(domain, selector);
+  const parts = domain.split('.');
+  if (parts.length <= 2) {
+    return {
+      shortHost: `${selector}._sdpp`,
+      fullHost,
+      hint: `Most DNS providers (GoDaddy, Cloudflare, Namecheap) add .${domain} automatically.`,
+    };
+  }
+  const sub = parts.slice(0, -2).join('.');
+  const root = parts.slice(-2).join('.');
+  return {
+    shortHost: `${selector}._sdpp.${sub}`,
+    fullHost,
+    hint: `Use ${selector}._sdpp.${sub} if your DNS zone is ${root}, or ${selector}._sdpp if your DNS zone is ${domain}.`,
+  };
+}
+
+function hostGuide(host: string, domain: string, selector: string): { note: string; title?: string; snippet?: string } {
+  const txtPath = `.well-known/sdpp/${selector}.txt`;
+  const pubPath = `.well-known/sdpp/${selector}.pub`;
+  switch (host) {
+    case 'static':
+      return {
+        note: `Put ${txtPath} and ${pubPath} in your published site folder. On GitHub Pages, make sure an empty .nojekyll file sits at your site root (otherwise Jekyll skips folders starting with a dot).`,
+      };
+    case 'cf-netlify':
+      return {
+        note: `Place both files in your site's output folder under .well-known/sdpp/, and add a _headers file at the site root so browsers can read them:`,
+        title: '_headers (site root)',
+        snippet: `/.well-known/sdpp/*.txt\n  Content-Type: text/plain; charset=utf-8\n  Access-Control-Allow-Origin: *\n\n/.well-known/sdpp/*.pub\n  Content-Type: text/plain; charset=utf-8\n  Access-Control-Allow-Origin: *`,
+      };
+    case 'azure':
+      return {
+        note: `Place both files in your app output folder under .well-known/sdpp/, and add this route to staticwebapp.config.json:`,
+        title: 'staticwebapp.config.json',
+        snippet: JSON.stringify({
+          routes: [{
+            route: '/.well-known/sdpp/*',
+            headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Access-Control-Allow-Origin': '*' },
+          }],
+        }, null, 2),
+      };
+    case 'nginx':
+      return {
+        note: `Place both files in your web root under .well-known/sdpp/ and add this block to your ${domain} server config:`,
+        title: 'nginx',
+        snippet: `location ^~ /.well-known/sdpp/ {\n  default_type text/plain;\n  add_header Access-Control-Allow-Origin "*" always;\n}`,
+      };
+    case 'apache':
+      return {
+        note: `Upload both files to .well-known/sdpp/ in your public_html / document root, and add a .htaccess file inside .well-known/sdpp/:`,
+        title: '.well-known/sdpp/.htaccess',
+        snippet: `ForceType text/plain\nHeader set Access-Control-Allow-Origin "*"`,
+      };
+    case 'caddy':
+      return {
+        note: `Place both files in your site root under .well-known/sdpp/ and add this matcher to your ${domain} block:`,
+        title: 'Caddyfile',
+        snippet: `handle /.well-known/sdpp/* {\n  header Content-Type "text/plain; charset=utf-8"\n  header Access-Control-Allow-Origin "*"\n  file_server\n}`,
+      };
+    default:
+      return { note: `Place ${txtPath} and ${pubPath} in your website root.` };
+  }
+}
+
+function makeCard(kind: 'verified' | 'invalid' | 'warn' | 'other', title: string, ...body: (Node | string)[]) {
+  const sec = document.createElement('section');
+  const heading = element('strong', title);
+  heading.dataset.kind = kind;
+  sec.append(heading);
+  for (const item of body) {
+    sec.append(typeof item === 'string' ? element('p', item) : item);
+  }
+  return sec;
+}
+
+function compareBlock(expected: string, found: string) {
+  const details = document.createElement('details');
+  details.open = true;
+  details.append(element('summary', 'Compare expected vs found'));
+  const p1 = document.createElement('p');
+  p1.className = 'domain-line';
+  p1.append('Expected: ', code(expected));
+  const p2 = document.createElement('p');
+  p2.className = 'domain-line';
+  p2.append('Found in DNS: ', code(found));
+  details.append(p1, p2);
+  return details;
+}
+
+export function wireSetupWizard() {
+  const domainInput = el<HTMLInputElement>('w-domain');
+  const selectorInput = el<HTMLInputElement>('w-selector');
+  const pass1Input = el<HTMLInputElement>('w-pass1');
+  const pass2Input = el<HTMLInputElement>('w-pass2');
+  const algSelect = el<HTMLSelectElement>('w-alg');
+  const createBtn = el<HTMLButtonElement>('w1-create');
+  const w1Form = el<HTMLFormElement>('w1-form');
+  const w1Status = el('w1-status');
+  const w1Ready = el('w1-ready');
+  const w1ReadyTitle = el('w1-ready-title');
+  const w1ReadyNote = el('w1-ready-note');
+  const w1PemActions = el('w1-pem-actions');
+  const dlPem = el<HTMLAnchorElement>('w-dl-pem');
+  const pemSavedBadge = el('w-pem-saved-badge');
+  const dlReminder = el('w1-download-reminder');
+  const existingBox = el<HTMLDetailsElement>('w1-existing-box');
+  const existingPemInput = el<HTMLInputElement>('w-existing-pem');
+  const existingPassWrap = el('w-existing-pass-wrap');
+  const existingPassInput = el<HTMLInputElement>('w-existing-pass');
+  const existingPubInput = el<HTMLTextAreaElement>('w-existing-pub');
+
+  const w3Result = el('w3-result');
+  const w3Recheck = el<HTMLButtonElement>('w3-recheck');
+  const w3Next = el<HTMLButtonElement>('w3-next');
+  const w4Host = el<HTMLSelectElement>('w4-host');
+  const w4Verify = el<HTMLButtonElement>('w4-verify');
+  const w4VerifyResult = el('w4-verify-result');
+  const w4Done = el('w4-done');
+
+  const panels: Record<Step, HTMLElement> = {
+    1: el('wizard-step-1'),
+    2: el('wizard-step-2'),
+    3: el('wizard-step-3'),
+    4: el('wizard-step-4'),
+  };
+  const stepBtns: Record<Step, HTMLButtonElement> = {
+    1: el<HTMLButtonElement>('step-nav-1'),
+    2: el<HTMLButtonElement>('step-nav-2'),
+    3: el<HTMLButtonElement>('step-nav-3'),
+    4: el<HTMLButtonElement>('step-nav-4'),
+  };
+  const stepHeadings: Record<Step, HTMLElement> = {
+    1: el('w1-title'),
+    2: el('w2-title'),
+    3: el('w3-title'),
+    4: el('w4-title'),
+  };
+
+  let state: WizardState | null = null;
+  let currentStep: Step = 1;
+  let pendingPemBytes: Uint8Array | null = null;
+  let hostSnippet = '';
+
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('domain')) domainInput.value = params.get('domain')!;
+  if (params.get('selector')) selectorInput.value = params.get('selector')!;
+
+  function readIdentity(): { domain: string; selector: string; ownerName: string } {
+    const domain = domainInput.value.trim().replace(/\.+$/, '').toLowerCase();
+    const selector = selectorInput.value.trim().toLowerCase();
+    if (!domain) throw new Error('Enter your website domain (for example, example.org).');
+    if (!selector) throw new Error('Enter a short key name (for example, press1).');
+    let ownerName: string;
+    try {
+      ownerName = owner(domain, selector);
+    } catch (error) {
+      if (error instanceof FormatError) throw error;
+      throw new Error('Enter a valid domain and selector (letters, digits, and hyphens).');
+    }
+    domainInput.value = domain;
+    selectorInput.value = selector;
+    return { domain, selector, ownerName };
+  }
+
+  function updateStepper() {
+    for (const s of [1, 2, 3, 4] as Step[]) {
+      const btn = stepBtns[s];
+      const active = s === currentStep;
+      const done = state !== null && (s < currentStep || (s === 3 && state.dnsMatched));
+      btn.disabled = s > 1 && state === null;
+      btn.dataset.done = done ? 'true' : 'false';
+      if (active) btn.setAttribute('aria-current', 'step');
+      else btn.removeAttribute('aria-current');
+      panels[s].hidden = !active;
+    }
+  }
+
+  function refreshHostGuide() {
+    if (!state) return;
+    const guide = hostGuide(w4Host.value, state.domain, state.selector);
+    el('w4-host-note').textContent = guide.note;
+    const wrap = el('w4-host-code-wrap');
+    if (guide.snippet) {
+      hostSnippet = guide.snippet;
+      el('w4-host-code-title').textContent = guide.title ?? 'Configuration';
+      el('w4-host-code').textContent = guide.snippet;
+      wrap.hidden = false;
+    } else {
+      hostSnippet = '';
+      wrap.hidden = true;
+    }
+  }
+
+  function populateStepOutputs() {
+    if (!state) return;
+    const { domain, selector, ownerName, keyLine, pubBase64, zoneLine, revLine, dnsState } = state;
+    const { shortHost, fullHost, hint } = suggestedDnsHost(domain, selector);
+
+    // Step 2: DNS
+    el('w2-domain-label').textContent = domain;
+    el('w2-host-short').textContent = shortHost;
+    el('w2-host-hint').textContent = hint;
+    el('w2-txt-value').textContent = keyLine;
+    el('w2-host-full').textContent = fullHost;
+    el('w2-tip-godaddy').textContent = shortHost;
+    el('w2-tip-cf').textContent = shortHost;
+    el('w2-tip-nc').textContent = shortHost;
+    el('w2-zone-line').textContent = zoneLine;
+
+    // Step 3: DNS check header
+    el('w3-owner-label').textContent = ownerName;
+
+    // Step 4: Website files
+    const dnssecActive = dnsState === 'secure';
+    el('w4-dnssec-note').hidden = !dnssecActive;
+    el('w4-dnssec-pub').textContent = `${selector}.pub`;
+    const intro = el('w4-intro');
+    if (dnssecActive) {
+      intro.replaceChildren(
+        'Your DNS is already protected by DNSSEC. If you also want audit tools to find your public key, place ',
+        code(`${selector}.pub`),
+        ' inside ',
+        code('.well-known/sdpp/'),
+        ':',
+      );
+    } else {
+      intro.replaceChildren(
+        'Create a folder named ',
+        code('.well-known/sdpp/'),
+        ' at the root of your website and place these two public files inside it:',
+      );
+    }
+
+    const txtNote = dnssecActive ? 'optional (DNSSEC is active)' : 'required (matches your DNS record)';
+    el('w4-tree').textContent =
+      `your-website-root/\n` +
+      `└── .well-known/\n` +
+      `    └── sdpp/\n` +
+      `        ├── ${selector}.txt   (${txtNote})\n` +
+      `        └── ${selector}.pub   (recommended public key)`;
+
+    el('w4-txt-name').textContent = `${selector}.txt`;
+    const txtBadge = el('w4-txt-badge');
+    txtBadge.textContent = dnssecActive ? 'Optional (DNSSEC)' : 'Required';
+    txtBadge.classList.toggle('wizard-pill-muted', dnssecActive);
+    el('w4-txt-url').textContent = httpsKeyUrl(domain, selector);
+    el('w-dl-txt').textContent = `Download ${selector}.txt`;
+    download('w-dl-txt', `${selector}.txt`, utf8.encode(`${keyLine}\n`));
+
+    el('w4-pub-name').textContent = `${selector}.pub`;
+    el('w4-pub-url').textContent = publicKeyUrl(domain, selector);
+    el('w-dl-pub').textContent = `Download ${selector}.pub`;
+    download('w-dl-pub', `${selector}.pub`, utf8.encode(`${pubBase64}\n`));
+
+    el('w4-rev-url').textContent = httpsKeyUrl(domain, selector);
+    el('w4-rev-line').textContent = revLine;
+    el('w4-done-domain').textContent = domain;
+    el('w4-done-pem').textContent = `${selector}.pem`;
+    const q = `?domain=${encodeURIComponent(domain)}&selector=${encodeURIComponent(selector)}`;
+    el<HTMLAnchorElement>('w4-sign-link').href = `./sign-file.html${q}`;
+    el<HTMLAnchorElement>('w4-checker-link').href = `./check-domain.html${q}`;
+
+    refreshHostGuide();
+  }
+
+  function goToStep(step: Step, focusHeading = true) {
+    if (step > 1 && !state) return;
+    currentStep = step;
+    populateStepOutputs();
+    updateStepper();
+    if (focusHeading) stepHeadings[step].focus();
+    if (step === 3) void runDnsCheck();
+  }
+
+  function setWizardKey(
+    domain: string, selector: string, ownerName: string, algorithm: Algorithm, publicKey: Uint8Array,
+    pemText: string | null,
+  ) {
+    const keyLine = keyRecordLine(algorithm, publicKey);
+    const pubBase64 = base64(publicKey);
+    state = {
+      domain,
+      selector,
+      algorithm,
+      ownerName,
+      keyLine,
+      pubBase64,
+      zoneLine: `${ownerName}. 300 IN TXT "${keyLine}"`,
+      revLine: revocationLine(algorithm),
+      hasGeneratedPem: pemText !== null,
+      pemDownloaded: pemText === null,
+      dnsState: 'unknown',
+      dnsMatched: false,
+    };
+    w1Status.replaceChildren();
+    w3Result.replaceChildren();
+    w4VerifyResult.replaceChildren();
+    w4Done.hidden = true;
+    dlReminder.hidden = true;
+
+    if (pemText) {
+      download('w-dl-pem', `${selector}.pem`, utf8.encode(pemText));
+      dlPem.textContent = `Download ${selector}.pem (private key)`;
+      w1PemActions.hidden = false;
+      pemSavedBadge.hidden = true;
+      w1ReadyTitle.replaceChildren(element('strong', `${algorithmLabel(algorithm)} key created in your browser.`));
+      w1ReadyNote.textContent = `Download ${selector}.pem now and store it somewhere private (never upload it to your website).`;
+    } else {
+      w1PemActions.hidden = true;
+      w1ReadyTitle.replaceChildren(element('strong', `Existing ${algorithmLabel(algorithm)} key loaded.`));
+      w1ReadyNote.textContent = `Your DNS record and website files for ${domain} (${selector}) are ready.`;
+    }
+    w1Ready.hidden = false;
+    populateStepOutputs();
+    updateStepper();
+  }
+
+  // Step 1: Generate new key
+  w1Form.addEventListener('submit', event => {
+    event.preventDefault();
+    void (async () => {
+      w1Status.replaceChildren();
+      try {
+        const { domain, selector, ownerName } = readIdentity();
+        const pass1 = pass1Input.value;
+        const pass2 = pass2Input.value;
+        if (pass1.length < 8) throw new Error('Choose a passphrase of at least 8 characters to protect your private key.');
+        if (pass1 !== pass2) throw new Error('The two passphrases do not match.');
+        const alg = (algSelect.value === 'mldsa65' ? 'mldsa65' : DEFAULT_ALGORITHM) as Algorithm;
+
+        createBtn.disabled = true;
+        w1Status.replaceChildren(element('p', 'Creating your post-quantum key\u2026'));
+        await new Promise(resolve => setTimeout(resolve, 10));
+
+        const key = generateKey(alg);
+        const pubKey = publicKeyOf(key);
+        let pemText: string;
+        try {
+          pemText = await exportPrivateKey(key, pass1);
+        } finally {
+          // Wipe the unencrypted private seed immediately after producing the encrypted PEM.
+          key.seed.fill(0);
+        }
+        pass1Input.value = '';
+        pass2Input.value = '';
+        setWizardKey(domain, selector, ownerName, alg, pubKey, pemText);
+        dlPem.focus();
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        w1Status.replaceChildren(makeCard('invalid', 'Could not create key', msg));
+      } finally {
+        createBtn.disabled = false;
+      }
+    })();
+  });
+
+  dlPem.addEventListener('click', () => {
+    if (!state) return;
+    state.pemDownloaded = true;
+    pemSavedBadge.hidden = false;
+    dlReminder.hidden = true;
+  });
+
+  el('w1-next').addEventListener('click', () => {
+    if (!state) return;
+    if (state.hasGeneratedPem && !state.pemDownloaded) {
+      dlReminder.hidden = false;
+      dlPem.focus();
+      return;
+    }
+    goToStep(2);
+  });
+
+  el('w1-skip-dl').addEventListener('click', () => {
+    if (!state) return;
+    state.pemDownloaded = true;
+    dlReminder.hidden = true;
+    goToStep(2);
+  });
+
+  // Step 1: Load existing .pem or .pub
+  async function unlockExistingPem(bytes: Uint8Array, passphrase: string) {
+    w1Status.replaceChildren();
+    try {
+      const { domain, selector, ownerName } = readIdentity();
+      const loaded = await loadPrivateKey(bytes, passphrase);
+      const pub = publicKeyOf(loaded);
+      loaded.seed.fill(0);
+      existingPassWrap.hidden = true;
+      existingPassInput.value = '';
+      pendingPemBytes = null;
+      existingBox.open = false;
+      setWizardKey(domain, selector, ownerName, loaded.algorithm, pub, null);
+      goToStep(2);
+    } catch (error) {
+      const msg = error instanceof PassphraseError ? error.message : error instanceof Error ? error.message : String(error);
+      w1Status.replaceChildren(makeCard('invalid', 'Could not load key', msg));
+    }
+  }
+
+  existingPemInput.addEventListener('change', () => {
+    const file = existingPemInput.files?.[0];
+    if (!file) return;
+    if (file.size > MAX_KEY_BYTES) {
+      w1Status.replaceChildren(makeCard('invalid', 'File too large', 'A private key file should be a small .pem file.'));
+      return;
+    }
+    const guessed = selectorFromKeyName(file.name);
+    if (guessed && (!selectorInput.value.trim() || selectorInput.value.trim() === 'press1')) {
+      selectorInput.value = guessed;
+    }
+    void file.arrayBuffer().then(buf => {
+      const bytes = new Uint8Array(buf);
+      if (isEncryptedKey(bytes)) {
+        pendingPemBytes = bytes;
+        existingPassWrap.hidden = false;
+        existingPassInput.value = '';
+        existingPassInput.focus();
+        w1Status.replaceChildren(element('p', 'Enter the passphrase for this key, then click Unlock key.'));
+      } else {
+        void unlockExistingPem(bytes, '');
+      }
+    });
+  });
+
+  el('w-existing-unlock').addEventListener('click', () => {
+    if (!pendingPemBytes) return;
+    void unlockExistingPem(pendingPemBytes, existingPassInput.value);
+  });
+
+  el('w-existing-use-pub').addEventListener('click', () => {
+    w1Status.replaceChildren();
+    try {
+      const { domain, selector, ownerName } = readIdentity();
+      const text = existingPubInput.value.trim();
+      if (!text) throw new Error('Paste the Base64 contents of your .pub file first.');
+      const pub = from64(text);
+      const alg: Algorithm | null = pub.length === 2592 ? 'mldsa87' : pub.length === 1952 ? 'mldsa65' : null;
+      if (!alg) throw new Error(`Expected an ML-DSA-87 (2,592-byte) or ML-DSA-65 (1,952-byte) public key, got ${pub.length} bytes.`);
+      existingBox.open = false;
+      setWizardKey(domain, selector, ownerName, alg, pub, null);
+      goToStep(2);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      w1Status.replaceChildren(makeCard('invalid', 'Could not read public key', msg));
+    }
+  });
+
+  // Step 2: Copy buttons & navigation
+  wireCopyButton(el<HTMLButtonElement>('w2-copy-short'), () => el('w2-host-short').textContent ?? '', el('w2-host-short'));
+  wireCopyButton(el<HTMLButtonElement>('w2-copy-value'), () => state?.keyLine ?? '', el('w2-txt-value'));
+  wireCopyButton(el<HTMLButtonElement>('w2-copy-full'), () => state?.ownerName ?? '', el('w2-host-full'));
+  wireCopyButton(el<HTMLButtonElement>('w2-copy-zone'), () => state?.zoneLine ?? '', el('w2-zone-line'));
+
+  el('w2-back').addEventListener('click', () => goToStep(1));
+  el('w2-next').addEventListener('click', () => goToStep(3));
+
+  // Step 3: Live DNS check
+  async function runDnsCheck() {
+    if (!state) return;
+    const current = state;
+    w3Recheck.disabled = true;
+    w3Result.replaceChildren(element('p', `Checking DNS for ${current.ownerName}\u2026`));
+    try {
+      if (/(?:^|\.)(?:localhost|local|internal|home\.arpa)$/.test(current.domain)) {
+        w3Result.replaceChildren(makeCard(
+          'warn',
+          'Local domain cannot be checked over public DNS',
+          'You can still continue to Step 4 to download your website files.',
+        ));
+        w3Next.textContent = 'Continue to website files \u2192';
+        return;
+      }
+      const activeProvider = provider();
+      const dns = classifyDnsRecord(await diagnoseDns(current.ownerName, activeProvider));
+      if (state !== current) return;
+      renderDnsCheck(current, dns, endpoints[activeProvider]);
+    } catch (error) {
+      if (state !== current) return;
+      const msg = error instanceof Error ? error.message : String(error);
+      w3Result.replaceChildren(makeCard('warn', 'Could not reach the DNS resolver', `${msg} Check your internet connection or try another resolver.`));
+      w3Next.textContent = 'Continue to website files anyway \u2192';
+    } finally {
+      w3Recheck.disabled = false;
+    }
+  }
+
+  function renderDnsCheck(current: WizardState, dns: ClassifiedDns, resolverUrl: string) {
+    const { diag, key, dnsError } = dns;
+    const { shortHost } = suggestedDnsHost(current.domain, current.selector);
+    current.dnsState = diag.state;
+    current.dnsMatched = false;
+
+    if (diag.rcode === 'NXDOMAIN' || !key) {
+      const detail = diag.rcode === 'NXDOMAIN'
+        ? `No TXT record was found at ${current.ownerName} yet. New DNS records usually take 1\u20135 minutes to appear.`
+        : `${dnsError ?? 'No matching SDPP TXT record found yet.'}`;
+      const tip = document.createElement('p');
+      tip.append('Double-check that your DNS Name is ', code(shortHost), ` (not `, code(`${shortHost}.${current.domain}`), ' twice), then click Check DNS again.');
+      w3Result.replaceChildren(makeCard('warn', 'Not visible in DNS yet', detail, tip, element('p', `Checked via ${resolverUrl}.`)));
+      w3Next.textContent = 'Continue to website files anyway \u2192';
+      updateStepper();
+      return;
+    }
+
+    if (diag.state === 'indeterminate') {
+      w3Result.replaceChildren(makeCard(
+        'invalid',
+        'DNSSEC validation problem on this domain',
+        `A record was found at ${current.ownerName}, but DNSSEC validation failed. Fix DNSSEC at your registrar or DNS provider before continuing.`,
+      ));
+      w3Next.textContent = 'Continue to website files \u2192';
+      updateStepper();
+      return;
+    }
+
+    if (key.line !== current.keyLine) {
+      w3Result.replaceChildren(makeCard(
+        'invalid',
+        'DNS record found, but it does not match this key',
+        'A TXT record exists at this name, but its value is different from the key in Step 1. Update the DNS value to match Step 2 (or use a new key name).',
+        compareBlock(current.keyLine, key.line),
+      ));
+      w3Next.textContent = 'Continue to website files anyway \u2192';
+      updateStepper();
+      return;
+    }
+
+    current.dnsMatched = true;
+    if (diag.state === 'secure') {
+      w3Result.replaceChildren(makeCard(
+        'verified',
+        'DNS verified (DNSSEC) \u2014 your domain is ready!',
+        `Your TXT record at ${current.ownerName} matches your key and is protected by DNSSEC. You do not need to upload website files (Step 4 is optional if you want to publish ${current.selector}.pub too).`,
+      ));
+      w3Next.textContent = 'Next: Finish & optional file \u2192';
+    } else {
+      w3Result.replaceChildren(makeCard(
+        'verified',
+        'DNS record found and matches your key!',
+        `${current.domain} does not use DNSSEC (most domains don\u2019t). One last step: upload 2 tiny public files to your website so verifiers confirm both DNS and HTTPS.`,
+      ));
+      w3Next.textContent = 'Next: Put files on your website \u2192';
+    }
+    populateStepOutputs();
+    updateStepper();
+  }
+
+  w3Recheck.addEventListener('click', () => void runDnsCheck());
+  el<HTMLSelectElement>('provider').addEventListener('change', () => {
+    if (currentStep === 3) void runDnsCheck();
+  });
+  el('w3-back').addEventListener('click', () => goToStep(2));
+  el('w3-next').addEventListener('click', () => goToStep(4));
+
+  // Step 4: Website files, hosting guide & final live verification
+  wireCopyButton(el<HTMLButtonElement>('w4-copy-txt'), () => state ? `${state.keyLine}\n` : '');
+  wireCopyButton(el<HTMLButtonElement>('w4-copy-pub'), () => state ? `${state.pubBase64}\n` : '');
+  wireCopyButton(el<HTMLButtonElement>('w4-copy-host-code'), () => hostSnippet, el('w4-host-code'));
+  wireCopyButton(el<HTMLButtonElement>('w4-copy-rev'), () => state?.revLine ?? '', el('w4-rev-line'));
+
+  w4Host.addEventListener('change', refreshHostGuide);
+
+  w4Verify.addEventListener('click', () => {
+    if (!state) return;
+    const current = state;
+    void (async () => {
+      w4Verify.disabled = true;
+      w4Done.hidden = true;
+      w4VerifyResult.replaceChildren(element('p', `Checking DNS and HTTPS for ${current.domain}\u2026`));
+      try {
+        const activeProvider = provider();
+        const dns = classifyDnsRecord(await diagnoseDns(current.ownerName, activeProvider));
+        const classified = dns.diag.state !== 'indeterminate' && !!dns.key;
+        const [https, pubCheck] = await Promise.all([
+          classified && dns.diag.state === 'insecure' ? inspectPublisherHttps(current.domain, current.selector) : undefined,
+          classified && !dns.key!.revoked ? inspectPublicKeyFile(current.domain, current.selector) : undefined,
+        ]);
+        if (state !== current) return;
+        renderFinalCheck(current, dns, https, pubCheck);
+      } catch (error) {
+        if (state !== current) return;
+        const msg = error instanceof Error ? error.message : String(error);
+        w4VerifyResult.replaceChildren(makeCard('warn', 'Could not complete check', msg));
+      } finally {
+        w4Verify.disabled = false;
+      }
+    })();
+  });
+
+  function renderFinalCheck(
+    current: WizardState,
+    dns: ClassifiedDns,
+    https: HttpsCheck | undefined,
+    pubCheck: HttpsCheck | undefined,
+  ) {
+    const pub = pubFinding(dns, pubCheck);
+    const v = verdict(dns, https, pub, current.domain, current.selector, current.ownerName);
+    const matchesOurKey = !!dns.key && dns.key.line === current.keyLine;
+
+    const list = document.createElement('ul');
+    list.className = 'wizard-checklist';
+    const addRow = (ok: 'ok' | 'warn' | 'fail', label: string, text: string) => {
+      const li = document.createElement('li');
+      li.dataset.status = ok;
+      li.append(element('strong', `${label}: `), text);
+      list.append(li);
+    };
+
+    // 1. DNS row
+    if (dns.diag.state === 'indeterminate') {
+      addRow('fail', 'DNS record', 'DNSSEC validation failed on this domain.');
+    } else if (!dns.key) {
+      addRow('fail', 'DNS record', `Not found at ${current.ownerName}. Check Step 2.`);
+    } else if (!matchesOurKey) {
+      addRow('fail', 'DNS record', 'Found a different key than the one created in Step 1.');
+    } else {
+      addRow('ok', 'DNS record', dns.diag.state === 'secure' ? 'Live and DNSSEC-verified.' : 'Live and matches your key.');
+    }
+
+    // 2. HTTPS .txt row
+    if (dns.diag.state === 'secure') {
+      addRow('ok', `Website ${current.selector}.txt`, 'Not needed (DNSSEC is active).');
+    } else if (!dns.key) {
+      addRow('warn', `Website ${current.selector}.txt`, 'Waiting for DNS record first.');
+    } else if (https?.ok && https.body && httpsLineMatches(https.body, current.keyLine)) {
+      addRow('ok', `Website ${current.selector}.txt`, 'Live and matches DNS byte for byte.');
+    } else {
+      const why = https?.ok
+        ? 'File was found, but its contents do not match your key record.'
+        : (https?.reason ?? 'Not reachable yet.') + (https?.hint ? ` ${https.hint}` : '');
+      addRow('fail', `Website ${current.selector}.txt`, why);
+    }
+
+    // 3. Optional .pub row
+    if (pubCheck?.ok && pubCheck.body && dns.key && checkPublicKeyFile(pubCheck.body, dns.key).kind === 'verified') {
+      addRow('ok', `Public key ${current.selector}.pub`, 'Live and matches your key.');
+    } else if (pub.kind === 'warn' && pub.summary.startsWith('Optional .pub key file not available:')) {
+      addRow('warn', `Public key ${current.selector}.pub`, 'Not uploaded yet (optional \u2014 verification works without it).');
+    } else if (pub.kind === 'warn') {
+      addRow('warn', `Public key ${current.selector}.pub`, pub.summary);
+    } else {
+      addRow('warn', `Public key ${current.selector}.pub`, 'Optional.');
+    }
+
+    if (v.kind === 'verified' && matchesOurKey) {
+      w4VerifyResult.replaceChildren(makeCard('verified', v.badge, v.summary, list));
+      w4Done.hidden = false;
+    } else {
+      const title = v.kind === 'verified' && !matchesOurKey ? 'Different key is live' : v.badge;
+      const msg = v.kind === 'verified' && !matchesOurKey
+        ? 'Your domain has a working SDPP setup, but it points to a different key than the one in Step 1.'
+        : v.summary;
+      w4VerifyResult.replaceChildren(makeCard('invalid', title, msg, list));
+      w4Done.hidden = true;
+    }
+  }
+
+  function resetWizard() {
+    state = null;
+    pendingPemBytes = null;
+    w1Ready.hidden = true;
+    w1Status.replaceChildren();
+    w3Result.replaceChildren();
+    w4VerifyResult.replaceChildren();
+    w4Done.hidden = true;
+    existingPemInput.value = '';
+    existingPubInput.value = '';
+    existingPassInput.value = '';
+    existingPassWrap.hidden = true;
+    currentStep = 1;
+    updateStepper();
+    domainInput.focus();
+  }
+
+  el('w4-back').addEventListener('click', () => goToStep(3));
+  el('w4-start-over').addEventListener('click', resetWizard);
+  el('w4-restart').addEventListener('click', resetWizard);
+
+  for (const s of [1, 2, 3, 4] as Step[]) {
+    stepBtns[s].addEventListener('click', () => {
+      if (s === 1 || state) goToStep(s);
+    });
+  }
+
+  updateStepper();
+}
+
+if (typeof document !== 'undefined' && document.getElementById('w1-form')) wireSetupWizard();

@@ -6,7 +6,9 @@ SDPP Desktop signs and verifies files with the
 Windows), that works two ways:
 
 - **As an app.** Double-click it, or run `sdpp` with no arguments. The app opens in its own
-  window with three screens: **Verify**, **Sign** and **Keys**.
+  window with three screens: **Verify**, **Sign** and **Keys** (which includes a 4-step Domain
+  Setup Wizard that creates your key, shows exact DNS values, checks DNS live, and saves
+  `.well-known/sdpp/` directly into your website folder).
 - **As a command-line tool.** Run `sdpp help`. The commands follow the same contract as the
   Python `sdpp` CLI, and one reference page, [sdpp.net/cli.html](https://sdpp.net/cli.html),
   documents both: `keygen`, `sign`, `sign-folder`, `verify`, `inspect`, `strip`, `timestamp`,
@@ -48,20 +50,20 @@ hidden when you double-click `sdpp.exe`; when started from a terminal it stays t
 
 | Platform | File |
 |---|---|
-| Windows (Intel/AMD) | `sdpp-desktop-0.3.1-windows-amd64.zip` |
-| Windows (ARM) | `sdpp-desktop-0.3.1-windows-arm64.zip` |
-| macOS (Apple silicon) | `sdpp-desktop-0.3.1-macos-arm64.tar.gz` |
-| macOS (Intel) | `sdpp-desktop-0.3.1-macos-amd64.tar.gz` |
-| Linux (x86-64) | `sdpp-desktop-0.3.1-linux-amd64.tar.gz` |
-| Linux (ARM64) | `sdpp-desktop-0.3.1-linux-arm64.tar.gz` |
+| Windows (Intel/AMD) | `sdpp-desktop-0.3.2-windows-amd64.zip` |
+| Windows (ARM) | `sdpp-desktop-0.3.2-windows-arm64.zip` |
+| macOS (Apple silicon) | `sdpp-desktop-0.3.2-macos-arm64.tar.gz` |
+| macOS (Intel) | `sdpp-desktop-0.3.2-macos-amd64.tar.gz` |
+| Linux (x86-64) | `sdpp-desktop-0.3.2-linux-amd64.tar.gz` |
+| Linux (ARM64) | `sdpp-desktop-0.3.2-linux-arm64.tar.gz` |
 
 Each archive contains `README.txt`, `LICENSE` and the program: `sdpp` (`sdpp.exe` on Windows),
 or, in the macOS archives, `SDPP Desktop.app` (the command-line tool is
 `SDPP Desktop.app/Contents/MacOS/sdpp`). Check your download against
-`sdpp-desktop-0.3.1-SHA256SUMS.txt`: use `Get-FileHash` on Windows or `shasum -a 256` on macOS
-and Linux. The smaller command-line-only tool comes as `sdpp-cli-0.3.1-<platform>.zip` (Windows)
-or `sdpp-cli-0.3.1-<platform>.tar.gz` (macOS and Linux), with the plain `sdpp` program on every
-platform, checked against `sdpp-cli-0.3.1-SHA256SUMS.txt`.
+`sdpp-desktop-0.3.2-SHA256SUMS.txt`: use `Get-FileHash` on Windows or `shasum -a 256` on macOS
+and Linux. The smaller command-line-only tool comes as `sdpp-cli-0.3.2-<platform>.zip` (Windows)
+or `sdpp-cli-0.3.2-<platform>.tar.gz` (macOS and Linux), with the plain `sdpp` program on every
+platform, checked against `sdpp-cli-0.3.2-SHA256SUMS.txt`.
 
 ## First run
 
@@ -318,15 +320,15 @@ pure-Go binary that opens a browser app window instead.
 
 ```powershell
 # Windows
-.\build.ps1 -Version 0.3.1 -Out dist
+.\build.ps1 -Version 0.3.2 -Out dist
 ```
 
 ```sh
 # macOS / Linux
-./build.sh 0.3.1 dist
+./build.sh 0.3.2 dist
 ```
 
-Both scripts default to version 0.3.1 and the `dist` folder. They:
+Both scripts default to version 0.3.2 and the `dist` folder. They:
 
 1. run `go vet` and `go test`, for both the default build and `-tags cli`;
 2. build windows, darwin and linux for amd64 and arm64 with

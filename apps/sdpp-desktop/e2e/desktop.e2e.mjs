@@ -85,9 +85,9 @@ try {
     await page.screenshot({ path: join(shots, '0-verify-start.png'), fullPage: true });
   });
 
-  await step('generate an ML-DSA-87 key (three files)', async () => {
+  await step('setup wizard: generate ML-DSA-87 key, check DNS values and export website files', async () => {
     await page.getByRole('tab', { name: 'Keys' }).click();
-    assert.ok(await page.locator('#kg-alg-87').isChecked(), 'ML-DSA-87 is the default algorithm');
+    assert.ok(await page.locator('#keys-mode-wizard').isChecked(), 'Setup wizard is the default Keys mode');
     await page.locator('#kg-domain').fill('example.com');
     await page.locator('#kg-selector').fill('press1');
     await page.locator('#kg-pass').fill('correct horse battery');
@@ -98,21 +98,41 @@ try {
     await assertText(result, 'Key created');
     await assertText(result, algLabel);
     assert.equal(await result.locator('.saved-list li').count(), 3);
-    await assertText(page.locator('#dns-record'), 'press1._sdpp.example.com');
-    await assertText(page.locator('#dns-record'), 'v=SDPP1; a=mldsa87; ph=');
     const keys = join(home, 'sdpp-keys');
     const keyFile = join(keys, 'press1.pem');
     assert.match(readFileSync(keyFile, 'utf8'), /ENCRYPTED PRIVATE KEY/);
     const line = readFileSync(join(keys, 'press1.txt'), 'utf8');
     assert.match(line, /^v=SDPP1; a=mldsa87; ph=[A-Za-z0-9+/]{86}==\n$/);
-    assert.match(readFileSync(join(keys, 'press1.pub'), 'utf8'), /^[A-Za-z0-9+/]{3456}\n$/);
-    results.txt = (await page.locator('#dns-record .code-row').nth(2).locator('code').textContent()).trim();
-    assert.equal(`${results.txt}\n`, line, 'the website line is the DNS record');
+    const pub = readFileSync(join(keys, 'press1.pub'), 'utf8');
+    assert.match(pub, /^[A-Za-z0-9+/]{3456}\n$/);
     results.key = keyFile;
     await page.screenshot({ path: join(shots, '1-keys.png'), fullPage: true });
+
+    // Step 2: DNS values
+    await page.locator('#wiz-1-next').click();
+    await page.locator('#wiz-step-2').waitFor();
+    await assertText(page.locator('#wiz-host-short'), 'press1._sdpp');
+    await assertText(page.locator('#wiz-host-full'), 'press1._sdpp.example.com');
+    results.txt = (await page.locator('#wiz-txt-val').textContent()).trim();
+    assert.equal(`${results.txt}\n`, line, 'the website line is the DNS record');
+    await page.screenshot({ path: join(shots, '1a-wizard-dns.png'), fullPage: true });
+
+    // Step 4: export .well-known/sdpp/ directly into a scratch website folder
+    await page.locator('#wiz-nav-4').click();
+    await page.locator('#wiz-step-4').waitFor();
+    const siteRoot = join(work, 'site-root');
+    rmSync(siteRoot, { recursive: true, force: true });
+    mkdirSync(siteRoot, { recursive: true });
+    await page.locator('#wiz-export-folder').fill(siteRoot);
+    await page.locator('#wiz-export-go').click();
+    await page.locator('#wiz-export-result .verdict-card[data-kind=verified]').waitFor({ timeout: 15000 });
+    assert.equal(readFileSync(join(siteRoot, '.well-known', 'sdpp', 'press1.txt'), 'utf8'), line);
+    assert.equal(readFileSync(join(siteRoot, '.well-known', 'sdpp', 'press1.pub'), 'utf8'), pub);
+    await page.screenshot({ path: join(shots, '1c-wizard-files.png'), fullPage: true });
   });
 
   await step('check domain: the new key is not published (network; soft)', async () => {
+    await page.locator('#keys-mode-check').check();
     assert.equal(await page.locator('#ck-domain').inputValue(), 'example.com');
     assert.equal(await page.locator('#ck-selector').inputValue(), 'press1');
     await page.locator('#check-btn').click();
@@ -125,6 +145,8 @@ try {
     } else {
       console.log(`(network unavailable? got "${text.split('\n')[0]}") `);
     }
+    await page.locator('#keys-mode-wizard').check();
+    await page.locator('#wiz-nav-1').click();
   });
 
   await step('sign a PDF (embedded, 1 file)', async () => {
