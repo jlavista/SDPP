@@ -98,7 +98,7 @@ PDFs must also pass a strict structure check before they are signed or verified 
 
 ### Signing the site's own releases (owner action)
 
-`scripts/sign-release.ps1` signs a versioned Python CLI archive (`releases/sdpp-python-<version>.tar` plus a detached `.sdpp`; the Go `sdpp` builds are the separate `sdpp-cli-0.3.1-*` archives) and an embedded-signature PNG (`releases/sample-signed.png`, from `examples/sample.png`) with the live `sdpp.net` key, timestamps them, then verifies both against live DNS and HTTPS. It prompts for the key passphrase, or reads it from the environment variable named by `-PassphraseEnv`. The build copies the archive to `/downloads/` and the PNG to `/examples/` unchanged.
+`scripts/sign-release.ps1` signs a versioned Python CLI archive (`releases/sdpp-python-<version>.tar` plus a detached `.sdpp`; the Go `sdpp` builds are the separate `sdpp-cli-0.3.2-*` archives) and an embedded-signature PNG (`releases/sample-signed.png`, from `examples/sample.png`) with the live `sdpp.net` key, timestamps them, then verifies both against live DNS and HTTPS. It prompts for the key passphrase, or reads it from the environment variable named by `-PassphraseEnv`. The build copies the archive to `/downloads/` and the PNG to `/examples/` unchanged.
 
 ## Activate the official example (owner action)
 
