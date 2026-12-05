@@ -10,9 +10,10 @@
   <link rel="icon" href="./favicon.ico" sizes="32x32">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <script type="module" crossorigin src="./assets/integrations-DDuhAfXP.js"></script>
+  <script type="module" crossorigin src="./assets/integrations-CT4x5UXY.js"></script>
   <link rel="modulepreload" crossorigin href="./assets/modulepreload-polyfill-P2Xu9kJm.js">
   <link rel="modulepreload" crossorigin href="./assets/dom-DHmc3V7c.js">
+  <link rel="modulepreload" crossorigin href="./assets/domain-helpers-Dm_bpcr7.js">
   <link rel="modulepreload" crossorigin href="./assets/clipboard-DHlP8goP.js">
   <link rel="modulepreload" crossorigin href="./assets/keyfile-CRZbiH59.js">
   <link rel="stylesheet" crossorigin href="./assets/style-B22ABRaj.css">
@@ -55,7 +56,7 @@
           <li><a href="#ojs"><strong>4. Open Journal Systems (OJS)</strong><span>Upload one archive in OJS 3.3/3.4 to auto-sign published PDF galleys and display an article verification notice.</span></a></li>
         </ul>
       </div>
-      <p class="draft"><span>Integrations release</span><code>v0.1.0</code></p>
+      <p class="draft"><span>Integrations release</span><code>v0.2.0</code></p>
     </header>
 
     <div class="primer">
@@ -76,35 +77,36 @@
           <h2 id="wordpress" tabindex="-1">1. WordPress plugin</h2>
           <p><strong>SDPP Provenance for WordPress</strong> (WordPress 6.0+, PHP 8.0+) lets any site administrator set up SDPP without touching FTP, nginx, or `.htaccess`. It serves <code>/.well-known/sdpp/&lt;selector&gt;.txt</code> and <code>.pub</code> automatically with exact <code>text/plain</code> and CORS headers, and signs Media Library files right inside WordPress Admin.</p>
           <div class="actions">
-            <a class="button primary" href="./downloads/sdpp-wordpress-0.1.0.zip" download>Download WordPress Plugin (.zip, 134 KB)</a>
+            <a class="button primary" href="./downloads/sdpp-wordpress-0.2.0.zip" download>Download WordPress Plugin (.zip)</a>
             <a class="button" href="https://github.com/jlavista/SDPP/tree/main/integrations/wordpress">View source on GitHub</a>
           </div>
           <ol class="plan-list">
-            <li>In WordPress Admin, open <strong>Plugins &rarr; Add New &rarr; Upload Plugin</strong> and upload <code>sdpp-wordpress-0.1.0.zip</code>, then click <strong>Activate</strong>.</li>
+            <li>In WordPress Admin, open <strong>Plugins &rarr; Add New &rarr; Upload Plugin</strong> and upload <code>sdpp-wordpress-0.2.0.zip</code>, then click <strong>Activate</strong>.</li>
             <li>Open <strong>Settings &rarr; SDPP Provenance</strong> and follow the 4-step wizard: generate your ML-DSA-87 key locally in the browser (the encrypted <code>.pem</code> saves to your computer and is never uploaded to WordPress), copy the one DNS TXT record to your registrar, and click <strong>Check DNS &amp; HTTPS Live</strong>.</li>
-            <li>Sign PDFs, images, or Office documents directly from the wizard&rsquo;s <strong>Sign a Media Library file</strong> step (embedded signature when supported, or automatic <code>.sdpp</code> sidecar), or embed <code>[sdpp_badge id="123"]</code> and <code>[sdpp_download id="123"]</code> in any post.</li>
+            <li>Sign PDFs, images, or Office documents directly from the <strong>Sign media</strong> tab (or by clicking <strong>Sign&hellip;</strong> on any file in the Media Library), or embed <code>[sdpp_badge id="123"]</code> and <code>[sdpp_download id="123"]</code> in any post.</li>
             <li><em>Optional unattended auto-signing:</em> install the standalone <a href="./downloads.html#cli"><code>sdpp</code> CLI</a> on your server and set <code>SDPP_CLI_PATH</code>, <code>SDPP_KEY_PATH</code> (outside webroot), and <code>SDPP_KEY_PASSPHRASE</code> in <code>wp-config.php</code> so every new upload is signed and RFC 3161 timestamped automatically.</li>
           </ol>
         </section>
 
         <section>
           <h2 id="cloudflare" tabindex="-1">2. Cloudflare Worker + 1-Command Setup</h2>
-          <p>If your domain&rsquo;s DNS runs on Cloudflare (free plan included), a 4 KB Cloudflare Worker can serve <code>/.well-known/sdpp/</code> from the edge in front of <strong>any</strong> website or hosted CMS &mdash; including platforms that do not allow custom <code>/.well-known/</code> files such as Squarespace, Wix, Webflow, Ghost(Pro), Substack, Shopify, SharePoint, or S3. Every other request passes straight through to your origin untouched.</p>
+          <p>If your domain is proxied through Cloudflare (free plan included), a 4 KB Cloudflare Worker can serve <code>/.well-known/sdpp/</code> from the edge in front of <strong>any</strong> website or hosted CMS &mdash; including platforms that do not allow custom <code>/.well-known/</code> files such as Squarespace, Wix, Webflow, Ghost(Pro), Shopify, SharePoint, or S3. Every other request passes straight through to your origin untouched.</p>
+          <p class="hint"><strong>Prerequisite:</strong> Cloudflare Worker Routes execute only on <strong>proxied (orange-cloud)</strong> hostnames. If your host requires DNS-only (grey-cloud) records, host <code>/.well-known/sdpp/</code> directly on your origin using the <a href="./setup.html">Setup Wizard</a> instead.</p>
           <div class="actions">
-            <a class="button primary" href="./downloads/sdpp-cloudflare-0.1.0.zip" download>Download Cloudflare Kit (.zip, 9 KB)</a>
+            <a class="button primary" href="./downloads/sdpp-cloudflare-0.2.0.zip" download>Download Cloudflare Kit (.zip)</a>
             <a class="button" href="./downloads/sdpp-cloudflare-worker.js" download>Download worker.js only (4 KB)</a>
             <a class="button" href="https://github.com/jlavista/SDPP/tree/main/integrations/cloudflare">View source on GitHub</a>
           </div>
           <p class="field-gap"><strong>Two ways to deploy:</strong></p>
           <ul>
             <li><strong>No terminal (2 minutes):</strong> Use the interactive builder below to generate a pre-filled <code>worker.js</code>, paste it into <em>Cloudflare Dashboard &rarr; Workers &amp; Pages &rarr; Create Worker</em>, add route <code>yourdomain.com/.well-known/sdpp/*</code>, and paste the DNS TXT record.</li>
-            <li><strong>One-command automation (Node 24+):</strong> Unzip <code>sdpp-cloudflare-0.1.0.zip</code> and run <code>setup-cloudflare.mjs</code> with a scoped Cloudflare API token (<em>Zone:DNS:Edit</em> + <em>Workers Scripts:Edit</em> + <em>Workers Routes:Edit</em>). It creates/updates the DNS TXT record, uploads the Worker, and binds the route in one step (supports <code>--dry-run</code>).</li>
+            <li><strong>One-command automation (Node 24+):</strong> Unzip <code>sdpp-cloudflare-0.2.0.zip</code> and run <code>setup-cloudflare.mjs</code> with a scoped Cloudflare API token (<em>Zone:Zone:Read</em> + <em>Zone:DNS:Edit</em> + <em>Zone:Workers Routes:Edit</em> + <em>Account:Workers Scripts:Edit</em>). It creates/updates the DNS TXT record, deploys a per-domain Worker (merging existing selectors on rotation), and binds the route in one step (supports <code>--dry-run</code>).</li>
           </ul>
         </section>
 
         <section>
           <h2 id="cf-builder" tabindex="-1">Interactive Cloudflare Worker builder</h2>
-          <p>Generate a new ML-DSA-87 signing key locally in your browser (or paste an existing <code>.txt</code> and <code>.pub</code> from the <a href="./setup.html">setup wizard</a>) to build a ready-to-deploy <code>worker.js</code>, DNS TXT record, route, and 1-command CLI snippet. Nothing leaves your browser.</p>
+          <p>Enter your domain and choose a passphrase to create a post-quantum ML-DSA-87 signing key locally in your browser and get a ready-to-deploy <code>worker.js</code>, DNS TXT record, route, and 1-command CLI snippet. Nothing leaves your browser.</p>
           <noscript><p>Enable JavaScript to use the interactive Cloudflare Worker builder, or download <a href="./downloads/sdpp-cloudflare-worker.js" download>sdpp-cloudflare-worker.js</a> and edit <code>INLINE_KEYS</code> manually.</p></noscript>
 
           <div class="verify-card" id="cf-builder-card">
@@ -116,28 +118,31 @@
                     <input id="cf-domain" type="text" placeholder="example.org" autocomplete="off" autocapitalize="none" spellcheck="false" required>
                   </div>
                   <div>
-                    <label for="cf-selector">Key name (selector)</label>
-                    <input id="cf-selector" type="text" value="press1" autocomplete="off" autocapitalize="none" spellcheck="false" required>
-                  </div>
-                </div>
-
-                <div class="file-pair field-gap">
-                  <div>
                     <label for="cf-pass">Passphrase for new private key (.pem)</label>
                     <input id="cf-pass" type="password" autocomplete="new-password" minlength="8" placeholder="At least 8 characters">
                   </div>
-                  <div>
-                    <label for="cf-alg">Algorithm</label>
-                    <select id="cf-alg">
-                      <option value="mldsa87" selected>ML-DSA-87 (recommended)</option>
-                      <option value="mldsa65">ML-DSA-65 (smaller signatures)</option>
-                    </select>
-                  </div>
                 </div>
 
-                <div class="actions">
+                <div class="actions field-gap">
                   <button id="cf-generate-btn" class="primary" type="submit">Generate key &amp; build Worker</button>
                 </div>
+
+                <details class="wizard-disclosure" id="cf-advanced-details">
+                  <summary>Advanced: custom key selector or algorithm (default: press1, ML-DSA-87)</summary>
+                  <div class="wizard-disclosure-body file-pair">
+                    <div>
+                      <label for="cf-selector">Key name (selector)</label>
+                      <input id="cf-selector" type="text" value="press1" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+                    </div>
+                    <div>
+                      <label for="cf-alg">Algorithm</label>
+                      <select id="cf-alg">
+                        <option value="mldsa87" selected>ML-DSA-87 (recommended)</option>
+                        <option value="mldsa65">ML-DSA-65 (smaller signatures)</option>
+                      </select>
+                    </div>
+                  </div>
+                </details>
 
                 <details class="wizard-disclosure" id="cf-existing-details">
                   <summary>Already have a key? Paste existing .txt and .pub values</summary>
@@ -199,10 +204,14 @@
 
               <div class="code-box field-gap">
                 <div class="code-head">
-                  <strong>Or deploy in 1 command (with sdpp-cloudflare-0.1.0.zip)</strong>
+                  <strong>Or deploy in 1 command (with sdpp-cloudflare-0.2.0.zip)</strong>
                   <button type="button" class="copy-btn" id="cf-copy-cli">Copy</button>
                 </div>
                 <pre id="cf-out-cli"></pre>
+              </div>
+
+              <div class="actions field-gap">
+                <a id="cf-check-link" class="button primary" href="./check-domain.html">Check this domain live &rarr;</a>
               </div>
             </div>
           </div>
@@ -212,11 +221,11 @@
           <h2 id="drupal" tabindex="-1">3. Drupal 10 / 11 module</h2>
           <p><strong>SDPP Provenance for Drupal</strong> (Drupal ^10 || ^11, PHP 8.1+) integrates cleanly with Symfony routing, configuration schema, and Drupal&rsquo;s file API &mdash; ideal for government portals, universities, and enterprise editorial teams.</p>
           <div class="actions">
-            <a class="button primary" href="./downloads/sdpp-drupal-0.1.0.tar.gz" download>Download Drupal Module (.tar.gz, 123 KB)</a>
+            <a class="button primary" href="./downloads/sdpp-drupal-0.2.0.tar.gz" download>Download Drupal Module (.tar.gz)</a>
             <a class="button" href="https://github.com/jlavista/SDPP/tree/main/integrations/drupal">View source on GitHub</a>
           </div>
           <ol class="plan-list">
-            <li>Extract <code>sdpp-drupal-0.1.0.tar.gz</code> into <code>web/modules/custom/sdpp</code> (so <code>sdpp.info.yml</code> sits inside it) and enable it via <strong>Extend</strong> or <code>drush en sdpp</code>.</li>
+            <li>Extract <code>sdpp-drupal-0.2.0.tar.gz</code> into <code>web/modules/custom/sdpp</code> (so <code>sdpp.info.yml</code> sits inside it) and enable it via <strong>Extend</strong> or <code>drush en sdpp</code>.</li>
             <li>Open <strong>Configuration &rarr; Web services &rarr; SDPP Provenance</strong> (<code>/admin/config/services/sdpp</code>), click <strong>Generate ML-DSA-87 Key</strong> in the browser wizard, add the DNS TXT record, save, and click <strong>Check DNS &amp; HTTPS Live</strong>.</li>
             <li>Drupal automatically serves <code>/.well-known/sdpp/&lt;selector&gt;.{txt,pub}</code> via <code>WellKnownController</code> with exact <code>text/plain</code> and CORS headers.</li>
             <li><em>Optional automatic upload signing:</em> configure <code>$settings['sdpp_cli_path']</code>, <code>$settings['sdpp_key_path']</code>, and <code>$settings['sdpp_key_passphrase']</code> in <code>settings.php</code> (never exported by <code>drush cex</code>) to sign new file entities via <code>hook_file_insert()</code>.</li>
@@ -225,13 +234,13 @@
 
         <section>
           <h2 id="ojs" tabindex="-1">4. Open Journal Systems (OJS 3.3 / 3.4) plugin</h2>
-          <p><strong>SDPP Provenance for OJS</strong> lets academic and open-access journals automatically embed post-quantum ML-DSA signatures and RFC 3161 timestamps into published PDF galleys when an issue or article goes live, and display a reader verification link on every article page.</p>
+          <p><strong>SDPP Provenance for OJS</strong> lets academic and open-access journals automatically embed post-quantum ML-DSA signatures and RFC 3161 timestamps into published PDF galleys when an issue or article goes live, and display a reader verification link on signed article pages.</p>
           <div class="actions">
-            <a class="button primary" href="./downloads/sdpp-ojs-0.1.0.tar.gz" download>Download OJS Plugin (.tar.gz, 123 KB)</a>
+            <a class="button primary" href="./downloads/sdpp-ojs-0.2.0.tar.gz" download>Download OJS Plugin (.tar.gz)</a>
             <a class="button" href="https://github.com/jlavista/SDPP/tree/main/integrations/ojs">View source on GitHub</a>
           </div>
           <ol class="plan-list">
-            <li>In OJS, open <strong>Website Settings &rarr; Plugins &rarr; Upload A New Plugin</strong> and upload <code>sdpp-ojs-0.1.0.tar.gz</code>.</li>
+            <li>In OJS, open <strong>Website Settings &rarr; Plugins &rarr; Upload A New Plugin</strong> and upload <code>sdpp-ojs-0.2.0.tar.gz</code>.</li>
             <li>Enable <strong>SDPP Provenance</strong> under <strong>Generic Plugins</strong>, open <strong>Settings</strong>, generate your journal&rsquo;s ML-DSA-87 key locally in the browser, add the DNS TXT record, and click <strong>Save</strong>.</li>
             <li>To sign published PDF galleys automatically on <code>Publication::publish</code>, install the standalone <a href="./downloads.html#cli"><code>sdpp</code> CLI</a> and add a <code>[sdpp]</code> section (<code>cli_path</code>, <code>key_path</code>, <code>key_passphrase</code>) to <code>config.inc.php</code> outside the webroot.</li>
           </ol>
@@ -244,7 +253,7 @@
             <li><strong>Server-side CLI signing stays out of the database and webroot:</strong> Optional unattended signing reads key paths and passphrases solely from server configuration files (<code>wp-config.php</code>, Drupal <code>settings.php</code>, OJS <code>config.inc.php</code>) or environment variables and invokes <code>sdpp</code> with explicit argument arrays (never shell string interpolation).</li>
             <li><strong>Strict protocol validation:</strong> Every integration enforces <code>draft-lavista-sdpp-00</code> selector and key-record ABNF rules and serves <code>/.well-known/sdpp/</code> with <code>Content-Type: text/plain; charset=utf-8</code>, <code>Access-Control-Allow-Origin: *</code>, and <code>X-Content-Type-Options: nosniff</code>.</li>
           </ul>
-          <p>Verify downloads with <a href="./downloads/sdpp-integrations-0.1.0-SHA256SUMS.txt" download>sdpp-integrations-0.1.0-SHA256SUMS.txt</a>. Once live, test any domain with the <a href="./check-domain.html">Domain Setup Checker</a> or verify signed files on the <a href="./verify-file.html">browser verifier</a>.</p>
+          <p>Verify downloads with <a href="./downloads/sdpp-integrations-0.2.0-SHA256SUMS.txt" download>sdpp-integrations-0.2.0-SHA256SUMS.txt</a>. Once live, test any domain with the <a href="./check-domain.html">Domain Setup Checker</a> or verify signed files on the <a href="./verify-file.html">browser verifier</a>.</p>
         </section>
       </article>
     </div>
