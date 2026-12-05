@@ -35,8 +35,9 @@ test('the domain checker reports DNSSEC, DNS + HTTPS, revocation and each specif
     if (url.href === ref.pub_url) {
       requests.push('pub');
       if (state.pub === 'missing') return route.fulfill({ status: 404, contentType: 'text/plain', headers: ACAO, body: 'Not found' });
-      const pub = state.pub === 'ok' ? ref.public_key_base64 : state.pub === 'wrong' ? wrongPub : other.public_key_base64;
-      return route.fulfill({ status: 200, contentType: 'text/plain', headers: ACAO, body: pub + '\n' });
+      const pub = state.pub === 'ok' || state.pub === 'mspublisher' ? ref.public_key_base64 : state.pub === 'wrong' ? wrongPub : other.public_key_base64;
+      const contentType = state.pub === 'mspublisher' ? 'application/x-mspublisher' : 'text/plain';
+      return route.fulfill({ status: 200, contentType, headers: ACAO, body: pub + '\n' });
     }
     if (url.pathname === '/.well-known/sdpp/key1.txt') {
       requests.push(`redirected ${url.hostname}`);
@@ -114,6 +115,9 @@ test('the domain checker reports DNSSEC, DNS + HTTPS, revocation and each specif
   await expect(page.getByLabel('Signing domain')).toHaveValue('example.org');
   expect(requests).toEqual(['TXT key1._sdpp.example.org', 'pub']);
   await run('secure', 'ok', 'Ready (DNSSEC)', 'Present; its SHA-512 equals ph (ML-DSA-87 public key).');
+  await run('secure', 'mspublisher', 'Ready (DNSSEC)', 'Present; its SHA-512 equals ph (ML-DSA-87 public key).');
+  await expect(result.locator('section strong[data-kind="warn"]')).toHaveCount(0);
+  await expect(result).not.toContainText('Consider serving it as text/plain');
   await run('secure', 'wrong', 'Ready (DNSSEC)',
     'Optional .pub key file does not match ph in the DNS record (its SHA-512 differs): it is a different key. Verifiers never use .pub.');
   await expect(result).not.toContainText('Verifiers cannot confirm');

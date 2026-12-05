@@ -547,13 +547,22 @@ test('web/check-domain.ts reports optional .pub errors as warnings and preserves
   const ok = checkPublicKeyFile(new TextEncoder().encode(pubB64), keyRec);
   assert.equal(ok.kind, 'verified');
 
+  const dnsSecure = { diag: { state: 'secure', rcode: 'NOERROR', txt: [line] }, key: keyRec };
+  const dnsInsecure = { diag: { state: 'insecure', rcode: 'NOERROR', txt: [line] }, key: keyRec };
+
+  // Servers such as GitHub Pages map .pub to application/x-mspublisher; a matching .pub must verify without warning.
+  const pubNonText = pubFinding(dnsSecure, {
+    ok: true, body: new TextEncoder().encode(pubB64 + '\n'),
+    reason: 'HTTP 200', contentType: 'application/x-mspublisher',
+  });
+  assert.equal(pubNonText.kind, 'verified');
+  assert.equal(pubNonText.summary, 'Present; its SHA-512 equals ph (ML-DSA-87 public key).');
+
   const wrong = checkPublicKeyFile(new TextEncoder().encode(otherB64), keyRec);
   assert.equal(wrong.kind, 'warn');
   assert.match(wrong.summary, /^Optional \.pub key file /);
   assert.ok(!/Verifiers cannot confirm/i.test(wrong.summary));
 
-  const dnsSecure = { diag: { state: 'secure', rcode: 'NOERROR', txt: [line] }, key: keyRec };
-  const dnsInsecure = { diag: { state: 'insecure', rcode: 'NOERROR', txt: [line] }, key: keyRec };
   const missing = pubFinding(dnsSecure, { ok: false, reason: 'Server returned HTTP 404 (expected HTTP 200).' });
   assert.equal(missing.kind, 'warn');
   assert.match(missing.summary, /^Optional \.pub key file not available:/);

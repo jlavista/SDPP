@@ -83,6 +83,7 @@ func TestCheckDomain(t *testing.T) {
 		dns      string
 		https    string
 		pub      string
+		pubLevel string
 		requests []string
 	}
 	pubNote := " Verifiers do not use .pub, so signatures still verify; fix or remove this optional file."
@@ -107,9 +108,10 @@ func TestCheckDomain(t *testing.T) {
 		}},
 		{"pub missing", "secure", []string{line}, nil, expect{verdict: "Ready (DNSSEC)", pub: pubMissing, requests: []string{"example.org " + pubPath}}},
 		{"pub not text/plain", "secure", []string{line}, map[string]*getResponse{
-			"example.org " + pubPath: {Status: 200, ContentType: "application/octet-stream", CORS: "*", Body: []byte(pub)}}, expect{
-			verdict: "Ready (DNSSEC)",
-			pub:     "Present; its SHA-512 equals ph (ML-DSA-87 public key). Consider serving it as text/plain (the server sent application/octet-stream).",
+			"example.org " + pubPath: {Status: 200, ContentType: "application/x-mspublisher", CORS: "*", Body: []byte(pub)}}, expect{
+			verdict:  "Ready (DNSSEC)",
+			pub:      "Present; its SHA-512 equals ph (ML-DSA-87 public key).",
+			pubLevel: "ok",
 		}},
 		{"line with CRLF", "insecure", []string{line}, map[string]*getResponse{"example.org " + txtPath: served(line + "\r\n")}, expect{
 			verdict:  "Ready (DNS + HTTPS)",
@@ -238,6 +240,9 @@ func TestCheckDomain(t *testing.T) {
 				if f.want != "" && f.got != f.want {
 					t.Errorf("%s: %q\nwant %q", f.what, f.got, f.want)
 				}
+			}
+			if c.want.pubLevel != "" && r.Pub.Level != c.want.pubLevel {
+				t.Errorf("pub level %q, want %q", r.Pub.Level, c.want.pubLevel)
 			}
 			if c.want.requests != nil && !slices.Equal(g.requests, c.want.requests) {
 				t.Errorf("requests %v, want %v", g.requests, c.want.requests)

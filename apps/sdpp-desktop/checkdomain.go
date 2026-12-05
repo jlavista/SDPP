@@ -472,8 +472,6 @@ func checkDomain(domain, selector, resolver string, lookup func(domain, selector
 		} else if ok, summary := checkPublicKeyFile(r.Pub.body, rec); !ok {
 			r.Pub.finding = finding{"warning", summary + " Verifiers do not use .pub, so signatures still verify; fix or remove this optional file."}
 			pubWrong = summary
-		} else if ct := deref(r.Pub.ContentType); ct != "text/plain" {
-			r.Pub.finding = finding{"warning", fmt.Sprintf("%s Consider serving it as text/plain (the server sent %s).", summary, orNone(ct))}
 		} else {
 			r.Pub.finding = finding{"ok", summary}
 		}

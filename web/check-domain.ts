@@ -113,11 +113,7 @@ export function pubFinding(dns: ClassifiedDns, pub: HttpsCheck | undefined): Fin
       summary: `Optional .pub key file not available: ${pub.reason} Verifiers never use .pub; publishing the Base64 public key here only helps tools that audit your setup.`,
     };
   }
-  const finding = checkPublicKeyFile(pub.body, dns.key);
-  if (finding.kind === 'verified' && pub.contentType !== 'text/plain') {
-    return { kind: 'warn', summary: `${finding.summary} Consider serving it as text/plain (the server sent ${pub.contentType}).` };
-  }
-  return finding;
+  return checkPublicKeyFile(pub.body, dns.key);
 }
 
 export function verdict(dns: ClassifiedDns, https: HttpsCheck | undefined, pub: Finding, domain: string, selector: string, ownerName: string): Verdict {
@@ -142,7 +138,7 @@ export function verdict(dns: ClassifiedDns, https: HttpsCheck | undefined, pub: 
     };
   }
   if (!algorithmSpec(key.algorithm)) return notReady(`The key record names an unregistered algorithm (a=${key.algorithm}).`);
-  const pubWarning = pub.kind === 'warn' && !pub.summary.startsWith('Optional .pub key file not available:') && !pub.summary.startsWith('Present;')
+  const pubWarning = pub.kind === 'warn' && !pub.summary.startsWith('Optional .pub key file not available:')
     ? ` Warning: ${pub.summary}`
     : '';
   if (diag.state === 'secure') {
