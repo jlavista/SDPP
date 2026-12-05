@@ -1,0 +1,3 @@
+Simple Domain Provenance Protocol
+
+This sample is signed by sdpp.net with an ML-DSA-65 key (selector pq65). Change one byte and its detached signature no longer matches.

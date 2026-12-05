@@ -9,15 +9,14 @@
   <title>Developers | Simple Domain Provenance Protocol</title>
   <link rel="icon" href="./favicon.ico" sizes="32x32">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <script type="module" crossorigin src="./assets/developers-DJFRaMnM.js"></script>
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png">
+  <script type="module" crossorigin src="./assets/developers-Bt41w3Q-.js"></script>
   <link rel="modulepreload" crossorigin href="./assets/modulepreload-polyfill-P2Xu9kJm.js">
   <link rel="modulepreload" crossorigin href="./assets/clipboard-DHlP8goP.js">
   <link rel="modulepreload" crossorigin href="./assets/copy-CINBPtyP.js">
-  <link rel="modulepreload" crossorigin href="./assets/core-DcW6fXbI.js">
-  <link rel="modulepreload" crossorigin href="./assets/embed-C8YRbx8v.js">
-  <link rel="modulepreload" crossorigin href="./assets/verifier-ui-KDn_aKn2.js">
-  <link rel="stylesheet" crossorigin href="./assets/style-1HLgeOXF.css">
+  <link rel="modulepreload" crossorigin href="./assets/embed-D-SeEoMP.js">
+  <link rel="modulepreload" crossorigin href="./assets/verifier-ui-nxgzgvgp.js">
+  <link rel="stylesheet" crossorigin href="./assets/style-dqEp3icZ.css">
   <link rel="canonical" href="https://sdpp.net/developers.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Simple Domain Provenance Protocol">
@@ -68,23 +67,24 @@
       <article class="primer-copy" aria-label="Implementation guide">
         <section>
           <h2 id="libraries" tabindex="-1">Libraries for six languages</h2>
-          <p>Use SDPP from your own code in <strong>Python, Node.js, Go, Rust, C# or Java</strong>. All six libraries have the same functions with the same behavior: create and load keys (including the passphrase-protected files written by <code>sdpp keygen</code>), sign inside 16 formats or with a <code>.sdpp</code> sidecar, inspect signed files, verify through DNS and HTTPS, and add or check RFC 3161 timestamps. Each one produces byte-for-byte the same signed files as the Python reference and passes the same <a href="#vectors">test vectors</a>. Signing never uses the network.</p>
+          <p>Use SDPP from your own code in <strong>Python, Node.js, Go, Rust, C# or Java</strong>. All six libraries have the same functions with the same behavior: create and load ML-DSA-65 and ML-DSA-87 keys (including the passphrase-protected files written by <code>sdpp keygen</code>), sign inside 16 formats or with a <code>.sdpp</code> sidecar, inspect signed files, verify through DNS and HTTPS, and add, renew or check RFC 3161 timestamps. Each one builds on a standard ML-DSA implementation and passes the same <a href="#vectors">test vectors</a>. Signing never uses the network.</p>
+          <p>Signing is hedged (randomized), as FIPS 204 recommends, so signing the same file twice gives two different, equally valid <code>b=</code> values. The Go library generates the test vectors with deterministic signing; the libraries whose ML-DSA backend supports it (Go, Node.js, Rust and Java) reproduce them byte for byte, and Python and C# verify them.</p>
           <p>The full contract is the <a href="./downloads/sdpp-library-api.md" download>library API (Markdown)</a>. Each package also includes a README with a complete reference for its language. Prefer the command line? See the <a href="./cli.html"><code>sdpp</code> command reference</a>.</p>
           <div class="table-scroll">
           <table class="lib-table">
-            <caption>Get a library (version 0.1.0, BSD 3-Clause)</caption>
-            <thead><tr><th scope="col">Language</th><th scope="col">Install</th><th scope="col">Download</th></tr></thead>
+            <caption>Get a library (version 0.2.0, BSD 3-Clause)</caption>
+            <thead><tr><th scope="col">Language</th><th scope="col">ML-DSA from</th><th scope="col">Install</th><th scope="col">Download</th></tr></thead>
             <tbody>
-              <tr><th scope="row">Python 3.11+</th><td><code>pip install "git+https://github.com/jlavista/SDPP#subdirectory=python"</code></td><td><a href="./downloads/sdpp-cli.tar" download>sdpp-cli.tar</a></td></tr>
-              <tr><th scope="row">Node.js 20+</th><td><code>npm install ./sdpp-0.1.0.tgz</code></td><td><a href="./downloads/sdpp-0.1.0.tgz" download>sdpp-0.1.0.tgz</a></td></tr>
-              <tr><th scope="row">Go 1.22+</th><td><code>go get github.com/jlavista/SDPP/libraries/go</code></td><td><a href="./downloads/sdpp-go-0.1.0.zip" download>sdpp-go-0.1.0.zip</a></td></tr>
-              <tr><th scope="row">Rust</th><td><code>sdpp = { git = "https://github.com/jlavista/SDPP" }</code></td><td><a href="./downloads/sdpp-0.1.0.crate" download>sdpp-0.1.0.crate</a></td></tr>
-              <tr><th scope="row">C# (.NET 8+)</th><td><code>dotnet add package Sdpp --source &lt;folder with the .nupkg&gt;</code></td><td><a href="./downloads/Sdpp.0.1.0.nupkg" download>Sdpp.0.1.0.nupkg</a></td></tr>
-              <tr><th scope="row">Java 17+</th><td>Maven <code>net.sdpp:sdpp:0.1.0</code> (<code>mvn install</code> in <code>libraries/java</code>)</td><td><a href="./downloads/sdpp-0.1.0.jar" download>sdpp-0.1.0.jar</a> &middot; <a href="./downloads/sdpp-0.1.0-sources.jar" download>sources</a></td></tr>
+              <tr><th scope="row">Python 3.11+</th><td><code>cryptography</code> (OpenSSL)</td><td><code>pip install "git+https://github.com/jlavista/SDPP#subdirectory=python"</code></td><td><a href="./downloads/sdpp-python.tar" download>sdpp-python.tar</a></td></tr>
+              <tr><th scope="row">Node.js 24+</th><td><code>@noble/post-quantum</code> (bundled)</td><td><code>npm install ./sdpp-0.2.0.tgz</code></td><td><a href="./downloads/sdpp-0.2.0.tgz" download>sdpp-0.2.0.tgz</a></td></tr>
+              <tr><th scope="row">Go 1.27+</th><td>Standard library <code>crypto/mldsa</code></td><td><code>go get github.com/jlavista/SDPP/libraries/go</code></td><td><a href="./downloads/sdpp-go-0.2.0.zip" download>sdpp-go-0.2.0.zip</a></td></tr>
+              <tr><th scope="row">Rust 1.87+</th><td>RustCrypto <code>ml-dsa</code></td><td><code>sdpp = { git = "https://github.com/jlavista/SDPP" }</code></td><td><a href="./downloads/sdpp-0.2.0.crate" download>sdpp-0.2.0.crate</a></td></tr>
+              <tr><th scope="row">C# (.NET 10)</th><td>.NET <code>MLDsa</code> (Windows, Linux)</td><td><code>dotnet add package Sdpp --source &lt;folder with the .nupkg&gt;</code></td><td><a href="./downloads/Sdpp.0.2.0.nupkg" download>Sdpp.0.2.0.nupkg</a></td></tr>
+              <tr><th scope="row">Java 25+</th><td>JDK <code>ML-DSA</code></td><td>Maven <code>net.sdpp:sdpp:0.2.0</code> (<code>mvn install</code> in <code>libraries/java</code>)</td><td><a href="./downloads/sdpp-0.2.0.jar" download>sdpp-0.2.0.jar</a> &middot; <a href="./downloads/sdpp-0.2.0-sources.jar" download>sources</a></td></tr>
             </tbody>
           </table>
           </div>
-          <p class="hint">Source for every library is in <a href="https://github.com/jlavista/SDPP/tree/main/libraries"><code>libraries/</code></a> on GitHub (Python: <a href="https://github.com/jlavista/SDPP/tree/main/python"><code>python/</code></a>). The Java jar needs BouncyCastle 1.79 and dnsjava 3.6 on the classpath; Maven adds them for you.</p>
+          <p class="hint">Source for every library is in <a href="https://github.com/jlavista/SDPP/tree/main/libraries"><code>libraries/</code></a> on GitHub (Python: <a href="https://github.com/jlavista/SDPP/tree/main/python"><code>python/</code></a>). The C# library uses the ML-DSA built into .NET 10, which works on Windows 11 24H2 or later and Windows Server 2025 (with the November 2025 update or later) and on Linux with OpenSSL 3.5 or later, but not yet on macOS. The Java jar needs BouncyCastle (for timestamps) and dnsjava on the classpath; Maven adds them for you.</p>
 
           <h3 id="library-quick-start">Quick start: sign, then verify</h3>
           <p>The same three steps in every language: load your key, sign (embedded when the format supports it, otherwise a sidecar), and verify. Choose your language:</p>
@@ -168,180 +168,195 @@ System.out.println(Sdpp.isVerified(report));</code></pre></details>
           <p>Names follow each language&rsquo;s style: <code>snake_case</code> in Python and Rust, <code>camelCase</code> in Node.js and Java, and <code>PascalCase</code> in Go and C#. The last column shows the Python &middot; Node.js/Java &middot; Go names; C# uses the Go name with normal casing (for example <code>DnsName</code>, <code>FetchHttpsKey</code>).</p>
           <div class="table-scroll">
           <table class="lib-table">
-            <caption>SDPP library functions (API 0.1.0)</caption>
+            <caption>SDPP library functions (API 0.2.0)</caption>
             <thead><tr><th scope="col">Function</th><th scope="col">What it does</th><th scope="col">Names</th></tr></thead>
             <tbody>
               <tr><th scope="rowgroup" colspan="3">Keys</th></tr>
-              <tr><th scope="row"><code>generateKey</code></th><td>A new random Ed25519 private key (32-byte seed).</td><td class="lib-names"><code>generate_key</code> &middot; <code>generateKey</code> &middot; <code>GenerateKey</code></td></tr>
-              <tr><th scope="row"><code>loadPrivateKey</code></th><td>Accepts a raw 32-byte <code>.seed</code>; PEM <code>PRIVATE KEY</code> (unencrypted PKCS#8 Ed25519); PEM <code>ENCRYPTED PRIVATE KEY</code> (PKCS#8 PBES2 with PBKDF2 using HMAC-SHA256 or HMAC-SHA1, and AES-128/192/256-CBC — the format <code>sdpp keygen</code> writes).</td><td class="lib-names"><code>load_private_key</code> &middot; <code>loadPrivateKey</code> &middot; <code>LoadPrivateKey</code></td></tr>
-              <tr><th scope="row"><code>exportPrivateKey</code></th><td>Without a passphrase: unencrypted PKCS#8 PEM.</td><td class="lib-names"><code>export_private_key</code> &middot; <code>exportPrivateKey</code> &middot; <code>ExportPrivateKey</code></td></tr>
-              <tr><th scope="row"><code>publicKey</code></th><td>Raw Ed25519 public key.</td><td class="lib-names"><code>public_key</code> &middot; <code>publicKey</code> &middot; <code>PublicKey</code></td></tr>
-              <tr><th scope="row"><code>dnsName</code></th><td><code>&lt;selector&gt;._sdpp.&lt;domain&gt;</code>; validates labels exactly like <code>core.owner</code> (lowercase LDH labels, ≥2 labels, no numeric TLD, canonical IDNA A-labels, ≤253 octets).</td><td class="lib-names"><code>dns_name</code> &middot; <code>dnsName</code> &middot; <code>DNSName</code></td></tr>
-              <tr><th scope="row"><code>dnsTxtRecord</code></th><td><code>v=SDPP1; k=ed25519; p=&lt;Base64&gt;</code></td><td class="lib-names"><code>dns_txt_record</code> &middot; <code>dnsTxtRecord</code> &middot; <code>DNSTxtRecord</code></td></tr>
-              <tr><th scope="row"><code>revocationTxtRecord</code></th><td><code>v=SDPP1; k=ed25519; p=</code> (full revocation)</td><td class="lib-names"><code>revocation_txt_record</code> &middot; <code>revocationTxtRecord</code> &middot; <code>RevocationTxtRecord</code></td></tr>
+              <tr><th scope="row"><code>generateKey</code></th><td>A new random ML-DSA private key (a 32-byte seed): <code>mldsa87</code> (default) or <code>mldsa65</code>.</td><td class="lib-names"><code>generate_key</code> &middot; <code>generateKey</code> &middot; <code>GenerateKey</code></td></tr>
+              <tr><th scope="row"><code>loadPrivateKey</code></th><td>PEM <code>PRIVATE KEY</code> (PKCS#8 per RFC 9881, seed or <code>both</code> form; expanded-only keys are refused) or <code>ENCRYPTED PRIVATE KEY</code> (PBES2 with PBKDF2 and AES-CBC, the format <code>sdpp keygen</code> writes).</td><td class="lib-names"><code>load_private_key</code> &middot; <code>loadPrivateKey</code> &middot; <code>LoadPrivateKey</code></td></tr>
+              <tr><th scope="row"><code>exportPrivateKey</code></th><td>Seed-only PKCS#8 PEM. With a passphrase it is encrypted with PBKDF2-HMAC-SHA256 (600,000 iterations) and AES-256-CBC.</td><td class="lib-names"><code>export_private_key</code> &middot; <code>exportPrivateKey</code> &middot; <code>ExportPrivateKey</code></td></tr>
+              <tr><th scope="row"><code>keyAlgorithm</code></th><td><code>mldsa65</code> or <code>mldsa87</code> for a private or public key.</td><td class="lib-names"><code>key_algorithm</code> &middot; <code>keyAlgorithm</code> &middot; <code>KeyAlgorithm</code></td></tr>
+              <tr><th scope="row"><code>publicKey</code></th><td>Raw ML-DSA public key (1,952 or 2,592 bytes).</td><td class="lib-names"><code>public_key</code> &middot; <code>publicKey</code> &middot; <code>PublicKey</code></td></tr>
+              <tr><th scope="row"><code>keyFingerprint</code></th><td><code>Base64(SHA-512(publicKey))</code>, the <code>ph</code> value.</td><td class="lib-names"><code>key_fingerprint</code> &middot; <code>keyFingerprint</code> &middot; <code>KeyFingerprint</code></td></tr>
+              <tr><th scope="row"><code>dnsName</code></th><td><code>&lt;selector&gt;._sdpp.&lt;domain&gt;</code>; validates labels (lowercase LDH labels, at least two labels, no numeric TLD, canonical IDNA A-labels, at most 253 octets).</td><td class="lib-names"><code>dns_name</code> &middot; <code>dnsName</code> &middot; <code>DNSName</code></td></tr>
+              <tr><th scope="row"><code>dnsTxtRecord</code></th><td><code>v=SDPP1; a=&lt;algorithm&gt;; ph=&lt;fingerprint&gt;</code></td><td class="lib-names"><code>dns_txt_record</code> &middot; <code>dnsTxtRecord</code> &middot; <code>DNSTxtRecord</code></td></tr>
+              <tr><th scope="row"><code>revocationTxtRecord</code></th><td><code>v=SDPP1; a=&lt;algorithm&gt;; ph=</code> (revocation)</td><td class="lib-names"><code>revocation_txt_record</code> &middot; <code>revocationTxtRecord</code> &middot; <code>RevocationTxtRecord</code></td></tr>
               <tr><th scope="row"><code>httpsKeyUrl</code></th><td><code>https://&lt;domain&gt;/.well-known/sdpp/&lt;selector&gt;.txt</code></td><td class="lib-names"><code>https_key_url</code> &middot; <code>httpsKeyUrl</code> &middot; <code>HTTPSKeyURL</code></td></tr>
-              <tr><th scope="row"><code>httpsKeyFile</code></th><td><code>&lt;Base64&gt;</code> + LF — the body to serve at <code>httpsKeyUrl</code>.</td><td class="lib-names"><code>https_key_file</code> &middot; <code>httpsKeyFile</code> &middot; <code>HTTPSKeyFile</code></td></tr>
+              <tr><th scope="row"><code>httpsKeyFile</code></th><td>The DNS line + LF: the body to serve at <code>httpsKeyUrl</code>.</td><td class="lib-names"><code>https_key_file</code> &middot; <code>httpsKeyFile</code> &middot; <code>HTTPSKeyFile</code></td></tr>
+              <tr><th scope="row"><code>publicKeyUrl</code></th><td><code>https://&lt;domain&gt;/.well-known/sdpp/&lt;selector&gt;.pub</code></td><td class="lib-names"><code>public_key_url</code> &middot; <code>publicKeyUrl</code> &middot; <code>PublicKeyURL</code></td></tr>
+              <tr><th scope="row"><code>publicKeyFile</code></th><td><code>Base64(publicKey)</code> + LF: the optional discovery file. Verifiers never use it.</td><td class="lib-names"><code>public_key_file</code> &middot; <code>publicKeyFile</code> &middot; <code>PublicKeyFile</code></td></tr>
               <tr><th scope="rowgroup" colspan="3">Signing (offline)</th></tr>
-              <tr><th scope="row"><code>signDetached</code></th><td>One record line + LF over SHA-256 of the exact content bytes, binding <code>detached</code>.</td><td class="lib-names"><code>sign_detached</code> &middot; <code>signDetached</code> &middot; <code>SignDetached</code></td></tr>
-              <tr><th scope="row"><code>signEmbedded</code></th><td>Same as <code>embed.sign_embedded</code>: extracts <code>C</code>, signs it with the format&#x27;s binding identifier, and writes the payload into the one allowed position; an existing embedded payload is kept and the new record appended.</td><td class="lib-names"><code>sign_embedded</code> &middot; <code>signEmbedded</code> &middot; <code>SignEmbedded</code></td></tr>
-              <tr><th scope="row"><code>signFile</code></th><td>Convenience: option <code>embed</code> (default <strong>true</strong>).</td><td class="lib-names"><code>sign_file</code> &middot; <code>signFile</code> &middot; <code>SignFile</code></td></tr>
-              <tr><th scope="row"><code>signFolder</code></th><td>Same as <code>cli.sign_folder</code>: recursive, skips dot-paths and <code>.sdpp</code> files, skips files that already carry a current record for this domain+selector, drops stale records, keeps other domains&#x27; current records, embeds in place when <code>embed</code> is true with sidecar fallback, and removes a now-redundant sidecar.</td><td class="lib-names"><code>sign_folder</code> &middot; <code>signFolder</code> &middot; <code>SignFolder</code></td></tr>
+              <tr><th scope="row"><code>signDetached</code></th><td>One record line + LF over SHA-512 of the exact content bytes, binding <code>detached</code>. Can append to an existing sidecar (co-signature).</td><td class="lib-names"><code>sign_detached</code> &middot; <code>signDetached</code> &middot; <code>SignDetached</code></td></tr>
+              <tr><th scope="row"><code>signEmbedded</code></th><td>Extracts <code>C</code>, signs it with the format&#x27;s binding identifier and writes the payload into the one allowed position, keeping existing records. If the payload does not fit (Office: 65,535 bytes), it fails and leaves the input untouched.</td><td class="lib-names"><code>sign_embedded</code> &middot; <code>signEmbedded</code> &middot; <code>SignEmbedded</code></td></tr>
+              <tr><th scope="row"><code>signFile</code></th><td>Convenience: option <code>embed</code> (default <strong>true</strong>), falling back to a sidecar.</td><td class="lib-names"><code>sign_file</code> &middot; <code>signFile</code> &middot; <code>SignFile</code></td></tr>
+              <tr><th scope="row"><code>signFolder</code></th><td>Recursive, skips dot-paths and <code>.sdpp</code> files, skips files that already carry a current record for this domain+selector, drops stale records, keeps other domains&#x27; current records, embeds in place when <code>embed</code> is true with sidecar fallback, and removes a now-redundant sidecar.</td><td class="lib-names"><code>sign_folder</code> &middot; <code>signFolder</code> &middot; <code>SignFolder</code></td></tr>
               <tr><th scope="rowgroup" colspan="3">Inspecting files</th></tr>
-              <tr><th scope="row"><code>detectFormat</code></th><td>Same routing as <code>embed.detect</code> (binary magic first, then signed text blocks, then filename extension, then HTML/JSON sniffing).</td><td class="lib-names"><code>detect_format</code> &middot; <code>detectFormat</code> &middot; <code>DetectFormat</code></td></tr>
+              <tr><th scope="row"><code>detectFormat</code></th><td>Binary magic first, then signed text blocks, then filename extension, then HTML/JSON sniffing.</td><td class="lib-names"><code>detect_format</code> &middot; <code>detectFormat</code> &middot; <code>DetectFormat</code></td></tr>
               <tr><th scope="row"><code>extractEmbedded</code></th><td><code>format</code>, <code>content</code> (<code>C</code>, the exact signed bytes) and <code>payload</code> (record lines, or null if the file has no SDPP block).</td><td class="lib-names"><code>extract_embedded</code> &middot; <code>extractEmbedded</code> &middot; <code>ExtractEmbedded</code></td></tr>
-              <tr><th scope="row"><code>stripEmbedded</code></th><td><code>C</code> — error if no embedded signature is present.</td><td class="lib-names"><code>strip_embedded</code> &middot; <code>stripEmbedded</code> &middot; <code>StripEmbedded</code></td></tr>
-              <tr><th scope="row"><code>parseRecord</code></th><td><code>domain</code>, <code>selector</code>, <code>publicKey</code>, <code>time</code>, <code>digest</code>, <code>signature</code>, <code>source</code> (decoded URI or null), <code>timestampTokens</code> (list of Base64 strings), <code>unsigned</code> (signing input text through <code>b=</code>).</td><td class="lib-names"><code>parse_record</code> &middot; <code>parseRecord</code> &middot; <code>ParseRecord</code></td></tr>
-              <tr><th scope="row"><code>parseSidecar</code></th><td>Strict detached framing of <code>core.split_sidecar</code> (1–32 printable-ASCII lines, each ≤32,768 octets, final LF).</td><td class="lib-names"><code>parse_sidecar</code> &middot; <code>parseSidecar</code> &middot; <code>ParseSidecar</code></td></tr>
+              <tr><th scope="row"><code>stripEmbedded</code></th><td><code>C</code> &mdash; error if no embedded signature is present.</td><td class="lib-names"><code>strip_embedded</code> &middot; <code>stripEmbedded</code> &middot; <code>StripEmbedded</code></td></tr>
+              <tr><th scope="row"><code>parseRecord</code></th><td><code>algorithm</code>, <code>domain</code>, <code>selector</code>, <code>publicKey</code>, <code>time</code>, <code>digest</code>, <code>signature</code>, <code>source</code> (decoded URI or null), <code>timestampTokens</code> (list of Base64 strings), <code>unsigned</code> (signing input text through <code>b=</code>). A future version or an unknown algorithm is reported as unsupported, not malformed.</td><td class="lib-names"><code>parse_record</code> &middot; <code>parseRecord</code> &middot; <code>ParseRecord</code></td></tr>
+              <tr><th scope="row"><code>parseSidecar</code></th><td>Strict detached framing: 1&ndash;16 printable-ASCII lines, each at most 131,072 octets with a final LF, at most 1 MiB in total.</td><td class="lib-names"><code>parse_sidecar</code> &middot; <code>parseSidecar</code> &middot; <code>ParseSidecar</code></td></tr>
               <tr><th scope="rowgroup" colspan="3">Verifying</th></tr>
-              <tr><th scope="row"><code>verifyOffline</code></th><td>No network.</td><td class="lib-names"><code>verify_offline</code> &middot; <code>verifyOffline</code> &middot; <code>VerifyOffline</code></td></tr>
-              <tr><th scope="row"><code>verify</code></th><td>The full procedure of <code>core.verify</code> + <code>cli</code> verify: uses <code>sidecar</code> if given, otherwise the embedded signature, otherwise <code>Unsigned</code>.</td><td class="lib-names"><code>verify</code> &middot; <code>verify</code> &middot; <code>Verify</code></td></tr>
-              <tr><th scope="row"><code>lookupKey</code></th><td>DNS-over-HTTPS (RFC 8484 wire format, DO bit set) TXT lookup at <code>dnsName</code>.</td><td class="lib-names"><code>lookup_key</code> &middot; <code>lookupKey</code> &middot; <code>LookupKey</code></td></tr>
-              <tr><th scope="row"><code>fetchHttpsKey</code></th><td>GET <code>httpsKeyUrl</code> with no redirects, <code>text/plain</code>, size-bounded; parses like <code>core.key_from_https</code>.</td><td class="lib-names"><code>fetch_https_key</code> &middot; <code>fetchHttpsKey</code> &middot; <code>FetchHTTPSKey</code></td></tr>
+              <tr><th scope="row"><code>verifyOffline</code></th><td>No network: checks each record&rsquo;s digest and ML-DSA signature with the enclosed key. Says nothing about domain authorization.</td><td class="lib-names"><code>verify_offline</code> &middot; <code>verifyOffline</code> &middot; <code>VerifyOffline</code></td></tr>
+              <tr><th scope="row"><code>verify</code></th><td>The full procedure of the draft: uses <code>sidecar</code> if given, otherwise the embedded signature, otherwise <code>Unsigned</code>. Option <code>tsaRoots</code> (<code>public</code> for the built-in roots) checks timestamps; option <code>algorithms</code> sets a local policy, for example ML-DSA-87 only. Each result names the algorithm and its time evidence.</td><td class="lib-names"><code>verify</code> &middot; <code>verify</code> &middot; <code>Verify</code></td></tr>
+              <tr><th scope="row"><code>lookupKey</code></th><td>DNS-over-HTTPS (RFC 8484 wire format, DO bit set) TXT lookup at <code>dnsName</code>, classified as secure, insecure or indeterminate.</td><td class="lib-names"><code>lookup_key</code> &middot; <code>lookupKey</code> &middot; <code>LookupKey</code></td></tr>
+              <tr><th scope="row"><code>fetchHttpsKey</code></th><td>GET <code>httpsKeyUrl</code>: HTTPS only, <code>text/plain</code>, at most 256 bytes, at most one redirect (see <code>redirectAllowed</code>).</td><td class="lib-names"><code>fetch_https_key</code> &middot; <code>fetchHttpsKey</code> &middot; <code>FetchHTTPSKey</code></td></tr>
+              <tr><th scope="row"><code>redirectAllowed</code></th><td>True only for a 301, 302, 307 or 308 redirect to the same path on the alternate host (<code>www.&lt;domain&gt;</code>, or the domain without its <code>www.</code> label).</td><td class="lib-names"><code>redirect_allowed</code> &middot; <code>redirectAllowed</code> &middot; <code>RedirectAllowed</code></td></tr>
               <tr><th scope="row"><code>isVerified</code></th><td>True when the report has at least one record and every record is <code>Verified (DNSSEC)</code> or <code>Verified (DNS + HTTPS)</code>.</td><td class="lib-names"><code>is_verified</code> &middot; <code>isVerified</code> &middot; <code>IsVerified</code></td></tr>
               <tr><th scope="rowgroup" colspan="3">RFC 3161 timestamps</th></tr>
-              <tr><th scope="row"><code>timestampRequest</code></th><td>For a sidecar or an embedded-signature file (option <code>record</code>: 1-based number or <code>last</code>, default 1; option <code>filename</code>).</td><td class="lib-names"><code>timestamp_request</code> &middot; <code>timestampRequest</code> &middot; <code>TimestampRequest</code></td></tr>
+              <tr><th scope="row"><code>timestampRequest</code></th><td>For a sidecar or an embedded-signature file (option <code>record</code>: 1-based number or <code>last</code>, default 1; option <code>renew</code> covers the record&rsquo;s last token instead of the signature). Checks the record first; SHA-512 imprint and a random nonce; at most four tokens per record.</td><td class="lib-names"><code>timestamp_request</code> &middot; <code>timestampRequest</code> &middot; <code>TimestampRequest</code></td></tr>
               <tr><th scope="row"><code>fetchTimestamp</code></th><td>POSTs a request to a TSA URL with <code>Content-Type: application/timestamp-query</code>.</td><td class="lib-names"><code>fetch_timestamp</code> &middot; <code>fetchTimestamp</code> &middot; <code>FetchTimestamp</code></td></tr>
-              <tr><th scope="row"><code>timestampAttach</code></th><td>Like <code>cli timestamp-attach</code>: checks status, nonce, imprint and policy against the request, validates the token against the supplied TSA roots, appends <code>; tst=&lt;Base64 token&gt;</code> to the selected record and rewrites the sidecar or embedded block.</td><td class="lib-names"><code>timestamp_attach</code> &middot; <code>timestampAttach</code> &middot; <code>TimestampAttach</code></td></tr>
-              <tr><th scope="row"><code>verifyTimestamp</code></th><td>Validates one token for one 64-byte signature against TSA roots, with the checks in <code>timestamps.validator</code> (imprint, ESS signing-certificate v1/v2, critical exclusive timeStamping EKU, path valid at genTime, TSA name).</td><td class="lib-names"><code>verify_timestamp</code> &middot; <code>verifyTimestamp</code> &middot; <code>VerifyTimestamp</code></td></tr>
+              <tr><th scope="row"><code>timestampAttach</code></th><td>Checks status, nonce, imprint and policy against the request, validates the token against the supplied TSA roots, appends <code>; tst=&lt;Base64 token&gt;</code> to the selected record and rewrites the sidecar or embedded block.</td><td class="lib-names"><code>timestamp_attach</code> &middot; <code>timestampAttach</code> &middot; <code>TimestampAttach</code></td></tr>
+              <tr><th scope="row"><code>verifyTimestamp</code></th><td>Validates one token over a signature (or over the preceding token, for a renewal) against TSA roots: imprint, ESS signing certificate, critical exclusive timeStamping EKU, path valid at <code>genTime</code>.</td><td class="lib-names"><code>verify_timestamp</code> &middot; <code>verifyTimestamp</code> &middot; <code>VerifyTimestamp</code></td></tr>
               <tr><th scope="row"><code>loadTsaRoots</code></th><td>Parses a PEM bundle; error if empty.</td><td class="lib-names"><code>load_tsa_roots</code> &middot; <code>loadTsaRoots</code> &middot; <code>LoadTSARoots</code></td></tr>
             </tbody>
           </table>
           </div>
-          <p>Every library also exports the six result statuses (<strong>Verified (DNSSEC)</strong>, <strong>Verified (DNS + HTTPS)</strong>, <strong>Invalid</strong>, <strong>Revoked</strong>, <strong>Unable to verify</strong>, <strong>Unsigned</strong>), the 16 supported embedded formats, the built-in DNS-over-HTTPS resolvers (Cloudflare, Google, Quad9) and the public timestamp authority roots used by the <a href="./verify-file.html">browser verifier</a>.</p>
+          <p>Every library also exports the six result statuses (<strong>Verified (DNSSEC)</strong>, <strong>Verified (DNS + HTTPS)</strong>, <strong>Invalid</strong>, <strong>Revoked</strong>, <strong>Unable to verify</strong>, <strong>Unsigned</strong>), the two algorithms (<code>mldsa87</code>, the default, and <code>mldsa65</code>), the 16 supported embedded formats, the built-in DNS-over-HTTPS resolvers (Cloudflare, Google, Quad9), the default timestamp authorities (DigiCert, then Sectigo) and the public timestamp authority roots used by the <a href="./verify-file.html">browser verifier</a>.</p>
         </section>
         <section>
           <h2 id="implementation" tabindex="-1">Implement the detached binding</h2>
           <ol>
-            <li><strong>Parse the sidecar.</strong> It contains 1 to 32 printable ASCII records, each terminated by LF and at most 32,768 octets before the LF, including timestamps. Dispatch on the nonzero 1&ndash;4 digit version with no leading zero. A well-framed future version is unsupported; malformed framing or a different algorithm in version 1 is invalid. Neither gets a lookup. See the <a href="./specifications.html#core-detached-binding">detached binding</a>.</li>
-            <li><strong>Verify locally first.</strong> Hash the exact content bytes and compare with <code>bh</code>. Check the enclosed <code>p</code> and reject small-order public keys and signature points <code>R</code>. Pure Ed25519 signs the SHA-256 digest of the <a href="./specifications.html#core-signing-input-and-protected-content">canonical signing input</a> through the empty <code>b=</code>. Stop before the network if the digest or signature fails.</li>
-            <li><strong>Check optional timestamps separately.</strong> Each <code>; tst=</code> follows the completed signature. Its RFC 3161 token covers SHA-256 of the 64 decoded signature bytes. Validate locally against configured TSA roots and report the earliest valid time. A bad token affects no other token or domain result.</li>
-            <li><strong>Authorize the key.</strong> After user opt-in, query <code>&lt;selector&gt;._sdpp.&lt;domain&gt;</code> via a configured validating resolver (over DoH in a browser). Require matching TXT on both paths. DNSSEC-authenticated TXT completes verification. Only a <em>confirmed unsigned delegation</em> permits a request to the exact signing domain&rsquo;s HTTPS key endpoint, which must return the same key. An unset AD bit alone is not proof; do not retry failed DNSSEC over HTTPS.</li>
-            <li><strong>Report each record.</strong> Return the exact signing domain and distinguish <strong>Verified (DNSSEC)</strong> from <strong>Verified (DNS + HTTPS)</strong>. One good signature must not hide a failure for another domain. See the draft&rsquo;s <a href="./specifications.html#core-verification-procedure">verification procedure</a> for the other outcomes.</li>
+            <li><strong>Parse the sidecar.</strong> It contains 1 to 16 printable ASCII records, each terminated by LF and at most 131,072 octets before the LF, including timestamps, and at most 1 MiB in total. Dispatch on the nonzero 1&ndash;4 digit version with no leading zero. A well-framed future version, or a version 1 record naming an algorithm you do not implement, is unsupported (<strong>Unable to verify</strong>); malformed framing is invalid. Neither gets a lookup. See the <a href="./specifications.html#core-detached-binding">detached binding</a>.</li>
+            <li><strong>Verify locally first.</strong> Hash the exact content bytes with SHA-512 and compare with <code>bh</code>. Check that <code>p</code> and <code>b</code> decode to the exact lengths for the algorithm in <code>a</code>. Verify with pure ML-DSA and an empty context string over the <a href="./specifications.html#core-signing-input-and-protected-content">signing input</a>: <code>"SDPP1"</code>, a zero byte, the binding name, a zero byte and the record through the empty <code>b=</code>, with no pre-hash. Stop before the network if the digest or signature fails.</li>
+            <li><strong>Check optional timestamps separately.</strong> Each <code>; tst=</code> follows the completed signature. A direct token covers SHA-512 of the decoded signature; a renewal covers SHA-512 of the decoded preceding token. Validate locally against configured TSA roots and report the original time, any renewed time and a renew-before date. A bad token affects no other token or the domain result.</li>
+            <li><strong>Authorize the key.</strong> After user opt-in, query <code>&lt;selector&gt;._sdpp.&lt;domain&gt;</code> via a configured validating resolver (over DoH in a browser). On both paths the single <code>v=SDPP1</code> record must name the same algorithm and carry <code>ph</code> = SHA-512 of <code>p</code>. DNSSEC-authenticated TXT completes verification. Only a <em>confirmed unsigned delegation</em> permits a request to <code>https://&lt;domain&gt;/.well-known/sdpp/&lt;selector&gt;.txt</code>, which must return the identical line. An empty <code>ph=</code> is a revocation; on an unsigned delegation both channels must show it. An unset AD bit alone is not proof; do not retry failed DNSSEC over HTTPS.</li>
+            <li><strong>Report each record.</strong> Return the exact signing domain and the algorithm, and distinguish <strong>Verified (DNSSEC)</strong> from <strong>Verified (DNS + HTTPS)</strong>. Only the signature is post-quantum, so do not label a whole result &ldquo;post-quantum verified&rdquo;. One good signature must not hide a failure for another domain. See the draft&rsquo;s <a href="./specifications.html#core-verification-procedure">verification procedure</a> for the other outcomes.</li>
           </ol>
+          <p>For a live end-to-end test, sdpp.net publishes three signed files, each with its signature file next to it (the same URL plus <code>.sdpp</code>). <a href="./examples/dispatch.txt">dispatch.txt</a> (ML-DSA-87, selector <code>pq1</code>, timestamped) and <a href="./examples/mldsa65.txt">mldsa65.txt</a> (ML-DSA-65, selector <code>pq65</code>) verify. <a href="./examples/revoked.txt">revoked.txt</a> (selector <code>revoked-pq</code>) is <strong>Revoked</strong>.</p>
         </section>
         <section>
           <h2 id="vectors" tabindex="-1">Use the test vectors</h2>
+          <p>These five files are the conformance tests for every SDPP library (the &ldquo;Conformance&rdquo; section of the <a href="./downloads/sdpp-library-api.md" download>library API</a> says how to run each one). The Go library generates them with deterministic ML-DSA signing. They use synthetic keys and the reserved domain <code>example.org</code>: there is no live DNS authorization behind them.</p>
           <dl>
             <dt><a href="./downloads/sdpp-test-vectors-00.json" download>Cryptographic test vectors (JSON)</a></dt>
-            <dd>Reproduce the positive detached signature, then check the negative cases, including noncanonical encodings and small-order keys.</dd>
+            <dd>One vector per algorithm and option set; the reference vector is <code>mldsa87-detached</code> (<code>example.org</code>, selector <code>key1</code>). Each gives the seed, the PKCS#8 key, the public key and its <code>ph</code> fingerprint, the DNS line, the HTTPS and <code>.pub</code> bodies, the content hash, the signing input, the signature and the record. Reproduce them, then load or refuse the listed key files (encrypted, the RFC 9881 <code>both</code> form, mismatched, expanded-only, wrong passphrase, another algorithm) and check the version envelopes.</dd>
+            <dt><a href="./downloads/sdpp-negative-vectors-00.json" download>Negative vectors (JSON)</a></dt>
+            <dd>Files and sidecars that must not verify, each with simulated DNS and HTTPS answers and the expected status: wrong key and signature lengths, unknown algorithms and local policy, an algorithm or fingerprint that differs from the key record, oversized records and files, too many timestamps or records, changed content or signed fields, ambiguous, revoked and unconfirmed-revocation key records, and DNSSEC failures. Most must fail before any lookup.</dd>
             <dt><a href="./downloads/sdpp-dns-assurance-cases-00.json" download>DNS and HTTPS assurance cases (JSON)</a></dt>
-            <dd>Compare status and lookup behavior for secure, unsigned, failed and ambiguous answers, including a conflicting HTTPS key.</dd>
+            <dd>The reference vector under secure, unsigned, indeterminate and failed DNS answers, with an identical, different or missing HTTPS line and revocations on one or both channels, including the expected number of DNS and HTTPS lookups. The redirect cases list which publisher redirects a verifier may follow.</dd>
             <dt><a href="./downloads/sdpp-timestamp-example-00.json" download>RFC 3161 timestamp example (JSON)</a></dt>
-            <dd>A real token, expected imprint, trusted time and test-only CA for the positive vector. Never use this CA to verify real files. Full revocation still yields <strong>Revoked</strong>.</dd>
+            <dd>A test-only TSA root, a direct token over the reference signature and a renewal over that token, with the expected original time, renewed time and renew-before date; a backdated renewal that must be ignored with a warning; and a token from an ML-DSA-87 test TSA (verified by the Go library; the others report no trusted time). Never use this root to verify real files.</dd>
             <dt><a href="./downloads/sdpp-embedded-vectors-00.json" download>Embedded signature test vectors (JSON)</a></dt>
-            <dd>Unsigned and signed samples for all 16 embedded formats (PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3, DOCX, XLSX, PPTX, HTML, JavaScript, CSS and JSON).</dd>
+            <dd>Unsigned and signed samples for all 16 embedded formats (PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3, DOCX, XLSX, PPTX, HTML, JavaScript, CSS and JSON), a JPEG whose seven records span two APP15 segments, and broken JPEG segment layouts that must be <strong>Invalid</strong>.</dd>
           </dl>
           <div class="vector-box" id="implementers" tabindex="-1">
             <h3>Run offline conformance checks</h3>
-            <p class="description">Compare this site&rsquo;s TypeScript verifier directly against the draft&rsquo;s reference cases. Runs completely offline with zero network access.</p>
+            <p class="description">Run this site&rsquo;s TypeScript verifier and signer against all five files, here in your browser. DNS and HTTPS answers are simulated from the fixtures; nothing is sent over the network.</p>
             <ul class="case-list">
-              <li>Reference signature and RFC 3161 timestamp</li>
-              <li>Strict Ed25519 checks (noncanonical encodings and small-order points)</li>
-              <li>Simulated DNSSEC and unsigned DNS + HTTPS key checks</li>
+              <li>Reference vectors: keys, key files, fingerprints, DNS and HTTPS lines, signing input and byte-for-byte deterministic signatures</li>
+              <li>Negative vectors: lengths, limits, algorithms, local policy and key-record failures</li>
+              <li>DNSSEC and DNS + HTTPS assurance, revocation on both channels and the redirect rule</li>
+              <li>Timestamp chain: original time, renewal, backdated renewal and an ML-DSA-signed token</li>
+              <li>Embedded signatures in all 16 formats, JPEG segmentation and the Office size limit</li>
             </ul>
             <div class="actions"><button id="run-vectors" class="primary" type="button">Run offline checks</button></div>
             <div id="vector-result" class="result" aria-live="polite"></div>
-            <p class="hint">These synthetic cases do not authorize a live domain. Never use a fixture seed for signing real files. <a href="./notices/CCTV-ed25519-LICENSE.txt">Test data notice</a>.</p>
+            <p class="hint">These synthetic cases do not authorize a live domain. Never use a fixture seed for signing real files.</p>
           </div>
         </section>
         <section>
           <h2 id="reference" tabindex="-1">Find the reference code</h2>
-          <p>In the TypeScript implementation, <a href="./downloads/core.ts.txt" download="core.ts"><code>web/core.ts</code></a> handles record parsing and verification. It takes separate callbacks for DNS and publisher HTTPS so you can test both paths without network access. The browser adapters live in <code>web/doh.ts</code> and <code>web/network.ts</code>.</p>
-          <p>The <a href="./downloads/sdpp-cli.tar" download>Python reference source</a> includes the signer and verifier. Start with <code>sdpp/core.py</code> for the wire format, <code>sdpp/doh.py</code> for discovery, <code>sdpp/timestamps.py</code> for RFC 3161 requests, CMS and certificate validation, and <code>sdpp/embed.py</code> (with <code>sdpp/text_formats.py</code>) for the 16 embedded bindings. The browser counterparts are <a href="./downloads/timestamps.ts.txt" download="timestamps.ts"><code>web/timestamps.ts</code></a>, <code>web/embed.ts</code> and <code>web/text-formats.ts</code>. Neither follows URLs from tokens.</p>
+          <p>The Go library in <a href="https://github.com/jlavista/SDPP/tree/main/libraries/go"><code>libraries/go</code></a> is the reference implementation: it generates the test vectors (<code>go run ./cmd/sdpp-vectors</code>) and is the only library that also verifies ML-DSA-signed timestamp tokens.</p>
+          <p>In this site&rsquo;s TypeScript, <a href="./downloads/core.ts.txt" download="core.ts"><code>web/core.ts</code></a> parses records and runs the verification procedure. It takes separate callbacks for DNS and publisher HTTPS so you can test both paths without network access; the browser adapters live in <code>web/doh.ts</code> and <code>web/network.ts</code>. <a href="./downloads/timestamps.ts.txt" download="timestamps.ts"><code>web/timestamps.ts</code></a> validates RFC 3161 tokens and renewal chains, <code>web/keyfile.ts</code> reads and writes PKCS#8 key files, and <code>web/embed.ts</code>, <code>web/pdf.ts</code> and <code>web/text-formats.ts</code> implement the 16 embedded bindings. The Node.js library is built from these same files.</p>
+          <p>The <a href="./downloads/sdpp-python.tar" download>Python source</a> includes the <code>sdpp</code> command. Start with <code>sdpp/core.py</code> for the wire format, <code>sdpp/keys.py</code> for key files, <code>sdpp/doh.py</code> for discovery, <code>sdpp/timestamps.py</code> for RFC 3161 requests, CMS and certificate validation, and <code>sdpp/embed.py</code> (with <code>sdpp/text_formats.py</code>) for the embedded bindings. None of them follows URLs found in tokens.</p>
           <p>All reference code and test vectors are published at <a href="https://github.com/jlavista/SDPP">github.com/jlavista/SDPP</a> under the <a href="https://github.com/jlavista/SDPP/blob/main/LICENSE">BSD 3-Clause License</a>, the license the IETF Trust uses for code components in RFCs and Internet-Drafts.</p>
         </section>
         <section>
           <h2 id="build" tabindex="-1">Build and test locally</h2>
-          <p>From the root of the full demo project (not the CLI-only archive), use Node.js 24 LTS (24.13.1 or later in the 24.x line), npm, tar, and an active Python 3.11+ virtual environment:</p>
-          <pre><code>python -m pip install ./python
-python -m unittest discover -s python/tests -v
+          <p>From the root of the full project (not the CLI-only archive), use Node.js 24 LTS (24.13.1 or later in the 24.x line), npm, tar, and an active Python 3.11+ virtual environment. The Python package needs <code>cryptography</code> 48 or later for ML-DSA, its tests use pytest, and the snippet test below also runs Go 1.27 or later when it is installed:</p>
+          <pre><code>python -m pip install ./python pytest
+python -m pytest python/tests
 npm ci
 npm run build
 npx playwright install chromium firefox webkit
 npm test</code></pre>
-          <p>On Linux, use <code>npx playwright install --with-deps chromium firefox webkit</code> if the browser system libraries are missing. Run <code>npm run preview</code> to serve the built lab locally. The browser tests use simulated DNS and HTTPS, not a production signing key.</p>
+          <p>The Node.js library builds and tests on its own, against the same fixtures:</p>
+          <pre><code>cd libraries/node
+npm ci
+node build.mjs
+node --test "test/*.test.mjs"</code></pre>
+          <p>On Linux, use <code>npx playwright install --with-deps chromium firefox webkit</code> if the browser system libraries are missing. Run <code>npm run preview</code> to serve the built site locally. The browser tests use simulated DNS and HTTPS and freshly generated test keys, never a production signing key.</p>
         </section>
         <section>
           <h2 id="snippets" tabindex="-1">Multi-language snippets</h2>
-          <p>Signing a detached SDPP record requires only SHA-256, Base64, and pure Ed25519 over the SHA-256 digest of <code>SDPP1\0detached\0</code> followed by the record prefix ending in <code>b=</code>. Each function takes the signing time <code>ts</code> (Unix seconds) explicitly: pass the current time when publishing, or <code>1795284000</code> with the test seed to reproduce the record in the <a href="#vectors">positive test vector</a> byte for byte. The site&rsquo;s test suite runs the Python, Node.js and Go versions against that vector.</p>
-          <p><strong>Important for verifiers:</strong> standard Ed25519 libraries often accept small-order points or malleable encodings unless configured strictly. Verifiers must reject noncanonical points, scalar <code>S &ge; L</code>, and small-order <code>A</code> or <code>R</code> as tested in <a href="./downloads/sdpp-test-vectors-00.json" download>the negative vectors</a>.</p>
+          <p>Signing a detached SDPP record needs only SHA-512, Base64 and pure ML-DSA (FIPS 204) with an empty context string. The signing input is <code>SDPP1</code>, a zero byte, <code>detached</code>, a zero byte and the record through <code>b=</code>, signed as is with no pre-hash. Each function takes the signing time <code>ts</code> (Unix seconds) explicitly: pass the current time when publishing, or the reference vector&rsquo;s <code>time</code> with its seed to rebuild its record. The site&rsquo;s test suite runs all three against the <a href="#vectors">reference vector</a>.</p>
+          <p>Signing is hedged (randomized) by default, as FIPS 204 recommends, so the <code>b=</code> value changes every time while the rest of the record is identical. Python&rsquo;s <code>cryptography</code> only signs hedged; the Node.js and Go versions take a <code>deterministic</code> flag that reproduces the vector byte for byte. Use it only for tests. For ML-DSA-65, use the ML-DSA-65 key type and <code>a=mldsa65</code>.</p>
 
-          <h3>Python (<code>cryptography</code>)</h3>
+          <h3>Python (<code>cryptography</code> 48+)</h3>
           <pre><code>import base64, hashlib
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.mldsa import MLDSA87PrivateKey
 
 def b64(data: bytes) -&gt; str:
     return base64.b64encode(data).decode("ascii")
 
-def sign_bytes(content: bytes, key: Ed25519PrivateKey, domain: str, selector: str, ts: int) -&gt; str:
+def sign_bytes(content: bytes, key: MLDSA87PrivateKey, domain: str, selector: str, ts: int) -&gt; str:
     pub = b64(key.public_key().public_bytes_raw())
-    bh = b64(hashlib.sha256(content).digest())
-    unsigned = f"v=1; a=ed25519-sha256; d={domain}; s={selector}; p={pub}; t={ts}; bh={bh}; b="
-    digest = hashlib.sha256(b"SDPP1\0detached\0" + unsigned.encode("ascii")).digest()
-    return unsigned + b64(key.sign(digest)) + "\n"</code></pre>
+    bh = b64(hashlib.sha512(content).digest())
+    unsigned = f"v=1; a=mldsa87; d={domain}; s={selector}; p={pub}; t={ts}; bh={bh}; b="
+    signature = key.sign(b"SDPP1\0detached\0" + unsigned.encode("ascii"))  # hedged, empty context
+    return unsigned + b64(signature) + "\n"</code></pre>
 
-          <h3>Node.js (built-in <code>node:crypto</code>)</h3>
-          <pre><code>import { createHash, sign } from "node:crypto";
+          <h3>Node.js (<code>@noble/post-quantum</code>)</h3>
+          <pre><code>import { createHash } from "node:crypto";
+import { ml_dsa87 } from "@noble/post-quantum/ml-dsa.js";
 
-export function signBytes(content, privateKey, publicKeyRaw, domain, selector, ts) {
-  const pub = publicKeyRaw.toString("base64");
-  const bh = createHash("sha256").update(content).digest("base64");
-  const unsigned = `v=1; a=ed25519-sha256; d=${domain}; s=${selector}; p=${pub}; t=${ts}; bh=${bh}; b=`;
-  const msg = createHash("sha256").update(`SDPP1\0detached\0${unsigned}`, "utf8").digest();
-  return `${unsigned}${sign(null, msg, privateKey).toString("base64")}\n`;
+const b64 = (bytes) =&gt; Buffer.from(bytes).toString("base64");
+
+// seed: the 32-byte ML-DSA private key seed (what a PKCS#8 key file holds).
+export function signBytes(content, seed, domain, selector, ts, deterministic = false) {
+  const { publicKey, secretKey } = ml_dsa87.keygen(seed);
+  const bh = createHash("sha512").update(content).digest("base64");
+  const unsigned = `v=1; a=mldsa87; d=${domain}; s=${selector}; p=${b64(publicKey)}; t=${ts}; bh=${bh}; b=`;
+  const input = Buffer.from(`SDPP1\0detached\0${unsigned}`, "ascii");
+  const signature = ml_dsa87.sign(input, secretKey, deterministic ? { extraEntropy: false } : {});
+  return `${unsigned}${b64(signature)}\n`;
 }</code></pre>
 
-          <h3>Go (standard library)</h3>
+          <h3>Go (standard library, Go 1.27+)</h3>
           <pre><code>package sdpp
 
 import (
-	"crypto/ed25519"
-	"crypto/sha256"
+	"crypto/mldsa"
+	"crypto/sha512"
 	"encoding/base64"
 	"fmt"
 )
 
-func SignBytes(content []byte, priv ed25519.PrivateKey, domain, selector string, ts int64) string {
-	pub := base64.StdEncoding.EncodeToString(priv.Public().(ed25519.PublicKey))
-	sum := sha256.Sum256(content)
-	bh := base64.StdEncoding.EncodeToString(sum[:])
-	unsigned := fmt.Sprintf("v=1; a=ed25519-sha256; d=%s; s=%s; p=%s; t=%d; bh=%s; b=",
-		domain, selector, pub, ts, bh)
-	msg := sha256.Sum256(append([]byte("SDPP1\x00detached\x00"), unsigned...))
-	sig := base64.StdEncoding.EncodeToString(ed25519.Sign(priv, msg[:]))
-	return unsigned + sig + "\n"
+// SignBytes signs content with an ML-DSA-87 key, for example mldsa.NewPrivateKey(mldsa.MLDSA87(), seed).
+func SignBytes(content []byte, key *mldsa.PrivateKey, domain, selector string, ts int64, deterministic bool) (string, error) {
+	b64 := base64.StdEncoding.EncodeToString
+	bh := sha512.Sum512(content)
+	unsigned := fmt.Sprintf("v=1; a=mldsa87; d=%s; s=%s; p=%s; t=%d; bh=%s; b=",
+		domain, selector, b64(key.PublicKey().Bytes()), ts, b64(bh[:]))
+	input := []byte("SDPP1\x00detached\x00" + unsigned)
+	var signature []byte
+	var err error
+	if deterministic {
+		signature, err = key.SignDeterministic(input, nil)
+	} else {
+		signature, err = key.Sign(nil, input, nil) // hedged, empty context
+	}
+	if err != nil {
+		return "", err
+	}
+	return unsigned + b64(signature) + "\n", nil
 }</code></pre>
-
-          <h3>Rust (<code>ed25519-dalek</code> + <code>sha2</code> + <code>base64</code>)</h3>
-          <pre><code>use base64::{engine::general_purpose::STANDARD, Engine};
-use ed25519_dalek::{Signer, SigningKey};
-use sha2::{Digest, Sha256};
-
-pub fn sign_bytes(content: &amp;[u8], key: &amp;SigningKey, domain: &amp;str, selector: &amp;str, ts: u64) -&gt; String {
-    let pub_b64 = STANDARD.encode(key.verifying_key().to_bytes());
-    let bh = STANDARD.encode(Sha256::digest(content));
-    let unsigned = format!(
-        "v=1; a=ed25519-sha256; d={domain}; s={selector}; p={pub_b64}; t={ts}; bh={bh}; b="
-    );
-    let mut h = Sha256::new();
-    h.update(b"SDPP1\0detached\0");
-    h.update(unsigned.as_bytes());
-    let sig = STANDARD.encode(key.sign(&amp;h.finalize()).to_bytes());
-    format!("{unsigned}{sig}\n")
-}</code></pre>
+          <p><strong>For verifiers:</strong> check that <code>p</code> and <code>b</code> decode to exactly the lengths of the algorithm in <code>a</code> (ML-DSA-87: 2,592 and 4,627 bytes; ML-DSA-65: 1,952 and 3,309) before calling the library, and verify with an empty context and no pre-hash. The <a href="./downloads/sdpp-negative-vectors-00.json" download>negative vectors</a> include the length and algorithm cases.</p>
         </section>
         <section>
           <h2 id="embedded" tabindex="-1">Embedded signatures (experimental)</h2>
-          <p>Instead of a sidecar, 16 common formats &mdash; PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3, DOCX, XLSX, PPTX, HTML, JavaScript, CSS and JSON &mdash; can carry their SDPP records in one inert <strong>SDPP block</strong>. The block&rsquo;s payload is exactly a sidecar: 1 to 32 records, each ending in LF. Only the PDF placement comes from an Internet-Draft (<a href="./specifications.html#pdf"><code>draft-lavista-sdpp-pdf-00</code></a>); the other fifteen are proposals implemented on this site and not yet specified in a draft.</p>
+          <p>Instead of a sidecar, 16 common formats &mdash; PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3, DOCX, XLSX, PPTX, HTML, JavaScript, CSS and JSON &mdash; can carry their SDPP records in one inert <strong>SDPP block</strong>. The block&rsquo;s payload is exactly a sidecar: 1 to 16 records, each ending in LF. Only the PDF placement comes from an Internet-Draft (<a href="./specifications.html#pdf"><code>draft-lavista-sdpp-pdf-00</code></a>); the other fifteen are proposals implemented on this site and not yet specified in a draft.</p>
           <ol>
-            <li><strong>Protected bytes.</strong> <code>C</code> is the file with the whole block removed. <code>bh</code> is SHA-256 of <code>C</code>, so every byte except the block is covered, including anything appended later.</li>
+            <li><strong>Protected bytes.</strong> <code>C</code> is the file with the whole block removed. <code>bh</code> is SHA-512 of <code>C</code>, so every byte except the block is covered, including anything appended later.</li>
             <li><strong>Binding name.</strong> Records are signed with <code>F</code> set to <code>png</code>, <code>jpeg</code>, <code>webp</code>, <code>gif</code>, <code>pdf</code>, <code>mov</code>, <code>mp4</code>, <code>webm</code>, <code>mp3</code>, <code>docx</code>, <code>xlsx</code>, <code>pptx</code>, <code>html</code>, <code>js</code>, <code>css</code> or <code>json</code> instead of <code>detached</code>, so a record cannot be moved between a sidecar and a file, or between formats.</li>
             <li><strong>Canonical placement.</strong> A verifier locates the block structurally, never by searching for a byte pattern. It then re-inserts the payload into <code>C</code> at the one allowed position and requires the result to equal the received file byte for byte. A duplicate, misplaced, padded or malformed block is <strong>Invalid</strong>.</li>
             <li><strong>Co-signing.</strong> Another domain appends its record to the same block. <code>C</code> doesn&rsquo;t change, so earlier signatures remain valid.</li>
+            <li><strong>Size.</strong> Post-quantum records are large: an ML-DSA-87 record is about 9.8&nbsp;KB (a 3,456-character public key and a 6,172-character signature; ML-DSA-65 about 7.2&nbsp;KB), and each RFC 3161 token adds a few more. A record line, including at most four timestamps, may be up to 131,072 octets (128&nbsp;KiB) and its signed part up to 65,536 octets. A file carries at most 16 records and 1,048,576 octets (1&nbsp;MiB) of SDPP data. Signing never modifies the input when the result would break a limit or not fit the container.</li>
           </ol>
           <dl>
             <dt>PNG</dt><dd>A private ancillary chunk named <code>sdPP</code>, immediately before <code>IEND</code>, with a valid CRC. The file must start with <code>IHDR</code>, have valid CRCs throughout and nothing after <code>IEND</code>. Viewers skip unknown ancillary chunks, and because the name marks it as unsafe to copy, editors drop it rather than carrying a stale signature.</dd>
-            <dt>JPEG</dt><dd>An APP15 segment whose data starts with <code>SDPP\0</code>, placed right after the leading run of APP segments (JFIF, Exif, XMP, ICC) and before the first non-APP marker. One segment holds at most 65,528 bytes of records.</dd>
+            <dt>JPEG</dt><dd>One or more adjacent APP15 segments, placed right after the leading run of APP segments (JFIF, Exif, XMP, ICC) and before the first non-APP marker. Each segment&rsquo;s data is <code>SDPP\0</code>, a 1-byte sequence number starting at 1, a 1-byte segment count and a chunk of the payload. Every segment except the last carries exactly 65,526 bytes and the last carries the rest, so one ML-DSA record fits in a single segment and a 1&nbsp;MiB block needs 17. <code>C</code> is the file without all of them. A gap or duplicate in the sequence, a count that disagrees, segments that are not adjacent or not in that position, or a short non-final chunk is <strong>Invalid</strong>.</dd>
             <dt>WebP</dt><dd>A trailing RIFF chunk named <code>SDPP</code> appended at the end of the file (with one zero padding byte when the payload length is odd), with the 32-bit RIFF container size updated to match. The file must begin with a <code>VP8&nbsp;</code>, <code>VP8L</code> or <code>VP8X</code> chunk and have no trailing bytes.</dd>
             <dt>GIF</dt><dd>A GIF87a/GIF89a Application Extension (<code>0x21 0xFF 0x0B</code>) identified by <code>SDPP&nbsp;&nbsp;&nbsp;&nbsp;1.0</code>, split into canonical 255-byte sub-blocks and placed directly before the <code>0x3B</code> trailer. The file must contain at least one image descriptor and no bytes after the trailer.</dd>
             <dt>PDF</dt><dd>A comment block, <code>%SDPP-BEGIN</code>, one <code>%SDPP&nbsp;</code> line per record, then <code>%SDPP-END</code>, directly before the final <code>startxref</code>. PDF readers ignore comments and no object or offset changes. Every whitespace-separated token in the block starts with <code>%</code> or contains <code>=</code>, so it can never form <code>obj</code>, <code>xref</code>, <code>trailer</code> or <code>stream</code>, even for a reader repairing a damaged file.
@@ -350,14 +365,14 @@ pub fn sign_bytes(content: &amp;[u8], key: &amp;SigningKey, domain: &amp;str, se
             <dt>MP4</dt><dd>A final top-level <code>uuid</code> box with user type <code>79ea1f05-46b7-5b3d-bf65-6fa42ebc3daf</code> (UUIDv5 of <code>https://sdpp.net/bindings/mp4</code>). Appending at the end leaves every media offset unchanged. The file must start with a non-QuickTime <code>ftyp</code> box, and boxes that run to the end of the file (size 0) are refused.</dd>
             <dt>WebM</dt><dd>A final EBML <code>Void</code> element (ID <code>0xEC</code>) whose payload starts with <code>SDPP\0</code>, appended at end of file (leaving every byte and media offset of <code>C</code> untouched). Requires an EBML header with DocType <code>webm</code> and a <code>Segment</code> element. Works for both finite-size Segments (top-level <code>Void</code> after the Segment) and unknown-size Segments (final child <code>Void</code>).</dd>
             <dt>MP3</dt><dd>An ID3v2.4 tag (flags 0) containing a single <code>PRIV</code> frame owned by <code>https://sdpp.net</code>, placed right after any existing leading ID3v2 tags. Players keep reading the original tag&rsquo;s metadata, and since the tag contains no <code>0xFF</code> byte, it can never be mistaken for an audio frame.</dd>
-            <dt>DOCX, XLSX, PPTX</dt><dd>Appended to the ZIP End of Central Directory archive comment as <code>SDPP-BEGIN\n</code>, the records, and <code>SDPP-END\n</code> (updating only the 2-byte comment length field; existing archive comments are preserved up to the 65,535-byte ZIP comment limit). A strict zero-gap ZIP walk verifies every local file header and data descriptor against the central directory, classifies the document strictly via <code>[Content_Types].xml</code> plus uniquely one of <code>word/document.xml</code>, <code>xl/workbook.xml</code> or <code>ppt/presentation.xml</code>, and refuses ZIP64, encrypted, multi-disk, polyglot or already XML-signed packages.</dd>
+            <dt>DOCX, XLSX, PPTX</dt><dd>Appended to the ZIP End of Central Directory archive comment as <code>SDPP-BEGIN\n</code>, the records, and <code>SDPP-END\n</code> (updating only the 2-byte comment length field; an existing archive comment is preserved). The whole comment is limited to 65,535 bytes, which holds about six ML-DSA-87 records without timestamps. When the new record does not fit, signing fails without touching the file, and <code>signFile</code>, the <code>sdpp</code> command and the browser signer fall back to a <code>.sdpp</code> sidecar. A strict zero-gap ZIP walk verifies every local file header and data descriptor against the central directory, classifies the document strictly via <code>[Content_Types].xml</code> plus uniquely one of <code>word/document.xml</code>, <code>xl/workbook.xml</code> or <code>ppt/presentation.xml</code>, and refuses ZIP64, encrypted, multi-disk, polyglot or already XML-signed packages.</dd>
             <dt>HTML</dt><dd>A trailing comment block <code>\n&lt;!--SDPP-BEGIN\n</code> &hellip; <code>SDPP-END--&gt;\n</code> appended after <code>&lt;/html&gt;</code>. Strict UTF-8 validation requires a complete HTML document ending cleanly at <code>&lt;/html&gt;</code> with no unclosed comment, tag, <code>&lt;script&gt;</code>, <code>&lt;style&gt;</code>, <code>&lt;textarea&gt;</code> or <code>&lt;title&gt;</code>.</dd>
             <dt>JavaScript</dt><dd>A trailing line-comment block <code>\n//SDPP-BEGIN\n</code>, one <code>//SDPP&nbsp;</code> line per record, and <code>//SDPP-END\n</code>. A lexical UTF-8 check verifies no unclosed string, template literal, regex literal or block comment precedes the block.</dd>
             <dt>CSS</dt><dd>A trailing block comment <code>\n/*SDPP-BEGIN\n</code> &hellip; <code>SDPP-END*/\n</code>. A lexical UTF-8 check verifies balanced braces/parentheses and no unclosed string, comment or dangling escape precedes the block.</dd>
             <dt>JSON</dt><dd>A final top-level <code>"$sdpp"</code> array of ASCII record strings inserted directly before the closing <code>}</code> (preceded by a comma if the object is non-empty). Strict UTF-8 RFC 8259 validation requires an object root with no BOM, comments, trailing commas, duplicate keys or unpaired surrogates.</dd>
           </dl>
-          <p>The <a href="./downloads/sdpp-embedded-vectors-00.json" download>embedded test vectors (JSON)</a> contain an unsigned and a signed sample for all 16 formats, made with the same test key as the core vectors. The reference code is <code>sdpp/embed.py</code> (and <code>sdpp/text_formats.py</code>) in the <a href="./downloads/sdpp-cli.tar" download>Python source</a> and <code>web/embed.ts</code> (and <code>web/text-formats.ts</code>) in the <a href="https://github.com/jlavista/SDPP">repository</a>. From the CLI:</p>
-          <pre><code>sdpp sign photo.png --embed --domain example.org --selector key1 --key key1.pem
+          <p>The <a href="./downloads/sdpp-embedded-vectors-00.json" download>embedded test vectors (JSON)</a> contain an unsigned and a signed sample for all 16 formats, made with the reference vector&rsquo;s ML-DSA-87 test key, plus the multi-segment and malformed JPEG cases. The reference code is <code>web/embed.ts</code>, <code>web/pdf.ts</code> and <code>web/text-formats.ts</code> in the <a href="https://github.com/jlavista/SDPP">repository</a>, <code>embed.go</code> in the Go library, and <code>sdpp/embed.py</code> (with <code>sdpp/text_formats.py</code>) in the <a href="./downloads/sdpp-python.tar" download>Python source</a>. From the CLI (which also adds a timestamp unless you pass <code>--no-timestamp</code>):</p>
+          <pre><code>sdpp sign photo.png --key key1.pem --domain example.org --selector key1 --embed
 sdpp verify photo-signed.png
 sdpp strip photo-signed.png --out original.png</code></pre>
           <p><code>strip</code> writes <code>C</code>, the exact bytes the signature covers. Signed image, media, archive and web files decode cleanly in standard parsers and browsers (Pillow/libwebp, ffmpeg, Python <code>zipfile</code>, Chromium, Firefox and WebKit). The PDF structure check is tested against files from ReportLab, pypdf (including an incremental update), qpdf (classic and compressed cross-reference streams) and Chromium&rsquo;s &ldquo;print to PDF&rdquo;; qpdf and a strict pypdf confirm that signing adds no warnings or repairs. Broader testing across desktop editors is ongoing.</p>
@@ -366,7 +381,7 @@ sdpp strip photo-signed.png --out original.png</code></pre>
     </div>
   </main>
   <footer class="wrap footer">
-    <p class="footer-note">SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-04), not an IETF standard. Reference code is BSD-3-Clause.</p>
+    <p class="footer-note">SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-00), not an IETF standard. Reference code is BSD-3-Clause.</p>
     <nav class="footer-nav" aria-label="Footer">
       <div class="footer-group">
         <span class="footer-heading">Learn</span>
@@ -398,6 +413,6 @@ sdpp strip photo-signed.png --out original.png</code></pre>
         <a href="./notices/dependencies.md">Library notices</a>
       </div>
     </nav>
-  </footer>
+  </footer>
 </body>
 </html>

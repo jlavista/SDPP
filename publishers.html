@@ -9,11 +9,11 @@
   <title>Publishers | Simple Domain Provenance Protocol</title>
   <link rel="icon" href="./favicon.ico" sizes="32x32">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="./apple-touch-icon.png">
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png">
   <script type="module" crossorigin src="./assets/modulepreload-polyfill-P2Xu9kJm.js"></script>
   <script type="module" crossorigin src="./assets/clipboard-DHlP8goP.js"></script>
   <script type="module" crossorigin src="./assets/copy-CINBPtyP.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/style-1HLgeOXF.css">
+  <link rel="stylesheet" crossorigin href="./assets/style-dqEp3icZ.css">
   <link rel="canonical" href="https://sdpp.net/publishers.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Simple Domain Provenance Protocol">
@@ -48,7 +48,7 @@
         <p class="lede">Give readers a way to check a copy of your file, even after someone forwards it. Sign on a device you control; your web server only needs to serve static files.</p>
         <ul class="cards path-cards" aria-label="Choose a publishing path">
           <li><a href="./sign-file.html"><strong>1. Sign in the browser</strong><span>Choose a file and your key file, and sign. Nothing leaves your computer. Use the <em>key &amp; DNS setup</em> page to create a key and its DNS record.</span></a></li>
-          <li><a href="#install"><strong>2. Sign locally with the CLI (recommended)</strong><span>The <code>sdpp</code> tool: passphrase-encrypted keys, offline signing, folders, and RFC 3161 timestamps. See the <em>full command reference</em>.</span></a></li>
+          <li><a href="#install"><strong>2. Sign locally with the CLI (recommended)</strong><span>The <code>sdpp</code> tool: passphrase-encrypted keys, signing on your computer, folders, and automatic RFC 3161 timestamps. See the <em>full command reference</em>.</span></a></li>
           <li><a href="#github-actions"><strong>3. Auto-sign a GitHub folder</strong><span>Push documents to a repository folder and let GitHub Actions sign and timestamp them automatically.</span></a></li>
         </ul>
         <div class="tool-strip">
@@ -67,9 +67,9 @@
         <ol>
           <li><a href="#install">Install the signer</a></li>
           <li><a href="#key">Generate a dedicated key</a></li>
-          <li><a href="#publish-key">Publish the public key</a></li>
+          <li><a href="#publish-key">Publish the key record</a></li>
           <li><a href="#sign">Sign and distribute the file</a></li>
-          <li><a href="#timestamp">Add an optional timestamp</a></li>
+          <li><a href="#timestamp">The trusted timestamp</a></li>
           <li><a href="#github-actions">Sign automatically with GitHub Actions</a></li>
           <li><a href="#verify">Check what readers will see</a></li>
         </ol>
@@ -77,75 +77,70 @@
       <article class="primer-copy" aria-label="Publisher instructions">
         <section>
           <h2 id="install" tabindex="-1">Install the signer</h2>
-          <p>You need Python 3.11 or newer, permission to edit your domain&rsquo;s DNS, and, if its delegation is unsigned, control of a path on its HTTPS site. You do not need a particular registrar or web host.</p>
-          <p><a href="./downloads/sdpp-cli.tar" download>Download the Python CLI source archive</a>. In the folder containing <code>sdpp-cli.tar</code>, create a virtual environment:</p>
-          <pre><code>python -m venv .venv</code></pre>
-          <p>Activate it with <code>. .venv/bin/activate</code> on macOS or Linux, or <code>.\.venv\Scripts\Activate.ps1</code> in Windows PowerShell. Then install the local archive and check that the command is available:</p>
-          <pre><code>python -m pip install sdpp-cli.tar
-sdpp --help</code></pre>
-          <p>If you already have the full demo source, install from its root with <code>python -m pip install ./python</code> instead. Install the dependencies before taking the signer offline. Every command and option is described in the <a href="./cli.html">command-line reference</a>.</p>
+          <p>You need permission to edit your domain&rsquo;s DNS and, if its delegation is unsigned, control of a path on its HTTPS site. You do not need a particular registrar or web host.</p>
+          <p><a href="./downloads.html#cli">Download the <code>sdpp</code> program</a> for Windows, macOS or Linux, or <a href="./desktop.html">SDPP Desktop</a>, which includes it. It is a single file with nothing else to install. Check that it runs:</p>
+          <pre><code>sdpp help</code></pre>
+          <p>Python users can install the reference implementation instead; see the <a href="./cli.html#install">command-line reference</a>, which also describes every command and option.</p>
         </section>
         <section>
           <h2 id="key" tabindex="-1">Generate a dedicated key</h2>
           <p>We&rsquo;ll sign the <code>press-release.pdf</code> file from <a href="./basics.html">SDPP Basics</a>. Replace <code>acme.example.org</code> with a domain you control. The <em>selector</em>, <code>press1</code>, names this key so it can sign more than one announcement.</p>
-          <p>With the environment still active, change to a private, non-synced directory on your offline signing device, outside the website and source tree. Run:</p>
-          <pre><code>sdpp keygen --domain acme.example.org --selector press1 --key press1.pem --https-out press1.txt</code></pre>
-          <p>Choose a passphrase when prompted. <strong>Keep <code>press1.pem</code> private.</strong> It is an encrypted signing key, not a file to upload. The command prints a public DNS record and writes the public key alone to <code>press1.txt</code>. If DNSSEC authenticates your TXT record, you can omit <code>--https-out press1.txt</code>.</p>
+          <p>Change to a private, non-synced directory on your signing device, outside the website and source tree. Run:</p>
+          <pre><code>sdpp keygen --domain acme.example.org --selector press1</code></pre>
+          <p>Choose a passphrase when prompted. <strong>Keep <code>press1.pem</code> private.</strong> It is an encrypted signing key, not a file to upload. The command also writes two public files: <code>press1.txt</code>, the one-line key record, and <code>press1.pub</code>, the public key. New keys use ML-DSA-87, a post-quantum signature algorithm; add <code>--alg mldsa65</code> for smaller signatures.</p>
         </section>
         <section>
-          <h2 id="publish-key" tabindex="-1">Publish the public key</h2>
-          <p><strong>Always publish the TXT record.</strong> For this example the full record name is <code>press1._sdpp.acme.example.org</code>. If your DNS form appends <code>example.org</code>, enter <code>press1._sdpp.acme</code> as the name. For the value, copy the text inside the quotes printed by <code>keygen</code>, including <code>v=SDPP1; k=ed25519; p=</code> and the complete key. Publish one SDPP TXT record for this selector.</p>
+          <h2 id="publish-key" tabindex="-1">Publish the key record</h2>
+          <p><strong>Always publish the TXT record.</strong> For this example the full record name is <code>press1._sdpp.acme.example.org</code>. If your DNS form appends <code>example.org</code>, enter <code>press1._sdpp.acme</code> as the name. For the value, copy the line in <code>press1.txt</code>, which <code>keygen</code> also prints. It starts with <code>v=SDPP1; a=mldsa87; ph=</code>, followed by a SHA-512 fingerprint of the public key, and fits in one DNS string. Publish one SDPP TXT record for this selector.</p>
           <dl>
-            <dt>DNSSEC-authenticated TXT</dt><dd>The key in the signature must match the authenticated TXT key. No publisher HTTPS file is needed.</dd>
-            <dt>Confirmed unsigned delegation</dt><dd>Also serve the generated <code>press1.txt</code> at <code>https://acme.example.org/.well-known/sdpp/press1.txt</code> on the exact signing domain. Return HTTP 200, <code>Content-Type: text/plain</code>, no redirect, and allow browser reads (for example, <code>Access-Control-Allow-Origin: *</code>). The body is the bare padded Base64 key, not the TXT record. The signature, TXT and HTTPS keys must all match.</dd>
+            <dt>DNSSEC-authenticated TXT</dt><dd>The fingerprint in the authenticated TXT record must match the key in each signature. No publisher HTTPS file is needed.</dd>
+            <dt>Confirmed unsigned delegation</dt><dd>Also serve <code>press1.txt</code> at <code>https://acme.example.org/.well-known/sdpp/press1.txt</code>. It contains the same line as the TXT record. Return HTTP 200 with <code>Content-Type: text/plain</code>, and allow browser reads (for example, <code>Access-Control-Allow-Origin: *</code>). Serve it from the exact signing domain; the only redirect allowed is a single one between <code>acme.example.org</code> and <code>www.acme.example.org</code>. Readers then need DNS and HTTPS to agree.</dd>
           </dl>
-          <p>A broken DNSSEC chain is not an unsigned delegation. Fix a validation failure rather than trying to override it with the HTTPS file. Once your records are live, test them immediately with the <a href="./check-domain.html">Domain Setup Checker</a>.</p>
+          <p>It is also recommended to serve <code>press1.pub</code> at <code>/.well-known/sdpp/press1.pub</code> so tools can find your public key; verification does not need it. A broken DNSSEC chain is not an unsigned delegation. Fix a validation failure rather than trying to override it with the HTTPS file. Once your records are live, test them with <code>sdpp check-domain acme.example.org press1</code> or the <a href="./check-domain.html">Domain Setup Checker</a>.</p>
         </section>
         <section>
           <h2 id="sign" tabindex="-1">Sign and distribute the file</h2>
           <p>Place the final, reviewed <code>press-release.pdf</code> in the signing directory. After the last edit or export, sign those exact bytes:</p>
           <pre><code>sdpp sign press-release.pdf --domain acme.example.org --selector press1 --key press1.pem</code></pre>
-          <p>The signer leaves the press release unchanged and writes <code>press-release.pdf.sdpp</code>, its detached signature. Distribute those two files together, or add a timestamp first. Do not copy the private key to the download server. If you publish a new edition, sign the new bytes rather than reusing the old sidecar.</p>
+          <p>The signer leaves the press release unchanged and writes <code>press-release.pdf.sdpp</code>, its detached signature, with a <a href="#timestamp">trusted timestamp</a> inside. Distribute those two files together. Do not copy the private key to the download server. If you publish a new edition, sign the new bytes rather than reusing the old sidecar.</p>
           <p>For 16 common formats &mdash; PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3, DOCX, XLSX, PPTX, HTML, JavaScript, CSS and JSON &mdash; you can instead carry the signature inside the file, so there is only one file to distribute. This is experimental, and the signature is lost if a tool later rewrites the file (see the <a href="./developers.html#embedded">placement rules</a>):</p>
           <pre><code>sdpp sign press-release.pdf --embed --domain acme.example.org --selector press1 --key press1.pem</code></pre>
-          <p>This writes <code>press-release-signed.pdf</code> and leaves the original untouched. You can also attach an external RFC 3161 timestamp directly inside an embedded signature.</p>
+          <p>This writes <code>press-release-signed.pdf</code>, with the signature and timestamp inside, and leaves the original untouched.</p>
         </section>
         <section>
-          <h2 id="timestamp" tabindex="-1">Add an optional timestamp</h2>
-          <p>To give readers independent evidence that the signature already existed, request a timestamp <em>after</em> signing. No private key or document is needed. Both commands accept either a detached <code>.sdpp</code> sidecar or any file carrying an embedded SDPP signature (PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3, DOCX, XLSX, PPTX, HTML, JS, CSS or JSON). First create the binary request:</p>
-          <pre><code>sdpp timestamp-request press-release.pdf.sdpp --out stamp.tsq</code></pre>
-          <p>Send only <code>stamp.tsq</code> to the HTTPS endpoint of a timestamp authority (TSA) you choose. It contains a hash of the signature and a fresh nonce. For example, on a connected device replace the example URL below with the TSA&rsquo;s actual endpoint. On Windows use <code>curl.exe</code>.</p>
-          <pre><code>curl --fail -H "Content-Type: application/timestamp-query" --data-binary "@stamp.tsq" --output stamp.tsr https://tsa.example/timestamp</code></pre>
-          <p>Obtain the TSA&rsquo;s trusted root certificate independently. Match and validate the response, then write the timestamped output:</p>
-          <pre><code>sdpp timestamp-attach press-release.pdf.sdpp --request stamp.tsq --response stamp.tsr --tsa-ca tsa-roots.pem --out stamped.sdpp</code></pre>
-          <p>Distribute the press release and <code>stamped.sdpp</code> (name the distributed sidecar <code>press-release.pdf.sdpp</code>), or distribute the single timestamped embedded file. The token is inside the signature record, not a third file. The request and response are not needed by readers. For a multi-signature file, select the same line with <code>--record N</code> (or <code>--record last</code>) in both commands. The complete line, including all tokens, must fit in 32,768 bytes.</p>
+          <h2 id="timestamp" tabindex="-1">The trusted timestamp</h2>
+          <p>Right after signing, <code>sdpp</code> asks DigiCert&rsquo;s RFC 3161 timestamp authority (TSA) &mdash; or Sectigo&rsquo;s, if DigiCert does not answer &mdash; to timestamp the new signature. This gives readers independent evidence that the signature already existed at that time. Only a SHA-512 hash of the signature and a random number are sent, never the document or the key, and <code>sdpp</code> validates the answer before adding it. The token is stored inside the signature record, not in a third file.</p>
+          <p>If no authority answers, the file is still signed and <code>sdpp</code> prints a warning. Add the timestamp later; no key is needed:</p>
+          <pre><code>sdpp timestamp press-release.pdf.sdpp --in-place</code></pre>
+          <p>To sign with no network access at all, add <code>--no-timestamp</code>. For an air-gapped signer, carry the request and response by hand with <code>sdpp timestamp-request</code> and <code>sdpp timestamp-attach</code> (see the <a href="./cli.html#timestamp">command-line reference</a>).</p>
+          <p>A timestamp authority&rsquo;s certificates expire after some years, so <code>sdpp verify</code> shows a <em>renew before</em> date. Before then, add a renewal, a new timestamp over the previous one:</p>
+          <pre><code>sdpp timestamp press-release.pdf.sdpp --in-place --renew</code></pre>
+          <p>A signature holds at most four timestamps.</p>
         </section>
         <section>
           <h2 id="github-actions" tabindex="-1">Sign automatically with GitHub Actions</h2>
-          <p>If your documents live in a GitHub repository, a workflow can sign and externally timestamp every file you add or change in one folder and commit the result back. See a live working setup in <a href="https://github.com/jlavista/sdpp-documents">github.com/jlavista/sdpp-documents</a>, which automatically signs and timestamps files pushed to its <code>documents/</code> folder for <code>sdpp.net</code>.</p>
+          <p>If your documents live in a GitHub repository, a workflow can sign and timestamp every file you add or change in one folder and commit the result back. See a live working setup in <a href="https://github.com/jlavista/sdpp-documents">github.com/jlavista/sdpp-documents</a>, which automatically signs and timestamps files pushed to its <code>documents/</code> folder for <code>sdpp.net</code>.</p>
           <ol>
-            <li><strong>Create a separate key for CI.</strong> Use its own selector, such as <code>ci1</code>, so that if the workflow is ever compromised you can revoke that key alone:
-              <pre><code>sdpp keygen --domain acme.example.org --selector ci1 --key ci1.pem --https-out ci1.txt</code></pre></li>
-            <li><strong>Publish its public key</strong> as in <a href="#publish-key">Publish the public key</a>: the TXT record at <code>ci1._sdpp.acme.example.org</code>, plus <code>ci1.txt</code> on your website if your DNS has no DNSSEC. Confirm it with the <a href="./check-domain.html?selector=ci1">domain checker</a>.</li>
-            <li><strong>Store the key as secrets.</strong> In the documents repository, open <em>Settings &rsaquo; Environments</em>, create an environment named <code>document-signing</code>, and limit it to the <code>main</code> branch so no pull request can reach it. Add two secrets: <code>SDPP_KEY_PEM</code> (the full contents of <code>ci1.pem</code>) and <code>SDPP_KEY_PASSPHRASE</code>. Then delete <code>ci1.pem</code> from your computer, or keep it in an offline backup.</li>
+            <li><strong>Use your signing key.</strong> The workflow signs with the key you created above, <code>press1</code>, whose key record you have already published, so there is nothing new to add to DNS. Anyone who can change the workflow on <code>main</code> can sign with this key, so limit who can push there. If you would rather be able to revoke the workflow&rsquo;s key on its own, create a second key under its own selector and <a href="#publish-key">publish its key record</a> too.</li>
+            <li><strong>Store the key as secrets.</strong> In the documents repository, open <em>Settings &rsaquo; Environments</em>, create an environment named <code>document-signing</code>, and limit it to the <code>main</code> branch so no pull request can reach it. Add two secrets: <code>SDPP_KEY_PEM</code> (the full contents of <code>press1.pem</code>) and <code>SDPP_KEY_PASSPHRASE</code>.</li>
             <li><strong>Stop Git from changing bytes.</strong> Add this line to the repository&rsquo;s <code>.gitattributes</code>; otherwise line-ending conversion could alter a document and break its signature:
               <pre><code>documents/** -text</code></pre></li>
-            <li><strong>Add the workflow.</strong> <a href="./downloads/sign-documents.yml" download>Download <code>sign-documents.yml</code></a>, save it as <code>.github/workflows/sign-documents.yml</code>, and set your domain, selector, folder, embedding mode (<code>SDPP_EMBED</code>), and optional RFC 3161 TSA settings at the top.</li>
+            <li><strong>Add the workflow.</strong> <a href="./downloads/sign-documents.yml" download>Download <code>sign-documents.yml</code></a>, save it as <code>.github/workflows/sign-documents.yml</code>, and set your domain, selector, folder, embedding mode (<code>SDPP_EMBED</code>) and timestamp settings at the top.</li>
           </ol>
-          <p>From then on, each push that touches the folder runs <code>sdpp sign-folder</code> offline with the signing key, deletes the temporary key file, and then requests an external RFC 3161 timestamp for each newly signed file (sending only the signature hash and a nonce to the TSA, never your document or key). With <code>SDPP_EMBED: 'true'</code> (the default), PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3, DOCX, XLSX, PPTX, HTML, JavaScript, CSS and JSON files carry the signature and timestamp inside the file itself, while other formats (or files outside a binding&rsquo;s strict profile, such as JSON arrays or encrypted PDFs) get a <code>.sdpp</code> sidecar. Already-signed files and other domains&rsquo; signatures stay untouched, and the bot&rsquo;s commit doesn&rsquo;t trigger the workflow again. The workflow installs the signer from a fixed commit and pins every action to a commit, so a later change elsewhere can&rsquo;t alter what runs next to your key.</p>
-          <p>If <code>main</code> has branch protection that blocks pushes, allow the GitHub Actions bot to push, or change the last step to open a pull request. If the key is ever exposed, revoke <code>ci1</code> with the <a href="./rotate.html?selector=ci1">rotation helper</a> and create <code>ci2</code>.</p>
+          <p>From then on, each push that touches the folder downloads a fixed version of the <code>sdpp</code> command-line tool, checks it against its SHA-256 checksum, and runs <code>sdpp sign-folder</code> with the signing key, deleting the temporary key file afterwards. Each newly signed file gets an RFC 3161 timestamp from DigiCert (or Sectigo), which receives only a hash of the signature and a random number, never your document or key. With <code>SDPP_EMBED: 'true'</code> (the default), PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3, DOCX, XLSX, PPTX, HTML, JavaScript, CSS and JSON files carry the signature and timestamp inside the file itself, while other formats (or files outside a binding&rsquo;s strict profile, such as JSON arrays or encrypted PDFs) get a <code>.sdpp</code> sidecar. Already-signed files and other domains&rsquo; signatures stay untouched, and the bot&rsquo;s commit doesn&rsquo;t trigger the workflow again. Every action is pinned to a commit and the tool to a checksum, so a later change elsewhere can&rsquo;t alter what runs next to your key.</p>
+          <p>If <code>main</code> has branch protection that blocks pushes, allow the GitHub Actions bot to push, or change the last step to open a pull request. If the key is ever exposed, follow <a href="./rotate.html#revocation">Revoke a compromised key</a>, then store the new key in the two secrets.</p>
         </section>
         <section>
           <h2 id="verify" tabindex="-1">Check what readers will see</h2>
           <p>On a connected device, first <a href="./check-domain.html">check your domain&rsquo;s live DNS and HTTPS setup</a>, then download both published files and <a href="./verify-file.html">open the browser verifier</a>, or run:</p>
-          <pre><code>sdpp verify press-release.pdf --sidecar press-release.pdf.sdpp --resolver cloudflare</code></pre>
-          <p>Look for your exact domain and selector with <strong>Verified (DNSSEC)</strong> or <strong>Verified (DNS + HTTPS)</strong>. An offline example cannot confirm that your publication works. Share the <a href="./users.html">reader&rsquo;s guide</a> with recipients. When it&rsquo;s time to change keys, open the <a href="./rotate.html">key rotation &amp; revocation helper</a> or read the <a href="./faq.html#publishing">rotation and revocation FAQ</a>.</p>
+          <pre><code>sdpp verify press-release.pdf --sidecar press-release.pdf.sdpp</code></pre>
+          <p>Look for your exact domain and selector with <strong>Verified (DNSSEC)</strong> or <strong>Verified (DNS + HTTPS)</strong>, the algorithm (ML-DSA-87 or ML-DSA-65), and a trusted timestamp. An offline example cannot confirm that your publication works. Share the <a href="./users.html">reader&rsquo;s guide</a> with recipients. When it&rsquo;s time to change keys, open the <a href="./rotate.html">key rotation &amp; revocation helper</a> or read the <a href="./faq.html#publishing">rotation and revocation FAQ</a>.</p>
         </section>
       </article>
     </div>
   </main>
   <footer class="wrap footer">
-    <p class="footer-note">SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-04), not an IETF standard. Reference code is BSD-3-Clause.</p>
+    <p class="footer-note">SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-00), not an IETF standard. Reference code is BSD-3-Clause.</p>
     <nav class="footer-nav" aria-label="Footer">
       <div class="footer-group">
         <span class="footer-heading">Learn</span>
@@ -177,6 +172,6 @@ sdpp --help</code></pre>
         <a href="./notices/dependencies.md">Library notices</a>
       </div>
     </nav>
-  </footer>
+  </footer>
 </body>
 </html>

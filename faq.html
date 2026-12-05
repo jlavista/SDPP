@@ -10,7 +10,7 @@
   <link rel="icon" href="./favicon.ico" sizes="32x32">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <link rel="stylesheet" crossorigin href="./assets/style-1HLgeOXF.css">
+  <link rel="stylesheet" crossorigin href="./assets/style-dqEp3icZ.css">
   <link rel="canonical" href="https://sdpp.net/faq.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Simple Domain Provenance Protocol">
@@ -44,7 +44,7 @@
         <h1>Frequently asked questions</h1>
         <p class="lede">What a SDPP signature tells you, how to check a file, and how to sign one for your domain.</p>
       </div>
-      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-04</code></a></p>
+      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-00</code></a></p>
     </header>
     <div class="catalog-head">
       <h2>Browse by topic</h2>
@@ -53,7 +53,8 @@
         <a href="#checking"><span>02</span> Checking a file</a>
         <a href="#publishing"><span>03</span> Publishing</a>
         <a href="#implementing"><span>04</span> Implementation</a>
-        <a href="#compared"><span>05</span> Compared with others</a>
+        <a href="#post-quantum"><span>05</span> Post-quantum</a>
+        <a href="#compared"><span>06</span> Compared with others</a>
       </nav>
     </div>
 
@@ -62,7 +63,7 @@
       <div>
         <details open>
           <summary>What does a verified SDPP signature tell me?</summary>
-          <p>These exact bytes match a signature under the key enclosed in the record. That key also matched either DNSSEC-authenticated TXT, or both unsigned DNS TXT and the signing domain&rsquo;s HTTPS key file. Look at the exact domain: a signature for <code>news.example.org</code> is not one for <code>example.org</code>, even if the file carries the same logo.</p>
+          <p>These exact bytes match an ML-DSA signature under the key enclosed in the record. The domain&rsquo;s DNS record names the same algorithm and carries the SHA-512 fingerprint of that key, and either DNSSEC authenticated that record or, for a domain without DNSSEC, the signing domain serves the identical line over HTTPS. Look at the exact domain: a signature for <code>news.example.org</code> is not one for <code>example.org</code>, even if the file carries the same logo.</p>
         </details>
         <details>
           <summary>Can I tell who wrote the file, whether it is true, or whether AI was used?</summary>
@@ -92,22 +93,22 @@
         </details>
         <details>
           <summary>What leaves my browser when I click Verify?</summary>
-          <p>The file, its hash, and the signature stay in your browser. After local checks pass, the browser asks your chosen resolver for the TXT key over <a href="https://www.rfc-editor.org/rfc/rfc8484">DNS over HTTPS</a> and may check delegation records. Only for a confirmed unsigned delegation does it also fetch the public key from the publisher. That publisher can see when your network requested the selector. The file cannot choose the resolver or supply an arbitrary URL to fetch.</p>
+          <p>The file, its hash, and the signature stay in your browser. After local checks pass, the browser asks your chosen resolver for the domain&rsquo;s TXT key record over <a href="https://www.rfc-editor.org/rfc/rfc8484">DNS over HTTPS</a> and may check delegation records. Only for a confirmed unsigned delegation does it also fetch the same record line from the publisher&rsquo;s website. That publisher can see when your network requested the selector. Timestamps are checked locally; the timestamp authority is not contacted. The file cannot choose the resolver or supply an arbitrary URL to fetch.</p>
         </details>
         <details>
           <summary>Why are there two kinds of verified result?</summary>
-          <p><strong>Verified (DNSSEC)</strong> means the enclosed key matches DNSSEC-authenticated TXT. The publisher is not contacted. <strong>Verified (DNS + HTTPS)</strong> means the delegation is confirmed unsigned and the enclosed key matches both DNS and a fixed HTTPS file on the signing domain. On both paths, DNS over HTTPS protects the connection to the resolver; it does not turn an unsigned TXT record into a DNSSEC-authenticated one.</p>
+          <p><strong>Verified (DNSSEC)</strong> means the enclosed key matches the DNSSEC-authenticated TXT record. The publisher is not contacted. <strong>Verified (DNS + HTTPS)</strong> means the delegation is confirmed unsigned, the enclosed key matches the TXT record, and the signing domain serves the identical line at a fixed HTTPS address. On both paths, DNS over HTTPS protects the connection to the resolver; it does not turn an unsigned TXT record into a DNSSEC-authenticated one.</p>
         </details>
         <details>
           <summary>What should I do if the result is not Verified?</summary>
           <p><strong>Unsigned:</strong> no <code>.sdpp</code> sidecar was supplied and no embedded signature was found in the file. Ask for the sidecar if you expected a signature. Its absence is not evidence that the file is false.</p>
           <p><strong>Invalid:</strong> a check failed. An empty sidecar, a malformed record, changed file bytes, or a bad signature can cause this. Check that you have the original file and its matching sidecar.</p>
-          <p><strong>Revoked:</strong> the selector has an explicit empty DNS key. Do not rely on this signature, even if it carries an earlier trusted timestamp.</p>
-          <p><strong>Unable to verify:</strong> a required key might be missing or different from the one in the sidecar. For unsigned DNS, check that the HTTPS key file is reachable and allows cross-origin reads. A resolver error or unclear DNSSEC status stops verification without a website lookup. An unsupported signature version also gives this result; it is not proof of tampering or revocation. See the <a href="./verify-file.html#guide">result guide</a>.</p>
+          <p><strong>Revoked:</strong> the domain withdrew this key by publishing its record with an empty fingerprint (<code>ph=</code>), in DNS and, for a domain without DNSSEC, on its website too. Do not rely on this signature, even if it carries an earlier trusted timestamp.</p>
+          <p><strong>Unable to verify:</strong> the domain&rsquo;s key record might be missing, or name a different key or algorithm than the signature. For unsigned DNS, the HTTPS file might be unreachable, differ from the DNS record, or block cross-origin reads; a revocation that appears in only one of the two gives <em>revocation not confirmed</em>. A resolver error or unclear DNSSEC status stops verification without a website lookup. An unsupported signature version or algorithm, or one your verifier&rsquo;s policy refuses, also gives this result; it is not proof of tampering or revocation. See the <a href="./verify-file.html#guide">result guide</a>.</p>
         </details>
         <details>
           <summary>Does the offline example verify a real domain?</summary>
-          <p>No. The offline example checks a real signature, but both the DNS TXT answer and the publisher&rsquo;s HTTPS key file are simulated. That shows the example matches the test key, not that <code>example.org</code> authorized it. The live verifier never substitutes bundled keys for a failed lookup.</p>
+          <p>No. The offline example checks a real signature, but both the DNS TXT answer and the publisher&rsquo;s HTTPS line are simulated. That shows the example matches the test key, not that <code>example.org</code> authorized it. The live verifier never substitutes bundled keys for a failed lookup.</p>
         </details>
       </div>
     </section>
@@ -117,8 +118,8 @@
       <div>
         <details>
           <summary>How do I authorize a signing key for my domain?</summary>
-          <p>Generate a dedicated Ed25519 key pair and choose a selector, a name for that key. For selector <code>press1</code> and domain <code>example.org</code>, publish one SDPP public-key TXT record at <code>press1._sdpp.example.org</code>. The demo&rsquo;s <code>sdpp keygen</code> command produces the record. Only the public key goes in DNS; keep the private key separate from the website. Do not reuse a TLS or DKIM key.</p>
-          <p>DNS TXT is mandatory. With DNSSEC-authenticated TXT, there is nothing else to host. For an unsigned delegation, serve the same Base64 public key as plain text at <code>https://example.org/.well-known/sdpp/press1.txt</code>. Use HTTPS without redirects and allow cross-origin reads (<code>Access-Control-Allow-Origin: *</code>). This is a static public file, not a signing service; its contents are the SDPP key, not the TLS certificate key.</p>
+          <p>Run <code>sdpp keygen</code>, or use the <a href="./sign.html">key &amp; DNS setup page</a>, to create a dedicated ML-DSA key pair and choose a selector, a name for that key. For selector <code>press1</code> it writes three files: the passphrase-encrypted private key <code>press1.pem</code>, the public key <code>press1.pub</code>, and <code>press1.txt</code>, a single line such as <code>v=SDPP1; a=mldsa87; ph=&hellip;</code> that names the algorithm and carries the SHA-512 fingerprint of the public key. For domain <code>example.org</code>, publish that line as the only SDPP TXT record at <code>press1._sdpp.example.org</code>. Keep the private key separate from the website. Do not reuse a TLS or DKIM key.</p>
+          <p>DNS TXT is mandatory. With DNSSEC-authenticated TXT, there is nothing else to host. For an unsigned delegation, also serve <code>press1.txt</code>, the very same line, as plain text at <code>https://example.org/.well-known/sdpp/press1.txt</code>. Use HTTPS (at most one redirect, between <code>example.org</code> and <code>www.example.org</code>) and allow cross-origin reads (<code>Access-Control-Allow-Origin: *</code>). Serving <code>press1.pub</code> next to it is recommended so tools can audit your setup; verifiers never need it. These are static public files, not a signing service.</p>
         </details>
         <details>
           <summary>Can a static site or a CDN distribute signed downloads?</summary>
@@ -126,12 +127,16 @@
         </details>
         <details>
           <summary>How do I rotate a key? What if it was compromised?</summary>
-          <p>For a planned rotation, publish the new TXT record and any required HTTPS file under a new selector before switching signers. Keep those public sources for an old, uncompromised key if readers should still be able to check older files.</p>
-          <p>To revoke a key, leave its TXT record in place with an empty public-key field (<code>p=</code>). Never reactivate that selector or reuse it for another key. DNS caches can delay revocation; once observed on a classified DNS path, even a legitimate old signature under that selector is <strong>Revoked</strong>. There is no date cutoff or timestamp exception. Use the <a href="./rotate.html">key rotation &amp; revocation helper</a> to build a checklist for your domain.</p>
+          <p>For a planned rotation, publish the key record (and, for unsigned DNS, the HTTPS line) of a new selector before switching signers. Moving to another algorithm, for example from ML-DSA-65 to ML-DSA-87, is also a rotation to a new selector. Keep those public sources for an old, uncompromised key if readers should still be able to check older files.</p>
+          <p>To revoke a key, replace its line with the same line and an empty fingerprint, for example <code>v=SDPP1; a=mldsa87; ph=</code>, in DNS and, for unsigned DNS, in the HTTPS file too: without DNSSEC, readers see <strong>Revoked</strong> only when both agree. Never reactivate that selector or reuse it for another key. DNS caches can delay revocation; once observed, even a legitimate old signature under that selector is <strong>Revoked</strong>. There is no date cutoff or timestamp exception. The <a href="./rotate.html">key rotation &amp; revocation guide</a> walks through both.</p>
         </details>
         <details>
           <summary>Does the signed date prove when a file existed?</summary>
-          <p>Not by itself. The publisher sets <code>t</code> and can backdate it. An optional <a href="https://www.rfc-editor.org/rfc/rfc3161">RFC 3161</a> token in the same record gives a separate answer: if the token matches the signature and chains to a timestamp authority you independently trust, the signature existed by the authority&rsquo;s time. It does not establish exact signing time, publication time, or who controlled the domain then. Removing the token removes only the time evidence. <a href="./publishers.html#timestamp">See how to add one.</a></p>
+          <p>Not by itself. The publisher sets <code>t</code> and can backdate it. An <a href="https://www.rfc-editor.org/rfc/rfc3161">RFC 3161</a> token in the same record gives a separate answer: if the token matches the signature and chains to a timestamp authority you independently trust, the signature existed by the authority&rsquo;s time. The SDPP signing tools add one by default, from DigiCert with Sectigo as a fallback. It does not establish exact signing time, publication time, or who controlled the domain then. Removing the token removes only the time evidence. <a href="./publishers.html#timestamp">See how timestamps are added.</a></p>
+        </details>
+        <details>
+          <summary>How long does a timestamp last?</summary>
+          <p>A timestamp is only as durable as the authority&rsquo;s signature algorithm and certificates. The verifier shows a <em>renew before</em> date: the earliest expiry among the certificates behind the latest token. Before then, anyone holding the file can add a renewal with <code>sdpp timestamp --renew</code>, a new token that covers the previous one. No private key is needed and the signature does not change. The verifier then reports the original time and the renewed time separately. A record holds up to four tokens; archives that need more can keep <a href="https://www.rfc-editor.org/rfc/rfc4998">RFC 4998</a> evidence records alongside the file.</p>
         </details>
       </div>
     </section>
@@ -146,21 +151,42 @@
         <details>
           <summary>Can the signature travel inside the file instead of a separate .sdpp file?</summary>
           <p>Yes, experimentally, for 16 common formats: PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3, DOCX, XLSX, PPTX, HTML, JavaScript, CSS and JSON. The signer adds one small block that viewers, browsers and Office apps ignore, and the signature covers every other byte of the file. Use the <a href="./sign.html">browser signer</a> with &ldquo;Embed the signature&rdquo;, or <code>sdpp sign --embed</code>; the <a href="./verify-file.html">verifier</a> finds the signature automatically. See the <a href="./developers.html#embedded">exact placement rules</a>.</p>
-          <p>Embedded signatures don&rsquo;t survive tools that rewrite the file. Social networks re-encode uploaded photos and video, and document-management systems (for example, tools that apply sensitivity labels) re-save PDFs or Office documents. The result is then <strong>Unsigned</strong> or <strong>Invalid</strong>, never a false success. A detached <code>.sdpp</code> file works for any file type.</p>
+          <p>Embedded signatures don&rsquo;t survive tools that rewrite the file. Social networks re-encode uploaded photos and video, and document-management systems (for example, tools that apply sensitivity labels) re-save PDFs or Office documents. The result is then <strong>Unsigned</strong> or <strong>Invalid</strong>, never a false success. Office documents also have a size limit: the signature lives in the ZIP comment, which holds at most 65,535 bytes, enough for about three timestamped ML-DSA-87 signatures. If a signature or timestamp does not fit, the signer leaves the file unchanged and says so. A detached <code>.sdpp</code> file works for any file type.</p>
         </details>
         <details>
           <summary>Can two publishers sign the same file?</summary>
-          <p>Yes. A detached sidecar can hold 1 to 32 signature records for the same file, one per line. Report each record separately: success for one domain does not cancel failure for another. Records can be removed without changing the file, so a verifier cannot tell whether it has seen every original signature.</p>
+          <p>Yes. A detached sidecar can hold 1 to 16 signature records for the same file, one per line. Report each record separately: success for one domain does not cancel failure for another. Records can be removed without changing the file, so a verifier cannot tell whether it has seen every original signature.</p>
         </details>
         <details>
           <summary>Is SDPP signing just the file hash?</summary>
-          <p>No. The signer hashes the exact file bytes with SHA-256 and puts that hash in a record with the public key, domain, selector, claimed time, and optional source URL. Pure Ed25519 signs a SHA-256 digest of the draft&rsquo;s signing input: it includes the binding name and that record with its signature field still empty. This binds the metadata as well as the content. <a href="./developers.html#implementers">Run the draft&rsquo;s offline conformance checks.</a></p>
+          <p>No. The signer hashes the exact file bytes with SHA-512 and puts that hash in a record with the algorithm, public key, domain, selector, claimed time, and optional source URL. Pure ML-DSA then signs the draft&rsquo;s signing input directly, with no separate pre-hash: the prefix <code>SDPP1</code>, the binding name, and that record with its signature field still empty. This binds the metadata, including the algorithm and the key, as well as the content. <a href="./developers.html#implementers">Run the draft&rsquo;s offline conformance checks.</a></p>
+        </details>
+      </div>
+    </section>
+
+    <section class="faq-topic" id="post-quantum" aria-labelledby="post-quantum-title" tabindex="-1">
+      <header><p class="kicker">Topic 05</p><h2 id="post-quantum-title">Post-quantum security</h2></header>
+      <div>
+        <details>
+          <summary>Is SDPP post-quantum?</summary>
+          <p>Its signatures are. SDPP signs with ML-DSA, which NIST standardized in <a href="https://csrc.nist.gov/pubs/fips/204/final">FIPS 204</a>. It is designed so that even a large quantum computer cannot recover the publisher&rsquo;s private key or forge its signatures.</p>
+          <p>The systems that tell you which domain authorized the key are not post-quantum yet: DNSSEC, the certificates behind HTTPS, and most timestamp authorities still use classical algorithms such as RSA and ECDSA. An attacker with a large quantum computer could forge those at the moment you verify. That is why the verifier reports the signature algorithm, the authorization path and the timestamp separately, and never calls a whole result &ldquo;post-quantum&rdquo;. The DNS record commits to the exact key with SHA-512, so when DNSSEC, the Web PKI and timestamp authorities adopt post-quantum algorithms, SDPP benefits without any change. Existing timestamps can likewise be <a href="#publishing">renewed</a> with a post-quantum timestamp authority once those are widely available.</p>
+        </details>
+        <details>
+          <summary>Why ML-DSA, and why ML-DSA-87 by default?</summary>
+          <p>ML-DSA is NIST&rsquo;s primary general-purpose post-quantum signature. The IETF has specified its use in certificates and CMS (<a href="https://www.rfc-editor.org/rfc/rfc9881">RFC 9881</a>, <a href="https://www.rfc-editor.org/rfc/rfc9882">RFC 9882</a>), and it is built into OpenSSL, Go, Java and .NET, so every SDPP library relies on a standard implementation. SDPP defines two parameter sets, ML-DSA-65 (<code>mldsa65</code>) and ML-DSA-87 (<code>mldsa87</code>), and every verifier accepts both.</p>
+          <p>The tools default to ML-DSA-87, the highest security level and the one the U.S. CNSA&nbsp;2.0 suite requires, because signed files can circulate for decades. Choose ML-DSA-65 for smaller signatures with <code>sdpp keygen --alg mldsa65</code>. Hash-based SLH-DSA is more conservative, but its signatures are several times larger; new algorithms can be added through an IANA registry without changing the protocol.</p>
+        </details>
+        <details>
+          <summary>Why are signatures larger, and why does DNS hold only a fingerprint?</summary>
+          <p>Post-quantum keys and signatures are much larger than classical ones. An ML-DSA-87 public key is 2,592 bytes and a signature 4,627 bytes, so a record is about 9.8&nbsp;KB of text (about 7.1&nbsp;KB for ML-DSA-65), and each timestamp adds another 8 to 9&nbsp;KB. That is small next to a PDF or a photo, and each record is still a single line.</p>
+          <p>A key that size would make DNS answers too large to travel reliably, so the domain publishes only a line of about 112 characters with the algorithm and a SHA-512 fingerprint of the key. The record carries the key itself, and the signature covers it.</p>
         </details>
       </div>
     </section>
 
     <section class="faq-topic" id="compared" aria-labelledby="compared-title" tabindex="-1">
-      <header><p class="kicker">Topic 05</p><h2 id="compared-title">Compared with other approaches</h2></header>
+      <header><p class="kicker">Topic 06</p><h2 id="compared-title">Compared with other approaches</h2></header>
       <div>
         <details>
           <summary>Why isn&rsquo;t HTTPS enough?</summary>
@@ -190,7 +216,7 @@
     </section>
   </main>
   <footer class="wrap footer">
-    <p class="footer-note">SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-04), not an IETF standard. Reference code is BSD-3-Clause.</p>
+    <p class="footer-note">SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-00), not an IETF standard. Reference code is BSD-3-Clause.</p>
     <nav class="footer-nav" aria-label="Footer">
       <div class="footer-group">
         <span class="footer-heading">Learn</span>

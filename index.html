@@ -10,7 +10,7 @@
   <link rel="icon" href="./favicon.ico" sizes="32x32">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <link rel="stylesheet" crossorigin href="./assets/style-1HLgeOXF.css">
+  <link rel="stylesheet" crossorigin href="./assets/style-dqEp3icZ.css">
   <link rel="canonical" href="https://sdpp.net/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Simple Domain Provenance Protocol">
@@ -62,7 +62,7 @@
             <p>Your browser does not support inline video. <a href="./media/sdpp-explainer.mp4" download>Download the explainer video (MP4)</a>.</p>
           </video>
         </div>
-        <p class="hint video-meta">Narrated with on-screen captions (12.7 MB MP4). <a href="./media/sdpp-explainer.mp4" download>Download video</a><span aria-hidden="true"> &middot; </span><a href="./media/sdpp-explainer.vtt" download>Captions (VTT)</a></p>
+        <p class="hint video-meta">Narrated with on-screen captions (12.8 MB MP4). <a href="./media/sdpp-explainer.mp4" download>Download video</a><span aria-hidden="true"> &middot; </span><a href="./media/sdpp-explainer.vtt" download>Captions (VTT)</a></p>
       </div>
     </section>
 
@@ -86,7 +86,7 @@
         <li>
           <span class="step-number" aria-hidden="true">02</span>
           <h3>The website lists its key publicly</h3>
-          <p>The website adds its public key to its domain&rsquo;s settings in DNS, the Internet&rsquo;s directory that already tells your browser where the site lives. If those settings aren&rsquo;t cryptographically protected, it also posts the same key on its own secure website.</p>
+          <p>The website adds a short fingerprint of its public key to its domain&rsquo;s settings in DNS, the Internet&rsquo;s directory that already tells your browser where the site lives. If those settings aren&rsquo;t cryptographically protected, it also posts the same line on its own secure website.</p>
         </li>
         <li>
           <span class="step-number" aria-hidden="true">03</span>
@@ -114,7 +114,7 @@
               <li>Whether the content is true or accurate.</li>
               <li>Who originally wrote or created it.</li>
               <li>Whether the file is safe to open.</li>
-              <li>Exactly when it was signed. The date is the website&rsquo;s own claim, unless the signature file includes a receipt from an independent timestamp service.</li>
+              <li>Exactly when it was signed. The date is the website&rsquo;s own claim. A receipt from an independent timestamp service, which the signing tools add by default, proves only that the signature existed by a certain time.</li>
             </ul>
           </div>
         </div>
@@ -129,6 +129,7 @@
         <ul>
           <li><strong>For readers:</strong> no account and no central authority. A web page or a small command-line tool can do the check.</li>
           <li><strong>For websites:</strong> one DNS entry per key. A website whose DNS isn&rsquo;t protected by DNSSEC also posts one small text file.</li>
+          <li><strong>Built to last:</strong> signatures use ML-DSA, the post-quantum algorithm standardized by NIST in 2024, designed to resist forgery even by future quantum computers.</li>
           <li><strong>For everyone:</strong> an open protocol, written up as an individual Internet-Draft (not an IETF standard), with open reference code.</li>
         </ul>
       </div>
@@ -152,12 +153,12 @@
         <li><a href="./publishers.html"><strong>Publish signed files</strong><span>Sign with the CLI, browser signer, or GitHub Actions, and check your domain.</span></a></li>
         <li><a href="./developers.html"><strong>Build with SDPP</strong><span>Reference code, multi-language snippets, embedded bindings and conformance checks.</span></a></li>
         <li><a href="./downloads.html"><strong>Download SDPP</strong><span>Desktop app for Windows, macOS and Linux, the command-line tool, and libraries for six languages.</span></a></li>
-        <li><a href="./specifications.html"><strong>Read the specifications</strong><span>Core Internet-Draft (<code>draft-lavista-sdpp-04</code>) and experimental PDF binding.</span></a></li>
+        <li><a href="./specifications.html"><strong>Read the specifications</strong><span>Core Internet-Draft (<code>draft-lavista-sdpp-00</code>) and experimental PDF binding.</span></a></li>
       </ul>
     </section>
   </main>
   <footer class="wrap footer">
-    <p class="footer-note">SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-04), not an IETF standard. Reference code is BSD-3-Clause.</p>
+    <p class="footer-note">SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-00), not an IETF standard. Reference code is BSD-3-Clause.</p>
     <nav class="footer-nav" aria-label="Footer">
       <div class="footer-group">
         <span class="footer-heading">Learn</span>

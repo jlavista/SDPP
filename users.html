@@ -13,7 +13,7 @@
   <script type="module" crossorigin src="./assets/modulepreload-polyfill-P2Xu9kJm.js"></script>
   <script type="module" crossorigin src="./assets/clipboard-DHlP8goP.js"></script>
   <script type="module" crossorigin src="./assets/copy-CINBPtyP.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/style-1HLgeOXF.css">
+  <link rel="stylesheet" crossorigin href="./assets/style-dqEp3icZ.css">
   <link rel="canonical" href="https://sdpp.net/users.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Simple Domain Provenance Protocol">
@@ -65,7 +65,7 @@
             <li>Get the original file and its companion ending in <code>.sdpp</code>. For the company press release, that&rsquo;s <code>press-release.pdf</code> and <code>press-release.pdf.sdpp</code>. A screenshot or a re-export is not the original file.</li>
             <li><a href="./verify-file.html#files">Open the file verifier</a>. Choose the press release under <strong>Content file</strong> and the <code>.sdpp</code> file under <strong>Detached signature</strong>. If the publisher embedded the signature in a supported format (PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3, DOCX, XLSX, PPTX, HTML, JS, CSS or JSON), there is no <code>.sdpp</code> file; leave that field empty.</li>
             <li>Public RFC 3161 timestamps from built-in roots (Sectigo, DigiCert, GlobalSign, Certum, SSL.com, QuoVadis) are checked automatically. To switch the DNS-over-HTTPS resolver or supply your own PEM file of TSA roots you trust independently, expand <strong>Options</strong>. Do not trust a root just because it came with the file.</li>
-            <li>Choose <strong>Verify selected file</strong>. Read the domain result and timestamp result separately. Expand <strong>Verification details</strong> for the selector and the publisher&rsquo;s claimed time.</li>
+            <li>Choose <strong>Verify selected file</strong>. Read the domain result and timestamp result separately. Expand <strong>Verification details</strong> for the signature algorithm, how the key was authorized, the selector, the publisher&rsquo;s claimed time, and any timestamp renewal.</li>
           </ol>
           <p>No files of your own yet? <a href="./verify-file.html#demo">Try the live signed sample and one-byte experiment</a>.</p>
         </section>
@@ -73,25 +73,26 @@
           <h2 id="results" tabindex="-1">Read the domain and result</h2>
           <p>Start with the exact signing domain. If you expected <code>acme.example.org</code>, a verified signature from a lookalike domain is not the company&rsquo;s signature.</p>
           <p>Every verification reports one of six outcomes &mdash; <strong>Verified (DNSSEC)</strong>, <strong>Verified (DNS + HTTPS)</strong>, <strong>Invalid</strong>, <strong>Revoked</strong>, <strong>Unable to verify</strong>, or <strong>Unsigned</strong> (when neither a <code>.sdpp</code> sidecar nor an embedded signature is present). See the <a href="./verify-file.html#guide">full result guide</a> on the verifier page for exact definitions.</p>
-          <p><strong>Signature existed by</strong> gives the earliest independently validated timestamp, not the exact signing or publication time. A missing token, no trusted root, or an unusable token leaves that time unproven without changing the domain result. Even a verified and timestamped press release can contain inaccurate claims.</p>
+          <p><strong>Signature existed by</strong> gives the earliest independently validated timestamp, not the exact signing or publication time. A missing token, no trusted root, or an unusable token leaves that time unproven without changing the domain result. If someone renewed the timestamp, the details also show the renewed time; a <em>renew before</em> date says when the latest timestamp&rsquo;s certificates expire. Even a verified and timestamped press release can contain inaccurate claims.</p>
+          <p>The details name the signature algorithm, ML-DSA-87 or ML-DSA-65. Both are post-quantum. The DNS and HTTPS checks that tie the key to the domain, and most timestamps, still rely on classical cryptography, so the verifier reports each part separately instead of calling the whole result post-quantum (<a href="./faq.html#post-quantum">why</a>).</p>
         </section>
         <section>
           <h2 id="privacy" tabindex="-1">What leaves your device?</h2>
-          <p>The file, its hash and the signature stay local. Once the signature checks out, your chosen resolver sees the key lookup for the domain and selector. Only for a confirmed unsigned delegation does the verifier also request the public key from the signing domain. That site can see your network address, the selector and the time of the request, not the press release.</p>
-          <p>DNS over HTTPS protects the connection to the resolver. It is not the same as DNSSEC, and it is separate from the publisher&rsquo;s HTTPS key file. A failed or uncertain DNSSEC check stops verification; it does not trigger a visit to the publisher.</p>
+          <p>The file, its hash and the signature stay local. Once the signature checks out, your chosen resolver sees the key lookup for the domain and selector.           Only for a confirmed unsigned delegation does the verifier also request the key record line from the signing domain. That site can see your network address, the selector and the time of the request, not the press release.</p>
+                    <p>DNS over HTTPS protects the connection to the resolver. It is not the same as DNSSEC, and it is separate from the publisher&rsquo;s HTTPS key line. A failed or uncertain DNSSEC check stops verification; it does not trigger a visit to the publisher.</p>
         </section>
         <section>
           <h2 id="command" tabindex="-1">Verify from the command line</h2>
           <p>For a file larger than the browser&rsquo;s 32 MiB limit, or if you prefer a terminal, <a href="./cli.html#install">install the <code>sdpp</code> command-line tool</a>. You do not need to generate a key. From the directory containing the file, run:</p>
           <pre><code>sdpp verify press-release.pdf --sidecar press-release.pdf.sdpp
 sdpp verify photo-signed.png</code></pre>
-          <p>Add <code>--tsa-ca public-tsa-roots.pem</code> (<a href="./downloads/public-tsa-roots.pem" download>download</a>) to check inline timestamp evidence locally against the same public roots the browser uses. The JSON separates <code>timestamp</code> (publisher claim) from <code>time_evidence</code>. Like the browser, it needs a network connection to check the domain&rsquo;s current key, not to check the timestamp. See the <a href="./cli.html#verify">command-line reference</a> for every option and exit code.</p>
+          <p>Built-in public timestamp roots are checked automatically (use <code>--tsa-ca</code> to substitute a custom PEM, or <code>--no-tsa</code> to skip timestamp checking; <a href="./downloads/public-tsa-roots.pem" download>download the public roots PEM</a>). The JSON separates <code>time</code> (publisher claim) from <code>time_evidence</code>. Like the browser, it needs a network connection to check the domain&rsquo;s current key, not to check the timestamp. See the <a href="./cli.html#verify">command-line reference</a> for every option and exit code.</p>
         </section>
       </article>
     </div>
   </main>
   <footer class="wrap footer">
-    <p class="footer-note">SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-04), not an IETF standard. Reference code is BSD-3-Clause.</p>
+    <p class="footer-note">SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-00), not an IETF standard. Reference code is BSD-3-Clause.</p>
     <nav class="footer-nav" aria-label="Footer">
       <div class="footer-group">
         <span class="footer-heading">Learn</span>

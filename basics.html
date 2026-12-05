@@ -10,7 +10,7 @@
   <link rel="icon" href="./favicon.ico" sizes="32x32">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <link rel="stylesheet" crossorigin href="./assets/style-1HLgeOXF.css">
+  <link rel="stylesheet" crossorigin href="./assets/style-dqEp3icZ.css">
   <link rel="canonical" href="https://sdpp.net/basics.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Simple Domain Provenance Protocol">
@@ -44,7 +44,7 @@
         <h1>How SDPP works</h1>
         <p class="lede">A colleague forwards you a company press release. It looks official, but how can you tell whether the company signed this copy?</p>
       </div>
-      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-04</code></a></p>
+      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-00</code></a></p>
     </header>
 
     <div class="primer">
@@ -63,6 +63,7 @@
         <section>
           <h2 id="what-is-sdpp" tabindex="-1">What is SDPP?</h2>
           <p>Simple Domain Provenance Protocol (SDPP) is a proposed way for an Internet domain to sign the exact contents of a file. The file stays unchanged. A companion file ending in <code>.sdpp</code>, called a <strong>sidecar</strong>, carries the signature and its public key. For 16 common formats &mdash; PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3, DOCX, XLSX, PPTX, HTML, JavaScript, CSS and JSON &mdash; a publisher can alternatively embed the signature inside a signed copy of the file (experimental). Anyone can include a key, so seeing a match inside the file is only the first step: the reader must also check that the named domain authorized it.</p>
+                    <p>SDPP signatures use ML-DSA, the post-quantum signature algorithm that NIST standardized in <a href="https://csrc.nist.gov/pubs/fips/204/final">FIPS 204</a>, so a future quantum computer cannot forge them by breaking the publisher&rsquo;s key.</p>
           <p>If you know <a href="https://www.rfc-editor.org/rfc/rfc6376">DKIM</a> from email, the idea is similar: look up a domain&rsquo;s key in DNS rather than relying on a name printed in a message. SDPP applies that idea to files. Signing does not encrypt them.</p>
         </section>
         <section>
@@ -80,10 +81,10 @@
         <section>
           <h2 id="how-it-works" tabindex="-1">How does SDPP work?</h2>
           <ol>
-            <li><strong>The company publishes a key.</strong> In this example, <code>acme.example.org</code> creates a dedicated Ed25519 key pair. The private key stays with the signer. The public key goes in a DNS TXT record at <code>press1._sdpp.acme.example.org</code>. Here <code>press1</code> is the <em>selector</em>: it names the key, not the press release.</li>
-            <li><strong>The company signs the final press release.</strong> The signer computes a SHA-256 fingerprint, or <em>hash</em>, of <code>press-release.pdf</code>. It signs a record that includes the public key, hash, domain, selector, and claimed signing time, then publishes <code>press-release.pdf.sdpp</code> alongside the document.</li>
+            <li><strong>The company publishes a key.</strong> In this example, <code>acme.example.org</code> creates a dedicated ML-DSA-87 key pair. The private key stays with the signer. A short DNS TXT record at <code>press1._sdpp.acme.example.org</code> names the algorithm and carries a SHA-512 <em>fingerprint</em> of the public key; the key itself, 2,592 bytes, travels inside each signature. Here <code>press1</code> is the <em>selector</em>: it names the key, not the press release.</li>
+            <li><strong>The company signs the final press release.</strong> The signer computes a SHA-512 <em>hash</em> of <code>press-release.pdf</code>. It signs a record that includes the algorithm, public key, hash, domain, selector, and claimed signing time, then publishes <code>press-release.pdf.sdpp</code> alongside the document. By default the signing tool also asks an independent timestamp authority to vouch that the signature existed at that moment.</li>
             <li><strong>Your browser checks the bytes first.</strong> When you select both files and click Verify, it computes the hash of your copy. If the hash differs from the one in the record, the result for that signature is <strong>Invalid</strong>. There is no reason to look up a key, so no DNS query is made for that record.</li>
-            <li><strong>Your browser checks who authorized the key.</strong> It checks the signature locally using the enclosed key. Only if that succeeds does it ask a trusted validating resolver for the TXT record using <a href="https://www.rfc-editor.org/rfc/rfc8484">DNS over HTTPS</a>. The DNS key must match. If DNSSEC authenticates it, you&rsquo;re done. If the delegation is confirmed unsigned, the browser also reads <code>https://acme.example.org/.well-known/sdpp/press1.txt</code>. The company must serve the very same key there.</li>
+            <li><strong>Your browser checks who authorized the key.</strong> It checks the signature locally using the enclosed key. Only if that succeeds does it ask a trusted validating resolver for the TXT record using <a href="https://www.rfc-editor.org/rfc/rfc8484">DNS over HTTPS</a>. The record must name the same algorithm and the fingerprint of the enclosed key. If DNSSEC authenticates it, you&rsquo;re done. If the delegation is confirmed unsigned, the browser also reads <code>https://acme.example.org/.well-known/sdpp/press1.txt</code>. The company must serve the very same record line there.</li>
           </ol>
         </section>
         <section>
@@ -91,14 +92,15 @@
           <p>Read the signing domain first. If you expect <code>acme.example.org</code>, a valid signature for a lookalike domain is not a signature from the company. Next, look at how the verifier obtained the key:</p>
           <dl>
             <dt>Verified (DNSSEC)</dt><dd>The signature matches, and the trusted resolver authenticated the domain&rsquo;s public-key record using DNS Security Extensions (DNSSEC).</dd>
-            <dt>Verified (DNS + HTTPS)</dt><dd>The delegation is unsigned. The key in the signed record matches both the TXT record and the key served over certificate-validated HTTPS by the exact signing domain. This is a separate connection from DNS over HTTPS. The publisher can see the key request, not the press release or its hash.</dd>
+            <dt>Verified (DNS + HTTPS)</dt><dd>The delegation is unsigned. The key in the signed record matches the TXT record, and the exact signing domain serves the identical record line over certificate-validated HTTPS. This is a separate connection from DNS over HTTPS. The publisher can see the key request, not the press release or its hash.</dd>
           </dl>
           <p>An unsigned delegation is not a DNSSEC failure. If DNSSEC fails or its status is unclear, the verifier reports <strong>Unable to verify</strong>, without trying the website. A missing or conflicting key also prevents verification. An explicitly withdrawn key gives <strong>Revoked</strong>. If neither a <code>.sdpp</code> sidecar nor an embedded signature is present, the result is <strong>Unsigned</strong>, not evidence of tampering. See the full <a href="./verify-file.html#guide">result guide</a> for all six outcomes.</p>
-          <p>Even a valid signature does not promise that the $12.4M figure is accurate. The company supplies its own signing date. It can also include a receipt from an independent timestamp authority in the same signature file. If you trust that authority and its receipt checks out, you know the signature already existed by that time. You still do not know exactly when the company signed or published the press release.</p>
+          <p>Even a valid signature does not promise that the $12.4M figure is accurate. The company supplies its own signing date. The same signature file usually also carries a receipt from an independent timestamp authority. If you trust that authority and its receipt checks out, you know the signature already existed by that time. You still do not know exactly when the company signed or published the press release.</p>
+          <p>The verifier also shows <em>which algorithm</em> signed the file and <em>how</em> the key was authorized. The ML-DSA signature resists quantum computers, but DNSSEC, HTTPS certificates and most timestamp authorities still use classical cryptography today. That is why no result is labelled &ldquo;post-quantum&rdquo; as a whole; the <a href="./faq.html#post-quantum">FAQ</a> explains what this means for you.</p>
         </section>
         <section>
           <h2 id="try-it" tabindex="-1">Try it yourself</h2>
-          <p>To play both roles, <a href="./demo.html">try the guided signing demo</a>. Make a key pair, publish the public key in a simulated domain, and check a document you wrote yourself.</p>
+          <p>To play both roles, <a href="./demo.html">try the guided signing demo</a>. Make a key pair, publish its DNS record in a simulated domain, and check a document you wrote yourself.</p>
           <p>Open the <a href="./verify-file.html#demo">one-byte experiment</a> on the verifier page. Verify the live signed sample or switch to <strong>Offline draft example</strong>, change one byte, and verify again. The original verifies; the edit is immediately <strong>Invalid</strong> with zero network lookups.</p>
           <p>Have a signed file? <a href="./users.html">Read the reader &amp; CLI guide</a> or <a href="./verify-file.html">verify your file now</a>. To sign your own release, start with the <a href="./publishers.html">publisher guide</a>. The <a href="./faq.html#publishing">publisher FAQ</a> covers replacing a key.</p>
         </section>
@@ -115,7 +117,7 @@
     </div>
   </main>
   <footer class="wrap footer">
-    <p class="footer-note">SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-04), not an IETF standard. Reference code is BSD-3-Clause.</p>
+    <p class="footer-note">SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-00), not an IETF standard. Reference code is BSD-3-Clause.</p>
     <nav class="footer-nav" aria-label="Footer">
       <div class="footer-group">
         <span class="footer-heading">Learn</span>

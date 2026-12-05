@@ -41,53 +41,53 @@ Most formats — PDFs, images, audio, video, Office — carry the signature insi
 Other files get a small .sdpp signature file alongside.
 
 11
-00:00:42.840 --> 00:00:49.840
-2. It publishes its public key in DNS — plus its website if DNS isn't locked with DNSSEC.
+00:00:42.840 --> 00:00:50.174
+2. It publishes a fingerprint of its key in DNS — plus its website if DNS isn't locked with DNSSEC.
 
 12
-00:00:49.840 --> 00:00:54.388
+00:00:50.174 --> 00:00:54.733
 3. Your device checks the file locally, then confirms the key with that domain.
 
 13
-00:00:54.388 --> 00:00:57.204
+00:00:54.733 --> 00:00:57.549
 No account needed, and nothing is uploaded.
 
 14
-00:00:57.204 --> 00:00:58.873
+00:00:57.549 --> 00:00:59.218
 Where is SDPP useful?
 
 15
-00:00:58.873 --> 00:01:02.873
+00:00:59.218 --> 00:01:03.218
 Company press releases and investor updates trusted even when forwarded.
 
 16
-00:01:02.873 --> 00:01:07.325
+00:01:03.218 --> 00:01:07.670
 Financial reports, contracts, and invoices that catch silent edits.
 
 17
-00:01:07.325 --> 00:01:12.242
+00:01:07.670 --> 00:01:12.587
 Software downloads, research papers, and datasets tied to their publisher's domain.
 
 18
-00:01:12.242 --> 00:01:16.222
+00:01:12.587 --> 00:01:16.567
 Even optional timestamps showing when a signature already existed.
 
 19
-00:01:16.222 --> 00:01:24.582
-No extra certificates or per-file fees — just one key in DNS, like DKIM for email.
+00:01:16.567 --> 00:01:24.998
+No extra certificates or per-file fees — just one record in DNS, like DKIM for email.
 
 20
-00:01:24.582 --> 00:01:31.665
+00:01:24.998 --> 00:01:32.081
 SDPP confirms which domain signed those exact bytes — not whether content is true or safe.
 
 21
-00:01:31.665 --> 00:01:34.109
+00:01:32.081 --> 00:01:34.525
 Always check the exact domain name.
 
 22
-00:01:34.109 --> 00:01:36.683
+00:01:34.525 --> 00:01:37.099
 Try it yourself at sdpp.net.
 
 23
-00:01:36.683 --> 00:01:43.900
+00:01:37.099 --> 00:01:44.300
 Verify the live sample, catch a 1-character edit, or sign your own file in seconds.

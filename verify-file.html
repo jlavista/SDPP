@@ -3,19 +3,18 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://cloudflare-dns.com/dns-query https://dns.google/dns-query https://*:443/.well-known/sdpp/; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://cloudflare-dns.com/dns-query https://dns.google/dns-query https://dns.quad9.net/dns-query https://*:443/.well-known/sdpp/; base-uri 'none'; form-action 'none'; object-src 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="description" content="Verify a file and its .sdpp signature locally in your browser. Check which domain signed the exact bytes without uploading your file.">
   <title>Verify a file | Simple Domain Provenance Protocol</title>
   <link rel="icon" href="./favicon.ico" sizes="32x32">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <script type="module" crossorigin src="./assets/verify-file-1Fn-R_FO.js"></script>
+  <script type="module" crossorigin src="./assets/verify-file-BMuSJdxN.js"></script>
   <link rel="modulepreload" crossorigin href="./assets/modulepreload-polyfill-P2Xu9kJm.js">
-  <link rel="modulepreload" crossorigin href="./assets/core-DcW6fXbI.js">
-  <link rel="modulepreload" crossorigin href="./assets/embed-C8YRbx8v.js">
-  <link rel="modulepreload" crossorigin href="./assets/verifier-ui-KDn_aKn2.js">
-  <link rel="stylesheet" crossorigin href="./assets/style-1HLgeOXF.css">
+  <link rel="modulepreload" crossorigin href="./assets/embed-D-SeEoMP.js">
+  <link rel="modulepreload" crossorigin href="./assets/verifier-ui-nxgzgvgp.js">
+  <link rel="stylesheet" crossorigin href="./assets/style-dqEp3icZ.css">
   <link rel="canonical" href="https://sdpp.net/verify-file.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Simple Domain Provenance Protocol">
@@ -93,7 +92,7 @@
             <div class="options-grid">
               <div class="field-gap">
                 <label for="provider">Trusted DNS-over-HTTPS resolver</label>
-                <select id="provider" aria-describedby="lookup-note"><option>Cloudflare</option><option>Google</option></select>
+                <select id="provider" aria-describedby="lookup-note"><option>Cloudflare</option><option>Google</option><option>Quad9</option></select>
               </div>
               <div class="field-gap">
                 <label for="tsa-mode">Timestamp verification</label>
@@ -152,11 +151,11 @@
           <div class="ref-drawer-body">
             <p class="description">A verified result proves which domain signed the exact bytes &mdash; not authorship, truth, or safety. Read the domain name carefully.</p>
             <dl class="compact-dl">
-              <div><dt>Verified (DNSSEC)</dt><dd>Exact bytes match; key authenticated by DNSSEC. No publisher HTTPS request.</dd></div>
-              <div><dt>Verified (DNS + HTTPS)</dt><dd>Exact bytes match; DNS TXT matches the signing domain&rsquo;s HTTPS key file.</dd></div>
+              <div><dt>Verified (DNSSEC)</dt><dd>Exact bytes match; the ML-DSA key is authorized by a DNSSEC-authenticated key record. No publisher HTTPS request.</dd></div>
+              <div><dt>Verified (DNS + HTTPS)</dt><dd>Exact bytes match; the DNS key record matches the key and the signing domain serves the identical line over HTTPS. This path relies on classical (not post-quantum) HTTPS.</dd></div>
               <div><dt>Invalid</dt><dd>The file bytes, record framing, or signature failed a local check (zero network lookups).</dd></div>
-              <div><dt>Revoked</dt><dd>The domain explicitly withdrew this key selector with an empty DNS <code>p=</code> record. Applies even to timestamped files.</dd></div>
-              <div><dt>Unable to verify</dt><dd>A required key was missing or mismatched, DNSSEC status failed, a network lookup failed, or the format/version was unsupported.</dd></div>
+              <div><dt>Revoked</dt><dd>The domain explicitly withdrew this key selector with an empty <code>ph=</code> key record (in DNS, and for zones without DNSSEC also at its HTTPS address). Applies even to timestamped files.</dd></div>
+              <div><dt>Unable to verify</dt><dd>A required key record was missing or mismatched, DNSSEC status failed, a network lookup failed, a revocation was not confirmed on both channels, or the version or algorithm is not supported (or refused by local policy).</dd></div>
               <div><dt>Unsigned</dt><dd>No <code>.sdpp</code> file was added and no signature is embedded in the file.</dd></div>
             </dl>
           </div>
@@ -166,9 +165,9 @@
           <summary>How checks work &amp; command-line tool (files over 32 MiB)</summary>
           <div class="ref-drawer-body">
             <ol class="ref-steps">
-              <li><strong>Local check first:</strong> hashes the file and checks the signature in your browser. Tampered files stop immediately with zero network lookups.</li>
-              <li><strong>Domain key lookup:</strong> asks your DNS resolver for the domain&rsquo;s TXT key, and checks publisher HTTPS only if DNS is unsigned.</li>
-              <li><strong>Local timestamp check:</strong> if an RFC 3161 timestamp token is attached, validates its cryptographic signature and certificate chain offline against the selected TSA roots.</li>
+              <li><strong>Local check first:</strong> hashes the file (SHA-512) and checks the ML-DSA signature in your browser. Tampered files stop immediately with zero network lookups.</li>
+              <li><strong>Domain key lookup:</strong> asks your DNS resolver for the domain&rsquo;s key record (algorithm and SHA-512 key fingerprint), and fetches the identical line from the publisher over HTTPS only if the zone is proven unsigned.</li>
+              <li><strong>Local timestamp check:</strong> if an RFC 3161 timestamp token is attached, validates its signature and certificate chain offline against the selected TSA roots, including chained renewals.</li>
             </ol>
             <pre><code>sdpp verify dispatch.txt --sidecar dispatch.txt.sdpp
 sdpp verify photo-signed.png --tsa-ca tsa-roots.pem</code></pre>

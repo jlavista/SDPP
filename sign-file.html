@@ -10,12 +10,11 @@
   <link rel="icon" href="./favicon.ico" sizes="32x32">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <script type="module" crossorigin src="./assets/sign-file-CeYAn8p0.js"></script>
+  <script type="module" crossorigin src="./assets/sign-file-Dh9wkkHl.js"></script>
   <link rel="modulepreload" crossorigin href="./assets/modulepreload-polyfill-P2Xu9kJm.js">
-  <link rel="modulepreload" crossorigin href="./assets/core-DcW6fXbI.js">
-  <link rel="modulepreload" crossorigin href="./assets/embed-C8YRbx8v.js">
-  <link rel="modulepreload" crossorigin href="./assets/keyfile-Ca_KJ7U-.js">
-  <link rel="stylesheet" crossorigin href="./assets/style-1HLgeOXF.css">
+  <link rel="modulepreload" crossorigin href="./assets/embed-D-SeEoMP.js">
+  <link rel="modulepreload" crossorigin href="./assets/sign-core-BQUWASt0.js">
+  <link rel="stylesheet" crossorigin href="./assets/style-dqEp3icZ.css">
   <link rel="canonical" href="https://sdpp.net/sign-file.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Simple Domain Provenance Protocol">
@@ -78,8 +77,8 @@
           <p class="sign-step">2. Your private key</p>
           <div class="sidecar-bar">
             <div class="sidecar-field">
-              <label for="sign-key">Key file <span>(<code>.pem</code> or <code>.seed</code>)</span></label>
-              <input id="sign-key" type="file" accept=".pem,.seed,.key">
+              <label for="sign-key">Key file <span>(ML-DSA <code>.pem</code>, usually passphrase-protected)</span></label>
+              <input id="sign-key" type="file" accept=".pem,.key">
             </div>
           </div>
           <div id="sign-passphrase-wrap" class="field-gap" hidden>
@@ -105,14 +104,14 @@
           <div class="verify-actions">
             <button id="simple-sign-btn" class="primary verify-cta" type="submit">Sign file</button>
           </div>
-          <p class="hint">Signed locally. To add a trusted RFC 3161 timestamp, use <code>sdpp timestamp-request</code> or the <a href="./publishers.html#github-actions">GitHub Action</a>.</p>
+          <p class="hint">Signed locally with ML-DSA (post-quantum). Browsers cannot request RFC 3161 timestamps (the DigiCert and Sectigo timestamp servers send no CORS headers); to add trusted time, run <code>sdpp timestamp &lt;signed file or .sdpp&gt; --in-place</code> or use the <a href="./publishers.html#github-actions">GitHub Action</a>.</p>
         </fieldset>
       </form>
       <div id="simple-sign-result" class="result" aria-live="polite"></div>
     </section>
   </main>
   <footer class="wrap footer">
-    <p class="footer-note">This page runs offline with zero network connections allowed (connect-src 'none'). SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-04).</p>
+    <p class="footer-note">This page runs offline with zero network connections allowed (connect-src 'none'). SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-00).</p>
     <nav class="footer-nav" aria-label="Footer">
       <div class="footer-group">
         <span class="footer-heading">Learn</span>

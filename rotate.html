@@ -3,25 +3,22 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://cloudflare-dns.com/dns-query https://dns.google/dns-query; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
   <meta name="referrer" content="no-referrer">
-  <meta name="description" content="Plan an SDPP key rotation without breaking existing signatures, retire an uncompromised selector, or generate a permanent DNS revocation record for a compromised key.">
-  <title>Key Rotation &amp; Revocation Helper | Simple Domain Provenance Protocol</title>
+  <meta name="description" content="Rotate an SDPP signing key without breaking existing signatures, or revoke a compromised key with an empty ph= record in DNS and, for unsigned zones, at the HTTPS location.">
+  <title>Key Rotation &amp; Revocation | Simple Domain Provenance Protocol</title>
   <link rel="icon" href="./favicon.ico" sizes="32x32">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <script type="module" crossorigin src="./assets/rotate-D9-8BJeK.js"></script>
-  <link rel="modulepreload" crossorigin href="./assets/modulepreload-polyfill-P2Xu9kJm.js">
-  <link rel="modulepreload" crossorigin href="./assets/core-DcW6fXbI.js">
-  <link rel="modulepreload" crossorigin href="./assets/clipboard-DHlP8goP.js">
-  <link rel="modulepreload" crossorigin href="./assets/embed-C8YRbx8v.js">
-  <link rel="modulepreload" crossorigin href="./assets/verifier-ui-KDn_aKn2.js">
-  <link rel="stylesheet" crossorigin href="./assets/style-1HLgeOXF.css">
+  <script type="module" crossorigin src="./assets/modulepreload-polyfill-P2Xu9kJm.js"></script>
+  <script type="module" crossorigin src="./assets/clipboard-DHlP8goP.js"></script>
+  <script type="module" crossorigin src="./assets/copy-CINBPtyP.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/style-dqEp3icZ.css">
   <link rel="canonical" href="https://sdpp.net/rotate.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Simple Domain Provenance Protocol">
-  <meta property="og:title" content="Key Rotation &amp; Revocation Helper | Simple Domain Provenance Protocol">
-  <meta property="og:description" content="Plan an SDPP key rotation without breaking existing signatures, retire an uncompromised selector, or generate a permanent DNS revocation record for a compromised key.">
+  <meta property="og:title" content="Key Rotation &amp; Revocation | Simple Domain Provenance Protocol">
+  <meta property="og:description" content="Rotate an SDPP signing key without breaking existing signatures, or revoke a compromised key with an empty ph= record in DNS and, for unsigned zones, at the HTTPS location.">
   <meta property="og:url" content="https://sdpp.net/rotate.html">
   <meta property="og:image" content="https://sdpp.net/media/sdpp-social.png">
   <meta property="og:image:alt" content="SDPP logo: an ibex traced from a 6,000-year-old stamp seal">
@@ -48,54 +45,71 @@
       <div>
         <p class="kicker">Key lifecycle</p>
         <h1>Rotate or revoke a signing key.</h1>
-        <p class="lede">Never overwrite an active selector with a new public key. Choose your goal below to get an ordered checklist, safe DNS records, and an optional live DNS check.</p>
-      </div>
-      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core-key-lifecycle"><code>draft-lavista-sdpp-04</code></a></p>
-    </header>
-    <noscript><p>This helper needs JavaScript to generate tailored checklists and check live DNS selectors. You can still read the <a href="./faq.html#publishing">rotation and revocation FAQ</a>.</p></noscript>
-
-    <section class="verify-layout" aria-labelledby="rotate-title">
-      <div class="verify-card">
-        <h2 id="rotate-title">Your rotation or revocation plan</h2>
-        <fieldset><legend class="sr">Key lifecycle options</legend>
-          <div class="mode-options" role="radiogroup" aria-label="Key action">
-            <label><input type="radio" name="mode" value="rotate-keep" checked><span><strong>Planned rotation</strong>Keep old files verifiable</span></label>
-            <label><input type="radio" name="mode" value="rotate-retire"><span><strong>Retire old key</strong>Stop verifying old files</span></label>
-            <label><input type="radio" name="mode" value="revoke"><span><strong>Emergency revocation</strong>Key compromised (empty p=)</span></label>
-          </div>
-          <div class="file-pair">
-            <div><label for="domain">Signing domain</label><input id="domain" type="text" value="example.org" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
-            <div><label for="old-selector">Current selector</label><input id="old-selector" type="text" value="press1" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
-            <div id="new-selector-wrap"><label for="new-selector">New selector</label><input id="new-selector" type="text" value="press2" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
-          </div>
-        </fieldset>
-        <div id="plan-output" class="result" aria-live="polite"></div>
-
-        <fieldset class="field-gap"><legend class="sr">Optional live DNS selector status check</legend>
-          <label for="provider">Optional: check live selector state via DoH</label>
-          <select id="provider"><option>Cloudflare</option><option>Google</option></select>
-          <p class="hint">Checks whether your current selector is active, missing, or already revoked, and verifies your new selector is unused.</p>
-          <div class="actions"><button id="check-live-selectors" type="button">Check selectors in live DNS</button></div>
-        </fieldset>
-        <div id="live-status" class="result" aria-live="polite"></div>
-      </div>
-
-      <aside class="verify-aside" aria-label="Lifecycle rules">
-        <div class="aside-block">
-          <p class="kicker">Important rules</p>
-          <h3>Rotation vs. revocation</h3>
-          <dl class="compact-dl">
-            <div><dt>Planned rotation</dt><dd>Always introduce a fresh selector name so old signatures keep resolving against the old key.</dd></div>
-            <div><dt>Deleting records</dt><dd>Removing a TXT record makes old files report <strong>Unable to verify</strong>, not Revoked.</dd></div>
-            <div><dt>Full revocation</dt><dd>Set DNS TXT to <code>v=SDPP1; k=ed25519; p=</code>. Never delete or reuse that selector.</dd></div>
-            <div><dt>Timestamps</dt><dd>Even signatures with trusted RFC 3161 timestamps become <strong>Revoked</strong> once empty <code>p=</code> is seen.</dd></div>
-          </dl>
+        <p class="lede">Rotation and revocation are different. A rotation adds a new key under a new selector and keeps the files you already signed verifiable. A revocation withdraws a selector for good, so that every file signed with it is reported as Revoked.</p>
+        <div class="tool-strip">
+          <a href="./sign.html">Key &amp; DNS setup</a>
+          <a href="./check-domain.html">Check domain setup</a>
+          <a href="./cli.html#keygen">sdpp keygen</a>
+          <a href="./specifications.html#core-key-lifecycle">Key lifecycle in the draft</a>
         </div>
-      </aside>
-    </section>
+      </div>
+      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core-key-lifecycle"><code>draft-lavista-sdpp-00</code></a></p>
+    </header>
+    <div class="primer">
+      <nav class="primer-index" aria-labelledby="contents-title">
+        <h2 id="contents-title">On this page</h2>
+        <ol>
+          <li><a href="#rotation">Rotate to a new key</a></li>
+          <li><a href="#retire">Retire an old selector</a></li>
+          <li><a href="#revocation">Revoke a compromised key</a></li>
+          <li><a href="#results">What readers see</a></li>
+        </ol>
+      </nav>
+      <article class="primer-copy" aria-label="Key rotation and revocation guide">
+        <section>
+          <h2 id="rotation" tabindex="-1">Rotate to a new key</h2>
+          <p>The examples use the domain <code>acme.example.org</code>, whose current selector is <code>press1</code>. A selector names one key for good: never put a new key under a selector that has already been published.</p>
+          <ol>
+            <li><strong>Create the new key under a new selector.</strong> Use the <code>sdpp</code> tool or the <a href="./sign.html">Key &amp; DNS setup</a> page. It writes <code>press2.pem</code> (the private key, keep it private), <code>press2.txt</code> (the key record line) and <code>press2.pub</code> (the public key). Moving to another algorithm, for example from ML-DSA-87 to ML-DSA-65, is also a rotation to a new selector.
+              <pre><code>sdpp keygen --domain acme.example.org --selector press2</code></pre></li>
+            <li><strong>Publish the new key record.</strong> Add a TXT record at <code>press2._sdpp.acme.example.org</code> with the line from <code>press2.txt</code>. If your zone has no DNSSEC, also serve <code>press2.txt</code> at <code>https://acme.example.org/.well-known/sdpp/press2.txt</code>: the same line, byte for byte. You may also serve <code>press2.pub</code> next to it.</li>
+            <li><strong>Check the new selector</strong> with the <a href="./check-domain.html">Domain Setup Checker</a> or <code>sdpp check-domain acme.example.org press2</code>. Wait for <em>Ready (DNSSEC)</em> or <em>Ready (DNS + HTTPS)</em>.</li>
+            <li><strong>Switch your signers</strong> (scripts, the GitHub Action secret, the desktop app) to <code>press2.pem</code> and <code>--selector press2</code>.</li>
+            <li><strong>Keep the old records published.</strong> Leave the <code>press1</code> TXT record and, for an unsigned zone, its HTTPS line in place for as long as files signed with <code>press1</code> should verify. They keep verifying against the old key; nothing needs to be re-signed.</li>
+            <li><strong>Destroy the retired private key</strong> (<code>press1.pem</code> and its backups) once nothing signs with it any more.</li>
+          </ol>
+        </section>
+        <section>
+          <h2 id="retire" tabindex="-1">Retire an old selector</h2>
+          <p>When files signed with an uncompromised old key no longer need to verify, you can stop publishing its records. Readers then see <strong>Unable to verify</strong>, which says that the domain no longer vouches for the key, not that the key was misused. If the key may have leaked, do not just delete the records: revoke the selector instead.</p>
+        </section>
+        <section>
+          <h2 id="revocation" tabindex="-1">Revoke a compromised key</h2>
+          <p>A revocation replaces the selector&rsquo;s key record with the same line and an empty <code>ph=</code>. Keep the selector&rsquo;s algorithm name; verifiers do not compare it for a revocation. For <code>press1</code>:</p>
+          <pre><code>v=SDPP1; a=mldsa87; ph=</code></pre>
+          <ol>
+            <li><strong>Publish it in DNS</strong> as the only SDPP TXT record at <code>press1._sdpp.acme.example.org</code>, replacing the key record.</li>
+            <li><strong>Without DNSSEC, publish it at the HTTPS location too.</strong> Serve the same line at <code>https://acme.example.org/.well-known/sdpp/press1.txt</code>, with the same rules as a key record. On an unsigned zone a revocation counts only when both channels carry it; a revocation seen in only one of them is reported as <strong>Unable to verify (revocation not confirmed)</strong>, so that forged DNS answers alone cannot revoke anyone&rsquo;s key.</li>
+            <li><strong>Remove <code>press1.pub</code></strong>, which no longer matches a key record.</li>
+            <li><strong>Check it</strong> with the <a href="./check-domain.html">Domain Setup Checker</a>: it reports <em>Revoked (DNSSEC)</em> or <em>Revoked (DNS + HTTPS)</em> once the revocation is confirmed.</li>
+            <li><strong>Rotate:</strong> create a key under a new selector as above and re-sign the files that should stay valid.</li>
+          </ol>
+          <p>A revocation is one-way. Never delete the revocation record (that would turn Revoked into Unable to verify) and never reuse the selector. It applies to every signature under the selector, including files with an earlier trusted timestamp, because a timestamp cannot show that the key was still safe at that time. DNS caches can delay the change until the old record&rsquo;s TTL expires.</p>
+        </section>
+        <section>
+          <h2 id="results" tabindex="-1">What readers see</h2>
+          <dl>
+            <dt>Key record published and matching</dt><dd><strong>Verified (DNSSEC)</strong> or <strong>Verified (DNS + HTTPS)</strong>, for files signed before and after a rotation.</dd>
+            <dt>Key record deleted</dt><dd><strong>Unable to verify</strong>: a missing record is never evidence of revocation.</dd>
+            <dt>Revocation through DNSSEC, or through DNS and HTTPS</dt><dd><strong>Revoked</strong>, for every file signed with that selector.</dd>
+            <dt>Revocation on only one channel of an unsigned zone</dt><dd><strong>Unable to verify</strong> (revocation not confirmed).</dd>
+          </dl>
+        </section>
+      </article>
+    </div>
   </main>
   <footer class="wrap footer">
-    <p class="footer-note">SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-04), not an IETF standard. Reference code is BSD-3-Clause.</p>
+    <p class="footer-note">SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-00), not an IETF standard. Reference code is BSD-3-Clause.</p>
     <nav class="footer-nav" aria-label="Footer">
       <div class="footer-group">
         <span class="footer-heading">Learn</span>
