@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="Install SDPP on WordPress, Cloudflare, Drupal, and Open Journal Systems (OJS): plug-and-play packages and an interactive Cloudflare Worker generator.">
+  <title>Platform Integrations | Simple Domain Provenance Protocol</title>
+  <link rel="icon" href="./favicon.ico" sizes="32x32">
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png">
+  <script type="module" crossorigin src="./assets/integrations-DDuhAfXP.js"></script>
+  <link rel="modulepreload" crossorigin href="./assets/modulepreload-polyfill-P2Xu9kJm.js">
+  <link rel="modulepreload" crossorigin href="./assets/dom-DHmc3V7c.js">
+  <link rel="modulepreload" crossorigin href="./assets/clipboard-DHlP8goP.js">
+  <link rel="modulepreload" crossorigin href="./assets/keyfile-CRZbiH59.js">
+  <link rel="stylesheet" crossorigin href="./assets/style-B22ABRaj.css">
+  <link rel="canonical" href="https://sdpp.net/integrations.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Simple Domain Provenance Protocol">
+  <meta property="og:title" content="Platform Integrations | Simple Domain Provenance Protocol">
+  <meta property="og:description" content="Install SDPP on WordPress, Cloudflare, Drupal, and Open Journal Systems (OJS): plug-and-play packages and an interactive Cloudflare Worker generator.">
+  <meta property="og:url" content="https://sdpp.net/integrations.html">
+  <meta property="og:image" content="https://sdpp.net/media/sdpp-social.png">
+  <meta property="og:image:alt" content="SDPP logo: an ibex traced from a 6,000-year-old stamp seal">
+  <meta name="twitter:card" content="summary_large_image">
+</head>
+<body>
+  <a class="skip" href="#top">Skip to content</a>
+  <header class="mast">
+    <div class="wrap mast-inner">
+      <a class="brand" href="./"><img class="brand-mark" src="./brand/sdpp-mark.svg" alt="" width="44" height="44"><img class="brand-word" src="./brand/sdpp-wordmark.svg" alt="SDPP" width="89" height="20"><span class="brand-name">Simple Domain Provenance Protocol</span></a>
+      <nav aria-label="Main">
+        <a href="./basics.html">How it works</a>
+        <a href="./publishers.html">Publishers</a>
+        <a href="./developers.html">Developers</a>
+        <a href="./specifications.html">Specifications</a>
+        <a href="./downloads.html">Downloads</a>
+        <a href="./faq.html">FAQ</a>
+      </nav>
+      <a class="launch" href="./verify-file.html">Verify a file <span aria-hidden="true">&searr;</span></a>
+    </div>
+  </header>
+  <main class="wrap" id="top" tabindex="-1">
+    <header class="intro">
+      <div>
+        <p class="kicker">Publishing platforms</p>
+        <h1>Ready-made platform integrations</h1>
+        <p class="lede">Add post-quantum ML-DSA document signing and automatic <code>/.well-known/sdpp/</code> key hosting to the platforms publishers already use &mdash; with zero private keys stored in your CMS database.</p>
+        <ul class="cards path-cards" aria-label="Choose a platform">
+          <li><a href="#wordpress"><strong>1. WordPress Plugin</strong><span>Upload one ZIP in <em>Plugins &rarr; Add New</em>. Built-in 4-step wizard, Media Library signing, and verification badges.</span></a></li>
+          <li><a href="#cloudflare"><strong>2. Cloudflare Worker + 1-Command Setup</strong><span>Works in front of <em>any</em> website (WordPress, Ghost, Webflow, Squarespace, Wix, Substack, SharePoint, or S3).</span></a></li>
+          <li><a href="#drupal"><strong>3. Drupal 10 / 11 Module</strong><span>Native Symfony route for <code>/.well-known/sdpp/</code>, browser key wizard, and automatic upload signing hook.</span></a></li>
+          <li><a href="#ojs"><strong>4. Open Journal Systems (OJS)</strong><span>Upload one archive in OJS 3.3/3.4 to auto-sign published PDF galleys and display an article verification notice.</span></a></li>
+        </ul>
+      </div>
+      <p class="draft"><span>Integrations release</span><code>v0.1.0</code></p>
+    </header>
+
+    <div class="primer">
+      <nav class="primer-index" aria-labelledby="contents-title">
+        <h2 id="contents-title">On this page</h2>
+        <ol>
+          <li><a href="#wordpress">WordPress plugin</a></li>
+          <li><a href="#cloudflare">Cloudflare Worker</a></li>
+          <li><a href="#cf-builder">Interactive Worker builder</a></li>
+          <li><a href="#drupal">Drupal 10/11 module</a></li>
+          <li><a href="#ojs">OJS 3.3/3.4 plugin</a></li>
+          <li><a href="#security">Security model &amp; checksums</a></li>
+        </ol>
+      </nav>
+
+      <article class="primer-copy" aria-label="Platform integrations">
+        <section>
+          <h2 id="wordpress" tabindex="-1">1. WordPress plugin</h2>
+          <p><strong>SDPP Provenance for WordPress</strong> (WordPress 6.0+, PHP 8.0+) lets any site administrator set up SDPP without touching FTP, nginx, or `.htaccess`. It serves <code>/.well-known/sdpp/&lt;selector&gt;.txt</code> and <code>.pub</code> automatically with exact <code>text/plain</code> and CORS headers, and signs Media Library files right inside WordPress Admin.</p>
+          <div class="actions">
+            <a class="button primary" href="./downloads/sdpp-wordpress-0.1.0.zip" download>Download WordPress Plugin (.zip, 134 KB)</a>
+            <a class="button" href="https://github.com/jlavista/SDPP/tree/main/integrations/wordpress">View source on GitHub</a>
+          </div>
+          <ol class="plan-list">
+            <li>In WordPress Admin, open <strong>Plugins &rarr; Add New &rarr; Upload Plugin</strong> and upload <code>sdpp-wordpress-0.1.0.zip</code>, then click <strong>Activate</strong>.</li>
+            <li>Open <strong>Settings &rarr; SDPP Provenance</strong> and follow the 4-step wizard: generate your ML-DSA-87 key locally in the browser (the encrypted <code>.pem</code> saves to your computer and is never uploaded to WordPress), copy the one DNS TXT record to your registrar, and click <strong>Check DNS &amp; HTTPS Live</strong>.</li>
+            <li>Sign PDFs, images, or Office documents directly from the wizard&rsquo;s <strong>Sign a Media Library file</strong> step (embedded signature when supported, or automatic <code>.sdpp</code> sidecar), or embed <code>[sdpp_badge id="123"]</code> and <code>[sdpp_download id="123"]</code> in any post.</li>
+            <li><em>Optional unattended auto-signing:</em> install the standalone <a href="./downloads.html#cli"><code>sdpp</code> CLI</a> on your server and set <code>SDPP_CLI_PATH</code>, <code>SDPP_KEY_PATH</code> (outside webroot), and <code>SDPP_KEY_PASSPHRASE</code> in <code>wp-config.php</code> so every new upload is signed and RFC 3161 timestamped automatically.</li>
+          </ol>
+        </section>
+
+        <section>
+          <h2 id="cloudflare" tabindex="-1">2. Cloudflare Worker + 1-Command Setup</h2>
+          <p>If your domain&rsquo;s DNS runs on Cloudflare (free plan included), a 4 KB Cloudflare Worker can serve <code>/.well-known/sdpp/</code> from the edge in front of <strong>any</strong> website or hosted CMS &mdash; including platforms that do not allow custom <code>/.well-known/</code> files such as Squarespace, Wix, Webflow, Ghost(Pro), Substack, Shopify, SharePoint, or S3. Every other request passes straight through to your origin untouched.</p>
+          <div class="actions">
+            <a class="button primary" href="./downloads/sdpp-cloudflare-0.1.0.zip" download>Download Cloudflare Kit (.zip, 9 KB)</a>
+            <a class="button" href="./downloads/sdpp-cloudflare-worker.js" download>Download worker.js only (4 KB)</a>
+            <a class="button" href="https://github.com/jlavista/SDPP/tree/main/integrations/cloudflare">View source on GitHub</a>
+          </div>
+          <p class="field-gap"><strong>Two ways to deploy:</strong></p>
+          <ul>
+            <li><strong>No terminal (2 minutes):</strong> Use the interactive builder below to generate a pre-filled <code>worker.js</code>, paste it into <em>Cloudflare Dashboard &rarr; Workers &amp; Pages &rarr; Create Worker</em>, add route <code>yourdomain.com/.well-known/sdpp/*</code>, and paste the DNS TXT record.</li>
+            <li><strong>One-command automation (Node 24+):</strong> Unzip <code>sdpp-cloudflare-0.1.0.zip</code> and run <code>setup-cloudflare.mjs</code> with a scoped Cloudflare API token (<em>Zone:DNS:Edit</em> + <em>Workers Scripts:Edit</em> + <em>Workers Routes:Edit</em>). It creates/updates the DNS TXT record, uploads the Worker, and binds the route in one step (supports <code>--dry-run</code>).</li>
+          </ul>
+        </section>
+
+        <section>
+          <h2 id="cf-builder" tabindex="-1">Interactive Cloudflare Worker builder</h2>
+          <p>Generate a new ML-DSA-87 signing key locally in your browser (or paste an existing <code>.txt</code> and <code>.pub</code> from the <a href="./setup.html">setup wizard</a>) to build a ready-to-deploy <code>worker.js</code>, DNS TXT record, route, and 1-command CLI snippet. Nothing leaves your browser.</p>
+          <noscript><p>Enable JavaScript to use the interactive Cloudflare Worker builder, or download <a href="./downloads/sdpp-cloudflare-worker.js" download>sdpp-cloudflare-worker.js</a> and edit <code>INLINE_KEYS</code> manually.</p></noscript>
+
+          <div class="verify-card" id="cf-builder-card">
+            <form id="cf-form" novalidate>
+              <fieldset><legend class="sr">Cloudflare Worker configuration</legend>
+                <div class="file-pair">
+                  <div>
+                    <label for="cf-domain">Your website domain</label>
+                    <input id="cf-domain" type="text" placeholder="example.org" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+                  </div>
+                  <div>
+                    <label for="cf-selector">Key name (selector)</label>
+                    <input id="cf-selector" type="text" value="press1" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+                  </div>
+                </div>
+
+                <div class="file-pair field-gap">
+                  <div>
+                    <label for="cf-pass">Passphrase for new private key (.pem)</label>
+                    <input id="cf-pass" type="password" autocomplete="new-password" minlength="8" placeholder="At least 8 characters">
+                  </div>
+                  <div>
+                    <label for="cf-alg">Algorithm</label>
+                    <select id="cf-alg">
+                      <option value="mldsa87" selected>ML-DSA-87 (recommended)</option>
+                      <option value="mldsa65">ML-DSA-65 (smaller signatures)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="actions">
+                  <button id="cf-generate-btn" class="primary" type="submit">Generate key &amp; build Worker</button>
+                </div>
+
+                <details class="wizard-disclosure" id="cf-existing-details">
+                  <summary>Already have a key? Paste existing .txt and .pub values</summary>
+                  <div class="wizard-disclosure-body">
+                    <label for="cf-txt">Key record line (<code>.txt</code>)</label>
+                    <input id="cf-txt" type="text" placeholder="v=SDPP1; a=mldsa87; ph=..." autocomplete="off" autocapitalize="none" spellcheck="false">
+                    <label for="cf-pub" class="field-gap">Public key Base64 (<code>.pub</code>, optional)</label>
+                    <textarea id="cf-pub" rows="2" placeholder="Paste Base64 public key here" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea>
+                    <div class="actions">
+                      <button id="cf-build-existing" type="button">Build Worker from pasted key</button>
+                    </div>
+                  </div>
+                </details>
+              </fieldset>
+            </form>
+
+            <div id="cf-status" class="result" aria-live="polite"></div>
+
+            <div id="cf-output" hidden>
+              <div id="cf-pem-banner" class="wizard-ready-box" hidden>
+                <p class="wizard-ready-title"><strong>Private key created locally in your browser.</strong></p>
+                <p class="hint">Download your <code>.pem</code> file now and keep it offline. Only the public fingerprint and public key go into Cloudflare.</p>
+                <div class="actions">
+                  <a id="cf-dl-pem" class="button primary" href="#cf-builder" download>Download private key (.pem)</a>
+                </div>
+              </div>
+
+              <div class="dns-table field-gap" role="region" aria-label="Cloudflare DNS and Worker route">
+                <div class="dns-row">
+                  <span class="dns-label">DNS TXT Host</span>
+                  <div class="dns-value-wrap">
+                    <code class="dns-value" id="cf-out-host"></code>
+                    <span class="hint" id="cf-out-host-hint"></span>
+                  </div>
+                  <button type="button" class="copy-btn" id="cf-copy-host">Copy</button>
+                </div>
+                <div class="dns-row">
+                  <span class="dns-label">DNS TXT Value</span>
+                  <code class="dns-value" id="cf-out-txt"></code>
+                  <button type="button" class="copy-btn" id="cf-copy-txt">Copy</button>
+                </div>
+                <div class="dns-row">
+                  <span class="dns-label">Worker Route</span>
+                  <code class="dns-value" id="cf-out-route"></code>
+                  <button type="button" class="copy-btn" id="cf-copy-route">Copy</button>
+                </div>
+              </div>
+
+              <div class="code-box field-gap">
+                <div class="code-head">
+                  <strong>Ready-to-paste worker.js</strong>
+                  <div class="actions">
+                    <button type="button" class="copy-btn" id="cf-copy-worker">Copy worker.js</button>
+                    <a id="cf-dl-worker" class="button copy-btn" href="#cf-builder" download="worker.js">Download worker.js</a>
+                  </div>
+                </div>
+                <pre id="cf-out-worker"></pre>
+              </div>
+
+              <div class="code-box field-gap">
+                <div class="code-head">
+                  <strong>Or deploy in 1 command (with sdpp-cloudflare-0.1.0.zip)</strong>
+                  <button type="button" class="copy-btn" id="cf-copy-cli">Copy</button>
+                </div>
+                <pre id="cf-out-cli"></pre>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section>
+          <h2 id="drupal" tabindex="-1">3. Drupal 10 / 11 module</h2>
+          <p><strong>SDPP Provenance for Drupal</strong> (Drupal ^10 || ^11, PHP 8.1+) integrates cleanly with Symfony routing, configuration schema, and Drupal&rsquo;s file API &mdash; ideal for government portals, universities, and enterprise editorial teams.</p>
+          <div class="actions">
+            <a class="button primary" href="./downloads/sdpp-drupal-0.1.0.tar.gz" download>Download Drupal Module (.tar.gz, 123 KB)</a>
+            <a class="button" href="https://github.com/jlavista/SDPP/tree/main/integrations/drupal">View source on GitHub</a>
+          </div>
+          <ol class="plan-list">
+            <li>Extract <code>sdpp-drupal-0.1.0.tar.gz</code> into <code>web/modules/custom/sdpp</code> (so <code>sdpp.info.yml</code> sits inside it) and enable it via <strong>Extend</strong> or <code>drush en sdpp</code>.</li>
+            <li>Open <strong>Configuration &rarr; Web services &rarr; SDPP Provenance</strong> (<code>/admin/config/services/sdpp</code>), click <strong>Generate ML-DSA-87 Key</strong> in the browser wizard, add the DNS TXT record, save, and click <strong>Check DNS &amp; HTTPS Live</strong>.</li>
+            <li>Drupal automatically serves <code>/.well-known/sdpp/&lt;selector&gt;.{txt,pub}</code> via <code>WellKnownController</code> with exact <code>text/plain</code> and CORS headers.</li>
+            <li><em>Optional automatic upload signing:</em> configure <code>$settings['sdpp_cli_path']</code>, <code>$settings['sdpp_key_path']</code>, and <code>$settings['sdpp_key_passphrase']</code> in <code>settings.php</code> (never exported by <code>drush cex</code>) to sign new file entities via <code>hook_file_insert()</code>.</li>
+          </ol>
+        </section>
+
+        <section>
+          <h2 id="ojs" tabindex="-1">4. Open Journal Systems (OJS 3.3 / 3.4) plugin</h2>
+          <p><strong>SDPP Provenance for OJS</strong> lets academic and open-access journals automatically embed post-quantum ML-DSA signatures and RFC 3161 timestamps into published PDF galleys when an issue or article goes live, and display a reader verification link on every article page.</p>
+          <div class="actions">
+            <a class="button primary" href="./downloads/sdpp-ojs-0.1.0.tar.gz" download>Download OJS Plugin (.tar.gz, 123 KB)</a>
+            <a class="button" href="https://github.com/jlavista/SDPP/tree/main/integrations/ojs">View source on GitHub</a>
+          </div>
+          <ol class="plan-list">
+            <li>In OJS, open <strong>Website Settings &rarr; Plugins &rarr; Upload A New Plugin</strong> and upload <code>sdpp-ojs-0.1.0.tar.gz</code>.</li>
+            <li>Enable <strong>SDPP Provenance</strong> under <strong>Generic Plugins</strong>, open <strong>Settings</strong>, generate your journal&rsquo;s ML-DSA-87 key locally in the browser, add the DNS TXT record, and click <strong>Save</strong>.</li>
+            <li>To sign published PDF galleys automatically on <code>Publication::publish</code>, install the standalone <a href="./downloads.html#cli"><code>sdpp</code> CLI</a> and add a <code>[sdpp]</code> section (<code>cli_path</code>, <code>key_path</code>, <code>key_passphrase</code>) to <code>config.inc.php</code> outside the webroot.</li>
+          </ol>
+        </section>
+
+        <section>
+          <h2 id="security" tabindex="-1">Security model &amp; checksums</h2>
+          <ul>
+            <li><strong>Zero private keys in CMS databases:</strong> Browser setup wizards generate encrypted PKCS#8 ML-DSA keys locally via WebCrypto and download the <code>.pem</code> file straight to your computer. Only the public <code>.txt</code> fingerprint and <code>.pub</code> public key are stored by the CMS or Cloudflare Worker.</li>
+            <li><strong>Server-side CLI signing stays out of the database and webroot:</strong> Optional unattended signing reads key paths and passphrases solely from server configuration files (<code>wp-config.php</code>, Drupal <code>settings.php</code>, OJS <code>config.inc.php</code>) or environment variables and invokes <code>sdpp</code> with explicit argument arrays (never shell string interpolation).</li>
+            <li><strong>Strict protocol validation:</strong> Every integration enforces <code>draft-lavista-sdpp-00</code> selector and key-record ABNF rules and serves <code>/.well-known/sdpp/</code> with <code>Content-Type: text/plain; charset=utf-8</code>, <code>Access-Control-Allow-Origin: *</code>, and <code>X-Content-Type-Options: nosniff</code>.</li>
+          </ul>
+          <p>Verify downloads with <a href="./downloads/sdpp-integrations-0.1.0-SHA256SUMS.txt" download>sdpp-integrations-0.1.0-SHA256SUMS.txt</a>. Once live, test any domain with the <a href="./check-domain.html">Domain Setup Checker</a> or verify signed files on the <a href="./verify-file.html">browser verifier</a>.</p>
+        </section>
+      </article>
+    </div>
+  </main>
+  <footer class="wrap footer">
+    <p class="footer-note">SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-00), not an IETF standard. Reference code is BSD-3-Clause.</p>
+    <nav class="footer-nav" aria-label="Footer">
+      <div class="footer-group">
+        <span class="footer-heading">Learn</span>
+        <a href="./">Home</a>
+        <a href="./basics.html">How it works</a>
+        <a href="./demo.html">Guided demo</a>
+        <a href="./principles.html">Principles</a>
+        <a href="./history.html">History</a>
+        <a href="./faq.html">FAQ</a>
+      </div>
+      <div class="footer-group">
+        <span class="footer-heading">Tools</span>
+        <a href="./setup.html">Setup wizard</a>
+        <a href="./integrations.html">Platform plugins</a>
+        <a href="./downloads.html">Downloads</a>
+        <a href="./verify-file.html">Verify a file</a>
+        <a href="./sign-file.html">Sign a file</a>
+        <a href="./sign.html">Key &amp; DNS setup</a>
+        <a href="./check-domain.html">Check domain</a>
+        <a href="./rotate.html">Key rotation</a>
+        <a href="./cli.html">Command-line tool</a>
+        <a href="./desktop.html">Desktop app</a>
+        <a href="./users.html">Reader guide</a>
+      </div>
+      <div class="footer-group">
+        <span class="footer-heading">Reference</span>
+        <a href="./publishers.html">Publishers</a>
+        <a href="./developers.html">Developers</a>
+        <a href="./specifications.html">Specifications</a>
+        <a href="./verify-file.html#guide">Result guide</a>
+        <a href="./notices/dependencies.md">Library notices</a>
+      </div>
+    </nav>
+  </footer>
+</body>
+</html>
