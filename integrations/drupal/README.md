@@ -1,13 +1,13 @@
-# SDPP Provenance Module for Drupal 10 / 11 (v0.1.0)
+# SDPP Provenance Module for Drupal 10 / 11 (v0.2.0)
 
 Publish post-quantum SDPP domain keys directly from Drupal at `/.well-known/sdpp/<selector>.{txt,pub}` (with exact `text/plain` and CORS headers) and automatically sign uploaded PDFs, images, and documents with ML-DSA.
 
 ## Installation
 
-1. Download `sdpp-drupal-0.1.0.tar.gz` from [sdpp.net/integrations.html](https://sdpp.net/integrations.html).
+1. Download `sdpp-drupal-0.2.0.tar.gz` from [sdpp.net/integrations.html](https://sdpp.net/integrations.html).
 2. Extract it into your site's `modules/contrib/sdpp` (or `modules/custom/sdpp`) folder:
    ```bash
-   tar -xzf sdpp-drupal-0.1.0.tar.gz -C web/modules/contrib/
+   tar -xzf sdpp-drupal-0.2.0.tar.gz -C web/modules/contrib/
    ```
 3. Enable the module via Drupal Admin (**Extend → SDPP Provenance**) or Drush:
    ```bash

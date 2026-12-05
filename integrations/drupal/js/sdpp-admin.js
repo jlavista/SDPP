@@ -30,15 +30,35 @@
 
   Drupal.behaviors.sdppAdminWizard = {
     attach(context) {
+      async function refreshDnsHint() {
+        const domain = (document.getElementById('sdpp-field-domain')?.value || '').trim();
+        const selector = (document.getElementById('sdpp-field-selector')?.value || '').trim();
+        const ownerEl = document.getElementById('sdpp-dns-owner');
+        const hintEl = document.getElementById('sdpp-dns-hint');
+        if (!domain || !selector) return;
+        try {
+          const sdpp = await loadSdpp();
+          const host = sdpp.suggestedDnsHost(domain, selector);
+          if (ownerEl) ownerEl.textContent = host.shortHost;
+          if (hintEl) hintEl.textContent = `${host.hint} (Full DNS name: ${host.fullHost})`;
+        } catch {
+          if (ownerEl) ownerEl.textContent = `${selector}._sdpp.${domain}`;
+        }
+      }
+
       const genBtn = context.querySelector('#sdpp-wiz-generate');
       if (genBtn && !genBtn.dataset.sdppBound) {
         genBtn.dataset.sdppBound = '1';
         genBtn.addEventListener('click', async () => {
           const status = document.getElementById('sdpp-wiz-status');
-          const domain = (document.getElementById('sdpp-field-domain')?.value || '').trim();
-          const selector = (document.getElementById('sdpp-field-selector')?.value || '').trim();
-          const pass1 = document.getElementById('sdpp-wiz-pass1')?.value || '';
-          const pass2 = document.getElementById('sdpp-wiz-pass2')?.value || '';
+          const domainEl = document.getElementById('sdpp-field-domain');
+          const selectorEl = document.getElementById('sdpp-field-selector');
+          const pass1El = document.getElementById('sdpp-wiz-pass1');
+          const pass2El = document.getElementById('sdpp-wiz-pass2');
+          const domain = (domainEl?.value || '').trim();
+          let selector = (selectorEl?.value || '').trim();
+          const pass1 = pass1El?.value || '';
+          const pass2 = pass2El?.value || '';
 
           if (!domain || !selector) {
             setStatus(status, 'error', 'Enter your domain and key selector below first.');
@@ -55,18 +75,28 @@
           try {
             setStatus(status, 'info', 'Generating ML-DSA-87 key locally in your browser...');
             const sdpp = await loadSdpp();
+            const existing = Array.isArray(drupalSettings.sdpp?.existingSelectors)
+              ? drupalSettings.sdpp.existingSelectors
+              : [];
+            if (existing.includes(selector)) {
+              const next = sdpp.suggestNextSelector(existing, selector);
+              selector = next;
+              if (selectorEl) selectorEl.value = next;
+            }
             const bundle = await sdpp.createKeyBundle(domain, selector, pass1, 'mldsa87');
             downloadPem(`${bundle.selector}.pem`, bundle.pem);
+            // Clear passphrase fields immediately so they are never sent in Drupal's form POST.
+            if (pass1El) pass1El.value = '';
+            if (pass2El) pass2El.value = '';
             const txtEl = document.getElementById('sdpp-field-txt');
             const pubEl = document.getElementById('sdpp-field-pub');
-            const ownerEl = document.getElementById('sdpp-dns-owner');
             if (txtEl) txtEl.value = bundle.txt;
             if (pubEl) pubEl.value = bundle.pub;
-            if (ownerEl) ownerEl.textContent = bundle.ownerName;
+            await refreshDnsHint();
             setStatus(
               status,
               'ok',
-              `Key created! Keep ${bundle.selector}.pem offline, click "Save configuration" below to publish /.well-known/sdpp/${bundle.selector}.txt, and add the DNS TXT record.`,
+              `Key created for selector "${bundle.selector}"! Keep ${bundle.selector}.pem offline, click "Save configuration" below to publish /.well-known/sdpp/${bundle.selector}.txt, and add the DNS TXT record.`,
             );
           } catch (err) {
             setStatus(status, 'error', err?.message || String(err));
@@ -77,6 +107,7 @@
       const checkBtn = context.querySelector('#sdpp-wiz-check');
       if (checkBtn && !checkBtn.dataset.sdppBound) {
         checkBtn.dataset.sdppBound = '1';
+        refreshDnsHint();
         checkBtn.addEventListener('click', async () => {
           const status = document.getElementById('sdpp-check-status');
           const domain = (document.getElementById('sdpp-field-domain')?.value || '').trim();

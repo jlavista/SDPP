@@ -11,6 +11,12 @@ No private keys are ever uploaded to Cloudflare. Keep your `.pem` private key of
 
 ---
 
+## Prerequisite: Proxied (Orange-Cloud) Hostname
+
+Cloudflare Worker Routes only run on **proxied (orange-cloud)** hostnames. If your domain is currently DNS-only (grey cloud) — or if your host requires grey-cloud DNS records — Worker Routes will not intercept `/.well-known/sdpp/`. In that case, enable orange-cloud proxying on Cloudflare or publish `/.well-known/sdpp/` directly on your origin using the [SDPP Setup Wizard](https://sdpp.net/setup.html).
+
+---
+
 ## Option A — Copy-Paste in Cloudflare Dashboard (No Terminal Needed)
 
 1. Generate your key in the [SDPP Setup Wizard](https://sdpp.net/setup.html) (or [Integrations Worker Builder](https://sdpp.net/integrations.html#cloudflare)).
@@ -28,6 +34,7 @@ No private keys are ever uploaded to Cloudflare. Keep your `.pem` private key of
 Requires Node.js 24+ (zero npm installs needed):
 
 1. Create a scoped Cloudflare API token (**My Profile → API Tokens → Create Custom Token**) with only:
+   - **Zone → Zone → Read** (your domain)
    - **Zone → DNS → Edit** (your domain)
    - **Zone → Workers Routes → Edit** (your domain)
    - **Account → Workers Scripts → Edit**
@@ -41,6 +48,8 @@ node setup-cloudflare.mjs \
   --txt ./press1.txt \
   --pub ./press1.pub
 ```
+
+Each domain gets its own Worker name (`sdpp-<domain>`) so multiple domains on one Cloudflare account never collide, and running the command again with a new selector (for example `press2`) automatically **merges** the new key alongside your existing selectors rather than overwriting them.
 
 Add `--dry-run` first if you want to preview the DNS record and Worker payload before touching Cloudflare.
 

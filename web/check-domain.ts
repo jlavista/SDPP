@@ -1,15 +1,14 @@
 import {
-  algorithmLabel, algorithmSpec, FormatError, fingerprint, from64, httpsKeyUrl, httpsLineMatches, octets, owner,
-  publicKeyUrl, revocationLine, type KeyRecord,
+  algorithmLabel, algorithmSpec, FormatError, httpsKeyUrl, httpsLineMatches, octets, owner,
+  publicKeyUrl, revocationLine,
 } from './core';
+import { checkPublicKeyFile, pubFinding, verdict, type Finding } from './domain-helpers';
 import { el, element } from './dom';
 import { classifyDnsRecord, diagnoseDns, endpoints, type ClassifiedDns } from './doh';
 import { inspectPublicKeyFile, inspectPublisherHttps, type HttpsCheck } from './network';
 import { action, provider } from './verifier-ui';
 
-type Kind = 'verified' | 'invalid' | 'other' | 'warn';
-interface Finding { kind: Kind; summary: string; extras?: HTMLElement[] }
-interface Verdict { badge: string; kind: Kind; summary: string }
+export { checkPublicKeyFile, pubFinding, verdict };
 
 const code = (text: string) => element('code', text);
 const quoted = (bytes: Uint8Array) => JSON.stringify(octets(bytes));
@@ -33,35 +32,6 @@ function lineDetails(summary: string, lines: [string, string][]) {
     details.append(p);
   }
   return details;
-}
-
-/** Checks the body of the optional `.pub` file against the key record's `ph`. */
-export function checkPublicKeyFile(body: Uint8Array, key: KeyRecord): Finding {
-  let text = octets(body);
-  if (text.endsWith('\n')) text = text.slice(0, -1);
-  let publicKey: Uint8Array;
-  try {
-    publicKey = from64(text);
-  } catch {
-    return {
-      kind: 'warn',
-      summary: 'Optional .pub key file must contain only the canonical padded Base64 public key, optionally followed by one LF. Verifiers never use .pub.',
-    };
-  }
-  const spec = algorithmSpec(key.algorithm);
-  if (spec && publicKey.length !== spec.publicKeyLength) {
-    return {
-      kind: 'warn',
-      summary: `Optional .pub key file has ${publicKey.length} octets; ${spec.label} public keys have ${spec.publicKeyLength}. Verifiers never use .pub.`,
-    };
-  }
-  if (fingerprint(publicKey) !== key.fingerprint) {
-    return {
-      kind: 'warn',
-      summary: 'Optional .pub key file does not match ph in the DNS record (its SHA-512 differs): it is a different key. Verifiers never use .pub.',
-    };
-  }
-  return { kind: 'verified', summary: `Present; its SHA-512 equals ph (${spec?.label ?? key.algorithm} public key).` };
 }
 
 function dnsFinding(dns: ClassifiedDns, ownerName: string): Finding {
@@ -103,51 +73,6 @@ function httpsFinding(dns: ClassifiedDns, https: HttpsCheck | undefined): Findin
     summary: `${https.reason} But the body is not the DNS line byte for byte (optionally followed by one LF or CRLF, at most 256 octets).`,
     extras,
   };
-}
-
-export function pubFinding(dns: ClassifiedDns, pub: HttpsCheck | undefined): Finding {
-  if (!dns.key || dns.key.revoked || !pub) return { kind: 'other', summary: 'Not checked: there is no active key record.' };
-  if (!pub.ok || !pub.body) {
-    return {
-      kind: 'warn',
-      summary: `Optional .pub key file not available: ${pub.reason} Verifiers never use .pub; publishing the Base64 public key here only helps tools that audit your setup.`,
-    };
-  }
-  return checkPublicKeyFile(pub.body, dns.key);
-}
-
-export function verdict(dns: ClassifiedDns, https: HttpsCheck | undefined, pub: Finding, domain: string, selector: string, ownerName: string): Verdict {
-  const { diag, key, dnsError } = dns;
-  const httpsUrl = httpsKeyUrl(domain, selector);
-  const notReady = (summary: string): Verdict => ({ badge: 'Not ready', kind: 'invalid', summary });
-  if (diag.state === 'indeterminate') {
-    return notReady(`The DNSSEC state of ${ownerName} could not be established. Verifiers stop here and report Unable to verify, without contacting your server (not even for a revocation). Fix DNSSEC validation first.`);
-  }
-  if (!key) return notReady(diag.rcode === 'NXDOMAIN' ? `No DNS TXT record exists at ${ownerName}.` : `${dnsError ?? 'No SDPP key record'} at ${ownerName}.`);
-  const httpsMatches = !!https?.ok && !!https.body && httpsLineMatches(https.body, key.line);
-  if (key.revoked) {
-    if (diag.state === 'secure') {
-      return { badge: 'Revoked (DNSSEC)', kind: 'invalid', summary: `Selector "${selector}" is revoked, authenticated by DNSSEC. Every signature under it is reported as Revoked.` };
-    }
-    if (httpsMatches) {
-      return { badge: 'Revoked (DNS + HTTPS)', kind: 'invalid', summary: `Selector "${selector}" is revoked and the revocation is confirmed on both channels. Every signature under it is reported as Revoked.` };
-    }
-    return {
-      badge: 'Revocation not confirmed', kind: 'warn',
-      summary: `DNS revokes selector "${selector}", but ${domain} has no DNSSEC and ${httpsUrl} does not serve the same revocation line. Verifiers report Unable to verify (revocation not confirmed) until both channels agree.`,
-    };
-  }
-  if (!algorithmSpec(key.algorithm)) return notReady(`The key record names an unregistered algorithm (a=${key.algorithm}).`);
-  const pubWarning = pub.kind === 'warn' && !pub.summary.startsWith('Optional .pub key file not available:')
-    ? ` Warning: ${pub.summary}`
-    : '';
-  if (diag.state === 'secure') {
-    return { badge: 'Ready (DNSSEC)', kind: 'verified', summary: `${domain} (selector "${selector}") is ready: files signed with this ${algorithmLabel(key.algorithm)} key verify as Verified (DNSSEC). No HTTPS file is required.${pubWarning}` };
-  }
-  if (httpsMatches) {
-    return { badge: 'Ready (DNS + HTTPS)', kind: 'verified', summary: `${domain} (selector "${selector}") is ready: files signed with this ${algorithmLabel(key.algorithm)} key verify as Verified (DNS + HTTPS). The HTTPS line matches the DNS record byte for byte.${pubWarning}` };
-  }
-  return notReady(`${domain} has no DNSSEC, so the same line must also be served at ${httpsUrl}. ${https?.ok ? 'The served line differs from the DNS record.' : https?.reason ?? ''}`.trim());
 }
 
 function render(target: HTMLElement, domain: string, selector: string, ownerName: string, resolverUrl: string,

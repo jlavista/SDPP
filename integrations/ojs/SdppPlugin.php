@@ -98,6 +98,58 @@ class SdppPlugin extends SdppBaseGenericPlugin {
     }
 
     /**
+     * Resolves the OJS context ID that owns the requested /.well-known/sdpp/<selector> record.
+     * Supports both journal-scoped requests and root-level /.well-known/sdpp/ requests on
+     * multi-journal hosts by matching configured journal domain against HTTP_HOST.
+     */
+    private function resolveWellKnownContextId(?object $context, string $selector): int {
+        if ($context && method_exists($context, 'getId')) {
+            return (int) $context->getId();
+        }
+        $siteSelectors = $this->getSetting(0, 'selectors');
+        if (is_array($siteSelectors) && isset($siteSelectors[$selector])) {
+            return 0;
+        }
+
+        $host = isset($_SERVER['HTTP_HOST'])
+            ? SdppValidator::normalizeDomain(preg_replace('/:\d+$/', '', (string) $_SERVER['HTTP_HOST']) ?? '')
+            : '';
+
+        $contextIds = [];
+        if (class_exists('APP\core\Services')) {
+            try {
+                $contextIds = \APP\core\Services::get('context')->getIds(['isEnabled' => true]);
+            } catch (\Throwable $e) {
+                $contextIds = [];
+            }
+        } elseif (class_exists('Application') && method_exists('Application', 'getContextDAO')) {
+            $dao = \Application::getContextDAO();
+            $iter = $dao->getAll(true);
+            while ($ctx = $iter->next()) {
+                $contextIds[] = (int) $ctx->getId();
+            }
+        }
+
+        $fallbackMatch = null;
+        foreach ($contextIds as $cid) {
+            $cidInt = (int) $cid;
+            $selectors = $this->getSetting($cidInt, 'selectors');
+            if (!is_array($selectors) || !isset($selectors[$selector])) {
+                continue;
+            }
+            $configuredDomain = SdppValidator::normalizeDomain((string) $this->getSetting($cidInt, 'domain'));
+            if ($host !== '' && $configuredDomain === $host) {
+                return $cidInt;
+            }
+            if ($fallbackMatch === null) {
+                $fallbackMatch = $cidInt;
+            }
+        }
+
+        return $fallbackMatch ?? 0;
+    }
+
+    /**
      * Intercepts /.well-known/sdpp/<selector>.{txt,pub} requests routed into OJS.
      */
     public function handleWellKnownRequest(string $hookName, array $args): bool {
@@ -114,7 +166,7 @@ class SdppPlugin extends SdppBaseGenericPlugin {
 
         $app = class_exists('APP\core\Application') ? \APP\core\Application::get() : \Application::get();
         $context = $app->getRequest()->getContext();
-        $contextId = $context ? (int) $context->getId() : 0;
+        $contextId = $this->resolveWellKnownContextId($context, $m[1]);
         SdppWellKnownHandler::serve($this, $contextId, $m[1], $m[2]);
         return true;
     }
@@ -143,6 +195,7 @@ class SdppPlugin extends SdppBaseGenericPlugin {
             : (string) \Config::getVar('files', 'files_dir');
 
         $galleys = $newPublication->getData('galleys') ?? [];
+        $signedCount = 0;
         foreach ($galleys as $galley) {
             if (!method_exists($galley, 'isPdfGalley') || !$galley->isPdfGalley()) {
                 continue;
@@ -157,15 +210,33 @@ class SdppPlugin extends SdppBaseGenericPlugin {
             }
             $fullPath = rtrim($filesDir, '/\\') . DIRECTORY_SEPARATOR . ltrim($relPath, '/\\');
             $res = SdppSigner::signPdfInPlace($fullPath, $domain, $selector, $timestamp, $cliPath);
-            if (!$res['ok']) {
+            if ($res['ok']) {
+                $signedCount++;
+            } else {
                 error_log('[SDPP OJS] Failed signing galley ' . basename($fullPath) . ': ' . $res['message']);
+            }
+        }
+
+        if ($signedCount > 0 && method_exists($newPublication, 'getId')) {
+            $pubId = (string) $newPublication->getId();
+            if ($pubId !== '' && $pubId !== '0') {
+                $signedMap = $this->getSetting($contextId, 'signedPublications');
+                if (!is_array($signedMap)) {
+                    $signedMap = [];
+                }
+                $signedMap[$pubId] = [
+                    'selector' => $selector,
+                    'signedAt' => gmdate('c'),
+                ];
+                $this->updateSetting($contextId, 'signedPublications', $signedMap, 'object');
             }
         }
         return false;
     }
 
     /**
-     * Renders a subtle SDPP provenance verification notice on published article pages.
+     * Renders a subtle SDPP provenance verification notice ONLY for publications
+     * whose PDF galley was actually signed by SDPP.
      */
     public function renderArticleBadge(string $hookName, array $args): bool {
         $templateMgr = $args[1] ?? null;
@@ -180,10 +251,30 @@ class SdppPlugin extends SdppBaseGenericPlugin {
             return false;
         }
         $domain = (string) $this->getSetting($contextId, 'domain');
-        $selector = (string) $this->getSetting($contextId, 'activeSelector');
-        if ($domain === '' || $selector === '') {
+        if ($domain === '') {
             return false;
         }
+
+        $publication = $templateMgr->getTemplateVars('publication');
+        if (!$publication) {
+            $article = $templateMgr->getTemplateVars('article');
+            if ($article && method_exists($article, 'getCurrentPublication')) {
+                $publication = $article->getCurrentPublication();
+            }
+        }
+        $pubId = ($publication && method_exists($publication, 'getId')) ? (string) $publication->getId() : '';
+        $signedMap = $this->getSetting($contextId, 'signedPublications');
+        if ($pubId === '' || !is_array($signedMap) || !isset($signedMap[$pubId])) {
+            return false;
+        }
+        $entry = $signedMap[$pubId];
+        $selector = is_array($entry) && !empty($entry['selector'])
+            ? (string) $entry['selector']
+            : (string) $this->getSetting($contextId, 'activeSelector');
+        if ($selector === '') {
+            return false;
+        }
+
         $templateMgr->assign([
             'sdppDomain'   => $domain,
             'sdppSelector' => $selector,

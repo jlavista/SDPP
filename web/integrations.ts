@@ -2,6 +2,7 @@ import workerTemplate from '../integrations/cloudflare/src/worker.js?raw';
 import {
   base64, DEFAULT_ALGORITHM, FormatError, keyRecordLine, owner, utf8, type Algorithm,
 } from './core';
+import { suggestedDnsHost } from './domain-helpers';
 import { wireCopyButton } from './clipboard';
 import { download, el, element } from './dom';
 import { exportPrivateKey, generateKey, publicKeyOf } from './keyfile';
@@ -9,25 +10,6 @@ import { exportPrivateKey, generateKey, publicKeyOf } from './keyfile';
 const SELECTOR_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const TXT_RE = /^v=SDPP1; a=(?:mldsa87|mldsa65); ph=(?:|[A-Za-z0-9+/]{86}==)$/;
 const PUB_RE = /^[A-Za-z0-9+/]+={0,2}$/;
-
-function suggestedDnsHost(domain: string, selector: string): { shortHost: string; fullHost: string; hint: string } {
-  const fullHost = owner(domain, selector);
-  const parts = domain.split('.');
-  if (parts.length <= 2) {
-    return {
-      shortHost: `${selector}._sdpp`,
-      fullHost,
-      hint: `Most DNS providers (GoDaddy, Cloudflare, Namecheap) add .${domain} automatically.`,
-    };
-  }
-  const sub = parts.slice(0, -2).join('.');
-  const root = parts.slice(-2).join('.');
-  return {
-    shortHost: `${selector}._sdpp.${sub}`,
-    fullHost,
-    hint: `Use ${selector}._sdpp.${sub} if your DNS zone is ${root}, or ${selector}._sdpp if your zone is ${domain}.`,
-  };
-}
 
 const form = el<HTMLFormElement>('cf-form');
 const domainInput = el<HTMLInputElement>('cf-domain');
@@ -42,6 +24,7 @@ const buildExistingBtn = el<HTMLButtonElement>('cf-build-existing');
 const statusBox = el('cf-status');
 const outputWrap = el('cf-output');
 const pemBanner = el('cf-pem-banner');
+const checkLink = el<HTMLAnchorElement>('cf-check-link');
 
 const outHost = el('cf-out-host');
 const outHostHint = el('cf-out-host-hint');
@@ -107,6 +90,7 @@ function renderOutput(domain: string, selector: string, txt: string, pub: string
   outRoute.textContent = currentRoute;
   outWorker.textContent = currentWorker;
   outCli.textContent = currentCli;
+  checkLink.href = `./check-domain.html?domain=${encodeURIComponent(domain)}&selector=${encodeURIComponent(selector)}`;
 
   download('cf-dl-worker', 'worker.js', utf8.encode(currentWorker));
 
@@ -122,7 +106,7 @@ function renderOutput(domain: string, selector: string, txt: string, pub: string
 
 function validateDomainAndSelector(): { domain: string; selector: string } {
   const domain = normalizeDomain(domainInput.value);
-  const selector = selectorInput.value.trim().toLowerCase();
+  const selector = (selectorInput.value.trim() || 'press1').toLowerCase();
   if (!domain || !domain.includes('.')) {
     throw new Error('Enter your website domain (for example, example.org).');
   }
@@ -163,6 +147,7 @@ form.addEventListener('submit', async (ev) => {
     renderOutput(domain, selector, txt, pub, pem);
     showStatus('ready', `Worker ready for ${domain} (${selector}). Download your .pem private key below and keep it offline.`);
   } catch (err) {
+    outputWrap.hidden = true;
     showStatus('bad', err instanceof Error ? err.message : String(err));
   } finally {
     generateBtn.disabled = false;
@@ -183,6 +168,7 @@ buildExistingBtn.addEventListener('click', () => {
     renderOutput(domain, selector, txt, pub);
     showStatus('ready', `Worker ready for ${domain} (${selector}) using your existing public key.`);
   } catch (err) {
+    outputWrap.hidden = true;
     showStatus('bad', err instanceof Error ? err.message : String(err));
   }
 });

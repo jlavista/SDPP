@@ -114,7 +114,8 @@ final class SdppSigner {
             '--selector', $cleanSelector,
             '--key', $key,
             '--passphrase-env', 'SDPP_KEY_PASSPHRASE',
-            '--output', $tmpOut,
+            '--out', $tmpOut,
+            '--json',
         ];
         if (!$timestamp) {
             $args[] = '--no-timestamp';
@@ -138,17 +139,28 @@ final class SdppSigner {
         fclose($pipes[2]);
         $code = proc_close($proc);
 
-        if ($code === 0 && is_file($tmpOut)) {
-            if (@rename($tmpOut, $pdfPath)) {
-                return ['ok' => true, 'mode' => 'embedded', 'message' => trim($stdout) ?: 'Signed PDF (embedded).'];
+        if ($code !== 0 || !is_file($tmpOut)) {
+            if (is_file($tmpOut)) {
+                @unlink($tmpOut);
             }
-            @unlink($tmpOut);
-            return ['ok' => false, 'message' => 'Could not replace galley PDF with signed copy.'];
+            return ['ok' => false, 'message' => trim($stderr ?: $stdout) ?: 'sdpp PDF signing failed.'];
         }
 
-        if (is_file($tmpOut)) {
+        $decoded = json_decode($stdout, true);
+        $actualMode = is_array($decoded) && isset($decoded['mode']) ? (string) $decoded['mode'] : '';
+        if ($actualMode !== 'embedded') {
+            // Never overwrite a PDF galley if sdpp fell back to writing a detached .sdpp text file.
             @unlink($tmpOut);
+            return [
+                'ok'      => false,
+                'message' => 'PDF could not carry an embedded SDPP signature (mode=' . ($actualMode ?: 'unknown') . '); original PDF was left unchanged.',
+            ];
         }
-        return ['ok' => false, 'message' => trim($stderr ?: $stdout) ?: 'sdpp PDF signing failed.'];
+
+        if (@rename($tmpOut, $pdfPath)) {
+            return ['ok' => true, 'mode' => 'embedded', 'message' => 'Signed PDF (embedded).'];
+        }
+        @unlink($tmpOut);
+        return ['ok' => false, 'message' => 'Could not replace galley PDF with signed copy.'];
     }
 }

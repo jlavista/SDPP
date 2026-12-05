@@ -50,6 +50,7 @@ final class SDPP_Admin {
 
         // Pass non-sensitive configuration and WP REST nonce to the admin wizard.
         $settings = SDPP_Validator::get_settings();
+        $selected_id = isset($_GET['attachment_id']) ? absint(wp_unslash($_GET['attachment_id'])) : 0;
         $recent_media = get_posts([
             'post_type'      => 'attachment',
             'post_status'    => 'inherit',
@@ -58,11 +59,16 @@ final class SDPP_Admin {
             'order'          => 'DESC',
         ]);
         $media_items = [];
-        foreach ($recent_media as $item) {
+        $seen_ids = [];
+        $add_item = static function (WP_Post $item) use (&$media_items, &$seen_ids): void {
+            if (isset($seen_ids[$item->ID])) {
+                return;
+            }
             $url = wp_get_attachment_url($item->ID);
             if (!is_string($url) || str_ends_with(strtolower($url), '.sdpp')) {
-                continue;
+                return;
             }
+            $seen_ids[$item->ID] = true;
             $media_items[] = [
                 'id'       => $item->ID,
                 'title'    => $item->post_title ?: basename($url),
@@ -72,21 +78,39 @@ final class SDPP_Admin {
                 'mode'     => (string) get_post_meta($item->ID, '_sdpp_mode', true),
                 'selector' => (string) get_post_meta($item->ID, '_sdpp_selector', true),
             ];
+        };
+
+        if ($selected_id > 0) {
+            $selected_post = get_post($selected_id);
+            if ($selected_post instanceof WP_Post && $selected_post->post_type === 'attachment') {
+                $add_item($selected_post);
+            }
+        }
+        foreach ($recent_media as $item) {
+            if ($item instanceof WP_Post) {
+                $add_item($item);
+            }
         }
 
+        $active_sel = (string) ($settings['active_selector'] ?? 'press1');
+        $active_txt = (string) ($settings['selectors'][$active_sel]['txt'] ?? '');
+        $configured = $active_txt !== '' && !SDPP_Validator::is_revocation_record($active_txt);
+
         wp_localize_script('sdpp-provenance-admin', 'SDPP_ADMIN', [
-            'restBase'   => esc_url_raw(rest_url('sdpp/v1')),
-            'nonce'      => wp_create_nonce('wp_rest'),
-            'browserMod' => esc_url_raw(SDPP_PROVENANCE_URL . 'assets/sdpp-browser.js'),
-            'siteUrl'    => esc_url_raw(home_url('/')),
-            'settings'   => [
+            'restBase'             => esc_url_raw(rest_url('sdpp/v1')),
+            'nonce'                => wp_create_nonce('wp_rest'),
+            'browserMod'           => esc_url_raw(SDPP_PROVENANCE_URL . 'assets/sdpp-browser.js'),
+            'siteUrl'              => esc_url_raw(home_url('/')),
+            'configured'           => $configured,
+            'selectedAttachmentId' => $selected_id,
+            'settings'             => [
                 'domain'          => $settings['domain'],
                 'active_selector' => $settings['active_selector'],
                 'selectors'       => $settings['selectors'],
                 'embed'           => (bool) $settings['embed'],
             ],
-            'media'      => $media_items,
-            'cliStatus'  => SDPP_Signer::cli_status(),
+            'media'                => $media_items,
+            'cliStatus'            => SDPP_Signer::cli_status(),
         ]);
     }
 
@@ -110,29 +134,39 @@ final class SDPP_Admin {
         }
         $settings = SDPP_Validator::get_settings();
         $cli = SDPP_Signer::cli_status();
+        $active_sel = (string) ($settings['active_selector'] ?? 'press1');
+        $active_txt = (string) ($settings['selectors'][$active_sel]['txt'] ?? '');
+        $configured = $active_txt !== '' && !SDPP_Validator::is_revocation_record($active_txt);
         ?>
         <div class="wrap sdpp-wrap">
             <h1>SDPP Provenance</h1>
-            <p class="sdpp-lede">Set up post-quantum document signing for <strong><?php echo esc_html((string) $settings['domain']); ?></strong> in four simple steps. WordPress automatically serves your <code>/.well-known/sdpp/</code> files &mdash; no FTP or server edits required.</p>
+            <p class="sdpp-lede">Set up post-quantum document signing for <strong><?php echo esc_html((string) $settings['domain']); ?></strong>. WordPress automatically serves your <code>/.well-known/sdpp/</code> files &mdash; no FTP or server edits required.</p>
             <?php settings_errors('sdpp_provenance'); ?>
 
+            <?php if ($configured) : ?>
+            <div class="notice notice-success inline" style="margin: 12px 0; padding: 10px 14px;">
+                <p style="margin:0;">
+                    <strong>Active signing identity:</strong>
+                    <code><?php echo esc_html($active_sel . '._sdpp.' . $settings['domain']); ?></code>
+                    &middot; Ready to sign files below, or jump to <a href="#step-3" data-sdpp-jump="3">Check live</a> / <a href="#step-1" data-sdpp-jump="1">Rotate key</a>.
+                </p>
+            </div>
+            <?php endif; ?>
+
             <nav class="sdpp-steps" aria-label="Setup steps">
-                <button type="button" class="sdpp-step is-active" data-step="1"><span>1</span> Create key</button>
-                <button type="button" class="sdpp-step" data-step="2"><span>2</span> Add DNS record</button>
+                <button type="button" class="sdpp-step<?php echo $configured ? '' : ' is-active'; ?>" data-step="1"><span>1</span> <?php echo $configured ? 'Rotate / add key' : 'Create key'; ?></button>
+                <button type="button" class="sdpp-step" data-step="2"><span>2</span> DNS record</button>
                 <button type="button" class="sdpp-step" data-step="3"><span>3</span> Check live</button>
-                <button type="button" class="sdpp-step" data-step="4"><span>4</span> Sign media</button>
+                <button type="button" class="sdpp-step<?php echo $configured ? ' is-active' : ''; ?>" data-step="4"><span>4</span> Sign media</button>
             </nav>
 
             <!-- Step 1 -->
-            <section class="sdpp-card" id="sdpp-step-1">
-                <h2>1. Create your domain signing key</h2>
+            <section class="sdpp-card" id="sdpp-step-1"<?php echo $configured ? ' hidden' : ''; ?>>
+                <h2>1. <?php echo $configured ? 'Create a new key (key rotation)' : 'Create your domain signing key'; ?></h2>
                 <p>Your private key is created right in your browser and downloaded to your computer. WordPress stores only the public key record needed for <code>/.well-known/sdpp/</code>.</p>
                 <div class="sdpp-grid">
                     <label>Domain
                         <input type="text" id="sdpp-domain" value="<?php echo esc_attr((string) $settings['domain']); ?>" placeholder="example.org">
-                    </label>
-                    <label>Key selector
-                        <input type="text" id="sdpp-selector" value="<?php echo esc_attr((string) $settings['active_selector']); ?>" placeholder="press1">
                     </label>
                     <label>Passphrase (locks your .pem file)
                         <input type="password" id="sdpp-pass1" minlength="8" autocomplete="new-password" placeholder="At least 8 characters">
@@ -141,6 +175,15 @@ final class SDPP_Admin {
                         <input type="password" id="sdpp-pass2" minlength="8" autocomplete="new-password" placeholder="Repeat passphrase">
                     </label>
                 </div>
+                <details class="sdpp-details" id="sdpp-selector-details"<?php echo $configured ? ' open' : ''; ?>>
+                    <summary>Key selector name (default: <code id="sdpp-selector-preview"><?php echo esc_html($active_sel); ?></code>)</summary>
+                    <div class="sdpp-details-body">
+                        <label>Key selector
+                            <input type="text" id="sdpp-selector" value="<?php echo esc_attr($active_sel); ?>" placeholder="press1">
+                        </label>
+                        <p class="description">Use a fresh selector name (for example <code>press2</code>) whenever you rotate keys so older published files stay verifiable.</p>
+                    </div>
+                </details>
                 <p class="sdpp-actions">
                     <button type="button" class="button button-primary" id="sdpp-btn-generate">Create key &amp; publish /.well-known/sdpp/</button>
                 </p>
@@ -187,11 +230,13 @@ final class SDPP_Admin {
             </section>
 
             <!-- Step 4 -->
-            <section class="sdpp-card" id="sdpp-step-4" hidden>
+            <section class="sdpp-card" id="sdpp-step-4"<?php echo $configured ? '' : ' hidden'; ?>>
                 <h2>4. Sign Media Library files</h2>
-                <h3>Option A &mdash; Sign in your browser (works on every WordPress host)</h3>
                 <p>Your <code>.pem</code> private key stays in your browser and is never uploaded to WordPress. Supported formats (PDF, PNG, JPEG, WebP, GIF, MP4, DOCX, etc.) get an embedded signature; other formats get a <code>.sdpp</code> sidecar automatically.</p>
                 <div class="sdpp-grid">
+                    <label>Filter media files
+                        <input type="search" id="sdpp-media-filter" placeholder="Search by title or filename…">
+                    </label>
                     <label>Media Library file
                         <select id="sdpp-media-select"></select>
                     </label>
@@ -207,38 +252,44 @@ final class SDPP_Admin {
                 </p>
                 <div id="sdpp-sign-status" class="sdpp-status" aria-live="polite"></div>
 
-                <hr>
-                <h3>Option B &mdash; Automatic background signing on upload (optional CLI)</h3>
-                <p class="sdpp-cli-badge <?php echo $cli['ready'] ? 'is-ok' : 'is-info'; ?>"><?php echo esc_html($cli['message']); ?></p>
-                <form method="post">
-                    <?php wp_nonce_field('sdpp_save_advanced'); ?>
-                    <table class="form-table">
-                        <tr>
-                            <th>Auto-sign new uploads</th>
-                            <td><label><input type="checkbox" name="sdpp_auto_sign" value="1" <?php checked(!empty($settings['auto_sign'])); ?>> Automatically sign every new Media Library upload with the <code>sdpp</code> CLI</label></td>
-                        </tr>
-                        <tr>
-                            <th>Embed signatures</th>
-                            <td><label><input type="checkbox" name="sdpp_embed" value="1" <?php checked(!empty($settings['embed'])); ?>> Embed inside PDF, images, video &amp; Office files (fall back to <code>.sdpp</code> sidecar for other types)</label></td>
-                        </tr>
-                        <tr>
-                            <th>Trusted timestamps</th>
-                            <td><label><input type="checkbox" name="sdpp_timestamp" value="1" <?php checked(!empty($settings['timestamp'])); ?>> Request RFC 3161 timestamp from DigiCert / Sectigo</label></td>
-                        </tr>
-                        <tr>
-                            <th><code>sdpp</code> binary path</th>
-                            <td><input type="text" class="regular-text" name="sdpp_cli_path" value="<?php echo esc_attr((string) $settings['cli_path']); ?>" placeholder="/usr/local/bin/sdpp"></td>
-                        </tr>
-                    </table>
-                    <p class="description">For security, keep your private key path and passphrase in <code>wp-config.php</code> (never in the database):<br>
-                    <code>define('SDPP_KEY_PATH', '/path/outside/webroot/press1.pem');</code><br>
-                    <code>define('SDPP_KEY_PASSPHRASE', 'your-passphrase');</code></p>
-                    <p><button type="submit" name="sdpp_save_advanced" value="1" class="button">Save automation settings</button></p>
-                </form>
+                <details class="sdpp-details" style="margin-top: 18px;"<?php echo !empty($settings['auto_sign']) ? ' open' : ''; ?>>
+                    <summary>Advanced: Automatic background signing on upload (optional server CLI)</summary>
+                    <div class="sdpp-details-body">
+                        <p class="sdpp-cli-badge <?php echo $cli['ready'] ? 'is-ok' : 'is-info'; ?>"><?php echo esc_html($cli['message']); ?></p>
+                        <form method="post">
+                            <?php wp_nonce_field('sdpp_save_advanced'); ?>
+                            <table class="form-table">
+                                <tr>
+                                    <th>Auto-sign new uploads</th>
+                                    <td><label><input type="checkbox" name="sdpp_auto_sign" value="1" <?php checked(!empty($settings['auto_sign'])); ?>> Automatically sign every new Media Library upload with the <code>sdpp</code> CLI</label></td>
+                                </tr>
+                                <tr>
+                                    <th>Embed signatures</th>
+                                    <td><label><input type="checkbox" name="sdpp_embed" value="1" <?php checked(!empty($settings['embed'])); ?>> Embed inside PDF, images, video &amp; Office files (fall back to <code>.sdpp</code> sidecar for other types)</label></td>
+                                </tr>
+                                <tr>
+                                    <th>Trusted timestamps</th>
+                                    <td><label><input type="checkbox" name="sdpp_timestamp" value="1" <?php checked(!empty($settings['timestamp'])); ?>> Request RFC 3161 timestamp from DigiCert / Sectigo</label></td>
+                                </tr>
+                                <tr>
+                                    <th><code>sdpp</code> binary path</th>
+                                    <td><input type="text" class="regular-text" name="sdpp_cli_path" value="<?php echo esc_attr((string) $settings['cli_path']); ?>" placeholder="/usr/local/bin/sdpp"></td>
+                                </tr>
+                            </table>
+                            <p class="description">For security, keep your private key path and passphrase in <code>wp-config.php</code> (never in the database):<br>
+                            <code>define('SDPP_KEY_PATH', '/path/outside/webroot/press1.pem');</code><br>
+                            <code>define('SDPP_KEY_PASSPHRASE', 'your-passphrase');</code></p>
+                            <p><button type="submit" name="sdpp_save_advanced" value="1" class="button">Save automation settings</button></p>
+                        </form>
+                    </div>
+                </details>
 
-                <hr>
-                <h3>Shortcodes for posts &amp; pages</h3>
-                <p>Add <code>[sdpp_download id="123"]</code> or <code>[sdpp_badge id="123"]</code> to show a reader-friendly download and verification link.</p>
+                <details class="sdpp-details">
+                    <summary>Shortcodes for posts &amp; pages</summary>
+                    <div class="sdpp-details-body">
+                        <p style="margin:0;">Add <code>[sdpp_download id="123"]</code> or <code>[sdpp_badge id="123"]</code> to show a reader-friendly download and verification link.</p>
+                    </div>
+                </details>
             </section>
 
             <?php if (!empty($settings['selectors']) && is_array($settings['selectors'])) : ?>
@@ -289,7 +340,11 @@ final class SDPP_Admin {
                 echo ' <a href="' . esc_url($sidecar) . '">.sdpp</a>';
             }
         } else {
-            echo '<a href="' . esc_url(admin_url('options-general.php?page=sdpp-provenance#step-4')) . '">Sign&hellip;</a>';
+            $sign_url = add_query_arg(
+                ['page' => 'sdpp-provenance', 'attachment_id' => $post_id],
+                admin_url('options-general.php')
+            ) . '#step-4';
+            echo '<a href="' . esc_url($sign_url) . '">Sign&hellip;</a>';
         }
     }
 

@@ -154,14 +154,12 @@ final class SDPP_Signer {
             $key,
             '--passphrase-env',
             'SDPP_KEY_PASSPHRASE',
+            '--out',
+            $tmp_out,
+            '--json',
         ];
         if ($want_embed) {
             $args[] = '--embed';
-            $args[] = '--output';
-            $args[] = $tmp_out;
-        } else {
-            $args[] = '--output';
-            $args[] = $sidecar;
         }
         if (!$want_ts) {
             $args[] = '--no-timestamp';
@@ -186,58 +184,38 @@ final class SDPP_Signer {
         fclose($pipes[2]);
         $code = proc_close($proc);
 
-        if ($code === 0 && $want_embed && is_file($tmp_out)) {
+        if ($code !== 0 || !is_file($tmp_out)) {
+            if (is_file($tmp_out)) {
+                @unlink($tmp_out);
+            }
+            return ['ok' => false, 'message' => trim($stderr ?: $stdout) ?: 'sdpp signing failed.'];
+        }
+
+        $decoded = json_decode($stdout, true);
+        $actual_mode = is_array($decoded) && isset($decoded['mode']) ? (string) $decoded['mode'] : '';
+        if (!in_array($actual_mode, ['embedded', 'detached'], true)) {
+            @unlink($tmp_out);
+            return ['ok' => false, 'message' => 'Unexpected sdpp CLI JSON response; refusing to overwrite attachment.'];
+        }
+
+        if ($actual_mode === 'embedded') {
             if (!@rename($tmp_out, $file)) {
                 @unlink($tmp_out);
                 return ['ok' => false, 'message' => 'Signed file could not replace the attachment on disk.'];
             }
             self::record_meta($attachment_id, $domain, $selector, 'embedded', '');
-            return ['ok' => true, 'mode' => 'embedded', 'message' => trim($stdout) ?: 'Signed (embedded).'];
+            return ['ok' => true, 'mode' => 'embedded', 'message' => 'Signed (embedded).'];
         }
 
-        if (is_file($tmp_out)) {
+        // Detached signature (either requested or automatic fallback for an unsupported format):
+        // move into <file>.sdpp without ever modifying the original attachment.
+        if (!@rename($tmp_out, $sidecar)) {
             @unlink($tmp_out);
+            return ['ok' => false, 'message' => 'Could not write .sdpp sidecar file on disk.'];
         }
-
-        // If embedding wasn't supported for this format, fall back cleanly to a .sdpp detached sidecar.
-        if ($want_embed) {
-            $fallback_args = [
-                $cli, 'sign', $file,
-                '--domain', $domain,
-                '--selector', $selector,
-                '--key', $key,
-                '--passphrase-env', 'SDPP_KEY_PASSPHRASE',
-                '--output', $sidecar,
-            ];
-            if (!$want_ts) {
-                $fallback_args[] = '--no-timestamp';
-            }
-            $proc2 = @proc_open($fallback_args, $descriptors, $pipes2, dirname($file), $env);
-            if (is_resource($proc2)) {
-                fclose($pipes2[0]);
-                $stdout2 = (string) stream_get_contents($pipes2[1]);
-                $stderr2 = (string) stream_get_contents($pipes2[2]);
-                fclose($pipes2[1]);
-                fclose($pipes2[2]);
-                $code2 = proc_close($proc2);
-                if ($code2 === 0 && is_file($sidecar)) {
-                    $sidecar_url = self::sidecar_url_for_attachment($attachment_id);
-                    self::record_meta($attachment_id, $domain, $selector, 'detached', $sidecar_url);
-                    return ['ok' => true, 'mode' => 'detached', 'sidecar_url' => $sidecar_url,
-                        'message' => trim($stdout2) ?: 'Signed (.sdpp sidecar).'];
-                }
-                return ['ok' => false, 'message' => trim($stderr2 ?: $stderr) ?: 'sdpp signing failed.'];
-            }
-        }
-
-        if ($code === 0 && is_file($sidecar)) {
-            $sidecar_url = self::sidecar_url_for_attachment($attachment_id);
-            self::record_meta($attachment_id, $domain, $selector, 'detached', $sidecar_url);
-            return ['ok' => true, 'mode' => 'detached', 'sidecar_url' => $sidecar_url,
-                'message' => trim($stdout) ?: 'Signed (.sdpp sidecar).'];
-        }
-
-        return ['ok' => false, 'message' => trim($stderr ?: $stdout) ?: 'sdpp signing failed.'];
+        $sidecar_url = self::sidecar_url_for_attachment($attachment_id);
+        self::record_meta($attachment_id, $domain, $selector, 'detached', $sidecar_url);
+        return ['ok' => true, 'mode' => 'detached', 'sidecar_url' => $sidecar_url, 'message' => 'Signed (.sdpp sidecar).'];
     }
 
     public static function sidecar_url_for_attachment(int $attachment_id): string {

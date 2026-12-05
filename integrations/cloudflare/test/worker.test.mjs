@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { handleSdppRequest, isValidKeyRecord, isValidPublicKey, isValidSelector, parseKeysConfig } from '../src/worker.js';
-import { buildDnsTxtPayload, upsertSdppOnCloudflare } from '../setup-cloudflare.mjs';
+import { buildDnsTxtPayload, defaultScriptName, mergeKeysMap, upsertSdppOnCloudflare } from '../setup-cloudflare.mjs';
 
 const VALID_TXT = 'v=SDPP1; a=mldsa87; ph=t9kt2pa9nphQostmw+04Ov6poXYYlvz0ze2pmSlKy50whzg7rzLG1dPmGQQz7743SLgzrMB31kVyKCidgjfB7Q==';
 const REVOKED_TXT = 'v=SDPP1; a=mldsa87; ph=';
@@ -116,15 +116,20 @@ test('parseKeysConfig ignores invalid entries and broken JSON safely', () => {
   assert.equal(parsed.good.pub, '');
 });
 
-test('setup-cloudflare builds DNS payload and orchestrates Cloudflare API calls cleanly', async () => {
+test('setup-cloudflare scopes Workers per domain, merges selectors on rotation, blocks overwrite, and warns on grey cloud', async () => {
   const payload = buildDnsTxtPayload('https://news.example.org/', 'press1', VALID_TXT);
   assert.equal(payload.name, 'press1._sdpp.news.example.org');
   assert.equal(payload.content, `"${VALID_TXT}"`);
+  assert.equal(defaultScriptName('news.example.org'), 'sdpp-news-example-org');
+  assert.notEqual(defaultScriptName('site-a.example.org'), defaultScriptName('site-b.example.org'));
 
-  const calls = [];
+  const VALID_TXT_2 = 'v=SDPP1; a=mldsa87; ph=' + 'B'.repeat(86) + '==';
+  const storedWorkers = new Map();
+  const routes = [];
+
   const mockFetch = async (url, init = {}) => {
-    calls.push({ method: init.method || 'GET', url });
     const u = String(url);
+    const method = init.method || 'GET';
     if (u.includes('/zones?name=news.example.org')) {
       return new Response(JSON.stringify({ success: true, result: [] }));
     }
@@ -134,25 +139,51 @@ test('setup-cloudflare builds DNS payload and orchestrates Cloudflare API calls 
         result: [{ id: 'zone-1', name: 'example.org', account: { id: 'acct-1' } }],
       }));
     }
+    if (u.includes('/dns_records?name=news.example.org')) {
+      return new Response(JSON.stringify({
+        success: true,
+        result: [{ id: 'a-1', type: 'A', name: 'news.example.org', proxied: false }],
+      }));
+    }
     if (u.includes('/dns_records?type=TXT')) {
       return new Response(JSON.stringify({ success: true, result: [] }));
     }
-    if (u.endsWith('/dns_records') && init.method === 'POST') {
+    if (u.endsWith('/dns_records') && method === 'POST') {
       return new Response(JSON.stringify({ success: true, result: { id: 'rec-1' } }));
     }
-    if (u.includes('/workers/scripts/sdpp-well-known') && init.method === 'PUT') {
-      return new Response(JSON.stringify({ success: true, result: { id: 'sdpp-well-known' } }));
+    const settingsMatch = u.match(/\/workers\/scripts\/([^/]+)\/settings$/);
+    if (settingsMatch && method === 'GET') {
+      const name = decodeURIComponent(settingsMatch[1]);
+      if (!storedWorkers.has(name)) {
+        return new Response(JSON.stringify({ success: false, errors: [{ message: 'Not found' }] }), { status: 404 });
+      }
+      return new Response(JSON.stringify({
+        success: true,
+        result: { bindings: [{ type: 'plain_text', name: 'SDPP_KEYS', text: storedWorkers.get(name) }] },
+      }));
     }
-    if (u.endsWith('/workers/routes') && (!init.method || init.method === 'GET')) {
-      return new Response(JSON.stringify({ success: true, result: [] }));
+    const uploadMatch = u.match(/\/workers\/scripts\/([^/]+)$/);
+    if (uploadMatch && method === 'PUT') {
+      const name = decodeURIComponent(uploadMatch[1]);
+      const metaRaw = await init.body.get('metadata').text();
+      const meta = JSON.parse(metaRaw);
+      const binding = meta.bindings.find(b => b.name === 'SDPP_KEYS');
+      storedWorkers.set(name, binding.text);
+      return new Response(JSON.stringify({ success: true, result: { id: name } }));
     }
-    if (u.endsWith('/workers/routes') && init.method === 'POST') {
-      return new Response(JSON.stringify({ success: true, result: { id: 'route-1' } }));
+    if (u.endsWith('/workers/routes') && method === 'GET') {
+      return new Response(JSON.stringify({ success: true, result: routes }));
     }
-    throw new Error(`Unexpected API call: ${init.method || 'GET'} ${u}`);
+    if (u.endsWith('/workers/routes') && method === 'POST') {
+      const body = JSON.parse(init.body);
+      routes.push({ id: `route-${routes.length + 1}`, ...body });
+      return new Response(JSON.stringify({ success: true, result: routes[routes.length - 1] }));
+    }
+    throw new Error(`Unexpected API call: ${method} ${u}`);
   };
 
-  const result = await upsertSdppOnCloudflare({
+  // First deployment: press1
+  const r1 = await upsertSdppOnCloudflare({
     token: 'test-token',
     domain: 'news.example.org',
     selector: 'press1',
@@ -161,11 +192,42 @@ test('setup-cloudflare builds DNS payload and orchestrates Cloudflare API calls 
     workerSource: 'export default { fetch() { return new Response("ok"); } };',
     fetchImpl: mockFetch,
   });
+  assert.equal(r1.scriptName, 'sdpp-news-example-org');
+  assert.deepEqual(r1.selectors, ['press1']);
+  assert.equal(r1.warnings.length, 1);
+  assert.match(r1.warnings[0], /grey cloud|DNS-only/i);
 
-  assert.equal(result.zoneId, 'zone-1');
-  assert.equal(result.dnsAction, 'created');
-  assert.equal(result.routeAction, 'created');
-  assert.equal(result.routePattern, 'news.example.org/.well-known/sdpp/*');
-  assert.equal(result.httpsTxtUrl, 'https://news.example.org/.well-known/sdpp/press1.txt');
-  assert.equal(calls.length, 7);
+  // Rotate to press2: press1 MUST be preserved in SDPP_KEYS!
+  const r2 = await upsertSdppOnCloudflare({
+    token: 'test-token',
+    domain: 'news.example.org',
+    selector: 'press2',
+    txt: VALID_TXT_2,
+    pub: VALID_PUB,
+    workerSource: 'export default { fetch() { return new Response("ok"); } };',
+    fetchImpl: mockFetch,
+  });
+  assert.deepEqual(r2.selectors.sort(), ['press1', 'press2']);
+  const workerEnv = { SDPP_KEYS: storedWorkers.get('sdpp-news-example-org') };
+  assert.equal((await handleSdppRequest(new Request('https://news.example.org/.well-known/sdpp/press1.txt'), workerEnv)).status, 200);
+  assert.equal((await handleSdppRequest(new Request('https://news.example.org/.well-known/sdpp/press2.txt'), workerEnv)).status, 200);
+
+  // Attempting to overwrite active press1 with different key material MUST fail.
+  await assert.rejects(
+    () => upsertSdppOnCloudflare({
+      token: 'test-token',
+      domain: 'news.example.org',
+      selector: 'press1',
+      txt: VALID_TXT_2,
+      workerSource: 'export default { fetch() { return new Response("ok"); } };',
+      fetchImpl: mockFetch,
+    }),
+    /already published with a different key/i,
+  );
+
+  // Revoking press1 succeeds and clears its .pub entry while keeping press2 intact.
+  const rev = mergeKeysMap(JSON.parse(storedWorkers.get('sdpp-news-example-org')), 'press1', REVOKED_TXT, VALID_PUB);
+  assert.equal(rev.press1.txt, REVOKED_TXT);
+  assert.equal(rev.press1.pub, '');
+  assert.equal(rev.press2.txt, VALID_TXT_2);
 });

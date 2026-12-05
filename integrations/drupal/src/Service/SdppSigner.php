@@ -133,15 +133,11 @@ final class SdppSigner {
       '--selector', $selector,
       '--key', $key,
       '--passphrase-env', 'SDPP_KEY_PASSPHRASE',
+      '--out', $tmpOut,
+      '--json',
     ];
     if ($wantEmbed) {
       $args[] = '--embed';
-      $args[] = '--output';
-      $args[] = $tmpOut;
-    }
-    else {
-      $args[] = '--output';
-      $args[] = $sidecar;
     }
     if (!$wantTs) {
       $args[] = '--no-timestamp';
@@ -150,53 +146,45 @@ final class SdppSigner {
     [$code, $stdout, $stderr] = $this->runCli($args, dirname($filePath));
     $logger = $this->loggerFactory->get('sdpp');
 
-    if ($code === 0 && $wantEmbed && is_file($tmpOut)) {
+    if ($code !== 0 || !is_file($tmpOut)) {
+      if (is_file($tmpOut)) {
+        @unlink($tmpOut);
+      }
+      $msg = trim($stderr ?: $stdout) ?: 'sdpp signing failed.';
+      $logger->warning('SDPP signing failed for @file: @msg', ['@file' => basename($filePath), '@msg' => $msg]);
+      return ['ok' => FALSE, 'message' => $msg];
+    }
+
+    $decoded = json_decode($stdout, TRUE);
+    $actualMode = is_array($decoded) && isset($decoded['mode']) ? (string) $decoded['mode'] : '';
+    if (!in_array($actualMode, ['embedded', 'detached'], TRUE)) {
+      @unlink($tmpOut);
+      $msg = 'Unexpected sdpp CLI JSON output; refusing to overwrite file.';
+      $logger->warning('SDPP signing failed for @file: @msg', ['@file' => basename($filePath), '@msg' => $msg]);
+      return ['ok' => FALSE, 'message' => $msg];
+    }
+
+    if ($actualMode === 'embedded') {
       if (@rename($tmpOut, $filePath)) {
         $logger->info('Signed @file (embedded) with @sel._sdpp.@dom.', [
           '@file' => basename($filePath), '@sel' => $selector, '@dom' => $domain,
         ]);
-        return ['ok' => TRUE, 'mode' => 'embedded', 'message' => trim($stdout) ?: 'Signed (embedded).'];
+        return ['ok' => TRUE, 'mode' => 'embedded', 'message' => 'Signed (embedded).'];
       }
       @unlink($tmpOut);
       return ['ok' => FALSE, 'message' => 'Could not replace file with embedded signed copy.'];
     }
 
-    if (is_file($tmpOut)) {
-      @unlink($tmpOut);
-    }
-
-    if ($wantEmbed) {
-      $fallbackArgs = [
-        $cli, 'sign', $filePath,
-        '--domain', $domain,
-        '--selector', $selector,
-        '--key', $key,
-        '--passphrase-env', 'SDPP_KEY_PASSPHRASE',
-        '--output', $sidecar,
-      ];
-      if (!$wantTs) {
-        $fallbackArgs[] = '--no-timestamp';
-      }
-      [$code2, $stdout2, $stderr2] = $this->runCli($fallbackArgs, dirname($filePath));
-      if ($code2 === 0 && is_file($sidecar)) {
-        $logger->info('Signed @file (.sdpp sidecar) with @sel._sdpp.@dom.', [
-          '@file' => basename($filePath), '@sel' => $selector, '@dom' => $domain,
-        ]);
-        return ['ok' => TRUE, 'mode' => 'detached', 'message' => trim($stdout2) ?: 'Signed (.sdpp sidecar).'];
-      }
-      $msg = trim($stderr2 ?: $stderr) ?: 'sdpp signing failed.';
-      $logger->warning('SDPP signing failed for @file: @msg', ['@file' => basename($filePath), '@msg' => $msg]);
-      return ['ok' => FALSE, 'message' => $msg];
-    }
-
-    if ($code === 0 && is_file($sidecar)) {
+    // Detached signature (requested or automatic fallback for unsupported formats):
+    // always move to <file>.sdpp without touching the original uploaded file.
+    if (@rename($tmpOut, $sidecar)) {
       $logger->info('Signed @file (.sdpp sidecar) with @sel._sdpp.@dom.', [
         '@file' => basename($filePath), '@sel' => $selector, '@dom' => $domain,
       ]);
-      return ['ok' => TRUE, 'mode' => 'detached', 'message' => trim($stdout) ?: 'Signed (.sdpp sidecar).'];
+      return ['ok' => TRUE, 'mode' => 'detached', 'message' => 'Signed (.sdpp sidecar).'];
     }
-
-    $msg = trim($stderr ?: $stdout) ?: 'sdpp signing failed.';
+    @unlink($tmpOut);
+    $msg = 'Could not write .sdpp sidecar file.';
     $logger->warning('SDPP signing failed for @file: @msg', ['@file' => basename($filePath), '@msg' => $msg]);
     return ['ok' => FALSE, 'message' => $msg];
   }

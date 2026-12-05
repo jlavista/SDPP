@@ -40,6 +40,10 @@ final class SdppValidator {
     return (bool) preg_match(self::KEY_RECORD_REGEX, trim($line));
   }
 
+  public function isRevocationRecord(string $line): bool {
+    return (bool) preg_match('/^v=SDPP1; a=(?:mldsa87|mldsa65); ph=$/', trim($line));
+  }
+
   public function isValidPublicKey(string $pub): bool {
     $trimmed = trim($pub);
     $len = strlen($trimmed);

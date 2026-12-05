@@ -59,21 +59,84 @@ final class SettingsForm extends ConfigFormBase {
     $form['#attached']['library'][] = 'sdpp/admin_wizard';
     $form['#attached']['drupalSettings']['sdpp'] = [
       'browserMod' => '/' . $this->moduleList->getPath('sdpp') . '/js/sdpp-browser.js',
+      'existingSelectors' => is_array($selectors) ? array_keys($selectors) : [],
     ];
 
     $form['wizard'] = [
       '#type' => 'details',
-      '#title' => $this->t('1. Generate a new ML-DSA-87 signing key in your browser'),
+      '#title' => empty($current['txt'])
+        ? $this->t('1. Generate a new ML-DSA-87 signing key in your browser')
+        : $this->t('1. Generate a new ML-DSA-87 key (key rotation)'),
       '#open' => empty($current['txt']),
       '#description' => $this->t('Your private key (.pem) is created locally in your browser and downloaded to your computer — it is never sent to Drupal. The public .txt and .pub fields below are filled automatically so Drupal can serve /.well-known/sdpp/.'),
     ];
     $form['wizard']['wizard_box'] = [
-      '#markup' => '<div class="sdpp-wizard-box">'
-        . '<label>Passphrase to lock your .pem file: <input type="password" id="sdpp-wiz-pass1" minlength="8" autocomplete="new-password" placeholder="At least 8 characters"></label>'
-        . '<label>Repeat passphrase: <input type="password" id="sdpp-wiz-pass2" minlength="8" autocomplete="new-password" placeholder="Repeat passphrase"></label>'
-        . '<p><button type="button" class="button button--primary" id="sdpp-wiz-generate">Create ML-DSA-87 key &amp; fill fields below</button></p>'
-        . '<div id="sdpp-wiz-status" class="sdpp-status" aria-live="polite"></div>'
-        . '</div>',
+      '#type' => 'container',
+      '#attributes' => ['class' => ['sdpp-wizard-box']],
+    ];
+    $form['wizard']['wizard_box']['wiz_pass1_wrap'] = [
+      '#type' => 'container',
+      '#attributes' => ['class' => ['form-item']],
+      'label' => [
+        '#type' => 'html_tag',
+        '#tag' => 'label',
+        '#value' => $this->t('Passphrase to lock your .pem file'),
+        '#attributes' => ['for' => 'sdpp-wiz-pass1'],
+      ],
+      'input' => [
+        '#type' => 'html_tag',
+        '#tag' => 'input',
+        '#attributes' => [
+          'type' => 'password',
+          'id' => 'sdpp-wiz-pass1',
+          'minlength' => 8,
+          'autocomplete' => 'new-password',
+          'placeholder' => 'At least 8 characters',
+          'class' => ['form-text'],
+        ],
+      ],
+    ];
+    $form['wizard']['wizard_box']['wiz_pass2_wrap'] = [
+      '#type' => 'container',
+      '#attributes' => ['class' => ['form-item']],
+      'label' => [
+        '#type' => 'html_tag',
+        '#tag' => 'label',
+        '#value' => $this->t('Repeat passphrase'),
+        '#attributes' => ['for' => 'sdpp-wiz-pass2'],
+      ],
+      'input' => [
+        '#type' => 'html_tag',
+        '#tag' => 'input',
+        '#attributes' => [
+          'type' => 'password',
+          'id' => 'sdpp-wiz-pass2',
+          'minlength' => 8,
+          'autocomplete' => 'new-password',
+          'placeholder' => 'Repeat passphrase',
+          'class' => ['form-text'],
+        ],
+      ],
+    ];
+    $form['wizard']['wizard_box']['wiz_generate'] = [
+      '#type' => 'html_tag',
+      '#tag' => 'button',
+      '#value' => $this->t('Create ML-DSA-87 key & fill fields below'),
+      '#attributes' => [
+        'type' => 'button',
+        'id' => 'sdpp-wiz-generate',
+        'class' => ['button', 'button--primary'],
+      ],
+      '#prefix' => '<p>',
+      '#suffix' => '</p>',
+    ];
+    $form['wizard']['wizard_box']['wiz_status'] = [
+      '#type' => 'container',
+      '#attributes' => [
+        'id' => 'sdpp-wiz-status',
+        'class' => ['sdpp-status'],
+        'aria-live' => 'polite',
+      ],
     ];
 
     $form['identity'] = [
@@ -93,7 +156,7 @@ final class SettingsForm extends ConfigFormBase {
       '#title' => $this->t('Active key selector'),
       '#default_value' => $selector,
       '#required' => TRUE,
-      '#description' => $this->t('Short lowercase label (e.g. press1). Drupal will serve /.well-known/sdpp/&lt;selector&gt;.txt and .pub automatically.'),
+      '#description' => $this->t('Short lowercase label (e.g. press1). Drupal will serve /.well-known/sdpp/&lt;selector&gt;.txt and .pub automatically. Use a fresh selector (e.g. press2) when rotating keys.'),
       '#attributes' => ['id' => 'sdpp-field-selector'],
     ];
     $form['identity']['key_txt'] = [
@@ -118,11 +181,41 @@ final class SettingsForm extends ConfigFormBase {
       '#open' => TRUE,
     ];
     $form['dns_check']['check_box'] = [
-      '#markup' => '<div class="sdpp-check-box">'
-        . '<p>Publish a <code>TXT</code> record named <code id="sdpp-dns-owner">' . htmlspecialchars($selector . '._sdpp.' . $domain, ENT_QUOTES) . '</code> with the exact key record above, save this form, then verify live:</p>'
-        . '<p><button type="button" class="button" id="sdpp-wiz-check">Check DNS &amp; HTTPS live now</button></p>'
-        . '<div id="sdpp-check-status" class="sdpp-status" aria-live="polite"></div>'
-        . '</div>',
+      '#type' => 'container',
+      '#attributes' => ['class' => ['sdpp-check-box']],
+    ];
+    $form['dns_check']['check_box']['dns_note'] = [
+      '#markup' => '<p>'
+        . $this->t('Publish a <code>TXT</code> record named <code id="sdpp-dns-owner">@owner</code> with the exact key record above, click <strong>Save configuration</strong>, then verify live:', [
+          '@owner' => $selector . '._sdpp.' . $domain,
+        ])
+        . '</p>',
+    ];
+    $form['dns_check']['check_box']['dns_hint'] = [
+      '#type' => 'html_tag',
+      '#tag' => 'p',
+      '#value' => '',
+      '#attributes' => ['id' => 'sdpp-dns-hint', 'class' => ['description']],
+    ];
+    $form['dns_check']['check_box']['wiz_check'] = [
+      '#type' => 'html_tag',
+      '#tag' => 'button',
+      '#value' => $this->t('Check DNS & HTTPS live now'),
+      '#attributes' => [
+        'type' => 'button',
+        'id' => 'sdpp-wiz-check',
+        'class' => ['button'],
+      ],
+      '#prefix' => '<p>',
+      '#suffix' => '</p>',
+    ];
+    $form['dns_check']['check_box']['check_status'] = [
+      '#type' => 'container',
+      '#attributes' => [
+        'id' => 'sdpp-check-status',
+        'class' => ['sdpp-status'],
+        'aria-live' => 'polite',
+      ],
     ];
 
     $form['signing'] = [
@@ -175,6 +268,22 @@ final class SettingsForm extends ConfigFormBase {
     if ($pub !== '' && !$this->validator->isValidPublicKey($pub)) {
       $form_state->setErrorByName('key_pub', $this->t('Public key must be a valid Base64 ML-DSA public key.'));
     }
+
+    if ($txt !== '' && !$this->validator->isRevocationRecord($txt)) {
+      $existingSelectors = $this->config('sdpp.settings')->get('selectors');
+      $existingTxt = (is_array($existingSelectors) && isset($existingSelectors[$selector]['txt']))
+        ? trim((string) $existingSelectors[$selector]['txt'])
+        : '';
+      if ($existingTxt !== '' && $existingTxt !== $txt) {
+        $form_state->setErrorByName(
+          'active_selector',
+          $this->t('Selector "@sel" is already published with a different key. Per SDPP rules, choose a new selector name (for example "@next") to rotate keys instead of replacing an existing selector.', [
+            '@sel' => $selector,
+            '@next' => $selector . '2',
+          ])
+        );
+      }
+    }
     parent::validateForm($form, $form_state);
   }
 
@@ -190,7 +299,8 @@ final class SettingsForm extends ConfigFormBase {
       $selectors = [];
     }
     if ($txt !== '') {
-      $selectors[$selector] = ['txt' => $txt, 'pub' => $pub];
+      $revoking = $this->validator->isRevocationRecord($txt);
+      $selectors[$selector] = ['txt' => $txt, 'pub' => $revoking ? '' : $pub];
     }
 
     $config

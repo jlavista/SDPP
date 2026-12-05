@@ -4,16 +4,28 @@
   root.dataset.sdppBound = '1';
 
   const modUrl = root.dataset.browserMod;
+  let existingSelectors = [];
+  try {
+    const parsed = JSON.parse(root.dataset.existingSelectors || '[]');
+    if (Array.isArray(parsed)) existingSelectors = parsed;
+  } catch {
+    existingSelectors = [];
+  }
+
   let modPromise = null;
   function loadMod() {
     if (!modPromise) modPromise = import(modUrl);
     return modPromise;
   }
 
-  const domainEl = document.getElementById('sdpp_domain');
-  const selectorEl = document.getElementById('sdpp_selector');
-  const txtEl = document.getElementById('sdpp_txt');
-  const pubEl = document.getElementById('sdpp_pub');
+  // OJS {fbvElement} appends a random uniqid() suffix to `id`, while keeping `name` stable.
+  const field = (name, fallbackId) =>
+    root.querySelector('[name="' + name + '"]') || document.getElementById(fallbackId);
+
+  const domainEl = field('domain', 'sdpp_domain');
+  const selectorEl = field('activeSelector', 'sdpp_selector');
+  const txtEl = field('keyTxt', 'sdpp_txt');
+  const pubEl = field('keyPub', 'sdpp_pub');
   const passEl = document.getElementById('sdpp_pass');
   const msgEl = document.getElementById('sdpp-ojs-msg');
   const dnsBox = document.getElementById('sdpp-ojs-dns');
@@ -45,8 +57,8 @@
       setMsg('Generating ML-DSA-87 key pair in your browser...', true);
       try {
         const mod = await loadMod();
-        const domain = (domainEl.value || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/\.$/, '');
-        const selector = (selectorEl.value || '').trim().toLowerCase();
+        const domain = ((domainEl && domainEl.value) || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/\.$/, '');
+        let selector = ((selectorEl && selectorEl.value) || '').trim().toLowerCase();
         const passphrase = passEl ? passEl.value : '';
         if (!domain || !domain.includes('.')) throw new Error('Enter a valid journal domain first.');
         if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(selector)) {
@@ -55,14 +67,19 @@
         if (passphrase.length < 8) {
           throw new Error('Enter a passphrase of at least 8 characters to encrypt your downloaded .pem key.');
         }
+        if (existingSelectors.includes(selector)) {
+          selector = mod.suggestNextSelector(existingSelectors, selector);
+          if (selectorEl) selectorEl.value = selector;
+        }
         const bundle = await mod.createKeyBundle(domain, selector, passphrase, 'mldsa87');
-        txtEl.value = bundle.txt;
-        pubEl.value = bundle.pub;
+        if (txtEl) txtEl.value = bundle.txt;
+        if (pubEl) pubEl.value = bundle.pub;
+        if (passEl) passEl.value = '';
         downloadFile(bundle.selector + '.pem', bundle.pem);
         if (dnsHost) dnsHost.textContent = bundle.shortHost + ' (full: ' + bundle.ownerName + ')';
         if (dnsVal) dnsVal.textContent = bundle.txt;
         if (dnsBox) dnsBox.style.display = 'block';
-        setMsg('Key pair generated! Private key downloaded locally — click Save to publish /.well-known/sdpp/.', true);
+        setMsg('Key pair generated for "' + bundle.selector + '"! Private key downloaded locally — click Save to publish /.well-known/sdpp/.', true);
       } catch (err) {
         setMsg(err && err.message ? err.message : String(err), false);
       } finally {
@@ -78,8 +95,8 @@
       setMsg('Checking DNS and HTTPS...', true);
       try {
         const mod = await loadMod();
-        const domain = (domainEl.value || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/\.$/, '');
-        const selector = (selectorEl.value || '').trim().toLowerCase();
+        const domain = ((domainEl && domainEl.value) || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/\.$/, '');
+        const selector = ((selectorEl && selectorEl.value) || '').trim().toLowerCase();
         const expectedTxt = (txtEl && txtEl.value ? txtEl.value.trim() : '') || undefined;
         const res = await mod.checkDomainLive(domain, selector, expectedTxt);
         const extra = res.warnings && res.warnings.length ? ' Note: ' + res.warnings.join(' ') : '';

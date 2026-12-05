@@ -6,11 +6,13 @@ on:
     paths:
       - 'integrations/**'
       - 'scripts/build-integrations.mjs'
+      - 'tests/integrations-php.php'
       - '.github/workflows/integrations-ci.yml'
   pull_request:
     paths:
       - 'integrations/**'
       - 'scripts/build-integrations.mjs'
+      - 'tests/integrations-php.php'
       - '.github/workflows/integrations-ci.yml'
   workflow_dispatch:
 
@@ -33,6 +35,8 @@ jobs:
           done < <(find integrations -type f \( -name '*.php' -o -name '*.module' \) -print0)
           echo "Linted $count PHP files cleanly."
           test "$count" -gt 0
+      - name: Run PHP integration unit tests
+        run: php tests/integrations-php.php
 
   cloudflare-worker-tests:
     name: Cloudflare Worker unit tests

@@ -22,10 +22,19 @@
     state.pub = existing.pub || '';
   }
 
-  function setStatus(el, kind, message) {
+  function setStatus(el, kind, message, verifyUrl) {
     if (!el) return;
     el.className = `sdpp-status is-${kind}`;
     el.textContent = message;
+    if (verifyUrl) {
+      el.appendChild(document.createTextNode(' '));
+      const a = document.createElement('a');
+      a.href = verifyUrl;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.textContent = 'Verify on sdpp.net →';
+      el.appendChild(a);
+    }
   }
 
   function showStep(step) {
@@ -37,7 +46,26 @@
       const panel = $(`sdpp-step-${i}`);
       if (panel) panel.hidden = String(i) !== n;
     }
+    if (n === '1' && SDPP_ADMIN.configured) {
+      suggestNextSelectorForRotation();
+    }
     if (n === '2') refreshDnsBox();
+  }
+
+  async function suggestNextSelectorForRotation() {
+    const selInput = $('sdpp-selector');
+    const preview = $('sdpp-selector-preview');
+    if (!selInput) return;
+    const existingKeys = Object.keys(SDPP_ADMIN.settings.selectors || {});
+    if (!existingKeys.includes(selInput.value.trim())) return;
+    try {
+      const sdpp = await loadSdpp();
+      const next = sdpp.suggestNextSelector(existingKeys, state.selector || 'press1');
+      selInput.value = next;
+      if (preview) preview.textContent = next;
+    } catch {
+      // Leave current selector value as-is.
+    }
   }
 
   function downloadText(filename, text) {
@@ -67,6 +95,9 @@
     state.selector = data.selector;
     state.txt = txt;
     state.pub = pub;
+    SDPP_ADMIN.configured = true;
+    if (!SDPP_ADMIN.settings.selectors) SDPP_ADMIN.settings.selectors = {};
+    SDPP_ADMIN.settings.selectors[data.selector] = { txt, pub };
     return data;
   }
 
@@ -87,16 +118,31 @@
     }
   }
 
-  function populateMediaSelect() {
+  function updateSignButtonLabel() {
+    const btn = $('sdpp-btn-sign-browser');
+    const sel = $('sdpp-media-select');
+    if (!btn || !sel) return;
+    const id = Number(sel.value || 0);
+    const item = (SDPP_ADMIN.media || []).find((m) => m.id === id);
+    btn.textContent = item ? `Sign ${item.filename} in browser` : 'Sign selected file in browser';
+  }
+
+  function populateMediaSelect(filterText = '', preferId = 0) {
     const sel = $('sdpp-media-select');
     if (!sel) return;
+    const prevValue = preferId ? String(preferId) : sel.value;
     sel.innerHTML = '';
-    const items = Array.isArray(SDPP_ADMIN.media) ? SDPP_ADMIN.media : [];
+    const q = filterText.trim().toLowerCase();
+    const items = (Array.isArray(SDPP_ADMIN.media) ? SDPP_ADMIN.media : []).filter((item) => {
+      if (!q) return true;
+      return `${item.title} ${item.filename}`.toLowerCase().includes(q);
+    });
     if (!items.length) {
       const opt = document.createElement('option');
       opt.value = '';
-      opt.textContent = 'No Media Library uploads found yet';
+      opt.textContent = q ? 'No matching Media Library files' : 'No Media Library uploads found yet';
       sel.appendChild(opt);
+      updateSignButtonLabel();
       return;
     }
     for (const item of items) {
@@ -105,12 +151,31 @@
       opt.textContent = `${item.title} (${item.filename})${item.signed ? ` — Signed (${item.mode})` : ''}`;
       sel.appendChild(opt);
     }
+    if (prevValue && items.some((i) => String(i.id) === prevValue)) {
+      sel.value = prevValue;
+    }
+    updateSignButtonLabel();
   }
 
-  // Stepper buttons
+  // Stepper buttons & active-banner jump links
   document.querySelectorAll('.sdpp-step').forEach((btn) => {
     btn.addEventListener('click', () => showStep(btn.dataset.step));
   });
+  document.querySelectorAll('[data-sdpp-jump]').forEach((link) => {
+    link.addEventListener('click', (e) => {
+      e.preventDefault();
+      showStep(link.dataset.sdppJump);
+    });
+  });
+
+  $('sdpp-selector')?.addEventListener('input', () => {
+    const preview = $('sdpp-selector-preview');
+    if (preview) preview.textContent = ($('sdpp-selector')?.value || '').trim() || 'press1';
+  });
+  $('sdpp-media-filter')?.addEventListener('input', (e) => {
+    populateMediaSelect(e.target.value || '');
+  });
+  $('sdpp-media-select')?.addEventListener('change', updateSignButtonLabel);
 
   // Copy buttons
   document.querySelectorAll('.sdpp-copy').forEach((btn) => {
@@ -242,7 +307,15 @@
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.message || `HTTP ${res.status}`);
-        setStatus(status, 'ok', `Signed ${item.filename} (embedded inside file) with ${state.selector}._sdpp.${state.domain}.`);
+        item.signed = true;
+        item.mode = 'embedded';
+        populateMediaSelect($('sdpp-media-filter')?.value || '', item.id);
+        setStatus(
+          status,
+          'ok',
+          `Signed ${item.filename} (embedded inside file) with ${state.selector}._sdpp.${state.domain}.`,
+          data.verify_url || 'https://sdpp.net/verify-file.html',
+        );
       } else {
         const res = await fetch(`${SDPP_ADMIN.restBase}/attachment/${item.id}/signed`, {
           method: 'POST',
@@ -259,16 +332,29 @@
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.message || `HTTP ${res.status}`);
-        setStatus(status, 'ok', `Signed ${item.filename} and saved ${item.filename}.sdpp sidecar.`);
+        item.signed = true;
+        item.mode = 'detached';
+        populateMediaSelect($('sdpp-media-filter')?.value || '', item.id);
+        setStatus(
+          status,
+          'ok',
+          `Signed ${item.filename} and saved ${item.filename}.sdpp sidecar.`,
+          data.verify_url || 'https://sdpp.net/verify-file.html',
+        );
       }
     } catch (err) {
       setStatus(status, 'error', err?.message || String(err));
     }
   });
 
-  populateMediaSelect();
-  if (window.location.hash === '#step-4') {
+  const selectedId = Number(SDPP_ADMIN.selectedAttachmentId || 0);
+  populateMediaSelect('', selectedId);
+  if (window.location.hash === '#step-4' || selectedId > 0 || SDPP_ADMIN.configured) {
     showStep(4);
+  } else if (window.location.hash === '#step-3') {
+    showStep(3);
+  } else if (window.location.hash === '#step-2') {
+    showStep(2);
   } else if (state.txt) {
     refreshDnsBox();
   }

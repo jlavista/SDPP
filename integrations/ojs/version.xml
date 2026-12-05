@@ -3,8 +3,8 @@
 <version>
 	<application>sdpp</application>
 	<type>plugins.generic</type>
-	<release>0.1.0.0</release>
-	<date>2026-12-05</date>
+	<release>0.2.0.0</release>
+	<date>2026-04-16</date>
 	<lazy-load>1</lazy-load>
 	<class>SdppPlugin</class>
 </version>

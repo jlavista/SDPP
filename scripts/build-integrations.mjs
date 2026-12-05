@@ -16,7 +16,7 @@ import { join, relative, resolve } from 'node:path';
 import { deflateRawSync } from 'node:zlib';
 import { build } from 'vite';
 
-export const INTEGRATIONS_VERSION = '0.1.0';
+export const INTEGRATIONS_VERSION = '0.2.0';
 
 // Standard IEEE 802.3 CRC-32 table for POSIX-safe deterministic ZIP archives.
 const CRC32_TABLE = new Uint32Array(256);

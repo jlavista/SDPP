@@ -2,7 +2,7 @@ import {
   algorithmLabel, base64, DEFAULT_ALGORITHM, FormatError, from64, httpsKeyUrl, httpsLineMatches, keyRecordLine, owner,
   publicKeyUrl, revocationLine, utf8, type Algorithm,
 } from './core';
-import { checkPublicKeyFile, pubFinding, verdict } from './check-domain';
+import { checkPublicKeyFile, pubFinding, suggestedDnsHost, verdict } from './domain-helpers';
 import { wireCopyButton } from './clipboard';
 import { download, el, element } from './dom';
 import { classifyDnsRecord, diagnoseDns, endpoints, type ClassifiedDns } from './doh';
@@ -35,25 +35,7 @@ function code(text: string) {
   return element('code', text);
 }
 
-/** Suggests the short Name/Host most DNS consoles expect (e.g. `press1._sdpp` for `example.org`). */
-export function suggestedDnsHost(domain: string, selector: string): { shortHost: string; fullHost: string; hint: string } {
-  const fullHost = owner(domain, selector);
-  const parts = domain.split('.');
-  if (parts.length <= 2) {
-    return {
-      shortHost: `${selector}._sdpp`,
-      fullHost,
-      hint: `Most DNS providers (GoDaddy, Cloudflare, Namecheap) add .${domain} automatically.`,
-    };
-  }
-  const sub = parts.slice(0, -2).join('.');
-  const root = parts.slice(-2).join('.');
-  return {
-    shortHost: `${selector}._sdpp.${sub}`,
-    fullHost,
-    hint: `Use ${selector}._sdpp.${sub} if your DNS zone is ${root}, or ${selector}._sdpp if your DNS zone is ${domain}.`,
-  };
-}
+export { suggestedDnsHost };
 
 function hostGuide(host: string, domain: string, selector: string): { note: string; title?: string; snippet?: string } {
   const txtPath = `.well-known/sdpp/${selector}.txt`;

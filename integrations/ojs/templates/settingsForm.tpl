@@ -8,7 +8,7 @@ $(function() {
 	{csrf}
 	{include file="controllers/notification/inPlaceNotification.tpl" notificationId="sdppSettingsFormNotification"}
 
-	<div id="sdpp-ojs-wizard" data-browser-mod="{$browserMod|escape}">
+	<div id="sdpp-ojs-wizard" data-browser-mod="{$browserMod|escape}" data-existing-selectors="{$existingSelectorsJson|escape}">
 		<p><strong>SDPP Provenance for OJS</strong> — Publish your journal's post-quantum ML-DSA public key and automatically sign published PDF galleys. Private keys are generated locally in your browser and never stored in the OJS database.</p>
 
 		{fbvFormArea id="sdppIdentityArea" title="Journal Domain & Key"}
@@ -19,8 +19,8 @@ $(function() {
 				{fbvElement type="text" id="sdpp_selector" name="activeSelector" value=$activeSelector required=true}
 			{/fbvFormSection}
 			{fbvFormSection label="Browser Key Generator (private key never leaves your computer)"}
-				<label for="sdpp_pass">Passphrase to encrypt downloaded .pem (optional):</label>
-				<input type="password" id="sdpp_pass" autocomplete="new-password" style="width:100%;max-width:340px;" />
+				<label for="sdpp_pass">Passphrase to encrypt downloaded .pem (required, at least 8 characters):</label>
+				<input type="password" id="sdpp_pass" minlength="8" autocomplete="new-password" placeholder="At least 8 characters" style="width:100%;max-width:340px;" />
 				<p style="margin-top:8px;">
 					<button type="button" class="pkp_button" id="sdpp-ojs-gen-btn">Generate ML-DSA-87 Key Pair</button>
 					<button type="button" class="pkp_button" id="sdpp-ojs-check-btn">Check DNS &amp; HTTPS Live</button>
@@ -56,4 +56,4 @@ $(function() {
 	{fbvFormButtons}
 </form>
 
-<script type="module" src="{$adminScript|escape}"></script>
+<script src="{$adminScript|escape}"></script>

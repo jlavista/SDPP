@@ -3,7 +3,7 @@
  * Plugin Name:       SDPP Provenance
  * Plugin URI:        https://sdpp.net/integrations.html
  * Description:       Publish post-quantum SDPP domain keys at /.well-known/sdpp/ and sign uploaded WordPress media and PDFs with ML-DSA.
- * Version:           0.1.0
+ * Version:           0.2.0
  * Requires at least: 6.0
  * Requires PHP:      8.0
  * Author:            SDPP Project
@@ -19,7 +19,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('SDPP_PROVENANCE_VERSION', '0.1.0');
+define('SDPP_PROVENANCE_VERSION', '0.2.0');
 define('SDPP_PROVENANCE_FILE', __FILE__);
 define('SDPP_PROVENANCE_DIR', plugin_dir_path(__FILE__));
 define('SDPP_PROVENANCE_URL', plugin_dir_url(__FILE__));

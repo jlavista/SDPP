@@ -79,12 +79,28 @@ final class SDPP_REST {
         if (!is_array($settings['selectors'])) {
             $settings['selectors'] = [];
         }
+
+        $revoking = SDPP_Validator::is_revocation_record($txt);
+        $existing = $settings['selectors'][$selector] ?? null;
+        if (
+            is_array($existing) &&
+            !empty($existing['txt']) &&
+            $existing['txt'] !== $txt &&
+            !$revoking
+        ) {
+            return new WP_Error(
+                'sdpp_selector_exists',
+                'Selector "' . $selector . '" is already published with a different key. Per SDPP rules, choose a new selector name (for example, "' . $selector . '2") to rotate keys instead of replacing an existing selector.',
+                ['status' => 409]
+            );
+        }
+
         $settings['selectors'][$selector] = [
             'txt'        => $txt,
-            'pub'        => $pub,
+            'pub'        => $revoking ? '' : $pub,
             'updated_at' => gmdate('c'),
         ];
-        if ($set_active) {
+        if ($set_active && !$revoking) {
             $settings['active_selector'] = $selector;
         }
 
@@ -153,18 +169,39 @@ final class SDPP_REST {
             return new WP_Error('sdpp_invalid_identity', 'Invalid domain or selector.', ['status' => 400]);
         }
 
+        // Enforce that signatures match this site's configured domain and a published, non-revoked selector.
+        $settings = SDPP_Validator::get_settings();
+        $configured_domain = SDPP_Validator::normalize_domain((string) ($settings['domain'] ?? ''));
+        $selectors = is_array($settings['selectors'] ?? null) ? $settings['selectors'] : [];
+        $selector_entry = isset($selectors[$selector]) && is_array($selectors[$selector]) ? $selectors[$selector] : null;
+        $expected_txt = is_array($selector_entry) ? trim((string) ($selector_entry['txt'] ?? '')) : '';
+        if ($configured_domain === '' || $domain !== $configured_domain || $expected_txt === '' || SDPP_Validator::is_revocation_record($expected_txt)) {
+            return new WP_Error('sdpp_identity_mismatch', 'Signature domain or selector does not match an active published key on this site.', ['status' => 400]);
+        }
+
         if ($mode === 'detached') {
             $sidecar = (string) $request->get_param('sidecar');
             if ($sidecar === '' || strlen($sidecar) > self::MAX_SIDECAR_BYTES || !str_starts_with($sidecar, 'v=1; ')) {
                 return new WP_Error('sdpp_invalid_sidecar', 'Invalid SDPP sidecar content.', ['status' => 400]);
             }
+            $check = SDPP_Validator::validate_detached_sidecar($sidecar, $real_file, $domain, $selector, $expected_txt);
+            if (!$check['ok']) {
+                return new WP_Error('sdpp_sidecar_verification_failed', $check['message'], ['status' => 400]);
+            }
             $sidecar_path = $real_file . '.sdpp';
-            if (false === file_put_contents($sidecar_path, $sidecar, LOCK_EX)) {
+            $tmp_sidecar = $sidecar_path . '.tmp-' . wp_generate_password(8, false, false);
+            if (false === file_put_contents($tmp_sidecar, $sidecar, LOCK_EX) || !@rename($tmp_sidecar, $sidecar_path)) {
+                @unlink($tmp_sidecar);
                 return new WP_Error('sdpp_write_failed', 'Could not write .sdpp sidecar file.', ['status' => 500]);
             }
             $sidecar_url = SDPP_Signer::sidecar_url_for_attachment($attachment_id);
             SDPP_Signer::record_meta($attachment_id, $domain, $selector, 'detached', $sidecar_url);
-            return new WP_REST_Response(['ok' => true, 'mode' => 'detached', 'sidecar_url' => $sidecar_url], 200);
+            return new WP_REST_Response([
+                'ok'          => true,
+                'mode'        => 'detached',
+                'sidecar_url' => $sidecar_url,
+                'verify_url'  => 'https://sdpp.net/verify-file.html',
+            ], 200);
         }
 
         $files = $request->get_file_params();
@@ -180,20 +217,23 @@ final class SDPP_REST {
         if (!is_uploaded_file($tmp)) {
             return new WP_Error('sdpp_invalid_upload', 'Invalid upload.', ['status' => 400]);
         }
-        $orig_size = filesize($real_file);
-        $new_size = filesize($tmp);
-        if ($new_size === false || $orig_size === false || $new_size < $orig_size || $new_size > $orig_size + (2 * 1048576)) {
-            return new WP_Error('sdpp_size_mismatch', 'Signed file size is outside expected bounds.', ['status' => 400]);
+
+        $check = SDPP_Validator::validate_embedded_upload($real_file, $tmp, $domain, $selector, $expected_txt);
+        if (!$check['ok']) {
+            return new WP_Error('sdpp_embedded_verification_failed', $check['message'], ['status' => 400]);
         }
 
-        if (!@copy($tmp, $real_file)) {
+        $staged = $real_file . '.sdpp-stage-' . wp_generate_password(8, false, false);
+        if (!@copy($tmp, $staged) || !@rename($staged, $real_file)) {
+            @unlink($staged);
             return new WP_Error('sdpp_write_failed', 'Could not save signed file.', ['status' => 500]);
         }
         SDPP_Signer::record_meta($attachment_id, $domain, $selector, 'embedded', '');
         return new WP_REST_Response([
-            'ok'       => true,
-            'mode'     => 'embedded',
-            'file_url' => wp_get_attachment_url($attachment_id),
+            'ok'         => true,
+            'mode'       => 'embedded',
+            'file_url'   => wp_get_attachment_url($attachment_id),
+            'verify_url' => 'https://sdpp.net/verify-file.html',
         ], 200);
     }
 

@@ -76,6 +76,19 @@ class SdppSettingsForm extends SdppBaseForm {
         if ($pub !== '' && !SdppValidator::isValidPublicKey($pub)) {
             $this->addError('keyPub', 'Public key must be a valid Base64 ML-DSA public key.');
         }
+
+        if ($txt !== '' && !SdppValidator::isRevocationRecord($txt)) {
+            $existingSelectors = $this->plugin->getSetting($this->contextId, 'selectors');
+            $existingTxt = (is_array($existingSelectors) && isset($existingSelectors[$selector]['txt']))
+                ? trim((string) $existingSelectors[$selector]['txt'])
+                : '';
+            if ($existingTxt !== '' && $existingTxt !== $txt) {
+                $this->addError(
+                    'activeSelector',
+                    'Selector "' . $selector . '" is already published with a different key. Choose a new selector name (for example "' . $selector . '2") to rotate keys.'
+                );
+            }
+        }
         return parent::validate($callHooks);
     }
 
@@ -84,11 +97,14 @@ class SdppSettingsForm extends SdppBaseForm {
             ? \APP\template\TemplateManager::getManager($request)
             : \TemplateManager::getManager($request);
         $pluginUrl = rtrim($request->getBaseUrl(), '/') . '/' . ltrim($this->plugin->getPluginPath(), '/');
+        $selectors = $this->plugin->getSetting($this->contextId, 'selectors');
+        $existingSelectors = is_array($selectors) ? array_keys($selectors) : [];
         $templateMgr->assign([
-            'pluginName'   => $this->plugin->getName(),
-            'browserMod'   => $pluginUrl . '/js/sdpp-browser.js',
-            'adminScript'  => $pluginUrl . '/js/sdpp-admin.js',
-            'cliStatus'    => SdppSigner::getStatus((string) $this->getData('cliPath')),
+            'pluginName'            => $this->plugin->getName(),
+            'browserMod'            => $pluginUrl . '/js/sdpp-browser.js',
+            'adminScript'           => $pluginUrl . '/js/sdpp-admin.js',
+            'cliStatus'             => SdppSigner::getStatus((string) $this->getData('cliPath')),
+            'existingSelectorsJson' => json_encode($existingSelectors, JSON_UNESCAPED_SLASHES) ?: '[]',
         ]);
         return parent::fetch($request, $template, $display);
     }
@@ -104,7 +120,8 @@ class SdppSettingsForm extends SdppBaseForm {
             $selectors = [];
         }
         if ($txt !== '') {
-            $selectors[$selector] = ['txt' => $txt, 'pub' => $pub];
+            $revoking = SdppValidator::isRevocationRecord($txt);
+            $selectors[$selector] = ['txt' => $txt, 'pub' => $revoking ? '' : $pub];
         }
 
         $this->plugin->updateSetting($this->contextId, 'domain', $domain, 'string');
