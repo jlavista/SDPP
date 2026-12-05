@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash, generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
+import { X509Certificate, createHash, generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
 import dns from 'node:dns';
 import fs from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
@@ -15,6 +15,7 @@ import {
   EmbedError,
   FormatError,
   KeyFileError,
+  PUBLIC_TSA_ROOTS_PEM,
   UnsupportedProfile,
   dnsTxtRecord,
   exportPrivateKey,
@@ -772,4 +773,30 @@ test('fetchHttpsKey deadline bounds a hung dns.promises.lookup call', async (t) 
     err => err instanceof DiscoveryError && /deadline exceeded/i.test(err.message),
   );
   assert.equal(lookupCalls, 1);
+});
+
+// ============================================================================
+// 8. RFC 3161 TSA path building with cross-signed roots (e.g. DigiCert G4)
+// ============================================================================
+test('verify trusts RFC 3161 tokens that embed a cross-signed copy of a trusted root', async () => {
+  const content = new Uint8Array(await fs.readFile(join(REPO_ROOT, 'examples', 'dispatch.txt')));
+  const sidecar = new Uint8Array(await fs.readFile(join(REPO_ROOT, 'examples', 'dispatch.txt.sdpp')));
+  const keyLine = (await fs.readFile(join(REPO_ROOT, 'public', '.well-known', 'sdpp', 'pq1.txt'), 'ascii')).trim();
+  const net = {
+    lookupTxt: async () => ({ txt: [keyLine], state: 'insecure' }),
+    fetchHttpsKey: async () => `${keyLine}\n`,
+  };
+
+  const trusted = await verify(content, { sidecar, tsaRoots: 'public', ...net });
+  assert.equal(trusted.records[0].status, 'Verified (DNS + HTTPS)');
+  assert.equal(trusted.records[0].timeEvidence.status, 'trusted');
+  assert.match(trusted.records[0].timeEvidence.authority, /DigiCert/);
+  assert.deepEqual(trusted.records[0].timeEvidence.warnings, []);
+
+  // Using an unrelated root must still reject the same token.
+  const roots = PUBLIC_TSA_ROOTS_PEM.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g);
+  const nonDigiCert = roots.find(pem => !new X509Certificate(pem).subject.includes('DigiCert'));
+  assert.ok(nonDigiCert);
+  const untrusted = await verify(content, { sidecar, tsaRoots: nonDigiCert, ...net });
+  assert.equal(untrusted.records[0].timeEvidence.status, 'untrusted');
 });

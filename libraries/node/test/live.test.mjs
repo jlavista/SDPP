@@ -13,9 +13,10 @@ test('https://sdpp.net/examples/dispatch.txt verifies as Verified (DNS + HTTPS)'
   };
   const content = await get('https://sdpp.net/examples/dispatch.txt');
   const sidecar = await get('https://sdpp.net/examples/dispatch.txt.sdpp');
-  const report = await sdpp.verify(content, { sidecar });
+  const report = await sdpp.verify(content, { sidecar, tsaRoots: 'public' });
   assert.deepEqual(report.records.map(r => [r.status, r.domain, r.selector, r.algorithm]),
     [['Verified (DNS + HTTPS)', 'sdpp.net', 'pq1', 'mldsa87']]);
+  assert.equal(report.records[0].timeEvidence.status, 'trusted');
   assert.ok(sdpp.isVerified(report));
   assert.equal((await sdpp.verify(content, { sidecar, resolver: 'quad9' })).records[0].status, 'Verified (DNS + HTTPS)');
   const answer = await sdpp.lookupKey('sdpp.net', 'pq1', { resolver: 'google' });

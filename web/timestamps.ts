@@ -1,7 +1,8 @@
 import { BitString, fromBER, ObjectIdentifier, OctetString, Sequence } from 'asn1js';
 import {
   AlgorithmIdentifier, AltName, Certificate, ContentInfo, ECPublicKey, ExtKeyUsage, getCrypto, IssuerSerial, PolicyInformation,
-  RSAPublicKey, SignedData, TSTInfo, type Attribute, type GeneralName,
+  RSAPublicKey, SignedData, TSTInfo, type Attribute, type CertificateChainValidationEngine, type FindIssuerCallback,
+  type GeneralName, type ICryptoEngine,
 } from 'pkijs';
 import { equalBytes, EvidenceError, from64, ImprintMismatch, sha512, type TimestampValidator } from './core';
 
@@ -69,6 +70,46 @@ function strongKey(cert: Certificate) {
   if (!(key instanceof RSAPublicKey)) return false;
   const bytes = key.modulus.valueBlock.valueHexView, first = bytes.findIndex(v => v !== 0);
   return first >= 0 && (bytes.length - first - 1) * 8 + 32 - Math.clz32(bytes[first]) >= 2048;
+}
+// PKI.js's path builder aborts the whole search if any alternate branch (such as a cross-signed
+// copy of a trusted root embedded by a public TSA like DigiCert) reaches a dead end. Filter out
+// issuer candidates that cannot reach a configured trust anchor before PKI.js traverses them.
+function makeFindIssuer(): FindIssuerCallback {
+  const raw = new Map<Certificate, Certificate[]>();
+  const lookup = async (cert: Certificate, engine: CertificateChainValidationEngine, crypto?: ICryptoEngine) => {
+    let list = raw.get(cert);
+    if (!list) {
+      list = await engine.defaultFindIssuer(cert, engine, crypto);
+      raw.set(cert, list);
+    }
+    return list;
+  };
+  return async (certificate, engine, crypto) => {
+    const isAnchor = (c: Certificate) => engine.trustedCerts.some(r => equalBytes(r.tbsView, c.tbsView));
+    const validAt = (c: Certificate) => c.notBefore.value <= engine.checkDate && engine.checkDate <= c.notAfter.value;
+    const reachesAnchor = async (c: Certificate, seen: Certificate[], checkDate: boolean): Promise<boolean> => {
+      if (checkDate && !validAt(c)) return false;
+      if (isAnchor(c)) return true;
+      if (seen.length > 10 || seen.some(s => equalBytes(s.tbsView, c.tbsView))) return false;
+      const next = [...seen, c];
+      for (const parent of await lookup(c, engine, crypto)) {
+        if (equalBytes(parent.tbsView, c.tbsView)) continue;
+        if (await reachesAnchor(parent, next, checkDate)) return true;
+      }
+      return false;
+    };
+    const candidates = await lookup(certificate, engine, crypto);
+    const filter = async (checkDate: boolean) => {
+      const out: Certificate[] = [];
+      for (const c of candidates) {
+        if (equalBytes(c.tbsView, certificate.tbsView)) continue;
+        if (await reachesAnchor(c, [certificate], checkDate)) out.push(c);
+      }
+      return out;
+    };
+    const valid = await filter(true);
+    return valid.length ? valid : filter(false);
+  };
 }
 
 const NAME_FIELDS: Readonly<Record<string, string>> = {
@@ -138,7 +179,7 @@ export function timestampValidator(pem: string): TimestampValidator {
 
       // PKI.js checks the imprint over data, CMS signature and certificate path at TSTInfo.genTime.
       const result = await sd.verify({ signer: 0, data: target.slice().buffer, trustedCerts: roots,
-        checkChain: true, extendedMode: true });
+        checkChain: true, extendedMode: true, findIssuer: makeFindIssuer() });
       const leaf = result.signerCertificate, path = result.certificatePath, anchor = path.at(-1);
       requireProof(result.signatureVerified && result.signerCertificateVerified && leaf && anchor &&
         roots.some(root => equalBytes(root.tbsView, anchor.tbsView)), 'TSA did not chain to a configured root');
