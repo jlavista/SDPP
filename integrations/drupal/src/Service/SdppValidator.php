@@ -1,0 +1,48 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Drupal\sdpp\Service;
+
+/**
+ * Validates domains, selectors, key records, and public keys per draft-lavista-sdpp-00.
+ */
+final class SdppValidator {
+  private const SELECTOR_REGEX   = '/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/';
+  private const KEY_RECORD_REGEX = '/^v=SDPP1; a=(?:mldsa87|mldsa65); ph=(?:|[A-Za-z0-9+\/]{86}==)$/';
+  private const BASE64_REGEX     = '/^[A-Za-z0-9+\/]+={0,2}$/';
+
+  public function normalizeDomain(string $domain): string {
+    $d = strtolower(trim($domain));
+    $d = preg_replace('/^https?:\/\//', '', $d) ?? $d;
+    $d = preg_replace('/\/.*$/', '', $d) ?? $d;
+    return rtrim($d, '.');
+  }
+
+  public function isValidDomain(string $domain): bool {
+    $d = $this->normalizeDomain($domain);
+    if ($d === '' || strlen($d) > 253 || !str_contains($d, '.')) {
+      return FALSE;
+    }
+    foreach (explode('.', $d) as $label) {
+      if (!preg_match('/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/', $label)) {
+        return FALSE;
+      }
+    }
+    return TRUE;
+  }
+
+  public function isValidSelector(string $selector): bool {
+    return (bool) preg_match(self::SELECTOR_REGEX, $selector);
+  }
+
+  public function isValidKeyRecord(string $line): bool {
+    return (bool) preg_match(self::KEY_RECORD_REGEX, trim($line));
+  }
+
+  public function isValidPublicKey(string $pub): bool {
+    $trimmed = trim($pub);
+    $len = strlen($trimmed);
+    return $len >= 2500 && $len <= 4096 && (bool) preg_match(self::BASE64_REGEX, $trimmed);
+  }
+}

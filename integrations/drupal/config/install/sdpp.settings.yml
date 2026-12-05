@@ -1,0 +1,21 @@
+domain: ''
+active_selector: 'press1'
+selectors: {}
+auto_sign: false
+embed: true
+timestamp: true
+cli_path: ''
+sign_extensions:
+  - pdf
+  - png
+  - jpg
+  - jpeg
+  - webp
+  - gif
+  - docx
+  - xlsx
+  - pptx
+  - mp4
+  - mov
+  - webm
+  - mp3

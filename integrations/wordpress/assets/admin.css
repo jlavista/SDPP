@@ -1,0 +1,166 @@
+.sdpp-wrap {
+  max-width: 900px;
+}
+
+.sdpp-lede {
+  font-size: 14px;
+  color: #3c434a;
+}
+
+.sdpp-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 18px 0;
+}
+
+.sdpp-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border: 1px solid #c3c4c7;
+  border-radius: 6px;
+  background: #fff;
+  cursor: pointer;
+  font-weight: 600;
+  color: #1d2327;
+}
+
+.sdpp-step span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: #f0f0f1;
+  font-size: 12px;
+}
+
+.sdpp-step.is-active {
+  border-color: #2271b1;
+  background: #f0f6fc;
+  color: #135e96;
+}
+
+.sdpp-step.is-active span {
+  background: #2271b1;
+  color: #fff;
+}
+
+.sdpp-card {
+  background: #fff;
+  border: 1px solid #dcdcde;
+  border-radius: 8px;
+  padding: 20px 24px;
+  margin-bottom: 20px;
+}
+
+.sdpp-card h2 {
+  margin-top: 0;
+}
+
+.sdpp-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 14px;
+  margin: 14px 0;
+}
+
+.sdpp-grid label,
+.sdpp-details-body label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-weight: 600;
+}
+
+.sdpp-grid input,
+.sdpp-grid select,
+.sdpp-details-body input,
+.sdpp-details-body textarea {
+  width: 100%;
+  max-width: 100%;
+  font-weight: 400;
+}
+
+.sdpp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 14px 0 6px;
+}
+
+.sdpp-details {
+  margin-top: 14px;
+  border: 1px solid #e2e4e7;
+  border-radius: 6px;
+  padding: 10px 14px;
+  background: #fafafa;
+}
+
+.sdpp-details summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.sdpp-details-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.sdpp-dns-table th {
+  width: 120px;
+}
+
+.sdpp-break {
+  word-break: break-all;
+  display: inline-block;
+}
+
+.sdpp-status:empty {
+  display: none;
+}
+
+.sdpp-status {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: 6px;
+  border-left: 4px solid #72aee6;
+  background: #f0f6fc;
+}
+
+.sdpp-status.is-ok {
+  border-left-color: #00a32a;
+  background: #edfaef;
+}
+
+.sdpp-status.is-error {
+  border-left-color: #d63638;
+  background: #fcf0f1;
+}
+
+.sdpp-cli-badge {
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: #f0f6fc;
+  border-left: 4px solid #2271b1;
+}
+
+.sdpp-cli-badge.is-ok {
+  background: #edfaef;
+  border-left-color: #00a32a;
+}
+
+.sdpp-pill {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #edfaef;
+  color: #00661b;
+  font-weight: 600;
+  font-size: 12px;
+}

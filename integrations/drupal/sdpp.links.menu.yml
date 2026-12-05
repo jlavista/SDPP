@@ -1,0 +1,6 @@
+sdpp.settings:
+  title: 'SDPP Provenance'
+  description: 'Configure post-quantum SDPP domain keys (/.well-known/sdpp/) and automatic file signing.'
+  route_name: sdpp.settings
+  parent: system.admin_config_services
+  weight: 20

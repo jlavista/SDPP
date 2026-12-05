@@ -1,0 +1,8 @@
+name: 'SDPP Provenance'
+type: module
+description: 'Publish post-quantum SDPP domain keys at /.well-known/sdpp/ and automatically sign uploaded PDFs, images, and documents with ML-DSA.'
+package: Security
+core_version_requirement: ^10 || ^11
+configure: sdpp.settings
+dependencies:
+  - drupal:file

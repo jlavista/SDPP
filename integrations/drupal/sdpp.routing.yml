@@ -1,0 +1,29 @@
+sdpp.well_known_txt:
+  path: '/.well-known/sdpp/{selector}.txt'
+  defaults:
+    _controller: '\Drupal\sdpp\Controller\WellKnownController::serveTxt'
+  methods: [GET, HEAD, OPTIONS]
+  requirements:
+    _access: 'TRUE'
+    selector: '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
+  options:
+    no_cache: FALSE
+
+sdpp.well_known_pub:
+  path: '/.well-known/sdpp/{selector}.pub'
+  defaults:
+    _controller: '\Drupal\sdpp\Controller\WellKnownController::servePub'
+  methods: [GET, HEAD, OPTIONS]
+  requirements:
+    _access: 'TRUE'
+    selector: '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
+  options:
+    no_cache: FALSE
+
+sdpp.settings:
+  path: '/admin/config/services/sdpp'
+  defaults:
+    _form: '\Drupal\sdpp\Form\SettingsForm'
+    _title: 'SDPP Provenance'
+  requirements:
+    _permission: 'administer sdpp'

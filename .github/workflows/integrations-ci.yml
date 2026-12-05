@@ -1,0 +1,46 @@
+name: Integrations CI
+
+on:
+  push:
+    branches: [main, pq]
+    paths:
+      - 'integrations/**'
+      - 'scripts/build-integrations.mjs'
+      - '.github/workflows/integrations-ci.yml'
+  pull_request:
+    paths:
+      - 'integrations/**'
+      - 'scripts/build-integrations.mjs'
+      - '.github/workflows/integrations-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  php-lint:
+    name: PHP 8.2 syntax lint (WordPress, Drupal, OJS)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint all PHP files under integrations/
+        run: |
+          php -v
+          count=0
+          while IFS= read -r -d '' f; do
+            php -l "$f"
+            count=$((count + 1))
+          done < <(find integrations -type f \( -name '*.php' -o -name '*.module' \) -print0)
+          echo "Linted $count PHP files cleanly."
+          test "$count" -gt 0
+
+  cloudflare-worker-tests:
+    name: Cloudflare Worker unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Run Worker tests
+        run: node --test integrations/cloudflare/test/worker.test.mjs

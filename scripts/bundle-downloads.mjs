@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { buildIntegrations } from './build-integrations.mjs';
 
 const LIBRARY_VERSION = '0.2.0';
 const out = 'public/downloads';
@@ -53,3 +54,6 @@ if (existsSync('releases')) {
     copyFileSync(`releases/${name}`, name.startsWith('sample-') ? `${examples}/${name}` : `${out}/${name}`);
   }
 }
+
+// Platform integrations (WordPress plugin, Cloudflare Worker, Drupal module, OJS plugin).
+await buildIntegrations(out);

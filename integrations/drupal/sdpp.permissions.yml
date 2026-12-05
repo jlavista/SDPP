@@ -1,0 +1,4 @@
+administer sdpp:
+  title: 'Administer SDPP Provenance'
+  description: 'Configure SDPP domain keys, /.well-known/sdpp/ records, and file signing settings.'
+  restrict access: true

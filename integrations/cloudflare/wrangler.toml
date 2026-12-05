@@ -1,0 +1,16 @@
+name = "sdpp-well-known"
+main = "src/worker.js"
+compatibility_date = "2026-01-01"
+
+# Attach this Worker to your domain's /.well-known/sdpp/* path so your
+# origin site (Wix, Squarespace, Webflow, Shopify, Ghost, etc.) is untouched.
+# Replace example.org with your domain, or run: node setup-cloudflare.mjs
+#
+# routes = [
+#   { pattern = "example.org/.well-known/sdpp/*", zone_name = "example.org" }
+# ]
+
+# Public SDPP key records (no private keys ever belong here!).
+# Replace with your selector, .txt key record, and optional .pub Base64 key:
+[vars]
+SDPP_KEYS = '{"press1":{"txt":"v=SDPP1; a=mldsa87; ph=REPLACE_WITH_YOUR_FINGERPRINT","pub":""}}'

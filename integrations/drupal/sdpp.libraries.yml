@@ -1,0 +1,10 @@
+admin_wizard:
+  version: 0.1.0
+  css:
+    theme:
+      css/sdpp-admin.css: {}
+  js:
+    js/sdpp-admin.js: {}
+  dependencies:
+    - core/drupal
+    - core/drupalSettings

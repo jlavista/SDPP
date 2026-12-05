@@ -1,0 +1,10 @@
+{
+  "name": "sdpp/drupal-sdpp",
+  "description": "Simple Domain Provenance Protocol (SDPP) module for Drupal 10/11: serves /.well-known/sdpp/ and signs uploaded files with ML-DSA.",
+  "type": "drupal-module",
+  "license": "BSD-3-Clause",
+  "homepage": "https://sdpp.net/integrations.html",
+  "require": {
+    "php": ">=8.1"
+  }
+}

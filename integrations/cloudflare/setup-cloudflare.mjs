@@ -1,0 +1,307 @@
+#!/usr/bin/env node
+/**
+ * One-command SDPP setup for Cloudflare DNS + Edge Worker (Node 24+, zero dependencies).
+ *
+ * Automates both steps on Cloudflare:
+ *   1. Creates or updates the DNS TXT record <selector>._sdpp.<domain>
+ *   2. Deploys the SDPP /.well-known/sdpp/* Worker with your public .txt and .pub files
+ *   3. Attaches the route <domain>/.well-known/sdpp/*
+ *
+ * Usage:
+ *   export CLOUDFLARE_API_TOKEN="..."
+ *   node setup-cloudflare.mjs \
+ *     --domain example.org \
+ *     --selector press1 \
+ *     --txt ./press1.txt \
+ *     --pub ./press1.pub
+ *
+ * Required Cloudflare API token permissions (least privilege):
+ *   - Zone > DNS > Edit (for your domain)
+ *   - Zone > Workers Routes > Edit (for your domain)
+ *   - Account > Workers Scripts > Edit
+ */
+
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { createInterface } from 'node:readline/promises';
+import { fileURLToPath } from 'node:url';
+import { isValidKeyRecord, isValidPublicKey, isValidSelector } from './src/worker.js';
+
+const CF_API = 'https://api.cloudflare.com/client/v4';
+const DEFAULT_SCRIPT_NAME = 'sdpp-well-known';
+
+export function normalizeDomain(domain) {
+  return String(domain || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/\.$/, '');
+}
+
+export function resolveTextOrFile(value) {
+  if (!value) return '';
+  const trimmed = String(value).trim();
+  if (existsSync(trimmed)) {
+    return readFileSync(trimmed, 'utf8').trim();
+  }
+  return trimmed;
+}
+
+export function buildDnsTxtPayload(domain, selector, txtRecord) {
+  const cleanDomain = normalizeDomain(domain);
+  const cleanSelector = String(selector || '').trim().toLowerCase();
+  if (!cleanDomain || !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(cleanDomain)) {
+    throw new Error(`Invalid domain: "${domain}"`);
+  }
+  if (!isValidSelector(cleanSelector)) {
+    throw new Error(`Invalid selector: "${selector}" (use lowercase letters, digits, hyphens)`);
+  }
+  const cleanTxt = String(txtRecord || '').trim();
+  if (!isValidKeyRecord(cleanTxt)) {
+    throw new Error(`Invalid SDPP key record (expected "v=SDPP1; a=mldsa87|mldsa65; ph=...")`);
+  }
+  return {
+    type: 'TXT',
+    name: `${cleanSelector}._sdpp.${cleanDomain}`,
+    content: `"${cleanTxt}"`,
+    ttl: 300,
+    comment: `SDPP signing key record (${cleanSelector})`,
+  };
+}
+
+export function buildWorkerFormData(workerSource, keysMap) {
+  const form = new FormData();
+  const metadata = {
+    main_module: 'worker.js',
+    compatibility_date: '2026-01-01',
+    bindings: [
+      {
+        type: 'plain_text',
+        name: 'SDPP_KEYS',
+        text: JSON.stringify(keysMap),
+      },
+    ],
+  };
+  form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }), 'metadata.json');
+  form.append('worker.js', new Blob([workerSource], { type: 'application/javascript+module' }), 'worker.js');
+  return form;
+}
+
+async function cfRequest(fetchImpl, token, path, init = {}) {
+  const headers = new Headers(init.headers || {});
+  headers.set('Authorization', `Bearer ${token}`);
+  if (init.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  const res = await fetchImpl(`${CF_API}${path}`, { ...init, headers });
+  const data = await res.json().catch(() => ({ success: false, errors: [{ message: `HTTP ${res.status}` }] }));
+  if (!res.ok || !data.success) {
+    const msg = (data.errors || []).map(e => e.message || JSON.stringify(e)).join('; ') || `HTTP ${res.status}`;
+    throw new Error(`Cloudflare API error (${path}): ${msg}`);
+  }
+  return data.result;
+}
+
+/** Find the Cloudflare zone covering `domain` (supports apex and subdomains). */
+export async function findZone(fetchImpl, token, domain) {
+  const labels = normalizeDomain(domain).split('.');
+  for (let i = 0; i <= labels.length - 2; i++) {
+    const candidate = labels.slice(i).join('.');
+    const zones = await cfRequest(fetchImpl, token, `/zones?name=${encodeURIComponent(candidate)}&status=active`);
+    if (Array.isArray(zones) && zones.length > 0) {
+      return zones[0];
+    }
+  }
+  throw new Error(`No active Cloudflare zone found for "${domain}". Check that the domain is on Cloudflare and the API token has Zone:Read/DNS:Edit.`);
+}
+
+export async function upsertSdppOnCloudflare({
+  token,
+  domain,
+  selector,
+  txt,
+  pub = '',
+  scriptName = DEFAULT_SCRIPT_NAME,
+  workerSource,
+  dryRun = false,
+  fetchImpl = fetch,
+}) {
+  const cleanDomain = normalizeDomain(domain);
+  const cleanSelector = String(selector || '').trim().toLowerCase();
+  const dnsPayload = buildDnsTxtPayload(cleanDomain, cleanSelector, txt);
+  const cleanPub = String(pub || '').trim();
+  if (cleanPub && !isValidPublicKey(cleanPub)) {
+    throw new Error('Invalid .pub public key (expected Base64 ML-DSA-87 or ML-DSA-65 public key)');
+  }
+
+  const keysMap = { [cleanSelector]: { txt: txt.trim(), pub: cleanPub } };
+  const routePattern = `${cleanDomain}/.well-known/sdpp/*`;
+
+  if (dryRun) {
+    return {
+      dryRun: true,
+      dnsRecord: dnsPayload,
+      scriptName,
+      routePattern,
+      keysMap,
+    };
+  }
+
+  if (!token) {
+    throw new Error('Missing Cloudflare API token (pass --token or set CLOUDFLARE_API_TOKEN).');
+  }
+
+  const zone = await findZone(fetchImpl, token, cleanDomain);
+  const zoneId = zone.id;
+  const accountId = zone.account?.id;
+  if (!accountId) {
+    throw new Error(`Zone "${zone.name}" response did not include an account ID.`);
+  }
+
+  // 1. Upsert DNS TXT record
+  const existingDns = await cfRequest(
+    fetchImpl,
+    token,
+    `/zones/${zoneId}/dns_records?type=TXT&name=${encodeURIComponent(dnsPayload.name)}`,
+  );
+  let dnsAction = 'created';
+  if (Array.isArray(existingDns) && existingDns.length > 0) {
+    await cfRequest(fetchImpl, token, `/zones/${zoneId}/dns_records/${existingDns[0].id}`, {
+      method: 'PUT',
+      body: JSON.stringify(dnsPayload),
+    });
+    dnsAction = 'updated';
+  } else {
+    await cfRequest(fetchImpl, token, `/zones/${zoneId}/dns_records`, {
+      method: 'POST',
+      body: JSON.stringify(dnsPayload),
+    });
+  }
+
+  // 2. Upload Worker script with SDPP_KEYS binding
+  const src = workerSource ?? readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'src', 'worker.js'), 'utf8');
+  const form = buildWorkerFormData(src, keysMap);
+  await cfRequest(fetchImpl, token, `/accounts/${accountId}/workers/scripts/${encodeURIComponent(scriptName)}`, {
+    method: 'PUT',
+    body: form,
+  });
+
+  // 3. Attach Worker route for <domain>/.well-known/sdpp/*
+  const existingRoutes = await cfRequest(fetchImpl, token, `/zones/${zoneId}/workers/routes`);
+  const matchedRoute = Array.isArray(existingRoutes)
+    ? existingRoutes.find(r => r.pattern === routePattern)
+    : undefined;
+  let routeAction = 'created';
+  if (matchedRoute) {
+    if (matchedRoute.script !== scriptName) {
+      await cfRequest(fetchImpl, token, `/zones/${zoneId}/workers/routes/${matchedRoute.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ pattern: routePattern, script: scriptName }),
+      });
+      routeAction = 'updated';
+    } else {
+      routeAction = 'unchanged';
+    }
+  } else {
+    await cfRequest(fetchImpl, token, `/zones/${zoneId}/workers/routes`, {
+      method: 'POST',
+      body: JSON.stringify({ pattern: routePattern, script: scriptName }),
+    });
+  }
+
+  return {
+    dryRun: false,
+    zoneId,
+    zoneName: zone.name,
+    accountId,
+    dnsAction,
+    dnsName: dnsPayload.name,
+    scriptName,
+    routePattern,
+    routeAction,
+    httpsTxtUrl: `https://${cleanDomain}/.well-known/sdpp/${cleanSelector}.txt`,
+    httpsPubUrl: cleanPub ? `https://${cleanDomain}/.well-known/sdpp/${cleanSelector}.pub` : null,
+  };
+}
+
+function parseArgs(argv) {
+  const args = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--help' || a === '-h') args.help = true;
+    else if (a === '--dry-run') args.dryRun = true;
+    else if (a.startsWith('--') && i + 1 < argv.length) {
+      args[a.slice(2)] = argv[++i];
+    }
+  }
+  return args;
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  if (args.help) {
+    console.log([
+      'SDPP Cloudflare 1-Command Setup',
+      '',
+      'Usage:',
+      '  CLOUDFLARE_API_TOKEN=... node setup-cloudflare.mjs \\',
+      '    --domain example.org --selector press1 --txt ./press1.txt [--pub ./press1.pub]',
+      '',
+      'Options:',
+      '  --domain    Your domain (e.g. example.org)',
+      '  --selector  Key selector (e.g. press1)',
+      '  --txt       Path to <selector>.txt OR the raw "v=SDPP1; ..." line',
+      '  --pub       Optional path to <selector>.pub OR Base64 public key',
+      '  --token     Cloudflare API token (defaults to CLOUDFLARE_API_TOKEN)',
+      '  --script    Worker name (default: sdpp-well-known)',
+      '  --dry-run   Validate inputs and print planned changes without calling Cloudflare',
+    ].join('\n'));
+    return;
+  }
+
+  let { domain, selector, txt, pub, token, script } = args;
+  token = token || process.env.CLOUDFLARE_API_TOKEN || '';
+
+  if (!domain || !selector || !txt) {
+    const rl = createInterface({ input: process.stdin, output: process.stdout });
+    try {
+      if (!domain) domain = await rl.question('Domain (e.g. example.org): ');
+      if (!selector) selector = (await rl.question('Selector [press1]: ')) || 'press1';
+      if (!txt) txt = await rl.question('Path to <selector>.txt (or paste v=SDPP1; ... line): ');
+      if (!pub) pub = await rl.question('Optional path to <selector>.pub (or press Enter to skip): ');
+      if (!token && !args.dryRun) token = await rl.question('Cloudflare API Token: ');
+    } finally {
+      rl.close();
+    }
+  }
+
+  const resolvedTxt = resolveTextOrFile(txt);
+  const resolvedPub = resolveTextOrFile(pub);
+
+  const result = await upsertSdppOnCloudflare({
+    token,
+    domain,
+    selector,
+    txt: resolvedTxt,
+    pub: resolvedPub,
+    scriptName: script || DEFAULT_SCRIPT_NAME,
+    dryRun: !!args.dryRun,
+  });
+
+  if (result.dryRun) {
+    console.log('Dry run succeeded. Planned Cloudflare configuration:');
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+
+  console.log(`Done! SDPP is configured on Cloudflare for ${normalizeDomain(domain)}:`);
+  console.log(`  DNS TXT  (${result.dnsAction}): ${result.dnsName}`);
+  console.log(`  Worker   (deployed): ${result.scriptName}`);
+  console.log(`  Route    (${result.routeAction}): ${result.routePattern}`);
+  console.log(`  HTTPS    .txt: ${result.httpsTxtUrl}`);
+  if (result.httpsPubUrl) console.log(`  HTTPS    .pub: ${result.httpsPubUrl}`);
+  console.log(`\nVerify live at: https://sdpp.net/check-domain.html`);
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  main().catch(err => {
+    console.error(`Error: ${err.message}`);
+    process.exitCode = 1;
+  });
+}

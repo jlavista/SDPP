@@ -1,0 +1,12 @@
+{
+  "name": "sdpp-cloudflare",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Cloudflare Worker and one-command setup for SDPP DNS TXT and /.well-known/sdpp/ edge hosting.",
+  "license": "BSD-3-Clause",
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/worker.test.mjs",
+    "setup": "node setup-cloudflare.mjs"
+  }
+}

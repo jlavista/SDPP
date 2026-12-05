@@ -1,0 +1,35 @@
+<?php
+
+/**
+ * @file
+ * SDPP Provenance module hooks for Drupal 10/11.
+ */
+
+declare(strict_types=1);
+
+use Drupal\file\FileInterface;
+
+/**
+ * Implements hook_file_insert().
+ *
+ * Automatically signs newly uploaded public files when auto-signing is enabled
+ * and the standalone sdpp CLI + private key are configured in settings.php.
+ */
+function sdpp_file_insert(FileInterface $file): void {
+  $config = \Drupal::config('sdpp.settings');
+  if (!$config->get('auto_sign')) {
+    return;
+  }
+  $uri = $file->getFileUri();
+  if (!str_starts_with($uri, 'public://') || str_ends_with(strtolower($uri), '.sdpp')) {
+    return;
+  }
+  $ext = strtolower(pathinfo($uri, PATHINFO_EXTENSION));
+  $allowed = $config->get('sign_extensions');
+  if (is_array($allowed) && !empty($allowed) && !in_array($ext, $allowed, TRUE)) {
+    return;
+  }
+  /** @var \Drupal\sdpp\Service\SdppSigner $signer */
+  $signer = \Drupal::service('sdpp.signer');
+  $signer->signFileEntity($file);
+}

@@ -1,0 +1,39 @@
+sdpp.settings:
+  type: config_object
+  label: 'SDPP Provenance settings'
+  mapping:
+    domain:
+      type: string
+      label: 'Signing domain'
+    active_selector:
+      type: string
+      label: 'Active key selector'
+    selectors:
+      type: sequence
+      label: 'Published selectors'
+      sequence:
+        type: mapping
+        mapping:
+          txt:
+            type: string
+            label: 'SDPP key record (.txt)'
+          pub:
+            type: string
+            label: 'Base64 public key (.pub)'
+    auto_sign:
+      type: boolean
+      label: 'Automatically sign uploaded files'
+    embed:
+      type: boolean
+      label: 'Embed signatures inside supported formats'
+    timestamp:
+      type: boolean
+      label: 'Include RFC 3161 trusted timestamps'
+    cli_path:
+      type: string
+      label: 'Optional path to standalone sdpp binary'
+    sign_extensions:
+      type: sequence
+      label: 'File extensions to auto-sign'
+      sequence:
+        type: string
