@@ -251,8 +251,8 @@ public class LiveTests
         using var http = new HttpClient();
         var content = http.GetByteArrayAsync("https://sdpp.net/examples/dispatch.txt").Result;
         var sidecar = http.GetByteArrayAsync("https://sdpp.net/examples/dispatch.txt.sdpp").Result;
-        Assert.True(Encoding.ASCII.GetString(sidecar).StartsWith("v=SDPP1;", StringComparison.Ordinal),
-            "sdpp.net does not serve the 0.2.0 example yet (expected a v=SDPP1 record for selector pq1)");
+        Assert.True(Encoding.ASCII.GetString(sidecar).StartsWith("v=1; a=mldsa87;", StringComparison.Ordinal),
+            "sdpp.net does not serve the 0.2.0 example yet (expected a v=1; a=mldsa87; record for selector pq1)");
         var report = Sdpp.Verify(content, sidecar);
         Assert.Equal(new[] { (Sdpp.VerifiedDnsHttps, (string?)"sdpp.net", (string?)"pq1") },
             report.Records.Select(r => (r.Status, r.Domain, r.Selector)).ToArray());
