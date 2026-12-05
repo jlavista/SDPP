@@ -1,6 +1,0 @@
-f70b12f31fa6a86f0ab87cb48db27b2989c9a432554c672409cedb290182de8a  sdpp-desktop-0.3.1-windows-amd64.zip
-4779e2e6342fe76ea6ae73b9880af101661293c506dfde3c07ca2871b4fca338  sdpp-desktop-0.3.1-windows-arm64.zip
-129e02b382d170811f8ed787ed31e5d78a06c436ec802813eca7026f28405ad4  sdpp-desktop-0.3.1-macos-arm64.tar.gz
-09f8ea2f55df39493be98783502a5049073b83962911825dfb62ac75939188fe  sdpp-desktop-0.3.1-macos-amd64.tar.gz
-c6fe83d86f263b590b0aa6759da5d0d92a2500613d8bf37c9facd44d1e676bcc  sdpp-desktop-0.3.1-linux-amd64.tar.gz
-34cca28cf80775d07006cdfec6d066d5cbcdf3905f0c8a537fdfc00324e96641  sdpp-desktop-0.3.1-linux-arm64.tar.gz
