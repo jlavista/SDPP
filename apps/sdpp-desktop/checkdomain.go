@@ -49,21 +49,46 @@ var (
 
 var localNameRe = regexp.MustCompile(`(?:^|\.)(?:localhost|local|internal|home\.arpa)$`)
 
-var nonPublicNets = func() []netip.Prefix {
-	var out []netip.Prefix
-	for _, c := range []string{"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
-		"172.16.0.0/12", "192.0.0.0/24", "192.0.2.0/24", "192.168.0.0/16", "198.18.0.0/15", "198.51.100.0/24",
-		"203.0.113.0/24", "224.0.0.0/3", "::/128", "::1/128", "::ffff:0:0/96", "64:ff9b::/96", "64:ff9b:1::/48",
-		"100::/64", "2001::/23", "2001:db8::/32", "2002::/16", "3fff::/20", "fc00::/7", "fe80::/10", "ff00::/8"} {
-		out = append(out, netip.MustParsePrefix(c))
+var (
+	v6GlobalUnicast = netip.MustParsePrefix("2000::/3")
+	v4PublicExc     = []netip.Prefix{netip.MustParsePrefix("192.0.0.9/32"), netip.MustParsePrefix("192.0.0.10/32")}
+	v6PublicExc     = []netip.Prefix{
+		netip.MustParsePrefix("2001:1::1/128"), netip.MustParsePrefix("2001:1::2/128"),
+		netip.MustParsePrefix("2001:3::/32"), netip.MustParsePrefix("2001:4:112::/48"),
+		netip.MustParsePrefix("2001:20::/28"), netip.MustParsePrefix("2001:30::/28"),
 	}
-	return out
-}()
+	nonPublicNets = func() []netip.Prefix {
+		var out []netip.Prefix
+		for _, c := range []string{"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
+			"172.16.0.0/12", "192.0.0.0/24", "192.0.2.0/24", "192.168.0.0/16", "198.18.0.0/15", "198.51.100.0/24",
+			"203.0.113.0/24", "224.0.0.0/3", "::/128", "::1/128", "::ffff:0:0/96", "64:ff9b::/96", "64:ff9b:1::/48",
+			"100::/64", "2001::/23", "2001:db8::/32", "2002::/16", "3fff::/20", "fc00::/7", "fe80::/10", "ff00::/8"} {
+			out = append(out, netip.MustParsePrefix(c))
+		}
+		return out
+	}()
+)
 
 func publicIP(ip netip.Addr) bool {
 	ip = ip.WithZone("").Unmap()
-	if !ip.IsValid() || (!ip.Is4() && !ip.IsGlobalUnicast()) {
+	if !ip.IsValid() {
 		return false
+	}
+	if ip.Is6() && !v6GlobalUnicast.Contains(ip) {
+		return false
+	}
+	if ip.Is4() {
+		for _, n := range v4PublicExc {
+			if n.Contains(ip) {
+				return true
+			}
+		}
+	} else {
+		for _, n := range v6PublicExc {
+			if n.Contains(ip) {
+				return true
+			}
+		}
 	}
 	for _, n := range nonPublicNets {
 		if n.Contains(ip) {
@@ -445,7 +470,8 @@ func checkDomain(domain, selector, resolver string, lookup func(domain, selector
 			r.Pub.finding = finding{"warning", "Not available (optional): " + r.Pub.reason +
 				" Verifiers do not need it; publishing the Base64 public key here helps tools that audit your setup."}
 		} else if ok, summary := checkPublicKeyFile(r.Pub.body, rec); !ok {
-			r.Pub.finding, pubWrong = finding{"error", summary}, summary
+			r.Pub.finding = finding{"warning", summary + " Verifiers do not use .pub, so signatures still verify; fix or remove this optional file."}
+			pubWrong = summary
 		} else if ct := deref(r.Pub.ContentType); ct != "text/plain" {
 			r.Pub.finding = finding{"warning", fmt.Sprintf("%s Consider serving it as text/plain (the server sent %s).", summary, orNone(ct))}
 		} else {
@@ -472,8 +498,6 @@ func checkDomain(domain, selector, resolver string, lookup func(domain, selector
 			"Verifiers report Unable to verify (revocation not confirmed) until both channels agree.", selector, domain, httpsURL))
 	case !registered:
 		notReady(fmt.Sprintf("The key record names an unregistered algorithm (a=%s).", rec.Algorithm))
-	case pubWrong != "":
-		notReady("The optional .pub file is present but wrong: " + pubWrong)
 	case state == "secure":
 		r.Verdict, r.Ready = "Ready (DNSSEC)", true
 		r.Summary = fmt.Sprintf("%s (selector %q) is ready: files signed with this %s key verify as Verified (DNSSEC). No HTTPS file is required.",
@@ -488,6 +512,9 @@ func checkDomain(domain, selector, resolver string, lookup func(domain, selector
 			detail = r.HTTPS.reason
 		}
 		notReady(strings.TrimSpace(fmt.Sprintf("%s has no DNSSEC, so the same line must also be served at %s. %s", domain, httpsURL, detail)))
+	}
+	if r.Ready && pubWrong != "" {
+		r.Summary += " Warning: the optional .pub file is present but wrong (" + pubWrong + "); verifiers do not use .pub."
 	}
 	if r.Ready {
 		if line, err := sdpp.RevocationTXTRecord(rec.Algorithm); err == nil {

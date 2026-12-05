@@ -846,6 +846,9 @@ func (c *cli) sign(args []string) (int, error) {
 	}
 	warnings := []string{}
 	mode, binding, target := "detached", "", sidecarPath
+	if out.set {
+		target = out.v
+	}
 	var output []byte
 	if *embed {
 		output, binding, err = embedSign(data, name, k, domain.v, selector.v, source.v, c.warn)
@@ -853,14 +856,12 @@ func (c *cli) sign(args []string) (int, error) {
 		case err == nil:
 			mode, target = "embedded", embeddedPath
 		case cannotEmbed(err):
-			msg := fmt.Sprintf("%s cannot carry an embedded signature (%s); writing %s instead", name, errorMessage(err), sidecarPath)
+			msg := fmt.Sprintf("%s cannot carry an embedded signature (%s); writing %s instead", name, errorMessage(err), target)
 			c.note("note: " + msg)
 			warnings = append(warnings, msg)
 		default:
 			return 2, err
 		}
-	} else if out.set {
-		target = out.v
 	}
 	stampName := name
 	if mode == "detached" {

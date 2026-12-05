@@ -561,7 +561,11 @@ final class Embed {
         }
         byte[] body = Bytes.slice(data, begin + PDF_BEGIN.length, anchor - PDF_END.length);
         byte[] payload = prefixedLines(body, PDF_LINE, "Malformed SDPP block framing in PDF").payload();
-        return new Split(Bytes.concat(Bytes.slice(data, 0, begin), Bytes.slice(data, anchor)), payload);
+        byte[] stripped = Bytes.concat(Bytes.slice(data, 0, begin), Bytes.slice(data, anchor));
+        if (lineMarker(stripped, PDF_BEGIN)) {
+            throw embedError("Duplicate SDPP block in PDF");
+        }
+        return new Split(stripped, payload);
     }
 
     private static byte[] pdfInsert(byte[] content, byte[] payload) {

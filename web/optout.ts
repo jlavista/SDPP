@@ -37,12 +37,23 @@ async function checkSignature(key: DNSKeyData, sig: RRSigData, data: Uint8Array)
       cryptoKey = await crypto.subtle.importKey('raw', Uint8Array.of(4, ...pub),
         { name: 'ECDSA', namedCurve: key.algorithm === 13 ? 'P-256' : 'P-384' }, false, ['verify']);
       algorithm = { name: 'ECDSA', hash: key.algorithm === 13 ? 'SHA-256' : 'SHA-384' };
+    } else if (key.algorithm === 15) {
+      if (pub.length !== 32 || sig.signature.length !== 64) return false;
+      cryptoKey = await crypto.subtle.importKey('raw', new Uint8Array(pub), { name: 'Ed25519' }, false, ['verify']);
+      algorithm = { name: 'Ed25519' };
     } else if (key.algorithm === 8 || key.algorithm === 10) {
-      const e = pub[0], modulus = pub.subarray(1 + e);
-      if (!e || e > 4 || modulus.length < 128 || modulus.length > 512 || sig.signature.length !== modulus.length) return false;
+      if (pub.length < 3) return false;
+      // RFC 3110 section 2: 1-octet exponent length if non-zero, else 0x00 followed by a 2-octet big-endian length.
+      const eOffset = pub[0] === 0 ? 3 : 1;
+      const eLen = pub[0] === 0 ? (pub[1] << 8) | pub[2] : pub[0];
+      if (!eLen || eOffset + eLen >= pub.length) return false;
+      const exponent = pub.subarray(eOffset, eOffset + eLen);
+      const modulus = pub.subarray(eOffset + eLen);
+      if (exponent[0] === 0 || modulus[0] === 0 || modulus.length < 128 || modulus.length > 512 ||
+          sig.signature.length !== modulus.length) return false;
       const url64 = (bytes: Uint8Array) => base64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
       algorithm = { name: 'RSASSA-PKCS1-v1_5' };
-      cryptoKey = await crypto.subtle.importKey('jwk', { kty: 'RSA', n: url64(modulus), e: url64(pub.subarray(1, 1 + e)) },
+      cryptoKey = await crypto.subtle.importKey('jwk', { kty: 'RSA', n: url64(modulus), e: url64(exponent) },
         { ...algorithm, hash: key.algorithm === 8 ? 'SHA-256' : 'SHA-512' }, false, ['verify']);
     } else return false;
     return await crypto.subtle.verify(algorithm, cryptoKey, new Uint8Array(sig.signature), new Uint8Array(data));

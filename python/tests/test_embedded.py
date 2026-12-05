@@ -5,11 +5,12 @@ import importlib.util
 import io
 import json
 import zipfile
+import zlib
 
 import pytest
 
 import sdpp
-from sdpp import core, embed
+from sdpp import core, embed, pdf as pdf_profile
 from support import DOMAIN, FILENAMES, KEY65, KEY87, TIME, flip, no_https, samples, secure, statuses
 
 SAMPLES = samples()
@@ -391,3 +392,152 @@ def test_pdf_block_tokens_cannot_form_pdf_syntax():
     assert signed[end:].startswith(b"startxref")
     for token in signed[start:end].split():
         assert token.startswith(b"%") or b"=" in token, token
+
+
+def _build_objstm_pdf(objects: list[tuple[int, bytes]], *, extra_objstm_dict: bytes = b"") -> bytes:
+    """Build a minimal PDF 1.5 whose indirect objects live inside a FlateDecode /ObjStm with a /XRef stream."""
+    header_parts: list[bytes] = []
+    body_parts: list[bytes] = []
+    rel = 0
+    for obj_num, body in objects:
+        header_parts.append(f"{obj_num} {rel} ".encode("ascii"))
+        body_parts.append(body + b"\n")
+        rel += len(body) + 1
+    first_section = b"".join(header_parts)
+    decoded_objstm = first_section + b"".join(body_parts)
+    compressed_objstm = zlib.compress(decoded_objstm)
+
+    objstm_num = max(num for num, _ in objects) + 1
+    xref_num = objstm_num + 1
+
+    out = bytearray(b"%PDF-1.5\n%\xe2\xe3\xcf\xd3\n")
+    objstm_off = len(out)
+    out += (
+        f"{objstm_num} 0 obj\n"
+        f"<< /Type /ObjStm /N {len(objects)} /First {len(first_section)} "
+        f"/Filter /FlateDecode /Length {len(compressed_objstm)} ".encode("ascii")
+        + extra_objstm_dict
+        + b">>\nstream\n"
+        + compressed_objstm
+        + b"\nendstream\nendobj\n"
+    )
+    xref_off = len(out)
+
+    # /W [1 2 1]: entry type (1 byte), field 2 (2 bytes), field 3 (1 byte).
+    by_num = {num: (2, objstm_num, idx) for idx, (num, _) in enumerate(objects)}
+    rows = bytearray()
+    for n in range(xref_num + 1):
+        if n == 0:
+            t, f2, f3 = 0, 0, 255
+        elif n == objstm_num:
+            t, f2, f3 = 1, objstm_off, 0
+        elif n == xref_num:
+            t, f2, f3 = 1, xref_off, 0
+        else:
+            t, f2, f3 = by_num[n]
+        rows += bytes([t]) + f2.to_bytes(2, "big") + bytes([f3])
+    compressed_xref = zlib.compress(bytes(rows))
+    out += (
+        f"{xref_num} 0 obj\n"
+        f"<< /Type /XRef /Size {xref_num + 1} /W [1 2 1] /Root 1 0 R "
+        f"/Filter /FlateDecode /Length {len(compressed_xref)} >>\nstream\n".encode("ascii")
+        + compressed_xref
+        + b"\nendstream\nendobj\n"
+        + f"startxref\n{xref_off}\n%%EOF\n".encode("ascii")
+    )
+    return bytes(out)
+
+
+def _build_classic_pdf(objects: list[bytes], trailer_dict: bytes) -> bytes:
+    """Build a minimal classic-xref PDF 1.4 with exact byte offsets."""
+    out = bytearray(b"%PDF-1.4\n")
+    offsets: list[int] = []
+    for idx, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += f"{idx} 0 obj\n".encode("ascii") + body + b"\nendobj\n"
+    xref_off = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode("ascii")
+    for off in offsets:
+        out += f"{off:010d} 00000 n \n".encode("ascii")
+    out += b"trailer\n" + trailer_dict + f"\nstartxref\n{xref_off}\n%%EOF\n".encode("ascii")
+    return bytes(out)
+
+
+def test_pdf_duplicate_keys_and_objstm_inspection():
+    def check_pdf(data: bytes) -> None:
+        anchor, offset = embed._pdf_anchor(data)
+        pdf_profile.check_profile(data, anchor, offset)
+
+    # Regular PDF duplicate dictionary keys (object dict, hex-escaped key, and trailer dict) with valid xref offsets.
+    catalog = b"<< /Type /Catalog /Pages 2 0 R >>"
+    pages = b"<< /Type /Pages /Count 0 /Kids [] >>"
+    valid_classic = _build_classic_pdf([catalog, pages], b"<< /Size 3 /Root 1 0 R >>")
+    check_pdf(valid_classic)
+    for name, mutated in (
+        ("duplicate object key",
+         _build_classic_pdf([catalog, b"<< /Type /Pages /Count 0 /Count 0 /Kids [] >>"],
+                            b"<< /Size 3 /Root 1 0 R >>")),
+        ("hex-escaped duplicate key",
+         _build_classic_pdf([catalog, b"<< /Type /Pages /Count 0 /#43ount 0 /Kids [] >>"],
+                            b"<< /Size 3 /Root 1 0 R >>")),
+        ("duplicate trailer key",
+         _build_classic_pdf([catalog, pages], b"<< /Size 3 /Root 1 0 R /Root 1 0 R >>")),
+    ):
+        with pytest.raises(pdf_profile.ProfileError, match="Duplicate key"):
+            check_pdf(mutated)
+        with pytest.raises(embed.UnsupportedContainer):
+            sdpp.sign_embedded(mutated, DOMAIN, "key1", KEY87, time=TIME)
+
+    # Valid FlateDecode /ObjStm PDF passes the profile and round-trips through embedded signing.
+    valid_objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Count 0 /Kids [] >>"),
+    ]
+    valid_objstm_pdf = _build_objstm_pdf(valid_objects)
+    check_pdf(valid_objstm_pdf)
+    signed = sdpp.sign_embedded(valid_objstm_pdf, DOMAIN, "key1", KEY87, time=TIME)
+    assert check(signed) == ["Verified (DNSSEC)"]
+    assert sdpp.strip_embedded(signed) == valid_objstm_pdf
+
+    # Disallowed features and duplicate keys hidden inside compressed /ObjStm streams are rejected.
+    hidden_cases = [
+        ("hidden /Encrypt", valid_objects + [(3, b"<< /Encrypt 9 0 R >>")], "Encrypted"),
+        ("hidden /ByteRange", valid_objects + [(3, b"<< /ByteRange [0 1 2 3] >>")], "signature"),
+        ("hidden /Linearized", valid_objects + [(3, b"<< /Linearized 1 >>")], "Linearized"),
+        ("hidden /Sig", valid_objects + [(3, b"<< /Type /Sig >>")], "signature"),
+        ("hidden /DocTimeStamp", valid_objects + [(3, b"<< /Type /DocTimeStamp >>")], "signature"),
+        ("duplicate dict key in /ObjStm", valid_objects + [(3, b"<< /Foo 1 /Foo 2 >>")], "Duplicate key"),
+        ("hex-escaped duplicate key in /ObjStm", valid_objects + [(3, b"<< /Foo 1 /#46oo 2 >>")], "Duplicate key"),
+    ]
+    for name, objs, match in hidden_cases:
+        crafted = _build_objstm_pdf(objs)
+        assert b"/Encrypt" not in crafted and b"/ByteRange" not in crafted
+        with pytest.raises(pdf_profile.ProfileError, match=match):
+            check_pdf(crafted)
+        with pytest.raises(embed.UnsupportedContainer):
+            sdpp.sign_embedded(crafted, DOMAIN, "key1", KEY87, time=TIME)
+
+    # /Extends on /ObjStm is rejected.
+    with pytest.raises(pdf_profile.ProfileError, match="Extended object streams"):
+        check_pdf(_build_objstm_pdf(valid_objects, extra_objstm_dict=b"/Extends 4 0 R "))
+
+
+def test_pdf_duplicate_sdpp_block_is_invalid():
+    signed = CASES["pdf"][1]
+    start = signed.index(embed.PDF_BEGIN)
+    end = signed.index(embed.PDF_END) + len(embed.PDF_END)
+    block = signed[start:end]
+    xref_pos = signed.index(b"\nxref\n")
+    for name, dup in (
+        ("adjacent duplicate block", signed[:start] + block + signed[start:]),
+        ("earlier duplicate block", signed[:xref_pos + 1] + block + signed[xref_pos + 1:]),
+    ):
+        with pytest.raises(embed.EmbedError):
+            embed.extract(dup)
+        assert not isinstance(
+            pytest.raises(embed.EmbedError, embed.extract, dup).value,
+            embed.UnsupportedProfile,
+        ), name
+        assert failure(dup) == (["Invalid"], "pdf"), name
+        with pytest.raises(embed.EmbedError):
+            sdpp.sign_embedded(dup, DOMAIN, "key1", KEY87, time=TIME)

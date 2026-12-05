@@ -7,7 +7,9 @@ import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.security.PublicKey;
 import java.security.SecureRandom;
+import java.security.interfaces.ECPublicKey;
 import java.security.interfaces.RSAPublicKey;
 import java.security.cert.CertPathBuilder;
 import java.security.cert.CertStore;
@@ -18,6 +20,10 @@ import java.security.cert.PKIXCertPathBuilderResult;
 import java.security.cert.TrustAnchor;
 import java.security.cert.X509CertSelector;
 import java.security.cert.X509Certificate;
+import java.time.DateTimeException;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collection;
@@ -30,16 +36,20 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.bouncycastle.asn1.ASN1Boolean;
 import org.bouncycastle.asn1.ASN1Encodable;
 import org.bouncycastle.asn1.ASN1EncodableVector;
+import org.bouncycastle.asn1.ASN1GeneralizedTime;
+import org.bouncycastle.asn1.ASN1InputStream;
 import org.bouncycastle.asn1.ASN1Integer;
+import org.bouncycastle.asn1.ASN1Null;
 import org.bouncycastle.asn1.ASN1ObjectIdentifier;
 import org.bouncycastle.asn1.ASN1OctetString;
 import org.bouncycastle.asn1.ASN1Primitive;
 import org.bouncycastle.asn1.ASN1Sequence;
-import org.bouncycastle.asn1.ASN1Set;
 import org.bouncycastle.asn1.ASN1String;
-import org.bouncycastle.asn1.ASN1Boolean;
+import org.bouncycastle.asn1.ASN1TaggedObject;
+import org.bouncycastle.asn1.BERTags;
 import org.bouncycastle.asn1.DEROctetString;
 import org.bouncycastle.asn1.DERSequence;
 import org.bouncycastle.asn1.cms.Attribute;
@@ -56,11 +66,13 @@ import org.bouncycastle.asn1.tsp.TimeStampResp;
 import org.bouncycastle.asn1.x500.AttributeTypeAndValue;
 import org.bouncycastle.asn1.x500.RDN;
 import org.bouncycastle.asn1.x500.X500Name;
+import org.bouncycastle.asn1.x509.AlgorithmIdentifier;
 import org.bouncycastle.asn1.x509.Extension;
 import org.bouncycastle.asn1.x509.Extensions;
 import org.bouncycastle.asn1.x509.GeneralName;
 import org.bouncycastle.asn1.x509.GeneralNames;
 import org.bouncycastle.asn1.x509.IssuerSerial;
+import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo;
 import org.bouncycastle.cert.X509CertificateHolder;
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
 import org.bouncycastle.cms.CMSSignedData;
@@ -72,24 +84,54 @@ import org.bouncycastle.jce.provider.BouncyCastleProvider;
 final class Timestamps {
     static final String OID_SIGNED_DATA = "1.2.840.113549.1.7.2";
     static final String OID_TST_INFO = "1.2.840.113549.1.9.16.1.4";
+    static final String OID_SHA256 = "2.16.840.1.101.3.4.2.1";
+    static final String OID_SHA384 = "2.16.840.1.101.3.4.2.2";
     static final String OID_SHA512 = "2.16.840.1.101.3.4.2.3";
     static final String OID_SIGNING_CERT = "1.2.840.113549.1.9.16.2.12";
     static final String OID_SIGNING_CERT_V2 = "1.2.840.113549.1.9.16.2.47";
     static final String OID_TIME_STAMPING = "1.3.6.1.5.5.7.3.8";
-    /** The reason given for tokens signed with ML-DSA (RFC 9882), which this library does not verify yet. */
+    private static final String OID_RSA_ENCRYPTION = "1.2.840.113549.1.1.1";
+    private static final String OID_MGF1 = "1.2.840.113549.1.1.8";
+    private static final String OID_RSASSA_PSS = "1.2.840.113549.1.1.10";
+    private static final String OID_EC_PUBLIC_KEY = "1.2.840.10045.2.1";
+    /** The reason given for tokens signed with ML-DSA/SLH-DSA, which this library does not verify yet. */
     static final String UNSUPPORTED_TOKEN_ALGORITHM = "unsupported token algorithm";
-    private static final Set<String> ML_DSA_SIGNATURES = Set.of(
-            "2.16.840.1.101.3.4.3.17", "2.16.840.1.101.3.4.3.18", "2.16.840.1.101.3.4.3.19");
+    private static final Set<String> PQ_SIGNATURES = buildPqSignatureOids();
     private static final Pattern CERT = Pattern.compile(
             "-----BEGIN CERTIFICATE-----\\r?\\n([A-Za-z0-9+/=\\s]*?)-----END CERTIFICATE-----");
+    private static final Pattern GEN_TIME = Pattern.compile(
+            "^(\\d{4})(\\d{2})(\\d{2})(\\d{2})(\\d{2})(\\d{2})(?:\\.(\\d+))?(Z|[+-]\\d{4})$");
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final BouncyCastleProvider BC = new BouncyCastleProvider();
     static final String PUBLIC_PEM = loadResource();
     private static final String SHA1 = "1.3.14.3.2.26";
-    private static final Set<String> WEAK_DIGESTS = Set.of("1.2.840.113549.2.5", "1.2.840.113549.2.2");
-    private static final Set<String> WEAK_SIGNATURES = Set.of(
-            "1.2.840.113549.1.1.5", "1.2.840.113549.1.1.4", "1.2.840.113549.1.1.2", "1.2.840.10045.4.1",
-            "1.2.840.10040.4.3", "1.3.14.3.2.29");
+    private static final Map<String, String> ALLOWED_SHA2 = Map.of(
+            OID_SHA256, "SHA-256",
+            OID_SHA384, "SHA-384",
+            OID_SHA512, "SHA-512");
+    private static final Set<String> ALLOWED_EC_CURVES = Set.of(
+            "1.2.840.10045.3.1.7", // NIST P-256 (secp256r1)
+            "1.3.132.0.34",        // NIST P-384 (secp384r1)
+            "1.3.132.0.35");       // NIST P-521 (secp521r1)
+    private static final Map<String, String> RSA_SIGNATURES = Map.of(
+            "1.2.840.113549.1.1.11", OID_SHA256,
+            "1.2.840.113549.1.1.12", OID_SHA384,
+            "1.2.840.113549.1.1.13", OID_SHA512);
+    private static final Map<String, String> ECDSA_SIGNATURES = Map.of(
+            "1.2.840.10045.4.3.2", OID_SHA256,
+            "1.2.840.10045.4.3.3", OID_SHA384,
+            "1.2.840.10045.4.3.4", OID_SHA512);
+    private static final Set<String> ALLOWED_CERT_SIGNATURES = Set.of(
+            "1.2.840.113549.1.1.11", "1.2.840.113549.1.1.12", "1.2.840.113549.1.1.13",
+            "1.2.840.10045.4.3.2", "1.2.840.10045.4.3.3", "1.2.840.10045.4.3.4");
+
+    private static Set<String> buildPqSignatureOids() {
+        Set<String> out = new HashSet<>();
+        for (int n = 17; n <= 46; n++) {
+            out.add("2.16.840.1.101.3.4.3." + n);
+        }
+        return Set.copyOf(out);
+    }
 
     private Timestamps() {
     }
@@ -160,7 +202,200 @@ final class Timestamps {
     }
 
     private static ASN1Primitive strict(byte[] raw) throws IOException {
-        return ASN1Primitive.fromByteArray(raw);
+        try (ASN1InputStream in = new ASN1InputStream(raw)) {
+            ASN1Primitive obj = in.readObject();
+            if (obj == null || in.read() != -1) {
+                throw new IOException("Empty or trailing DER data");
+            }
+            return obj;
+        }
+    }
+
+    private static Instant parseGenTime(ASN1GeneralizedTime gt) {
+        if (gt == null) {
+            throw new SdppEvidenceException("Missing genTime");
+        }
+        String ts = gt.getTimeString();
+        Matcher m = GEN_TIME.matcher(ts);
+        if (!m.matches()) {
+            throw new SdppEvidenceException("Unsupported GeneralizedTime: " + ts);
+        }
+        int year = Integer.parseInt(m.group(1));
+        int month = Integer.parseInt(m.group(2));
+        int day = Integer.parseInt(m.group(3));
+        int hour = Integer.parseInt(m.group(4));
+        int minute = Integer.parseInt(m.group(5));
+        int second = Integer.parseInt(m.group(6));
+        int nanos = 0;
+        String frac = m.group(7);
+        if (frac != null) {
+            for (int i = 0; i < 9; i++) {
+                nanos *= 10;
+                if (i < frac.length()) {
+                    nanos += frac.charAt(i) - '0';
+                }
+            }
+        }
+        String tz = m.group(8);
+        ZoneOffset offset;
+        if ("Z".equals(tz)) {
+            offset = ZoneOffset.UTC;
+        } else {
+            int sign = tz.charAt(0) == '-' ? -1 : 1;
+            int oh = Integer.parseInt(tz.substring(1, 3));
+            int om = Integer.parseInt(tz.substring(3, 5));
+            offset = ZoneOffset.ofHoursMinutes(sign * oh, sign * om);
+        }
+        try {
+            return OffsetDateTime.of(year, month, day, hour, minute, second, nanos, offset).toInstant();
+        } catch (DateTimeException e) {
+            throw new SdppEvidenceException("Invalid GeneralizedTime: " + ts, e);
+        }
+    }
+
+    private static void checkNullOrAbsentParams(ASN1Encodable params) {
+        if (params != null && !(params instanceof ASN1Null)) {
+            throw new SdppEvidenceException("Unexpected algorithm parameters");
+        }
+    }
+
+    /** Strictly validates DER RSASSA-PSS-params (RFC 4055) and returns the accepted SHA-2 hash OID. */
+    private static String checkRsaPssParams(ASN1Encodable params) {
+        if (params == null || params instanceof ASN1Null) {
+            throw new SdppEvidenceException("RSASSA-PSS parameters missing (defaults to SHA-1)");
+        }
+        ASN1Sequence seq;
+        try {
+            seq = ASN1Sequence.getInstance(params);
+        } catch (IllegalArgumentException e) {
+            throw new SdppEvidenceException("Malformed RSASSA-PSS parameters", e);
+        }
+        String hashOid = SHA1;
+        String mgfOid = OID_MGF1;
+        String mgfHashOid = SHA1;
+        BigInteger saltLength = BigInteger.valueOf(20);
+        BigInteger trailerField = BigInteger.ONE;
+        int lastTag = -1;
+        for (int i = 0; i < seq.size(); i++) {
+            ASN1Encodable elem = seq.getObjectAt(i);
+            if (!(elem instanceof ASN1TaggedObject tag)
+                    || tag.getTagClass() != BERTags.CONTEXT_SPECIFIC
+                    || !tag.isExplicit()) {
+                throw new SdppEvidenceException("Malformed RSASSA-PSS parameters");
+            }
+            int tagNo = tag.getTagNo();
+            if (tagNo <= lastTag || tagNo > 3) {
+                throw new SdppEvidenceException("Malformed RSASSA-PSS parameters");
+            }
+            lastTag = tagNo;
+            ASN1Primitive inner = tag.getExplicitBaseObject().toASN1Primitive();
+            switch (tagNo) {
+                case 0 -> {
+                    AlgorithmIdentifier alg = AlgorithmIdentifier.getInstance(inner);
+                    hashOid = alg.getAlgorithm().getId();
+                    checkNullOrAbsentParams(alg.getParameters());
+                }
+                case 1 -> {
+                    AlgorithmIdentifier mgf = AlgorithmIdentifier.getInstance(inner);
+                    mgfOid = mgf.getAlgorithm().getId();
+                    if (!OID_MGF1.equals(mgfOid) || mgf.getParameters() == null) {
+                        throw new SdppEvidenceException("Unsupported RSASSA-PSS mask generation function");
+                    }
+                    AlgorithmIdentifier mgfHash = AlgorithmIdentifier.getInstance(mgf.getParameters());
+                    mgfHashOid = mgfHash.getAlgorithm().getId();
+                    checkNullOrAbsentParams(mgfHash.getParameters());
+                }
+                case 2 -> saltLength = ASN1Integer.getInstance(inner).getValue();
+                case 3 -> trailerField = ASN1Integer.getInstance(inner).getValue();
+                default -> throw new SdppEvidenceException("Malformed RSASSA-PSS parameters");
+            }
+        }
+        if (!ALLOWED_SHA2.containsKey(hashOid)) {
+            throw new SdppEvidenceException("Unsupported RSASSA-PSS hash algorithm");
+        }
+        if (!OID_MGF1.equals(mgfOid) || !hashOid.equals(mgfHashOid)) {
+            throw new SdppEvidenceException("RSASSA-PSS MGF1 hash must match hashAlgorithm");
+        }
+        if (saltLength.signum() <= 0) {
+            throw new SdppEvidenceException("RSASSA-PSS saltLength must be positive");
+        }
+        if (!BigInteger.ONE.equals(trailerField)) {
+            throw new SdppEvidenceException("RSASSA-PSS trailerField must be 1");
+        }
+        return hashOid;
+    }
+
+    /** Enforces RSA >= 2048 bits or NIST P-256 / P-384 / P-521 ECDSA; rejects DSA and weak/unknown keys. */
+    private static void checkStrongKey(X509Certificate cert, String context) {
+        PublicKey key = cert.getPublicKey();
+        if (key instanceof RSAPublicKey rsa) {
+            if (rsa.getModulus().bitLength() < 2048) {
+                throw new SdppEvidenceException(context + " uses an RSA key under 2048 bits");
+            }
+            return;
+        }
+        if (key instanceof ECPublicKey) {
+            SubjectPublicKeyInfo spki = SubjectPublicKeyInfo.getInstance(key.getEncoded());
+            ASN1Encodable curveParam = spki.getAlgorithm().getParameters();
+            if (!(curveParam instanceof ASN1ObjectIdentifier oid) || !ALLOWED_EC_CURVES.contains(oid.getId())) {
+                throw new SdppEvidenceException(context + " uses an unsupported or weak EC curve");
+            }
+            return;
+        }
+        throw new SdppEvidenceException(context + " uses an unsupported public key algorithm");
+    }
+
+    private static void checkSignerAlgorithms(SignerInformation si, X509Certificate leaf) {
+        String digestOid = si.getDigestAlgOID();
+        if (SHA1.equals(digestOid)) {
+            throw new SdppEvidenceException("SHA-1 signer digest is not acceptable");
+        }
+        if (!ALLOWED_SHA2.containsKey(digestOid)) {
+            throw new SdppEvidenceException("Unsupported signer digest algorithm");
+        }
+        AlgorithmIdentifier encAlg = si.toASN1Structure().getDigestEncryptionAlgorithm();
+        String encOid = encAlg.getAlgorithm().getId();
+        PublicKey key = leaf.getPublicKey();
+        if (key instanceof RSAPublicKey) {
+            if (OID_RSASSA_PSS.equals(encOid)) {
+                String pssHash = checkRsaPssParams(encAlg.getParameters());
+                if (!pssHash.equals(digestOid)) {
+                    throw new SdppEvidenceException("RSASSA-PSS hashAlgorithm does not match SignerInfo digestAlgorithm");
+                }
+                return;
+            }
+            if (OID_RSA_ENCRYPTION.equals(encOid)) {
+                return;
+            }
+            String implied = RSA_SIGNATURES.get(encOid);
+            if (implied != null && implied.equals(digestOid)) {
+                return;
+            }
+            throw new SdppEvidenceException("Unsupported RSA signer signature algorithm");
+        }
+        if (key instanceof ECPublicKey) {
+            if (OID_EC_PUBLIC_KEY.equals(encOid)) {
+                return;
+            }
+            String implied = ECDSA_SIGNATURES.get(encOid);
+            if (implied != null && implied.equals(digestOid)) {
+                return;
+            }
+            throw new SdppEvidenceException("Unsupported ECDSA signer signature algorithm");
+        }
+        throw new SdppEvidenceException("Unsupported TSA signer key algorithm");
+    }
+
+    private static void checkCertSignature(X509Certificate cert) throws IOException {
+        String sigOid = cert.getSigAlgOID();
+        if (OID_RSASSA_PSS.equals(sigOid)) {
+            byte[] params = cert.getSigAlgParams();
+            checkRsaPssParams(params == null ? null : strict(params));
+            return;
+        }
+        if (!ALLOWED_CERT_SIGNATURES.contains(sigOid)) {
+            throw new SdppEvidenceException("TSA certificate path uses an unsupported or weak signature algorithm");
+        }
     }
 
     private record Info(SignedData signedData, TSTInfo info) {
@@ -233,21 +468,6 @@ final class Timestamps {
     private record CertRef(byte[] hash, String alg, IssuerSerial issuerSerial) {
     }
 
-    private static String javaDigestName(String oid) {
-        switch (oid) {
-            case "1.3.14.3.2.26": return "SHA-1";
-            case "2.16.840.1.101.3.4.2.1": return "SHA-256";
-            case "2.16.840.1.101.3.4.2.2": return "SHA-384";
-            case "2.16.840.1.101.3.4.2.3": return "SHA-512";
-            case "2.16.840.1.101.3.4.2.4": return "SHA-224";
-            case "2.16.840.1.101.3.4.2.8": return "SHA3-256";
-            case "2.16.840.1.101.3.4.2.9": return "SHA3-384";
-            case "2.16.840.1.101.3.4.2.10": return "SHA3-512";
-            case "1.2.840.113549.2.5": return "MD5";
-            default: throw new IllegalArgumentException("Unsupported ESS hash algorithm " + oid);
-        }
-    }
-
     private static List<CertRef> essRefs(Attribute attr) {
         List<CertRef> refs = new ArrayList<>();
         ASN1Encodable value = attr.getAttrValues().getObjectAt(0);
@@ -257,8 +477,13 @@ final class Timestamps {
             }
         } else {
             for (ESSCertIDv2 id : SigningCertificateV2.getInstance(value).getCerts()) {
-                refs.add(new CertRef(id.getCertHash(), javaDigestName(id.getHashAlgorithm().getAlgorithm().getId()),
-                        id.getIssuerSerial()));
+                AlgorithmIdentifier ha = id.getHashAlgorithm();
+                String oid = ha == null ? OID_SHA256 : ha.getAlgorithm().getId();
+                String alg = ALLOWED_SHA2.get(oid);
+                if (alg == null) {
+                    throw new SdppEvidenceException("Unsupported ESSCertIDv2 hash algorithm " + oid);
+                }
+                refs.add(new CertRef(id.getCertHash(), alg, id.getIssuerSerial()));
             }
         }
         return refs;
@@ -280,7 +505,8 @@ final class Timestamps {
         };
     }
 
-    private static TimestampProof validate(List<X509Certificate> roots, byte[] raw, byte[] target) throws Exception {
+    private static Core.ValidatedTimestamp validate(List<X509Certificate> roots, byte[] raw, byte[] target)
+            throws Exception {
         if (raw == null || raw.length == 0 || raw.length > Core.MAX_LINE || target == null || target.length == 0) {
             throw new SdppEvidenceException("Unexpected token or target size");
         }
@@ -296,7 +522,7 @@ final class Timestamps {
             throw new IllegalArgumentException("signer_infos should contain exactly one entry");
         }
         SignerInformation si = signers.iterator().next();
-        if (ML_DSA_SIGNATURES.contains(si.getEncryptionAlgOID())) {
+        if (PQ_SIGNATURES.contains(si.getEncryptionAlgOID())) {
             throw new SdppEvidenceException(UNSUPPORTED_TOKEN_ALGORITHM);
         }
         if (SHA1.equals(si.getDigestAlgOID())) {
@@ -317,7 +543,7 @@ final class Timestamps {
         if (ess.isEmpty() || essTypes.size() != ess.size()) {
             throw new SdppEvidenceException("Missing or repeated signing-certificate attribute");
         }
-        Date moment = info.getGenTime().getDate();
+        Instant moment = parseGenTime(info.getGenTime());
 
         JcaX509CertificateConverter conv = new JcaX509CertificateConverter();
         List<X509Certificate> certs = new ArrayList<>();
@@ -337,12 +563,8 @@ final class Timestamps {
         if (leaf == null) {
             throw new SdppEvidenceException(failure);
         }
-        if (WEAK_DIGESTS.contains(si.getDigestAlgOID())) {
-            throw new SdppEvidenceException(failure);
-        }
-        if (leaf.getPublicKey() instanceof RSAPublicKey rsa && rsa.getModulus().bitLength() < 2048) {
-            throw new SdppEvidenceException(failure);
-        }
+        checkStrongKey(leaf, "TSA signer certificate");
+        checkSignerAlgorithms(si, leaf);
         boolean ok;
         try {
             ok = si.verify(new JcaSimpleSignerInfoVerifierBuilder().setProvider(BC).build(leaf));
@@ -352,7 +574,7 @@ final class Timestamps {
         if (!ok) {
             throw new SdppEvidenceException(failure);
         }
-        List<X509Certificate> path = certPath(leaf, certs, roots, moment);
+        List<X509Certificate> path = certPath(leaf, certs, roots, Date.from(moment));
         if (path == null) {
             throw new SdppEvidenceException(failure);
         }
@@ -392,19 +614,21 @@ final class Timestamps {
                 throw new SdppEvidenceException("TSA name does not identify signer");
             }
         }
-        long notAfter = path.get(0).getNotAfter().getTime();
+        Instant notAfter = path.get(0).getNotAfter().toInstant();
         for (int i = 0; i < path.size(); i++) {
             X509Certificate c = path.get(i);
-            if (moment.before(c.getNotBefore()) || moment.after(c.getNotAfter())) {
+            Instant certNotBefore = c.getNotBefore().toInstant();
+            Instant certNotAfter = c.getNotAfter().toInstant();
+            if (moment.isBefore(certNotBefore) || moment.isAfter(certNotAfter)) {
                 throw new SdppEvidenceException("TSA certificate path not valid at genTime");
             }
-            if (c.getPublicKey() instanceof RSAPublicKey rsa && rsa.getModulus().bitLength() < 2048) {
-                throw new SdppEvidenceException("TSA certificate path uses an RSA key under 2048 bits");
+            checkStrongKey(c, "TSA certificate path");
+            if (i < path.size() - 1) {
+                checkCertSignature(c);
             }
-            if (i < path.size() - 1 && WEAK_SIGNATURES.contains(c.getSigAlgOID())) {
-                throw new SdppEvidenceException("TSA certificate path uses an MD5 or SHA-1 signature");
+            if (certNotAfter.isBefore(notAfter)) {
+                notAfter = certNotAfter;
             }
-            notAfter = Math.min(notAfter, c.getNotAfter().getTime());
         }
         for (Attribute attr : ess) {
             if (attr.getAttrValues().size() != 1) {
@@ -426,9 +650,11 @@ final class Timestamps {
                 throw new SdppEvidenceException("Signing-certificate identifier does not match TSA path");
             }
         }
-        long seconds = Math.floorDiv(moment.getTime(), 1000L);
-        return new TimestampProof(seconds, humanFriendly(X500Name.getInstance(leaf.getSubjectX500Principal().getEncoded())),
-                Math.floorDiv(notAfter, 1000L));
+        TimestampProof proof = new TimestampProof(
+                moment.getEpochSecond(),
+                humanFriendly(X500Name.getInstance(leaf.getSubjectX500Principal().getEncoded())),
+                notAfter.getEpochSecond());
+        return new Core.ValidatedTimestamp(proof, moment);
     }
 
     /** Leaf-to-root path including the trust anchor, or null. */

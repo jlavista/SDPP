@@ -60,11 +60,11 @@ This document describes an experimental binding for carrying Simple Domain Prove
 
 For ordinary recipients, the desired experience is one downloadable PDF that remains readable in existing PDF viewers and contains domain authentication information. That signature should survive an unmodified file copy, email attachment, or download without extra files or manual action.
 
-SDPP core {{SDPPCORE}} does not define PDF-specific interpretation rules. This document defines a candidate embedded PDF format binding. It MUST NOT introduce new domain identities, public-key discovery methods, signature algorithms, or verification policies. Those belong to SDPP core.
+SDPP core {{SDPPCORE}} does not define PDF-specific interpretation rules. This document defines a candidate embedded PDF format binding. It MUST NOT introduce new domain identities, public key discovery methods, signature algorithms, or verification policies. Those belong to SDPP core.
 
 # Requirements Language
 
-The key words **MUST**, **MUST NOT**, **SHOULD**, **SHOULD NOT**, and **MAY** are interpreted as described in BCP 14 {{RFC2119}} {{RFC8174}} when capitalized.
+{::boilerplate bcp14-tagged}
 
 # Scope and Experimental Status
 
@@ -76,7 +76,7 @@ The detached `detached` binding defined by SDPP core {{SDPPCORE}} remains an int
 
 # Signature Storage Proposal
 
-A signer inserts exactly one comment block directly before the final `startxref` keyword in a structurally supported PDF. The block contains one or more complete, canonical SDPP version 1 records, one per line. For illustration:
+A signer inserts exactly one comment block directly before the final `startxref` keyword in a structurally supported PDF. The block contains one or more SDPP records, one per line (version 1 records are canonical single lines; see {{SDPPCORE}}). For illustration:
 
 ~~~
 %SDPP-BEGIN
@@ -169,7 +169,7 @@ This binding defines the literal core binding identifier `pdf` and requests no D
 
 # PDF Comment Block Grammar
 
-The ABNF uses {{RFC5234}} and case-sensitive literals {{RFC7405}}. `record-line` must additionally conform to the full SDPP core record syntax and semantic checks.
+The ABNF uses {{RFC5234}} and case-sensitive literals {{RFC7405}}. `record-line` must additionally conform to the SDPP core version envelope (`versioned-record`), with version 1 records conforming to the full SDPP core record syntax and semantic checks.
 
 ~~~
 pdf-block = %s"%SDPP-BEGIN" LF

@@ -1,31 +1,32 @@
 //! `sign_folder` (API.md section 2; the same rules as Python's `sign_folder`).
 
-use crate::core::{MAX_FILE_DATA, SignParams, parse, sign_line, split_sidecar};
+use crate::core::{MAX_FILE_DATA, Record, SignParams, parse, sign_line, split_sidecar, verify_signature};
 use crate::embed;
 use crate::error::{Error, Result};
 use crate::keys::PrivateKey;
+use crate::mldsa::Algorithm;
 use sha2::{Digest, Sha512};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-/// Records whose digest still matches the content; `None` if the payload is missing or any record is stale.
-pub(crate) fn current_records(payload: Option<&[u8]>, digest: &[u8]) -> Option<Vec<Vec<u8>>> {
+/// Records whose digest and ML-DSA signature still verify for `binding`; `None` if the payload is missing or any
+/// record is malformed, stale or cryptographically invalid.
+pub(crate) fn current_records(payload: Option<&[u8]>, digest: &[u8], binding: &str) -> Option<Vec<(Vec<u8>, Record)>> {
     let lines = split_sidecar(payload?).ok()?;
-    for line in &lines {
-        let record = parse(std::str::from_utf8(line).ok()?).ok()?;
-        if record.digest != digest {
+    let mut out = Vec::with_capacity(lines.len());
+    for line in lines {
+        let record = parse(std::str::from_utf8(&line).ok()?).ok()?;
+        let algorithm = Algorithm::from_name(&record.algorithm)?;
+        if record.digest != digest || !verify_signature(algorithm, &record, binding).ok()? {
             return None;
         }
+        out.push((line, record));
     }
-    Some(lines)
+    Some(out)
 }
 
-fn contains(h: &[u8], n: &[u8]) -> bool {
-    h.windows(n.len()).any(|w| w == n)
-}
-
-fn joined(lines: &[Vec<u8>]) -> Vec<u8> {
-    lines.iter().flat_map(|l| l.iter().copied().chain(std::iter::once(b'\n'))).collect()
+fn joined(records: &[(Vec<u8>, Record)]) -> Vec<u8> {
+    records.iter().flat_map(|(l, _)| l.iter().copied().chain(std::iter::once(b'\n'))).collect()
 }
 
 fn sort_key(rel: &Path) -> Vec<String> {
@@ -37,17 +38,33 @@ fn sort_key(rel: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Regular files below `dir`, without following directory symlinks and without dot-named entries.
+fn is_symlink(ft: std::fs::FileType) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileTypeExt;
+        ft.is_symlink() || ft.is_symlink_dir() || ft.is_symlink_file()
+    }
+    #[cfg(not(windows))]
+    {
+        ft.is_symlink()
+    }
+}
+
+/// Regular files below `dir`, skipping symlinks (both directories and files) and dot-named entries.
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         if entry.file_name().to_string_lossy().starts_with('.') {
             continue;
         }
+        let ft = entry.file_type()?;
+        if is_symlink(ft) {
+            continue;
+        }
         let path = entry.path();
-        if entry.file_type()?.is_dir() {
+        if ft.is_dir() {
             walk(&path, out)?;
-        } else if path.is_file() {
+        } else if ft.is_file() {
             out.push(path);
         }
     }
@@ -60,16 +77,27 @@ fn sidecar_path(path: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
-/// The first `MAX_FILE_DATA + 1` octets of `path` (enough to reject an oversized sidecar), or `None` if it is absent.
-fn read_optional(path: &Path) -> Result<Option<Vec<u8>>> {
-    let file = match std::fs::File::open(path) {
-        Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+enum SidecarState {
+    Missing,
+    Symlink,
+    File(Vec<u8>),
+}
+
+/// The first `MAX_FILE_DATA + 1` octets of `path` (enough to reject an oversized sidecar), checking `symlink_metadata`
+/// first so a symlinked sidecar is never followed, overwritten or deleted.
+fn read_optional(path: &Path) -> Result<SidecarState> {
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(SidecarState::Missing),
         Err(e) => return Err(e.into()),
     };
+    if is_symlink(meta.file_type()) {
+        return Ok(SidecarState::Symlink);
+    }
+    let file = std::fs::File::open(path)?;
     let mut data = vec![];
     file.take(MAX_FILE_DATA as u64 + 1).read_to_end(&mut data)?;
-    Ok(Some(data))
+    Ok(SidecarState::File(data))
 }
 
 /// Per file: the sidecar set S (records of `<file>.sdpp`) and the embedded set E each count only when all their
@@ -88,8 +116,9 @@ pub(crate) fn sign_folder(
         return Err(Error::InvalidArgument(format!("{} is not a folder", folder.display())));
     }
     crate::core::owner(domain, selector)?;
-    let mine = format!("; d={domain}; s={selector}; ").into_bytes();
-    let has_mine = |lines: &[Vec<u8>]| lines.iter().any(|l| contains(l, &mine));
+    let pub_key = key.public_key();
+    let is_mine = |r: &Record| r.domain == domain && r.selector == selector && r.public_key == pub_key;
+    let has_mine = |records: &[(Vec<u8>, Record)]| records.iter().any(|(_, r)| is_mine(r));
     let mut files = vec![];
     walk(folder, &mut files)?;
     files.retain(|p| !p.extension().is_some_and(|e| e == "sdpp"));
@@ -100,9 +129,16 @@ pub(crate) fn sign_folder(
         let data = std::fs::read(&path)?;
         let sidecar = sidecar_path(&path);
         let sidecar_name = sidecar.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let existing = read_optional(&sidecar)?;
+        let existing = match read_optional(&sidecar)? {
+            SidecarState::Symlink => {
+                warn(&format!("{}: skipping because {sidecar_name} is a symlink", path.display()));
+                continue;
+            }
+            SidecarState::Missing => None,
+            SidecarState::File(bytes) => Some(bytes),
+        };
         let whole = Sha512::digest(&data);
-        let detached = current_records(existing.as_deref(), &whole).unwrap_or_default();
+        let detached = current_records(existing.as_deref(), &whole, "detached").unwrap_or_default();
         // Why a file that could carry an embedded signature gets a sidecar instead.
         let mut fallback = None;
         let mut found = match embed::extract(&data, name.as_deref()) {
@@ -114,11 +150,14 @@ pub(crate) fn sign_folder(
             Err(e) => return Err(e),
         };
         let digest = found.as_ref().map(|f| Sha512::digest(&f.content)).unwrap_or_default();
-        let embedded = found.as_ref().and_then(|f| current_records(f.payload.as_deref(), &digest)).unwrap_or_default();
+        let embedded = found
+            .as_ref()
+            .and_then(|f| current_records(f.payload.as_deref(), &digest, &f.format))
+            .unwrap_or_default();
         if has_mine(&embedded) {
             continue;
         }
-        if embed_files && found.is_some() && detached.iter().any(|l| !contains(l, &mine)) {
+        if embed_files && found.is_some() && detached.iter().any(|(_, r)| !is_mine(r)) {
             found = None;
             fallback = Some(format!(
                 "{sidecar_name} holds other signers' signatures, which embedding would invalidate by changing the file"

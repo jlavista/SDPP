@@ -35,9 +35,16 @@ if (Test-Path $png) { Remove-Item $png }
 & $Sdpp sign (Join-Path $root 'examples\sample.png') --embed --domain $Domain --selector $Selector --key $Key --out $png @pass
 if ($LASTEXITCODE -ne 0) { throw "signing $png failed" }
 
-# Both must verify against the live domain before they are published.
-& $Sdpp verify $tar --sidecar "$tar.sdpp"
-if ($LASTEXITCODE -ne 0) { throw "$tar did not verify against live $Domain DNS and HTTPS" }
-& $Sdpp verify $png
-if ($LASTEXITCODE -ne 0) { throw "$png did not verify against live $Domain DNS and HTTPS" }
+# Both must verify against the live domain and carry a trusted RFC 3161 timestamp before release.
+function Assert-VerifiedAndTimestamped([string]$Label, [string[]]$VerifyArgs) {
+  $json = & $Sdpp verify @VerifyArgs --json
+  if ($LASTEXITCODE -ne 0) { throw "$Label did not verify against live $Domain DNS and HTTPS" }
+  $report = $json | ConvertFrom-Json
+  $trusted = @($report.records | Where-Object { $_.time_evidence -and $_.time_evidence.status -eq 'trusted' })
+  if ($trusted.Count -ne $report.records.Count -or $report.records.Count -eq 0) {
+    throw "$Label verified, but does not have a trusted RFC 3161 timestamp"
+  }
+}
+Assert-VerifiedAndTimestamped $tar @($tar, '--sidecar', "$tar.sdpp")
+Assert-VerifiedAndTimestamped $png @($png)
 Write-Host "Signed, timestamped and verified: $tar(.sdpp) and $png"

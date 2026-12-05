@@ -601,7 +601,11 @@ func pdfSplit(data []byte) ([]byte, []byte, bool, error) {
 	if !ok {
 		return nil, nil, false, embedErr("Malformed SDPP block framing in PDF")
 	}
-	return cat(data[:begin], data[anchor:]), payload, true, nil
+	content := cat(data[:begin], data[anchor:])
+	if pdfBlockRe.Match(content) {
+		return nil, nil, false, embedErr("Multiple SDPP blocks in PDF")
+	}
+	return content, payload, true, nil
 }
 
 // unprefixLines ports the shared "split on LF, drop the empty last item, require the prefix on every line" framing.

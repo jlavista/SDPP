@@ -540,7 +540,11 @@ fn pdf_split(data: &[u8]) -> Result<Split> {
     let Some(payload) = split_lines_with_prefix(body, PDF_LINE) else {
         return ee("Malformed SDPP block framing in PDF");
     };
-    Ok((cat(&[&data[..begin], &data[anchor..]]), Some(payload)))
+    let content = cat(&[&data[..begin], &data[anchor..]]);
+    if line_marker(&content, PDF_BEGIN) {
+        return ee("Multiple SDPP blocks in PDF");
+    }
+    Ok((content, Some(payload)))
 }
 
 fn prefixed_block(begin: &[u8], prefix: &[u8], payload: &[u8], end: &[u8]) -> Vec<u8> {
@@ -1667,6 +1671,9 @@ pub(crate) fn extract(data: &[u8], filename: Option<&str>) -> Result<Option<Extr
 /// The file `found` was extracted from, with its SDPP block replaced by `payload` (record lines), checked to
 /// round-trip exactly. A format error when the payload breaks a limit or does not fit the container.
 pub(crate) fn rewrite(data: &[u8], filename: Option<&str>, found: &Extracted, payload: &[u8]) -> Result<Vec<u8>> {
+    if payload.len() > MAX_FILE_DATA {
+        return uc("Embedded SDPP data would exceed 1048576 octets");
+    }
     split_sidecar(payload)?;
     let binding = match detect(data, filename) {
         Some(b) if b.name() == found.format => b,

@@ -377,7 +377,11 @@ function pdfSplit(data: Uint8Array): [Uint8Array, Uint8Array?] {
     parts.push(data.subarray(at + PDF_LINE.length, at + line.length + 1));
     at += line.length + 1;
   }
-  return [remove(data, begin, anchor), concat(...parts)];
+  const content = remove(data, begin, anchor);
+  if (PDF_BLOCK_LINE.test(latin1(content))) {
+    throw new EmbedError('PDF contains multiple SDPP blocks');
+  }
+  return [content, concat(...parts)];
 }
 function pdfInsert(content: Uint8Array, payload: Uint8Array) {
   const at = pdfProfile(content);

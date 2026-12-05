@@ -177,9 +177,10 @@ func (p *pdfParser) value(pos, depth int) (any, int, error) {
 			if err != nil {
 				return nil, 0, err
 			}
-			if _, exists := out.m[string(name)]; !exists {
-				out.keys = append(out.keys, string(name))
+			if _, exists := out.m[string(name)]; exists {
+				return nil, 0, perr("Duplicate PDF dictionary key")
 			}
+			out.keys = append(out.keys, string(name))
 			out.m[string(name)] = val
 			pos = np2
 		}
@@ -914,6 +915,19 @@ func (w *pdfWalker) run(start uint64) error {
 			}
 		}
 	}
+	objStms := map[int64][]int64{}
+	for _, off := range w.order {
+		obj := w.objects[off]
+		if dict, ok := obj.val.(*pdfDict); ok {
+			if t, _ := dict.get("Type"); isName(t, "ObjStm") {
+				nums, err := w.inspectObjStm(obj)
+				if err != nil {
+					return err
+				}
+				objStms[off] = nums
+			}
+		}
+	}
 	for _, num := range view.keys {
 		e := view.m[num]
 		if e.kind == 2 {
@@ -921,17 +935,12 @@ func (w *pdfWalker) run(start uint64) error {
 			if !ok || holder.kind != 1 {
 				return perr("Compressed object refers to a missing object stream")
 			}
-			obj, ok := w.objects[holder.a]
+			nums, ok := objStms[holder.a]
 			if !ok {
-				return errors.New("sdpp: PDF object stream was not parsed")
-			}
-			dict, isDict := obj.val.(*pdfDict)
-			if isDict {
-				t, _ := dict.get("Type")
-				isDict = isName(t, "ObjStm")
-			}
-			if !isDict {
 				return perr("Compressed object refers to a non-object-stream")
+			}
+			if e.b < 0 || e.b >= int64(len(nums)) || nums[e.b] != num {
+				return perr("Compressed object index does not match object stream")
 			}
 		}
 	}
@@ -970,6 +979,91 @@ func (w *pdfWalker) run(start uint64) error {
 	return nil
 }
 
+func (w *pdfWalker) inspectObjStm(obj *pdfObj) ([]int64, error) {
+	dict, ok := obj.val.(*pdfDict)
+	if !ok || !obj.hasStream {
+		return nil, perr("PDF object stream must be a stream with a dictionary")
+	}
+	if dict.has("Extends") {
+		return nil, perr("Chained PDF object streams (/Extends) are not supported")
+	}
+	data := w.d[obj.stream[0]:obj.stream[1]]
+	filt, hasFilt := dict.get("Filter")
+	if l, ok := filt.([]any); ok && len(l) == 1 {
+		filt = l[0]
+	}
+	parms, _ := dict.get("DecodeParms")
+	if l, ok := parms.([]any); ok && len(l) == 1 {
+		parms = l[0]
+	}
+	var err error
+	if isName(filt, "FlateDecode") {
+		data, err = pdfInflate(data, parms)
+		if err != nil {
+			return nil, err
+		}
+	} else if hasFilt && filt != nil {
+		return nil, perr("Unsupported PDF object stream filter")
+	} else if len(data) > pdfMaxInflate {
+		return nil, perr("PDF object stream exceeds the size limit")
+	}
+	nv, _ := dict.get("N")
+	fv, _ := dict.get("First")
+	n, nOK := pyInt(nv)
+	first, fOK := pyInt(fv)
+	if !nOK || !fOK || n < 0 || n > pdfMaxEntries || first < 0 || first > int64(len(data)) {
+		return nil, perr("Malformed PDF object stream /N or /First")
+	}
+	hp := &pdfParser{d: data, end: int(first)}
+	pos := 0
+	nums := make([]int64, 0, n)
+	offs := make([]int64, 0, n)
+	for i := int64(0); i < n; i++ {
+		numV, p1, err := hp.value(pos, 0)
+		if err != nil {
+			return nil, perr("Malformed PDF object stream header")
+		}
+		offV, p2, err := hp.value(p1, 0)
+		if err != nil {
+			return nil, perr("Malformed PDF object stream header")
+		}
+		num, ok1 := pyInt(numV)
+		rel, ok2 := pyInt(offV)
+		if !ok1 || !ok2 || num <= 0 || rel < 0 || first+rel >= int64(len(data)) {
+			return nil, perr("Malformed PDF object stream header")
+		}
+		if len(offs) > 0 && rel < offs[len(offs)-1] {
+			return nil, perr("PDF object stream offsets must be non-decreasing")
+		}
+		nums = append(nums, num)
+		offs = append(offs, rel)
+		pos = p2
+	}
+	if hp.skip(pos) != int(first) {
+		return nil, perr("Malformed PDF object stream header")
+	}
+	bp := &pdfParser{d: data, end: len(data)}
+	prevEnd := int(first)
+	for i := int64(0); i < n; i++ {
+		start := int(first + offs[i])
+		if start < prevEnd || !gapOK(data, prevEnd, start) {
+			return nil, perr("Overlapping or unreferenced data in PDF object stream")
+		}
+		val, endPos, err := bp.value(start, 0)
+		if err != nil {
+			return nil, err
+		}
+		if err := rejectFeatures(val, 0); err != nil {
+			return nil, err
+		}
+		prevEnd = endPos
+	}
+	if !gapOK(data, prevEnd, len(data)) {
+		return nil, perr("Trailing unreferenced data in PDF object stream")
+	}
+	return nums, nil
+}
+
 func rejectFeatures(val any, depth int) error {
 	if depth > pdfMaxDepth {
 		return nil
@@ -978,6 +1072,9 @@ func rejectFeatures(val any, depth int) error {
 	case *pdfDict:
 		if v.has("Linearized") {
 			return perr("Linearized PDFs are not supported")
+		}
+		if v.has("Encrypt") {
+			return perr("Encrypted PDFs are not supported")
 		}
 		t, _ := v.get("Type")
 		if v.has("ByteRange") || isName(t, "Sig") || isName(t, "DocTimeStamp") {

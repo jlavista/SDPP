@@ -181,23 +181,33 @@ def sign_file(data: bytes, domain: str, selector: str, key: Any, *, embed: bool 
             signed = sign_embedded(data, domain, selector, key, source=source, time=when,
                                    deterministic=deterministic, filename=filename)
             return SignResult("embedded", detect_format(data, filename), signed, None)
-        except FormatError:
+        except (embedding.UnsupportedContainer, embedding.UnsupportedProfile):
             pass
     sidecar = sign_detached(data, domain, selector, key, source=source, time=when, deterministic=deterministic)
     return SignResult("detached", None, data, sidecar)
 
 
-def _current_records(payload: bytes | None, digest: bytes) -> list[bytes]:
-    """The payload's lines when every record parses and covers `digest`; otherwise none (stale records are dropped)."""
+def _current_parsed(payload: bytes | None, digest: bytes, binding: str = DETACHED) -> list[tuple[bytes, Record]]:
+    """(line, parsed Record) pairs when every record parses, covers `digest`, and verifies cryptographically under its
+    enclosed public key for `binding`; otherwise empty (stale or invalid records are dropped)."""
     if payload is None:
         return []
     try:
         lines = core.split_sidecar(payload)
-        if all(core.parse(line.decode("ascii")).digest == digest for line in lines):
-            return lines
+        parsed: list[tuple[bytes, Record]] = []
+        for line in lines:
+            record = core.parse(line.decode("ascii"))
+            if record.digest != digest or not core.check_signature(record, binding):
+                return []
+            parsed.append((line, record))
+        return parsed
     except (FormatError, Unsupported, UnicodeError):
-        pass
-    return []
+        return []
+
+
+def _current_records(payload: bytes | None, digest: bytes, binding: str = DETACHED) -> list[bytes]:
+    """The payload's lines when every record parses, covers `digest`, and verifies cryptographically; otherwise none."""
+    return [line for line, _ in _current_parsed(payload, digest, binding)]
 
 
 def _read_optional(path: Path) -> bytes | None:
@@ -208,13 +218,20 @@ def _read_optional(path: Path) -> bytes | None:
         return None
 
 
+def _is_link(path: Path) -> bool:
+    if path.is_symlink():
+        return True
+    is_junction = getattr(os.path, "isjunction", None)
+    return bool(is_junction and is_junction(path))
+
+
 def _folder_files(folder: Path) -> list[Path]:
     found = []
-    for root, dirs, files in os.walk(folder):
-        dirs[:] = [d for d in dirs if not d.startswith(".")]
+    for root, dirs, files in os.walk(folder, followlinks=False):
+        dirs[:] = [d for d in dirs if not d.startswith(".") and not _is_link(Path(root, d))]
         for name in files:
             path = Path(root, name)
-            if name.startswith(".") or path.suffix == ".sdpp" or not path.is_file():
+            if name.startswith(".") or path.suffix == ".sdpp" or _is_link(path) or not path.is_file():
                 continue
             found.append(path)
 
@@ -230,47 +247,59 @@ def sign_folder(folder: str | os.PathLike[str], domain: str, selector: str, key:
     """Sign every file in `folder` (recursively) that lacks a current record from `domain`/`selector`, and return the
     written paths (the signed file when embedded in place, otherwise its `.sdpp` sidecar).
 
-    Dot-paths and `.sdpp` files are skipped, and so is a file whose embedded signature already holds a current record
-    from this signer. When any existing record of a file is stale (its digest no longer matches) or unparsable, all of
-    them are dropped; otherwise other signers' records are kept. Supported formats are embedded in place (unless
-    `embed` is false) with a sidecar fallback, and a now-redundant sidecar (only this signer's or stale records) is
-    removed. A file whose sidecar holds other signers' current records is co-signed in the sidecar instead: embedding
-    would change the file and invalidate them."""
+    Dot-paths, `.sdpp` files, and symlinks (files and directories) are skipped, and so is a file whose embedded
+    signature already holds a current cryptographically verified record from this signer and key. Symlinked sidecars
+    are refused. When any existing record of a file is stale (its digest no longer matches or its signature fails to
+    verify) or unparsable, all of them are dropped; otherwise other signers' records are kept. Supported formats are
+    embedded in place (unless `embed` is false) with a sidecar fallback, and a now-redundant sidecar (only this
+    signer's or stale records) is removed. A file whose sidecar holds other signers' current records is co-signed in
+    the sidecar instead: embedding would change the file and invalidate them."""
     folder = Path(folder)
     if not folder.is_dir():
         raise ValueError(f"{folder} is not a folder")
     core.owner(domain, selector)
     if deterministic:
         core.sign_line(bytes(64), key, domain, selector, 0, deterministic=True)
+    my_pub = public_key(key)
+
+    def _is_mine(record: Record) -> bool:
+        return record.domain == domain and record.selector == selector and record.public_key == my_pub
+
     if warn is None:
         def warn(message: str) -> None:
             print(f"warning: {message}", file=sys.stderr)
-    mine = f"; d={domain}; s={selector}; ".encode("ascii")
+    files = _folder_files(folder)
+    for path in files:
+        sidecar = Path(f"{path}.sdpp")
+        if _is_link(sidecar):
+            raise ValueError(f"Refusing to follow symlinked sidecar {sidecar}")
     now = _when(time)
     written: list[Path] = []
-    for path in _folder_files(folder):
+    for path in files:
         data = path.read_bytes()
         sidecar = Path(f"{path}.sdpp")
+        if _is_link(sidecar):
+            raise ValueError(f"Refusing to follow symlinked sidecar {sidecar}")
         existing = _read_optional(sidecar)
         whole = hashlib.sha512(data).digest()
-        detached = _current_records(existing, whole)
+        detached = _current_parsed(existing, whole, DETACHED)
         fallback = None  # why a file that could carry an embedded signature gets a sidecar instead
         try:
             found = embedding.extract(data, path.name)
         except FormatError as exc:
             found, fallback = None, str(exc)
         digest = None if found is None else hashlib.sha512(found.content).digest()
-        embedded = [] if found is None else _current_records(found.payload, digest)
-        if any(mine in line for line in embedded):
+        embedded = [] if found is None else _current_parsed(found.payload, digest, found.format)
+        if any(_is_mine(rec) for _, rec in embedded):
             continue
-        if embed and found is not None and any(mine not in line for line in detached):
+        if embed and found is not None and any(not _is_mine(rec) for _, rec in detached):
             found = None
             fallback = (f"{sidecar.name} holds other signers' signatures, which embedding would invalidate by "
                         f"changing the file")
         if embed and found is not None:
             line = core.sign_line(digest, key, domain, selector, now, None, found.format, deterministic)
             try:
-                signed = embedding.rewrite(data, path.name, found, _lines([*embedded, line]))
+                signed = embedding.rewrite(data, path.name, found, _lines([*(ln for ln, _ in embedded), line]))
             except FormatError as exc:
                 fallback = str(exc)
             else:
@@ -279,11 +308,11 @@ def sign_folder(folder: str | os.PathLike[str], domain: str, selector: str, key:
                     sidecar.unlink()
                 written.append(path)
                 continue
-        if any(mine in line for line in detached):
+        if any(_is_mine(rec) for _, rec in detached):
             continue
         if embed and fallback is not None:
             warn(f"{path}: {fallback}; signing in {sidecar.name} instead")
-        out = _lines([*detached, core.sign_line(whole, key, domain, selector, now, None, DETACHED, deterministic)])
+        out = _lines([*(ln for ln, _ in detached), core.sign_line(whole, key, domain, selector, now, None, DETACHED, deterministic)])
         try:
             core.split_sidecar(out)
         except FormatError as exc:

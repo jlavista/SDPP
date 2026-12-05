@@ -154,6 +154,24 @@ func TestResponseBytes(t *testing.T) {
 	if _, err := responseBytes(resp(200, "text/plain", "", 10), "text/plain", MaxHTTPSKeyFile, time.Now().Add(-time.Second)); err == nil {
 		t.Error("expired deadline accepted")
 	}
+	multiEnc := resp(200, "text/plain", "identity", 10)
+	multiEnc.Header.Add("Content-Encoding", "gzip")
+	if _, err := responseBytes(multiEnc, "text/plain", MaxHTTPSKeyFile, deadline); err == nil {
+		t.Error("multiple Content-Encoding headers accepted")
+	}
+	line := "v=SDPP1; a=mldsa87; ph=AAAA"
+	if !httpsLineMatches([]byte(line), line) || !httpsLineMatches([]byte(line+"\n"), line) || !httpsLineMatches([]byte(line+"\r\n"), line) {
+		t.Error("valid HTTPS key-file line rejected")
+	}
+	if httpsLineMatches([]byte(line+"\r"), line) {
+		t.Error("HTTPS key-file with bare CR accepted")
+	}
+	if alt := alternateHost("www.com"); alt != "" {
+		t.Errorf("alternateHost(www.com) = %q, want empty", alt)
+	}
+	if RedirectAllowed("www.com", "key1", 301, "https://www.www.com/.well-known/sdpp/key1.txt") {
+		t.Error("RedirectAllowed accepted www.com -> www.www.com")
+	}
 }
 
 func TestPublicHostAndRedirectStatus(t *testing.T) {

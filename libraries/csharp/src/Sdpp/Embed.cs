@@ -376,7 +376,10 @@ internal static class Embed
             throw new SdppEmbedException("Malformed SDPP block framing in PDF");
         var body = B.S(d, begin + PdfBegin.Length, anchor - PdfEnd.Length);
         var payload = LinesPayload(body, PdfLine, "Malformed SDPP block framing in PDF");
-        return (B.Cat(d[..begin], d[anchor..]), payload);
+        var content = B.Cat(d[..begin], d[anchor..]);
+        if (HasBlockStart(content, PdfBegin))
+            throw new SdppEmbedException("Multiple SDPP blocks in PDF");
+        return (content, payload);
     }
 
     /// <summary>Shared by PDF and JS: body lines each prefixed, ending with LF.</summary>
@@ -1235,8 +1238,16 @@ internal static class Embed
         string? source = null, string? filename = null, bool deterministic = false)
     {
         var found = Extract(d, filename) ?? throw new SdppUnsupportedContainerException($"Embedding supports {SupportedFormatsText} files");
+        if (found.Payload is not null)
+        {
+            try { Core.SplitSidecar(found.Payload); }
+            catch (SdppFormatException ex) { throw new SdppEmbedException($"Malformed existing embedded SDPP payload: {ex.Message}", ex); }
+        }
         var digest = System.Security.Cryptography.SHA512.HashData(found.Content);
         var line = Core.SignLine(digest, key, domain, selector, timestamp, source, found.Binding, deterministic);
-        return Rewrite(d, filename, found, B.Cat(found.Payload ?? Array.Empty<byte>(), line, LF));
+        var next = B.Cat(found.Payload ?? Array.Empty<byte>(), line, LF);
+        if (next.Length > Core.MaxData)
+            throw new SdppUnsupportedContainerException($"The SDPP data would exceed {Core.MaxData} octets");
+        return Rewrite(d, filename, found, next);
     }
 }

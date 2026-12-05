@@ -187,6 +187,9 @@ impl Parser<'_> {
                     return fail("PDF dictionary key is not a name");
                 };
                 let (val, p) = self.value(p, depth + 1)?;
+                if out.contains_key(&key) {
+                    return fail("Duplicate key in PDF dictionary");
+                }
                 out.insert(key, val);
                 pos = p;
             }
@@ -363,7 +366,7 @@ fn inflate(data: &[u8], parms: Option<&Value>) -> R<Vec<u8>> {
             break;
         }
     }
-    if !ended && (z.total_in() as usize) < data.len() && out.len() >= MAX_INFLATE {
+    if !ended && out.len() >= MAX_INFLATE {
         return fail("Cross-reference stream too large");
     }
     let Some(Value::Dict(parms)) = parms else {
@@ -707,18 +710,23 @@ impl<'a> Walker<'a> {
                 }
             }
         }
-        for (_, &(kind, a, _)) in &view {
+        let mut objstms: IndexMap<usize, Vec<i128>> = IndexMap::new();
+        for (&off, obj) in &self.objects {
+            if obj.val.dict().is_some_and(|d| get(d, b"Type").is_some_and(|t| t.is_name(b"ObjStm"))) {
+                objstms.insert(off, inspect_objstm(self.d, obj)?);
+            }
+        }
+        for (&num, &(kind, a, b)) in &view {
             if kind == 2 {
                 let holder = match view.get(&a) {
-                    Some(h) if h.0 == 1 => h,
+                    Some(h) if h.0 == 1 && h.1 >= 0 => h,
                     _ => return fail("Compressed object refers to a missing object stream"),
                 };
-                let obj = (holder.1 >= 0).then(|| self.objects.get(&(holder.1 as usize))).flatten();
-                let Some(obj) = obj else {
-                    return fail("Compressed object refers to a missing object stream");
-                };
-                if !obj.val.dict().is_some_and(|d| get(d, b"Type").is_some_and(|t| t.is_name(b"ObjStm"))) {
+                let Some(nums) = objstms.get(&(holder.1 as usize)) else {
                     return fail("Compressed object refers to a non-object-stream");
+                };
+                if b < 0 || nums.get(b as usize) != Some(&num) {
+                    return fail("Compressed object index does not match object stream");
                 }
             }
         }
@@ -781,12 +789,86 @@ fn subsection(d: &[u8], pos: usize, end: usize) -> Option<(i128, i128, usize)> {
     Some((parse_digits(&d[pos..pos + l1]), parse_digits(&d[s2..s2 + l2]), p))
 }
 
+fn inspect_objstm(pdf: &[u8], obj: &ObjInfo) -> R<Vec<i128>> {
+    let Some(dict) = obj.val.dict() else {
+        return fail("Object stream without a dictionary");
+    };
+    if dict.contains_key(&b"Extends"[..]) {
+        return fail("Extended object streams are not supported");
+    }
+    let Some(stream) = obj.stream else {
+        return fail("Object stream has no stream data");
+    };
+    let single = |v: Option<&Value>| -> Option<Value> {
+        match v {
+            Some(Value::Array(a)) if a.len() == 1 => Some(a[0].clone()),
+            Some(v) => Some(v.clone()),
+            None => None,
+        }
+    };
+    let mut data = pdf[stream.0..stream.1].to_vec();
+    let filt = single(get(dict, b"Filter"));
+    let parms = single(get(dict, b"DecodeParms"));
+    match &filt {
+        Some(f) if f.is_name(b"FlateDecode") => data = inflate(&data, parms.as_ref())?,
+        None | Some(Value::Null) => {
+            if data.len() > MAX_INFLATE {
+                return fail("Object stream too large");
+            }
+        }
+        Some(_) => return fail("Unsupported object stream filter"),
+    }
+    let n = match get(dict, b"N") {
+        Some(Value::Int(n)) if (0..=MAX_ENTRIES).contains(n) => *n as usize,
+        _ => return fail("Malformed object stream /N"),
+    };
+    let first = match get(dict, b"First") {
+        Some(Value::Int(f)) if *f >= 0 && (*f as u128) <= data.len() as u128 => *f as usize,
+        _ => return fail("Malformed object stream /First"),
+    };
+    let hp = Parser { d: &data, end: first };
+    let mut pos = 0usize;
+    let mut pairs: Vec<(i128, usize)> = Vec::with_capacity(n);
+    for _ in 0..n {
+        let (v_num, p1) = hp.value(pos, 0)?;
+        let (v_off, p2) = hp.value(p1, 0)?;
+        let (Value::Int(obj_num), Value::Int(rel_off)) = (v_num, v_off) else {
+            return fail("Malformed object stream index");
+        };
+        if obj_num < 1 || rel_off < 0 || (first as i128).saturating_add(rel_off) > data.len() as i128 {
+            return fail("Malformed object stream index");
+        }
+        pairs.push((obj_num, first + rel_off as usize));
+        pos = p2;
+    }
+    if hp.skip(pos) != first {
+        return fail("Malformed object stream index");
+    }
+    let bp = Parser { d: &data, end: data.len() };
+    let mut nums = Vec::with_capacity(n);
+    for (obj_num, abs_off) in pairs {
+        let (val, end_pos) = bp.value(abs_off, 0)?;
+        if starts_with(&data, bp.skip(end_pos), b"stream") {
+            return fail("Object stream cannot contain a stream object");
+        }
+        if val.dict().is_some_and(|d| get(d, b"Type").is_some_and(|t| t.is_name(b"ObjStm") || t.is_name(b"XRef"))) {
+            return fail("Malformed compressed object type in object stream");
+        }
+        reject_features(&val, 0)?;
+        nums.push(obj_num);
+    }
+    Ok(nums)
+}
+
 fn reject_features(val: &Value, depth: usize) -> R<()> {
     if depth > MAX_DEPTH {
         return Ok(());
     }
     match val {
         Value::Dict(d) => {
+            if d.contains_key(&b"Encrypt"[..]) {
+                return fail("Encrypted PDFs are not supported");
+            }
             if d.contains_key(&b"Linearized"[..]) {
                 return fail("Linearized PDFs are not supported");
             }
@@ -839,4 +921,158 @@ fn gap_ok(d: &[u8], mut pos: usize, end: usize) -> bool {
 pub fn check_profile(content: &[u8], anchor: usize, start: i128) -> Result<(), ProfileError> {
     let mut w = Walker { d: content, anchor, p: Parser { d: content, end: anchor }, objects: IndexMap::new() };
     w.run(start)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flate2::{Compression, write::ZlibEncoder};
+    use std::io::Write;
+
+    fn flate(data: &[u8]) -> Vec<u8> {
+        let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+        enc.write_all(data).unwrap();
+        enc.finish().unwrap()
+    }
+
+    fn build_xref_table_pdf(objects: &[(usize, &[u8])]) -> (Vec<u8>, usize, i128) {
+        let mut out = b"%PDF-1.7\n".to_vec();
+        let max_num = objects.iter().map(|(n, _)| *n).max().unwrap_or(0);
+        let mut offsets = vec![0usize; max_num + 1];
+        for (num, body) in objects {
+            offsets[*num] = out.len();
+            out.extend_from_slice(format!("{num} 0 obj\n").as_bytes());
+            out.extend_from_slice(body);
+            out.extend_from_slice(b"\nendobj\n");
+        }
+        let xref_off = out.len();
+        out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", max_num + 1).as_bytes());
+        for off in &offsets[1..] {
+            out.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+        }
+        out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\n", max_num + 1).as_bytes());
+        let anchor = out.len();
+        out.extend_from_slice(format!("startxref\n{xref_off}\n%%EOF\n").as_bytes());
+        (out, anchor, xref_off as i128)
+    }
+
+    fn build_objstm_pdf(
+        compressed_body: &[u8],
+        stm_extra_dict: &str,
+        filter_name: Option<&str>,
+        compressed_obj_num: usize,
+        xref_obj_num: usize,
+    ) -> (Vec<u8>, usize, i128) {
+        let mut out = b"%PDF-1.5\n".to_vec();
+        let hdr = format!("{compressed_obj_num} 0 ");
+        let mut stm_plain = hdr.as_bytes().to_vec();
+        stm_plain.extend_from_slice(compressed_body);
+        let first = hdr.len();
+        let (stm_bytes, filt_entry) = match filter_name {
+            Some("FlateDecode") => (flate(&stm_plain), "/Filter /FlateDecode ".to_string()),
+            Some(other) => (stm_plain.clone(), format!("/Filter /{other} ")),
+            None => (stm_plain.clone(), String::new()),
+        };
+
+        // 1 0 obj: Catalog; 2 0 obj: ObjStm; 3 0 obj: compressed inside 2; 4 0 obj: XRef stream.
+        let off1 = out.len();
+        out.extend_from_slice(b"1 0 obj\n<< /Type /Catalog /Pages 3 0 R >>\nendobj\n");
+
+        let off2 = out.len();
+        out.extend_from_slice(
+            format!(
+                "2 0 obj\n<< /Type /ObjStm /N 1 /First {first} {filt_entry}{stm_extra_dict}/Length {} >>\nstream\n",
+                stm_bytes.len()
+            )
+            .as_bytes(),
+        );
+        out.extend_from_slice(&stm_bytes);
+        out.extend_from_slice(b"\nendstream\nendobj\n");
+
+        let off4 = out.len();
+        // XRef entries for objects 0..5, /W [1 4 1]
+        let mut xref_data = Vec::new();
+        let push = |buf: &mut Vec<u8>, kind: u8, a: u32, b: u8| {
+            buf.push(kind);
+            buf.extend_from_slice(&a.to_be_bytes());
+            buf.push(b);
+        };
+        push(&mut xref_data, 0, 0, 255); // 0: free
+        push(&mut xref_data, 1, off1 as u32, 0); // 1: catalog
+        push(&mut xref_data, 1, off2 as u32, 0); // 2: ObjStm
+        push(&mut xref_data, 2, 2, 0); // xref_obj_num (3): compressed in ObjStm 2 index 0
+        push(&mut xref_data, 1, off4 as u32, 0); // 4: XRef stream
+        assert_eq!(xref_obj_num, 3);
+        let xref_z = flate(&xref_data);
+        out.extend_from_slice(
+            format!(
+                "4 0 obj\n<< /Type /XRef /Size 5 /W [1 4 1] /Root 1 0 R /Filter /FlateDecode /Length {} >>\nstream\n",
+                xref_z.len()
+            )
+            .as_bytes(),
+        );
+        out.extend_from_slice(&xref_z);
+        out.extend_from_slice(b"\nendstream\nendobj\n");
+
+        let anchor = out.len();
+        out.extend_from_slice(format!("startxref\n{off4}\n%%EOF\n").as_bytes());
+        (out, anchor, off4 as i128)
+    }
+
+    #[test]
+    fn duplicate_dictionary_key_is_rejected() {
+        let (ok, anchor, start) =
+            build_xref_table_pdf(&[(1, b"<< /Type /Catalog /Pages 2 0 R >>"), (2, b"<< /Type /Pages /Kids [] /Count 0 >>")]);
+        check_profile(&ok, anchor, start).unwrap();
+
+        let (dup, anchor, start) = build_xref_table_pdf(&[
+            (1, b"<< /Type /Catalog /Pages 2 0 R /Pages 2 0 R >>"),
+            (2, b"<< /Type /Pages /Kids [] /Count 0 >>"),
+        ]);
+        let err = check_profile(&dup, anchor, start).unwrap_err();
+        assert!(err.0.contains("Duplicate key"), "{}", err.0);
+    }
+
+    #[test]
+    fn objstm_is_decompressed_and_inspected() {
+        // Valid FlateDecode /ObjStm passes.
+        let (good, anchor, start) =
+            build_objstm_pdf(b"<< /Type /Pages /Kids [] /Count 0 >>", "", Some("FlateDecode"), 3, 3);
+        check_profile(&good, anchor, start).unwrap();
+
+        // Hidden /Encrypt inside compressed /ObjStm is rejected.
+        let (enc, anchor, start) =
+            build_objstm_pdf(b"<< /Type /Pages /Encrypt << /V 4 >> >>", "", Some("FlateDecode"), 3, 3);
+        let err = check_profile(&enc, anchor, start).unwrap_err();
+        assert!(err.0.contains("Encrypted"), "{}", err.0);
+
+        // Hidden /ByteRange inside compressed /ObjStm is rejected.
+        let (sig, anchor, start) =
+            build_objstm_pdf(b"<< /Type /Pages /ByteRange [0 1 2 3] >>", "", Some("FlateDecode"), 3, 3);
+        let err = check_profile(&sig, anchor, start).unwrap_err();
+        assert!(err.0.contains("digital signatures"), "{}", err.0);
+
+        // Duplicate dict key inside compressed /ObjStm is rejected.
+        let (dup, anchor, start) =
+            build_objstm_pdf(b"<< /Type /Pages /Count 0 /Count 1 >>", "", Some("FlateDecode"), 3, 3);
+        let err = check_profile(&dup, anchor, start).unwrap_err();
+        assert!(err.0.contains("Duplicate key"), "{}", err.0);
+
+        // /Extends on /ObjStm is rejected.
+        let (ext, anchor, start) =
+            build_objstm_pdf(b"<< /Type /Pages /Kids [] /Count 0 >>", "/Extends 9 0 R ", Some("FlateDecode"), 3, 3);
+        let err = check_profile(&ext, anchor, start).unwrap_err();
+        assert!(err.0.contains("Extended object streams"), "{}", err.0);
+
+        // Unsupported /Filter on /ObjStm is rejected.
+        let (flt, anchor, start) =
+            build_objstm_pdf(b"<< /Type /Pages /Kids [] /Count 0 >>", "", Some("ASCIIHexDecode"), 3, 3);
+        let err = check_profile(&flt, anchor, start).unwrap_err();
+        assert!(err.0.contains("Unsupported object stream filter"), "{}", err.0);
+
+        // Mismatched compressed object number in /ObjStm index is rejected.
+        let (mis, anchor, start) =
+            build_objstm_pdf(b"<< /Type /Pages /Kids [] /Count 0 >>", "", Some("FlateDecode"), 99, 3);
+        assert!(check_profile(&mis, anchor, start).is_err());
+    }
 }

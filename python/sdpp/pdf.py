@@ -12,7 +12,7 @@ that the PDF's cross-reference chain is self-consistent:
   so no unreferenced object exists for a repairing reader to find;
 * the file is not encrypted, linearized, hybrid-reference or already signed.
 
-It does not interpret page content, fonts or object streams' contents.
+It does not interpret page content or fonts.
 """
 from __future__ import annotations
 
@@ -68,17 +68,20 @@ class Parser:
         pos = self.skip(pos)
         if pos >= end:
             raise ProfileError("Unexpected end of PDF object")
-        if d.startswith(b"<<", pos):
+        if d.startswith(b"<<", pos, end):
             out: dict = {}
             pos += 2
             while True:
                 pos = self.skip(pos)
-                if d.startswith(b">>", pos):
+                if d.startswith(b">>", pos, end):
                     return out, pos + 2
                 key, pos = self.value(pos, depth + 1)
                 if not isinstance(key, Name):
                     raise ProfileError("PDF dictionary key is not a name")
-                out[bytes(key)], pos = self.value(pos, depth + 1)
+                key_bytes = bytes(key)
+                if key_bytes in out:
+                    raise ProfileError("Duplicate key in PDF dictionary")
+                out[key_bytes], pos = self.value(pos, depth + 1)
         c = d[pos]
         if c == 0x5B:  # [
             items, pos = [], pos + 1
@@ -122,7 +125,7 @@ class Parser:
                 return int(text), after
             return float(text), after
         for word, val in ((b"true", True), (b"false", False), (b"null", None)):
-            if d.startswith(word, pos):
+            if d.startswith(word, pos, end):
                 return val, pos + len(word)
         raise ProfileError("Unexpected token in PDF object")
 
@@ -134,7 +137,9 @@ def _inflate(data: bytes, parms) -> bytes:
     except zlib.error as exc:
         raise ProfileError("Corrupt FlateDecode stream") from exc
     if z.unconsumed_tail:
-        raise ProfileError("Cross-reference stream too large")
+        raise ProfileError("PDF stream exceeds the supported size")
+    if not z.eof:
+        raise ProfileError("Truncated FlateDecode stream")
     if not isinstance(parms, dict):
         return out
     predictor = parms.get(b"Predictor", 1)
@@ -168,6 +173,24 @@ def _inflate(data: bytes, parms) -> bytes:
         rows.append(bytes(row))
         prev = row
     return b"".join(rows)
+
+
+def _decode_stream(data: bytes, val: dict, label: str) -> bytes:
+    filt = val.get(b"Filter")
+    if isinstance(filt, list) and len(filt) == 1:
+        filt = filt[0]
+    parms = val.get(b"DecodeParms")
+    if isinstance(parms, list) and len(parms) == 1:
+        parms = parms[0]
+    if filt == b"FlateDecode":
+        if parms is not None and not isinstance(parms, dict):
+            raise ProfileError(f"Unsupported {label} decode parameters")
+        return _inflate(data, parms)
+    if filt is not None:
+        raise ProfileError(f"Unsupported {label} filter")
+    if len(data) > MAX_INFLATE:
+        raise ProfileError(f"{label.capitalize()} exceeds the supported size")
+    return data
 
 
 class _Walker:
@@ -264,17 +287,7 @@ class _Walker:
         val, end, stream = self.object_at(off, None, None, {}, False)
         if not stream or not isinstance(val, dict) or val.get(b"Type") != b"XRef":
             raise ProfileError("startxref does not point to a cross-reference stream")
-        data = self.d[stream[0]:stream[1]]
-        filt = val.get(b"Filter")
-        if isinstance(filt, list) and len(filt) == 1:
-            filt = filt[0]
-        parms = val.get(b"DecodeParms")
-        if isinstance(parms, list) and len(parms) == 1:
-            parms = parms[0]
-        if filt == b"FlateDecode":
-            data = _inflate(data, parms)
-        elif filt is not None:
-            raise ProfileError("Unsupported cross-reference stream filter")
+        data = _decode_stream(self.d[stream[0]:stream[1]], val, "cross-reference stream")
         widths, size = val.get(b"W"), val.get(b"Size")
         if (not isinstance(widths, list) or len(widths) != 3 or not all(isinstance(w, int) and 0 <= w <= 8 for w in widths)
                 or not isinstance(size, int)):
@@ -302,6 +315,55 @@ class _Walker:
                     raise ProfileError("Malformed cross-reference stream entry")
                 entries[num] = (kind, a, b)
         return entries, val, end
+
+    def _inspect_objstm(self, val: dict, stream: tuple[int, int] | None) -> list[int]:
+        if stream is None:
+            raise ProfileError("Object stream is missing stream data")
+        if b"Extends" in val:
+            raise ProfileError("Extended object streams are not supported")
+        count = val.get(b"N")
+        if not isinstance(count, int) or isinstance(count, bool) or not 0 <= count <= MAX_ENTRIES:
+            raise ProfileError("Malformed object stream /N")
+        first = val.get(b"First")
+        if not isinstance(first, int) or isinstance(first, bool) or first < 0:
+            raise ProfileError("Malformed object stream /First")
+        decoded = _decode_stream(self.d[stream[0]:stream[1]], val, "object stream")
+        if first > len(decoded):
+            raise ProfileError("Object stream /First exceeds decoded stream length")
+        header = Parser(decoded, first)
+        pos, prev_off = 0, 0
+        body_len = len(decoded) - first
+        pairs: list[tuple[int, int]] = []
+        for i in range(count):
+            obj_num, pos = header.value(pos)
+            if not isinstance(obj_num, int) or isinstance(obj_num, bool) or obj_num <= 0:
+                raise ProfileError("Malformed object number in object stream")
+            rel_off, pos = header.value(pos)
+            if not isinstance(rel_off, int) or isinstance(rel_off, bool) or not 0 <= rel_off <= body_len:
+                raise ProfileError("Malformed object offset in object stream")
+            if i > 0 and rel_off < prev_off:
+                raise ProfileError("Object stream offsets are not monotonically non-decreasing")
+            prev_off = rel_off
+            pairs.append((obj_num, rel_off))
+        if header.skip(pos) != first:
+            raise ProfileError("Trailing data in object stream header")
+        if pairs:
+            first_start = first + pairs[0][1]
+            if Parser(decoded, first_start).skip(first) != first_start:
+                raise ProfileError("Unreferenced data before first compressed object")
+            for i, (_, rel_off) in enumerate(pairs):
+                start_pos = first + rel_off
+                next_pos = first + pairs[i + 1][1] if i + 1 < count else len(decoded)
+                item = Parser(decoded, next_pos)
+                obj_val, after = item.value(start_pos)
+                if item.skip(after) != next_pos:
+                    raise ProfileError("Unreferenced data in object stream")
+                if isinstance(obj_val, dict) and obj_val.get(b"Type") in (b"ObjStm", b"XRef"):
+                    raise ProfileError("Nested object or cross-reference stream in object stream")
+                _reject_features(obj_val)
+        elif Parser(decoded, len(decoded)).skip(first) != len(decoded):
+            raise ProfileError("Unreferenced data in empty object stream")
+        return [obj_num for obj_num, _ in pairs]
 
     def run(self, start: int):
         sections, at, seen = [], start, set()
@@ -334,18 +396,24 @@ class _Walker:
                     _, end, _ = self.object_at(a, num, b, view)
                     if intervals.setdefault(a, end) != end:
                         raise ProfileError("Overlapping PDF structures")
-        for num, (kind, a, _) in view.items():
+        objstms: dict[int, list[int]] = {}
+        for off, (_, _, _, val, stream) in self.objects.items():
+            if isinstance(val, dict) and val.get(b"Type") == b"ObjStm":
+                objstms[off] = self._inspect_objstm(val, stream)
+        for num, (kind, a, b) in view.items():
             if kind == 2:
                 holder = view.get(a)
-                if not holder or holder[0] != 1:
-                    raise ProfileError("Compressed object refers to a missing object stream")
-                val = self.objects[holder[1]][3]
-                if not isinstance(val, dict) or val.get(b"Type") != b"ObjStm":
-                    raise ProfileError("Compressed object refers to a non-object-stream")
+                if not holder or holder[0] != 1 or holder[2] != 0 or holder[1] not in objstms:
+                    raise ProfileError("Compressed object refers to a missing or non-object-stream")
+                members = objstms[holder[1]]
+                if not 0 <= b < len(members) or members[b] != num:
+                    raise ProfileError("Compressed object index does not match object stream header")
 
         root = sections[0][3].get(b"Root")
         if not isinstance(root, Ref) or view.get(root[0], (0,))[0] == 0:
             raise ProfileError("PDF /Root is missing or not in use")
+        for _, _, _, trailer in sections:
+            _reject_features(trailer)
         for _, _, _, val, _ in self.objects.values():
             _reject_features(val)
 
@@ -362,6 +430,8 @@ def _reject_features(val, depth: int = 0) -> None:
     if depth > MAX_DEPTH:
         return
     if isinstance(val, dict):
+        if b"Encrypt" in val:
+            raise ProfileError("Encrypted PDFs are not supported")
         if b"Linearized" in val:
             raise ProfileError("Linearized PDFs are not supported")
         if b"ByteRange" in val or val.get(b"Type") in (b"Sig", b"DocTimeStamp"):

@@ -61,6 +61,15 @@ type TimestampProof struct {
 	Authority string
 	// NotAfter is the earliest certificate notAfter in the validated path, in Unix seconds.
 	NotAfter int64
+	// genTime preserves sub-second genTime for renewal ordering comparisons.
+	genTime time.Time
+}
+
+func (p *TimestampProof) moment() time.Time {
+	if !p.genTime.IsZero() {
+		return p.genTime
+	}
+	return time.Unix(p.Time, 0).UTC()
 }
 
 // SignOptions are the optional arguments of the signing functions.
@@ -181,7 +190,7 @@ func SignFile(data []byte, domain, selector string, key *PrivateKey, opts *SignO
 		if err == nil {
 			return &SignResult{Mode: "embedded", Format: DetectFormat(data, o.Filename), File: signed}, nil
 		}
-		if !errors.Is(err, ErrFormat) {
+		if !errors.Is(err, ErrUnsupportedContainer) && !errors.Is(err, ErrUnsupportedProfile) {
 			return nil, err
 		}
 	}

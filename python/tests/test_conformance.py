@@ -217,9 +217,7 @@ def test_timestamp_time_evidence():
     evidence = time_evidence(TIMESTAMP["record_with_tokens"], roots)
     assert evidence_fields(evidence) == TIMESTAMP["expected_time_evidence"]
     backdated = evidence_fields(time_evidence(TIMESTAMP["record_with_backdated_renewal"], roots))
-    expected = TIMESTAMP["expected_backdated_time_evidence"]
-    assert len(backdated.pop("warnings")) == len(expected["warnings"])
-    assert backdated == {k: v for k, v in expected.items() if k != "warnings"}
+    assert backdated == TIMESTAMP["expected_backdated_time_evidence"]
     # Without roots the tokens are not checked; with other roots they establish no trusted time.
     assert time_evidence(TIMESTAMP["record_with_tokens"], None).status == "not checked"
     assert time_evidence(TIMESTAMP["record_with_tokens"], "public").status == "untrusted"

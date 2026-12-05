@@ -37,6 +37,9 @@ func readTLV(b []byte) (tlv, []byte, error) {
 	t := tlv{class: int(b[0] >> 6), constructed: b[0]&0x20 != 0, tag: int(b[0] & 0x1f)}
 	p := 1
 	if t.tag == 0x1f {
+		if p >= len(b) || b[p] == 0x80 {
+			return tlv{}, nil, errors.New("non-minimal DER tag")
+		}
 		t.tag = 0
 		for {
 			if p >= len(b) || t.tag > 1<<20 {
@@ -48,6 +51,9 @@ func readTLV(b []byte) (tlv, []byte, error) {
 			if c&0x80 == 0 {
 				break
 			}
+		}
+		if t.tag < 0x1f {
+			return tlv{}, nil, errors.New("non-minimal DER tag")
 		}
 	}
 	if p >= len(b) {
@@ -63,9 +69,15 @@ func readTLV(b []byte) (tlv, []byte, error) {
 		if n > 4 || p+n > len(b) {
 			return tlv{}, nil, errors.New("bad DER length")
 		}
+		if b[p] == 0x00 {
+			return tlv{}, nil, errors.New("non-minimal DER length")
+		}
 		l = 0
 		for i := 0; i < n; i++ {
 			l = l<<8 | int(b[p+i])
+		}
+		if l < 128 {
+			return tlv{}, nil, errors.New("non-minimal DER length")
 		}
 		p += n
 	}
@@ -148,6 +160,7 @@ const (
 	oidTSTInfo      = "1.2.840.113549.1.9.16.1.4"
 	oidSHA256       = "2.16.840.1.101.3.4.2.1"
 	oidSHA512       = "2.16.840.1.101.3.4.2.3"
+	oidMGF1         = "1.2.840.113549.1.1.8"
 	oidMLDSA65      = "2.16.840.1.101.3.4.3.18"
 	oidMLDSA87      = "2.16.840.1.101.3.4.3.19"
 	oidContentType  = "1.2.840.113549.1.9.3"
@@ -719,44 +732,79 @@ func verifyCMSSignature(cert *x509.Certificate, si *signerInfo, signed []byte) e
 			return errors.New("RSA signer key under 2048 bits")
 		}
 		if alg == "1.2.840.113549.1.1.10" {
-			h, salt := crypto.SHA1, 20
-			if len(params) == 1 {
-				pc, err := seqOf(params[0], 16, 0)
+			if len(params) != 1 {
+				return errors.New("missing or malformed RSASSA-PSS parameters")
+			}
+			pc, err := seqOf(params[0], 16, 0)
+			if err != nil {
+				return err
+			}
+			h, mgfOID, mgfHash, salt, trailer := crypto.SHA1, oidMGF1, crypto.SHA1, 20, int64(1)
+			lastTag := -1
+			nullOrAbsent := func(ps []tlv) bool {
+				return len(ps) == 0 || (len(ps) == 1 && ps[0].universal(5) && len(ps[0].body) == 0)
+			}
+			for _, p := range pc {
+				if p.class != 2 || !p.constructed || p.tag < 0 || p.tag > 3 || p.tag <= lastTag {
+					return errors.New("invalid RSASSA-PSS parameters")
+				}
+				lastTag = p.tag
+				inner, err := readOne(p.body)
 				if err != nil {
 					return err
 				}
-				for _, p := range pc {
-					if p.is(2, 0) {
-						inner, err := readOne(p.body)
-						if err != nil {
-							return err
-						}
-						o, _, err := algOID(inner)
-						if err != nil {
-							return err
-						}
-						if h = digestByOID[o]; h == 0 {
-							return errors.New("unsupported PSS hash")
-						}
-					} else if p.is(2, 2) {
-						inner, err := readOne(p.body)
-						if err != nil {
-							return err
-						}
-						n, err := inner.integer()
-						if err != nil {
-							return err
-						}
-						salt = int(n.Int64())
+				switch p.tag {
+				case 0:
+					o, hp, err := algOID(inner)
+					if err != nil || !nullOrAbsent(hp) {
+						return errors.New("invalid PSS hashAlgorithm")
 					}
+					if h = digestByOID[o]; h == 0 {
+						return errors.New("unsupported PSS hash")
+					}
+				case 1:
+					o, mp, err := algOID(inner)
+					if err != nil || o != oidMGF1 || len(mp) != 1 {
+						return errors.New("unsupported PSS maskGenAlgorithm")
+					}
+					mgfOID = o
+					mho, mhp, err := algOID(mp[0])
+					if err != nil || !nullOrAbsent(mhp) {
+						return errors.New("invalid PSS MGF1 hashAlgorithm")
+					}
+					if mgfHash = digestByOID[mho]; mgfHash == 0 {
+						return errors.New("unsupported PSS MGF1 hash")
+					}
+				case 2:
+					n, err := inner.integer()
+					if err != nil || !n.IsInt64() {
+						return errors.New("invalid PSS saltLength")
+					}
+					sv := n.Int64()
+					if sv <= 0 || sv > int64(pub.Size()) {
+						return errors.New("invalid PSS saltLength")
+					}
+					salt = int(sv)
+				case 3:
+					n, err := inner.integer()
+					if err != nil || !n.IsInt64() || n.Int64() != 1 {
+						return errors.New("unsupported PSS trailerField")
+					}
+					trailer = n.Int64()
 				}
+			}
+			if h != crypto.SHA256 && h != crypto.SHA384 && h != crypto.SHA512 {
+				return errors.New("unsupported or weak PSS hash")
+			}
+			if mgfOID != oidMGF1 || mgfHash != h {
+				return errors.New("PSS maskGenAlgorithm does not match hashAlgorithm")
+			}
+			if salt <= 0 || trailer != 1 {
+				return errors.New("invalid RSASSA-PSS parameters")
 			}
 			d, err := hashBytes(h, signed)
 			if err != nil {
 				return err
-			}
-			if h == crypto.SHA1 {
-				return errors.New("SHA-1 signatures are not acceptable")
 			}
 			return rsa.VerifyPSS(pub, h, d, si.signature, &rsa.PSSOptions{SaltLength: salt, Hash: h})
 		}
@@ -1015,7 +1063,6 @@ func validateTimestampInner(roots []*x509.Certificate, raw, target []byte) (*Tim
 	if err != nil || len(chains) == 0 {
 		return nil, untrusted
 	}
-	path := chains[0]
 
 	critical, _, has := findExt(leaf, oidEKU)
 	if !has || !critical || len(leaf.ExtKeyUsage) != 1 || leaf.ExtKeyUsage[0] != x509.ExtKeyUsageTimeStamping ||
@@ -1051,21 +1098,7 @@ func validateTimestampInner(roots []*x509.Certificate, raw, target []byte) (*Tim
 			return nil, evidenceErr("TSA name does not identify signer")
 		}
 	}
-	notAfter := path[0].NotAfter
-	for i, c := range path {
-		if moment.Before(c.NotBefore) || moment.After(c.NotAfter) {
-			return nil, evidenceErr("TSA certificate path not valid at genTime")
-		}
-		if k, ok := c.PublicKey.(*rsa.PublicKey); ok && k.N.BitLen() < 2048 {
-			return nil, evidenceErr("TSA certificate path uses an RSA key under 2048 bits")
-		}
-		if i < len(path)-1 && weakCertSignature(c.SignatureAlgorithm) {
-			return nil, evidenceErr("TSA certificate path uses an MD5 or SHA-1 signature")
-		}
-		if c.NotAfter.Before(notAfter) {
-			notAfter = c.NotAfter
-		}
-	}
+	var parsedESS [][]essID
 	for _, attr := range ess {
 		if len(attr.values) != 1 {
 			return nil, evidenceErr("Invalid signing-certificate attribute")
@@ -1074,19 +1107,60 @@ func validateTimestampInner(roots []*x509.Certificate, raw, target []byte) (*Tim
 		if err != nil {
 			return nil, err
 		}
-		bad := len(ids) == 0 || !essMatches(leaf, ids[0])
-		for _, ref := range ids[min(1, len(ids)):] {
-			found := false
-			for _, c := range path {
-				found = found || essMatches(c, ref)
+		parsedESS = append(parsedESS, ids)
+	}
+	var pathErr error
+	var notAfter time.Time
+	matched := false
+	for _, path := range chains {
+		candidateNotAfter := path[0].NotAfter
+		var err error
+		for i, c := range path {
+			if moment.Before(c.NotBefore) || moment.After(c.NotAfter) {
+				err = evidenceErr("TSA certificate path not valid at genTime")
+				break
 			}
-			bad = bad || !found
+			if k, ok := c.PublicKey.(*rsa.PublicKey); ok && k.N.BitLen() < 2048 {
+				err = evidenceErr("TSA certificate path uses an RSA key under 2048 bits")
+				break
+			}
+			if i < len(path)-1 && weakCertSignature(c.SignatureAlgorithm) {
+				err = evidenceErr("TSA certificate path uses an MD5 or SHA-1 signature")
+				break
+			}
+			if c.NotAfter.Before(candidateNotAfter) {
+				candidateNotAfter = c.NotAfter
+			}
 		}
-		if bad {
-			return nil, evidenceErr("Signing-certificate identifier does not match TSA path")
+		if err == nil {
+			for _, ids := range parsedESS {
+				bad := len(ids) == 0 || !essMatches(leaf, ids[0])
+				for _, ref := range ids[min(1, len(ids)):] {
+					found := false
+					for _, c := range path {
+						found = found || essMatches(c, ref)
+					}
+					bad = bad || !found
+				}
+				if bad {
+					err = evidenceErr("Signing-certificate identifier does not match TSA path")
+					break
+				}
+			}
+		}
+		if err == nil {
+			notAfter = candidateNotAfter
+			matched = true
+			break
+		}
+		if pathErr == nil {
+			pathErr = err
 		}
 	}
-	return &TimestampProof{Time: moment.Unix(), Authority: humanFriendlyName(leaf.RawSubject), NotAfter: notAfter.Unix()}, nil
+	if !matched {
+		return nil, pathErr
+	}
+	return &TimestampProof{Time: moment.Unix(), Authority: humanFriendlyName(leaf.RawSubject), NotAfter: notAfter.Unix(), genTime: moment}, nil
 }
 
 // responseToken checks a TimeStampResp against its request and the covered target bytes and

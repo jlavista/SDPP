@@ -18,8 +18,11 @@ const ESS_V2: &str = "1.2.840.113549.1.9.16.2.47";
 const CONTENT_TYPE: &str = "1.2.840.113549.1.9.3";
 const MESSAGE_DIGEST: &str = "1.2.840.113549.1.9.4";
 const RSA_ENCRYPTION: &str = "1.2.840.113549.1.1.1";
+const RSA_PSS: &str = "1.2.840.113549.1.1.10";
+const MGF1: &str = "1.2.840.113549.1.1.8";
 const EC_PUBLIC_KEY: &str = "1.2.840.10045.2.1";
 const EKU_TIME_STAMPING: &str = "1.3.6.1.5.5.7.3.8";
+const ANY_EKU: &str = "2.5.29.37.0";
 
 fn ev<T>(msg: impl Into<String>) -> Result<T> {
     Err(Error::Evidence(msg.into()))
@@ -54,18 +57,108 @@ impl Hash {
     }
 }
 
-/// (key type, hash) of a signature algorithm OID.
-fn signature_algorithm(oid: &str) -> Option<(&'static str, Option<Hash>)> {
-    Some(match oid {
-        RSA_ENCRYPTION => ("rsa", None),
-        "1.2.840.113549.1.1.5" => ("rsa", Some(Hash::Sha1)),
-        "1.2.840.113549.1.1.11" => ("rsa", Some(Hash::Sha256)),
-        "1.2.840.113549.1.1.12" => ("rsa", Some(Hash::Sha384)),
-        "1.2.840.113549.1.1.13" => ("rsa", Some(Hash::Sha512)),
-        "1.2.840.10045.4.1" => ("ec", Some(Hash::Sha1)),
-        "1.2.840.10045.4.3.2" => ("ec", Some(Hash::Sha256)),
-        "1.2.840.10045.4.3.3" => ("ec", Some(Hash::Sha384)),
-        "1.2.840.10045.4.3.4" => ("ec", Some(Hash::Sha512)),
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SigKind {
+    RsaPkcs1,
+    RsaPss(usize),
+    Ecdsa,
+}
+
+fn parse_sha2_alg_id(t: &Tlv) -> Option<Hash> {
+    if t.tag != der::SEQUENCE {
+        return None;
+    }
+    let parts = t.children().ok()?;
+    if parts.is_empty() || parts.len() > 2 {
+        return None;
+    }
+    if parts.len() == 2 && (parts[1].tag != der::NULL || !parts[1].value.is_empty()) {
+        return None;
+    }
+    let h = Hash::from_digest_oid(&parts[0].oid().ok()?)?;
+    (h != Hash::Sha1).then_some(h)
+}
+
+/// Parses RSASSA-PSS-params strictly: SHA-2 hash, MGF1 with matching SHA-2 hash, positive salt length, trailerField=1.
+fn parse_pss_params(seq: &Tlv) -> Option<(Hash, usize)> {
+    if seq.tag != der::SEQUENCE {
+        return None;
+    }
+    let fields = seq.children().ok()?;
+    let mut last_tag: u8 = 0;
+    let mut hash: Option<Hash> = None;
+    let mut mgf_hash: Option<Hash> = None;
+    let mut salt_len: usize = 20;
+    for f in fields {
+        if f.tag <= last_tag {
+            return None;
+        }
+        last_tag = f.tag;
+        match f.tag {
+            0xA0 => {
+                let inner = der::parse(f.value).ok()?;
+                hash = Some(parse_sha2_alg_id(&inner)?);
+            }
+            0xA1 => {
+                let mgf = der::parse_tag(f.value, der::SEQUENCE).ok()?;
+                let mp = mgf.children().ok()?;
+                if mp.len() != 2 || mp[0].oid().ok()?.as_str() != MGF1 {
+                    return None;
+                }
+                mgf_hash = Some(parse_sha2_alg_id(&mp[1])?);
+            }
+            0xA2 => {
+                let t = der::parse(f.value).ok()?;
+                if t.tag != der::INTEGER {
+                    return None;
+                }
+                let s = t.uint().ok()?;
+                if s == 0 || s > 65536 {
+                    return None;
+                }
+                salt_len = s as usize;
+            }
+            0xA3 => {
+                let t = der::parse(f.value).ok()?;
+                if t.tag != der::INTEGER || t.uint().ok()? != 1 {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+    }
+    let h = hash?;
+    if mgf_hash != Some(h) {
+        return None;
+    }
+    Some((h, salt_len))
+}
+
+/// (signature scheme, hash) of an AlgorithmIdentifier TLV.
+fn parse_sig_algorithm(alg: &Tlv) -> Option<(SigKind, Option<Hash>)> {
+    if alg.tag != der::SEQUENCE {
+        return None;
+    }
+    let parts = alg.children().ok()?;
+    if parts.is_empty() || parts.len() > 2 {
+        return None;
+    }
+    let oid = parts[0].oid().ok()?;
+    if oid == RSA_PSS {
+        let params = parts.get(1)?;
+        let (h, salt_len) = parse_pss_params(params)?;
+        return Some((SigKind::RsaPss(salt_len), Some(h)));
+    }
+    Some(match oid.as_str() {
+        RSA_ENCRYPTION => (SigKind::RsaPkcs1, None),
+        "1.2.840.113549.1.1.5" => (SigKind::RsaPkcs1, Some(Hash::Sha1)),
+        "1.2.840.113549.1.1.11" => (SigKind::RsaPkcs1, Some(Hash::Sha256)),
+        "1.2.840.113549.1.1.12" => (SigKind::RsaPkcs1, Some(Hash::Sha384)),
+        "1.2.840.113549.1.1.13" => (SigKind::RsaPkcs1, Some(Hash::Sha512)),
+        "1.2.840.10045.4.1" => (SigKind::Ecdsa, Some(Hash::Sha1)),
+        "1.2.840.10045.4.3.2" => (SigKind::Ecdsa, Some(Hash::Sha256)),
+        "1.2.840.10045.4.3.3" => (SigKind::Ecdsa, Some(Hash::Sha384)),
+        "1.2.840.10045.4.3.4" => (SigKind::Ecdsa, Some(Hash::Sha512)),
         _ => return None,
     })
 }
@@ -86,7 +179,7 @@ fn alg_oid(t: &Tlv) -> Result<String> {
 }
 
 /// Verifies `sig` over `msg` with a SubjectPublicKeyInfo; `hash` is the digest algorithm.
-fn verify_with_spki(spki: &Tlv, kind: &str, hash: Hash, msg: &[u8], sig: &[u8]) -> bool {
+fn verify_with_spki(spki: &Tlv, kind: SigKind, hash: Hash, msg: &[u8], sig: &[u8]) -> bool {
     let Ok(parts) = spki.children() else { return false };
     if parts.len() != 2 {
         return false;
@@ -96,7 +189,7 @@ fn verify_with_spki(spki: &Tlv, kind: &str, hash: Hash, msg: &[u8], sig: &[u8]) 
     let Ok(key) = bit_string(&parts[1]) else { return false };
     let digest = hash.digest(msg);
     match (kind, key_oid.as_str()) {
-        ("rsa", RSA_ENCRYPTION) => {
+        (SigKind::RsaPkcs1, RSA_ENCRYPTION) => {
             let Some((n, e)) = rsa_parts(key) else { return false };
             let Ok(pk) = rsa::RsaPublicKey::new_with_max_size(
                 rsa::BigUint::from_bytes_be(&n),
@@ -113,7 +206,32 @@ fn verify_with_spki(spki: &Tlv, kind: &str, hash: Hash, msg: &[u8], sig: &[u8]) 
             };
             pk.verify(scheme, &digest, sig).is_ok()
         }
-        ("ec", EC_PUBLIC_KEY) => {
+        (SigKind::RsaPss(salt_len), RSA_ENCRYPTION | RSA_PSS) => {
+            if key_oid == RSA_PSS {
+                if let Some(params) = alg.get(1) {
+                    let Some((kh, ks)) = parse_pss_params(params) else { return false };
+                    if kh != hash || salt_len < ks {
+                        return false;
+                    }
+                }
+            }
+            let Some((n, e)) = rsa_parts(key) else { return false };
+            let Ok(pk) = rsa::RsaPublicKey::new_with_max_size(
+                rsa::BigUint::from_bytes_be(&n),
+                rsa::BigUint::from_bytes_be(&e),
+                16384,
+            ) else {
+                return false;
+            };
+            let scheme = match hash {
+                Hash::Sha256 => rsa::Pss::new_with_salt::<Sha256>(salt_len),
+                Hash::Sha384 => rsa::Pss::new_with_salt::<Sha384>(salt_len),
+                Hash::Sha512 => rsa::Pss::new_with_salt::<Sha512>(salt_len),
+                Hash::Sha1 => return false,
+            };
+            pk.verify(scheme, &digest, sig).is_ok()
+        }
+        (SigKind::Ecdsa, EC_PUBLIC_KEY) => {
             let Some(Ok(curve)) = alg.get(1).map(Tlv::oid) else { return false };
             verify_ecdsa(&curve, key, &digest, sig)
         }
@@ -184,6 +302,7 @@ struct Cert<'a> {
     not_after: (i64, u32),
     spki: Tlv<'a>,
     sig_alg: String,
+    sig_alg_tlv: Tlv<'a>,
     signature: &'a [u8],
     extensions: Vec<Extension<'a>>,
 }
@@ -195,7 +314,8 @@ impl<'a> Cert<'a> {
         if parts.len() != 3 || parts[0].tag != der::SEQUENCE {
             return ev("Invalid or trailing ASN.1 data");
         }
-        let sig_alg = alg_oid(&parts[1])?;
+        let sig_alg_tlv = parts[1];
+        let sig_alg = alg_oid(&sig_alg_tlv)?;
         let signature = bit_string(&parts[2])?;
         let mut f = parts[0].children()?.into_iter().peekable();
         if f.peek().is_some_and(|t| t.tag == 0xA0) {
@@ -204,7 +324,10 @@ impl<'a> Cert<'a> {
         let mut next = || f.next().ok_or_else(|| Error::Evidence("Invalid or trailing ASN.1 data".into()));
         let serial_t = next()?.expect(der::INTEGER)?;
         let serial = der::integer_bytes(serial_t.value)?;
-        let _alg = next()?.expect(der::SEQUENCE)?;
+        let tbs_alg = next()?.expect(der::SEQUENCE)?;
+        if tbs_alg.raw != sig_alg_tlv.raw {
+            return ev("Certificate signatureAlgorithm does not match tbsCertificate.signature");
+        }
         let issuer = next()?.expect(der::SEQUENCE)?;
         let validity = next()?.expect(der::SEQUENCE)?.children()?;
         if validity.len() != 2 {
@@ -238,6 +361,7 @@ impl<'a> Cert<'a> {
             not_after: der::time(&validity[1])?,
             spki,
             sig_alg,
+            sig_alg_tlv,
             signature,
             extensions,
         })
@@ -256,7 +380,7 @@ impl<'a> Cert<'a> {
         if child.issuer != self.subject {
             return false;
         }
-        match signature_algorithm(&child.sig_alg) {
+        match parse_sig_algorithm(&child.sig_alg_tlv) {
             Some((kind, Some(hash))) if hash != Hash::Sha1 => {
                 verify_with_spki(&self.spki, kind, hash, child.tbs, child.signature)
             }
@@ -273,7 +397,7 @@ impl<'a> Cert<'a> {
                 alg.get(1).map(Tlv::oid),
                 Some(Ok(c)) if ["1.2.840.10045.3.1.7", "1.3.132.0.34", "1.3.132.0.35"].contains(&c.as_str())
             ),
-            RSA_ENCRYPTION => {
+            RSA_ENCRYPTION | RSA_PSS => {
                 let Some(Ok(key)) = parts.get(1).map(bit_string) else { return false };
                 let Some((n, _)) = rsa_parts(key) else { return false };
                 let n: Vec<u8> = n.into_iter().skip_while(|b| *b == 0).collect();
@@ -298,23 +422,38 @@ impl<'a> Cert<'a> {
         let Ok(t) = der::parse(ku.value) else { return Some(None) };
         Some(bit_string(&t).ok().map(|b| b.first().copied().unwrap_or(0)))
     }
+
+    /// If an intermediate CA carries extKeyUsage (critical or non-critical), every instance must permit timeStamping.
+    fn intermediate_eku_ok(&self) -> bool {
+        for ext in self.extensions.iter().filter(|e| e.oid == "2.5.29.37") {
+            let Ok(seq) = der::parse_tag(ext.value, der::SEQUENCE) else { return false };
+            let Ok(oids) = seq.children() else { return false };
+            let mut allowed = false;
+            for t in oids {
+                let Ok(oid) = t.oid() else { return false };
+                if oid == EKU_TIME_STAMPING || oid == ANY_EKU {
+                    allowed = true;
+                }
+            }
+            if !allowed {
+                return false;
+            }
+        }
+        true
+    }
 }
 
-const KNOWN_EXTENSIONS: [&str; 16] = [
+const KNOWN_EXTENSIONS: [&str; 12] = [
     "2.5.29.14",
     "2.5.29.15",
     "2.5.29.17",
     "2.5.29.18",
     "2.5.29.19",
-    "2.5.29.30",
     "2.5.29.31",
     "2.5.29.32",
-    "2.5.29.33",
     "2.5.29.35",
-    "2.5.29.36",
     "2.5.29.37",
     "2.5.29.46",
-    "2.5.29.54",
     "1.3.6.1.5.5.7.1.1",
     "1.3.6.1.5.5.7.1.11",
 ];
@@ -516,15 +655,26 @@ pub struct TimestampProof {
     pub not_after: i64,
 }
 
-/// Validates one token whose imprint must be SHA-512 of `target` (the decoded signature for a direct token, the
-/// decoded preceding token for a renewal).
-pub fn validate(roots: &TsaRoots, raw: &[u8], target: &[u8]) -> Result<TimestampProof> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ValidatedTimestamp {
+    pub proof: TimestampProof,
+    pub gen_time: (i64, u32),
+}
+
+/// Validates one token with sub-second `genTime` preserved for renewal monotonicity checks.
+pub(crate) fn validate_precise(roots: &TsaRoots, raw: &[u8], target: &[u8]) -> Result<ValidatedTimestamp> {
     validate_inner(roots, raw, target).map_err(|e| match e {
         Error::Evidence(m) if m == "Invalid or trailing ASN.1 data" => {
             Error::Evidence(format!("Unusable RFC 3161 evidence: {m}"))
         }
         e => e,
     })
+}
+
+/// Validates one token whose imprint must be SHA-512 of `target` (the decoded signature for a direct token, the
+/// decoded preceding token for a renewal).
+pub fn validate(roots: &TsaRoots, raw: &[u8], target: &[u8]) -> Result<TimestampProof> {
+    validate_precise(roots, raw, target).map(|v| v.proof)
 }
 
 fn is_ml_dsa_key(spki: &Tlv) -> bool {
@@ -537,7 +687,7 @@ fn unsupported_token() -> Error {
     Error::Evidence(format!("{UNSUPPORTED_TOKEN_ALGORITHM} (ML-DSA, RFC 9882): no trusted time"))
 }
 
-fn validate_inner(roots: &TsaRoots, raw: &[u8], target: &[u8]) -> Result<TimestampProof> {
+fn validate_inner(roots: &TsaRoots, raw: &[u8], target: &[u8]) -> Result<ValidatedTimestamp> {
     if raw.is_empty() || raw.len() > MAX_LINE || target.is_empty() {
         return ev("Unexpected token or target size");
     }
@@ -561,7 +711,8 @@ fn validate_inner(roots: &TsaRoots, raw: &[u8], target: &[u8]) -> Result<Timesta
     let Some(attrs_t) = si.get(3).filter(|t| t.tag == 0xA0).copied() else {
         return ev("Unusable RFC 3161 evidence: missing signed attributes");
     };
-    let sig_alg = alg_oid(&si[4])?;
+    let sig_alg_tlv = si[4];
+    let sig_alg = alg_oid(&sig_alg_tlv)?;
     if ML_DSA_OIDS.contains(&sig_alg.as_str()) {
         return Err(unsupported_token());
     }
@@ -590,7 +741,7 @@ fn validate_inner(roots: &TsaRoots, raw: &[u8], target: &[u8]) -> Result<Timesta
         return Err(unsupported_token());
     }
     let hash = Hash::from_digest_oid(&digest_alg).filter(|h| *h != Hash::Sha1).ok_or_else(untrusted)?;
-    let kind = match signature_algorithm(&sig_alg) {
+    let kind = match parse_sig_algorithm(&sig_alg_tlv) {
         Some((kind, None)) => kind,
         Some((kind, Some(h))) if h == hash => kind,
         _ => return Err(untrusted()),
@@ -648,7 +799,10 @@ fn validate_inner(roots: &TsaRoots, raw: &[u8], target: &[u8]) -> Result<Timesta
         }
     }
     let not_after = path.iter().map(|c| c.not_after.0).min().unwrap_or(leaf.not_after.0);
-    Ok(TimestampProof { time: moment.0, authority: human_friendly(leaf.subject_value)?, not_after })
+    Ok(ValidatedTimestamp {
+        proof: TimestampProof { time: moment.0, authority: human_friendly(leaf.subject_value)?, not_after },
+        gen_time: moment,
+    })
 }
 
 fn find_signer<'a>(sid: &Tlv, certs: &[Cert<'a>], roots: &[Cert<'a>]) -> Option<Cert<'a>> {
@@ -692,7 +846,10 @@ fn build_path<'a>(leaf: &Cert<'a>, pool: &[Cert<'a>], roots: &[Cert<'a>], moment
         }
         if path.len() > 1 {
             let (ca, _) = cur.is_ca();
-            if !ca || cur.key_usage().is_some_and(|u| u.map_or(true, |b| b & 0x04 == 0)) {
+            if !ca
+                || cur.key_usage().is_some_and(|u| u.map_or(true, |b| b & 0x04 == 0))
+                || !cur.intermediate_eku_ok()
+            {
                 return None;
             }
         }
@@ -718,6 +875,9 @@ fn build_path<'a>(leaf: &Cert<'a>, pool: &[Cert<'a>], roots: &[Cert<'a>], moment
         None
     }
     fn finish<'a>(path: &[Cert<'a>]) -> Option<Vec<Cert<'a>>> {
+        if path.iter().any(unknown_critical) {
+            return None;
+        }
         // pathLenConstraint: the number of intermediates below each CA.
         let n = path.len();
         for (i, c) in path.iter().enumerate().skip(1) {
@@ -946,4 +1106,494 @@ fn response_token_inner(response: &[u8], query: &[u8], target: &[u8]) -> Result<
         return ev("Timestamp request, response nonce, policy or selected signature does not match");
     }
     Ok(token.raw.to_vec())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use p256::ecdsa::{Signature as P256Sig, SigningKey as P256Key, signature::Signer as _};
+    use rsa::rand_core::{CryptoRng, RngCore};
+    use rsa::traits::{PublicKeyParts, SignatureScheme};
+    use rsa::{Pss, RsaPrivateKey};
+
+    struct SysRng;
+    impl RngCore for SysRng {
+        fn next_u32(&mut self) -> u32 {
+            let mut b = [0u8; 4];
+            self.fill_bytes(&mut b);
+            u32::from_le_bytes(b)
+        }
+        fn next_u64(&mut self) -> u64 {
+            let mut b = [0u8; 8];
+            self.fill_bytes(&mut b);
+            u64::from_le_bytes(b)
+        }
+        fn fill_bytes(&mut self, dest: &mut [u8]) {
+            getrandom::fill(dest).unwrap();
+        }
+        fn try_fill_bytes(&mut self, dest: &mut [u8]) -> std::result::Result<(), rsa::rand_core::Error> {
+            getrandom::fill(dest).map_err(|_| rsa::rand_core::Error::from(std::num::NonZeroU32::new(1).unwrap()))
+        }
+    }
+    impl CryptoRng for SysRng {}
+
+    const ECDSA_SHA256_OID: &str = "1.2.840.10045.4.3.2";
+    const EC_PUBKEY_OID: &str = "1.2.840.10045.2.1";
+    const P256_OID: &str = "1.2.840.10045.3.1.7";
+    const RSA_PUBKEY_OID: &str = "1.2.840.113549.1.1.1";
+    const RSASSA_PSS_OID: &str = "1.2.840.113549.1.1.10";
+    const MGF1_OID: &str = "1.2.840.113549.1.1.8";
+    const SHA1_OID: &str = "1.3.14.3.2.26";
+    const SHA256_OID: &str = "2.16.840.1.101.3.4.2.1";
+    const SHA384_OID: &str = "2.16.840.1.101.3.4.2.2";
+    const CONTENT_TYPE_ATTR_OID: &str = "1.2.840.113549.1.9.3";
+    const MESSAGE_DIGEST_ATTR_OID: &str = "1.2.840.113549.1.9.4";
+    const SIGNING_CERT_V2_OID: &str = "1.2.840.113549.1.9.16.2.47";
+
+    fn check_token(root: Vec<u8>, tok: &[u8], target: &[u8]) -> Result<ValidatedTimestamp> {
+        validate_precise(&TsaRoots { certs: vec![root] }, tok, target)
+    }
+
+    enum Key {
+        P256(P256Key),
+        RsaPss256(RsaPrivateKey),
+    }
+
+    impl Key {
+        fn p256(seed: u8) -> Self {
+            let mut raw = [0u8; 32];
+            raw[31] = seed;
+            Self::P256(P256Key::from_slice(&raw).unwrap())
+        }
+
+        fn spki(&self) -> Vec<u8> {
+            match self {
+                Self::P256(sk) => {
+                    let point = sk.verifying_key().to_encoded_point(false);
+                    let alg = der::seq(&[&der::encode_oid(EC_PUBKEY_OID), &der::encode_oid(P256_OID)]);
+                    let mut bs = vec![0u8];
+                    bs.extend_from_slice(point.as_bytes());
+                    der::seq(&[&alg, &der::tlv(der::BIT_STRING, &bs)])
+                }
+                Self::RsaPss256(sk) => {
+                    let pubk = sk.to_public_key();
+                    let alg = der::seq(&[&der::encode_oid(RSA_PUBKEY_OID), &der::tlv(der::NULL, &[])]);
+                    let rsa_pub = der::seq(&[&der::uint(&pubk.n().to_bytes_be()), &der::uint(&pubk.e().to_bytes_be())]);
+                    let mut bs = vec![0u8];
+                    bs.extend_from_slice(&rsa_pub);
+                    der::seq(&[&alg, &der::tlv(der::BIT_STRING, &bs)])
+                }
+            }
+        }
+
+        fn sig_alg(&self) -> Vec<u8> {
+            match self {
+                Self::P256(_) => der::seq(&[&der::encode_oid(ECDSA_SHA256_OID)]),
+                Self::RsaPss256(_) => pss_alg_id(SHA256_OID, SHA256_OID, Some(32), None),
+            }
+        }
+
+        fn sign(&self, data: &[u8]) -> Vec<u8> {
+            match self {
+                Self::P256(sk) => {
+                    let sig: P256Sig = sk.sign(data);
+                    sig.to_der().as_bytes().to_vec()
+                }
+                Self::RsaPss256(sk) => {
+                    let digest = Sha256::digest(data);
+                    Pss::new_with_salt::<Sha256>(32).sign(Some(&mut SysRng), sk, &digest).unwrap()
+                }
+            }
+        }
+    }
+
+    fn alg_id_null(oid: &str) -> Vec<u8> {
+        der::seq(&[&der::encode_oid(oid), &der::tlv(der::NULL, &[])])
+    }
+
+    fn pss_alg_id(hash_oid: &str, mgf_hash_oid: &str, salt_len: Option<u8>, trailer: Option<u8>) -> Vec<u8> {
+        let mut fields = vec![
+            der::tlv(0xA0, &alg_id_null(hash_oid)),
+            der::tlv(0xA1, &der::seq(&[&der::encode_oid(MGF1_OID), &alg_id_null(mgf_hash_oid)])),
+        ];
+        if let Some(s) = salt_len {
+            fields.push(der::tlv(0xA2, &der::uint(&[s])));
+        }
+        if let Some(t) = trailer {
+            fields.push(der::tlv(0xA3, &der::uint(&[t])));
+        }
+        let params = der::tlv(der::SEQUENCE, &fields.concat());
+        der::seq(&[&der::encode_oid(RSASSA_PSS_OID), &params])
+    }
+
+    fn name(cn: &str) -> Vec<u8> {
+        let atv = der::seq(&[&der::encode_oid("2.5.4.3"), &der::tlv(0x0C, cn.as_bytes())]);
+        der::seq(&[&der::tlv(der::SET, &atv)])
+    }
+
+    fn ext(oid: &str, critical: bool, value: &[u8]) -> Vec<u8> {
+        let oid_b = der::encode_oid(oid);
+        let oct = der::tlv(der::OCTET_STRING, value);
+        if critical {
+            der::seq(&[&oid_b, &der::tlv(der::BOOLEAN, &[0xFF]), &oct])
+        } else {
+            der::seq(&[&oid_b, &oct])
+        }
+    }
+
+    fn ext_basic_constraints(ca: bool) -> Vec<u8> {
+        let body = if ca { der::seq(&[&der::tlv(der::BOOLEAN, &[0xFF])]) } else { der::seq(&[]) };
+        ext("2.5.29.19", true, &body)
+    }
+
+    fn ext_key_usage(byte0: u8, unused: u8) -> Vec<u8> {
+        ext("2.5.29.15", true, &der::tlv(der::BIT_STRING, &[unused, byte0]))
+    }
+
+    fn ext_eku(oids: &[&str], critical: bool) -> Vec<u8> {
+        let items: Vec<Vec<u8>> = oids.iter().map(|o| der::encode_oid(o)).collect();
+        let body = der::tlv(der::SEQUENCE, &items.concat());
+        ext("2.5.29.37", critical, &body)
+    }
+
+    fn make_cert(
+        serial: u8,
+        subject: &str,
+        issuer: &str,
+        subject_key: &Key,
+        issuer_key: &Key,
+        extensions: &[Vec<u8>],
+        tbs_sig_alg_override: Option<&[u8]>,
+        outer_sig_alg_override: Option<&[u8]>,
+    ) -> Vec<u8> {
+        let version = der::tlv(0xA0, &der::uint(&[2])); // v3
+        let serial_b = der::uint(&[serial]);
+        let default_alg = issuer_key.sig_alg();
+        let tbs_alg = tbs_sig_alg_override.unwrap_or(&default_alg);
+        let outer_alg = outer_sig_alg_override.unwrap_or(&default_alg);
+        let validity = der::seq(&[
+            &der::tlv(der::GENERALIZED_TIME, b"20250101000000Z"),
+            &der::tlv(der::GENERALIZED_TIME, b"20300101000000Z"),
+        ]);
+        let exts = der::tlv(0xA3, &der::tlv(der::SEQUENCE, &extensions.concat()));
+        let tbs = der::seq(&[
+            &version,
+            &serial_b,
+            tbs_alg,
+            &name(issuer),
+            &validity,
+            &name(subject),
+            &subject_key.spki(),
+            &exts,
+        ]);
+        let sig = issuer_key.sign(&tbs);
+        let mut sig_bits = vec![0u8];
+        sig_bits.extend_from_slice(&sig);
+        der::seq(&[&tbs, outer_alg, &der::tlv(der::BIT_STRING, &sig_bits)])
+    }
+
+    /// Builds a valid RFC 3161 ContentInfo TimeStampToken signed by `tsa_key` with `gen_time` (GeneralizedTime ASCII).
+    fn make_token(
+        target: &[u8],
+        gen_time: &[u8],
+        tsa_key: &Key,
+        tsa_serial: u8,
+        tsa_issuer: &str,
+        certs: &[Vec<u8>],
+        cms_digest_oid_override: Option<&str>,
+        cms_sig_alg_override: Option<&[u8]>,
+        cms_sig_override: Option<&[u8]>,
+    ) -> Vec<u8> {
+        let mi = der::seq(&[&alg_id_null(SHA512_OID), &der::tlv(der::OCTET_STRING, &Sha512::digest(target))]);
+        let tst_info = der::seq(&[
+            &der::uint(&[1]),
+            &der::encode_oid("1.2.3.4.5"),
+            &mi,
+            &der::uint(&[42]),
+            &der::tlv(der::GENERALIZED_TIME, gen_time),
+        ]);
+        let encap = der::seq(&[
+            &der::encode_oid(TST_INFO),
+            &der::tlv(0xA0, &der::tlv(der::OCTET_STRING, &tst_info)),
+        ]);
+
+        let digest_oid = cms_digest_oid_override.unwrap_or(SHA256_OID);
+        let content_hash = match digest_oid {
+            SHA256_OID => Sha256::digest(&tst_info).to_vec(),
+            SHA384_OID => Sha384::digest(&tst_info).to_vec(),
+            SHA512_OID => Sha512::digest(&tst_info).to_vec(),
+            _ => Sha256::digest(&tst_info).to_vec(),
+        };
+        let attr_ct = der::seq(&[
+            &der::encode_oid(CONTENT_TYPE_ATTR_OID),
+            &der::tlv(der::SET, &der::encode_oid(TST_INFO)),
+        ]);
+        let attr_md = der::seq(&[
+            &der::encode_oid(MESSAGE_DIGEST_ATTR_OID),
+            &der::tlv(der::SET, &der::tlv(der::OCTET_STRING, &content_hash)),
+        ]);
+        let cert_hash = Sha256::digest(&certs[0]);
+        let ess_cert_v2 = der::seq(&[&der::tlv(der::OCTET_STRING, &cert_hash)]);
+        let signing_cert_v2 = der::seq(&[&der::seq(&[&ess_cert_v2])]);
+        let attr_sc = der::seq(&[
+            &der::encode_oid(SIGNING_CERT_V2_OID),
+            &der::tlv(der::SET, &signing_cert_v2),
+        ]);
+        let mut attrs = vec![attr_ct, attr_md, attr_sc];
+        attrs.sort();
+        let attrs_body = attrs.concat();
+        let signed_attrs_for_sig = der::tlv(der::SET, &attrs_body);
+        let signed_attrs_tagged = der::tlv(0xA0, &attrs_body);
+
+        let default_sig_alg = tsa_key.sig_alg();
+        let sig_alg = cms_sig_alg_override.unwrap_or(&default_sig_alg);
+        let sig = cms_sig_override.map(|s| s.to_vec()).unwrap_or_else(|| tsa_key.sign(&signed_attrs_for_sig));
+
+        let sid = der::seq(&[&name(tsa_issuer), &der::uint(&[tsa_serial])]);
+        let signer_info = der::seq(&[
+            &der::uint(&[1]),
+            &sid,
+            &alg_id_null(digest_oid),
+            &signed_attrs_tagged,
+            sig_alg,
+            &der::tlv(der::OCTET_STRING, &sig),
+        ]);
+
+        let digest_algs = der::tlv(der::SET, &alg_id_null(digest_oid));
+        let certs_tagged = der::tlv(0xA0, &certs.concat());
+        let signer_infos = der::tlv(der::SET, &signer_info);
+        let signed_data = der::seq(&[
+            &der::uint(&[3]),
+            &digest_algs,
+            &encap,
+            &certs_tagged,
+            &signer_infos,
+        ]);
+        der::seq(&[&der::encode_oid(SIGNED_DATA), &der::tlv(0xA0, &signed_data)])
+    }
+
+    fn build_three_tier_chain(
+        root_extra: &[Vec<u8>],
+        inter_extra: &[Vec<u8>],
+        tsa_tbs_alg_override: Option<&[u8]>,
+        tsa_outer_alg_override: Option<&[u8]>,
+    ) -> (Vec<u8>, Vec<Vec<u8>>, Key) {
+        let root_key = Key::p256(1);
+        let inter_key = Key::p256(2);
+        let tsa_key = Key::p256(3);
+
+        let mut root_exts = vec![ext_basic_constraints(true), ext_key_usage(0x04, 2)];
+        root_exts.extend_from_slice(root_extra);
+        let root = make_cert(1, "Test Root CA", "Test Root CA", &root_key, &root_key, &root_exts, None, None);
+
+        let mut inter_exts = vec![ext_basic_constraints(true), ext_key_usage(0x04, 2)];
+        inter_exts.extend_from_slice(inter_extra);
+        let inter = make_cert(2, "Test Inter CA", "Test Root CA", &inter_key, &root_key, &inter_exts, None, None);
+
+        let tsa_exts = vec![
+            ext_basic_constraints(false),
+            ext_key_usage(0x80, 7),
+            ext_eku(&[EKU_TIME_STAMPING], true),
+        ];
+        let tsa = make_cert(
+            3,
+            "Test TSA",
+            "Test Inter CA",
+            &tsa_key,
+            &inter_key,
+            &tsa_exts,
+            tsa_tbs_alg_override,
+            tsa_outer_alg_override,
+        );
+        (root, vec![tsa, inter], tsa_key)
+    }
+
+    #[test]
+    fn critical_unenforced_constraint_extensions_are_rejected() {
+        let target = b"hello timestamp";
+        let gen_time = b"20260601120000Z";
+
+        // Baseline valid 3-tier chain succeeds.
+        let (root, certs, tsa_key) = build_three_tier_chain(&[], &[], None, None);
+        let tok = make_token(target, gen_time, &tsa_key, 3, "Test Inter CA", &certs, None, None, None);
+        check_token(root, &tok, target).unwrap();
+
+        // Unenforced constraint OIDs marked critical MUST be rejected on both intermediate and root.
+        let constraint_oids = [
+            ("nameConstraints", "2.5.29.30"),
+            ("policyMappings", "2.5.29.33"),
+            ("policyConstraints", "2.5.29.36"),
+            ("inhibitAnyPolicy", "2.5.29.54"),
+        ];
+        for (label, oid) in constraint_oids {
+            let crit_ext = ext(oid, true, &der::seq(&[]));
+            let (root, certs, tsa_key) = build_three_tier_chain(&[], std::slice::from_ref(&crit_ext), None, None);
+            let tok = make_token(target, gen_time, &tsa_key, 3, "Test Inter CA", &certs, None, None, None);
+            assert!(
+                check_token(root, &tok, target).is_err(),
+                "critical {label} on intermediate CA must be rejected"
+            );
+
+            let (root, certs, tsa_key) = build_three_tier_chain(std::slice::from_ref(&crit_ext), &[], None, None);
+            let tok = make_token(target, gen_time, &tsa_key, 3, "Test Inter CA", &certs, None, None, None);
+            assert!(
+                check_token(root, &tok, target).is_err(),
+                "critical {label} on trust anchor must be rejected"
+            );
+        }
+
+        // Non-critical nameConstraints does not fail unknown-critical check.
+        let non_crit = ext("2.5.29.30", false, &der::seq(&[]));
+        let (root, certs, tsa_key) = build_three_tier_chain(&[], &[non_crit], None, None);
+        let tok = make_token(target, gen_time, &tsa_key, 3, "Test Inter CA", &certs, None, None, None);
+        check_token(root, &tok, target).unwrap();
+    }
+
+    #[test]
+    fn intermediate_ca_eku_must_permit_timestamping() {
+        let target = b"hello timestamp";
+        let gen_time = b"20260601120000Z";
+        const EKU_SERVER_AUTH: &str = "1.3.6.1.5.5.7.3.1";
+
+        // Intermediate EKU without id-kp-timeStamping rejected whether critical or non-critical.
+        for critical in [false, true] {
+            let bad_eku = ext_eku(&[EKU_SERVER_AUTH], critical);
+            let (root, certs, tsa_key) = build_three_tier_chain(&[], &[bad_eku], None, None);
+            let tok = make_token(target, gen_time, &tsa_key, 3, "Test Inter CA", &certs, None, None, None);
+            assert!(
+                check_token(root, &tok, target).is_err(),
+                "intermediate EKU serverAuth (critical={critical}) must be rejected"
+            );
+        }
+
+        // Intermediate EKU with id-kp-timeStamping or anyExtendedKeyUsage is accepted.
+        for eku_oid in [EKU_TIME_STAMPING, ANY_EKU] {
+            let good_eku = ext_eku(&[eku_oid], true);
+            let (root, certs, tsa_key) = build_three_tier_chain(&[], &[good_eku], None, None);
+            let tok = make_token(target, gen_time, &tsa_key, 3, "Test Inter CA", &certs, None, None, None);
+            check_token(root, &tok, target).unwrap();
+        }
+    }
+
+    #[test]
+    fn mismatched_tbs_and_outer_signature_algorithm_is_rejected() {
+        let target = b"hello timestamp";
+        let gen_time = b"20260601120000Z";
+        let ecdsa_sha384 = der::seq(&[&der::encode_oid("1.2.840.10045.4.3.3")]);
+        // Outer signatureAlgorithm matches actual P-256 SHA-256 signature, but tbsCertificate.signature claims SHA-384.
+        let (root, certs, tsa_key) = build_three_tier_chain(&[], &[], Some(&ecdsa_sha384), None);
+        let tok = make_token(target, gen_time, &tsa_key, 3, "Test Inter CA", &certs, None, None, None);
+        assert!(check_token(root, &tok, target).is_err());
+    }
+
+    #[test]
+    fn rsassa_pss_verification_and_parameter_checks() {
+        let target = b"pss target";
+        let gen_time = b"20260601120000Z";
+        let rsa_root = Key::RsaPss256(RsaPrivateKey::new(&mut SysRng, 2048).unwrap());
+        let rsa_tsa = Key::RsaPss256(RsaPrivateKey::new(&mut SysRng, 2048).unwrap());
+
+        let root_exts = vec![ext_basic_constraints(true), ext_key_usage(0x04, 2)];
+        let root = make_cert(1, "PSS Root", "PSS Root", &rsa_root, &rsa_root, &root_exts, None, None);
+        let tsa_exts = vec![
+            ext_basic_constraints(false),
+            ext_key_usage(0x80, 7),
+            ext_eku(&[EKU_TIME_STAMPING], true),
+        ];
+        let tsa = make_cert(2, "PSS TSA", "PSS Root", &rsa_tsa, &rsa_root, &tsa_exts, None, None);
+
+        // Valid RSASSA-PSS certificate chain AND RSASSA-PSS CMS SignerInfo succeeds.
+        let tok = make_token(target, gen_time, &rsa_tsa, 2, "PSS Root", &[tsa.clone()], None, None, None);
+        check_token(root.clone(), &tok, target).unwrap();
+
+        // Negative RSASSA-PSS parameter checks:
+        // 1) SHA-1 PSS hash rejected.
+        let sha1_pss = pss_alg_id(SHA1_OID, SHA1_OID, Some(20), None);
+        assert!(parse_sig_algorithm(&der::parse(&sha1_pss).unwrap()).is_none());
+        // 2) MGF1 hash mismatch (SHA-256 hash + MGF1-SHA-384) rejected.
+        let mgf_mismatch = pss_alg_id(SHA256_OID, SHA384_OID, Some(32), None);
+        assert!(parse_sig_algorithm(&der::parse(&mgf_mismatch).unwrap()).is_none());
+        // 3) Zero saltLength rejected.
+        let zero_salt = pss_alg_id(SHA256_OID, SHA256_OID, Some(0), None);
+        assert!(parse_sig_algorithm(&der::parse(&zero_salt).unwrap()).is_none());
+        // 4) Non-1 trailerField rejected.
+        let bad_trailer = pss_alg_id(SHA256_OID, SHA256_OID, Some(32), Some(2));
+        assert!(parse_sig_algorithm(&der::parse(&bad_trailer).unwrap()).is_none());
+        // 5) Missing parameters (would default to SHA-1) rejected.
+        let bare_pss = der::seq(&[&der::encode_oid(RSASSA_PSS_OID)]);
+        assert!(parse_sig_algorithm(&der::parse(&bare_pss).unwrap()).is_none());
+        // 6) CMS SignerInfo digestAlgorithm (SHA-384) != RSASSA-PSS hashAlgorithm (SHA-256) rejected.
+        let bad_cms_digest = make_token(
+            target,
+            gen_time,
+            &rsa_tsa,
+            2,
+            "PSS Root",
+            &[tsa],
+            Some(SHA384_OID),
+            None,
+            None,
+        );
+        assert!(check_token(root, &bad_cms_digest, target).is_err());
+    }
+
+    #[test]
+    fn subsecond_gentime_renewal_monotonicity_and_warning_text() {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+
+        let (root, certs, tsa_key) = build_three_tier_chain(&[], &[], None, None);
+        let sk = crate::PrivateKey::from_seed("mldsa65", &[5u8; 32]).unwrap();
+        let pub_bytes = crate::public_key(&sk);
+        let txt = crate::dns_txt_record(&pub_bytes).unwrap();
+        let content = b"sub-second timestamp renewal test\n";
+
+        let base_sidecar = crate::sign_detached(
+            content,
+            "example.org",
+            "key1",
+            &sk,
+            &crate::SignOptions { time: Some(1_767_225_600), ..Default::default() },
+        )
+        .unwrap();
+        let base_line = crate::parse_sidecar(&base_sidecar).unwrap().remove(0);
+        let sig_bytes = crate::parse_record(&base_line).unwrap().signature;
+
+        // First timestamp covers the ML-DSA signature at 2026-06-01T12:00:00.5Z.
+        let ts1 = make_token(&sig_bytes, b"20260601120000.5Z", &tsa_key, 3, "Test Inter CA", &certs, None, None, None);
+        // Second timestamp renews ts1 at 2026-06-01T12:00:00.2Z (same integer second, earlier fractional second!).
+        let ts2_earlier = make_token(&ts1, b"20260601120000.2Z", &tsa_key, 3, "Test Inter CA", &certs, None, None, None);
+        // Third timestamp renews ts1 at 2026-06-01T12:00:00.8Z (same integer second, later fractional second!).
+        let ts2_later = make_token(&ts1, b"20260601120000.8Z", &tsa_key, 3, "Test Inter CA", &certs, None, None, None);
+
+        let run_verify = |ts_second: &[u8]| {
+            let line = format!("{base_line}; tst={}; tst={}\n", STANDARD.encode(&ts1), STANDARD.encode(ts_second));
+            let txt_clone = txt.clone();
+            let opts = crate::VerifyOptions {
+                sidecar: Some(line.into_bytes()),
+                tsa_roots: Some(crate::TsaTrust::Roots(TsaRoots { certs: vec![root.clone()] })),
+                lookup_txt: Some(Box::new(move |_| {
+                    Ok(crate::Answer { txt: vec![txt_clone.clone()], state: crate::DnsState::Secure })
+                })),
+                ..Default::default()
+            };
+            crate::verify(content, &opts).unwrap()
+        };
+
+        // Earlier sub-second renewal (.2Z < .5Z) MUST be ignored with the exact fixture warning string.
+        let report_earlier = run_verify(&ts2_earlier);
+        let ev_earlier = report_earlier.records[0].time_evidence.as_ref().unwrap();
+        assert_eq!(ev_earlier.trusted_time, Some(1_780_315_200));
+        assert_eq!(ev_earlier.renewed_time, None);
+        assert_eq!(
+            ev_earlier.warnings,
+            vec!["Timestamp 2 renews timestamp 1 but has an earlier time; ignored".to_string()]
+        );
+
+        // Later sub-second renewal (.8Z >= .5Z) MUST be accepted, reporting integer second 1_780_315_200.
+        let report_later = run_verify(&ts2_later);
+        let ev_later = report_later.records[0].time_evidence.as_ref().unwrap();
+        assert_eq!(ev_later.trusted_time, Some(1_780_315_200));
+        assert_eq!(ev_later.renewed_time, Some(1_780_315_200));
+        assert!(ev_later.warnings.is_empty(), "{:?}", ev_later.warnings);
+    }
 }

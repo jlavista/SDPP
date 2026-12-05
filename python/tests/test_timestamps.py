@@ -99,7 +99,7 @@ def test_backdated_renewal_is_ignored_with_a_warning():
     backdated = stamp(direct, epoch=GEN - 3600, renew=True)
     found = evidence(backdated)
     assert (found.status, found.tokens, found.trusted_time, found.renewed_time) == ("trusted", 2, GEN, None)
-    assert len(found.warnings) == 1 and "earlier than the token it renews" in found.warnings[0]
+    assert found.warnings == ("Timestamp 2 renews timestamp 1 but has an earlier time; ignored",)
 
 
 def test_at_most_four_tokens():

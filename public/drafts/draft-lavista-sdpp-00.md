@@ -171,7 +171,7 @@ A well-formed `a` value that the verifier does not implement yields **Unable to 
 
 Binary fields are encoded using canonical, padded Base64 with the standard alphabet {{RFC4648}}. Whitespace, nonzero unused pad bits, incorrect padding, and alternate Base64 alphabets MUST be rejected.
 
-All hashes in this version are SHA-512 {{FIPS180-4}}.
+All SDPP-defined hashes in this version (content digests, key fingerprints, and timestamp imprint inputs) are SHA-512 {{FIPS180-4}}.
 
 # Signature Record
 
@@ -444,7 +444,7 @@ DNSSEC authenticates DNS records under its chain of trust but does not protect a
 
 ML-DSA is designed to resist attacks by quantum computers, and SHA-512 is used for every hash. An attacker who records signed files today and later obtains a cryptographically relevant quantum computer cannot use it to forge a valid SDPP signature for a key it does not hold.
 
-The rest of the chain is weaker today. DNSSEC, the Web PKI and the TSAs commonly used for RFC 3161 tokens rely on classical algorithms such as RSA and ECDSA. An attacker with such a computer could forge DNSSEC answers, TLS certificates, or classical timestamp tokens at the time of verification, and so make a key of its choosing appear authorized or a signature appear older ("harvest now, forge later" applied to authorization and time evidence rather than to the signature). SDPP limits this exposure in three ways: the signature algorithm is post-quantum from the start; the key record commits to the exact key with SHA-512, so post-quantum DNSSEC or Web PKI can later be adopted without changing SDPP; and timestamp renewal allows evidence to move to a post-quantum TSA. Verifiers therefore report the signature algorithm, the authorization path and the timestamp algorithm separately, and do not label a result as post-quantum as a whole.
+The rest of the chain is weaker today. DNSSEC, the Web PKI and the TSAs commonly used for RFC 3161 tokens rely on classical algorithms such as RSA and ECDSA. An attacker with such a computer could forge DNSSEC answers, TLS certificates, or classical timestamp tokens at the time of verification, and so make a key of its choosing appear authorized or a signature appear older ("harvest now, forge later" applied to authorization and time evidence rather than to the signature). SDPP limits this exposure in three ways: the signature algorithm is post-quantum from the start; the key record commits to the exact key with SHA-512, so post-quantum DNSSEC or Web PKI can later be adopted without changing SDPP; and timestamp renewal allows evidence to move to a post-quantum TSA. Verifiers therefore report the signature algorithm, the authorization path, and the time evidence (authority and validity) separately, and do not label a result as post-quantum as a whole.
 
 ML-DSA signing uses fresh randomness by default (hedged signing), which reduces exposure to fault and side-channel attacks on the signer. The deterministic variant is suitable for test vectors. ML-DSA signatures are strongly unforgeable; no additional checks of key or signature encodings are needed beyond the length checks above and ML-DSA verification itself.
 
@@ -528,7 +528,7 @@ hash512 = 86b64 2%x3D
 uri64 = 1*( ALPHA / DIGIT / %x2D / %x5F )
 
 key-record = %s"v=SDPP1; a=" alg-name %s"; ph=" [ hash512 ]
-https-key-file = key-record [ CR ] [ LF ]
+https-key-file = key-record [ [ CR ] LF ]
 pub-file = b64text [ LF ]
 
 record-line = 1*131072( %x20-7E )

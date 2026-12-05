@@ -82,22 +82,28 @@ internal static class Pdf
             return pos;
         }
 
+        private bool At(int pos, string s) => pos + s.Length <= _end && B.At(_d, pos, s);
+
+        private bool AtKeyword(int pos, string kw) =>
+            At(pos, kw) && (pos + kw.Length == _end || IsWs(_d[pos + kw.Length]) || IsDelim(_d[pos + kw.Length]));
+
         public (object value, int pos) Value(int pos, int depth = 0)
         {
             if (depth > MaxDepth) throw new ProfileError("PDF objects nested too deeply");
             var d = _d;
             pos = Skip(pos);
             if (pos >= _end) throw new ProfileError("Unexpected end of PDF object");
-            if (B.At(d, pos, "<<"))
+            if (At(pos, "<<"))
             {
                 var o = new PdfDict();
                 pos += 2;
                 while (true)
                 {
                     pos = Skip(pos);
-                    if (B.At(d, pos, ">>")) return (o, pos + 2);
+                    if (At(pos, ">>")) return (o, pos + 2);
                     var (key, p2) = Value(pos, depth + 1);
                     if (key is not PdfName name) throw new ProfileError("PDF dictionary key is not a name");
+                    if (o.Has(name.Value)) throw new ProfileError("Duplicate key in PDF dictionary");
                     var (val, p3) = Value(p2, depth + 1);
                     o.Set(name.Value, val);
                     pos = p3;
@@ -170,9 +176,9 @@ internal static class Pdf
                 }
                 return (PyFloat(text), num);
             }
-            if (B.At(d, pos, "true")) return (true, pos + 4);
-            if (B.At(d, pos, "false")) return (false, pos + 5);
-            if (B.At(d, pos, "null")) return (PdfNull.Value, pos + 4);
+            if (AtKeyword(pos, "true")) return (true, pos + 4);
+            if (AtKeyword(pos, "false")) return (false, pos + 5);
+            if (AtKeyword(pos, "null")) return (PdfNull.Value, pos + 4);
             throw new ProfileError("Unexpected token in PDF object");
         }
     }
@@ -286,6 +292,7 @@ internal static class Pdf
 
     internal static byte[] Inflate(byte[] data, object? parms)
     {
+        if (data.Length == 0) throw new ProfileError("Corrupt FlateDecode stream");
         byte[] o;
         try
         {
@@ -311,9 +318,12 @@ internal static class Pdf
         var bpc = pd.Has("BitsPerComponent") ? pd.Get("BitsPerComponent") : new BigInteger(8);
         if (!NumEq(colors, 1) || !NumEq(bpc, 8)) throw new ProfileError("Unsupported cross-reference stream predictor parameters");
         var colObj = pd.Has("Columns") ? pd.Get("Columns") : BigInteger.One;
-        if (!IsInt(colObj) || IntOf(colObj!) < 1 || o.Length % (IntOf(colObj!) + 1) != 0)
+        if (!IsInt(colObj)) throw new ProfileError("Malformed predicted cross-reference stream");
+        var colBig = IntOf(colObj!);
+        if (colBig < 1 || colBig > MaxInflate || o.Length % (colBig + 1) != 0)
             throw new ProfileError("Malformed predicted cross-reference stream");
-        var columns = (int)IntOf(colObj!);
+        if (o.Length == 0) return o;
+        var columns = (int)colBig;
         using var outMs = new MemoryStream();
         var prev = new byte[columns];
         for (var i = 0; i < o.Length; i += columns + 1)
@@ -541,15 +551,24 @@ internal static class Pdf
                     }
                 }
             }
+            var objStmNums = new Dictionary<int, List<BigInteger>>();
+            long totalObjStmInflated = 0;
+            foreach (var kv in _objects)
+            {
+                if (kv.Value.Value is PdfDict hd && NameIs(hd.Get("Type"), "ObjStm"))
+                    objStmNums[kv.Key] = InspectObjStm(kv.Value, hd, ref totalObjStmInflated);
+            }
             foreach (var kv in view)
             {
                 if (kv.Value.Kind != 2) continue;
                 if (!view.TryGetValue(kv.Value.A, out var holder) || holder.Kind != 1)
                     throw new ProfileError("Compressed object refers to a missing object stream");
-                if (!(holder.A > 0 && holder.A < _anchor) || !_objects.TryGetValue((int)holder.A, out var hobj))
+                if (!(holder.A > 0 && holder.A < _anchor) || !_objects.ContainsKey((int)holder.A))
                     throw new ProfileError("Compressed object refers to a missing object stream");
-                if (hobj.Value is not PdfDict hd || !NameIs(hd.Get("Type"), "ObjStm"))
+                if (!objStmNums.TryGetValue((int)holder.A, out var nums))
                     throw new ProfileError("Compressed object refers to a non-object-stream");
+                if (kv.Value.B < 0 || kv.Value.B >= nums.Count || nums[(int)kv.Value.B] != kv.Key)
+                    throw new ProfileError("Compressed object index does not match object stream");
             }
 
             var root = sections[0].trailer.Get("Root");
@@ -565,6 +584,71 @@ internal static class Pdf
             }
             if (!GapOk(_d, pos, _anchor)) throw new ProfileError("PDF contains unreferenced data after the last revision");
         }
+
+        private List<BigInteger> InspectObjStm(Obj obj, PdfDict hd, ref long totalInflated)
+        {
+            if (obj.Stream is null) throw new ProfileError("Object stream without stream data");
+            if (hd.Has("Extends")) throw new ProfileError("Extended object streams are not supported");
+            var data = _d[obj.Stream.Value.Item1..obj.Stream.Value.Item2];
+            var filt = hd.Has("Filter") ? hd.Get("Filter") : null;
+            if (filt is List<object> fl && fl.Count == 1) filt = fl[0];
+            var parms = hd.Get("DecodeParms");
+            if (parms is List<object> pl && pl.Count == 1) parms = pl[0];
+            if (NameIs(filt, "FlateDecode")) data = Inflate(data, parms);
+            else if (filt is not null && filt is not PdfNull) throw new ProfileError("Unsupported object stream filter");
+            totalInflated += data.Length;
+            if (totalInflated > MaxInflate) throw new ProfileError("Object stream too large");
+            if (hd.Get("N") is not BigInteger nBig || nBig < 0 || nBig > MaxEntries)
+                throw new ProfileError("Malformed object stream /N");
+            if (hd.Get("First") is not BigInteger firstBig || firstBig < 0 || firstBig > data.Length)
+                throw new ProfileError("Malformed object stream /First");
+            var n = (int)nBig;
+            var first = (int)firstBig;
+            var hp = new Parser(data, first);
+            var hpos = 0;
+            var pairs = new List<(BigInteger Num, int Offset)>();
+            var seenNums = new HashSet<BigInteger>();
+            var prevOff = -1;
+            for (var i = 0; i < n; i++)
+            {
+                var (numObj, p1) = hp.Value(hpos);
+                var (offObj, p2) = hp.Value(p1);
+                if (numObj is not BigInteger objNum || objNum <= 0 || offObj is not BigInteger relOff || relOff < 0)
+                    throw new ProfileError("Malformed object stream header");
+                var absOff = first + relOff;
+                if (absOff >= data.Length) throw new ProfileError("Object stream entry offset out of bounds");
+                var offInt = (int)relOff;
+                if (offInt <= prevOff) throw new ProfileError("Object stream offsets must be strictly increasing");
+                if (!seenNums.Add(objNum)) throw new ProfileError("Duplicate object number in object stream");
+                prevOff = offInt;
+                pairs.Add((objNum, (int)absOff));
+                hpos = p2;
+            }
+            if (hp.Skip(hpos) != first) throw new ProfileError("Unexpected trailing data in object stream header");
+            if (n == 0)
+            {
+                if (new Parser(data, data.Length).Skip(first) != data.Length)
+                    throw new ProfileError("Unexpected data in empty object stream");
+            }
+            else
+            {
+                if (pairs[0].Offset > first && new Parser(data, pairs[0].Offset).Skip(first) != pairs[0].Offset)
+                    throw new ProfileError("Unexpected data before first object in object stream");
+                for (var i = 0; i < n; i++)
+                {
+                    var objStart = pairs[i].Offset;
+                    var objEnd = i + 1 < n ? pairs[i + 1].Offset : data.Length;
+                    var op = new Parser(data, objEnd);
+                    var (objVal, endPos) = op.Value(objStart);
+                    if (op.Skip(endPos) != objEnd)
+                        throw new ProfileError("Unexpected trailing data in object stream object");
+                    if (objVal is PdfDict od && (NameIs(od.Get("Type"), "ObjStm") || NameIs(od.Get("Type"), "XRef")))
+                        throw new ProfileError("Nested object or cross-reference stream in object stream");
+                    RejectFeatures(objVal);
+                }
+            }
+            return pairs.Select(p => p.Num).ToList();
+        }
     }
 
     private static void RejectFeatures(object? val, int depth = 0)
@@ -573,6 +657,7 @@ internal static class Pdf
         if (val is PdfDict d)
         {
             if (d.Has("Linearized")) throw new ProfileError("Linearized PDFs are not supported");
+            if (d.Has("Encrypt")) throw new ProfileError("Encrypted PDFs are not supported");
             var t = d.Get("Type");
             if (d.Has("ByteRange") || NameIs(t, "Sig") || NameIs(t, "DocTimeStamp"))
                 throw new ProfileError("PDFs with existing digital signatures are not supported");

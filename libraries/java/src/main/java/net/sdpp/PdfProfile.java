@@ -167,6 +167,9 @@ final class PdfProfile {
                         throw new ProfileException("PDF dictionary key is not a name");
                     }
                     Parsed v = value(key.pos(), depth + 1);
+                    if (out.containsKey(name.bytes())) {
+                        throw new ProfileException("Duplicate PDF dictionary key");
+                    }
                     out.put(name.bytes(), v.val() == null ? Null.INSTANCE : v.val());
                     pos = v.pos();
                 }
@@ -259,8 +262,8 @@ final class PdfProfile {
             while (!z.finished()) {
                 int want = (int) Math.min(buf.length, MAX_INFLATE - total);
                 if (want == 0) {
-                    if (z.getRemaining() > 0) {
-                        throw new ProfileException("Cross-reference stream too large");
+                    if (z.getRemaining() > 0 || z.inflate(new byte[1]) > 0) {
+                        throw new ProfileException("Decompressed PDF stream too large");
                     }
                     break;
                 }
@@ -641,25 +644,41 @@ final class PdfProfile {
                     }
                 }
             }
+            Map<Long, List<BigInteger>> objStms = new LinkedHashMap<>();
+            for (Map.Entry<Long, Obj> e : objects.entrySet()) {
+                Map<String, Object> v = dict(e.getValue().val());
+                if (v != null && nameIs(v.get("Type"), "ObjStm")) {
+                    objStms.put(e.getKey(), inspectObjStm(e.getValue(), v));
+                }
+            }
             for (Map.Entry<BigInteger, Entry> e : view.entrySet()) {
                 if (e.getValue().kind() == 2) {
                     Entry holder = view.get(e.getValue().a());
-                    if (holder == null || holder.kind() != 1) {
+                    if (holder == null || holder.kind() != 1 || holder.b().signum() != 0) {
                         throw new ProfileException("Compressed object refers to a missing object stream");
                     }
                     Obj o = holder.a().bitLength() < 63 ? objects.get(holder.a().longValue()) : null;
                     if (o == null) {
                         throw new ProfileException("Compressed object refers to a missing object stream");
                     }
-                    Map<String, Object> v = dict(o.val());
-                    if (v == null || !nameIs(v.get("Type"), "ObjStm")) {
+                    List<BigInteger> members = objStms.get(holder.a().longValue());
+                    if (members == null) {
                         throw new ProfileException("Compressed object refers to a non-object-stream");
+                    }
+                    BigInteger idxBig = e.getValue().b();
+                    if (idxBig == null || idxBig.signum() < 0
+                            || idxBig.compareTo(BigInteger.valueOf(members.size())) >= 0
+                            || !members.get(idxBig.intValueExact()).equals(e.getKey())) {
+                        throw new ProfileException("Compressed object index does not match object stream");
                     }
                 }
             }
             Object root = sections.get(0).trailer().get("Root");
             if (!(root instanceof Ref r) || view.getOrDefault(r.num(), new Entry(0, null, null)).kind() == 0) {
                 throw new ProfileException("PDF /Root is missing or not in use");
+            }
+            for (Section sec : sections) {
+                rejectFeatures(sec.trailer(), 0);
             }
             for (Obj o : objects.values()) {
                 rejectFeatures(o.val(), 0);
@@ -676,6 +695,94 @@ final class PdfProfile {
                 throw new ProfileException("PDF contains unreferenced data after the last revision");
             }
         }
+
+        private List<BigInteger> inspectObjStm(Obj o, Map<String, Object> v) throws ProfileException {
+            if (o.stream() == null) {
+                throw new ProfileException("Malformed object stream");
+            }
+            if (v.containsKey("Extends")) {
+                throw new ProfileException("Object stream /Extends is not supported");
+            }
+            Object filt = v.get("Filter");
+            if (filt instanceof List<?> l && l.size() == 1) {
+                filt = l.get(0);
+            }
+            Object parms = v.get("DecodeParms");
+            if (parms instanceof List<?> l && l.size() == 1) {
+                parms = l.get(0);
+            }
+            int rawLen = o.stream()[1] - o.stream()[0];
+            byte[] data;
+            if (nameIs(filt, "FlateDecode")) {
+                data = inflate(Arrays.copyOfRange(d, o.stream()[0], o.stream()[1]), parms);
+            } else if (isNone(filt)) {
+                if (rawLen > MAX_INFLATE) {
+                    throw new ProfileException("Object stream too large");
+                }
+                data = Arrays.copyOfRange(d, o.stream()[0], o.stream()[1]);
+            } else {
+                throw new ProfileException("Unsupported object stream filter");
+            }
+            Object nObj = v.get("N");
+            Object firstObj = v.get("First");
+            if (!isInt(nObj) || big(nObj).signum() < 0 || big(nObj).compareTo(BigInteger.valueOf(MAX_ENTRIES)) > 0
+                    || !isInt(firstObj) || big(firstObj).signum() < 0
+                    || big(firstObj).compareTo(BigInteger.valueOf(data.length)) > 0) {
+                throw new ProfileException("Malformed object stream /N or /First");
+            }
+            int n = big(nObj).intValueExact();
+            int first = big(firstObj).intValueExact();
+            String dataStr = Bytes.latin1(data);
+            Parser hdr = new Parser(data, dataStr, first);
+            List<BigInteger> objNums = new ArrayList<>(n);
+            int[] relOffsets = new int[n];
+            int hpos = 0;
+            int prevOff = 0;
+            for (int i = 0; i < n; i++) {
+                Parsed numP = hdr.value(hpos, 0);
+                Parsed offP = hdr.value(numP.pos(), 0);
+                if (!isInt(numP.val()) || big(numP.val()).signum() <= 0
+                        || !isInt(offP.val()) || big(offP.val()).signum() < 0
+                        || big(offP.val()).compareTo(BigInteger.valueOf(data.length - first)) > 0) {
+                    throw new ProfileException("Malformed object stream header");
+                }
+                int relOff = big(offP.val()).intValueExact();
+                if (i > 0 && relOff < prevOff) {
+                    throw new ProfileException("Object stream offsets are not monotonically non-decreasing");
+                }
+                prevOff = relOff;
+                objNums.add(big(numP.val()));
+                relOffsets[i] = relOff;
+                hpos = offP.pos();
+            }
+            if (hdr.skip(hpos) != first) {
+                throw new ProfileException("Malformed object stream header");
+            }
+            if (n > 0) {
+                int firstStart = first + relOffsets[0];
+                if (new Parser(data, dataStr, firstStart).skip(first) != firstStart) {
+                    throw new ProfileException("Unreferenced data before first compressed object");
+                }
+                for (int i = 0; i < n; i++) {
+                    int startPos = first + relOffsets[i];
+                    int nextPos = i + 1 < n ? first + relOffsets[i + 1] : data.length;
+                    Parser item = new Parser(data, dataStr, nextPos);
+                    Parsed obj = item.value(startPos, 0);
+                    if (item.skip(obj.pos()) != nextPos) {
+                        throw new ProfileException("Unreferenced data in object stream");
+                    }
+                    Map<String, Object> objDict = dict(obj.val());
+                    if (objDict != null && (nameIs(objDict.get("Type"), "ObjStm")
+                            || nameIs(objDict.get("Type"), "XRef"))) {
+                        throw new ProfileException("Nested object or cross-reference stream in object stream");
+                    }
+                    rejectFeatures(obj.val(), 0);
+                }
+            } else if (new Parser(data, dataStr, data.length).skip(first) != data.length) {
+                throw new ProfileException("Unreferenced data in empty object stream");
+            }
+            return objNums;
+        }
     }
 
     private static void rejectFeatures(Object val, int depth) throws ProfileException {
@@ -684,6 +791,9 @@ final class PdfProfile {
         }
         Map<String, Object> m = dict(val);
         if (m != null) {
+            if (m.containsKey("Encrypt")) {
+                throw new ProfileException("Encrypted PDFs are not supported");
+            }
             if (m.containsKey("Linearized")) {
                 throw new ProfileException("Linearized PDFs are not supported");
             }

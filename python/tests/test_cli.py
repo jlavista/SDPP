@@ -257,6 +257,25 @@ def test_sign_embeds_on_request_and_co_signs_sidecars(env):
     code, out, err = env.sign(notes, "--embed", "--no-timestamp")
     assert code == 0 and out.startswith(f"{notes}.sdpp\n") and "cannot carry an embedded signature" in err
 
+    # --embed --out honors --out on detached fallback (for both non-embeddable and out-of-profile formats).
+    plain = env.file("plain.txt", b"plain\n")
+    custom_out = env.tmp / "custom-sidecar.sdpp"
+    code, out, err = env.sign(plain, "--embed", "--out", custom_out, "--no-timestamp")
+    assert code == 0 and out.startswith(f"{custom_out}\n")
+    assert f"writing {custom_out} instead" in err
+    assert custom_out.exists() and not Path(f"{plain}.sdpp").exists()
+    assert env.report(plain, custom_out).records[0].status == "Verified (DNSSEC)"
+    # Existing --out must be refused even on detached fallback.
+    code, _, err = env.sign(plain, "--embed", "--out", custom_out, "--no-timestamp")
+    assert code == 2 and "already exists" in err
+    # Unsupported-profile PDF also falls back to --out rather than <input>.sdpp.
+    bad_pdf = env.file("bad.pdf", samples()["pdf"].replace(b"/Root 1 0 R", b"/Root 1 0 R /Encrypt 9 0 R"))
+    pdf_out = env.tmp / "bad-pdf-sig.sdpp"
+    code, out, err = env.sign(bad_pdf, "--embed", "--out", pdf_out, "--no-timestamp")
+    assert code == 0 and out.startswith(f"{pdf_out}\n")
+    assert pdf_out.exists() and not Path(f"{bad_pdf}.sdpp").exists()
+    assert env.report(bad_pdf, pdf_out).records[0].status == "Verified (DNSSEC)"
+
     key2 = env.tmp / "key2.pem"
     key2.write_text(sdpp.export_private_key(KEY65))
     code, out, _ = env.run("sign", notes, "--key", key2, "--domain", DOMAIN, "--selector", "key2", "--source",

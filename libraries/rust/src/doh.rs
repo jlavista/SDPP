@@ -449,10 +449,12 @@ fn validate_rrsig(rrset: &RRset, sig: &Rdata, keys: &RRset, now: u64) -> bool {
     }
     keys.rdatas.iter().any(|k| {
         let Rdata::Raw(k) = k else { return false };
-        k.len() > 4
-            && k[3] == algorithm
-            && k[2] == 3
-            && u16::from_be_bytes([k[0], k[1]]) & 0x0100 != 0
+        if k.len() <= 4 || k[3] != algorithm || k[2] != 3 {
+            return false;
+        }
+        let flags = u16::from_be_bytes([k[0], k[1]]);
+        flags & 0x0100 != 0
+            && flags & 0x0080 == 0
             && key_tag(k) == tag
             && verify_dnskey(algorithm, &k[4..], &data, signature)
     })
@@ -959,8 +961,64 @@ mod tests {
         assert!(!ok("example.org", 301, "key1.txt"));
         assert!(!ok("example.org", 301, ""));
         assert!(!ok("www.org", 301, "https://org/.well-known/sdpp/key1.txt"));
+        assert_eq!(alternate_host("www.com"), None);
+        assert!(!ok("www.com", 301, "https://www.www.com/.well-known/sdpp/key1.txt"));
+        assert!(!ok("www.com", 301, "https://com/.well-known/sdpp/key1.txt"));
         assert!(!ok("www.example.org", 301, "https://www.www.example.org/.well-known/sdpp/key1.txt"));
         assert!(!ok("Example.org", 301, "https://www.example.org/.well-known/sdpp/key1.txt"));
+    }
+
+    #[test]
+    fn rrsig_rejects_revoked_dnskey() {
+        use ed25519_dalek::{Signer, SigningKey};
+        const MX: u16 = 15;
+        let sk = SigningKey::from_bytes(&[7u8; 32]);
+        let pk = sk.verifying_key().to_bytes();
+        let owner = Name::from_text("example.com");
+        let mx = [&[0, 10][..], &Name::from_text("mail.example.com").canonical_wire()].concat();
+        let rrset = RRset { name: owner.clone(), rclass: IN, rtype: MX, covers: 0, rdatas: vec![Rdata::Raw(mx.clone())] };
+        let now = 1700000000u64;
+
+        let check = |flags: u16| -> bool {
+            let mut dnskey = Vec::with_capacity(4 + pk.len());
+            dnskey.extend_from_slice(&flags.to_be_bytes());
+            dnskey.push(3);
+            dnskey.push(15);
+            dnskey.extend_from_slice(&pk);
+            let tag = key_tag(&dnskey);
+            let keys = RRset { name: owner.clone(), rclass: IN, rtype: DNSKEY, covers: 0, rdatas: vec![Rdata::Raw(dnskey)] };
+            let header = [
+                &MX.to_be_bytes()[..],
+                &[15, 2],
+                &3600u32.to_be_bytes(),
+                &(now as u32 + 3600).to_be_bytes(),
+                &(now as u32 - 3600).to_be_bytes(),
+                &tag.to_be_bytes(),
+            ]
+            .concat();
+            let mut signed = header.clone();
+            signed.extend(owner.canonical_wire());
+            signed.extend(owner.canonical_wire());
+            signed.extend(MX.to_be_bytes());
+            signed.extend(IN.to_be_bytes());
+            signed.extend(&header[4..8]);
+            signed.extend((mx.len() as u16).to_be_bytes());
+            signed.extend(&mx);
+            let sig = sk.sign(&signed).to_bytes().to_vec();
+            let rrsig = Rdata::Rrsig {
+                raw: [&header[..], &owner.canonical_wire(), &sig].concat(),
+                header,
+                labels: 2,
+                signer: owner.clone(),
+                signature: sig,
+            };
+            validate_rrsig(&rrset, &rrsig, &keys, now)
+        };
+
+        assert!(check(257), "active KSK (0x0101) validates");
+        assert!(check(256), "active ZSK (0x0100) validates");
+        assert!(!check(257 | 0x0080), "revoked KSK (RFC 5011 REVOKE bit 0x0080) must be rejected");
+        assert!(!check(256 | 0x0080), "revoked ZSK (RFC 5011 REVOKE bit 0x0080) must be rejected");
     }
 
     #[test]

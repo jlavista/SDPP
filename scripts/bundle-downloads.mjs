@@ -19,10 +19,15 @@ if (!roots) throw new Error('PUBLIC_TSA_ROOTS_PEM not found');
 writeFileSync(`${out}/public-tsa-roots.pem`, roots[1].trim() + '\n');
 
 // Source archives for each language library (packages built by the library toolchains, if present).
-for (const lang of ['go', 'rust', 'csharp', 'java', 'node']) {
+for (const lang of ['go', 'rust', 'csharp', 'java']) {
   if (!existsSync(`libraries/${lang}`)) continue;
   execFileSync('tar', ['-cf', `${out}/sdpp-${lang}-${LIBRARY_VERSION}-src.tar`, '--exclude=node_modules', '--exclude=target', '--exclude=bin', '--exclude=obj', '--exclude=dist',
     '-C', 'libraries', lang], { stdio: 'inherit' });
+}
+if (existsSync('libraries/node')) {
+  // Node.js sources reuse the shared protocol modules in web/*.ts (resolved via tsconfig rootDir ../..).
+  execFileSync('tar', ['-cf', `${out}/sdpp-node-${LIBRARY_VERSION}-src.tar`, '--exclude=node_modules', '--exclude=dist', '--exclude=build',
+    'libraries/node', 'web'], { stdio: 'inherit' });
 }
 copyFileSync('libraries/API.md', `${out}/sdpp-library-api.md`);
 if (existsSync('libraries/packages')) {

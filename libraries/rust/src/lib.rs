@@ -424,7 +424,7 @@ pub fn sign_file(data: &[u8], domain: &str, selector: &str, key: &PrivateKey, op
                     sidecar: None,
                 });
             }
-            Err(e) if e.is_format() => {}
+            Err(Error::UnsupportedContainer(_) | Error::UnsupportedProfile(_)) => {}
             Err(e) => return Err(e),
         }
     }
@@ -571,8 +571,8 @@ pub fn verify(data: &[u8], options: &VerifyOptions) -> Result<Report> {
     let resolver = check_resolver(&options.resolver)?.to_string();
     let policy = check_policy(options.algorithms.as_deref())?;
     let tsa = options.tsa_roots.as_ref().map(roots).transpose()?;
-    let validate = |token: &[u8], target: &[u8]| -> Result<TimestampProof> {
-        timestamps::validate(tsa.as_ref().expect("roots"), token, target)
+    let validate = |token: &[u8], target: &[u8]| -> Result<timestamps::ValidatedTimestamp> {
+        timestamps::validate_precise(tsa.as_ref().expect("roots"), token, target)
     };
     let mut resolve = |name: &str| match &options.lookup_txt {
         Some(hook) => hook(name),

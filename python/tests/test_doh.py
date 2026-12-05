@@ -148,3 +148,32 @@ def test_local_names_and_bad_resolvers_are_refused():
     with pytest.raises(ValueError):
         sdpp.lookup_key("example.org", "key1", resolver="nowhere")
     assert set(sdpp.RESOLVERS) >= {"cloudflare", "google"}
+
+
+def test_alternate_host_rejects_two_label_www_domain():
+    assert doh.alternate_host("www.com") is None
+    assert doh.alternate_host("www.org") is None
+    assert doh.alternate_host("www.example.org") == "example.org"
+    assert doh.alternate_host("example.org") == "www.example.org"
+    assert not doh.redirect_allowed("www.com", "key1", 301, "https://www.www.com/.well-known/sdpp/key1.txt")
+    assert not doh.redirect_allowed("www.com", "key1", 301, "https://com/.well-known/sdpp/key1.txt")
+
+    def resolve(host, *args, **kwargs):
+        ip = {"www.com.": "9.9.9.9", "www.www.com.": "9.9.9.10"}[host]
+        return [(2, 1, 6, "", (ip, 443))]
+
+    def handle(request):
+        if request.headers["host"] == "www.com":
+            return httpx.Response(301, headers={"Location": "https://www.www.com/.well-known/sdpp/key1.txt"})
+        return httpx.Response(200, headers={"Content-Type": "text/plain"}, stream=httpx.ByteStream(BODY))
+
+    with (patch.object(doh.socket, "getaddrinfo", side_effect=resolve),
+          patch.object(doh.httpx, "Client", side_effect=lambda **_: CLIENT(transport=httpx.MockTransport(handle)))):
+        with pytest.raises(sdpp.DiscoveryError, match="not allowed"):
+            doh.fetch_https_key("www.com", "key1")
+
+    # HTTPS key-file ABNF allows [ [ CR ] LF ], so bare CR without LF must be rejected.
+    assert sdpp.core.https_line_matches(LINE.encode("ascii"), LINE)
+    assert sdpp.core.https_line_matches(LINE.encode("ascii") + b"\n", LINE)
+    assert sdpp.core.https_line_matches(LINE.encode("ascii") + b"\r\n", LINE)
+    assert not sdpp.core.https_line_matches(LINE.encode("ascii") + b"\r", LINE)

@@ -160,7 +160,7 @@ func (t *TSA) token(hashAlg, hashed []byte, o TokenOptions) ([]byte, error) {
 		oid(policy),
 		seq(hashAlg, octets(hashed)),
 		integer(big.NewInt(t.serial)),
-		tlv(0x18, []byte(o.Time.UTC().Format("20060102150405Z"))),
+		tlv(0x18, []byte(o.Time.UTC().Format("20060102150405.999999999Z"))),
 		seq(integer(big.NewInt(1))), // accuracy: one second
 	}
 	if o.Nonce != nil {

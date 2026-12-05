@@ -195,7 +195,7 @@ internal static class Keys
     /// <summary>OneAsymmetricKey with the RFC 9881 <c>seed</c> or <c>both</c> private key; <c>expandedKey</c> alone is refused.</summary>
     private static PrivateKey FromPkcs8(byte[] der)
     {
-        var outer = new AsnReader(der, AsnEncodingRules.BER);
+        var outer = new AsnReader(der, AsnEncodingRules.DER);
         var seq = outer.ReadSequence();
         outer.ThrowIfNotEmpty();
         var version = seq.ReadInteger();
@@ -204,7 +204,7 @@ internal static class Keys
         var alg = Alg.ByOid(algId.ReadObjectIdentifier())
                   ?? throw new SdppFormatException("Expected an ML-DSA-87 or ML-DSA-65 private key (another algorithm was supplied)");
         if (algId.HasData) throw new FormatException("ML-DSA algorithm identifiers have no parameters");
-        var inner = new AsnReader(seq.ReadOctetString(), AsnEncodingRules.BER);
+        var inner = new AsnReader(seq.ReadOctetString(), AsnEncodingRules.DER);
         var choice = inner.PeekTag();
         byte[] seed;
         byte[]? expanded = null;
@@ -242,7 +242,7 @@ internal static class Keys
 
     private static byte[] Decrypt(byte[] der, byte[] secret)
     {
-        var outer = new AsnReader(der, AsnEncodingRules.BER);
+        var outer = new AsnReader(der, AsnEncodingRules.DER);
         var info = outer.ReadSequence();
         outer.ThrowIfNotEmpty();
         var alg = info.ReadSequence();

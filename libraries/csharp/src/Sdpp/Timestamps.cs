@@ -18,6 +18,8 @@ internal static class Timestamps
     private const string TstInfoOid = "1.2.840.113549.1.9.16.1.4";
     private const string Sha256Oid = "2.16.840.1.101.3.4.2.1";
     private const string Sha512Oid = "2.16.840.1.101.3.4.2.3";
+    private const string RsaSsaPssOid = "1.2.840.113549.1.1.10";
+    private const string Mgf1Oid = "1.2.840.113549.1.1.8";
     public const string UnsupportedTokenAlgorithm = "unsupported token algorithm";
 
     // id-ml-dsa-44, id-ml-dsa-65 and id-ml-dsa-87 (RFC 9882 signer algorithms).
@@ -143,6 +145,7 @@ internal static class Timestamps
     {
         public required string DigestAlgorithm { get; init; }
         public required string SignatureAlgorithm { get; init; }
+        public byte[]? SignatureAlgorithmParams { get; init; }
         public required List<(string Oid, List<byte[]> Values)> Attributes { get; init; }
     }
 
@@ -256,8 +259,11 @@ internal static class Timestamps
             }
         }
         else throw new SdppEvidenceException("Missing signed attributes");
-        var sigAlg = s.ReadSequence().ReadObjectIdentifier();
-        return new SignerParts { DigestAlgorithm = digest, SignatureAlgorithm = sigAlg, Attributes = attrs };
+        var sigAlgSeq = s.ReadSequence();
+        var sigAlg = sigAlgSeq.ReadObjectIdentifier();
+        byte[]? sigAlgParams = sigAlgSeq.HasData ? sigAlgSeq.ReadEncodedValue().ToArray() : null;
+        sigAlgSeq.ThrowIfNotEmpty();
+        return new SignerParts { DigestAlgorithm = digest, SignatureAlgorithm = sigAlg, SignatureAlgorithmParams = sigAlgParams, Attributes = attrs };
     }
 
     private sealed record EssId(HashAlgorithmName Hash, byte[] CertHash, byte[]? IssuerName, BigInteger? Serial, bool HasIssuerSerial);
@@ -333,9 +339,12 @@ internal static class Timestamps
         if (!B.Eq(digest, id.CertHash)) return false;
         if (!id.HasIssuerSerial) return true;
         if (id.IssuerName is null || id.Serial is null) return false;
-        var serial = new BigInteger(cert.GetSerialNumber());
+        var serial = CertSerial(cert.GetSerialNumber());
         return serial == id.Serial && NameEquals(id.IssuerName, cert.IssuerName.RawData);
     }
+
+    internal static BigInteger CertSerial(byte[] littleEndianUnsigned) =>
+        new(littleEndianUnsigned, isUnsigned: true, isBigEndian: false);
 
     private static bool NameEquals(byte[] a, byte[] b) =>
         B.Eq(a, b) || string.Equals(new X500DistinguishedName(a).Name, new X500DistinguishedName(b).Name, StringComparison.OrdinalIgnoreCase);
@@ -360,11 +369,74 @@ internal static class Timestamps
         return false;
     }
 
-    private static string CertSignatureAlgorithm(X509Certificate2 cert)
+    internal static (string Oid, byte[]? Params) CertSignatureAlgorithm(X509Certificate2 cert)
     {
         var r = new AsnReader(cert.RawData, AsnEncodingRules.DER).ReadSequence();
         r.ReadEncodedValue();
-        return r.ReadSequence().ReadObjectIdentifier();
+        var alg = r.ReadSequence();
+        var oid = alg.ReadObjectIdentifier();
+        byte[]? parms = alg.HasData ? alg.ReadEncodedValue().ToArray() : null;
+        alg.ThrowIfNotEmpty();
+        return (oid, parms);
+    }
+
+    /// <summary>
+    /// Strict DER validation of RFC 4055 RSASSA-PSS-params: explicit SHA-256/384/512 hashAlgorithm, matching MGF1
+    /// maskGenAlgorithm, positive saltLength (default 20), and trailerField == 1 (default 1). Rejects default SHA-1.
+    /// </summary>
+    internal static bool ValidRsaSsaPssParams(byte[]? rawParams)
+    {
+        if (rawParams is null || rawParams.Length == 0) return false;
+        try
+        {
+            var top = new AsnReader(rawParams, AsnEncodingRules.DER);
+            var seq = top.ReadSequence();
+            top.ThrowIfNotEmpty();
+
+            var t0 = new Asn1Tag(TagClass.ContextSpecific, 0, true);
+            if (!seq.HasData || !seq.PeekTag().HasSameClassAndValue(t0)) return false;
+            var hWrap = seq.ReadSequence(t0);
+            var hAlg = hWrap.ReadSequence();
+            var hashOid = hAlg.ReadObjectIdentifier();
+            if (!Sha2.ContainsKey(hashOid)) return false;
+            if (hAlg.HasData) hAlg.ReadNull();
+            hAlg.ThrowIfNotEmpty();
+            hWrap.ThrowIfNotEmpty();
+
+            var t1 = new Asn1Tag(TagClass.ContextSpecific, 1, true);
+            if (!seq.HasData || !seq.PeekTag().HasSameClassAndValue(t1)) return false;
+            var mWrap = seq.ReadSequence(t1);
+            var mAlg = mWrap.ReadSequence();
+            if (mAlg.ReadObjectIdentifier() != Mgf1Oid) return false;
+            var mHash = mAlg.ReadSequence();
+            if (mHash.ReadObjectIdentifier() != hashOid) return false;
+            if (mHash.HasData) mHash.ReadNull();
+            mHash.ThrowIfNotEmpty();
+            mAlg.ThrowIfNotEmpty();
+            mWrap.ThrowIfNotEmpty();
+
+            var t2 = new Asn1Tag(TagClass.ContextSpecific, 2, true);
+            if (seq.HasData && seq.PeekTag().HasSameClassAndValue(t2))
+            {
+                var sWrap = seq.ReadSequence(t2);
+                var saltLen = sWrap.ReadInteger();
+                sWrap.ThrowIfNotEmpty();
+                if (saltLen <= 0) return false;
+            }
+
+            var t3 = new Asn1Tag(TagClass.ContextSpecific, 3, true);
+            if (seq.HasData && seq.PeekTag().HasSameClassAndValue(t3))
+            {
+                var trWrap = seq.ReadSequence(t3);
+                var trailer = trWrap.ReadInteger();
+                trWrap.ThrowIfNotEmpty();
+                if (trailer != 1) return false;
+            }
+
+            seq.ThrowIfNotEmpty();
+            return true;
+        }
+        catch (AsnContentException) { return false; }
     }
 
     /// <summary>Validates one token whose imprint must be SHA-512(target) against the roots.</summary>
@@ -393,7 +465,8 @@ internal static class Timestamps
             var moment = info.GenTime;
 
             // CMS signature, message digest, content type and algorithm policy (as pyhanko's validate_tst_signed_data).
-            if (!Sha2.ContainsKey(signer.DigestAlgorithm) || !SignerAlgorithms.Contains(signer.SignatureAlgorithm))
+            if (!Sha2.ContainsKey(signer.DigestAlgorithm) || !SignerAlgorithms.Contains(signer.SignatureAlgorithm) ||
+                (signer.SignatureAlgorithm == RsaSsaPssOid && !ValidRsaSsaPssParams(signer.SignatureAlgorithmParams)))
                 throw new SdppEvidenceException("TSA signature or certification path did not validate");
             var ct = signer.Attributes.Where(a => a.Oid == ContentTypeAttr).ToList();
             var md = signer.Attributes.Where(a => a.Oid == MessageDigestAttr).ToList();
@@ -424,8 +497,15 @@ internal static class Timestamps
                 throw new SdppEvidenceException("TSA signature or certification path did not validate");
             for (var i = 0; i < path.Count; i++)
             {
-                if (!StrongKey(path[i]) || (i < path.Count - 1 && !CertSignatureAlgorithms.Contains(CertSignatureAlgorithm(path[i]))))
+                if (!StrongKey(path[i]))
                     throw new SdppEvidenceException("TSA signature or certification path did not validate");
+                if (i < path.Count - 1)
+                {
+                    var (certSigOid, certSigParams) = CertSignatureAlgorithm(path[i]);
+                    if (!CertSignatureAlgorithms.Contains(certSigOid) ||
+                        (certSigOid == RsaSsaPssOid && !ValidRsaSsaPssParams(certSigParams)))
+                        throw new SdppEvidenceException("TSA signature or certification path did not validate");
+                }
             }
 
             var eku = leaf.Extensions["2.5.29.37"] as X509EnhancedKeyUsageExtension;

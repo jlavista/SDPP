@@ -14,9 +14,15 @@ import (
 	"strings"
 )
 
-// currentRecords returns the lines of payload when every record parses and covers digest, and nil
-// otherwise: a missing, malformed or stale set is replaced as a whole.
-func currentRecords(payload, digest []byte) [][]byte {
+type verifiedRecord struct {
+	line []byte
+	rec  *Record
+}
+
+// currentRecords returns the lines and parsed records of payload when every record parses, covers
+// digest, and passes cryptographic verification for binding; otherwise nil so a missing, malformed,
+// forged or stale set is replaced as a whole.
+func currentRecords(payload, digest []byte, binding string) []verifiedRecord {
 	if payload == nil {
 		return nil
 	}
@@ -24,29 +30,35 @@ func currentRecords(payload, digest []byte) [][]byte {
 	if err != nil {
 		return nil
 	}
+	out := make([]verifiedRecord, 0, len(lines))
 	for _, l := range lines {
 		r, err := ParseRecord(string(l))
-		if err != nil || !bytes.Equal(r.Digest, digest) {
+		if err != nil || !bytes.Equal(r.Digest, digest) || !signatureValid(r, binding) {
 			return nil
 		}
+		out = append(out, verifiedRecord{line: l, rec: r})
 	}
-	return lines
+	return out
 }
 
-// hasMine reports whether a line holds the signer's "; d=<domain>; s=<selector>; ".
-func hasMine(lines [][]byte, mine []byte) bool {
-	for _, l := range lines {
-		if bytes.Contains(l, mine) {
+func isMine(r *Record, domain, selector string, pub []byte) bool {
+	return r.Domain == domain && r.Selector == selector && bytes.Equal(r.PublicKey, pub)
+}
+
+// hasMine reports whether a verified record belongs to this signer (domain, selector, and key).
+func hasMine(recs []verifiedRecord, domain, selector string, pub []byte) bool {
+	for _, vr := range recs {
+		if isMine(vr.rec, domain, selector, pub) {
 			return true
 		}
 	}
 	return false
 }
 
-// hasOther reports whether a line belongs to another signer.
-func hasOther(lines [][]byte, mine []byte) bool {
-	for _, l := range lines {
-		if !bytes.Contains(l, mine) {
+// hasOther reports whether a verified record belongs to another signer.
+func hasOther(recs []verifiedRecord, domain, selector string, pub []byte) bool {
+	for _, vr := range recs {
+		if !isMine(vr.rec, domain, selector, pub) {
 			return true
 		}
 	}
@@ -61,12 +73,28 @@ func joinLines(lines [][]byte) []byte {
 	return out
 }
 
-// readOptional reads at most MaxSDPPData+1 octets of path, which may be missing.
+func joinVerified(recs []verifiedRecord) []byte {
+	var out []byte
+	for _, vr := range recs {
+		out = append(append(out, vr.line...), '\n')
+	}
+	return out
+}
+
+// readOptional reads at most MaxSDPPData+1 octets of path, which may be missing. Symlinks and
+// non-regular files are refused so sidecars can never point outside the folder.
 func readOptional(path string) ([]byte, bool, error) {
-	f, err := os.Open(path)
+	st, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, false, nil
 	}
+	if err != nil {
+		return nil, false, err
+	}
+	if st.Mode()&os.ModeSymlink != 0 || !st.Mode().IsRegular() {
+		return nil, false, fmt.Errorf("%s is not a regular file", path)
+	}
+	f, err := os.Open(path)
 	if err != nil {
 		return nil, false, err
 	}
@@ -79,7 +107,7 @@ func readOptional(path string) ([]byte, bool, error) {
 }
 
 // folderFiles lists the files under folder in path order (case-insensitive on Windows), skipping
-// every name that starts with "." (files and folders) and .sdpp files.
+// every name that starts with "." (files and folders), symlinks, and .sdpp files.
 func folderFiles(folder string) ([]string, error) {
 	type entry struct {
 		path  string
@@ -93,16 +121,29 @@ func folderFiles(folder string) ([]string, error) {
 		if path == folder {
 			return nil
 		}
+		if d.Type()&os.ModeSymlink != 0 {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
 		if strings.HasPrefix(d.Name(), ".") {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if d.IsDir() || filepath.Ext(path) == ".sdpp" {
+		if d.IsDir() {
+			st, err := os.Lstat(path)
+			if err != nil || st.Mode()&os.ModeSymlink != 0 || !st.IsDir() {
+				return filepath.SkipDir
+			}
 			return nil
 		}
-		if st, err := os.Stat(path); err != nil || !st.Mode().IsRegular() {
+		if filepath.Ext(path) == ".sdpp" {
+			return nil
+		}
+		if st, err := os.Lstat(path); err != nil || st.Mode()&os.ModeSymlink != 0 || !st.Mode().IsRegular() {
 			return nil
 		}
 		rel, err := filepath.Rel(folder, path)
@@ -142,13 +183,14 @@ func folderFiles(folder string) ([]string, error) {
 // sidecars). Names starting with "." and .sdpp files are skipped.
 //
 // Per file, the sidecar set (the records of <file>.sdpp) and the embedded set each count only when
-// every record parses and covers the current content; otherwise the set is replaced as a whole. A
-// file whose embedded set holds this signer's record is skipped. Unless opts.Detached, a supported
-// file whose block is well formed and inside the profile, and whose sidecar set holds no other
-// signer's record, gets the new record appended to its embedded set, and its sidecar (now only this
-// signer's or stale records) is deleted. Otherwise the file is skipped when its sidecar set holds
-// this signer's record, and else the new detached record is appended to the sidecar set; when
-// embedding was requested, a warning then says why a supported file got a sidecar.
+// every record parses, covers the current content, and passes cryptographic verification; otherwise
+// the set is replaced as a whole. A file whose embedded set holds this signer's record is skipped.
+// Unless opts.Detached, a supported file whose block is well formed and inside the profile, and
+// whose sidecar set holds no other signer's record, gets the new record appended to its embedded
+// set, and its sidecar (now only this signer's or stale records) is deleted. Otherwise the file is
+// skipped when its sidecar set holds this signer's record, and else the new detached record is
+// appended to the sidecar set; when embedding was requested, a warning then says why a supported
+// file got a sidecar.
 func SignFolder(folder, domain, selector string, key *PrivateKey, opts *SignFolderOptions) ([]string, error) {
 	if opts == nil {
 		opts = &SignFolderOptions{}
@@ -167,7 +209,7 @@ func SignFolder(folder, domain, selector string, key *PrivateKey, opts *SignFold
 		return nil, err
 	}
 	embed := !opts.Detached
-	mine := []byte("; d=" + domain + "; s=" + selector + "; ")
+	pub := key.PublicKey()
 	now := when(opts.Time)
 	files, err := folderFiles(folder)
 	if err != nil {
@@ -175,6 +217,9 @@ func SignFolder(folder, domain, selector string, key *PrivateKey, opts *SignFold
 	}
 	written := []string{}
 	for _, path := range files {
+		if st, err := os.Lstat(path); err != nil || st.Mode()&os.ModeSymlink != 0 || !st.Mode().IsRegular() {
+			continue
+		}
 		name := filepath.Base(path)
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -186,7 +231,7 @@ func SignFolder(folder, domain, selector string, key *PrivateKey, opts *SignFold
 			return written, err
 		}
 		whole := sha512.Sum512(data)
-		detached := currentRecords(existing, whole[:])
+		detached := currentRecords(existing, whole[:], detachedBinding)
 		// fallback says why a file that could carry an embedded signature gets a sidecar instead.
 		fallback := ""
 		found, err := extract(data, name)
@@ -197,15 +242,15 @@ func SignFolder(folder, domain, selector string, key *PrivateKey, opts *SignFold
 			found, fallback = nil, err.Error()
 		}
 		var digest []byte
-		var embedded [][]byte
+		var embedded []verifiedRecord
 		if found != nil {
 			digest = sha512Of(found.Content)
-			embedded = currentRecords(found.Payload, digest)
+			embedded = currentRecords(found.Payload, digest, found.Format)
 		}
-		if hasMine(embedded, mine) {
+		if hasMine(embedded, domain, selector, pub) {
 			continue
 		}
-		if embed && found != nil && hasOther(detached, mine) {
+		if embed && found != nil && hasOther(detached, domain, selector, pub) {
 			found = nil
 			fallback = name + ".sdpp holds other signers' signatures, which embedding would invalidate by changing the file"
 		}
@@ -214,7 +259,7 @@ func SignFolder(folder, domain, selector string, key *PrivateKey, opts *SignFold
 			if err != nil {
 				return written, err
 			}
-			signed, err := rewriteEmbedded(data, name, found, append(joinLines(embedded), append(line, '\n')...))
+			signed, err := rewriteEmbedded(data, name, found, append(joinVerified(embedded), append(line, '\n')...))
 			if err == nil {
 				if err := os.WriteFile(path, signed, 0o666); err != nil {
 					return written, err
@@ -232,7 +277,7 @@ func SignFolder(folder, domain, selector string, key *PrivateKey, opts *SignFold
 			}
 			fallback = err.Error()
 		}
-		if hasMine(detached, mine) {
+		if hasMine(detached, domain, selector, pub) {
 			continue
 		}
 		if embed && fallback != "" {
@@ -242,7 +287,7 @@ func SignFolder(folder, domain, selector string, key *PrivateKey, opts *SignFold
 		if err != nil {
 			return written, err
 		}
-		out := append(joinLines(detached), append(line, '\n')...)
+		out := append(joinVerified(detached), append(line, '\n')...)
 		if _, err := splitSidecar(out); err != nil {
 			return written, fmt.Errorf("%s: %w", sidecar, err)
 		}

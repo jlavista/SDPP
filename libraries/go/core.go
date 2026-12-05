@@ -663,7 +663,7 @@ func checkTime(r *Record, validate timestampValidator) *TimeEvidence {
 	direct := sha512Of(r.Signature)
 	raws := make([][]byte, n)
 	proofs := make([]*TimestampProof, n) // nil unless the token passes
-	var latest *TimestampProof
+	var earliestDirect, latestRenewal, latest *TimestampProof
 	for i, token := range r.TimestampTokens {
 		raw, err := decode64(token, -1)
 		if err != nil {
@@ -688,20 +688,22 @@ func checkTime(r *Record, validate timestampValidator) *TimeEvidence {
 		if err != nil {
 			continue
 		}
-		if renewal && proof.Time < proofs[i-1].Time {
+		if renewal && proof.moment().Before(proofs[i-1].moment()) {
 			ev.Warnings = append(ev.Warnings, fmt.Sprintf("Timestamp %d renews timestamp %d but has an earlier time; ignored", i+1, i))
 			continue
 		}
 		proofs[i] = proof
 		if renewal {
-			if ev.RenewedTime == nil || proof.Time > *ev.RenewedTime {
+			if latestRenewal == nil || proof.moment().After(latestRenewal.moment()) {
+				latestRenewal = proof
 				ev.RenewedTime, ev.RenewedAuthority = Int64(proof.Time), proof.Authority
 			}
-		} else if ev.TrustedTime == nil || proof.Time < *ev.TrustedTime {
+		} else if earliestDirect == nil || proof.moment().Before(earliestDirect.moment()) {
+			earliestDirect = proof
 			ev.Status = evidenceTrusted
 			ev.TrustedTime, ev.Authority = Int64(proof.Time), proof.Authority
 		}
-		if latest == nil || proof.Time >= latest.Time {
+		if latest == nil || !proof.moment().Before(latest.moment()) {
 			latest = proof
 		}
 	}

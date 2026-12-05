@@ -451,6 +451,9 @@ func signEmbedded(data []byte, key *PrivateKey, domain, selector string, timesta
 // round-trip exactly; found is extract(data, filename). Every failure is an ErrFormat.
 func rewriteEmbedded(data []byte, filename string, found *Extracted, payload []byte) ([]byte, error) {
 	if _, err := splitSidecar(payload); err != nil {
+		if len(payload) > MaxSDPPData || strings.Contains(err.Error(), "More than") {
+			return nil, containerErr(err.Error())
+		}
 		return nil, err
 	}
 	b := detectBinding(data, filename)

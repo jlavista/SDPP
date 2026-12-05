@@ -217,7 +217,8 @@ public static class Sdpp
                 var signed = Embed.SignEmbedded(data, key, domain, selector, when, source, filename, deterministic);
                 return new SignResult("embedded", DetectFormat(data, filename), signed, null);
             }
-            catch (SdppFormatException) { }
+            catch (SdppUnsupportedContainerException) { }
+            catch (SdppUnsupportedProfileException) { }
         }
         var sidecar = SignDetached(data, domain, selector, key, source, when, deterministic);
         return new SignResult("detached", null, (byte[])data.Clone(), sidecar);

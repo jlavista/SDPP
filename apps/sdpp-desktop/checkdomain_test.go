@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"slices"
 	"strings"
 	"testing"
@@ -84,6 +85,7 @@ func TestCheckDomain(t *testing.T) {
 		pub      string
 		requests []string
 	}
+	pubNote := " Verifiers do not use .pub, so signatures still verify; fix or remove this optional file."
 	cases := []struct {
 		name      string
 		state     string
@@ -92,14 +94,16 @@ func TestCheckDomain(t *testing.T) {
 		want      expect
 	}{
 		{"pub wrong size", "secure", []string{line}, map[string]*getResponse{"example.org " + pubPath: served(pubFile(t, other65))}, expect{
-			verdict: "Not ready: The optional .pub file is present but wrong: The .pub key has 1952 octets; ML-DSA-87 public keys have 2592.",
-			pub:     "The .pub key has 1952 octets; ML-DSA-87 public keys have 2592.",
+			verdict: "Ready (DNSSEC)",
+			pub:     "The .pub key has 1952 octets; ML-DSA-87 public keys have 2592." + pubNote,
 		}},
 		{"pub of another key", "secure", []string{line}, map[string]*getResponse{"example.org " + pubPath: served(pubFile(t, other87))}, expect{
-			verdict: "Not ready: The optional .pub file is present but wrong: The SHA-512 of the .pub key does not equal ph in the DNS record: it is a different key.",
+			verdict: "Ready (DNSSEC)",
+			pub:     "The SHA-512 of the .pub key does not equal ph in the DNS record: it is a different key." + pubNote,
 		}},
 		{"pub not Base64", "secure", []string{line}, map[string]*getResponse{"example.org " + pubPath: served("not a key\n")}, expect{
-			pub: "The .pub file must contain only the canonical padded Base64 public key, optionally followed by one LF.",
+			verdict: "Ready (DNSSEC)",
+			pub:     "The .pub file must contain only the canonical padded Base64 public key, optionally followed by one LF." + pubNote,
 		}},
 		{"pub missing", "secure", []string{line}, nil, expect{verdict: "Ready (DNSSEC)", pub: pubMissing, requests: []string{"example.org " + pubPath}}},
 		{"pub not text/plain", "secure", []string{line}, map[string]*getResponse{
@@ -313,5 +317,50 @@ func TestCheckDomain(t *testing.T) {
 	}
 	if _, _, errs := runCLI(t, "", "check-domain", "printer.local", "key1"); errs != "sdpp: Domain check requires a public DNS domain name\n" {
 		t.Errorf(".local: %q", errs)
+	}
+}
+
+func TestPublicIPAndOptionalPubWarning(t *testing.T) {
+	// IPv6 outside 2000::/3 and special-use IPv4/IPv6 ranges must be rejected.
+	for _, raw := range []string{
+		"fc00::1", "fd12:3456::1", "3fff::1", "fe80::1", "4000::1", "6000::1", "1000::1",
+		"2001:db8::1", "2001::1", "2002::1", "::", "::1", "ff02::1", "::ffff:127.0.0.1",
+		"127.0.0.1", "10.0.0.1", "100.64.0.1", "169.254.1.1", "172.16.0.1", "192.168.1.1",
+		"192.0.2.1", "224.0.0.1", "240.0.0.1",
+	} {
+		if publicIP(netip.MustParseAddr(raw)) {
+			t.Errorf("publicIP(%s) = true, want false", raw)
+		}
+	}
+	if publicIP(netip.Addr{}) {
+		t.Error("publicIP(invalid) = true, want false")
+	}
+	for _, raw := range []string{
+		"2606:4700:4700::1111", "2001:4860:4860::8888", "2001:1::1",
+		"93.184.216.34", "1.1.1.1", "192.0.0.9", "::ffff:93.184.216.34",
+	} {
+		if !publicIP(netip.MustParseAddr(raw)) {
+			t.Errorf("publicIP(%s) = false, want true", raw)
+		}
+	}
+
+	// A bad optional .pub on a DNSSEC-valid domain reports a warning, stays Ready (DNSSEC), and never
+	// claims verifiers cannot confirm the domain.
+	k := newKey(t, sdpp.AlgorithmMLDSA87)
+	other := newKey(t, sdpp.AlgorithmMLDSA87)
+	line := keyLine(t, k)
+	g := &recordingGet{responses: map[string]*getResponse{"example.org " + pubPath: served(pubFile(t, other))}}
+	lookup := func(domain, selector, resolver string) (sdpp.Answer, error) {
+		return sdpp.Answer{TXT: []string{line}, State: "secure"}, nil
+	}
+	r, err := checkDomain("example.org", "key1", "", lookup, g.get)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.Ready || r.Verdict != "Ready (DNSSEC)" || r.Pub.Level != "warning" {
+		t.Fatalf("bad optional .pub: ready=%v verdict=%q pubLevel=%q", r.Ready, r.Verdict, r.Pub.Level)
+	}
+	if strings.Contains(strings.ToLower(r.Summary), "cannot confirm") || strings.Contains(strings.ToLower(r.Pub.Summary), "cannot confirm") {
+		t.Fatalf("bad optional .pub falsely says verifiers cannot confirm: summary=%q pub=%q", r.Summary, r.Pub.Summary)
 	}
 }

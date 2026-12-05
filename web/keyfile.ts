@@ -37,8 +37,10 @@ function readTlv(data: Uint8Array, offset: number): [Tlv, number] {
   if (len & 0x80) {
     const n = len & 0x7f;
     if (n < 1 || n > 3 || pos + n > data.length) throw new KeyFileError('Unsupported DER length in key file');
+    if (data[pos] === 0) throw new KeyFileError('Non-canonical DER length in key file');
     len = 0;
     for (let i = 0; i < n; i++) len = (len << 8) | data[pos + i];
+    if (len < 0x80) throw new KeyFileError('Non-canonical DER length in key file');
     pos += n;
   }
   if (pos + len > data.length) throw new KeyFileError('Truncated key file');
@@ -74,7 +76,10 @@ function oid(t: Tlv | undefined): string {
 }
 
 function integer(t: Tlv | undefined): number {
-  if (t?.tag !== 0x02 || !t.body.length || t.body.length > 6 || t.body[0] & 0x80) throw new KeyFileError('Unsupported integer in key file');
+  if (t?.tag !== 0x02 || !t.body.length || t.body.length > 6 || (t.body[0] & 0x80) ||
+      (t.body.length > 1 && t.body[0] === 0 && !(t.body[1] & 0x80))) {
+    throw new KeyFileError('Unsupported integer in key file');
+  }
   return t.body.reduce((acc, b) => acc * 256 + b, 0);
 }
 
@@ -115,29 +120,67 @@ export function seedPkcs8(key: PrivateKey): Uint8Array {
 }
 
 function fromPkcs8(bytes: Uint8Array): PrivateKey {
-  const [version, alg, inner] = children(single(bytes));
-  const v = integer(version);
+  const parts = children(single(bytes));
+  if (parts.length < 3 || parts[0].tag !== 0x02 || parts[1].tag !== 0x30 || parts[2].tag !== 0x04) {
+    throw new KeyFileError('Malformed PKCS#8 PrivateKeyInfo');
+  }
+  const v = integer(parts[0]);
   if (v !== 0 && v !== 1) throw new KeyFileError('Unsupported PKCS#8 version');
-  const params = children(alg ?? { tag: 0, body: new Uint8Array() });
+  const params = children(parts[1]);
   const name = ALGORITHMS.find(a => ALGORITHM_SPECS[a].oid === oid(params[0]));
   if (!name || params.length !== 1) throw new KeyFileError('The key file is not an ML-DSA-65 or ML-DSA-87 private key');
-  if (inner?.tag !== 0x04) throw new KeyFileError('Malformed PKCS#8 private key');
-  const choice = single(inner.body);
+
+  let rest = parts.slice(3);
+  if (rest.length && rest[0].tag === 0xa0) {
+    for (let pos = 0; pos < rest[0].body.length;) {
+      const [attr, next] = readTlv(rest[0].body, pos);
+      if (attr.tag !== 0x30) throw new KeyFileError('Malformed PKCS#8 attributes');
+      pos = next;
+    }
+    rest = rest.slice(1);
+  }
+  let pub: Uint8Array | undefined;
+  if (rest.length && (rest[0].tag === 0x81 || rest[0].tag === 0xa1)) {
+    if (v !== 1) throw new KeyFileError('A PKCS#8 public key requires version 2');
+    let body = rest[0].body;
+    if (rest[0].tag === 0xa1) {
+      const bitString = single(body);
+      if (bitString.tag !== 0x03) throw new KeyFileError('Malformed PKCS#8 public key');
+      body = bitString.body;
+    }
+    if (!body.length || body[0] !== 0) throw new KeyFileError('Malformed PKCS#8 public key');
+    pub = body.subarray(1);
+    rest = rest.slice(1);
+  }
+  if (rest.length) throw new KeyFileError('Malformed PKCS#8 PrivateKeyInfo');
+
+  const choice = single(parts[2].body);
   const spec = ALGORITHM_SPECS[name];
+  let seedBytes: Uint8Array;
+  let expandedBytes: Uint8Array | undefined;
   if (choice.tag === 0x80) {
     if (choice.body.length !== 32) throw new KeyFileError('An ML-DSA seed is 32 octets');
-    return { algorithm: name, seed: choice.body.slice() };
+    seedBytes = choice.body;
+  } else if (choice.tag === 0x04) {
+    throw new KeyFileError('Expanded-only ML-DSA private keys are refused; export the key with its seed');
+  } else {
+    const [seed, expanded, extra] = children(choice);
+    if (seed?.tag !== 0x04 || seed.body.length !== 32 || expanded?.tag !== 0x04 || extra) {
+      throw new KeyFileError('Malformed ML-DSA private key (expected the seed or both form)');
+    }
+    seedBytes = seed.body;
+    expandedBytes = expanded.body;
   }
-  if (choice.tag === 0x04) throw new KeyFileError('Expanded-only ML-DSA private keys are refused; export the key with its seed');
-  const [seed, expanded, extra] = children(choice);
-  if (seed?.tag !== 0x04 || seed.body.length !== 32 || expanded?.tag !== 0x04 || extra) {
-    throw new KeyFileError('Malformed ML-DSA private key (expected the seed or both form)');
+  if (expandedBytes || pub) {
+    const { secretKey, publicKey } = spec.dsa.keygen(seedBytes);
+    if (expandedBytes && (expandedBytes.length !== secretKey.length || !expandedBytes.every((b, i) => b === secretKey[i]))) {
+      throw new KeyFileError('The expanded ML-DSA key does not match its seed');
+    }
+    if (pub && (pub.length !== publicKey.length || !pub.every((b, i) => b === publicKey[i]))) {
+      throw new KeyFileError('The PKCS#8 ML-DSA public key does not match the private key');
+    }
   }
-  const { secretKey } = spec.dsa.keygen(seed.body);
-  if (expanded.body.length !== secretKey.length || !expanded.body.every((b, i) => b === secretKey[i])) {
-    throw new KeyFileError('The expanded ML-DSA key does not match its seed');
-  }
-  return { algorithm: name, seed: seed.body.slice() };
+  return { algorithm: name, seed: seedBytes.slice() };
 }
 
 function pem(label: string, body: Uint8Array): string {

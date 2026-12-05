@@ -448,11 +448,12 @@ final class Doh {
             int b0 = a[0] & 0xff;
             int b1 = a[1] & 0xff;
             int b2 = a[2] & 0xff;
+            int b3 = a[3] & 0xff;
             return !(b0 == 0 || b0 == 10 || b0 == 127 || b0 >= 224
                     || (b0 == 100 && (b1 & 0xc0) == 64)
                     || (b0 == 169 && b1 == 254)
                     || (b0 == 172 && (b1 & 0xf0) == 16)
-                    || (b0 == 192 && b1 == 0 && b2 == 0)
+                    || (b0 == 192 && b1 == 0 && b2 == 0 && b3 != 9 && b3 != 10)
                     || (b0 == 192 && b1 == 0 && b2 == 2)
                     || (b0 == 192 && b1 == 168)
                     || (b0 == 198 && (b1 & 0xfe) == 18)
@@ -462,22 +463,33 @@ final class Doh {
         if (ip instanceof Inet6Address) {
             int w0 = ((a[0] & 0xff) << 8) | (a[1] & 0xff);
             int w1 = ((a[2] & 0xff) << 8) | (a[3] & 0xff);
-            boolean zeroPrefix = true;
-            for (int i = 0; i < 10; i++) {
-                zeroPrefix &= a[i] == 0;
-            }
-            if (zeroPrefix) {
+            int w2 = ((a[4] & 0xff) << 8) | (a[5] & 0xff);
+            int w3 = ((a[6] & 0xff) << 8) | (a[7] & 0xff);
+            int w4 = ((a[8] & 0xff) << 8) | (a[9] & 0xff);
+            int w5 = ((a[10] & 0xff) << 8) | (a[11] & 0xff);
+            int w6 = ((a[12] & 0xff) << 8) | (a[13] & 0xff);
+            int w7 = ((a[14] & 0xff) << 8) | (a[15] & 0xff);
+            // Require IPv6 global unicast (2000::/3); excludes ::/128, ::1, ::ffff:0:0/96,
+            // 64:ff9b::/96, 100::/64, 4000::/3..e000::/3, fc00::/7, fe80::/10, fec0::/10, ff00::/8, etc.
+            if ((w0 & 0xe000) != 0x2000) {
                 return false;
             }
-            return !((w0 & 0xfe00) == 0xfc00
-                    || (w0 & 0xffc0) == 0xfe80
-                    || (w0 & 0xffc0) == 0xfec0
-                    || (w0 == 0x2001 && w1 == 0x0db8)
-                    || (w0 == 0x2001 && w1 < 0x0200 && !(w1 == 0x0001 || w1 == 0x0003 || w1 == 0x0004
-                    || (w1 >= 0x0020 && w1 <= 0x002f) || w1 == 0x0100))
-                    || (w0 == 0x0100 && w1 == 0 && a[4] == 0 && a[5] == 0 && a[6] == 0 && a[7] == 0)
-                    || (w0 == 0x0064 && w1 == 0xff9b && a[4] == 0 && a[5] == 1)
-                    || (w0 & 0xff00) == 0xff00);
+            // Exclude 2001:db8::/32 (documentation), 3fff::/20 (RFC 9637 documentation), and 2002::/16 (6to4).
+            if ((w0 == 0x2001 && w1 == 0x0db8)
+                    || (w0 == 0x3fff && (w1 & 0xf000) == 0x0000)
+                    || w0 == 0x2002) {
+                return false;
+            }
+            // Exclude 2001::/23 (Teredo, benchmarking, ORCHID, etc.) except IANA globally-reachable exceptions.
+            if (w0 == 0x2001 && w1 < 0x0200) {
+                boolean pcpOrTurn = w1 == 0x0001 && w2 == 0 && w3 == 0 && w4 == 0 && w5 == 0 && w6 == 0
+                        && (w7 == 1 || w7 == 2);
+                boolean amt = w1 == 0x0003;
+                boolean as112 = w1 == 0x0004 && w2 == 0x0112;
+                boolean orchidV2OrDrone = (w1 & 0xfff0) == 0x0020 || (w1 & 0xfff0) == 0x0030;
+                return pcpOrTurn || amt || as112 || orchidV2OrDrone;
+            }
+            return true;
         }
         return false;
     }
@@ -511,8 +523,15 @@ final class Doh {
             return false;
         }
         String alt = alternateHost(domain);
-        if (alt == null || location == null || location.contains("?") || location.contains("#")) {
+        if (alt == null || location == null || location.isEmpty() || location.contains("?") || location.contains("#")
+                || location.contains("\\")) {
             return false;
+        }
+        for (int i = 0; i < location.length(); i++) {
+            char c = location.charAt(i);
+            if (c < '!' || c > '~') {
+                return false;
+            }
         }
         String path = "/.well-known/sdpp/" + selector + ".txt";
         try {
@@ -577,7 +596,7 @@ final class Doh {
             throw new SdppDiscoveryException("Publisher key requires a public DNS hostname");
         }
         try {
-            InetAddress[] resolved = InetAddress.getAllByName(host);
+            InetAddress[] resolved = InetAddress.getAllByName(host + ".");
             if (resolved.length == 0) {
                 throw new SdppDiscoveryException("Publisher HTTPS destination is not public");
             }

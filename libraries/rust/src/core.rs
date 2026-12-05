@@ -14,7 +14,7 @@ use sha2::{Digest, Sha512};
 use crate::error::{Error, Result};
 use crate::keys::PrivateKey;
 use crate::mldsa::{self, Algorithm};
-use crate::timestamps::TimestampProof;
+use crate::timestamps::ValidatedTimestamp;
 
 /// Octets of the signed part, from `v=` through the end of the `b` value.
 pub const MAX_SIGNED: usize = 65_536;
@@ -720,7 +720,7 @@ pub fn split_sidecar(sidecar: &[u8]) -> Result<Vec<Vec<u8>>> {
 }
 
 /// Validates one token against TSA roots: `(token, target)` where the imprint must be SHA-512 of `target`.
-pub(crate) type Validator<'a> = &'a dyn Fn(&[u8], &[u8]) -> Result<TimestampProof>;
+pub(crate) type Validator<'a> = &'a dyn Fn(&[u8], &[u8]) -> Result<ValidatedTimestamp>;
 
 fn check_time(record: &Record, validate: Option<Validator>) -> TimeEvidence {
     let n = record.timestamp_tokens.len();
@@ -733,8 +733,10 @@ fn check_time(record: &Record, validate: Option<Validator>) -> TimeEvidence {
     let mut evidence = TimeEvidence::new(TimeStatus::Untrusted, n);
     let signature_hash = Sha512::digest(&record.signature);
     let mut decoded: Vec<Option<Vec<u8>>> = Vec::with_capacity(n);
-    let mut passed: Vec<Option<TimestampProof>> = Vec::with_capacity(n);
-    let mut latest: Option<TimestampProof> = None;
+    let mut passed: Vec<Option<ValidatedTimestamp>> = Vec::with_capacity(n);
+    let mut earliest_direct: Option<(i64, u32)> = None;
+    let mut latest_renewal: Option<(i64, u32)> = None;
+    let mut latest: Option<ValidatedTimestamp> = None;
     for (i, token) in record.timestamp_tokens.iter().enumerate() {
         let raw = decode64(token, None).ok();
         let mut proof = None;
@@ -744,9 +746,10 @@ fn check_time(record: &Record, validate: Option<Validator>) -> TimeEvidence {
             if imprint == signature_hash.as_slice() {
                 match validate(raw, &record.signature) {
                     Ok(p) => {
-                        if evidence.trusted_time.is_none_or(|t| p.time < t) {
-                            evidence.trusted_time = Some(p.time);
-                            evidence.authority = Some(p.authority.clone());
+                        if earliest_direct.is_none_or(|t| p.gen_time < t) {
+                            earliest_direct = Some(p.gen_time);
+                            evidence.trusted_time = Some(p.proof.time);
+                            evidence.authority = Some(p.proof.authority.clone());
                         }
                         proof = Some(p);
                     }
@@ -754,16 +757,18 @@ fn check_time(record: &Record, validate: Option<Validator>) -> TimeEvidence {
                 }
             } else if let Some(previous) = previous.filter(|prev| Sha512::digest(prev).as_slice() == imprint) {
                 match (validate(raw, previous), &passed[i - 1]) {
-                    (Ok(p), Some(covered)) if p.time >= covered.time => {
-                        if evidence.renewed_time.is_none_or(|t| p.time >= t) {
-                            evidence.renewed_time = Some(p.time);
-                            evidence.renewed_authority = Some(p.authority.clone());
+                    (Ok(p), Some(covered)) if p.gen_time >= covered.gen_time => {
+                        if latest_renewal.is_none_or(|t| p.gen_time >= t) {
+                            latest_renewal = Some(p.gen_time);
+                            evidence.renewed_time = Some(p.proof.time);
+                            evidence.renewed_authority = Some(p.proof.authority.clone());
                         }
                         proof = Some(p);
                     }
                     (Ok(_), Some(_)) => evidence.warnings.push(format!(
-                        "tst {}: renewal genTime is earlier than the token it covers; ignored",
-                        i + 1
+                        "Timestamp {} renews timestamp {} but has an earlier time; ignored",
+                        i + 1,
+                        i
                     )),
                     (Ok(_), None) => {}
                     (Err(e), _) => note_failure(&mut evidence, i, &e),
@@ -771,7 +776,7 @@ fn check_time(record: &Record, validate: Option<Validator>) -> TimeEvidence {
             }
         }
         if let Some(p) = &proof {
-            if latest.as_ref().is_none_or(|l| p.time >= l.time) {
+            if latest.as_ref().is_none_or(|l| p.gen_time >= l.gen_time) {
                 latest = Some(p.clone());
             }
         }
@@ -780,7 +785,7 @@ fn check_time(record: &Record, validate: Option<Validator>) -> TimeEvidence {
     }
     if evidence.trusted_time.is_some() {
         evidence.status = TimeStatus::Trusted;
-        evidence.renew_before = latest.map(|l| l.not_after);
+        evidence.renew_before = latest.map(|l| l.proof.not_after);
     } else {
         evidence.renewed_time = None;
         evidence.renewed_authority = None;

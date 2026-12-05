@@ -4,7 +4,9 @@ package sdpp
 
 import (
 	"bytes"
+	"compress/zlib"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -560,6 +562,223 @@ func TestVerifyMisc(t *testing.T) {
 		{TSARoots: []byte("not a PEM bundle")}} {
 		if report, err := Verify([]byte("x"), secureNet(t, nil).options(opts)); err == nil {
 			t.Errorf("%+v: %+v", opts, report)
+		}
+	}
+}
+
+// buildObjStmPDF builds a minimal PDF 1.5 with an XRef stream and one FlateDecode /ObjStm carrying
+// compressed object 2 (whose body is obj2Body).
+func buildObjStmPDF(t *testing.T, obj2Body string) []byte {
+	t.Helper()
+	flate := func(in []byte) []byte {
+		var buf bytes.Buffer
+		w := zlib.NewWriter(&buf)
+		if _, err := w.Write(in); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+
+	var out bytes.Buffer
+	out.WriteString("%PDF-1.5\n")
+
+	off1 := out.Len()
+	out.WriteString("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+
+	hdr := "2 0 "
+	rawObjStm := []byte(hdr + obj2Body)
+	compObjStm := flate(rawObjStm)
+	off3 := out.Len()
+	fmt.Fprintf(&out, "3 0 obj\n<< /Type /ObjStm /N 1 /First %d /Filter /FlateDecode /Length %d >>\nstream\n", len(hdr), len(compObjStm))
+	out.Write(compObjStm)
+	out.WriteString("\nendstream\nendobj\n")
+
+	off4 := out.Len()
+	// XRef entries for objects 0..4 with /W [1 4 1]:
+	// 0: free (0, 0, 255), 1: off1, 2: compressed in obj 3 index 0, 3: off3, 4: off4
+	var xrefRaw bytes.Buffer
+	writeRow := func(kind byte, a int, b byte) {
+		xrefRaw.Write([]byte{kind, byte(a >> 24), byte(a >> 16), byte(a >> 8), byte(a), b})
+	}
+	writeRow(0, 0, 255)
+	writeRow(1, off1, 0)
+	writeRow(2, 3, 0)
+	writeRow(1, off3, 0)
+	writeRow(1, off4, 0)
+	compXRef := flate(xrefRaw.Bytes())
+	fmt.Fprintf(&out, "4 0 obj\n<< /Type /XRef /Size 5 /W [1 4 1] /Root 1 0 R /Filter /FlateDecode /Length %d >>\nstream\n", len(compXRef))
+	out.Write(compXRef)
+	out.WriteString("\nendstream\nendobj\n")
+	fmt.Fprintf(&out, "startxref\n%d\n%%%%EOF\n", off4)
+	return out.Bytes()
+}
+
+func TestPDFHardening(t *testing.T) {
+	v, key := vectorKey(t, "mldsa87-detached")
+	opts := &SignOptions{Time: Int64(v.Time), Deterministic: true, Filename: "doc.pdf"}
+	keys := map[string]string{v.DNSOwner: v.DNSTXT}
+
+	// 1. Clean compressed /ObjStm PDF signs and verifies cleanly.
+	cleanObjStm := buildObjStmPDF(t, "<< /Type /Pages /Kids [] /Count 0 >>")
+	signedClean, err := SignEmbedded(cleanObjStm, v.Domain, v.Selector, key, opts)
+	if err != nil {
+		t.Fatalf("clean /ObjStm PDF rejected: %v", err)
+	}
+	report, err := Verify(signedClean, secureNet(t, keys).options(VerifyOptions{Filename: "doc.pdf"}))
+	checkReport(t, report, err, []string{StatusVerifiedDNSSEC}, "")
+
+	// 2. Duplicate PDF dictionary key is rejected.
+	dupKey := buildObjStmPDF(t, "<< /Type /Pages /Type /Pages /Kids [] /Count 0 >>")
+	if _, err := SignEmbedded(dupKey, v.Domain, v.Selector, key, opts); !errors.Is(err, ErrUnsupportedProfile) && !errors.Is(err, ErrUnsupportedContainer) {
+		t.Errorf("duplicate dict key inside /ObjStm: got %v, want profile/container error", err)
+	}
+	// Also test duplicate dictionary key in top-level object.
+	topDup := bytes.Replace(cleanObjStm, []byte("/Type /Catalog /Pages 2 0 R"), []byte("/Type /Catalog /Type /Catalog"), 1)
+	if _, err := SignEmbedded(topDup, v.Domain, v.Selector, key, opts); err == nil {
+		t.Errorf("duplicate top-level dict key accepted")
+	}
+
+	// 3. /ObjStm hiding /Encrypt or /ByteRange is rejected.
+	for _, hidden := range []struct {
+		name string
+		body string
+	}{
+		{"hidden /Encrypt", "<< /Type /Pages /Kids [] /Count 0 /Encrypt 9 0 R >>"},
+		{"hidden /ByteRange", "<< /Type /Pages /Kids [] /Count 0 /ByteRange [0 1 2 3] >>"},
+		{"hidden /Type /Sig", "<< /Type /Sig /Contents <00> >>"},
+	} {
+		pdf := buildObjStmPDF(t, hidden.body)
+		if _, err := SignEmbedded(pdf, v.Domain, v.Selector, key, opts); err == nil {
+			t.Errorf("%s inside /ObjStm accepted", hidden.name)
+		}
+	}
+
+	// 4. Duplicate %SDPP-BEGIN block in a signed PDF yields ErrEmbed -> StatusInvalid (not Unable to verify).
+	signedPDF := mustB64(t, embeddedCase(t, "pdf").SignedBase64)
+	nl := bytes.IndexByte(signedPDF, '\n') + 1
+	dupBlock := cat(signedPDF[:nl], []byte("%SDPP-BEGIN\n%SDPP fake\n%SDPP-END\n"), signedPDF[nl:])
+	if _, err := ExtractEmbedded(dupBlock, "dup.pdf"); !errors.Is(err, ErrEmbed) {
+		t.Errorf("duplicate %%SDPP-BEGIN: ExtractEmbedded err = %v, want ErrEmbed", err)
+	}
+	report, err = Verify(dupBlock, secureNet(t, keys).options(VerifyOptions{Filename: "dup.pdf"}))
+	checkReport(t, report, err, []string{StatusInvalid}, "")
+}
+
+func TestSignFileAndSignFolderSecurity(t *testing.T) {
+	v, key := vectorKey(t, "mldsa87-detached")
+	opts := &SignOptions{Time: Int64(v.Time), Deterministic: true}
+
+	// SignFile propagates ErrEmbed on a malformed embedded block instead of falling back to detached.
+	gap := mustB64(t, embeddedCase(t, "jpeg-segment-gap").SignedBase64)
+	if res, err := SignFile(gap, v.Domain, v.Selector, key, &SignOptions{Filename: "gap.jpg", Time: Int64(v.Time)}); !errors.Is(err, ErrEmbed) || res != nil {
+		t.Fatalf("SignFile on malformed embedded block: res=%+v err=%v, want ErrEmbed", res, err)
+	}
+	// SignFile still falls back to detached for unsupported containers and unsupported profiles.
+	if res, err := SignFile([]byte("plain text\n"), v.Domain, v.Selector, key, &SignOptions{Filename: "notes.txt", Time: Int64(v.Time)}); err != nil || res.Mode != "detached" {
+		t.Fatalf("SignFile on .txt: res=%+v err=%v", res, err)
+	}
+	signedPDF := mustB64(t, embeddedCase(t, "pdf").SignedBase64)
+	nl := bytes.IndexByte(signedPDF, '\n') + 1
+	outsidePDF := cat(signedPDF[:nl], []byte("%/ByteRange\n"), signedPDF[nl:])
+	if res, err := SignFile(outsidePDF, v.Domain, v.Selector, key, &SignOptions{Filename: "outside.pdf", Time: Int64(v.Time)}); err != nil || res.Mode != "detached" {
+		t.Fatalf("SignFile on outside-profile PDF: res=%+v err=%v", res, err)
+	}
+
+	// SignFolder must NOT skip a file carrying a forged record with the same d=/s= (corrupted signature
+	// or different public key).
+	dir := t.TempDir()
+	content := []byte("important document\n")
+	docPath := filepath.Join(dir, "doc.txt")
+	if err := os.WriteFile(docPath, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	validSidecar, err := SignDetached(content, v.Domain, v.Selector, key, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Corrupt the signature bytes in validSidecar while keeping digest, d=, s=, and p= intact.
+	idx := bytes.Index(validSidecar, []byte("; b="))
+	if idx < 0 {
+		t.Fatal("missing ; b=")
+	}
+	forged := bytes.Clone(validSidecar)
+	if forged[idx+5] == 'A' {
+		forged[idx+5] = 'B'
+	} else {
+		forged[idx+5] = 'A'
+	}
+	if err := os.WriteFile(docPath+".sdpp", forged, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	written, err := SignFolder(dir, v.Domain, v.Selector, key, &SignFolderOptions{Time: Int64(v.Time + 1), Deterministic: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(written, []string{docPath + ".sdpp"}) {
+		t.Fatalf("SignFolder skipped forged sidecar: written=%q", written)
+	}
+	gotSidecar, err := os.ReadFile(docPath + ".sdpp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := Verify(content, secureNet(t, map[string]string{v.DNSOwner: v.DNSTXT}).options(VerifyOptions{Sidecar: gotSidecar}))
+	checkReport(t, report, err, []string{StatusVerifiedDNSSEC}, "")
+
+	// Also verify SignFolder does not skip when another key signed with the same domain & selector.
+	otherKey, err := GenerateKey(AlgorithmMLDSA87)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherSidecar, err := SignDetached(content, v.Domain, v.Selector, otherKey, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(docPath+".sdpp", otherSidecar, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	written, err = SignFolder(dir, v.Domain, v.Selector, key, &SignFolderOptions{Time: Int64(v.Time + 2), Deterministic: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(written, []string{docPath + ".sdpp"}) {
+		t.Fatalf("SignFolder skipped different-key same-selector sidecar: written=%q", written)
+	}
+
+	// Symlink traversal check: symlinks to files/directories outside folder must be skipped (never signed or traversed).
+	outside := t.TempDir()
+	secret := filepath.Join(outside, "secret.txt")
+	if err := os.WriteFile(secret, []byte("outside\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	symDir := t.TempDir()
+	realFile := filepath.Join(symDir, "real.txt")
+	if err := os.WriteFile(realFile, []byte("inside\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, filepath.Join(symDir, "link.txt")); err == nil {
+		_ = os.Symlink(outside, filepath.Join(symDir, "linkdir"))
+		written, err = SignFolder(symDir, v.Domain, v.Selector, key, &SignFolderOptions{Time: Int64(v.Time), Deterministic: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(written, []string{realFile + ".sdpp"}) {
+			t.Fatalf("SignFolder followed symlink: written=%q", written)
+		}
+		if _, err := os.Stat(secret + ".sdpp"); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("SignFolder wrote outside target folder via symlink")
+		}
+		// A symlink sidecar must be refused (never overwritten or deleted).
+		targetFile := filepath.Join(symDir, "side.txt")
+		if err := os.WriteFile(targetFile, []byte("side\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(secret, targetFile+".sdpp"); err == nil {
+			if _, err := SignFolder(symDir, v.Domain, v.Selector, key, &SignFolderOptions{Time: Int64(v.Time)}); err == nil {
+				t.Fatalf("SignFolder accepted symlink sidecar")
+			}
 		}
 	}
 }

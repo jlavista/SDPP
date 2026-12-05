@@ -232,7 +232,10 @@ final class Idna {
                 continue;
             }
             if (cls.equals("CONTEXTJ")) {
-                throw new IdnaException("Joiner not allowed at position " + (pos + 1));
+                if (!validContextj(label, pos)) {
+                    throw new IdnaException("Joiner not allowed at position " + (pos + 1));
+                }
+                continue;
             }
             if (cls.equals("CONTEXTO")) {
                 if (!validContexto(label, pos)) {
@@ -318,6 +321,114 @@ final class Idna {
             default:
                 return "DISALLOWED";
         }
+    }
+
+    // Sorted inclusive [start, end] pairs for Unicode ArabicShaping Joining_Type L, D, R (RFC 5892 Appendix A.1).
+    private static final int[] JT_L = {
+        0xA872, 0xA872, 0x10ACD, 0x10ACD, 0x10AD7, 0x10AD7, 0x10D00, 0x10D00, 0x10ED9, 0x10EEE, 0x10FCB, 0x10FCB
+    };
+    private static final int[] JT_D = {
+        0x0620, 0x0620, 0x0626, 0x0626, 0x0628, 0x0628, 0x062A, 0x062E, 0x0633, 0x063F, 0x0641, 0x0647,
+        0x0649, 0x064A, 0x066E, 0x066F, 0x0678, 0x0687, 0x069A, 0x06BF, 0x06C1, 0x06C2, 0x06CC, 0x06CC,
+        0x06CE, 0x06CE, 0x06D0, 0x06D1, 0x06FA, 0x06FC, 0x06FF, 0x06FF, 0x0712, 0x0714, 0x071A, 0x071D,
+        0x071F, 0x0727, 0x0729, 0x0729, 0x072B, 0x072B, 0x072D, 0x072E, 0x074E, 0x0758, 0x075C, 0x076A,
+        0x076D, 0x0770, 0x0772, 0x0772, 0x0775, 0x0777, 0x077A, 0x077F, 0x07CA, 0x07EA, 0x0841, 0x0845,
+        0x0848, 0x0848, 0x084A, 0x0853, 0x0855, 0x0855, 0x0860, 0x0860, 0x0862, 0x0865, 0x0868, 0x0868,
+        0x0886, 0x0886, 0x0889, 0x088D, 0x088F, 0x088F, 0x08A0, 0x08A9, 0x08AF, 0x08B0, 0x08B3, 0x08B8,
+        0x08BA, 0x08C8, 0x1807, 0x1807, 0x1820, 0x1878, 0x1887, 0x18A8, 0x18AA, 0x18AA, 0xA840, 0xA871,
+        0x10AC0, 0x10AC4, 0x10AD3, 0x10AD6, 0x10AD8, 0x10ADC, 0x10ADE, 0x10AE0, 0x10AEB, 0x10AEE, 0x10B80, 0x10B80,
+        0x10B82, 0x10B82, 0x10B86, 0x10B88, 0x10B8A, 0x10B8B, 0x10B8D, 0x10B8D, 0x10B90, 0x10B90, 0x10BAD, 0x10BAE,
+        0x10D01, 0x10D21, 0x10D23, 0x10D23, 0x10EC3, 0x10EC4, 0x10EC6, 0x10EC7, 0x10F30, 0x10F32, 0x10F34, 0x10F44,
+        0x10F51, 0x10F53, 0x10F70, 0x10F73, 0x10F76, 0x10F81, 0x10FB0, 0x10FB0, 0x10FB2, 0x10FB3, 0x10FB8, 0x10FB8,
+        0x10FBB, 0x10FBC, 0x10FBE, 0x10FBF, 0x10FC1, 0x10FC1, 0x10FC4, 0x10FC4, 0x10FCA, 0x10FCA, 0x1E900, 0x1E943
+    };
+    private static final int[] JT_R = {
+        0x0622, 0x0625, 0x0627, 0x0627, 0x0629, 0x0629, 0x062F, 0x0632, 0x0648, 0x0648, 0x0671, 0x0673,
+        0x0675, 0x0677, 0x0688, 0x0699, 0x06C0, 0x06C0, 0x06C3, 0x06CB, 0x06CD, 0x06CD, 0x06CF, 0x06CF,
+        0x06D2, 0x06D3, 0x06D5, 0x06D5, 0x06EE, 0x06EF, 0x0710, 0x0710, 0x0715, 0x0719, 0x071E, 0x071E,
+        0x0728, 0x0728, 0x072A, 0x072A, 0x072C, 0x072C, 0x072F, 0x072F, 0x074D, 0x074D, 0x0759, 0x075B,
+        0x076B, 0x076C, 0x0771, 0x0771, 0x0773, 0x0774, 0x0778, 0x0779, 0x0840, 0x0840, 0x0846, 0x0847,
+        0x0849, 0x0849, 0x0854, 0x0854, 0x0856, 0x0858, 0x0867, 0x0867, 0x0869, 0x086A, 0x0870, 0x0882,
+        0x088E, 0x088E, 0x08AA, 0x08AC, 0x08AE, 0x08AE, 0x08B1, 0x08B2, 0x08B9, 0x08B9, 0x10AC5, 0x10AC5,
+        0x10AC7, 0x10AC7, 0x10AC9, 0x10ACA, 0x10ACE, 0x10AD2, 0x10ADD, 0x10ADD, 0x10AE1, 0x10AE1, 0x10AE4, 0x10AE4,
+        0x10AEF, 0x10AEF, 0x10B81, 0x10B81, 0x10B83, 0x10B85, 0x10B89, 0x10B89, 0x10B8C, 0x10B8C, 0x10B8E, 0x10B8F,
+        0x10B91, 0x10B91, 0x10BA9, 0x10BAC, 0x10D22, 0x10D22, 0x10EC2, 0x10EC2, 0x10F33, 0x10F33, 0x10F54, 0x10F54,
+        0x10F74, 0x10F75, 0x10FB4, 0x10FB6, 0x10FB9, 0x10FBA, 0x10FBD, 0x10FBD, 0x10FC2, 0x10FC3, 0x10FC9, 0x10FC9
+    };
+
+    private static boolean inRanges(int cp, int[] ranges) {
+        int lo = 0;
+        int hi = (ranges.length / 2) - 1;
+        while (lo <= hi) {
+            int mid = (lo + hi) >>> 1;
+            int start = ranges[mid * 2];
+            int end = ranges[mid * 2 + 1];
+            if (cp < start) {
+                hi = mid - 1;
+            } else if (cp > end) {
+                lo = mid + 1;
+            } else {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** True iff {@code cp} has Unicode Canonical_Combining_Class == 9 (Virama). */
+    private static boolean isVirama(int cp) {
+        if (cp == 0x05B0 || cp == 0x3099 || !Character.isDefined(cp)) {
+            return false;
+        }
+        String s = new String(Character.toChars(cp));
+        if (!Normalizer.normalize(s, Normalizer.Form.NFD).equals(s)) {
+            return false;
+        }
+        // U+3099 has CCC=8 and U+05B0 has CCC=10; canonical reordering swaps with both iff CCC == 9.
+        return Normalizer.normalize(s + "\u3099", Normalizer.Form.NFD).equals("\u3099" + s)
+                && Normalizer.normalize("\u05B0" + s, Normalizer.Form.NFD).equals(s + "\u05B0");
+    }
+
+    /** Unicode DerivedJoiningType Joining_Type=T (Transparent): Mn/Me/Cf minus explicit non-joining Cf exceptions. */
+    private static boolean isJoiningTransparent(int cp) {
+        if (in(cp, 0x0600, 0x0605) || cp == 0x06DD || in(cp, 0x0890, 0x0891) || cp == 0x08E2
+                || cp == 0x180E || cp == 0x200C || cp == 0x200D || in(cp, 0x2066, 0x2069)
+                || cp == 0x110BD || cp == 0x110CD) {
+            return false;
+        }
+        int type = Character.getType(cp);
+        return type == Character.NON_SPACING_MARK || type == Character.ENCLOSING_MARK || type == Character.FORMAT;
+    }
+
+    /** RFC 5892 Appendix A.1 (ZWNJ) and Appendix A.2 (ZWJ) context rules. */
+    private static boolean validContextj(int[] label, int pos) {
+        int cp = label[pos];
+        if (cp == 0x200D) {
+            return pos > 0 && isVirama(label[pos - 1]);
+        }
+        if (cp == 0x200C) {
+            if (pos > 0 && isVirama(label[pos - 1])) {
+                return true;
+            }
+            boolean leftOk = false;
+            for (int i = pos - 1; i >= 0; i--) {
+                if (isJoiningTransparent(label[i])) {
+                    continue;
+                }
+                leftOk = inRanges(label[i], JT_L) || inRanges(label[i], JT_D);
+                break;
+            }
+            if (!leftOk) {
+                return false;
+            }
+            for (int i = pos + 1; i < label.length; i++) {
+                if (isJoiningTransparent(label[i])) {
+                    continue;
+                }
+                return inRanges(label[i], JT_R) || inRanges(label[i], JT_D);
+            }
+            return false;
+        }
+        return false;
     }
 
     private static boolean validContexto(int[] label, int pos) {

@@ -1,13 +1,15 @@
 """The package surface (API.md 0.2.0): exports and version, the signing conveniences, sign_folder and verify options."""
 
 import base64
+import os
 from pathlib import Path
 import re
+import sys
 
 import pytest
 
 import sdpp
-from sdpp import core
+from sdpp import api, core, embed
 from support import DOMAIN, KEY65, KEY87, TIME, no_https, samples, secure
 from tsa_helper import issue_chain
 
@@ -242,3 +244,157 @@ def test_records_and_sidecars_are_ascii():
         sdpp.parse_record(line[:-1] + "\u00e9".encode())
     assert base64.b64decode(sdpp.parse_record(line[:-1]).unsigned.split("; p=")[1].split(";")[0]) == \
         sdpp.public_key(KEY87)
+
+
+def test_sign_file_propagates_malformed_embedded_and_format_errors():
+    signed_pdf = sdpp.sign_embedded(samples()["pdf"], DOMAIN, "key1", KEY87, time=TIME)
+    start = signed_pdf.index(embed.PDF_BEGIN)
+    end = signed_pdf.index(embed.PDF_END) + len(embed.PDF_END)
+    dup_pdf = signed_pdf[:start] + signed_pdf[start:end] + signed_pdf[start:]
+
+    # Malformed existing embedded blocks must propagate EmbedError instead of silently writing a sidecar.
+    with pytest.raises(embed.EmbedError):
+        sdpp.sign_file(dup_pdf, DOMAIN, "key1", KEY87, time=TIME, filename="report.pdf")
+
+    signed_html = sdpp.sign_embedded(samples()["html"], DOMAIN, "key1", KEY87, time=TIME, filename="page.html")
+    trailing_html = signed_html + b"<!-- trailing -->"
+    with pytest.raises(embed.EmbedError):
+        sdpp.sign_file(trailing_html, DOMAIN, "key1", KEY87, time=TIME, filename="page.html")
+
+    # Invalid domain or selector must propagate FormatError rather than falling back to detached.
+    with pytest.raises(sdpp.FormatError):
+        sdpp.sign_file(samples()["png"], "not a domain", "key1", KEY87, time=TIME)
+    with pytest.raises(sdpp.FormatError):
+        sdpp.sign_file(samples()["png"], DOMAIN, "bad selector!", KEY87, time=TIME)
+
+    # UnsupportedProfile (e.g., signed PDF outside structural profile) still falls back to detached.
+    out_of_profile = signed_pdf.replace(b"Acme Corp ", b"/ByteRange")
+    fallback = sdpp.sign_file(out_of_profile, DOMAIN, "key1", KEY87, time=TIME, filename="signed.pdf")
+    assert (fallback.mode, fallback.format, fallback.file) == ("detached", None, out_of_profile)
+    assert fallback.sidecar is not None
+
+
+def test_sign_folder_skips_links_and_refuses_linked_sidecars(tmp_path, monkeypatch):
+    # Reject non-directory path.
+    not_a_dir = tmp_path / "single.txt"
+    not_a_dir.write_bytes(b"hello\n")
+    with pytest.raises(ValueError, match="not a folder"):
+        sdpp.sign_folder(not_a_dir, DOMAIN, "key1", KEY87, time=TIME)
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    secret = outside / "secret.txt"
+    secret.write_bytes(b"do not sign\n")
+
+    root = tmp_path / "site"
+    root.mkdir()
+    real_file = root / "real.txt"
+    real_file.write_bytes(b"real\n")
+    fake_link_file = root / "linked.txt"
+    fake_link_file.write_bytes(b"linked\n")
+    fake_link_dir = root / "linked_dir"
+    fake_link_dir.mkdir()
+    inside_link_dir = fake_link_dir / "nested.txt"
+    inside_link_dir.write_bytes(b"nested\n")
+
+    # On Windows, also exercise a real NTFS directory junction without requiring admin symlink privileges.
+    junction = root / "junction_dir"
+    has_junction = False
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(outside), str(junction))
+        has_junction = True
+
+    simulated_links = {fake_link_file.resolve(), fake_link_dir.resolve()}
+    orig_is_link = api._is_link
+    monkeypatch.setattr(api, "_is_link", lambda p: orig_is_link(p) or p.resolve() in simulated_links)
+
+    try:
+        written = sdpp.sign_folder(root, DOMAIN, "key1", KEY87, time=TIME)
+        assert written == [Path(f"{real_file}.sdpp")]
+        assert not Path(f"{fake_link_file}.sdpp").exists()
+        assert not Path(f"{inside_link_dir}.sdpp").exists()
+        if has_junction:
+            assert not Path(f"{secret}.sdpp").exists()
+    finally:
+        if has_junction and junction.exists():
+            os.rmdir(junction)
+
+    # Refuses a symlinked sidecar without reading, writing, or unlinking through it.
+    sidecar_target = outside / "target.sdpp"
+    sidecar_target.write_bytes(b"preserve me\n")
+    victim_dir = tmp_path / "victim"
+    victim_dir.mkdir()
+    doc = victim_dir / "doc.txt"
+    doc.write_bytes(b"doc\n")
+    sidecar = victim_dir / "doc.txt.sdpp"
+    sidecar.write_bytes(b"placeholder\n")
+
+    monkeypatch.setattr(api, "_is_link", lambda p: orig_is_link(p) or p.resolve() == sidecar.resolve())
+    with pytest.raises(ValueError, match="symlink"):
+        sdpp.sign_folder(victim_dir, DOMAIN, "key1", KEY87, time=TIME, embed=True)
+    assert sidecar.exists() and sidecar.read_bytes() == b"placeholder\n"
+    assert sidecar_target.read_bytes() == b"preserve me\n"
+
+    # Also test real OS symlinks when the platform/user permits creating them.
+    real_sym_root = tmp_path / "real_sym"
+    real_sym_root.mkdir()
+    (real_sym_root / "ok.txt").write_bytes(b"ok\n")
+    try:
+        os.symlink(secret, real_sym_root / "sym.txt")
+        os.symlink(outside, real_sym_root / "sym_dir", target_is_directory=True)
+    except OSError:
+        return
+    monkeypatch.setattr(api, "_is_link", orig_is_link)
+    written = sdpp.sign_folder(real_sym_root, DOMAIN, "key1", KEY87, time=TIME)
+    assert written == [real_sym_root / "ok.txt.sdpp"]
+    assert not (real_sym_root / "sym.txt.sdpp").exists()
+    assert not (outside / "secret.txt.sdpp").exists()
+
+
+def test_sign_folder_does_not_skip_forged_or_foreign_same_selector_record(tmp_path):
+    # Case 1: Sidecar contains a corrupted signature with matching domain & selector.
+    folder1 = tmp_path / "corrupt_sidecar"
+    folder1.mkdir()
+    doc = folder1 / "doc.txt"
+    doc.write_bytes(b"hello\n")
+    valid_line = sdpp.sign_detached(b"hello\n", DOMAIN, "key1", KEY87, time=TIME)
+    sig_pos = valid_line.index(b"; b=") + 4
+    flipped_ch = b"B" if valid_line[sig_pos:sig_pos + 1] == b"A" else b"A"
+    corrupt_line = valid_line[:sig_pos] + flipped_ch + valid_line[sig_pos + 1:]
+    (folder1 / "doc.txt.sdpp").write_bytes(corrupt_line)
+
+    written = sdpp.sign_folder(folder1, DOMAIN, "key1", KEY87, time=TIME)
+    assert written == [folder1 / "doc.txt.sdpp"]
+    report = sdpp.verify(doc.read_bytes(), sidecar=(folder1 / "doc.txt.sdpp").read_bytes(),
+                         lookup_txt=secure, fetch_https_key=no_https)
+    assert [(r.status, r.selector) for r in report.records] == [(VERIFIED, "key1")]
+
+    # Case 2: Sidecar contains a cryptographically valid record signed by a DIFFERENT key claiming our domain/selector.
+    folder2 = tmp_path / "foreign_key"
+    folder2.mkdir()
+    doc2 = folder2 / "doc.txt"
+    doc2.write_bytes(b"hello\n")
+    attacker_key = sdpp.generate_key("mldsa87")
+    forged_line = sdpp.sign_detached(b"hello\n", DOMAIN, "key1", attacker_key, time=TIME)
+    (folder2 / "doc.txt.sdpp").write_bytes(forged_line)
+
+    written = sdpp.sign_folder(folder2, DOMAIN, "key1", KEY87, time=TIME)
+    assert written == [folder2 / "doc.txt.sdpp"]
+    lines = sdpp.parse_sidecar((folder2 / "doc.txt.sdpp").read_bytes())
+    assert len(lines) == 2
+    assert any(sdpp.parse_record(line).public_key == sdpp.public_key(KEY87) for line in lines)
+
+    # Case 3: Embedded PNG carrying a corrupted record with our domain & selector is re-signed, not skipped.
+    folder3 = tmp_path / "corrupt_embedded"
+    folder3.mkdir()
+    png = samples()["png"]
+    bad_png = embed.rewrite(png, "photo.png", embed.extract(png), corrupt_line)
+    photo = folder3 / "photo.png"
+    photo.write_bytes(bad_png)
+
+    written = sdpp.sign_folder(folder3, DOMAIN, "key1", KEY87, time=TIME, embed=True)
+    assert written == [photo]
+    report = sdpp.verify(photo.read_bytes(), lookup_txt=secure, fetch_https_key=no_https)
+    assert [(r.status, r.selector) for r in report.records] == [(VERIFIED, "key1")]

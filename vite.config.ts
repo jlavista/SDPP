@@ -156,11 +156,93 @@ function outputGuard(): Plugin {
 
 const BCP14_TEXT = 'The key words **MUST**, **MUST NOT**, **REQUIRED**, **SHALL**, **SHALL NOT**, **SHOULD**, **SHOULD NOT**, **RECOMMENDED**, **NOT RECOMMENDED**, **MAY**, and **OPTIONAL** in this document are to be interpreted as described in BCP 14 {{RFC2119}} {{RFC8174}} when, and only when, they appear in all capitals, as shown here.';
 
+interface DraftRef {
+  key: string;
+  group: 'normative' | 'informative';
+  title?: string;
+  target?: string;
+  date?: string;
+  authors: string[];
+  series: string[];
+}
+
+function parseDraftRefs(frontmatter: string): Map<string, DraftRef> {
+  const refs = new Map<string, DraftRef>();
+  const stripQuotes = (s: string) => s.trim().replace(/^"(.*)"$/, '$1');
+  let group: 'normative' | 'informative' | null = null;
+  let current: DraftRef | null = null;
+  let sub: 'author' | 'seriesinfo' | null = null;
+  for (const raw of frontmatter.split(/\r?\n/)) {
+    if (/^(normative|informative):\s*$/.test(raw)) {
+      group = raw.startsWith('normative') ? 'normative' : 'informative';
+      current = null;
+      sub = null;
+      continue;
+    }
+    if (/^[a-zA-Z]/.test(raw)) {
+      group = null;
+      current = null;
+      sub = null;
+      continue;
+    }
+    if (!group) continue;
+    const entry = /^  ([\w-]+):\s*$/.exec(raw);
+    if (entry) {
+      current = { key: entry[1], group, authors: [], series: [] };
+      refs.set(current.key, current);
+      sub = null;
+      continue;
+    }
+    if (!current) continue;
+    const field = /^    ([\w-]+):(.*)$/.exec(raw);
+    if (field) {
+      const name = field[1], val = stripQuotes(field[2]);
+      if (name === 'author' || name === 'seriesinfo') { sub = name; continue; }
+      sub = null;
+      if (name === 'title') current.title = val;
+      else if (name === 'target') current.target = val;
+      else if (name === 'date') current.date = val;
+      continue;
+    }
+    if (sub === 'author') {
+      const m = /^      -\s*(?:org|name):\s*(.+)$/.exec(raw);
+      if (m) current.authors.push(stripQuotes(m[1]));
+    } else if (sub === 'seriesinfo') {
+      const m = /^      ([^:]+):\s*(.+)$/.exec(raw);
+      if (m) current.series.push(`${m[1].trim()} ${stripQuotes(m[2])}`);
+    }
+  }
+  return refs;
+}
+
+function renderRefsSection(refs: Map<string, DraftRef>, prefix: string): string {
+  const formatItem = (r: DraftRef) => {
+    const id = `${prefix}-ref-${r.key.toLowerCase()}`;
+    const rfc = /^RFC(\d+)$/.exec(r.key);
+    const url = r.target || (rfc ? `https://www.rfc-editor.org/rfc/rfc${rfc[1]}` : (r.key === 'SDPPPDF' ? '#pdf' : r.key === 'SDPPCORE' ? '#core' : ''));
+    const label = url ? `[${r.key}](${url})` : `[${r.key}]`;
+    const parts: string[] = [];
+    if (r.authors.length) parts.push(r.authors.join(', '));
+    if (r.title) parts.push(`"${r.title}"`);
+    if (r.series.length) parts.push(r.series.join(', '));
+    if (r.date) parts.push(r.date);
+    if (!parts.length && rfc) parts.push(`IETF RFC ${rfc[1]}`);
+    return `- <span id="${id}">**${label}**</span> ${parts.join(', ')}.`;
+  };
+  const norm = [...refs.values()].filter(r => r.group === 'normative');
+  const info = [...refs.values()].filter(r => r.group === 'informative');
+  const out: string[] = ['# References'];
+  if (norm.length) out.push('## Normative References', norm.map(formatItem).join('\n'));
+  if (info.length) out.push('## Informative References', info.map(formatItem).join('\n'));
+  return out.join('\n\n');
+}
+
 function readingCopy(docname: string): string {
   const source = readFileSync(new URL(`./public/drafts/${docname}.md`, import.meta.url), 'utf8');
-  const [, abstract, middle, back] = source.split(/^--- (?:abstract|middle|back)\r?$/m);
-  if (!abstract || !middle || !back) throw new Error(`Missing a draft section in ${docname}`);
+  const [front, abstract, middle, back] = source.split(/^--- (?:abstract|middle|back)\r?$/m);
+  if (!front || !abstract || !middle || !back) throw new Error(`Missing a draft section in ${docname}`);
   const prefix = docname.includes('-pdf-') ? 'pdf' : 'core';
+  const refs = parseDraftRefs(front);
   const slug = (text: string) => `${prefix}-${text.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
   const renderer = new Renderer();
   renderer.heading = function ({ depth, text, tokens }) {
@@ -169,7 +251,7 @@ function readingCopy(docname: string): string {
   };
   // kramdown-rfc syntax: section anchors "{#name}", cross-references "{{name}}" and the BCP 14 boilerplate.
   const sections = new Map<string, { id: string; title: string }>();
-  const body = `# Abstract\n${abstract}\n${middle}\n${back}`
+  const body = `# Abstract\n${abstract}\n${middle}\n${renderRefsSection(refs, prefix)}\n${back}`
     .replace(/^\{::boilerplate bcp14-tagged\}(\r?)$/m, `${BCP14_TEXT}$1`)
     .replace(/^(#+ )(.+?) \{#([\w-]+)\}(\r?)$/gm, (_, hashes: string, title: string, anchor: string, cr: string) => {
       sections.set(anchor, { id: slug(title), title });
@@ -181,6 +263,7 @@ function readingCopy(docname: string): string {
     const rfc = /^RFC(\d+)$/.exec(key);
     if (rfc) return `[${key}](https://www.rfc-editor.org/rfc/rfc${rfc[1]})`;
     if (key === 'SDPPPDF' || key === 'SDPPCORE') return `[${key}](#${key === 'SDPPPDF' ? 'pdf' : 'core'})`;
+    if (refs.has(key)) return `[${key}](#${prefix}-ref-${key.toLowerCase()})`;
     return `[${key}]`;
   });
   return marked.parse(body, { renderer, async: false });

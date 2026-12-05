@@ -6,10 +6,15 @@ package sdpp
 
 import (
 	"bytes"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/sha512"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
+	"encoding/base64"
 	"encoding/pem"
 	"errors"
 	"io"
@@ -508,4 +513,176 @@ func TestLoadTSARoots(t *testing.T) {
 	if !slices.Equal(DefaultTSAURLs, []string{"http://timestamp.digicert.com", "https://timestamp.sectigo.com"}) {
 		t.Errorf("DefaultTSAURLs %q", DefaultTSAURLs)
 	}
+}
+
+func TestSubsecondRenewalMonotonicity(t *testing.T) {
+	v := vectorByID(t, "mldsa87-detached")
+	sig := mustB64(t, v.SignatureBase64)
+	tsa, rootPEM := newTestTSA(t, testtsa.RSA, "Subsec")
+
+	tok1, err := tsa.Token(sig, testtsa.TokenOptions{Time: time.Unix(tsDirect, 500_000_000).UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	earlierRenewal, err := tsa.Token(tok1, testtsa.TokenOptions{Time: time.Unix(tsDirect, 200_000_000).UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	laterRenewal, err := tsa.Token(tok1, testtsa.TokenOptions{Time: time.Unix(tsDirect, 700_000_000).UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	b64 := base64.StdEncoding.EncodeToString
+	net := secureNet(t, map[string]string{v.DNSOwner: v.DNSTXT})
+	content := mustHex(t, v.ContentHex)
+
+	// Earlier sub-second renewal (t.200Z after t.500Z) must be ignored with the standard warning.
+	sidecarEarlier := []byte(v.Record + "; tst=" + b64(tok1) + "; tst=" + b64(earlierRenewal) + "\n")
+	report, err := Verify(content, net.options(VerifyOptions{Sidecar: sidecarEarlier, TSARoots: rootPEM}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev := report.Records[0].TimeEvidence
+	if ev.Status != "trusted" || ev.TrustedTime == nil || *ev.TrustedTime != tsDirect || ev.RenewedTime != nil {
+		t.Fatalf("earlier subsecond renewal should be ignored: %+v", ev)
+	}
+	wantWarn := []string{"Timestamp 2 renews timestamp 1 but has an earlier time; ignored"}
+	if !slices.Equal(ev.Warnings, wantWarn) {
+		t.Fatalf("warnings = %q, want %q", ev.Warnings, wantWarn)
+	}
+
+	// Later sub-second renewal (t.700Z after t.500Z) must be accepted cleanly.
+	sidecarLater := []byte(v.Record + "; tst=" + b64(tok1) + "; tst=" + b64(laterRenewal) + "\n")
+	report, err = Verify(content, net.options(VerifyOptions{Sidecar: sidecarLater, TSARoots: rootPEM}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev = report.Records[0].TimeEvidence
+	if ev.Status != "trusted" || ev.RenewedTime == nil || *ev.RenewedTime != tsDirect || len(ev.Warnings) != 0 {
+		t.Fatalf("later subsecond renewal should pass: %+v", ev)
+	}
+}
+
+func TestRSAPSSParametersAndDERMinimality(t *testing.T) {
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := &x509.Certificate{PublicKey: &priv.PublicKey}
+	signed := []byte("signed-attributes-bytes")
+	digest256 := sha256.Sum256(signed)
+
+	sigSalt32, err := rsa.SignPSS(rand.Reader, priv, crypto.SHA256, digest256[:], &rsa.PSSOptions{SaltLength: 32, Hash: crypto.SHA256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sigSalt20, err := rsa.SignPSS(rand.Reader, priv, crypto.SHA256, digest256[:], &rsa.PSSOptions{SaltLength: 20, Hash: crypto.SHA256})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	derOID := func(o asn1.ObjectIdentifier) []byte {
+		b, err := asn1.Marshal(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	derInt := func(n int) []byte {
+		b, err := asn1.Marshal(n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	derTag := func(tag byte, body ...[]byte) []byte {
+		var inner []byte
+		for _, p := range body {
+			inner = append(inner, p...)
+		}
+		return derWrap(tag, inner)
+	}
+	oidPSS := asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 10}
+	oidMGF1Val := asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 1, 8}
+	oidSHA256Val := asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 2, 1}
+	oidSHA1Val := asn1.ObjectIdentifier{1, 3, 14, 3, 2, 26}
+	sha256Alg := derTag(0x30, derOID(oidSHA256Val))
+	sha1Alg := derTag(0x30, derOID(oidSHA1Val))
+	mgf1SHA256 := derTag(0x30, derOID(oidMGF1Val), sha256Alg)
+	mgf1SHA1 := derTag(0x30, derOID(oidMGF1Val), sha1Alg)
+	badMGF := derTag(0x30, derOID(oidSHA256Val), sha256Alg)
+
+	checkPSS := func(name string, sigAlgDER, sig []byte, wantOK bool) {
+		t.Helper()
+		algTLV, err := readOne(sigAlgDER)
+		if err != nil {
+			t.Fatalf("%s: readOne: %v", name, err)
+		}
+		err = verifyCMSSignature(cert, &signerInfo{digest: crypto.SHA256, sigAlg: algTLV, signature: sig}, signed)
+		if wantOK && err != nil {
+			t.Errorf("%s: unexpected error: %v", name, err)
+		}
+		if !wantOK && err == nil {
+			t.Errorf("%s: expected error, got nil", name)
+		}
+	}
+
+	// Valid PSS with explicit saltLength=32 and trailerField=1.
+	valid32 := derTag(0x30, derOID(oidPSS), derTag(0x30,
+		derTag(0xA0, sha256Alg), derTag(0xA1, mgf1SHA256), derTag(0xA2, derInt(32)), derTag(0xA3, derInt(1))))
+	checkPSS("valid salt=32", valid32, sigSalt32, true)
+
+	// Valid PSS with default saltLength=20 (omitted [2]).
+	validDefault20 := derTag(0x30, derOID(oidPSS), derTag(0x30,
+		derTag(0xA0, sha256Alg), derTag(0xA1, mgf1SHA256)))
+	checkPSS("valid default salt=20", validDefault20, sigSalt20, true)
+
+	// Invalid maskGenAlgorithm cases (omitted defaults to MGF1-SHA1, explicit MGF1-SHA1, non-MGF1 OID).
+	checkPSS("omitted maskGenAlgorithm (defaults to MGF1-SHA1)",
+		derTag(0x30, derOID(oidPSS), derTag(0x30, derTag(0xA0, sha256Alg), derTag(0xA2, derInt(32)))), sigSalt32, false)
+	checkPSS("mismatched maskGenAlgorithm MGF1-SHA1",
+		derTag(0x30, derOID(oidPSS), derTag(0x30, derTag(0xA0, sha256Alg), derTag(0xA1, mgf1SHA1), derTag(0xA2, derInt(32)))), sigSalt32, false)
+	checkPSS("non-MGF1 maskGenAlgorithm OID",
+		derTag(0x30, derOID(oidPSS), derTag(0x30, derTag(0xA0, sha256Alg), derTag(0xA1, badMGF), derTag(0xA2, derInt(32)))), sigSalt32, false)
+
+	// Invalid trailerField != 1.
+	checkPSS("trailerField=2",
+		derTag(0x30, derOID(oidPSS), derTag(0x30, derTag(0xA0, sha256Alg), derTag(0xA1, mgf1SHA256), derTag(0xA2, derInt(32)), derTag(0xA3, derInt(2)))), sigSalt32, false)
+
+	// saltLength=0 must be rejected (must never trigger Go's rsa.PSSSaltLengthAuto == 0).
+	checkPSS("saltLength=0",
+		derTag(0x30, derOID(oidPSS), derTag(0x30, derTag(0xA0, sha256Alg), derTag(0xA1, mgf1SHA256), derTag(0xA2, derInt(0)))), sigSalt32, false)
+	checkPSS("saltLength=-1",
+		derTag(0x30, derOID(oidPSS), derTag(0x30, derTag(0xA0, sha256Alg), derTag(0xA1, mgf1SHA256), derTag(0xA2, derInt(-1)))), sigSalt32, false)
+
+	// Non-minimal DER encodings rejected by readTLV.
+	for _, c := range []struct {
+		name string
+		raw  []byte
+	}{
+		{"long-form length < 128", []byte{0x04, 0x81, 0x03, 1, 2, 3}},
+		{"leading zero in multi-byte length", append([]byte{0x04, 0x82, 0x00, 0x80}, make([]byte, 128)...)},
+		{"indefinite length", []byte{0x30, 0x80, 0x00, 0x00}},
+		{"non-minimal high tag < 31", []byte{0x1f, 0x10, 0x00}},
+		{"leading zero in high tag", []byte{0x1f, 0x80, 0x20, 0x00}},
+	} {
+		if _, _, err := readTLV(c.raw); err == nil {
+			t.Errorf("readTLV accepted %s (%x)", c.name, c.raw)
+		}
+	}
+}
+
+func derWrap(tag byte, body []byte) []byte {
+	n := len(body)
+	var hdr []byte
+	switch {
+	case n < 128:
+		hdr = []byte{tag, byte(n)}
+	case n < 256:
+		hdr = []byte{tag, 0x81, byte(n)}
+	default:
+		hdr = []byte{tag, 0x82, byte(n >> 8), byte(n)}
+	}
+	return append(hdr, body...)
 }

@@ -182,11 +182,14 @@ def https_key_url(domain: str, selector: str) -> str:
     return f"https://{domain}/.well-known/sdpp/{selector}.txt"
 
 
-def alternate_host(domain: str) -> str:
-    """`<domain>` without its leading `www.` label when at least two labels remain, otherwise `www.<domain>`."""
-    if domain.startswith("www.") and "." in domain[4:]:
-        return domain[4:]
-    return "www." + domain
+def alternate_host(domain: str) -> str | None:
+    """`<domain>` without its leading `www.` label when at least two labels remain, `None` when `www.` cannot be
+    removed or added within DNS limits, otherwise `www.<domain>`."""
+    if domain.startswith("www."):
+        rest = domain[4:]
+        return rest if "." in rest else None
+    alt = "www." + domain
+    return alt if len(alt) <= 253 else None
 
 
 def _remove_dot_segments(path: str) -> str:
@@ -230,6 +233,8 @@ def redirect_allowed(domain: str, selector: str, status: int, location: str | No
     except FormatError:
         return False
     alternate = alternate_host(domain)
+    if alternate is None:
+        return False
     if "?" in location or "#" in location or "\\" in location:
         return False
     if any(not "!" <= c <= "~" for c in location):
@@ -290,9 +295,10 @@ def fetch_https_key(domain: str, selector: str) -> bytes:
         with httpx.Client(trust_env=False, follow_redirects=False) as client:
             status, location, body = _get(client, domain, selector, deadline)
             if body is None:
-                if not redirect_allowed(domain, selector, status, location):
+                alternate = alternate_host(domain)
+                if alternate is None or not redirect_allowed(domain, selector, status, location):
                     raise DiscoveryError(f"Publisher HTTPS redirect is not allowed (HTTP {status})")
-                status, location, body = _get(client, alternate_host(domain), selector, deadline)
+                status, location, body = _get(client, alternate, selector, deadline)
                 if body is None:
                     raise DiscoveryError("Publisher HTTPS redirected more than once")
             return body

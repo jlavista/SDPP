@@ -512,25 +512,30 @@ def _sign_parser(name: str) -> _Parser:
     return p
 
 
-def _current_lines(payload: bytes | None, content: bytes, where: str) -> list[bytes]:
+def _current_lines(payload: bytes | None, content: bytes, where: str, binding: str = api.DETACHED) -> list[bytes]:
     """The existing records to keep: all of them when each one is current, otherwise none (with a warning)."""
     if payload is None:
         return []
-    lines = api._current_records(payload, hashlib.sha512(content).digest())
+    lines = api._current_records(payload, hashlib.sha512(content).digest(), binding)
     if not lines:
         _warn(f"{where} holds stale or unreadable signatures; replacing them")
     return lines
 
 
 def _embed(data: bytes, filename: str, key: Any, args: argparse.Namespace) -> tuple[bytes, str]:
-    """The signed copy and its format; FormatError says why the file cannot carry the signature."""
+    """The signed copy and its format; UnsupportedContainer/UnsupportedProfile says why the file cannot carry it."""
     found = embedding.extract(data, filename)
     if found is None:
-        raise FormatError("not a format that can carry an embedded signature")
-    lines = _current_lines(found.payload, found.content, f"{filename}'s embedded signature")
+        raise embedding.UnsupportedContainer("not a format that can carry an embedded signature")
+    lines = _current_lines(found.payload, found.content, f"{filename}'s embedded signature", found.format)
     line = core.sign_line(hashlib.sha512(found.content).digest(), key, args.domain, args.selector, _now(),
                           args.source, found.format)
-    return embedding.rewrite(data, filename, found, b"".join(x + b"\n" for x in [*lines, line])), found.format
+    payload = b"".join(x + b"\n" for x in [*lines, line])
+    if len(lines) >= core.MAX_RECORDS:
+        raise embedding.UnsupportedContainer(f"embedded SDPP block already holds {core.MAX_RECORDS} records")
+    if len(payload) > core.MAX_SDPP:
+        raise embedding.UnsupportedContainer(f"the SDPP data would exceed {core.MAX_SDPP} octets")
+    return embedding.rewrite(data, filename, found, payload), found.format
 
 
 def _sign(args: argparse.Namespace) -> int:
@@ -543,26 +548,25 @@ def _sign(args: argparse.Namespace) -> int:
     roots = None if args.no_timestamp else _tsa_roots(args.tsa_ca)
     sidecar_path = Path(f"{path}.sdpp")
     embedded_path = Path(args.out) if args.out else path.with_name(_signed_name(path.name))
-    if args.embed and api.detect_format(data, path.name) is not None:
-        _refuse_existing(embedded_path)
-    elif args.out:
+    if args.out:
         _refuse_existing(args.out)
+    elif args.embed and api.detect_format(data, path.name) is not None:
+        _refuse_existing(embedded_path)
     key = _load_key(args.key, args.passphrase_env)
     warnings: list[str] = []
-    mode, binding, output, target = "detached", None, b"", sidecar_path
+    mode, binding, output = "detached", None, b""
+    target = Path(args.out) if args.out else sidecar_path
     if args.embed:
         try:
             output, binding = _embed(data, path.name, key, args)
             mode, target = "embedded", embedded_path
-        except FormatError as exc:
-            message = f"{path.name} cannot carry an embedded signature ({exc}); writing {sidecar_path} instead"
+        except (embedding.UnsupportedContainer, embedding.UnsupportedProfile) as exc:
+            message = f"{path.name} cannot carry an embedded signature ({exc}); writing {target} instead"
             _note(f"note: {message}")
             warnings.append(message)
-    elif args.out:
-        target = Path(args.out)
     if mode == "detached":
         existing = _read_head(sidecar_path, core.MAX_SDPP + 1) if sidecar_path.is_file() else None
-        lines = _current_lines(existing, data, str(sidecar_path))
+        lines = _current_lines(existing, data, str(sidecar_path), api.DETACHED)
         line = core.sign_line(hashlib.sha512(data).digest(), key, args.domain, args.selector, _now(),
                               args.source)
         output = b"".join(x + b"\n" for x in [*lines, line])

@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.text.Normalizer;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
@@ -47,10 +48,14 @@ final class Core {
     private Core() {
     }
 
+    /** A validated RFC 3161 token retaining full sub-second {@code genTime} precision for renewal comparisons. */
+    record ValidatedTimestamp(TimestampProof proof, Instant genTime) {
+    }
+
     /** Validates one RFC 3161 token whose imprint must be SHA-512 of {@code target}. */
     @FunctionalInterface
     interface Validator {
-        TimestampProof validate(byte[] token, byte[] target);
+        ValidatedTimestamp validate(byte[] token, byte[] target);
     }
 
     static String b64(byte[] data) {
@@ -616,10 +621,10 @@ final class Core {
         }
         byte[] direct = sha512(record.signature());
         byte[][] raws = new byte[n][];
-        TimestampProof[] proofs = new TimestampProof[n];
-        TimestampProof trusted = null;
-        TimestampProof renewed = null;
-        TimestampProof latest = null;
+        ValidatedTimestamp[] proofs = new ValidatedTimestamp[n];
+        ValidatedTimestamp trusted = null;
+        ValidatedTimestamp renewed = null;
+        ValidatedTimestamp latest = null;
         for (int i = 0; i < n; i++) {
             byte[] raw;
             byte[] imprint;
@@ -646,9 +651,9 @@ final class Core {
                     continue;
                 }
             }
-            TimestampProof proof;
+            ValidatedTimestamp validated;
             try {
-                proof = validate.validate(raw, target);
+                validated = validate.validate(raw, target);
             } catch (SdppEvidenceException e) {
                 if (Timestamps.UNSUPPORTED_TOKEN_ALGORITHM.equals(e.getMessage())) {
                     warnings.add("Timestamp " + (i + 1) + " ignored: " + Timestamps.UNSUPPORTED_TOKEN_ALGORITHM);
@@ -657,26 +662,26 @@ final class Core {
             } catch (SdppFormatException | IllegalArgumentException e) {
                 continue;
             }
-            if (renewal && proof.time() < proofs[i - 1].time()) {
+            if (renewal && validated.genTime().isBefore(proofs[i - 1].genTime())) {
                 warnings.add("Timestamp " + (i + 1) + " renews timestamp " + i + " but has an earlier time; ignored");
                 continue;
             }
-            proofs[i] = proof;
+            proofs[i] = validated;
             if (renewal) {
-                if (renewed == null || proof.time() > renewed.time()) {
-                    renewed = proof;
+                if (renewed == null || validated.genTime().isAfter(renewed.genTime())) {
+                    renewed = validated;
                 }
-            } else if (trusted == null || proof.time() < trusted.time()) {
-                trusted = proof;
+            } else if (trusted == null || validated.genTime().isBefore(trusted.genTime())) {
+                trusted = validated;
             }
-            if (latest == null || proof.time() >= latest.time()) {
-                latest = proof;
+            if (latest == null || !validated.genTime().isBefore(latest.genTime())) {
+                latest = validated;
             }
         }
         return new TimeEvidence(trusted != null ? "trusted" : "untrusted", n,
-                trusted == null ? null : trusted.time(), trusted == null ? null : trusted.authority(),
-                renewed == null ? null : renewed.time(), renewed == null ? null : renewed.authority(),
-                latest == null ? null : latest.notAfter(), warnings);
+                trusted == null ? null : trusted.proof().time(), trusted == null ? null : trusted.proof().authority(),
+                renewed == null ? null : renewed.proof().time(), renewed == null ? null : renewed.proof().authority(),
+                latest == null ? null : latest.proof().notAfter(), warnings);
     }
 
     // ---- verification ----

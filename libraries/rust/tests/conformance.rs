@@ -498,7 +498,15 @@ fn timestamp_example() {
     assert_evidence(&evidence, &ts["expected_time_evidence"], "record_with_tokens");
     let evidence = time_evidence(&content, s(&ts, "record_with_backdated_renewal"), &root, dns_txt);
     assert_evidence(&evidence, &ts["expected_backdated_time_evidence"], "record_with_backdated_renewal");
-    assert!(!evidence.warnings.is_empty());
+    assert_eq!(
+        evidence.warnings,
+        ts["expected_backdated_time_evidence"]["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| w.as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    );
     // Without the test root the same tokens establish no trusted time.
     let evidence = time_evidence(&content, s(&ts, "record_with_tokens"), &TsaTrust::Public, dns_txt);
     assert_eq!((evidence.status, evidence.trusted_time), (TimeStatus::Untrusted, None));

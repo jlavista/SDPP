@@ -686,3 +686,208 @@ fn invalid_options_are_errors() {
     }
     assert!(fetch_timestamp("ftp://timestamp.example", b"", None).is_err());
 }
+
+fn minimal_pdf() -> Vec<u8> {
+    let mut out = b"%PDF-1.7\n".to_vec();
+    let off1 = out.len();
+    out.extend_from_slice(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+    let off2 = out.len();
+    out.extend_from_slice(b"2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n");
+    let xref_off = out.len();
+    out.extend_from_slice(
+        format!("xref\n0 3\n0000000000 65535 f \n{off1:010} 00000 n \n{off2:010} 00000 n \n").as_bytes(),
+    );
+    out.extend_from_slice(b"trailer\n<< /Size 3 /Root 1 0 R >>\n");
+    out.extend_from_slice(format!("startxref\n{xref_off}\n%%EOF\n").as_bytes());
+    out
+}
+
+#[test]
+fn https_key_file_rejects_bare_cr() {
+    let k = key("mldsa65", 21);
+    let txt = dns_txt_record(&public_key(&k)).unwrap();
+    let sidecar = sign_detached(CONTENT, "example.org", "key1", &k, &at(T)).unwrap();
+
+    // LF and CRLF are accepted per draft ABNF `key-record [ [ CR ] LF ]`.
+    for good_body in [txt.as_bytes().to_vec(), format!("{txt}\n").into_bytes(), format!("{txt}\r\n").into_bytes()] {
+        let rep = verify_sidecar(CONTENT, &sidecar, dns(DnsState::Insecure, &[&txt]), https(Some(good_body)));
+        assert_eq!(statuses(&rep), [Status::VerifiedDnsHttps], "{rep:?}");
+    }
+    // Bare CR is rejected.
+    let bad_body = format!("{txt}\r").into_bytes();
+    let rep = verify_sidecar(CONTENT, &sidecar, dns(DnsState::Insecure, &[&txt]), https(Some(bad_body)));
+    assert_eq!(statuses(&rep), [Status::UnableToVerify], "{rep:?}");
+}
+
+#[test]
+fn pdf_duplicate_sdpp_begin_is_invalid_and_sign_file_propagates_embed_error() {
+    let k = key("mldsa65", 22);
+    let txt = dns_txt_record(&public_key(&k)).unwrap();
+    let signed_pdf = sign_embedded(&minimal_pdf(), "example.org", "key1", &k, &at(T)).unwrap();
+    let opts = VerifyOptions { lookup_txt: dns(DnsState::Secure, &[&txt]), ..Default::default() };
+    assert!(is_verified(&verify(&signed_pdf, &opts).unwrap()));
+
+    // Insert a second %SDPP-BEGIN ... %SDPP-END block right before the trailing one (before startxref),
+    // so pdf_split strips the trailing block and still finds %SDPP-BEGIN\n in the remaining body.
+    let startxref_pos = signed_pdf.windows(9).rposition(|w| w == b"startxref").unwrap();
+    let begin_pos = signed_pdf[..startxref_pos].windows(12).rposition(|w| w == b"%SDPP-BEGIN\n").unwrap();
+    let block = signed_pdf[begin_pos..startxref_pos].to_vec();
+    let mut dup_pdf = Vec::with_capacity(signed_pdf.len() + block.len());
+    dup_pdf.extend_from_slice(&signed_pdf[..begin_pos]);
+    dup_pdf.extend_from_slice(&block);
+    dup_pdf.extend_from_slice(&signed_pdf[begin_pos..]);
+
+    let rep = verify(&dup_pdf, &opts).unwrap();
+    assert_eq!(statuses(&rep), [Status::Invalid], "duplicate %SDPP-BEGIN must produce Invalid, not UnableToVerify: {rep:?}");
+    assert!(matches!(sign_embedded(&dup_pdf, "example.org", "key1", &k, &at(T)), Err(Error::Embed(_))));
+    assert!(
+        matches!(sign_file(&dup_pdf, "example.org", "key1", &k, &at(T)), Err(Error::Embed(_))),
+        "sign_file must propagate EmbedError instead of silently falling back to detached"
+    );
+
+    // Malformed embedded PNG block (duplicate SDPP chunk) also propagates Error::Embed from sign_file.
+    let mut bad_png = sign_embedded(&png(), "example.org", "key1", &k, &at(T)).unwrap();
+    let iend_pos = bad_png.len() - 12;
+    let body = b"SDPP\0v=SDPP1\n";
+    let crc = crc32fast::hash(&[&b"tEXt"[..], body].concat());
+    let extra_chunk = [&(body.len() as u32).to_be_bytes()[..], b"tEXt", body, &crc.to_be_bytes()].concat();
+    bad_png.splice(iend_pos..iend_pos, extra_chunk);
+    assert!(matches!(sign_file(&bad_png, "example.org", "key1", &k, &at(T)), Err(Error::Embed(_))));
+
+    // Unsupported PDF profile (duplicate dictionary key) still falls back cleanly to detached in sign_file.
+    let mut dup_dict_pdf = b"%PDF-1.7\n".to_vec();
+    let off1 = dup_dict_pdf.len();
+    dup_dict_pdf.extend_from_slice(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R /Pages 2 0 R >>\nendobj\n");
+    let off2 = dup_dict_pdf.len();
+    dup_dict_pdf.extend_from_slice(b"2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n");
+    let xref_off = dup_dict_pdf.len();
+    dup_dict_pdf.extend_from_slice(
+        format!("xref\n0 3\n0000000000 65535 f \n{off1:010} 00000 n \n{off2:010} 00000 n \n").as_bytes(),
+    );
+    dup_dict_pdf.extend_from_slice(format!("trailer\n<< /Size 3 /Root 1 0 R >>\nstartxref\n{xref_off}\n%%EOF\n").as_bytes());
+    assert!(matches!(sign_embedded(&dup_dict_pdf, "example.org", "key1", &k, &at(T)), Err(Error::UnsupportedContainer(_))));
+    assert_eq!(sign_file(&dup_dict_pdf, "example.org", "key1", &k, &at(T)).unwrap().mode, SignMode::Detached);
+}
+
+#[test]
+fn sign_folder_skips_symlinks_and_junctions() {
+    let root = scratch("sdpp-api-folder-symlinks");
+    let outside = scratch("sdpp-api-folder-symlinks-outside");
+    let outside_file = outside.join("secret.txt");
+    let outside_sidecar_target = outside.join("do-not-touch.txt");
+    std::fs::write(&outside_file, b"outside secret").unwrap();
+    std::fs::write(&outside_sidecar_target, b"original sentinel").unwrap();
+
+    let inside_dir_link = root.join("linked-dir");
+    let regular_file = root.join("real.txt");
+    std::fs::write(&regular_file, CONTENT).unwrap();
+
+    // Create a directory link (symlink on Unix, NTFS junction on Windows — works without admin).
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, &inside_dir_link).unwrap();
+    #[cfg(windows)]
+    {
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&inside_dir_link)
+            .arg(&outside)
+            .status()
+            .unwrap();
+        assert!(status.success(), "mklink /J failed");
+    }
+
+    // Create file & sidecar symlinks when OS privileges permit (always on Unix; best-effort on Windows).
+    let file_link = root.join("linked.txt");
+    let sidecar_target_file = root.join("has-symlink-sidecar.txt");
+    std::fs::write(&sidecar_target_file, CONTENT).unwrap();
+    let symlink_sidecar = root.join("has-symlink-sidecar.txt.sdpp");
+    #[cfg(unix)]
+    let file_symlinks_created = {
+        std::os::unix::fs::symlink(&outside_file, &file_link).unwrap();
+        std::os::unix::fs::symlink(&outside_sidecar_target, &symlink_sidecar).unwrap();
+        true
+    };
+    #[cfg(windows)]
+    let file_symlinks_created = {
+        let a = std::os::windows::fs::symlink_file(&outside_file, &file_link).is_ok();
+        let b = std::os::windows::fs::symlink_file(&outside_sidecar_target, &symlink_sidecar).is_ok();
+        a && b
+    };
+
+    let (written, _warnings) = sign_folder_warnings(&root, "example.org", "key1", true);
+    assert!(written.contains(&root.join("real.txt.sdpp")), "{written:?}");
+    assert!(!outside.join("secret.txt.sdpp").exists(), "must never traverse into linked directory");
+    assert!(!root.join("linked.txt.sdpp").exists(), "must never sign symlinked file");
+    if file_symlinks_created {
+        assert!(!written.contains(&symlink_sidecar), "must never write through symlinked sidecar");
+        assert_eq!(std::fs::read(&outside_sidecar_target).unwrap(), b"original sentinel");
+    }
+
+    // Clean up junction safely before remove_dir_all.
+    let _ = std::fs::remove_dir(&inside_dir_link);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&outside);
+}
+
+#[test]
+fn sign_folder_does_not_skip_forged_or_other_key_same_selector_record() {
+    let root = scratch("sdpp-api-folder-forged");
+    let real_key = vector_key();
+    let attacker_key = key("mldsa87", 99);
+
+    // Case 1: Sidecar with same (domain, selector, pub_key) but forged (corrupted) ML-DSA signature.
+    let f1 = root.join("forged-sig.txt");
+    let f1_sidecar = root.join("forged-sig.txt.sdpp");
+    std::fs::write(&f1, CONTENT).unwrap();
+    let legit = first_line(&sign_detached(CONTENT, "example.org", "key1", &real_key, &at(T)).unwrap());
+    let (prefix, sig) = legit.split_once("; b=").unwrap();
+    let mut bad_sig = sig.as_bytes().to_vec();
+    bad_sig[0] = if bad_sig[0] == b'A' { b'B' } else { b'A' };
+    let forged_line = format!("{prefix}; b={}\n", std::str::from_utf8(&bad_sig).unwrap());
+    std::fs::write(&f1_sidecar, &forged_line).unwrap();
+
+    // Case 2: Sidecar validly signed by a DIFFERENT key claiming the same (domain, selector).
+    let f2 = root.join("other-key.txt");
+    let f2_sidecar = root.join("other-key.txt.sdpp");
+    std::fs::write(&f2, CONTENT).unwrap();
+    let other_key_sidecar = sign_detached(CONTENT, "example.org", "key1", &attacker_key, &at(T)).unwrap();
+    std::fs::write(&f2_sidecar, &other_key_sidecar).unwrap();
+
+    // Case 3: Embedded PNG validly signed by a DIFFERENT key claiming the same (domain, selector).
+    let f3 = root.join("other-key.png");
+    let other_key_png = sign_embedded(&png(), "example.org", "key1", &attacker_key, &at(T)).unwrap();
+    std::fs::write(&f3, &other_key_png).unwrap();
+
+    let (written, _) = sign_folder_warnings(&root, "example.org", "key1", true);
+    assert!(written.contains(&f1_sidecar), "forged signature must be replaced, not skipped: {written:?}");
+    assert!(written.contains(&f2_sidecar), "different-key same-selector sidecar must not be skipped: {written:?}");
+    assert!(written.contains(&f3), "different-key same-selector embedded PNG must not be skipped: {written:?}");
+
+    let real_txt = dns_txt_record(&public_key(&real_key)).unwrap();
+
+    // Forged record in f1_sidecar was dropped (stale) and replaced with valid record under real_key.
+    let s1 = std::fs::read(&f1_sidecar).unwrap();
+    let r1 = verify_offline(CONTENT, Some(s1.as_slice()), None).unwrap();
+    assert_eq!(r1.len(), 1);
+    assert!(r1[0].valid);
+    let rep1 = verify_sidecar(CONTENT, &s1, dns(DnsState::Secure, &[&real_txt]), no_https());
+    assert_eq!(statuses(&rep1), [Status::VerifiedDnssec]);
+
+    // f2_sidecar preserved the valid other-key record and appended real_key's valid record.
+    let s2 = std::fs::read(&f2_sidecar).unwrap();
+    let r2 = verify_offline(CONTENT, Some(s2.as_slice()), None).unwrap();
+    assert_eq!(r2.len(), 2);
+    assert!(r2.iter().all(|r| r.valid));
+    let rep2 = verify_sidecar(CONTENT, &s2, dns(DnsState::Secure, &[&real_txt]), no_https());
+    assert_eq!(statuses(&rep2), [Status::UnableToVerify, Status::VerifiedDnssec]);
+
+    // f3 embedded PNG preserved the valid other-key record and appended real_key's valid record.
+    let b3 = std::fs::read(&f3).unwrap();
+    let r3 = verify_offline(&b3, None, None).unwrap();
+    assert_eq!(r3.len(), 2);
+    assert!(r3.iter().all(|r| r.valid));
+    let rep3 = verify(&b3, &VerifyOptions { lookup_txt: dns(DnsState::Secure, &[&real_txt]), ..Default::default() }).unwrap();
+    assert_eq!(statuses(&rep3), [Status::UnableToVerify, Status::VerifiedDnssec]);
+
+    std::fs::remove_dir_all(&root).unwrap();
+}

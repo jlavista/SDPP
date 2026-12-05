@@ -61,7 +61,7 @@
           <p>For a file larger than the browser&rsquo;s 32 MiB limit, or if you prefer a terminal, <a href="./cli.html#install">install the <code>sdpp</code> command-line tool</a>. You do not need to generate a key. From the directory containing the file, run:</p>
           <pre><code>sdpp verify press-release.pdf --sidecar press-release.pdf.sdpp
 sdpp verify photo-signed.png</code></pre>
-          <p>Add <code>--tsa-ca public-tsa-roots.pem</code> (<a href="./downloads/public-tsa-roots.pem" download>download</a>) to check inline timestamp evidence locally against the same public roots the browser uses. The JSON separates <code>timestamp</code> (publisher claim) from <code>time_evidence</code>. Like the browser, it needs a network connection to check the domain&rsquo;s current key, not to check the timestamp. See the <a href="./cli.html#verify">command-line reference</a> for every option and exit code.</p>
+          <p>Built-in public timestamp roots are checked automatically (use <code>--tsa-ca</code> to substitute a custom PEM, or <code>--no-tsa</code> to skip timestamp checking; <a href="./downloads/public-tsa-roots.pem" download>download the public roots PEM</a>). The JSON separates <code>time</code> (publisher claim) from <code>time_evidence</code>. Like the browser, it needs a network connection to check the domain&rsquo;s current key, not to check the timestamp. See the <a href="./cli.html#verify">command-line reference</a> for every option and exit code.</p>
         </section>
       </article>
     </div>

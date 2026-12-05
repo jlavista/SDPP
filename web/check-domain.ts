@@ -36,21 +36,30 @@ function lineDetails(summary: string, lines: [string, string][]) {
 }
 
 /** Checks the body of the optional `.pub` file against the key record's `ph`. */
-function checkPublicKeyFile(body: Uint8Array, key: KeyRecord): Finding {
+export function checkPublicKeyFile(body: Uint8Array, key: KeyRecord): Finding {
   let text = octets(body);
   if (text.endsWith('\n')) text = text.slice(0, -1);
   let publicKey: Uint8Array;
   try {
     publicKey = from64(text);
   } catch {
-    return { kind: 'invalid', summary: 'The .pub file must contain only the canonical padded Base64 public key, optionally followed by one LF.' };
+    return {
+      kind: 'warn',
+      summary: 'Optional .pub key file must contain only the canonical padded Base64 public key, optionally followed by one LF. Verifiers never use .pub.',
+    };
   }
   const spec = algorithmSpec(key.algorithm);
   if (spec && publicKey.length !== spec.publicKeyLength) {
-    return { kind: 'invalid', summary: `The .pub key has ${publicKey.length} octets; ${spec.label} public keys have ${spec.publicKeyLength}.` };
+    return {
+      kind: 'warn',
+      summary: `Optional .pub key file has ${publicKey.length} octets; ${spec.label} public keys have ${spec.publicKeyLength}. Verifiers never use .pub.`,
+    };
   }
   if (fingerprint(publicKey) !== key.fingerprint) {
-    return { kind: 'invalid', summary: 'The SHA-512 of the .pub key does not equal ph in the DNS record: it is a different key.' };
+    return {
+      kind: 'warn',
+      summary: 'Optional .pub key file does not match ph in the DNS record (its SHA-512 differs): it is a different key. Verifiers never use .pub.',
+    };
   }
   return { kind: 'verified', summary: `Present; its SHA-512 equals ph (${spec?.label ?? key.algorithm} public key).` };
 }
@@ -96,12 +105,12 @@ function httpsFinding(dns: ClassifiedDns, https: HttpsCheck | undefined): Findin
   };
 }
 
-function pubFinding(dns: ClassifiedDns, pub: HttpsCheck | undefined): Finding {
+export function pubFinding(dns: ClassifiedDns, pub: HttpsCheck | undefined): Finding {
   if (!dns.key || dns.key.revoked || !pub) return { kind: 'other', summary: 'Not checked: there is no active key record.' };
   if (!pub.ok || !pub.body) {
     return {
       kind: 'warn',
-      summary: `Not available (optional): ${pub.reason} Verifiers do not need it; publishing the Base64 public key here helps tools that audit your setup.`,
+      summary: `Optional .pub key file not available: ${pub.reason} Verifiers never use .pub; publishing the Base64 public key here only helps tools that audit your setup.`,
     };
   }
   const finding = checkPublicKeyFile(pub.body, dns.key);
@@ -111,7 +120,7 @@ function pubFinding(dns: ClassifiedDns, pub: HttpsCheck | undefined): Finding {
   return finding;
 }
 
-function verdict(dns: ClassifiedDns, https: HttpsCheck | undefined, pub: Finding, domain: string, selector: string, ownerName: string): Verdict {
+export function verdict(dns: ClassifiedDns, https: HttpsCheck | undefined, pub: Finding, domain: string, selector: string, ownerName: string): Verdict {
   const { diag, key, dnsError } = dns;
   const httpsUrl = httpsKeyUrl(domain, selector);
   const notReady = (summary: string): Verdict => ({ badge: 'Not ready', kind: 'invalid', summary });
@@ -133,12 +142,14 @@ function verdict(dns: ClassifiedDns, https: HttpsCheck | undefined, pub: Finding
     };
   }
   if (!algorithmSpec(key.algorithm)) return notReady(`The key record names an unregistered algorithm (a=${key.algorithm}).`);
-  if (pub.kind === 'invalid') return notReady(`The optional .pub file is present but wrong: ${pub.summary}`);
+  const pubWarning = pub.kind === 'warn' && !pub.summary.startsWith('Optional .pub key file not available:') && !pub.summary.startsWith('Present;')
+    ? ` Warning: ${pub.summary}`
+    : '';
   if (diag.state === 'secure') {
-    return { badge: 'Ready (DNSSEC)', kind: 'verified', summary: `${domain} (selector "${selector}") is ready: files signed with this ${algorithmLabel(key.algorithm)} key verify as Verified (DNSSEC). No HTTPS file is required.` };
+    return { badge: 'Ready (DNSSEC)', kind: 'verified', summary: `${domain} (selector "${selector}") is ready: files signed with this ${algorithmLabel(key.algorithm)} key verify as Verified (DNSSEC). No HTTPS file is required.${pubWarning}` };
   }
   if (httpsMatches) {
-    return { badge: 'Ready (DNS + HTTPS)', kind: 'verified', summary: `${domain} (selector "${selector}") is ready: files signed with this ${algorithmLabel(key.algorithm)} key verify as Verified (DNS + HTTPS). The HTTPS line matches the DNS record byte for byte.` };
+    return { badge: 'Ready (DNS + HTTPS)', kind: 'verified', summary: `${domain} (selector "${selector}") is ready: files signed with this ${algorithmLabel(key.algorithm)} key verify as Verified (DNS + HTTPS). The HTTPS line matches the DNS record byte for byte.${pubWarning}` };
   }
   return notReady(`${domain} has no DNSSEC, so the same line must also be served at ${httpsUrl}. ${https?.ok ? 'The served line differs from the DNS record.' : https?.reason ?? ''}`.trim());
 }
@@ -227,4 +238,4 @@ export function wireDomainChecker() {
   });
 }
 
-wireDomainChecker();
+if (typeof document !== 'undefined' && document.getElementById('domain-form')) wireDomainChecker();

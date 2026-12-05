@@ -10,6 +10,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
@@ -261,7 +262,7 @@ public final class Sdpp {
                 byte[] signed = Embed.signEmbedded(data, key, domain, selector, when, options.source(),
                         options.filename(), options.deterministic());
                 return new SignResult("embedded", detectFormat(data, options.filename()), signed, null);
-            } catch (SdppFormatException e) {
+            } catch (SdppContainerException | SdppProfileException e) {
                 // fall back to a detached sidecar
             }
         }
@@ -759,7 +760,7 @@ public final class Sdpp {
      * yet ({@link SdppEvidenceException}: unsupported token algorithm).
      */
     public static TimestampProof verifyTimestamp(byte[] token, byte[] target, List<X509Certificate> tsaRoots) {
-        return Timestamps.validator(roots(tsaRoots)).validate(token, target);
+        return Timestamps.validator(roots(tsaRoots)).validate(token, target).proof();
     }
 
     /** Like {@link #verifyTimestamp(byte[], byte[], List)} with PEM text or the string {@code public}. */
@@ -814,6 +815,9 @@ public final class Sdpp {
         private FolderSigner() {
         }
 
+        private record ParsedLine(byte[] line, Record record) {
+        }
+
         static List<Path> sign(Path folder, SigningKey key, String domain, String selector, boolean embed, long now,
                                boolean deterministic, Consumer<String> warn) throws IOException {
             if (!Files.isDirectory(folder)) {
@@ -823,16 +827,29 @@ public final class Sdpp {
             if (key == null) {
                 throw new IllegalArgumentException("Expected an ML-DSA private key");
             }
+            byte[] myPub = key.publicKey();
             Consumer<String> sink = warn != null ? warn : message -> System.err.println("warning: " + message);
-            byte[] mine = ascii("; d=" + domain + "; s=" + selector + "; ");
+            List<Path> targets = files(folder);
+            for (Path path : targets) {
+                Path sidecar = path.resolveSibling(path.getFileName().toString() + ".sdpp");
+                if (Files.isSymbolicLink(sidecar)) {
+                    throw new IllegalArgumentException("Refusing to follow symlinked sidecar " + sidecar);
+                }
+            }
             List<Path> written = new ArrayList<>();
-            for (Path path : files(folder)) {
+            for (Path path : targets) {
+                if (Files.isSymbolicLink(path)) {
+                    continue;
+                }
                 String name = path.getFileName().toString();
                 byte[] data = Files.readAllBytes(path);
                 Path sidecar = path.resolveSibling(name + ".sdpp");
+                if (Files.isSymbolicLink(sidecar)) {
+                    throw new IllegalArgumentException("Refusing to follow symlinked sidecar " + sidecar);
+                }
                 byte[] existing = readOptional(sidecar);
                 byte[] whole = Core.sha512(data);
-                List<byte[]> detached = currentRecords(existing, whole);
+                List<ParsedLine> detached = currentRecords(existing, whole, "detached");
                 String fallback = null; // why a file that could carry an embedded signature gets a sidecar instead
                 Embed.Found found;
                 try {
@@ -842,11 +859,13 @@ public final class Sdpp {
                     fallback = e.getMessage();
                 }
                 byte[] digest = found == null ? null : Core.sha512(found.content());
-                List<byte[]> embedded = found == null ? List.of() : currentRecords(found.payload(), digest);
-                if (holds(embedded, mine)) {
+                List<ParsedLine> embedded = found == null ? List.of()
+                        : currentRecords(found.payload(), digest, found.binding());
+                if (holdsMine(embedded, domain, selector, myPub)) {
                     continue;
                 }
-                if (embed && found != null && detached.stream().anyMatch(l -> !Bytes.contains(l, mine))) {
+                if (embed && found != null
+                        && detached.stream().anyMatch(p -> !isMine(p.record(), domain, selector, myPub))) {
                     found = null;
                     fallback = sidecar.getFileName() + " holds other signers' signatures, which embedding would "
                             + "invalidate by changing the file";
@@ -861,15 +880,18 @@ public final class Sdpp {
                         fallback = e.getMessage();
                     }
                     if (signed != null) {
+                        if (Files.isSymbolicLink(path)) {
+                            continue;
+                        }
                         Files.write(path, signed);
-                        if (existing != null) {
+                        if (existing != null && !Files.isSymbolicLink(sidecar)) {
                             Files.deleteIfExists(sidecar);
                         }
                         written.add(path);
                         continue;
                     }
                 }
-                if (holds(detached, mine)) {
+                if (holdsMine(detached, domain, selector, myPub)) {
                     continue;
                 }
                 if (embed && fallback != null) {
@@ -882,26 +904,34 @@ public final class Sdpp {
                 } catch (SdppFormatException e) {
                     throw new SdppFormatException(sidecar + ": " + e.getMessage(), e);
                 }
+                if (Files.isSymbolicLink(sidecar)) {
+                    throw new IllegalArgumentException("Refusing to follow symlinked sidecar " + sidecar);
+                }
                 Files.write(sidecar, out);
                 written.add(sidecar);
             }
             return written;
         }
 
-        /** The regular files to sign, in path order: no dot-names (files or folders) and no {@code .sdpp} files. */
+        /** The regular files to sign, in path order: no dot-names, no {@code .sdpp} files, and no symlinks. */
         private static List<Path> files(Path folder) throws IOException {
             List<Path> found = new ArrayList<>();
             Files.walkFileTree(folder, new SimpleFileVisitor<>() {
                 @Override
                 public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
-                    return !dir.equals(folder) && dir.getFileName().toString().startsWith(".")
-                            ? FileVisitResult.SKIP_SUBTREE : FileVisitResult.CONTINUE;
+                    if (!dir.equals(folder) && (attrs.isSymbolicLink() || attrs.isOther()
+                            || Files.isSymbolicLink(dir) || dir.getFileName().toString().startsWith("."))) {
+                        return FileVisitResult.SKIP_SUBTREE;
+                    }
+                    return FileVisitResult.CONTINUE;
                 }
 
                 @Override
                 public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
                     String name = file.getFileName().toString();
-                    if (!name.startsWith(".") && !name.endsWith(".sdpp") && Files.isRegularFile(file)) {
+                    if (!name.startsWith(".") && !name.endsWith(".sdpp") && !attrs.isSymbolicLink()
+                            && attrs.isRegularFile() && !Files.isSymbolicLink(file)
+                            && Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
                         found.add(file);
                     }
                     return FileVisitResult.CONTINUE;
@@ -913,38 +943,51 @@ public final class Sdpp {
 
         /** The first {@code MAX_DATA + 1} octets of a sidecar (enough to detect an oversized one), or null. */
         private static byte[] readOptional(Path path) throws IOException {
-            try (InputStream in = Files.newInputStream(path)) {
+            if (Files.isSymbolicLink(path)) {
+                throw new IllegalArgumentException("Refusing to follow symlinked sidecar " + path);
+            }
+            try (InputStream in = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
                 return in.readNBytes(Core.MAX_DATA + 1);
             } catch (NoSuchFileException e) {
                 return null;
             }
         }
 
-        private static boolean holds(List<byte[]> lines, byte[] mine) {
-            return lines.stream().anyMatch(l -> Bytes.contains(l, mine));
+        private static boolean isMine(Record r, String domain, String selector, byte[] pub) {
+            return r.domain().equals(domain) && r.selector().equals(selector) && Arrays.equals(r.publicKey(), pub);
         }
 
-        private static byte[] lines(List<byte[]> lines, byte[] line) {
+        private static boolean holdsMine(List<ParsedLine> parsed, String domain, String selector, byte[] pub) {
+            return parsed.stream().anyMatch(p -> isMine(p.record(), domain, selector, pub));
+        }
+
+        private static byte[] lines(List<ParsedLine> parsed, byte[] line) {
             Bytes.Builder out = new Bytes.Builder();
-            for (byte[] l : lines) {
-                out.add(l).add('\n');
+            for (ParsedLine p : parsed) {
+                out.add(p.line()).add('\n');
             }
             return out.add(line).add('\n').toByteArray();
         }
 
-        /** The payload's lines when every record parses and covers {@code digest}; otherwise none (stale). */
-        static List<byte[]> currentRecords(byte[] payload, byte[] digest) {
+        /**
+         * The payload's parsed records when every record parses, covers {@code digest}, and verifies cryptographically
+         * under its enclosed public key for {@code binding}; otherwise none (stale).
+         */
+        static List<ParsedLine> currentRecords(byte[] payload, byte[] digest, String binding) {
             if (payload == null) {
                 return List.of();
             }
             try {
                 List<byte[]> lines = Core.splitSidecar(payload);
+                List<ParsedLine> out = new ArrayList<>(lines.size());
                 for (byte[] line : lines) {
-                    if (!Arrays.equals(Core.parse(new String(line, StandardCharsets.US_ASCII)).digest(), digest)) {
+                    Record r = Core.parse(new String(line, StandardCharsets.US_ASCII));
+                    if (!Arrays.equals(r.digest(), digest) || !Core.signatureValid(r, binding)) {
                         return List.of();
                     }
+                    out.add(new ParsedLine(line, r));
                 }
-                return lines;
+                return out;
             } catch (SdppFormatException | SdppUnsupportedException e) {
                 return List.of();
             }

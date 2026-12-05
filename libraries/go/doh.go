@@ -40,7 +40,7 @@ func responseBytes(res *http.Response, mediaType string, limit int, deadline tim
 	}
 	enc := "identity"
 	if v, ok := res.Header["Content-Encoding"]; ok && len(v) > 0 {
-		enc = v[0]
+		enc = strings.ToLower(strings.TrimSpace(strings.Join(v, ",")))
 	}
 	if res.StatusCode != 200 || strings.ToLower(strings.TrimSpace(ct)) != mediaType || enc != "identity" {
 		return nil, discoveryErr(fmt.Sprintf("Unexpected response (HTTP %d; expected %s)", res.StatusCode, mediaType))

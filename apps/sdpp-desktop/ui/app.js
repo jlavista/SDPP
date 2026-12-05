@@ -414,7 +414,8 @@ function timestampFact(rec) {
     case 'trusted':
       return fact('Timestamp', h('span', { class: 'badge good', text: 'Trusted' }), rec.trustedTime,
         h('small', { text: `by ${authorityName(rec.authority)}`, title: rec.authority }),
-        rec.renewedTime ? h('small', { text: `renewed ${rec.renewedTime} by ${authorityName(rec.renewedAuthority)}`, title: rec.renewedAuthority }) : null);
+        rec.renewedTime ? h('small', { text: `renewed ${rec.renewedTime} by ${authorityName(rec.renewedAuthority)}`, title: rec.renewedAuthority }) : null,
+        rec.renewBefore ? h('small', { text: `renew before ${rec.renewBefore}` }) : null);
     case 'untrusted':
       return fact('Timestamp', h('span', { class: 'badge warn', text: 'Not trusted' }),
         h('small', { text: 'A timestamp is attached, but it does not validate against the trusted timestamp authorities.' }));
@@ -814,7 +815,7 @@ function renderCheck(r) {
     facts(
       fact('DNS record', levelBadge(r.dns.level), h('code', { text: r.dns.name }), h('small', { text: r.dns.summary })),
       fileFact('HTTPS line', r.https),
-      fileFact('Public key', r.pub),
+      fileFact('Public key (optional)', r.pub),
     ),
     h('details', { class: 'details' }, h('summary', { text: 'Details' }),
       h('dl', {}, [['Selector', r.selector], ['Resolver', r.resolver], ['Algorithm', r.dns.algorithm || '—'], ['DNSSEC', r.dns.state || '—']]

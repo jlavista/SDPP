@@ -108,14 +108,22 @@ test('the domain checker reports DNSSEC, DNS + HTTPS, revocation and each specif
 
   await run('secure', 'missing', 'Ready (DNSSEC)', 'DNSSEC authenticated (AD=1).',
     'One well-formed key record for ML-DSA-87 (post-quantum).', 'Not required: DNSSEC already authenticates the key record.',
-    'Not available (optional): Server returned HTTP 404 (expected HTTP 200).', 'How to revoke this selector later');
+    'Optional .pub key file not available: Server returned HTTP 404 (expected HTTP 200).', 'Verifiers never use .pub',
+    'How to revoke this selector later');
+  await expect(result).not.toContainText('Verifiers cannot confirm');
   await expect(page.getByLabel('Signing domain')).toHaveValue('example.org');
   expect(requests).toEqual(['TXT key1._sdpp.example.org', 'pub']);
   await run('secure', 'ok', 'Ready (DNSSEC)', 'Present; its SHA-512 equals ph (ML-DSA-87 public key).');
-  await run('secure', 'wrong', 'Not ready',
-    'The optional .pub file is present but wrong: The SHA-512 of the .pub key does not equal ph in the DNS record');
-  await run('secure', 'short', 'Not ready', 'The .pub key has 1952 octets; ML-DSA-87 public keys have 2592.');
+  await run('secure', 'wrong', 'Ready (DNSSEC)',
+    'Optional .pub key file does not match ph in the DNS record (its SHA-512 differs): it is a different key. Verifiers never use .pub.');
+  await expect(result).not.toContainText('Verifiers cannot confirm');
+  await run('secure', 'short', 'Ready (DNSSEC)',
+    'Optional .pub key file has 1952 octets; ML-DSA-87 public keys have 2592. Verifiers never use .pub.');
+  await expect(result).not.toContainText('Verifiers cannot confirm');
   expect(requests).toEqual(['TXT key1._sdpp.example.org', 'pub']);
+  await run('unsigned', 'wrong', 'Ready (DNS + HTTPS)',
+    'Optional .pub key file does not match ph in the DNS record (its SHA-512 differs): it is a different key. Verifiers never use .pub.');
+  await expect(result).not.toContainText('Verifiers cannot confirm');
 
   await run('unsigned', 'ok', 'Ready (DNS + HTTPS)', 'Confirmed unsigned delegation (no DNSSEC).',
     'HTTP 200, text/plain, CORS-readable. The line is byte-identical to the DNS key record.',

@@ -145,7 +145,7 @@
         <div class="checks">
           <label class="check-row"><input type="checkbox" id="sign-embed" checked><span><strong>Put the signature inside the file</strong> when the format supports it (otherwise a <code>.sdpp</code> file is created)</span></label>
           <label class="check-row" id="sign-ts-row"><input type="checkbox" id="sign-ts" checked aria-describedby="sign-ts-hint"><span><strong>Add a trusted timestamp</strong> (sends only a hash of the signature)</span></label>
-          <p class="hint indent" id="sign-ts-hint">Independent proof of when it was signed, from DigiCert (or Sectigo if DigiCert does not answer). If no authority answers, the file is still signed.</p>
+          <p class="hint indent" id="sign-ts-hint">Independent proof that the signature existed no later than the timestamp time, from DigiCert (or Sectigo if DigiCert does not answer). If no authority answers, the file is still signed.</p>
         </div>
         <details class="options" id="sign-more">
           <summary>More options</summary>

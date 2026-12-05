@@ -2,8 +2,8 @@
 // Mirrors python/sdpp/pdf.py: it walks the cross-reference chain from the final
 // startxref without repair heuristics, checks every in-use object offset in
 // every revision, rejects overlapping structures and unreferenced data between
-// them, and refuses encrypted, linearized, hybrid-reference and signed PDFs.
-// It does not interpret page content or object streams' contents.
+// them, inspects compressed object streams, and refuses encrypted, linearized,
+// hybrid-reference and signed PDFs. It does not interpret page content streams.
 
 export class ProfileError extends Error {}
 
@@ -12,6 +12,7 @@ const DELIM = new Set([...'()<>[]{}/%'].map(c => c.charCodeAt(0)));
 const MAX_REVISIONS = 64, MAX_ENTRIES = 1_000_000, MAX_DEPTH = 64, MAX_INFLATE = 64 * 1024 * 1024;
 const OBJ_HEADER = /(\d{1,10})[\0\t\n\f\r ]+(\d{1,5})[\0\t\n\f\r ]+obj(?=[\0\t\n\f\r ()<>[\]{}/%])/y;
 const NUMBER = /[+-]?(?:\d+(?:\.\d*)?|\.\d+)/y;
+const OBJSTM_UINT = /\d{1,10}(?=[\0\t\n\f\r %]|$)/y;
 const REF = /[\0\t\n\f\r ]+(\d+)[\0\t\n\f\r ]+R(?=[\0\t\n\f\r ()<>[\]{}/%]|$)/y;
 const SUBSECTION = /(\d{1,10}) +(\d{1,10})[ \t]*(?:\r\n|\n|\r)/y;
 const ENTRY = /(\d{10}) (\d{5}) ([nf])(?: \r| \n|\r\n)/y;
@@ -60,6 +61,7 @@ class Parser {
         if (t.startsWith('>>', pos)) return [out, pos + 2];
         const [key, next] = this.value(pos, depth + 1);
         if (!(key instanceof Name)) throw new ProfileError('PDF dictionary key is not a name');
+        if (out.has(key.value)) throw new ProfileError('Duplicate key in PDF dictionary');
         const [val, after] = this.value(next, depth + 1);
         out.set(key.value, val);
         pos = after;
@@ -172,6 +174,7 @@ class Walker {
   readonly t: string;
   readonly p: Parser;
   readonly objects = new Map<number, ParsedObject>();
+  private totalCompressed = 0;
 
   constructor(readonly bytes: Uint8Array, readonly anchor: number) {
     this.t = new TextDecoder('latin1').decode(bytes.subarray(0, anchor));
@@ -301,6 +304,80 @@ class Walker {
     return [entries, value, end];
   }
 
+  async inspectObjStm(obj: ParsedObject): Promise<[number, number][]> {
+    if (!obj.stream || !isDict(obj.value) || !isName(obj.value.get('Type'), 'ObjStm')) {
+      throw new ProfileError('Malformed object stream');
+    }
+    const dict = obj.value;
+    if (dict.has('Extends')) throw new ProfileError('Extended object streams are not supported');
+    let data = this.bytes.subarray(obj.stream[0], obj.stream[1]);
+    let filter = dict.get('Filter'), parms = dict.get('DecodeParms');
+    if (Array.isArray(filter) && filter.length === 1) filter = filter[0];
+    if (Array.isArray(parms) && parms.length === 1) parms = parms[0];
+    if (parms !== undefined && parms !== null && !isDict(parms)) {
+      throw new ProfileError('Malformed object stream /DecodeParms');
+    }
+    if (isName(filter, 'FlateDecode')) data = await inflate(data, parms);
+    else if (filter !== undefined) throw new ProfileError('Unsupported object stream filter');
+    if (data.length > MAX_INFLATE) throw new ProfileError('Object stream too large');
+
+    const n = dict.get('N'), first = dict.get('First');
+    if (!isInt(n) || n < 0 || this.totalCompressed + n > MAX_ENTRIES) {
+      throw new ProfileError('Malformed object stream /N');
+    }
+    if (!isInt(first) || first < 0 || first > data.length) {
+      throw new ProfileError('Malformed object stream /First');
+    }
+    this.totalCompressed += n;
+
+    const text = new TextDecoder('latin1').decode(data);
+    const headerText = text.slice(0, first);
+    const headerParser = new Parser(headerText);
+    const bodyLen = text.length - first;
+    const pairs: [number, number][] = [];
+    let hpos = 0, prevOff = 0;
+    for (let i = 0; i < n; i++) {
+      hpos = headerParser.skip(hpos);
+      const mNum = at(OBJSTM_UINT, headerText, hpos);
+      if (!mNum) throw new ProfileError('Malformed object stream index');
+      const objNum = Number(mNum[0]);
+      hpos = headerParser.skip(hpos + mNum[0].length);
+      const mOff = at(OBJSTM_UINT, headerText, hpos);
+      if (!mOff) throw new ProfileError('Malformed object stream index');
+      const relOff = Number(mOff[0]);
+      hpos += mOff[0].length;
+      if (objNum < 1 || relOff < prevOff || relOff >= bodyLen) {
+        throw new ProfileError('Malformed object stream offsets');
+      }
+      pairs.push([objNum, relOff]);
+      prevOff = relOff;
+    }
+    if (headerParser.skip(hpos) !== headerText.length) {
+      throw new ProfileError('Unexpected data in object stream index');
+    }
+    if (n === 0) {
+      if (new Parser(text.slice(first)).skip(0) !== bodyLen) {
+        throw new ProfileError('Unexpected data in empty object stream');
+      }
+      return pairs;
+    }
+    if (pairs[0][1] > 0 && new Parser(text.slice(first, first + pairs[0][1])).skip(0) !== pairs[0][1]) {
+      throw new ProfileError('Unexpected data before first object in object stream');
+    }
+    for (let i = 0; i < n; i++) {
+      const startAt = first + pairs[i][1];
+      const endAt = i + 1 < n ? first + pairs[i + 1][1] : text.length;
+      const slice = text.slice(startAt, endAt);
+      const sp = new Parser(slice);
+      const [val, after] = sp.value(0);
+      if (sp.skip(after) !== slice.length) {
+        throw new ProfileError('Unexpected trailing data in compressed object');
+      }
+      rejectFeatures(val, 0);
+    }
+    return pairs;
+  }
+
   async run(start: number) {
     const sections: [number, number, Map<number, Entry>, PdfDict][] = [];
     const seen = new Set<number>();
@@ -332,17 +409,24 @@ class Walker {
         intervals.set(a, end);
       }
     }
-    for (const [kind, a] of view.values()) {
+    const objStmPairs = new Map<ParsedObject, [number, number][]>();
+    for (const obj of this.objects.values()) {
+      rejectFeatures(obj.value, 0);
+      if (isDict(obj.value) && isName(obj.value.get('Type'), 'ObjStm')) {
+        objStmPairs.set(obj, await this.inspectObjStm(obj));
+      }
+    }
+    for (const [num, [kind, a, b]] of view) {
       if (kind !== 2) continue;
       const holder = view.get(a);
       const obj = holder && holder[0] === 1 ? this.objects.get(holder[1]) : undefined;
-      if (!obj || !isDict(obj.value) || !isName(obj.value.get('Type'), 'ObjStm')) {
+      const pairs = obj ? objStmPairs.get(obj) : undefined;
+      if (!pairs || b < 0 || b >= pairs.length || pairs[b][0] !== num) {
         throw new ProfileError('Compressed object refers to a missing or invalid object stream');
       }
     }
     const root = sections[0][3].get('Root');
     if (!(root instanceof Ref) || (view.get(root.num)?.[0] ?? 0) === 0) throw new ProfileError('PDF /Root is missing or not in use');
-    for (const obj of this.objects.values()) rejectFeatures(obj.value, 0);
 
     let pos = 0;
     for (const [startAt, end] of [...intervals].sort((x, y) => x[0] - y[0])) {
@@ -356,6 +440,7 @@ class Walker {
 function rejectFeatures(value: PdfValue, depth: number): void {
   if (depth > MAX_DEPTH) return;
   if (isDict(value)) {
+    if (value.has('Encrypt')) throw new ProfileError('Encrypted PDFs are not supported');
     if (value.has('Linearized')) throw new ProfileError('Linearized PDFs are not supported');
     if (value.has('ByteRange') || isName(value.get('Type'), 'Sig') || isName(value.get('Type'), 'DocTimeStamp')) {
       throw new ProfileError('PDFs with existing digital signatures are not supported');

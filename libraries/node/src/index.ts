@@ -27,6 +27,7 @@ export type Algorithm = 'mldsa87' | 'mldsa65';
 /** An ML-DSA private key: the algorithm and the 32-byte FIPS 204 seed ξ. */
 export interface PrivateKey { readonly algorithm: Algorithm; readonly seed: Uint8Array }
 export type Status = 'Verified (DNSSEC)' | 'Verified (DNS + HTTPS)' | 'Invalid' | 'Revoked' | 'Unable to verify' | 'Unsigned';
+export type AuthorizationPath = 'dnssec' | 'dns+https';
 export type ResolverName = 'cloudflare' | 'google' | 'quad9';
 export type DnssecState = 'secure' | 'insecure' | 'indeterminate';
 
@@ -56,7 +57,7 @@ export interface TimeEvidence {
 }
 export interface Result {
   status: Status; reason: string; domain: string | null; selector: string | null; algorithm: string | null;
-  time: number | null; timeEvidence: TimeEvidence | null;
+  time: number | null; timeEvidence: TimeEvidence | null; path?: AuthorizationPath;
 }
 export interface Report { binding: string; records: Result[]; keyLookups: number; httpsLookups: number }
 export interface TimestampProof { time: number; authority: string; notAfter: number }
@@ -323,8 +324,21 @@ export async function signEmbedded(data: Uint8Array, domain: string, selector: s
                                    options: SignEmbeddedOptions = {}): Promise<Uint8Array> {
   const found = await embed.prepareForSigning(bytesArg(data, 'data'), options.filename ?? undefined);
   if (!found) throw new embed.UnsupportedContainer(`Embedding supports ${SUPPORTED_FORMATS.join(', ')} files`);
+  let existingLines: string[] = [];
+  if (found.payload) {
+    try { existingLines = core.splitLines(found.payload); } catch (error) {
+      if (error instanceof core.FormatError) throw new embed.EmbedError(`Malformed existing embedded SDPP payload: ${error.message}`);
+      throw error;
+    }
+  }
   const line = await signLine(found.content, key, domain, selector, found.binding, options);
-  const payload = lines([...(found.payload ? core.splitLines(found.payload) : []), line]);
+  const payload = lines([...existingLines, line]);
+  if (existingLines.length >= core.MAX_RECORDS) {
+    throw new embed.UnsupportedContainer(`Embedded SDPP block already holds ${core.MAX_RECORDS} records`);
+  }
+  if (payload.length > core.MAX_SDPP) {
+    throw new embed.UnsupportedContainer(`Embedded SDPP data would exceed ${core.MAX_SDPP} octets`);
+  }
   core.splitLines(payload);
   return plain(await embed.embedPayload(found.binding, found.content, payload));
 }
@@ -339,7 +353,7 @@ export async function signFile(data: Uint8Array, domain: string, selector: strin
       const file = await signEmbedded(input, domain, selector, key, signing);
       return { mode: 'embedded', format: detectFormat(input, options.filename), file, sidecar: null };
     } catch (error) {
-      if (!(error instanceof core.FormatError)) throw error;
+      if (!(error instanceof embed.UnsupportedContainer || error instanceof embed.UnsupportedProfile)) throw error;
     }
   }
   const sidecar = await signDetached(input, domain, selector, key, { source: signing.source, time: signing.time,
@@ -347,14 +361,28 @@ export async function signFile(data: Uint8Array, domain: string, selector: strin
   return { mode: 'detached', format: null, file: plain(input), sidecar };
 }
 
-/** The payload's lines when every record parses and covers `digest`; otherwise none (stale records are dropped). */
-function currentRecords(payload: Uint8Array | null | undefined, digest: Uint8Array): string[] {
+interface CurrentRecord { line: string; record: core.SdppRecord }
+
+/**
+ * The payload's parsed records when every record parses, covers `digest`, and verifies cryptographically under its
+ * enclosed public key for `binding`; otherwise none (stale or forged records are dropped).
+ */
+function currentRecords(payload: Uint8Array | null | undefined, digest: Uint8Array, binding: string): CurrentRecord[] {
   if (payload == null) return [];
   try {
-    const records = core.splitLines(payload);
-    return records.every(line => core.equalBytes(core.parse(line).digest, digest)) ? records : [];
+    const parsed = core.splitLines(payload).map(line => ({ line, record: core.parse(line) }));
+    return parsed.every(({ record }) => core.equalBytes(record.digest, digest) && core.verifySignature(record, binding))
+      ? parsed
+      : [];
   } catch (error) {
     if (error instanceof core.FormatError || error instanceof core.Unsupported) return [];
+    throw error;
+  }
+}
+
+async function isSymlinkPath(path: string): Promise<boolean> {
+  try { return (await fs.lstat(path)).isSymbolicLink(); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
     throw error;
   }
 }
@@ -363,13 +391,10 @@ async function folderFiles(folder: string): Promise<string[]> {
   const out: string[] = [];
   const walk = async (dir: string) => {
     for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
-      if (entry.name.startsWith('.')) continue;
+      if (entry.name.startsWith('.') || entry.isSymbolicLink()) continue;
       const full = join(dir, entry.name);
       if (entry.isDirectory()) await walk(full);
-      else if (!entry.name.endsWith('.sdpp') &&
-               (entry.isFile() || (entry.isSymbolicLink() && (await fs.stat(full).catch(() => undefined))?.isFile()))) {
-        out.push(full);
-      }
+      else if (entry.isFile() && !entry.name.endsWith('.sdpp')) out.push(full);
     }
   };
   await walk(folder);
@@ -389,29 +414,35 @@ async function readOptional(path: string): Promise<Uint8Array | null> {
 }
 
 /**
- * Sign every file in `folder` (recursively) that lacks a current record from `domain`/`selector`; returns the written
- * paths (the signed file when embedded in place, otherwise its `.sdpp` sidecar). Dot-paths and `.sdpp` files are
- * skipped. A sidecar set or embedded set counts only when every record in it parses and covers the current content;
- * otherwise it is replaced as a whole. Supported formats are embedded in place (unless `embed` is false) and a
- * now-redundant sidecar is deleted; a file whose sidecar holds another signer's current record is co-signed in the
- * sidecar instead, because embedding would change the file and invalidate that record.
+ * Sign every file in `folder` (recursively) that lacks a current record from `domain`/`selector` under `key`; returns
+ * the written paths (the signed file when embedded in place, otherwise its `.sdpp` sidecar). Dot-paths, symbolic links
+ * and `.sdpp` files are skipped. A sidecar set or embedded set counts only when every record in it parses, covers the
+ * current content and verifies cryptographically for the binding; otherwise it is replaced as a whole. Supported
+ * formats are embedded in place (unless `embed` is false) and a now-redundant sidecar is deleted; a file whose sidecar
+ * holds another signer's current record is co-signed in the sidecar instead, because embedding would change the file
+ * and invalidate that record.
  */
 export async function signFolder(folder: string, domain: string, selector: string, key: PrivateKey,
                                  options: SignFolderOptions = {}): Promise<string[]> {
   if (!(await fs.stat(folder).catch(() => undefined))?.isDirectory()) throw new Error(`${folder} is not a folder`);
   core.owner(domain, selector);
-  checkKey(key);
+  const pub = keyfile.publicKeyOf(checkKey(key));
   const embedding = options.embed ?? true;
   const warn = options.warn ?? ((message: string) => { process.stderr.write(`warning: ${message}\n`); });
   const signing: SignOptions = { time: when(options.time), deterministic: options.deterministic };
-  const mine = `; d=${domain}; s=${selector}; `;
+  const isMine = (r: core.SdppRecord) => r.domain === domain && r.selector === selector && core.equalBytes(r.publicKey, pub);
   const written: string[] = [];
   for (const path of await folderFiles(folder)) {
-    const data = new Uint8Array(await fs.readFile(path));
+    if (await isSymlinkPath(path)) continue;
     const name = path.slice(path.lastIndexOf(sep) + 1);
     const sidecarPath = `${path}.sdpp`;
+    if (await isSymlinkPath(sidecarPath)) {
+      warn(`${sidecarPath}: refusing to follow symbolic link; skipping ${name}`);
+      continue;
+    }
+    const data = new Uint8Array(await fs.readFile(path));
     const existing = await readOptional(sidecarPath);
-    const detached = currentRecords(existing, await core.digest(data));
+    const detached = currentRecords(existing, await core.digest(data), 'detached');
     // Why a file that could carry an embedded signature gets a sidecar instead.
     let fallback: string | undefined;
     let found: embed.Extracted | undefined;
@@ -421,16 +452,16 @@ export async function signFolder(folder: string, domain: string, selector: strin
       if (!(error instanceof core.FormatError)) throw error;
       fallback = error.message;
     }
-    const embedded = found ? currentRecords(found.payload, await core.digest(found.content)) : [];
-    if (embedded.some(line => line.includes(mine))) continue;
-    if (embedding && found && detached.some(line => !line.includes(mine))) {
+    const embedded = found ? currentRecords(found.payload, await core.digest(found.content), found.binding) : [];
+    if (embedded.some(item => isMine(item.record))) continue;
+    if (embedding && found && detached.some(item => !isMine(item.record))) {
       found = undefined;
       fallback = `${name}.sdpp holds other signers' signatures, which embedding would invalidate by changing the file`;
     }
     if (embedding && found) {
       let signed: Uint8Array | undefined;
       try {
-        const payload = lines([...embedded, await signLine(found.content, key, domain, selector, found.binding, signing)]);
+        const payload = lines([...embedded.map(item => item.line), await signLine(found.content, key, domain, selector, found.binding, signing)]);
         core.splitLines(payload);
         signed = await embed.embedPayload(found.binding, found.content, payload);
       } catch (error) {
@@ -438,18 +469,26 @@ export async function signFolder(folder: string, domain: string, selector: strin
         fallback = error.message;
       }
       if (signed) {
+        if (await isSymlinkPath(path)) {
+          warn(`${path}: refusing to overwrite symbolic link`);
+          continue;
+        }
         await fs.writeFile(path, signed);
-        if (existing !== null) await fs.unlink(sidecarPath);
+        if (existing !== null && !(await isSymlinkPath(sidecarPath))) await fs.unlink(sidecarPath);
         written.push(path);
         continue;
       }
     }
-    if (detached.some(line => line.includes(mine))) continue;
+    if (detached.some(item => isMine(item.record))) continue;
     if (embedding && fallback !== undefined) warn(`${path}: ${fallback}; signing in ${name}.sdpp instead`);
-    const out = lines([...detached, await signLine(data, key, domain, selector, 'detached', signing)]);
+    const out = lines([...detached.map(item => item.line), await signLine(data, key, domain, selector, 'detached', signing)]);
     try { core.splitLines(out); } catch (error) {
       if (error instanceof core.FormatError) throw new core.FormatError(`${sidecarPath}: ${error.message}`);
       throw error;
+    }
+    if (await isSymlinkPath(sidecarPath)) {
+      warn(`${sidecarPath}: refusing to overwrite symbolic link`);
+      continue;
     }
     await fs.writeFile(sidecarPath, out);
     written.push(sidecarPath);
@@ -575,6 +614,7 @@ function report(value: core.Report): Report {
   const records = value.records.map((r): Result => ({
     status: r.status, reason: r.reason, domain: r.domain, selector: r.selector, algorithm: r.algorithm, time: r.time,
     timeEvidence: evidence(r.timeEvidence),
+    ...(r.path !== undefined ? { path: r.path } : {}),
   }));
   return { binding: value.binding, records, keyLookups: value.keyLookups, httpsLookups: value.httpsLookups };
 }
@@ -692,12 +732,31 @@ function httpsGet(host: string, address: string, family: number, path: string, t
 
 const connectErrors = new Set(['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH', 'EADDRNOTAVAIL']);
 
+async function lookupWithDeadline(host: string, deadline: number) {
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) throw new core.DiscoveryError('Publisher HTTPS deadline exceeded');
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const lookup = dnsPromises.lookup(`${host}.`, { all: true, verbatim: true });
+  // Prevent an unhandled rejection if the deadline fires before lookup fails.
+  lookup.catch(() => {});
+  try {
+    return await Promise.race([
+      lookup,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new core.DiscoveryError('Publisher HTTPS deadline exceeded')), remaining);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** GET https://<host><path> on port 443, only when every address of the host is public. */
 async function publicGet(host: string, path: string, deadline: number): Promise<HttpsReply> {
   if (/(?:^|\.)(?:localhost|local|internal|home\.arpa)$/.test(host)) {
     throw new core.DiscoveryError('Publisher HTTPS requires a public DNS hostname');
   }
-  const found = await dnsPromises.lookup(`${host}.`, { all: true, verbatim: true });
+  const found = await lookupWithDeadline(host, deadline);
   if (!found.length || found.some(a => !isPublicAddress(a.address))) {
     throw new core.DiscoveryError('Publisher HTTPS destination is not public');
   }

@@ -224,7 +224,7 @@ def evaluate(record: Record, roots: Sequence[x509.Certificate] | None) -> TimeEv
                         raise EvidenceError("it renews a token that did not pass")
                     result = _validate(raw, previous, roots)
                     if result[1] < covered[1]:
-                        warnings.append(f"Timestamp {index}: renewal time is earlier than the token it renews; "
+                        warnings.append(f"Timestamp {index} renews timestamp {index - 1} but has an earlier time; "
                                         "ignored")
                         result = None
                     else:

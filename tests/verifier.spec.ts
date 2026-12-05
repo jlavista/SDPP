@@ -1,11 +1,87 @@
 // The browser verifier (verify-file.html): offline preflight, the DoH wire protocol with publisher HTTPS confirmation,
 // embedded signatures in all 16 formats, embedded timestamps and the dropzone.
+import { answer, dnskey, rrsig, type DNSKeyData, type NSec3Answer } from '@leichtgewicht/dns-packet';
+import { createHash, generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import {
   ACAO, AUTHENTIC_DATA, clickVerify, content, decode, dnsResponse, dohQuery, embeddedNegatives, embeddedPositives, encode,
-  FORMAT_LABEL, openAdvanced, other, outcome, python, ref, REVOKED_TXT, routeHttps, secureDns, selectFiles, singleFormatCases, soa,
+  FORMAT_LABEL, openAdvanced, other, outcome, python, RECURSION_AVAILABLE, ref, REVOKED_TXT, routeHttps, secureDns, selectFiles, singleFormatCases, soa,
   wireFixture, type Packet,
 } from './helpers';
+
+function makeOptOutProof(kind: 'rsa-big-exp' | 'ed25519'): [Buffer, Buffer] {
+  const owner = `${'0'.repeat(32)}.org`;
+  const rr: NSec3Answer = {
+    name: owner, type: 'NSEC3', class: 'IN', ttl: 300,
+    data: { algorithm: 1, flags: 1, iterations: 0, salt: Buffer.alloc(0), nextDomain: Buffer.alloc(20, 0xff), rrtypes: ['NS', 'SOA', 'RRSIG', 'DNSKEY'] },
+  };
+  let algorithm: number, pubKey: Buffer, signBytes: (data: Buffer) => Buffer;
+  if (kind === 'ed25519') {
+    const pair = generateKeyPairSync('ed25519');
+    algorithm = 15;
+    pubKey = Buffer.from(pair.publicKey.export({ format: 'jwk' }).x!, 'base64url');
+    signBytes = data => cryptoSign(null, data, pair.privateKey);
+  } else {
+    const b2i = (buf: Uint8Array) => BigInt('0x' + Buffer.from(buf).toString('hex'));
+    const i2b = (n: bigint, len?: number) => {
+      let h = n.toString(16);
+      if (h.length % 2) h = '0' + h;
+      let b = Buffer.from(h, 'hex');
+      if (len && b.length < len) b = Buffer.concat([Buffer.alloc(len - b.length), b]);
+      return b;
+    };
+    const egcd = (a: bigint, b: bigint): [bigint, bigint, bigint] => {
+      if (b === 0n) return [a, 1n, 0n];
+      const [g, x, y] = egcd(b, a % b);
+      return [g, y, x - (a / b) * y];
+    };
+    const modPow = (base: bigint, exp: bigint, mod: bigint) => {
+      let res = 1n;
+      for (let b = base % mod, e = exp; e > 0n; e >>= 1n, b = (b * b) % mod) if (e & 1n) res = (res * b) % mod;
+      return res;
+    };
+    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 1024 });
+    const jwk = privateKey.export({ format: 'jwk' });
+    const p = b2i(Buffer.from(jwk.p!, 'base64url')), q = b2i(Buffer.from(jwk.q!, 'base64url'));
+    const n = p * q, phi = (p - 1n) * (q - 1n);
+    // 5-byte (33-bit) public exponent > 4 bytes: exercises RFC 3110 multi-byte exponent handling across all engines.
+    let e = 0x0100000001n;
+    while (egcd(e, phi)[0] !== 1n) e += 2n;
+    const d = ((egcd(e, phi)[1] % phi) + phi) % phi;
+    const eBuf = i2b(e), nBuf = i2b(n, 128);
+    algorithm = 8;
+    pubKey = Buffer.concat([Buffer.of(eBuf.length), eBuf, nBuf]);
+    const digestInfoPrefix = Buffer.from('3031300d060960864801650304020105000420', 'hex');
+    signBytes = data => {
+      const t = Buffer.concat([digestInfoPrefix, createHash('sha256').update(data).digest()]);
+      const em = Buffer.concat([Buffer.of(0x00, 0x01), Buffer.alloc(128 - t.length - 3, 0xff), Buffer.of(0x00), t]);
+      return i2b(modPow(b2i(em), d, n), 128);
+    };
+  }
+  const keyData: DNSKeyData = { flags: 256, algorithm, key: pubKey as unknown as string };
+  const rdata = dnskey.encode(keyData).subarray(2);
+  let tag = 0;
+  for (let i = 0; i < rdata.length; i++) tag += rdata[i] << (i % 2 ? 0 : 8);
+  const keyTag = (tag + (tag >>> 16)) & 0xffff;
+  const now = Math.floor(Date.now() / 1000);
+  const sigBase = {
+    typeCovered: 'NSEC3', algorithm, labels: 2, originalTTL: 300,
+    expiration: now + 3600, inception: now - 3600, keyTag, signersName: 'org', signature: Buffer.alloc(0),
+  };
+  const tbs = Buffer.concat([rrsig.encode(sigBase).subarray(2), answer.encode(rr)]);
+  const signature = signBytes(tbs);
+  const denial: Packet = {
+    id: 0, type: 'response', flags: RECURSION_AVAILABLE,
+    questions: [{ name: 'example.org', type: 'DS', class: 'IN' }],
+    authorities: [soa('org'), rr, { name: owner, type: 'RRSIG', class: 'IN', ttl: 300, data: { ...sigBase, signature } }],
+  };
+  const keys: Packet = {
+    id: 0, type: 'response', flags: RECURSION_AVAILABLE | AUTHENTIC_DATA,
+    questions: [{ name: 'org', type: 'DNSKEY', class: 'IN' }],
+    answers: [{ name: 'org', type: 'DNSKEY', class: 'IN', ttl: 300, data: keyData }],
+  };
+  return [Buffer.from(encode(denial)), Buffer.from(encode(keys))];
+}
 
 test('preflight failures never reach a resolver; malformed is not unsigned', async ({ page }) => {
   const calls: string[] = [];
@@ -48,6 +124,10 @@ test('preflight failures never reach a resolver; malformed is not unsigned', asy
 test('the DoH wire protocol: authenticated TXT, or a proven unsigned delegation plus one publisher HTTPS line', async ({ page, browserName }) => {
   test.setTimeout(120_000);
   const sample = wireFixture();
+  const extraProofs = {
+    'optout-rsa-big-exp': makeOptOutProof('rsa-big-exp'),
+    'optout-ed25519': makeOptOutProof('ed25519'),
+  };
   const requests: string[] = [];
   const problems: string[] = [];
   let mode = 'secure';
@@ -67,6 +147,7 @@ test('the DoH wire protocol: authenticated TXT, or a proven unsigned delegation 
         return route.fulfill({ status: 302, headers: { ...ACAO, Location: `https://${host}/.well-known/sdpp/key1.txt` } });
       }
       const body = mode === 'wrong-key' ? ref.https_body : mode === 'oversize' ? sample.body + 'x'.repeat(300)
+        : mode === 'bare-cr' ? sample.txt + '\r'
         : mode === 'revoked-confirmed' ? REVOKED_TXT + '\n' : sample.body;
       return route.fulfill({ status: mode === 'missing-https' ? 404 : 200,
         contentType: mode === 'wrong-type' ? 'text/html' : 'text/plain', headers: ACAO, body });
@@ -103,8 +184,12 @@ test('the DoH wire protocol: authenticated TXT, or a proven unsigned delegation 
     } else if (type === 'SOA' && name === ref.dns_owner) {
       response.authorities = [soa('example.org')];
     } else if (mode.startsWith('optout') && ((type === 'DS' && name === 'example.org') || (type === 'DNSKEY' && name === 'org'))) {
-      const proof = sample.proofs[mode === 'optout-rsa' ? '8' : '13'];
-      response = decode(Buffer.from(proof[type === 'DS' ? 0 : 1], 'base64'));
+      if (mode === 'optout-rsa-big-exp' || mode === 'optout-ed25519') {
+        response = decode(extraProofs[mode][type === 'DS' ? 0 : 1]);
+      } else {
+        const proof = sample.proofs[mode === 'optout-rsa' ? '8' : '13'];
+        response = decode(Buffer.from(proof[type === 'DS' ? 0 : 1], 'base64'));
+      }
       if (mode === 'optout-no-ad' && type === 'DNSKEY') response.flags! &= ~AUTHENTIC_DATA;
       if (mode === 'optout-bad-signature') {
         for (const rr of response.authorities ?? []) if (rr.type === 'RRSIG') rr.data.signature.fill(0);
@@ -140,6 +225,9 @@ test('the DoH wire protocol: authenticated TXT, or a proven unsigned delegation 
     ['synthesized', 'Verified (DNS + HTTPS)', 1],
     ['optout-ecdsa', 'Verified (DNS + HTTPS)', 1],
     ['optout-rsa', 'Verified (DNS + HTTPS)', 1],
+    ['optout-rsa-big-exp', 'Verified (DNS + HTTPS)', 1],
+    ['optout-ed25519', 'Verified (DNS + HTTPS)', 1],
+    ['bare-cr', 'Unable to verify', 1],
     ['stale', 'Unable to verify', 0],
     ['optout-bad-signature', 'Unable to verify', 0],
     ['optout-no-ad', 'Unable to verify', 0],
@@ -229,6 +317,16 @@ test('embedded signatures in all 16 formats verify without a sidecar; edits and 
     await expect(result, c.id).toContainText('0 DNS key lookup(s); 0 publisher HTTPS lookup(s).');
     expect(lookups, c.id).toEqual([]);
   }
+  const pdfCase = singleFormatCases.find(c => c.binding === 'pdf')!;
+  const pdfSigned = Buffer.from(pdfCase.signed_base64, 'base64');
+  const firstBegin = pdfSigned.indexOf(Buffer.from('%SDPP-BEGIN\n'));
+  const dupPdf = Buffer.concat([pdfSigned, pdfSigned.subarray(firstBegin)]);
+  lookups.length = 0;
+  await choose('duplicate.pdf', dupPdf);
+  await clickVerify(page);
+  await expect(result.locator('strong').first(), 'pdf-duplicate-sdpp').toHaveText('Invalid');
+  await expect(result, 'pdf-duplicate-sdpp').toContainText('multiple SDPP blocks');
+  expect(lookups, 'pdf-duplicate-sdpp').toEqual([]);
 });
 
 test('embedded PNG, PDF, DOCX and JSON signatures carry RFC 3161 timestamps checked in the browser', async ({ page }) => {

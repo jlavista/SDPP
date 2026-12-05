@@ -436,15 +436,44 @@ func TestSignOfficeCapacity(t *testing.T) {
 			in = out
 			continue
 		}
-		note := "note: memo6.docx cannot carry an embedded signature (DOCX ZIP comment exceeds 65535 bytes); writing " + in + ".sdpp instead\n"
-		if code != 0 || errs != note || !strings.HasPrefix(stdout, in+".sdpp\n  Signature    detached (.sdpp)\n") || fileExists(out) {
+		note := "note: memo6.docx cannot carry an embedded signature (DOCX ZIP comment exceeds 65535 bytes); writing " + out + " instead\n"
+		if code != 0 || errs != note || !strings.HasPrefix(stdout, out+"\n  Signature    detached (.sdpp)\n") || fileExists(in+".sdpp") || !fileExists(out) {
 			t.Errorf("signature 7: exit %d, %q\n%s", code, errs, stdout)
 		}
+	}
+	// Without --out, the 7th signature falls back to memo6.docx.sdpp.
+	code, stdout, errs := runCLI(t, "", "sign", in, "--key", key, "--domain", "example.org", "--selector", "k7",
+		"--embed", "--no-timestamp")
+	defaultNote := "note: memo6.docx cannot carry an embedded signature (DOCX ZIP comment exceeds 65535 bytes); writing " + in + ".sdpp instead\n"
+	if code != 0 || errs != defaultNote || !strings.HasPrefix(stdout, in+".sdpp\n  Signature    detached (.sdpp)\n") || !fileExists(in+".sdpp") {
+		t.Errorf("signature 7 default fallback: exit %d, %q\n%s", code, errs, stdout)
 	}
 	var embedded inspectResult
 	runJSON(t, &embedded, "inspect", filepath.Join(dir, "memo5.docx"), "--json")
 	if embedded.Signature != "embedded" || len(embedded.Records) != 5 {
 		t.Errorf("memo5.docx: %s, %d records", embedded.Signature, len(embedded.Records))
+	}
+}
+
+func TestSignEmbedOutFallback(t *testing.T) {
+	z := fakeDNS(t, "secure")
+	dir := t.TempDir()
+	s := newSigner(t, dir, sdpp.AlgorithmMLDSA87, "example.org", "key1")
+	s.publish(t, z)
+
+	notes := writeFile(t, filepath.Join(dir, "notes.txt"), []byte("hello detached fallback\n"))
+	customOut := filepath.Join(dir, "custom.sdpp")
+	code, stdout, errs := runCLI(t, "", argv("sign", notes, s.opts(), "--embed", "--out", customOut, "--no-timestamp")...)
+	wantNote := "note: notes.txt cannot carry an embedded signature (not a format that can carry an embedded signature); writing " + customOut + " instead\n"
+	if code != 0 || errs != wantNote || !strings.HasPrefix(stdout, customOut+"\n  Signature    detached (.sdpp)\n") {
+		t.Fatalf("sign --embed --out fallback: exit %d, errs=%q\n%s", code, errs, stdout)
+	}
+	if !fileExists(customOut) || fileExists(notes+".sdpp") {
+		t.Fatalf("expected %s to exist and %s.sdpp not to exist", customOut, notes)
+	}
+	code, out, errs := runCLI(t, "", "verify", notes, "--sidecar", customOut, "--no-tsa")
+	if code != 0 || errs != "" || !strings.Contains(out, "Verified (DNSSEC)") {
+		t.Fatalf("verify custom sidecar: exit %d, errs=%q\n%s", code, errs, out)
 	}
 }
 

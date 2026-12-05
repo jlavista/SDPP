@@ -65,7 +65,7 @@
             <div><dt>Ready (DNS + HTTPS)</dt><dd>Unsigned DNS TXT record and the HTTPS line both exist, pass the checks, and are byte-identical. This path relies on classical HTTPS (TLS) for the unsigned zone.</dd></div>
             <div><dt>Revoked</dt><dd>The key record has an empty <code>ph=</code> (for example <code>v=SDPP1; a=mldsa87; ph=</code>), authenticated by DNSSEC or served identically on DNS and HTTPS. Every signature under the selector is rejected.</dd></div>
             <div><dt>Revocation not confirmed</dt><dd>An unsigned zone revokes in DNS but not at the HTTPS location (or the reverse). Verifiers report Unable to verify until both channels agree.</dd></div>
-            <div><dt>Not ready</dt><dd>The specific problem: no or several key records, an unknown algorithm, an indeterminate DNSSEC state (verifiers stop there; HTTPS cannot override it), an HTTPS line that is missing or differs, or a <code>.pub</code> file for another key. A missing <code>.pub</code> is only a warning.</dd></div>
+            <div><dt>Not ready</dt><dd>The specific problem: no or several key records, an unknown algorithm, an indeterminate DNSSEC state (verifiers stop there; HTTPS cannot override it), or an HTTPS line that is missing or differs. A missing or mismatched optional <code>.pub</code> file is shown as a warning without blocking readiness, because verifiers never use <code>.pub</code>.</dd></div>
           </dl>
         </div>
       </aside>
