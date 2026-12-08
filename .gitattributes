@@ -1,5 +1,6 @@
 * text=auto
 examples/*.txt -text
+examples/documents/* -text
 public/drafts/*.md -text
 *.sdpp -text
 public/.well-known/sdpp/*.txt -text

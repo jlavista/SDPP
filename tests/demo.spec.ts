@@ -179,6 +179,75 @@ test('the official samples verify through DNS + HTTPS and fail after a one-byte 
   expect(unexpected).toEqual([]);
 });
 
+test('verify-file.html lists the signed example documents with working download and verify buttons', async ({ page }) => {
+  const sidecars = Object.fromEntries(['dispatch', 'mldsa65', 'revoked']
+    .map(name => [name, readFileSync(`examples/${name}.txt.sdpp`, 'ascii')]));
+  const lines: Record<string, string> = {};
+  for (const sidecar of Object.values(sidecars)) lines[recordField(sidecar, 's')!] = keyLineFor(sidecar.split('\n')[0]);
+  lines[recordField(sidecars.revoked, 's')!] = `v=SDPP1; a=${recordField(sidecars.revoked, 'a')}; ph=`;
+  const unexpected: string[] = [];
+  await sdppNetInsecure(page, lines, unexpected);
+
+  await page.goto('./verify-file.html');
+  const section = page.locator('#examples');
+  await expect(section.getByRole('heading', { name: 'Signed example files' })).toBeVisible();
+  await expect(section.locator('.example-file-row')).toHaveCount(9);
+  for (const name of [
+    'sdpptest.pdf',
+    'sdpptest_embebed_with_timestamp.pdf',
+    'sdpp_This is a word test.docx',
+    'sdpp_jpg_example.jpg',
+    'sdpp_html_example.html',
+    'signing-test.txt',
+    'sample-signed.png',
+    'mldsa65.txt',
+    'revoked.txt',
+  ]) {
+    await expect(section.locator('.example-file-name', { hasText: name })).toBeVisible();
+  }
+
+  // Verify every download link resolves to the exact signed bytes on disk.
+  for (const [label, diskPath] of [
+    ['Download sdpptest.pdf', 'examples/documents/sdpptest.pdf'],
+    ['Download sdpptest_embebed_with_timestamp.pdf', 'examples/documents/sdpptest_embebed_with_timestamp.pdf'],
+    ['Download sdpp_This is a word test.docx', 'examples/documents/sdpp_This is a word test.docx'],
+    ['Download sdpp_jpg_example.jpg', 'examples/documents/sdpp_jpg_example.jpg'],
+    ['Download sdpp_html_example.html', 'examples/documents/sdpp_html_example.html'],
+    ['File: signing-test.txt', 'examples/documents/signing-test.txt'],
+    ['.sdpp: signing-test.txt.sdpp', 'examples/documents/signing-test.txt.sdpp'],
+    ['Download sample-signed.png', 'releases/sample-signed.png'],
+  ]) {
+    const href = await section.getByRole('link', { name: label, exact: true }).getAttribute('href');
+    const resp = await page.request.get(new URL(href!, page.url()).href);
+    expect(resp.ok(), label).toBe(true);
+    expect((await resp.body()).equals(readFileSync(diskPath)), label).toBe(true);
+  }
+
+  // Detached example first, then embedded examples (ensures switching clears the prior .sdpp sidecar).
+  await section.getByRole('button', { name: 'Verify now: signing-test.txt with signing-test.txt.sdpp' }).click();
+  await expect(outcome(page).locator('strong')).toHaveText(['Verified (DNS + HTTPS)']);
+  await expect(outcome(page)).toContainText('Signed by sdpp.net.');
+  await expect(outcome(page)).toContainText('Organization: DigiCert, Inc.');
+
+  for (const [btnLabel, expectedName] of [
+    ['Verify now: sdpptest.pdf', 'sdpptest.pdf'],
+    ['Verify now: sdpp_This is a word test.docx', 'sdpp_This is a word test.docx'],
+    ['Verify now: sdpp_jpg_example.jpg', 'sdpp_jpg_example.jpg'],
+    ['Verify now: sdpp_html_example.html', 'sdpp_html_example.html'],
+  ]) {
+    await section.getByRole('button', { name: btnLabel }).click();
+    await expect(page.locator('#content-name')).toHaveText(expectedName);
+    await expect(outcome(page).locator('strong')).toHaveText(['Verified (DNS + HTTPS)']);
+    await expect(outcome(page)).toContainText('Signed by sdpp.net.');
+    await expect(outcome(page)).toContainText('Organization: DigiCert, Inc.');
+  }
+
+  await section.getByRole('button', { name: 'Verify now: revoked.txt with revoked.txt.sdpp' }).click();
+  await expect(outcome(page).locator('strong')).toHaveText(['Revoked']);
+  await expect(outcome(page)).toContainText('Revoked key for sdpp.net.');
+  expect(unexpected).toEqual([]);
+});
+
 test('verify-file.html shows the verifier first on mobile and legacy verify.html preserves hashes', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 700 });
   await page.goto('./verify-file.html#files');

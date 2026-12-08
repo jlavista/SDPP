@@ -93,7 +93,137 @@
       <div id="file-result" class="result" aria-live="polite"></div>
     </section>
 
-    <section class="verify-secondary" aria-label="Try an example and reference">
+    <section class="verify-secondary" aria-label="Signed example files and reference">
+      <article class="verify-card verify-examples-card" id="examples" aria-labelledby="examples-title" tabindex="-1">
+        <div class="verify-card-head">
+          <h2 id="examples-title">Signed example files</h2>
+        </div>
+        <p class="description">Real documents signed by <code>sdpp.net</code> (ML-DSA with DigiCert RFC 3161 timestamps) from the <a href="https://github.com/jlavista/sdpp-documents/tree/main/documents">sdpp-documents repository</a>, plus PNG, ML-DSA-65, and revoked-key samples. Click <strong>Verify now</strong> to load a file straight into the verifier above, or download it to test locally.</p>
+        <ul class="example-files-list">
+          <li class="example-file-row">
+            <div class="example-file-info">
+              <div class="example-file-top">
+                <span class="example-badge">PDF</span>
+                <code class="example-file-name">sdpptest.pdf</code>
+              </div>
+              <p class="example-file-meta">Embedded signature &middot; ML-DSA-87 (<code>pq1</code>) &middot; Trusted timestamp &middot; 56 KB</p>
+            </div>
+            <div class="example-file-actions">
+              <button type="button" class="example-verify-btn" data-example-content="./examples/documents/sdpptest.pdf" data-example-name="sdpptest.pdf" aria-label="Verify now: sdpptest.pdf">Verify now</button>
+              <a class="example-dl" href="./examples/documents/sdpptest.pdf" download="sdpptest.pdf" aria-label="Download sdpptest.pdf">Download</a>
+            </div>
+          </li>
+          <li class="example-file-row">
+            <div class="example-file-info">
+              <div class="example-file-top">
+                <span class="example-badge">PDF</span>
+                <code class="example-file-name">sdpptest_embebed_with_timestamp.pdf</code>
+              </div>
+              <p class="example-file-meta">Embedded signature &middot; ML-DSA-87 (<code>pq1</code>) &middot; Trusted timestamp &middot; 56 KB</p>
+            </div>
+            <div class="example-file-actions">
+              <button type="button" class="example-verify-btn" data-example-content="./examples/documents/sdpptest_embebed_with_timestamp.pdf" data-example-name="sdpptest_embebed_with_timestamp.pdf" aria-label="Verify now: sdpptest_embebed_with_timestamp.pdf">Verify now</button>
+              <a class="example-dl" href="./examples/documents/sdpptest_embebed_with_timestamp.pdf" download="sdpptest_embebed_with_timestamp.pdf" aria-label="Download sdpptest_embebed_with_timestamp.pdf">Download</a>
+            </div>
+          </li>
+          <li class="example-file-row">
+            <div class="example-file-info">
+              <div class="example-file-top">
+                <span class="example-badge">DOCX</span>
+                <code class="example-file-name">sdpp_This is a word test.docx</code>
+              </div>
+              <p class="example-file-meta">Word document &middot; Embedded signature &middot; ML-DSA-87 (<code>pq1</code>) &middot; Trusted timestamp &middot; 32 KB</p>
+            </div>
+            <div class="example-file-actions">
+              <button type="button" class="example-verify-btn" data-example-content="./examples/documents/sdpp_This%20is%20a%20word%20test.docx" data-example-name="sdpp_This is a word test.docx" aria-label="Verify now: sdpp_This is a word test.docx">Verify now</button>
+              <a class="example-dl" href="./examples/documents/sdpp_This%20is%20a%20word%20test.docx" download="sdpp_This is a word test.docx" aria-label="Download sdpp_This is a word test.docx">Download</a>
+            </div>
+          </li>
+          <li class="example-file-row">
+            <div class="example-file-info">
+              <div class="example-file-top">
+                <span class="example-badge">JPEG</span>
+                <code class="example-file-name">sdpp_jpg_example.jpg</code>
+              </div>
+              <p class="example-file-meta">Embedded signature &middot; ML-DSA-87 (<code>pq1</code>) &middot; Trusted timestamp &middot; 21 KB</p>
+            </div>
+            <div class="example-file-actions">
+              <button type="button" class="example-verify-btn" data-example-content="./examples/documents/sdpp_jpg_example.jpg" data-example-name="sdpp_jpg_example.jpg" aria-label="Verify now: sdpp_jpg_example.jpg">Verify now</button>
+              <a class="example-dl" href="./examples/documents/sdpp_jpg_example.jpg" download="sdpp_jpg_example.jpg" aria-label="Download sdpp_jpg_example.jpg">Download</a>
+            </div>
+          </li>
+          <li class="example-file-row">
+            <div class="example-file-info">
+              <div class="example-file-top">
+                <span class="example-badge">HTML</span>
+                <code class="example-file-name">sdpp_html_example.html</code>
+              </div>
+              <p class="example-file-meta">Embedded signature &middot; ML-DSA-87 (<code>pq1</code>) &middot; Trusted timestamp &middot; 18 KB</p>
+            </div>
+            <div class="example-file-actions">
+              <button type="button" class="example-verify-btn" data-example-content="./examples/documents/sdpp_html_example.html" data-example-name="sdpp_html_example.html" aria-label="Verify now: sdpp_html_example.html">Verify now</button>
+              <a class="example-dl" href="./examples/documents/sdpp_html_example.html" download="sdpp_html_example.html" aria-label="Download sdpp_html_example.html">Download</a>
+            </div>
+          </li>
+          <li class="example-file-row">
+            <div class="example-file-info">
+              <div class="example-file-top">
+                <span class="example-badge">TXT + .sdpp</span>
+                <code class="example-file-name">signing-test.txt</code>
+              </div>
+              <p class="example-file-meta">Detached <code>signing-test.txt.sdpp</code> &middot; ML-DSA-87 (<code>pq1</code>) &middot; Trusted timestamp &middot; 18 KB</p>
+            </div>
+            <div class="example-file-actions">
+              <button type="button" class="example-verify-btn" data-example-content="./examples/documents/signing-test.txt" data-example-name="signing-test.txt" data-example-sidecar="./examples/documents/signing-test.txt.sdpp" data-example-sidecar-name="signing-test.txt.sdpp" aria-label="Verify now: signing-test.txt with signing-test.txt.sdpp">Verify now</button>
+              <a class="example-dl" href="./examples/documents/signing-test.txt" download="signing-test.txt" aria-label="File: signing-test.txt">File</a>
+              <a class="example-dl" href="./examples/documents/signing-test.txt.sdpp" download="signing-test.txt.sdpp" aria-label=".sdpp: signing-test.txt.sdpp">.sdpp</a>
+            </div>
+          </li>
+          <li class="example-file-row">
+            <div class="example-file-info">
+              <div class="example-file-top">
+                <span class="example-badge">PNG</span>
+                <code class="example-file-name">sample-signed.png</code>
+              </div>
+              <p class="example-file-meta">Embedded signature &middot; ML-DSA-87 (<code>pq1</code>) &middot; Trusted timestamp &middot; 54 KB</p>
+            </div>
+            <div class="example-file-actions">
+              <button type="button" class="example-verify-btn" data-example-content="./examples/sample-signed.png" data-example-name="sample-signed.png" aria-label="Verify now: sample-signed.png">Verify now</button>
+              <a class="example-dl" href="./examples/sample-signed.png" download="sample-signed.png" aria-label="Download sample-signed.png">Download</a>
+            </div>
+          </li>
+          <li class="example-file-row">
+            <div class="example-file-info">
+              <div class="example-file-top">
+                <span class="example-badge">ML-DSA-65</span>
+                <code class="example-file-name">mldsa65.txt</code>
+              </div>
+              <p class="example-file-meta">Detached <code>mldsa65.txt.sdpp</code> &middot; ML-DSA-65 (<code>pq65</code>) &middot; Trusted timestamp</p>
+            </div>
+            <div class="example-file-actions">
+              <button type="button" class="example-verify-btn" data-example-content="./examples/mldsa65.txt" data-example-name="mldsa65.txt" data-example-sidecar="./examples/mldsa65.txt.sdpp" data-example-sidecar-name="mldsa65.txt.sdpp" aria-label="Verify now: mldsa65.txt with mldsa65.txt.sdpp">Verify now</button>
+              <a class="example-dl" href="./examples/mldsa65.txt" download="mldsa65.txt" aria-label="File: mldsa65.txt">File</a>
+              <a class="example-dl" href="./examples/mldsa65.txt.sdpp" download="mldsa65.txt.sdpp" aria-label=".sdpp: mldsa65.txt.sdpp">.sdpp</a>
+            </div>
+          </li>
+          <li class="example-file-row">
+            <div class="example-file-info">
+              <div class="example-file-top">
+                <span class="example-badge example-badge-revoked">Revoked</span>
+                <code class="example-file-name">revoked.txt</code>
+              </div>
+              <p class="example-file-meta">Detached <code>revoked.txt.sdpp</code> &middot; ML-DSA-87 (<code>revoked-pq</code>) &middot; Evaluates as <strong>Revoked</strong></p>
+            </div>
+            <div class="example-file-actions">
+              <button type="button" class="example-verify-btn" data-example-content="./examples/revoked.txt" data-example-name="revoked.txt" data-example-sidecar="./examples/revoked.txt.sdpp" data-example-sidecar-name="revoked.txt.sdpp" aria-label="Verify now: revoked.txt with revoked.txt.sdpp">Verify now</button>
+              <a class="example-dl" href="./examples/revoked.txt" download="revoked.txt" aria-label="File: revoked.txt">File</a>
+              <a class="example-dl" href="./examples/revoked.txt.sdpp" download="revoked.txt.sdpp" aria-label=".sdpp: revoked.txt.sdpp">.sdpp</a>
+            </div>
+          </li>
+        </ul>
+        <p class="hint example-files-foot">Source repository: <a href="https://github.com/jlavista/sdpp-documents/tree/main/documents">github.com/jlavista/sdpp-documents</a> (automatically signed on commit via GitHub Actions).</p>
+      </article>
+
       <article class="verify-card verify-demo-card" id="demo" aria-labelledby="demo-title" tabindex="-1">
         <h2 id="demo-title">Try a signed sample: change one byte</h2>
         <p class="description">No file handy? Verify this site&rsquo;s live signed sample (or an offline fixture), flip one byte, and see verification fail locally.</p>

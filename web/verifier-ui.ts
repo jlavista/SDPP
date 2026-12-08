@@ -432,7 +432,7 @@ export function wireFileVerifier(onChange?: () => void) {
 
   syncLabels();
 
-  el('file-verify').addEventListener('click', () => void action(fileResult, async () => {
+  const runVerify = () => action(fileResult, async () => {
     const file = contentInput.files?.[0], sig = sigInput.files?.[0];
     if (!file) throw new Error('Choose a content file first');
     if (file.size > 32 * 1024 * 1024) throw new Error('Browser limit is 32 MiB; use the sdpp command-line tool for larger files');
@@ -482,5 +482,18 @@ export function wireFileVerifier(onChange?: () => void) {
     const reason = found ? `No .sdpp file selected and no signature embedded in this ${bindingLabel(found.binding)} file`
       : `No .sdpp file selected (embedded signatures are supported in ${SUPPORTED_FORMATS} files)`;
     show(fileResult, fileReport(found?.binding ?? 'detached', 'Unsigned', reason), false);
-  }));
+  });
+
+  el('file-verify').addEventListener('click', () => void runVerify());
+
+  return {
+    async loadAndVerify(file: File, sidecar?: File) {
+      setInputFile(contentInput, file);
+      if (sidecar) setInputFile(sigInput, sidecar);
+      else sigInput.value = '';
+      clearResult();
+      document.getElementById('files')?.scrollIntoView?.({ block: 'start' });
+      await runVerify();
+    },
+  };
 }

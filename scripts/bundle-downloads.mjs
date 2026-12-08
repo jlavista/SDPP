@@ -47,6 +47,13 @@ mkdirSync(examples);
 for (const name of ['dispatch.txt', 'dispatch.txt.sdpp', 'mldsa65.txt', 'mldsa65.txt.sdpp', 'revoked.txt', 'revoked.txt.sdpp']) {
   if (existsSync(`examples/${name}`)) copyFileSync(`examples/${name}`, `${examples}/${name}`);
 }
+if (existsSync('examples/documents')) {
+  mkdirSync(`${examples}/documents`, { recursive: true });
+  for (const name of readdirSync('examples/documents')) {
+    if (name === '.gitkeep') continue;
+    copyFileSync(`examples/documents/${name}`, `${examples}/documents/${name}`);
+  }
+}
 
 // Release files signed by scripts/sign-release.ps1 with the live key, copied unchanged.
 if (existsSync('releases')) {
