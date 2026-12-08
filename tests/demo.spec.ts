@@ -384,6 +384,11 @@ test.describe('Reading guides without JavaScript', () => {
     }
     await footerNav.getByRole('link', { name: 'Principles', exact: true }).click();
     await expect(page).toHaveURL(/\/principles\.html$/);
+    await expect(page.locator('#principles-video video')).toBeVisible();
+    for (const asset of ['media/sdpp-principles.mp4', 'media/sdpp-principles-poster.jpg', 'media/sdpp-principles.vtt']) {
+      const response = await page.request.head(new URL(asset, page.url()).href);
+      expect(response.ok(), asset).toBe(true);
+    }
     await expect(page.locator('.primer-copy h2')).toHaveCount(8);
     await expect(page.getByRole('heading', { name: /8\. Keep the protocol open/ })).toBeVisible();
     await footerNav.getByRole('link', { name: 'History', exact: true }).click();
