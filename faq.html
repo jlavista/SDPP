@@ -10,7 +10,7 @@
   <link rel="icon" href="./favicon.ico" sizes="32x32">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <link rel="stylesheet" crossorigin href="./assets/style-DiA-J2CT.css">
+  <link rel="stylesheet" crossorigin href="./assets/style-DbTZWrId.css">
   <link rel="canonical" href="https://sdpp.net/faq.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Simple Domain Provenance Protocol">
@@ -126,9 +126,14 @@
           <p>Yes. Sign the final, approved file once, for example with <code>sdpp sign</code>, and serve it alongside its <code>.sdpp</code> sidecar as ordinary static files. The host needs neither a signing service nor your private key. Sign after the last step that changes the bytes, and do not automatically sign unreviewed visitor uploads as your domain.</p>
         </details>
         <details>
-          <summary>How do I rotate a key? What if it was compromised?</summary>
-          <p>For a planned rotation, publish the key record (and, for unsigned DNS, the HTTPS line) of a new selector before switching signers. Moving to another algorithm, for example from ML-DSA-65 to ML-DSA-87, is also a rotation to a new selector. Keep those public sources for an old, uncompromised key if readers should still be able to check older files.</p>
-          <p>To revoke a key, replace its line with the same line and an empty fingerprint, for example <code>v=SDPP1; a=mldsa87; ph=</code>, in DNS and, for unsigned DNS, in the HTTPS file too: without DNSSEC, readers see <strong>Revoked</strong> only when both agree. Never reactivate that selector or reuse it for another key. DNS caches can delay revocation; once observed, even a legitimate old signature under that selector is <strong>Revoked</strong>. There is no date cutoff or timestamp exception. The <a href="./rotate.html">key rotation &amp; revocation guide</a> walks through both.</p>
+          <summary>Can a signed file remain verifiable decades later if DNS records are gone?</summary>
+          <p>For DNSSEC-signed domains, yes &mdash; with an optional archived DNSSEC chain (<code>dns=</code>) bound to the signature by a joint <a href="https://www.rfc-editor.org/rfc/rfc3161">RFC 3161</a> timestamp. The archive packages the DNSSEC chain from the DNS root zone (pinned to IANA&rsquo;s RFC 9718 root trust anchors) down to the domain&rsquo;s <code>TXT</code> key record, and the joint timestamp proves that chain and the signature existed together within every RRSIG validity window. Because DNSSEC does not bind unsigned domains, archived proof is available only for DNSSEC-signed domains, not for DNS + HTTPS.</p>
+          <p>In live mode, verifiers still check live DNS first and report archived DNSSEC proof separately as <strong>Archived DNSSEC evidence verified</strong>. Live <strong>Revoked</strong> always wins, and a failed live DNS lookup is never silently upgraded into live <strong>Verified</strong>. Verifiers can also offer an explicit opt-in offline archive-only mode that makes zero network requests and warns that live revocation was not checked.</p>
+        </details>
+        <details>
+          <summary>How do I rotate, retire, or revoke a key?</summary>
+          <p>For a planned rotation, publish the key record (and, for unsigned DNS, the HTTPS line) of a new selector before switching signers. Moving to another algorithm, for example from ML-DSA-65 to ML-DSA-87, is also a rotation to a new selector. To retire an uncompromised old key without invalidating older timestamped documents, append a cutoff timestamp such as <code>; na=1800000000</code> to its key record (on both DNS and HTTPS for unsigned zones): signatures with a trusted RFC 3161 timestamp before the cutoff continue to verify, while post-cutoff or untimestamped signatures fail closed as <strong>Unable to verify</strong>.</p>
+          <p>To revoke a compromised key, replace its line with an empty fingerprint, for example <code>v=SDPP1; a=mldsa87; ph=</code>, in DNS and, for unsigned DNS, in the HTTPS file too: without DNSSEC, readers see <strong>Revoked</strong> only when both agree. Never reactivate that selector or reuse it for another key. DNS caches can delay revocation; once observed, even a legitimate old signature or archived DNSSEC proof under that selector is <strong>Revoked</strong>. The <a href="./rotate.html">key rotation &amp; revocation guide</a> walks through rotation, retirement, and revocation.</p>
         </details>
         <details>
           <summary>Does the signed date prove when a file existed?</summary>

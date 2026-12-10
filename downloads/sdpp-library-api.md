@@ -62,10 +62,10 @@ A private key is an algorithm name plus a 32-byte ML-DSA seed (FIPS 204 `ξ`).
 | `publicKey` | private key → bytes | Raw ML-DSA public key (1952 or 2592 octets). |
 | `keyFingerprint` | public key → text | `Base64(SHA-512(publicKey))`, the `ph` value (88 characters). |
 | `dnsName` | domain, selector → text | `<selector>._sdpp.<domain>`; validates labels exactly like `core.owner` (lowercase LDH labels, ≥2 labels, no numeric TLD, canonical IDNA A-labels, ≤253 octets). |
-| `dnsTxtRecord` | public key → text | `v=SDPP1; a=<algorithm>; ph=<keyFingerprint>` |
+| `dnsTxtRecord` | public key, notAfter? → text | `v=SDPP1; a=<algorithm>; ph=<keyFingerprint>[; na=<unix>]` |
 | `revocationTxtRecord` | algorithm? (default `mldsa87`) → text | `v=SDPP1; a=<algorithm>; ph=` (revocation) |
 | `httpsKeyUrl` | domain, selector → text | `https://<domain>/.well-known/sdpp/<selector>.txt` |
-| `httpsKeyFile` | public key → text | `dnsTxtRecord(publicKey)` + LF: the body to serve at `httpsKeyUrl` (byte-identical to the DNS line). |
+| `httpsKeyFile` | public key, notAfter? → text | `dnsTxtRecord(publicKey, notAfter)` + LF: the body to serve at `httpsKeyUrl` (byte-identical to the DNS line). |
 | `publicKeyUrl` | domain, selector → text | `https://<domain>/.well-known/sdpp/<selector>.pub` |
 | `publicKeyFile` | public key → text | `Base64(publicKey)` + LF: the optional discovery file at `publicKeyUrl`. Verifiers never use it. |
 
@@ -103,7 +103,7 @@ segments, the segments are not adjacent or not at that position, or a non-final 
 | `detectFormat` | binding identifier or null | Binary magic first, then signed text blocks, then filename extension, then HTML/JSON sniffing. |
 | `extractEmbedded` | `Extracted` or null | `format`, `content` (`C`, the exact signed bytes) and `payload` (record lines, or null if the file has no SDPP block). Null when the file is not a supported container. Error for a malformed, duplicated, misplaced or (JPEG) out-of-sequence block (`Invalid`), or a signed file outside the profile (`Unable to verify`). |
 | `stripEmbedded` | bytes | `C` — error if no embedded signature is present. |
-| `parseRecord` | `Record` | `algorithm`, `domain`, `selector`, `publicKey`, `time`, `digest` (64 octets), `signature`, `source` (decoded URI or null), `timestampTokens` (list of Base64 strings), `unsigned` (signing input text through `b=`). Strict version 1 grammar and limits. A well-framed future version, or a well-formed `v=1` record with an algorithm the library does not implement, raises an *unsupported* error distinct from a *format* error. For `mldsa65`/`mldsa87`, `p` and `b` must decode to the exact lengths. |
+| `parseRecord` | `Record` | `algorithm`, `domain`, `selector`, `publicKey`, `time`, `digest` (64 octets), `signature`, `source` (decoded URI or null), `timestampTokens` (list of Base64 strings), `dnsArchive` (optional Base64 archived DNSSEC chain or null), `unsigned` (signing input text through `b=`). Strict version 1 grammar and limits (up to 8 unsigned evidence fields, ≤ 4 `tst`, ≤ 1 `dns`). A well-framed future version, or a well-formed `v=1` record with an algorithm the library does not implement, raises an *unsupported* error distinct from a *format* error. For `mldsa65`/`mldsa87`, `p` and `b` must decode to the exact lengths. |
 | `parseSidecar` | list of record lines | Strict detached framing: 1–16 printable-ASCII lines, each ≤ 131,072 octets and ending in LF, total ≤ 1,048,576 octets. |
 
 ## 4. Verifying
@@ -111,7 +111,7 @@ segments, the segments are not adjacent or not at that position, or a non-final 
 | Canonical name | Output | Behavior |
 |---|---|---|
 | `verifyOffline` | list of `OfflineResult` | No network. For each record: `domain`, `selector`, `time`, `algorithm`, `valid` (digest matches and the ML-DSA signature verifies with the enclosed key) and `reason`. Says nothing about domain authorization. An unsigned file gives an empty list; malformed framing (sidecar or embedded block) is a *format* error. A record that cannot be parsed gives `valid` false, with null for the fields that could not be read. |
-| `verify` | `Report` | The full procedure of the draft: uses `sidecar` if given, otherwise the embedded signature, otherwise `Unsigned`. Options: `sidecar`, `filename`, `resolver` (default `cloudflare`), `tsaRoots` (PEM bytes, the string `public` for `PUBLIC_TSA_ROOTS_PEM`, or null to skip timestamps), `algorithms` (local policy: the accepted algorithm names, default both; an empty list is the same as omitting it, and an unknown name is an error; a refused record is `Unable to verify` with a reason containing `policy`), and two hooks for testing — `lookupTxt(name) → Answer` and `fetchHttpsKey(domain, selector) → bytes` — that replace the network. |
+| `verify` | `Report` | The full procedure of the draft: uses `sidecar` if given, otherwise the embedded signature, otherwise `Unsigned`. Options: `sidecar`, `filename`, `resolver` (default `cloudflare`), `tsaRoots` (PEM bytes, the string `public` for `PUBLIC_TSA_ROOTS_PEM`, or null to skip timestamps), `algorithms` (local policy: the accepted algorithm names, default both; an empty list is the same as omitting it, and an unknown name is an error; a refused record is `Unable to verify` with a reason containing `policy`), archival options (Node.js/browser: `offlineArchiveOnly`, `rootTrustAnchors`, `minArchiveTsas`, `maxAccuracySeconds`, `minDnssecRsaBits`, `allowRsaSha1`), and two hooks for testing — `lookupTxt(name) → Answer` and `fetchHttpsKey(domain, selector) → bytes` — that replace the network. |
 | `lookupKey` | `Answer` | DNS-over-HTTPS (RFC 8484 wire format, DO bit set) TXT lookup at `dnsName`. `state` is `secure` (AD set), `insecure` (only for a *proven* unsigned delegation, including authenticated NSEC3 opt-out) or `indeterminate`. |
 | `fetchHttpsKey` | bytes | GET `httpsKeyUrl`: HTTPS only, no credentials, query or referrer, ≤ 256 octets, HTTP 200 and `text/plain`. Follows at most one redirect, and only one allowed by `redirectAllowed`. Returns the body; `verify` requires it to be the DNS line, byte for byte, plus at most one LF or CRLF. |
 | `redirectAllowed` | domain, selector, HTTP status, `Location` → bool | True only for status 301, 302, 307 or 308 to `https://<alternate>/.well-known/sdpp/<selector>.txt`, where the alternate is `www.<domain>`, or `<domain>` without its leading `www.` label when the remainder still has at least two labels. The default port (absent or `:443`) only; no userinfo, query or fragment. The `Location` must be printable ASCII without a backslash; the scheme and host compare case-insensitively (ASCII only), the path exactly. A relative `Location` is resolved against the request URL first. |
@@ -137,8 +137,10 @@ lookup; policy refusal → `Unable to verify`, no lookup) → SHA-512 digest (`I
 otherwise the detected format, also when the file carries no signature or its block is malformed or outside the
 profile), `records` (list of `Result`), `keyLookups`, `httpsLookups`.
 `Result` = `status`, `reason`, `domain`, `selector`, `algorithm` (null when unparsable), `time` (the publisher's `t`),
-`timeEvidence`. A file-level failure is one `Result` with null fields: `Invalid` for a malformed sidecar or block,
-`Unable to verify` for a signed file outside its profile.
+`timeEvidence`, optional `archiveEvidence` (independent historical DNSSEC chain validation from `dns=` + joint archival
+`tst=`; never overrides live `Revoked` or promotes live failure to `Verified`), and optional `keyNotAfter` (the `na=`
+key-retirement cutoff Unix timestamp, when present). A file-level failure is one `Result` with null fields: `Invalid`
+for a malformed sidecar or block, `Unable to verify` for a signed file outside its profile.
 `TimeEvidence` = `status` (`absent`, `not checked`, `untrusted`, `trusted`), `tokens` (count), `trustedTime` (original
 time: earliest passing direct token, Unix seconds, or null), `authority` (its TSA), `renewedTime` (latest passing
 renewal, or null), `renewedAuthority`, `renewBefore` (earliest certificate `notAfter` in the latest passing token's
