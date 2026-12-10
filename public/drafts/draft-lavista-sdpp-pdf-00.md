@@ -89,13 +89,13 @@ startxref
 The shown Base64 fields are placeholders; the example is **not** a valid signed document. The record line is wrapped for display; in a file it is a single line. In the actual format:
 
 * The block starts with the exact ASCII line `%SDPP-BEGIN` followed by LF (`0x0A`).
-* Each record is prefixed with `%SDPP ` and ends in LF. The core record, including any inline `; tst=` tokens, is at most 131072 printable ASCII octets, excluding the prefix and LF.
+* Each record is prefixed with `%SDPP ` and ends in LF. The core record, including any inline unsigned evidence fields (`tst`, `dns`, or future evidence fields, up to 8 total), is at most 131072 printable ASCII octets, excluding the prefix and LF.
 * The block ends with the exact line `%SDPP-END` followed by LF.
 * The block contains between 1 and 16 records. A second SDPP block is prohibited.
 * The block, including its delimiter lines, counts toward the core limit of 1048576 octets of SDPP data per file.
 * The signed representation preserves every non-SDPP octet of the original file exactly; no cross-reference or object offsets are rewritten.
 
-The block's delimiters and the exact removal rule are part of the binding. Records use the SDPP core signing input with `F = pdf`. Optional RFC 3161 evidence follows `b` on that same comment line, not in a second block. Its imprint is over the decoded PDF-binding signature; neither the token nor its delimiter enters the publisher signing input. The core version envelope and per-record unsupported-version handling apply.
+The block's delimiters and the exact removal rule are part of the binding. Records use the SDPP core signing input with `F = pdf`. Optional unsigned evidence (`tst` RFC 3161 timestamps and/or `dns` archived DNSSEC chains) follows `b` on that same comment line, not in a second block. A bare timestamp covers the decoded PDF-binding signature; a joint archival timestamp covers the `SDPP-DNSSEC1` imprint over `I` (with `F = pdf`), `b`, and `dns`. Neither unsigned evidence nor its delimiter enters the publisher signing input. The core version envelope and per-record unsupported-version handling apply.
 
 ## Supported PDF structural profile
 

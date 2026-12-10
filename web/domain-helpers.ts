@@ -152,11 +152,14 @@ export function verdict(
   const pubWarning = pub.kind === 'warn' && !pub.summary.startsWith('Optional .pub key file not available:')
     ? ` Warning: ${pub.summary}`
     : '';
+  const retiredNote = key.notAfter != null
+    ? ` Retired at ${new Date(key.notAfter * 1000).toISOString().replace('.000Z', 'Z')} (na=${key.notAfter}): only signatures with a trusted RFC 3161 timestamp before cutoff verify.`
+    : '';
   if (diag.state === 'secure') {
-    return { badge: 'Ready (DNSSEC)', kind: 'verified', summary: `${domain} (selector "${selector}") is ready: files signed with this ${algorithmLabel(key.algorithm)} key verify as Verified (DNSSEC). No HTTPS file is required.${pubWarning}` };
+    return { badge: 'Ready (DNSSEC)', kind: 'verified', summary: `${domain} (selector "${selector}") is ready: files signed with this ${algorithmLabel(key.algorithm)} key verify as Verified (DNSSEC). No HTTPS file is required.${retiredNote}${pubWarning}` };
   }
   if (httpsMatches) {
-    return { badge: 'Ready (DNS + HTTPS)', kind: 'verified', summary: `${domain} (selector "${selector}") is ready: files signed with this ${algorithmLabel(key.algorithm)} key verify as Verified (DNS + HTTPS). The HTTPS line matches the DNS record byte for byte.${pubWarning}` };
+    return { badge: 'Ready (DNS + HTTPS)', kind: 'verified', summary: `${domain} (selector "${selector}") is ready: files signed with this ${algorithmLabel(key.algorithm)} key verify as Verified (DNS + HTTPS). The HTTPS line matches the DNS record byte for byte.${retiredNote}${pubWarning}` };
   }
   return notReady(`${domain} has no DNSSEC, so the same line must also be served at ${httpsUrl}. ${https?.ok ? 'The served line differs from the DNS record.' : https?.reason ?? ''}`.trim());
 }

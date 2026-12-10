@@ -51,7 +51,10 @@ function dnsFinding(dns: ClassifiedDns, ownerName: string): Finding {
   if (!algorithmSpec(key.algorithm)) {
     return { kind: 'invalid', summary: `${state} The key record names a=${key.algorithm}, which is not a registered algorithm (mldsa87 or mldsa65).`, extras };
   }
-  return { kind: 'verified', summary: `${state} One well-formed key record for ${algorithmLabel(key.algorithm)}.`, extras };
+  const retiredNote = key.notAfter != null
+    ? ` Key retirement cutoff na=${key.notAfter} (${new Date(key.notAfter * 1000).toISOString().replace('.000Z', 'Z')}): only signatures with a trusted RFC 3161 timestamp before cutoff will verify.`
+    : '';
+  return { kind: 'verified', summary: `${state} One well-formed key record for ${algorithmLabel(key.algorithm)}.${retiredNote}`, extras };
 }
 
 function httpsFinding(dns: ClassifiedDns, https: HttpsCheck | undefined): Finding {
@@ -90,7 +93,11 @@ function render(target: HTMLElement, domain: string, selector: string, ownerName
     'Public key file: ', code(publicKeyUrl(domain, selector)));
   head.append(where);
   if (dns.key?.revoked === false && v.kind === 'verified') {
-    head.append(lineDetails('How to revoke this selector later', [['Publish this line instead', revocationLine(dns.key.algorithm)]]));
+    const lifecycleLines: [string, string][] = [
+      ['Retire without invalidating older timestamped files (replace <unix-time>)', `v=SDPP1; a=${dns.key.algorithm}; ph=${dns.key.fingerprint}; na=<unix-time>`],
+      ['Revoke immediately (invalidates all files under this selector)', revocationLine(dns.key.algorithm)],
+    ];
+    head.append(lineDetails('How to retire or revoke this selector later', lifecycleLines));
   }
   target.replaceChildren(head,
     section('1. DNS TXT record and DNSSEC', dnsFinding(dns, ownerName)),

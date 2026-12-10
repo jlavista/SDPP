@@ -290,6 +290,8 @@ summary { cursor: pointer; font-weight: 550; }
   font: 600 .72rem/1.4 var(--mono); letter-spacing: .03em;
 }
 .ts-trusted { background: #edf6f0; color: #1d5235; border: 1px solid #b5d6c1; }
+.ts-archive { background: #ebf3fa; color: #14406e; border: 1px solid #b8d1ea; }
+.ts-revoked { background: #fbeeed; color: #7a1e18; border: 1px solid #e6bab7; }
 .ts-warn { background: #fdf6e8; color: #754708; border: 1px solid #e6d1a3; }
 .ts-muted { background: var(--wash); color: #525550; border: 1px solid var(--line); }
 .ts-sub { margin: .25rem 0 0; font-size: .8rem; color: #525550; line-height: 1.4; }

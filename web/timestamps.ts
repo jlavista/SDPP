@@ -4,7 +4,25 @@ import {
   RSAPublicKey, SignedData, TSTInfo, type Attribute, type CertificateChainValidationEngine, type FindIssuerCallback,
   type GeneralName, type ICryptoEngine,
 } from 'pkijs';
-import { equalBytes, EvidenceError, from64, ImprintMismatch, sha512, type TimestampValidator } from './core';
+import {
+  equalBytes, EvidenceError, from64, ImprintMismatch, sha512,
+  type TimestampValidateOptions, type TimestampValidator,
+} from './core';
+
+export interface TimestampPolicy {
+  /**
+   * Optional historical cutoff (ms since epoch) before which RSA keys between 1024 and 2047 bits
+   * were permitted when covered by a passing renewal timestamped before this cutoff (RFC 4998 §5.3).
+   * Under current policy (unrenewed / outermost tokens), RSA keys under 2048 bits are always rejected.
+   */
+  rsaSub2048Cutoff?: number;
+  /**
+   * Optional per-signature-algorithm deprecation cutoffs (algorithm OID -> ms since epoch).
+   * An outermost token using a deprecated OID whose cutoff has passed is rejected; a covered inner
+   * token passes only if covered by a passing renewal whose genTime is strictly before the cutoff.
+   */
+  algorithmCutoffs?: Readonly<Record<string, number>>;
+}
 
 const tstInfo = '1.2.840.113549.1.9.16.1.4', sha256 = '2.16.840.1.101.3.4.2.1', sha512Oid = '2.16.840.1.101.3.4.2.3';
 // id-ml-dsa-44/65/87: TSAs signing with ML-DSA (RFC 9882) are not supported here yet.
@@ -64,12 +82,48 @@ async function matchesId(id: ReturnType<typeof signingIds>[number], cert: Certif
   return !ref || (ref.serialNumber.isEqual(cert.serialNumber) &&
     ref.issuer.names.some(n => n.type === 4 && cert.issuer.isEqual(n.value)));
 }
-function strongKey(cert: Certificate) {
+function rsaKeyBits(cert: Certificate): number | null {
   const key = cert.subjectPublicKeyInfo.parsedKey;
-  if (key instanceof ECPublicKey) return ['1.2.840.10045.3.1.7', '1.3.132.0.34', '1.3.132.0.35'].includes(key.namedCurve);
-  if (!(key instanceof RSAPublicKey)) return false;
+  if (!(key instanceof RSAPublicKey)) return null;
   const bytes = key.modulus.valueBlock.valueHexView, first = bytes.findIndex(v => v !== 0);
-  return first >= 0 && (bytes.length - first - 1) * 8 + 32 - Math.clz32(bytes[first]) >= 2048;
+  return first >= 0 ? (bytes.length - first - 1) * 8 + 32 - Math.clz32(bytes[first]) : 0;
+}
+
+function strongKey(cert: Certificate, policyTime: number | undefined, policy?: TimestampPolicy) {
+  const key = cert.subjectPublicKeyInfo.parsedKey;
+  if (key instanceof ECPublicKey) {
+    return ['P-256', 'P-384', 'P-521', '1.2.840.10045.3.1.7', '1.3.132.0.34', '1.3.132.0.35'].includes(key.namedCurve);
+  }
+  const bits = rsaKeyBits(cert);
+  if (bits === null) return false;
+  if (bits >= 2048) return true;
+  // Historical RSA 1024..2047 only when covered by a passing renewal prior to configured cutoff (RFC 4998 §5.3).
+  return policyTime !== undefined && bits >= 1024 &&
+    policy?.rsaSub2048Cutoff !== undefined && policyTime < policy.rsaSub2048Cutoff;
+}
+
+function algorithmAllowed(oid: string, policyTime: number | undefined, policy?: TimestampPolicy): boolean {
+  const cutoff = policy?.algorithmCutoffs?.[oid];
+  if (cutoff === undefined) return true;
+  if (policyTime !== undefined) return policyTime < cutoff;
+  return Date.now() < cutoff;
+}
+
+/** Parses RFC 3161 §2.4.2 TSTInfo.accuracy into exact unrounded milliseconds, or null when omitted. */
+function parseAccuracyMs(info: TSTInfo): number | null {
+  const acc = info.accuracy;
+  if (!acc) return null;
+  const { seconds, millis, micros } = acc;
+  if (seconds !== undefined) {
+    requireProof(Number.isInteger(seconds) && seconds >= 0, 'Invalid TSTInfo accuracy seconds');
+  }
+  if (millis !== undefined) {
+    requireProof(Number.isInteger(millis) && millis >= 1 && millis <= 999, 'Invalid TSTInfo accuracy millis');
+  }
+  if (micros !== undefined) {
+    requireProof(Number.isInteger(micros) && micros >= 1 && micros <= 999, 'Invalid TSTInfo accuracy micros');
+  }
+  return (seconds ?? 0) * 1000 + (millis ?? 0) + (micros ?? 0) / 1000;
 }
 // PKI.js's path builder aborts the whole search if any alternate branch (such as a cross-signed
 // copy of a trusted root embedded by a public TSA like DigiCert) reaches a dead end. Filter out
@@ -147,13 +201,14 @@ export function humanFriendlyName(name: Certificate['subject']): string {
   return parts.reverse().join(separator);
 }
 
-export function timestampValidator(pem: string): TimestampValidator {
+export function timestampValidator(pem: string, policy?: TimestampPolicy): TimestampValidator {
   const certPattern = /-----BEGIN CERTIFICATE-----([\s\S]*?)-----END CERTIFICATE-----/g;
   const roots = Array.from(pem.matchAll(certPattern), m =>
     new Certificate({ schema: schema(from64(m[1].replace(/\s/g, ''))) }));
   requireProof(roots.length && !pem.replace(certPattern, '').trim(), 'Expected a PEM bundle of independently trusted TSA CA certificates');
 
-  return async (token, target) => {
+  return async (token, target, options?: TimestampValidateOptions) => {
+    const policyTime = options?.policyTime;
     try {
       const ci = new ContentInfo({ schema: schema(token) });
       requireProof(ci.contentType === ContentInfo.SIGNED_DATA, 'Expected a CMS SignedData token');
@@ -165,9 +220,15 @@ export function timestampValidator(pem: string): TimestampValidator {
       if (!equalBytes(new Uint8Array(info.messageImprint.hashedMessage.valueBlock.valueHexView), sha512(target))) {
         throw new ImprintMismatch('Timestamp imprint does not match');
       }
+      const accuracyMs = parseAccuracyMs(info);
       const signer = sd.signerInfos[0], attrs = signer.signedAttrs?.attributes;
       requireProof(!mldsa.includes(signer.signatureAlgorithm.algorithmId), 'unsupported token algorithm (ML-DSA TSA signature)');
       requireProof(attrs && hashes[signer.digestAlgorithm.algorithmId], 'Missing signed attributes or unsupported digest');
+      requireProof(
+        algorithmAllowed(signer.digestAlgorithm.algorithmId, policyTime, policy) &&
+        algorithmAllowed(signer.signatureAlgorithm.algorithmId, policyTime, policy),
+        'TSA signature algorithm disallowed by policy',
+      );
       const hashName = (alg: typeof signer.signatureAlgorithm) => getCrypto(true).getHashAlgorithm(alg);
       requireProof(signer.signatureAlgorithm.algorithmId === '1.2.840.113549.1.1.1' ||
         hashName(signer.signatureAlgorithm) === hashes[signer.digestAlgorithm.algorithmId], 'Unsupported TSA signature algorithm');
@@ -190,8 +251,14 @@ export function timestampValidator(pem: string): TimestampValidator {
       requireProof(!usage || (usage.parsedValue instanceof BitString && (usage.parsedValue.valueBlock.valueHexView[0] & 0xc0)),
         'TSA key usage does not permit signing');
       requireProof(!info.tsa || subjectMatches(info.tsa, leaf), 'TSA name does not identify signer');
-      requireProof(path.every((cert, i) => strongKey(cert) && cert.notBefore.value <= info.genTime && info.genTime <= cert.notAfter.value &&
-        (i === path.length - 1 || Object.values(hashes).includes(hashName(cert.signatureAlgorithm)))), 'Unacceptable TSA certificate path');
+      requireProof(path.every((cert, i) =>
+        strongKey(cert, policyTime, policy) &&
+        cert.notBefore.value <= info.genTime && info.genTime <= cert.notAfter.value &&
+        (i === path.length - 1 || (
+          Object.values(hashes).includes(hashName(cert.signatureAlgorithm)) &&
+          algorithmAllowed(cert.signatureAlgorithm.algorithmId, policyTime, policy)
+        )),
+      ), 'Unacceptable TSA certificate path');
       for (const oid of refs) {
         const ids = signingIds(uniqueValue(attrs, oid), oid === essV2);
         requireProof(ids.length && await matchesId(ids[0], leaf), 'TSA signing-certificate identifier mismatch');
@@ -202,7 +269,7 @@ export function timestampValidator(pem: string): TimestampValidator {
       const authority = humanFriendlyName(leaf.subject);
       const exactTime = info.genTime.getTime();
       const notAfter = Math.min(...path.map(cert => cert.notAfter.value.getTime()));
-      return { time: Math.floor(exactTime / 1000), exactTime, authority, notAfter: Math.floor(notAfter / 1000) };
+      return { time: Math.floor(exactTime / 1000), exactTime, accuracyMs, authority, notAfter: Math.floor(notAfter / 1000) };
     } catch (error) {
       if (error instanceof EvidenceError) throw error;
       // ASN.1, CMS and WebCrypto report malformed or unsupported token data with different Error types.

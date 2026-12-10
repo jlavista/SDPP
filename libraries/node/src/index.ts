@@ -15,6 +15,7 @@ import * as core from '../../../web/core';
 import * as embed from '../../../web/embed';
 import * as keyfile from '../../../web/keyfile';
 import { liveResolver, type Provider } from '../../../web/doh';
+import { archivalImprintInput as rawArchivalImprintInput, DEFAULT_ROOT_ANCHORS as DEFAULT_ARCHIVE_ROOT_ANCHORS } from '../../../web/dnssec-archive';
 import { PUBLIC_TSA_ROOTS_PEM as PUBLIC_ROOTS } from '../../../web/public-tsa-roots';
 import { signRecord } from '../../../web/sign-core';
 import { timestampValidator } from '../../../web/timestamps';
@@ -37,7 +38,7 @@ export interface Extracted { format: string; content: Uint8Array; payload: Uint8
 /** A parsed signature record (`Record` in libraries/API.md). */
 export interface SdppRecord {
   algorithm: Algorithm; domain: string; selector: string; publicKey: Uint8Array; time: number; digest: Uint8Array;
-  signature: Uint8Array; source: string | null; timestampTokens: string[]; unsigned: string;
+  signature: Uint8Array; source: string | null; timestampTokens: string[]; dnsArchive: string | null; unsigned: string;
 }
 export interface OfflineResult {
   domain: string | null; selector: string | null; time: number | null; algorithm: string | null; valid: boolean; reason: string;
@@ -53,14 +54,59 @@ export interface TimeEvidence {
   renewedAuthority: string | null;
   /** Earliest certificate notAfter in the latest passing token's path (advisory, Unix seconds). */
   renewBefore: number | null;
+  /** Exact TSTInfo.accuracy in ms of the earliest passing direct token, or null when omitted. */
+  accuracyMs?: number | null;
+  /** Direct imprint type ('bare' or 'joint'). */
+  imprint?: 'bare' | 'joint' | null;
   warnings: string[];
+}
+export interface ArchiveEvidence {
+  status: 'absent' | 'not checked' | 'verified' | 'revoked' | 'unverified';
+  reason: string;
+  attestedTime: number | null;
+  accuracyMs: number | null;
+  authority: string | null;
+  renewedTime: number | null;
+  renewedAuthority: string | null;
+  chainDepth: number | null;
+  cnameHops: number | null;
+  algorithmsUsed: string[];
+  rootAnchorId: string | null;
+  revocationChecked: boolean;
+  warnings: string[];
+}
+export interface RootTrustAnchor {
+  id: string;
+  keyTag: number;
+  algorithm: number;
+  digestType: number;
+  digest: string;
+  validFrom: number;
+  validUntil: number | null;
+}
+export interface TimestampValidateOptions {
+  policyTime?: number;
+}
+export interface TimeProof {
+  time: number;
+  exactTime: number;
+  accuracyMs?: number | null;
+  authority: string;
+  notAfter: number;
 }
 export interface Result {
   status: Status; reason: string; domain: string | null; selector: string | null; algorithm: string | null;
-  time: number | null; timeEvidence: TimeEvidence | null; path?: AuthorizationPath;
+  time: number | null; timeEvidence: TimeEvidence | null; archiveEvidence?: ArchiveEvidence | null;
+  path?: AuthorizationPath; keyNotAfter?: number | null;
 }
 export interface Report { binding: string; records: Result[]; keyLookups: number; httpsLookups: number }
-export interface TimestampProof { time: number; authority: string; notAfter: number }
+export interface TimestampProof {
+  time: number;
+  exactTime?: number;
+  accuracyMs?: number | null;
+  authority: string;
+  notAfter: number;
+}
 /** The fields of a well-formed `v=1` record whose algorithm is not implemented. */
 export interface UnsupportedFields { algorithm: string; domain: string; selector: string; time: number }
 
@@ -90,6 +136,18 @@ export interface VerifyOptions extends FileOptions {
   tsaRoots?: TsaRootsInput | null;
   /** Local policy: the accepted algorithm names (default both). */
   algorithms?: readonly string[] | null;
+  /** Explicit opt-in offline archive-only mode (0 network lookups; live revocation NOT checked). */
+  offlineArchiveOnly?: boolean;
+  /** Pinned RFC 9718 DNS root trust anchors for archived DNSSEC chains (defaults to official IANA Root KSKs). */
+  archiveRootAnchors?: readonly RootTrustAnchor[];
+  /** Uppercase hex DS digests of distrusted DNS root trust anchors. */
+  distrustedRootDigests?: readonly string[];
+  /** Optional uncertainty bound (ms) when TSA omits TSTInfo.accuracy; default null (fail closed). */
+  unknownAccuracyMs?: number | null;
+  /** Minimum independent TSAs required for na= cutoffs and archived DNSSEC chains (default 1). */
+  minArchiveTsas?: number;
+  /** Minimum RSA modulus bits permitted in archived DNSSEC chains (default 1024). */
+  archiveMinRsaBits?: number;
   /** Testing hook replacing DNS: receives the owner name without a trailing dot. */
   lookupTxt?: (name: string) => Answer | Promise<Answer>;
   /** Testing hook replacing the publisher HTTPS GET: returns the body (a string is encoded as UTF-8) or throws. */
@@ -259,10 +317,10 @@ export function dnsName(domain: string, selector: string): string {
   return core.owner(domain, selector);
 }
 
-/** `v=SDPP1; a=<algorithm>; ph=<keyFingerprint>`. */
-export function dnsTxtRecord(key: Uint8Array | PrivateKey): string {
+/** `v=SDPP1; a=<algorithm>; ph=<keyFingerprint>[; na=<unix>]`. */
+export function dnsTxtRecord(key: Uint8Array | PrivateKey, notAfter?: number): string {
   const raw = rawPublicKey(key);
-  return core.keyRecordLine(keyAlgorithm(raw), raw);
+  return core.keyRecordLine(keyAlgorithm(raw), raw, notAfter);
 }
 
 /** `v=SDPP1; a=<algorithm>; ph=` (an empty `ph` revokes the selector). */
@@ -277,8 +335,17 @@ export function httpsKeyUrl(domain: string, selector: string): string {
 }
 
 /** The body to serve at httpsKeyUrl: the DNS line plus LF. */
-export function httpsKeyFile(key: Uint8Array | PrivateKey): string {
-  return dnsTxtRecord(key) + '\n';
+export function httpsKeyFile(key: Uint8Array | PrivateKey, notAfter?: number): string {
+  return dnsTxtRecord(key, notAfter) + '\n';
+}
+
+/** Pinned IANA DNSSEC Root Trust Anchors used for archived `dns=` chain validation. */
+export const DEFAULT_ROOT_ANCHORS: readonly RootTrustAnchor[] = DEFAULT_ARCHIVE_ROOT_ANCHORS;
+
+/** Joint archival timestamp imprint input: `"SDPP-DNSSEC1" || 0x00 || I || 0x00 || decoded_b || 0x00 || decoded_dns`. */
+export function archivalImprintInput(record: SdppRecord, binding = 'detached'): Uint8Array {
+  if (record.dnsArchive === null) throw new core.FormatError('Record does not contain a dns= archive field');
+  return plain(rawArchivalImprintInput(core.signingInput(record.unsigned, binding), record.signature, core.from64(record.dnsArchive)));
 }
 
 /** `https://<domain>/.well-known/sdpp/<selector>.pub`. */
@@ -522,7 +589,7 @@ export function parseRecord(line: string | Uint8Array): SdppRecord {
   return {
     algorithm: record.algorithm, domain: record.domain, selector: record.selector, publicKey: plain(record.publicKey),
     time: record.time, digest: plain(record.digest), signature: plain(record.signature), source: record.source,
-    timestampTokens: [...record.tokens], unsigned: record.unsigned,
+    timestampTokens: [...record.tokens], dnsArchive: record.dns, unsigned: record.unsigned,
   };
 }
 
@@ -595,8 +662,12 @@ export class TsaRoots {
     this.count = text.match(/-----BEGIN CERTIFICATE-----/g)?.length ?? 0;
   }
   /** @internal Validates one token whose imprint must be SHA-512(target). */
-  validate(token: Uint8Array, target: Uint8Array): Promise<{ time: number; exactTime: number; authority: string; notAfter: number }> {
-    return this.#validate(token, target);
+  validate(
+    token: Uint8Array,
+    target: Uint8Array,
+    options?: TimestampValidateOptions,
+  ): Promise<TimeProof> {
+    return this.#validate(token, target, options);
   }
 }
 
@@ -610,11 +681,18 @@ function evidence(value: core.TimeEvidence | null): TimeEvidence | null {
   return value && { ...value, warnings: [...value.warnings] };
 }
 
+function archiveEvidenceCopy(value: core.ArchiveEvidence | null | undefined): ArchiveEvidence | null | undefined {
+  if (value === undefined) return undefined;
+  return value && { ...value, algorithmsUsed: [...value.algorithmsUsed], warnings: [...value.warnings] };
+}
+
 function report(value: core.Report): Report {
   const records = value.records.map((r): Result => ({
     status: r.status, reason: r.reason, domain: r.domain, selector: r.selector, algorithm: r.algorithm, time: r.time,
     timeEvidence: evidence(r.timeEvidence),
+    ...(r.archiveEvidence !== undefined ? { archiveEvidence: archiveEvidenceCopy(r.archiveEvidence) } : {}),
     ...(r.path !== undefined ? { path: r.path } : {}),
+    ...(r.keyNotAfter !== undefined ? { keyNotAfter: r.keyNotAfter } : {}),
   }));
   return { binding: value.binding, records, keyLookups: value.keyLookups, httpsLookups: value.httpsLookups };
 }
@@ -626,19 +704,29 @@ export async function verify(data: Uint8Array, options: VerifyOptions = {}): Pro
   const accepted = policy(options.algorithms);
   const anchors = options.tsaRoots != null ? roots(options.tsaRoots) : undefined;
   const lookupTxt = options.lookupTxt, fetchKey = options.fetchHttpsKey;
-  const resolve: core.Resolver = lookupTxt
-    ? async name => { const answer = await lookupTxt(name); return { txt: [...answer.txt], state: answer.state }; }
-    : liveResolver(PROVIDERS[provider]);
-  const confirm: core.Confirm = fetchKey
-    ? async (domain, selector) => {
-      const body = await fetchKey(domain, selector);
-      return typeof body === 'string' ? new TextEncoder().encode(body) : bytesArg(body, 'body');
-    }
-    : fetchHttpsKey;
+  const resolve: core.Resolver | undefined = options.offlineArchiveOnly
+    ? undefined
+    : lookupTxt
+      ? async name => { const answer = await lookupTxt(name); return { txt: [...answer.txt], state: answer.state }; }
+      : liveResolver(PROVIDERS[provider]);
+  const confirm: core.Confirm | undefined = options.offlineArchiveOnly
+    ? undefined
+    : fetchKey
+      ? async (domain, selector) => {
+        const body = await fetchKey(domain, selector);
+        return typeof body === 'string' ? new TextEncoder().encode(body) : bytesArg(body, 'body');
+      }
+      : fetchHttpsKey;
   return report(await verifyInput(input, {
     sidecar: options.sidecar != null ? bytesArg(options.sidecar, 'sidecar') : undefined, filename: options.filename ?? undefined,
     resolve, confirm, algorithms: accepted,
-    validateTimestamp: anchors && ((token, target) => anchors.validate(token, target)),
+    offlineArchiveOnly: options.offlineArchiveOnly,
+    archiveRootAnchors: options.archiveRootAnchors,
+    distrustedRootDigests: options.distrustedRootDigests,
+    unknownAccuracyMs: options.unknownAccuracyMs,
+    minArchiveTsas: options.minArchiveTsas,
+    archiveMinRsaBits: options.archiveMinRsaBits,
+    validateTimestamp: anchors && ((token, target, opts) => anchors.validate(token, target, opts)),
   }));
 }
 
@@ -1002,7 +1090,13 @@ export async function timestampAttach(target: Uint8Array, request: Uint8Array, r
  */
 export async function verifyTimestamp(token: Uint8Array, target: Uint8Array, tsaRoots: TsaRootsInput): Promise<TimestampProof> {
   const proof = await roots(tsaRoots).validate(bytesArg(token, 'token'), bytesArg(target, 'target'));
-  return { time: proof.time, authority: proof.authority, notAfter: proof.notAfter };
+  return {
+    time: proof.time,
+    exactTime: proof.exactTime,
+    accuracyMs: proof.accuracyMs ?? null,
+    authority: proof.authority,
+    notAfter: proof.notAfter,
+  };
 }
 
 /** Parse a PEM bundle of TSA root certificates (an EvidenceError if it holds none). */

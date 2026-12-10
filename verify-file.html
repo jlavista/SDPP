@@ -62,7 +62,7 @@
         <div class="verify-meta-row">
           <p class="hint" id="lookup-note">Checked locally (max 32 MiB). Only the signing domain&rsquo;s public key is looked up &mdash; never your file, hash, or signature.</p>
           <details class="tsa-details" id="advanced-options">
-            <summary>Options: <span id="provider-label">Cloudflare</span> &middot; <span id="tsa-label">Built-in TSA roots</span></summary>
+            <summary>Options: <span id="provider-label">Cloudflare</span> &middot; <span id="tsa-label">Built-in TSA roots</span><span id="mode-label"></span></summary>
             <div class="options-grid">
               <div class="field-gap">
                 <label for="provider">Trusted DNS-over-HTTPS resolver</label>
@@ -76,6 +76,14 @@
                   <option value="off">Off (do not verify timestamps)</option>
                 </select>
               </div>
+            </div>
+            <div class="field-gap">
+              <label for="verify-mode">Verification mode</label>
+              <select id="verify-mode">
+                <option value="online" selected>Live DNS + archived evidence (default; checks current revocation)</option>
+                <option value="offline-archive">Offline archive-only (0 network lookups; live revocation NOT checked)</option>
+              </select>
+              <p class="hint">In live mode, archived DNSSEC evidence (<code>dns=</code>) is always reported separately and never overrides live <code>Revoked</code> or promotes a failed live lookup into <code>Verified</code>. Use offline archive-only mode only when you explicitly want zero network lookups and accept that current revocation cannot be checked.</p>
             </div>
             <div class="field-gap">
               <div class="sidecar-bar tsa-bar">
@@ -258,8 +266,9 @@
               <div><dt>Verified (DNSSEC)</dt><dd>Exact bytes match; the ML-DSA key is authorized by a DNSSEC-authenticated key record. No publisher HTTPS request.</dd></div>
               <div><dt>Verified (DNS + HTTPS)</dt><dd>Exact bytes match; the DNS key record matches the key and the signing domain serves the identical line over HTTPS. This path relies on classical (not post-quantum) HTTPS.</dd></div>
               <div><dt>Invalid</dt><dd>The file bytes, record framing, or signature failed a local check (zero network lookups).</dd></div>
-              <div><dt>Revoked</dt><dd>The domain explicitly withdrew this key selector with an empty <code>ph=</code> key record (in DNS, and for zones without DNSSEC also at its HTTPS address). Applies even to timestamped files.</dd></div>
-              <div><dt>Unable to verify</dt><dd>A required key record was missing or mismatched, DNSSEC status failed, a network lookup failed, a revocation was not confirmed on both channels, or the version or algorithm is not supported (or refused by local policy).</dd></div>
+              <div><dt>Revoked</dt><dd>The domain explicitly withdrew this key selector with an empty <code>ph=</code> key record (in DNS, and for zones without DNSSEC also at its HTTPS address). Applies even to timestamped or archived files.</dd></div>
+              <div><dt>Unable to verify</dt><dd>A required key record was missing, retired past its <code>na=</code> cutoff without a qualifying timestamp, or mismatched; DNSSEC status failed; a network lookup failed; a revocation was not confirmed on both channels; offline archive-only mode skipped live DNS; or the version or algorithm is not supported.</dd></div>
+              <div><dt>Archived DNSSEC evidence verified</dt><dd>Shown separately when a record carries a self-contained DNSSEC chain (<code>dns=</code>) bound by a joint RFC 3161 timestamp. Proves the key was authorized in DNSSEC at that historical time, without ever overriding live <code>Revoked</code> or claiming current DNS verification.</dd></div>
               <div><dt>Unsigned</dt><dd>No <code>.sdpp</code> file was added and no signature is embedded in the file.</dd></div>
             </dl>
           </div>

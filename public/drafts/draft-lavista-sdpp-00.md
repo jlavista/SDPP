@@ -22,6 +22,7 @@ normative:
   RFC7405:
   RFC1034:
   RFC1035:
+  RFC1982:
   RFC5890:
   RFC5891:
   RFC3986:
@@ -32,6 +33,8 @@ normative:
   RFC6840:
   RFC8484:
   RFC9499:
+  RFC9718:
+  RFC9904:
   RFC8552:
   RFC9110:
   RFC9525:
@@ -59,6 +62,7 @@ informative:
   RFC8767:
   RFC8792:
   RFC8932:
+  RFC9102:
   RFC9421:
   RFC9530:
   RFC9881:
@@ -97,7 +101,7 @@ informative:
     target: https://wicg.github.io/webpackage/draft-yasskin-http-origin-signed-responses.html
 --- abstract
 
-Simple Domain Provenance Protocol (SDPP) associates exact file bytes with a signing domain using post-quantum signatures. Each signature record carries an ML-DSA public key and names its algorithm. The signing domain publishes a short selector-specific DNS TXT record containing the algorithm and a SHA-512 fingerprint of that key. A DNSSEC-authenticated answer needs no publisher HTTPS lookup. For a confirmed unsigned delegation, the same line must also be served from a fixed HTTPS location on the signing domain. An unknown or failed DNSSEC validation is not an unsigned delegation. Browser verifiers query a configured validating resolver using authenticated DNS-over-HTTPS (DoH) and check the file locally. Optional RFC 3161 tokens in the same record can independently establish when the signature already existed and can be renewed; they do not authorize the key. SDPP does not establish truthfulness, original authorship, AI generation, or editing history. This document defines the core protocol, the signature algorithm registry, and the detached binding.
+Simple Domain Provenance Protocol (SDPP) associates exact file bytes with a signing domain using post-quantum signatures. Each signature record carries an ML-DSA public key and names its algorithm. The signing domain publishes a short selector-specific DNS TXT record containing the algorithm, a SHA-512 fingerprint of that key, and an optional retirement cutoff (`na`). A DNSSEC-authenticated answer needs no publisher HTTPS lookup. For a confirmed unsigned delegation, the same line must also be served from a fixed HTTPS location on the signing domain. An unknown or failed DNSSEC validation is not an unsigned delegation. Browser verifiers query a configured validating resolver using authenticated DNS-over-HTTPS (DoH) and check the file locally. Optional RFC 3161 tokens in the same record can independently establish when the signature already existed and can be renewed; together with an optional inline DNSSEC validation chain (`dns`), a joint RFC 3161 token can also preserve historical, offline-verifiable DNSSEC corroboration reported separately from live verification without overriding live revocation. SDPP does not establish truthfulness, original authorship, AI generation, or editing history. This document defines the core protocol, the signature algorithm registry, optional archival DNSSEC evidence, and the detached binding.
 
 --- middle
 
@@ -138,9 +142,11 @@ SDPP intentionally excludes proof of original authorship, content truthfulness, 
 
 **Binding identifier** (`F`): an ASCII label identifying the rules used to obtain `C` and extract the SDPP records.
 
-**Signature record**: a canonical signed statement containing the algorithm, domain, selector, public key, claimed time and content hash, followed by its signature and optional independently verifiable timestamp evidence.
+**Signature record**: a canonical signed statement containing the algorithm, domain, selector, public key, claimed time and content hash, followed by its signature and optional bounded unsigned evidence fields (such as RFC 3161 timestamps and an archived DNSSEC chain).
 
-**Key record**: the line `v=SDPP1; a=...; ph=...` published in DNS, and for unsigned delegations also over HTTPS, that names the algorithm and commits to the authorized public key.
+**Key record**: the line `v=SDPP1; a=...; ph=...` (with an optional `; na=...` retirement cutoff on non-revoked keys) published in DNS, and for unsigned delegations also over HTTPS, that names the algorithm and commits to the authorized public key.
+
+**Archived DNSSEC evidence**: an optional self-contained uncompressed DNSSEC validation chain (`dns`) carried in the unsigned evidence tail and bound to the signature record by a joint RFC 3161 timestamp, providing historical corroboration reported separately from live verification.
 
 **Publisher**: an entity authorized by the signing domain to sign content. A CDN or publishing pipeline can be its signing agent.
 
@@ -182,7 +188,7 @@ v=1; a=mldsa87; d=example.org; s=key1; p=BASE64_PUBLIC_KEY;
  t=1795284000; bh=BASE64_DIGEST; b=BASE64_SIGNATURE
 ~~~
 
-The order, tag spelling, punctuation, spaces, and encodings are fixed by version 1. Fields are separated by `; ` (semicolon followed by one ASCII SP); no other whitespace, line folding, or trailing semicolon is allowed. An optional `u` appears between `t` and `bh`. After the complete `b` value a signer or archive MAY append up to four `; tst=BASE64_TOKEN` fields on the **same line**. Unknown, duplicate or out-of-order fields are invalid, except that `tst` MAY repeat after `b`.
+The order, tag spelling, punctuation, spaces, and encodings are fixed by version 1. Fields are separated by `; ` (semicolon followed by one ASCII SP); no other whitespace, line folding, or trailing semicolon is allowed. An optional `u` appears between `t` and `bh`. After the complete `b` value, a signer or archive MAY append up to eight unsigned evidence fields (`; <name>=<value>`) on the **same line**, including at most four `tst` fields and at most one `dns` field. Unknown, duplicate, or out-of-order fields inside the signed portion are invalid. In the unsigned evidence tail after `b`, `tst` MAY repeat up to four times, `dns` MAY appear at most once, and unknown field names matching `ev-name` in {{abnf}} MUST be validated against `evidence-value` and the line size limit and ignored without altering `R` or `I` or causing verification failure.
 
 | Tag | Meaning | Presence |
 |---|---|---|
@@ -195,7 +201,8 @@ The order, tag spelling, punctuation, spaces, and encodings are fixed by version
 | `u` | Publisher-declared source URL, encoded as Base64url | Optional |
 | `bh` | SHA-512 digest of protected bytes, padded Base64 | Required |
 | `b` | Signature of algorithm `a`, padded Base64 | Required |
-| `tst` | RFC 3161 TimeStampToken over the decoded signature or over the preceding token; not signed by the publisher | Optional; at most four, after `b` only |
+| `tst` | RFC 3161 TimeStampToken over the signature, the joint archival imprint, or the preceding `tst` token; not signed by the publisher | Optional; at most four, after `b` only |
+| `dns` | Uncompressed wire-format DNSSEC validation chain for historical corroboration (see {{archived-dnssec}}); not signed by the publisher | Optional; at most one, after `b` only |
 
 `a` MUST match the `alg-name` syntax in {{abnf}}. For a registered algorithm the verifier knows, `p` MUST decode to exactly the public key length and `b` to exactly the signature length of that algorithm; otherwise the record is Invalid.
 
@@ -214,13 +221,14 @@ ML-DSA records are several kilobytes long: about 7.1 KB for `mldsa65` and 9.8 KB
 | Item | Limit |
 |---|---|
 | Signed part (from `v=` through the end of the `b` value) | 65536 octets |
-| Record line, including every `tst` field, excluding binding framing | 131072 octets |
-| `tst` fields per record | 4 |
+| Record line, including all unsigned evidence fields, excluding binding framing | 131072 octets |
+| Unsigned evidence fields per record (after `b`) | 8 total (`tst` at most 4, `dns` at most 1) |
+| Decoded `dns` field | 16384 octets (at most 64 DNS resource records) |
 | Records per file | 16 |
-| SDPP data per file (all records, timestamps and binding framing) | 1048576 octets |
+| SDPP data per file (all records, evidence fields, and binding framing) | 1048576 octets |
 | Decoded `u` value | 2048 octets |
 
-A record or file exceeding a limit is malformed. The signed-part limit leaves room for future algorithms with larger signatures; the line limit accommodates four post-quantum timestamp tokens.
+A record or file exceeding a limit is malformed. The signed-part limit leaves room for future algorithms with larger signatures; the line limit accommodates four post-quantum timestamp tokens alongside an archived DNSSEC chain.
 
 ## Version dispatch
 
@@ -241,7 +249,7 @@ bh = Base64(H)
 b  = Base64(S)
 ~~~
 
-`||` means exact octet concatenation. `I` is signed directly; there is no separate pre-hash. All fields from `v` through `bh` and the literal `; b=` are signed, including `a` and the public key `p`. Neither the Base64 signature value nor anything after it (including the delimiter before `tst`) is part of `R`. Appending or removing a timestamp does not require the private key and does not change `b`. The binding identifier prevents a record signed for one byte-extraction rule from being reused under another. Implementations MUST NOT perform newline normalization, Unicode normalization, perceptual processing, image re-encoding, PDF rendering, or automatic correction of protected bytes.
+`||` means exact octet concatenation. `I` is signed directly; there is no separate pre-hash. All fields from `v` through `bh` and the literal `; b=` are signed, including `a` and the public key `p`. Neither the Base64 signature value nor anything after it (including the delimiter before any unsigned evidence field such as `tst` or `dns`) is part of `R`. Appending or removing unsigned evidence does not require the private key and does not change `b`. The binding identifier prevents a record signed for one byte-extraction rule from being reused under another. Implementations MUST NOT perform newline normalization, Unicode normalization, perceptual processing, image re-encoding, PDF rendering, or automatic correction of protected bytes.
 
 A verifier computes `I` from the received record and checks `ML-DSA.Verify(p, I, b, ctx = "")` for the algorithm named by `a`. ML-DSA verification rejects malformed signature encodings; no additional strictness checks are needed.
 
@@ -249,30 +257,54 @@ The binding MUST ensure that excluding signature storage cannot allow unsigned d
 
 # Optional RFC 3161 Timestamps
 
-The timestamp is independent evidence about the **signature**, not a second signature by the publisher. After computing `b`, a publisher MAY request a timestamp from a time-stamping authority (TSA) of its choice under {{RFC3161}} as updated by {{RFC5816}}. Set `messageImprint.hashAlgorithm` to SHA-512 and `hashedMessage` to `SHA-512(Base64Decode(b))`, and set `certReq` to TRUE. Do not send the file, `bh`, the Base64 text of `b`, or `t`. A requester SHOULD use a fresh nonce and MUST check the granted response against its request, including the nonce if present. Append the canonical padded Base64 of the binary CMS `TimeStampToken`, **not** the `TimeStampResp` wrapper, as `tst`. Request the certificates needed for offline validation; the recipient independently selects the trust anchor. A token over the signature is a **direct** token.
+The timestamp is independent evidence about the **signature** (and, when a `dns` field is present, optionally about an archived DNSSEC chain), not a second signature by the publisher. After computing `b`, a publisher or archive MAY request a timestamp from a time-stamping authority (TSA) of its choice under {{RFC3161}} as updated by {{RFC5816}}. Set `messageImprint.hashAlgorithm` to SHA-512 and `certReq` to TRUE. Two direct-token `hashedMessage` imprints are defined:
+
+* **Bare signature imprint:** `SHA-512(Base64Decode(b))`. This establishes that the signature existed no later than `genTime`.
+* **Joint archival imprint (when `dns` is present):** `SHA-512(ASCII("SDPP-DNSSEC1") || 0x00 || SHA-512(I) || SHA-512(Base64Decode(b)) || SHA-512(Base64Decode(dns)))`, where `I` is the exact signing input of {{signing-input}} and `Base64Decode(dns)` is the decoded wire-format DNSSEC chain of {{archived-dnssec}}. This jointly binds the signature and the archived DNSSEC chain to `genTime` so the chain cannot be substituted after stamping.
+
+Do not send the file, `bh`, the Base64 text of `b`, or `t` to the TSA. A requester SHOULD use a fresh nonce and MUST check the granted response against its request, including the nonce if present. Append the canonical padded Base64 of the binary CMS `TimeStampToken`, **not** the `TimeStampResp` wrapper, as `tst`. Request the certificates needed for offline validation; the recipient independently selects the trust anchor. A token matching either direct imprint above is a **direct** token; a token matching the joint archival imprint is also an **archival** direct token.
 
 ## Renewal
 
 A timestamp is only as durable as the TSA's signature algorithm and certificates. To extend evidence, anyone holding the file MAY append a **renewal** token: a token whose `hashedMessage` is `SHA-512` of the exact decoded octets of the **immediately preceding** `tst` field. Renewal does not need the publisher's private key and does not change `b`. A record carries at most four `tst` fields in total, so a direct token can be renewed up to three times. Long-term archives needing more can keep evidence records {{RFC4998}} outside the file.
 
+Following the chain-validation principle of {{RFC4998}} Section 5.3, timestamp renewal is intended to preserve validity across cryptographic transitions (for example, migrating from a classical TSA to a post-quantum TSA). Accordingly, only the outermost passing token in a renewal chain is evaluated under the verifier's **current** TSA signature and key-strength policy; each covered inner token is evaluated under the policy that was acceptable at the `genTime` of the earliest passing renewal that covers it. An inner token MUST NOT self-validate using its own `genTime`. Note that inline renewal relies on SHA-512 remaining second-preimage resistant; if SHA-512 itself weakens, inline renewal cannot rescue the record and external {{RFC4998}} evidence records must recommit the original protected data under a stronger hash.
+
+## Timestamp accuracy and multi-TSA policy {#tst-accuracy}
+
+An RFC 3161 `TSTInfo` MAY include an `accuracy` field ({{RFC3161}} Section 2.4.2) specifying `seconds`, `millis`, and `micros`. When present, the verifier computes the exact unrounded uncertainty `A` (never rounding down) and treats the token as establishing an existence interval `[T_low, T_high] = [genTime - A, genTime + A]`.
+
+When `accuracy` is omitted, the token's clock uncertainty is **unknown**. A token with unknown accuracy MAY still be reported as general trusted signature time (explicitly marked as having unknown accuracy), but MUST NOT be used to satisfy time-bounded security checks — specifically, a key-record `na` retirement cutoff or an archived DNSSEC `RRSIG` validity window — unless the verifier's local policy explicitly configures a maximum uncertainty bound for that TSA.
+
+When local policy requires corroboration from two or more independent TSAs for a deadline or validity window, every required TSA MUST independently satisfy the check; the conservative upper existence bound is the **later** of the individual upper bounds (`max(T1_high, T2_high)`).
+
 ## Verification of timestamps
 
-Verification of trusted time is OPTIONAL; recognizing the bounded evidence syntax without changing the publisher signing input is REQUIRED. After validating the content digest and the signature, a timestamp-capable verifier evaluates each token in order:
+Verification of trusted time is OPTIONAL; recognizing the bounded evidence syntax without changing the publisher signing input is REQUIRED. Timestamp-capable verifiers MUST recognize **both** the bare signature imprint and (when `dns` is present) the joint archival imprint as valid direct **signature** time evidence, even when archival DNSSEC validation is disabled or unsupported. Only an archival direct token (or a valid renewal chain rooted at one) establishes the archive existence interval `[T_low, T_high]` for validating `dns`.
 
-1. Decode canonical Base64 and parse the CMS SignedData {{RFC5652}} containing `TSTInfo`. Require a SHA-512 message imprint. The token is direct if the imprint equals `SHA-512(Base64Decode(b))`. The token is a renewal if it is not the first `tst` and the imprint equals SHA-512 of the decoded octets of the immediately preceding `tst`. Otherwise the token fails.
-2. Verify the CMS signature, signed content type and message digest, and the signing-certificate identifier (`SigningCertificate` or `SigningCertificateV2`) under {{RFC3161}} and {{RFC5816}}.
-3. Validate a certification path {{RFC5280}} at `genTime` to a TSA anchor configured **independently** of the record. Certificates carried in the token do not confer trust. Require the TSA signer certificate's critical extended key usage to contain only `id-kp-timeStamping`; require the certificates in the path to be valid at `genTime`. Use an acceptable signature and key-strength policy; MD5 or SHA-1 signatures and RSA keys under 2048 bits MUST NOT be accepted. A SHA-1 ESS certificate identifier is not a SHA-1 signature. Trust-anchor self-signatures are not part of path validation. Verifiers that support TSAs signing with ML-DSA follow {{RFC9882}}; a verifier that does not support the token's signature algorithm treats the token as establishing no trusted time.
-4. A direct token passes if steps 1 to 3 succeed. A renewal passes if steps 1 to 3 succeed, the token it covers passes, and its `genTime` is not earlier than the `genTime` of the token it covers. A renewal with an earlier `genTime` is ignored with a warning; it does not make the record Invalid.
+After validating the content digest and the signature, a timestamp-capable verifier parses the `tst` sequence in order and links each token to its target:
+
+1. Decode canonical Base64 and parse the CMS SignedData {{RFC5652}} containing `TSTInfo`. Require a SHA-512 message imprint. Classify the token as:
+   * a **direct** token (`bare`) if the imprint equals `SHA-512(Base64Decode(b))`;
+   * an **archival direct** token (`joint`) if `dns` is present, decodes as canonical Base64 within size limits, and the imprint equals `SHA-512(ASCII("SDPP-DNSSEC1") || 0x00 || SHA-512(I) || SHA-512(Base64Decode(b)) || SHA-512(Base64Decode(dns)))`; or
+   * a **renewal** token if it is not the first `tst` and the imprint equals `SHA-512` of the decoded octets of the immediately preceding `tst`.
+   Otherwise the token fails.
+2. Group tokens into chains rooted at each direct token (`bare` or `joint`) followed by zero or more consecutive renewals. Validate each chain from its outermost token inward:
+   * Verify the CMS signature, signed content type and message digest, and the signing-certificate identifier (`SigningCertificate` or `SigningCertificateV2`) under {{RFC3161}} and {{RFC5816}}.
+   * Validate a certification path {{RFC5280}} at `genTime` to a TSA anchor configured **independently** of the record. Certificates carried in the token do not confer trust. Require the TSA signer certificate's critical extended key usage to contain only `id-kp-timeStamping`; require the certificates in the path to be valid at `genTime`.
+   * Enforce an acceptable signature and key-strength policy: MD5 and SHA-1 signatures and RSA keys under 2048 bits MUST NOT be accepted under current policy. Evaluate the outermost token under current policy; evaluate each covered inner token under the policy in force at the `genTime` of the earliest passing renewal that covers it. A SHA-1 ESS certificate identifier is not a SHA-1 signature. Trust-anchor self-signatures are not part of path validation. Verifiers that support TSAs signing with ML-DSA follow {{RFC9882}}; a verifier that does not support a token's signature algorithm treats that token as establishing no trusted time.
+   * A renewal passes only if it validates, the immediately preceding token in the same chain validates (under the policy at this renewal's `genTime`, or at an earlier covering passing renewal's `genTime`), and its `genTime` is not earlier than the `genTime` of the token it covers. A renewal with an earlier `genTime` is ignored with a warning; it does not make the record Invalid.
+3. Track renewal status strictly within each chain so that a renewal covering one direct token is never combined with the original time of a different branch.
 
 The verifier reports, separately from the publisher's `t` and the domain outcome:
 
-* the **original time**: the earliest `genTime` among passing direct tokens, identifying the TSA;
-* the **renewed time**, if any: the latest `genTime` among passing renewals, identifying the TSA; and
-* optionally an advisory **renew-before** time: the earliest `notAfter` among the certificates in the validated path of the latest passing token.
+* the **original time**: the earliest `genTime` among passing direct tokens (both `bare` and `joint`), identifying the TSA and whether `accuracy` was present or unknown;
+* the **renewed time**, if any: the latest `genTime` among passing renewals in the passing chain(s), identifying the TSA; and
+* optionally an advisory **renew-before** time: the earliest `notAfter` among the certificates in the validated path of the latest passing token in the active chain.
 
-For this report, discard any fraction of the `genTime` second; any passing TSA in the same second may be named. Check certificate validity at the token time before reducing reporting precision. Certificate expiry after `genTime` does not by itself invalidate the token. Tokens without an `accuracy` field have unknown accuracy. No trust anchor or an unsupported token establishes no trusted time. Verifiers MUST NOT automatically fetch certificates, revocation data, or any URL from evidence. Local policy MAY use offline revocation information.
+For display reporting, discard any fraction of the `genTime` second; any passing TSA in the same second may be named. Check certificate validity and time-bounded intervals (`na` cutoffs and archived DNSSEC windows) using full unrounded precision before reducing reporting precision. Certificate expiry after `genTime` does not by itself invalidate the token. No trust anchor or an unsupported token establishes no trusted time. Verifiers MUST NOT automatically fetch certificates, revocation data, or any URL from evidence. Local policy MAY use offline revocation information.
 
-A `tst` field must be structurally delimited and have a nonempty value without spaces or semicolons. Within that framing, noncanonical Base64, undecodable CMS, an incorrect imprint, or an untrusted TSA invalidates **only that token** (and renewals that depend on it). Continue evaluating other tokens and the core signature. Do not reject a token solely because its certificate set is not in DER sort order. Anyone can remove this evidence. A trusted timestamp establishes that the signed statement existed **no later than** the attested time, not the exact signing or publication time, truth of the content, or domain ownership at that time. A token never rescues an invalid, unauthorized, or revoked signature.
+An evidence field must be structurally delimited and have a nonempty value without spaces or semicolons. Within that framing, noncanonical Base64, undecodable CMS, an incorrect imprint, or an untrusted TSA invalidates **only that token** (and renewals that depend on it). Continue evaluating other tokens and the core signature. Do not reject a token solely because its certificate set is not in DER sort order. Anyone can remove unsigned evidence. A trusted timestamp establishes that the signed statement existed **no later than** the attested time, not the exact signing or publication time, truth of the content, or domain ownership at that time. A token never rescues an invalid, unauthorized, or revoked signature.
 
 # Public Key Discovery
 
@@ -297,9 +329,9 @@ key1._sdpp.example.org. IN TXT (
     "v=SDPP1; a=mldsa87; ph=BASE64_SHA512_OF_KEY" )
 ~~~
 
-The key record contains exactly three ordered tags, `v`, `a` and `ph`, separated by `; ` (semicolon and ASCII SP), and is about 112 octets long, so it fits in one DNS character-string. `ph` is the canonical padded Base64 of 64 octets; the empty value `ph=` marks the selector as revoked. Multiple DNS character-strings in **one** TXT resource record are concatenated in order without adding separators. Different TXT resource records MUST NOT be concatenated. A candidate is a TXT resource record whose concatenated value begins with `v=SDPP1` followed by `;` or the end of the value; exactly one candidate MUST exist for a selector, and it MUST match `key-record` in {{abnf}}. Missing, malformed, or ambiguous records MUST NOT authenticate content; unrelated TXT records MAY be ignored. CNAME aliases MAY be followed subject to bounded processing, with `d` remaining the signing identity and not becoming the CNAME target.
+The key record contains three required ordered tags (`v`, `a`, and `ph`) and one optional ordered tag (`na`), separated by `; ` (semicolon and ASCII SP). Without `na`, it is about 112 octets long (about 128 octets with `na`), so it fits in one DNS character-string. `ph` is the canonical padded Base64 of 64 octets; the empty value `ph=` marks the selector as revoked. The optional `na` ("not after") tag is an unpadded Unix UTC timestamp (`0` through `253402300799`) specifying the key's planned retirement cutoff; `na` MUST NOT appear on a revoked (`ph=`) record. Unknown tags or out-of-order tags MUST be rejected as malformed (fail-closed) so verifiers cannot ignore a key-record constraint they do not understand. Multiple DNS character-strings in **one** TXT resource record are concatenated in order without adding separators. Different TXT resource records MUST NOT be concatenated. A candidate is a TXT resource record whose concatenated value begins with `v=SDPP1` followed by `;` or the end of the value; exactly one candidate MUST exist for a selector, and it MUST match `key-record` in {{abnf}}. Missing, malformed, or ambiguous records MUST NOT authenticate content; unrelated TXT records MAY be ignored. CNAME aliases MAY be followed subject to bounded processing, with `d` remaining the signing identity and not becoming the CNAME target.
 
-A key record **matches** a signature record when its `a` equals the record's `a` and its decoded `ph` equals SHA-512 of the decoded `p`. Publishing a fingerprint rather than the key keeps the DNS answer small enough for UDP without truncation; the signature record supplies the key, and the signature covers it.
+A key record **matches** a signature record when its `a` equals the record's `a` and its decoded `ph` equals SHA-512 of the decoded `p`. When a matching key record includes `na`, the signature is accepted on either authorization path **only if** a valid trusted RFC 3161 timestamp establishes `T_high <= na` (using full unrounded `genTime + accuracy` per {{tst-accuracy}}; never using the publisher's `t`). If no qualifying timestamp exists, or if `accuracy` is omitted without a configured local policy bound, or if `T_high > na`, the verifier MUST report **Unable to verify**. A key-record `na` cutoff is for planned retirement and NEVER overrides an explicit revocation (`ph=`). Publishing a fingerprint rather than the key keeps the DNS answer small enough for UDP without truncation; the signature record supplies the key, and the signature covers it.
 
 A publisher generates a dedicated signing key, publishes its key record, and signs approved content. If the TXT RRset is not DNSSEC-authenticated because the delegation is unsigned, the publisher MUST also serve the same line over HTTPS as defined below. Neither path requires signing with a TLS private key.
 
@@ -351,12 +383,72 @@ The following behavior is REQUIRED:
 | DNSSEC-secure revoked key record (empty `ph=`) | Revoked; no publisher contact, regardless of timestamp |
 | Confirmed unsigned delegation and a revoked key record | Revoked only if the HTTPS line is byte-identical; otherwise Unable to verify (revocation not confirmed) |
 | Key record whose `a` differs from the record's `a`, or whose `ph` differs from SHA-512 of `p` | Unable to verify; no publisher contact |
+| Matching key record with `na`, but no qualifying trusted timestamp with `T_high <= na` | Unable to verify |
 | Explicit DNSSEC-bogus result or known validation failure | Unable to verify; no insecure fallback |
 | Resolver timeout, SERVFAIL, connectivity failure, or unresolved DNS error | Unable to verify; no success inference |
 | No key record, malformed key record, or multiple SDPP candidates | Unable to verify; not evidence of revocation |
 | DNSSEC status not established | Unable to verify |
 
 HTTPS confirmation is a positive requirement on the unsigned path, not recovery from a DNS failure. The `a` value of a revoked key record is not compared with the signature record.
+
+# Optional Archived DNSSEC Evidence {#archived-dnssec}
+
+A publisher or archive for a DNSSEC-signed domain MAY preserve historical DNSSEC authorization evidence inside a signature record's unsigned evidence tail using the optional `dns` field together with a joint RFC 3161 timestamp (`tst`). This mechanism is OPTIONAL for both signers and verifiers. It provides **historical corroboration** that the signing domain's DNSSEC-authenticated TXT key record authorized the enclosed key at an independently attested time `T`, enabling verification after a key is retired, after a domain expires or changes DNS providers, or in explicit offline archive-only workflows. Archived DNSSEC evidence NEVER replaces mandatory live verification when online and NEVER overrides a live `Revoked` result.
+
+## Wire format of the `dns` field
+
+The `dns` field carries the canonical padded Base64 encoding {{RFC4648}} of a flat concatenation of uncompressed wire-format DNS resource records (`NAME || TYPE(2) || CLASS(2) || TTL(4) || RDLENGTH(2) || RDATA` per {{RFC1035}} Section 3.2.1), containing the complete DNSSEC chain from the DNS Root Zone (`.`) down to `<selector>._sdpp.<domain>.` (and any CNAME targets). This self-contained wire-RR sequence is conceptually inspired by the serialized authentication-chain design of {{RFC9102}}, but is defined normatively in this document with no dependency on TLS extensions or RFC 9102 framing.
+
+The following structural rules apply to the decoded `dns` payload:
+
+* **Size and count limits:** The decoded payload MUST be nonempty, at most 16384 octets, and MUST contain at most 64 resource records. Trailing bytes after the last complete resource record MUST be rejected.
+* **No DNS name compression:** Every domain name in an RR owner name and inside `CNAME` or `RRSIG` Signer's Name RDATA MUST be uncompressed. Any label-length octet whose top two bits are nonzero (`(octet & 0xC0) != 0`) MUST be rejected, preventing pointer cycles and decompression amplification.
+* **Permitted classes and types:** Every RR MUST have `CLASS = IN (1)`. Only `DNSKEY (48)`, `DS (43)`, `RRSIG (46)`, `TXT (16)`, and `CNAME (5)` are permitted. Any other class or RR type (including `DNAME`) MUST cause archival DNSSEC validation to fail without affecting the core signature.
+
+## Joint archival timestamp binding
+
+A `dns` field has **no standalone validity**: because DNSSEC `RRSIG` validity windows are self-declared by zone signers, an attacker with a later-compromised zone key could backdate DNSSEC signatures without an external time anchor. Consequently, archived DNSSEC evidence MUST be bound by a passing **archival direct** RFC 3161 timestamp token (or a valid renewal chain rooted at one) whose SHA-512 `hashedMessage` equals:
+
+~~~
+SHA-512( ASCII("SDPP-DNSSEC1") || 0x00 ||
+         SHA-512(I) ||
+         SHA-512(Base64Decode(b)) ||
+         SHA-512(Base64Decode(dns)) )
+~~~
+
+A bare signature timestamp (`SHA-512(Base64Decode(b))`) MUST NOT be used to validate a `dns` field. The qualifying joint timestamp establishes the unrounded uncertainty interval `[T_low, T_high] = [genTime - accuracy, genTime + accuracy]`. Per {{tst-accuracy}}, if `accuracy` is omitted and no local maximum-uncertainty policy bound is configured for that TSA, archival DNSSEC validation MUST fail closed.
+
+Because the TSA becomes a trust anchor for historical domain-key authorization time (not merely signature age), verifiers MAY configure a separate set of archival TSA trust anchors or require corroboration from two or more independent TSAs (taking `max(T1_high, T2_high)` and verifying that every required TSA's interval falls within every `RRSIG` validity window).
+
+## Root trust anchors
+
+Verifiers validating archived DNSSEC chains MUST pin the DNS Root Zone (`.`) Key Signing Key (KSK) trust anchors by full public key or cryptographic DS digest (SHA-256 or SHA-384) together with explicit `validFrom` and optional `validUntil` validity intervals matching the IANA root trust anchor publication format {{RFC9718}}, plus an optional local distrust list. A verifier MUST NOT match a root `DNSKEY` by its 16-bit key tag alone. At least one pinned root anchor MUST be active over `[T_low, T_high]` (`validFrom <= T_low` and, if `validUntil` is present, `T_high <= validUntil`), not distrusted, and match the root `DNSKEY` that signs the root `DNSKEY` RRset.
+
+## Historical chain validation
+
+Given a valid core signature, a decoded `dns` RR bag, and a qualifying archival interval `[T_low, T_high]`, an archival DNSSEC verifier executes the following bounded, fail-closed checks:
+
+1. **KeyTrap complexity budget:** Enforce a hard cumulative cap of at most **32** DNSSEC signature verifications per signature record and at most **128** per file, deduplicating identical `dns` payloads across records in the same file. Exhausting the budget terminates archival validation as unverified (never `Invalid`).
+2. **Canonical RR and RRset construction:** Normalize every owner name and `RRSIG` Signer's Name to lowercase canonical wire form per {{RFC4034}} Section 6.2. Group records into RRsets by `(canonical_owner, type)`. For every `RRSIG` verification, construct the signed data per {{RFC4034}} Section 6.3: `RRSIG_RDATA` (excluding the signature field) concatenated with each RR in the covered RRset using canonical wire owner name, `type`, `class`, the RRSIG's `originalTTL`, `rdlength`, and canonical `rdata`, sorted lexicographically by `rdata` with duplicate identical RRs removed.
+3. **Strict RRSIG validity window ({{RFC1982}}):** For every `RRSIG` used in the chain, evaluate `inception` and `expiration` using 32-bit serial number arithmetic {{RFC1982}} and require `inception <= floor(T_low)` and `ceil(T_high) <= expiration` (full interval containment without rounding uncertainty away). Reject any `RRSIG` where `labels` does not equal the exact label count of the RRset owner name: wildcard expansion is explicitly declined in version 1.
+4. **Dated algorithm policy ({{RFC9904}}):** Validate DNSSEC signatures only with supported, non-deprecated algorithms under {{RFC9904}} and the IANA DNSSEC algorithm registries: RSASHA256 (`8`) and RSASHA512 (`10`) with RSA modulus `>= 1024` bits (permitting 1024-bit historical TLD ZSKs subject to local policy, while rejecting sub-1024-bit keys), ECDSAP256SHA256 (`13`), ECDSAP384SHA384 (`14`), and ED25519 (`15`). Accept DS digests SHA-256 (`2`) and SHA-384 (`4`); reject SHA-1 (`1`). An algorithm that is unsupported or disallowed by local policy yields unverified archive evidence, never `Invalid`.
+5. **Root-to-target zone walk (max 8 zone cuts):**
+   * Authenticate the root (`.`) `DNSKEY` RRset using a pinned active root anchor whose full DS digest matches a root `DNSKEY` with `protocol == 3`, zone key flag (`0x0100`) set, and `REVOKE` flag (`0x0080`) clear.
+   * Walk downward through arbitrary zone cuts (at most 8 cuts from `.` to the target zone). At each parent zone, verify the `DS` RRset at the child zone name using a validated parent `DNSKEY` (evaluating a single coherent chain across key rollovers per {{RFC6840}} Section 5.11). Compute the DS digest over `canonical_wire_child_owner || child_DNSKEY_RDATA` and require that a matching child `DNSKEY` (with `protocol == 3`, zone flag set, `REVOKE` clear) signs the child `DNSKEY` RRset.
+6. **Target lookup and bounded CNAME resolution (max 8 hops):** Starting at `<selector>._sdpp.<domain>.`, locate the authenticated `TXT` RRset (or authenticated `CNAME` RRset). If a `CNAME` RRset is present, verify it under its enclosing authenticated zone, require a single CNAME target, follow up to 8 CNAME hops (rejecting loops), and walk from the root (or an already-validated ancestor zone in the same `dns` bag) to authenticate the target zone. The signing identity MUST remain the original `d` from the signature record, never a CNAME target.
+7. **Archived SDPP key-record matching:** Apply the standard SDPP candidate rule to the authenticated archived `TXT` RRset (exactly one `v=SDPP1` candidate matching `key-record`).
+   * If the archived key record is revoked (`ph=`), report the archived DNSSEC evidence as **revoked** (never verified).
+   * If the archived key record includes `na`, require `T_high <= na`; otherwise the archived evidence does not verify.
+   * Require `a` to match the signature record's `a` and `ph` to equal `Base64(SHA-512(Base64Decode(p)))`.
+
+## Dual reporting, precedence, and offline archive-only mode
+
+Archived DNSSEC evidence is strictly additive corroboration and MUST adhere to the following precedence and reporting rules:
+
+* **No silent fallback when online:** An online verifier MUST execute live key discovery as specified in this document. Network failure, resolver timeout, SERVFAIL, DNSSEC bogus, indeterminate status, missing key record, or key mismatch MUST keep the live outcome as **Unable to verify** and MUST NOT silently promote the verdict to `Verified (DNSSEC)` or `Verified (DNS + HTTPS)` using `dns`.
+* **Live revocation always wins:** If live discovery establishes **Revoked**, the overall verdict MUST be **Revoked**, even when valid archived DNSSEC evidence predating revocation is present in the record.
+* **Separate labeling:** Machine-readable results and user interfaces MUST report live verification and archived DNSSEC evidence in separate fields/panels. Verified archived evidence MUST be labeled distinctly (for example, **Archived DNSSEC evidence verified**, alongside the attested time `T`, TSA identity, and whether live revocation was checked) and MUST NEVER be displayed as `Verified (DNSSEC)` or `Verified (DNS + HTTPS)`.
+* **Explicit offline archive-only mode:** A verifier MAY offer an explicit opt-in offline archive-only mode for air-gapped or historical inspection. In that mode, the verifier performs **zero** DNS or publisher HTTPS lookups, verifies the core signature, RFC 3161 timestamps, and `dns` chain locally, and MUST display a clear warning that live revocation was not checked.
 
 # Signing and Verification
 
@@ -380,8 +472,8 @@ A conforming verifier:
 2. Dispatches on the bounded version envelope and parses each supported record before any DNS lookup. Records whose algorithm is unknown or refused by local policy are Unable to verify without any lookup.
 3. Computes SHA-512(`C`) once and compares it with `bh`. A digest mismatch is **Invalid** and MUST NOT cause a key lookup for that record.
 4. Verifies the signature over `I` with the enclosed key. Failure is **Invalid** and MUST NOT cause a network lookup for that record. Success alone is not domain authorization.
-5. Optionally checks inline timestamps. Independently resolves the mandatory key record, distinguishes revocation from a missing key, and applies the DNSSEC or DNS + HTTPS path above. No required source can be ignored to obtain a match. Lookups are deduplicated by owner name, so a file (at most 16 records) causes at most 16 key-record lookups.
-6. Reports each signature independently, including the signing domain, the algorithm, the authorization path, the publisher-claimed time, the domain result and, separately, any trusted original and renewed times and their TSAs. Distinguish no token, a token not checked, and a checked token that established no trusted time.
+5. Optionally checks inline timestamps (recognizing both bare and joint imprints) and, if enabled and a `dns` field is present, validates the archived DNSSEC chain against the qualifying joint timestamp interval. Unless explicitly operating in opt-in offline archive-only mode, independently resolves the mandatory live key record, enforces any `na` retirement cutoff against trusted timestamp evidence, distinguishes revocation from a missing key, and applies the DNSSEC or DNS + HTTPS path above. No required source can be ignored to obtain a match. Lookups are deduplicated by owner name, so a file (at most 16 records) causes at most 16 key-record lookups.
+6. Reports each signature independently, including the signing domain, the algorithm, the authorization path, the publisher-claimed time, the live domain result, any trusted original and renewed times (with accuracy status and TSAs), and — separately — any archived DNSSEC evidence status (never substituting archived evidence for `Verified (DNSSEC)` or `Verified (DNS + HTTPS)`). Distinguish no token, a token not checked, and a checked token that established no trusted time.
 
 The following outcomes are required semantically (exact display labels are not specified):
 
@@ -410,11 +502,11 @@ An embedded binding MAY be supported by a format-specific implementation. Embedd
 
 # Key Lifecycle
 
-**Rotation** is not revocation. Provision the new key under a new selector before switching signers. Retain the key record and, for unsigned DNS, the matching HTTPS line for the old, uncompromised selector while earlier documents should verify. Retired private keys SHOULD be securely destroyed. A missing key record is **Unable to verify**, not proof of revocation. Moving to another algorithm is a rotation to a new selector.
+**Rotation and planned retirement** are not emergency revocation. Provision the new key under a new selector before switching signers. Retain the key record and, for unsigned DNS, the matching HTTPS line for the old, uncompromised selector while earlier documents should verify. Retired private keys SHOULD be securely destroyed. To enforce a planned signing cutoff on a retired key without invalidating previously stamped documents, a publisher MAY append `; na=<unix>` to the non-revoked key record (in DNS and, on unsigned delegations, identically at the HTTPS location); signatures under that selector then verify only when an RFC 3161 timestamp establishes `T_high <= na`. A missing key record is **Unable to verify**, not proof of revocation. Moving to another algorithm is a rotation to a new selector. For long-lived archival documents on DNSSEC-signed domains, a publisher or archive MAY also embed archived DNSSEC evidence (`dns` + joint `tst`) per {{archived-dnssec}} before the key record is removed.
 
-**Revocation** is an explicit, one-way withdrawal: replace the selector's key record with the same line and an empty `ph=` (for example `v=SDPP1; a=mldsa87; ph=`), in DNS and, for an unsigned delegation, at the HTTPS location. Once observed through secure DNS, or through both DNS and HTTPS for a confirmed unsigned delegation, this yields **Revoked** for every signature under that selector. A past `t` or even an earlier trusted timestamp cannot override it. No time-based revocation cutoff is defined. Never reuse or reactivate a revoked selector. Bogus or indeterminate DNS does not establish revocation. On an unsigned delegation, a revocation seen in only one channel is reported as **Unable to verify** (revocation not confirmed), because unauthenticated DNS alone must not be able to change a result to Revoked.
+**Revocation** is an explicit, one-way withdrawal: replace the selector's key record with the same line and an empty `ph=` without `na` (for example `v=SDPP1; a=mldsa87; ph=`), in DNS and, for an unsigned delegation, at the HTTPS location. Once observed through secure DNS, or through both DNS and HTTPS for a confirmed unsigned delegation, this yields **Revoked** for every signature under that selector. A past `t`, an earlier trusted timestamp, an earlier `na` cutoff, or archived DNSSEC evidence cannot override live revocation. Emergency revocation has no timestamp exception. Never reuse or reactivate a revoked selector. Bogus or indeterminate DNS does not establish revocation. On an unsigned delegation, a revocation seen in only one channel is reported as **Unable to verify** (revocation not confirmed), because unauthenticated DNS alone must not be able to change a result to Revoked.
 
-A publisher or someone who obtains the private key can backdate `t`. Current (or cached) domain authorization does not prove historical authorization, even when a TSA independently establishes that the signature already existed. DNS caching and stale data can delay observation of revocation {{RFC8767}}. Cached or offline key verification MUST NOT be described as a fresh domain-key lookup.
+A publisher or someone who obtains the private key can backdate `t`. Current (or cached) domain authorization does not prove historical authorization, even when a TSA independently establishes that the signature already existed; only verified archived DNSSEC evidence ({{archived-dnssec}}) attests to historical DNSSEC authorization at the timestamped moment `T`. DNS caching and stale data can delay observation of revocation {{RFC8767}}. Cached or offline key verification MUST NOT be described as a fresh domain-key lookup.
 
 # Deployment and Privacy
 
@@ -456,7 +548,17 @@ A forged document signed using an unrelated, deceptive, or lookalike domain can 
 
 ## Revocation and historical limitations
 
-An empty `ph=` record withdraws authorization, but DNS caches and stale answers {{RFC8767}} can delay its observation. On an unsigned delegation, revocation requires both channels, so interference with one channel can delay a Revoked result but cannot produce a positive result. The publisher's `t` can be backdated. Optional TSA evidence gives an upper bound on when a signature existed; it does not provide archival domain-key history, survive revocation as a domain authorization, or prove original creation.
+An empty `ph=` record withdraws authorization unconditionally, though DNS caches and stale answers {{RFC8767}} can delay its observation. On an unsigned delegation, revocation requires both channels, so interference with one channel can delay a Revoked result but cannot produce a positive result. An optional `na` cutoff on a live key record limits planned retirement to signatures stamped with `T_high <= na`, but never substitutes for emergency `ph=` revocation. The publisher's `t` can be backdated. Bare TSA evidence gives only an upper bound on when a signature existed and does not prove domain ownership at that time.
+
+## Archived DNSSEC security considerations
+
+Archived DNSSEC evidence ({{archived-dnssec}}) introduces additional threat-model properties that verifiers and relying parties MUST understand:
+
+* **Post-revocation replay window:** A DNSSEC `RRSIG` over a key record typically remains valid for days or weeks. If a publisher's SDPP private key is compromised and promptly revoked in live DNS (`ph=`), an attacker holding the compromised key and a previously cached pre-revocation `TXT` + `RRSIG` chain can still sign new forged documents and obtain valid joint RFC 3161 timestamps until that `RRSIG`'s expiration time. Online verifiers MUST therefore always perform live lookup (where live `Revoked` overrides archived evidence), offline archive-only verifiers MUST prominently warn that live revocation was not checked, and publishers generating archival snapshots SHOULD use shorter `RRSIG` validity periods where operational constraints allow.
+* **Historical DNSSEC key compromise and domain transfer:** Archived DNSSEC proves that the DNSSEC chain authenticated `<selector>._sdpp.<domain>.` at time `T`. It does not detect whether a historical zone-signing key or registrar account was compromised during the `RRSIG` window, nor does it imply that the current owner of `d` is the same legal entity that controlled `d` at time `T` after a domain lapse or transfer.
+* **Elevated TSA trust:** For bare timestamps, a compromised TSA can only backdate the existence time of an already-authorized signature. For archived DNSSEC evidence, a compromised or colluding TSA could stamp an old, expired DNSSEC chain alongside a newly forged signature (using a compromised old signing key) to fabricate historical authorization. Relying parties with high archival assurance needs SHOULD configure dedicated archival TSA trust anchors or require corroboration from two or more independent TSAs.
+* **Algorithmic complexity (KeyTrap):** Malicious `dns` payloads can pack colliding key tags and bogus signatures to trigger quadratic verification work. Verifiers MUST enforce the decoded byte limit (16384 octets), RR count limit (64), uncompressed-name rule, zone-cut/CNAME caps (8 each), and hard cryptographic verification caps (32 per record, 128 per file).
+* **Post-quantum archival exposure:** Classical DNSSEC signatures (RSA, ECDSA, Ed25519) and classical RFC 3161 tokens inside archived evidence are vulnerable to future cryptographically relevant quantum computers ("harvest now, forge later" applied to archived authorization chains). Archival records MUST be renewed with a post-quantum TSA before classical DNSSEC and TSA algorithms are broken; verifiers MUST NOT label archived classical DNSSEC chains as post-quantum verified as a whole.
 
 ## Hostile files and resource limits
 
@@ -464,7 +566,7 @@ Malicious files can exploit ambiguous parsers, unsigned interpretation-changing 
 
 # Conformance and Extensibility
 
-A **SDPP core signer** MUST implement the record format including signed `a` and `p`, at least one registered algorithm, applicable key publication rules, signing input, and at least one binding. A **SDPP core verifier** MUST implement version dispatch, both `mldsa65` and `mldsa87`, bounded parsing of inline evidence and the size limits, mandatory DNS TXT, both authorization paths, revocation, failure semantics, and the detached binding. Obtaining and validating trusted timestamps are optional. A **browser-hosted network verifier** MUST use authenticated DoH to a configured trusted validating resolver. A native verifier MAY use another adequately trusted validating interface. A **format-specific verifier** also implements the named file binding.
+A **SDPP core signer** MUST implement the record format including signed `a` and `p`, at least one registered algorithm, applicable key publication rules, signing input, and at least one binding. A **SDPP core verifier** MUST implement version dispatch, both `mldsa65` and `mldsa87`, bounded parsing of the extensible unsigned evidence tail and size limits, mandatory DNS TXT (including `na` retirement cutoffs), both authorization paths, revocation, failure semantics, and the detached binding. Obtaining and validating trusted timestamps (bare and joint imprints) and validating archived DNSSEC evidence (`dns`) are optional. A **browser-hosted network verifier** MUST use authenticated DoH to a configured trusted validating resolver (except when explicitly placed in opt-in offline archive-only mode). A native verifier MAY use another adequately trusted validating interface. A **format-specific verifier** also implements the named file binding.
 
 New signature algorithms are added through the registry in {{iana}}. An algorithm specification MUST define the `a` value, public key and signature encodings and lengths, and the signing and verification operations over the signing input `I`; it MUST NOT change the record syntax, key record, or binding rules. Future file bindings MUST define an unambiguous `F`, the precise protected bytes, record extraction/framing, maximum resources, and safeguards against unsigned interpretation-changing data. They MUST NOT add alternate identity mechanisms or DNS discovery methods as implicit dependencies. Incompatible core behavior requires a future version.
 
@@ -505,11 +607,12 @@ The ABNF uses {{RFC5234}} and case-sensitive literals {{RFC7405}}. Its character
 
 ~~~
 versioned-record = %s"v=" nonzero *3DIGIT [ %s"; " 1*( %x20-7E ) ]
-record = signed-part *4( %s"; tst=" evidence-value )
+record = signed-part *8( %s"; " ev-name "=" evidence-value )
 signed-part = %s"v=1; a=" alg-name %s"; d=" domain
          %s"; s=" selector %s"; p=" b64text %s"; t=" timestamp
          [ %s"; u=" uri64 ] %s"; bh=" hash512
          %s"; b=" b64text
+ev-name = lower *15( lower / DIGIT / %x2D )
 evidence-value = 1*( %x21-3A / %x3C-7E )
 
 alg-name = lower *31( lower / DIGIT / %x2D )
@@ -527,7 +630,8 @@ b64text = *( 4b64 ) ( 4b64 / 3b64 %x3D / 2b64 2%x3D )
 hash512 = 86b64 2%x3D
 uri64 = 1*( ALPHA / DIGIT / %x2D / %x5F )
 
-key-record = %s"v=SDPP1; a=" alg-name %s"; ph=" [ hash512 ]
+key-record = %s"v=SDPP1; a=" alg-name %s"; ph="
+             ( ( hash512 [ %s"; na=" timestamp ] ) / "" )
 https-key-file = key-record [ [ CR ] LF ]
 pub-file = b64text [ LF ]
 
@@ -535,7 +639,7 @@ record-line = 1*131072( %x20-7E )
 detached-file = 1*16( record-line LF )
 ~~~
 
-Every line must match `versioned-record`; only version 1 must additionally match `record`. In `https-key-file`, a CR is permitted only when followed by LF. Publishers encode each token in canonical padded Base64. A delimited evidence value that fails to decode or validate contributes no trusted time. Canonical Base64 MUST round-trip to the same encoded octets. The `uri64` value MUST decode to a permitted ASCII URI and MUST re-encode identically.
+Every line must match `versioned-record`; only version 1 must additionally match `record`, with at most four `tst` fields and at most one `dns` field in the unsigned evidence tail. Unknown `ev-name` fields matching the syntax above are ignored without altering `R` or `I`. In `https-key-file`, a CR is permitted only when followed by LF. Publishers encode `tst` and `dns` values in canonical padded Base64. A delimited evidence value that fails to decode or validate contributes no trusted time or archival assurance. Canonical Base64 MUST round-trip to the same encoded octets. The `uri64` value MUST decode to a permitted ASCII URI and MUST re-encode identically.
 
 # Reference Test Vector
 

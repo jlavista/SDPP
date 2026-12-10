@@ -8,8 +8,16 @@ import { download, el, element } from './dom';
 import { exportPrivateKey, generateKey, publicKeyOf } from './keyfile';
 
 const SELECTOR_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
-const TXT_RE = /^v=SDPP1; a=(?:mldsa87|mldsa65); ph=(?:|[A-Za-z0-9+/]{86}==)$/;
+const TXT_RE = /^v=SDPP1; a=(?:mldsa87|mldsa65); ph=(?:|([A-Za-z0-9+/]{86}==)(?:; na=(0|[1-9][0-9]{0,11}))?)$/;
+const MAX_UNIX_TIME = 253402300799;
 const PUB_RE = /^[A-Za-z0-9+/]+={0,2}$/;
+
+function isValidKeyRecord(line: string): boolean {
+  const m = TXT_RE.exec(line);
+  if (!m) return false;
+  if (m[2] !== undefined && Number(m[2]) > MAX_UNIX_TIME) return false;
+  return true;
+}
 
 const form = el<HTMLFormElement>('cf-form');
 const domainInput = el<HTMLInputElement>('cf-domain');
@@ -137,15 +145,20 @@ form.addEventListener('submit', async (ev) => {
     await new Promise((r) => setTimeout(r, 10));
 
     const key = generateKey(alg);
-    const pubBytes = publicKeyOf(key);
-    const txt = keyRecordLine(alg, pubBytes);
-    const pub = base64(pubBytes);
-    const pem = await exportPrivateKey(key, passphrase);
+    try {
+      const pubBytes = publicKeyOf(key);
+      const txt = keyRecordLine(alg, pubBytes);
+      const pub = base64(pubBytes);
+      const pem = await exportPrivateKey(key, passphrase);
 
-    txtInput.value = txt;
-    pubInput.value = pub;
-    renderOutput(domain, selector, txt, pub, pem);
-    showStatus('ready', `Worker ready for ${domain} (${selector}). Download your .pem private key below and keep it offline.`);
+      txtInput.value = txt;
+      pubInput.value = pub;
+      passInput.value = '';
+      renderOutput(domain, selector, txt, pub, pem);
+      showStatus('ready', `Worker ready for ${domain} (${selector}). Download your .pem private key below and keep it offline.`);
+    } finally {
+      key.seed.fill(0);
+    }
   } catch (err) {
     outputWrap.hidden = true;
     showStatus('bad', err instanceof Error ? err.message : String(err));
@@ -159,7 +172,7 @@ buildExistingBtn.addEventListener('click', () => {
     const { domain, selector } = validateDomainAndSelector();
     const txt = txtInput.value.trim();
     const pub = pubInput.value.trim();
-    if (!TXT_RE.test(txt)) {
+    if (!isValidKeyRecord(txt)) {
       throw new Error('Enter a valid SDPP key record line (v=SDPP1; a=mldsa87|mldsa65; ph=...).');
     }
     if (pub && (pub.length < 2500 || pub.length > 4096 || !PUB_RE.test(pub))) {

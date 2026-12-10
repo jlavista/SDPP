@@ -572,6 +572,9 @@ describe('conformance 1: test vectors', { skip: PENDING.vectors }, () => {
       assert.equal(sdpp.dnsTxtRecord(pub), v.dns_txt, v.id);
       assert.equal(sdpp.httpsKeyUrl(v.domain, v.selector), v.https_url, v.id);
       assert.equal(sdpp.httpsKeyFile(pub), v.https_body, v.id);
+    assert.equal(sdpp.httpsKeyFile(pub, 1800000000), `${v.dns_txt}; na=1800000000\n`, v.id);
+    assert.ok(Array.isArray(sdpp.DEFAULT_ROOT_ANCHORS) && sdpp.DEFAULT_ROOT_ANCHORS.length >= 2);
+    assert.equal(typeof sdpp.archivalImprintInput, 'function');
       assert.equal(sdpp.publicKeyUrl(v.domain, v.selector), v.pub_url, v.id);
       assert.equal(sdpp.publicKeyFile(pub), v.pub_body, v.id);
       const content = hex(v.content_hex);
@@ -702,10 +705,13 @@ describe('conformance 4: timestamp example', { skip: PENDING.timestamp }, () => 
     const run = async (record, tsaRoots) => (await sdpp.verify(content, { sidecar: text(`${record}\n`), tsaRoots, lookupTxt })).records[0];
     const main = await run(STAMP.record_with_tokens, text(STAMP.tsa_root_pem));
     assert.equal(main.status, 'Verified (DNSSEC)');
-    assert.deepEqual(main.timeEvidence, evidence(STAMP.expected_time_evidence));
+    assert.deepEqual(main.timeEvidence, { ...evidence(STAMP.expected_time_evidence), accuracyMs: 1000, imprint: 'bare' });
     const backdated = (await run(STAMP.record_with_backdated_renewal, STAMP.tsa_root_pem)).timeEvidence;
     const expected = evidence(STAMP.expected_backdated_time_evidence);
-    assert.deepEqual({ ...backdated, warnings: backdated.warnings.length }, { ...expected, warnings: expected.warnings.length });
+    assert.deepEqual(
+      { ...backdated, warnings: backdated.warnings.length },
+      { ...expected, accuracyMs: 1000, imprint: 'bare', warnings: expected.warnings.length },
+    );
     assert.equal((await run(STAMP.record_with_tokens, null)).timeEvidence.status, 'not checked');
     assert.equal((await run(STAMP.record_with_tokens, 'public')).timeEvidence.status, 'untrusted');
     if (STAMP.pq) {

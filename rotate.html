@@ -56,7 +56,14 @@
         </section>
         <section>
           <h2 id="retire" tabindex="-1">Retire an old selector</h2>
-          <p>When files signed with an uncompromised old key no longer need to verify, you can stop publishing its records. Readers then see <strong>Unable to verify</strong>, which says that the domain no longer vouches for the key, not that the key was misused. If the key may have leaked, do not just delete the records: revoke the selector instead.</p>
+          <p>SDPP supports two ways to retire an uncompromised old key:</p>
+          <ul>
+            <li><strong>Time-bounded retirement (<code>na=&lt;unix&gt;</code>)</strong>: keep the key record published and append a retirement cutoff in Unix seconds, for example:
+              <pre><code>v=SDPP1; a=mldsa87; ph=&lt;fingerprint&gt;; na=1800000000</code></pre>
+              On an unsigned zone, update both DNS and <code>/.well-known/sdpp/&lt;selector&gt;.txt</code> so both lines remain byte-identical. Older signatures carrying a trusted RFC 3161 timestamp whose upper uncertainty bound is on or before <code>na</code> continue to verify; unsigned-time or post-cutoff signatures fail closed as <strong>Unable to verify</strong>. This limits the damage if a retired private key is later stolen, without invalidating older timestamped documents.</li>
+            <li><strong>Full removal:</strong> when older files no longer need live verification, remove the selector&rsquo;s DNS (and HTTPS) records. Readers then see <strong>Unable to verify</strong> (unless they separately inspect optional archived DNSSEC evidence). Removing records is not revocation.</li>
+          </ul>
+          <p>If the key may have been compromised <em>before</em> retirement, do not retire or delete it: revoke the selector immediately with an empty <code>ph=</code> instead.</p>
         </section>
         <section>
           <h2 id="revocation" tabindex="-1">Revoke a compromised key</h2>
@@ -75,8 +82,9 @@
           <h2 id="results" tabindex="-1">What readers see</h2>
           <dl>
             <dt>Key record published and matching</dt><dd><strong>Verified (DNSSEC)</strong> or <strong>Verified (DNS + HTTPS)</strong>, for files signed before and after a rotation.</dd>
-            <dt>Key record deleted</dt><dd><strong>Unable to verify</strong>: a missing record is never evidence of revocation.</dd>
-            <dt>Revocation through DNSSEC, or through DNS and HTTPS</dt><dd><strong>Revoked</strong>, for every file signed with that selector.</dd>
+            <dt>Key record retired with <code>na=&lt;unix&gt;</code></dt><dd><strong>Verified (DNSSEC)</strong> or <strong>Verified (DNS + HTTPS)</strong> only when a trusted RFC 3161 timestamp proves the signature existed on or before <code>na</code> (with known accuracy); otherwise <strong>Unable to verify</strong>.</dd>
+            <dt>Key record deleted</dt><dd><strong>Unable to verify</strong>: a missing record is never evidence of revocation. Optional archived DNSSEC evidence (<code>dns=</code>), if attached, is reported separately and never upgrades live verification.</dd>
+            <dt>Revocation through DNSSEC, or through DNS and HTTPS</dt><dd><strong>Revoked</strong>, for every file signed with that selector (overrides any timestamp or archived DNSSEC proof).</dd>
             <dt>Revocation on only one channel of an unsigned zone</dt><dd><strong>Unable to verify</strong> (revocation not confirmed).</dd>
           </dl>
         </section>

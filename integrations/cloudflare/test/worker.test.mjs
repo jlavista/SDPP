@@ -25,6 +25,12 @@ test('selector, key record, and public key validators follow SDPP ABNF', () => {
   assert.equal(isValidSelector('a'.repeat(64)), false);
 
   assert.equal(isValidKeyRecord(VALID_TXT), true);
+  assert.equal(isValidKeyRecord(`${VALID_TXT}; na=1800000000`), true);
+  assert.equal(isValidKeyRecord(`${VALID_TXT}; na=0`), true);
+  assert.equal(isValidKeyRecord(`${VALID_TXT}; na=253402300799`), true);
+  assert.equal(isValidKeyRecord(`${VALID_TXT}; na=253402300800`), false);
+  assert.equal(isValidKeyRecord(`${VALID_TXT}; na=01`), false);
+  assert.equal(isValidKeyRecord(`${REVOKED_TXT}; na=1800000000`), false);
   assert.equal(isValidKeyRecord(REVOKED_TXT), true);
   assert.equal(isValidKeyRecord('v=SDPP1; a=ed25519; ph='), false);
   assert.equal(isValidKeyRecord('not a record'), false);

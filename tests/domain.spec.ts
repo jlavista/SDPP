@@ -110,7 +110,7 @@ test('the domain checker reports DNSSEC, DNS + HTTPS, revocation and each specif
   await run('secure', 'missing', 'Ready (DNSSEC)', 'DNSSEC authenticated (AD=1).',
     'One well-formed key record for ML-DSA-87 (post-quantum).', 'Not required: DNSSEC already authenticates the key record.',
     'Optional .pub key file not available: Server returned HTTP 404 (expected HTTP 200).', 'Verifiers never use .pub',
-    'How to revoke this selector later');
+    'How to retire or revoke this selector later');
   await expect(result).not.toContainText('Verifiers cannot confirm');
   await expect(page.getByLabel('Signing domain')).toHaveValue('example.org');
   expect(requests).toEqual(['TXT key1._sdpp.example.org', 'pub']);

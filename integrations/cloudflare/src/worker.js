@@ -26,10 +26,15 @@ export function isValidSelector(selector) {
   return typeof selector === 'string' && SELECTOR_RE.test(selector);
 }
 
+const MAX_UNIX_TIME = 253402300799;
+
 export function isValidKeyRecord(line) {
   if (typeof line !== 'string') return false;
   const trimmed = line.trim();
-  return /^v=SDPP1; a=(?:mldsa87|mldsa65); ph=(?:|[A-Za-z0-9+/]{86}==)$/.test(trimmed);
+  const match = /^v=SDPP1; a=(?:mldsa87|mldsa65); ph=(?:|([A-Za-z0-9+/]{86}==)(?:; na=(0|[1-9][0-9]{0,11}))?)$/.exec(trimmed);
+  if (!match) return false;
+  if (match[2] !== undefined && Number(match[2]) > MAX_UNIX_TIME) return false;
+  return true;
 }
 
 export function isValidPublicKey(pub) {

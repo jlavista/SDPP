@@ -1,6 +1,6 @@
 import {
-  algorithmLabel, fileReport, FormatError, MAX_SDPP, verify, type Report, type Result, type TimeEvidence,
-  type TimestampValidator,
+  algorithmLabel, fileReport, FormatError, MAX_SDPP, verify, type ArchiveEvidence, type Report, type Result,
+  type TimeEvidence, type TimestampValidator,
 } from './core';
 import { el, element } from './dom';
 import { endpoints, liveResolver, type Provider } from './doh';
@@ -105,13 +105,24 @@ function badgeLine(text: string, badgeText: string, badgeClass: string) {
   return line;
 }
 
+function formatAccuracy(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined) return 'omitted by TSA (unknown uncertainty)';
+  if (ms === 0) return '±0 ms';
+  if (ms >= 1000 && ms % 1000 === 0) return `±${ms / 1000}s`;
+  if (ms >= 1000) return `±${(ms / 1000).toFixed(3).replace(/0+$/, '').replace(/\.$/, '')}s`;
+  return `±${ms} ms`;
+}
+
 function timestampFact(row: Result, time: TimeEvidence, tsaSource?: TsaSource): HTMLDivElement {
   if (time.status === 'trusted' && time.trustedTime !== null) {
     const ts = formatUtc(time.trustedTime);
     const nodes: Node[] = [
       badgeLine(`Signature existed by ${ts.iso} (${ts.human}).`, 'Verified', 'ts-trusted'),
-      sub(`Timestamp authority: ${time.authority}.`),
+      sub(`Timestamp authority: ${time.authority}. Accuracy: ${formatAccuracy(time.accuracyMs)}.`),
     ];
+    if (time.imprint === 'joint') {
+      nodes.push(sub('Joint archival imprint binding the signature and attached DNSSEC evidence (dns=).'));
+    }
     if (time.renewedTime !== null) {
       nodes.push(sub(`Renewed on ${formatUtc(time.renewedTime).iso} by ${time.renewedAuthority}.`));
     }
@@ -138,6 +149,36 @@ function timestampFact(row: Result, time: TimeEvidence, tsaSource?: TsaSource): 
   return factRow('Timestamp', ...nodes);
 }
 
+function archiveFact(row: Result, archive: ArchiveEvidence): HTMLDivElement {
+  if (archive.status === 'verified' && archive.attestedTime !== null) {
+    const ts = formatUtc(archive.attestedTime);
+    const nodes: Node[] = [
+      badgeLine(
+        `Historical DNSSEC key authorization proven at ${ts.iso} (${formatAccuracy(archive.accuracyMs)}).`,
+        'Archived DNSSEC evidence verified',
+        'ts-archive',
+      ),
+      sub(`Joint timestamp authority: ${archive.authority} · Root anchor: ${archive.rootAnchorId ?? 'pinned'} · Chain depth: ${archive.chainDepth ?? 0} zone cut(s)${archive.cnameHops ? `, ${archive.cnameHops} CNAME hop(s)` : ''}.`),
+    ];
+    if (archive.renewedTime !== null) {
+      nodes.push(sub(`Archival proof renewed on ${formatUtc(archive.renewedTime).iso} by ${archive.renewedAuthority}.`));
+    }
+    if (row.status === 'Revoked') {
+      nodes.push(sub('Warning: live DNS reports this selector as Revoked, which overrides archived DNSSEC evidence.'));
+    } else if (!archive.revocationChecked) {
+      nodes.push(sub('Warning: Offline mode — live revocation not checked (or live DNS lookup did not complete).'));
+    }
+    return factRow('Archived DNSSEC', ...nodes);
+  }
+  if (archive.status === 'revoked') {
+    return factRow('Archived DNSSEC', badgeLine(archive.reason, 'Archived key revoked', 'ts-revoked'));
+  }
+  if (archive.status === 'not checked') {
+    return factRow('Archived DNSSEC', badgeLine(archive.reason, 'Not checked', 'ts-muted'));
+  }
+  return factRow('Archived DNSSEC', badgeLine(archive.reason, 'Archive unverified', 'ts-warn'));
+}
+
 /** The per-record details panel: algorithm, authorization path and time evidence, each reported separately. */
 function detailsPanel(row: Result, lookupNote: string): HTMLDetailsElement {
   const details = document.createElement('details');
@@ -150,22 +191,42 @@ function detailsPanel(row: Result, lookupNote: string): HTMLDetailsElement {
     list.append(wrap);
   };
   const time = row.timeEvidence;
+  const archive = row.archiveEvidence;
   const at = (seconds: number | null | undefined) => (seconds === null || seconds === undefined ? '—' : formatUtc(seconds).iso);
   add('Signature algorithm', row.algorithm ? algorithmLabel(row.algorithm) : '—');
   add('Authorization path', pathLabel(row.path));
   if (row.selector) add('Selector', row.selector);
+  if (row.keyNotAfter != null) add('Key retirement cutoff (na=)', `${at(row.keyNotAfter)} (Unix ${row.keyNotAfter})`);
   if (row.time !== null) add('Publisher-claimed time', `${formatUtc(row.time).human} (Unix ${row.time})`);
   add('Timestamp tokens', time ? String(time.tokens) : '—');
   add('Timestamp authority (TSA)', time?.authority ?? '—');
   add('Original time', at(time?.trustedTime));
+  if (time?.status === 'trusted') {
+    add('Timestamp accuracy', formatAccuracy(time.accuracyMs));
+    add('Timestamp imprint', time.imprint === 'joint' ? 'Joint archival (binds dns=)' : 'Bare signature');
+  }
   add('Renewed time', time?.renewedTime != null ? `${at(time.renewedTime)} (${time.renewedAuthority})` : '—');
   add('Renew before', at(time?.renewBefore));
+  if (archive && archive.status !== 'absent') {
+    add('Archived DNSSEC status', archive.status);
+    if (archive.attestedTime != null) add('Archived attested time', `${at(archive.attestedTime)} (${formatAccuracy(archive.accuracyMs)})`);
+    if (archive.rootAnchorId) add('Root trust anchor', archive.rootAnchorId);
+    if (archive.chainDepth != null) add('Archived chain depth', `${archive.chainDepth} zone cut(s), ${archive.cnameHops ?? 0} CNAME hop(s)`);
+    if (archive.algorithmsUsed.length) add('Archived DNSSEC algorithms', archive.algorithmsUsed.join(', '));
+    add('Live revocation checked', archive.revocationChecked ? 'Yes' : 'No');
+  }
   details.append(element('summary', 'Verification details'), list);
   if (time?.warnings.length) {
     const warnings = document.createElement('ul');
     warnings.className = 'verdict-warnings';
     for (const w of time.warnings) warnings.append(element('li', w));
     details.append(element('p', 'Timestamp warnings:'), warnings);
+  }
+  if (archive?.warnings.length) {
+    const warnings = document.createElement('ul');
+    warnings.className = 'verdict-warnings';
+    for (const w of archive.warnings) warnings.append(element('li', w));
+    details.append(element('p', 'Archived DNSSEC warnings:'), warnings);
   }
   details.append(element('p', lookupNote));
   return details;
@@ -245,6 +306,12 @@ export function show(
       facts.append(factRow('Authorization', fixture ? `${pathLabel(row.path)}, simulated` : pathLabel(row.path)));
     }
     if (row.timeEvidence) facts.append(timestampFact(row, row.timeEvidence, tsaSource));
+    if (row.archiveEvidence && row.archiveEvidence.status !== 'absent') {
+      facts.append(archiveFact(row, row.archiveEvidence));
+    }
+    if (row.keyNotAfter != null) {
+      facts.append(factRow('Key retirement', `Retired at ${formatUtc(row.keyNotAfter).iso} (na=${row.keyNotAfter}); requires a trusted timestamp before cutoff.`));
+    }
     if (scope) facts.append(factRow('Signature', scope));
     if (facts.childElementCount > 0) body.append(facts);
 
@@ -269,10 +336,10 @@ export function show(
 let cachedPublicValidator: Promise<TimestampValidator> | undefined;
 
 export function publicTsaValidator(): TimestampValidator {
-  return async (token, target) => {
+  return async (token, target, options) => {
     cachedPublicValidator ??= Promise.all([import('./timestamps'), import('./public-tsa-roots')])
       .then(([ts, roots]) => ts.timestampValidator(roots.PUBLIC_TSA_ROOTS_PEM));
-    return (await cachedPublicValidator)(token, target);
+    return (await cachedPublicValidator)(token, target, options);
   };
 }
 
@@ -288,7 +355,9 @@ export function wireFileVerifier(onChange?: () => void) {
   const sigInput = el<HTMLInputElement>('sidecar');
   const tsaInput = el<HTMLInputElement>('tsa-ca');
   const tsaMode = document.getElementById('tsa-mode') as HTMLSelectElement | null;
+  const verifyMode = document.getElementById('verify-mode') as HTMLSelectElement | null;
   const tsaLabel = document.getElementById('tsa-label');
+  const modeLabel = document.getElementById('mode-label');
   const dropzone = document.getElementById('dropzone');
   const contentChip = document.getElementById('content-chip');
   const contentName = document.getElementById('content-name');
@@ -305,14 +374,21 @@ export function wireFileVerifier(onChange?: () => void) {
     return 'public';
   }
 
+  function isOfflineArchiveOnly(): boolean {
+    return verifyMode?.value === 'offline-archive';
+  }
+
   function syncLabels() {
     if (tsaClear) tsaClear.hidden = !tsaInput.files?.[0];
     if (sidecarClear) sidecarClear.hidden = !sigInput.files?.[0];
     if (tsaLabel) {
       const src = currentTsaSource();
       tsaLabel.textContent = src === 'custom'
-        ? (tsaInput.files?.[0]?.name ? `Custom roots (${tsaInput.files[0].name})` : 'Custom TSA roots')
+        ? (tsaInput.files?.[0]?.name ? `Custom roots (${tsaInput.files[0].name})` : 'Custom TSA roots (none loaded)')
         : src === 'off' ? 'Timestamps off' : 'Built-in TSA roots';
+    }
+    if (modeLabel) {
+      modeLabel.textContent = isOfflineArchiveOnly() ? ' · Offline archive-only' : '';
     }
   }
 
@@ -350,8 +426,10 @@ export function wireFileVerifier(onChange?: () => void) {
         if (found?.payload) {
           const text = new TextDecoder().decode(found.payload);
           const hasTst = text.includes('; tst=');
-          contentMeta.textContent = hasTst
-            ? `${baseSize} · Embedded ${bindingLabel(found.binding)} signature + timestamp found`
+          const hasDns = text.includes('; dns=');
+          const extras = [hasTst ? 'timestamp' : '', hasDns ? 'archived DNSSEC' : ''].filter(Boolean);
+          contentMeta.textContent = extras.length
+            ? `${baseSize} · Embedded ${bindingLabel(found.binding)} signature + ${extras.join(' + ')} found`
             : `${baseSize} · Embedded ${bindingLabel(found.binding)} signature found`;
         } else {
           contentMeta.textContent = `${baseSize} · No embedded signature — add .sdpp file if separate`;
@@ -377,6 +455,7 @@ export function wireFileVerifier(onChange?: () => void) {
   contentInput.addEventListener('change', clearResult);
   sigInput.addEventListener('change', clearResult);
   el('provider').addEventListener('change', clearResult);
+  verifyMode?.addEventListener('change', clearResult);
 
   tsaInput.addEventListener('change', () => {
     if (tsaMode) tsaMode.value = tsaInput.files?.[0] ? 'custom' : 'public';
@@ -454,7 +533,10 @@ export function wireFileVerifier(onChange?: () => void) {
     } else {
       effectiveSource = 'off';
     }
-    const options = { resolve: liveResolver(provider()), confirm: publisherLine, validateTimestamp: tsa };
+    const offlineArchiveOnly = isOfflineArchiveOnly();
+    const options = offlineArchiveOnly
+      ? { offlineArchiveOnly: true, validateTimestamp: tsa }
+      : { resolve: liveResolver(provider()), confirm: publisherLine, validateTimestamp: tsa };
     let found, embedError: FormatError | undefined;
     try { found = await extract(bytes, file.name); } catch (error) {
       if (!(error instanceof FormatError)) throw error;

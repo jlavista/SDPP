@@ -3,8 +3,15 @@
 import { sha512 } from '@noble/hashes/sha2.js';
 import { ml_dsa65, ml_dsa87 } from '@noble/post-quantum/ml-dsa.js';
 import { isIdnHostname } from 'idn-hostname';
+import {
+  archivalImprintInput, DEFAULT_ROOT_ANCHORS, MAX_ARCHIVE_VERIFICATIONS_PER_FILE, MAX_DNS_ARCHIVE_BYTES,
+  validateDnssecArchiveChain, type ArchiveChainResult, type RootTrustAnchor, type VerificationBudget,
+} from './dnssec-archive';
 
-export { sha512 };
+export {
+  archivalImprintInput, DEFAULT_ROOT_ANCHORS, MAX_ARCHIVE_VERIFICATIONS_PER_FILE, MAX_DNS_ARCHIVE_BYTES, sha512,
+  type RootTrustAnchor,
+};
 
 // --- Algorithms -------------------------------------------------------------------------------------------------
 
@@ -48,7 +55,9 @@ export function algorithmLabel(name: string | null | undefined): string {
 
 export const MAX_SIGNED_PART = 65536;
 export const MAX_LINE = 131072;
+export const MAX_EVIDENCE_FIELDS = 8;
 export const MAX_TIMESTAMPS = 4;
+export const MAX_DNS_EVIDENCE = 1;
 export const MAX_RECORDS = 16;
 /** All SDPP data of one file: record lines, line ends and binding framing. */
 export const MAX_SDPP = 1048576;
@@ -177,6 +186,13 @@ const b64text = '((?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{4}|[A-Za-z0-9+/]{3}=|[A-
 const recordPattern = new RegExp(
   '^v=1; a=([a-z][a-z0-9-]{0,31}); d=([a-z0-9.-]+); s=([a-z0-9-]+); p=' + b64text +
   '; t=(0|[1-9][0-9]{0,11})(?:; u=([A-Za-z0-9_-]+))?; bh=([A-Za-z0-9+/]{86}==); b=' + b64text + '$');
+const evFieldPattern = /^([a-z][a-z0-9-]{0,15})=([!-:<-~]+)$/;
+const SIGNED_FIELD_NAMES = new Set(['v', 'a', 'd', 's', 'p', 't', 'u', 'bh', 'b']);
+
+export interface EvidenceField {
+  name: string;
+  value: string;
+}
 
 export interface SdppRecord {
   algorithm: Algorithm;
@@ -195,6 +211,10 @@ export interface SdppRecord {
   unsigned: string;
   /** Base64 `tst` values in order. */
   tokens: string[];
+  /** Base64 `dns` archived DNSSEC evidence value, or null. */
+  dns: string | null;
+  /** All parsed unsigned trailing evidence fields in wire order. */
+  evidence: readonly EvidenceField[];
 }
 
 /** Parses one record line. Throws FormatError (Invalid) or Unsupported (Unable to verify, no lookup). */
@@ -203,11 +223,36 @@ export function parse(line: string): SdppRecord {
   const version = /^v=([1-9][0-9]{0,3})(?:; [ -~]+)?$/.exec(line);
   if (!version || /[^ -~]/.test(line)) throw new FormatError('Malformed version envelope');
   if (version[1] !== '1') throw new Unsupported('Unsupported SDPP version');
-  const [signed, ...tokens] = line.split('; tst=');
+  const bMarker = line.indexOf('; b=');
+  if (bMarker < 0) {
+    if (line.length > MAX_SIGNED_PART) throw new FormatError(`Signed part exceeds ${MAX_SIGNED_PART} octets`);
+    throw new FormatError('Malformed SDPP record');
+  }
+  const tailStart = line.indexOf('; ', bMarker + 4);
+  const signed = tailStart < 0 ? line : line.slice(0, tailStart);
+  const tailParts = tailStart < 0 ? [] : line.slice(tailStart + 2).split('; ');
   if (signed.length > MAX_SIGNED_PART) throw new FormatError(`Signed part exceeds ${MAX_SIGNED_PART} octets`);
-  if (tokens.length > MAX_TIMESTAMPS) throw new FormatError(`More than ${MAX_TIMESTAMPS} tst fields`);
+  if (tailParts.length > MAX_EVIDENCE_FIELDS) throw new FormatError(`More than ${MAX_EVIDENCE_FIELDS} evidence fields`);
   const m = recordPattern.exec(signed);
-  if (!m || tokens.some(value => !/^[!-:<-~]+$/.test(value))) throw new FormatError('Malformed SDPP record');
+  if (!m) throw new FormatError('Malformed SDPP record');
+  const tokens: string[] = [];
+  let dns: string | null = null;
+  let dnsCount = 0;
+  const evidence: EvidenceField[] = [];
+  for (const part of tailParts) {
+    const ev = evFieldPattern.exec(part);
+    if (!ev || SIGNED_FIELD_NAMES.has(ev[1])) throw new FormatError('Malformed SDPP record');
+    const [, evName, evValue] = ev;
+    evidence.push({ name: evName, value: evValue });
+    if (evName === 'tst') {
+      tokens.push(evValue);
+      if (tokens.length > MAX_TIMESTAMPS) throw new FormatError(`More than ${MAX_TIMESTAMPS} tst fields`);
+    } else if (evName === 'dns') {
+      dnsCount++;
+      if (dnsCount > MAX_DNS_EVIDENCE) throw new FormatError(`More than ${MAX_DNS_EVIDENCE} dns field`);
+      dns = evValue;
+    }
+  }
   const [, algorithm, domain, selector, p, t, u, bh, b] = m;
   const name = owner(domain, selector);
   const time = Number(t);
@@ -220,7 +265,7 @@ export function parse(line: string): SdppRecord {
   if (signature.length !== spec.signatureLength) throw new FormatError(`Wrong signature length for ${algorithm}`);
   return {
     algorithm: spec.name, domain, selector, time, name, publicKey, digest, signature, source,
-    unsigned: signed.slice(0, -b.length), tokens,
+    unsigned: signed.slice(0, -b.length), tokens, dns, evidence,
   };
 }
 
@@ -254,7 +299,7 @@ export function verifySignature(record: SdppRecord, binding = 'detached'): boole
 
 // --- Key records ------------------------------------------------------------------------------------------------
 
-const keyRecordPattern = /^v=SDPP1; a=([a-z][a-z0-9-]{0,31}); ph=((?:[A-Za-z0-9+/]{86}==)?)$/;
+const keyRecordPattern = /^v=SDPP1; a=([a-z][a-z0-9-]{0,31}); ph=(?:([A-Za-z0-9+/]{86}==)(?:; na=(0|[1-9][0-9]{0,11}))?|())$/;
 
 export interface KeyRecord {
   /** The exact TXT value. */
@@ -263,11 +308,18 @@ export interface KeyRecord {
   /** The `ph` value ('' when revoked). */
   fingerprint: string;
   revoked: boolean;
+  /** Optional key-retirement cutoff (`na=<unix>` seconds), or null when not present. */
+  notAfter: number | null;
 }
 
-/** `v=SDPP1; a=<algorithm>; ph=<Base64 SHA-512 of the key>`. */
-export function keyRecordLine(algorithm: string, publicKey: Uint8Array): string {
-  return `v=SDPP1; a=${algorithm}; ph=${fingerprint(publicKey)}`;
+/** `v=SDPP1; a=<algorithm>; ph=<Base64 SHA-512 of the key>[; na=<unix>]`. */
+export function keyRecordLine(algorithm: string, publicKey: Uint8Array, notAfter?: number): string {
+  const base = `v=SDPP1; a=${algorithm}; ph=${fingerprint(publicKey)}`;
+  if (notAfter === undefined) return base;
+  if (!Number.isInteger(notAfter) || notAfter < 0 || notAfter > 253402300799) {
+    throw new FormatError('Invalid key retirement cutoff (na)');
+  }
+  return `${base}; na=${notAfter}`;
 }
 
 /** `v=SDPP1; a=<algorithm>; ph=` (revocation). */
@@ -280,10 +332,16 @@ export function revocationLine(algorithm: string = DEFAULT_ALGORITHM): string {
 export function parseKeyRecord(line: string): KeyRecord | undefined {
   const m = keyRecordPattern.exec(line);
   if (!m) return undefined;
-  if (m[2]) {
-    try { from64(m[2]); } catch { return undefined; }
+  const ph = m[2] ?? '';
+  if (ph) {
+    try { from64(ph); } catch { return undefined; }
   }
-  return { line, algorithm: m[1], fingerprint: m[2], revoked: !m[2] };
+  let notAfter: number | null = null;
+  if (m[3] !== undefined) {
+    notAfter = Number(m[3]);
+    if (!Number.isSafeInteger(notAfter) || notAfter > 253402300799) return undefined;
+  }
+  return { line, algorithm: m[1], fingerprint: ph, revoked: !ph, notAfter };
 }
 
 export const isKeyCandidate = (value: string) => /^v=SDPP1(?:;|$)/.test(value);
@@ -349,12 +407,25 @@ export interface TimeProof {
   time: number;
   /** genTime in milliseconds, for ordering renewals. */
   exactTime: number;
+  /** Exact TSTInfo.accuracy in milliseconds, or null when omitted by the TSA. */
+  accuracyMs?: number | null;
   authority: string;
   /** Earliest certificate notAfter in the validated path (Unix seconds). */
   notAfter: number;
 }
+export interface TimestampValidateOptions {
+  /**
+   * Historical evaluation time (ms since epoch) supplied ONLY from the genTime of an outer
+   * passing covering renewal token (RFC 4998 §5.3). Undefined means current policy.
+   */
+  policyTime?: number;
+}
 /** Validates one token whose imprint must be SHA-512(target); throws ImprintMismatch or another EvidenceError. */
-export type TimestampValidator = (token: Uint8Array, target: Uint8Array) => Promise<TimeProof>;
+export type TimestampValidator = (
+  token: Uint8Array,
+  target: Uint8Array,
+  options?: TimestampValidateOptions,
+) => Promise<TimeProof>;
 
 export interface TimeEvidence {
   status: 'absent' | 'not checked' | 'untrusted' | 'trusted';
@@ -364,6 +435,27 @@ export interface TimeEvidence {
   renewedTime: number | null;
   renewedAuthority: string | null;
   renewBefore: number | null;
+  /** Exact TSTInfo.accuracy in ms of the earliest passing direct token, or null when omitted. */
+  accuracyMs?: number | null;
+  /** Whether the reported direct token binds the bare signature ('bare') or the archival DNSSEC imprint ('joint'). */
+  imprint?: 'bare' | 'joint' | null;
+  warnings: string[];
+}
+
+export interface ArchiveEvidence {
+  status: 'absent' | 'not checked' | 'verified' | 'revoked' | 'unverified';
+  reason: string;
+  attestedTime: number | null;
+  accuracyMs: number | null;
+  authority: string | null;
+  renewedTime: number | null;
+  renewedAuthority: string | null;
+  chainDepth: number | null;
+  cnameHops: number | null;
+  algorithmsUsed: string[];
+  rootAnchorId: string | null;
+  /** False in explicit offline archive-only mode or when live DNS lookup did not complete cleanly. */
+  revocationChecked: boolean;
   warnings: string[];
 }
 
@@ -375,8 +467,12 @@ export interface Result {
   algorithm: string | null;
   time: number | null;
   timeEvidence: TimeEvidence | null;
+  /** Optional archived DNSSEC chain + joint RFC 3161 evidence, always reported separately from live verification. */
+  archiveEvidence?: ArchiveEvidence | null;
   /** The key-authorization path that produced a Verified or Revoked result. */
   path?: AuthorizationPath;
+  /** Key retirement cutoff (`na=<unix>`) from the live key record when present. */
+  keyNotAfter?: number | null;
 }
 export interface Report { binding: string; records: Result[]; keyLookups: number; httpsLookups: number }
 export interface Answer { txt: readonly string[]; state: DnssecState }
@@ -387,12 +483,35 @@ export type Confirm = (domain: string, selector: string) => Promise<Uint8Array>;
 export interface VerifyOptions {
   /** Binding identifier F (default `detached`). */
   binding?: string;
-  resolve: Resolver;
-  confirm: Confirm;
+  /** Required in online mode; unused when `offlineArchiveOnly` is true. */
+  resolve?: Resolver;
+  /** Required in online mode; unused when `offlineArchiveOnly` is true. */
+  confirm?: Confirm;
   /** Omit to leave timestamps unchecked. */
   validateTimestamp?: TimestampValidator;
+  /** Optional separate validator/trust-anchor policy for archival DNSSEC joint timestamps. Defaults to `validateTimestamp`. */
+  validateArchiveTimestamp?: TimestampValidator;
   /** Local policy: accepted algorithm names (default: all supported). */
   algorithms?: readonly string[];
+  /**
+   * Explicit opt-in offline archive-only mode: performs ZERO live DNS or HTTPS lookups,
+   * validates signature + RFC 3161 timestamps + archived DNSSEC chain locally, and marks
+   * `archiveEvidence.revocationChecked = false` with an explicit warning.
+   */
+  offlineArchiveOnly?: boolean;
+  /** Pinned DNS Root Zone trust anchors (RFC 9718). Defaults to official IANA Root KSK anchors. */
+  archiveRootAnchors?: readonly RootTrustAnchor[];
+  /** Uppercase hex DS digests of distrusted root trust anchors. */
+  distrustedRootDigests?: readonly string[];
+  /**
+   * Optional maximum uncertainty bound (in ms) for TSAs that omit `TSTInfo.accuracy`.
+   * Default is null (fail closed on `na=` retirement cutoffs and archived DNSSEC RRSIG windows).
+   */
+  unknownAccuracyMs?: number | null;
+  /** Minimum number of distinct passing TSAs required for `na=` cutoffs and archived DNSSEC validation (default 1). */
+  minArchiveTsas?: number;
+  /** Minimum RSA modulus bits allowed in archived DNSSEC signatures (default 1024). */
+  archiveMinRsaBits?: number;
 }
 
 export function fileResult(status: Status, reason: string): Result {
@@ -407,58 +526,471 @@ function emptyEvidence(tokens: number, status: TimeEvidence['status']): TimeEvid
   return { status, tokens, trustedTime: null, authority: null, renewedTime: null, renewedAuthority: null, renewBefore: null, warnings: [] };
 }
 
-/** Evaluates the record's `tst` fields in order (direct tokens and chained renewals). */
-export async function checkTime(record: SdppRecord, validate?: TimestampValidator): Promise<TimeEvidence> {
+function emptyArchiveEvidence(status: ArchiveEvidence['status'], reason: string, revocationChecked: boolean): ArchiveEvidence {
+  return {
+    status, reason, attestedTime: null, accuracyMs: null, authority: null,
+    renewedTime: null, renewedAuthority: null, chainDepth: null, cnameHops: null,
+    algorithmsUsed: [], rootAnchorId: null, revocationChecked, warnings: [],
+  };
+}
+
+interface PassingChain {
+  kind: 'bare' | 'joint';
+  direct: TimeProof;
+  renewed: TimeProof | null;
+  latest: TimeProof;
+}
+
+interface TimeCheckInternal {
+  evidence: TimeEvidence;
+  chains: PassingChain[];
+}
+
+function decodeDnsArchive(record: SdppRecord): { bytes?: Uint8Array; error?: string } {
+  if (record.dns === null) return {};
+  try {
+    const bytes = from64(record.dns);
+    if (bytes.length > MAX_DNS_ARCHIVE_BYTES) {
+      return { error: `Archived DNSSEC evidence exceeds ${MAX_DNS_ARCHIVE_BYTES} decoded octets` };
+    }
+    return { bytes };
+  } catch (error) {
+    return { error: `Malformed archived DNSSEC evidence: ${error instanceof Error ? error.message : String(error)}` };
+  }
+}
+
+/**
+ * Evaluates the record's `tst` fields in order with RFC 4998 §5.3 historical-policy chain renewal,
+ * bare and joint archival imprints, and strict per-branch tracking (no cross-branch mixing).
+ */
+async function checkTimeInternal(
+  record: SdppRecord,
+  validate: TimestampValidator | undefined,
+  binding: string,
+  rawDns?: Uint8Array,
+): Promise<TimeCheckInternal> {
   const count = record.tokens.length;
-  if (!count) return emptyEvidence(0, 'absent');
-  if (!validate) return emptyEvidence(count, 'not checked');
+  if (!count) return { evidence: emptyEvidence(0, 'absent'), chains: [] };
+  if (!validate) return { evidence: emptyEvidence(count, 'not checked'), chains: [] };
   const evidence = emptyEvidence(count, 'untrusted');
-  const passed: ({ kind: 'direct' | 'renewal'; index: number } & TimeProof | undefined)[] = [];
-  let previous: Uint8Array | undefined;
+
+  const bareTarget = record.signature;
+  const jointTarget = rawDns ? archivalImprintInput(signingInput(record.unsigned, binding), record.signature, rawDns) : null;
+
+  type SlotKind = 'invalid' | 'bare' | 'joint' | 'renewal' | 'mismatch';
+  interface Slot {
+    index: number;
+    raw?: Uint8Array;
+    kind: SlotKind;
+    target?: Uint8Array;
+    proof?: TimeProof;
+    error?: Error;
+  }
+
+  const slots: Slot[] = [];
   for (const [index, text] of record.tokens.entries()) {
-    const n = index + 1;
-    let token: Uint8Array | undefined;
+    let raw: Uint8Array;
     try {
-      token = from64(text);
-      let proof: TimeProof, kind: 'direct' | 'renewal' = 'direct';
+      raw = from64(text);
+    } catch (error) {
+      if (!(error instanceof FormatError)) throw error;
+      slots.push({ index, kind: 'invalid', error });
+      continue;
+    }
+
+    const candidates: { kind: 'bare' | 'joint' | 'renewal'; target: Uint8Array }[] = [
+      { kind: 'bare', target: bareTarget },
+    ];
+    if (jointTarget) candidates.push({ kind: 'joint', target: jointTarget });
+    const prevRaw = index > 0 ? slots[index - 1].raw : undefined;
+    if (prevRaw) candidates.push({ kind: 'renewal', target: prevRaw });
+
+    let matched: Slot | undefined;
+    for (const cand of candidates) {
       try {
-        proof = await validate(token, record.signature);
+        const proof = await validate(raw, cand.target);
+        matched = { index, raw, kind: cand.kind, target: cand.target, proof };
+        break;
       } catch (error) {
-        if (!(error instanceof ImprintMismatch) || !previous) throw error;
-        kind = 'renewal';
-        proof = await validate(token, previous);
+        if (error instanceof ImprintMismatch) continue;
+        if (!(error instanceof EvidenceError || error instanceof FormatError)) throw error;
+        matched = { index, raw, kind: cand.kind, target: cand.target, error };
+        break;
       }
-      if (kind === 'renewal') {
-        const covered = passed[index - 1];
-        if (!covered) throw new EvidenceError('renews a token that did not pass');
-        if (proof.exactTime < covered.exactTime) {
+    }
+    if (!matched) {
+      matched = {
+        index,
+        raw,
+        kind: 'mismatch',
+        error: new ImprintMismatch(index ? 'imprint matches neither the signature nor the preceding token' : 'imprint does not match the signature'),
+      };
+    }
+    slots.push(matched);
+  }
+
+  const chains: PassingChain[] = [];
+  let i = 0;
+  while (i < slots.length) {
+    const start = slots[i];
+    if (start.kind !== 'bare' && start.kind !== 'joint') {
+      const n = start.index + 1;
+      if (start.kind === 'renewal') {
+        evidence.warnings.push(`Timestamp ${n}: ${start.error ? start.error.message : 'renews a token that did not pass'}`);
+      } else {
+        evidence.warnings.push(`Timestamp ${n}: ${start.error?.message ?? 'invalid timestamp token'}`);
+      }
+      i++;
+      continue;
+    }
+
+    // Collect contiguous chain [i .. end]: one direct (bare/joint) token followed by consecutive renewals.
+    let end = i;
+    while (end + 1 < slots.length && slots[end + 1].kind === 'renewal') end++;
+
+    // Find the rightmost valid chain prefix [i .. top] where `top` passes under current policy
+    // and every inner token `m` passes at policyTime = proof[m + 1].exactTime (RFC 4998 §5.3)
+    // with non-decreasing genTime (proof[m].exactTime <= proof[m + 1].exactTime).
+    let bestTop = -1;
+    let bestProofs: TimeProof[] | undefined;
+
+    for (let top = end; top >= i; top--) {
+      const topSlot = slots[top];
+      if (!topSlot.proof) continue;
+      const candidateProofs = new Array<TimeProof>(top - i + 1);
+      candidateProofs[top - i] = topSlot.proof;
+      let valid = true;
+
+      for (let m = top - 1; m >= i; m--) {
+        const slot = slots[m];
+        const covering = candidateProofs[m + 1 - i];
+        let innerProof = slot.proof;
+        if (!innerProof) {
+          try {
+            innerProof = await validate(slot.raw!, slot.target!, { policyTime: covering.exactTime });
+          } catch (error) {
+            if (!(error instanceof EvidenceError || error instanceof FormatError)) throw error;
+            valid = false;
+            break;
+          }
+        }
+        if (innerProof.exactTime > covering.exactTime) {
+          valid = false;
+          break;
+        }
+        candidateProofs[m - i] = innerProof;
+      }
+
+      if (valid) {
+        bestTop = top;
+        bestProofs = candidateProofs;
+        break;
+      }
+    }
+
+    if (bestTop >= i && bestProofs) {
+      const direct = bestProofs[0];
+      const latest = bestProofs[bestProofs.length - 1];
+      const renewed = bestProofs.length > 1 ? latest : null;
+      chains.push({ kind: start.kind, direct, renewed, latest });
+
+      // Emit warnings for any unaccepted trailing renewals in this chain.
+      for (let k = bestTop + 1; k <= end; k++) {
+        const slot = slots[k];
+        const n = slot.index + 1;
+        if (k === bestTop + 1 && slot.proof && slot.proof.exactTime < latest.exactTime) {
           evidence.warnings.push(`Timestamp ${n} renews timestamp ${n - 1} but has an earlier time; ignored`);
-          passed.push(undefined);
-          previous = token;
-          continue;
+        } else if (slot.error) {
+          evidence.warnings.push(`Timestamp ${n}: ${slot.error.message}`);
+        } else {
+          evidence.warnings.push(`Timestamp ${n}: renews a token that did not pass`);
         }
       }
-      passed.push({ kind, index, ...proof });
-    } catch (error) {
-      if (!(error instanceof EvidenceError || error instanceof FormatError)) throw error;
-      const reason = !(error instanceof ImprintMismatch) ? error.message
-        : index ? 'imprint matches neither the signature nor the preceding token' : 'imprint does not match the signature';
-      evidence.warnings.push(`Timestamp ${n}: ${reason}`);
-      passed.push(undefined);
+    } else {
+      // Whole chain failed.
+      for (let k = i; k <= end; k++) {
+        const slot = slots[k];
+        const n = slot.index + 1;
+        if (slot.error) {
+          evidence.warnings.push(`Timestamp ${n}: ${slot.error.message}`);
+        } else {
+          evidence.warnings.push(`Timestamp ${n}: renews a token that did not pass`);
+        }
+      }
     }
-    previous = token;
+
+    i = end + 1;
   }
-  const good = passed.filter(p => p !== undefined);
-  const direct = good.filter(p => p.kind === 'direct');
-  if (!direct.length) return evidence;
-  const original = direct.reduce((a, b) => (b.exactTime < a.exactTime ? b : a));
-  const renewals = good.filter(p => p.kind === 'renewal');
-  const renewed = renewals.length ? renewals.reduce((a, b) => (b.exactTime >= a.exactTime ? b : a)) : undefined;
-  const latest = good.reduce((a, b) => (b.exactTime >= a.exactTime ? b : a));
+
+  if (!chains.length) return { evidence, chains };
+
+  // Report the earliest passing direct chain without mixing renewals across separate branches.
+  const primary = chains.reduce((a, b) => (b.direct.exactTime < a.direct.exactTime ? b : a));
   return {
-    ...evidence, status: 'trusted', trustedTime: original.time, authority: original.authority,
-    renewedTime: renewed?.time ?? null, renewedAuthority: renewed?.authority ?? null, renewBefore: latest.notAfter,
+    evidence: {
+      ...evidence,
+      status: 'trusted',
+      trustedTime: primary.direct.time,
+      authority: primary.direct.authority,
+      renewedTime: primary.renewed?.time ?? null,
+      renewedAuthority: primary.renewed?.authority ?? null,
+      renewBefore: primary.latest.notAfter,
+      accuracyMs: primary.direct.accuracyMs ?? null,
+      imprint: primary.kind,
+    },
+    chains,
   };
+}
+
+/** Evaluates the record's `tst` fields in order (direct bare/joint tokens and RFC 4998 §5.3 chained renewals). */
+export async function checkTime(
+  record: SdppRecord,
+  validate?: TimestampValidator,
+  binding = 'detached',
+): Promise<TimeEvidence> {
+  const { bytes } = decodeDnsArchive(record);
+  const { evidence } = await checkTimeInternal(record, validate, binding, bytes);
+  return evidence;
+}
+
+function isoUtc(unixSeconds: number): string {
+  return new Date(unixSeconds * 1000).toISOString().replace('.000Z', 'Z');
+}
+
+/** Enforces a key record's `na=<unix>` retirement cutoff fail-closed against passing direct timestamp chains. */
+function checkKeyNotAfter(
+  notAfterSec: number,
+  chains: readonly PassingChain[],
+  unknownAccuracyMs: number | null,
+  minTsas: number,
+): { ok: true } | { ok: false; reason: string } {
+  const cutoffIso = isoUtc(notAfterSec);
+  if (!chains.length) {
+    return {
+      ok: false,
+      reason: `Key record retired at ${cutoffIso} (na=${notAfterSec}); verification requires a trusted RFC 3161 timestamp before cutoff`,
+    };
+  }
+  const cutoffMs = notAfterSec * 1000;
+  let anyKnownAccuracy = false;
+  let anyExceeded = false;
+  const satisfiedAuthorities = new Set<string>();
+
+  for (const chain of chains) {
+    const acc = chain.direct.accuracyMs ?? unknownAccuracyMs;
+    if (acc === null || acc === undefined) continue;
+    anyKnownAccuracy = true;
+    const tHigh = chain.direct.exactTime + acc;
+    if (tHigh <= cutoffMs) {
+      satisfiedAuthorities.add(chain.direct.authority);
+    } else {
+      anyExceeded = true;
+    }
+  }
+
+  if (!anyKnownAccuracy) {
+    return {
+      ok: false,
+      reason: `Key record retired at ${cutoffIso} (na=${notAfterSec}), but the RFC 3161 timestamp omits accuracy (unknown uncertainty)`,
+    };
+  }
+  if (satisfiedAuthorities.size >= minTsas) return { ok: true };
+  if (anyExceeded && satisfiedAuthorities.size === 0) {
+    return {
+      ok: false,
+      reason: `Key record retired at ${cutoffIso} (na=${notAfterSec}); trusted timestamp exceeds retirement cutoff`,
+    };
+  }
+  return {
+    ok: false,
+    reason: `Key record retired at ${cutoffIso} (na=${notAfterSec}); requires at least ${minTsas} independent TSAs before cutoff`,
+  };
+}
+
+/** Evaluates optional archived DNSSEC chain evidence (`dns=`) bound by a joint archival RFC 3161 timestamp. */
+async function evaluateArchiveEvidence(
+  record: SdppRecord,
+  binding: string,
+  rawDns: Uint8Array | undefined,
+  dnsError: string | undefined,
+  defaultChains: readonly PassingChain[],
+  options: VerifyOptions,
+  revocationChecked: boolean,
+  archiveCache: Map<string, Promise<ArchiveChainResult>>,
+  fileBudget: VerificationBudget,
+): Promise<ArchiveEvidence> {
+  if (record.dns === null) {
+    return emptyArchiveEvidence('absent', 'No archived DNSSEC evidence in record', revocationChecked);
+  }
+  const validator = options.validateArchiveTimestamp ?? options.validateTimestamp;
+  if (!validator) {
+    return emptyArchiveEvidence(
+      'not checked',
+      'Archived DNSSEC evidence present, but no TSA trust anchors are configured to verify its joint timestamp',
+      revocationChecked,
+    );
+  }
+  if (dnsError || !rawDns) {
+    return emptyArchiveEvidence('unverified', dnsError ?? 'Malformed archived DNSSEC evidence', revocationChecked);
+  }
+
+  const allChains = options.validateArchiveTimestamp
+    ? (await checkTimeInternal(record, options.validateArchiveTimestamp, binding, rawDns)).chains
+    : defaultChains;
+  const jointChains = allChains.filter(c => c.kind === 'joint');
+  if (!jointChains.length) {
+    return emptyArchiveEvidence(
+      'unverified',
+      'Archived DNSSEC chain requires a valid joint archival RFC 3161 timestamp (bare signature timestamps do not bind dns=)',
+      revocationChecked,
+    );
+  }
+
+  const unknownAccuracyMs = options.unknownAccuracyMs ?? null;
+  const minTsas = Math.max(1, options.minArchiveTsas ?? 1);
+
+  interface TimedJoint {
+    chain: PassingChain;
+    accuracyMs: number;
+    tLow: number;
+    tHigh: number;
+  }
+
+  const timedJoints: TimedJoint[] = [];
+  for (const chain of jointChains) {
+    const acc = chain.direct.accuracyMs ?? unknownAccuracyMs;
+    if (acc === null || acc === undefined) continue;
+    timedJoints.push({
+      chain,
+      accuracyMs: acc,
+      tLow: chain.direct.exactTime - acc,
+      tHigh: chain.direct.exactTime + acc,
+    });
+  }
+
+  if (!timedJoints.length) {
+    return emptyArchiveEvidence(
+      'unverified',
+      'Joint RFC 3161 timestamp omits accuracy (unknown uncertainty); cannot verify archived DNSSEC RRSIG validity windows',
+      revocationChecked,
+    );
+  }
+
+  timedJoints.sort((a, b) => a.chain.direct.exactTime - b.chain.direct.exactTime);
+
+  // Deduplicate by distinct TSA authority (keeping earliest chain per authority).
+  const byAuthority = new Map<string, TimedJoint>();
+  for (const item of timedJoints) {
+    if (!byAuthority.has(item.chain.direct.authority)) byAuthority.set(item.chain.direct.authority, item);
+  }
+  if (byAuthority.size < minTsas) {
+    return emptyArchiveEvidence(
+      'unverified',
+      `Archived DNSSEC evidence requires at least ${minTsas} independent TSAs with known accuracy (found ${byAuthority.size})`,
+      revocationChecked,
+    );
+  }
+
+  // Build evaluation candidates: single-TSA tries each qualifying joint chain in earliest-time order;
+  // multi-TSA tries every `minTsas`-sized combination of distinct authorities (at most C(4,2)=6 since MAX_TIMESTAMPS=4)
+  // using the conservative envelope [min(tLow), max(tHigh)].
+  const selected = minTsas === 1
+    ? timedJoints.map(item => ({
+      primary: item,
+      tLow: item.tLow,
+      tHigh: item.tHigh,
+      authorities: [item.chain.direct.authority],
+    }))
+    : (() => {
+      const items = [...byAuthority.values()];
+      const combos: { primary: TimedJoint; tLow: number; tHigh: number; authorities: string[] }[] = [];
+      const pick = (start: number, chosen: TimedJoint[]) => {
+        if (chosen.length === minTsas) {
+          combos.push({
+            primary: chosen[0],
+            tLow: Math.min(...chosen.map(g => g.tLow)),
+            tHigh: Math.max(...chosen.map(g => g.tHigh)),
+            authorities: chosen.map(g => g.chain.direct.authority),
+          });
+          return;
+        }
+        for (let i = start; i <= items.length - (minTsas - chosen.length); i++) {
+          pick(i + 1, [...chosen, items[i]]);
+        }
+      };
+      pick(0, []);
+      return combos;
+    })();
+
+  let lastFailureReason = 'Archived DNSSEC chain validation failed';
+  for (const cand of selected) {
+    const cacheKey = `${record.dns}\0${record.name}\0${cand.tLow}\0${cand.tHigh}`;
+    let pending = archiveCache.get(cacheKey);
+    if (!pending) {
+      pending = validateDnssecArchiveChain(rawDns, record.name, cand.tLow, cand.tHigh, {
+        rootAnchors: options.archiveRootAnchors ?? DEFAULT_ROOT_ANCHORS,
+        distrustedRootDigests: options.distrustedRootDigests,
+        minRsaBits: options.archiveMinRsaBits,
+        fileBudget,
+      });
+      archiveCache.set(cacheKey, pending);
+    }
+    const chainRes = await pending;
+    if (!chainRes.ok) {
+      lastFailureReason = chainRes.reason;
+      continue;
+    }
+
+    let key: KeyRecord;
+    try {
+      key = keyCandidate(chainRes.txtRecords);
+    } catch (error) {
+      lastFailureReason = `Archived DNSSEC TXT records invalid: ${error instanceof Error ? error.message : String(error)}`;
+      continue;
+    }
+
+    const baseFields = {
+      attestedTime: cand.primary.chain.direct.time,
+      accuracyMs: cand.primary.accuracyMs,
+      authority: cand.authorities.join(', '),
+      renewedTime: cand.primary.chain.renewed?.time ?? null,
+      renewedAuthority: cand.primary.chain.renewed?.authority ?? null,
+      chainDepth: chainRes.chainDepth,
+      cnameHops: chainRes.cnameHops,
+      algorithmsUsed: chainRes.algorithmsUsed,
+      rootAnchorId: chainRes.rootAnchorId,
+      revocationChecked,
+      warnings: [] as string[],
+    };
+
+    if (key.revoked) {
+      return {
+        ...baseFields,
+        status: 'revoked',
+        reason: 'Archived DNSSEC-authenticated key record revokes this selector (empty ph=)',
+      };
+    }
+    if (key.algorithm !== record.algorithm) {
+      lastFailureReason = `Archived key record algorithm ${key.algorithm} differs from the signature record's ${record.algorithm}`;
+      continue;
+    }
+    if (key.fingerprint !== fingerprint(record.publicKey)) {
+      lastFailureReason = 'Archived key record fingerprint (ph) does not match the enclosed public key';
+      continue;
+    }
+    if (key.notAfter !== null && cand.tHigh > key.notAfter * 1000) {
+      lastFailureReason = `Archived key record retired at ${isoUtc(key.notAfter)} (na=${key.notAfter}); joint timestamp exceeds retirement cutoff`;
+      continue;
+    }
+
+    return {
+      ...baseFields,
+      status: 'verified',
+      reason: 'Archived DNSSEC chain and joint RFC 3161 timestamp verified',
+    };
+  }
+
+  return emptyArchiveEvidence('unverified', lastFailureReason, revocationChecked);
 }
 
 /**
@@ -476,9 +1008,13 @@ export async function verify(content: Uint8Array, payload: Uint8Array | undefine
     return fileReport(binding, 'Invalid', error.message);
   }
   const policy = options.algorithms ?? ALGORITHMS;
+  const unknownAccuracyMs = options.unknownAccuracyMs ?? null;
+  const minTsas = Math.max(1, options.minArchiveTsas ?? 1);
   let hash: Uint8Array | undefined;
   const answers = new Map<string, Promise<Answer>>();
   const confirmations = new Map<string, Promise<Uint8Array>>();
+  const archiveCache = new Map<string, Promise<ArchiveChainResult>>();
+  const archiveBudget: VerificationBudget = { used: 0, limit: MAX_ARCHIVE_VERIFICATIONS_PER_FILE };
   const records: Result[] = [];
   for (const line of lines) {
     let record: SdppRecord;
@@ -494,8 +1030,19 @@ export async function verify(content: Uint8Array, payload: Uint8Array | undefine
       continue;
     }
     const { domain, selector, name, algorithm } = record;
-    const result = (status: Status, reason: string, timeEvidence: TimeEvidence | null = null, path?: AuthorizationPath): Result =>
-      ({ status, reason, domain, selector, algorithm, time: record.time, timeEvidence, ...(path ? { path } : {}) });
+    const result = (
+      status: Status,
+      reason: string,
+      timeEvidence: TimeEvidence | null = null,
+      path?: AuthorizationPath,
+      archiveEvidence?: ArchiveEvidence | null,
+      keyNotAfter?: number | null,
+    ): Result => ({
+      status, reason, domain, selector, algorithm, time: record.time, timeEvidence,
+      ...(archiveEvidence !== undefined ? { archiveEvidence } : {}),
+      ...(path ? { path } : {}),
+      ...(keyNotAfter !== undefined ? { keyNotAfter } : {}),
+    });
     if (!policy.includes(algorithm)) {
       records.push(result('Unable to verify', `Algorithm ${algorithm} is refused by local policy`));
       continue;
@@ -509,13 +1056,44 @@ export async function verify(content: Uint8Array, payload: Uint8Array | undefine
       records.push(result('Invalid', 'Signature does not match the enclosed key'));
       continue;
     }
-    const time = await checkTime(record, options.validateTimestamp);
+
+    const decodedDns = decodeDnsArchive(record);
+    const timeRes = await checkTimeInternal(record, options.validateTimestamp, binding, decodedDns.bytes);
+    const time = timeRes.evidence;
+
+    // Explicit opt-in offline archive-only mode: zero live DNS or HTTPS lookups.
+    if (options.offlineArchiveOnly) {
+      const archive = await evaluateArchiveEvidence(
+        record, binding, decodedDns.bytes, decodedDns.error, timeRes.chains, options, false, archiveCache, archiveBudget,
+      );
+      archive.warnings.push('Offline archive-only mode: live DNS revocation was not checked');
+      if (archive.status === 'revoked') {
+        records.push(result('Revoked', archive.reason, time, undefined, archive));
+      } else {
+        const offlineReason = archive.status === 'verified'
+          ? 'Offline archive-only mode (live DNS and revocation not checked); archived DNSSEC evidence verified'
+          : archive.status === 'absent'
+            ? 'Offline archive-only mode (live DNS not checked); record carries no archived DNSSEC evidence'
+            : `Offline archive-only mode (live DNS not checked); ${archive.reason}`;
+        records.push(result('Unable to verify', offlineReason, time, undefined, archive));
+      }
+      continue;
+    }
+
     let path: AuthorizationPath | undefined;
+    let liveStatus: Status;
+    let liveReason: string;
+    let liveRevocationChecked = false;
+    let liveKeyNotAfter: number | null = null;
     try {
+      if (!options.resolve || !options.confirm) {
+        throw new DiscoveryError('Live DNS resolver and HTTPS confirmation are required in online mode');
+      }
       let pending = answers.get(name);
       if (!pending) {
         if (answers.size >= MAX_LOOKUPS) throw new DiscoveryError(`Lookup limit reached (${MAX_LOOKUPS} owner names per file)`);
-        pending = Promise.resolve().then(() => options.resolve(name));
+        const resolveFn = options.resolve;
+        pending = Promise.resolve().then(() => resolveFn(name));
         answers.set(name, pending);
       }
       let answer: Answer;
@@ -526,7 +1104,12 @@ export async function verify(content: Uint8Array, payload: Uint8Array | undefine
       if (answer.state !== 'secure' && answer.state !== 'insecure') {
         throw new DiscoveryError('DNSSEC status not established (indeterminate); no publisher HTTPS lookup');
       }
+      if (answer.state === 'secure' && !answer.txt.some(isKeyCandidate)) {
+        // DNSSEC-authenticated NXDOMAIN/NODATA proves no live SDPP revocation tombstone is published.
+        liveRevocationChecked = true;
+      }
       const key = keyCandidate(answer.txt);
+      liveKeyNotAfter = key.notAfter;
       if (!key.revoked) {
         if (key.algorithm !== algorithm) {
           throw new DiscoveryError(`Key record algorithm ${key.algorithm} differs from the signature record's ${algorithm}`);
@@ -537,36 +1120,76 @@ export async function verify(content: Uint8Array, payload: Uint8Array | undefine
       }
       if (answer.state === 'secure') {
         path = 'dnssec';
+        liveRevocationChecked = true;
         if (key.revoked) throw new Revoked('DNSSEC-authenticated key record revokes this selector (empty ph=)');
-        records.push(result('Verified (DNSSEC)', 'Enclosed key matches the DNSSEC-authenticated key record', time, 'dnssec'));
-        continue;
+        if (key.notAfter !== null) {
+          const naCheck = checkKeyNotAfter(key.notAfter, timeRes.chains, unknownAccuracyMs, minTsas);
+          if (!naCheck.ok) throw new DiscoveryError(naCheck.reason);
+        }
+        liveStatus = 'Verified (DNSSEC)';
+        liveReason = 'Enclosed key matches the DNSSEC-authenticated key record';
+      } else {
+        path = 'dns+https';
+        let published = confirmations.get(name);
+        if (!published) {
+          const confirmFn = options.confirm;
+          published = Promise.resolve().then(() => confirmFn(domain, selector));
+          confirmations.set(name, published);
+        }
+        let body: Uint8Array | undefined, failure = '';
+        try { body = await published; } catch (error) {
+          failure = error instanceof Error ? error.message : String(error);
+        }
+        const identical = body !== undefined && httpsLineMatches(body, key.line);
+        if (key.revoked) {
+          if (identical) {
+            liveRevocationChecked = true;
+            throw new Revoked('Key record revokes this selector (empty ph=) in DNS and at publisher HTTPS');
+          }
+          throw new DiscoveryError('DNS revokes this selector, but revocation not confirmed by an identical publisher HTTPS line' +
+            (failure ? ` (${failure})` : ''));
+        }
+        if (!identical) {
+          throw new DiscoveryError(body === undefined ? `Publisher HTTPS confirmation failed: ${failure}`
+            : 'Publisher HTTPS line is not byte-identical to the DNS key record');
+        }
+        liveRevocationChecked = true;
+        if (key.notAfter !== null) {
+          const naCheck = checkKeyNotAfter(key.notAfter, timeRes.chains, unknownAccuracyMs, minTsas);
+          if (!naCheck.ok) throw new DiscoveryError(naCheck.reason);
+        }
+        liveStatus = 'Verified (DNS + HTTPS)';
+        liveReason = 'Enclosed key matches the DNS key record and the identical publisher HTTPS line';
       }
-      path = 'dns+https';
-      let published = confirmations.get(name);
-      if (!published) {
-        published = Promise.resolve().then(() => options.confirm(domain, selector));
-        confirmations.set(name, published);
-      }
-      let body: Uint8Array | undefined, failure = '';
-      try { body = await published; } catch (error) {
-        failure = error instanceof Error ? error.message : String(error);
-      }
-      const identical = body !== undefined && httpsLineMatches(body, key.line);
-      if (key.revoked) {
-        if (identical) throw new Revoked('Key record revokes this selector (empty ph=) in DNS and at publisher HTTPS');
-        throw new DiscoveryError('DNS revokes this selector, but revocation not confirmed by an identical publisher HTTPS line' +
-          (failure ? ` (${failure})` : ''));
-      }
-      if (!identical) {
-        throw new DiscoveryError(body === undefined ? `Publisher HTTPS confirmation failed: ${failure}`
-          : 'Publisher HTTPS line is not byte-identical to the DNS key record');
-      }
-      records.push(result('Verified (DNS + HTTPS)', 'Enclosed key matches the DNS key record and the identical publisher HTTPS line',
-        time, 'dns+https'));
     } catch (error) {
       if (!(error instanceof DiscoveryError)) throw error;
-      records.push(error instanceof Revoked ? result('Revoked', error.message, time, path) : result('Unable to verify', error.message, time));
+      if (error instanceof Revoked) {
+        liveStatus = 'Revoked';
+        liveReason = error.message;
+      } else {
+        liveStatus = 'Unable to verify';
+        liveReason = error.message;
+        path = undefined;
+      }
     }
+
+    // Evaluate optional archived DNSSEC evidence without ever overriding live Revoked or silently
+    // promoting live Unable to verify into Verified (DNSSEC) / Verified (DNS + HTTPS).
+    const archive = record.dns !== null
+      ? await evaluateArchiveEvidence(
+        record, binding, decodedDns.bytes, decodedDns.error, timeRes.chains, options, liveRevocationChecked, archiveCache, archiveBudget,
+      )
+      : undefined;
+
+    if (archive && archive.status === 'verified') {
+      if (liveStatus === 'Revoked') {
+        archive.warnings.push('Live DNS reports this selector as Revoked; live revocation overrides archived DNSSEC evidence');
+      } else if (liveStatus === 'Unable to verify' && !liveRevocationChecked) {
+        archive.warnings.push('Live key lookup did not succeed; current revocation status could not be confirmed');
+      }
+    }
+
+    records.push(result(liveStatus, liveReason, time, path, archive, liveKeyNotAfter));
   }
   return { binding, records, keyLookups: answers.size, httpsLookups: confirmations.size };
 }

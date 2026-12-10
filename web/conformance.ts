@@ -2,9 +2,9 @@
 // developers.html#implementers. Every DNS and HTTPS answer is simulated; nothing leaves the page.
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 import {
-  base64, digest, fingerprint, from64, httpsKeyUrl, keyRecordLine, octets, owner, parse, publicKeyUrl, redirectAllowed,
-  signingInput, splitLines, utf8, verify, verifySignature, type Algorithm, type Confirm, type DnssecState, type Resolver,
-  type TimeEvidence,
+  archivalImprintInput, base64, digest, fingerprint, from64, httpsKeyUrl, keyRecordLine, octets, owner, parse,
+  parseKeyRecord, publicKeyUrl, redirectAllowed, signingInput, splitLines, utf8, verify, verifySignature,
+  type Algorithm, type Confirm, type DnssecState, type Resolver, type TimeEvidence,
 } from './core';
 import { extract } from './embed';
 import { ownerName, referenceVector, testVectors, timestampExample, type TimeEvidenceJson } from './fixtures';
@@ -330,5 +330,54 @@ export async function runChecks(): Promise<Check[]> {
       return 'no error after 16 records';
     });
   }
+
+  // 6. Extensible unsigned evidence tail, key retirement (na=), RFC 4998 §5.3 renewal and offline archive-only guardrails.
+  group = 'Evidence tail, key retirement (na=) & archival rules';
+  const refPub = from64(ref.public_key_base64);
+  const refParsed = parse(ref.record);
+  await attempt('Extensible tail: unknown evidence field ignored without changing signing input', 'identical', () => {
+    const ext = parse(`${ref.record}; x-future=ABC123; dns=AAAA`);
+    return ext.unsigned === refParsed.unsigned && ext.dns === 'AAAA' && ext.evidence.length === 2 ? 'identical' : 'changed';
+  });
+  await attempt('Extensible tail: more than 8 evidence fields rejected', 'rejected', () => {
+    try { parse(`${ref.record}${'; x-k=1'.repeat(9)}`); return 'accepted'; } catch { return 'rejected'; }
+  });
+  await attempt('Extensible tail: duplicate dns= field rejected', 'rejected', () => {
+    try { parse(`${ref.record}; dns=AAAA; dns=BBBB`); return 'accepted'; } catch { return 'rejected'; }
+  });
+  await attempt('Extensible tail: signed field name in tail rejected', 'rejected', () => {
+    try { parse(`${ref.record}; d=evil.example`); return 'accepted'; } catch { return 'rejected'; }
+  });
+  add('Key record na=<unix>: formats and parses cleanly', 1800000000,
+    parseKeyRecord(keyRecordLine(ref.algorithm, refPub, 1800000000))?.notAfter ?? 'null');
+  add('Key record na=<unix>: rejected on revoked record (empty ph=)', 'undefined',
+    String(parseKeyRecord(`v=SDPP1; a=${ref.algorithm}; ph=; na=1800000000`)));
+  await attempt('Key retirement na=: fails closed without trusted timestamp', 'Unable to verify', async () => {
+    const retiredTxt = keyRecordLine(ref.algorithm, refPub, 1800000000);
+    return (await verify(refContent, refSidecar, { resolve: secureResolver(retiredTxt), confirm: noHttps })).records[0].status;
+  });
+  if (typeof t.record_with_tokens === 'string') {
+    const { timestampValidator } = await import('./timestamps');
+    const validator = timestampValidator(t.tsa_root_pem);
+    const retiredBefore = keyRecordLine(ref.algorithm, refPub, t.direct_time - 10);
+    const retiredAfter = keyRecordLine(ref.algorithm, refPub, t.direct_time + 10);
+    await attempt('Key retirement na=: passes when T_high <= na', 'Verified (DNSSEC)', async () => (await verify(
+      refContent, utf8.encode(`${t.record_with_tokens}\n`),
+      { resolve: secureResolver(retiredAfter), confirm: noHttps, validateTimestamp: validator },
+    )).records[0].status);
+    await attempt('Key retirement na=: fails when T_high > na', 'Unable to verify', async () => (await verify(
+      refContent, utf8.encode(`${t.record_with_tokens}\n`),
+      { resolve: secureResolver(retiredBefore), confirm: noHttps, validateTimestamp: validator },
+    )).records[0].status);
+    await attempt('Archival joint imprint domain separation prefix', 'SDPP-DNSSEC1', () => {
+      const preimage = archivalImprintInput(signingInput(refParsed.unsigned, 'detached'), refParsed.signature, Uint8Array.of(1, 2, 3));
+      return octets(preimage.subarray(0, 12));
+    });
+  }
+  await attempt('Offline archive-only mode: zero lookups and revocationChecked=false', 'Unable to verify; 0/0; revocationChecked=false', async () => {
+    const r = await verify(refContent, refSidecar, { offlineArchiveOnly: true });
+    return `${r.records[0].status}; ${r.keyLookups}/${r.httpsLookups}; revocationChecked=${r.records[0].archiveEvidence?.revocationChecked}`;
+  });
+
   return checks;
 }

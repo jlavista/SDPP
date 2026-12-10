@@ -109,7 +109,7 @@ export function liveResolver(provider: Provider): Resolver {
   return async owner => {
     const fetchMsg = makeQuery(provider, AbortSignal.timeout(10000));
     const query: Query = (name, type) => fetchMsg(name, type, false);
-    const answer = readTxt(owner, await query(owner, 'TXT'));
+    const answer = readTxt(owner, await fetchMsg(owner, 'TXT', true));
     if (answer.state !== 'secure' && answer.txt.some(isKeyCandidate) && await unsignedDelegation(owner, query)) {
       return { txt: answer.txt, state: 'insecure' };
     }

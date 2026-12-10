@@ -11,7 +11,8 @@ if (!defined('ABSPATH')) {
 
 final class SDPP_Validator {
     private const SELECTOR_REGEX   = '/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/';
-    private const KEY_RECORD_REGEX = '/^v=SDPP1; a=(?:mldsa87|mldsa65); ph=(?:|[A-Za-z0-9+\/]{86}==)$/';
+    private const KEY_RECORD_REGEX = '/^v=SDPP1; a=(?:mldsa87|mldsa65); ph=(?:|([A-Za-z0-9+\/]{86}==)(?:; na=(0|[1-9][0-9]{0,11}))?)$/';
+    private const MAX_UNIX_TIME    = 253402300799;
     private const BASE64_REGEX     = '/^[A-Za-z0-9+\/]+={0,2}$/';
 
     public static function normalize_domain(string $domain): string {
@@ -40,7 +41,13 @@ final class SDPP_Validator {
     }
 
     public static function is_valid_key_record(string $line): bool {
-        return (bool) preg_match(self::KEY_RECORD_REGEX, trim($line));
+        if (!preg_match(self::KEY_RECORD_REGEX, trim($line), $m)) {
+            return false;
+        }
+        if (isset($m[2]) && $m[2] !== '' && (int) $m[2] > self::MAX_UNIX_TIME) {
+            return false;
+        }
+        return true;
     }
 
     public static function is_revocation_record(string $line): bool {
@@ -48,7 +55,7 @@ final class SDPP_Validator {
     }
 
     public static function extract_ph(string $line): string {
-        if (preg_match('/^v=SDPP1; a=(?:mldsa87|mldsa65); ph=([A-Za-z0-9+\/]{86}==)$/', trim($line), $m)) {
+        if (self::is_valid_key_record($line) && preg_match('/^v=SDPP1; a=(?:mldsa87|mldsa65); ph=([A-Za-z0-9+\/]{86}==)/', trim($line), $m)) {
             return $m[1];
         }
         return '';

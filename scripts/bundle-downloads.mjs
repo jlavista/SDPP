@@ -13,6 +13,8 @@ execFileSync('tar', ['-cf', `${out}/sdpp-python.tar`, '--exclude=__pycache__', '
 copyFileSync('web/core.ts', `${out}/core.ts.txt`);
 copyFileSync('examples/github-action/sign-documents.yml', `${out}/sign-documents.yml`);
 copyFileSync('web/timestamps.ts', `${out}/timestamps.ts.txt`);
+copyFileSync('web/dnssec-archive.ts', `${out}/dnssec-archive.ts.txt`);
+copyFileSync('web/dnssec-crypto.ts', `${out}/dnssec-crypto.ts.txt`);
 
 // The built-in public TSA roots as a PEM file, for `sdpp verify --tsa-ca public-tsa-roots.pem`.
 const roots = /PUBLIC_TSA_ROOTS_PEM = `([\s\S]*?)`/.exec(readFileSync('web/public-tsa-roots.ts', 'utf8'));
