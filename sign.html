@@ -21,7 +21,7 @@
         <p class="kicker">Publisher tools &middot; offline</p>
         <p class="hint">First time setting up a domain? Try the step-by-step <a href="./setup.html">Domain Setup Wizard</a>. Just want to sign a file? Use <a href="./sign-file.html">Sign a file</a>.</p>
         <h1>Create your key &amp; publish it.</h1>
-        <p class="lede">Generate a post-quantum ML-DSA key pair, get the exact DNS TXT record and HTTPS file for your domain, and sign files locally. This page blocks all network requests (<code>connect-src &lsquo;none&rsquo;</code>), so your key and files never leave it. You are still trusting the code this page loaded: for a long-lived or high-value key, run <code>sdpp keygen</code> from the <a href="./cli.html">command-line tool</a> on an offline machine.</p>
+        <p class="lede">Generate a post-quantum ML-DSA key pair, get the exact DNS TXT record and HTTPS file for your domain, and sign files locally. This page blocks all network requests (<code>connect-src 'none'</code>), so your key and files never leave it. You are still trusting the code this page loaded: for a long-lived or high-value key, run <code>sdpp keygen</code> from the <a href="./cli.html">command-line tool</a> on an offline machine.</p>
       </div>
       <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-00</code></a></p>
     </header>
@@ -102,7 +102,7 @@
             <p class="domain-meta">Full DNS record name: <code id="dns-owner-full"></code></p>
             <label for="dns-zone" class="field-gap">Zone your DNS provider appends <span>(optional)</span></label>
             <input id="dns-zone" type="text" placeholder="example.co.uk" autocomplete="off" autocapitalize="none" spellcheck="false">
-            <p class="domain-meta" id="dns-owner-short-row" hidden>Name to type in your DNS provider&rsquo;s form: <code id="dns-owner-short"></code></p>
+            <p class="domain-meta" id="dns-owner-short-row" hidden>Name to type in your DNS provider's form: <code id="dns-owner-short"></code></p>
             <p class="hint" id="dns-zone-note"></p>
             <div class="code-box">
               <div class="code-head"><strong>DNS TXT value (required)</strong><button id="copy-txt-value" type="button" class="copy-btn">Copy</button></div>
@@ -112,7 +112,7 @@
               <div class="code-head"><strong>BIND zone entry</strong><button id="copy-bind-line" type="button" class="copy-btn">Copy</button></div>
               <pre id="dns-bind-line"></pre>
             </div>
-            <p>The TXT value is the key&rsquo;s algorithm and its SHA-512 fingerprint (<code>ph</code>); the public key itself travels in every signature.</p>
+            <p>The TXT value is the key's algorithm and its SHA-512 fingerprint (<code>ph</code>); the public key itself travels in every signature.</p>
 
             <p class="domain-meta field-gap">Without DNSSEC (most zones), also serve the <strong>same line</strong> at:<br><code id="https-path-url"></code></p>
             <div class="code-box">

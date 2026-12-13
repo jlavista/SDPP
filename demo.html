@@ -39,7 +39,7 @@
         <section id="keys-panel" aria-labelledby="keys-title">
           <p class="kicker">Step 1 of 4 &middot; Publisher</p>
           <h2 tabindex="-1" id="keys-title">Create a key pair</h2>
-          <p class="description">One key signs; the other lets anyone check the signature. Generate a fresh ML-DSA-87 pair for this demo. You won&rsquo;t need to download anything to continue.</p>
+          <p class="description">One key signs; the other lets anyone check the signature. Generate a fresh ML-DSA-87 pair for this demo. You won't need to download anything to continue.</p>
           <button type="button" class="primary" id="generate">Create demo keys</button>
           <div id="key-files" hidden>
             <h3 id="files-ready" tabindex="-1">Your key files</h3>
@@ -56,14 +56,14 @@
                 <p>Your signer uses this secret. If you download it, it is an unencrypted demo key. Never reuse it outside this exercise; real keys are encrypted with a passphrase.</p>
               </div>
             </div>
-            <button type="button" class="primary" id="choose-path">Choose a publication path <span aria-hidden="true">&rarr;</span></button>
+            <button type="button" class="primary" id="choose-path">Choose a publication path</button>
           </div>
         </section>
 
         <section id="publish-panel" aria-labelledby="publish-title" hidden>
           <p class="kicker">Step 2 of 4 &middot; Publisher</p>
           <h2 tabindex="-1" id="publish-title">Publish the public key</h2>
-          <p class="description">A valid signature tells readers which key signed the text. Did the domain authorize that key? Choose how to simulate that lookup. These buttons don&rsquo;t change real DNS records or publish anything to a website.</p>
+          <p class="description">A valid signature tells readers which key signed the text. Did the domain authorize that key? Choose how to simulate that lookup. These buttons don't change real DNS records or publish anything to a website.</p>
           <fieldset class="path-picker">
             <legend>Which DNS path do you want to try?</legend>
             <div class="path-options">
@@ -84,7 +84,7 @@
             <button type="button" id="install-https" disabled>Install HTTPS line</button>
           </div>
           <p class="hint" id="publication-hint" role="status"></p>
-          <button type="button" class="primary" id="create-document" hidden>Create a document <span aria-hidden="true">&rarr;</span></button>
+          <button type="button" class="primary" id="create-document" hidden>Create a document</button>
         </section>
 
         <section id="document-panel" aria-labelledby="document-title" hidden>

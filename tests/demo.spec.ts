@@ -297,9 +297,10 @@ test.describe('Reading guides without JavaScript', () => {
   test('the home page explains SDPP in plain language and leads to the signed sample', async ({ page }) => {
     await page.goto('./');
     await expect(page.getByRole('heading', { name: 'Check which domain signed a file, and whether it changed.', level: 1 })).toBeVisible();
-    for (const name of [/SDPP in under 2 minutes/, /Files lose their origin/, /Three steps/, /What a check tells you/]) {
+    for (const name of [/SDPP in under 2 minutes/, /Origin and integrity/, /Files lose their origin/, /Three steps/, /What a check tells you/]) {
       await expect(page.getByRole('heading', { name, level: 2 })).toBeVisible();
     }
+    await expect(page.locator('#overarching-principle').getByRole('link', { name: /fundamental requirements for digital provenance/i })).toHaveAttribute('href', './requirements.html');
     await expect(page.locator('#overview-video video')).toBeVisible();
     for (const asset of ['media/sdpp-explainer.mp4', 'media/sdpp-explainer-poster.jpg', 'media/sdpp-explainer.vtt']) {
       const response = await page.request.head(new URL(asset, page.url()).href);
@@ -382,6 +383,15 @@ test.describe('Reading guides without JavaScript', () => {
       await expect(page.getByRole('heading', { name: title, level: 1 })).toBeVisible();
       expect(await noOverflow(page)).toBe(true);
     }
+    await footerNav.getByRole('link', { name: 'Fundamental requirements', exact: true }).click();
+    await expect(page).toHaveURL(/\/requirements\.html$/);
+    await expect(page.getByRole('heading', { name: 'Fundamental requirements for digital provenance', level: 1 })).toBeVisible();
+    await expect(page.locator('.primer-copy h2')).toHaveCount(5);
+    await expect(page.locator('.primer-copy h3')).toHaveCount(21);
+    await expect(page.getByRole('heading', { name: /11\. Format independence/ })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /12\. Backward compatibility/ })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /21\. Transparency of verification/ })).toBeVisible();
+    expect(await noOverflow(page)).toBe(true);
     await footerNav.getByRole('link', { name: 'Principles', exact: true }).click();
     await expect(page).toHaveURL(/\/principles\.html$/);
     await expect(page.locator('#principles-video video')).toBeVisible();
@@ -456,7 +466,7 @@ test('every page passes an automated WCAG 2.2 AA accessibility check', async ({ 
   test.setTimeout(150_000);
   await page.route(/^https:\/\//, route => route.abort());
   const pages = ['./', 'setup.html', 'integrations.html', 'verify-file.html', 'check-domain.html', 'sign.html', 'sign-file.html', 'cli.html', 'desktop.html',
-    'downloads.html', 'rotate.html', 'demo.html', 'basics.html', 'principles.html', 'history.html', 'faq.html',
+    'downloads.html', 'rotate.html', 'demo.html', 'basics.html', 'requirements.html', 'principles.html', 'history.html', 'faq.html',
     'publishers.html', 'users.html', 'developers.html', 'specifications.html', '404.html'];
   const failures: string[] = [];
   const audit = async (path: string) => {

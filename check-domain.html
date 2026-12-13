@@ -20,12 +20,12 @@
       <div>
         <p class="kicker">Publisher diagnostic</p>
         <p class="hint">Setting up a domain for the first time? Follow the step-by-step <a href="./setup.html">Domain Setup Wizard</a>.</p>
-        <h1>Check your domain&rsquo;s SDPP setup.</h1>
+        <h1>Check your domain's SDPP setup.</h1>
         <p class="lede">Enter your domain and key selector to inspect the live DNS key record, its DNSSEC status, the identical <code>.well-known</code> HTTPS line that an unsigned zone also needs, and the optional <code>.pub</code> public key file. The checker follows exactly the same rules as the verifier.</p>
       </div>
       <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-00</code></a></p>
     </header>
-    <noscript><p>This diagnostic needs JavaScript to query DNS-over-HTTPS and test your domain&rsquo;s key endpoint from your browser. You can still follow the <a href="./publishers.html">publisher guide</a>.</p></noscript>
+    <noscript><p>This diagnostic needs JavaScript to query DNS-over-HTTPS and test your domain's key endpoint from your browser. You can still follow the <a href="./publishers.html">publisher guide</a>.</p></noscript>
 
     <section class="verify-layout" aria-labelledby="checker-title">
       <div class="verify-card" id="checker" tabindex="-1">
@@ -52,7 +52,7 @@
           <h3>What your domain needs</h3>
           <ol>
             <li><strong>DNS TXT record:</strong> publish one record at <code>&lt;selector&gt;._sdpp.&lt;domain&gt;</code> with the key record line from your <code>&lt;selector&gt;.txt</code> file: <code>v=SDPP1; a=mldsa87; ph=&lt;Base64 SHA-512 of the public key&gt;</code>.</li>
-            <li><strong>DNSSEC path:</strong> if DNSSEC validates that TXT record (<code>AD=1</code>), setup is complete &mdash; no HTTPS file is needed.</li>
+            <li><strong>DNSSEC path:</strong> if DNSSEC validates that TXT record (<code>AD=1</code>), setup is complete; no HTTPS file is needed.</li>
             <li><strong>Unsigned DNS path:</strong> if DNS has no DNSSEC, also serve the same line, byte for byte (optionally followed by one line break, at most 256 bytes), at <code>https://&lt;domain&gt;/.well-known/sdpp/&lt;selector&gt;.txt</code> with HTTP 200, <code>Content-Type: text/plain</code> and <code>Access-Control-Allow-Origin: *</code>. At most one redirect, to the same path on the <code>www.</code> (or bare) host, is allowed.</li>
             <li><strong>Public key file (recommended):</strong> serve the Base64 public key from your <code>&lt;selector&gt;.pub</code> file at <code>https://&lt;domain&gt;/.well-known/sdpp/&lt;selector&gt;.pub</code>. Verifiers never need it; its SHA-512 must equal <code>ph</code>.</li>
           </ol>

@@ -80,7 +80,7 @@ test('the domain checker reports DNSSEC, DNS + HTTPS, revocation and each specif
   await page.goto('./publishers.html');
   await page.getByRole('link', { name: /live DNS and HTTPS setup/ }).click();
   await expect(page).toHaveURL(/\/check-domain\.html$/);
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Check your domain’s SDPP setup.');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText("Check your domain's SDPP setup.");
   await expect(page.getByRole('checkbox')).toHaveCount(0);
 
   const result = page.locator('#domain-result');

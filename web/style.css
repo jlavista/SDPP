@@ -133,6 +133,10 @@ summary { cursor: pointer; font-weight: 550; }
 .primer-copy li + li, .primer-copy dd + dt { margin-top: .65rem; }
 .primer-copy dt { font-weight: 600; }
 .primer-copy pre { padding: .8rem 1rem; background: var(--wash); border-radius: .4rem; white-space: pre-wrap; overflow-wrap: anywhere; font: .85rem/1.6 var(--mono); }
+.primer-index .primer-see-also { margin-top: 1.25rem; }
+.req-item { margin-top: 1.35rem; }
+.req-item h3 { font-size: 1.05rem; scroll-margin-block-start: 1rem; }
+.req-item p { margin-top: .45rem; }
 .draft-reader { border-block: 1px solid var(--line); }
 .draft-reader summary { padding-block: .75rem; }
 .draft-reader h3, .draft-reader h4 { margin: 1.6rem 0 .6rem; scroll-margin-block-start: 1rem; }
@@ -178,6 +182,7 @@ summary { cursor: pointer; font-weight: 550; }
 .home-copy > * + * { margin-top: .8rem; }
 .home-copy ul { padding-inline-start: 1.2rem; }
 .home-copy li + li { margin-top: .5rem; }
+.principle-statement { padding: 1.25rem 1.4rem; border-left: 3px solid var(--ink); border-radius: 0 .55rem .55rem 0; background: var(--wash); font-size: 1.02rem; }
 .steps, .cards { list-style: none; margin: 0; padding: 0; display: grid; }
 .steps { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(.75rem, 1.5vw, 1.25rem); }
 .steps li, .compare > div { padding: 1.1rem 1.2rem 1.25rem; border-radius: .55rem; }

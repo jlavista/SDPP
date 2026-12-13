@@ -70,7 +70,7 @@ sdpp --help</code></pre>
         </section>
 
         <section>
-          <h2 id="keygen" tabindex="-1"><code>sdpp keygen</code> &mdash; create a signing key</h2>
+          <h2 id="keygen" tabindex="-1"><code>sdpp keygen</code>: create a signing key</h2>
           <pre><code>sdpp keygen --domain DOMAIN --selector SELECTOR [--alg mldsa87|mldsa65] [--out-dir DIR] [--key FILE]
             [--passphrase-env NAME] [--insecure-plaintext] [--json]</code></pre>
           <dl>
@@ -86,7 +86,7 @@ sdpp --help</code></pre>
         </section>
 
         <section>
-          <h2 id="sign" tabindex="-1"><code>sdpp sign</code> &mdash; sign one file</h2>
+          <h2 id="sign" tabindex="-1"><code>sdpp sign</code>: sign one file</h2>
           <pre><code>sdpp sign FILE --domain DOMAIN --selector SELECTOR --key KEY.pem [--embed] [--out PATH] [--source URL]
           [--passphrase-env NAME] [--no-timestamp] [--tsa URL] [--tsa-ca PATH] [--json]</code></pre>
           <dl>
@@ -96,27 +96,27 @@ sdpp --help</code></pre>
             <dt><code>--out</code></dt><dd>Optional. Write the signed copy (with <code>--embed</code>) or the signature file here instead of the default name. Never overwrites an existing file.</dd>
             <dt><code>--passphrase-env</code></dt><dd>Read the key passphrase from this environment variable instead of prompting (for scripts and CI).</dd>
             <dt><code>--no-timestamp</code></dt><dd>Do not contact a timestamp authority; nothing leaves your computer.</dd>
-            <dt><code>--tsa</code></dt><dd>Use only this RFC 3161 timestamp authority, with no fallback. The standalone program and SDPP Desktop also accept <code>--tsa pq</code>, an experimental post-quantum timestamp authority (BeatQuantum, CNSA 2.0). It needs <code>--tsa-ca</code> with that authority&rsquo;s root and never falls back to DigiCert or Sectigo. Tools that cannot yet check ML-DSA-signed timestamps report no trusted time for these timestamps.</dd>
+            <dt><code>--tsa</code></dt><dd>Use only this RFC 3161 timestamp authority, with no fallback. The standalone program and SDPP Desktop also accept <code>--tsa pq</code>, an experimental post-quantum timestamp authority (BeatQuantum, CNSA 2.0). It needs <code>--tsa-ca</code> with that authority's root and never falls back to DigiCert or Sectigo. Tools that cannot yet check ML-DSA-signed timestamps report no trusted time for these timestamps.</dd>
             <dt><code>--tsa-ca</code></dt><dd>Trust the timestamp roots in this PEM file instead of the built-in public roots.</dd>
           </dl>
-          <p>After signing, <code>sdpp</code> asks DigiCert&rsquo;s timestamp authority (or Sectigo&rsquo;s, if DigiCert does not answer) to timestamp the signature. It sends only a SHA-512 hash of the signature and a random number, never the file or the key, and checks the answer before adding it. If no authority answers, the file is still signed: <code>sdpp</code> prints a warning, and you can add the timestamp later with <a href="#timestamp"><code>sdpp timestamp</code></a>.</p>
+          <p>After signing, <code>sdpp</code> asks DigiCert's timestamp authority (or Sectigo's, if DigiCert does not answer) to timestamp the signature. It sends only a SHA-512 hash of the signature and a random number, never the file or the key, and checks the answer before adding it. If no authority answers, the file is still signed: <code>sdpp</code> prints a warning, and you can add the timestamp later with <a href="#timestamp"><code>sdpp timestamp</code></a>.</p>
           <pre><code>sdpp sign press-release.pdf --embed --domain example.org --selector press1 --key press1.pem
 sdpp sign dataset.csv --domain example.org --selector press1 --key press1.pem --source https://example.org/dataset.csv</code></pre>
           <p>If the file already carries another SDPP signature, your signature is added alongside it (co-signing).</p>
         </section>
 
         <section>
-          <h2 id="sign-folder" tabindex="-1"><code>sdpp sign-folder</code> &mdash; sign everything in a folder</h2>
+          <h2 id="sign-folder" tabindex="-1"><code>sdpp sign-folder</code>: sign everything in a folder</h2>
           <pre><code>sdpp sign-folder FOLDER --domain DOMAIN --selector SELECTOR --key KEY.pem [--embed] [--passphrase-env NAME]
                  [--no-timestamp] [--tsa URL] [--tsa-ca PATH] [--json]</code></pre>
-          <p>Signs every file under <code>FOLDER</code> (including subfolders) that does not yet carry a current signature from this domain and selector, timestamps each new signature, and prints each file it wrote. With <code>--embed</code>, supported files are signed in place and other files get a <code>.sdpp</code> file. It skips hidden paths and <code>.sdpp</code> files, re-signs files whose bytes changed, and keeps other domains&rsquo; signatures. Timestamps are requested one at a time, at least 15 seconds apart when Sectigo is used; a failed timestamp is only a warning. Standard output lists only the written paths, one per line (progress and warnings go to standard error); <code>--json</code> prints <code>{"folder", "files": [{"path", "timestamp"}], "warnings"}</code> instead. This is what the <a href="./publishers.html#github-actions">GitHub Action</a> runs.</p>
+          <p>Signs every file under <code>FOLDER</code> (including subfolders) that does not yet carry a current signature from this domain and selector, timestamps each new signature, and prints each file it wrote. With <code>--embed</code>, supported files are signed in place and other files get a <code>.sdpp</code> file. It skips hidden paths and <code>.sdpp</code> files, re-signs files whose bytes changed, and keeps other domains' signatures. Timestamps are requested one at a time, at least 15 seconds apart when Sectigo is used; a failed timestamp is only a warning. Standard output lists only the written paths, one per line (progress and warnings go to standard error); <code>--json</code> prints <code>{"folder", "files": [{"path", "timestamp"}], "warnings"}</code> instead. This is what the <a href="./publishers.html#github-actions">GitHub Action</a> runs.</p>
           <pre><code>SDPP_PASS='...' sdpp sign-folder documents --embed --domain example.org --selector press1 --key press1.pem --passphrase-env SDPP_PASS</code></pre>
         </section>
 
         <section>
-          <h2 id="timestamp" tabindex="-1"><code>sdpp timestamp</code> &mdash; add or renew a trusted time</h2>
+          <h2 id="timestamp" tabindex="-1"><code>sdpp timestamp</code>: add or renew a trusted time</h2>
           <pre><code>sdpp timestamp TARGET (--in-place | --out OUTPUT) [--renew] [--record N|last] [--tsa URL] [--tsa-ca PATH] [--json]</code></pre>
-          <p><code>TARGET</code> is a <code>.sdpp</code> file or a file with an embedded signature. Use it for a file signed with <code>--no-timestamp</code>, or when the timestamp failed. With <code>--renew</code> it adds a <em>renewal</em>: a new timestamp over the previous one, which keeps the evidence checkable after the first authority&rsquo;s certificates expire. <code>sdpp verify</code> shows the date to renew before. A signature holds at most four timestamps. <code>--record</code> chooses the signature when there are several (default: the last).</p>
+          <p><code>TARGET</code> is a <code>.sdpp</code> file or a file with an embedded signature. Use it for a file signed with <code>--no-timestamp</code>, or when the timestamp failed. With <code>--renew</code> it adds a <em>renewal</em>: a new timestamp over the previous one, which keeps the evidence checkable after the first authority's certificates expire. <code>sdpp verify</code> shows the date to renew before. A signature holds at most four timestamps. <code>--record</code> chooses the signature when there are several (default: the last).</p>
           <p>For a signing computer without network access, split the steps. The request contains only a hash and a random number; send it to any RFC 3161 timestamp authority, for example with <code>curl</code>:</p>
           <pre><code>sdpp timestamp-request report-signed.pdf --out stamp.tsq
 curl --fail -H "Content-Type: application/timestamp-query" --data-binary @stamp.tsq -o stamp.tsr http://timestamp.digicert.com
@@ -125,12 +125,12 @@ sdpp timestamp-attach report-signed.pdf --request stamp.tsq --response stamp.tsr
         </section>
 
         <section>
-          <h2 id="verify" tabindex="-1"><code>sdpp verify</code> &mdash; check a file</h2>
+          <h2 id="verify" tabindex="-1"><code>sdpp verify</code>: check a file</h2>
           <pre><code>sdpp verify FILE [--sidecar FILE.sdpp] [--resolver cloudflare|google|quad9] [--tsa-ca PATH] [--no-tsa]
             [--algorithms mldsa87,mldsa65] [--json]</code></pre>
           <dl>
             <dt><code>--sidecar</code></dt><dd>The detached signature. Defaults to <code>FILE.sdpp</code> if it exists; otherwise the embedded signature is used.</dd>
-            <dt><code>--resolver</code></dt><dd>The DNS-over-HTTPS resolver used to look up the domain&rsquo;s key (default <code>cloudflare</code>).</dd>
+            <dt><code>--resolver</code></dt><dd>The DNS-over-HTTPS resolver used to look up the domain's key (default <code>cloudflare</code>).</dd>
             <dt><code>--tsa-ca</code></dt><dd>Trust the timestamp roots in this PEM file instead of the <a href="./downloads/public-tsa-roots.pem" download>built-in public roots</a>.</dd>
             <dt><code>--no-tsa</code></dt><dd>Skip timestamp checks; time evidence is reported as <code>not checked</code>.</dd>
             <dt><code>--algorithms</code></dt><dd>The signature algorithms you accept (default: both). Others are reported as <strong>Unable to verify</strong>.</dd>
@@ -143,16 +143,16 @@ sdpp verify report-signed.pdf --json</code></pre>
         </section>
 
         <section>
-          <h2 id="check-domain" tabindex="-1"><code>sdpp check-domain</code> &mdash; test your key setup</h2>
+          <h2 id="check-domain" tabindex="-1"><code>sdpp check-domain</code>: test your key setup</h2>
           <pre><code>sdpp check-domain DOMAIN SELECTOR [--resolver cloudflare|google|quad9] [--json]</code></pre>
-          <p>Looks up the key record at <code>SELECTOR._sdpp.DOMAIN</code> (exactly one <code>v=SDPP1</code> line with a registered algorithm) and its DNSSEC state. When the domain has no DNSSEC, it also fetches <code>https://DOMAIN/.well-known/sdpp/SELECTOR.txt</code> and checks that it is the same line byte for byte, served with HTTP 200 as <code>text/plain</code>, at most 256 bytes, with <code>Access-Control-Allow-Origin: *</code> so browser verifiers can read it, after at most one redirect to the same path on the <code>www</code> or bare host. For an active key it also checks the optional <code>SELECTOR.pub</code>: a missing file is only a warning, but a file whose SHA-512 does not match the record&rsquo;s <code>ph=</code> makes the domain not ready. It prints <strong>Ready (DNSSEC)</strong>, <strong>Ready (DNS + HTTPS)</strong>, <strong>Revoked</strong> or <strong>Not ready</strong> with the reason, like the <a href="./check-domain.html">domain checker</a> page.</p>
+          <p>Looks up the key record at <code>SELECTOR._sdpp.DOMAIN</code> (exactly one <code>v=SDPP1</code> line with a registered algorithm) and its DNSSEC state. When the domain has no DNSSEC, it also fetches <code>https://DOMAIN/.well-known/sdpp/SELECTOR.txt</code> and checks that it is the same line byte for byte, served with HTTP 200 as <code>text/plain</code>, at most 256 bytes, with <code>Access-Control-Allow-Origin: *</code> so browser verifiers can read it, after at most one redirect to the same path on the <code>www</code> or bare host. For an active key it also checks the optional <code>SELECTOR.pub</code>: a missing file is only a warning, but a file whose SHA-512 does not match the record's <code>ph=</code> makes the domain not ready. It prints <strong>Ready (DNSSEC)</strong>, <strong>Ready (DNS + HTTPS)</strong>, <strong>Revoked</strong> or <strong>Not ready</strong> with the reason, like the <a href="./check-domain.html">domain checker</a> page.</p>
         </section>
 
         <section>
           <h2 id="strip" tabindex="-1"><code>sdpp inspect</code> &amp; <code>sdpp strip</code></h2>
           <pre><code>sdpp inspect FILE [--sidecar FILE.sdpp] [--json]
 sdpp strip FILE-signed.EXT --out ORIGINAL.EXT</code></pre>
-          <p><code>inspect</code> shows the file format and each signature&rsquo;s domain, selector, algorithm, time and timestamps, and checks each signature against its own key without any network access (so it does not prove who signed). <code>strip</code> removes the embedded signature and writes the exact bytes that were signed.</p>
+          <p><code>inspect</code> shows the file format and each signature's domain, selector, algorithm, time and timestamps, and checks each signature against its own key without any network access (so it does not prove who signed). <code>strip</code> removes the embedded signature and writes the exact bytes that were signed.</p>
         </section>
 
         <section>
@@ -190,7 +190,7 @@ sdpp strip FILE-signed.EXT --out ORIGINAL.EXT</code></pre>
   "https_lookups": 1,
   "verified": true
 }</code></pre>
-          <p><code>time</code> is the signer&rsquo;s own claimed time; <code>trusted_time</code> is the time proven by a timestamp authority (both in seconds since 1970, UTC). <code>renew_before</code> is when the timestamp evidence should be renewed with <code>sdpp timestamp --renew</code>. Other commands print the path of each file they write; warnings go to standard error. To use SDPP from code instead, see the <a href="./developers.html#libraries">libraries for Python, Node.js, Go, Rust, C# and Java</a>.</p>
+          <p><code>time</code> is the signer's own claimed time; <code>trusted_time</code> is the time proven by a timestamp authority (both in seconds since 1970, UTC). <code>renew_before</code> is when the timestamp evidence should be renewed with <code>sdpp timestamp --renew</code>. Other commands print the path of each file they write; warnings go to standard error. To use SDPP from code instead, see the <a href="./developers.html#libraries">libraries for Python, Node.js, Go, Rust, C# and Java</a>.</p>
         </section>
       </article>
     </div>

@@ -146,7 +146,7 @@ SDPP intentionally excludes proof of original authorship, content truthfulness, 
 
 **Key record**: the line `v=SDPP1; a=...; ph=...` (with an optional `; na=...` retirement cutoff on non-revoked keys) published in DNS, and for unsigned delegations also over HTTPS, that names the algorithm and commits to the authorized public key.
 
-**Archived DNSSEC evidence**: an optional self-contained uncompressed DNSSEC validation chain (`dns`) carried in the unsigned evidence tail and bound to the signature record by a joint RFC 3161 timestamp, providing historical corroboration reported separately from live verification.
+**Archived DNSSEC evidence**: an optional self-contained uncompressed DNSSEC validation chain (`dns`) carried in the unsigned evidence tail and bound to the signature record by a joint RFC 3161 timestamp. It offers historical corroboration and is reported separately from live verification.
 
 **Publisher**: an entity authorized by the signing domain to sign content. A CDN or publishing pipeline can be its signing agent.
 
@@ -169,7 +169,7 @@ Each signature record and each key record names its signature algorithm in the `
 
 Verifiers MUST support both `mldsa65` and `mldsa87`. Signing tools SHOULD default to `mldsa87`. A publisher chooses the algorithm per key; one selector names exactly one key and therefore exactly one algorithm. There is no negotiation: the algorithm in the key record MUST equal the algorithm in the signature record, and the key record commits to the exact public key.
 
-The signature is computed with the pure ML-DSA signing algorithm (ML-DSA.Sign, Algorithm 2 of {{FIPS204}}) over the SDPP signing input with an **empty context string**. HashML-DSA (pre-hash ML-DSA) MUST NOT be used. Signers SHOULD use the default hedged (randomized) variant; the deterministic variant is permitted and is used for reproducible test vectors. Verifiers use ML-DSA.Verify (Algorithm 3) with an empty context string. Domain separation is provided by the signing input (see {{signing-input}}) rather than the context string, because some widely deployed implementations do not support context strings.
+The signature is computed with the pure ML-DSA signing algorithm (ML-DSA.Sign, Algorithm 2 of {{FIPS204}}) over the SDPP signing input with an **empty context string**. HashML-DSA (pre-hash ML-DSA) MUST NOT be used. Signers SHOULD use the default hedged (randomized) variant; the deterministic variant is permitted and is used for reproducible test vectors. Verifiers use ML-DSA.Verify (Algorithm 3) with an empty context string. Domain separation is provided by the signing input (see {{signing-input}}) instead of the context string, because several deployed ML-DSA libraries omit context-string parameters.
 
 A verifier MAY apply a local policy that refuses an algorithm, for example a profile that accepts only `mldsa87` in line with {{CNSA2}}. A record refused by local policy is **Unable to verify**, with the policy identified as the reason; it MUST NOT be reported as Invalid. A verifier MUST report which algorithm verified each signature.
 
@@ -274,7 +274,7 @@ Following the chain-validation principle of {{RFC4998}} Section 5.3, timestamp r
 
 An RFC 3161 `TSTInfo` MAY include an `accuracy` field ({{RFC3161}} Section 2.4.2) specifying `seconds`, `millis`, and `micros`. When present, the verifier computes the exact unrounded uncertainty `A` (never rounding down) and treats the token as establishing an existence interval `[T_low, T_high] = [genTime - A, genTime + A]`.
 
-When `accuracy` is omitted, the token's clock uncertainty is **unknown**. A token with unknown accuracy MAY still be reported as general trusted signature time (explicitly marked as having unknown accuracy), but MUST NOT be used to satisfy time-bounded security checks — specifically, a key-record `na` retirement cutoff or an archived DNSSEC `RRSIG` validity window — unless the verifier's local policy explicitly configures a maximum uncertainty bound for that TSA.
+When `accuracy` is omitted, the token's clock uncertainty is **unknown**. A token with unknown accuracy MAY still be reported as general trusted signature time (explicitly marked as having unknown accuracy), but MUST NOT be used to satisfy time-bounded security checks (specifically, a key-record `na` retirement cutoff or an archived DNSSEC `RRSIG` validity window) unless the verifier's local policy explicitly configures a maximum uncertainty bound for that TSA.
 
 When local policy requires corroboration from two or more independent TSAs for a deadline or validity window, every required TSA MUST independently satisfy the check; the conservative upper existence bound is the **later** of the individual upper bounds (`max(T1_high, T2_high)`).
 
@@ -331,13 +331,13 @@ key1._sdpp.example.org. IN TXT (
 
 The key record contains three required ordered tags (`v`, `a`, and `ph`) and one optional ordered tag (`na`), separated by `; ` (semicolon and ASCII SP). Without `na`, it is about 112 octets long (about 128 octets with `na`), so it fits in one DNS character-string. `ph` is the canonical padded Base64 of 64 octets; the empty value `ph=` marks the selector as revoked. The optional `na` ("not after") tag is an unpadded Unix UTC timestamp (`0` through `253402300799`) specifying the key's planned retirement cutoff; `na` MUST NOT appear on a revoked (`ph=`) record. Unknown tags or out-of-order tags MUST be rejected as malformed (fail-closed) so verifiers cannot ignore a key-record constraint they do not understand. Multiple DNS character-strings in **one** TXT resource record are concatenated in order without adding separators. Different TXT resource records MUST NOT be concatenated. A candidate is a TXT resource record whose concatenated value begins with `v=SDPP1` followed by `;` or the end of the value; exactly one candidate MUST exist for a selector, and it MUST match `key-record` in {{abnf}}. Missing, malformed, or ambiguous records MUST NOT authenticate content; unrelated TXT records MAY be ignored. CNAME aliases MAY be followed subject to bounded processing, with `d` remaining the signing identity and not becoming the CNAME target.
 
-A key record **matches** a signature record when its `a` equals the record's `a` and its decoded `ph` equals SHA-512 of the decoded `p`. When a matching key record includes `na`, the signature is accepted on either authorization path **only if** a valid trusted RFC 3161 timestamp establishes `T_high <= na` (using full unrounded `genTime + accuracy` per {{tst-accuracy}}; never using the publisher's `t`). If no qualifying timestamp exists, or if `accuracy` is omitted without a configured local policy bound, or if `T_high > na`, the verifier MUST report **Unable to verify**. A key-record `na` cutoff is for planned retirement and NEVER overrides an explicit revocation (`ph=`). Publishing a fingerprint rather than the key keeps the DNS answer small enough for UDP without truncation; the signature record supplies the key, and the signature covers it.
+A key record **matches** a signature record when its `a` equals the record's `a` and its decoded `ph` equals SHA-512 of the decoded `p`. When a matching key record includes `na`, the signature is accepted on either authorization path **only if** a valid trusted RFC 3161 timestamp establishes `T_high <= na` (using full unrounded `genTime + accuracy` per {{tst-accuracy}}; never using the publisher's `t`). If no qualifying timestamp exists, or if `accuracy` is omitted without a configured local policy bound, or if `T_high > na`, the verifier MUST report **Unable to verify**. A key-record `na` cutoff is for planned retirement and NEVER overrides an explicit revocation (`ph=`). Publishing a fingerprint instead of the raw key keeps the DNS answer small enough for UDP without truncation; the signature record supplies the key, and the signature covers it.
 
 A publisher generates a dedicated signing key, publishes its key record, and signs approved content. If the TXT RRset is not DNSSEC-authenticated because the delegation is unsigned, the publisher MUST also serve the same line over HTTPS as defined below. Neither path requires signing with a TLS private key.
 
 The SDPP key MUST be generated independently of TLS and DKIM keys. Signing implementations SHOULD protect the private SDPP key separately from credentials that permit editing public website content. In particular, the mere ability to upload or change a publicly served file MUST NOT be sufficient to authorize creation of a SDPP signature or replacement of the DNS-authorized signing key. This last separation depends on actual deployment privileges and is not guaranteed merely by selecting DNS discovery.
 
-Selectors SHOULD identify keys rather than documents, recipients, or users. No document, unrelated website, or HTTPS endpoint can substitute for the required DNS TXT record.
+Selectors SHOULD identify keys instead of documents, recipients, or users. No document, unrelated website, or HTTPS endpoint can substitute for the required DNS TXT record.
 
 ## DNS trust model
 
@@ -393,7 +393,7 @@ HTTPS confirmation is a positive requirement on the unsigned path, not recovery 
 
 # Optional Archived DNSSEC Evidence {#archived-dnssec}
 
-A publisher or archive for a DNSSEC-signed domain MAY preserve historical DNSSEC authorization evidence inside a signature record's unsigned evidence tail using the optional `dns` field together with a joint RFC 3161 timestamp (`tst`). This mechanism is OPTIONAL for both signers and verifiers. It provides **historical corroboration** that the signing domain's DNSSEC-authenticated TXT key record authorized the enclosed key at an independently attested time `T`, enabling verification after a key is retired, after a domain expires or changes DNS providers, or in explicit offline archive-only workflows. Archived DNSSEC evidence NEVER replaces mandatory live verification when online and NEVER overrides a live `Revoked` result.
+A publisher or archive for a DNSSEC-signed domain MAY preserve historical DNSSEC authorization evidence inside a signature record's unsigned evidence tail using the optional `dns` field together with a joint RFC 3161 timestamp (`tst`). This mechanism is OPTIONAL for both signers and verifiers. It provides **historical corroboration** that the signing domain's DNSSEC-authenticated TXT key record authorized the enclosed key at an independently attested time `T`. That corroboration supports verification after a key is retired, after a domain expires or changes DNS providers, or in explicit offline archive-only workflows. Archived DNSSEC evidence NEVER replaces mandatory live verification when online and NEVER overrides a live `Revoked` result.
 
 ## Wire format of the `dns` field
 
@@ -402,7 +402,7 @@ The `dns` field carries the canonical padded Base64 encoding {{RFC4648}} of a fl
 The following structural rules apply to the decoded `dns` payload:
 
 * **Size and count limits:** The decoded payload MUST be nonempty, at most 16384 octets, and MUST contain at most 64 resource records. Trailing bytes after the last complete resource record MUST be rejected.
-* **No DNS name compression:** Every domain name in an RR owner name and inside `CNAME` or `RRSIG` Signer's Name RDATA MUST be uncompressed. Any label-length octet whose top two bits are nonzero (`(octet & 0xC0) != 0`) MUST be rejected, preventing pointer cycles and decompression amplification.
+* **No DNS name compression:** Every domain name in an RR owner name and inside `CNAME` or `RRSIG` Signer's Name RDATA MUST be uncompressed. Any label-length octet whose top two bits are nonzero (`(octet & 0xC0) != 0`) MUST be rejected to block pointer cycles and decompression amplification.
 * **Permitted classes and types:** Every RR MUST have `CLASS = IN (1)`. Only `DNSKEY (48)`, `DS (43)`, `RRSIG (46)`, `TXT (16)`, and `CNAME (5)` are permitted. Any other class or RR type (including `DNAME`) MUST cause archival DNSSEC validation to fail without affecting the core signature.
 
 ## Joint archival timestamp binding
@@ -418,7 +418,7 @@ SHA-512( ASCII("SDPP-DNSSEC1") || 0x00 ||
 
 A bare signature timestamp (`SHA-512(Base64Decode(b))`) MUST NOT be used to validate a `dns` field. The qualifying joint timestamp establishes the unrounded uncertainty interval `[T_low, T_high] = [genTime - accuracy, genTime + accuracy]`. Per {{tst-accuracy}}, if `accuracy` is omitted and no local maximum-uncertainty policy bound is configured for that TSA, archival DNSSEC validation MUST fail closed.
 
-Because the TSA becomes a trust anchor for historical domain-key authorization time (not merely signature age), verifiers MAY configure a separate set of archival TSA trust anchors or require corroboration from two or more independent TSAs (taking `max(T1_high, T2_high)` and verifying that every required TSA's interval falls within every `RRSIG` validity window).
+Because the TSA becomes a trust anchor for historical domain-key authorization time (beyond signature age alone), verifiers MAY configure a separate set of archival TSA trust anchors or require corroboration from two or more independent TSAs (taking `max(T1_high, T2_high)` and verifying that every required TSA's interval falls within every `RRSIG` validity window).
 
 ## Root trust anchors
 
@@ -473,7 +473,7 @@ A conforming verifier:
 3. Computes SHA-512(`C`) once and compares it with `bh`. A digest mismatch is **Invalid** and MUST NOT cause a key lookup for that record.
 4. Verifies the signature over `I` with the enclosed key. Failure is **Invalid** and MUST NOT cause a network lookup for that record. Success alone is not domain authorization.
 5. Optionally checks inline timestamps (recognizing both bare and joint imprints) and, if enabled and a `dns` field is present, validates the archived DNSSEC chain against the qualifying joint timestamp interval. Unless explicitly operating in opt-in offline archive-only mode, independently resolves the mandatory live key record, enforces any `na` retirement cutoff against trusted timestamp evidence, distinguishes revocation from a missing key, and applies the DNSSEC or DNS + HTTPS path above. No required source can be ignored to obtain a match. Lookups are deduplicated by owner name, so a file (at most 16 records) causes at most 16 key-record lookups.
-6. Reports each signature independently, including the signing domain, the algorithm, the authorization path, the publisher-claimed time, the live domain result, any trusted original and renewed times (with accuracy status and TSAs), and — separately — any archived DNSSEC evidence status (never substituting archived evidence for `Verified (DNSSEC)` or `Verified (DNS + HTTPS)`). Distinguish no token, a token not checked, and a checked token that established no trusted time.
+6. Reports each signature independently, including the signing domain, the algorithm, the authorization path, the publisher-claimed time, the live domain result, any trusted original and renewed times (with accuracy status and TSAs), and (separately) any archived DNSSEC evidence status (never substituting archived evidence for `Verified (DNSSEC)` or `Verified (DNS + HTTPS)`). Distinguish no token, a token not checked, and a checked token that established no trusted time.
 
 The following outcomes are required semantically (exact display labels are not specified):
 
@@ -510,7 +510,7 @@ A publisher or someone who obtains the private key can backdate `t`. Current (or
 
 # Deployment and Privacy
 
-Publishers SHOULD sign each unchanged resource version once, preferably after the last content-changing processing stage, rather than once per request. Different resource variants with different protected bytes require separate signatures. For HTTP distribution {{RFC9110}}, SDPP protects the complete file after undoing applicable transport content codings, not HTTP headers, individual range fragments, or framing. A verifier processing range responses needs the complete reconstructed artifact. Signature insertion may require updating `Content-Length` and strong ETags. The `t` value is a signing-time assertion, not a delivery or download receipt.
+Publishers SHOULD sign each unchanged resource version once, preferably after the last content-changing processing stage instead of once per request. Different resource variants with different protected bytes require separate signatures. For HTTP distribution {{RFC9110}}, SDPP protects the complete file after undoing applicable transport content codings, excluding HTTP headers, individual range fragments, and framing. A verifier processing range responses needs the complete reconstructed artifact. Signature insertion may require updating `Content-Length` and strong ETags. The `t` value is a signing-time assertion and does not serve as a delivery or download receipt.
 
 The signing integration SHOULD make eligible publication scopes easy to configure. It MUST NOT indiscriminately authenticate user uploads, reflected responses, or unreviewed third-party documents as official publisher content. Restricting signing authority is an **operational** requirement; the DNS record alone cannot prevent misuse when an attacker obtains signing-key access or compromises the authorized signing pipeline.
 
@@ -520,7 +520,7 @@ The verifier MUST process content locally. Neither resolver nor publisher receiv
 
 Publishers SHOULD share selectors across documents, not identify users or documents in selectors. Verifiers SHOULD deduplicate lookups and bound cache lifetimes by DNS TTL, HTTPS freshness and local policy. They MUST bound lookup count, aliases, bytes and time and avoid contacting private-network services on behalf of untrusted records. Both the DoH service and any cross-origin publisher confirmation must permit browser access.
 
-Useful nonnormative deployment targets include one-time activation, one TXT record per signing key, zero document-by-document publisher actions, zero extra files for embedded bindings, no document-upload requirement, and one or fewer explicit verification actions after file selection. Such claims require measurement rather than presumption.
+Useful nonnormative deployment targets include one-time activation, one TXT record per signing key, zero document-by-document publisher actions, zero extra files for embedded bindings, no document-upload requirement, and one or fewer explicit verification actions after file selection. Such claims require measurement instead of presumption.
 
 # Security Considerations
 
@@ -536,7 +536,7 @@ DNSSEC authenticates DNS records under its chain of trust but does not protect a
 
 ML-DSA is designed to resist attacks by quantum computers, and SHA-512 is used for every hash. An attacker who records signed files today and later obtains a cryptographically relevant quantum computer cannot use it to forge a valid SDPP signature for a key it does not hold.
 
-The rest of the chain is weaker today. DNSSEC, the Web PKI and the TSAs commonly used for RFC 3161 tokens rely on classical algorithms such as RSA and ECDSA. An attacker with such a computer could forge DNSSEC answers, TLS certificates, or classical timestamp tokens at the time of verification, and so make a key of its choosing appear authorized or a signature appear older ("harvest now, forge later" applied to authorization and time evidence rather than to the signature). SDPP limits this exposure in three ways: the signature algorithm is post-quantum from the start; the key record commits to the exact key with SHA-512, so post-quantum DNSSEC or Web PKI can later be adopted without changing SDPP; and timestamp renewal allows evidence to move to a post-quantum TSA. Verifiers therefore report the signature algorithm, the authorization path, and the time evidence (authority and validity) separately, and do not label a result as post-quantum as a whole.
+The rest of the chain is weaker today. DNSSEC, the Web PKI and the TSAs commonly used for RFC 3161 tokens rely on classical algorithms such as RSA and ECDSA. An attacker with such a computer could forge DNSSEC answers, TLS certificates, or classical timestamp tokens at the time of verification, and so make a key of its choosing appear authorized or a signature appear older ("harvest now, forge later" applied to authorization and time evidence instead of the signature itself). SDPP limits this exposure in three ways: the signature algorithm is post-quantum from the start; the key record commits to the exact key with SHA-512, so post-quantum DNSSEC or Web PKI can later be adopted without changing SDPP; and timestamp renewal allows evidence to move to a post-quantum TSA. Verifiers therefore report the signature algorithm, the authorization path, and the time evidence (authority and validity) separately, and do not label a result as post-quantum as a whole.
 
 ML-DSA signing uses fresh randomness by default (hedged signing), which reduces exposure to fault and side-channel attacks on the signer. The deterministic variant is suitable for test vectors. ML-DSA signatures are strongly unforgeable; no additional checks of key or signature encodings are needed beyond the length checks above and ML-DSA verification itself.
 
@@ -583,7 +583,7 @@ IANA is requested to create a new registry, **SDPP Signature Algorithms**, with 
 
 # Relationship to Other Standards
 
-SDPP inherits domain identity, selector-based DNS key discovery, and DKIM-style fields from {{RFC6376}}. A browser uses DoH {{RFC8484}} to retrieve the TXT record. Unlike DKIM, SDPP publishes a fingerprint rather than a key in DNS, signs the enclosed public key and binding identifier along with the exact protected-file digest, and requires publisher HTTPS confirmation for an unsigned delegation. SDPP does not sign email headers or use email canonicalization.
+SDPP inherits domain identity, selector-based DNS key discovery, and DKIM-style fields from {{RFC6376}}. A browser uses DoH {{RFC8484}} to retrieve the TXT record. Unlike DKIM, SDPP publishes a fingerprint instead of a full key in DNS, signs the enclosed public key and binding identifier along with the exact protected-file digest, and requires publisher HTTPS confirmation for an unsigned delegation. SDPP does not sign email headers or use email canonicalization.
 
 HTTP Message Signatures {{RFC9421}} and HTTP Digest Fields {{RFC9530}} can authenticate messages and representations. Signed HTTP Exchanges {{SignedExchanges}} can make HTTP responses portable. SDPP targets a signature carried with a standalone file without reconstructing the original HTTP exchange. Whether a profile of those standards could meet the same deployment targets with less total complexity merits review.
 
@@ -593,7 +593,7 @@ C2PA {{C2PA}} provides signed content credentials with broader optional provenan
 
 This section records the status of known implementations at the time of writing and will be removed before publication.
 
-Open-source implementations of signing and verification exist in Go, Python, Rust, C#, Java and TypeScript (Node.js and browsers), together with a command-line tool, a desktop application, a GitHub Action and a browser verifier at https://sdpp.net. They use the ML-DSA implementations of the Go standard library, the Python `cryptography` package, the RustCrypto `ml-dsa` crate, .NET 10, the JDK 25 `ML-DSA` provider and `@noble/post-quantum`. Machine-readable positive and negative test vectors accompany this specification {{SDPPVECTORS}}; all implementations pass them and verify each other's signatures. Independent implementations, comprehensive DNS interoperability testing, and external security review are needed before production-scale deployment. The detached binding provides a minimal interoperability baseline.
+Open-source implementations of signing and verification exist in Go, Python, Rust, C#, Java and TypeScript (Node.js and browsers), together with a command-line tool, a desktop application, a GitHub Action and a browser verifier at https://sdpp.net. They use the ML-DSA implementations of the Go standard library, the Python `cryptography` package, the RustCrypto `ml-dsa` crate, .NET 10, the JDK 25 `ML-DSA` provider and `@noble/post-quantum`. Machine-readable positive and negative test vectors accompany this specification {{SDPPVECTORS}}; all implementations pass them and verify each other's signatures. Independent implementations, broad DNS interoperability testing, and external security review are needed before production-scale deployment. The detached binding provides a minimal interoperability baseline.
 
 PDF embedding is addressed in a companion experimental document. It is not required for core conformance, and its compatibility and security properties require evaluation against multiple PDF parsers and an adversarial document corpus. A production deployment should measure how many ordinary PDFs can be signed automatically without changing their visible semantics.
 
@@ -639,7 +639,7 @@ record-line = 1*131072( %x20-7E )
 detached-file = 1*16( record-line LF )
 ~~~
 
-Every line must match `versioned-record`; only version 1 must additionally match `record`, with at most four `tst` fields and at most one `dns` field in the unsigned evidence tail. Unknown `ev-name` fields matching the syntax above are ignored without altering `R` or `I`. In `https-key-file`, a CR is permitted only when followed by LF. Publishers encode `tst` and `dns` values in canonical padded Base64. A delimited evidence value that fails to decode or validate contributes no trusted time or archival assurance. Canonical Base64 MUST round-trip to the same encoded octets. The `uri64` value MUST decode to a permitted ASCII URI and MUST re-encode identically.
+Every line must match `versioned-record`; only version 1 must also match `record`, with at most four `tst` fields and at most one `dns` field in the unsigned evidence tail. Unknown `ev-name` fields matching the syntax above are ignored without altering `R` or `I`. In `https-key-file`, a CR is permitted only when followed by LF. Publishers encode `tst` and `dns` values in canonical padded Base64. A delimited evidence value that fails to decode or validate contributes no trusted time or archival assurance. Canonical Base64 MUST round-trip to the same encoded octets. The `uri64` value MUST decode to a permitted ASCII URI and MUST re-encode identically.
 
 # Reference Test Vector
 

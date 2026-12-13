@@ -61,22 +61,22 @@
             <li><strong>Time-bounded retirement (<code>na=&lt;unix&gt;</code>)</strong>: keep the key record published and append a retirement cutoff in Unix seconds, for example:
               <pre><code>v=SDPP1; a=mldsa87; ph=&lt;fingerprint&gt;; na=1800000000</code></pre>
               On an unsigned zone, update both DNS and <code>/.well-known/sdpp/&lt;selector&gt;.txt</code> so both lines remain byte-identical. Older signatures carrying a trusted RFC 3161 timestamp whose upper uncertainty bound is on or before <code>na</code> continue to verify; unsigned-time or post-cutoff signatures fail closed as <strong>Unable to verify</strong>. This limits the damage if a retired private key is later stolen, without invalidating older timestamped documents.</li>
-            <li><strong>Full removal:</strong> when older files no longer need live verification, remove the selector&rsquo;s DNS (and HTTPS) records. Readers then see <strong>Unable to verify</strong> (unless they separately inspect optional archived DNSSEC evidence). Removing records is not revocation.</li>
+            <li><strong>Full removal:</strong> when older files no longer need live verification, remove the selector's DNS (and HTTPS) records. Readers then see <strong>Unable to verify</strong> (unless they separately inspect optional archived DNSSEC evidence). Removing records is not revocation.</li>
           </ul>
           <p>If the key may have been compromised <em>before</em> retirement, do not retire or delete it: revoke the selector immediately with an empty <code>ph=</code> instead.</p>
         </section>
         <section>
           <h2 id="revocation" tabindex="-1">Revoke a compromised key</h2>
-          <p>A revocation replaces the selector&rsquo;s key record with the same line and an empty <code>ph=</code>. Keep the selector&rsquo;s algorithm name; verifiers do not compare it for a revocation. For <code>press1</code>:</p>
+          <p>A revocation replaces the selector's key record with the same line and an empty <code>ph=</code>. Keep the selector's algorithm name; verifiers do not compare it for a revocation. For <code>press1</code>:</p>
           <pre><code>v=SDPP1; a=mldsa87; ph=</code></pre>
           <ol>
             <li><strong>Publish it in DNS</strong> as the only SDPP TXT record at <code>press1._sdpp.acme.example.org</code>, replacing the key record.</li>
-            <li><strong>Without DNSSEC, publish it at the HTTPS location too.</strong> Serve the same line at <code>https://acme.example.org/.well-known/sdpp/press1.txt</code>, with the same rules as a key record. On an unsigned zone a revocation counts only when both channels carry it; a revocation seen in only one of them is reported as <strong>Unable to verify (revocation not confirmed)</strong>, so that forged DNS answers alone cannot revoke anyone&rsquo;s key.</li>
+            <li><strong>Without DNSSEC, publish it at the HTTPS location too.</strong> Serve the same line at <code>https://acme.example.org/.well-known/sdpp/press1.txt</code>, with the same rules as a key record. On an unsigned zone a revocation counts only when both channels carry it; a revocation seen in only one of them is reported as <strong>Unable to verify (revocation not confirmed)</strong>, so that forged DNS answers alone cannot revoke anyone's key.</li>
             <li><strong>Remove <code>press1.pub</code></strong>, which no longer matches a key record.</li>
             <li><strong>Check it</strong> with the <a href="./check-domain.html">Domain Setup Checker</a>: it reports <em>Revoked (DNSSEC)</em> or <em>Revoked (DNS + HTTPS)</em> once the revocation is confirmed.</li>
             <li><strong>Rotate:</strong> create a key under a new selector as above and re-sign the files that should stay valid.</li>
           </ol>
-          <p>A revocation is one-way. Never delete the revocation record (that would turn Revoked into Unable to verify) and never reuse the selector. It applies to every signature under the selector, including files with an earlier trusted timestamp, because a timestamp cannot show that the key was still safe at that time. DNS caches can delay the change until the old record&rsquo;s TTL expires.</p>
+          <p>A revocation is one-way. Never delete the revocation record (that would turn Revoked into Unable to verify) and never reuse the selector. It applies to every signature under the selector, including files with an earlier trusted timestamp, because a timestamp cannot show that the key was still safe at that time. DNS caches can delay the change until the old record's TTL expires.</p>
         </section>
         <section>
           <h2 id="results" tabindex="-1">What readers see</h2>

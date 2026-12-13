@@ -5,7 +5,7 @@ import { defineConfig, type Plugin } from 'vite';
 
 const SITE = 'https://sdpp.net';
 
-const DEFAULT_FOOTER_NOTE = 'SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-00), not an IETF standard. Reference code is BSD-3-Clause.';
+const DEFAULT_FOOTER_NOTE = 'SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-00) without IETF standard status. Reference code is BSD-3-Clause.';
 
 const NAV_ITEMS: ReadonlyArray<{ href: string; page: string; label: string }> = [
   { href: './basics.html', page: 'basics.html', label: 'How it works' },
@@ -23,6 +23,7 @@ const FOOTER_GROUPS: ReadonlyArray<{ heading: string; links: ReadonlyArray<{ hre
       { href: './', label: 'Home' },
       { href: './basics.html', label: 'How it works' },
       { href: './demo.html', label: 'Guided demo' },
+      { href: './requirements.html', label: 'Fundamental requirements' },
       { href: './principles.html', label: 'Principles' },
       { href: './history.html', label: 'History' },
       { href: './faq.html', label: 'FAQ' },
@@ -71,7 +72,7 @@ function renderHeader(page: string): string {
       <nav aria-label="Main">
 ${nav}
       </nav>
-      <a class="launch" href="./verify-file.html"${isVerify ? ' aria-current="page"' : ''}>Verify a file${isVerify ? '' : ' <span aria-hidden="true">&searr;</span>'}</a>
+      <a class="launch" href="./verify-file.html"${isVerify ? ' aria-current="page"' : ''}>Verify a file</a>
     </div>
   </header>`;
 }
@@ -281,7 +282,7 @@ export default defineConfig({
   }, socialMeta(), outputGuard()],
   build: {
     target: 'es2022',
-    rolldownOptions: { input: ['index.html', 'setup.html', 'integrations.html', 'verify-file.html', 'check-domain.html', 'sign.html', 'sign-file.html', 'cli.html', 'desktop.html', 'downloads.html', 'rotate.html', 'verify.html', 'demo.html', 'basics.html', 'principles.html', 'history.html', 'faq.html', 'publishers.html', 'users.html', 'developers.html', 'specifications.html', '404.html'] },
+    rolldownOptions: { input: ['index.html', 'setup.html', 'integrations.html', 'verify-file.html', 'check-domain.html', 'sign.html', 'sign-file.html', 'cli.html', 'desktop.html', 'downloads.html', 'rotate.html', 'verify.html', 'demo.html', 'basics.html', 'requirements.html', 'principles.html', 'history.html', 'faq.html', 'publishers.html', 'users.html', 'developers.html', 'specifications.html', '404.html'] },
     license: { fileName: 'notices/dependencies.md' },
   },
 });

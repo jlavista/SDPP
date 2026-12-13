@@ -166,7 +166,7 @@ function archiveFact(row: Result, archive: ArchiveEvidence): HTMLDivElement {
     if (row.status === 'Revoked') {
       nodes.push(sub('Warning: live DNS reports this selector as Revoked, which overrides archived DNSSEC evidence.'));
     } else if (!archive.revocationChecked) {
-      nodes.push(sub('Warning: Offline mode — live revocation not checked (or live DNS lookup did not complete).'));
+      nodes.push(sub('Warning: Offline mode; live revocation was not checked (or live DNS lookup did not complete).'));
     }
     return factRow('Archived DNSSEC', ...nodes);
   }
@@ -192,20 +192,20 @@ function detailsPanel(row: Result, lookupNote: string): HTMLDetailsElement {
   };
   const time = row.timeEvidence;
   const archive = row.archiveEvidence;
-  const at = (seconds: number | null | undefined) => (seconds === null || seconds === undefined ? '—' : formatUtc(seconds).iso);
-  add('Signature algorithm', row.algorithm ? algorithmLabel(row.algorithm) : '—');
+  const at = (seconds: number | null | undefined) => (seconds === null || seconds === undefined ? '-' : formatUtc(seconds).iso);
+  add('Signature algorithm', row.algorithm ? algorithmLabel(row.algorithm) : '-');
   add('Authorization path', pathLabel(row.path));
   if (row.selector) add('Selector', row.selector);
   if (row.keyNotAfter != null) add('Key retirement cutoff (na=)', `${at(row.keyNotAfter)} (Unix ${row.keyNotAfter})`);
   if (row.time !== null) add('Publisher-claimed time', `${formatUtc(row.time).human} (Unix ${row.time})`);
-  add('Timestamp tokens', time ? String(time.tokens) : '—');
-  add('Timestamp authority (TSA)', time?.authority ?? '—');
+  add('Timestamp tokens', time ? String(time.tokens) : '-');
+  add('Timestamp authority (TSA)', time?.authority ?? '-');
   add('Original time', at(time?.trustedTime));
   if (time?.status === 'trusted') {
     add('Timestamp accuracy', formatAccuracy(time.accuracyMs));
     add('Timestamp imprint', time.imprint === 'joint' ? 'Joint archival (binds dns=)' : 'Bare signature');
   }
-  add('Renewed time', time?.renewedTime != null ? `${at(time.renewedTime)} (${time.renewedAuthority})` : '—');
+  add('Renewed time', time?.renewedTime != null ? `${at(time.renewedTime)} (${time.renewedAuthority})` : '-');
   add('Renew before', at(time?.renewBefore));
   if (archive && archive.status !== 'absent') {
     add('Archived DNSSEC status', archive.status);
@@ -278,7 +278,7 @@ export function show(
         headline.textContent = `Claimed domain: ${row.domain} (not verified).`;
       }
       const reason = element('p', success && !fixture
-        ? `Exact file match — no bytes changed since signing. ${row.reason}.`
+        ? `Exact file match; no bytes changed since signing. ${row.reason}.`
         : row.reason);
       reason.className = 'verdict-reason';
       body.append(headline, reason);
@@ -316,7 +316,7 @@ export function show(
     if (facts.childElementCount > 0) body.append(facts);
 
     if (success && !fixture) {
-      const caveat = element('p', 'Proves which domain signed these exact bytes — not authorship, truth, or safety.');
+      const caveat = element('p', 'Proves which domain signed these exact bytes. Does not certify authorship, truth, or safety.');
       caveat.className = 'verdict-caveat';
       body.append(caveat);
     }
@@ -432,12 +432,12 @@ export function wireFileVerifier(onChange?: () => void) {
             ? `${baseSize} · Embedded ${bindingLabel(found.binding)} signature + ${extras.join(' + ')} found`
             : `${baseSize} · Embedded ${bindingLabel(found.binding)} signature found`;
         } else {
-          contentMeta.textContent = `${baseSize} · No embedded signature — add .sdpp file if separate`;
+          contentMeta.textContent = `${baseSize} · No embedded signature; add .sdpp file if separate`;
         }
       } catch (err) {
         if (seq !== previewSeq) return;
         if (err instanceof FormatError) {
-          contentMeta.textContent = `${baseSize} · ${bindingLabel(detected.name)} file — click Verify for details`;
+          contentMeta.textContent = `${baseSize} · ${bindingLabel(detected.name)} file; click Verify for details`;
         }
       }
     } catch {

@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="Twenty-one fundamental requirements for digital provenance across identity and trust, accessibility and adoption, integrity and persistence, security and resilience, and openness and independence, used as guiding principles for SDPP.">
+  <title>Fundamental Requirements for Digital Provenance | Simple Domain Provenance Protocol</title>
+  <link rel="icon" href="/favicon.ico" sizes="32x32">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="./web/style.css">
+</head>
+<body>
+  <a class="skip" href="#top">Skip to content</a>
+  <!-- site-header -->
+  <main class="wrap" id="top" tabindex="-1">
+    <header class="intro">
+      <div>
+        <p class="kicker">Guiding principles</p>
+        <h1>Fundamental requirements for digital provenance</h1>
+        <p class="lede">We propose the following fundamental requirements for a digital provenance protocol intended for universal adoption. These requirements are independent of any particular technical implementation and provide a framework for evaluating existing and future provenance solutions.</p>
+      </div>
+      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-00</code></a></p>
+    </header>
+
+    <div class="primer">
+      <nav class="primer-index" aria-labelledby="contents-title">
+        <h2 id="contents-title">On this page</h2>
+        <ol>
+          <li><a href="#identity-and-trust">Identity and trust</a></li>
+          <li><a href="#accessibility-and-adoption">Accessibility and adoption</a></li>
+          <li><a href="#integrity-and-persistence">Integrity and persistence</a></li>
+          <li><a href="#security-and-resilience">Security and resilience</a></li>
+          <li><a href="#openness-and-independence">Openness and independence</a></li>
+        </ol>
+        <p class="hint primer-see-also">See also <a href="./principles.html">SDPP Principles</a> and the <a href="./#overarching-principle">Overarching principle</a>.</p>
+      </nav>
+      <article class="primer-copy" aria-label="Fundamental requirements for digital provenance">
+        <section>
+          <h2 id="identity-and-trust" tabindex="-1">1. Identity and trust</h2>
+
+          <div class="req-item">
+            <h3 id="r1" tabindex="-1">1. Recognizable identity</h3>
+            <p>A person should be able to recognize, with minimal additional context or technical knowledge, whether the entity that signed a document is the entity they know and trust.</p>
+          </div>
+
+          <div class="req-item">
+            <h3 id="r2" tabindex="-1">2. Authenticity</h3>
+            <p>No person or organization should be able to produce a valid signature on behalf of another entity without its authorization.</p>
+          </div>
+
+          <div class="req-item">
+            <h3 id="r3" tabindex="-1">3. Universal participation</h3>
+            <p>Any individual or organization should be able to participate, regardless of geography, size, industry, financial resources, or institutional affiliation.</p>
+          </div>
+
+          <div class="req-item">
+            <h3 id="r4" tabindex="-1">4. Decentralization</h3>
+            <p>Participation should require no approval from a central provenance organization, proprietary platform, or newly established trust authority. The protocol should leverage existing, globally established Internet infrastructure wherever possible.</p>
+          </div>
+        </section>
+
+        <section>
+          <h2 id="accessibility-and-adoption" tabindex="-1">2. Accessibility and adoption</h2>
+
+          <div class="req-item">
+            <h3 id="r5" tabindex="-1">5. Free and unlimited signing</h3>
+            <p>Any entity with an established digital identity should be able to sign an unlimited number of documents without purchasing additional signing certificates, paying licensing fees, or incurring mandatory per-document charges.</p>
+          </div>
+
+          <div class="req-item">
+            <h3 id="r6" tabindex="-1">6. Free and universal verification</h3>
+            <p>Anyone should be able to verify a signed document without payment, registration, prior interaction with the signer, or permission from a third party.</p>
+          </div>
+
+          <div class="req-item">
+            <h3 id="r7" tabindex="-1">7. Simplicity</h3>
+            <p>Signing and verification should require minimal technical expertise. An organization should be able to begin signing documents within minutes. A recipient should be able to verify a document in seconds.</p>
+          </div>
+
+          <div class="req-item">
+            <h3 id="r8" tabindex="-1">8. Privacy</h3>
+            <p>Verification should be possible without uploading the document, disclosing its contents, or requiring the recipient to reveal their identity. The protocol should minimize the information disclosed to external services.</p>
+          </div>
+        </section>
+
+        <section>
+          <h2 id="integrity-and-persistence" tabindex="-1">3. Integrity and persistence</h2>
+
+          <div class="req-item">
+            <h3 id="r9" tabindex="-1">9. Document integrity</h3>
+            <p>Any modification to the signed content, however small, must cause integrity verification to fail. A recipient must be able to determine whether the content is exactly what the signer signed.</p>
+          </div>
+
+          <div class="req-item">
+            <h3 id="r10" tabindex="-1">10. Portability</h3>
+            <p>Provenance should travel with the document, regardless of where it is stored, how it is distributed, or who possesses it. A document should remain verifiable after being downloaded, emailed, copied, or redistributed through an unrelated platform.</p>
+          </div>
+
+          <div class="req-item">
+            <h3 id="r11" tabindex="-1">11. Format independence</h3>
+            <p>A provenance protocol should support a broad range of digital content formats, including documents, images, audio, video, web pages, and structured data, without requiring a different provenance system for each format.</p>
+            <p>The same identity, trust model, cryptographic mechanisms, and verification principles should apply regardless of the underlying file format. The protocol should also accommodate new and previously unknown formats without requiring changes to its core specification.</p>
+          </div>
+
+          <div class="req-item">
+            <h3 id="r12" tabindex="-1">12. Backward compatibility</h3>
+            <p>Signing a document should preserve its original format, usability, and compatibility with existing applications. A recipient should be able to open, view, and use a signed document without installing specialized provenance software.</p>
+            <p>Where technically feasible, signatures should be embedded within the original file. Additional software may be required to verify its authenticity.</p>
+          </div>
+
+          <div class="req-item">
+            <h3 id="r13" tabindex="-1">13. Multiple signatories</h3>
+            <p>Just as a physical document can bear the signatures and seals of multiple institutions, a digital document should allow multiple independent entities to sign the same content, each using its own credentials and identity.</p>
+            <p>Additional signatures should be incorporated without invalidating existing signatures or requiring previous signatories to sign again. Each signature should be independently verifiable, and the expiration, revocation, or invalidation of one entity's credentials should not invalidate the signatures of other entities.</p>
+          </div>
+
+          <div class="req-item">
+            <h3 id="r14" tabindex="-1">14. Independent proof of time</h3>
+            <p>A signer should be able to obtain independent, cryptographically verifiable evidence that a signature existed by a particular point in time. A recipient should be able to distinguish an independently certified timestamp from a date declared by the signer.</p>
+          </div>
+
+          <div class="req-item">
+            <h3 id="r15" tabindex="-1">15. Non-repudiation</h3>
+            <p>Once an entity has signed a document, it should be unable to unilaterally erase the independently preserved evidence of that signing event. A recipient who retains the signed document and its supporting evidence should be able to demonstrate its historical authenticity.</p>
+          </div>
+
+          <div class="req-item">
+            <h3 id="r16" tabindex="-1">16. Long-term verifiability</h3>
+            <p>A properly archived signature should remain verifiable even if the signing entity ceases to exist, changes its name, transfers its digital identity, changes its infrastructure, or replaces its signing credentials.</p>
+            <p>A subsequent owner of a digital identity should be unable to rewrite its signing history or retroactively attribute new signatures to a previous owner.</p>
+          </div>
+        </section>
+
+        <section>
+          <h2 id="security-and-resilience" tabindex="-1">4. Security and resilience</h2>
+
+          <div class="req-item">
+            <h3 id="r17" tabindex="-1">17. Credential revocation and recovery</h3>
+            <p>An entity must be able to revoke lost, stolen, or compromised signing credentials and replace them without unnecessarily invalidating legitimate historical signatures.</p>
+            <p>The protocol should distinguish between signatures demonstrably created before a compromise and those potentially created afterward. Where insufficient evidence exists to make that determination, the uncertainty should be communicated to the recipient.</p>
+          </div>
+
+          <div class="req-item">
+            <h3 id="r18" tabindex="-1">18. Cryptographic longevity</h3>
+            <p>The protocol should be designed to withstand foreseeable advances in computing, including quantum computing. It should support the replacement of cryptographic algorithms and the renewal of archival evidence as security standards evolve.</p>
+          </div>
+        </section>
+
+        <section>
+          <h2 id="openness-and-independence" tabindex="-1">5. Openness and independence</h2>
+
+          <div class="req-item">
+            <h3 id="r19" tabindex="-1">19. Interoperability</h3>
+            <p>Independent implementations should be able to sign and verify documents using an open, publicly available specification. Documents signed by one implementation should be verifiable by any other conforming implementation supporting the same format and cryptographic algorithms.</p>
+          </div>
+
+          <div class="req-item">
+            <h3 id="r20" tabindex="-1">20. Independence from the protocol provider</h3>
+            <p>The ability to sign and verify documents should survive the disappearance of the organization that developed the protocol, its website, its reference implementations, and its hosted services.</p>
+            <p>No single commercial or institutional provider should be indispensable to the continued operation of the protocol.</p>
+          </div>
+
+          <div class="req-item">
+            <h3 id="r21" tabindex="-1">21. Transparency of verification</h3>
+            <p>A verifier should clearly communicate what has been established, what has failed, and what remains unknown. It should distinguish between a valid signature, an altered document, an unsigned document, a revoked credential, and insufficient evidence to reach a conclusion.</p>
+            <p>When multiple signatures are present, these results should be communicated independently for each signatory.</p>
+          </div>
+        </section>
+      </article>
+    </div>
+  </main>
+  <!-- site-footer -->
+</body>
+</html>

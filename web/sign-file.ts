@@ -95,7 +95,7 @@ export function wireSimpleSigner() {
     dropzone.classList.add('has-file');
     chipName.textContent = file.name;
     if (file.size > MAX_FILE) {
-      chipMeta.textContent = `${formatBytes(file.size)} · Over the 32 MiB browser limit — use the sdpp command-line tool`;
+      chipMeta.textContent = `${formatBytes(file.size)} · Over the 32 MiB browser limit; use the sdpp command-line tool`;
       return;
     }
     const bytes = new Uint8Array(await file.arrayBuffer());

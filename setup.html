@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://cloudflare-dns.com/dns-query https://dns.google/dns-query https://dns.quad9.net/dns-query https://*:443/.well-known/sdpp/; base-uri 'none'; form-action 'none'; object-src 'none'">
   <meta name="referrer" content="no-referrer">
-  <meta name="description" content="Set up SDPP for your domain in four simple steps: create your signing key, update your DNS, check DNS live, and place your public files on your website.">
+  <meta name="description" content="Set up SDPP for your domain in four steps: create your signing key, update your DNS, check DNS live, and place your public files on your website.">
   <title>Domain Setup Wizard | Simple Domain Provenance Protocol</title>
   <link rel="icon" href="/favicon.ico" sizes="32x32">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -20,12 +20,12 @@
       <div>
         <p class="kicker">Guided publisher setup</p>
         <h1>Set up your domain in 4 steps.</h1>
-        <p class="lede">Create your signing key, add one DNS record, check that DNS is live, and &mdash; if your domain does not use DNSSEC &mdash; place your public key file on your website (checked automatically in Step 3). Your private key is created in your browser and never uploaded.</p>
+        <p class="lede">Create your signing key, add one DNS record, check that DNS is live, and (if your domain does not use DNSSEC) place your public key file on your website, checked automatically in Step 3. Your private key is created in your browser and never uploaded.</p>
         <p class="hint">Prefer an offline desktop app or command-line tool? Use <a href="./desktop.html">SDPP Desktop</a> (which includes this same wizard) or the offline <a href="./sign.html">Key &amp; DNS workbench</a>.</p>
       </div>
       <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-00</code></a></p>
     </header>
-    <noscript><p>This setup wizard needs JavaScript to generate your key locally and check your domain&rsquo;s live DNS and HTTPS settings. You can still follow the <a href="./publishers.html">publisher guide</a>.</p></noscript>
+    <noscript><p>This setup wizard needs JavaScript to generate your key locally and check your domain's live DNS and HTTPS settings. You can still follow the <a href="./publishers.html">publisher guide</a>.</p></noscript>
 
     <section class="wizard-shell" aria-label="Domain setup wizard">
       <nav class="wizard-stepper" aria-label="Setup steps">
@@ -66,7 +66,7 @@
                 <input id="w-pass2" type="password" autocomplete="new-password" minlength="8" placeholder="Type passphrase again">
               </div>
             </div>
-            <p class="hint">You will enter this passphrase whenever you sign a file. Keep it safe &mdash; it cannot be recovered.</p>
+            <p class="hint">You will enter this passphrase whenever you sign a file. Keep it safe; it cannot be recovered.</p>
 
             <details class="wizard-disclosure">
               <summary>More options (algorithm)</summary>
@@ -116,10 +116,10 @@
             <a id="w-dl-pem" class="button primary" href="#top" download>Download private key (.pem)</a>
             <span id="w-pem-saved-badge" class="wizard-badge" hidden>Downloaded</span>
           </div>
-          <p id="w1-download-reminder" class="wizard-warn-inline" hidden>Download your <code>.pem</code> private key first so you don&rsquo;t lose it. <button id="w1-skip-dl" type="button" class="link-btn">I already saved it &mdash; continue</button></p>
+          <p id="w1-download-reminder" class="wizard-warn-inline" hidden>Download your <code>.pem</code> private key first so you don't lose it. <button id="w1-skip-dl" type="button" class="link-btn">I already saved it (continue)</button></p>
           <div class="wizard-nav">
             <span></span>
-            <button id="w1-next" class="primary" type="button">Next: Update DNS &rarr;</button>
+            <button id="w1-next" class="primary" type="button">Next: Update DNS</button>
           </div>
         </div>
       </section>
@@ -161,9 +161,9 @@
           <summary>Quick tips for GoDaddy, Cloudflare, Namecheap, Route 53 &amp; BIND</summary>
           <div class="wizard-disclosure-body">
             <ul class="wizard-tips">
-              <li><strong>GoDaddy:</strong> Domain &rarr; <em>DNS</em> &rarr; <em>Add New Record</em> &rarr; Type <code>TXT</code>, Name <code id="w2-tip-godaddy"></code>, paste Value, TTL Default &rarr; Save.</li>
-              <li><strong>Cloudflare:</strong> Domain &rarr; <em>DNS &rarr; Records</em> &rarr; <em>Add record</em> &rarr; Type <code>TXT</code>, Name <code id="w2-tip-cf"></code>, paste Content &rarr; Save.</li>
-              <li><strong>Namecheap:</strong> Domain List &rarr; <em>Manage</em> &rarr; <em>Advanced DNS</em> &rarr; <em>Add New Record</em> &rarr; <code>TXT Record</code>, Host <code id="w2-tip-nc"></code>, paste Value &rarr; Save.</li>
+              <li><strong>GoDaddy:</strong> Domain &gt; <em>DNS</em> &gt; <em>Add New Record</em> &gt; Type <code>TXT</code>, Name <code id="w2-tip-godaddy"></code>, paste Value, TTL Default, then Save.</li>
+              <li><strong>Cloudflare:</strong> Domain &gt; <em>DNS &gt; Records</em> &gt; <em>Add record</em> &gt; Type <code>TXT</code>, Name <code id="w2-tip-cf"></code>, paste Content, then Save.</li>
+              <li><strong>Namecheap:</strong> Domain List &gt; <em>Manage</em> &gt; <em>Advanced DNS</em> &gt; <em>Add New Record</em> &gt; <code>TXT Record</code>, Host <code id="w2-tip-nc"></code>, paste Value, then Save.</li>
               <li><strong>Route 53 / Azure DNS / BIND zone file:</strong>
                 <div class="code-box">
                   <div class="code-head"><strong>Zone file line</strong><button type="button" class="copy-btn" id="w2-copy-zone">Copy</button></div>
@@ -175,8 +175,8 @@
         </details>
 
         <div class="wizard-nav">
-          <button id="w2-back" type="button">&larr; Back</button>
-          <button id="w2-next" class="primary" type="button">I updated DNS &mdash; Check DNS &rarr;</button>
+          <button id="w2-back" type="button">Back</button>
+          <button id="w2-next" class="primary" type="button">I updated DNS: Check DNS</button>
         </div>
       </section>
 
@@ -205,8 +205,8 @@
         </details>
 
         <div class="wizard-nav">
-          <button id="w3-back" type="button">&larr; Back to DNS values</button>
-          <button id="w3-next" class="primary" type="button">Next: Website files &rarr;</button>
+          <button id="w3-back" type="button">Back to DNS values</button>
+          <button id="w3-next" class="primary" type="button">Next: Website files</button>
         </div>
       </section>
 
@@ -285,7 +285,7 @@
           <p class="wizard-ready-title"><strong>All set! <span id="w4-done-domain"></span> is ready to sign files.</strong></p>
           <p class="hint">Readers anywhere can now verify files signed with your <code id="w4-done-pem"></code> key.</p>
           <div class="actions">
-            <a id="w4-sign-link" class="button primary" href="./sign-file.html">Sign a file now &rarr;</a>
+            <a id="w4-sign-link" class="button primary" href="./sign-file.html">Sign a file now</a>
             <a id="w4-checker-link" class="button" href="./check-domain.html">Open full domain checker</a>
             <button id="w4-restart" type="button">Set up another domain</button>
           </div>
@@ -302,7 +302,7 @@
         </div>
 
         <div class="wizard-nav">
-          <button id="w4-back" type="button">&larr; Back to DNS check</button>
+          <button id="w4-back" type="button">Back to DNS check</button>
           <button id="w4-start-over" type="button">Start over</button>
         </div>
       </section>
