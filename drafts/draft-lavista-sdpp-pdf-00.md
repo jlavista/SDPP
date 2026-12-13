@@ -134,7 +134,7 @@ A verifier then:
 3. Computes SHA-512(`C`) and performs SDPP core verification with `F = pdf`, independently for each record.
 4. Reports each signing domain and its core authorization path: matching DNSSEC-authenticated TXT, or matching TXT and publisher HTTPS for a confirmed unsigned delegation. An embedded key or optional timestamp cannot authorize a domain or override full revocation. Report trusted time separately. Verification is not proof that the PDF is safe, correct, or identically rendered by every PDF viewer.
 
-A verifier SHOULD provide a **view or save authenticated original** action that uses the reconstructed, cryptographically authenticated `C`, not an untrusted interpretation of the signed file. This is a user-interface safeguard rather than an additional user action required for cryptographic verification.
+A verifier SHOULD provide a **view or save authenticated original** action that uses the reconstructed, cryptographically authenticated `C`, instead of an untrusted interpretation of the signed file. This is a user-interface safeguard and requires no extra user action for cryptographic verification.
 
 An appended PDF incremental update after the designated block MUST NOT be considered authenticated by a signature covering an earlier revision. The verifier MUST reject structural circumstances that make the current interpreted document depend on bytes excluded from `C`.
 
@@ -159,7 +159,7 @@ This proposal MUST be treated as provisional until the following experiments are
 * Measure the percentage of common PDFs accepted without rewriting and the implementation effort required for secure verification.
 * Compare the comment-block method with a profile of existing ISO PDF signature dictionaries or other safe embedded structures. Prefer the mechanism that achieves equivalent security and compatibility at the lowest deployment and implementation cost.
 
-Synthetic interoperability testing alone is insufficient to establish production readiness. The embedding mechanism can be reconsidered on the basis of security and interoperability evidence without modifying the SDPP core. If it is not practical to make one-file SDPP-PDF both safe and widely supported, the limitations MUST be stated explicitly rather than hidden by the verification interface.
+Synthetic interoperability testing alone is insufficient to establish production readiness. The embedding mechanism can be reconsidered on the basis of security and interoperability evidence without modifying the SDPP core. If it is not practical to make one-file SDPP-PDF both safe and interoperable across major PDF readers, the limitations MUST be stated explicitly and never hidden by the verification interface.
 
 # IANA Considerations
 
@@ -169,7 +169,7 @@ This binding defines the literal core binding identifier `pdf` and requests no D
 
 # PDF Comment Block Grammar
 
-The ABNF uses {{RFC5234}} and case-sensitive literals {{RFC7405}}. `record-line` must additionally conform to the SDPP core version envelope (`versioned-record`), with version 1 records conforming to the full SDPP core record syntax and semantic checks.
+The ABNF uses {{RFC5234}} and case-sensitive literals {{RFC7405}}. `record-line` must also conform to the SDPP core version envelope (`versioned-record`), with version 1 records conforming to the full SDPP core record syntax and semantic checks.
 
 ~~~
 pdf-block = %s"%SDPP-BEGIN" LF

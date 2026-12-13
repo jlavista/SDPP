@@ -6,7 +6,7 @@ When a PDF, photo, or report lands in your inbox,
 
 2
 00:00:04.080 --> 00:00:09.991
-how can you tell who really published it — without creating a new Internet gatekeeper?
+how can you tell who really published it, without creating a new Internet gatekeeper?
 
 3
 00:00:09.991 --> 00:00:12.813
@@ -14,7 +14,7 @@ Eight simple principles guide SDPP.
 
 4
 00:00:12.863 --> 00:00:18.165
-Principle 1: Build on the identity system the world already uses — domain names.
+Principle 1: Build on the identity system the world already uses: domain names.
 
 5
 00:00:18.165 --> 00:00:20.389
@@ -46,7 +46,7 @@ No special signing certificate, no per-document fees, and no central permission 
 
 12
 00:00:48.107 --> 00:00:52.623
-Publish your key on your own domain — and readers choose which domains they trust.
+Publish your key on your own domain, and readers choose which domains they trust.
 
 13
 00:00:52.673 --> 00:00:55.812
@@ -62,7 +62,7 @@ It does not claim the content is true, safe, or written by a human.
 
 16
 00:01:06.954 --> 00:01:14.259
-Both human-made and AI-generated files can carry a verified origin — with the domain shown clearly.
+Both human-made and AI-generated files can carry a verified origin, with the domain shown clearly.
 
 17
 00:01:14.309 --> 00:01:20.717
@@ -74,7 +74,7 @@ A local newsroom or small business shouldn't need a dedicated security team.
 
 19
 00:01:27.929 --> 00:01:34.804
-Download, email, forward, or archive a signed file anywhere — its proof still works,
+Download, email, forward, or archive a signed file anywhere. Its proof still works,
 
 20
 00:01:34.804 --> 00:01:37.108
@@ -86,11 +86,11 @@ Principles 7 & 8: Protect reader privacy, and keep the protocol completely open.
 
 22
 00:01:42.869 --> 00:01:49.936
-Check any file on your own device — no account, no login, and nothing is uploaded.
+Check any file on your own device: no account, no login, and nothing is uploaded.
 
 23
 00:01:49.936 --> 00:01:58.720
-SDPP is an open, royalty-free specification — pick any tool or host with no vendor lock-in.
+SDPP is an open, royalty-free specification. Pick any tool or host with no vendor lock-in.
 
 24
 00:01:58.770 --> 00:02:05.851
@@ -98,4 +98,4 @@ Eight simple principles, one goal: making file origin open, private, and univers
 
 25
 00:02:05.851 --> 00:02:12.933
-Read all eight principles below — or try verifying a live signed file — at sdpp.net.
+Read all eight principles below, or try verifying a live signed file, at sdpp.net.

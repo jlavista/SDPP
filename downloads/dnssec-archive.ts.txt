@@ -39,7 +39,7 @@ export interface RootTrustAnchor {
 
 /**
  * Official IANA DNS Root Zone Trust Anchors (RFC 9718, https://data.iana.org/root-anchors/root-anchors.xml).
- * Pinned by full SHA-256 DS digest and explicit validity intervals — never matched by 16-bit key tag alone.
+ * Pinned by full SHA-256 DS digest and explicit validity intervals; never matched by 16-bit key tag alone.
  */
 export const DEFAULT_ROOT_ANCHORS: readonly RootTrustAnchor[] = [
   {

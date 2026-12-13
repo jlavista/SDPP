@@ -10,13 +10,13 @@
   <link rel="icon" href="./favicon.ico" sizes="32x32">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <script type="module" crossorigin src="./assets/check-domain-skhj8k7k.js"></script>
+  <script type="module" crossorigin src="./assets/check-domain-tDdz3Jau.js"></script>
   <link rel="modulepreload" crossorigin href="./assets/modulepreload-polyfill-P2Xu9kJm.js">
   <link rel="modulepreload" crossorigin href="./assets/dom-uhz9VdDM.js">
   <link rel="modulepreload" crossorigin href="./assets/domain-helpers-DTpldSV8.js">
   <link rel="modulepreload" crossorigin href="./assets/embed-BxVFHy3H.js">
-  <link rel="modulepreload" crossorigin href="./assets/verifier-ui-DmJhgGo9.js">
-  <link rel="stylesheet" crossorigin href="./assets/style-DbTZWrId.css">
+  <link rel="modulepreload" crossorigin href="./assets/verifier-ui-BiPs3m_U.js">
+  <link rel="stylesheet" crossorigin href="./assets/style-B-CgFrOb.css">
   <link rel="canonical" href="https://sdpp.net/check-domain.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Simple Domain Provenance Protocol">
@@ -40,7 +40,7 @@
         <a href="./downloads.html">Downloads</a>
         <a href="./faq.html">FAQ</a>
       </nav>
-      <a class="launch" href="./verify-file.html">Verify a file <span aria-hidden="true">&searr;</span></a>
+      <a class="launch" href="./verify-file.html">Verify a file</a>
     </div>
   </header>
   <main class="wrap" id="top" tabindex="-1">
@@ -48,12 +48,12 @@
       <div>
         <p class="kicker">Publisher diagnostic</p>
         <p class="hint">Setting up a domain for the first time? Follow the step-by-step <a href="./setup.html">Domain Setup Wizard</a>.</p>
-        <h1>Check your domain&rsquo;s SDPP setup.</h1>
+        <h1>Check your domain's SDPP setup.</h1>
         <p class="lede">Enter your domain and key selector to inspect the live DNS key record, its DNSSEC status, the identical <code>.well-known</code> HTTPS line that an unsigned zone also needs, and the optional <code>.pub</code> public key file. The checker follows exactly the same rules as the verifier.</p>
       </div>
       <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-00</code></a></p>
     </header>
-    <noscript><p>This diagnostic needs JavaScript to query DNS-over-HTTPS and test your domain&rsquo;s key endpoint from your browser. You can still follow the <a href="./publishers.html">publisher guide</a>.</p></noscript>
+    <noscript><p>This diagnostic needs JavaScript to query DNS-over-HTTPS and test your domain's key endpoint from your browser. You can still follow the <a href="./publishers.html">publisher guide</a>.</p></noscript>
 
     <section class="verify-layout" aria-labelledby="checker-title">
       <div class="verify-card" id="checker" tabindex="-1">
@@ -80,7 +80,7 @@
           <h3>What your domain needs</h3>
           <ol>
             <li><strong>DNS TXT record:</strong> publish one record at <code>&lt;selector&gt;._sdpp.&lt;domain&gt;</code> with the key record line from your <code>&lt;selector&gt;.txt</code> file: <code>v=SDPP1; a=mldsa87; ph=&lt;Base64 SHA-512 of the public key&gt;</code>.</li>
-            <li><strong>DNSSEC path:</strong> if DNSSEC validates that TXT record (<code>AD=1</code>), setup is complete &mdash; no HTTPS file is needed.</li>
+            <li><strong>DNSSEC path:</strong> if DNSSEC validates that TXT record (<code>AD=1</code>), setup is complete; no HTTPS file is needed.</li>
             <li><strong>Unsigned DNS path:</strong> if DNS has no DNSSEC, also serve the same line, byte for byte (optionally followed by one line break, at most 256 bytes), at <code>https://&lt;domain&gt;/.well-known/sdpp/&lt;selector&gt;.txt</code> with HTTP 200, <code>Content-Type: text/plain</code> and <code>Access-Control-Allow-Origin: *</code>. At most one redirect, to the same path on the <code>www.</code> (or bare) host, is allowed.</li>
             <li><strong>Public key file (recommended):</strong> serve the Base64 public key from your <code>&lt;selector&gt;.pub</code> file at <code>https://&lt;domain&gt;/.well-known/sdpp/&lt;selector&gt;.pub</code>. Verifiers never need it; its SHA-512 must equal <code>ph</code>.</li>
           </ol>
@@ -101,13 +101,14 @@
     </section>
   </main>
   <footer class="wrap footer">
-    <p class="footer-note">SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-00), not an IETF standard. Reference code is BSD-3-Clause.</p>
+    <p class="footer-note">SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-00) without IETF standard status. Reference code is BSD-3-Clause.</p>
     <nav class="footer-nav" aria-label="Footer">
       <div class="footer-group">
         <span class="footer-heading">Learn</span>
         <a href="./">Home</a>
         <a href="./basics.html">How it works</a>
         <a href="./demo.html">Guided demo</a>
+        <a href="./requirements.html">Fundamental requirements</a>
         <a href="./principles.html">Principles</a>
         <a href="./history.html">History</a>
         <a href="./faq.html">FAQ</a>

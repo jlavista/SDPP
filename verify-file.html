@@ -10,12 +10,12 @@
   <link rel="icon" href="./favicon.ico" sizes="32x32">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <script type="module" crossorigin src="./assets/verify-file-O2C0xOeX.js"></script>
+  <script type="module" crossorigin src="./assets/verify-file-D0prUyID.js"></script>
   <link rel="modulepreload" crossorigin href="./assets/modulepreload-polyfill-P2Xu9kJm.js">
   <link rel="modulepreload" crossorigin href="./assets/dom-uhz9VdDM.js">
   <link rel="modulepreload" crossorigin href="./assets/embed-BxVFHy3H.js">
-  <link rel="modulepreload" crossorigin href="./assets/verifier-ui-DmJhgGo9.js">
-  <link rel="stylesheet" crossorigin href="./assets/style-DbTZWrId.css">
+  <link rel="modulepreload" crossorigin href="./assets/verifier-ui-BiPs3m_U.js">
+  <link rel="stylesheet" crossorigin href="./assets/style-B-CgFrOb.css">
   <link rel="canonical" href="https://sdpp.net/verify-file.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Simple Domain Provenance Protocol">
@@ -45,7 +45,7 @@
   <main class="wrap verify-page" id="top" tabindex="-1">
     <header class="verify-intro">
       <h1>Check which domain signed your file.</h1>
-      <p class="lede">Drop a file below to check which domain signed it, whether a single byte changed, and whether its timestamp checks out. Everything runs locally in your browser &mdash; your file is never uploaded.</p>
+      <p class="lede">Drop a file below to check which domain signed it, whether a single byte changed, and whether its timestamp checks out. Everything runs locally in your browser; your file is never uploaded.</p>
     </header>
     <noscript><p class="verify-noscript">This verifier needs JavaScript to check files in your browser. Nothing is uploaded. You can still read the <a href="./users.html">reader &amp; CLI guide</a> or run <code>sdpp verify</code> from the <a href="./publishers.html#install">command-line tool</a>.</p></noscript>
 
@@ -62,7 +62,7 @@
               <path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
             </svg>
             <label for="content" class="dropzone-title">Content file</label>
-            <p class="dropzone-sub" id="content-sub">Drop a file here or choose one below. Embedded signatures in PDF, Office (DOCX/XLSX/PPTX), images (PNG/JPEG/WebP/GIF), video/audio (MP4/MOV/WebM/MP3) and web files (HTML/JS/CSS/JSON) are read automatically &mdash; or drop any file with its <code>.sdpp</code> together.</p>
+            <p class="dropzone-sub" id="content-sub">Drop a file here or choose one below. Embedded signatures in PDF, Office (DOCX/XLSX/PPTX), images (PNG/JPEG/WebP/GIF), video/audio (MP4/MOV/WebM/MP3) and web files (HTML/JS/CSS/JSON) are read automatically, or drop any file together with its <code>.sdpp</code>.</p>
             <input id="content" class="dropzone-input" type="file" aria-describedby="content-sub">
           </div>
           <div class="file-chip" id="content-chip" hidden>
@@ -87,7 +87,7 @@
         </div>
 
         <div class="verify-meta-row">
-          <p class="hint" id="lookup-note">Checked locally (max 32 MiB). Only the signing domain&rsquo;s public key is looked up &mdash; never your file, hash, or signature.</p>
+          <p class="hint" id="lookup-note">Checked locally (max 32 MiB). Only the signing domain's public key is looked up; your file, hash, and signature stay local.</p>
           <details class="tsa-details" id="advanced-options">
             <summary>Options: <span id="provider-label">Cloudflare</span> &middot; <span id="tsa-label">Built-in TSA roots</span><span id="mode-label"></span></summary>
             <div class="options-grid">
@@ -261,7 +261,7 @@
 
       <article class="verify-card verify-demo-card" id="demo" aria-labelledby="demo-title" tabindex="-1">
         <h2 id="demo-title">Try a signed sample: change one byte</h2>
-        <p class="description">No file handy? Verify this site&rsquo;s live signed sample (or an offline fixture), flip one byte, and see verification fail locally.</p>
+        <p class="description">No file handy? Verify this site's live signed sample (or an offline fixture), flip one byte, and see verification fail locally.</p>
         <div class="sample-box">
           <div class="sample-box-meta"><span id="sample-state" aria-live="polite"></span><span id="sample-size"></span></div>
           <pre id="sample-bytes" tabindex="0" role="region" aria-label="Example file contents"></pre>
@@ -288,7 +288,7 @@
         <details class="ref-drawer" id="guide" tabindex="-1">
           <summary>What each result means</summary>
           <div class="ref-drawer-body">
-            <p class="description">A verified result proves which domain signed the exact bytes &mdash; not authorship, truth, or safety. Read the domain name carefully.</p>
+            <p class="description">A verified result proves which domain signed these exact bytes. It makes no claim about authorship, truth, or safety. Read the domain name carefully.</p>
             <dl class="compact-dl">
               <div><dt>Verified (DNSSEC)</dt><dd>Exact bytes match; the ML-DSA key is authorized by a DNSSEC-authenticated key record. No publisher HTTPS request.</dd></div>
               <div><dt>Verified (DNS + HTTPS)</dt><dd>Exact bytes match; the DNS key record matches the key and the signing domain serves the identical line over HTTPS. This path relies on classical (not post-quantum) HTTPS.</dd></div>
@@ -306,7 +306,7 @@
           <div class="ref-drawer-body">
             <ol class="ref-steps">
               <li><strong>Local check first:</strong> hashes the file (SHA-512) and checks the ML-DSA signature in your browser. Tampered files stop immediately with zero network lookups.</li>
-              <li><strong>Domain key lookup:</strong> asks your DNS resolver for the domain&rsquo;s key record (algorithm and SHA-512 key fingerprint), and fetches the identical line from the publisher over HTTPS only if the zone is proven unsigned.</li>
+              <li><strong>Domain key lookup:</strong> asks your DNS resolver for the domain's key record (algorithm and SHA-512 key fingerprint), and fetches the identical line from the publisher over HTTPS only if the zone is proven unsigned.</li>
               <li><strong>Local timestamp check:</strong> if an RFC 3161 timestamp token is attached, validates its signature and certificate chain offline against the selected TSA roots, including chained renewals.</li>
             </ol>
             <pre><code>sdpp verify dispatch.txt --sidecar dispatch.txt.sdpp
@@ -318,13 +318,14 @@ sdpp verify photo-signed.png --tsa-ca tsa-roots.pem</code></pre>
     </section>
   </main>
   <footer class="wrap footer">
-    <p class="footer-note">An individual Internet-Draft demonstration, not an IETF standard. The publisher's date is a claim; a trusted timestamp independently bounds when the signature existed.</p>
+    <p class="footer-note">An individual Internet-Draft demonstration (not an adopted IETF standard). The publisher's date is a claim; a trusted timestamp independently bounds when the signature existed.</p>
     <nav class="footer-nav" aria-label="Footer">
       <div class="footer-group">
         <span class="footer-heading">Learn</span>
         <a href="./">Home</a>
         <a href="./basics.html">How it works</a>
         <a href="./demo.html">Guided demo</a>
+        <a href="./requirements.html">Fundamental requirements</a>
         <a href="./principles.html">Principles</a>
         <a href="./history.html">History</a>
         <a href="./faq.html">FAQ</a>

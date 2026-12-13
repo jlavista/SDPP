@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
   <meta name="referrer" content="no-referrer">
-  <meta name="description" content="SDPP Desktop: one program for Windows, macOS and Linux that signs and verifies files with a simple app window or from the command line.">
+  <meta name="description" content="SDPP Desktop: one program for Windows, macOS and Linux that signs and verifies files in a standalone app window or from the command line.">
   <title>Desktop app | Simple Domain Provenance Protocol</title>
   <link rel="icon" href="./favicon.ico" sizes="32x32">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
@@ -13,12 +13,12 @@
   <script type="module" crossorigin src="./assets/modulepreload-polyfill-P2Xu9kJm.js"></script>
   <script type="module" crossorigin src="./assets/clipboard-DHlP8goP.js"></script>
   <script type="module" crossorigin src="./assets/copy-CINBPtyP.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/style-DbTZWrId.css">
+  <link rel="stylesheet" crossorigin href="./assets/style-B-CgFrOb.css">
   <link rel="canonical" href="https://sdpp.net/desktop.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Simple Domain Provenance Protocol">
   <meta property="og:title" content="Desktop app | Simple Domain Provenance Protocol">
-  <meta property="og:description" content="SDPP Desktop: one program for Windows, macOS and Linux that signs and verifies files with a simple app window or from the command line.">
+  <meta property="og:description" content="SDPP Desktop: one program for Windows, macOS and Linux that signs and verifies files in a standalone app window or from the command line.">
   <meta property="og:url" content="https://sdpp.net/desktop.html">
   <meta property="og:image" content="https://sdpp.net/media/sdpp-social.png">
   <meta property="og:image:alt" content="SDPP logo: an ibex traced from a 6,000-year-old stamp seal">
@@ -37,7 +37,7 @@
         <a href="./downloads.html">Downloads</a>
         <a href="./faq.html">FAQ</a>
       </nav>
-      <a class="launch" href="./verify-file.html">Verify a file <span aria-hidden="true">&searr;</span></a>
+      <a class="launch" href="./verify-file.html">Verify a file</a>
     </div>
   </header>
   <main class="wrap" id="top" tabindex="-1">
@@ -45,7 +45,7 @@
       <div>
         <p class="kicker">Tools</p>
         <h1>SDPP Desktop</h1>
-        <p class="lede">One small program for Windows, macOS and Linux. Double-click it for a simple app, in its own window, that verifies and signs files, or run it from a terminal as the <code>sdpp</code> command. Nothing to install, and your files never leave your computer.</p>
+        <p class="lede">One small program for Windows, macOS and Linux. Double-click it for a standalone app in its own window that verifies and signs files, or run it from a terminal as the <code>sdpp</code> command. Nothing to install, and your files never leave your computer.</p>
       </div>
     </header>
     <div class="primer">
@@ -84,8 +84,8 @@
           <h2 id="first-run" tabindex="-1">First run</h2>
           <p>The app is not code-signed or notarized yet, so your system asks once before opening it.</p>
           <ul>
-            <li><strong>Windows:</strong> unzip, then double-click <code>sdpp.exe</code>. If SmartScreen says &ldquo;Windows protected your PC&rdquo;, choose <strong>More info</strong> &rarr; <strong>Run anyway</strong>. The app opens in its own window.</li>
-            <li><strong>macOS:</strong> unpack the archive and drag <code>SDPP Desktop.app</code> into Applications. Right-click it and choose <strong>Open</strong>, then <strong>Open</strong> again (on macOS 15 and later: <strong>System Settings</strong> &rarr; <strong>Privacy &amp; Security</strong> &rarr; <strong>Open Anyway</strong>). Or in Terminal: <code>xattr -dr com.apple.quarantine "/Applications/SDPP Desktop.app"</code>.</li>
+            <li><strong>Windows:</strong> unzip, then double-click <code>sdpp.exe</code>. If SmartScreen says "Windows protected your PC", choose <strong>More info</strong> &gt; <strong>Run anyway</strong>. The app opens in its own window.</li>
+            <li><strong>macOS:</strong> unpack the archive and drag <code>SDPP Desktop.app</code> into Applications. Right-click it and choose <strong>Open</strong>, then <strong>Open</strong> again (on macOS 15 and later: <strong>System Settings</strong> &gt; <strong>Privacy &amp; Security</strong> &gt; <strong>Open Anyway</strong>). Or in Terminal: <code>xattr -dr com.apple.quarantine "/Applications/SDPP Desktop.app"</code>.</li>
             <li><strong>Linux:</strong> unpack, then <code>chmod +x sdpp &amp;&amp; ./sdpp</code>. The app opens as a standalone window in Chrome, Chromium or Edge (or your default browser). Native file pickers use <code>zenity</code> or <code>kdialog</code> when installed.</li>
           </ul>
         </section>
@@ -94,13 +94,13 @@
           <h2 id="app" tabindex="-1">Using the app</h2>
           <p>The app opens in its own window, using the web view built into your system: Microsoft Edge WebView2 on Windows and WebKit on macOS. Nothing else to install, and no browser tab. Prefer your browser? Run <code>sdpp app --browser</code>. It has three screens:</p>
           <ul>
-            <li><strong>Verify:</strong> choose a file (and its <code>.sdpp</code> file if the signature is separate; one next to the file is found automatically). The result says clearly who published it, or that it was changed, unsigned, revoked or unconfirmed. <strong>Details</strong> shows the signature algorithm (ML-DSA-87 or ML-DSA-65), how the domain was checked, and whether a trusted timestamp proves the signature existed no later than a given time.</li>
+            <li><strong>Verify:</strong> choose a file (and its <code>.sdpp</code> file if the signature is separate; one next to the file is found automatically). The result identifies who published it, or flags it as changed, unsigned, revoked or unconfirmed. <strong>Details</strong> shows the signature algorithm (ML-DSA-87 or ML-DSA-65), how the domain was checked, and whether a trusted timestamp proves the signature existed no later than a given time.</li>
             <li><strong>Sign:</strong> choose a file or a whole folder and your key. For PDF, images, audio, video, Office documents, HTML, JavaScript, CSS and JSON the signature goes inside the file; other files get a <code>.sdpp</code> file. A trusted RFC&nbsp;3161 timestamp is added automatically; you can turn it off.</li>
             <li><strong>Keys:</strong> a 4-step setup wizard that creates your post-quantum key (ML-DSA-87, or ML-DSA-65 for smaller signatures), gives you copy-paste DNS values, checks your DNS live, generates and places your website files, and verifies your domain. You can also check any existing domain in one click.</li>
           </ul>
           <figure class="app-shot">
             <img src="./media/sdpp-desktop-verify.png" alt="SDPP Desktop verify screen showing dispatch.txt as Verified (DNS + HTTPS), published by sdpp.net with key pq1 and a trusted DigiCert timestamp" width="1180" height="1105" loading="lazy">
-            <figcaption>Verifying the site&rsquo;s signed sample in SDPP Desktop.</figcaption>
+            <figcaption>Verifying the site's signed sample in SDPP Desktop.</figcaption>
           </figure>
         </section>
 
@@ -119,7 +119,7 @@ sdpp help       # every command and option</code></pre>
 
         <section>
           <h2 id="privacy" tabindex="-1">Privacy &amp; security</h2>
-          <p>The app listens only on <code>127.0.0.1</code>, uses a new secret address each time it starts, and refuses requests from other websites. Signing happens entirely on your computer. The only network traffic is DNS lookups (and the publisher&rsquo;s HTTPS key file) when verifying, and the timestamp request after signing (to DigiCert, or Sectigo as a fallback), which sends only a hash of the signature and a random number. Turn timestamps off to sign with no network traffic at all. The app window shows that private page, and the app stops when you close the window or click <strong>Quit</strong>.</p>
+          <p>The app listens only on <code>127.0.0.1</code>, uses a new secret address each time it starts, and refuses requests from other websites. Signing happens entirely on your computer. The only network traffic is DNS lookups (and the publisher's HTTPS key file) when verifying, and the timestamp request after signing (to DigiCert, or Sectigo as a fallback), which sends only a hash of the signature and a random number. Turn timestamps off to sign with no network traffic at all. The app window shows that private page, and the app stops when you close the window or click <strong>Quit</strong>.</p>
         </section>
 
         <section>
@@ -133,13 +133,14 @@ go build -o sdpp .        # or ./build.sh / .\build.ps1 for all six platforms</c
     </div>
   </main>
   <footer class="wrap footer">
-    <p class="footer-note">SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-00), not an IETF standard. Reference code is BSD-3-Clause.</p>
+    <p class="footer-note">SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-00) without IETF standard status. Reference code is BSD-3-Clause.</p>
     <nav class="footer-nav" aria-label="Footer">
       <div class="footer-group">
         <span class="footer-heading">Learn</span>
         <a href="./">Home</a>
         <a href="./basics.html">How it works</a>
         <a href="./demo.html">Guided demo</a>
+        <a href="./requirements.html">Fundamental requirements</a>
         <a href="./principles.html">Principles</a>
         <a href="./history.html">History</a>
         <a href="./faq.html">FAQ</a>

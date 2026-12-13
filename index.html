@@ -10,7 +10,7 @@
   <link rel="icon" href="./favicon.ico" sizes="32x32">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <link rel="stylesheet" crossorigin href="./assets/style-DbTZWrId.css">
+  <link rel="stylesheet" crossorigin href="./assets/style-B-CgFrOb.css">
   <link rel="canonical" href="https://sdpp.net/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Simple Domain Provenance Protocol">
@@ -34,7 +34,7 @@
         <a href="./downloads.html">Downloads</a>
         <a href="./faq.html">FAQ</a>
       </nav>
-      <a class="launch" href="./verify-file.html">Verify a file <span aria-hidden="true">&searr;</span></a>
+      <a class="launch" href="./verify-file.html">Verify a file</a>
     </div>
   </header>
   <main class="wrap" id="top" tabindex="-1">
@@ -42,7 +42,7 @@
       <div>
         <p class="kicker">Simple Domain Provenance Protocol</p>
         <h1>Check which domain signed a file, and whether it changed.</h1>
-        <p class="lede">SDPP lets a website sign the files it publishes: reports, PDFs, Office documents, images, media, web files and data. Anyone who later gets a copy can check two things: <strong>which website&rsquo;s domain signed it</strong>, and <strong>whether even one character has changed</strong> since.</p>
+        <p class="lede">SDPP lets a website sign the files it publishes: reports, PDFs, Office documents, images, media, web files and data. Anyone who later gets a copy can check two things: <strong>which website's domain signed it</strong>, and <strong>whether even one character has changed</strong> since.</p>
         <div class="hero-actions">
           <a class="button primary" href="./verify-file.html">Verify a file</a>
           <a class="button" href="./demo.html">Try the guided demo</a>
@@ -62,7 +62,23 @@
             <p>Your browser does not support inline video. <a href="./media/sdpp-explainer.mp4" download>Download the explainer video (MP4)</a>.</p>
           </video>
         </div>
-        <p class="hint video-meta">Narrated with on-screen captions (12.8 MB MP4). <a href="./media/sdpp-explainer.mp4" download>Download video</a><span aria-hidden="true"> &middot; </span><a href="./media/sdpp-explainer.vtt" download>Captions (VTT)</a></p>
+        <p class="hint video-meta">Narrated with on-screen captions (12.6 MB MP4). <a href="./media/sdpp-explainer.mp4" download>Download video</a><span aria-hidden="true"> &middot; </span><a href="./media/sdpp-explainer.vtt" download>Captions (VTT)</a></p>
+      </div>
+    </section>
+
+    <section class="home-section" id="overarching-principle" aria-labelledby="principle-title">
+      <div>
+        <p class="kicker">Overarching principle</p>
+        <h2 id="principle-title">Origin and integrity, open to everyone</h2>
+        <p class="description">Read all <a href="./principles.html">eight SDPP principles</a>.</p>
+      </div>
+      <div>
+        <div class="home-copy principle-statement">
+          <p>The fundamental purpose of digital provenance is to allow any person, anywhere in the world, to independently establish who signed a piece of digital content, whether that content has changed, and, when sufficient evidence is available, when the signature existed.</p>
+          <p>This capability should be universally accessible, free to use, independent of proprietary platforms and capable of surviving the organizations and technologies that originally created the content.</p>
+          <p>Provenance establishes origin and integrity. The decision to trust the source, believe its claims or act on its contents remains with the recipient.</p>
+        </div>
+        <p class="home-tip">SDPP uses the <a href="./requirements.html">fundamental requirements for digital provenance</a> as its guiding principles.</p>
       </div>
     </section>
 
@@ -76,28 +92,28 @@
 
     <section class="home-section" aria-labelledby="how-title">
       <div><p class="kicker">How it works</p><h2 id="how-title">Three steps, no accounts</h2>
-        <p class="description">It works like a signature on a letter, except anyone can check it against a public directory that only that website controls.</p></div>
+        <p class="description">A website publishes a key in its domain settings, signs each file it distributes, and lets any recipient verify copies locally.</p></div>
       <ol class="steps">
         <li>
           <span class="step-number" aria-hidden="true">01</span>
-          <h3>The website signs the file</h3>
-          <p>Before publishing, the website runs the file through a signing tool. For 16 common formats &mdash; PDF, Office (DOCX, XLSX, PPTX), images (PNG, JPEG, WebP, GIF), video and audio (MP4, MOV, WebM, MP3), and web files (HTML, JavaScript, CSS, JSON) &mdash; the signature goes inside the file, so there is only one file to share (<a href="./developers.html#embedded">details</a>). Any other file gets a small companion signature file ending in <code>.sdpp</code>, and the original is not changed. Nothing is encrypted.</p>
+          <h3>The website lists its key publicly</h3>
+          <p>First, the website adds a short fingerprint of its public key to its domain's settings in DNS, the Internet's directory that already tells your browser where the site lives. If those settings aren't protected by DNSSEC, it also posts the same line on its own HTTPS website.</p>
         </li>
         <li>
           <span class="step-number" aria-hidden="true">02</span>
-          <h3>The website lists its key publicly</h3>
-          <p>The website adds a short fingerprint of its public key to its domain&rsquo;s settings in DNS, the Internet&rsquo;s directory that already tells your browser where the site lives. If those settings aren&rsquo;t cryptographically protected, it also posts the same line on its own secure website.</p>
+          <h3>The website signs the file</h3>
+          <p>Before publishing, the website signs the file with its private key. For 16 common formats (PDF, Office DOCX/XLSX/PPTX, PNG/JPEG/WebP/GIF images, MP4/MOV/WebM/MP3 media, and HTML/JavaScript/CSS/JSON web files), the signature goes inside the file so there is only one file to share (<a href="./developers.html#embedded">details</a>). Any other file gets a small companion signature file ending in <code>.sdpp</code>, leaving the original untouched. Nothing is encrypted.</p>
         </li>
         <li>
           <span class="step-number" aria-hidden="true">03</span>
           <h3>Anyone can check a copy</h3>
-          <p>A checker compares the file with its signature file, then looks up the key in the domain&rsquo;s public settings. If even one character changed, or the key doesn&rsquo;t belong to that domain, the check fails. The file is checked on your own device and never uploaded.</p>
+          <p>A checker compares the file with its signature, then looks up the key in the domain's public settings. If even one character changed, or the key doesn't belong to that domain, the check fails. Verification runs on your own device and never uploads the file.</p>
         </li>
       </ol>
     </section>
 
     <section class="home-section" aria-labelledby="meaning-title">
-      <div><p class="kicker">Reading a result</p><h2 id="meaning-title">What a check tells you, and what it doesn&rsquo;t</h2></div>
+      <div><p class="kicker">Reading a result</p><h2 id="meaning-title">What a check tells you, and what it doesn't</h2></div>
       <div>
         <div class="compare">
           <div class="compare-yes">
@@ -105,16 +121,16 @@
             <ul>
               <li>Which website signed the file, by its domain name, such as <code>sdpp.net</code>.</li>
               <li>That your copy is exactly what that website signed, down to the last character.</li>
-              <li>That the website&rsquo;s public settings currently list the key that made the signature.</li>
+              <li>That the website's public settings currently list the key that made the signature.</li>
             </ul>
           </div>
           <div class="compare-no">
-            <h3>It doesn&rsquo;t tell you</h3>
+            <h3>It doesn't tell you</h3>
             <ul>
               <li>Whether the content is true or accurate.</li>
               <li>Who originally wrote or created it.</li>
               <li>Whether the file is safe to open.</li>
-              <li>Exactly when it was signed. The date is the website&rsquo;s own claim. A receipt from an independent timestamp service, which the signing tools add by default, proves only that the signature existed by a certain time.</li>
+              <li>Exactly when it was signed. The date is the website's own claim. A receipt from an independent timestamp service, which the signing tools add by default, proves only that the signature existed by a certain time.</li>
             </ul>
           </div>
         </div>
@@ -123,14 +139,14 @@
     </section>
 
     <section class="home-section" aria-labelledby="simple-title">
-      <div><p class="kicker">Why it&rsquo;s simple</p><h2 id="simple-title">Built on what already works</h2></div>
+      <div><p class="kicker">Why it's simple</p><h2 id="simple-title">Built on what already works</h2></div>
       <div class="home-copy">
         <p>Email already uses this idea. A standard called <a href="https://www.rfc-editor.org/rfc/rfc6376">DKIM</a> lets a mail server prove which domain sent a message, using a key published in DNS. SDPP applies the same approach to files.</p>
         <ul>
           <li><strong>For readers:</strong> no account and no central authority. A web page or a small command-line tool can do the check.</li>
-          <li><strong>For websites:</strong> one DNS entry per key. A website whose DNS isn&rsquo;t protected by DNSSEC also posts one small text file.</li>
+          <li><strong>For websites:</strong> one DNS entry per key. A website whose DNS isn't protected by DNSSEC also posts one small text file.</li>
           <li><strong>Built to last:</strong> signatures use ML-DSA, the post-quantum algorithm standardized by NIST in 2024, designed to resist forgery even by future quantum computers.</li>
-          <li><strong>For everyone:</strong> an open protocol, written up as an individual Internet-Draft (not an IETF standard), with open reference code.</li>
+          <li><strong>For everyone:</strong> an open protocol written as an individual Internet-Draft (it is a proposal and has not been adopted as an IETF standard), with open reference code.</li>
         </ul>
       </div>
     </section>
@@ -149,7 +165,8 @@
     <section class="home-section" aria-labelledby="more-title">
       <div><p class="kicker">Learn more</p><h2 id="more-title">Where to go next</h2></div>
       <ul class="cards">
-        <li><a href="./basics.html"><strong>How SDPP works</strong><span>Follow one file from publisher to reader, plus Principles, History and FAQ.</span></a></li>
+        <li><a href="./basics.html"><strong>How SDPP works</strong><span>Walk through a signed company press release step by step, plus Principles, History and FAQ.</span></a></li>
+        <li><a href="./requirements.html"><strong>Fundamental requirements</strong><span>The 21 requirements for digital provenance that SDPP uses as its guiding principles.</span></a></li>
         <li><a href="./setup.html"><strong>Set up your domain</strong><span>Step-by-step wizard: create your key, update DNS, check it live, and add your website files.</span></a></li>
         <li><a href="./integrations.html"><strong>Platform integrations</strong><span>Plug-and-play plugins for WordPress, Cloudflare Workers, Drupal 10/11, and OJS.</span></a></li>
         <li><a href="./publishers.html"><strong>Publish signed files</strong><span>Sign with the Desktop app, CLI, browser signer, or GitHub Actions.</span></a></li>
@@ -160,13 +177,14 @@
     </section>
   </main>
   <footer class="wrap footer">
-    <p class="footer-note">SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-00), not an IETF standard. Reference code is BSD-3-Clause.</p>
+    <p class="footer-note">SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-00) without IETF standard status. Reference code is BSD-3-Clause.</p>
     <nav class="footer-nav" aria-label="Footer">
       <div class="footer-group">
         <span class="footer-heading">Learn</span>
         <a href="./">Home</a>
         <a href="./basics.html">How it works</a>
         <a href="./demo.html">Guided demo</a>
+        <a href="./requirements.html">Fundamental requirements</a>
         <a href="./principles.html">Principles</a>
         <a href="./history.html">History</a>
         <a href="./faq.html">FAQ</a>
