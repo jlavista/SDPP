@@ -10,14 +10,16 @@
   <link rel="icon" href="./favicon.ico" sizes="32x32">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <script type="module" crossorigin src="./assets/sign-C-5gt9Sr.js"></script>
+  <script type="module" crossorigin src="./assets/sign-PMsvcV6T.js"></script>
   <link rel="modulepreload" crossorigin href="./assets/modulepreload-polyfill-P2Xu9kJm.js">
-  <link rel="modulepreload" crossorigin href="./assets/dom-uhz9VdDM.js">
+  <link rel="modulepreload" crossorigin href="./assets/dom-kOBOQtjD.js">
   <link rel="modulepreload" crossorigin href="./assets/clipboard-DHlP8goP.js">
-  <link rel="modulepreload" crossorigin href="./assets/embed-BxVFHy3H.js">
-  <link rel="modulepreload" crossorigin href="./assets/keyfile-CKLnvoxc.js">
-  <link rel="modulepreload" crossorigin href="./assets/sign-core-DMPqrfJS.js">
-  <link rel="stylesheet" crossorigin href="./assets/style-B-CgFrOb.css">
+  <link rel="modulepreload" crossorigin href="./assets/embed-DWhEs2iE.js">
+  <link rel="modulepreload" crossorigin href="./assets/keyfile-vza8M3Vf.js">
+  <link rel="modulepreload" crossorigin href="./assets/sign-core-BbQgcRXm.js">
+  <link rel="modulepreload" crossorigin href="./assets/history-ui-jJaWUYHH.js">
+  <link rel="modulepreload" crossorigin href="./assets/sign-history-B5tXMXvs.js">
+  <link rel="stylesheet" crossorigin href="./assets/style-D-JQCzqp.css">
   <link rel="canonical" href="https://sdpp.net/sign.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Simple Domain Provenance Protocol">
@@ -114,6 +116,12 @@
               <label for="existing-sidecar" class="field-gap">Optional existing .sdpp sidecar <span>(append a co-signature)</span></label>
               <input id="existing-sidecar" type="file" accept=".sdpp">
             </div>
+            <details class="tsa-details field-gap" id="sign-advanced">
+              <summary>Options</summary>
+              <label for="sign-history-file" class="field-gap">Key history (entries.txt) <span>(optional)</span></label>
+              <input id="sign-history-file" type="file" accept=".txt,text/plain" aria-describedby="sign-history-hint">
+              <p class="hint" id="sign-history-hint">If you keep a <a href="./key-history.html">key history</a>, choose your copy of <code>entries.txt</code>. It is checked like <code>sdpp sign --history</code>, and the signature then points to its newest entry (<code>kh=</code>). The file stays in your browser.</p>
+            </details>
             <p class="hint">Browsers cannot request RFC 3161 timestamps: the DigiCert and Sectigo timestamp servers send no CORS headers. To add trusted time, run <code>sdpp timestamp &lt;signed file or .sdpp&gt; --in-place</code> with the <a href="./cli.html">sdpp command-line tool</a>.</p>
             <div class="actions"><button id="sign-btn" class="primary" type="submit" disabled>Sign file</button></div>
           </fieldset>
@@ -202,6 +210,7 @@
         <a href="./sign.html">Key &amp; DNS setup</a>
         <a href="./check-domain.html">Check domain</a>
         <a href="./rotate.html">Key rotation</a>
+        <a href="./key-history.html">Key history</a>
         <a href="./cli.html">Command-line tool</a>
         <a href="./desktop.html">Desktop app</a>
         <a href="./users.html">Reader guide</a>

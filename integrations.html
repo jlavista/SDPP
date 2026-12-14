@@ -10,13 +10,13 @@
   <link rel="icon" href="./favicon.ico" sizes="32x32">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <script type="module" crossorigin src="./assets/integrations-nFX_Q7t0.js"></script>
+  <script type="module" crossorigin src="./assets/integrations-C0hIv3T1.js"></script>
   <link rel="modulepreload" crossorigin href="./assets/modulepreload-polyfill-P2Xu9kJm.js">
-  <link rel="modulepreload" crossorigin href="./assets/dom-uhz9VdDM.js">
-  <link rel="modulepreload" crossorigin href="./assets/domain-helpers-DTpldSV8.js">
+  <link rel="modulepreload" crossorigin href="./assets/dom-kOBOQtjD.js">
+  <link rel="modulepreload" crossorigin href="./assets/domain-helpers-Dp2TPgnc.js">
   <link rel="modulepreload" crossorigin href="./assets/clipboard-DHlP8goP.js">
-  <link rel="modulepreload" crossorigin href="./assets/keyfile-CKLnvoxc.js">
-  <link rel="stylesheet" crossorigin href="./assets/style-B-CgFrOb.css">
+  <link rel="modulepreload" crossorigin href="./assets/keyfile-vza8M3Vf.js">
+  <link rel="stylesheet" crossorigin href="./assets/style-D-JQCzqp.css">
   <link rel="canonical" href="https://sdpp.net/integrations.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Simple Domain Provenance Protocol">
@@ -68,6 +68,7 @@
           <li><a href="#cf-builder">Interactive Worker builder</a></li>
           <li><a href="#drupal">Drupal 10/11 module</a></li>
           <li><a href="#ojs">OJS 3.3/3.4 plugin</a></li>
+          <li><a href="#key-history">Key history (optional)</a></li>
           <li><a href="#security">Security model &amp; checksums</a></li>
         </ol>
       </nav>
@@ -90,11 +91,11 @@
 
         <section>
           <h2 id="cloudflare" tabindex="-1">2. Cloudflare Worker + 1-Command Setup</h2>
-          <p>If your domain is proxied through Cloudflare (free plan included), a 4 KB Cloudflare Worker can serve <code>/.well-known/sdpp/</code> from the edge in front of <strong>any</strong> website or hosted CMS, including platforms that do not allow custom <code>/.well-known/</code> files such as Squarespace, Wix, Webflow, Ghost(Pro), Shopify, SharePoint, or S3. Every other request passes straight through to your origin untouched.</p>
+          <p>If your domain is proxied through Cloudflare (free plan included), a 5 KB Cloudflare Worker can serve <code>/.well-known/sdpp/</code> from the edge in front of <strong>any</strong> website or hosted CMS, including platforms that do not allow custom <code>/.well-known/</code> files such as Squarespace, Wix, Webflow, Ghost(Pro), Shopify, SharePoint, or S3. Every other request passes straight through to your origin untouched.</p>
           <p class="hint"><strong>Prerequisite:</strong> Cloudflare Worker Routes execute only on <strong>proxied (orange-cloud)</strong> hostnames. If your host requires DNS-only (grey-cloud) records, host <code>/.well-known/sdpp/</code> directly on your origin using the <a href="./setup.html">Setup Wizard</a> instead.</p>
           <div class="actions">
             <a class="button primary" href="./downloads/sdpp-cloudflare-0.2.0.zip" download>Download Cloudflare Kit (.zip)</a>
-            <a class="button" href="./downloads/sdpp-cloudflare-worker.js" download>Download worker.js only (4 KB)</a>
+            <a class="button" href="./downloads/sdpp-cloudflare-worker.js" download>Download worker.js only (5 KB)</a>
             <a class="button" href="https://github.com/jlavista/SDPP/tree/main/integrations/cloudflare">View source on GitHub</a>
           </div>
           <p class="field-gap"><strong>Two ways to deploy:</strong></p>
@@ -247,6 +248,22 @@
         </section>
 
         <section>
+          <h2 id="key-history" tabindex="-1">Key history (optional)</h2>
+          <p>A <a href="./key-history.html">key history</a> is an optional, append-only record of your domain's key changes. Each entry is signed with ML-DSA and chained to the previous one, and its hash is recorded in the Sigsum transparency log. It never changes a verification result. You make it offline with the <a href="./cli.html#history-add"><code>sdpp</code> command-line tool</a>, not in your CMS, and publish its files unchanged at <code>/.well-known/sdpp/history/</code> on your domain:</p>
+          <ul>
+            <li><code>entries.txt</code>, the history itself;</li>
+            <li><code>0.proof</code>, <code>1.proof</code> and so on, the transparency-log proof of each entry;</li>
+            <li><code>submitter.pub</code>, the public key that submits entries to the log.</li>
+          </ul>
+          <p>Serve them as <code>text/plain</code> with <code>Access-Control-Allow-Origin: *</code>, so that browser checkers can read them, and keep the LF line endings of <code>entries.txt</code> byte for byte: upload in binary mode, and if you deploy with Git, mark the folder <code>-text</code> in <code>.gitattributes</code>. No integration stores or creates these files:</p>
+          <ul>
+            <li><strong>WordPress, Drupal and OJS</strong> answer only <code>&lt;selector&gt;.txt</code> and <code>&lt;selector&gt;.pub</code> requests, so your web server serves the history files from the document root like any other static file. Each README gives the Apache and nginx settings for the content type and the CORS header: <a href="https://github.com/jlavista/SDPP/tree/main/integrations/wordpress#key-history-optional">WordPress</a>, <a href="https://github.com/jlavista/SDPP/tree/main/integrations/drupal#key-history-optional">Drupal</a>, <a href="https://github.com/jlavista/SDPP/tree/main/integrations/ojs#key-history-optional">OJS</a>. On OJS, one history covers the whole domain, shared by all its journals.</li>
+            <li><strong>The Cloudflare Worker</strong> passes exactly the history paths (<code>entries.txt</code>, <code>&lt;n&gt;.proof</code> for entries 0 to 2047, and <code>submitter.pub</code>) through to your origin and adds the CORS header; any other path under <code>/.well-known/sdpp/</code> still gets a 404. Keep the files on your origin. Workers made with the builder above include this pass-through. See the <a href="https://github.com/jlavista/SDPP/tree/main/integrations/cloudflare#key-history-optional">Worker README</a>.</li>
+          </ul>
+          <p>The <a href="./publishers.html#key-history">publisher guide</a> explains how to start a history with an offline root key, log its entries and monitor it.</p>
+        </section>
+
+        <section>
           <h2 id="security" tabindex="-1">Security model &amp; checksums</h2>
           <ul>
             <li><strong>Zero private keys in CMS databases:</strong> Browser setup wizards generate encrypted PKCS#8 ML-DSA keys locally via WebCrypto and download the <code>.pem</code> file straight to your computer. Only the public <code>.txt</code> fingerprint and <code>.pub</code> public key are stored by the CMS or Cloudflare Worker.</li>
@@ -281,6 +298,7 @@
         <a href="./sign.html">Key &amp; DNS setup</a>
         <a href="./check-domain.html">Check domain</a>
         <a href="./rotate.html">Key rotation</a>
+        <a href="./key-history.html">Key history</a>
         <a href="./cli.html">Command-line tool</a>
         <a href="./desktop.html">Desktop app</a>
         <a href="./users.html">Reader guide</a>

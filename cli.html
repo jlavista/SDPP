@@ -13,7 +13,7 @@
   <script type="module" crossorigin src="./assets/modulepreload-polyfill-P2Xu9kJm.js"></script>
   <script type="module" crossorigin src="./assets/clipboard-DHlP8goP.js"></script>
   <script type="module" crossorigin src="./assets/copy-CINBPtyP.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/style-B-CgFrOb.css">
+  <link rel="stylesheet" crossorigin href="./assets/style-D-JQCzqp.css">
   <link rel="canonical" href="https://sdpp.net/cli.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Simple Domain Provenance Protocol">
@@ -61,6 +61,9 @@
           <li><a href="#verify"><code>sdpp verify</code></a></li>
           <li><a href="#check-domain"><code>sdpp check-domain</code></a></li>
           <li><a href="#strip"><code>sdpp inspect</code> &amp; <code>strip</code></a></li>
+          <li><a href="#history-add"><code>sdpp history-add</code>, <code>history-retire</code> &amp; <code>history-revoke</code></a></li>
+          <li><a href="#history-verify"><code>sdpp history-verify</code></a></li>
+          <li><a href="#history-log"><code>sdpp history-log</code></a></li>
           <li><a href="#exit-codes">Exit codes &amp; output</a></li>
         </ol>
       </nav>
@@ -97,7 +100,7 @@ sdpp --help</code></pre>
         <section>
           <h2 id="keygen" tabindex="-1"><code>sdpp keygen</code>: create a signing key</h2>
           <pre><code>sdpp keygen --domain DOMAIN --selector SELECTOR [--alg mldsa87|mldsa65] [--out-dir DIR] [--key FILE]
-            [--passphrase-env NAME] [--insecure-plaintext] [--json]</code></pre>
+            [--passphrase-env NAME] [--insecure-plaintext] [--root] [--json]</code></pre>
           <dl>
             <dt><code>--domain</code></dt><dd>The domain readers will see as the signer, for example <code>example.org</code>.</dd>
             <dt><code>--selector</code></dt><dd>A short name for this key (letters, digits, hyphens), for example <code>press1</code>. Use a new selector for each new key.</dd>
@@ -106,18 +109,27 @@ sdpp --help</code></pre>
             <dt><code>--key</code></dt><dd>Where to write the private key (default: <code>SELECTOR.pem</code> in that folder).</dd>
             <dt><code>--passphrase-env</code></dt><dd>Read the passphrase from this environment variable instead of asking twice.</dd>
             <dt><code>--insecure-plaintext</code></dt><dd>Write the private key unencrypted. Only for tests and throwaway keys.</dd>
+            <dt><code>--root</code></dt><dd>Create an offline root key for the domain's <a href="#history-add">key history</a> instead of a signing key. It writes only <code>SELECTOR.pem</code>: a root key endorses the domain's key changes, never signs files and has no key record to publish.</dd>
           </dl>
           <p>The private key <code>SELECTOR.pem</code> is a PKCS#8 file encrypted with your passphrase (AES-256, PBKDF2 with 600,000 iterations). Keep it private and off your web server. <code>SELECTOR.txt</code> holds the one-line key record to publish, such as <code>v=SDPP1; a=mldsa87; ph=&hellip;</code>, a SHA-512 fingerprint of the public key that fits in a single DNS string. <code>SELECTOR.pub</code> is the public key itself, which you may also serve at <code>/.well-known/sdpp/SELECTOR.pub</code>. Existing files are never overwritten.</p>
+          <p>With <code>--root</code>, <code>sdpp keygen --domain example.org --selector root --root</code> prints:</p>
+          <pre><code>Created an ML-DSA-87 root key (post-quantum signature) for the key history of example.org, selector root:
+  root.pem  private key (encrypted): keep it offline and backed up, never publish it
+
+A root key endorses the domain's key changes. It never signs files and has no key record to publish.
+Start the key history with it:
+  sdpp history-add --history entries.txt --domain example.org --selector root --key root.pem --root</code></pre>
         </section>
 
         <section>
           <h2 id="sign" tabindex="-1"><code>sdpp sign</code>: sign one file</h2>
           <pre><code>sdpp sign FILE --domain DOMAIN --selector SELECTOR --key KEY.pem [--embed] [--out PATH] [--source URL]
-          [--passphrase-env NAME] [--no-timestamp] [--tsa URL] [--tsa-ca PATH] [--json]</code></pre>
+          [--history FILE] [--passphrase-env NAME] [--no-timestamp] [--tsa URL] [--tsa-ca PATH] [--json]</code></pre>
           <dl>
             <dt><code>--embed</code></dt><dd>Put the signature inside the file and write <code>NAME-signed.EXT</code>. Works for PDF, DOCX, XLSX, PPTX, PNG, JPEG, WebP, GIF, MP4, MOV, WebM, MP3, HTML, JS, CSS and JSON. Other files, and Office files whose signatures would not fit, get a <code>.sdpp</code> file instead, and <code>sdpp</code> says so.</dd>
             <dt>(without <code>--embed</code>)</dt><dd>Leaves the file untouched and writes <code>FILE.sdpp</code> next to it. Publish both files together. Works for any file type. If <code>FILE.sdpp</code> already exists, your signature is added to it; if its signatures are for different file contents, they are replaced and <code>sdpp</code> warns you.</dd>
             <dt><code>--source</code></dt><dd>Optional. The HTTP(S) address where you publish the file; stored in the signature.</dd>
+            <dt><code>--history</code></dt><dd>Optional. Your domain's <a href="#history-add">key history</a> (<code>entries.txt</code>). <code>sdpp</code> stops if it is not a valid history for DOMAIN or if SELECTOR is a root key in it. Otherwise it adds <code>kh=</code> to the signature: an unsigned pointer to the newest entry, which verifiers that check the history can show. It still signs, with a warning, if SELECTOR is not in the history, has a different key there, is revoked in it, or is past its retirement cutoff.</dd>
             <dt><code>--out</code></dt><dd>Optional. Write the signed copy (with <code>--embed</code>) or the signature file here instead of the default name. Never overwrites an existing file.</dd>
             <dt><code>--passphrase-env</code></dt><dd>Read the key passphrase from this environment variable instead of prompting (for scripts and CI).</dd>
             <dt><code>--no-timestamp</code></dt><dd>Do not contact a timestamp authority; nothing leaves your computer.</dd>
@@ -128,13 +140,22 @@ sdpp --help</code></pre>
           <pre><code>sdpp sign press-release.pdf --embed --domain example.org --selector press1 --key press1.pem
 sdpp sign dataset.csv --domain example.org --selector press1 --key press1.pem --source https://example.org/dataset.csv</code></pre>
           <p>If the file already carries another SDPP signature, your signature is added alongside it (co-signing).</p>
+          <p>With <code>--history</code>, the output names the entry that <code>kh=</code> points to. Here, without a timestamp:</p>
+          <pre><code>sdpp sign report.txt --domain example.org --selector key2 --key key2.pem --history entries.txt --no-timestamp</code></pre>
+          <p>prints:</p>
+          <pre><code>report.txt.sdpp
+  Signature    detached (.sdpp)
+  Algorithm    ML-DSA-87 (post-quantum signature)
+  Signed by    example.org (selector "key2")
+  Key history  points to entry #4 of entries.txt (kh)
+  Timestamp    none (--no-timestamp)</code></pre>
         </section>
 
         <section>
           <h2 id="sign-folder" tabindex="-1"><code>sdpp sign-folder</code>: sign everything in a folder</h2>
-          <pre><code>sdpp sign-folder FOLDER --domain DOMAIN --selector SELECTOR --key KEY.pem [--embed] [--passphrase-env NAME]
-                 [--no-timestamp] [--tsa URL] [--tsa-ca PATH] [--json]</code></pre>
-          <p>Signs every file under <code>FOLDER</code> (including subfolders) that does not yet carry a current signature from this domain and selector, timestamps each new signature, and prints each file it wrote. With <code>--embed</code>, supported files are signed in place and other files get a <code>.sdpp</code> file. It skips hidden paths and <code>.sdpp</code> files, re-signs files whose bytes changed, and keeps other domains' signatures. Timestamps are requested one at a time, at least 15 seconds apart when Sectigo is used; a failed timestamp is only a warning. Standard output lists only the written paths, one per line (progress and warnings go to standard error); <code>--json</code> prints <code>{"folder", "files": [{"path", "timestamp"}], "warnings"}</code> instead. This is what the <a href="./publishers.html#github-actions">GitHub Action</a> runs.</p>
+          <pre><code>sdpp sign-folder FOLDER --domain DOMAIN --selector SELECTOR --key KEY.pem [--embed] [--history FILE]
+                 [--passphrase-env NAME] [--no-timestamp] [--tsa URL] [--tsa-ca PATH] [--json]</code></pre>
+          <p>Signs every file under <code>FOLDER</code> (including subfolders) that does not yet carry a current signature from this domain and selector, timestamps each new signature, and prints each file it wrote. With <code>--embed</code>, supported files are signed in place and other files get a <code>.sdpp</code> file. It skips hidden paths and <code>.sdpp</code> files, re-signs files whose bytes changed, and keeps other domains' signatures. Timestamps are requested one at a time, at least 15 seconds apart when Sectigo is used; a failed timestamp is only a warning. Standard output lists only the written paths, one per line (progress and warnings go to standard error); <code>--json</code> prints <code>{"folder", "files": [{"path", "timestamp"}], "warnings"}</code> instead. With <code>--history FILE</code>, it checks your key history once, as <code>sign</code> does, and gives every new signature the same <code>kh=</code> pointer. This is what the <a href="./publishers.html#github-actions">GitHub Action</a> runs.</p>
           <pre><code>SDPP_PASS='...' sdpp sign-folder documents --embed --domain example.org --selector press1 --key press1.pem --passphrase-env SDPP_PASS</code></pre>
         </section>
 
@@ -152,25 +173,41 @@ sdpp timestamp-attach report-signed.pdf --request stamp.tsq --response stamp.tsr
         <section>
           <h2 id="verify" tabindex="-1"><code>sdpp verify</code>: check a file</h2>
           <pre><code>sdpp verify FILE [--sidecar FILE.sdpp] [--resolver cloudflare|google|quad9] [--tsa-ca PATH] [--no-tsa]
-            [--algorithms mldsa87,mldsa65] [--json]</code></pre>
+            [--algorithms mldsa87,mldsa65] [--history] [--json]</code></pre>
           <dl>
             <dt><code>--sidecar</code></dt><dd>The detached signature. Defaults to <code>FILE.sdpp</code> if it exists; otherwise the embedded signature is used.</dd>
             <dt><code>--resolver</code></dt><dd>The DNS-over-HTTPS resolver used to look up the domain's key (default <code>cloudflare</code>).</dd>
             <dt><code>--tsa-ca</code></dt><dd>Trust the timestamp roots in this PEM file instead of the <a href="./downloads/public-tsa-roots.pem" download>built-in public roots</a>.</dd>
             <dt><code>--no-tsa</code></dt><dd>Skip timestamp checks; time evidence is reported as <code>not checked</code>.</dd>
             <dt><code>--algorithms</code></dt><dd>The signature algorithms you accept (default: both). Others are reported as <strong>Unable to verify</strong>.</dd>
+            <dt><code>--history</code></dt><dd>Also fetch each signing domain's <a href="#history-add">key history</a> and show when the key was added and which key endorsed it. Off by default, because it contacts the publisher, even for a DNSSEC-signed domain. Informational: it never changes a result or the exit code.</dd>
             <dt><code>--json</code></dt><dd>Print the result as JSON (see <a href="#exit-codes">below</a>).</dd>
           </dl>
           <p>The standalone program also accepts the older spelling <code>--tsa-roots public|none|PATH</code> (<code>none</code> is <code>--no-tsa</code>; a path is <code>--tsa-ca PATH</code>).</p>
           <pre><code>sdpp verify dispatch.txt --sidecar dispatch.txt.sdpp
 sdpp verify report-signed.pdf --json</code></pre>
           <p>The result is one of <strong>Verified (DNSSEC)</strong>, <strong>Verified (DNS + HTTPS)</strong>, <strong>Invalid</strong>, <strong>Revoked</strong>, <strong>Unable to verify</strong> or <strong>Unsigned</strong> for each signature. Each result also names the signature algorithm (for example ML-DSA-87) and the time evidence: the trusted time and its authority, any renewal, and the date to renew before. See <a href="./verify-file.html#guide">what each result means</a>.</p>
+          <p>With <code>--history</code>, each signature gets a <strong>Key history</strong> row, and a warning row when its <code>kh=</code> pointer calls for one, for example <code>WARNING: key1 was revoked at or before entry #4</code>. For a file signed with <code>--history</code> as shown above, <code>sdpp verify report.txt --history</code> prints:</p>
+          <pre><code>report.txt: signatures in report.txt.sdpp
+
+  Result       Verified (DNSSEC)
+  Signed by    example.org (selector "key2")
+  Algorithm    ML-DSA-87 (post-quantum signature)
+  Authorized   DNSSEC-signed key record at key2._sdpp.example.org
+  Signed at    2026-12-14 07:42:11 UTC (stated by the signer)
+  Timestamp    none (the signing time is only the signer's claim)
+  Key history  key2 added 2026-09-01, endorsed by root; 5 entries
+               The record claims to have been signed when the history had 5 entries
+
+Key history is informational: it never changes the results above.</code></pre>
+          <p>If the domain serves no history, the row reads <code>unavailable</code>, with the reason. With <code>--json</code>, each record gets a <code>history</code> object (<code>summary</code> and <code>findings</code>), and a last key, <code>histories</code>, gives the status of each domain's history.</p>
         </section>
 
         <section>
           <h2 id="check-domain" tabindex="-1"><code>sdpp check-domain</code>: test your key setup</h2>
           <pre><code>sdpp check-domain DOMAIN SELECTOR [--resolver cloudflare|google|quad9] [--json]</code></pre>
           <p>Looks up the key record at <code>SELECTOR._sdpp.DOMAIN</code> (exactly one <code>v=SDPP1</code> line with a registered algorithm) and its DNSSEC state. When the domain has no DNSSEC, it also fetches <code>https://DOMAIN/.well-known/sdpp/SELECTOR.txt</code> and checks that it is the same line byte for byte, served with HTTP 200 as <code>text/plain</code>, at most 256 bytes, with <code>Access-Control-Allow-Origin: *</code> so browser verifiers can read it, after at most one redirect to the same path on the <code>www</code> or bare host. For an active key it also checks the optional <code>SELECTOR.pub</code>: a missing file is only a warning, but a file whose SHA-512 does not match the record's <code>ph=</code> makes the domain not ready. It prints <strong>Ready (DNSSEC)</strong>, <strong>Ready (DNS + HTTPS)</strong>, <strong>Revoked</strong> or <strong>Not ready</strong> with the reason, like the <a href="./check-domain.html">domain checker</a> page.</p>
+          <p>The standalone program also fetches the domain's <a href="#history-add">key history</a>, if it serves one, and shows what the history records for SELECTOR and whether it matches the key record. This part is informational: it never changes the verdict or the exit code. With <code>--json</code>, it is the last key, <code>history</code>.</p>
         </section>
 
         <section>
@@ -181,10 +218,104 @@ sdpp strip FILE-signed.EXT --out ORIGINAL.EXT</code></pre>
         </section>
 
         <section>
+          <h2 id="history-add" tabindex="-1"><code>sdpp history-add</code>, <code>history-retire</code> &amp; <code>history-revoke</code>: record a key change</h2>
+          <p>A <a href="./key-history.html">key history</a> is an optional, append-only file, <code>entries.txt</code>, that your domain serves at <code>https://DOMAIN/.well-known/sdpp/history/entries.txt</code>, with one line per key change. Each line is signed with ML-DSA by the key it adds and by an endorsing key, normally your offline root key, and chained to the previous line by SHA-512; the SHA-256 of each line goes to the Sigsum transparency log. Monitors can then detect unexpected key changes, and verifiers can show when a key was added and which key endorsed it. It never changes a verification result: DNS stays authoritative. Each of these commands appends one entry and prints what to do next. They never contact a log, publish anything or change DNS. The <a href="./publishers.html#key-history">publisher guide</a> covers the whole procedure, and the <a href="./rotate.html#key-history">rotation guide</a> the order of the steps.</p>
+          <pre><code>sdpp history-add --history FILE --domain DOMAIN --selector NAME --key KEY [--root] [--not-after UNIX]
+                 [--endorser NAME --endorser-key KEY | --unendorsed] [--time UNIX]
+                 [--passphrase-env NAME] [--endorser-passphrase-env NAME] [--json]
+sdpp history-retire --history FILE --domain DOMAIN --selector NAME --not-after UNIX
+                    [--endorser NAME --endorser-key KEY | --unendorsed] [--time UNIX]
+                    [--endorser-passphrase-env NAME] [--json]
+sdpp history-revoke --history FILE --domain DOMAIN --selector NAME
+                    [--endorser NAME --endorser-key KEY | --unendorsed] [--time UNIX]
+                    [--endorser-passphrase-env NAME] [--json]</code></pre>
+          <dl>
+            <dt><code>--history</code></dt><dd>The key history file, <code>entries.txt</code>. <code>history-add</code> creates it if it is missing. An existing file must be a valid history for DOMAIN; earlier lines are never changed.</dd>
+            <dt><code>--selector</code></dt><dd>The key that the change applies to. A selector is never reused.</dd>
+            <dt><code>--key</code></dt><dd><code>history-add</code> only: the private key of the added key, which signs the entry to prove that you hold it.</dd>
+            <dt><code>--root</code></dt><dd><code>history-add</code> only: the added key is a root key, made with <a href="#keygen"><code>sdpp keygen --root</code></a>. Start the history with one.</dd>
+            <dt><code>--not-after</code></dt><dd>The retirement cutoff in Unix seconds, equal to the <code>na=</code> value of the key record. Required by <code>history-retire</code>; optional for <code>history-add</code>.</dd>
+            <dt><code>--endorser</code>, <code>--endorser-key</code></dt><dd>The selector and private key file of the key that approves the change: your root key while one is active. A key may also endorse its own retirement or revocation. The first entry has no endorser; every later entry needs one, or <code>--unendorsed</code>.</dd>
+            <dt><code>--unendorsed</code></dt><dd>Record the change without endorsement, only when every key able to endorse is lost or the domain changed hands. Verifiers and monitors flag it.</dd>
+            <dt><code>--time</code></dt><dd>The time of the change, in Unix seconds (default: now).</dd>
+            <dt><code>--passphrase-env</code>, <code>--endorser-passphrase-env</code></dt><dd>Read the passphrases of <code>--key</code> and <code>--endorser-key</code> from these environment variables instead of asking.</dd>
+          </dl>
+          <p>Start with a root key, then add each signing key, endorsed by it:</p>
+          <pre><code>sdpp keygen --domain example.org --selector root --root
+sdpp history-add --history entries.txt --domain example.org --selector root --key root.pem --root
+sdpp keygen --domain example.org --selector key1
+sdpp history-add --history entries.txt --domain example.org --selector key1 --key key1.pem --endorser root --endorser-key root.pem</code></pre>
+          <p>The last command prints:</p>
+          <pre><code>entries.txt
+  Entry        #1  2026-01-12 15:10:00 UTC  add key1, endorsed by root
+  Entries      2
+
+Next:
+1. Publish entries.txt, unchanged, at https://example.org/.well-known/sdpp/history/entries.txt
+2. Log the new entry in the Sigsum transparency log: sdpp history-log entries.txt --out log-messages
+3. Then publish the key record of key1 (and its HTTPS copy, if the zone is not DNSSEC-signed):
+     key1._sdpp.example.org TXT "v=SDPP1; a=mldsa87; ph=LWnWYZiIjslqlEhXGExJ2EnB7gKrkgp5PdYmtUhuRoUeN5PyrtmQjCnYG4cyIr7QthUyMJ0IldQoJjXOt9rZzA=="</code></pre>
+          <p>Retiring and revoking work the same way:</p>
+          <pre><code>sdpp history-retire --history entries.txt --domain example.org --selector key1 --not-after 1790812800 --endorser root --endorser-key root.pem
+sdpp history-revoke --history entries.txt --domain example.org --selector key1 --endorser root --endorser-key root.pem</code></pre>
+          <p><code>history-retire</code> prints the key record to publish with the same cutoff, ending in <code>; na=1790812800</code>. Revoke a key record first, because revocation is urgent and only DNS makes it effective; <code>history-revoke</code> then records the revocation, and its first step reminds you of the revocation record if you have not published it yet. With <code>--json</code>, each command prints the new entry and the key record that the change calls for.</p>
+        </section>
+
+        <section>
+          <h2 id="history-verify" tabindex="-1"><code>sdpp history-verify</code>: check a key history</h2>
+          <pre><code>sdpp history-verify [FILE] --domain DOMAIN [--dns] [--selector NAME]... [--resolver cloudflare|google|quad9]
+                    [--pinned FILE] [--json]</code></pre>
+          <dl>
+            <dt><code>FILE</code></dt><dd>The history to check. Without it, <code>sdpp</code> fetches the one that DOMAIN serves.</dd>
+            <dt><code>--dns</code></dt><dd>Also compare the history with the live key record of each of its selectors, as a monitor does. A key record that the history lacks, or whose key or cutoff differs from it, is a warning.</dd>
+            <dt><code>--selector</code></dt><dd>With <code>--dns</code>, also compare this selector, for example one seen in signed files. Repeat it for several.</dd>
+            <dt><code>--resolver</code></dt><dd>The DNS-over-HTTPS resolver for <code>--dns</code> (default <code>cloudflare</code>).</dd>
+            <dt><code>--pinned</code></dt><dd>A copy of the history saved earlier. If the history no longer extends it, an entry was rewritten or removed, which is a warning.</dd>
+          </dl>
+          <p>It applies every chain rule (format, proofs of possession, SHA-512 links, times and endorsements), lists the entries and keys, and reports unendorsed changes. For the <a href="https://github.com/jlavista/SDPP/tree/main/examples/key-history">example history</a>, <code>sdpp history-verify entries.txt --domain example.org</code> prints:</p>
+          <pre><code>entries.txt: key history of example.org
+  Result       Valid: 5 entries
+  Entries      #0  2026-01-12 15:00:00 UTC  add root (root key), first key, trusted on first use
+               #1  2026-01-12 15:10:00 UTC  add key1, endorsed by root
+               #2  2026-09-01 14:00:00 UTC  add key2, endorsed by root
+               #3  2026-09-01 14:10:00 UTC  retire key1 from 2026-10-01 00:00:00 UTC, endorsed by root
+               #4  2026-11-02 16:00:00 UTC  revoke key1, endorsed by root
+  Keys         root: ML-DSA-87 root key, added #0, first key, active
+               key1: ML-DSA-87, added #1, endorsed by root, retired from 2026-10-01 00:00:00 UTC, revoked #4
+               key2: ML-DSA-87, added #2, endorsed by root, active</code></pre>
+          <p>Each problem adds a <code>Warning</code> row, for example <code>Unendorsed add of key3: no active key approved it (unendorsed, entry #5)</code>, and <code>--dns</code> adds a <code>DNS</code> row with each key record (a root key has none). The exit code is 0 when the history is valid and has no warning, and 1 when it is invalid or has a warning, so a scheduled job can alert you: the <a href="./publishers.html#github-actions">example monitor workflow</a> does exactly that. Transparency-log proofs are checked with Sigsum's own <code>sigsum-verify</code>.</p>
+        </section>
+
+        <section>
+          <h2 id="history-log" tabindex="-1"><code>sdpp history-log</code>: prepare the Sigsum log entries</h2>
+          <pre><code>sdpp history-log FILE --out DIR [--policy NAME] [--submitter-key KEY] [--json]</code></pre>
+          <dl>
+            <dt><code>--out</code></dt><dd>The folder for the log messages. File <code>N</code> holds the 32-byte SHA-256 of entry N, which is all that a log receives.</dd>
+            <dt><code>--policy</code></dt><dd>The Sigsum trust policy for the printed commands: <code>sigsum-generic-2025-1</code> (the default) or <code>sigsum-test-2025-3</code>, the test log.</dd>
+            <dt><code>--submitter-key</code></dt><dd>Your Sigsum submitter's private key file, to name in the printed command.</dd>
+          </dl>
+          <p>It never contacts a log. It writes the messages, then prints the commands of Sigsum's own tools: <code>sigsum-submit</code>, which logs the entries that have no proof yet and saves each proof as <code>N.proof</code> next to <code>entries.txt</code>, and <code>sigsum-verify</code>, which checks a proof. For the example history, <code>sdpp history-log entries.txt --out log-messages</code> prints:</p>
+          <pre><code>entries.txt: 5 entries in the key history of example.org
+  Messages     log-messages: SHA-256 of each entry, 32 octets per file (5 new)
+  Proofs       missing for #0, #1, #2, #3, #4
+
+Log the entries without a proof with Sigsum's tool, which writes N.proof next to entries.txt:
+  sigsum-submit --raw-hash -k SUBMITTER_KEY -P sigsum-generic-2025-1 -O . log-messages/0 log-messages/1 log-messages/2 log-messages/3 log-messages/4
+  SUBMITTER_KEY is the Sigsum submitter's private key (made with sigsum-key), never an SDPP key.
+  Add -a TOKEN_KEY -d DOMAIN if the log asks for rate-limit tokens.
+
+Check a proof:
+  sigsum-verify --raw-hash -k submitter.pub -P sigsum-generic-2025-1 0.proof &lt; log-messages/0
+
+Publish each N.proof next to entries.txt, at https://example.org/.well-known/sdpp/history/0.proof and so on, and the submitter's public key at https://example.org/.well-known/sdpp/history/submitter.pub. Nothing was sent to a log.</code></pre>
+          <p>The submitter key, made with <code>sigsum-key generate</code>, is dedicated to logging: never an SDPP signing key or root key. The <a href="./publishers.html#github-actions">example log workflow</a> runs these steps each time you push a new <code>entries.txt</code>.</p>
+        </section>
+
+        <section>
           <h2 id="exit-codes" tabindex="-1">Exit codes &amp; output</h2>
           <dl>
-            <dt><code>0</code></dt><dd>Success. For <code>verify</code>: every signature is Verified. For <code>check-domain</code>: Ready.</dd>
-            <dt><code>1</code></dt><dd><code>verify</code>: at least one signature is not Verified, or the file is unsigned. <code>check-domain</code>: not ready or revoked.</dd>
+            <dt><code>0</code></dt><dd>Success. For <code>verify</code>: every signature is Verified. For <code>check-domain</code>: Ready. For <code>history-verify</code>: the key history is valid, with no warning.</dd>
+            <dt><code>1</code></dt><dd><code>verify</code>: at least one signature is not Verified, or the file is unsigned. <code>check-domain</code>: not ready or revoked. <code>history-verify</code>: the key history is invalid or has a warning. The key history never changes the exit code of <code>verify</code> or <code>check-domain</code>.</dd>
             <dt><code>2</code></dt><dd>Error: bad arguments, missing or existing file, wrong passphrase, unsupported format. The message starts with <code>sdpp:</code>.</dd>
           </dl>
           <p>With <code>--json</code>, <code>verify</code> prints a document that scripts can read. For the live sample (<a href="./examples/dispatch.txt">dispatch.txt</a> with <a href="./examples/dispatch.txt.sdpp">dispatch.txt.sdpp</a>), <code>sdpp verify dispatch.txt --json</code> prints:</p>
@@ -243,6 +374,7 @@ sdpp strip FILE-signed.EXT --out ORIGINAL.EXT</code></pre>
         <a href="./sign.html">Key &amp; DNS setup</a>
         <a href="./check-domain.html">Check domain</a>
         <a href="./rotate.html">Key rotation</a>
+        <a href="./key-history.html">Key history</a>
         <a href="./cli.html">Command-line tool</a>
         <a href="./desktop.html">Desktop app</a>
         <a href="./users.html">Reader guide</a>

@@ -10,7 +10,7 @@
   <link rel="icon" href="./favicon.ico" sizes="32x32">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <link rel="stylesheet" crossorigin href="./assets/style-B-CgFrOb.css">
+  <link rel="stylesheet" crossorigin href="./assets/style-D-JQCzqp.css">
   <link rel="canonical" href="https://sdpp.net/faq.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Simple Domain Provenance Protocol">
@@ -55,6 +55,7 @@
         <a href="#implementing"><span>04</span> Implementation</a>
         <a href="#post-quantum"><span>05</span> Post-quantum</a>
         <a href="#compared"><span>06</span> Compared with others</a>
+        <a href="#key-history"><span>07</span> Key history</a>
       </nav>
     </div>
 
@@ -133,7 +134,7 @@
         <details>
           <summary>How do I rotate, retire, or revoke a key?</summary>
           <p>For a planned rotation, publish the key record (and, for unsigned DNS, the HTTPS line) of a new selector before switching signers. Moving to another algorithm, for example from ML-DSA-65 to ML-DSA-87, is also a rotation to a new selector. To retire an uncompromised old key without invalidating older timestamped documents, append a cutoff timestamp such as <code>; na=1800000000</code> to its key record (on both DNS and HTTPS for unsigned zones): signatures with a trusted RFC 3161 timestamp before the cutoff continue to verify, while post-cutoff or untimestamped signatures fail closed as <strong>Unable to verify</strong>.</p>
-          <p>To revoke a compromised key, replace its line with an empty fingerprint, for example <code>v=SDPP1; a=mldsa87; ph=</code>, in DNS and, for unsigned DNS, in the HTTPS file too: without DNSSEC, readers see <strong>Revoked</strong> only when both agree. Never reactivate that selector or reuse it for another key. DNS caches can delay revocation; once observed, even a legitimate old signature or archived DNSSEC proof under that selector is <strong>Revoked</strong>. The <a href="./rotate.html">key rotation &amp; revocation guide</a> walks through rotation, retirement, and revocation.</p>
+          <p>To revoke a compromised key, replace its line with an empty fingerprint, for example <code>v=SDPP1; a=mldsa87; ph=</code>, in DNS and, for unsigned DNS, in the HTTPS file too: without DNSSEC, readers see <strong>Revoked</strong> only when both agree. Never reactivate that selector or reuse it for another key. DNS caches can delay revocation; once observed, even a legitimate old signature or archived DNSSEC proof under that selector is <strong>Revoked</strong>. The <a href="./rotate.html">key rotation &amp; revocation guide</a> walks through rotation, retirement, and revocation, and shows how to record each change if you keep a <a href="#key-history">key history</a>.</p>
         </details>
         <details>
           <summary>Does the signed date prove when a file existed?</summary>
@@ -207,7 +208,7 @@
         </details>
         <details>
           <summary>How does SDPP relate to Sigstore?</summary>
-          <p>Sigstore is built for software supply chains. Signers get short-lived certificates tied to an account identity, such as a GitHub workflow or an email address, and every signature is recorded in a public transparency log. That gives strong auditing, but depends on Sigstore's certificate authority and log. SDPP needs no account, certificate authority or log: a domain's DNS is the only directory. In exchange, SDPP has no transparency log to reveal misuse of a key.</p>
+          <p>Sigstore is built for software supply chains. Signers get short-lived certificates tied to an account identity, such as a GitHub workflow or an email address, and every signature is recorded in a public transparency log. That gives strong auditing, but depends on Sigstore's certificate authority and log. SDPP needs no account, certificate authority or log: a domain's DNS is the only directory. In exchange, SDPP has no transparency log to reveal misuse of a key. The optional <a href="#key-history">key history</a> logs a domain's key changes, not its signatures.</p>
         </details>
         <details>
           <summary>How does SDPP relate to C2PA Content Credentials?</summary>
@@ -216,6 +217,49 @@
         <details>
           <summary>What about certificate-based PDF signatures?</summary>
           <p>PDF readers can verify signatures made with X.509 document-signing certificates, usually bought from a certificate authority that checks an organization's legal name. Readers then see that legal entity name instead of the domain they recognize, and the publisher pays for and renews the certificate. SDPP needs only control of a domain, and shows that domain in the result.</p>
+        </details>
+      </div>
+    </section>
+
+    <section class="faq-topic" id="key-history" aria-labelledby="key-history-title" tabindex="-1">
+      <header><p class="kicker">Topic 07</p><h2 id="key-history-title">Key history</h2></header>
+      <div>
+        <details>
+          <summary>What is the key history?</summary>
+          <p>An optional, public record of a domain's key changes. The domain serves a text file at <code>https://example.org/.well-known/sdpp/history/entries.txt</code> with one line for each key it added, retired or revoked. Each line is signed with ML-DSA: a new key signs the line that adds it, which shows that the domain holds it, and an existing key endorses the change, ideally an offline root key that never signs files. Each line also carries the SHA-512 hash of the line before it, and the SHA-256 hash of each line is recorded in the public <a href="https://www.sigsum.org/">Sigsum</a> transparency log, so the domain cannot quietly rewrite its history or show different readers different versions.</p>
+          <p>Readers who choose to check it can see when a signing key was added and which key endorsed it, and monitors can notice a key change that the domain did not make. <a href="./key-history.html">Check a domain's key history</a>, or look at a <a href="https://github.com/jlavista/SDPP/tree/main/examples/key-history">complete example</a>.</p>
+        </details>
+        <details>
+          <summary>Is it required?</summary>
+          <p>No. Publishers can keep one or not, and verifiers need not check it: signatures verify exactly the same way with or without a history, because the key record in DNS is the only authority. You can start one at any time; the <a href="./publishers.html#key-history">publisher guide</a> shows how, with the <code>sdpp</code> command-line tool.</p>
+        </details>
+        <details>
+          <summary>Does it change verification results?</summary>
+          <p>Never: it is informational. A history entry never authorizes a key; only the key record in DNS does. A <code>revoke</code> entry does not make a result <strong>Revoked</strong>; revoking the key record does. A missing, unreachable or invalid history never makes a result <strong>Invalid</strong> or <strong>Unable to verify</strong>, and <code>sdpp verify --history</code> returns the same exit code as <code>sdpp verify</code>. Verifiers show what the history says separately from the result. Its warnings, for example a signing key that the history lacks or a change that no key endorsed, deserve a closer look, but they do not change the result.</p>
+        </details>
+        <details>
+          <summary>What is sent to the Sigsum log, and why only hashes?</summary>
+          <p>Only the SHA-256 hash of each line, 32 bytes, signed with a submitter key that the domain keeps for this purpose alone and never uses to sign files. The lines themselves, with their keys and signatures, stay on the domain's server. A hash is all the log needs: anyone with a copy of the history can hash each line and check it against the proof that the domain serves next to it (<code>0.proof</code>, <code>1.proof</code> and so on). If the domain later changed or removed a line, the hash it logged earlier would stay in the log, matching no line of the new history, for monitors to find. Sigsum logs only such 32-byte hashes by design. <code>sdpp history-log</code> computes them without contacting any log, and Sigsum's own <code>sigsum-submit</code> tool sends them.</p>
+        </details>
+        <details>
+          <summary>Sigsum uses classical signatures; is that a post-quantum problem?</summary>
+          <p>No. Sigsum signs with Ed25519, a classical algorithm that a large quantum computer could one day forge. But the log holds only hashes and grants no authority, and everything that does is post-quantum: each entry is signed with ML-DSA and linked to the previous one with SHA-512, and keys are authorized by DNS alone. Someone able to forge Sigsum's signatures could fake a log proof, for example to make an entry look older, but could not forge an entry, an endorsement or a link of the chain, and copies that monitors kept earlier would still expose a rewrite. Because the entries do not depend on any log, they can be logged again, unchanged, in a post-quantum transparency log once one is available. Until then, verifiers do not call log proofs post-quantum.</p>
+        </details>
+        <details>
+          <summary>What is kh=?</summary>
+          <p>An optional pointer that a signer can add to a signature record: <code>; kh=</code> followed by the SHA-512 hash of the newest line of its key history at signing time. <code>sdpp sign --history entries.txt</code> adds it. It sits in the unsigned part of the record, so anyone can add, change or remove it: it is a pointer, not proof. A verifier that checks the history uses it to show where the record claims to fit, for example "The record claims to have been signed when the history had 5 entries", and warns if the signing key was added after that entry or revoked by then. A pointer that matches no entry means that the history was rewritten after signing, or that the pointer was altered. Verifiers that do not support the key history ignore <code>kh=</code>, and it never changes a result.</p>
+        </details>
+        <details>
+          <summary>Why does the verifier ask before checking it?</summary>
+          <p>Because checking it contacts the publisher. The history is downloaded from the signing domain's own web server, which learns your network address and when you checked, even for a DNSSEC-signed domain, where checking a signature otherwise needs only DNS. Since the history never changes the result, the <a href="./verify-file.html">web verifier</a> fetches it only if you tick "Also check the publisher's key history" in its options, SDPP Desktop has the same opt-in, and <code>sdpp verify</code> fetches it only with <code>--history</code>. The <a href="./check-domain.html">domain checker</a> and monitors fetch it without asking, because inspecting the domain is what you asked them to do.</p>
+        </details>
+        <details>
+          <summary>What if I lose all my keys or the domain changes hands?</summary>
+          <p>Continue the same history with an unendorsed add: an entry that adds a new key without the endorsement of any existing key (<code>sdpp history-add --unendorsed</code>). Verifiers and monitors flag it, and rightly so: a key history shows continuity, not ownership, and nothing in it can tell a recovery or a legitimate transfer from a hijack. Keys you add afterwards, endorsed by the new key, are reported as tracing back to that unendorsed entry. Do not start a new history instead: to anyone who kept the old one, a fresh history looks like a rewrite. If a lost key could be misused, also revoke its key record, as the <a href="./rotate.html">rotation guide</a> explains.</p>
+        </details>
+        <details>
+          <summary>Can I delete or fix an entry?</summary>
+          <p>No. Entries are only ever appended. Each line carries the hash of the one before it, and its own hash is in the transparency log, so changing or removing a line breaks the chain for everyone who kept a copy and shows up as a rewrite. Correct a mistake with a later entry instead: for example, revoke a key that was added by mistake, then add the right key under a new selector, since a selector is never reused.</p>
         </details>
       </div>
     </section>
@@ -243,6 +287,7 @@
         <a href="./sign.html">Key &amp; DNS setup</a>
         <a href="./check-domain.html">Check domain</a>
         <a href="./rotate.html">Key rotation</a>
+        <a href="./key-history.html">Key history</a>
         <a href="./cli.html">Command-line tool</a>
         <a href="./desktop.html">Desktop app</a>
         <a href="./users.html">Reader guide</a>

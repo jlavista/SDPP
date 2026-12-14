@@ -384,16 +384,21 @@ export function alternateHost(domain: string): string | undefined {
  * path on the alternate host, default port, no userinfo, query or fragment. A relative Location is resolved first.
  */
 export function redirectAllowed(domain: string, selector: string, status: number, location: string): boolean {
+  return redirectAllowedTo(domain, `/.well-known/sdpp/${selector}.txt`, status, location);
+}
+
+/** The redirect rule of redirectAllowed for any publisher path (such as the key history, `historyUrl`). */
+export function redirectAllowedTo(domain: string, path: string, status: number, location: string): boolean {
   if (![301, 302, 307, 308].includes(status)) return false;
   const alternate = alternateHost(domain);
   // Printable ASCII only, and no characters that URL parsers treat differently or that introduce a query or fragment.
   if (!alternate || !/^[!-~]+$/.test(location) || /[\\?#]/.test(location)) return false;
   let url: URL;
-  try { url = new URL(location, httpsKeyUrl(domain, selector)); } catch { return false; }
+  try { url = new URL(location, `https://${domain}${path}`); } catch { return false; }
   const authority = /^(?:https:)?\/\/([^/]*)/i.exec(location)?.[1];
   if (authority?.includes('@')) return false;
   return url.protocol === 'https:' && !url.username && !url.password && url.port === '' &&
-    url.hostname === alternate && url.pathname === `/.well-known/sdpp/${selector}.txt`;
+    url.hostname === alternate && url.pathname === path;
 }
 
 // --- Verification -----------------------------------------------------------------------------------------------
@@ -791,7 +796,7 @@ function checkKeyNotAfter(
   if (!anyKnownAccuracy) {
     return {
       ok: false,
-      reason: `Key record retired at ${cutoffIso} (na=${notAfterSec}), but the RFC 3161 timestamp omits accuracy (unknown uncertainty)`,
+      reason: `Key record retired at ${cutoffIso} (na=${notAfterSec}); the RFC 3161 timestamp omits accuracy (unknown uncertainty)`,
     };
   }
   if (satisfiedAuthorities.size >= minTsas) return { ok: true };

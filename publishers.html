@@ -13,7 +13,7 @@
   <script type="module" crossorigin src="./assets/modulepreload-polyfill-P2Xu9kJm.js"></script>
   <script type="module" crossorigin src="./assets/clipboard-DHlP8goP.js"></script>
   <script type="module" crossorigin src="./assets/copy-CINBPtyP.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/style-B-CgFrOb.css">
+  <link rel="stylesheet" crossorigin href="./assets/style-D-JQCzqp.css">
   <link rel="canonical" href="https://sdpp.net/publishers.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Simple Domain Provenance Protocol">
@@ -58,6 +58,7 @@
           <a href="./integrations.html">WordPress, Cloudflare, Drupal &amp; OJS</a>
           <a href="./check-domain.html">Check domain setup</a>
           <a href="./rotate.html">Key rotation &amp; revocation</a>
+          <a href="./key-history.html">Key history</a>
           <a href="./sign-file.html">Sign a file in the browser</a>
           <a href="./sign.html">Key &amp; DNS setup</a>
           <a href="./cli.html">Command-line reference</a>
@@ -76,6 +77,7 @@
           <li><a href="#timestamp">The trusted timestamp</a></li>
           <li><a href="#github-actions">Sign automatically with GitHub Actions</a></li>
           <li><a href="#verify">Check what readers will see</a></li>
+          <li><a href="#key-history">Keep a key history (optional)</a></li>
         </ol>
       </nav>
       <article class="primer-copy" aria-label="Publisher instructions">
@@ -133,12 +135,41 @@
           </ol>
           <p>From then on, each push that touches the folder downloads a fixed version of the <code>sdpp</code> command-line tool, checks it against its SHA-256 checksum, and runs <code>sdpp sign-folder</code> with the signing key, deleting the temporary key file afterwards. Each newly signed file gets an RFC 3161 timestamp from DigiCert (or Sectigo), which receives only a hash of the signature and a random number, never your document or key. With <code>SDPP_EMBED: 'true'</code> (the default), PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3, DOCX, XLSX, PPTX, HTML, JavaScript, CSS and JSON files carry the signature and timestamp inside the file itself, while other formats (or files outside a binding's strict profile, such as JSON arrays or encrypted PDFs) get a <code>.sdpp</code> sidecar. Already-signed files and other domains' signatures stay untouched, and the bot's commit doesn't trigger the workflow again. Every action is pinned to a commit and the tool to a checksum, so a later change elsewhere can't alter what runs next to your key.</p>
           <p>If <code>main</code> has branch protection that blocks pushes, allow the GitHub Actions bot to push, or change the last step to open a pull request. If the key is ever exposed, follow <a href="./rotate.html#revocation">Revoke a compromised key</a>, then store the new key in the two secrets.</p>
+          <p>If you keep a <a href="#key-history">key history</a>, two more example workflows can look after it. Neither needs an SDPP key, because you add entries on your own computer.</p>
+          <ul>
+            <li><a href="https://github.com/jlavista/SDPP/blob/main/examples/github-action/key-history-log.yml"><code>key-history-log.yml</code></a> runs in the repository that holds your site. When you push a new <code>entries.txt</code>, it checks the history, records each new entry in the Sigsum transparency log with a submitter key stored as a secret, and commits the proofs. Only hashes leave the runner.</li>
+            <li><a href="https://github.com/jlavista/SDPP/blob/main/examples/github-action/key-history-monitor.yml"><code>key-history-monitor.yml</code></a> can run in any repository. Every day it fetches your served history and checks it against the chain rules, your key records in DNS, its Sigsum proofs and the copy it saved the day before. It fails, so that GitHub notifies you, when anything needs attention.</li>
+          </ul>
         </section>
         <section>
           <h2 id="verify" tabindex="-1">Check what readers will see</h2>
           <p>On a connected device, first <a href="./check-domain.html">check your domain's live DNS and HTTPS setup</a>, then download both published files and <a href="./verify-file.html">open the browser verifier</a>, or run:</p>
           <pre><code>sdpp verify press-release.pdf --sidecar press-release.pdf.sdpp</code></pre>
           <p>Look for your exact domain and selector with <strong>Verified (DNSSEC)</strong> or <strong>Verified (DNS + HTTPS)</strong>, the algorithm (ML-DSA-87 or ML-DSA-65), and a trusted timestamp. An offline example cannot confirm that your publication works. Share the <a href="./users.html">reader's guide</a> with recipients. When it's time to change keys, open the <a href="./rotate.html">key rotation &amp; revocation helper</a> or read the <a href="./faq.html#publishing">rotation and revocation FAQ</a>.</p>
+        </section>
+        <section>
+          <h2 id="key-history" tabindex="-1">Keep a key history (optional)</h2>
+          <p>A <a href="./key-history.html">key history</a> is a public, append-only record of your domain's key changes, served at <code>https://acme.example.org/.well-known/sdpp/history/entries.txt</code>. It has one line for each key added, retired or revoked. Each line is signed with ML-DSA and chained to the previous one by SHA-512, and the SHA-256 of each line is recorded in the Sigsum transparency log, so that nobody, including you, can quietly rewrite the history. Anyone can then monitor it and notice a key change that you did not make, and readers who choose to check it can see when a key was added and which key endorsed it. It is optional and informational: it never changes a verification result, and the key record in DNS stays the only authority. The repository has a <a href="https://github.com/jlavista/SDPP/tree/main/examples/key-history">complete example</a> for <code>example.org</code>.</p>
+          <ol>
+            <li><strong>Create an offline root key.</strong> It endorses your key changes, never signs files, and has no key record. Keep it on an offline device, with a backup, and start the history with it:
+              <pre><code>sdpp keygen --domain acme.example.org --selector root --root
+sdpp history-add --history entries.txt --domain acme.example.org --selector root --key root.pem --root</code></pre></li>
+            <li><strong>Add your signing key, endorsed by the root key</strong>:
+              <pre><code>sdpp history-add --history entries.txt --domain acme.example.org --selector press1 --key press1.pem --endorser root --endorser-key root.pem</code></pre>
+              From then on, add each new key to the history, and log it, before you publish its key record. Record retirements and revocations too, in the order that the <a href="./rotate.html#key-history">rotation guide</a> gives. Entries are never edited or removed: a mistake is corrected by a later entry.</li>
+            <li><strong>Serve the files</strong> at <code>https://acme.example.org/.well-known/sdpp/history/</code>: <code>entries.txt</code>, each proof (<code>0.proof</code>, <code>1.proof</code> and so on) and <code>submitter.pub</code>. Serve <code>entries.txt</code> unchanged, byte for byte, with HTTP 200, <code>Content-Type: text/plain</code> and <code>Access-Control-Allow-Origin: *</code>, so that browser checkers can read it. Its lines end with LF only, and any changed byte breaks the chain, so if the files are in a Git repository, add this line to its <code>.gitattributes</code>:
+              <pre><code>.well-known/sdpp/history/** -text</code></pre>
+              The <a href="./integrations.html#key-history">platform integrations</a> leave these files to your web server.</li>
+            <li><strong>Record each entry in the Sigsum transparency log.</strong> The log receives only the SHA-256 of each line, never the entries or your keys. <code>sdpp history-log</code> writes these hashes, without contacting the log, and prints the <code>sigsum-submit</code> command, from Sigsum's own tools, that logs them and saves each proof as <code>N.proof</code> next to <code>entries.txt</code>:
+              <pre><code>sdpp history-log entries.txt --out log-messages</code></pre>
+              Submitting needs a Sigsum submitter key, made with <code>sigsum-key generate</code>. It is a dedicated key that only submits hashes: never use an SDPP signing key or root key for it. Publish its public key as <code>submitter.pub</code>. The default policy, <code>sigsum-generic-2025-1</code>, uses Sigsum's production logs; <code>sigsum-test-2025-3</code> is for trials. Sigsum's signatures are classical, but they protect only the log's own records and proofs: your entries rest on ML-DSA and SHA-512 alone (<a href="./faq.html#key-history">see the FAQ</a>).</li>
+            <li><strong>Point new signatures at the history</strong> (optional). With <code>--history</code>, <code>sdpp sign</code> and <code>sdpp sign-folder</code> check that the signing key is a current key in your copy of the history, and add <code>kh=</code>, the SHA-512 of its newest entry, to each new signature. It is an unsigned pointer, not proof: verifiers that check the history show how many entries it had when the signer says the file was signed.
+              <pre><code>sdpp sign press-release.pdf --domain acme.example.org --selector press1 --key press1.pem --history entries.txt</code></pre></li>
+            <li><strong>Watch it.</strong> A history protects you only if someone checks it. <code>sdpp history-verify</code> applies every chain rule to the served history. With <code>--dns</code> it also compares the history with your live key records, and with <code>--pinned</code> it warns if the history no longer extends a copy you saved earlier, which means that it was rewritten:
+              <pre><code>sdpp history-verify --domain acme.example.org --dns --pinned pinned/entries.txt</code></pre>
+              It exits with 1 when anything needs attention, such as an invalid or rewritten history, an unendorsed change, or a key record that the history lacks or contradicts. The <a href="./key-history.html">key history checker</a> and the <a href="./check-domain.html">domain checker</a> show the same information in a browser, and the monitoring workflow under <a href="#github-actions">GitHub Actions</a> checks every day.</li>
+          </ol>
+          <p>If you lose every key that can endorse a change, or the domain changes hands, continue the same history with an unendorsed entry (<code>sdpp history-add --unendorsed</code>). Verifiers and monitors flag it, which is the point: starting a new history would look like a rewrite.</p>
         </section>
       </article>
     </div>
@@ -166,6 +197,7 @@
         <a href="./sign.html">Key &amp; DNS setup</a>
         <a href="./check-domain.html">Check domain</a>
         <a href="./rotate.html">Key rotation</a>
+        <a href="./key-history.html">Key history</a>
         <a href="./cli.html">Command-line tool</a>
         <a href="./desktop.html">Desktop app</a>
         <a href="./users.html">Reader guide</a>

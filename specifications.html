@@ -10,7 +10,7 @@
   <link rel="icon" href="./favicon.ico" sizes="32x32">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <link rel="stylesheet" crossorigin href="./assets/style-B-CgFrOb.css">
+  <link rel="stylesheet" crossorigin href="./assets/style-D-JQCzqp.css">
   <link rel="canonical" href="https://sdpp.net/specifications.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Simple Domain Provenance Protocol">
@@ -60,11 +60,12 @@
           <p><cite>Simple Domain Provenance Protocol (SDPP): Domain-Based Content Authentication</cite><br><code>draft-lavista-sdpp-00</code> &middot; Juan Lavista Ferres</p>
           <p>Start here for the signed record, the <a href="#core-signature-algorithms">post-quantum signature algorithms</a> (ML-DSA-65 and ML-DSA-87, with an IANA registry for future ones), the detached <code>.sdpp</code> binding, and the two ways to authorize a domain key: a DNSSEC-authenticated TXT record, or a matching TXT record and an identical publisher HTTPS line for a confirmed unsigned delegation.</p>
           <p>The draft also specifies <a href="#core-optional-rfc-3161-timestamps">optional, renewable RFC 3161 timestamps</a> (with RFC 4998 &sect;5.3 historical-policy chain renewal and explicit <code>TSTInfo.accuracy</code> handling), <a href="#core-optional-archived-dnssec-evidence">optional archived DNSSEC evidence</a> (<code>dns=</code> bound by a joint archival timestamp for historical DNSSEC-signed domains, always reported separately from live verification and never overriding live revocation), and <a href="#core-key-lifecycle">key rotation, time-bounded retirement (<code>na=</code>), and full revocation</a>. Its <a href="#core-post-quantum-considerations">post-quantum considerations</a> explain why the signature is post-quantum while DNSSEC, the Web PKI and today's timestamp authorities remain classical.</p>
+          <p>It also defines an <a href="#core-optional-key-history">optional key history</a>: an append-only file, <code>/.well-known/sdpp/history/entries.txt</code>, with one line for each key added, retired or revoked. Each line is signed with ML-DSA and chained to the previous one by SHA-512, and the hash of each line is recorded in a public transparency log such as Sigsum, so that monitors can notice unexpected key changes. The history is informational: it never changes a verification result, and DNS remains the only source of key authorization. See the <a href="#core-publisher-procedure">publisher procedure</a>, the optional <a href="#core-the-kh-evidence-field"><code>kh</code> evidence field</a> and the <a href="#core-key-history-considerations">key history considerations</a>, or <a href="./key-history.html">check a domain's key history</a>.</p>
           <p><a href="./drafts/draft-lavista-sdpp-00.md" download>Download the core draft (IETF Markdown)</a>. The source includes the original metadata and references.</p>
           <details class="draft-reader">
             <summary>Read the full core proposal</summary>
             <h3 id="core-abstract">Abstract</h3>
-<p>Simple Domain Provenance Protocol (SDPP) associates exact file bytes with a signing domain using post-quantum signatures. Each signature record carries an ML-DSA public key and names its algorithm. The signing domain publishes a short selector-specific DNS TXT record containing the algorithm, a SHA-512 fingerprint of that key, and an optional retirement cutoff (<code>na</code>). A DNSSEC-authenticated answer needs no publisher HTTPS lookup. For a confirmed unsigned delegation, the same line must also be served from a fixed HTTPS location on the signing domain. An unknown or failed DNSSEC validation is not an unsigned delegation. Browser verifiers query a configured validating resolver using authenticated DNS-over-HTTPS (DoH) and check the file locally. Optional RFC 3161 tokens in the same record can independently establish when the signature already existed and can be renewed; together with an optional inline DNSSEC validation chain (<code>dns</code>), a joint RFC 3161 token can also preserve historical, offline-verifiable DNSSEC corroboration reported separately from live verification without overriding live revocation. SDPP does not establish truthfulness, original authorship, AI generation, or editing history. This document defines the core protocol, the signature algorithm registry, optional archival DNSSEC evidence, and the detached binding.</p>
+<p>Simple Domain Provenance Protocol (SDPP) associates exact file bytes with a signing domain using post-quantum signatures. Each signature record carries an ML-DSA public key and names its algorithm. The signing domain publishes a short selector-specific DNS TXT record containing the algorithm, a SHA-512 fingerprint of that key, and an optional retirement cutoff (<code>na</code>). A DNSSEC-authenticated answer needs no publisher HTTPS lookup. For a confirmed unsigned delegation, the same line must also be served from a fixed HTTPS location on the signing domain. An unknown or failed DNSSEC validation is not an unsigned delegation. Browser verifiers query a configured validating resolver using authenticated DNS-over-HTTPS (DoH) and check the file locally. Optional RFC 3161 tokens in the same record can independently establish when the signature already existed and can be renewed; together with an optional inline DNSSEC validation chain (<code>dns</code>), a joint RFC 3161 token can also preserve historical, offline-verifiable DNSSEC corroboration reported separately from live verification without overriding live revocation. An optional key history lets a domain publish a signed, hash-chained record of its key changes whose hashes are recorded in a public transparency log; it is informational and never changes a verification result. SDPP does not establish truthfulness, original authorship, AI generation, or editing history. This document defines the core protocol, the signature algorithm registry, optional archival DNSSEC evidence, the optional key history, and the detached binding.</p>
 <h3 id="core-introduction">Introduction</h3>
 <p>HTTPS authenticates a connection to a server, but that connection&#39;s authentication does not ordinarily travel with a downloaded PDF, image, or other file. A recipient of a copy may wish to know whether a recognizable Internet domain signed the exact content.</p>
 <p>DKIM <a href="https://www.rfc-editor.org/rfc/rfc6376">RFC6376</a> already provides a practical architecture for associating a signature with a domain through a public key published in DNS. SDPP applies the same narrow idea to portable web content. <strong>SDPP should be to web content what DKIM is to email.</strong></p>
@@ -90,6 +91,7 @@
 <p><strong>Signature record</strong>: a canonical signed statement containing the algorithm, domain, selector, public key, claimed time and content hash, followed by its signature and optional bounded unsigned evidence fields (such as RFC 3161 timestamps and an archived DNSSEC chain).</p>
 <p><strong>Key record</strong>: the line <code>v=SDPP1; a=...; ph=...</code> (with an optional <code>; na=...</code> retirement cutoff on non-revoked keys) published in DNS, and for unsigned delegations also over HTTPS, that names the algorithm and commits to the authorized public key.</p>
 <p><strong>Archived DNSSEC evidence</strong>: an optional self-contained uncompressed DNSSEC validation chain (<code>dns</code>) carried in the unsigned evidence tail and bound to the signature record by a joint RFC 3161 timestamp. It offers historical corroboration and is reported separately from live verification.</p>
+<p><strong>Key history</strong>: an optional append-only sequence of signed, hash-chained entries in which a signing domain records the addition, retirement, and revocation of its keys (see <a href="#core-optional-key-history">Optional Key History</a>). It is informational and never changes a verification result.</p>
 <p><strong>Publisher</strong>: an entity authorized by the signing domain to sign content. A CDN or publishing pipeline can be its signing agent.</p>
 <p><strong>Verifier</strong>: an implementation that checks the content hash and signature locally using the enclosed public key, then checks whether the signing domain authorizes that key.</p>
 <p><strong>Key-authorization path</strong>: either a DNSSEC-authenticated key record, or a key record under a confirmed unsigned delegation corroborated by an identical line from the signing domain&#39;s HTTPS location.</p>
@@ -130,7 +132,7 @@
 <pre><code>v=1; a=mldsa87; d=example.org; s=key1; p=BASE64_PUBLIC_KEY;
  t=1795284000; bh=BASE64_DIGEST; b=BASE64_SIGNATURE
 </code></pre>
-<p>The order, tag spelling, punctuation, spaces, and encodings are fixed by version 1. Fields are separated by <code>; </code> (semicolon followed by one ASCII SP); no other whitespace, line folding, or trailing semicolon is allowed. An optional <code>u</code> appears between <code>t</code> and <code>bh</code>. After the complete <code>b</code> value, a signer or archive MAY append up to eight unsigned evidence fields (<code>; &lt;name&gt;=&lt;value&gt;</code>) on the <strong>same line</strong>, including at most four <code>tst</code> fields and at most one <code>dns</code> field. Unknown, duplicate, or out-of-order fields inside the signed portion are invalid. In the unsigned evidence tail after <code>b</code>, <code>tst</code> MAY repeat up to four times, <code>dns</code> MAY appear at most once, and unknown field names matching <code>ev-name</code> in <a href="#core-abnf-and-canonical-encodings">ABNF and Canonical Encodings</a> MUST be validated against <code>evidence-value</code> and the line size limit and ignored without altering <code>R</code> or <code>I</code> or causing verification failure.</p>
+<p>The order, tag spelling, punctuation, spaces, and encodings are fixed by version 1. Fields are separated by <code>; </code> (semicolon followed by one ASCII SP); no other whitespace, line folding, or trailing semicolon is allowed. An optional <code>u</code> appears between <code>t</code> and <code>bh</code>. After the complete <code>b</code> value, a signer or archive MAY append up to eight unsigned evidence fields (<code>; &lt;name&gt;=&lt;value&gt;</code>) on the <strong>same line</strong>, including at most four <code>tst</code> fields and at most one <code>dns</code> field. Unknown, duplicate, or out-of-order fields inside the signed portion are invalid. In the unsigned evidence tail after <code>b</code>, <code>tst</code> MAY repeat up to four times, <code>dns</code> MAY appear at most once, <code>kh</code> (<a href="#core-the-kh-evidence-field">The kh evidence field</a>) SHOULD appear at most once, and unknown field names matching <code>ev-name</code> in <a href="#core-abnf-and-canonical-encodings">ABNF and Canonical Encodings</a> MUST be validated against <code>evidence-value</code> and the line size limit and ignored without altering <code>R</code> or <code>I</code> or causing verification failure.</p>
 <table>
 <thead>
 <tr>
@@ -193,6 +195,11 @@
 <td><code>dns</code></td>
 <td>Uncompressed wire-format DNSSEC validation chain for historical corroboration (see <a href="#core-optional-archived-dnssec-evidence">Optional Archived DNSSEC Evidence</a>); not signed by the publisher</td>
 <td>Optional; at most one, after <code>b</code> only</td>
+</tr>
+<tr>
+<td><code>kh</code></td>
+<td>SHA-512 of the newest key-history entry at signing time (see <a href="#core-the-kh-evidence-field">The kh evidence field</a>); not signed by the publisher</td>
+<td>Optional; after <code>b</code> only; SHOULD appear at most once</td>
 </tr>
 </tbody></table>
 <p><code>a</code> MUST match the <code>alg-name</code> syntax in <a href="#core-abnf-and-canonical-encodings">ABNF and Canonical Encodings</a>. For a registered algorithm the verifier knows, <code>p</code> MUST decode to exactly the public key length and <code>b</code> to exactly the signature length of that algorithm; otherwise the record is Invalid.</p>
@@ -497,11 +504,228 @@ Otherwise the token fails.</li>
 <p><strong>Rotation and planned retirement</strong> are not emergency revocation. Provision the new key under a new selector before switching signers. Retain the key record and, for unsigned DNS, the matching HTTPS line for the old, uncompromised selector while earlier documents should verify. Retired private keys SHOULD be securely destroyed. To enforce a planned signing cutoff on a retired key without invalidating previously stamped documents, a publisher MAY append <code>; na=&lt;unix&gt;</code> to the non-revoked key record (in DNS and, on unsigned delegations, identically at the HTTPS location); signatures under that selector then verify only when an RFC 3161 timestamp establishes <code>T_high &lt;= na</code>. A missing key record is <strong>Unable to verify</strong>, not proof of revocation. Moving to another algorithm is a rotation to a new selector. For long-lived archival documents on DNSSEC-signed domains, a publisher or archive MAY also embed archived DNSSEC evidence (<code>dns</code> + joint <code>tst</code>) per <a href="#core-optional-archived-dnssec-evidence">Optional Archived DNSSEC Evidence</a> before the key record is removed.</p>
 <p><strong>Revocation</strong> is an explicit, one-way withdrawal: replace the selector&#39;s key record with the same line and an empty <code>ph=</code> without <code>na</code> (for example <code>v=SDPP1; a=mldsa87; ph=</code>), in DNS and, for an unsigned delegation, at the HTTPS location. Once observed through secure DNS, or through both DNS and HTTPS for a confirmed unsigned delegation, this yields <strong>Revoked</strong> for every signature under that selector. A past <code>t</code>, an earlier trusted timestamp, an earlier <code>na</code> cutoff, or archived DNSSEC evidence cannot override live revocation. Emergency revocation has no timestamp exception. Never reuse or reactivate a revoked selector. Bogus or indeterminate DNS does not establish revocation. On an unsigned delegation, a revocation seen in only one channel is reported as <strong>Unable to verify</strong> (revocation not confirmed), because unauthenticated DNS alone must not be able to change a result to Revoked.</p>
 <p>A publisher or someone who obtains the private key can backdate <code>t</code>. Current (or cached) domain authorization does not prove historical authorization, even when a TSA independently establishes that the signature already existed; only verified archived DNSSEC evidence (<a href="#core-optional-archived-dnssec-evidence">Optional Archived DNSSEC Evidence</a>) attests to historical DNSSEC authorization at the timestamped moment <code>T</code>. DNS caching and stale data can delay observation of revocation <a href="https://www.rfc-editor.org/rfc/rfc8767">RFC8767</a>. Cached or offline key verification MUST NOT be described as a fresh domain-key lookup.</p>
+<p>A domain MAY also record each addition, retirement, and revocation of its keys in the optional key history (<a href="#core-optional-key-history">Optional Key History</a>), so that monitors can detect unexpected key changes. The key history never replaces the key record; DNS remains authoritative.</p>
+<h3 id="core-optional-key-history">Optional Key History</h3>
+<p>DNS shows which key a domain authorizes now. It does not show when a selector appeared, which earlier key approved it, or whether a key record was briefly replaced and then restored. A signing domain MAY publish a <strong>key history</strong>: an append-only sequence of entries, one per key change, each signed with ML-DSA and linked to its predecessor by SHA-512. A hash of each entry is recorded in a public transparency log, an approach adapted from Certificate Transparency <a href="https://www.rfc-editor.org/rfc/rfc9162">RFC9162</a>, so that monitors can detect unexpected key changes and verifiers can show when a key was added and which key endorsed it.</p>
+<p>The key history is <strong>informational</strong>. It MUST NOT change any verification result defined in this document: a history entry never authorizes a key, a <code>revoke</code> entry never yields Revoked, and a missing, unavailable, or invalid history never yields Invalid or Unable to verify. DNS remains the only source of key authorization. Signers and verifiers need not implement this section. Verifiers that do MUST report history information separately from the SDPP result.</p>
+<h4 id="core-entry-format">Entry format</h4>
+<p>An entry is a single line of printable ASCII. Tags appear in a fixed order and are separated by <code>; </code> (semicolon and ASCII SP), as in signature records. The following schematic <code>add</code> entry has line breaks added for display; its placeholder fields are not valid Base64:</p>
+<pre><code>v=SDPPKH1; e=add; d=example.org; s=key2; a=mldsa87;
+ ph=BASE64_SHA512_OF_KEY; t=1798761600; prev=BASE64_SHA512_OF_PREV;
+ es=root; p=BASE64_PUBLIC_KEY; pb=BASE64_SIGNATURE;
+ ob=BASE64_SIGNATURE
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>Tag</th>
+<th>Meaning</th>
+<th>Presence</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>v</code></td>
+<td>Entry version, exactly <code>SDPPKH1</code></td>
+<td>Required</td>
+</tr>
+<tr>
+<td><code>e</code></td>
+<td>Event: <code>add</code>, <code>retire</code>, or <code>revoke</code></td>
+<td>Required</td>
+</tr>
+<tr>
+<td><code>d</code></td>
+<td>Signing domain</td>
+<td>Required</td>
+</tr>
+<tr>
+<td><code>s</code></td>
+<td>Selector to which the event applies</td>
+<td>Required</td>
+</tr>
+<tr>
+<td><code>a</code></td>
+<td>Algorithm of that selector&#39;s key</td>
+<td>Required</td>
+</tr>
+<tr>
+<td><code>ph</code></td>
+<td>Canonical Base64 SHA-512 of that selector&#39;s raw public key</td>
+<td>Required; never empty</td>
+</tr>
+<tr>
+<td><code>t</code></td>
+<td>Publisher-declared time of the event, Unix UTC seconds</td>
+<td>Required</td>
+</tr>
+<tr>
+<td><code>na</code></td>
+<td>Retirement cutoff, as in the key record</td>
+<td>Required on <code>retire</code>; optional on <code>add</code>; absent on <code>revoke</code></td>
+</tr>
+<tr>
+<td><code>r</code></td>
+<td>Exactly <code>root</code>: the added key is a root key</td>
+<td>Optional; <code>add</code> only</td>
+</tr>
+<tr>
+<td><code>prev</code></td>
+<td>Canonical Base64 SHA-512 of the previous entry line, without its LF</td>
+<td>Required, except in the first entry</td>
+</tr>
+<tr>
+<td><code>es</code></td>
+<td>Selector of the endorsing key</td>
+<td>Optional; present exactly when <code>ob</code> is</td>
+</tr>
+<tr>
+<td><code>p</code></td>
+<td>Raw public key of the added selector, canonical Base64</td>
+<td>Required on <code>add</code>; absent otherwise</td>
+</tr>
+<tr>
+<td><code>pb</code></td>
+<td>Proof of possession: signature by the added key</td>
+<td>Required on <code>add</code>; absent otherwise</td>
+</tr>
+<tr>
+<td><code>ob</code></td>
+<td>Endorsement: signature by the key named in <code>es</code></td>
+<td>Optional; present exactly when <code>es</code> is</td>
+</tr>
+</tbody></table>
+<p>The syntax is <code>kh-entry</code> in <a href="#core-abnf-and-canonical-encodings">ABNF and Canonical Encodings</a>. <code>d</code>, <code>s</code>, <code>es</code>, <code>a</code>, <code>t</code>, and <code>na</code> follow the rules for the corresponding fields of signature records and key records, and <code>a</code> MUST name an algorithm the verifier implements. For an <code>add</code>, <code>p</code> MUST decode to the public key length of <code>a</code>, <code>ph</code> MUST equal SHA-512 of the decoded <code>p</code>, and <code>es</code> MUST differ from <code>s</code>. A <code>retire</code> or <code>revoke</code> entry identifies the key it affects by repeating that key&#39;s <code>a</code> and <code>ph</code>. A <strong>root key</strong> is a key kept offline to endorse changes; it is never published in a key record and never signs content.</p>
+<h4 id="core-entry-signatures">Entry signatures</h4>
+<p>Let <code>U</code> be the entry line up to, but not including, the first <code>; pb=</code> or <code>; ob=</code>, or the whole line if neither is present. Then:</p>
+<pre><code>KI(role) = ASCII(&quot;SDPP1-KH&quot;) || 0x00 || ASCII(role) || 0x00 || U
+pb = Base64(ML-DSA.Sign(added_key, KI(&quot;pop&quot;), ctx = &quot;&quot;))
+ob = Base64(ML-DSA.Sign(endorsing_key, KI(&quot;endorse&quot;), ctx = &quot;&quot;))
+</code></pre>
+<p>Both use pure ML-DSA with an empty context string, as for signature records. <code>pb</code> uses the algorithm <code>a</code> of the entry and is verified with <code>p</code>; <code>ob</code> uses the algorithm and public key recorded in the <code>add</code> entry of the endorsing key. Because <code>KI</code> differs from every document signing input <code>I</code> (<a href="#core-signing-input-and-protected-content">Signing Input and Protected Content</a>) at octet index 5, an entry signature can never be accepted as a document signature, or the reverse, even though the same key may produce both. A verifier checks <code>pb</code> when parsing an <code>add</code> entry.</p>
+<h4 id="core-chain-rules">Chain rules</h4>
+<p>A verifier checks a history entry by entry, in order, and stops at the first violation. A history with a violation is <strong>invalid</strong>: the verifier reports the index of the entry (starting at 0) and the code of the violation, and MUST NOT present key information derived from that history as trustworthy. Within an entry, the rules are applied in the order listed:</p>
+<table>
+<thead>
+<tr>
+<th>Code</th>
+<th>Rule</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>malformed</code></td>
+<td>The entry meets <a href="#core-entry-format">Entry format</a>, and its <code>pb</code>, if any, verifies.</td>
+</tr>
+<tr>
+<td><code>wrong-domain</code></td>
+<td><code>d</code> equals the domain whose history is checked.</td>
+</tr>
+<tr>
+<td><code>bad-genesis</code></td>
+<td>The first entry is an <code>add</code> without <code>prev</code>, <code>es</code>, or <code>ob</code>.</td>
+</tr>
+<tr>
+<td><code>broken-chain</code></td>
+<td>Each later entry&#39;s <code>prev</code> equals SHA-512 of the preceding line.</td>
+</tr>
+<tr>
+<td><code>time-reversal</code></td>
+<td><code>t</code> is not less than the previous entry&#39;s <code>t</code>.</td>
+</tr>
+<tr>
+<td><code>bad-endorser</code></td>
+<td><code>es</code> names an active key.</td>
+</tr>
+<tr>
+<td><code>needs-root</code></td>
+<td>While any root key is active, only a root key endorses, except that a key may endorse the <code>retire</code> or <code>revoke</code> of itself.</td>
+</tr>
+<tr>
+<td><code>bad-endorsement</code></td>
+<td><code>ob</code> verifies with the endorsing key.</td>
+</tr>
+<tr>
+<td><code>reused-selector</code></td>
+<td>An <code>add</code> names a selector not added before.</td>
+</tr>
+<tr>
+<td><code>not-active</code></td>
+<td>A <code>retire</code> or <code>revoke</code> names an active key.</td>
+</tr>
+<tr>
+<td><code>wrong-key</code></td>
+<td>A <code>retire</code> or <code>revoke</code> repeats the <code>a</code> and <code>ph</code> of that key&#39;s <code>add</code>.</td>
+</tr>
+<tr>
+<td><code>already-retired</code></td>
+<td>A key&#39;s retirement cutoff, set by its <code>add</code> or by a <code>retire</code>, is set at most once.</td>
+</tr>
+<tr>
+<td><code>empty</code></td>
+<td>The history has at least one entry.</td>
+</tr>
+</tbody></table>
+<p>A key is <strong>active</strong> from its <code>add</code> until a <code>revoke</code>; a retired key remains active, and can still endorse, until it is revoked. The first entry is trusted on first use: nothing earlier vouches for it. A later entry without <code>es</code> and <code>ob</code> is accepted with the warning <code>unendorsed</code>, because a publisher that has lost every key has no other way to continue. Each key also records the unendorsed entry from which its endorsements start: the first entry, or a later unendorsed <code>add</code>. Endorsement does not repair such a break; a key endorsed by a key that traces back to a later unendorsed entry is reported with that entry&#39;s index.</p>
+<h4 id="core-storage-and-retrieval">Storage and retrieval</h4>
+<p>A domain that publishes a key history serves:</p>
+<pre><code>https://&lt;d&gt;/.well-known/sdpp/history/entries.txt
+https://&lt;d&gt;/.well-known/sdpp/history/&lt;n&gt;.proof
+https://&lt;d&gt;/.well-known/sdpp/history/submitter.pub
+</code></pre>
+<p><code>entries.txt</code> contains every entry in order, each followed by one LF, with no blank lines or other content (<code>kh-file</code> in <a href="#core-abnf-and-canonical-encodings">ABNF and Canonical Encodings</a>). <code>&lt;n&gt;.proof</code> is the transparency-log proof for the entry with 0-based index <code>n</code>, written in decimal without leading zeros, and <code>submitter.pub</code> holds the public key used to submit entries to the log (<a href="#core-transparency-logging">Transparency logging</a>). Entries are only ever appended: a published entry MUST NOT be changed or removed, and a mistake is corrected by a later entry. Appends MUST be serialized so that two entries never extend the same predecessor.</p>
+<p>Retrieval follows the rules for publisher HTTPS confirmation: the exact validated <code>d</code>, default port 443, GET, no credentials, query, fragment, or referrer, and at most one redirect to the same path on the alternate <code>www</code> host. A successful response is HTTP 200 with media type <code>text/plain</code>; publishers SHOULD send <code>Access-Control-Allow-Origin: *</code>. Any other outcome means that the history is unavailable, which does not affect the SDPP result.</p>
+<h4 id="core-transparency-logging">Transparency logging</h4>
+<p>Publishers SHOULD record every entry in at least one public, append-only transparency log. With Sigsum <a href="#core-ref-sigsum">SIGSUM</a>, the logged message is SHA-256 of the entry line without its LF, submitted with a key dedicated to this purpose. The submitter key MUST NOT be an SDPP signing key or root key. Its public key is published as <code>submitter.pub</code>, as one OpenSSH <code>ssh-ed25519</code> line, optionally preceded by a <code>sigsum-policy=&quot;&lt;name&gt;&quot;</code> option naming the trust policy against which proofs are checked; the proof for entry <code>n</code> is published as <code>&lt;n&gt;.proof</code>. The log receives only the hash: entries, with their keys and signatures, stay on the domain&#39;s server. Sigsum logs 32-octet messages, so SHA-256 is used here only; every hash inside the key history is SHA-512.</p>
+<p>Publishers MAY also record entries in other transparency logs, including post-quantum logs as they become available, and MAY publish those receipts in the same directory under other names. Verifiers ignore receipts they do not recognize. Because entries do not depend on any log, existing entries can be recorded in a new log at any time without changing them. Some logs limit submissions per domain through a DNS record such as <code>_sigsum_v1.&lt;d&gt;</code>; such records are unrelated to SDPP authorization.</p>
+<h4 id="core-the-kh-evidence-field">The kh evidence field</h4>
+<p>A signer that maintains a key history MAY append <code>; kh=&lt;value&gt;</code> to the unsigned evidence tail of a signature record, where the value is the canonical Base64 SHA-512 of the newest history entry line at signing time (<code>kh-evidence</code> in <a href="#core-abnf-and-canonical-encodings">ABNF and Canonical Encodings</a>). It counts toward the eight evidence fields. Like all unsigned evidence, <code>kh</code> can be added, changed, or removed by anyone; it is a pointer, not proof. A record SHOULD carry at most one <code>kh</code>. A verifier implementing this section that finds more than one ignores them all and reports the pointer as ambiguous; it MUST NOT treat the record as malformed. Verifiers that do not implement this section ignore <code>kh</code> as an unknown evidence field.</p>
+<p>Given a valid history, a verifier reports either that the pointer matches no entry, meaning that the history was rewritten after signing or that the pointer was altered, or that it matches entry <code>j</code>, meaning that the record claims to have been signed when the history had <code>j + 1</code> entries. In the second case, the verifier warns if the signing selector was added after entry <code>j</code>, or was revoked at or before entry <code>j</code>.</p>
+<h4 id="core-verifier-behavior">Verifier behavior</h4>
+<p>Retrieving a key history contacts the publisher, including on the DNSSEC path, which otherwise avoids such contact. A verifier of files MUST NOT retrieve a history without user opt-in; tools that check a domain&#39;s configuration, and monitors, MAY retrieve it. For the signing selector, a verifier with a valid history reports when the key was added; whether it was the first key, was endorsed (and by which key), or was added without endorsement; whether its endorsements trace back to a later unendorsed entry; any retirement cutoff or revocation recorded in the history; and the number of entries and of unendorsed changes. A selector absent from the history, or a key that differs from the one the history records for that selector, is reported as a warning. A verifier MAY retain the newest entry it has seen for each domain and warn when a later copy of the history does not extend it.</p>
+<h4 id="core-monitoring">Monitoring</h4>
+<p>A monitor periodically retrieves a domain&#39;s history and proofs, checks the chain rules and each proof, and compares the history with the live key records of every selector in the history or seen in signed content. It SHOULD alert on:</p>
+<ul>
+<li>an invalid history, or a copy that does not extend the one previously seen (a rewrite);</li>
+<li>two entries for the same domain with the same <code>prev</code>, or two different first entries (a fork);</li>
+<li>an <code>unendorsed</code> warning;</li>
+<li>a key record for a selector absent from the history; an active, non-root key with no key record; a key record whose key or retirement cutoff differs from the history; a revocation in DNS not recorded in the history; a key revoked in the history but still published; or a root key published in DNS;</li>
+<li>a log entry made with the submitter key that matches no history entry.</li>
+</ul>
+<p>Monitors SHOULD retain the log checkpoints they verify. Inclusion and consistency proofs use only hashes, so a retained checkpoint remains usable even if the log&#39;s signature algorithm is later broken (<a href="#core-key-history-considerations">Key history considerations</a>).</p>
+<h4 id="core-publisher-procedure">Publisher procedure</h4>
+<p>Publishers SHOULD start a history with a root key generated and kept offline (<code>r=root</code>), followed by the first signing key endorsed by it. Root keys MUST NOT be published in key records or used to sign content. Then:</p>
+<ol>
+<li><strong>Add:</strong> append the <code>add</code> entry, publish it, and record it in the log before publishing the new key record.</li>
+<li><strong>Retire:</strong> append a <code>retire</code> entry whose <code>na</code> equals the <code>na</code> published in the key record.</li>
+<li><strong>Revoke:</strong> revoke the key record first, because revocation is urgent, then append the <code>revoke</code> entry.</li>
+<li><strong>Recover:</strong> if every key able to endorse is lost, or the domain changes hands, continue the existing history with an unendorsed <code>add</code>, which verifiers and monitors flag. Starting a new history instead appears as a rewrite.</li>
+</ol>
+<h4 id="core-limits">Limits</h4>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>Limit</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Entries per history</td>
+<td>2048</td>
+</tr>
+<tr>
+<td><code>entries.txt</code></td>
+<td>16777216 octets</td>
+</tr>
+<tr>
+<td>Entry line, excluding its LF</td>
+<td>131072 octets</td>
+</tr>
+</tbody></table>
+<p>A history exceeding a limit is malformed. Checking one entry requires at most two ML-DSA verifications.</p>
 <h3 id="core-deployment-and-privacy">Deployment and Privacy</h3>
 <p>Publishers SHOULD sign each unchanged resource version once, preferably after the last content-changing processing stage instead of once per request. Different resource variants with different protected bytes require separate signatures. For HTTP distribution <a href="https://www.rfc-editor.org/rfc/rfc9110">RFC9110</a>, SDPP protects the complete file after undoing applicable transport content codings, excluding HTTP headers, individual range fragments, and framing. A verifier processing range responses needs the complete reconstructed artifact. Signature insertion may require updating <code>Content-Length</code> and strong ETags. The <code>t</code> value is a signing-time assertion and does not serve as a delivery or download receipt.</p>
 <p>The signing integration SHOULD make eligible publication scopes easy to configure. It MUST NOT indiscriminately authenticate user uploads, reflected responses, or unreviewed third-party documents as official publisher content. Restricting signing authority is an <strong>operational</strong> requirement; the DNS record alone cannot prevent misuse when an attacker obtains signing-key access or compromises the authorized signing pipeline.</p>
 <p>Tools that store private keys SHOULD use the PKCS#8 <a href="https://www.rfc-editor.org/rfc/rfc5958">RFC5958</a> seed form defined for ML-DSA in <a href="https://www.rfc-editor.org/rfc/rfc9881">RFC9881</a>, encrypted with a passphrase (for example PBES2 with PBKDF2 and AES-256-CBC <a href="https://www.rfc-editor.org/rfc/rfc8018">RFC8018</a>), so that keys can move between implementations. The seed form is 32 octets; the expanded private key can be derived from it.</p>
-<p>The verifier MUST process content locally. Neither resolver nor publisher receives the file, digest, or signature. DNS reveals the domain and selector to the resolver. On the unsigned path, the publisher can also observe the selector, client network address, and verification time. Discovery MUST follow a user action or prior explicit opt-in that covers these contacts. Never automatically fetch <code>u</code> or allow a document to select a resolver. A TSA sees a hash of the signature (or of an earlier token) and the request time; it never sees the file.</p>
+<p>The verifier MUST process content locally. Neither resolver nor publisher receives the file, digest, or signature. DNS reveals the domain and selector to the resolver. On the unsigned path, the publisher can also observe the selector, client network address, and verification time. Discovery MUST follow a user action or prior explicit opt-in that covers these contacts. Never automatically fetch <code>u</code> or allow a document to select a resolver. A TSA sees a hash of the signature (or of an earlier token) and the request time; it never sees the file. Retrieving the optional key history (<a href="#core-verifier-behavior">Verifier behavior</a>) contacts the publisher even on the DNSSEC path, so file verifiers do so only after opt-in.</p>
 <p>Publishers SHOULD share selectors across documents, not identify users or documents in selectors. Verifiers SHOULD deduplicate lookups and bound cache lifetimes by DNS TTL, HTTPS freshness and local policy. They MUST bound lookup count, aliases, bytes and time and avoid contacting private-network services on behalf of untrusted records. Both the DoH service and any cross-origin publisher confirmation must permit browser access.</p>
 <p>Useful nonnormative deployment targets include one-time activation, one TXT record per signing key, zero document-by-document publisher actions, zero extra files for embedded bindings, no document-upload requirement, and one or fewer explicit verification actions after file selection. Such claims require measurement instead of presumption.</p>
 <h3 id="core-security-considerations">Security Considerations</h3>
@@ -511,7 +735,7 @@ Otherwise the token fails.</li>
 <p>DNSSEC authenticates DNS records under its chain of trust but does not protect against compromise of the domain&#39;s authoritative DNS administration, registrar, DNSSEC signing keys, or SDPP signing private key. DNSSEC validation failures MUST result in inability to verify, not insecure retry. For high-stakes publication, DNSSEC deployment and a verifier policy requiring DNSSEC are RECOMMENDED, but are not baseline adoption requirements.</p>
 <h4 id="core-post-quantum-considerations">Post-quantum considerations</h4>
 <p>ML-DSA is designed to resist attacks by quantum computers, and SHA-512 is used for every hash. An attacker who records signed files today and later obtains a cryptographically relevant quantum computer cannot use it to forge a valid SDPP signature for a key it does not hold.</p>
-<p>The rest of the chain is weaker today. DNSSEC, the Web PKI and the TSAs commonly used for RFC 3161 tokens rely on classical algorithms such as RSA and ECDSA. An attacker with such a computer could forge DNSSEC answers, TLS certificates, or classical timestamp tokens at the time of verification, and so make a key of its choosing appear authorized or a signature appear older (&quot;harvest now, forge later&quot; applied to authorization and time evidence instead of the signature itself). SDPP limits this exposure in three ways: the signature algorithm is post-quantum from the start; the key record commits to the exact key with SHA-512, so post-quantum DNSSEC or Web PKI can later be adopted without changing SDPP; and timestamp renewal allows evidence to move to a post-quantum TSA. Verifiers therefore report the signature algorithm, the authorization path, and the time evidence (authority and validity) separately, and do not label a result as post-quantum as a whole.</p>
+<p>The rest of the chain is weaker today. DNSSEC, the Web PKI and the TSAs commonly used for RFC 3161 tokens rely on classical algorithms such as RSA and ECDSA. An attacker with such a computer could forge DNSSEC answers, TLS certificates, or classical timestamp tokens at the time of verification, and so make a key of its choosing appear authorized or a signature appear older (&quot;harvest now, forge later&quot; applied to authorization and time evidence instead of the signature itself). SDPP limits this exposure in three ways: the signature algorithm is post-quantum from the start; the key record commits to the exact key with SHA-512, so post-quantum DNSSEC or Web PKI can later be adopted without changing SDPP; and timestamp renewal allows evidence to move to a post-quantum TSA. Verifiers therefore report the signature algorithm, the authorization path, and the time evidence (authority and validity) separately, and do not label a result as post-quantum as a whole. The optional key history (<a href="#core-optional-key-history">Optional Key History</a>) follows the same approach: its entries are signed with ML-DSA and chained with SHA-512, while the transparency logs that record their hashes currently use classical signatures (see <a href="#core-key-history-considerations">Key history considerations</a>).</p>
 <p>ML-DSA signing uses fresh randomness by default (hedged signing), which reduces exposure to fault and side-channel attacks on the signer. The deterministic variant is suitable for test vectors. ML-DSA signatures are strongly unforgeable; no additional checks of key or signature encodings are needed beyond the length checks above and ML-DSA verification itself.</p>
 <h4 id="core-authority-separation-and-compromised-hosting">Authority separation and compromised hosting</h4>
 <p>Publishing ordinary website content is different from authorizing a SDPP signing key. DNS publication can keep that authorization separate from web content hosting when the DNS administrators, private signing keys, and web-publishing infrastructure are independently secured. This separation is <strong>not automatic</strong>: a publisher that stores its SDPP private key on a compromised web server, or signs all user uploads, can still produce authenticated malicious content. Implementations SHOULD protect signing keys and apply restrictive publisher authorization scopes. Do not interpret SDPP as proving an editorial approval process.</p>
@@ -527,13 +751,23 @@ Otherwise the token fails.</li>
 <li><strong>Algorithmic complexity (KeyTrap):</strong> Malicious <code>dns</code> payloads can pack colliding key tags and bogus signatures to trigger quadratic verification work. Verifiers MUST enforce the decoded byte limit (16384 octets), RR count limit (64), uncompressed-name rule, zone-cut/CNAME caps (8 each), and hard cryptographic verification caps (32 per record, 128 per file).</li>
 <li><strong>Post-quantum archival exposure:</strong> Classical DNSSEC signatures (RSA, ECDSA, Ed25519) and classical RFC 3161 tokens inside archived evidence are vulnerable to future cryptographically relevant quantum computers (&quot;harvest now, forge later&quot; applied to archived authorization chains). Archival records MUST be renewed with a post-quantum TSA before classical DNSSEC and TSA algorithms are broken; verifiers MUST NOT label archived classical DNSSEC chains as post-quantum verified as a whole.</li>
 </ul>
+<h4 id="core-key-history-considerations">Key history considerations</h4>
+<ul>
+<li><strong>Continuity, not ownership:</strong> A key history shows that each change was approved by an earlier key, back to an entry trusted on first use. It does not prove who controls the domain, or that a key was authorized in DNS at any given time. An attacker controlling the web server can append an unendorsed entry, which is flagged, or replace the history or serve different copies to different clients, which monitors that retained earlier copies and the transparency log expose. A legitimate transfer of the domain looks like a hijack, because the new holder cannot endorse its keys.</li>
+<li><strong>Root keys and stolen keys:</strong> While a root key is active, a stolen signing key cannot endorse another key, although it can still endorse its own retirement or revocation. Without an active root key, any active key can endorse changes, including a retired key that was never revoked; publishers SHOULD record a <code>revoke</code> once a retired key is no longer needed. A stolen root key can endorse any key; it is revoked like any other key.</li>
+<li><strong>Unsigned pointer:</strong> <code>kh</code> only indicates where a record claims to fit in a history; it proves nothing about when the record was signed.</li>
+<li><strong>Classical transparency logs:</strong> Transparency logs available today sign with classical algorithms; Sigsum uses Ed25519 for submitters, logs, and witnesses. The key history therefore keeps everything that conveys authority post-quantum: entries are signed with ML-DSA and chained with SHA-512, and a log receives only a hash. An attacker able to forge the classical signatures could fabricate log proofs, for example to make an entry appear older or to show different observers different log contents, but could not forge an entry, an endorsement, or a link of the chain. Inclusion and consistency proofs use only hashes, so checkpoints that monitors retained before such an attack still expose a rewrite. Publishers SHOULD also record entries in a post-quantum log once one is available; the entries do not change, only the receipts. Verifiers MUST NOT describe log proofs as post-quantum unless the log&#39;s signatures are.</li>
+<li><strong>Time:</strong> <code>t</code> is a publisher assertion. A log proof shows only that an entry existed no later than the log checkpoint that includes it.</li>
+<li><strong>Log availability:</strong> A log can stop operating. Published proofs remain checkable offline, and the chain rules need no log.</li>
+<li><strong>Privacy and resources:</strong> Retrieving a history reveals the client&#39;s address and the time to the publisher (<a href="#core-verifier-behavior">Verifier behavior</a>). A history can require up to 4096 ML-DSA verifications; verifiers enforce the limits in <a href="#core-limits">Limits</a> before verifying.</li>
+</ul>
 <h4 id="core-hostile-files-and-resource-limits">Hostile files and resource limits</h4>
 <p>Malicious files can exploit ambiguous parsers, unsigned interpretation-changing bytes, memory exhaustion, or network request amplification. Post-quantum records are larger than classical ones, so verifiers MUST enforce the size limits in this document before decoding or verifying. File bindings MUST define exactly which bytes are protected and MUST fail closed where excluded signature storage could alter rendered meaning. The core does not make files safe to render. PDF-specific parser, revision, and visual interpretation risks are addressed in a separate experimental PDF binding <a href="#pdf">SDPPPDF</a>. Verification cannot protect against a legitimate signer acting maliciously.</p>
 <h3 id="core-conformance-and-extensibility">Conformance and Extensibility</h3>
-<p>A <strong>SDPP core signer</strong> MUST implement the record format including signed <code>a</code> and <code>p</code>, at least one registered algorithm, applicable key publication rules, signing input, and at least one binding. A <strong>SDPP core verifier</strong> MUST implement version dispatch, both <code>mldsa65</code> and <code>mldsa87</code>, bounded parsing of the extensible unsigned evidence tail and size limits, mandatory DNS TXT (including <code>na</code> retirement cutoffs), both authorization paths, revocation, failure semantics, and the detached binding. Obtaining and validating trusted timestamps (bare and joint imprints) and validating archived DNSSEC evidence (<code>dns</code>) are optional. A <strong>browser-hosted network verifier</strong> MUST use authenticated DoH to a configured trusted validating resolver (except when explicitly placed in opt-in offline archive-only mode). A native verifier MAY use another adequately trusted validating interface. A <strong>format-specific verifier</strong> also implements the named file binding.</p>
+<p>A <strong>SDPP core signer</strong> MUST implement the record format including signed <code>a</code> and <code>p</code>, at least one registered algorithm, applicable key publication rules, signing input, and at least one binding. A <strong>SDPP core verifier</strong> MUST implement version dispatch, both <code>mldsa65</code> and <code>mldsa87</code>, bounded parsing of the extensible unsigned evidence tail and size limits, mandatory DNS TXT (including <code>na</code> retirement cutoffs), both authorization paths, revocation, failure semantics, and the detached binding. Obtaining and validating trusted timestamps (bare and joint imprints) and validating archived DNSSEC evidence (<code>dns</code>) are optional. Publishing, logging, and checking a key history (<a href="#core-optional-key-history">Optional Key History</a>) are also optional; a verifier that does not implement it ignores <code>kh</code> as an unknown evidence field. A <strong>browser-hosted network verifier</strong> MUST use authenticated DoH to a configured trusted validating resolver (except when explicitly placed in opt-in offline archive-only mode). A native verifier MAY use another adequately trusted validating interface. A <strong>format-specific verifier</strong> also implements the named file binding.</p>
 <p>New signature algorithms are added through the registry in <a href="#core-iana-considerations">IANA Considerations</a>. An algorithm specification MUST define the <code>a</code> value, public key and signature encodings and lengths, and the signing and verification operations over the signing input <code>I</code>; it MUST NOT change the record syntax, key record, or binding rules. Future file bindings MUST define an unambiguous <code>F</code>, the precise protected bytes, record extraction/framing, maximum resources, and safeguards against unsigned interpretation-changing data. They MUST NOT add alternate identity mechanisms or DNS discovery methods as implicit dependencies. Incompatible core behavior requires a future version.</p>
 <h3 id="core-iana-considerations">IANA Considerations</h3>
-<p>IANA is requested to register <code>_sdpp</code> for <code>TXT</code> in the <strong>Underscored and Globally Scoped DNS Node Names</strong> registry <a href="https://www.rfc-editor.org/rfc/rfc8552">RFC8552</a>, and <code>sdpp</code> in the <strong>Well-Known URIs</strong> registry <a href="https://www.rfc-editor.org/rfc/rfc8615">RFC8615</a> (URI suffix: <code>sdpp</code>; change controller: IETF; reference: this document; related information: selector-specific key record confirmation and public key files). No new RR type or media type is requested.</p>
+<p>IANA is requested to register <code>_sdpp</code> for <code>TXT</code> in the <strong>Underscored and Globally Scoped DNS Node Names</strong> registry <a href="https://www.rfc-editor.org/rfc/rfc8552">RFC8552</a>, and <code>sdpp</code> in the <strong>Well-Known URIs</strong> registry <a href="https://www.rfc-editor.org/rfc/rfc8615">RFC8615</a> (URI suffix: <code>sdpp</code>; change controller: IETF; reference: this document; related information: selector-specific key record confirmation, public key files, and the optional key history under <code>history/</code>). No new RR type or media type is requested.</p>
 <p>IANA is requested to create a new registry, <strong>SDPP Signature Algorithms</strong>, with the registration policy Specification Required <a href="https://www.rfc-editor.org/rfc/rfc8126">RFC8126</a>. Each entry has the fields: Name (the <code>a</code> value, matching <code>alg-name</code>), Description, Public key length, Signature length, and Reference. The designated expert checks that the specification meets the requirements in the section on conformance and extensibility. The initial contents are:</p>
 <table>
 <thead>
@@ -567,6 +801,7 @@ Otherwise the token fails.</li>
 <h3 id="core-implementation-status">Implementation Status</h3>
 <p>This section records the status of known implementations at the time of writing and will be removed before publication.</p>
 <p>Open-source implementations of signing and verification exist in Go, Python, Rust, C#, Java and TypeScript (Node.js and browsers), together with a command-line tool, a desktop application, a GitHub Action and a browser verifier at <a href="https://sdpp.net">https://sdpp.net</a>. They use the ML-DSA implementations of the Go standard library, the Python <code>cryptography</code> package, the RustCrypto <code>ml-dsa</code> crate, .NET 10, the JDK 25 <code>ML-DSA</code> provider and <code>@noble/post-quantum</code>. Machine-readable positive and negative test vectors accompany this specification <a href="#core-ref-sdppvectors">SDPPVECTORS</a>; all implementations pass them and verify each other&#39;s signatures. Independent implementations, broad DNS interoperability testing, and external security review are needed before production-scale deployment. The detached binding provides a minimal interoperability baseline.</p>
+<p>The optional key history (<a href="#core-optional-key-history">Optional Key History</a>) is implemented in the same six libraries, the command-line tool, the desktop application and the browser tools, and it has its own test vectors <a href="#core-ref-sdppvectors">SDPPVECTORS</a>. The command-line tool prepares the Sigsum log messages and leaves their submission to the Sigsum tools. No production history has been published yet. Experience with publishing, logging and monitoring histories is still needed.</p>
 <p>PDF embedding is addressed in a companion experimental document. It is not required for core conformance, and its compatibility and security properties require evaluation against multiple PDF parsers and an adversarial document corpus. A production deployment should measure how many ordinary PDFs can be signed automatically without changing their visible semantics.</p>
 <p>Interoperability evaluation should include independent implementations, DNSSEC classification (including Opt-Out and indeterminate replies), publisher HTTPS, redirect and CORS behavior, setup cost, review of supported bindings, and comparison with existing standards.</p>
 <h3 id="core-references">References</h3>
@@ -613,6 +848,7 @@ Otherwise the token fails.</li>
 <li><span id="core-ref-rfc8792"><strong><a href="https://www.rfc-editor.org/rfc/rfc8792">RFC8792</a></strong></span> IETF RFC 8792.</li>
 <li><span id="core-ref-rfc8932"><strong><a href="https://www.rfc-editor.org/rfc/rfc8932">RFC8932</a></strong></span> IETF RFC 8932.</li>
 <li><span id="core-ref-rfc9102"><strong><a href="https://www.rfc-editor.org/rfc/rfc9102">RFC9102</a></strong></span> IETF RFC 9102.</li>
+<li><span id="core-ref-rfc9162"><strong><a href="https://www.rfc-editor.org/rfc/rfc9162">RFC9162</a></strong></span> IETF RFC 9162.</li>
 <li><span id="core-ref-rfc9421"><strong><a href="https://www.rfc-editor.org/rfc/rfc9421">RFC9421</a></strong></span> IETF RFC 9421.</li>
 <li><span id="core-ref-rfc9530"><strong><a href="https://www.rfc-editor.org/rfc/rfc9530">RFC9530</a></strong></span> IETF RFC 9530.</li>
 <li><span id="core-ref-rfc9881"><strong><a href="https://www.rfc-editor.org/rfc/rfc9881">RFC9881</a></strong></span> IETF RFC 9881.</li>
@@ -623,6 +859,7 @@ Otherwise the token fails.</li>
 <li><span id="core-ref-sdpppdf"><strong><a href="#pdf">SDPPPDF</a></strong></span> Juan Lavista Ferres, &quot;Simple Domain Provenance Protocol (SDPP): Experimental PDF Signature Binding&quot;, Internet-Draft draft-lavista-sdpp-pdf-00.</li>
 <li><span id="core-ref-sdppvectors"><strong><a href="https://sdpp.net/specifications.html">SDPPVECTORS</a></strong></span> Juan Lavista Ferres, &quot;SDPP test vectors&quot;.</li>
 <li><span id="core-ref-signedexchanges"><strong><a href="https://wicg.github.io/webpackage/draft-yasskin-http-origin-signed-responses.html">SignedExchanges</a></strong></span> Jeffrey Yasskin, &quot;Signed HTTP Exchanges&quot;.</li>
+<li><span id="core-ref-sigsum"><strong><a href="https://www.sigsum.org/docs/">SIGSUM</a></strong></span> Sigsum project, &quot;Sigsum documentation&quot;.</li>
 </ul>
 <h3 id="core-abnf-and-canonical-encodings">ABNF and Canonical Encodings</h3>
 <p>The ABNF uses <a href="https://www.rfc-editor.org/rfc/rfc5234">RFC5234</a> and case-sensitive literals <a href="https://www.rfc-editor.org/rfc/rfc7405">RFC7405</a>. Its character rules are further constrained by the semantic requirements in this document. Octet counts are enforced separately.</p>
@@ -657,8 +894,19 @@ pub-file = b64text [ LF ]
 
 record-line = 1*131072( %x20-7E )
 detached-file = 1*16( record-line LF )
+
+kh-entry = %s&quot;v=SDPPKH1; e=&quot; kh-event %s&quot;; d=&quot; domain
+           %s&quot;; s=&quot; selector %s&quot;; a=&quot; alg-name %s&quot;; ph=&quot; hash512
+           %s&quot;; t=&quot; timestamp [ %s&quot;; na=&quot; timestamp ]
+           [ %s&quot;; r=root&quot; ] [ %s&quot;; prev=&quot; hash512 ]
+           [ %s&quot;; es=&quot; selector ] [ %s&quot;; p=&quot; b64text ]
+           [ %s&quot;; pb=&quot; b64text ] [ %s&quot;; ob=&quot; b64text ]
+kh-event = %s&quot;add&quot; / %s&quot;retire&quot; / %s&quot;revoke&quot;
+kh-line = 1*131072( %x20-7E )
+kh-file = 1*2048( kh-line LF )
+kh-evidence = %s&quot;kh=&quot; hash512
 </code></pre>
-<p>Every line must match <code>versioned-record</code>; only version 1 must also match <code>record</code>, with at most four <code>tst</code> fields and at most one <code>dns</code> field in the unsigned evidence tail. Unknown <code>ev-name</code> fields matching the syntax above are ignored without altering <code>R</code> or <code>I</code>. In <code>https-key-file</code>, a CR is permitted only when followed by LF. Publishers encode <code>tst</code> and <code>dns</code> values in canonical padded Base64. A delimited evidence value that fails to decode or validate contributes no trusted time or archival assurance. Canonical Base64 MUST round-trip to the same encoded octets. The <code>uri64</code> value MUST decode to a permitted ASCII URI and MUST re-encode identically.</p>
+<p>Every line must match <code>versioned-record</code>; only version 1 must also match <code>record</code>, with at most four <code>tst</code> fields and at most one <code>dns</code> field in the unsigned evidence tail. Unknown <code>ev-name</code> fields matching the syntax above are ignored without altering <code>R</code> or <code>I</code>. In <code>https-key-file</code>, a CR is permitted only when followed by LF. Publishers encode <code>tst</code> and <code>dns</code> values in canonical padded Base64. A delimited evidence value that fails to decode or validate contributes no trusted time or archival assurance. Canonical Base64 MUST round-trip to the same encoded octets. The <code>uri64</code> value MUST decode to a permitted ASCII URI and MUST re-encode identically. Each <code>kh-line</code> MUST match <code>kh-entry</code>, subject to the presence rules in <a href="#core-entry-format">Entry format</a>; a <code>kh</code> evidence field matches <code>kh-evidence</code>.</p>
 <h3 id="core-reference-test-vector">Reference Test Vector</h3>
 <p>The following is synthetic test material only. Never use the fixed seed in a real deployment. There is no live DNS authorization for <code>example.org</code>. The signature uses the deterministic ML-DSA variant so that it can be reproduced; hedged signatures from the same key differ but verify identically. Lines longer than 69 characters are wrapped using the single backslash strategy of <a href="https://www.rfc-editor.org/rfc/rfc8792">RFC8792</a>.</p>
 <p>The inputs are:</p>
@@ -872,13 +1120,13 @@ startxref
 <p>The shown Base64 fields are placeholders; the example is <strong>not</strong> a valid signed document. The record line is wrapped for display; in a file it is a single line. In the actual format:</p>
 <ul>
 <li>The block starts with the exact ASCII line <code>%SDPP-BEGIN</code> followed by LF (<code>0x0A</code>).</li>
-<li>Each record is prefixed with <code>%SDPP </code> and ends in LF. The core record, including any inline unsigned evidence fields (<code>tst</code>, <code>dns</code>, or future evidence fields, up to 8 total), is at most 131072 printable ASCII octets, excluding the prefix and LF.</li>
+<li>Each record is prefixed with <code>%SDPP </code> and ends in LF. The core record, including any inline unsigned evidence fields (<code>tst</code>, <code>dns</code>, <code>kh</code>, or future evidence fields, up to 8 total), is at most 131072 printable ASCII octets, excluding the prefix and LF.</li>
 <li>The block ends with the exact line <code>%SDPP-END</code> followed by LF.</li>
 <li>The block contains between 1 and 16 records. A second SDPP block is prohibited.</li>
 <li>The block, including its delimiter lines, counts toward the core limit of 1048576 octets of SDPP data per file.</li>
 <li>The signed representation preserves every non-SDPP octet of the original file exactly; no cross-reference or object offsets are rewritten.</li>
 </ul>
-<p>The block&#39;s delimiters and the exact removal rule are part of the binding. Records use the SDPP core signing input with <code>F = pdf</code>. Optional unsigned evidence (<code>tst</code> RFC 3161 timestamps and/or <code>dns</code> archived DNSSEC chains) follows <code>b</code> on that same comment line, not in a second block. A bare timestamp covers the decoded PDF-binding signature; a joint archival timestamp covers the <code>SDPP-DNSSEC1</code> imprint over <code>I</code> (with <code>F = pdf</code>), <code>b</code>, and <code>dns</code>. Neither unsigned evidence nor its delimiter enters the publisher signing input. The core version envelope and per-record unsupported-version handling apply.</p>
+<p>The block&#39;s delimiters and the exact removal rule are part of the binding. Records use the SDPP core signing input with <code>F = pdf</code>. Optional unsigned evidence (<code>tst</code> RFC 3161 timestamps, a <code>dns</code> archived DNSSEC chain, and/or a <code>kh</code> key-history pointer) follows <code>b</code> on that same comment line, not in a second block. A bare timestamp covers the decoded PDF-binding signature; a joint archival timestamp covers the <code>SDPP-DNSSEC1</code> imprint over <code>I</code> (with <code>F = pdf</code>), <code>b</code>, and <code>dns</code>. Neither unsigned evidence nor its delimiter enters the publisher signing input. The core version envelope and per-record unsupported-version handling apply.</p>
 <h4 id="pdf-supported-pdf-structural-profile">Supported PDF structural profile</h4>
 <p>Before signing, an implementation MUST establish that:</p>
 <ol>
@@ -958,6 +1206,15 @@ record-line = 1*131072( %x20-7E )
         <section>
           <h2 id="implementation-materials" tabindex="-1">Implementation materials</h2>
           <p>The <a href="./developers.html#vectors">machine-readable test vectors</a> accompany the core proposal. Use them with your own implementation or <a href="./developers.html#implementers">run the offline conformance checks</a> directly in the browser.</p>
+          <ul>
+            <li><a href="./downloads/sdpp-test-vectors-00.json" download><code>sdpp-test-vectors-00.json</code></a>: keys, key records, signing inputs and signatures, including the reference vector</li>
+            <li><a href="./downloads/sdpp-negative-vectors-00.json" download><code>sdpp-negative-vectors-00.json</code></a>: files and signatures that must not verify</li>
+            <li><a href="./downloads/sdpp-dns-assurance-cases-00.json" download><code>sdpp-dns-assurance-cases-00.json</code></a>: DNSSEC and DNS + HTTPS answers, revocations and redirects</li>
+            <li><a href="./downloads/sdpp-timestamp-example-00.json" download><code>sdpp-timestamp-example-00.json</code></a>: RFC 3161 tokens and their renewal</li>
+            <li><a href="./downloads/sdpp-embedded-vectors-00.json" download><code>sdpp-embedded-vectors-00.json</code></a>: embedded signatures in 16 formats</li>
+            <li><a href="./downloads/sdpp-keyhistory-vectors-00.json" download><code>sdpp-keyhistory-vectors-00.json</code></a>: the <a href="#core-optional-key-history">optional key history</a>, the evidence fields after <code>b=</code> and the retirement cutoff <code>na=</code></li>
+          </ul>
+          <p>An <a href="./examples/key-history/entries.txt">example key history</a> for <code>example.org</code>, made with test keys that were then deleted, shows every kind of entry.</p>
         </section>
       </article>
     </div>
@@ -985,6 +1242,7 @@ record-line = 1*131072( %x20-7E )
         <a href="./sign.html">Key &amp; DNS setup</a>
         <a href="./check-domain.html">Check domain</a>
         <a href="./rotate.html">Key rotation</a>
+        <a href="./key-history.html">Key history</a>
         <a href="./cli.html">Command-line tool</a>
         <a href="./desktop.html">Desktop app</a>
         <a href="./users.html">Reader guide</a>

@@ -10,15 +10,16 @@
   <link rel="icon" href="./favicon.ico" sizes="32x32">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <script type="module" crossorigin src="./assets/setup-BzkM8DuN.js"></script>
+  <script type="module" crossorigin src="./assets/setup-BkZK2plN.js"></script>
   <link rel="modulepreload" crossorigin href="./assets/modulepreload-polyfill-P2Xu9kJm.js">
-  <link rel="modulepreload" crossorigin href="./assets/dom-uhz9VdDM.js">
-  <link rel="modulepreload" crossorigin href="./assets/domain-helpers-DTpldSV8.js">
+  <link rel="modulepreload" crossorigin href="./assets/dom-kOBOQtjD.js">
+  <link rel="modulepreload" crossorigin href="./assets/domain-helpers-Dp2TPgnc.js">
   <link rel="modulepreload" crossorigin href="./assets/clipboard-DHlP8goP.js">
-  <link rel="modulepreload" crossorigin href="./assets/embed-BxVFHy3H.js">
-  <link rel="modulepreload" crossorigin href="./assets/verifier-ui-BiPs3m_U.js">
-  <link rel="modulepreload" crossorigin href="./assets/keyfile-CKLnvoxc.js">
-  <link rel="stylesheet" crossorigin href="./assets/style-B-CgFrOb.css">
+  <link rel="modulepreload" crossorigin href="./assets/embed-DWhEs2iE.js">
+  <link rel="modulepreload" crossorigin href="./assets/history-ui-jJaWUYHH.js">
+  <link rel="modulepreload" crossorigin href="./assets/verifier-ui-Nd4VH4ci.js">
+  <link rel="modulepreload" crossorigin href="./assets/keyfile-vza8M3Vf.js">
+  <link rel="stylesheet" crossorigin href="./assets/style-D-JQCzqp.css">
   <link rel="canonical" href="https://sdpp.net/setup.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Simple Domain Provenance Protocol">
@@ -337,6 +338,13 @@
         </div>
       </section>
     </section>
+
+    <section class="wizard-shell verify-card" aria-labelledby="kh-start-title">
+      <div class="wizard-final-box">
+        <h2 id="kh-start-title">Start a key history (optional)</h2>
+        <p class="description">Once your domain is set up, you can also keep a <a href="./key-history.html">key history</a>: a public, append-only record of your key changes. Each change is endorsed by an offline root key and recorded in the Sigsum transparency log, so that anyone can notice a key change you did not make. It never changes a verification result, and you can start one at any time. The <a href="./publishers.html#key-history">publisher guide</a> shows how, with the <code>sdpp</code> command-line tool.</p>
+      </div>
+    </section>
   </main>
   <footer class="wrap footer">
     <p class="footer-note">SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-00) without IETF standard status. Reference code is BSD-3-Clause.</p>
@@ -361,6 +369,7 @@
         <a href="./sign.html">Key &amp; DNS setup</a>
         <a href="./check-domain.html">Check domain</a>
         <a href="./rotate.html">Key rotation</a>
+        <a href="./key-history.html">Key history</a>
         <a href="./cli.html">Command-line tool</a>
         <a href="./desktop.html">Desktop app</a>
         <a href="./users.html">Reader guide</a>

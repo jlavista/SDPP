@@ -10,13 +10,14 @@
   <link rel="icon" href="./favicon.ico" sizes="32x32">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <script type="module" crossorigin src="./assets/check-domain-tDdz3Jau.js"></script>
+  <script type="module" crossorigin src="./assets/check-domain-D1iY_Vmp.js"></script>
   <link rel="modulepreload" crossorigin href="./assets/modulepreload-polyfill-P2Xu9kJm.js">
-  <link rel="modulepreload" crossorigin href="./assets/dom-uhz9VdDM.js">
-  <link rel="modulepreload" crossorigin href="./assets/domain-helpers-DTpldSV8.js">
-  <link rel="modulepreload" crossorigin href="./assets/embed-BxVFHy3H.js">
-  <link rel="modulepreload" crossorigin href="./assets/verifier-ui-BiPs3m_U.js">
-  <link rel="stylesheet" crossorigin href="./assets/style-B-CgFrOb.css">
+  <link rel="modulepreload" crossorigin href="./assets/dom-kOBOQtjD.js">
+  <link rel="modulepreload" crossorigin href="./assets/domain-helpers-Dp2TPgnc.js">
+  <link rel="modulepreload" crossorigin href="./assets/embed-DWhEs2iE.js">
+  <link rel="modulepreload" crossorigin href="./assets/history-ui-jJaWUYHH.js">
+  <link rel="modulepreload" crossorigin href="./assets/verifier-ui-Nd4VH4ci.js">
+  <link rel="stylesheet" crossorigin href="./assets/style-D-JQCzqp.css">
   <link rel="canonical" href="https://sdpp.net/check-domain.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Simple Domain Provenance Protocol">
@@ -67,7 +68,7 @@
             </div>
             <label for="provider">Trusted DNS-over-HTTPS resolver</label>
             <select id="provider" aria-describedby="lookup-note"><option>Cloudflare</option><option>Google</option><option>Quad9</option></select>
-            <p class="hint" id="lookup-note">Checking contacts the selected DNS-over-HTTPS resolver for <code>&lt;selector&gt;._sdpp.&lt;domain&gt;</code>, then your server for <code>https://&lt;domain&gt;/.well-known/sdpp/&lt;selector&gt;.pub</code> and, only for a confirmed unsigned delegation, <code>&lt;selector&gt;.txt</code> at the same place.</p>
+            <p class="hint" id="lookup-note">Checking contacts the selected DNS-over-HTTPS resolver for <code>&lt;selector&gt;._sdpp.&lt;domain&gt;</code>, then your server for <code>https://&lt;domain&gt;/.well-known/sdpp/&lt;selector&gt;.pub</code> and, only for a confirmed unsigned delegation, <code>&lt;selector&gt;.txt</code> at the same place. It also reads your optional key history, <code>https://&lt;domain&gt;/.well-known/sdpp/history/entries.txt</code>, which is shown for information only.</p>
             <div class="actions"><button id="domain-check" class="primary" type="submit">Check domain setup</button><button id="load-official" type="button">Try sdpp.net (pq1)</button></div>
           </fieldset>
         </form>
@@ -83,6 +84,7 @@
             <li><strong>DNSSEC path:</strong> if DNSSEC validates that TXT record (<code>AD=1</code>), setup is complete; no HTTPS file is needed.</li>
             <li><strong>Unsigned DNS path:</strong> if DNS has no DNSSEC, also serve the same line, byte for byte (optionally followed by one line break, at most 256 bytes), at <code>https://&lt;domain&gt;/.well-known/sdpp/&lt;selector&gt;.txt</code> with HTTP 200, <code>Content-Type: text/plain</code> and <code>Access-Control-Allow-Origin: *</code>. At most one redirect, to the same path on the <code>www.</code> (or bare) host, is allowed.</li>
             <li><strong>Public key file (recommended):</strong> serve the Base64 public key from your <code>&lt;selector&gt;.pub</code> file at <code>https://&lt;domain&gt;/.well-known/sdpp/&lt;selector&gt;.pub</code>. Verifiers never need it; its SHA-512 must equal <code>ph</code>.</li>
+            <li><strong>Key history (optional):</strong> if you keep a <a href="./key-history.html">key history</a>, serve <code>entries.txt</code> at <code>https://&lt;domain&gt;/.well-known/sdpp/history/<wbr>entries.txt</code> as <code>text/plain</code> with <code>Access-Control-Allow-Origin: *</code>. The checker shows it after the result; it never changes the result.</li>
           </ol>
         </div>
 
@@ -123,6 +125,7 @@
         <a href="./sign.html">Key &amp; DNS setup</a>
         <a href="./check-domain.html">Check domain</a>
         <a href="./rotate.html">Key rotation</a>
+        <a href="./key-history.html">Key history</a>
         <a href="./cli.html">Command-line tool</a>
         <a href="./desktop.html">Desktop app</a>
         <a href="./users.html">Reader guide</a>

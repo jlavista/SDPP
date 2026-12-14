@@ -13,7 +13,7 @@
   <script type="module" crossorigin src="./assets/modulepreload-polyfill-P2Xu9kJm.js"></script>
   <script type="module" crossorigin src="./assets/clipboard-DHlP8goP.js"></script>
   <script type="module" crossorigin src="./assets/copy-CINBPtyP.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/style-B-CgFrOb.css">
+  <link rel="stylesheet" crossorigin href="./assets/style-D-JQCzqp.css">
   <link rel="canonical" href="https://sdpp.net/desktop.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Simple Domain Provenance Protocol">
@@ -63,21 +63,21 @@
       <article class="primer-copy" aria-label="SDPP Desktop">
         <section>
           <h2 id="download" tabindex="-1">Download</h2>
-          <p>Version 0.3.2, with post-quantum ML-DSA signatures and a built-in 4-step Domain Setup Wizard. The Windows and Linux archives contain the <code>sdpp</code> program; the macOS archives contain <code>SDPP Desktop.app</code>. Each also has a short <code>README.txt</code> and the BSD-3-Clause licence.</p>
+          <p>Version 0.4.0, with post-quantum ML-DSA signatures and a built-in 4-step Domain Setup Wizard. The Windows and Linux archives contain the <code>sdpp</code> program; the macOS archives contain <code>SDPP Desktop.app</code>. Each also has a short <code>README.txt</code> and the BSD-3-Clause licence.</p>
           <div class="table-scroll">
             <table class="lib-table">
               <thead><tr><th scope="col">System</th><th scope="col">Download</th></tr></thead>
               <tbody>
-                <tr><th scope="row">Windows (Intel/AMD, most PCs)</th><td><a href="./downloads/sdpp-desktop-0.3.2-windows-amd64.zip" download>sdpp-desktop-0.3.2-windows-amd64.zip</a></td></tr>
-                <tr><th scope="row">Windows (ARM)</th><td><a href="./downloads/sdpp-desktop-0.3.2-windows-arm64.zip" download>sdpp-desktop-0.3.2-windows-arm64.zip</a></td></tr>
-                <tr><th scope="row">macOS (Apple silicon, M1 and later)</th><td><a href="./downloads/sdpp-desktop-0.3.2-macos-arm64.tar.gz" download>sdpp-desktop-0.3.2-macos-arm64.tar.gz</a></td></tr>
-                <tr><th scope="row">macOS (Intel)</th><td><a href="./downloads/sdpp-desktop-0.3.2-macos-amd64.tar.gz" download>sdpp-desktop-0.3.2-macos-amd64.tar.gz</a></td></tr>
-                <tr><th scope="row">Linux (x86-64)</th><td><a href="./downloads/sdpp-desktop-0.3.2-linux-amd64.tar.gz" download>sdpp-desktop-0.3.2-linux-amd64.tar.gz</a></td></tr>
-                <tr><th scope="row">Linux (ARM64)</th><td><a href="./downloads/sdpp-desktop-0.3.2-linux-arm64.tar.gz" download>sdpp-desktop-0.3.2-linux-arm64.tar.gz</a></td></tr>
+                <tr><th scope="row">Windows (Intel/AMD, most PCs)</th><td><a href="./downloads/sdpp-desktop-0.4.0-windows-amd64.zip" download>sdpp-desktop-0.4.0-windows-amd64.zip</a></td></tr>
+                <tr><th scope="row">Windows (ARM)</th><td><a href="./downloads/sdpp-desktop-0.4.0-windows-arm64.zip" download>sdpp-desktop-0.4.0-windows-arm64.zip</a></td></tr>
+                <tr><th scope="row">macOS (Apple silicon, M1 and later)</th><td><a href="./downloads/sdpp-desktop-0.4.0-macos-arm64.tar.gz" download>sdpp-desktop-0.4.0-macos-arm64.tar.gz</a></td></tr>
+                <tr><th scope="row">macOS (Intel)</th><td><a href="./downloads/sdpp-desktop-0.4.0-macos-amd64.tar.gz" download>sdpp-desktop-0.4.0-macos-amd64.tar.gz</a></td></tr>
+                <tr><th scope="row">Linux (x86-64)</th><td><a href="./downloads/sdpp-desktop-0.4.0-linux-amd64.tar.gz" download>sdpp-desktop-0.4.0-linux-amd64.tar.gz</a></td></tr>
+                <tr><th scope="row">Linux (ARM64)</th><td><a href="./downloads/sdpp-desktop-0.4.0-linux-arm64.tar.gz" download>sdpp-desktop-0.4.0-linux-arm64.tar.gz</a></td></tr>
               </tbody>
             </table>
           </div>
-          <p>Check your download against <a href="./downloads/sdpp-desktop-0.3.2-SHA256SUMS.txt" download>SHA256SUMS</a> with <code>Get-FileHash</code> (Windows) or <code>shasum -a 256</code> (macOS, Linux).</p>
+          <p>Check your download against <a href="./downloads/sdpp-desktop-0.4.0-SHA256SUMS.txt" download>SHA256SUMS</a> with <code>Get-FileHash</code> (Windows) or <code>shasum -a 256</code> (macOS, Linux).</p>
         </section>
 
         <section>
@@ -94,12 +94,12 @@
           <h2 id="app" tabindex="-1">Using the app</h2>
           <p>The app opens in its own window, using the web view built into your system: Microsoft Edge WebView2 on Windows and WebKit on macOS. Nothing else to install, and no browser tab. Prefer your browser? Run <code>sdpp app --browser</code>. It has three screens:</p>
           <ul>
-            <li><strong>Verify:</strong> choose a file (and its <code>.sdpp</code> file if the signature is separate; one next to the file is found automatically). The result identifies who published it, or flags it as changed, unsigned, revoked or unconfirmed. <strong>Details</strong> shows the signature algorithm (ML-DSA-87 or ML-DSA-65), how the domain was checked, and whether a trusted timestamp proves the signature existed no later than a given time.</li>
+            <li><strong>Verify:</strong> choose a file (and its <code>.sdpp</code> file if the signature is separate; one next to the file is found automatically). The result identifies who published it, or flags it as changed, unsigned, revoked or unconfirmed. <strong>Details</strong> shows the signature algorithm (ML-DSA-87 or ML-DSA-65), how the domain was checked, and whether a trusted timestamp proves the signature existed no later than a given time. Under <strong>Options</strong> you can also check the publisher's <a href="./key-history.html">key history</a>; this is off by default because it contacts the publisher's website, and the summary it adds never changes the result.</li>
             <li><strong>Sign:</strong> choose a file or a whole folder and your key. For PDF, images, audio, video, Office documents, HTML, JavaScript, CSS and JSON the signature goes inside the file; other files get a <code>.sdpp</code> file. A trusted RFC&nbsp;3161 timestamp is added automatically; you can turn it off.</li>
-            <li><strong>Keys:</strong> a 4-step setup wizard that creates your post-quantum key (ML-DSA-87, or ML-DSA-65 for smaller signatures), gives you copy-paste DNS values, checks your DNS live, generates and places your website files, and verifies your domain. You can also check any existing domain in one click.</li>
+            <li><strong>Keys:</strong> a 4-step setup wizard that creates your post-quantum key (ML-DSA-87, or ML-DSA-65 for smaller signatures), gives you copy-paste DNS values, checks your DNS live, generates and places your website files, and verifies your domain. You can also check any existing domain in one click. Checking a domain also shows its key history, if it publishes one, for information only: it never changes the verdict.</li>
           </ul>
           <figure class="app-shot">
-            <img src="./media/sdpp-desktop-verify.png" alt="SDPP Desktop verify screen showing dispatch.txt as Verified (DNS + HTTPS), published by sdpp.net with key pq1 and a trusted DigiCert timestamp" width="1180" height="1105" loading="lazy">
+            <img src="./media/sdpp-desktop-verify.png" alt="SDPP Desktop verify screen showing dispatch.txt as Verified (DNSSEC), published by sdpp.net with key pq1 and a trusted DigiCert timestamp" width="1180" height="1105" loading="lazy">
             <figcaption>Verifying the site's signed sample in SDPP Desktop.</figcaption>
           </figure>
         </section>
@@ -112,6 +112,7 @@ sdpp check-domain example.org press1
 sdpp sign report.pdf --embed --domain example.org --selector press1 --key press1.pem
 sdpp sign-folder ./press --embed --domain example.org --selector press1 --key press1.pem
 sdpp verify report-signed.pdf
+sdpp verify report-signed.pdf --history   # also check the publisher's key history
 sdpp app        # open the app window (--browser: use your web browser)
 sdpp help       # every command and option</code></pre>
           <p>On macOS the command is inside the app: <code>"/Applications/SDPP Desktop.app/Contents/MacOS/sdpp"</code>. For a terminal-only install, use the smaller <a href="./downloads.html#cli">command-line download</a>. Copy the program into a folder on your <code>PATH</code> (for example <code>/usr/local/bin</code> or <code>%LOCALAPPDATA%\Programs</code>) to use it anywhere.</p>
@@ -119,7 +120,7 @@ sdpp help       # every command and option</code></pre>
 
         <section>
           <h2 id="privacy" tabindex="-1">Privacy &amp; security</h2>
-          <p>The app listens only on <code>127.0.0.1</code>, uses a new secret address each time it starts, and refuses requests from other websites. Signing happens entirely on your computer. The only network traffic is DNS lookups (and the publisher's HTTPS key file) when verifying, and the timestamp request after signing (to DigiCert, or Sectigo as a fallback), which sends only a hash of the signature and a random number. Turn timestamps off to sign with no network traffic at all. The app window shows that private page, and the app stops when you close the window or click <strong>Quit</strong>.</p>
+          <p>The app listens only on <code>127.0.0.1</code>, uses a new secret address each time it starts, and refuses requests from other websites. Signing happens entirely on your computer. The only network traffic is DNS lookups (and the publisher's HTTPS key file) when verifying, and the timestamp request after signing (to DigiCert, or Sectigo as a fallback), which sends only a hash of the signature and a random number. Checking a domain, or verifying with the key history option on, also downloads the domain's key history from its website. Turn timestamps off to sign with no network traffic at all. The app window shows that private page, and the app stops when you close the window or click <strong>Quit</strong>.</p>
         </section>
 
         <section>
@@ -155,6 +156,7 @@ go build -o sdpp .        # or ./build.sh / .\build.ps1 for all six platforms</c
         <a href="./sign.html">Key &amp; DNS setup</a>
         <a href="./check-domain.html">Check domain</a>
         <a href="./rotate.html">Key rotation</a>
+        <a href="./key-history.html">Key history</a>
         <a href="./cli.html">Command-line tool</a>
         <a href="./desktop.html">Desktop app</a>
         <a href="./users.html">Reader guide</a>
