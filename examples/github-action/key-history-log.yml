@@ -57,8 +57,8 @@ jobs:
       SIGSUM_TOKEN_DOMAIN: ''           # only if the log asks for rate-limit tokens (see above)
       SIGSUM_GO_VERSION: v1.0.0         # sigsum-go release that provides sigsum-submit
       # The SDPP command-line tool, pinned by version and SHA-256 (from sdpp-cli-<version>-SHA256SUMS.txt).
-      SDPP_CLI_VERSION: 0.3.2
-      SDPP_CLI_SHA256: 44f169283723bb93945ad9c81278261b06b39507dea49f961f36af12a8d62ba0
+      SDPP_CLI_VERSION: 0.4.0
+      SDPP_CLI_SHA256: 568267599abc7c318b1f8eed3d0d906575f3bafcce0c3c4a6082ec1ab01eebb2
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install the SDPP command-line tool (pinned version and SHA-256)
