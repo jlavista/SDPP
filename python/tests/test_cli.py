@@ -2,6 +2,7 @@
 authority through `cli._send`, DNS answers come from the test keys, sleeps are recorded instead of slept."""
 
 from dataclasses import dataclass
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -10,7 +11,7 @@ from typing import Any
 import pytest
 
 import sdpp
-from sdpp import cli, doh, tsa
+from sdpp import cli, core, doh, keys, tsa
 from support import DOMAIN, KEY65, KEY87, TIME, TXT, no_https, samples, secure
 from tsa_helper import GEN_TIME, LEAF_NOT_AFTER, issue_chain
 
@@ -545,3 +546,357 @@ def test_offline_timestamp_request_and_attach(env, chain):
     assert (evidence.tokens, evidence.renewed_time) == (2, GEN_TIME)
     assert env.run("timestamp-request", sidecar, "--out", env.tmp / "r.tsq", "--renew")[0] == 2
     assert env.run("timestamp-request", sidecar, "--out", request)[0] == 2  # exists
+
+
+# --- key history ----------------------------------------------------------------------------------------------
+
+ROOT_KEY = keys.key_from_seed(bytes([1]) * 32, "mldsa65")
+HISTORY_URL = "https://example.org/.well-known/sdpp/history/entries.txt"
+
+
+def history_lines() -> list[str]:
+    """An offline root key, then key1 (KEY87) and key2 (KEY65), the keys behind `secure`, endorsed by it."""
+    lines = [sdpp.history_add([], DOMAIN, "root", ROOT_KEY, time=TIME, root=True)]
+    lines.append(sdpp.history_add(lines, DOMAIN, "key1", KEY87, time=TIME, endorser=("root", ROOT_KEY)))
+    lines.append(sdpp.history_add(lines, DOMAIN, "key2", KEY65, time=TIME, endorser=("root", ROOT_KEY)))
+    return lines
+
+
+def history_file(env, lines, name="history/entries.txt") -> Path:
+    return env.file(name, "".join(f"{line}\n" for line in lines).encode())
+
+
+def kh(record: sdpp.Record) -> list[str]:
+    return [value for name, value in record.evidence if name == "kh"]
+
+
+def test_keygen_root_writes_only_an_offline_private_key(env):
+    out_dir = env.tmp / "keys"
+    code, out, err = env.run("keygen", "--domain", DOMAIN, "--selector", "root", "--root", "--out-dir", out_dir,
+                             "--insecure-plaintext")
+    root_pem = out_dir / "root.pem"
+    assert code == 0 and [p.name for p in out_dir.iterdir()] == ["root.pem"]
+    assert out.startswith("Created an ML-DSA-87 root key (post-quantum signature) for the key history of example.org, "
+                          f"selector root:\n  {root_pem}  private key (NOT encrypted): keep it offline")
+    assert "has no key record to publish" in out and "TXT" not in out
+    assert out.splitlines()[-1] == ("  sdpp history-add --history entries.txt --domain example.org --selector root "
+                                    f"--key {cli._shell(root_pem)} --root")
+    assert "endorse key changes for example.org" in err
+    code, out, _ = env.run("keygen", "--domain", DOMAIN, "--selector", "root2", "--root", "--out-dir", out_dir,
+                           "--insecure-plaintext", "--alg", "mldsa65", "--json")
+    assert code == 0 and json.loads(out) == {"algorithm": "mldsa65", "domain": DOMAIN, "selector": "root2",
+                                             "private_key": str(out_dir / "root2.pem"), "encrypted": False,
+                                             "root": True}
+    assert sorted(p.name for p in out_dir.iterdir()) == ["root.pem", "root2.pem"]
+
+
+def test_history_add_retire_and_revoke_write_entries_and_print_the_next_steps(env):
+    root_pem = env.file("root.pem", sdpp.export_private_key(ROOT_KEY).encode())
+    key2_pem = env.file("key2.pem", sdpp.export_private_key(KEY65).encode())
+    history = env.tmp / "site" / "entries.txt"
+    common = ("--history", history, "--domain", DOMAIN)
+    endorsed = ("--endorser", "root", "--endorser-key", root_pem)
+
+    code, _, err = env.run("history-add", *common, "--selector", "root", "--key", root_pem, "--root", *endorsed)
+    assert code == 2 and "the first entry of a key history has no endorser" in err and not history.exists()
+    code, out, err = env.run("history-add", *common, "--selector", "root", "--key", root_pem, "--root",
+                             "--time", TIME - 3600)
+    assert (code, err) == (0, "")
+    assert out.splitlines() == [
+        str(history),
+        "  Entry        #0  2026-11-21 17:00:00 UTC  add root (root key), first key, trusted on first use",
+        "  Entries      1",
+        "",
+        "Next:",
+        f"1. Publish entries.txt, unchanged, at {HISTORY_URL}",
+        f"2. Log the new entry in the Sigsum transparency log: sdpp history-log {cli._shell(history)} "
+        "--out log-messages",
+        f"3. Keep {root_pem} offline: a root key has no key record and never signs files"]
+
+    for options, message in (
+            ((), "already has entries"),
+            (("--endorser", "root"), "--endorser and --endorser-key go together"),
+            ((*endorsed, "--unendorsed"), "--unendorsed cannot be combined with --endorser"),
+            ((*endorsed, "--time", "soon"), "--time takes a Unix time"),
+            ((*endorsed, "--not-after", core.MAX_TIME + 1), "--not-after takes a Unix time")):
+        code, _, err = env.run("history-add", *common, "--selector", "key1", "--key", env.key, *options)
+        assert code == 2 and message in err, options
+    assert len(history.read_text().splitlines()) == 1
+
+    code, out, err = env.run("history-add", *common, "--selector", "key1", "--key", env.key, *endorsed, "--json")
+    lines = history.read_text().splitlines()
+    assert (code, err, len(lines)) == (0, "", 2)
+    assert json.loads(out) == {
+        "history": str(history), "domain": DOMAIN, "index": 1, "event": "add", "selector": "key1",
+        "algorithm": "mldsa87", "root": False, "time": TIME, "not_after": None, "endorser": "root",
+        "unendorsed": False, "entry": lines[1], "entries": 2, "url": HISTORY_URL,
+        "key_record": TXT["key1._sdpp.example.org"]}
+
+    code, out, err = env.run("history-add", *common, "--selector", "key2", "--key", key2_pem, "--unendorsed")
+    assert code == 0 and err == "warning: entry #2 is an unendorsed change: verifiers and monitors flag it\n"
+    assert "  Entry        #2  2026-11-21 18:00:00 UTC  add key2, UNENDORSED\n" in out
+    assert out.endswith("3. Then publish the key record of key2 (and its HTTPS copy, if the zone is not "
+                        f"DNSSEC-signed):\n     key2._sdpp.example.org TXT \"{TXT['key2._sdpp.example.org']}\"\n")
+
+    assert env.run("history-retire", *common, "--selector", "key1", *endorsed)[0] == 2  # --not-after is required
+    code, out, err = env.run("history-retire", *common, "--selector", "key1", "--not-after", TIME + 86400,
+                             *endorsed)
+    assert (code, err) == (0, "")
+    assert ("  Entry        #3  2026-11-21 18:00:00 UTC  retire key1 from 2026-11-22 18:00:00 UTC, endorsed by "
+            "root\n") in out
+    assert out.endswith("3. Give the key record the same cutoff (and its HTTPS copy, if served):\n"
+                        f"     key1._sdpp.example.org TXT \"{TXT['key1._sdpp.example.org']}; na={TIME + 86400}\"\n")
+
+    code, out, _ = env.run("history-revoke", *common, "--selector", "key2", *endorsed)
+    assert code == 0 and "  Entry        #4  2026-11-21 18:00:00 UTC  revoke key2, endorsed by root\n" in out
+    assert out.split("Next:\n")[1].startswith(
+        "1. If not done yet, revoke the key record now (and its HTTPS copy, if served):\n"
+        "     key2._sdpp.example.org TXT \"v=SDPP1; a=mldsa65; ph=\"\n2. Publish entries.txt")
+    code, _, err = env.run("history-revoke", *common, "--selector", "key2", *endorsed)
+    assert code == 2 and "key2 is not an active key" in err
+
+    report = sdpp.verify_history(history.read_text().splitlines(), DOMAIN)
+    assert report.valid and report.codes() == ["genesis", "unendorsed"]
+    assert (report.keys["key1"].not_after, report.keys["key2"].revoked) == (TIME + 86400, 4)
+
+    lines = history.read_text().splitlines()
+    broken = history_file(env, [lines[0], lines[2]], "broken.txt")
+    code, _, err = env.run("history-add", "--history", broken, "--domain", DOMAIN, "--selector", "key9", "--key",
+                           env.key, "--unendorsed")
+    assert code == 2 and "the key history is invalid at entry #1 (broken-chain)" in err
+    assert broken.read_text().splitlines() == [lines[0], lines[2]]
+
+
+def test_history_verify_checks_the_chain_dns_and_a_pinned_copy(env, monkeypatch):
+    lines = history_lines()
+    path = history_file(env, lines)
+    code, out, err = env.run("history-verify", path, "--domain", DOMAIN)
+    assert (code, err) == (0, "")
+    assert out.splitlines() == [
+        f"{path}: key history of example.org",
+        "  Result       Valid: 3 entries",
+        "  Entries      #0  2026-11-21 18:00:00 UTC  add root (root key), first key, trusted on first use",
+        "               #1  2026-11-21 18:00:00 UTC  add key1, endorsed by root",
+        "               #2  2026-11-21 18:00:00 UTC  add key2, endorsed by root",
+        "  Keys         root: ML-DSA-65 root key, added #0, first key, active",
+        "               key1: ML-DSA-87, added #1, endorsed by root, active",
+        "               key2: ML-DSA-65, added #2, endorsed by root, active"]
+    code, out, _ = env.run("history-verify", path, "--domain", DOMAIN, "--dns")
+    assert code == 0 and out.splitlines()[-3:] == [
+        f"  DNS          key1: {TXT['key1._sdpp.example.org']}",
+        f"               key2: {TXT['key2._sdpp.example.org']}",
+        "               root: no key record"]
+    assert env.run("history-verify", path, "--domain", DOMAIN, "--selector", "key3")[0] == 2  # needs --dns
+
+    published = {**TXT, "key2._sdpp.example.org": TXT["key1._sdpp.example.org"],
+                 "key3._sdpp.example.org": TXT["key2._sdpp.example.org"]}
+    monkeypatch.setattr(doh, "lookup", lambda name, resolver: sdpp.Answer(
+        (published[name],) if name in published else (), "secure"))
+    code, out, _ = env.run("history-verify", path, "--domain", DOMAIN, "--dns")
+    assert code == 1 and out.splitlines()[-1] == (
+        "  Warning      DNS publishes a different key for key2 than the history (dns-key-changed)")
+    code, out, _ = env.run("history-verify", path, "--domain", DOMAIN, "--dns", "--selector", "key3", "--json")
+    result = json.loads(out)
+    assert code == 1 and list(result) == ["domain", "source", "valid", "entries", "keys", "findings", "dns"]
+    assert (result["source"], result["valid"]) == (str(path), True)
+    assert [(f["code"], f["index"], f["selector"]) for f in result["findings"]] == [
+        ("genesis", 0, None), ("dns-key-changed", None, "key2"), ("not-in-history", None, "key3")]
+    assert result["dns"] == {"key1": TXT["key1._sdpp.example.org"], "key2": TXT["key1._sdpp.example.org"],
+                             "key3": TXT["key2._sdpp.example.org"], "root": None}
+    assert result["entries"][1] == {"index": 1, "event": "add", "selector": "key1", "algorithm": "mldsa87",
+                                    "time": TIME, "not_after": None, "root": False, "endorser": "root",
+                                    "digest": sdpp.history_pointer(lines[:2])}
+    assert result["keys"][0] == {"selector": "root", "algorithm": "mldsa65",
+                                 "fingerprint": core.b64(core.fingerprint(sdpp.public_key(ROOT_KEY))), "root": True,
+                                 "added": 0, "endorsed_by": None, "anchor": 0, "not_after": None, "revoked": None}
+
+    assert env.run("history-verify", path, "--domain", DOMAIN, "--pinned", history_file(env, lines[:2], "a.txt"))[0] == 0
+    seen = history_file(env, [*lines[:2], sdpp.history_add(lines[:2], DOMAIN, "key2", KEY65, time=TIME)], "seen.txt")
+    code, out, _ = env.run("history-verify", path, "--domain", DOMAIN, "--pinned", seen)
+    assert code == 1 and out.splitlines()[-1] == (
+        f"  Warning      The key history no longer extends the copy in {seen}: entry #2 was rewritten or removed "
+        "(rewritten, entry #2)")
+    code, out, _ = env.run("history-verify", seen, "--domain", DOMAIN)
+    assert code == 1 and "  Result       Valid: 3 entries, 1 unendorsed\n" in out
+    assert out.splitlines()[-1] == "  Warning      Unendorsed add of key2: no active key approved it (unendorsed, entry #2)"
+
+    broken = history_file(env, [lines[0], lines[2]], "broken.txt")
+    code, out, _ = env.run("history-verify", broken, "--domain", DOMAIN, "--dns")
+    assert code == 1 and out.splitlines()[1] == (
+        "  Result       INVALID at entry #1 (broken-chain): prev is not the SHA-512 of the previous entry")
+    assert "  DNS          not compared: the key history is invalid\n" in out
+    code, out, _ = env.run("history-verify", path, "--domain", "example.com")
+    assert code == 1 and "INVALID at entry #0 (wrong-domain)" in out
+
+    monkeypatch.setattr(doh, "fetch_history", lambda domain: path.read_bytes())
+    code, out, _ = env.run("history-verify", "--domain", DOMAIN)
+    assert code == 0 and out.startswith(f"{HISTORY_URL}: key history of example.org\n")
+
+    def unavailable(domain):
+        raise sdpp.DiscoveryError("Key history unavailable: HTTP 404")
+    monkeypatch.setattr(doh, "fetch_history", unavailable)
+    code, out, err = env.run("history-verify", "--domain", DOMAIN)
+    assert (code, out) == (2, "") and "HTTP 404" in err
+
+
+def test_history_log_prepares_sigsum_messages_and_never_submits(env):
+    lines = history_lines()
+    path = history_file(env, lines)
+    folder, messages = path.parent, env.tmp / "messages"
+    code, out, err = env.run("history-log", path, "--out", messages)
+    assert (code, err) == (0, "")
+    assert sorted(p.name for p in messages.iterdir()) == ["0", "1", "2"]
+    for i, line in enumerate(lines):
+        assert (messages / str(i)).read_bytes() == hashlib.sha256(line.encode()).digest()
+    assert out.splitlines()[:4] == [
+        f"{path}: 3 entries in the key history of example.org",
+        f"  Messages     {messages}: SHA-256 of each entry, 32 octets per file (3 new)",
+        "  Proofs       missing for #0, #1, #2", ""]
+    submit = (f"sigsum-submit --raw-hash -k SUBMITTER_KEY -P sigsum-generic-2025-1 -O {cli._shell(folder)} "
+              + " ".join(cli._shell(messages / str(i)) for i in range(3)))
+    assert f"\n  {submit}\n  SUBMITTER_KEY is the Sigsum submitter's private key" in out
+    assert (f"\n  sigsum-verify --raw-hash -k {cli._shell(folder / 'submitter.pub')} -P sigsum-generic-2025-1 "
+            f"{cli._shell(folder / '0.proof')} < {cli._shell(messages / '0')}\n") in out
+    assert out.endswith("https://example.org/.well-known/sdpp/history/submitter.pub. Nothing was sent to a log.\n")
+
+    (folder / "0.proof").write_text("version=2\n")
+    code, out, _ = env.run("history-log", path, "--out", messages, "--policy", "sigsum-test-2025-3",
+                           "--submitter-key", "submit.key")
+    assert code == 0 and "(0 new)" in out and "  Proofs       present for #0, missing for #1, #2\n" in out
+    assert (f"\n  sigsum-submit --raw-hash -k submit.key -P sigsum-test-2025-3 -O {cli._shell(folder)} "
+            f"{cli._shell(messages / '1')} {cli._shell(messages / '2')}\n  Add -a TOKEN_KEY") in out
+    for i in (1, 2):
+        (folder / f"{i}.proof").write_text("version=2\n")
+    code, out, _ = env.run("history-log", path, "--out", messages, "--json")
+    result = json.loads(out)
+    assert code == 0 and list(result) == ["history", "domain", "entries", "policy", "messages", "missing_proofs",
+                                          "submit", "verify"]
+    assert (result["domain"], result["entries"], result["missing_proofs"], result["submit"]) == (DOMAIN, 3, [], None)
+    assert result["messages"][2] == {"index": 2, "path": str(messages / "2"),
+                                     "sha256": hashlib.sha256(lines[2].encode()).hexdigest(),
+                                     "proof": str(folder / "2.proof")}
+    assert result["verify"].endswith(f"{cli._shell(folder / '2.proof')} < {cli._shell(messages / '2')}")
+
+    (messages / "1").write_bytes(bytes(32))
+    code, _, err = env.run("history-log", path, "--out", messages)
+    assert code == 2 and "already exists with other content" in err and (messages / "1").read_bytes() == bytes(32)
+    code, _, err = env.run("history-log", env.file("empty.txt", b""), "--out", env.tmp / "none")
+    assert code == 2 and "has no entries" in err
+    code, _, err = env.run("history-log", history_file(env, [lines[0], lines[2]], "broken.txt"), "--out",
+                           env.tmp / "none")
+    assert code == 2 and "nothing was prepared" in err and not (env.tmp / "none").exists()
+    assert env.tsa.urls == []
+
+
+def test_sign_and_sign_folder_with_a_key_history_add_the_kh_pointer(env):
+    lines = history_lines()
+    path = history_file(env, lines)
+    pointer = sdpp.history_pointer(lines)
+    notes = env.file("notes.txt", b"notes\n")
+    code, out, err = env.sign(notes, "--no-timestamp", "--history", path)
+    assert (code, err) == (0, "") and f"  Key history  points to entry #2 of {path} (kh)" in out.splitlines()
+    (record,) = records(Path(f"{notes}.sdpp"))
+    assert kh(record) == [pointer] and env.report(notes).records[0].status == "Verified (DNSSEC)"
+
+    photo = env.file("photo.png", samples()["png"])
+    assert env.sign(photo, "--embed", "--no-timestamp", "--history", path)[0] == 0
+    signed = env.tmp / "photo-signed.png"
+    (line,) = sdpp.parse_sidecar(sdpp.extract_embedded(signed.read_bytes(), signed.name).payload)
+    assert kh(sdpp.parse_record(line)) == [pointer] and env.report(signed).records[0].status == "Verified (DNSSEC)"
+
+    root_pem = env.file("root.pem", sdpp.export_private_key(ROOT_KEY).encode())
+    code, _, err = env.run("sign", notes, "--key", root_pem, "--domain", DOMAIN, "--selector", "root",
+                           "--no-timestamp", "--history", path)
+    assert code == 2 and "root is a root key in the key history" in err
+    code, _, err = env.sign(notes, "--no-timestamp", "--history", history_file(env, [lines[0], lines[2]], "bad.txt"))
+    assert code == 2 and "is invalid at entry #1 (broken-chain)" in err
+
+    revoked = [*lines, sdpp.history_revoke(lines, DOMAIN, "key1", time=TIME, endorser=("root", ROOT_KEY))]
+    retired = [*lines, sdpp.history_retire(lines, DOMAIN, "key1", TIME - 1, time=TIME, endorser=("root", ROOT_KEY))]
+    for history, selector, warning in (
+            (lines[:1], "key1", "key1 is not in the key history"),
+            (lines, "key2", "records a different key for key2 than the one signing"),
+            (revoked, "key1", "key1 is revoked in the key history"),
+            (retired, "key1", "retires key1 from 2026-11-21 17:59:59 UTC")):
+        target = history_file(env, history, f"warn-{len(history)}-{selector}.txt")
+        code, out, err = env.run("sign", notes, "--key", env.key, "--domain", DOMAIN, "--selector", selector,
+                                 "--no-timestamp", "--history", target, "--json")
+        assert code == 0 and warning in err and json.loads(out)["warnings"] == [err.removeprefix("warning: ")[:-1]]
+        assert kh(records(Path(f"{notes}.sdpp"))[-1]) == [sdpp.history_pointer(history)]
+
+    folder = env.tmp / "site"
+    env.file("site/a.txt", b"a\n")
+    env.file("site/b.json", samples()["json"])
+    code, out, err = env.run("sign-folder", folder, "--key", env.key, "--domain", DOMAIN, "--selector", "key1",
+                             "--no-timestamp", "--embed", "--history", path)
+    assert (code, err) == (0, "") and out.splitlines() == [str(folder / "a.txt.sdpp"), str(folder / "b.json")]
+    assert kh(records(folder / "a.txt.sdpp")[0]) == [pointer]
+    embedded = sdpp.extract_embedded((folder / "b.json").read_bytes(), "b.json").payload
+    assert [kh(sdpp.parse_record(x)) for x in sdpp.parse_sidecar(embedded)] == [[pointer]]
+    code, _, err = env.run("sign-folder", folder, "--key", root_pem, "--domain", DOMAIN, "--selector", "root",
+                           "--no-timestamp", "--history", path)
+    assert code == 2 and "root keys must not sign content" in err
+
+
+def test_verify_history_adds_informational_rows_and_never_changes_the_result(env, monkeypatch):
+    lines = history_lines()
+    revoked = [*lines, sdpp.history_revoke(lines, DOMAIN, "key1", time=TIME, endorser=("root", ROOT_KEY))]
+    served = {"history": revoked}
+    fetched = []
+
+    def fetch(domain):
+        fetched.append(domain)
+        return "".join(f"{line}\n" for line in served["history"]).encode()
+    monkeypatch.setattr(doh, "fetch_history", fetch)
+    notes = env.file("notes.txt", b"notes\n")
+    env.sign(notes, "--no-timestamp", "--history", history_file(env, lines))
+    code, out, err = env.run("verify", notes, "--history")
+    assert (code, err, fetched) == (0, "", [DOMAIN])
+    assert out.splitlines()[-4:] == [
+        "  Key history  key1 added 2026-11-21, endorsed by root; revoked 2026-11-21; 4 entries",
+        "               The record claims to have been signed when the history had 3 entries",
+        "",
+        "Key history is informational: it never changes the results above."]
+
+    code, out, _ = env.run("verify", notes, "--history", "--json")
+    result = json.loads(out)
+    assert code == 0 and list(result) == ["file", "binding", "records", "key_lookups", "https_lookups", "verified",
+                                          "histories"]
+    assert result["records"][0]["history"] == {
+        "summary": "Key history: key1 added 2026-11-21, endorsed by root; revoked 2026-11-21; 4 entries",
+        "findings": [{"index": 2, "level": "note", "code": "pointer-found",
+                      "text": "The record claims to have been signed when the history had 3 entries",
+                      "selector": None}]}
+    assert result["histories"] == {DOMAIN: {"url": HISTORY_URL, "status": "valid", "entries": 4, "error": None,
+                                            "reason": None}}
+
+    after = env.file("after.txt", b"after\n")
+    env.sign(after, "--no-timestamp", "--history", history_file(env, revoked, "revoked.txt"))
+    code, out, _ = env.run("verify", after, "--history")
+    assert code == 0 and "  Result       Verified (DNSSEC)\n" in out
+    assert "               WARNING: key1 was revoked at or before entry #3\n" in out
+
+    served["history"] = [lines[0], lines[2]]
+    code, out, _ = env.run("verify", notes, "--history", "--json")
+    result = json.loads(out)
+    assert code == 0 and result["records"][0]["history"] == {
+        "summary": "Key history: INVALID at entry #1 (broken-chain)", "findings": []}
+    assert result["histories"][DOMAIN]["error"] == {
+        "index": 1, "code": "broken-chain", "text": "prev is not the SHA-512 of the previous entry"}
+
+    def unavailable(domain):
+        raise sdpp.DiscoveryError("Key history unavailable: HTTP 404")
+    monkeypatch.setattr(doh, "fetch_history", unavailable)
+    code, out, _ = env.run("verify", notes, "--history")
+    assert code == 0 and "  Key history  unavailable (Key history unavailable: HTTP 404)\n" in out
+    code, out, _ = env.run("verify", notes, "--history", "--json")
+    result = json.loads(out)
+    assert result["records"][0]["history"] is None and result["histories"][DOMAIN] == {
+        "url": HISTORY_URL, "status": "unavailable", "entries": None, "error": None,
+        "reason": "Key history unavailable: HTTP 404"}
+
+    monkeypatch.setattr(doh, "fetch_history", unexpected)
+    code, out, _ = env.run("verify", notes)
+    assert code == 0 and "Key history" not in out
+    code, out, _ = env.run("verify", env.file("plain.txt", b"plain\n"), "--history")
+    assert code == 1 and "Key history" not in out

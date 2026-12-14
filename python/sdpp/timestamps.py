@@ -8,9 +8,10 @@ from calendar import timegm
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import hashlib
 import logging
+import re
 import secrets
 
 from asn1crypto import cms, tsp, x509
@@ -23,7 +24,7 @@ from pyhanko.sign.validation.status import TimestampSignatureStatus
 from pyhanko_certvalidator import ValidationContext
 from pyhanko_certvalidator.errors import PathError, ValidationError
 
-from .core import MAX_LINE, EvidenceError, FormatError, Record, TimeEvidence, decode64
+from .core import MAX_LINE, NO_TIMESTAMP_BEFORE_CUTOFF, EvidenceError, FormatError, Record, TimeEvidence, decode64
 
 # id-ml-dsa-44/65/87, id-slh-dsa-*, id-hash-ml-dsa-* and id-hash-slh-dsa-* (NIST CSOR sigAlgs arc .17-.46).
 PQ_SIGNATURE_OIDS = frozenset(f"2.16.840.1.101.3.4.3.{n}" for n in range(17, 47))
@@ -243,6 +244,60 @@ def evaluate(record: Record, roots: Sequence[x509.Certificate] | None) -> TimeEv
     return TimeEvidence("trusted", len(tokens), original.time, original.authority,
                         renewed.time if renewed else None, renewed.authority if renewed else None,
                         latest.not_after, tuple(warnings))
+
+
+GEN_TIME_FORM = re.compile(rb"([0-9]{14})(?:\.([0-9]*[1-9]))?Z")
+
+
+def _upper_bound(info: tsp.TSTInfo) -> datetime | None:
+    """T_high = genTime + accuracy at full precision (fractions finer than a microsecond round up), or None when the
+    token omits accuracy."""
+    try:
+        accuracy = info["accuracy"].native
+        if accuracy is None:
+            return None
+        seconds, millis, micros = (accuracy[name] for name in ("seconds", "millis", "micros"))
+        if ((seconds is not None and seconds < 0) or (millis is not None and not 1 <= millis <= 999)
+                or (micros is not None and not 1 <= micros <= 999)):
+            raise EvidenceError("Invalid TSTInfo accuracy")
+        m = GEN_TIME_FORM.fullmatch(info["gen_time"].contents)
+        if not m:
+            raise EvidenceError("genTime is not in the RFC 3161 form YYYYMMDDhhmmss[.f]Z")
+        fraction = (m[2] or b"").decode()
+        exact = (datetime.strptime(m[1].decode(), "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc)
+                 + timedelta(microseconds=int(fraction[:6].ljust(6, "0")) + (1 if fraction[6:].strip("0") else 0)))
+        return exact + timedelta(seconds=seconds or 0, milliseconds=millis or 0, microseconds=micros or 0)
+    except EvidenceError:
+        raise
+    except (ValueError, TypeError, LookupError, OverflowError) as exc:
+        raise EvidenceError(f"Unusable genTime or accuracy: {exc}") from exc
+
+
+def cutoff_problem(record: Record, roots: Sequence[x509.Certificate], not_after: int) -> str | None:
+    """None when a token over the signature passes and establishes T_high <= `not_after`, a key record's `na`
+    retirement cutoff (draft "Key records"); otherwise why not. Renewal tokens, and tokens that omit accuracy, never
+    qualify."""
+    cutoff = datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=not_after)
+    imprint = hashlib.sha512(record.signature).digest()
+    passed = exceeded = False
+    for token in record.timestamp_tokens:
+        try:
+            raw = decode64(token)
+            if token_imprint(raw) != imprint:
+                continue
+            _validate(raw, record.signature, roots)
+            upper = _upper_bound(_parse(raw)[1])
+        except (FormatError, EvidenceError):
+            continue
+        passed = True
+        if upper is not None and upper <= cutoff:
+            return None
+        exceeded = exceeded or upper is not None
+    if not passed:
+        return NO_TIMESTAMP_BEFORE_CUTOFF
+    if exceeded:
+        return "trusted timestamp exceeds retirement cutoff"
+    return "the RFC 3161 timestamp omits accuracy (unknown uncertainty)"
 
 
 def response_token(response: bytes, query: bytes, target: bytes) -> bytes:

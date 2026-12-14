@@ -694,7 +694,7 @@ func TestLiveSDPPNet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// libraries/API.md "Conformance" item 7.
+	// libraries/API.md "Conformance" item 8.
 	if len(report.Records) == 0 || report.Records[0].Status != StatusVerifiedDNSHTTPS ||
 		report.Records[0].Domain != "sdpp.net" || report.Records[0].Selector != "pq1" || !IsVerified(report) {
 		t.Fatalf("%+v", report.Records)

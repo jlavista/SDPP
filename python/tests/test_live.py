@@ -1,4 +1,4 @@
-"""Live checks (API.md "Conformance" item 7) against sdpp.net and the default timestamp authorities. Opt-in: set
+"""Live checks (API.md "Conformance" item 8) against sdpp.net and the default timestamp authorities. Opt-in: set
 SDPP_LIVE=1. They need network access and the published `pq1` key record; default test runs never use the network."""
 
 from __future__ import annotations

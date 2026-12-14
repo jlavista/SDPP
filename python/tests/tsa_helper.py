@@ -20,7 +20,8 @@ LEAF_NOT_AFTER = datetime(2026, 12, 15, tzinfo=timezone.utc)
 
 
 def issue_chain(eku_critical: bool = True, label: str = "SDPP TEST ONLY"):
-    """(root PEM, reply(request, epoch=GEN_TIME, v2=True) -> TimeStampResp DER)."""
+    """(root PEM, reply(request, epoch=GEN_TIME, v2=True, accuracy=None) -> TimeStampResp DER); `accuracy` is a
+    TSTInfo Accuracy such as {"seconds": 1}, omitted by default."""
     def issue(name_text, ca, issuer=None, not_after=NOT_AFTER):
         key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, f"{label} {name_text}")])
@@ -58,10 +59,18 @@ def issue_chain(eku_critical: bool = True, label: str = "SDPP TEST ONLY"):
                     attrs[i] = simple_cms_attribute("signing_certificate_v2", as_signing_certificate_v2(self.tsa_cert))
             return key.sign(attrs.dump(), padding.PKCS1v15(), getattr(hashes, md_algorithm.upper())()), attrs
 
-    def reply(request_bytes: bytes, epoch: int = GEN_TIME, v2: bool = True) -> bytes:
+    def reply(request_bytes: bytes, epoch: float = GEN_TIME, v2: bool = True, accuracy: dict | None = None) -> bytes:
         cls = V2Stamper if v2 else DummyTimeStamper
         stamper = cls(asn_cert(cert), tsa_key, certs_to_embed=certs,
                       fixed_dt=datetime.fromtimestamp(epoch, timezone.utc))
+        if accuracy is not None:
+            build = stamper._build_tst_info
+
+            def build_with_accuracy(message_imprint, dt, req):
+                info = build(message_imprint, dt, req)
+                info["accuracy"] = tsp.Accuracy(accuracy)
+                return info
+            stamper._build_tst_info = build_with_accuracy
         return stamper.request_tsa_response(tsp.TimeStampReq.load(request_bytes)).dump()
 
     return root[1].public_bytes(ser.Encoding.PEM), reply

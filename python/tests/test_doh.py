@@ -87,14 +87,14 @@ def test_opt_out_requires_a_valid_proof_and_authenticated_parent_key(algorithm):
     assert not doh.authenticated_opt_out(denial, zone, parent, keys)
 
 
-def serve(routes, seen):
+def serve(routes, seen, path="/.well-known/sdpp/key1.txt"):
     """A MockTransport client: `routes[host]` is (status, headers, body); requests go to pinned addresses."""
     hosts = {"9.9.9.9": "example.org", "9.9.9.10": "www.example.org"}
 
     def handle(request):
         host = request.headers["host"]
         assert hosts[request.url.host] == host == request.extensions["sni_hostname"]
-        assert request.url.path == "/.well-known/sdpp/key1.txt" and not request.url.query
+        assert request.url.path == path and not request.url.query
         assert "cookie" not in request.headers and "authorization" not in request.headers
         seen.append(host)
         status, headers, body = routes[host]
@@ -102,14 +102,15 @@ def serve(routes, seen):
     return CLIENT(transport=httpx.MockTransport(handle))
 
 
-def fetch(routes, domain="example.org", addresses=None):
+def fetch(routes, domain="example.org", addresses=None, history=False):
     def resolve(host, *args, **kwargs):
         ip = (addresses or {}).get(host) or {"example.org.": "9.9.9.9", "www.example.org.": "9.9.9.10"}[host]
         return [(2, 1, 6, "", (ip, 443))]
     seen = []
+    path = doh.HISTORY_PATH if history else "/.well-known/sdpp/key1.txt"
     with patch.object(doh.socket, "getaddrinfo", side_effect=resolve), \
-            patch.object(doh.httpx, "Client", side_effect=lambda **_: serve(routes, seen)):
-        return doh.fetch_https_key(domain, "key1"), seen
+            patch.object(doh.httpx, "Client", side_effect=lambda **_: serve(routes, seen, path)):
+        return (doh.fetch_history(domain) if history else doh.fetch_https_key(domain, "key1")), seen
 
 
 def test_publisher_line_is_fetched_from_a_pinned_public_address():
@@ -140,6 +141,21 @@ def test_publisher_follows_at_most_one_allowed_redirect():
         fetch({"example.org": elsewhere})
     with pytest.raises(sdpp.DiscoveryError, match="not a public address"):
         fetch({"example.org": moved}, addresses={"www.example.org.": "192.168.1.1"})
+
+
+def test_key_history_is_fetched_under_the_same_rules():
+    text = {"Content-Type": "text/plain"}
+    body = b"v=SDPPKH1\n" * 1000
+    assert fetch({"example.org": (200, text, body)}, history=True) == (body, ["example.org"])
+    moved = (308, {"Location": "https://www.example.org" + doh.HISTORY_PATH}, b"")
+    assert fetch({"example.org": moved, "www.example.org": (200, text, body)}, history=True)[0] == body
+    for location in ("https://www.example.org/.well-known/sdpp/key1.txt", "https://example.net" + doh.HISTORY_PATH,
+                     "https://www.example.org" + doh.HISTORY_PATH + "?x"):
+        with pytest.raises(sdpp.DiscoveryError, match="not allowed"):
+            fetch({"example.org": (301, {"Location": location}, b"")}, history=True)
+    with patch.object(doh, "MAX_HISTORY", 9999):
+        with pytest.raises(sdpp.DiscoveryError, match="size or time"):
+            fetch({"example.org": (200, text, body)}, history=True)
 
 
 def test_local_names_and_bad_resolvers_are_refused():

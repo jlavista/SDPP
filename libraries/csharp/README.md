@@ -301,12 +301,12 @@ Set `SDPP_FIXTURES` to use another fixtures folder.
 Opt-in tests, skipped by default:
 
 ```powershell
-# Python interop (API.md conformance item 6): both directions, both algorithms, all 16 formats and sidecars,
+# Python interop (API.md conformance item 7): both directions, both algorithms, all 16 formats and sidecars,
 # key files (including OpenSSL reading the encrypted export) and timestamps from the Python test TSA.
 # Needs a Python 3.11+ with the dependencies of python/pyproject.toml; runs once python/sdpp is version 0.2.0.
 $env:SDPP_PYTHON = "C:\path\to\python.exe"; dotnet test --filter "FullyQualifiedName~InteropTests"
 
-# Live checks (API.md conformance item 7): https://sdpp.net/examples/dispatch.txt verifies as
+# Live checks (API.md conformance item 8): https://sdpp.net/examples/dispatch.txt verifies as
 # "Verified (DNS + HTTPS)" for sdpp.net / pq1, and DigiCert and Sectigo timestamps validate with the built-in roots.
 $env:SDPP_LIVE = "1"; dotnet test --filter "FullyQualifiedName~LiveTests"
 ```

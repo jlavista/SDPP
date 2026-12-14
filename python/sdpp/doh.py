@@ -32,6 +32,8 @@ RESOLVERS = {
 INFORMATIONAL_EDE = frozenset({29})
 REDIRECT_STATUSES = frozenset({301, 302, 307, 308})
 LOCAL_SUFFIXES = (".localhost", ".local", ".internal", ".home.arpa")
+HISTORY_PATH = "/.well-known/sdpp/history/entries.txt"
+MAX_HISTORY = 16777216
 
 
 def read_response(query: dns.message.Message, wire: bytes) -> dns.message.Message:
@@ -226,12 +228,18 @@ def _remove_dot_segments(path: str) -> str:
 def redirect_allowed(domain: str, selector: str, status: int, location: str | None) -> bool:
     """True only for HTTP 301, 302, 307 or 308 to `https://<alternate>/.well-known/sdpp/<selector>.txt` on the
     default port, without userinfo, query or fragment. A relative `Location` is resolved against the request URL."""
-    if status not in REDIRECT_STATUSES or not isinstance(location, str) or not location:
-        return False
     try:
-        base = https_key_url(domain, selector)
+        owner(domain, selector)
     except FormatError:
         return False
+    return _redirect_ok(domain, f"/.well-known/sdpp/{selector}.txt", status, location)
+
+
+def _redirect_ok(domain: str, path: str, status: int, location: str | None) -> bool:
+    """`redirect_allowed` for any absolute `path` on the validated `domain`: the same path on the alternate host."""
+    if status not in REDIRECT_STATUSES or not isinstance(location, str) or not location:
+        return False
+    base = f"https://{domain}{path}"
     alternate = alternate_host(domain)
     if alternate is None:
         return False
@@ -252,7 +260,7 @@ def redirect_allowed(domain: str, selector: str, status: int, location: str | No
         return False
     if host.lower() != alternate:
         return False
-    return _remove_dot_segments(target.path) == f"/.well-known/sdpp/{selector}.txt"
+    return _remove_dot_segments(target.path) == path
 
 
 def _public_addresses(host: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
@@ -265,8 +273,9 @@ def _public_addresses(host: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6A
     return list(dict.fromkeys(addresses))
 
 
-def _get(client: httpx.Client, host: str, selector: str, deadline: float) -> tuple[int, str | None, bytes | None]:
-    """GET the key line from `host`, pinning TCP to its checked public addresses while TLS and Host use `host`."""
+def _get(client: httpx.Client, host: str, path: str, limit: int,
+         deadline: float) -> tuple[int, str | None, bytes | None]:
+    """GET `path` from `host`, pinning TCP to its checked public addresses while TLS and Host use `host`."""
     addresses = _public_addresses(host)
     for ip in addresses:
         remaining = deadline - time.monotonic()
@@ -274,33 +283,45 @@ def _get(client: httpx.Client, host: str, selector: str, deadline: float) -> tup
             raise DiscoveryError("Publisher HTTPS deadline exceeded")
         literal = f"[{ip}]" if ip.version == 6 else str(ip)
         try:
-            with client.stream("GET", f"https://{literal}/.well-known/sdpp/{selector}.txt",
+            with client.stream("GET", f"https://{literal}{path}",
                                extensions={"sni_hostname": host}, timeout=min(remaining, 3),
                                headers={"Host": host, "Accept": "text/plain", "Accept-Encoding": "identity"}) as res:
                 if res.status_code in REDIRECT_STATUSES:
                     return res.status_code, res.headers.get("location"), None
-                return res.status_code, None, response_bytes(res, "text/plain", MAX_HTTPS_KEY, deadline)
+                return res.status_code, None, response_bytes(res, "text/plain", limit, deadline)
         except (httpx.ConnectError, httpx.ConnectTimeout):
             if ip == addresses[-1]:
                 raise
     raise DiscoveryError("Publisher HTTPS could not connect")
 
 
-def fetch_https_key(domain: str, selector: str) -> bytes:
-    """GET `https://<domain>/.well-known/sdpp/<selector>.txt`: HTTPS only, no credentials, query or referrer, at most
-    256 octets, HTTP 200 and `text/plain`, at most one redirect allowed by `redirect_allowed`. Returns the body."""
-    owner(domain, selector)
-    deadline = time.monotonic() + 8
+def _fetch(domain: str, path: str, limit: int, seconds: float, what: str) -> bytes:
+    """GET `https://<domain><path>` under the publisher HTTPS rules, following at most one allowed redirect."""
+    deadline = time.monotonic() + seconds
     try:
         with httpx.Client(trust_env=False, follow_redirects=False) as client:
-            status, location, body = _get(client, domain, selector, deadline)
+            status, location, body = _get(client, domain, path, limit, deadline)
             if body is None:
                 alternate = alternate_host(domain)
-                if alternate is None or not redirect_allowed(domain, selector, status, location):
+                if alternate is None or not _redirect_ok(domain, path, status, location):
                     raise DiscoveryError(f"Publisher HTTPS redirect is not allowed (HTTP {status})")
-                status, location, body = _get(client, alternate, selector, deadline)
+                status, location, body = _get(client, alternate, path, limit, deadline)
                 if body is None:
                     raise DiscoveryError("Publisher HTTPS redirected more than once")
             return body
     except (httpx.HTTPError, OSError, UnicodeError) as exc:
-        raise DiscoveryError(f"Publisher HTTPS key line unavailable: {exc}") from exc
+        raise DiscoveryError(f"{what} unavailable: {exc}") from exc
+
+
+def fetch_https_key(domain: str, selector: str) -> bytes:
+    """GET `https://<domain>/.well-known/sdpp/<selector>.txt`: HTTPS only, no credentials, query or referrer, at most
+    256 octets, HTTP 200 and `text/plain`, at most one redirect allowed by `redirect_allowed`. Returns the body."""
+    owner(domain, selector)
+    return _fetch(domain, f"/.well-known/sdpp/{selector}.txt", MAX_HTTPS_KEY, 8, "Publisher HTTPS key line")
+
+
+def fetch_history(domain: str) -> bytes:
+    """GET the key history `https://<domain>/.well-known/sdpp/history/entries.txt` under the same rules as
+    `fetch_https_key`, with at most 16777216 octets. Returns the body; `DiscoveryError` means unavailable."""
+    owner(domain, "a")
+    return _fetch(domain, HISTORY_PATH, MAX_HISTORY, 60, "Key history")

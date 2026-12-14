@@ -1257,7 +1257,8 @@ def rewrite(data: bytes, filename: str | None, found: Extracted, payload: bytes)
 
 
 def sign_embedded(data: bytes, key: Any, domain: str, selector: str, timestamp: int, source: str | None = None,
-                  filename: str | None = None, deterministic: bool = False) -> bytes:
+                  filename: str | None = None, deterministic: bool = False,
+                  history_pointer: str | None = None) -> bytes:
     """Embed a new record, appending to any existing block (co-signing the same C)."""
     found = extract(data, filename)
     if found is None:
@@ -1269,7 +1270,7 @@ def sign_embedded(data: bytes, key: Any, domain: str, selector: str, timestamp: 
         except FormatError as exc:
             raise EmbedError(f"Malformed existing embedded SDPP payload: {exc}") from exc
     line = sign_line(hashlib.sha512(found.content).digest(), key, domain, selector, timestamp, source, found.format,
-                     deterministic)
+                     deterministic, history_pointer)
     payload = (found.payload or b"") + line + b"\n"
     if len(existing_lines) >= MAX_RECORDS:
         raise UnsupportedContainer(f"Embedded SDPP block already holds {MAX_RECORDS} records")

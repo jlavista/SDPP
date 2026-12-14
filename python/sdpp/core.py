@@ -7,6 +7,7 @@ import base64
 import binascii
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 import hashlib
 import re
 from typing import Any, Literal
@@ -20,6 +21,8 @@ from rfc3986_validator import validate_rfc3986
 MAX_SIGNED = 65536
 MAX_LINE = 131072
 MAX_TOKENS = 4
+MAX_EVIDENCE = 8
+MAX_DNS_EVIDENCE = 1
 MAX_RECORDS = 16
 MAX_SDPP = 1048576
 MAX_SOURCE = 2048
@@ -67,7 +70,9 @@ RECORD = re.compile(
     rf"v=1; a=({ALG_NAME}); d=([a-z0-9.-]+); s=([a-z0-9-]+); p=([A-Za-z0-9+/=]+); t=(0|[1-9][0-9]{{0,11}})"
     r"(?:; u=([A-Za-z0-9_-]+))?; bh=([A-Za-z0-9+/=]+); b=([A-Za-z0-9+/=]+)")
 EVIDENCE = re.compile(r"[!-:<-~]+")
-KEY_RECORD = re.compile(rf"v=SDPP1; a=({ALG_NAME}); ph=((?:[A-Za-z0-9+/]{{86}}==)?)")
+EVIDENCE_FIELD = re.compile(r"([a-z][a-z0-9-]{0,15})=([!-:<-~]+)")
+SIGNED_NAMES = frozenset({"v", "a", "d", "s", "p", "t", "u", "bh", "b"})
+KEY_RECORD = re.compile(rf"v=SDPP1; a=({ALG_NAME}); ph=(?:([A-Za-z0-9+/]{{86}}==)(?:; na=(0|[1-9][0-9]{{0,11}}))?)?")
 CANDIDATE = re.compile(r"v=SDPP1(?:;|\Z)")
 PRINTABLE_LINE = re.compile(rb"[ -~]+")
 
@@ -204,6 +209,38 @@ class Record:
     source: str | None
     timestamp_tokens: tuple[str, ...]
     unsigned: str
+    evidence: tuple[tuple[str, str], ...] = ()
+    """Every unsigned evidence field after `b`, as (name, value) in wire order, including `tst`, `dns`, `kh` and
+    unknown names."""
+
+
+def _evidence_tail(line: str) -> tuple[re.Match[str], list[tuple[str, str]]]:
+    """(match of the signed part through the `b` value, evidence fields): the tail after `b` is up to eight
+    `; name=value` fields, at most four `tst` and one `dns`; other names, including `kh`, are kept but not
+    interpreted here."""
+    marker = line.find("; b=")
+    tail = -1 if marker < 0 else line.find("; ", marker + 4)
+    signed = line if tail < 0 else line[:tail]
+    fields = [] if tail < 0 else line[tail + 2:].split("; ")
+    match = RECORD.fullmatch(signed)
+    if not match:
+        raise FormatError("Malformed SDPP record")
+    if len(signed) > MAX_SIGNED:
+        raise FormatError(f"Signed part exceeds {MAX_SIGNED} octets")
+    if len(fields) > MAX_EVIDENCE:
+        raise FormatError(f"More than {MAX_EVIDENCE} evidence fields")
+    evidence = []
+    for field in fields:
+        found = EVIDENCE_FIELD.fullmatch(field)
+        if not found or found[1] in SIGNED_NAMES:
+            raise FormatError("Malformed evidence field")
+        evidence.append((found[1], found[2]))
+    names = [name for name, _ in evidence]
+    if names.count("tst") > MAX_TOKENS:
+        raise FormatError(f"More than {MAX_TOKENS} tst fields")
+    if names.count("dns") > MAX_DNS_EVIDENCE:
+        raise FormatError("More than one dns field")
+    return match, evidence
 
 
 def parse(line: str) -> Record:
@@ -217,16 +254,9 @@ def parse(line: str) -> Record:
         raise FormatError("Malformed version envelope")
     if version[1] != "1":
         raise Unsupported(f"Unsupported SDPP version {version[1]}")
-    signed, *tokens = line.split("; tst=")
-    match = RECORD.fullmatch(signed)
-    if not match:
-        raise FormatError("Malformed SDPP record")
-    if len(signed) > MAX_SIGNED:
-        raise FormatError(f"Signed part exceeds {MAX_SIGNED} octets")
-    if len(tokens) > MAX_TOKENS:
-        raise FormatError(f"More than {MAX_TOKENS} tst fields")
-    if not all(EVIDENCE.fullmatch(token) for token in tokens):
-        raise FormatError("Malformed tst field")
+    match, evidence = _evidence_tail(line)
+    signed = match[0]
+    tokens = [value for name, value in evidence if name == "tst"]
     algorithm, domain, selector, p, timestamp, url, bh, sig = match.groups()
     owner(domain, selector)
     when = int(timestamp)
@@ -243,7 +273,7 @@ def parse(line: str) -> Record:
     if len(signature) != info.signature_size:
         raise FormatError(f"b is not a {info.display} signature ({info.signature_size} octets)")
     return Record(algorithm, domain, selector, public_key, when, digest, signature, source, tuple(tokens),
-                  signed[:-len(sig)])
+                  signed[:-len(sig)], tuple(evidence))
 
 
 def signing_input(unsigned: str, binding: str = "detached") -> bytes:
@@ -277,9 +307,22 @@ def check_signature(record: Record, binding: str = "detached") -> bool:
     return True
 
 
+def check_history_pointer_value(value: str) -> str:
+    """A `kh` value: canonical padded Base64 of a 64-octet SHA-512 entry hash."""
+    try:
+        if isinstance(value, str) and decode64(value, 64):
+            return value
+    except FormatError:
+        pass
+    raise ValueError("A key history pointer is the canonical Base64 SHA-512 of a history entry")
+
+
 def sign_line(digest: bytes, key: Any, domain: str, selector: str, timestamp: int, source: str | None = None,
-              binding: str = "detached", deterministic: bool = False) -> bytes:
-    """One canonical record line (without LF) for the SHA-512 content digest `digest`."""
+              binding: str = "detached", deterministic: bool = False, history_pointer: str | None = None) -> bytes:
+    """One canonical record line (without LF) for the SHA-512 content digest `digest`, followed by `; kh=` and
+    `history_pointer` when one is given (unsigned evidence, see `keyhistory.history_pointer`)."""
+    if history_pointer is not None:
+        check_history_pointer_value(history_pointer)
     if deterministic:
         raise Unsupported("Deterministic ML-DSA signing is not available with the Python cryptography backend; "
                           "signatures are hedged")
@@ -294,7 +337,7 @@ def sign_line(digest: bytes, key: Any, domain: str, selector: str, timestamp: in
     unsigned = (f"v=1; a={info.name}; d={domain}; s={selector}; p={b64(public)}; t={timestamp}{url}; "
                 f"bh={b64(digest)}; b=")
     signature = key.sign(signing_input(unsigned, binding))
-    line = unsigned + b64(signature)
+    line = unsigned + b64(signature) + ("" if history_pointer is None else f"; kh={history_pointer}")
     record = parse(line)
     if not check_signature(record, binding):
         raise ValueError("The new signature does not verify")
@@ -314,25 +357,36 @@ def split_sidecar(sidecar: bytes) -> list[bytes]:
     return lines
 
 
-def key_record_line(algorithm: str, public: bytes | None) -> str:
-    """`v=SDPP1; a=<algorithm>; ph=<Base64 SHA-512(public)>`, or the revocation line when `public` is None."""
+def key_record_line(algorithm: str, public: bytes | None, not_after: int | None = None) -> str:
+    """`v=SDPP1; a=<algorithm>; ph=<Base64 SHA-512(public)>[; na=<not_after>]`, or the revocation line when `public`
+    is None (a revocation has no `na`)."""
     algorithm_info(algorithm)
-    return f"v=SDPP1; a={algorithm}; ph=" + ("" if public is None else b64(fingerprint(public)))
+    if public is None:
+        if not_after is not None:
+            raise ValueError("A revocation (empty ph=) has no na retirement cutoff")
+        return f"v=SDPP1; a={algorithm}; ph="
+    line = f"v=SDPP1; a={algorithm}; ph={b64(fingerprint(public))}"
+    if not_after is None:
+        return line
+    if isinstance(not_after, bool) or not isinstance(not_after, int) or not 0 <= not_after <= MAX_TIME:
+        raise ValueError(f"na is a Unix time from 0 to {MAX_TIME}")
+    return f"{line}; na={not_after}"
 
 
-def key_record(txt: Iterable[str]) -> tuple[str, bytes | None, str]:
-    """(algorithm, decoded ph or None when revoked, line) of the single candidate key record."""
+def key_record(txt: Iterable[str]) -> tuple[str, bytes | None, str, int | None]:
+    """(algorithm, decoded ph or None when revoked, line, na retirement cutoff or None) of the single candidate key
+    record."""
     candidates = [value for value in txt if CANDIDATE.match(value)]
     if len(candidates) != 1:
         raise DiscoveryError("No SDPP key record" if not candidates else "Several SDPP key record candidates")
     line = candidates[0]
     match = KEY_RECORD.fullmatch(line)
-    if not match:
+    if not match or (match[3] is not None and int(match[3]) > MAX_TIME):
         raise DiscoveryError("Malformed SDPP key record")
     if not match[2]:
-        return match[1], None, line
+        return match[1], None, line, None
     try:
-        return match[1], decode64(match[2], 64), line
+        return match[1], decode64(match[2], 64), line, None if match[3] is None else int(match[3])
     except FormatError as exc:
         raise DiscoveryError("Malformed SDPP key record fingerprint") from exc
 
@@ -407,10 +461,20 @@ def unchecked_time(record: Record) -> TimeEvidence:
     return TimeEvidence("not checked" if record.timestamp_tokens else "absent", len(record.timestamp_tokens))
 
 
+NO_TIMESTAMP_BEFORE_CUTOFF = "verification requires a trusted RFC 3161 timestamp before cutoff"
+
+
+def _iso(seconds: int) -> str:
+    return (datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def verify(content: bytes, payload: bytes | None, binding: str, resolve: Callable[[str], Any],
            confirm: Callable[[str, str], bytes | None], check_time: Callable[[Record], TimeEvidence] | None = None,
-           algorithms: Iterable[str] | None = None) -> Report:
-    """The draft's verification procedure for the records in `payload` over protected bytes `content`."""
+           algorithms: Iterable[str] | None = None,
+           check_cutoff: Callable[[Record, int], str | None] | None = None) -> Report:
+    """The draft's verification procedure for the records in `payload` over protected bytes `content`.
+    `check_cutoff(record, na)` returns None when a trusted timestamp establishes T_high <= na for a key record's `na`
+    retirement cutoff, otherwise why not; without it, every key record with `na` fails closed."""
     accepted = policy(algorithms)
     if payload is None:
         reason = "No detached signature supplied" if binding == "detached" else "No embedded signature found"
@@ -424,6 +488,13 @@ def verify(content: bytes, payload: bytes | None, binding: str, resolve: Callabl
     answers: dict[str, Answer | DiscoveryError] = {}
     bodies: dict[str, bytes | None] = {}
     key_lookups = https_lookups = 0
+
+    def retired(record: Record, not_after: int | None) -> None:
+        if not_after is None:
+            return
+        problem = NO_TIMESTAMP_BEFORE_CUTOFF if check_cutoff is None else check_cutoff(record, not_after)
+        if problem is not None:
+            raise DiscoveryError(f"Key record retired at {_iso(not_after)} (na={not_after}); {problem}")
 
     def https(record: Record, name: str) -> bytes | None:
         nonlocal https_lookups
@@ -479,7 +550,7 @@ def verify(content: bytes, payload: bytes | None, binding: str, resolve: Callabl
                 raise answer
             if answer.state not in ("secure", "insecure"):
                 raise DiscoveryError("DNSSEC status not established; the publisher was not contacted")
-            algorithm, ph, key_line = key_record(answer.txt)
+            algorithm, ph, key_line, not_after = key_record(answer.txt)
             if ph is None:
                 if answer.state == "secure":
                     raise Revoked("The DNSSEC-authenticated key record revokes this selector (empty ph=)")
@@ -492,6 +563,7 @@ def verify(content: bytes, payload: bytes | None, binding: str, resolve: Callabl
             if ph != fingerprint(record.public_key):
                 raise DiscoveryError("The key record fingerprint (ph) does not match the enclosed key")
             if answer.state == "secure":
+                retired(record, not_after)
                 results.append(Result(VERIFIED_DNSSEC, "Enclosed key matches the DNSSEC-authenticated key record",
                                       *meta, evidence))
                 continue
@@ -500,6 +572,7 @@ def verify(content: bytes, payload: bytes | None, binding: str, resolve: Callabl
                 raise DiscoveryError("Publisher HTTPS key line unavailable")
             if not https_line_matches(body, key_line):
                 raise DiscoveryError("Publisher HTTPS key line differs from the DNS key record")
+            retired(record, not_after)
             results.append(Result(VERIFIED_DNS_HTTPS,
                                   "Enclosed key matches the DNS key record and the identical publisher HTTPS line",
                                   *meta, evidence))

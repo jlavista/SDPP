@@ -1,4 +1,4 @@
-// Conformance item 7: the live example on sdpp.net (DNS-over-HTTPS and the publisher HTTPS line). Run with SDPP_LIVE=1.
+// Conformance item 8: the live example on sdpp.net (DNS-over-HTTPS and the publisher HTTPS line). Run with SDPP_LIVE=1.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as sdpp from '../dist/index.js';

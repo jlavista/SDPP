@@ -1,6 +1,6 @@
 package sdpp
 
-// Interoperability with the Python library (libraries/API.md "Conformance" item 6): keys, signed files and timestamp
+// Interoperability with the Python library (libraries/API.md "Conformance" item 7): keys, signed files and timestamp
 // tokens made by one library are read by the other, and both report the same results. The tests run
 // testdata/pyref.py and are skipped unless SDPP_PYTHON names a Python interpreter with the dependencies of
 // python/sdpp and python/sdpp/__init__.py declares __version__ = "0.2.0". SDPP_PYTHON_SRC overrides ../../python.

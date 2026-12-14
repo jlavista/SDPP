@@ -37,7 +37,7 @@ if (existsSync('libraries/packages')) {
   for (const name of readdirSync('libraries/packages')) copyFileSync(`libraries/packages/${name}`, `${out}/${name}`);
 }
 for (const name of ['sdpp-test-vectors-00.json', 'sdpp-negative-vectors-00.json', 'sdpp-dns-assurance-cases-00.json',
-  'sdpp-timestamp-example-00.json', 'sdpp-embedded-vectors-00.json']) {
+  'sdpp-timestamp-example-00.json', 'sdpp-embedded-vectors-00.json', 'sdpp-keyhistory-vectors-00.json']) {
   copyFileSync(`fixtures/${name}`, `${out}/${name}`);
 }
 

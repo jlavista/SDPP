@@ -1,9 +1,10 @@
 """RFC 3161 timestamps (API.md section 5, draft "Timestamps"): requests, attachment, direct and renewal evidence."""
 
 from calendar import timegm
+from datetime import datetime, timedelta, timezone
 import hashlib
 
-from asn1crypto import cms, tsp
+from asn1crypto import cms, core as asn1_core, tsp
 import pytest
 
 import sdpp
@@ -202,3 +203,73 @@ def test_public_roots_include_the_default_authorities():
     assert any("USERTrust RSA Certification Authority" in s for s in subjects)
     with pytest.raises(ValueError):
         sdpp.load_tsa_roots(b"")
+
+
+# --- key record na retirement cutoff ------------------------------------------------------------------------------
+
+def accurate(**accuracy):
+    return lambda request, epoch: REPLY(request, epoch, accuracy=accuracy)
+
+
+def cutoff_result(sidecar, txt, roots=ROOT, https=None):
+    def lookup(name):
+        return sdpp.Answer((txt,) if name == "key1._sdpp.example.org" else (), "insecure" if https else "secure")
+    (result,) = sdpp.verify(CONTENT, sidecar=sidecar, tsa_roots=roots, lookup_txt=lookup,
+                            fetch_https_key=(lambda d, s: https) if https else no_https).records
+    return result.status, result.reason
+
+
+def test_key_record_na_requires_a_trusted_timestamp_by_the_cutoff():
+    public = sdpp.public_key(KEY87)
+    line = sdpp.dns_txt_record(public)
+    assert sdpp.dns_txt_record(public, GEN + 1) == f"{line}; na={GEN + 1}"
+    for value in (-1, core.MAX_TIME + 1, True, "1"):
+        with pytest.raises(ValueError):
+            sdpp.dns_txt_record(public, value)
+    with pytest.raises(ValueError):
+        core.key_record_line("mldsa87", None, 1)
+
+    retired = f"Key record retired at 2026-11-21T18:01:01Z (na={GEN + 1}); "
+    txt = sdpp.dns_txt_record(public, GEN + 1)
+    timed = stamp(SIDECAR, reply=accurate(seconds=1))  # T_high = GEN + 1
+    assert cutoff_result(timed, txt)[0] == "Verified (DNSSEC)"
+    assert cutoff_result(timed, txt, https=(txt + "\n").encode())[0] == "Verified (DNS + HTTPS)"
+    assert cutoff_result(timed, txt, https=(line + "\n").encode()) == (
+        "Unable to verify", "Publisher HTTPS key line differs from the DNS key record")
+    assert cutoff_result(timed, sdpp.dns_txt_record(public, GEN)) == (
+        "Unable to verify", f"Key record retired at 2026-11-21T18:01:00Z (na={GEN}); trusted timestamp exceeds "
+        "retirement cutoff")
+    for sidecar, roots in ((SIDECAR, ROOT), (timed, None), (timed, OTHER_ROOT)):
+        assert cutoff_result(sidecar, txt, roots) == (
+            "Unable to verify", retired + "verification requires a trusted RFC 3161 timestamp before cutoff")
+    assert cutoff_result(stamp(SIDECAR), txt) == (
+        "Unable to verify", retired + "the RFC 3161 timestamp omits accuracy (unknown uncertainty)")
+    # Full precision: genTime GEN + 0.5 s plus 500 ms reaches the cutoff exactly; one more microsecond exceeds it.
+    assert cutoff_result(stamp(SIDECAR, reply=accurate(millis=500), epoch=GEN + 0.5), txt)[0] == "Verified (DNSSEC)"
+    assert cutoff_result(stamp(SIDECAR, reply=accurate(millis=500, micros=1), epoch=GEN + 0.5), txt)[1] == \
+        retired + "trusted timestamp exceeds retirement cutoff"
+    # A renewal token never satisfies the cutoff, and one qualifying direct token is enough.
+    renewed = stamp(stamp(SIDECAR), reply=accurate(seconds=0), renew=True)
+    assert cutoff_result(renewed, txt)[1].endswith("omits accuracy (unknown uncertainty)")
+    assert cutoff_result(stamp(stamp(SIDECAR), reply=accurate(seconds=0)), txt)[0] == "Verified (DNSSEC)"
+    # A revocation, even one with na, still revokes; malformed na values are malformed key records.
+    assert cutoff_result(timed, sdpp.revocation_txt_record())[0] == "Revoked"
+    for bad in (f"{sdpp.revocation_txt_record()}; na=5", f"{line}; na={core.MAX_TIME + 1}", f"{line}; na=01",
+                f"{line}; na=", f"{line}; na=5; x=1"):
+        assert cutoff_result(timed, bad) == ("Unable to verify", "Malformed SDPP key record"), bad
+
+
+def test_cutoff_upper_bound_rounds_finer_fractions_up():
+    def info(gen_time: bytes, **accuracy):
+        tst = tsp.TSTInfo.load(timestamps._parse(token(reply=accurate(**accuracy) if accuracy else REPLY))[1].dump())
+        tst["gen_time"] = asn1_core.GeneralizedTime.load(bytes([0x18, len(gen_time)]) + gen_time)
+        return tst
+    base = datetime(2026, 11, 21, 18, 1, tzinfo=timezone.utc)
+    assert timestamps._upper_bound(info(b"20261121180100Z")) is None
+    assert timestamps._upper_bound(info(b"20261121180100.9999991Z", seconds=0)) == base + timedelta(seconds=1)
+    assert timestamps._upper_bound(info(b"20261121180100.25Z", seconds=2, millis=1)) == \
+        base + timedelta(seconds=2, milliseconds=251)
+    for gen_time, accuracy in ((b"20261121180100.50Z", {"seconds": 0}), (b"202611211801Z", {"seconds": 0}),
+                               (b"20261121180100Z", {"millis": 1000}), (b"20261121180100Z", {"seconds": -1})):
+        with pytest.raises(sdpp.EvidenceError):
+            timestamps._upper_bound(info(gen_time, **accuracy))
