@@ -27,6 +27,12 @@ SDPP Provenance makes your WordPress site a verified Simple Domain Provenance Pr
 3. Activate **SDPP Provenance**.
 4. Open **Settings -> SDPP Provenance** and follow the 4-step wizard.
 
+== Frequently Asked Questions ==
+
+= Can I publish an SDPP key history? =
+
+Yes. A key history is optional and never changes a verification result. Make it offline with the `sdpp` CLI (see https://sdpp.net/publishers.html#key-history) and upload `entries.txt`, its `N.proof` files and `submitter.pub`, unchanged and in binary mode, to `/.well-known/sdpp/history/` in your document root. The plugin does not intercept these files: the web server serves files that exist before WordPress runs. Serve them as `text/plain` with `Access-Control-Allow-Origin: *`; the plugin's README.md has Apache and nginx examples.
+
 == Changelog ==
 
 = 0.2.0 =

@@ -1,4 +1,7 @@
+using System.Collections.ObjectModel;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Text;
 
 namespace Sdpp;
 
@@ -30,14 +33,25 @@ public sealed record Extracted(string Format, byte[] Content, byte[]? Payload);
 
 /// <summary>A parsed SDPP record line. <c>Unsigned</c> is R, the signed text through <c>b=</c>.</summary>
 public sealed record Record(string Algorithm, string Domain, string Selector, byte[] PublicKey, long Time, byte[] Digest,
-    byte[] Signature, string? Source, IReadOnlyList<string> TimestampTokens, string Unsigned);
+    byte[] Signature, string? Source, IReadOnlyList<string> TimestampTokens, string Unsigned)
+{
+    /// <summary>
+    /// Every unsigned evidence field after <c>b=</c>, as (name, value) in wire order, including <c>tst</c>, <c>dns</c>,
+    /// <c>kh</c> and unknown names (kept, otherwise ignored).
+    /// </summary>
+    public IReadOnlyList<KeyValuePair<string, string>> Evidence { get; init; } = Array.Empty<KeyValuePair<string, string>>();
+}
 
 /// <summary>Offline verification of one record (SHA-512 digest and ML-DSA signature only; no domain authorization).</summary>
 public sealed record OfflineResult(string? Domain, string? Selector, long? Time, string? Algorithm, bool Valid, string Reason);
 
 /// <summary>Verification status of one record; <c>Algorithm</c> is null when the record could not be parsed.</summary>
 public sealed record Result(string Status, string Reason, string? Domain = null, string? Selector = null, string? Algorithm = null,
-    long? Time = null, TimeEvidence? TimeEvidence = null);
+    long? Time = null, TimeEvidence? TimeEvidence = null)
+{
+    /// <summary>The <c>na</c> retirement cutoff (Unix seconds) of the live key record, when one parsed and has <c>na</c>.</summary>
+    public long? KeyNotAfter { get; init; }
+}
 
 /// <summary>
 /// Outcome of <see cref="Sdpp.Verify"/>. <c>Binding</c> is <c>detached</c> when a sidecar is given or the file is not a
@@ -79,4 +93,70 @@ public sealed class TsaRoots
 
     /// <summary>A PEM bundle.</summary>
     public static implicit operator TsaRoots(byte[] pem) => FromPem(pem);
+}
+
+/// <summary>
+/// One parsed key history entry (API.md section 6). <c>Unsigned</c> is U, the line up to <c>; pb=</c>, else up to
+/// <c>; ob=</c>, else the whole line; <c>Event</c> is <c>add</c>, <c>retire</c> or <c>revoke</c>; <c>KeyFingerprint</c> is
+/// the decoded <c>ph</c>; <c>Prev</c> and <c>Endorsement</c> are the decoded <c>prev</c> and <c>ob</c>; <c>Endorser</c> is
+/// <c>es</c>; <c>PublicKey</c> (<c>p</c>) is present on <c>add</c> only.
+/// </summary>
+public sealed record HistoryEntry(string Line, string Unsigned, string Event, string Domain, string Selector, string Algorithm,
+    byte[] KeyFingerprint, long Time, long? NotAfter, bool Root, byte[]? Prev, string? Endorser, byte[]? PublicKey,
+    byte[]? Endorsement)
+{
+    /// <summary>SHA-512 of the exact line: what the next entry's <c>prev</c> and a record's <c>kh</c> commit to.</summary>
+    public byte[] Digest => SHA512.HashData(Encoding.ASCII.GetBytes(Line));
+}
+
+/// <summary>
+/// A selector's key as the key history records it. <c>Added</c> and <c>Revoked</c> are entry indexes; <c>EndorsedBy</c> is
+/// the endorser of its <c>add</c>; <c>Anchor</c> is the index of the unendorsed entry its endorsements trace back to (0
+/// unless continuity broke); <c>NotAfter</c> is the retirement cutoff from its <c>add</c> or <c>retire</c>.
+/// </summary>
+public sealed record HistoryKey(string Selector, string Algorithm, byte[] KeyFingerprint, byte[] PublicKey, bool Root, int Added,
+    string? EndorsedBy, int Anchor, long? NotAfter = null, int? Revoked = null);
+
+/// <summary>
+/// A key history finding: <c>Level</c> is <c>error</c>, <c>warning</c> or <c>note</c>; <c>Index</c> is the entry (or null);
+/// <c>Selector</c> is set only by <see cref="Sdpp.CompareHistoryDns"/>. The wording of <c>Text</c> is free; compare
+/// <c>Code</c>.
+/// </summary>
+public sealed record HistoryFinding(int? Index, string Level, string Code, string Text, string? Selector = null);
+
+/// <summary>
+/// The result of <see cref="Sdpp.VerifyHistory"/>: the entries accepted before any error, the keys they define (by selector,
+/// in order of addition) and the findings, in order. <c>Valid</c> is false when any finding is an error.
+/// </summary>
+public sealed class HistoryReport
+{
+    internal HistoryReport(string domain)
+    {
+        Domain = domain;
+        Entries = EntryList.AsReadOnly();
+        Keys = new ReadOnlyDictionary<string, HistoryKey>(KeyMap);
+        Findings = FindingList.AsReadOnly();
+    }
+
+    internal List<HistoryEntry> EntryList { get; } = new();
+    internal OrderedDictionary<string, HistoryKey> KeyMap { get; } = new(StringComparer.Ordinal);
+    internal List<HistoryFinding> FindingList { get; } = new();
+
+    /// <summary>The domain checked.</summary>
+    public string Domain { get; }
+
+    /// <summary>The entries accepted, in order.</summary>
+    public IReadOnlyList<HistoryEntry> Entries { get; }
+
+    /// <summary>The keys by selector, in order of addition.</summary>
+    public IReadOnlyDictionary<string, HistoryKey> Keys { get; }
+
+    /// <summary>Errors, warnings and notes, in order; at most one error, which ends the check.</summary>
+    public IReadOnlyList<HistoryFinding> Findings { get; }
+
+    /// <summary>True when no finding is an error.</summary>
+    public bool Valid => Error is null;
+
+    /// <summary>The first error finding, or null.</summary>
+    public HistoryFinding? Error => FindingList.FirstOrDefault(f => f.Level == "error");
 }

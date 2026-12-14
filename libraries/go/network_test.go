@@ -33,11 +33,18 @@ type publisherReply struct {
 // stubPublisher replaces the single-request HTTPS primitive and returns the requested host+path list.
 func stubPublisher(t *testing.T, replies map[string]publisherReply) *[]string {
 	t.Helper()
+	return stubGet(t, &getPublisher, 0, 8*time.Second, replies)
+}
+
+// stubGet replaces the single-request HTTPS primitive *get (getPublisher or getHistory) and returns the
+// requested host+path list; every deadline must be more than least and at most most away.
+func stubGet(t *testing.T, get *func(host, path string, deadline time.Time) (int, string, []byte, error), least, most time.Duration, replies map[string]publisherReply) *[]string {
+	t.Helper()
 	calls := &[]string{}
-	saved := getPublisher
-	getPublisher = func(host, path string, deadline time.Time) (int, string, []byte, error) {
+	saved := *get
+	*get = func(host, path string, deadline time.Time) (int, string, []byte, error) {
 		*calls = append(*calls, host+path)
-		if left := time.Until(deadline); left <= 0 || left > 8*time.Second {
+		if left := time.Until(deadline); left <= least || left > most {
 			t.Errorf("deadline %v away", left)
 		}
 		r, ok := replies[host]
@@ -53,7 +60,7 @@ func stubPublisher(t *testing.T, replies map[string]publisherReply) *[]string {
 		}
 		return r.status, r.location, []byte(r.body), nil
 	}
-	t.Cleanup(func() { getPublisher = saved })
+	t.Cleanup(func() { *get = saved })
 	return calls
 }
 
@@ -111,6 +118,71 @@ func TestFetchHTTPSKeyRedirects(t *testing.T) {
 	}
 	if len(*calls) != 0 {
 		t.Fatalf("invalid names contacted the network: %q", *calls)
+	}
+}
+
+// FetchHistory follows the publisher HTTPS rules of FetchHTTPSKey for the fixed history path, with its
+// own primitive and a 60-second budget.
+func TestFetchHistory(t *testing.T) {
+	const path = "/.well-known/sdpp/history/entries.txt"
+	const body = "an entry\nanother entry\n"
+	www := "https://www.example.org" + path
+	type replies = map[string]publisherReply
+	for _, c := range []struct {
+		name    string
+		domain  string
+		replies replies
+		calls   []string
+		err     string
+	}{
+		{"direct", "example.org", replies{"example.org": {body: body}}, []string{"example.org" + path}, ""},
+		{"to www", "example.org", replies{"example.org": {status: 301, location: www}, "www.example.org": {body: body}},
+			[]string{"example.org" + path, "www.example.org" + path}, ""},
+		{"to apex on :443", "www.example.org",
+			replies{"www.example.org": {status: 308, location: "https://example.org:443" + path}, "example.org": {body: body}},
+			[]string{"www.example.org" + path, "example.org" + path}, ""},
+		{"foreign host", "example.org", replies{"example.org": {status: 302, location: "https://cdn.example.net" + path}},
+			[]string{"example.org" + path}, "redirect (HTTP 302) is not allowed"},
+		{"other path", "example.org", replies{"example.org": {status: 301, location: "https://www.example.org/.well-known/sdpp/key1.txt"}},
+			[]string{"example.org" + path}, "redirect (HTTP 301) is not allowed"},
+		{"relative same host", "example.org", replies{"example.org": {status: 307, location: path}},
+			[]string{"example.org" + path}, "redirect (HTTP 307) is not allowed"},
+		{"twice", "example.org",
+			replies{"example.org": {status: 301, location: www}, "www.example.org": {status: 301, location: "https://example.org" + path}},
+			[]string{"example.org" + path, "www.example.org" + path}, "redirected more than once"},
+		{"error", "example.org", replies{"example.org": {err: discoveryErr("Key history unavailable: refused")}},
+			[]string{"example.org" + path}, "refused"},
+		{"error after redirect", "example.org",
+			replies{"example.org": {status: 301, location: www}, "www.example.org": {err: discoveryErr("Publisher HTTPS destination is not public")}},
+			[]string{"example.org" + path, "www.example.org" + path}, "not public"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			stubPublisher(t, nil)
+			calls := stubGet(t, &getHistory, 30*time.Second, 60*time.Second, c.replies)
+			got, err := FetchHistory(c.domain)
+			if c.err == "" {
+				if err != nil || string(got) != body {
+					t.Fatalf("got %q, %v", got, err)
+				}
+			} else if err == nil || !errors.Is(err, ErrDiscovery) || !strings.Contains(err.Error(), c.err) {
+				t.Fatalf("error %v, want %q", err, c.err)
+			}
+			if !slices.Equal(*calls, c.calls) {
+				t.Fatalf("requests %q, want %q", *calls, c.calls)
+			}
+		})
+	}
+	calls := stubGet(t, &getHistory, 0, time.Minute, nil)
+	for _, bad := range []string{"Example.org", "localhost", "192.0.2.1", "example..org", ""} {
+		if _, err := FetchHistory(bad); err == nil || !errors.Is(err, ErrFormat) {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+	if len(*calls) != 0 {
+		t.Fatalf("invalid names contacted the network: %q", *calls)
+	}
+	if url, err := HistoryURL("example.org"); err != nil || url != "https://example.org"+path {
+		t.Fatalf("HistoryURL: %q, %v", url, err)
 	}
 }
 

@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -244,11 +245,13 @@ func tokenImprint(token []byte) ([]byte, error) {
 // --- token parsing ---
 
 type tstInfo struct {
-	policy  string
-	hashed  []byte
-	genTime time.Time
-	nonce   *big.Int
-	tsa     []byte // inner GeneralName DER, nil when absent
+	policy     string
+	hashed     []byte
+	genTime    time.Time
+	genTimeRaw string // the GeneralizedTime contents as encoded
+	accuracy   *tlv   // the Accuracy SEQUENCE, nil when absent
+	nonce      *big.Int
+	tsa        []byte // inner GeneralName DER, nil when absent
 }
 
 type signedData struct {
@@ -413,9 +416,12 @@ func parseTSTInfo(der []byte) (*tstInfo, error) {
 	if info.genTime, err = parseGeneralizedTime(c[4]); err != nil {
 		return nil, err
 	}
+	info.genTimeRaw = string(c[4].body)
 	var critical bool
 	rest := c[5:]
 	if len(rest) > 0 && rest[0].universal(16) {
+		accuracy := rest[0]
+		info.accuracy = &accuracy
 		rest = rest[1:]
 	}
 	if len(rest) > 0 && rest[0].universal(1) {
@@ -461,6 +467,130 @@ func parseTSTInfo(der []byte) (*tstInfo, error) {
 		return nil, evidenceErr("Unsupported critical TSTInfo extension")
 	}
 	return info, nil
+}
+
+// genTimeForm is the RFC 3161 genTime form YYYYMMDDhhmmss[.f]Z (no trailing zero in the fraction).
+var genTimeForm = regexp.MustCompile(`^([0-9]{14})(?:\.([0-9]*[1-9]))?Z$`)
+
+// lastInstant is the latest representable upper bound, 9999-12-31T23:59:59.999999Z.
+var lastInstant = time.Date(9999, 12, 31, 23, 59, 59, 999999000, time.UTC)
+
+// implicitInteger reads the body of a primitive IMPLICIT INTEGER as a signed big-endian number.
+func implicitInteger(t tlv) (int64, error) {
+	if t.constructed || len(t.body) == 0 || len(t.body) > 8 {
+		return 0, errors.New("malformed INTEGER")
+	}
+	n := int64(int8(t.body[0]))
+	for _, b := range t.body[1:] {
+		n = n<<8 | int64(b)
+	}
+	return n, nil
+}
+
+// upperBound returns T_high = genTime + accuracy at microsecond precision (a finer fraction rounds
+// up); ok is false when the token omits accuracy. An invalid accuracy or genTime is an error.
+func (info *tstInfo) upperBound() (upper time.Time, ok bool, err error) {
+	if info.accuracy == nil {
+		return time.Time{}, false, nil
+	}
+	if !info.accuracy.constructed {
+		return time.Time{}, false, evidenceErr("Invalid TSTInfo accuracy")
+	}
+	parts, err := children(*info.accuracy)
+	if err != nil {
+		return time.Time{}, false, evidenceErr("Invalid TSTInfo accuracy")
+	}
+	var seconds, millis, micros int64
+	i := 0
+	if i < len(parts) && parts[i].universal(2) {
+		n, err := parts[i].integer()
+		if err != nil || n.Sign() < 0 || !n.IsInt64() || n.Int64() > maxTimestamp {
+			return time.Time{}, false, evidenceErr("Invalid TSTInfo accuracy")
+		}
+		seconds = n.Int64()
+		i++
+	}
+	for _, f := range []struct {
+		tag   int
+		value *int64
+	}{{0, &millis}, {1, &micros}} {
+		if i < len(parts) && parts[i].is(2, f.tag) {
+			n, err := implicitInteger(parts[i])
+			if err != nil || n < 1 || n > 999 {
+				return time.Time{}, false, evidenceErr("Invalid TSTInfo accuracy")
+			}
+			*f.value = n
+			i++
+		}
+	}
+	if i != len(parts) {
+		return time.Time{}, false, evidenceErr("Invalid TSTInfo accuracy")
+	}
+	m := genTimeForm.FindStringSubmatch(info.genTimeRaw)
+	if m == nil {
+		return time.Time{}, false, evidenceErr("genTime is not in the RFC 3161 form YYYYMMDDhhmmss[.f]Z")
+	}
+	exact, err := time.Parse("20060102150405", m[1])
+	if err != nil {
+		return time.Time{}, false, evidenceErr("Unusable genTime or accuracy: " + err.Error())
+	}
+	fraction := m[2]
+	micro := int64(0)
+	for j := 0; j < 6; j++ {
+		micro *= 10
+		if j < len(fraction) {
+			micro += int64(fraction[j] - '0')
+		}
+	}
+	if len(fraction) > 6 && strings.Trim(fraction[6:], "0") != "" {
+		micro++
+	}
+	upper = time.Unix(exact.Unix()+seconds, (micro+millis*1000+micros)*1000).UTC()
+	if upper.After(lastInstant) {
+		return time.Time{}, false, evidenceErr("Unusable genTime or accuracy: out of range")
+	}
+	return upper, true, nil
+}
+
+// cutoffProblem returns "" when a token over the record's signature passes validate and establishes
+// T_high <= notAfter, a key record's na= retirement cutoff (draft "Key records"); otherwise why not.
+// Renewal tokens, and tokens that omit accuracy, never qualify. A nil validate passes no token.
+func cutoffProblem(r *Record, validate timestampValidator, notAfter int64) string {
+	cutoff := time.Unix(notAfter, 0).UTC()
+	imprint := sha512Of(r.Signature)
+	passed, exceeded := false, false
+	for _, token := range r.TimestampTokens {
+		if validate == nil {
+			break
+		}
+		raw, err := decode64(token, -1)
+		if err != nil {
+			continue
+		}
+		_, info, err := tokenInfo(raw)
+		if err != nil || !bytes.Equal(info.hashed, imprint) {
+			continue
+		}
+		if _, err := validate(raw, r.Signature); err != nil {
+			continue
+		}
+		upper, ok, err := info.upperBound()
+		if err != nil {
+			continue
+		}
+		passed = true
+		if ok && !upper.After(cutoff) {
+			return ""
+		}
+		exceeded = exceeded || ok
+	}
+	if !passed {
+		return noTimestampBeforeCutoff
+	}
+	if exceeded {
+		return "trusted timestamp exceeds retirement cutoff"
+	}
+	return "the RFC 3161 timestamp omits accuracy (unknown uncertainty)"
 }
 
 // --- names ---

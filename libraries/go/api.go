@@ -86,6 +86,9 @@ type SignOptions struct {
 	ExistingSidecar []byte
 	// Detached (SignFile only) disables embedding, which is the default.
 	Detached bool
+	// HistoryPointer, when not "", is appended to the new record as the unsigned evidence field
+	// "; kh=<value>" (see HistoryPointer); it must be canonical padded Base64 of 64 octets.
+	HistoryPointer string
 }
 
 // SignFolderOptions are the optional arguments of SignFolder.
@@ -98,6 +101,9 @@ type SignFolderOptions struct {
 	Deterministic bool
 	// Warn receives warnings; nil writes "warning: ..." lines to standard error.
 	Warn func(message string)
+	// HistoryPointer, when not "", is appended to every new record as "; kh=<value>" (see
+	// SignOptions.HistoryPointer).
+	HistoryPointer string
 }
 
 // VerifyOptions are the optional arguments of Verify.
@@ -156,7 +162,7 @@ func SignDetached(content []byte, domain, selector string, key *PrivateKey, opts
 		}
 	}
 	digest := sha512.Sum512(content)
-	line, err := signLine(digest[:], key, domain, selector, when(opts.Time), opts.Source, detachedBinding, opts.Deterministic)
+	line, err := signLine(digest[:], key, domain, selector, when(opts.Time), opts.Source, detachedBinding, opts.Deterministic, opts.HistoryPointer)
 	if err != nil {
 		return nil, err
 	}
@@ -173,7 +179,7 @@ func SignEmbedded(data []byte, domain, selector string, key *PrivateKey, opts *S
 	if opts == nil {
 		opts = &SignOptions{}
 	}
-	return signEmbedded(data, key, domain, selector, when(opts.Time), opts.Source, opts.Filename, opts.Deterministic)
+	return signEmbedded(data, key, domain, selector, when(opts.Time), opts.Source, opts.Filename, opts.Deterministic, opts.HistoryPointer)
 }
 
 // SignFile embeds a signature when possible (default) and otherwise produces a detached sidecar:
@@ -194,7 +200,7 @@ func SignFile(data []byte, domain, selector string, key *PrivateKey, opts *SignO
 			return nil, err
 		}
 	}
-	sidecar, err := SignDetached(data, domain, selector, key, &SignOptions{Source: o.Source, Time: &t, Deterministic: o.Deterministic})
+	sidecar, err := SignDetached(data, domain, selector, key, &SignOptions{Source: o.Source, Time: &t, Deterministic: o.Deterministic, HistoryPointer: o.HistoryPointer})
 	if err != nil {
 		return nil, err
 	}

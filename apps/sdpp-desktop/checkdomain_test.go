@@ -225,7 +225,7 @@ func TestCheckDomain(t *testing.T) {
 				}
 				return sdpp.Answer{TXT: txt, State: c.state}, nil
 			}
-			r, err := checkDomain("example.org", "key1", "", lookup, g.get)
+			r, err := checkDomain("example.org", "key1", "", lookup, g.get, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -265,7 +265,9 @@ func TestCheckDomain(t *testing.T) {
 		"", "Not required: DNSSEC already authenticates the key record. Verifiers never contact your server on this path.",
 		"Public key", pubURL,
 		"", "Present; its SHA-512 equals ph (ML-DSA-87 public key).",
-		"To revoke", "replace the DNS key record with: "+revocation)
+		"To revoke", "replace the DNS key record with: "+revocation,
+		"Key history", "unavailable (network disabled in tests)") +
+		"\nKey history is informational: it never changes the verdict above.\n"
 	if code != 0 || out != want || errs != "" {
 		t.Errorf("check-domain: exit %d, %q\n%s\nwant\n%s", code, errs, out, want)
 	}
@@ -273,7 +275,7 @@ func TestCheckDomain(t *testing.T) {
 	var raw json.RawMessage
 	code, _ = runJSON(t, &raw, "check-domain", "example.org", "key1", "--resolver", "quad9", "--json")
 	checkKeys(t, "check-domain --json", raw, "domain", "selector", "resolver", "verdict", "ready", "revoked", "summary", "dns", "https",
-		"pub", "revocation_record")
+		"pub", "revocation_record", "history")
 	var top map[string]json.RawMessage
 	json.Unmarshal(raw, &top)
 	checkKeys(t, "check-domain dns", top["dns"], "name", "state", "txt", "record", "algorithm", "revoked", "level", "summary")
@@ -298,7 +300,7 @@ func TestCheckDomain(t *testing.T) {
 	fakeCheck(t, z, publisher{txtPath: line + "\n", pubPath: pub})
 	code, out, _ = runCLI(t, "", "check-domain", "example.org", "key1")
 	if code != 0 || !strings.Contains(out, rows("Verdict", "Ready (DNS + HTTPS)", "", ready+"Verified (DNS + HTTPS). The HTTPS line matches "+
-		"the DNS record byte for byte.")) || !strings.HasSuffix(out, rows("To revoke", "replace the DNS key record and the HTTPS line with: "+revocation)) {
+		"the DNS record byte for byte.")) || !strings.Contains(out, rows("To revoke", "replace the DNS key record and the HTTPS line with: "+revocation)) {
 		t.Errorf("ready with HTTPS: exit %d\n%s", code, out)
 	}
 	z.publish(t, "example.org", "key1", revocation)
@@ -358,7 +360,7 @@ func TestPublicIPAndOptionalPubWarning(t *testing.T) {
 	lookup := func(domain, selector, resolver string) (sdpp.Answer, error) {
 		return sdpp.Answer{TXT: []string{line}, State: "secure"}, nil
 	}
-	r, err := checkDomain("example.org", "key1", "", lookup, g.get)
+	r, err := checkDomain("example.org", "key1", "", lookup, g.get, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

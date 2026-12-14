@@ -5,10 +5,15 @@ import org.bouncycastle.asn1.ASN1Integer;
 import org.bouncycastle.asn1.ASN1ObjectIdentifier;
 import org.bouncycastle.asn1.DERNull;
 import org.bouncycastle.asn1.DERSequence;
+import org.bouncycastle.asn1.DERSet;
 import org.bouncycastle.asn1.DERTaggedObject;
+import org.bouncycastle.asn1.cms.Attribute;
+import org.bouncycastle.asn1.cms.AttributeTable;
+import org.bouncycastle.asn1.cms.CMSAttributes;
 import org.bouncycastle.asn1.cms.ContentInfo;
 import org.bouncycastle.asn1.cms.SignedData;
 import org.bouncycastle.asn1.cms.SignerInfo;
+import org.bouncycastle.asn1.cms.Time;
 import org.bouncycastle.asn1.nist.NISTObjectIdentifiers;
 import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers;
 import org.bouncycastle.asn1.x500.X500Name;
@@ -125,7 +130,11 @@ class Wave2RegressionTest {
 
     private static byte[] issueTspResponse(Chain chain, byte[] request, Date genTime, boolean millis,
                                            String sigAlg, ASN1ObjectIdentifier essHashOid) throws Exception {
+        // Sign at genTime, as a real TSA does; Bouncy Castle would otherwise stamp the wall clock as signingTime,
+        // which the signer certificate must cover (it expires at LEAF_NOT_AFTER).
         var signer = new JcaSimpleSignerInfoGeneratorBuilder().setProvider(BC)
+                .setSignedAttributeGenerator(new AttributeTable(new Attribute(CMSAttributes.signingTime,
+                        new DERSet(new Time(genTime)))))
                 .build(sigAlg, chain.leafKey().getPrivate(), chain.leaf());
         DigestCalculator essCalc = new JcaDigestCalculatorProviderBuilder().setProvider(BC)
                 .build().get(new AlgorithmIdentifier(essHashOid));

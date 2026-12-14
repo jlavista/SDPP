@@ -3,6 +3,9 @@ import { el, element } from './dom';
 import { bindingLabel, detect } from './embed';
 import { isEncryptedKey, loadPrivateKey, PassphraseError, publicKeyOf, selectorFromKeyName, type PrivateKey } from './keyfile';
 import { signFile, type SignResult } from './sign-core';
+import {
+  readSigningHistory, signingHistoryPointer, signingHistoryRow, signingHistoryWarnings, type SigningHistory,
+} from './sign-history';
 
 const MAX_FILE = 32 * 1024 * 1024;
 const DOMAIN_KEY = 'sdpp-sign-domain';
@@ -67,6 +70,7 @@ export function wireSimpleSigner() {
   const selectorInput = el<HTMLInputElement>('sign-selector');
   const embedInput = el<HTMLInputElement>('sign-embed');
   const sourceInput = el<HTMLInputElement>('sign-source');
+  const historyInput = el<HTMLInputElement>('sign-history');
   const result = el('simple-sign-result');
   const dropzone = el('sign-dropzone');
   const chip = el('sign-content-chip');
@@ -132,6 +136,7 @@ export function wireSimpleSigner() {
   for (const input of [passInput, domainInput, selectorInput, embedInput, sourceInput]) {
     input.addEventListener('input', clear);
   }
+  historyInput.addEventListener('change', clear);
 
   dropzone.addEventListener('click', e => {
     const target = e.target as HTMLElement | null;
@@ -154,7 +159,8 @@ export function wireSimpleSigner() {
     if (key) void describeKey();
   });
 
-  function showSuccess(res: SignResult, domain: string, selector: string, key: PrivateKey, publicKey: Uint8Array) {
+  function showSuccess(res: SignResult, domain: string, selector: string, key: PrivateKey, publicKey: Uint8Array,
+    history: SigningHistory | null, warnings: readonly string[]) {
     const downloads = document.createElement('div');
     downloads.className = 'actions';
     let headline: string, explain: (Node | string)[];
@@ -185,6 +191,8 @@ export function wireSimpleSigner() {
       fact('Covers', `${res.signedBytes.toLocaleString('en-US')} bytes, SHA-512`),
       fact('Records', `${count} signature${count === 1 ? '' : 's'} in this ${res.mode === 'embedded' ? 'file' : '.sdpp file'}`),
     );
+    if (history) facts.append(fact('Key history', signingHistoryRow(history)));
+    const warned = warnings.map(text => para('verdict-reason', `Warning: ${text}`));
     const details = document.createElement('details');
     details.className = 'verdict-details';
     const summary = element('summary', 'Show the signature record');
@@ -198,7 +206,7 @@ export function wireSimpleSigner() {
     const stamp = para('hint', 'Trusted time is optional. Browsers cannot request RFC 3161 timestamps (the DigiCert and Sectigo ',
       'timestamp servers send no CORS headers), so add one with the command-line tool: ', code(`sdpp timestamp ${res.mode === 'embedded' ? res.fileName : res.sidecarName} --in-place`), '.');
     stamp.id = 'simple-sign-timestamp';
-    result.replaceChildren(card('verified', headline, para('verdict-reason', ...explain), downloads, facts, caveat, stamp, details));
+    result.replaceChildren(card('verified', headline, para('verdict-reason', ...explain), ...warned, downloads, facts, caveat, stamp, details));
   }
 
   form.addEventListener('submit', async event => {
@@ -218,6 +226,8 @@ export function wireSimpleSigner() {
       if (!domain) throw new Error('Enter the domain you are signing for.');
       if (!selector) throw new Error('Enter the key selector.');
       owner(domain, selector);
+      const historyFile = historyInput.files?.[0];
+      const history = historyFile ? await readSigningHistory(historyFile, domain, selector) : null;
 
       let key: PrivateKey;
       try {
@@ -230,16 +240,20 @@ export function wireSimpleSigner() {
         throw error;
       }
       const publicKey = publicKeyOf(key);
+      const warnings = history ? signingHistoryWarnings(history, selector, key.algorithm, publicKey) : [];
       const data = new Uint8Array(await file.arrayBuffer());
       let res: SignResult;
       try {
-        res = await signFile(data, file.name, key, domain, selector, { embed: embedInput.checked, source: sourceInput.value });
+        res = await signFile(data, file.name, key, domain, selector, {
+          embed: embedInput.checked, source: sourceInput.value,
+          historyPointer: history ? signingHistoryPointer(history) : undefined,
+        });
       } finally {
         key.seed.fill(0);
       }
       try { localStorage.setItem(DOMAIN_KEY, domain); } catch { /* storage may be disabled */ }
       keyStatus.textContent = `Key loaded: ${algorithmLabel(key.algorithm)}, fingerprint (ph) ${fingerprint(publicKey)}`;
-      showSuccess(res, domain, selector, key, publicKey);
+      showSuccess(res, domain, selector, key, publicKey, history, warnings);
     } catch (error) {
       const message = error instanceof FormatError || error instanceof Error ? error.message : String(error);
       result.replaceChildren(card('invalid', 'Not signed', para('verdict-reason', message)));

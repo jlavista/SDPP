@@ -20,6 +20,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"hash"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -217,6 +218,46 @@ func TestKeyTextHelpers(t *testing.T) {
 	}
 	if _, err := DNSName(domain, "s12"); !errors.Is(err, ErrFormat) {
 		t.Errorf("254-octet owner: %v", err)
+	}
+}
+
+// DNSTXTRecord and HTTPSKeyFile append one optional na= retirement cutoff, which parses back.
+func TestKeyRecordNotAfter(t *testing.T) {
+	pk := bytes.Repeat([]byte{7}, 2592)
+	plain, err := DNSTXTRecord(pk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int64{0, 1767225600, 253402300799} {
+		want := plain + "; na=" + strconv.FormatInt(n, 10)
+		txt, err := DNSTXTRecord(pk, n)
+		if err != nil || txt != want {
+			t.Errorf("DNSTXTRecord(%d) = %q, %v", n, txt, err)
+		}
+		if body, err := HTTPSKeyFile(pk, n); err != nil || body != want+"\n" {
+			t.Errorf("HTTPSKeyFile(%d) = %q, %v", n, body, err)
+		}
+		if k, ok, err := parseKeyRecord(txt); !ok || err != nil || k.notAfter == nil || *k.notAfter != n {
+			t.Errorf("parseKeyRecord(%q): %v %v", txt, ok, err)
+		}
+	}
+	for _, c := range []struct {
+		notAfter []int64
+		err      string
+	}{
+		{[]int64{-1}, "na is a Unix time from 0 to 253402300799"},
+		{[]int64{253402300800}, "na is a Unix time from 0 to 253402300799"},
+		{[]int64{1, 2}, "Expected at most one na retirement cutoff"},
+	} {
+		if _, err := DNSTXTRecord(pk, c.notAfter...); err == nil || err.Error() != c.err {
+			t.Errorf("DNSTXTRecord(%v): %v", c.notAfter, err)
+		}
+		if _, err := HTTPSKeyFile(pk, c.notAfter...); err == nil || err.Error() != c.err {
+			t.Errorf("HTTPSKeyFile(%v): %v", c.notAfter, err)
+		}
+	}
+	if _, err := DNSTXTRecord(make([]byte, 5), 1); !errors.Is(err, ErrFormat) {
+		t.Errorf("short key with na: %v", err)
 	}
 }
 

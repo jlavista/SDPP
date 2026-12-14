@@ -696,17 +696,38 @@ fn public_ip(ip: &IpAddr) -> bool {
     }
 }
 
-fn https_failure(e: &dyn std::fmt::Display) -> Error {
-    Error::Discovery(format!("Publisher HTTPS key unavailable or invalid: {e}"))
+/// A resource under the publisher HTTPS rules: its absolute path and body limit, the subject and the start of its
+/// failure reasons, and whether each connect, read and write (rather than the whole request) gets 3 s.
+struct Resource<'a> {
+    path: &'a str,
+    limit: usize,
+    what: &'a str,
+    unavailable: &'a str,
+    per_operation: bool,
 }
 
+/// The well-known path of the key history.
+pub const HISTORY_PATH: &str = "/.well-known/sdpp/history/entries.txt";
+/// Maximum octets of a fetched key history.
+pub const MAX_HISTORY_BODY: usize = 16_777_216;
+
+const HISTORY: Resource<'static> = Resource {
+    path: HISTORY_PATH,
+    limit: MAX_HISTORY_BODY,
+    what: "Key history",
+    unavailable: "Key history unavailable",
+    per_operation: true,
+};
+
 /// Resolves `host` for port 443 and returns its addresses, all of which must be public.
-fn public_addresses(host: &str) -> Result<Vec<IpAddr>> {
+fn public_addresses(host: &str, resource: &Resource) -> Result<Vec<IpAddr>> {
     if [".localhost", ".local", ".internal", ".home.arpa"].iter().any(|s| host.ends_with(s)) || host == "home.arpa" {
-        return disc("Publisher HTTPS key requires a public DNS hostname");
+        return disc(format!("{} requires a public DNS hostname", resource.what));
     }
-    let resolved: Vec<SocketAddr> =
-        (format!("{host}."), 443).to_socket_addrs().map_err(|e| https_failure(&e))?.collect();
+    let resolved: Vec<SocketAddr> = (format!("{host}."), 443)
+        .to_socket_addrs()
+        .map_err(|e| Error::Discovery(format!("{}: {e}", resource.unavailable)))?
+        .collect();
     let mut addresses: Vec<IpAddr> = vec![];
     for a in &resolved {
         if !addresses.contains(&a.ip()) {
@@ -725,19 +746,30 @@ enum Fetched {
 }
 
 /// One credential-free GET of `https://<host><path>` pinned to the checked public addresses of `host`.
-fn fetch_once(host: &str, path: &str, deadline: Instant) -> Result<Fetched> {
-    let addresses = public_addresses(host)?;
-    let url = format!("https://{host}{path}");
+fn fetch_once(host: &str, resource: &Resource, deadline: Instant) -> Result<Fetched> {
+    let addresses = public_addresses(host, resource)?;
+    let url = format!("https://{host}{}", resource.path);
     for (i, ip) in addresses.iter().enumerate() {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             return disc("Publisher HTTPS deadline exceeded");
         }
+        let step = remaining.min(Duration::from_secs(3));
+        // A large body may take longer than 3 s in all, so then each operation gets 3 s and read_body enforces the
+        // deadline; a ureq overall timeout would replace the per-read one.
+        let builder = if resource.per_operation {
+            ureq::AgentBuilder::new()
+                .redirects(0)
+                .try_proxy_from_env(false)
+                .timeout_connect(step)
+                .timeout_read(step)
+                .timeout_write(step)
+        } else {
+            agent(step)
+        };
         // Pin the TCP address to the checked resolution; TLS and Host use the requested host name.
         let pinned = SocketAddr::new(*ip, 443);
-        let client = agent(remaining.min(Duration::from_secs(3)))
-            .resolver(move |_: &str| -> std::io::Result<Vec<SocketAddr>> { Ok(vec![pinned]) })
-            .build();
+        let client = builder.resolver(move |_: &str| -> std::io::Result<Vec<SocketAddr>> { Ok(vec![pinned]) }).build();
         let result = client.get(&url).set("Accept", "text/plain").set("Accept-Encoding", "identity").call();
         let response = match result {
             Ok(r) => r,
@@ -747,13 +779,13 @@ fn fetch_once(host: &str, path: &str, deadline: Instant) -> Result<Fetched> {
             {
                 continue;
             }
-            Err(ureq::Error::Transport(t)) => return Err(https_failure(&t)),
+            Err(ureq::Error::Transport(t)) => return Err(Error::Discovery(format!("{}: {t}", resource.unavailable))),
         };
         let status = response.status();
         if matches!(status, 301 | 302 | 307 | 308) {
             return Ok(Fetched::Redirect(status, response.header("location").unwrap_or("").to_string()));
         }
-        return read_body(response, "text/plain", MAX_HTTPS_BODY, deadline).map(Fetched::Body);
+        return read_body(response, "text/plain", resource.limit, deadline).map(Fetched::Body);
     }
     disc("Publisher HTTPS could not connect")
 }
@@ -795,9 +827,10 @@ fn remove_dot_segments(path: &str) -> String {
     output.concat()
 }
 
-/// The host to follow a publisher HTTPS redirect to, if [`redirect_allowed`] permits it.
-fn redirect_target(domain: &str, selector: &str, status: u16, location: &str) -> Option<String> {
-    if !matches!(status, 301 | 302 | 307 | 308) || owner(domain, selector).is_err() {
+/// The host to follow a redirect of `https://<domain><path>` to: the same absolute `path` on the alternate host
+/// (the rule of [`redirect_allowed`] for any path; `domain` must already be validated).
+fn redirect_ok(domain: &str, path: &str, status: u16, location: &str) -> Option<String> {
+    if !matches!(status, 301 | 302 | 307 | 308) {
         return None;
     }
     let alternate = alternate_host(domain)?;
@@ -816,7 +849,7 @@ fn redirect_target(domain: &str, selector: &str, status: u16, location: &str) ->
         _ => location,
     };
     let rest = rest.strip_prefix("//")?;
-    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let (authority, target) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
     if authority.contains('@') {
         return None;
     }
@@ -825,8 +858,13 @@ fn redirect_target(domain: &str, selector: &str, status: u16, location: &str) ->
         Some(_) => return None,
         None => authority,
     };
-    let expected = format!("/.well-known/sdpp/{selector}.txt");
-    (host.eq_ignore_ascii_case(&alternate) && remove_dot_segments(path) == expected).then_some(alternate)
+    (host.eq_ignore_ascii_case(&alternate) && remove_dot_segments(target) == path).then_some(alternate)
+}
+
+/// The host to follow a publisher HTTPS redirect to, if [`redirect_allowed`] permits it.
+fn redirect_target(domain: &str, selector: &str, status: u16, location: &str) -> Option<String> {
+    owner(domain, selector).ok()?;
+    redirect_ok(domain, &format!("/.well-known/sdpp/{selector}.txt"), status, location)
 }
 
 /// True when a publisher HTTPS key response with `status` and `Location` may be followed: status 301, 302, 307
@@ -837,25 +875,46 @@ pub fn redirect_allowed(domain: &str, selector: &str, status: u16, location: &st
     redirect_target(domain, selector, status, location).is_some()
 }
 
-/// GETs `https://<domain>/.well-known/sdpp/<selector>.txt` (HTTPS only, no credentials, query or referrer, at most
-/// 256 octets, HTTP 200 and `text/plain`), following at most one redirect allowed by [`redirect_allowed`], and
-/// returns the body. Connections are pinned to the checked public addresses of the host.
-pub fn fetch_https_key(domain: &str, selector: &str) -> Result<Vec<u8>> {
-    owner(domain, selector)?;
-    let deadline = Instant::now() + Duration::from_secs(6);
-    let path = format!("/.well-known/sdpp/{selector}.txt");
-    match fetch_once(domain, &path, deadline)? {
+/// GETs `https://<domain><path>` under the publisher HTTPS rules, following at most one redirect to the same path
+/// on the alternate host.
+fn fetch(domain: &str, resource: &Resource, budget: Duration) -> Result<Vec<u8>> {
+    let deadline = Instant::now() + budget;
+    match fetch_once(domain, resource, deadline)? {
         Fetched::Body(body) => Ok(body),
         Fetched::Redirect(status, location) => {
-            let Some(alternate) = redirect_target(domain, selector, status, &location) else {
+            let Some(alternate) = redirect_ok(domain, resource.path, status, &location) else {
                 return disc(format!("Publisher HTTPS redirect is not allowed (HTTP {status})"));
             };
-            match fetch_once(&alternate, &path, deadline)? {
+            match fetch_once(&alternate, resource, deadline)? {
                 Fetched::Body(body) => Ok(body),
                 Fetched::Redirect(..) => disc("Publisher HTTPS redirected more than once"),
             }
         }
     }
+}
+
+/// GETs `https://<domain>/.well-known/sdpp/<selector>.txt` (HTTPS only, no credentials, query or referrer, at most
+/// 256 octets, HTTP 200 and `text/plain`), following at most one redirect allowed by [`redirect_allowed`], and
+/// returns the body. Connections are pinned to the checked public addresses of the host.
+pub fn fetch_https_key(domain: &str, selector: &str) -> Result<Vec<u8>> {
+    owner(domain, selector)?;
+    let path = format!("/.well-known/sdpp/{selector}.txt");
+    let key = Resource {
+        path: &path,
+        limit: MAX_HTTPS_BODY,
+        what: "Publisher HTTPS key",
+        unavailable: "Publisher HTTPS key unavailable or invalid",
+        per_operation: false,
+    };
+    fetch(domain, &key, Duration::from_secs(6))
+}
+
+/// GETs the key history `https://<domain>/.well-known/sdpp/history/entries.txt` under the rules of
+/// [`fetch_https_key`] (the one redirect goes to the same path on the alternate host), with at most 16,777,216
+/// octets and 60 s in all, and returns the body. Any failure is a discovery error.
+pub fn fetch_history(domain: &str) -> Result<Vec<u8>> {
+    owner(domain, "a")?;
+    fetch(domain, &HISTORY, Duration::from_secs(60))
 }
 
 #[cfg(test)]
@@ -966,6 +1025,81 @@ mod tests {
         assert!(!ok("www.com", 301, "https://com/.well-known/sdpp/key1.txt"));
         assert!(!ok("www.example.org", 301, "https://www.www.example.org/.well-known/sdpp/key1.txt"));
         assert!(!ok("Example.org", 301, "https://www.example.org/.well-known/sdpp/key1.txt"));
+    }
+
+    #[test]
+    fn history_redirect_rules() {
+        let ok = |d: &str, status: u16, loc: &str| redirect_ok(d, HISTORY_PATH, status, loc);
+        let www = Some("www.example.org".to_string());
+        assert_eq!(ok("example.org", 301, "https://www.example.org/.well-known/sdpp/history/entries.txt"), www);
+        assert_eq!(ok("example.org", 308, "https://www.example.org:443/.well-known/sdpp/history/entries.txt"), www);
+        assert_eq!(ok("example.org", 302, "//WWW.example.org/.well-known/sdpp/x/../history/entries.txt"), www);
+        assert_eq!(
+            ok("www.example.org", 307, "HTTPS://example.org/.well-known/sdpp/history/entries.txt"),
+            Some("example.org".to_string())
+        );
+        for (status, location) in [
+            (303, "https://www.example.org/.well-known/sdpp/history/entries.txt"),
+            (301, "http://www.example.org/.well-known/sdpp/history/entries.txt"),
+            (301, "https://www.example.org:8443/.well-known/sdpp/history/entries.txt"),
+            (301, "https://u@www.example.org/.well-known/sdpp/history/entries.txt"),
+            (301, "https://www.example.org/.well-known/sdpp/history/entries.txt?x=1"),
+            (301, "https://www.example.org/.well-known/sdpp/history/entries.txt#f"),
+            (301, "https://www.example.org/.well-known/sdpp/history/entries.txt/"),
+            (301, "https://www.example.org/.well-known/sdpp/key1.txt"),
+            (301, "https://evil.example/.well-known/sdpp/history/entries.txt"),
+            (301, "https://example.org/.well-known/sdpp/history/entries.txt"),
+            (301, "/.well-known/sdpp/history/entries.txt"),
+            (301, "entries.txt"),
+            (301, ""),
+        ] {
+            assert_eq!(ok("example.org", status, location), None, "{status} {location}");
+        }
+        assert_eq!(ok("www.org", 301, "https://org/.well-known/sdpp/history/entries.txt"), None);
+        // The key rule still accepts only the key's own path.
+        assert!(!redirect_allowed("example.org", "key1", 301, "https://www.example.org/.well-known/sdpp/history/entries.txt"));
+    }
+
+    #[test]
+    fn history_fetch_rejects_names_before_any_request() {
+        for domain in ["", "org", "Example.org", "example.org.", "a..b", "example.123", "exa mple.org"] {
+            assert!(matches!(fetch_history(domain), Err(Error::Format(_))), "{domain}");
+        }
+        for domain in ["printer.local", "box.internal", "home.arpa", "x.home.arpa", "app.localhost"] {
+            let error = fetch_history(domain).unwrap_err();
+            assert!(error.is_discovery(), "{domain}");
+            assert_eq!(error.message(), "Key history requires a public DNS hostname");
+        }
+        assert_eq!(
+            fetch_https_key("printer.local", "key1").unwrap_err().message(),
+            "Publisher HTTPS key requires a public DNS hostname"
+        );
+    }
+
+    #[test]
+    fn history_body_rules() {
+        let read = |status: &str, headers: &str, body: &str| {
+            let response: ureq::Response = format!("HTTP/1.1 {status}\r\n{headers}\r\n{body}").parse().unwrap();
+            read_body(response, "text/plain", HISTORY.limit, Instant::now() + Duration::from_secs(60))
+        };
+        let plain = "Content-Type: text/plain\r\n";
+        let full = "x".repeat(16_777_216);
+        assert_eq!(read("200 OK", plain, &full).unwrap().len(), 16_777_216);
+        assert_eq!(read("200 OK", "Content-Type: Text/Plain; charset=utf-8\r\n", "a\n").unwrap(), b"a\n");
+        let over = read("200 OK", plain, &format!("{full}x")).unwrap_err();
+        assert!(over.is_discovery());
+        assert_eq!(over.message(), "Response exceeds size or time limit");
+        for (status, headers) in [
+            ("404 Not Found", plain),
+            ("301 Moved Permanently", plain),
+            ("200 OK", "Content-Type: text/html\r\n"),
+            ("200 OK", ""),
+            ("200 OK", "Content-Type: text/plain\r\nContent-Encoding: gzip\r\n"),
+        ] {
+            let error = read(status, headers, "a\n").unwrap_err();
+            assert!(error.is_discovery(), "{status} {headers:?}");
+            assert!(error.message().starts_with("Unexpected response (HTTP "), "{status} {headers:?}");
+        }
     }
 
     #[test]

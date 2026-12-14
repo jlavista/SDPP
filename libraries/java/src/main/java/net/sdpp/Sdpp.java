@@ -34,8 +34,8 @@ import java.util.function.Function;
  * The SDPP (Simple Domain Provenance Protocol) library API, version 0.2.0 (post-quantum: pure ML-DSA, SHA-512).
  *
  * <p>Every method mirrors the function of the same name in {@code libraries/API.md}. Signing never touches the
- * network; {@link #verify}, {@link #lookupKey}, {@link #fetchHttpsKey} and {@link #fetchTimestamp} do. Requires
- * Java 25+ (JDK ML-DSA, JEP 497).
+ * network; {@link #verify}, {@link #lookupKey}, {@link #fetchHttpsKey}, {@link #fetchTimestamp} and
+ * {@link #fetchHistory} do. Requires Java 25+ (JDK ML-DSA, JEP 497).
  */
 public final class Sdpp {
     /** Library version. */
@@ -169,6 +169,16 @@ public final class Sdpp {
         return Core.keyRecordLine(publicKey);
     }
 
+    /**
+     * {@code v=SDPP1; a=<algorithm>; ph=<keyFingerprint>}, then {@code ; na=<notAfter>} when {@code notAfter} is not
+     * null: the key's retirement cutoff in Unix seconds, from 0 to 253402300799 ({@link IllegalArgumentException}
+     * otherwise). A record signed by a key whose record has {@code na} verifies only with a trusted RFC 3161 timestamp
+     * whose upper bound (genTime plus accuracy) is at or before the cutoff.
+     */
+    public static String dnsTxtRecord(byte[] publicKey, Long notAfter) {
+        return Core.keyRecordLine(publicKey, notAfter);
+    }
+
     /** {@code v=SDPP1; a=mldsa87; ph=} (revocation of a selector). */
     public static String revocationTxtRecord() {
         return revocationTxtRecord(DEFAULT_ALGORITHM);
@@ -188,6 +198,11 @@ public final class Sdpp {
     /** The body to serve at {@link #httpsKeyUrl}: {@link #dnsTxtRecord} + LF, byte-identical to the DNS line. */
     public static String httpsKeyFile(byte[] publicKey) {
         return dnsTxtRecord(publicKey) + "\n";
+    }
+
+    /** {@link #dnsTxtRecord(byte[], Long)} + LF: the HTTPS key file of a key record with an optional {@code na}. */
+    public static String httpsKeyFile(byte[] publicKey, Long notAfter) {
+        return dnsTxtRecord(publicKey, notAfter) + "\n";
     }
 
     /** {@code https://<domain>/.well-known/sdpp/<selector>.pub}. */
@@ -212,15 +227,15 @@ public final class Sdpp {
     /**
      * A detached sidecar (record + LF) over SHA-512 of {@code content}, binding {@code detached}. Option
      * {@code existingSidecar} keeps its lines and appends the new record (co-signature); an error if the result would
-     * exceed 16 records or 1,048,576 octets. Uses options {@code source}, {@code time}, {@code deterministic} and
-     * {@code existingSidecar}.
+     * exceed 16 records or 1,048,576 octets. Uses options {@code source}, {@code time}, {@code deterministic},
+     * {@code existingSidecar} and {@code historyPointer}.
      */
     public static byte[] signDetached(byte[] content, String domain, String selector, SigningKey key,
                                       SignOptions options) {
         byte[] existing = options.existingSidecar();
         List<byte[]> lines = existing != null ? Core.splitSidecar(existing) : List.of();
         byte[] record = Core.sign(Core.sha512(content), key, domain, selector, options.timeOrNow(), options.source(),
-                options.deterministic());
+                options.deterministic(), options.historyPointer());
         Bytes.Builder out = new Bytes.Builder();
         for (byte[] line : lines) {
             out.add(line).add('\n');
@@ -237,12 +252,12 @@ public final class Sdpp {
 
     /**
      * The file with the record embedded (appended to any existing embedded payload); the input is never modified.
-     * Uses options {@code source}, {@code time}, {@code deterministic} and {@code filename}.
+     * Uses options {@code source}, {@code time}, {@code deterministic}, {@code filename} and {@code historyPointer}.
      */
     public static byte[] signEmbedded(byte[] data, String domain, String selector, SigningKey key,
                                       SignOptions options) {
         return Embed.signEmbedded(data, key, domain, selector, options.timeOrNow(), options.source(),
-                options.filename(), options.deterministic());
+                options.filename(), options.deterministic(), options.historyPointer());
     }
 
     /** Embeds when possible, otherwise produces a detached sidecar (default options). */
@@ -260,14 +275,14 @@ public final class Sdpp {
         if (options.embed()) {
             try {
                 byte[] signed = Embed.signEmbedded(data, key, domain, selector, when, options.source(),
-                        options.filename(), options.deterministic());
+                        options.filename(), options.deterministic(), options.historyPointer());
                 return new SignResult("embedded", detectFormat(data, options.filename()), signed, null);
             } catch (SdppContainerException | SdppProfileException e) {
                 // fall back to a detached sidecar
             }
         }
         byte[] sidecar = signDetached(data, domain, selector, key, SignOptions.builder().source(options.source())
-                .time(when).deterministic(options.deterministic()).build());
+                .time(when).deterministic(options.deterministic()).historyPointer(options.historyPointer()).build());
         return new SignResult("detached", null, data.clone(), sidecar);
     }
 
@@ -296,13 +311,13 @@ public final class Sdpp {
      * would invalidate by changing the file, or a payload that does not fit) the record goes to the sidecar unless it
      * already holds one from this signer. With {@code embed}, each sidecar written for a supported file comes with a
      * warning saying why (option {@code warn}; default standard error), so a second run is silent. Uses options
-     * {@code embed}, {@code time}, {@code deterministic} and {@code warn}.
+     * {@code embed}, {@code time}, {@code deterministic}, {@code warn} and {@code historyPointer}.
      */
     public static List<Path> signFolder(Path folder, String domain, String selector, SigningKey key,
                                         SignOptions options) {
         try {
             return FolderSigner.sign(folder, key, domain, selector, options.embed(), options.timeOrNow(),
-                    options.deterministic(), options.warn());
+                    options.deterministic(), options.warn(), options.historyPointer());
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
@@ -778,6 +793,196 @@ public final class Sdpp {
         return Timestamps.loadRoots(ascii(pem));
     }
 
+    // ---- 6. Key history (optional; informational) ----
+
+    /** {@code https://<domain>/.well-known/sdpp/history/entries.txt} (the domain validates like {@link #dnsName}). */
+    public static String historyUrl(String domain) {
+        return KeyHistory.url(domain);
+    }
+
+    /**
+     * {@code https://<domain>/.well-known/sdpp/history/submitter.pub}: the transparency log submitter's public key,
+     * one OpenSSH {@code ssh-ed25519} line, optionally preceded by {@code sigsum-policy="<name>"}.
+     */
+    public static String historySubmitterUrl(String domain) {
+        return KeyHistory.submitterUrl(domain);
+    }
+
+    /**
+     * {@code https://<domain>/.well-known/sdpp/history/<index>.proof}, the log proof of entry {@code index};
+     * {@link IllegalArgumentException} unless the index is from 0 to 2047.
+     */
+    public static String historyProofUrl(String domain, int index) {
+        return KeyHistory.proofUrl(domain, index);
+    }
+
+    /**
+     * GETs {@link #historyUrl} under the rules of {@link #fetchHttpsKey} (HTTPS only; no credentials, query or
+     * referrer; HTTP 200 and {@code text/plain}; at most one redirect, to the same path on the alternate host that
+     * {@link #redirectAllowed} accepts), at most 16,777,216 octets, and returns the body. A failure is a
+     * {@link SdppDiscoveryException}. It contacts the publisher even on the DNSSEC path, so file verifiers call it
+     * only after the user opts in.
+     */
+    public static byte[] fetchHistory(String domain) {
+        return Doh.fetchHistory(domain);
+    }
+
+    /**
+     * The entries of {@code entries.txt}: empty input has no entries; otherwise at most 16,777,216 octets ending in
+     * LF, at most 2,048 lines, each non-empty printable ASCII of at most 131,072 octets (so CRLF is refused). An error
+     * is a {@link SdppHistoryException} {@code malformed} with null index.
+     */
+    public static List<String> splitHistory(byte[] data) {
+        return KeyHistory.split(data);
+    }
+
+    /** {@link #splitHistory(byte[])} of text, which must be ASCII. */
+    public static List<String> splitHistory(String text) {
+        return KeyHistory.split(text);
+    }
+
+    /**
+     * One entry on its own: grammar, the entry rules and the proof of possession {@code pb}. Every failure is a
+     * {@link SdppHistoryException} {@code malformed}.
+     */
+    public static HistoryEntry parseHistoryEntry(String line) {
+        return KeyHistory.parseEntry(line);
+    }
+
+    /**
+     * Checks a domain's whole history in order (the chain rules of API.md section 6). The first failure is the
+     * history's only error; nothing after it is accepted. An invalid {@code domain} is a {@link SdppFormatException},
+     * not a finding.
+     */
+    public static HistoryReport verifyHistory(List<String> lines, String domain) {
+        return KeyHistory.verify(lines, domain);
+    }
+
+    /**
+     * {@link #splitHistory(byte[])} then {@link #verifyHistory}; a framing error becomes a report with no entries and
+     * one {@code malformed} error with null index.
+     */
+    public static HistoryReport readHistory(byte[] data, String domain) {
+        return KeyHistory.read(data, domain);
+    }
+
+    /**
+     * The one line shown beside, never instead of, the result of a record signed by {@code selector} with
+     * {@code publicKey}, for example {@code Key history: key2 added 2026-03-01, endorsed by key1; 3 entries}.
+     */
+    public static String historyKeySummary(HistoryReport report, String selector, byte[] publicKey) {
+        return KeyHistory.keySummary(report, selector, publicKey);
+    }
+
+    /**
+     * For monitors: warnings ({@code selector} set, null index, sorted by selector) from comparing a valid history
+     * with live key records; {@code dns} maps each selector to its key record TXT string, or null when there is none.
+     * Empty for an invalid history.
+     */
+    public static List<HistoryFinding> compareHistoryDns(HistoryReport report, Map<String, String> dns) {
+        return KeyHistory.compareDns(report, dns);
+    }
+
+    /**
+     * Groups of different entries for the same domain with the same {@code prev} (rival first entries have none), in
+     * order of first occurrence, each sorted in ASCII order without duplicates. Each line must parse
+     * ({@link SdppHistoryException} {@code malformed} otherwise). An honest publisher never produces one.
+     */
+    public static List<List<String>> findHistoryForks(List<String> lines) {
+        return KeyHistory.findForks(lines);
+    }
+
+    /**
+     * Null when {@code current} keeps every entry of a previously seen copy {@code pinned} (it may append); otherwise
+     * the first index that was rewritten or removed.
+     */
+    public static Integer historyDivergence(List<String> pinned, List<String> current) {
+        return KeyHistory.divergence(pinned, current);
+    }
+
+    /**
+     * SHA-256 of an entry line without its LF: the 32 octets logged in Sigsum. {@link IllegalArgumentException} for an
+     * empty line, a line over 131,072 octets or a character outside printable ASCII; the entry is not otherwise parsed.
+     */
+    public static byte[] historyLogMessage(String line) {
+        return KeyHistory.logMessage(line);
+    }
+
+    /**
+     * {@code KI(role) = "SDPP1-KH" || 0x00 || role || 0x00 || U}, the message of {@code pb} (role {@code pop}) or
+     * {@code ob} (role {@code endorse}), for external signers such as an offline root key; another role is an
+     * {@link IllegalArgumentException}.
+     */
+    public static byte[] historySigningInput(String role, String unsigned) {
+        return KeyHistory.signingInput(role, unsigned);
+    }
+
+    /**
+     * The {@code kh} value for records signed now ({@link SignOptions.Builder#historyPointer}): canonical Base64
+     * SHA-512 of the last line. {@link IllegalArgumentException} for an empty history.
+     */
+    public static String historyPointer(List<String> lines) {
+        return KeyHistory.pointer(lines);
+    }
+
+    /**
+     * Where the record's {@code kh} places its signing in a valid history of the record's domain: a
+     * {@code pointer-found} note at the matching entry, then {@code pointer-before-added} or
+     * {@code pointer-after-revoked} warnings; otherwise one {@code pointer-ambiguous}, {@code pointer-malformed} or
+     * {@code pointer-not-found} warning. Empty when the record has no {@code kh}, the history is invalid or the
+     * domains differ.
+     */
+    public static List<HistoryFinding> checkHistoryPointer(HistoryReport report, Record record) {
+        return KeyHistory.checkPointer(report, record);
+    }
+
+    /** {@link #historyAdd(List, String, String, SigningKey, HistoryOptions)} with default options. */
+    public static String historyAdd(List<String> lines, String domain, String selector, SigningKey key) {
+        return historyAdd(lines, domain, selector, key, HistoryOptions.defaults());
+    }
+
+    /**
+     * The {@code add} entry (without LF) that appends {@code key} under {@code selector} to the valid history
+     * {@code lines} (empty to start one), with {@code prev} = {@link #historyPointer} when {@code lines} is not empty,
+     * a hedged proof of possession {@code pb} and, with an endorser, its endorsement {@code ob}. Uses options
+     * {@code time}, {@code endorser}, {@code root} and {@code notAfter}. Raises {@link SdppHistoryException} rather
+     * than return an entry that breaks a rule (an invalid {@code lines} raises that history's error code and index).
+     */
+    public static String historyAdd(List<String> lines, String domain, String selector, SigningKey key,
+                                    HistoryOptions options) {
+        return KeyHistory.add(lines, domain, selector, key, options);
+    }
+
+    /** {@link #historyRetire(List, String, String, long, HistoryOptions)} with default options. */
+    public static String historyRetire(List<String> lines, String domain, String selector, long notAfter) {
+        return historyRetire(lines, domain, selector, notAfter, HistoryOptions.defaults());
+    }
+
+    /**
+     * The {@code retire} entry that sets the retirement cutoff {@code notAfter} (the key record's {@code na}) of an
+     * active key; {@code a} and {@code ph} come from the history. Uses options {@code time} and {@code endorser}; a
+     * key may endorse its own retirement. Unendorsed, the entry is exactly {@code U}. A selector that is not active
+     * raises {@link SdppHistoryException} {@code not-active} with index {@code lines.size()}.
+     */
+    public static String historyRetire(List<String> lines, String domain, String selector, long notAfter,
+                                       HistoryOptions options) {
+        return KeyHistory.retire(lines, domain, selector, notAfter, options);
+    }
+
+    /** {@link #historyRevoke(List, String, String, HistoryOptions)} with default options. */
+    public static String historyRevoke(List<String> lines, String domain, String selector) {
+        return historyRevoke(lines, domain, selector, HistoryOptions.defaults());
+    }
+
+    /**
+     * The {@code revoke} entry for an active key. Uses options {@code time} and {@code endorser}; a key may endorse
+     * its own revocation. Revoke its DNS key record first. A selector that is not active raises
+     * {@link SdppHistoryException} {@code not-active} with index {@code lines.size()}.
+     */
+    public static String historyRevoke(List<String> lines, String domain, String selector, HistoryOptions options) {
+        return KeyHistory.revoke(lines, domain, selector, options);
+    }
+
     private static List<X509Certificate> roots(String pemOrPublic) {
         if (pemOrPublic == null) {
             throw new IllegalArgumentException("No TSA trust anchor supplied");
@@ -819,11 +1024,13 @@ public final class Sdpp {
         }
 
         static List<Path> sign(Path folder, SigningKey key, String domain, String selector, boolean embed, long now,
-                               boolean deterministic, Consumer<String> warn) throws IOException {
+                               boolean deterministic, Consumer<String> warn, String historyPointer)
+                throws IOException {
             if (!Files.isDirectory(folder)) {
                 throw new IllegalArgumentException(folder + " is not a folder");
             }
             Core.owner(domain, selector);
+            Core.checkHistoryPointer(historyPointer);
             if (key == null) {
                 throw new IllegalArgumentException("Expected an ML-DSA private key");
             }
@@ -872,7 +1079,7 @@ public final class Sdpp {
                 }
                 if (embed && found != null) {
                     byte[] line = Core.signLine(digest, key, domain, selector, now, null, found.binding(),
-                            deterministic);
+                            deterministic, historyPointer);
                     byte[] signed = null;
                     try {
                         signed = Embed.rewrite(data, name, found, lines(embedded, line));
@@ -898,7 +1105,7 @@ public final class Sdpp {
                     sink.accept(path + ": " + fallback + "; signing in " + sidecar.getFileName() + " instead");
                 }
                 byte[] out = lines(detached, Core.signLine(whole, key, domain, selector, now, null, "detached",
-                        deterministic));
+                        deterministic, historyPointer));
                 try {
                     Core.splitSidecar(out);
                 } catch (SdppFormatException e) {

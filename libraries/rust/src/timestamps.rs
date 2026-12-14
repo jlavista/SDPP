@@ -1,9 +1,12 @@
 //! Offline RFC 3161 operations (a port of `python/sdpp/timestamps.py` and `web/timestamps.ts`).
 //! Only caller-supplied TSA roots confer trust.
 
+use std::sync::OnceLock;
+
 use crate::core::MAX_LINE;
 use crate::der::{self, Tlv};
 use crate::error::{Error, Result};
+use regex::Regex;
 use sha2::{Digest, Sha256, Sha384, Sha512};
 
 const TST_INFO: &str = "1.2.840.113549.1.9.16.1.4";
@@ -523,6 +526,9 @@ pub(crate) fn imprint(raw: &[u8]) -> Result<Vec<u8>> {
 struct Info<'a> {
     imprint: &'a [u8],
     gen_time: (i64, u32),
+    /// The `genTime` content octets, for the full-precision upper bound.
+    gen_raw: &'a [u8],
+    accuracy: Option<Tlv<'a>>,
     policy: &'a [u8],
     nonce: Option<&'a [u8]>,
     tsa: Option<Tlv<'a>>,
@@ -595,7 +601,9 @@ fn parse_info(econtent: &[u8]) -> Result<Info<'_>> {
     let hash_alg = alg_oid(&mi[0])?;
     let imprint = mi[1].expect(der::OCTET_STRING)?.value;
     der::integer_bytes(f[3].expect(der::INTEGER)?.value)?;
-    let gen_time = der::time(&f[4].expect(der::GENERALIZED_TIME)?)?;
+    let gen = f[4].expect(der::GENERALIZED_TIME)?;
+    let gen_time = der::time(&gen)?;
+    let mut accuracy = None;
     let mut nonce = None;
     let mut tsa = None;
     let mut critical = false;
@@ -614,6 +622,7 @@ fn parse_info(econtent: &[u8]) -> Result<Info<'_>> {
         }
         stage = order;
         match order {
+            1 => accuracy = Some(*t),
             2 => {
                 t.boolean()?;
             }
@@ -636,7 +645,55 @@ fn parse_info(econtent: &[u8]) -> Result<Info<'_>> {
     if critical {
         return ev("Unsupported critical TSTInfo extension");
     }
-    Ok(Info { imprint, gen_time, policy: f[1].raw, nonce, tsa })
+    Ok(Info { imprint, gen_time, gen_raw: gen.value, accuracy, policy: f[1].raw, nonce, tsa })
+}
+
+/// The largest upper bound, 9999-12-31T23:59:59.999999Z, in Unix microseconds.
+const LATEST_MICROS: i128 = 253_402_300_799_999_999;
+
+/// `T_high` = `genTime` + accuracy in Unix microseconds at full precision (fractions finer than a microsecond round
+/// up), or `None` when the token omits accuracy (`timestamps._upper_bound`).
+pub(crate) fn upper_bound(raw: &[u8]) -> Result<Option<i128>> {
+    info_upper_bound(&parse_token(raw)?.info)
+}
+
+fn info_upper_bound(info: &Info) -> Result<Option<i128>> {
+    static GEN_TIME_FORM: OnceLock<Regex> = OnceLock::new();
+    let Some(accuracy) = info.accuracy else { return Ok(None) };
+    // seconds INTEGER, millis [0] INTEGER (1..999), micros [1] INTEGER (1..999), each optional, in this order.
+    let mut parts = [0i128; 3];
+    let mut next = 0;
+    for t in accuracy.children()? {
+        let index = match t.tag {
+            der::INTEGER => 0,
+            0x80 => 1,
+            0x81 => 2,
+            _ => return ev("Invalid TSTInfo accuracy"),
+        };
+        if index < next {
+            return ev("Invalid TSTInfo accuracy");
+        }
+        next = index + 1;
+        let value = i128::from(Tlv { tag: der::INTEGER, ..t }.uint()?);
+        if index > 0 && !(1..=999).contains(&value) {
+            return ev("Invalid TSTInfo accuracy");
+        }
+        parts[index] = value;
+    }
+    let form = GEN_TIME_FORM.get_or_init(|| Regex::new(r"\A[0-9]{14}(?:\.([0-9]*[1-9]))?Z\z").expect("valid regex"));
+    let text = std::str::from_utf8(info.gen_raw).unwrap_or("");
+    let Some(caps) = form.captures(text) else {
+        return ev("genTime is not in the RFC 3161 form YYYYMMDDhhmmss[.f]Z");
+    };
+    let fraction = caps.get(1).map_or("", |m| m.as_str());
+    let (head, rest) = fraction.split_at(fraction.len().min(6));
+    let micros: i128 = format!("{head:0<6}").parse().map_err(|_| Error::Evidence("Unusable genTime".into()))?;
+    let exact = i128::from(info.gen_time.0) * 1_000_000 + micros + i128::from(rest.bytes().any(|c| c != b'0'));
+    let upper = exact + parts[0] * 1_000_000 + parts[1] * 1_000 + parts[2];
+    if upper > LATEST_MICROS {
+        return ev("Unusable genTime or accuracy: out of range");
+    }
+    Ok(Some(upper))
 }
 
 struct Attr<'a> {
@@ -1538,13 +1595,46 @@ mod tests {
     }
 
     #[test]
+    fn upper_bound_adds_accuracy_at_full_precision() {
+        let tst_info = |gen: &str, accuracy: Option<Vec<u8>>| {
+            let mi = der::seq(&[&alg_id_null(SHA512_OID), &der::tlv(der::OCTET_STRING, &[0; 64])]);
+            let mut parts =
+                vec![der::uint(&[1]), der::encode_oid("1.2.3.4.5"), mi, der::uint(&[42]), der::tlv(der::GENERALIZED_TIME, gen.as_bytes())];
+            parts.extend(accuracy);
+            der::seq(&parts.iter().map(Vec::as_slice).collect::<Vec<_>>())
+        };
+        let bound = |gen: &str, accuracy: Option<Vec<u8>>| info_upper_bound(&parse_info(&tst_info(gen, accuracy)).unwrap());
+        let base = 1_795_284_060i128 * 1_000_000;
+        assert_eq!(bound("20261121180100Z", None).unwrap(), None);
+        assert_eq!(bound("20261121180100Z", Some(der::seq(&[]))).unwrap(), Some(base));
+        assert_eq!(bound("20261121180100Z", Some(der::seq(&[&der::uint(&[1])]))).unwrap(), Some(base + 1_000_000));
+        let all = der::seq(&[&der::uint(&[2]), &der::tlv(0x80, &[0x01, 0xF4]), &der::tlv(0x81, &[7])]);
+        assert_eq!(bound("20261121180100.25Z", Some(all)).unwrap(), Some(base + 250_000 + 2_500_000 + 7));
+        assert_eq!(bound("20261121180100.0000001Z", Some(der::seq(&[]))).unwrap(), Some(base + 1));
+        assert_eq!(bound("20261121180100.1234561Z", Some(der::seq(&[]))).unwrap(), Some(base + 123_457));
+        let one_second = der::seq(&[&der::uint(&[1])]);
+        assert_eq!(bound("99991231235958Z", Some(one_second.clone())).unwrap(), Some(253_402_300_799_000_000));
+        assert!(bound("99991231235959Z", Some(one_second)).is_err());
+        for bad in [
+            der::seq(&[&der::tlv(0x80, &[0])]),
+            der::seq(&[&der::tlv(0x80, &[0x03, 0xE8])]),
+            der::seq(&[&der::tlv(0x81, &[1]), &der::tlv(0x80, &[1])]),
+            der::seq(&[&der::uint(&[1]), &der::uint(&[1])]),
+            der::seq(&[&der::tlv(der::INTEGER, &[0xFF])]),
+            der::seq(&[&der::tlv(0x82, &[1])]),
+        ] {
+            assert!(bound("20261121180100Z", Some(bad.clone())).is_err(), "{bad:02x?}");
+        }
+    }
+
+    #[test]
     fn subsecond_gentime_renewal_monotonicity_and_warning_text() {
         use base64::{Engine, engine::general_purpose::STANDARD};
 
         let (root, certs, tsa_key) = build_three_tier_chain(&[], &[], None, None);
         let sk = crate::PrivateKey::from_seed("mldsa65", &[5u8; 32]).unwrap();
         let pub_bytes = crate::public_key(&sk);
-        let txt = crate::dns_txt_record(&pub_bytes).unwrap();
+        let txt = crate::dns_txt_record(&pub_bytes, None).unwrap();
         let content = b"sub-second timestamp renewal test\n";
 
         let base_sidecar = crate::sign_detached(

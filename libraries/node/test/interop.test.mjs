@@ -16,7 +16,7 @@ const SKIP = PYTHON_SKIP || (SAMPLES.size === 16 ? false : 'fixtures/sdpp-embedd
 const GEN_TIME = 1795284060;
 const LEAF_NOT_AFTER = Date.UTC(2026, 11, 15) / 1000;
 
-describe('conformance 6: Python interoperability', { skip: SKIP }, () => {
+describe('conformance 7: Python interoperability', { skip: SKIP }, () => {
   let dir;
   before(() => { dir = mkdtempSync(join(HERE, '..', '.test-interop-')); });
   after(() => rmSync(dir, { recursive: true, force: true }));
@@ -152,7 +152,7 @@ describe('conformance 6: Python interoperability', { skip: SKIP }, () => {
     const evidence = nodeNotes.records[0].timeEvidence;
     assert.deepEqual({ ...evidence, authority: typeof evidence.authority, renewedAuthority: typeof evidence.renewedAuthority }, {
       status: 'trusted', tokens: 2, trustedTime: GEN_TIME, authority: 'string', renewedTime: GEN_TIME + 3600,
-      renewedAuthority: 'string', renewBefore: LEAF_NOT_AFTER, warnings: [],
+      renewedAuthority: 'string', renewBefore: LEAF_NOT_AFTER, accuracyMs: null, imprint: 'bare', warnings: [],
     });
     assert.match(evidence.authority, /SDPP TEST ONLY A/);
     assert.match(evidence.renewedAuthority, /SDPP TEST ONLY B/);

@@ -72,6 +72,8 @@
               </select>
             </div>
             <label class="check-row"><input type="checkbox" id="verify-tsa" checked><span>Check trusted timestamps against the built-in public timestamp authorities</span></label>
+            <label class="check-row"><input type="checkbox" id="verify-history" aria-describedby="verify-history-hint"><span>Also check the publisher's key history</span></label>
+            <p class="hint indent" id="verify-history-hint">This contacts the publisher's website to fetch its key history (<code>entries.txt</code>). The key history is informational: it never changes the result.</p>
           </div>
         </details>
         <button class="primary cta" type="submit" id="verify-btn">Verify</button>
@@ -158,6 +160,17 @@
               <label for="sign-tsa">Timestamp authority URL <span>(optional)</span></label>
               <input id="sign-tsa" type="text" placeholder="Default: DigiCert, then Sectigo" autocomplete="off" spellcheck="false" aria-describedby="sign-tsa-hint">
               <p class="hint" id="sign-tsa-hint">Asks only this authority, with no fallback. Its timestamp is added only if it validates against the built-in public timestamp roots.</p>
+            </div>
+            <div class="subpick" id="sign-history-row">
+              <div class="subpick-text">
+                <span class="field-title">Key history file <span class="muted">(optional entries.txt)</span></span>
+                <span class="subpick-value" id="sign-history-name">New signatures point to the newest entry of your domain's key history.</span>
+              </div>
+              <div class="subpick-actions">
+                <button type="button" class="small" id="sign-history-btn" aria-describedby="sign-history-name">Add entries.txt…</button>
+                <button type="button" class="small" id="sign-history-clear" hidden>Remove</button>
+                <input type="file" class="sr" id="sign-history-input" accept=".txt" tabindex="-1" aria-label="Key history file (entries.txt)">
+              </div>
             </div>
           </div>
         </details>
@@ -377,7 +390,7 @@
 
   <footer class="foot wrap">
     <p><span>SDPP Desktop <span id="app-version">{{VERSION}}</span></span> · <a href="https://sdpp.net" target="_blank" rel="noopener noreferrer">sdpp.net</a></p>
-    <p>Everything runs on this computer; your files never leave it. Only lookups (DNS, and the publisher's key files) and timestamp requests, which carry a hash of the signature, go out.</p>
+    <p>Everything runs on this computer; your files never leave it. Only lookups (DNS, and the publisher's key files and key history) and timestamp requests, which carry a hash of the signature, go out.</p>
   </footer>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script type="module" src="/assets/app.js?t={{TOKEN}}"></script>

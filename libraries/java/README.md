@@ -107,7 +107,7 @@ sidecar = Sdpp.timestampAttach(sidecar, request, response, roots, renew);
 ## API reference
 
 Every method is a static method on `net.sdpp.Sdpp`. Byte data is `byte[]` and times are Unix seconds. Optional
-arguments are overloads or an options builder (`SignOptions`, `VerifyOptions`, `TimestampOptions`).
+arguments are overloads or an options builder (`SignOptions`, `VerifyOptions`, `TimestampOptions`, `HistoryOptions`).
 
 ### Constants
 
@@ -146,10 +146,10 @@ seed)`, `algorithm()`, `seed()` and `publicKey()`, and `toString()` never shows 
 | `byte[] publicKey(SigningKey key)` | Returns the raw ML-DSA public key. |
 | `String keyFingerprint(byte[] publicKey)` | Returns `Base64(SHA-512(publicKey))`, the `ph` value. |
 | `String dnsName(String domain, String selector)` | Returns `<selector>._sdpp.<domain>` after validating both. |
-| `String dnsTxtRecord(byte[] publicKey)` | Returns `v=SDPP1; a=<algorithm>; ph=<fingerprint>`. |
+| `String dnsTxtRecord(byte[] publicKey[, Long notAfter])` | Returns `v=SDPP1; a=<algorithm>; ph=<fingerprint>`, then `; na=<notAfter>` when `notAfter` is not null: the key's retirement cutoff in Unix seconds, from 0 to 253402300799 (see "Verifying"). |
 | `String revocationTxtRecord([String algorithm])` | Returns `v=SDPP1; a=<algorithm>; ph=`, which revokes the selector. |
 | `String httpsKeyUrl(String domain, String selector)` | Returns `https://<domain>/.well-known/sdpp/<selector>.txt`. |
-| `String httpsKeyFile(byte[] publicKey)` | Returns the DNS line + LF, the body to serve at `httpsKeyUrl`. |
+| `String httpsKeyFile(byte[] publicKey[, Long notAfter])` | Returns `dnsTxtRecord(publicKey, notAfter)` + LF, the body to serve at `httpsKeyUrl`. |
 | `String publicKeyUrl(String domain, String selector)` | Returns `https://<domain>/.well-known/sdpp/<selector>.pub`. |
 | `String publicKeyFile(byte[] publicKey)` | Returns `Base64(publicKey)` + LF, an optional discovery file. Verifiers never use it. |
 
@@ -165,8 +165,13 @@ seed)`, `algorithm()`, `seed()` and `publicKey()`, and `toString()` never shows 
 `SignOptions.builder()` has `.source(String)` (an absolute HTTP(S) URI of at most 2,048 octets, stored as `u=`),
 `.time(long)`, `.deterministic(boolean)` (FIPS 204 deterministic signing, for test vectors), `.filename(String)` (routes
 text formats such as `.html` and `.json`), `.existingSidecar(byte[])`, `.embed(boolean)`, `.warn(Consumer<String>)`
-(receives `signFolder`'s warnings; by default they are printed to standard error as `warning: <message>`) and
-`.build()`. `SignOptions.defaults()` returns the defaults.
+(receives `signFolder`'s warnings; by default they are printed to standard error as `warning: <message>`),
+`.historyPointer(String)` and `.build()`. `SignOptions.defaults()` returns the defaults.
+
+`historyPointer` is the signer's key history pointer (`historyPointer(lines)`, see "Key history"). Every signing method
+appends it to each new record as the unsigned evidence field `; kh=<value>` after `b=`. Like all evidence it is not
+signed and never changes a verification result. A value that is not canonical padded Base64 of 64 octets throws
+`IllegalArgumentException` before anything is signed or written.
 
 ### Inspecting
 
@@ -175,7 +180,7 @@ text formats such as `.html` and `.json`), `.existingSidecar(byte[])`, `.embed(b
 | `String detectFormat(byte[] data[, String filename])` | Returns the binding identifier, or null. |
 | `Extracted extractEmbedded(byte[] data[, String filename])` | Returns `Extracted(format, content, payload)`, where `payload` is null for an unsigned file. Returns null for an unsupported container and throws for a malformed block. |
 | `byte[] stripEmbedded(byte[] data[, String filename])` | Returns the signed content `C`. Throws when the file has no embedded signature. |
-| `Record parseRecord(String line)`, `parseRecord(byte[] line)` | Parses one record under the strict grammar and limits. Throws `SdppUnsupportedException` for a future version or an unimplemented algorithm, and `SdppFormatException` for anything else that is malformed. |
+| `Record parseRecord(String line)`, `parseRecord(byte[] line)` | Parses one record under the strict grammar and limits. The tail after `b=` holds up to 8 unsigned evidence fields `; name=value` (at most 4 `tst` and 1 `dns`); other names, such as `kh`, are kept in `Record.evidence()` and otherwise ignored. Throws `SdppUnsupportedException` for a future version or an unimplemented algorithm, and `SdppFormatException` for anything else that is malformed. |
 | `List<String> parseSidecar(byte[] data)` | Splits a sidecar into record lines under strict framing: 1–16 printable-ASCII LF-terminated lines, at most 1 MiB. |
 
 ### Verifying
@@ -195,6 +200,17 @@ text formats such as `.html` and `.json`), `.existingSidecar(byte[])`, `.embed(b
 a reason containing `policy`), `.lookupTxt(Function<String,Answer>)`, `.fetchHttpsKey(BiFunction<String,String,byte[]>)`
 and `.build()`. The last two replace the network, for tests or custom transports.
 
+A key record with a retirement cutoff `na` authorizes a record only when a direct RFC 3161 token over its signature
+passes with the configured `tsaRoots` and the token's upper bound (genTime plus accuracy) is at or before `na`. This
+applies on both paths: DNSSEC, and DNS + HTTPS once the HTTPS line matches. Otherwise the result is `Unable to verify`
+with the reason `Key record retired at <YYYY-MM-DDTHH:MM:SSZ> (na=<na>); <why>`. `<why>` is one of:
+
+- `trusted timestamp exceeds retirement cutoff`;
+- `verification requires a trusted RFC 3161 timestamp before cutoff` (no TSA roots, or no passing token);
+- `the RFC 3161 timestamp omits accuracy (unknown uncertainty)`.
+
+An `na` with a leading zero, after 9999-12-31T23:59:59Z, or on a revocation makes the key record malformed.
+
 ### Timestamps (RFC 3161)
 
 | Signature | Description |
@@ -208,6 +224,54 @@ and `.build()`. The last two replace the network, for tests or custom transports
 `TimestampOptions.builder()` has `.record(int)`, `.record(String)` (a number or `last`), `.last()`, `.filename(String)`,
 `.renew(boolean)` and `.build()`.
 
+### Key history (optional; informational)
+
+A domain may publish an append-only key history at `https://<domain>/.well-known/sdpp/history/entries.txt`. It has one
+entry per key addition, retirement or revocation, each signed with ML-DSA and linked to the previous entry by SHA-512.
+The SHA-256 of each entry can be logged in a public transparency log (Sigsum), which never sees the entry itself.
+Nothing here changes a verification result: `verify` never retrieves a
+history and ignores `kh`, and only `fetchHistory` uses the network. Show history information beside the SDPP status,
+never instead of it. Section 6 of [`API.md`](../API.md) has the entry grammar, the chain rules and the exact summary
+texts.
+
+| Signature | Description |
+|---|---|
+| `String historyUrl(String domain)`, `historySubmitterUrl(String domain)`, `historyProofUrl(String domain, int index)` | Return the `entries.txt`, `submitter.pub` and `<index>.proof` (index 0–2047) URLs under `https://<domain>/.well-known/sdpp/history/`. |
+| `byte[] fetchHistory(String domain)` | GETs `historyUrl` under the rules of `fetchHttpsKey`, at most 16,777,216 octets. Throws `SdppDiscoveryException`. It contacts the publisher even on the DNSSEC path, so call it only after the user opts in. |
+| `List<String> splitHistory(byte[] \| String data)` | Splits `entries.txt` into entries under strict framing: at most 2,048 LF-terminated printable-ASCII lines. |
+| `HistoryEntry parseHistoryEntry(String line)` | Parses and checks one entry, including its proof of possession `pb`. |
+| `HistoryReport verifyHistory(List<String> lines, String domain)`, `readHistory(byte[] data, String domain)` | Check the chain rules in order. The first failure is the report's only error, and no later entry is accepted. `readHistory` splits first and reports a framing error as `malformed`. |
+| `String historyKeySummary(HistoryReport report, String selector, byte[] publicKey)` | The one line to show beside a record's result, for example `Key history: key2 added 2026-03-01, endorsed by key1; 2 entries`. |
+| `List<HistoryFinding> checkHistoryPointer(HistoryReport report, Record record)` | Where the record's `kh` places its signing in the history: a `pointer-found` note, or warnings such as `pointer-not-found` and `pointer-after-revoked`. |
+| `List<HistoryFinding> compareHistoryDns(HistoryReport report, Map<String,String> dns)` | For monitors: warnings from comparing a valid history with the live key record of each selector (null when there is none). |
+| `List<List<String>> findHistoryForks(List<String> lines)`, `Integer historyDivergence(List<String> pinned, List<String> current)` | For monitors: rival entries with the same `prev`, and the first entry of a pinned copy that was rewritten or removed (null when `current` only appends). |
+| `String historyPointer(List<String> lines)` | The `kh` value for records signed now (Base64 SHA-512 of the last entry), for `SignOptions.historyPointer`. |
+| `String historyAdd(List<String> lines, String domain, String selector, SigningKey key[, HistoryOptions o])` | The `add` entry (without LF) that appends `key` under `selector`. Pass an empty `lines` to start a history. |
+| `String historyRetire(List<String> lines, String domain, String selector, long notAfter[, HistoryOptions o])` | The `retire` entry that sets an active key's retirement cutoff, the key record's `na`. |
+| `String historyRevoke(List<String> lines, String domain, String selector[, HistoryOptions o])` | The `revoke` entry for an active key. Revoke its DNS key record first. |
+| `byte[] historyLogMessage(String line)`, `historySigningInput(String role, String unsigned)` | The SHA-256 message logged in Sigsum, and the signing input of `pb` (role `pop`) or `ob` (role `endorse`) for external signers such as an offline root key. |
+
+`HistoryOptions.builder()` has `.time(long)` (default now), `.endorser(String selector, SigningKey key)` (an active key
+that endorses the entry; without one, every entry after the first is an unendorsed change), `.root(boolean)` and
+`.notAfter(long)` (both for `historyAdd` only) and `.build()`. `HistoryOptions.defaults()` returns the defaults. The
+builders never return an entry that breaks a rule; they throw `SdppHistoryException` with the rule's code instead.
+Entry signatures are hedged.
+
+```java
+List<String> lines = new ArrayList<>();
+lines.add(Sdpp.historyAdd(lines, "example.com", "key1", key1));
+lines.add(Sdpp.historyAdd(lines, "example.com", "key2", key2,
+        HistoryOptions.builder().endorser("key1", key1).build()));
+Files.writeString(Path.of("entries.txt"), String.join("\n", lines) + "\n");  // serve as text/plain
+
+byte[] sidecar = Sdpp.signDetached(content, "example.com", "key2", key2,
+        SignOptions.builder().historyPointer(Sdpp.historyPointer(lines)).build());
+
+// A verifier, after the user opts in:
+HistoryReport history = Sdpp.readHistory(Sdpp.fetchHistory("example.com"), "example.com");
+System.out.println(Sdpp.historyKeySummary(history, "key2", Sdpp.publicKey(key2)));
+```
+
 ### Result types (records)
 
 - `Report(binding, records, keyLookups, httpsLookups)`: `binding` is `detached` when a sidecar is given or the file is
@@ -220,19 +284,28 @@ and `.build()`. The last two replace the network, for tests or custom transports
   passes. `trustedTime` is the earliest passing direct token. `renewedTime` is the latest passing renewal.
   `renewBefore` is the earliest certificate `notAfter` in the latest passing token's path.
 - `OfflineResult(domain, selector, time, algorithm, valid, reason)`
-- `Record(algorithm, domain, selector, publicKey, time, digest, signature, source, timestampTokens, unsigned)`
+- `Record(algorithm, domain, selector, publicKey, time, digest, signature, source, timestampTokens, unsigned,
+  evidence)`: `evidence` lists every unsigned evidence field after `b=` as name/value pairs in wire order, including
+  `tst`, `dns`, `kh` and unknown names.
 - `Extracted(format, content, payload)`
 - `SignResult(mode, format, file, sidecar)`
 - `Answer(txt, state)`
 - `TimestampProof(time, authority, notAfter)`
+- `HistoryEntry(line, unsigned, event, domain, selector, algorithm, keyFingerprint, time, notAfter, root, prev, endorser,
+  publicKey, endorsement, digest)`
+- `HistoryKey(selector, algorithm, keyFingerprint, publicKey, root, added, endorsedBy, anchor, notAfter, revoked)`
+- `HistoryFinding(index, level, code, text, selector)`: `level` is `error`, `warning` or `note`.
+- `HistoryReport(domain, entries, keys, findings)`: `entries` are the accepted entries and `keys` maps each selector, in
+  order of addition. `valid()` is true when there is no error, and `error()` returns the first error finding or null.
 
 ### Exceptions
 
 All library exceptions are unchecked and extend `SdppException`:
 
-- `SdppFormatException`: malformed records, sidecars or blocks. Its subclasses are `SdppContainerException` and
-  `SdppEmbedException`, and `SdppEmbedException` has the subclass `SdppProfileException` (a signed file outside its
-  profile).
+- `SdppFormatException`: malformed records, sidecars or blocks. Its subclasses are `SdppContainerException`,
+  `SdppEmbedException` and `SdppHistoryException`, and `SdppEmbedException` has the subclass `SdppProfileException` (a
+  signed file outside its profile). `SdppHistoryException` is a key history error, with `code()` (for example
+  `malformed` or `needs-root`) and `index()` (the 0-based entry index, or null).
 - `SdppUnsupportedException`: a future version, or an algorithm this library does not implement. It carries the parsed
   record when there is one.
 - `SdppDiscoveryException`, with the subclass `SdppRevokedException`.
@@ -270,6 +343,12 @@ The default run uses no network. `LiveTest` and `PythonInteropTest` are reported
   an ML-DSA-signed token (no trusted time).
 - `sdpp-embedded-vectors-00.json`: all 16 bindings, including multi-segment JPEG and malformed blocks.
 
+`KeyHistoryConformanceTest` runs every section of `sdpp-keyhistory-vectors-00.json`: the key history (entries,
+framing, chains, summaries, DNS comparison, forks, divergence, pointers and the builders), the evidence tail of
+`parseRecord`, and the key record's `na` cutoff through `verify`. `KeyHistoryTest` covers `historyPointer` on every
+signing method, the `notAfter` builders, the `na` cutoff on the DNS + HTTPS path, the `fetchHistory` rules through
+a fake transport, and the example history `examples/key-history/entries.txt` as its README documents it.
+
 `EdgeCaseTest` covers behavior the fixtures don't:
 
 - key export formats
@@ -298,3 +377,6 @@ The default run uses no network. `LiveTest` and `PythonInteropTest` are reported
   the JDK default trust store.
 - dnsjava prints a harmless SLF4J "StaticLoggerBinder" warning unless an SLF4J binding is on the classpath.
 - String passphrases are encoded as UTF-8.
+- `Result` has no `keyNotAfter` field. It is optional in `API.md`; a retired key's `na` appears in the reason.
+- Key history: the library does not fetch or check transparency log proofs. `historyProofUrl` and
+  `historySubmitterUrl` only build URLs, and `historyLogMessage` returns the message a Sigsum verifier checks.

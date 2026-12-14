@@ -155,9 +155,9 @@ def https_key_url(domain: str, selector: str) -> str:
     return doh.https_key_url(domain, selector)
 
 
-def https_key_file(public: Any) -> str:
-    """The body to serve at `https_key_url`: the DNS line plus LF."""
-    return dns_txt_record(public) + "\n"
+def https_key_file(public: Any, not_after: int | None = None) -> str:
+    """The body to serve at `https_key_url`: the DNS line (with the same `not_after`, if any) plus LF."""
+    return dns_txt_record(public, not_after) + "\n"
 
 
 def public_key_url(domain: str, selector: str) -> str:

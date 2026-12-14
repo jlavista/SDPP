@@ -422,9 +422,14 @@ type keyRecord struct {
 	// Hash is ph, the SHA-512 of the public key; nil for a revocation record (empty ph).
 	Hash    []byte
 	Revoked bool
+	// NotAfter is the na= retirement cutoff, or nil.
+	NotAfter *int64
 }
 
-var keyRecordRe = regexp.MustCompile(`^v=SDPP1; a=([a-z][a-z0-9-]{0,31}); ph=((?:[A-Za-z0-9+/]{86}==)?)$`)
+// maxUnix is the largest Unix time in SDPP (9999-12-31 23:59:59 UTC).
+const maxUnix = 253402300799
+
+var keyRecordRe = regexp.MustCompile(`^v=SDPP1; a=([a-z][a-z0-9-]{0,31}); ph=(?:([A-Za-z0-9+/]{86}==)(?:; na=(0|[1-9][0-9]{0,11}))?)?$`)
 
 // classifyKeyRecord picks the one SDPP key record of a TXT answer the way verifiers do, or returns
 // the problem ("No SDPP key record", ...).
@@ -449,6 +454,13 @@ func classifyKeyRecord(txt []string) (*keyRecord, string) {
 	if m[2] == "" {
 		rec.Revoked = true
 		return rec, ""
+	}
+	if m[3] != "" {
+		na, err := strconv.ParseInt(m[3], 10, 64)
+		if err != nil || na > maxUnix {
+			return nil, "Malformed DNS key record"
+		}
+		rec.NotAfter = &na
 	}
 	h, err := base64.StdEncoding.Strict().DecodeString(m[2])
 	if err != nil || len(h) != sha512.Size || base64.StdEncoding.EncodeToString(h) != m[2] {

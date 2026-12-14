@@ -177,6 +177,7 @@ var pickTitles = map[string]string{
 	"file":    "Choose a file",
 	"key":     "Choose your private key file",
 	"sidecar": "Choose the .sdpp signature file",
+	"history": "Choose the key history file (entries.txt)",
 	"folder":  "Choose a folder to sign",
 }
 
@@ -205,6 +206,8 @@ func nativePick(purpose string) (string, error) {
 				filter = "Key files (*.pem;*.key)|*.pem;*.key|All files (*.*)|*.*"
 			case "sidecar":
 				filter = "SDPP signatures (*.sdpp)|*.sdpp|All files (*.*)|*.*"
+			case "history":
+				filter = "Key histories (*.txt)|*.txt|All files (*.*)|*.*"
 			}
 			script = `$d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = ` + psQuote(title) + `; $d.Filter = ` + psQuote(filter) + `;` +
 				`if ($d.ShowDialog($o) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.FileName) }`

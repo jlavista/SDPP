@@ -1,6 +1,11 @@
 package net.sdpp;
 
 import org.bouncycastle.asn1.ASN1ObjectIdentifier;
+import org.bouncycastle.asn1.DERSet;
+import org.bouncycastle.asn1.cms.Attribute;
+import org.bouncycastle.asn1.cms.AttributeTable;
+import org.bouncycastle.asn1.cms.CMSAttributes;
+import org.bouncycastle.asn1.cms.Time;
 import org.bouncycastle.asn1.nist.NISTObjectIdentifiers;
 import org.bouncycastle.asn1.x500.X500Name;
 import org.bouncycastle.asn1.x509.AlgorithmIdentifier;
@@ -107,6 +112,10 @@ class TimestampAttachTest {
             if (mlDsaSigner) {
                 sib.setProvider(BC);
             }
+            // Sign at genTime, as a real TSA does. By default Bouncy Castle stamps the wall clock as signingTime,
+            // which the signer certificate must cover, so these tests would stop passing after LEAF_NOT_AFTER.
+            sib.setSignedAttributeGenerator(new AttributeTable(new Attribute(CMSAttributes.signingTime,
+                    new DERSet(new Time(new Date(time * 1000))))));
             var signer = sib.build(mlDsaSigner ? "ML-DSA-87" : "SHA512withRSA", tsaKey.getPrivate(), tsa);
             var sha512 = new JcaDigestCalculatorProviderBuilder().build()
                     .get(new AlgorithmIdentifier(NISTObjectIdentifiers.id_sha512));

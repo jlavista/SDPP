@@ -10,6 +10,9 @@ import {
   type PrivateKey,
 } from './keyfile';
 import { signFile } from './sign-core';
+import {
+  readSigningHistory, signingHistoryPointer, signingHistoryRow, signingHistoryWarnings,
+} from './sign-history';
 
 const MIN_PASSPHRASE = 8;
 
@@ -112,6 +115,7 @@ export function wireSigner() {
   const signFileInput = el<HTMLInputElement>('sign-file');
   const sourceUrlInput = el<HTMLInputElement>('source-url');
   const existingSidecarInput = el<HTMLInputElement>('existing-sidecar');
+  const historyInput = el<HTMLInputElement>('sign-history-file');
   const embedInput = el<HTMLInputElement>('embed-mode');
   const syncEmbedMode = () => { el('existing-sidecar-wrap').hidden = embedInput.checked; };
   embedInput.addEventListener('change', syncEmbedMode);
@@ -331,7 +335,7 @@ export function wireSigner() {
     });
   }
 
-  for (const input of [signFileInput, sourceUrlInput, existingSidecarInput, embedInput, domainInput, selectorInput]) {
+  for (const input of [signFileInput, sourceUrlInput, existingSidecarInput, historyInput, embedInput, domainInput, selectorInput]) {
     input.addEventListener('input', () => signResult.replaceChildren());
     input.addEventListener('change', () => signResult.replaceChildren());
   }
@@ -348,6 +352,9 @@ export function wireSigner() {
       if (!file) throw new Error('Choose a file to sign first');
       if (file.size > 32 * 1024 * 1024) throw new Error('Browser limit is 32 MiB; use "sdpp sign" for larger files');
       if (!equalBytes(publicKeyOf(key), from64(pubText))) throw new Error('Public key field does not match the active private key');
+      const historyFile = historyInput.files?.[0];
+      const history = historyFile ? await readSigningHistory(historyFile, domain, selector) : null;
+      const warnings = history ? signingHistoryWarnings(history, selector, key.algorithm, publicKeyOf(key)) : [];
 
       const existingFile = embedInput.checked ? undefined : existingSidecarInput.files?.[0];
       if (existingFile && existingFile.size > 1048576) throw new Error('Existing .sdpp file exceeds the 1 MiB limit');
@@ -356,6 +363,7 @@ export function wireSigner() {
         requireEmbed: embedInput.checked,
         source: sourceUrlInput.value,
         existingSidecar: existingFile ? new Uint8Array(await existingFile.arrayBuffer()) : undefined,
+        historyPointer: history ? signingHistoryPointer(history) : undefined,
       });
       const appended = res.records.trimEnd().includes('\n');
       generatedRecordText = res.records;
@@ -395,6 +403,8 @@ export function wireSigner() {
         ok,
         element('p', `${algorithmLabel(key.algorithm)} signature over the SHA-512 of ${res.signedBytes.toLocaleString('en-US')} bytes for ${domain} (selector "${selector}"). ` +
           (res.mode === 'embedded' ? 'The signature travels inside the downloaded file. ' : '') + 'Zero network requests made.'),
+        ...(history ? [element('p', `Key history: ${signingHistoryRow(history)}.`)] : []),
+        ...warnings.map(text => element('p', `Warning: ${text}`)),
         dlWrap,
         box,
         stamp,

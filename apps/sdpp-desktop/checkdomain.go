@@ -364,11 +364,13 @@ type checkDomainResult struct {
 	Pub      *fileFinding `json:"pub"`
 	// RevocationRecord is the TXT value that would revoke the selector (for an active key).
 	RevocationRecord *string `json:"revocation_record"`
+	// History is the domain's key history as served: informational, it never changes the verdict.
+	History *domainHistoryJSON `json:"history"`
 }
 
-// checkDomain runs the checks; lookup and get default to the network.
+// checkDomain runs the checks; lookup, get and fetch (the key history fetch) default to the network.
 func checkDomain(domain, selector, resolver string, lookup func(domain, selector, resolver string) (sdpp.Answer, error),
-	get func(host, path string, limit int) (*getResponse, error)) (*checkDomainResult, error) {
+	get func(host, path string, limit int) (*getResponse, error), fetch func(domain string) ([]byte, error)) (*checkDomainResult, error) {
 	if lookup == nil {
 		lookup = checkLookup
 	}
@@ -519,6 +521,8 @@ func checkDomain(domain, selector, resolver string, lookup func(domain, selector
 			r.RevocationRecord = &line
 		}
 	}
+	// The history is compared with the key record only when the lookup gave a usable answer.
+	r.History = checkDomainHistory(domain, selector, fetch, lookupErr == nil && state != "indeterminate", answer.TXT)
 	return r, nil
 }
 
@@ -556,5 +560,12 @@ func writeCheckDomain(w io.Writer, r *checkDomainResult) {
 			where = "the DNS key record and the HTTPS line"
 		}
 		row("To revoke", fmt.Sprintf("replace %s with: %s", where, *r.RevocationRecord))
+	}
+	if r.History != nil {
+		for _, h := range r.History.rows() {
+			row(h[0], h[1])
+		}
+		fmt.Fprintln(w)
+		fmt.Fprintln(w, domainHistoryNote)
 	}
 }

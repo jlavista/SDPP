@@ -5,6 +5,7 @@ import {
 import { el, element } from './dom';
 import { endpoints, liveResolver, type Provider } from './doh';
 import { bindingLabel, detect, extract, SUPPORTED_FORMATS, UnsupportedProfile } from './embed';
+import { fetchHistories, historyRows, signedRecords } from './history-ui';
 import { publisherLine } from './network';
 
 export type TsaSource = 'public' | 'custom' | 'off';
@@ -232,12 +233,17 @@ function detailsPanel(row: Result, lookupNote: string): HTMLDetailsElement {
   return details;
 }
 
+/**
+ * Shows a verification report. `history`, given only when the reader opted in to the key history, holds the
+ * key-history rows of each record (see historyRows); they never change the results.
+ */
 export function show(
   target: HTMLElement,
   report: Report,
   fixture: boolean,
   scope?: string,
   tsaSource?: TsaSource,
+  history?: readonly (readonly string[])[],
 ) {
   target.replaceChildren();
   const lookupNote = fixture
@@ -245,7 +251,7 @@ export function show(
     : report.keyLookups === 0 && report.httpsLookups === 0
       ? 'No network lookup performed.'
       : `Resolver: ${endpoints[provider()]}.`;
-  for (const row of report.records) {
+  for (const [index, row] of report.records.entries()) {
     const success = row.status.startsWith('Verified');
     const kind: 'verified' | 'fixture' | 'invalid' | 'other' =
       success ? (fixture ? 'fixture' : 'verified') : ['Invalid', 'Revoked'].includes(row.status) ? 'invalid' : 'other';
@@ -313,6 +319,10 @@ export function show(
       facts.append(factRow('Key retirement', `Retired at ${formatUtc(row.keyNotAfter).iso} (na=${row.keyNotAfter}); requires a trusted timestamp before cutoff.`));
     }
     if (scope) facts.append(factRow('Signature', scope));
+    const historyRowsOf = history?.[index];
+    if (historyRowsOf?.length) {
+      facts.append(factRow('Key history', element('span', historyRowsOf[0]), ...historyRowsOf.slice(1).map(sub)));
+    }
     if (facts.childElementCount > 0) body.append(facts);
 
     if (success && !fixture) {
@@ -324,6 +334,11 @@ export function show(
     body.append(detailsPanel(row, lookupNote));
     card.append(head, body);
     target.append(card);
+  }
+  if (history?.some(rows => rows.length)) {
+    const note = element('p', 'Key history is informational: it never changes the results above.');
+    note.className = 'history-note';
+    target.append(note);
   }
   const footer = element('p', fixture
     ? `${report.keyLookups + report.httpsLookups} fixture lookup(s); 0 network lookups.`
@@ -358,6 +373,8 @@ export function wireFileVerifier(onChange?: () => void) {
   const verifyMode = document.getElementById('verify-mode') as HTMLSelectElement | null;
   const tsaLabel = document.getElementById('tsa-label');
   const modeLabel = document.getElementById('mode-label');
+  const historyInput = document.getElementById('history-opt-in') as HTMLInputElement | null;
+  const historyLabel = document.getElementById('history-label');
   const dropzone = document.getElementById('dropzone');
   const contentChip = document.getElementById('content-chip');
   const contentName = document.getElementById('content-name');
@@ -390,6 +407,7 @@ export function wireFileVerifier(onChange?: () => void) {
     if (modeLabel) {
       modeLabel.textContent = isOfflineArchiveOnly() ? ' · Offline archive-only' : '';
     }
+    if (historyLabel) historyLabel.textContent = historyInput?.checked ? ' · Key history' : '';
   }
 
   async function inspectSelection() {
@@ -456,6 +474,7 @@ export function wireFileVerifier(onChange?: () => void) {
   sigInput.addEventListener('change', clearResult);
   el('provider').addEventListener('change', clearResult);
   verifyMode?.addEventListener('change', clearResult);
+  historyInput?.addEventListener('change', clearResult);
 
   tsaInput.addEventListener('change', () => {
     if (tsaMode) tsaMode.value = tsaInput.files?.[0] ? 'custom' : 'public';
@@ -511,6 +530,19 @@ export function wireFileVerifier(onChange?: () => void) {
 
   syncLabels();
 
+  /**
+   * The key-history rows of each record when the reader opted in; nothing is fetched otherwise. Offline archive-only
+   * mode makes no network requests, so the history is then unavailable.
+   */
+  async function historyFor(report: Report, payload: Uint8Array): Promise<string[][] | undefined> {
+    if (!historyInput?.checked) return undefined;
+    const records = signedRecords(payload, report.records.length);
+    const histories = await fetchHistories(records, isOfflineArchiveOnly()
+      ? async () => ({ unavailable: 'offline archive-only mode makes no network requests' })
+      : undefined);
+    return records.map(record => historyRows(record, histories));
+  }
+
   const runVerify = () => action(fileResult, async () => {
     const file = contentInput.files?.[0], sig = sigInput.files?.[0];
     if (!file) throw new Error('Choose a content file first');
@@ -547,7 +579,9 @@ export function wireFileVerifier(onChange?: () => void) {
       if (found?.payload || embedError) {
         scope += ` This ${bindingLabel(detect(bytes, file.name)!.name)} file also carries an embedded SDPP block, which was not evaluated; clear the .sdpp field to check it.`;
       }
-      show(fileResult, await verify(bytes, new Uint8Array(await sig.arrayBuffer()), options), false, scope, effectiveSource);
+      const sigBytes = new Uint8Array(await sig.arrayBuffer());
+      const report = await verify(bytes, sigBytes, options);
+      show(fileResult, report, false, scope, effectiveSource, await historyFor(report, sigBytes));
       return;
     }
     if (embedError) {
@@ -557,8 +591,8 @@ export function wireFileVerifier(onChange?: () => void) {
       return;
     }
     if (found?.payload) {
-      show(fileResult, await verify(found.content, found.payload, { ...options, binding: found.binding }), false,
-        scopeText(found.binding), effectiveSource);
+      const report = await verify(found.content, found.payload, { ...options, binding: found.binding });
+      show(fileResult, report, false, scopeText(found.binding), effectiveSource, await historyFor(report, found.payload));
       return;
     }
     const reason = found ? `No .sdpp file selected and no signature embedded in this ${bindingLabel(found.binding)} file`

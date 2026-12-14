@@ -219,9 +219,9 @@ fn check_vector(v: &Value) {
 
     let (domain, selector) = (s(v, "domain"), s(v, "selector"));
     assert_eq!(dns_name(domain, selector).unwrap(), s(v, "dns_owner"), "{id}");
-    assert_eq!(dns_txt_record(&public).unwrap(), s(v, "dns_txt"), "{id}");
+    assert_eq!(dns_txt_record(&public, None).unwrap(), s(v, "dns_txt"), "{id}");
     assert_eq!(https_key_url(domain, selector).unwrap(), s(v, "https_url"), "{id}");
-    assert_eq!(https_key_file(&public).unwrap(), s(v, "https_body"), "{id}");
+    assert_eq!(https_key_file(&public, None).unwrap(), s(v, "https_body"), "{id}");
     assert_eq!(public_key_url(domain, selector).unwrap(), s(v, "pub_url"), "{id}");
     assert_eq!(public_key_file(&public).unwrap(), s(v, "pub_body"), "{id}");
 
@@ -753,7 +753,7 @@ fn interop_keys() -> [(PrivateKey, &'static str); 2] {
 fn interop_txt(keys: &[(PrivateKey, &str)]) -> Value {
     let mut map = serde_json::Map::new();
     for (key, selector) in keys {
-        let line = dns_txt_record(&public_key(key)).unwrap();
+        let line = dns_txt_record(&public_key(key), None).unwrap();
         map.insert(dns_name(INTEROP_DOMAIN, selector).unwrap(), Value::String(line));
     }
     Value::Object(map)

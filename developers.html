@@ -28,6 +28,7 @@
         <h2 id="contents-title">On this page</h2>
         <ol>
           <li><a href="#libraries">Libraries for six languages</a></li>
+          <li><a href="#key-history">Key history API (optional)</a></li>
           <li><a href="#implementation">Implement the detached binding</a></li>
           <li><a href="#vectors">Use the test vectors</a></li>
           <li><a href="#reference">Find the reference code</a></li>
@@ -187,6 +188,56 @@ System.out.println(Sdpp.isVerified(report));</code></pre></details>
           <p>Every library also exports the six result statuses (<strong>Verified (DNSSEC)</strong>, <strong>Verified (DNS + HTTPS)</strong>, <strong>Invalid</strong>, <strong>Revoked</strong>, <strong>Unable to verify</strong>, <strong>Unsigned</strong>), the two algorithms (<code>mldsa87</code>, the default, and <code>mldsa65</code>), the 16 supported embedded formats, the built-in DNS-over-HTTPS resolvers (Cloudflare, Google, Quad9), the default timestamp authorities (DigiCert, then Sectigo) and the public timestamp authority roots used by the <a href="./verify-file.html">browser verifier</a>.</p>
         </section>
         <section>
+          <h2 id="key-history" tabindex="-1">Key history API (optional)</h2>
+          <p>Every library also implements the optional <a href="./key-history.html">key history</a>: section 6 of the <a href="./downloads/sdpp-library-api.md" download>library API</a>, after the draft's <a href="./specifications.html#core-optional-key-history">Optional Key History</a>. A domain's <code>entries.txt</code> has one line per key added, retired or revoked, signed with ML-DSA and chained to the previous line by SHA-512. These functions check a history, summarize it beside a signature, help monitors compare it with DNS and with an earlier copy, and write new entries offline. None of them changes a verification result: <code>verify</code> never retrieves a history and ignores <code>kh</code>. Only <code>fetchHistory</code> uses the network. Because it contacts the publisher, even for a DNSSEC-signed domain, a file verifier calls it only after the user opts in; a domain checker or a monitor may call it directly.</p>
+          <div class="table-scroll">
+          <table class="lib-table">
+            <caption>Key history functions (API 0.2.0, section 6)</caption>
+            <thead><tr><th scope="col">Function</th><th scope="col">What it does</th><th scope="col">Names</th></tr></thead>
+            <tbody>
+              <tr><th scope="rowgroup" colspan="3">Reading and checking</th></tr>
+              <tr><th scope="row"><code>historyUrl</code></th><td><code>https://&lt;domain&gt;/.well-known/sdpp/history/entries.txt</code></td><td class="lib-names"><code>history_url</code> &middot; <code>historyUrl</code> &middot; <code>HistoryURL</code></td></tr>
+              <tr><th scope="row"><code>historyProofUrl</code></th><td><code>&hellip;/history/&lt;index&gt;.proof</code>, the transparency-log proof of an entry (index 0 to 2047).</td><td class="lib-names"><code>history_proof_url</code> &middot; <code>historyProofUrl</code> &middot; <code>HistoryProofURL</code></td></tr>
+              <tr><th scope="row"><code>historySubmitterUrl</code></th><td><code>&hellip;/history/submitter.pub</code>, the public key of the log submitter.</td><td class="lib-names"><code>history_submitter_url</code> &middot; <code>historySubmitterUrl</code> &middot; <code>HistorySubmitterURL</code></td></tr>
+              <tr><th scope="row"><code>fetchHistory</code></th><td>GET <code>historyUrl</code> under the rules of <code>fetchHttpsKey</code>, at most 16,777,216 bytes. The only function that uses the network.</td><td class="lib-names"><code>fetch_history</code> &middot; <code>fetchHistory</code> &middot; <code>FetchHistory</code></td></tr>
+              <tr><th scope="row"><code>splitHistory</code></th><td>The <code>entries.txt</code> framing: at most 2,048 printable-ASCII lines, each ending in LF (CRLF is refused).</td><td class="lib-names"><code>split_history</code> &middot; <code>splitHistory</code> &middot; <code>SplitHistory</code></td></tr>
+              <tr><th scope="row"><code>parseHistoryEntry</code></th><td>One entry on its own: grammar, entry rules and proof of possession.</td><td class="lib-names"><code>parse_history_entry</code> &middot; <code>parseHistoryEntry</code> &middot; <code>ParseHistoryEntry</code></td></tr>
+              <tr><th scope="row"><code>verifyHistory</code></th><td>The chain rules, in order. Returns a <code>HistoryReport</code>: the accepted entries, the keys, the findings (each an <code>error</code>, <code>warning</code> or <code>note</code> with a code), <code>valid</code> and the first <code>error</code>.</td><td class="lib-names"><code>verify_history</code> &middot; <code>verifyHistory</code> &middot; <code>VerifyHistory</code></td></tr>
+              <tr><th scope="row"><code>readHistory</code></th><td><code>splitHistory</code>, then <code>verifyHistory</code>.</td><td class="lib-names"><code>read_history</code> &middot; <code>readHistory</code> &middot; <code>ReadHistory</code></td></tr>
+              <tr><th scope="row"><code>historyKeySummary</code></th><td>The one line that tools show beside a signature's result, with exact wording, for example <code>Key history: key2 added 2026-09-01, endorsed by root; 5 entries</code>.</td><td class="lib-names"><code>history_key_summary</code> &middot; <code>historyKeySummary</code> &middot; <code>HistoryKeySummary</code></td></tr>
+              <tr><th scope="row"><code>checkHistoryPointer</code></th><td>Where a record's <code>kh</code> places its signing in the history, with warnings if the key was added later or already revoked.</td><td class="lib-names"><code>check_history_pointer</code> &middot; <code>checkHistoryPointer</code> &middot; <code>CheckHistoryPointer</code></td></tr>
+              <tr><th scope="rowgroup" colspan="3">Monitoring</th></tr>
+              <tr><th scope="row"><code>compareHistoryDns</code></th><td>Warnings from comparing a valid history with the live key records: a key missing from either side, a different key or cutoff, a revocation not recorded.</td><td class="lib-names"><code>compare_history_dns</code> &middot; <code>compareHistoryDns</code> &middot; <code>CompareHistoryDNS</code></td></tr>
+              <tr><th scope="row"><code>historyDivergence</code></th><td>The first entry of a saved copy that was rewritten or removed, or none when the history only appended.</td><td class="lib-names"><code>history_divergence</code> &middot; <code>historyDivergence</code> &middot; <code>HistoryDivergence</code></td></tr>
+              <tr><th scope="row"><code>findHistoryForks</code></th><td>Rival entries that follow the same entry. An honest publisher never produces one.</td><td class="lib-names"><code>find_history_forks</code> &middot; <code>findHistoryForks</code> &middot; <code>FindHistoryForks</code></td></tr>
+              <tr><th scope="row"><code>historyLogMessage</code></th><td>The SHA-256 of an entry line: the 32 bytes logged in Sigsum, and all that the log receives.</td><td class="lib-names"><code>history_log_message</code> &middot; <code>historyLogMessage</code> &middot; <code>HistoryLogMessage</code></td></tr>
+              <tr><th scope="rowgroup" colspan="3">Writing (offline)</th></tr>
+              <tr><th scope="row"><code>historyAdd</code></th><td>The <code>add</code> entry for a new key, signed by it; options <code>time</code>, <code>endorser</code> (normally the root key), <code>root</code> and <code>notAfter</code>.</td><td class="lib-names"><code>history_add</code> &middot; <code>historyAdd</code> &middot; <code>HistoryAdd</code></td></tr>
+              <tr><th scope="row"><code>historyRetire</code></th><td>The <code>retire</code> entry, with the same cutoff as the key record's <code>na</code>.</td><td class="lib-names"><code>history_retire</code> &middot; <code>historyRetire</code> &middot; <code>HistoryRetire</code></td></tr>
+              <tr><th scope="row"><code>historyRevoke</code></th><td>The <code>revoke</code> entry. Revoke the key record first.</td><td class="lib-names"><code>history_revoke</code> &middot; <code>historyRevoke</code> &middot; <code>HistoryRevoke</code></td></tr>
+              <tr><th scope="row"><code>historySigningInput</code></th><td>The exact bytes to sign for an entry, for an external signer such as an offline root key.</td><td class="lib-names"><code>history_signing_input</code> &middot; <code>historySigningInput</code> &middot; <code>HistorySigningInput</code></td></tr>
+              <tr><th scope="row"><code>historyPointer</code></th><td>The <code>kh</code> value for records signed now: the SHA-512 of the newest entry.</td><td class="lib-names"><code>history_pointer</code> &middot; <code>historyPointer</code> &middot; <code>HistoryPointer</code></td></tr>
+            </tbody>
+          </table>
+          </div>
+          <p>Names follow the same pattern as above: Rust uses the Python names, and C# the Go names with normal casing (for example <code>HistoryUrl</code>, <code>CompareHistoryDns</code>). The builders never return an entry that breaks a rule. To point new signatures at the history, pass the signing option <code>historyPointer</code>; it appends the unsigned field <code>; kh=</code>, a pointer rather than proof. For example, in Python:</p>
+<pre><code>import sdpp
+
+data = open("entries.txt", "rb").read()  # or sdpp.fetch_history("example.org"), after the user opts in
+report = sdpp.read_history(data, "example.org")
+print(report.valid, [(f.index, f.level, f.code) for f in report.findings])  # True [(0, 'note', 'genesis')]
+
+record = sdpp.parse_record(sdpp.parse_sidecar(open("report.txt.sdpp", "rb").read())[0])
+print(sdpp.history_key_summary(report, record.selector, record.public_key))
+# Key history: key2 added 2026-09-01, endorsed by root; 5 entries
+for f in sdpp.check_history_pointer(report, record):
+    print(f.index, f.level, f.code)  # 4 note pointer-found
+
+pointer = sdpp.history_pointer(sdpp.split_history(data))  # when signing
+result = sdpp.sign_file(content, "example.org", "key2", key, filename="report.txt", history_pointer=pointer)</code></pre>
+          <p>The conformance tests for the key history are item 6 of the library API's conformance list, the <a href="#vectors">key history test vectors</a> (<code>fixtures/sdpp-keyhistory-vectors-00.json</code>).</p>
+        </section>
+        <section>
           <h2 id="implementation" tabindex="-1">Implement the detached binding</h2>
           <ol>
             <li><strong>Parse the sidecar.</strong> It contains 1 to 16 printable ASCII records, each terminated by LF and at most 131,072 octets before the LF, including timestamps, and at most 1 MiB in total. Dispatch on the nonzero 1-4 digit version with no leading zero. A well-framed future version, or a version 1 record naming an algorithm you do not implement, is unsupported (<strong>Unable to verify</strong>); malformed framing is invalid. Neither gets a lookup. See the <a href="./specifications.html#core-detached-binding">detached binding</a>.</li>
@@ -199,7 +250,7 @@ System.out.println(Sdpp.isVerified(report));</code></pre></details>
         </section>
         <section>
           <h2 id="vectors" tabindex="-1">Use the test vectors</h2>
-          <p>These five files are the conformance tests for every SDPP library (the "Conformance" section of the <a href="./downloads/sdpp-library-api.md" download>library API</a> says how to run each one). The Go library generates them with deterministic ML-DSA signing. They use synthetic keys and the reserved domain <code>example.org</code>: there is no live DNS authorization behind them.</p>
+          <p>These six files are the conformance tests for every SDPP library (the "Conformance" section of the <a href="./downloads/sdpp-library-api.md" download>library API</a> says how to run each one). The Go library generates the first five with deterministic ML-DSA signing, and the Python reference implementation of the key history generates the sixth. They use synthetic keys and reserved domains such as <code>example.org</code>: there is no live DNS authorization behind them.</p>
           <dl>
             <dt><a href="./downloads/sdpp-test-vectors-00.json" download>Cryptographic test vectors (JSON)</a></dt>
             <dd>One vector per algorithm and option set; the reference vector is <code>mldsa87-detached</code> (<code>example.org</code>, selector <code>key1</code>). Each gives the seed, the PKCS#8 key, the public key and its <code>ph</code> fingerprint, the DNS line, the HTTPS and <code>.pub</code> bodies, the content hash, the signing input, the signature and the record. Reproduce them, then load or refuse the listed key files (encrypted, the RFC 9881 <code>both</code> form, mismatched, expanded-only, wrong passphrase, another algorithm) and check the version envelopes.</dd>
@@ -211,10 +262,12 @@ System.out.println(Sdpp.isVerified(report));</code></pre></details>
             <dd>A test-only TSA root, a direct token over the reference signature and a renewal over that token, with the expected original time, renewed time and renew-before date; a backdated renewal that must be ignored with a warning; and a token from an ML-DSA-87 test TSA (verified by the Go library; the others report no trusted time). Never use this root to verify real files.</dd>
             <dt><a href="./downloads/sdpp-embedded-vectors-00.json" download>Embedded signature test vectors (JSON)</a></dt>
             <dd>Unsigned and signed samples for all 16 embedded formats (PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3, DOCX, XLSX, PPTX, HTML, JavaScript, CSS and JSON), a JPEG whose seven records span two APP15 segments, and broken JPEG segment layouts that must be <strong>Invalid</strong>.</dd>
+            <dt><a href="./downloads/sdpp-keyhistory-vectors-00.json" download>Key history test vectors (JSON)</a></dt>
+            <dd>The <a href="#key-history">key history</a>: six test keys, valid histories with every accepted entry, key and finding, 50 histories that each break one rule, the framing of <code>entries.txt</code>, the exact summary lines, DNS comparisons, <code>kh</code> pointers (with the verification status, which they never change), divergence from a saved copy, forks, the entry builders, URLs, signing inputs and log messages. It also covers the evidence fields after <code>b=</code> and the key record's retirement cutoff, <code>na=</code>. Entry signatures are hedged, so built entries compare only up to the signature.</dd>
           </dl>
           <div class="vector-box" id="implementers" tabindex="-1">
             <h3>Run offline conformance checks</h3>
-            <p class="description">Run this site's TypeScript verifier and signer against all five files, here in your browser. DNS and HTTPS answers are simulated from the fixtures; nothing is sent over the network.</p>
+            <p class="description">Run this site's TypeScript verifier and signer against the first five files, here in your browser. DNS and HTTPS answers are simulated from the fixtures; nothing is sent over the network.</p>
             <ul class="case-list">
               <li>Reference vectors: keys, key files, fingerprints, DNS and HTTPS lines, signing input and byte-for-byte deterministic signatures</li>
               <li>Negative vectors: lengths, limits, algorithms, local policy and key-record failures</li>

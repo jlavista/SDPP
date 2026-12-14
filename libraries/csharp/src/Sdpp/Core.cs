@@ -5,8 +5,11 @@ using System.Text.RegularExpressions;
 
 namespace Sdpp;
 
-/// <summary>A parsed DNS key record <c>v=SDPP1; a=&lt;alg&gt;; ph=&lt;fingerprint&gt;</c>; <c>Ph</c> is null for a revocation.</summary>
-internal sealed record KeyRecord(string Line, string Algorithm, byte[]? Ph);
+/// <summary>
+/// A parsed DNS key record <c>v=SDPP1; a=&lt;alg&gt;; ph=&lt;fingerprint&gt;[; na=&lt;unix&gt;]</c>; <c>Ph</c> is null for a
+/// revocation, and <c>NotAfter</c> is the <c>na</c> retirement cutoff (null when absent).
+/// </summary>
+internal sealed record KeyRecord(string Line, string Algorithm, byte[]? Ph, long? NotAfter = null);
 
 /// <summary>Record grammar, signing input, framing and the verification procedure of draft-lavista-sdpp-00.</summary>
 internal static class Core
@@ -14,6 +17,8 @@ internal static class Core
     public const int MaxSigned = 65536;
     public const int MaxLine = 131072;
     public const int MaxTokens = 4;
+    public const int MaxEvidence = 8;
+    public const int MaxDnsEvidence = 1;
     public const int MaxRecords = 16;
     public const int MaxData = 1048576;
     public const int MaxSource = 2048;
@@ -32,6 +37,9 @@ internal static class Core
     public const string DeterministicUnavailable =
         "Deterministic ML-DSA signing is not available in .NET (System.Security.Cryptography.MLDsa signs hedged only)";
 
+    /// <summary>Why a key record with <c>na</c> fails when no direct RFC 3161 token establishes a time before the cutoff.</summary>
+    public const string NoTimestampBeforeCutoff = "verification requires a trusted RFC 3161 timestamp before cutoff";
+
     private const string B64Text = @"(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{4}|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{2}==)";
 
     private static readonly Regex Label = new(@"\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z", RegexOptions.CultureInvariant);
@@ -41,9 +49,11 @@ internal static class Core
         @"\Av=1; a=([a-z][a-z0-9-]{0,31}); d=([a-z0-9.-]+); s=([a-z0-9-]+); p=(" + B64Text + @"); t=(0|[1-9][0-9]{0,11})" +
         @"(?:; u=([A-Za-z0-9_-]+))?; bh=([A-Za-z0-9+/]{86}==); b=(" + B64Text + @")\z",
         RegexOptions.CultureInvariant);
-    private static readonly Regex KeyRecordRe = new(@"\Av=SDPP1; a=([a-z][a-z0-9-]{0,31}); ph=((?:[A-Za-z0-9+/]{86}==)?)\z",
+    private static readonly Regex KeyRecordRe = new(
+        @"\Av=SDPP1; a=([a-z][a-z0-9-]{0,31}); ph=(?:([A-Za-z0-9+/]{86}==)(?:; na=(0|[1-9][0-9]{0,11}))?)?\z",
         RegexOptions.CultureInvariant);
-    private static readonly Regex TokenRe = new(@"\A[!-:<-~]+\z", RegexOptions.CultureInvariant);
+    private static readonly Regex EvidenceFieldRe = new(@"\A([a-z][a-z0-9-]{0,15})=([!-:<-~]+)\z", RegexOptions.CultureInvariant);
+    private static readonly HashSet<string> SignedNames = new(StringComparer.Ordinal) { "v", "a", "d", "s", "p", "t", "u", "bh", "b" };
     private static readonly Regex BindingRe = new(@"\A[a-z][a-z0-9-]{0,31}\z", RegexOptions.CultureInvariant);
     private static readonly Regex StdB64 = new(@"\A[A-Za-z0-9+/]*={0,2}\z", RegexOptions.CultureInvariant);
 
@@ -154,14 +164,9 @@ internal static class Core
         if (!version.Success) throw new SdppFormatException("Malformed version envelope");
         if (version.Groups[1].Value != "1")
             throw new SdppUnsupportedVersionException("Unsupported SDPP version " + version.Groups[1].Value);
-        var parts = line.Split("; tst=");
-        var signed = parts[0];
-        var tokens = parts[1..];
-        if (tokens.Length > MaxTokens) throw new SdppFormatException("Record has more than four tst fields");
-        if (tokens.Any(t => !TokenRe.IsMatch(t))) throw new SdppFormatException("Malformed tst field");
-        if (signed.Length > MaxSigned) throw new SdppFormatException("Signed part exceeds 65536 octets");
-        var m = RecordRe.Match(signed);
-        if (!m.Success) throw new SdppFormatException("Malformed SDPP record");
+        var (m, evidence) = EvidenceTail(line);
+        var signed = m.Value;
+        var tokens = evidence.Where(f => f.Key == "tst").Select(f => f.Value).ToArray();
         string alg = m.Groups[1].Value, domain = m.Groups[2].Value, selector = m.Groups[3].Value, p = m.Groups[4].Value;
         string ts = m.Groups[5].Value, bh = m.Groups[7].Value, sig = m.Groups[8].Value;
         Owner(domain, selector);
@@ -171,12 +176,43 @@ internal static class Core
         var digest = Decode64(bh, 64);
         var publicKey = Decode64(p);
         var signature = Decode64(sig);
-        var record = new Record(alg, domain, selector, publicKey, time, digest, signature, source, tokens, signed[..^sig.Length]);
+        var record = new Record(alg, domain, selector, publicKey, time, digest, signature, source, tokens, signed[..^sig.Length])
+        {
+            Evidence = evidence,
+        };
         var info = Alg.ByName(alg);
         if (info is null) return record;
         if (publicKey.Length != info.PublicKeySize) throw new SdppFormatException("Public key length does not match " + alg);
         if (signature.Length != info.SignatureSize) throw new SdppFormatException("Signature length does not match " + alg);
         return record;
+    }
+
+    /// <summary>
+    /// The match of the signed part (through the <c>b</c> value) and the unsigned evidence fields after it, as (name, value)
+    /// in wire order: the first <c>"; "</c> after <c>"; b="</c> ends the signed part, and the rest is up to eight
+    /// <c>name=value</c> fields, at most four <c>tst</c> and one <c>dns</c>. Other names, including <c>kh</c>, are kept but
+    /// not interpreted here.
+    /// </summary>
+    private static (Match Signed, IReadOnlyList<KeyValuePair<string, string>> Evidence) EvidenceTail(string line)
+    {
+        var marker = line.IndexOf("; b=", StringComparison.Ordinal);
+        var tail = marker < 0 ? -1 : line.IndexOf("; ", marker + 4, StringComparison.Ordinal);
+        var signed = tail < 0 ? line : line[..tail];
+        var fields = tail < 0 ? Array.Empty<string>() : line[(tail + 2)..].Split("; ");
+        var m = RecordRe.Match(signed);
+        if (!m.Success) throw new SdppFormatException("Malformed SDPP record");
+        if (signed.Length > MaxSigned) throw new SdppFormatException("Signed part exceeds 65536 octets");
+        if (fields.Length > MaxEvidence) throw new SdppFormatException($"More than {MaxEvidence} evidence fields");
+        var evidence = new List<KeyValuePair<string, string>>(fields.Length);
+        foreach (var field in fields)
+        {
+            var f = EvidenceFieldRe.Match(field);
+            if (!f.Success || SignedNames.Contains(f.Groups[1].Value)) throw new SdppFormatException("Malformed evidence field");
+            evidence.Add(new KeyValuePair<string, string>(f.Groups[1].Value, f.Groups[2].Value));
+        }
+        if (evidence.Count(f => f.Key == "tst") > MaxTokens) throw new SdppFormatException($"More than {MaxTokens} tst fields");
+        if (evidence.Count(f => f.Key == "dns") > MaxDnsEvidence) throw new SdppFormatException("More than one dns field");
+        return (m, evidence.AsReadOnly());
     }
 
     /// <summary><see cref="ParseAny"/>, raising <see cref="SdppUnsupportedAlgorithmException"/> for an algorithm this library lacks.</summary>
@@ -217,10 +253,25 @@ internal static class Core
         return info is not null && Alg.Verify(info, record.PublicKey, SigningInput(record.Unsigned, binding), record.Signature);
     }
 
-    /// <summary>One signed record line (no line end) over a SHA-512 content digest.</summary>
-    public static byte[] SignLine(byte[] digest, PrivateKey key, string domain, string selector, long time, string? source,
-        string binding, bool deterministic)
+    /// <summary>A <c>kh</c> value: canonical padded Base64 of a 64-octet SHA-512 entry hash.</summary>
+    public static string CheckHistoryPointerValue(string? value)
     {
+        try
+        {
+            if (value is not null && Decode64(value, 64).Length == 64) return value;
+        }
+        catch (SdppFormatException) { }
+        throw new SdppException("A key history pointer is the canonical Base64 SHA-512 of a history entry");
+    }
+
+    /// <summary>
+    /// One signed record line (no line end) over a SHA-512 content digest, followed by the unsigned evidence field
+    /// <c>; kh=&lt;historyPointer&gt;</c> when one is given.
+    /// </summary>
+    public static byte[] SignLine(byte[] digest, PrivateKey key, string domain, string selector, long time, string? source,
+        string binding, bool deterministic, string? historyPointer = null)
+    {
+        if (historyPointer is not null) CheckHistoryPointerValue(historyPointer);
         ArgumentNullException.ThrowIfNull(key);
         if (deterministic) throw new SdppUnsupportedException(DeterministicUnavailable);
         if (digest is null || digest.Length != 64) throw new SdppException("Expected a 64-byte SHA-512 content digest");
@@ -235,7 +286,7 @@ internal static class Core
         }
         var unsigned = $"v=1; a={key.Algorithm}; d={domain}; s={selector}; p={B64(key.PublicKey)}; " +
                        $"t={time.ToString(CultureInfo.InvariantCulture)}{url}; bh={B64(digest)}; b=";
-        var line = unsigned + B64(key.Sign(SigningInput(unsigned, binding)));
+        var line = unsigned + B64(key.Sign(SigningInput(unsigned, binding))) + (historyPointer is null ? "" : "; kh=" + historyPointer);
         var record = Parse(line);
         if (!SignatureValid(record, binding)) throw new SdppException("The new signature does not verify");
         return Encoding.ASCII.GetBytes(line);
@@ -243,8 +294,26 @@ internal static class Core
 
     /// <summary><see cref="SignLine"/> + LF.</summary>
     public static byte[] Sign(byte[] digest, PrivateKey key, string domain, string selector, long time, string? source,
-        string binding, bool deterministic) =>
-        B.Cat(SignLine(digest, key, domain, selector, time, source, binding, deterministic), new byte[] { 10 });
+        string binding, bool deterministic, string? historyPointer = null) =>
+        B.Cat(SignLine(digest, key, domain, selector, time, source, binding, deterministic, historyPointer), new byte[] { 10 });
+
+    /// <summary>
+    /// <c>v=SDPP1; a=&lt;algorithm&gt;; ph=&lt;Base64 SHA-512(publicKey)&gt;[; na=&lt;notAfter&gt;]</c>, or the revocation line when
+    /// <paramref name="publicKey"/> is null (a revocation has no <c>na</c>).
+    /// </summary>
+    public static string KeyRecordLine(string algorithm, byte[]? publicKey, long? notAfter = null)
+    {
+        var info = Alg.Require(algorithm);
+        if (publicKey is null)
+        {
+            if (notAfter is not null) throw new SdppException("A revocation (empty ph=) has no na retirement cutoff");
+            return $"v=SDPP1; a={info.Name}; ph=";
+        }
+        var line = $"v=SDPP1; a={info.Name}; ph={B64(SHA512.HashData(publicKey))}";
+        if (notAfter is null) return line;
+        if (notAfter < 0 || notAfter > MaxTime) throw new SdppException($"na is a Unix time from 0 to {MaxTime}");
+        return $"{line}; na={notAfter.Value.ToString(CultureInfo.InvariantCulture)}";
+    }
 
     /// <summary>A TXT value that claims to be a key record: <c>v=SDPP1</c> followed by <c>;</c> or the end of the value.</summary>
     public static bool IsKeyCandidate(string? txt) =>
@@ -257,14 +326,13 @@ internal static class Core
         if (candidates.Count == 0) throw new SdppDiscoveryException("No SDPP key record");
         if (candidates.Count > 1) throw new SdppDiscoveryException($"Expected exactly one SDPP key record; found {candidates.Count}");
         var m = KeyRecordRe.Match(candidates[0]);
-        if (!m.Success) throw new SdppDiscoveryException("Malformed DNS key record");
-        byte[]? ph = null;
-        if (m.Groups[2].Value.Length > 0)
-        {
-            try { ph = Decode64(m.Groups[2].Value, 64); }
-            catch (SdppFormatException ex) { throw new SdppDiscoveryException("Malformed DNS key fingerprint", ex); }
-        }
-        return new KeyRecord(candidates[0], m.Groups[1].Value, ph);
+        long? notAfter = m.Groups[3].Success ? long.Parse(m.Groups[3].Value, NumberStyles.None, CultureInfo.InvariantCulture) : null;
+        if (!m.Success || notAfter > MaxTime) throw new SdppDiscoveryException("Malformed SDPP key record");
+        if (!m.Groups[2].Success) return new KeyRecord(candidates[0], m.Groups[1].Value, null);
+        byte[] ph;
+        try { ph = Decode64(m.Groups[2].Value, 64); }
+        catch (SdppFormatException ex) { throw new SdppDiscoveryException("Malformed SDPP key record fingerprint", ex); }
+        return new KeyRecord(candidates[0], m.Groups[1].Value, ph, notAfter);
     }
 
     /// <summary>The publisher HTTPS body is exactly the DNS key record line, optionally followed by one LF or CRLF.</summary>
@@ -370,6 +438,12 @@ internal static class Core
         public required Func<string, string, byte[]> Confirm { get; init; }
         public Func<byte[], byte[], TimestampProof>? Validate { get; init; }
 
+        /// <summary>
+        /// For a key record with an <c>na</c> retirement cutoff: null when a trusted direct timestamp establishes an upper
+        /// bound at or before the cutoff, otherwise why not. Without it, every key record with <c>na</c> fails closed.
+        /// </summary>
+        public Func<Record, long, string?>? CheckCutoff { get; init; }
+
         /// <summary>Accepted algorithm names; null accepts every supported algorithm.</summary>
         public IReadOnlySet<string>? Allowed { get; init; }
 
@@ -425,20 +499,42 @@ internal static class Core
                 try { lookup.Answer = Resolve(name) ?? throw new SdppDiscoveryException("no answer"); }
                 catch (Exception ex) when (HookFailure(ex)) { lookup.Error = ex.Message; }
             }
-            var (status, reason) = Authorize(record, lookup);
-            return Done(status, reason, evidence);
+            var (status, reason, notAfter) = Authorize(record, lookup);
+            return Done(status, reason, evidence) with { KeyNotAfter = notAfter };
         }
 
-        /// <summary>The key-record outcomes of the draft's section "Discovery failures and fallback".</summary>
-        private (string Status, string Reason) Authorize(Record record, Lookup lookup)
+        /// <summary>
+        /// Null when the key record has no <c>na</c> or a trusted direct timestamp precedes it; otherwise the reason the
+        /// retired key record does not authorize the record.
+        /// </summary>
+        private string? Retired(Record record, long? notAfter)
         {
-            if (lookup.Error is not null) return (UnableToVerify, "DNS lookup failed: " + lookup.Error);
+            if (notAfter is not { } na) return null;
+            var problem = CheckCutoff is null ? NoTimestampBeforeCutoff : CheckCutoff(record, na);
+            if (problem is null) return null;
+            var when = DateTimeOffset.FromUnixTimeSeconds(na).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+            return $"Key record retired at {when} (na={na.ToString(CultureInfo.InvariantCulture)}); {problem}";
+        }
+
+        /// <summary>
+        /// The key-record outcomes of the draft's section "Discovery failures and fallback", with the <c>na</c> retirement
+        /// cutoff of the key record when it parsed.
+        /// </summary>
+        private (string Status, string Reason, long? NotAfter) Authorize(Record record, Lookup lookup)
+        {
+            if (lookup.Error is not null) return (UnableToVerify, "DNS lookup failed: " + lookup.Error, null);
             var answer = lookup.Answer!;
             var secure = answer.State == "secure";
-            if (!secure && answer.State != "insecure") return (UnableToVerify, "DNSSEC state is indeterminate; no publisher lookup");
+            if (!secure && answer.State != "insecure") return (UnableToVerify, "DNSSEC state is indeterminate; no publisher lookup", null);
             KeyRecord key;
             try { key = ParseKeyRecord(answer.Txt); }
-            catch (SdppDiscoveryException ex) { return (UnableToVerify, ex.Message); }
+            catch (SdppDiscoveryException ex) { return (UnableToVerify, ex.Message, null); }
+            var (status, reason) = AuthorizeKey(record, lookup, key, secure);
+            return (status, reason, key.NotAfter);
+        }
+
+        private (string Status, string Reason) AuthorizeKey(Record record, Lookup lookup, KeyRecord key, bool secure)
+        {
             byte[]? Fetch()
             {
                 if (!lookup.Fetched)
@@ -461,10 +557,18 @@ internal static class Core
                 return (UnableToVerify, $"DNS key record algorithm {key.Algorithm} differs from the record's {record.Algorithm}");
             if (!CryptographicOperations.FixedTimeEquals(key.Ph, SHA512.HashData(record.PublicKey)))
                 return (UnableToVerify, "DNS key fingerprint does not match the enclosed key");
-            if (secure) return (VerifiedDnssec, "Enclosed key matches the DNSSEC-authenticated key record");
+            string? retired;
+            if (secure)
+            {
+                retired = Retired(record, key.NotAfter);
+                if (retired is not null) return (UnableToVerify, retired);
+                return (VerifiedDnssec, "Enclosed key matches the DNSSEC-authenticated key record");
+            }
             var body = Fetch();
             if (body is null) return (UnableToVerify, "Publisher HTTPS key file unavailable: " + lookup.FetchError);
             if (!HttpsLineMatches(body, key.Line)) return (UnableToVerify, "Publisher HTTPS line differs from the DNS key record");
+            retired = Retired(record, key.NotAfter);
+            if (retired is not null) return (UnableToVerify, retired);
             return (VerifiedDnsHttps, "Enclosed key matches the DNS key record and the identical publisher HTTPS line");
         }
     }

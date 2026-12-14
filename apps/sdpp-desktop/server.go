@@ -60,12 +60,14 @@ type server struct {
 	saveDir string
 	keysDir string
 
-	// Test hooks; nil uses the network: the TXT lookup and HTTPS key fetch of verify, and the key
-	// lookup and publisher file fetch of check-domain. Timestamp requests use the hooks in tsa.go.
+	// Test hooks; nil uses the network: the TXT lookup and HTTPS key fetch of verify, the key
+	// lookup and publisher file fetch of check-domain, and the key history fetch of check-domain
+	// and verify. Timestamp requests use the hooks in tsa.go.
 	lookupTXT     func(name string) (sdpp.Answer, error)
 	fetchHTTPSKey func(domain, selector string) ([]byte, error)
 	lookupKey     func(domain, selector, resolver string) (sdpp.Answer, error)
 	get           func(host, path string, limit int) (*getResponse, error)
+	fetchHistory  func(domain string) ([]byte, error)
 
 	mu       sync.Mutex
 	entries  map[string]*entry
@@ -576,6 +578,8 @@ type signRequest struct {
 	TSAURL string `json:"tsaUrl"`
 	Source string `json:"source"`
 	Folder string `json:"folder"`
+	// History is an optional key history file (entries.txt): new records point to its newest entry (kh).
+	History string `json:"history"`
 }
 
 type savedFile struct {
@@ -623,6 +627,30 @@ type signResponse struct {
 	Folder             string      `json:"folder"`
 	NextTo             bool        `json:"nextToOriginal"`
 	Updated            bool        `json:"updatedSidecar"`
+	// KeyHistory describes the kh pointer of the new record, when a key history was given.
+	KeyHistory string `json:"keyHistory,omitempty"`
+}
+
+// signingHistoryEntry checks the key history file chosen for signing (nil when none was chosen), with
+// the checks of sign --history.
+func (s *server) signingHistoryEntry(id, domain, selector string) (*signingHistory, error) {
+	if id == "" {
+		return nil, nil
+	}
+	e, err := s.entry(id)
+	if err != nil {
+		return nil, err
+	}
+	data, err := e.read(sdpp.MaxHistorySize)
+	if err != nil {
+		return nil, err
+	}
+	hist, err := loadSigningHistory(data, e.name, domain, selector)
+	var bad *signingHistoryError
+	if errors.As(err, &bad) {
+		return nil, errors.New(bad.app)
+	}
+	return hist, err
 }
 
 // loadKeyEntry loads the chosen key, reporting which field needs attention.
@@ -748,6 +776,11 @@ func (s *server) handleSign(w http.ResponseWriter, r *http.Request) {
 		fail(w, field, err)
 		return
 	}
+	hist, err := s.signingHistoryEntry(req.History, domain, selector)
+	if err != nil {
+		fail(w, "history", err)
+		return
+	}
 	source := strings.TrimSpace(req.Source)
 	if source != "" {
 		if err := checkSourceURI(source); err != nil {
@@ -768,6 +801,14 @@ func (s *server) handleSign(w http.ResponseWriter, r *http.Request) {
 	out := signResponse{Mode: "detached", Domain: domain, Selector: selector, DNSName: dnsName, Algorithm: key.Algorithm(),
 		AlgorithmLabel: guiAlgorithmLabel(key.Algorithm()), Files: []savedFile{}, Warnings: []string{}, TimestampRequested: urls != nil}
 	warn := func(m string) { out.Warnings = append(out.Warnings, m) }
+	pointer, err := hist.pointer(selector, key, warn)
+	if err != nil {
+		fail(w, "history", err)
+		return
+	}
+	if pointer != "" {
+		out.KeyHistory = hist.pointerText()
+	}
 	dir := s.saveDir
 	if fe.path != "" {
 		dir, out.NextTo = filepath.Dir(fe.path), true
@@ -781,7 +822,7 @@ func (s *server) handleSign(w http.ResponseWriter, r *http.Request) {
 	var signed []byte
 	if req.Embed {
 		var binding string
-		signed, binding, err = embedSign(data, fe.name, key, domain, selector, source, warn)
+		signed, binding, err = embedSign(data, fe.name, key, domain, selector, source, pointer, warn)
 		switch {
 		case err == nil:
 			out.Mode, out.Format = "embedded", binding
@@ -838,7 +879,7 @@ func (s *server) handleSign(w http.ResponseWriter, r *http.Request) {
 			origPath = freePair(dir, fe.name)
 		}
 		sidecarPath := origPath + ".sdpp"
-		sidecar, err := detachedSign(data, existing, filepath.Base(sidecarPath), key, domain, selector, source, warn)
+		sidecar, err := detachedSign(data, existing, filepath.Base(sidecarPath), key, domain, selector, source, pointer, warn)
 		if err != nil {
 			fail(w, "file", err)
 			return
@@ -907,6 +948,8 @@ type signFolderResponse struct {
 	TimestampRequested bool         `json:"timestampRequested"`
 	Timestamped        int          `json:"timestamped"`
 	Error              string       `json:"error,omitempty"`
+	// KeyHistory describes the kh pointer of the new records, when a key history was given.
+	KeyHistory string `json:"keyHistory,omitempty"`
 }
 
 func (s *server) handleSignFolder(w http.ResponseWriter, r *http.Request) {
@@ -934,6 +977,11 @@ func (s *server) handleSignFolder(w http.ResponseWriter, r *http.Request) {
 		fail(w, field, err)
 		return
 	}
+	hist, err := s.signingHistoryEntry(req.History, domain, selector)
+	if err != nil {
+		fail(w, "history", err)
+		return
+	}
 	urls, roots, field, err := timestampSetup(&req)
 	if err != nil {
 		fail(w, field, err)
@@ -941,7 +989,13 @@ func (s *server) handleSignFolder(w http.ResponseWriter, r *http.Request) {
 	}
 	warnings := []string{}
 	warn := func(m string) { warnings = append(warnings, m) }
-	written, err := sdpp.SignFolder(folder, domain, selector, key, &sdpp.SignFolderOptions{Detached: !req.Embed, Warn: warn})
+	pointer, err := hist.pointer(selector, key, warn)
+	if err != nil {
+		fail(w, "history", err)
+		return
+	}
+	written, err := sdpp.SignFolder(folder, domain, selector, key, &sdpp.SignFolderOptions{Detached: !req.Embed, Warn: warn,
+		HistoryPointer: pointer})
 	if written == nil {
 		written = []string{}
 	}
@@ -977,6 +1031,9 @@ func (s *server) handleSignFolder(w http.ResponseWriter, r *http.Request) {
 	resp := signFolderResponse{Folder: folder, Detached: !req.Embed, Written: written, Files: files, Warnings: warnings, Domain: domain,
 		Selector: selector, Algorithm: key.Algorithm(), AlgorithmLabel: guiAlgorithmLabel(key.Algorithm()),
 		TimestampRequested: urls != nil, Timestamped: len(stamps)}
+	if pointer != "" {
+		resp.KeyHistory = hist.pointerText()
+	}
 	if err != nil {
 		resp.Error = friendlyError(err)
 	}
@@ -1013,6 +1070,9 @@ type verifyRecord struct {
 	OfflineValid     bool        `json:"offlineValid"`
 	OfflineReason    string      `json:"offlineReason"`
 	Record           string      `json:"record"`
+	// History holds the key history rows of verify --history, when the key history check was asked for
+	// and the record could be read.
+	History []historyRow `json:"history,omitempty"`
 }
 
 type verifyResponse struct {
@@ -1029,6 +1089,8 @@ type verifyResponse struct {
 	KeyLookups   int            `json:"keyLookups"`
 	HTTPSLookups int            `json:"httpsLookups"`
 	Resolver     string         `json:"resolver"`
+	// HistoryNote ends the results when key histories were looked up.
+	HistoryNote string `json:"historyNote,omitempty"`
 }
 
 func statusKind(status string) string {
@@ -1088,6 +1150,9 @@ func (s *server) handleVerify(w http.ResponseWriter, r *http.Request) {
 		Sidecar  string `json:"sidecar"`
 		Resolver string `json:"resolver"`
 		TSARoots string `json:"tsaRoots"`
+		// History asks for the signing domains' key histories (off by default): it contacts the
+		// publishers' websites and never changes the results.
+		History bool `json:"history"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		fail(w, "", err)
@@ -1160,6 +1225,16 @@ func (s *server) handleVerify(w http.ResponseWriter, r *http.Request) {
 			vr.OfflineValid, vr.OfflineReason, vr.Record = insp.Records[i].Valid, insp.Records[i].Reason, insp.Records[i].Record
 		}
 		out.Records = append(out.Records, vr)
+	}
+	if req.History {
+		records := signedRecords(data, sidecar, fe.name, len(report.Records))
+		histories := fetchHistories(records, s.fetchHistory)
+		for i := range out.Records {
+			out.Records[i].History = histories.view(records[i])
+		}
+		if len(histories.domains) > 0 {
+			out.HistoryNote = historyNote
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -1398,10 +1473,12 @@ func (s *server) handleExportWebFiles(w http.ResponseWriter, r *http.Request) {
 }
 
 // checkResponse is the check-domain report (the keys of "sdpp check-domain --json") plus the card
-// kind for the app.
+// kind and the key history rows and note of the command line, for the app.
 type checkResponse struct {
 	*checkDomainResult
-	Kind string `json:"kind"`
+	Kind        string       `json:"kind"`
+	HistoryRows []historyRow `json:"historyRows"`
+	HistoryNote string       `json:"historyNote"`
 }
 
 func (s *server) handleCheckDomain(w http.ResponseWriter, r *http.Request) {
@@ -1423,7 +1500,7 @@ func (s *server) handleCheckDomain(w http.ResponseWriter, r *http.Request) {
 	if !slices.Contains(sdpp.ResolverNames, resolver) {
 		resolver = sdpp.ResolverNames[0]
 	}
-	res, err := checkDomain(domain, selector, resolver, s.lookupKey, s.get)
+	res, err := checkDomain(domain, selector, resolver, s.lookupKey, s.get, s.fetchHistory)
 	if err != nil {
 		fail(w, "domain", err)
 		return
@@ -1435,7 +1512,8 @@ func (s *server) handleCheckDomain(w http.ResponseWriter, r *http.Request) {
 	case res.Revoked:
 		kind = "invalid"
 	}
-	writeJSON(w, http.StatusOK, checkResponse{res, kind})
+	writeJSON(w, http.StatusOK, checkResponse{checkDomainResult: res, Kind: kind, HistoryRows: res.History.view(),
+		HistoryNote: domainHistoryNote})
 }
 
 // --- run ---

@@ -54,9 +54,9 @@ fn main() -> sdpp::Result<()> {
     let key = sdpp::generate_key(None)?; // Some("mldsa65") for smaller signatures
     std::fs::write("sdpp-key.pem", sdpp::export_private_key(&key, Some("passphrase"))?)?;
     let public = sdpp::public_key(&key);
-    println!("{} TXT \"{}\"", sdpp::dns_name("example.com", "s1")?, sdpp::dns_txt_record(&public)?);
+    println!("{} TXT \"{}\"", sdpp::dns_name("example.com", "s1")?, sdpp::dns_txt_record(&public, None)?);
     // For a zone without DNSSEC, also serve this body (the same line plus LF) as text/plain at this URL.
-    print!("{}\n{}", sdpp::https_key_url("example.com", "s1")?, sdpp::https_key_file(&public)?);
+    print!("{}\n{}", sdpp::https_key_url("example.com", "s1")?, sdpp::https_key_file(&public, None)?);
 
     // Load the key and sign a file. The signature is embedded when the format supports it.
     let key = sdpp::load_private_key(&std::fs::read("sdpp-key.pem")?, Some("passphrase"))?;
@@ -85,6 +85,10 @@ To revoke a selector, publish `sdpp::revocation_txt_record(Some("mldsa87"))?`, w
 For an unsigned zone, also serve that line at the HTTPS URL: verifiers report `Revoked` only when both channels
 agree.
 
+To retire a key without revoking it, republish its record with a cutoff:
+`sdpp::dns_txt_record(&public, Some(not_after))?` appends `; na=<not_after>` (Unix seconds). After that, a signature
+verifies only if it has a trusted RFC 3161 timestamp that places it at or before the cutoff.
+
 Before you co-sign a file you received from someone else, you can remove its existing records with
 `sdpp::strip_embedded`. To verify a detached file, pass its `.sdpp` sidecar in `VerifyOptions::sidecar`.
 
@@ -105,6 +109,8 @@ Every fallible function returns `sdpp::Result<T>` (`Result<T, sdpp::Error>`). Na
 | `DEFAULT_TSA_URLS: [&str; 2]` | `http://timestamp.digicert.com`, then `https://timestamp.sectigo.com`. This is a tool default; the protocol names no TSA. |
 | `PUBLIC_TSA_ROOTS_PEM: &str` | Built-in public RFC 3161 TSA roots: 16 certificates, including DigiCert Trusted Root G4 and USERTrust RSA. |
 | `MAX_SIGNED_PART`, `MAX_RECORD_LINE`, `MAX_TIMESTAMPS`, `MAX_RECORDS`, `MAX_SDPP_DATA`, `MAX_SOURCE_URI`, `MAX_LOOKUPS`, `MAX_HTTPS_KEY_FILE` | The draft's limits, as `usize`: 65,536, 131,072, 4, 16, 1,048,576, 2,048, 16 and 256. |
+| `MAX_EVIDENCE_FIELDS: usize` | 8: the most unsigned evidence fields after `b` in one record (`tst`, `dns`, `kh` and unknown names together). |
+| `HISTORY_ENTRY_VERSION`, `HISTORY_DIRECTORY`, `MAX_HISTORY_ENTRIES`, `MAX_HISTORY_OCTETS` | Key history: `"SDPPKH1"`, `"/.well-known/sdpp/history/"`, 2,048 entries and 16,777,216 octets. |
 | `PBKDF2_ITERATIONS: u32` | 600,000. These are the PBKDF2-HMAC-SHA256 iterations used by `export_private_key`. |
 | `VERIFIED_DNSSEC`, `VERIFIED_DNS_HTTPS`, `INVALID`, `REVOKED`, `UNABLE_TO_VERIFY`, `UNSIGNED` | The exact status strings. |
 | `STATUSES: [&str; 6]` | All six status strings, in the order listed above. |
@@ -120,10 +126,10 @@ Every fallible function returns `sdpp::Result<T>` (`Result<T, sdpp::Error>`). Na
 | `public_key(key: &PrivateKey) -> Vec<u8>` | Returns the raw ML-DSA public key (2592 octets for `mldsa87`, 1952 for `mldsa65`). |
 | `key_fingerprint(public: &[u8]) -> Result<String>` | Returns `Base64(SHA-512(public))`, which is the `ph` value (88 characters). |
 | `dns_name(domain: &str, selector: &str) -> Result<String>` | Returns the owner name `<selector>._sdpp.<domain>`. Names are validated like record parsing does. |
-| `dns_txt_record(public: &[u8]) -> Result<String>` | Returns `v=SDPP1; a=<algorithm>; ph=<fingerprint>`. |
+| `dns_txt_record(public: &[u8], not_after: Option<u64>) -> Result<String>` | Returns `v=SDPP1; a=<algorithm>; ph=<fingerprint>`, plus `; na=<not_after>` when a retirement cutoff is given. The cutoff is Unix seconds from 0 to 253402300799; any other value is `Error::InvalidArgument`. |
 | `revocation_txt_record(algorithm: Option<&str>) -> Result<String>` | Returns `v=SDPP1; a=<algorithm>; ph=`. The default algorithm is `mldsa87`. |
 | `https_key_url(domain: &str, selector: &str) -> Result<String>` | Returns `https://<domain>/.well-known/sdpp/<selector>.txt`. |
-| `https_key_file(public: &[u8]) -> Result<String>` | Returns `dns_txt_record(public)` plus LF, the body to serve at `https_key_url`. |
+| `https_key_file(public: &[u8], not_after: Option<u64>) -> Result<String>` | Returns `dns_txt_record(public, not_after)` plus LF, the body to serve at `https_key_url`. |
 | `public_key_url(domain: &str, selector: &str) -> Result<String>` | Returns `https://<domain>/.well-known/sdpp/<selector>.pub`. |
 | `public_key_file(public: &[u8]) -> Result<String>` | Returns `Base64(public)` plus LF, an optional discovery file. Verifiers never use it. |
 
@@ -184,6 +190,10 @@ Signing never uses the network.
 - `existing_sidecar: Option<Vec<u8>>`: used by `sign_detached`.
 - `warn: Option<Arc<dyn Fn(&str) + Send + Sync>>`: receives the warnings of `sign_folder`. The default, `None`, writes
   `warning: ...` lines to standard error.
+- `history_pointer: Option<String>`: the signer's `history_pointer(entries)`. Every signing function appends it to each
+  new record as the unsigned evidence field `; kh=<value>` after `b=`. Anything other than canonical padded Base64 of
+  64 octets is `Error::InvalidArgument`; `sign_folder` checks it before it writes anything. The pointer never changes
+  a verification result.
 
 `SignResult` has these fields:
 
@@ -214,6 +224,9 @@ Signing never uses the network.
 - `source`: the decoded `u`.
 - `timestamp_tokens`: Base64 `tst` values.
 - `unsigned`: the record through `; b=`.
+- `evidence: Vec<(String, String)>`: every unsigned evidence field after `b`, as `(name, value)` in wire order. This
+  includes `tst`, `dns`, `kh` and unknown names. The tail holds at most 8 fields, with at most 4 `tst` and one `dns`,
+  and no field may use the name of a signed field.
 
 ### Verifying
 
@@ -229,6 +242,11 @@ Signing never uses the network.
 `fetch_https_key` uses HTTPS only. The response must be HTTP 200 with type `text/plain` and at most 256 octets. It
 follows at most one redirect, and only one that `redirect_allowed` permits. `verify` then requires the body to equal
 the DNS line byte for byte, plus at most one LF or CRLF.
+
+A key record with a retirement cutoff (`na`) is checked on both paths, DNSSEC and DNS plus HTTPS. The record verifies
+only if a direct timestamp token passes and its time plus accuracy is at or before `na`. This needs `tsa_roots`.
+Otherwise the record is `Unable to verify`, with a reason like
+`Key record retired at 2026-01-01T00:00:00Z (na=1767225600); trusted timestamp exceeds retirement cutoff`.
 
 `VerifyOptions` has these fields:
 
@@ -264,6 +282,7 @@ A file looks up at most 16 distinct owner names. Duplicate names are looked up o
 - `algorithm`: `None` when the line cannot be parsed.
 - `time`: the publisher's `t`.
 - `time_evidence: Option<TimeEvidence>`
+- `key_not_after: Option<u64>`: the `na` of the key record, when the lookup found a well-formed record that has one.
 
 `TimeEvidence` has these fields:
 
@@ -315,6 +334,84 @@ The TSA URLs in `DEFAULT_TSA_URLS` are the tool defaults.
 `TimestampOptions { record, filename, renew }` takes `RecordSelector::Number(n)` or `Last` for `record`. Numbers start
 at 1, and the default is 1. `renew` (default `false`) timestamps the record's last token instead of its signature.
 
+### Key history
+
+This is the draft's optional key history (`src/keyhistory.rs`).
+
+- A domain can serve an append-only list of entries at `https://<domain>/.well-known/sdpp/history/entries.txt`, one
+  entry per key addition, retirement or revocation.
+- Each entry is signed with ML-DSA and linked to the previous entry by SHA-512.
+- SHA-256 of each entry is recorded in a public transparency log.
+
+The history is informational. `verify` never retrieves one and ignores `kh`, and only `fetch_history` uses the network.
+Tools show history information beside the SDPP status, never instead of it.
+
+| Function | Description |
+|---|---|
+| `history_url(domain: &str) -> Result<String>` | Returns `https://<domain>/.well-known/sdpp/history/entries.txt`. |
+| `history_submitter_url(domain: &str) -> Result<String>` | Returns `https://<domain>/.well-known/sdpp/history/submitter.pub`, the URL of the log submitter's public key. |
+| `history_proof_url(domain: &str, index: i64) -> Result<String>` | Returns `https://<domain>/.well-known/sdpp/history/<index>.proof`. An index outside 0–2047 is `Error::InvalidArgument`. |
+| `fetch_history(domain: &str) -> Result<Vec<u8>>` | GETs `history_url` and returns the body. See the notes below the table. |
+| `split_history(data: &[u8]) -> Result<Vec<String>>` | Splits `entries.txt` into entry lines with strict framing: each line is non-empty printable ASCII ending in LF, so CRLF is refused. Empty input has no entries. |
+| `parse_history_entry(line: &str) -> Result<HistoryEntry>` | Checks one entry on its own: the grammar, the entry rules and the proof of possession `pb`. |
+| `verify_history<S: AsRef<str>>(lines: &[S], domain: &str) -> Result<HistoryReport>` | Applies the chain rules of `libraries/API.md` in order. The first failure is the history's only error. An invalid `domain` is an error, not a finding. |
+| `read_history(data: &[u8], domain: &str) -> Result<HistoryReport>` | Runs `split_history`, then `verify_history`. A framing error becomes a report with no entries and one `malformed` error. |
+| `history_key_summary(report: &HistoryReport, selector: &str, public_key: &[u8]) -> String` | Returns the one line to show beside the result of a record signed by `selector` with `public_key`, with the exact texts of `libraries/API.md`. |
+| `compare_history_dns(report: &HistoryReport, dns: &BTreeMap<String, Option<String>>) -> Vec<HistoryFinding>` | For monitors: compares a valid history with the live key record TXT of each selector (`None` when there is none). Returns warnings sorted by selector. |
+| `find_history_forks<S: AsRef<str>>(lines: &[S]) -> Result<Vec<Vec<String>>>` | Groups different entries, gathered from anywhere, for the same domain with the same `prev`. An honest publisher never produces one. |
+| `history_divergence<A: AsRef<str>, B: AsRef<str>>(pinned: &[A], current: &[B]) -> Option<usize>` | Returns `None` when `current` keeps every pinned entry (it may append). Otherwise it returns the first index that was rewritten or removed. |
+| `history_log_message(line: &str) -> Result<[u8; 32]>` | Returns SHA-256 of the entry line without its LF, the message recorded in the transparency log. |
+| `history_signing_input(role: HistoryRole, unsigned: &str) -> Vec<u8>` | Returns `KI(role)`, the input of `pb` (`HistoryRole::Pop`) or `ob` (`HistoryRole::Endorse`), for external signers such as an offline root key. `"pop".parse::<HistoryRole>()` parses a role name. |
+| `history_pointer<S: AsRef<str>>(lines: &[S]) -> Result<String>` | Returns the `kh` value for records signed now: Base64 SHA-512 of the newest entry. Pass it as `SignOptions::history_pointer`. |
+| `check_history_pointer(report: &HistoryReport, record: &Record) -> Vec<HistoryFinding>` | Shows where a record's `kh` places its signing in a valid history of the record's domain. |
+| `history_add<S: AsRef<str>>(lines: &[S], domain: &str, selector: &str, key: &PrivateKey, options: &HistoryOptions) -> Result<String>` | Returns the `add` entry, without LF, that appends `key` under `selector` to the valid history `lines`. Pass an empty `lines` to start a history. |
+| `history_retire<S: AsRef<str>>(lines: &[S], domain: &str, selector: &str, not_after: u64, options: &HistoryOptions) -> Result<String>` | Returns the `retire` entry that sets the retirement cutoff of an active key (the key record's `na`). The key may endorse its own retirement. |
+| `history_revoke<S: AsRef<str>>(lines: &[S], domain: &str, selector: &str, options: &HistoryOptions) -> Result<String>` | Returns the `revoke` entry for an active key. The key may endorse its own revocation. Revoke its DNS key record first. |
+
+`fetch_history` follows the rules of `fetch_https_key`:
+
+- It uses HTTPS only, without credentials, query or referrer. The response must be HTTP 200 with type `text/plain`
+  and at most 16,777,216 octets.
+- It follows at most one redirect, to the same path on the alternate host that `redirect_allowed` accepts.
+- Connections are pinned to the checked public addresses of the host. Each connect, read and write gets 3 s, and the
+  whole fetch gets at most 60 s.
+- A failure is `Error::Discovery`, and an invalid domain is `Error::Format`.
+- It contacts the publisher even on the DNSSEC path, so a file verifier calls it only after the user opts in.
+
+`HistoryOptions` has these fields:
+
+- `time: Option<u64>`: the entry time `t` in Unix seconds. The default is now.
+- `endorser: Option<(&str, &PrivateKey)>`: the selector and private key of an active key that endorses the change
+  (`es` and `ob`). Without it, every entry after the first is an unendorsed change, which verifiers and monitors flag.
+- `root: bool`: for `history_add` only. It adds a root key (`r=root`), which endorses changes but never signs content.
+- `not_after: Option<u64>`: for `history_add` only. It is the retirement cutoff `na` of the added key.
+
+`history_retire` and `history_revoke` refuse `root` and `not_after` with `Error::InvalidArgument`. The builders never
+return an entry that breaks a rule:
+
+- An invalid `lines` gives `Error::History` with that history's error code and index.
+- Retiring or revoking a selector that is not active gives `not-active`, with index `lines.len()`.
+- An entry that would break a chain rule gives that rule's code, for example `needs-root`, `reused-selector`, or
+  `bad-genesis` for an endorsed first entry.
+- Signatures are hedged. An unendorsed `retire` or `revoke` is exactly `U`.
+
+The key history types are:
+
+- `HistoryEntry`: `line`, `unsigned` (`U`), `event`, `domain`, `selector`, `algorithm`, `key_fingerprint` (the decoded
+  `ph`), `time`, `not_after`, `root`, `prev`, `endorser` (`es`), `public_key` (`add` only) and `endorsement` (the
+  decoded `ob`). `digest()` returns SHA-512 of `line`.
+- `HistoryKey`: `selector`, `algorithm`, `key_fingerprint`, `public_key`, `root`, `added` (an entry index),
+  `endorsed_by`, `anchor` (the unendorsed entry its endorsements trace back to), `not_after` and `revoked` (an entry
+  index).
+- `HistoryFinding`: `index`, `level`, `code`, `text` (free wording) and `selector` (set only by
+  `compare_history_dns`).
+- `HistoryReport`: `domain`, `entries` (those accepted), `keys` (in order of addition) and `findings` (in order).
+  `valid()` is true when no finding is an error, `error()` returns the first error finding, and `key(selector)`
+  returns the key the history records for a selector.
+- `HistoryError`: `code`, `index` (a 0-based entry index, or `None`) and `message`. `Error::History` carries it.
+- `HistoryEvent` (`Add`, `Retire`, `Revoke`), `HistoryLevel` (`Error`, `Warning`, `Note`) and `HistoryRole` (`Pop`,
+  `Endorse`): `as_str()` and `Display` give the lowercase names.
+
 ### Errors
 
 `Error` has these variants:
@@ -331,15 +428,18 @@ at 1, and the default is 1. `renew` (default `false`) timestamps the record's la
 - `InvalidArgument`
 - `Network`
 - `Io`
+- `History(HistoryError)`: a malformed key history entry or history, or a broken chain rule. It carries the rule's
+  `code` and the entry `index`.
 
-`Error::is_format()` is true for format-class errors, including the embed, container and profile errors.
+`Error::is_format()` is true for format-class errors, including the embed, container, profile and key history errors.
 
 ## Tests
 
 ```sh
-cargo test                                   # unit, API and conformance tests; no network
+cargo test                                   # unit, API, conformance and key history tests; no network
 SDPP_REQUIRE_FIXTURES=1 cargo test           # fail instead of skipping a missing or pre-0.2.0 fixture
 SDPP_GO=go SDPP_PYTHON=python cargo test --test conformance -- --test-threads=1   # + interoperability
+cargo test --test keyhistory                 # the key history vectors only
 cargo test --test conformance -- --ignored   # live check against https://sdpp.net/examples/dispatch.txt
 ```
 
@@ -357,7 +457,22 @@ fixtures from `../../fixtures`, or from `$SDPP_REPO/fixtures` when set. The Go l
   one-octet tampering.
 - **Office payload limit.**
 
-`tests/api.rs` covers behavior that the fixtures do not.
+`tests/api.rs` covers behavior that the fixtures do not, such as `history_pointer` on every signing function and key
+records with `na`. Unit tests in `src/doh.rs` check the `fetch_history` name, redirect and response rules without a
+network.
+
+`tests/keyhistory.rs` runs every section of `fixtures/sdpp-keyhistory-vectors-00.json`, which
+`python/tools/keyhistory_vectors.py` generates:
+
+- **Keys and valid histories**: the test keys, and each history's report, `kh` pointer and framing round trip.
+- **Invalid histories and framing**: each case's error code, index, findings and summary.
+- **Summaries, DNS comparison, `kh` pointers, divergence and forks.**
+- **Builders**: each built entry has the expected `U` and extends its history validly. Exact lines are not compared,
+  because signatures are hedged.
+- **URLs, signing inputs** (checked with ML-DSA), **log messages, the evidence tail and the key record cutoff**
+  (`na`), the last with the test TSA.
+
+It finds the fixture like `tests/conformance.rs`, and `SDPP_REQUIRE_FIXTURES=1` makes a missing file fail.
 
 Interoperability tests run only when their tools are set:
 

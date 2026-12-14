@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"golang.org/x/net/idna"
@@ -116,10 +117,20 @@ var (
 	recordRe  = regexp.MustCompile(`^v=1; a=([a-z][a-z0-9-]{0,31}); d=([a-z0-9.-]+); s=([a-z0-9-]+); ` +
 		`p=(` + b64Text + `); t=(0|[1-9][0-9]{0,11})(?:; u=([A-Za-z0-9_-]+))?; ` +
 		`bh=([A-Za-z0-9+/]{86}==); b=(` + b64Text + `)$`)
-	keyRecordRe = regexp.MustCompile(`^v=SDPP1; a=([a-z][a-z0-9-]{0,31}); ph=((?:[A-Za-z0-9+/]{86}==)?)$`)
-	tokenRe     = regexp.MustCompile(`^[!-:<-~]+$`)
+	keyRecordRe = regexp.MustCompile(`^v=SDPP1; a=([a-z][a-z0-9-]{0,31}); ph=(?:([A-Za-z0-9+/]{86}==)(?:; na=(0|[1-9][0-9]{0,11}))?)?$`)
+	evidenceRe  = regexp.MustCompile(`^([a-z][a-z0-9-]{0,15})=([!-:<-~]+)$`)
 	bindingRe   = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 )
+
+// Evidence tail limits: at most maxEvidence unsigned fields after b=, of which at most MaxTimestamps
+// are tst and at most maxDNSEvidence dns.
+const (
+	maxEvidence    = 8
+	maxDNSEvidence = 1
+)
+
+// signedNames are the field names of the signed part, which an evidence field never uses.
+var signedNames = map[string]bool{"v": true, "a": true, "d": true, "s": true, "p": true, "t": true, "u": true, "bh": true, "b": true}
 
 func printable(line []byte) bool {
 	if len(line) == 0 {
@@ -338,10 +349,67 @@ type Record struct {
 	Signature []byte
 	// Source is the decoded u= URI, or "" when absent.
 	Source string
-	// TimestampTokens are the Base64 RFC 3161 tokens appended as "; tst=".
+	// TimestampTokens are the Base64 RFC 3161 tokens of the tst evidence fields, in order.
 	TimestampTokens []string
 	// Unsigned is R, the signed record text through "; b=".
 	Unsigned string
+	// Evidence is every unsigned evidence field after the b value, in wire order: tst, dns, kh and
+	// unknown names alike.
+	Evidence []EvidenceField
+}
+
+// EvidenceField is one unsigned "; name=value" field after a record's b value.
+type EvidenceField struct {
+	Name  string
+	Value string
+}
+
+// evidenceTail splits a version 1 record line into the match of its signed part (through the b
+// value) and its evidence fields: up to maxEvidence "; name=value" fields, at most MaxTimestamps tst
+// and maxDNSEvidence dns. Other names, including kh, are kept but not interpreted here.
+func evidenceTail(line string) ([]string, []EvidenceField, error) {
+	signed, rest, tail := line, "", false
+	if marker := strings.Index(line, "; b="); marker >= 0 {
+		if i := strings.Index(line[marker+4:], "; "); i >= 0 {
+			signed, rest, tail = line[:marker+4+i], line[marker+4+i+2:], true
+		}
+	}
+	m := recordRe.FindStringSubmatch(signed)
+	if m == nil {
+		return nil, nil, formatErr("Malformed SDPP record")
+	}
+	if len(signed) > MaxSignedPart {
+		return nil, nil, formatErr("Signed part exceeds 65536 octets")
+	}
+	evidence := []EvidenceField{}
+	if !tail {
+		return m, evidence, nil
+	}
+	fields := strings.Split(rest, "; ")
+	if len(fields) > maxEvidence {
+		return nil, nil, formatErr(fmt.Sprintf("More than %d evidence fields", maxEvidence))
+	}
+	tst, dnsFields := 0, 0
+	for _, f := range fields {
+		found := evidenceRe.FindStringSubmatch(f)
+		if found == nil || signedNames[found[1]] {
+			return nil, nil, formatErr("Malformed evidence field")
+		}
+		evidence = append(evidence, EvidenceField{found[1], found[2]})
+		switch found[1] {
+		case "tst":
+			tst++
+		case "dns":
+			dnsFields++
+		}
+	}
+	if tst > MaxTimestamps {
+		return nil, nil, formatErr(fmt.Sprintf("More than %d tst fields", MaxTimestamps))
+	}
+	if dnsFields > maxDNSEvidence {
+		return nil, nil, formatErr("More than one dns field")
+	}
+	return m, evidence, nil
 }
 
 // ParseRecord parses one record line with the strict version 1 grammar and limits. A well-framed
@@ -368,22 +436,16 @@ func parseRecord(line string) (*Record, error) {
 	if v[1] != "1" {
 		return nil, unsupportedErr("Unsupported SDPP version " + v[1])
 	}
-	parts := strings.Split(line, "; tst=")
-	signed, tokens := parts[0], parts[1:]
-	if len(tokens) > MaxTimestamps {
-		return nil, formatErr("Record has more than four tst fields")
+	m, evidence, err := evidenceTail(line)
+	if err != nil {
+		return nil, err
 	}
-	for _, t := range tokens {
-		if !tokenRe.MatchString(t) {
-			return nil, formatErr("Malformed tst field")
+	signed := m[0]
+	tokens := []string{}
+	for _, f := range evidence {
+		if f.Name == "tst" {
+			tokens = append(tokens, f.Value)
 		}
-	}
-	if len(signed) > MaxSignedPart {
-		return nil, formatErr("Signed part exceeds 65536 octets")
-	}
-	m := recordRe.FindStringSubmatch(signed)
-	if m == nil {
-		return nil, formatErr("Malformed SDPP record")
 	}
 	alg, domain, selector, p, ts, url, bh, sig := m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8]
 	if _, err := owner(domain, selector); err != nil {
@@ -427,7 +489,9 @@ func parseRecord(line string) (*Record, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &Record{alg, domain, selector, pub, t, digest, signature, source, tokens, signed[:len(signed)-len(sig)]}
+	r := &Record{Algorithm: alg, Domain: domain, Selector: selector, PublicKey: pub, Time: t, Digest: digest,
+		Signature: signature, Source: source, TimestampTokens: tokens, Unsigned: signed[:len(signed)-len(sig)],
+		Evidence: evidence}
 	a := lookupAlgorithm(alg)
 	if a == nil {
 		return r, algorithmErr("Unsupported signature algorithm " + alg)
@@ -460,7 +524,23 @@ func signatureValid(r *Record, binding string) bool {
 	return err == nil && mldsa.Verify(pk, msg, r.Signature, nil) == nil
 }
 
-func signLine(digest []byte, key *PrivateKey, domain, selector string, timestamp int64, source, binding string, deterministic bool) ([]byte, error) {
+// checkHistoryPointerValue requires a kh value: canonical padded Base64 of a 64-octet SHA-512 entry
+// hash.
+func checkHistoryPointerValue(value string) error {
+	if _, err := decode64(value, sha512.Size); err != nil {
+		return errors.New("A key history pointer is the canonical Base64 SHA-512 of a history entry")
+	}
+	return nil
+}
+
+// signLine returns one canonical record line (without LF) for a SHA-512 content digest, followed by
+// "; kh=<historyPointer>" when historyPointer is not "" (unsigned evidence).
+func signLine(digest []byte, key *PrivateKey, domain, selector string, timestamp int64, source, binding string, deterministic bool, historyPointer string) ([]byte, error) {
+	if historyPointer != "" {
+		if err := checkHistoryPointerValue(historyPointer); err != nil {
+			return nil, err
+		}
+	}
 	if !key.valid() {
 		return nil, formatErr("Expected an ML-DSA private key")
 	}
@@ -493,6 +573,9 @@ func signLine(digest []byte, key *PrivateKey, domain, selector string, timestamp
 		return nil, err
 	}
 	line := unsigned + b64(sig)
+	if historyPointer != "" {
+		line += "; kh=" + historyPointer
+	}
 	r, err := ParseRecord(line)
 	if err != nil {
 		return nil, err
@@ -503,16 +586,42 @@ func signLine(digest []byte, key *PrivateKey, domain, selector string, timestamp
 	return []byte(line), nil
 }
 
-// keyRecord is a parsed DNS key record "v=SDPP1; a=<alg>; ph=<fingerprint>".
+// keyRecord is a parsed DNS key record "v=SDPP1; a=<alg>; ph=<fingerprint>[; na=<cutoff>]".
 type keyRecord struct {
 	line      string
 	algorithm string
 	ph        []byte // nil for a revocation (empty ph=)
+	notAfter  *int64 // the na= retirement cutoff, or nil
 }
 
 // keyCandidate reports whether a TXT value is an SDPP key record candidate: "v=SDPP1" followed by ";"
 // or the end of the value.
 func keyCandidate(s string) bool { return s == "v=SDPP1" || strings.HasPrefix(s, "v=SDPP1;") }
+
+// parseKeyRecord parses one key record line; ok is false when it is malformed (including an na=
+// beyond 253402300799). err is set only for a fingerprint that is not canonical Base64.
+func parseKeyRecord(line string) (k *keyRecord, ok bool, err error) {
+	m := keyRecordRe.FindStringSubmatch(line)
+	if m == nil {
+		return nil, false, nil
+	}
+	k = &keyRecord{line: line, algorithm: m[1]}
+	if m[3] != "" {
+		na, _ := strconv.ParseInt(m[3], 10, 64)
+		if na > maxTimestamp {
+			return nil, false, nil
+		}
+		k.notAfter = &na
+	}
+	if m[2] != "" {
+		ph, err := decode64(m[2], sha512.Size)
+		if err != nil {
+			return nil, true, err
+		}
+		k.ph = ph
+	}
+	return k, true, nil
+}
 
 func keyRecordFromTXT(txt []string) (*keyRecord, error) {
 	var candidates []string
@@ -527,17 +636,12 @@ func keyRecordFromTXT(txt []string) (*keyRecord, error) {
 	if len(candidates) > 1 {
 		return nil, discoveryErr(fmt.Sprintf("Expected exactly one SDPP key record; found %d", len(candidates)))
 	}
-	m := keyRecordRe.FindStringSubmatch(candidates[0])
-	if m == nil {
-		return nil, discoveryErr("Malformed DNS key record")
+	k, ok, err := parseKeyRecord(candidates[0])
+	if !ok {
+		return nil, discoveryErr("Malformed SDPP key record")
 	}
-	k := &keyRecord{line: candidates[0], algorithm: m[1]}
-	if m[2] != "" {
-		ph, err := decode64(m[2], sha512.Size)
-		if err != nil {
-			return nil, discoveryErr("Malformed DNS key fingerprint")
-		}
-		k.ph = ph
+	if err != nil {
+		return nil, discoveryErr("Malformed SDPP key record fingerprint")
 	}
 	return k, nil
 }
@@ -627,6 +731,9 @@ type Result struct {
 	// Time is the publisher-declared t, or nil when the record could not be parsed.
 	Time         *int64        `json:"time"`
 	TimeEvidence *TimeEvidence `json:"time_evidence"`
+	// KeyNotAfter is the na= retirement cutoff (Unix seconds) of the key record that names this
+	// record's key, or nil when that key record has none or was not reached.
+	KeyNotAfter *int64 `json:"key_not_after,omitempty"`
 }
 
 // Report is the outcome of Verify.
@@ -795,22 +902,42 @@ func (v *verifier) record(line string, digest []byte, binding string, lookups ma
 		report.KeyLookups++
 		lk.answer, lk.err = v.resolve(name)
 	}
-	status, reason := v.authorize(record, lk, report)
+	status, reason, notAfter := v.authorize(record, lk, report)
+	res.KeyNotAfter = notAfter
 	return done(status, reason, evidence)
 }
 
-// authorize applies the key-record outcomes of draft section "Discovery failures and fallback".
-func (v *verifier) authorize(record *Record, lk *lookup, report *Report) (string, string) {
+// noTimestampBeforeCutoff is why a key record with na= fails closed without a usable timestamp.
+const noTimestampBeforeCutoff = "verification requires a trusted RFC 3161 timestamp before cutoff"
+
+// retired returns "" when a key record's na= retirement cutoff (if any) is met by a trusted
+// timestamp whose upper bound is at or before it, and otherwise why the record is Unable to verify.
+func (v *verifier) retired(record *Record, notAfter *int64) string {
+	if notAfter == nil {
+		return ""
+	}
+	problem := cutoffProblem(record, v.validate, *notAfter)
+	if problem == "" {
+		return ""
+	}
+	return fmt.Sprintf("Key record retired at %s (na=%d); %s",
+		time.Unix(*notAfter, 0).UTC().Format("2006-01-02T15:04:05Z"), *notAfter, problem)
+}
+
+// authorize applies the key-record outcomes of draft section "Discovery failures and fallback" and
+// the key record's na= retirement cutoff. It also returns that cutoff once the key record is known
+// to name the record's key.
+func (v *verifier) authorize(record *Record, lk *lookup, report *Report) (string, string, *int64) {
 	if lk.err != nil {
-		return StatusUnableToVerify, "DNS lookup failed: " + lk.err.Error()
+		return StatusUnableToVerify, "DNS lookup failed: " + lk.err.Error(), nil
 	}
 	secure := lk.answer.State == answerSecure
 	if !secure && lk.answer.State != answerInsecure {
-		return StatusUnableToVerify, "DNSSEC state is indeterminate; no publisher lookup"
+		return StatusUnableToVerify, "DNSSEC state is indeterminate; no publisher lookup", nil
 	}
 	key, err := keyRecordFromTXT(lk.answer.TXT)
 	if err != nil {
-		return StatusUnableToVerify, err.Error()
+		return StatusUnableToVerify, err.Error(), nil
 	}
 	fetch := func() ([]byte, error) {
 		if !lk.fetched {
@@ -822,28 +949,35 @@ func (v *verifier) authorize(record *Record, lk *lookup, report *Report) (string
 	}
 	if key.ph == nil {
 		if secure {
-			return StatusRevoked, "DNSSEC-authenticated key record revokes this selector (empty ph=)"
+			return StatusRevoked, "DNSSEC-authenticated key record revokes this selector (empty ph=)", nil
 		}
 		if body, err := fetch(); err == nil && httpsLineMatches(body, key.line) {
-			return StatusRevoked, "DNS key record and publisher HTTPS revoke this selector (empty ph=)"
+			return StatusRevoked, "DNS key record and publisher HTTPS revoke this selector (empty ph=)", nil
 		}
-		return StatusUnableToVerify, "DNS key record revokes this selector, but publisher HTTPS does not confirm it (revocation not confirmed)"
+		return StatusUnableToVerify, "DNS key record revokes this selector, but publisher HTTPS does not confirm it (revocation not confirmed)", nil
 	}
 	if key.algorithm != record.Algorithm {
-		return StatusUnableToVerify, "DNS key record algorithm " + key.algorithm + " differs from the record's " + record.Algorithm
+		return StatusUnableToVerify, "DNS key record algorithm " + key.algorithm + " differs from the record's " + record.Algorithm, nil
 	}
 	if !bytes.Equal(key.ph, sha512Of(record.PublicKey)) {
-		return StatusUnableToVerify, "DNS key fingerprint does not match the enclosed key"
+		return StatusUnableToVerify, "DNS key fingerprint does not match the enclosed key", nil
 	}
+	notAfter := key.notAfter
 	if secure {
-		return StatusVerifiedDNSSEC, "Enclosed key matches the DNSSEC-authenticated key record"
+		if problem := v.retired(record, notAfter); problem != "" {
+			return StatusUnableToVerify, problem, notAfter
+		}
+		return StatusVerifiedDNSSEC, "Enclosed key matches the DNSSEC-authenticated key record", notAfter
 	}
 	body, err := fetch()
 	if err != nil {
-		return StatusUnableToVerify, "Publisher HTTPS key file unavailable: " + err.Error()
+		return StatusUnableToVerify, "Publisher HTTPS key file unavailable: " + err.Error(), notAfter
 	}
 	if !httpsLineMatches(body, key.line) {
-		return StatusUnableToVerify, "Publisher HTTPS line differs from the DNS key record"
+		return StatusUnableToVerify, "Publisher HTTPS line differs from the DNS key record", notAfter
 	}
-	return StatusVerifiedDNSHTTPS, "Enclosed key matches the DNS key record and the identical publisher HTTPS line"
+	if problem := v.retired(record, notAfter); problem != "" {
+		return StatusUnableToVerify, problem, notAfter
+	}
+	return StatusVerifiedDNSHTTPS, "Enclosed key matches the DNS key record and the identical publisher HTTPS line", notAfter
 }

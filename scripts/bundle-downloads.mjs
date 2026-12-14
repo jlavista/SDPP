@@ -56,6 +56,9 @@ if (existsSync('examples/documents')) {
     copyFileSync(`examples/documents/${name}`, `${examples}/documents/${name}`);
   }
 }
+// The example.org key history loaded by key-history.html (test keys only, never a real domain's history).
+mkdirSync(`${examples}/key-history`, { recursive: true });
+copyFileSync('examples/key-history/entries.txt', `${examples}/key-history/entries.txt`);
 
 // Release files signed by scripts/sign-release.ps1 with the live key, copied unchanged.
 if (existsSync('releases')) {

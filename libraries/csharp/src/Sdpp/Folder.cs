@@ -119,13 +119,14 @@ internal static class Folder
     private static string Norm(string s) => OperatingSystem.IsWindows() ? s.ToLowerInvariant() : s;
 
     public static IReadOnlyList<string> Sign(string folder, PrivateKey key, string domain, string selector, bool embedFiles,
-        long now, bool deterministic, Action<string>? warn)
+        long now, bool deterministic, Action<string>? warn, string? historyPointer = null)
     {
         ArgumentNullException.ThrowIfNull(folder);
         ArgumentNullException.ThrowIfNull(key);
         if (!Directory.Exists(folder)) throw new SdppException($"{folder} is not a folder");
         if (deterministic) throw new SdppUnsupportedException(Core.DeterministicUnavailable);
         Core.Owner(domain, selector);
+        if (historyPointer is not null) Core.CheckHistoryPointerValue(historyPointer);
         warn ??= m => Console.Error.WriteLine("warning: " + m);
         var pub = key.PublicKey;
         var written = new List<string>();
@@ -159,7 +160,7 @@ internal static class Folder
             }
             if (embedFiles && found is not null)
             {
-                var line = Core.SignLine(digest!, key, domain, selector, now, null, found.Binding, deterministic);
+                var line = Core.SignLine(digest!, key, domain, selector, now, null, found.Binding, deterministic, historyPointer);
                 byte[]? signed = null;
                 try { signed = Embed.Rewrite(data, name, found, Lines(embedded, line)); }
                 catch (SdppFormatException ex) { fallback = ex.Message; }
@@ -174,7 +175,7 @@ internal static class Folder
             }
             if (HasMine(detached, domain, selector, pub)) continue;
             if (embedFiles && fallback is not null) warn($"{path}: {fallback}; signing in {name}.sdpp instead");
-            var output = Lines(detached, Core.SignLine(whole, key, domain, selector, now, null, Core.Detached, deterministic));
+            var output = Lines(detached, Core.SignLine(whole, key, domain, selector, now, null, Core.Detached, deterministic, historyPointer));
             try { Core.SplitSidecar(output); }
             catch (SdppFormatException ex) { throw new SdppFormatException($"{sidecar}: {ex.Message}", ex); }
             if (IsLink(new FileInfo(sidecar))) continue;

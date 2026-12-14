@@ -105,8 +105,8 @@ fn publishing_helpers_for_both_algorithms() {
         let ph = STANDARD.encode(Sha512::digest(&public));
         assert_eq!((key_fingerprint(&public).unwrap(), ph.len()), (ph.clone(), 88));
         let txt = format!("v=SDPP1; a={alg}; ph={ph}");
-        assert_eq!(dns_txt_record(&public).unwrap(), txt);
-        assert_eq!(https_key_file(&public).unwrap(), format!("{txt}\n"));
+        assert_eq!(dns_txt_record(&public, None).unwrap(), txt);
+        assert_eq!(https_key_file(&public, None).unwrap(), format!("{txt}\n"));
         assert_eq!(public_key_file(&public).unwrap(), format!("{}\n", STANDARD.encode(&public)));
         assert_eq!(revocation_txt_record(Some(alg)).unwrap(), format!("v=SDPP1; a={alg}; ph="));
         let fresh = generate_key(Some(alg)).unwrap();
@@ -128,8 +128,8 @@ fn publishing_helpers_for_both_algorithms() {
         let raw = vec![0u8; len];
         assert!(key_algorithm(&raw).is_err(), "{len}");
         assert!(key_fingerprint(&raw).is_err(), "{len}");
-        assert!(dns_txt_record(&raw).is_err(), "{len}");
-        assert!(https_key_file(&raw).is_err(), "{len}");
+        assert!(dns_txt_record(&raw, None).is_err(), "{len}");
+        assert!(https_key_file(&raw, None).is_err(), "{len}");
         assert!(public_key_file(&raw).is_err(), "{len}");
     }
     for (d, s) in [("example", "key1"), ("Example.org", "key1"), ("example.123", "k"), ("example.org", "_k"), ("example.org", "a.b")] {
@@ -224,8 +224,8 @@ fn key_record_outcomes() {
     let k = key("mldsa87", 3);
     let sidecar = sign_detached(CONTENT, "example.org", "key1", &k, &at(T)).unwrap();
     let (txt, other, revoked, revoked65) = (
-        dns_txt_record(&public_key(&k)).unwrap(),
-        dns_txt_record(&public_key(&key("mldsa87", 4))).unwrap(),
+        dns_txt_record(&public_key(&k), None).unwrap(),
+        dns_txt_record(&public_key(&key("mldsa87", 4)), None).unwrap(),
         revocation_txt_record(Some("mldsa87")).unwrap(),
         revocation_txt_record(Some("mldsa65")).unwrap(),
     );
@@ -324,7 +324,7 @@ fn unsigned_files_report_their_binding() {
     // A sidecar is always detached, also for a supported format.
     let k = key("mldsa65", 12);
     let sidecar = sign_detached(&jpeg(), "example.org", "key1", &k, &at(T)).unwrap();
-    let txt = dns_txt_record(&public_key(&k)).unwrap();
+    let txt = dns_txt_record(&public_key(&k), None).unwrap();
     let report = verify_sidecar(&jpeg(), &sidecar, dns(DnsState::Secure, &[&txt]), no_https());
     assert_eq!((report.binding.as_str(), statuses(&report)), ("detached", vec![Status::VerifiedDnssec]));
 }
@@ -333,7 +333,7 @@ fn unsigned_files_report_their_binding() {
 fn local_algorithm_policy() {
     let k = key("mldsa65", 5);
     let sidecar = sign_detached(CONTENT, "example.org", "key1", &k, &at(T)).unwrap();
-    let txt = dns_txt_record(&public_key(&k)).unwrap();
+    let txt = dns_txt_record(&public_key(&k), None).unwrap();
     let run = |algorithms: Option<Vec<&str>>, lookup_txt: Lookup| {
         let options = VerifyOptions {
             sidecar: Some(sidecar.clone()),
@@ -416,7 +416,7 @@ fn cosignatures_share_lookups_and_respect_limits() {
     }
     let sidecar = sidecar.unwrap();
     assert_eq!(parse_sidecar(&sidecar).unwrap().len(), 4);
-    let (txt_k, txt_other) = (dns_txt_record(&public_key(&k)).unwrap(), dns_txt_record(&public_key(&other)).unwrap());
+    let (txt_k, txt_other) = (dns_txt_record(&public_key(&k), None).unwrap(), dns_txt_record(&public_key(&other), None).unwrap());
     let seen = Rc::new(RefCell::new(vec![]));
     let (log, a, b) = (seen.clone(), txt_k.clone(), txt_other.clone());
     let lookup: Lookup = Some(Box::new(move |name: &str| {
@@ -450,7 +450,7 @@ fn cosignatures_share_lookups_and_respect_limits() {
 fn timestamps_never_change_the_status() {
     let k = key("mldsa87", 15);
     let line = first_line(&sign_detached(CONTENT, "example.org", "key1", &k, &at(T)).unwrap());
-    let txt = dns_txt_record(&public_key(&k)).unwrap();
+    let txt = dns_txt_record(&public_key(&k), None).unwrap();
     for (sidecar, roots, status, tokens) in [
         (format!("{line}\n"), None, TimeStatus::Absent, 0),
         (format!("{line}\n"), Some(TsaTrust::Public), TimeStatus::Absent, 0),
@@ -514,7 +514,7 @@ fn timestamp_requests() {
 #[test]
 fn jpeg_cosignatures_span_app15_segments() {
     let k = key("mldsa87", 10);
-    let txt = dns_txt_record(&public_key(&k)).unwrap();
+    let txt = dns_txt_record(&public_key(&k), None).unwrap();
     let original = jpeg();
     let mut file = original.clone();
     let mut segments = vec![];
@@ -563,7 +563,7 @@ fn sign_file_modes() {
 #[test]
 fn sign_folder_signs_each_file_once() {
     let (k, other) = (key("mldsa65", 13), key("mldsa87", 14));
-    let txt = dns_txt_record(&public_key(&k)).unwrap();
+    let txt = dns_txt_record(&public_key(&k), None).unwrap();
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("sdpp-api-sign-folder");
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("sub")).unwrap();
@@ -705,7 +705,7 @@ fn minimal_pdf() -> Vec<u8> {
 #[test]
 fn https_key_file_rejects_bare_cr() {
     let k = key("mldsa65", 21);
-    let txt = dns_txt_record(&public_key(&k)).unwrap();
+    let txt = dns_txt_record(&public_key(&k), None).unwrap();
     let sidecar = sign_detached(CONTENT, "example.org", "key1", &k, &at(T)).unwrap();
 
     // LF and CRLF are accepted per draft ABNF `key-record [ [ CR ] LF ]`.
@@ -722,7 +722,7 @@ fn https_key_file_rejects_bare_cr() {
 #[test]
 fn pdf_duplicate_sdpp_begin_is_invalid_and_sign_file_propagates_embed_error() {
     let k = key("mldsa65", 22);
-    let txt = dns_txt_record(&public_key(&k)).unwrap();
+    let txt = dns_txt_record(&public_key(&k), None).unwrap();
     let signed_pdf = sign_embedded(&minimal_pdf(), "example.org", "key1", &k, &at(T)).unwrap();
     let opts = VerifyOptions { lookup_txt: dns(DnsState::Secure, &[&txt]), ..Default::default() };
     assert!(is_verified(&verify(&signed_pdf, &opts).unwrap()));
@@ -863,7 +863,7 @@ fn sign_folder_does_not_skip_forged_or_other_key_same_selector_record() {
     assert!(written.contains(&f2_sidecar), "different-key same-selector sidecar must not be skipped: {written:?}");
     assert!(written.contains(&f3), "different-key same-selector embedded PNG must not be skipped: {written:?}");
 
-    let real_txt = dns_txt_record(&public_key(&real_key)).unwrap();
+    let real_txt = dns_txt_record(&public_key(&real_key), None).unwrap();
 
     // Forged record in f1_sidecar was dropped (stale) and replaced with valid record under real_key.
     let s1 = std::fs::read(&f1_sidecar).unwrap();
@@ -890,4 +890,111 @@ fn sign_folder_does_not_skip_forged_or_other_key_same_selector_record() {
     assert_eq!(statuses(&rep3), [Status::UnableToVerify, Status::VerifiedDnssec]);
 
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+// --- Key history additions: the kh pointer and the na cutoff ------------------------------------------------------
+
+#[test]
+fn every_signing_function_appends_the_history_pointer() {
+    let k = key("mldsa65", 21);
+    let txt = dns_txt_record(&public_key(&k), None).unwrap();
+    let pointer = STANDARD.encode(Sha512::digest(b"the newest key history entry"));
+    let tail = format!("; kh={pointer}");
+    let with = SignOptions { history_pointer: Some(pointer.clone()), ..at(T) };
+    let secure = |sidecar: Option<Vec<u8>>| VerifyOptions {
+        sidecar,
+        lookup_txt: dns(DnsState::Secure, &[&txt]),
+        fetch_https_key: no_https(),
+        ..Default::default()
+    };
+    let embedded_line = |file: &[u8]| first_line(&extract_embedded(file, None).unwrap().unwrap().payload.unwrap());
+
+    let sidecar = sign_detached(CONTENT, "example.org", "key1", &k, &with).unwrap();
+    let line = first_line(&sidecar);
+    assert!(line.ends_with(&tail), "{line}");
+    assert_eq!(parse_record(&line).unwrap().evidence, [("kh".to_string(), pointer.clone())]);
+    assert!(is_verified(&verify(CONTENT, &secure(Some(sidecar))).unwrap()));
+
+    let image = sign_embedded(&png(), "example.org", "key1", &k, &with).unwrap();
+    assert!(embedded_line(&image).ends_with(&tail));
+    assert!(is_verified(&verify(&image, &secure(None)).unwrap()));
+
+    let embedded = sign_file(&jpeg(), "example.org", "key1", &k, &with).unwrap();
+    assert_eq!(embedded.mode, SignMode::Embedded);
+    assert!(embedded_line(&embedded.file).ends_with(&tail));
+    assert!(is_verified(&verify(&embedded.file, &secure(None)).unwrap()));
+    let detached = sign_file(CONTENT, "example.org", "key1", &k, &with).unwrap();
+    assert_eq!(detached.mode, SignMode::Detached);
+    assert!(first_line(detached.sidecar.as_deref().unwrap()).ends_with(&tail));
+
+    let root = scratch("sdpp-api-history-pointer");
+    std::fs::write(root.join("a.png"), png()).unwrap();
+    std::fs::write(root.join("notes.txt"), CONTENT).unwrap();
+    assert_eq!(sign_folder(&root, "example.org", "key1", &k, &with).unwrap().len(), 2);
+    let signed = std::fs::read(root.join("a.png")).unwrap();
+    assert!(embedded_line(&signed).ends_with(&tail));
+    assert!(is_verified(&verify(&signed, &secure(None)).unwrap()));
+    assert!(first_line(&std::fs::read(root.join("notes.txt.sdpp")).unwrap()).ends_with(&tail));
+    std::fs::remove_dir_all(&root).unwrap();
+
+    // Anything but canonical padded Base64 of 64 octets is refused before anything is signed or written.
+    let untouched = scratch("sdpp-api-history-pointer-refused");
+    std::fs::write(untouched.join("notes.txt"), CONTENT).unwrap();
+    let zeros = STANDARD.encode([0u8; 64]);
+    let bad_pointers = [
+        "AAAA".to_string(),
+        String::new(),
+        STANDARD.encode([7u8; 48]),
+        URL_SAFE_NO_PAD.encode(Sha512::digest(b"entry")),
+        format!("{}B==", &zeros[..85]),
+        format!("{pointer} "),
+        format!("{pointer}; s=key2"),
+    ];
+    let refused = |result: Result<()>| matches!(result, Err(Error::InvalidArgument(_)));
+    for bad in bad_pointers {
+        let options = SignOptions { history_pointer: Some(bad.clone()), ..at(T) };
+        assert!(refused(sign_detached(CONTENT, "example.org", "key1", &k, &options).map(drop)), "{bad}");
+        assert!(refused(sign_embedded(&png(), "example.org", "key1", &k, &options).map(drop)), "{bad}");
+        assert!(refused(sign_file(&jpeg(), "example.org", "key1", &k, &options).map(drop)), "{bad}");
+        assert!(refused(sign_file(CONTENT, "example.org", "key1", &k, &options).map(drop)), "{bad}");
+        assert!(refused(sign_folder(&untouched, "example.org", "key1", &k, &options).map(drop)), "{bad}");
+    }
+    assert_eq!(std::fs::read_dir(&untouched).unwrap().count(), 1, "nothing written");
+    std::fs::remove_dir_all(&untouched).unwrap();
+}
+
+#[test]
+fn key_records_with_a_retirement_cutoff() {
+    let k = key("mldsa87", 22);
+    let public = public_key(&k);
+    let plain = dns_txt_record(&public, None).unwrap();
+    for na in [0, T, 253_402_300_799] {
+        let txt = dns_txt_record(&public, Some(na)).unwrap();
+        assert_eq!(txt, format!("{plain}; na={na}"));
+        assert_eq!(https_key_file(&public, Some(na)).unwrap(), format!("{txt}\n"));
+    }
+    assert!(matches!(dns_txt_record(&public, Some(253_402_300_800)), Err(Error::InvalidArgument(_))));
+    assert!(matches!(https_key_file(&public, Some(u64::MAX)), Err(Error::InvalidArgument(_))));
+    assert!(dns_txt_record(&[0u8; 32], Some(T)).is_err());
+
+    // On both authorization paths a key record with na needs a trusted timestamp at or before it (the shared vectors
+    // cover the timestamps); without one the record is Unable to verify, and the result reports the cutoff.
+    let na = T + 60;
+    let txt = dns_txt_record(&public, Some(na)).unwrap();
+    let body = https_key_file(&public, Some(na)).unwrap().into_bytes();
+    let sidecar = sign_detached(CONTENT, "example.org", "key1", &k, &at(T)).unwrap();
+    let reason = format!(
+        "Key record retired at 2026-01-01T00:01:00Z (na={na}); \
+         verification requires a trusted RFC 3161 timestamp before cutoff"
+    );
+    let paths = [(dns(DnsState::Secure, &[&txt]), no_https()), (dns(DnsState::Insecure, &[&txt]), https(Some(body)))];
+    for (lookup, fetch) in paths {
+        let report = verify_sidecar(CONTENT, &sidecar, lookup, fetch);
+        let result = &report.records[0];
+        assert_eq!((result.status, result.reason.as_str()), (Status::UnableToVerify, reason.as_str()));
+        assert_eq!(result.key_not_after, Some(na));
+    }
+    let plain_body = format!("{plain}\n").into_bytes();
+    let report = verify_sidecar(CONTENT, &sidecar, dns(DnsState::Insecure, &[&plain]), https(Some(plain_body)));
+    assert_eq!((report.records[0].status, report.records[0].key_not_after), (Status::VerifiedDnsHttps, None));
 }

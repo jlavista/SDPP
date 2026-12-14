@@ -4,22 +4,21 @@
  * Signatures are pure ML-DSA (FIPS 204, `@noble/post-quantum`) and every hash is SHA-512. The protocol logic is the
  * browser reference implementation in web/*.ts, bundled into this package at build time.
  */
-import { promises as dnsPromises } from 'node:dns';
 import { promises as fs } from 'node:fs';
-import { request as httpsRequest } from 'node:https';
-import { BlockList, isIP } from 'node:net';
 import { join, relative, sep } from 'node:path';
 import { Boolean as Asn1Boolean, fromBER, Integer, ObjectIdentifier, OctetString, Sequence } from 'asn1js';
 import { ContentInfo, SignedData, TimeStampReq, TimeStampResp, TSTInfo } from 'pkijs';
 import * as core from '../../../web/core';
 import * as embed from '../../../web/embed';
 import * as keyfile from '../../../web/keyfile';
+import * as keyhistory from '../../../web/keyhistory';
 import { liveResolver, type Provider } from '../../../web/doh';
 import { archivalImprintInput as rawArchivalImprintInput, DEFAULT_ROOT_ANCHORS as DEFAULT_ARCHIVE_ROOT_ANCHORS } from '../../../web/dnssec-archive';
 import { PUBLIC_TSA_ROOTS_PEM as PUBLIC_ROOTS } from '../../../web/public-tsa-roots';
 import { signRecord } from '../../../web/sign-core';
 import { timestampValidator } from '../../../web/timestamps';
 import { verifyInput } from '../../../web/verify-input';
+import { fetchHistory as fetchHistoryBytes, publisherGet } from './node-network';
 
 // --- Types and constants --------------------------------------------------------------------------------------
 
@@ -39,6 +38,8 @@ export interface Extracted { format: string; content: Uint8Array; payload: Uint8
 export interface SdppRecord {
   algorithm: Algorithm; domain: string; selector: string; publicKey: Uint8Array; time: number; digest: Uint8Array;
   signature: Uint8Array; source: string | null; timestampTokens: string[]; dnsArchive: string | null; unsigned: string;
+  /** Every unsigned evidence field after `b`, as [name, value] pairs in wire order (`tst`, `dns`, `kh`, unknown names). */
+  evidence: [string, string][];
 }
 export interface OfflineResult {
   domain: string | null; selector: string | null; time: number | null; algorithm: string | null; valid: boolean; reason: string;
@@ -110,6 +111,62 @@ export interface TimestampProof {
 /** The fields of a well-formed `v=1` record whose algorithm is not implemented. */
 export interface UnsupportedFields { algorithm: string; domain: string; selector: string; time: number }
 
+/** A key history event (section 6). */
+export type HistoryEvent = 'add' | 'retire' | 'revoke';
+export type HistoryLevel = 'error' | 'warning' | 'note';
+/** One parsed key history entry. `keyFingerprint` is the decoded `ph`; `publicKey` (`p`) is present on `add` only. */
+export interface HistoryEntry {
+  line: string;
+  /** `U`: the line up to `; pb=`, else up to `; ob=`, else the whole line. */
+  unsigned: string;
+  event: HistoryEvent; domain: string; selector: string; algorithm: Algorithm; keyFingerprint: Uint8Array; time: number;
+  notAfter: number | null; root: boolean; prev: Uint8Array | null; endorser: string | null; publicKey: Uint8Array | null;
+  endorsement: Uint8Array | null;
+  /** SHA-512 of `line`: what the next entry's `prev` and a record's `kh` commit to. */
+  digest: Uint8Array;
+}
+/**
+ * A selector's key as the history records it. `added` and `revoked` are entry indexes; `anchor` is the unendorsed entry
+ * its endorsements trace back to.
+ */
+export interface HistoryKey {
+  selector: string; algorithm: Algorithm; keyFingerprint: Uint8Array; publicKey: Uint8Array; root: boolean; added: number;
+  endorsedBy: string | null; anchor: number; notAfter: number | null; revoked: number | null;
+}
+/** A chain error, warning or note (`index` is the entry, or null), or a DNS comparison warning (`selector`). */
+export interface HistoryFinding { index: number | null; level: HistoryLevel; code: string; text: string; selector: string | null }
+/** The accepted entries, the keys they define (by selector, in order of addition) and the findings (in order). */
+export interface HistoryReport {
+  readonly domain: string;
+  readonly entries: HistoryEntry[];
+  readonly keys: Map<string, HistoryKey>;
+  readonly findings: HistoryFinding[];
+  /** True when no finding is an error. */
+  readonly valid: boolean;
+  /** The first error finding, or null. */
+  readonly error: HistoryFinding | null;
+}
+/** An active key that endorses a change: its selector and private key, as an object or a `[selector, key]` pair. */
+export type HistoryEndorser = { selector: string; key: PrivateKey } | readonly [selector: string, key: PrivateKey];
+export interface HistoryAddOptions {
+  /** Unix seconds (default now). */
+  time?: number | null;
+  /** Without it, every entry after the first is an unendorsed change. */
+  endorser?: HistoryEndorser | null;
+  /** A root key (`r=root`) only endorses and never signs content (default false). */
+  root?: boolean;
+  /** Retirement cutoff (`na`, Unix seconds) recorded with the key. */
+  notAfter?: number | null;
+}
+export interface HistoryChangeOptions {
+  /** Unix seconds (default now). */
+  time?: number | null;
+  endorser?: HistoryEndorser | null;
+}
+/** Each selector's single SDPP key record TXT string, or null when it has none. */
+export type HistoryDnsRecords =
+  ReadonlyMap<string, string | null | undefined> | Readonly<Record<string, string | null | undefined>>;
+
 export interface SignOptions {
   /** Absolute HTTP(S) URI (≤ 2048 octets), stored as `u=`. */
   source?: string | null;
@@ -117,6 +174,8 @@ export interface SignOptions {
   time?: number | null;
   /** FIPS 204 deterministic signing (test vectors); hedged by default. */
   deterministic?: boolean;
+  /** `historyPointer(lines)` of the publisher's key history: appended after `b=` as the unsigned evidence field `kh=`. */
+  historyPointer?: string | null;
 }
 export interface SignDetachedOptions extends SignOptions { existingSidecar?: Uint8Array | null }
 export interface SignEmbeddedOptions extends SignOptions { filename?: string | null }
@@ -125,6 +184,8 @@ export interface SignFolderOptions {
   embed?: boolean;
   time?: number | null;
   deterministic?: boolean;
+  /** Adds `kh=` to every new record (see SignOptions.historyPointer). */
+  historyPointer?: string | null;
   /** Receives warnings such as a sidecar fallback (default: `warning: …` on stderr). */
   warn?: (message: string) => void;
 }
@@ -212,10 +273,16 @@ export const UnsupportedProfile: ErrorClass = embed.UnsupportedProfile;
 export const KeyFileError: ErrorClass = keyfile.KeyFileError;
 /** A key file needs a passphrase (`needed` true) or the passphrase is wrong (`needed` false); a `KeyFileError`. */
 export const PassphraseError = keyfile.PassphraseError as unknown as ErrorClass<Error & { readonly needed: boolean }>;
+/**
+ * A malformed key history entry or history, or a broken chain rule (a `FormatError`): `code` names the rule
+ * (`malformed`, `broken-chain`, ...) and `index` is the 0-based entry index, or null.
+ */
+export const HistoryError = keyhistory.HistoryError as unknown as
+  ErrorClass<Error & { readonly code: string; readonly index: number | null }>;
 
 for (const [name, error] of Object.entries({
   FormatError, Unsupported, DiscoveryError, Revoked, EvidenceError, ImprintMismatch: core.ImprintMismatch, EmbedError,
-  UnsupportedContainer, UnsupportedProfile, KeyFileError, PassphraseError,
+  UnsupportedContainer, UnsupportedProfile, KeyFileError, PassphraseError, HistoryError,
 })) Object.defineProperty(error.prototype, 'name', { value: name, writable: true, configurable: true });
 
 const SHA512_OID = '2.16.840.1.101.3.4.2.3';
@@ -367,12 +434,13 @@ function when(time?: number | null): number {
   return time;
 }
 
-/** One canonical record line (without LF) over `content` with binding F. */
+/** One canonical record line (without LF) over `content` with binding F, ending in `; kh=` with a history pointer. */
 function signLine(content: Uint8Array, key: PrivateKey, domain: string, selector: string, binding: string,
                   options: SignOptions): Promise<string> {
   if (options.source != null && typeof options.source !== 'string') throw new TypeError('source must be a string');
   return signRecord(content, checkKey(key), domain, selector, {
     binding, source: options.source ?? undefined, time: when(options.time), deterministic: options.deterministic === true,
+    historyPointer: options.historyPointer ?? null,
   });
 }
 
@@ -414,6 +482,7 @@ export async function signEmbedded(data: Uint8Array, domain: string, selector: s
 export async function signFile(data: Uint8Array, domain: string, selector: string, key: PrivateKey,
                                options: SignFileOptions = {}): Promise<SignResult> {
   const input = bytesArg(data, 'data');
+  if (options.historyPointer != null) keyhistory.checkHistoryPointerValue(options.historyPointer);
   const signing = { ...options, time: when(options.time) };
   if (options.embed ?? true) {
     try {
@@ -424,7 +493,7 @@ export async function signFile(data: Uint8Array, domain: string, selector: strin
     }
   }
   const sidecar = await signDetached(input, domain, selector, key, { source: signing.source, time: signing.time,
-    deterministic: signing.deterministic });
+    deterministic: signing.deterministic, historyPointer: signing.historyPointer });
   return { mode: 'detached', format: null, file: plain(input), sidecar };
 }
 
@@ -493,10 +562,12 @@ export async function signFolder(folder: string, domain: string, selector: strin
                                  options: SignFolderOptions = {}): Promise<string[]> {
   if (!(await fs.stat(folder).catch(() => undefined))?.isDirectory()) throw new Error(`${folder} is not a folder`);
   core.owner(domain, selector);
+  if (options.historyPointer != null) keyhistory.checkHistoryPointerValue(options.historyPointer);
   const pub = keyfile.publicKeyOf(checkKey(key));
   const embedding = options.embed ?? true;
   const warn = options.warn ?? ((message: string) => { process.stderr.write(`warning: ${message}\n`); });
-  const signing: SignOptions = { time: when(options.time), deterministic: options.deterministic };
+  const signing: SignOptions = { time: when(options.time), deterministic: options.deterministic,
+    historyPointer: options.historyPointer };
   const isMine = (r: core.SdppRecord) => r.domain === domain && r.selector === selector && core.equalBytes(r.publicKey, pub);
   const written: string[] = [];
   for (const path of await folderFiles(folder)) {
@@ -590,6 +661,7 @@ export function parseRecord(line: string | Uint8Array): SdppRecord {
     algorithm: record.algorithm, domain: record.domain, selector: record.selector, publicKey: plain(record.publicKey),
     time: record.time, digest: plain(record.digest), signature: plain(record.signature), source: record.source,
     timestampTokens: [...record.tokens], dnsArchive: record.dns, unsigned: record.unsigned,
+    evidence: record.evidence.map(field => [field.name, field.value]),
   };
 }
 
@@ -751,144 +823,14 @@ export function isVerified(value: Report): boolean {
   return value.records.length > 0 && value.records.every(r => r.status === VERIFIED_DNSSEC || r.status === VERIFIED_DNS_HTTPS);
 }
 
-const nonPublic = new BlockList();
-for (const [net, prefix] of [
-  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12],
-  ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.88.99.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24],
-  ['203.0.113.0', 24], ['224.0.0.0', 4], ['240.0.0.0', 4],
-] as const) nonPublic.addSubnet(net, prefix, 'ipv4');
-for (const [net, prefix] of [['2001::', 23], ['2001:db8::', 32], ['2002::', 16], ['3fff::', 20]] as const) {
-  nonPublic.addSubnet(net, prefix, 'ipv6');
-}
-const globalUnicast6 = new BlockList();
-globalUnicast6.addSubnet('2000::', 3, 'ipv6');
-
-function isPublicAddress(address: string): boolean {
-  const family = isIP(address);
-  if (family === 4) return !nonPublic.check(address, 'ipv4');
-  return family === 6 && globalUnicast6.check(address, 'ipv6') && !nonPublic.check(address, 'ipv6');
-}
-
-interface HttpsReply { status: number; location?: string; body?: Uint8Array }
-
-/** One GET pinned to a checked address; the body is read only for HTTP 200 (text/plain, identity, ≤ 256 octets). */
-function httpsGet(host: string, address: string, family: number, path: string, timeout: number): Promise<HttpsReply> {
-  return new Promise((resolve, reject) => {
-    const req = httpsRequest({
-      host, servername: host, path, method: 'GET', agent: false,
-      headers: { Accept: 'text/plain', 'Accept-Encoding': 'identity' },
-      // Pin the connection to the address checked by publicGet; TLS still authenticates the host name.
-      lookup: ((_host: string, opts: { all?: boolean }, callback: (...args: unknown[]) => void) => {
-        if (opts?.all) callback(null, [{ address, family }]);
-        else callback(null, address, family);
-      }) as never,
-    }, res => {
-      const status = res.statusCode ?? 0;
-      if (status !== 200) {
-        const location = res.headers.location;
-        res.destroy();
-        resolve({ status, location: typeof location === 'string' ? location : undefined });
-        return;
-      }
-      const type = (res.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
-      const encoding = (res.headers['content-encoding'] ?? 'identity').trim().toLowerCase();
-      if (type !== 'text/plain' || encoding !== 'identity') {
-        res.destroy();
-        reject(new core.DiscoveryError(`Publisher HTTPS response is not identity-encoded text/plain (${type || 'no media type'})`));
-        return;
-      }
-      const chunks: Buffer[] = [];
-      let size = 0;
-      res.on('data', (chunk: Buffer) => {
-        size += chunk.length;
-        if (size > core.MAX_HTTPS_LINE) {
-          res.destroy();
-          reject(new core.DiscoveryError(`Publisher HTTPS response exceeds ${core.MAX_HTTPS_LINE} octets`));
-          return;
-        }
-        chunks.push(chunk);
-      });
-      res.on('end', () => resolve({ status, body: new Uint8Array(Buffer.concat(chunks)) }));
-      res.on('error', reject);
-    });
-    const timer = setTimeout(() => req.destroy(Object.assign(new Error('Publisher HTTPS deadline exceeded'), { code: 'ETIMEDOUT' })), timeout);
-    req.on('close', () => clearTimeout(timer));
-    req.on('error', reject);
-    req.end();
-  });
-}
-
-const connectErrors = new Set(['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH', 'EADDRNOTAVAIL']);
-
-async function lookupWithDeadline(host: string, deadline: number) {
-  const remaining = deadline - Date.now();
-  if (remaining <= 0) throw new core.DiscoveryError('Publisher HTTPS deadline exceeded');
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const lookup = dnsPromises.lookup(`${host}.`, { all: true, verbatim: true });
-  // Prevent an unhandled rejection if the deadline fires before lookup fails.
-  lookup.catch(() => {});
-  try {
-    return await Promise.race([
-      lookup,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new core.DiscoveryError('Publisher HTTPS deadline exceeded')), remaining);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/** GET https://<host><path> on port 443, only when every address of the host is public. */
-async function publicGet(host: string, path: string, deadline: number): Promise<HttpsReply> {
-  if (/(?:^|\.)(?:localhost|local|internal|home\.arpa)$/.test(host)) {
-    throw new core.DiscoveryError('Publisher HTTPS requires a public DNS hostname');
-  }
-  const found = await lookupWithDeadline(host, deadline);
-  if (!found.length || found.some(a => !isPublicAddress(a.address))) {
-    throw new core.DiscoveryError('Publisher HTTPS destination is not public');
-  }
-  const addresses = [...new Map(found.map(a => [a.address, a])).values()];
-  for (const [i, { address, family }] of addresses.entries()) {
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) break;
-    try {
-      return await httpsGet(host, address, family, path, Math.min(remaining, 4000));
-    } catch (error) {
-      const code = (error as { code?: string }).code;
-      if (!(code && connectErrors.has(code)) || i === addresses.length - 1) throw error;
-    }
-  }
-  throw new core.DiscoveryError('Publisher HTTPS deadline exceeded');
-}
-
 /**
  * GET httpsKeyUrl(domain, selector): HTTPS only, no credentials, query or referrer, ≤ 256 octets, HTTP 200 and
  * `text/plain`, public destinations only, at most one redirect allowed by redirectAllowed. Returns the body.
  */
 export async function fetchHttpsKey(domain: string, selector: string): Promise<Uint8Array> {
   core.owner(domain, selector);
-  const deadline = Date.now() + HTTPS_DEADLINE_MS;
-  const path = `/.well-known/sdpp/${selector}.txt`;
-  const redirect = (status: number) => [301, 302, 303, 307, 308].includes(status) || (status >= 300 && status < 400);
-  try {
-    let reply = await publicGet(domain, path, deadline);
-    if (!reply.body) {
-      if (!redirect(reply.status)) throw new core.DiscoveryError(`Publisher HTTPS returned HTTP ${reply.status}`);
-      if (!core.redirectAllowed(domain, selector, reply.status, reply.location ?? '')) {
-        throw new core.DiscoveryError(`Publisher HTTPS redirect is not allowed (HTTP ${reply.status})`);
-      }
-      reply = await publicGet(core.alternateHost(domain)!, path, deadline);
-      if (!reply.body) {
-        throw new core.DiscoveryError(redirect(reply.status) ? 'Publisher HTTPS redirected more than once'
-          : `Publisher HTTPS returned HTTP ${reply.status}`);
-      }
-    }
-    return reply.body;
-  } catch (error) {
-    if (error instanceof core.DiscoveryError) throw error;
-    throw new core.DiscoveryError(`Publisher HTTPS key line unavailable: ${(error as Error).message}`);
-  }
+  return publisherGet(domain, `/.well-known/sdpp/${selector}.txt`, core.MAX_HTTPS_LINE, HTTPS_DEADLINE_MS,
+    'Publisher HTTPS key line');
 }
 
 // --- 5. RFC 3161 timestamps ------------------------------------------------------------------------------------
@@ -1102,4 +1044,138 @@ export async function verifyTimestamp(token: Uint8Array, target: Uint8Array, tsa
 /** Parse a PEM bundle of TSA root certificates (an EvidenceError if it holds none). */
 export function loadTsaRoots(pem: string | Uint8Array): TsaRoots {
   return new TsaRoots(pem);
+}
+
+// --- 6. Key history ------------------------------------------------------------------------------------------------
+
+function endorserArg(endorser: HistoryEndorser | null | undefined): keyhistory.HistoryEndorser | null {
+  if (endorser == null) return null;
+  const pair = endorser as unknown as readonly [unknown, unknown];
+  const [selector, key] = Array.isArray(pair) ? pair
+    : [(endorser as { selector?: unknown }).selector, (endorser as { key?: unknown }).key];
+  if (typeof selector !== 'string') throw new TypeError('An endorser is the selector and private key of an active key');
+  return { selector, key: checkKey(key as PrivateKey) };
+}
+
+/** `https://<domain>/.well-known/sdpp/history/entries.txt` (the domain validates like dnsName). */
+export function historyUrl(domain: string): string {
+  return keyhistory.historyUrl(domain);
+}
+
+/** `https://<domain>/.well-known/sdpp/history/submitter.pub`: the log submitter's public key (OpenSSH ssh-ed25519). */
+export function historySubmitterUrl(domain: string): string {
+  return keyhistory.historySubmitterUrl(domain);
+}
+
+/** `https://<domain>/.well-known/sdpp/history/<index>.proof`: the log proof of entry `index` (0 to 2047). */
+export function historyProofUrl(domain: string, index: number): string {
+  return keyhistory.historyProofUrl(domain, index);
+}
+
+/**
+ * GET historyUrl(domain) under the rules of fetchHttpsKey (HTTPS only; no credentials, query or referrer; public
+ * destinations; HTTP 200 and `text/plain`; at most one redirect, to the same path on the alternate host), at most
+ * 16,777,216 octets within 60 seconds. A failure is a DiscoveryError. It contacts the publisher even on the DNSSEC
+ * path, so file verifiers call it only after the user opts in.
+ */
+export async function fetchHistory(domain: string): Promise<Uint8Array> {
+  return fetchHistoryBytes(domain);
+}
+
+/**
+ * The entries of `entries.txt`: empty input has none; otherwise at most 16,777,216 octets ending in LF and at most
+ * 2,048 non-empty printable ASCII lines of at most 131,072 octets. A HistoryError (`malformed`, null index) otherwise.
+ */
+export function splitHistory(data: Uint8Array | string): string[] {
+  return keyhistory.splitHistory(data);
+}
+
+/** One entry on its own: grammar, the entry rules and `pb` (every failure is a HistoryError `malformed`). */
+export function parseHistoryEntry(line: string): HistoryEntry {
+  return keyhistory.parseHistoryEntry(line);
+}
+
+/** The chain rules over a domain's whole history, in order; checking stops at the first error. */
+export function verifyHistory(lines: Iterable<string>, domain: string): HistoryReport {
+  return keyhistory.verifyHistory(lines, domain);
+}
+
+/** splitHistory then verifyHistory; a framing error becomes a report with one `malformed` error (null index). */
+export function readHistory(data: Uint8Array | string, domain: string): HistoryReport {
+  return keyhistory.readHistory(data, domain);
+}
+
+/** The one line a verifier shows beside, never instead of, the result of a record signed by `selector` with that key. */
+export function historyKeySummary(report: HistoryReport, selector: string, publicKey: Uint8Array): string {
+  return keyhistory.historyKeySummary(report, selector, bytesArg(publicKey, 'publicKey'));
+}
+
+/** For monitors: warnings from comparing a valid history with live key records (selector → TXT or null), by selector. */
+export function compareHistoryDns(report: HistoryReport, dns: HistoryDnsRecords): HistoryFinding[] {
+  return keyhistory.compareHistoryDns(report, dns);
+}
+
+/** Groups of different entries for the same domain with the same `prev` (an honest publisher never produces one). */
+export function findHistoryForks(lines: Iterable<string>): string[][] {
+  return keyhistory.findHistoryForks(lines);
+}
+
+/** Null when `current` keeps every entry of `pinned` (it may append); otherwise the first rewritten or removed index. */
+export function historyDivergence(pinned: readonly string[], current: readonly string[]): number | null {
+  return keyhistory.historyDivergence([...pinned], [...current]);
+}
+
+/** SHA-256 of an entry line without its LF: the 32-octet message logged in Sigsum. */
+export function historyLogMessage(line: string): Uint8Array {
+  return keyhistory.historyLogMessage(line);
+}
+
+/** The signing input KI(role) of `U` for `pop` (the new key) or `endorse` (the endorser), for external signers. */
+export function historySigningInput(role: 'pop' | 'endorse', unsigned: string): Uint8Array {
+  return keyhistory.historySigningInput(role, unsigned);
+}
+
+/** The `kh` value for records signed now: canonical Base64 SHA-512 of the last line (an error for an empty history). */
+export function historyPointer(lines: readonly string[]): string {
+  return keyhistory.historyPointer([...lines]);
+}
+
+/**
+ * Where a record's `kh` places its signing in a valid history of the record's domain (a `pointer-found` note and any
+ * `pointer-before-added` or `pointer-after-revoked` warning, or one `pointer-ambiguous`, `pointer-malformed` or
+ * `pointer-not-found` warning). Empty without `kh`, for an invalid history or when the domains differ.
+ */
+export function checkHistoryPointer(report: HistoryReport, record: SdppRecord): HistoryFinding[] {
+  const evidence = record.evidence.map(field => {
+    if (Array.isArray(field)) return { name: String(field[0]), value: String(field[1]) };
+    const named = field as unknown as core.EvidenceField;
+    return { name: named.name, value: named.value };
+  });
+  return keyhistory.checkHistoryPointer(report, { domain: record.domain, selector: record.selector, evidence });
+}
+
+/**
+ * The `add` entry (without LF) that appends the key under `selector` to the valid history `lines` (empty to start
+ * one), signed by the key (`pb`) and, with an endorser, by the endorser (`ob`). A HistoryError rather than an entry
+ * that breaks a chain rule.
+ */
+export function historyAdd(lines: readonly string[], domain: string, selector: string, key: PrivateKey,
+                           options: HistoryAddOptions = {}): string {
+  return keyhistory.historyAdd([...lines], domain, selector, checkKey(key), {
+    time: options.time, root: options.root === true, notAfter: options.notAfter, endorser: endorserArg(options.endorser),
+  });
+}
+
+/** The `retire` entry setting the retirement cutoff `notAfter` (the key record's `na`) of an active key. */
+export function historyRetire(lines: readonly string[], domain: string, selector: string, notAfter: number,
+                              options: HistoryChangeOptions = {}): string {
+  return keyhistory.historyRetire([...lines], domain, selector, notAfter, {
+    time: options.time, endorser: endorserArg(options.endorser),
+  });
+}
+
+/** The `revoke` entry for an active key (revoke its DNS key record first). */
+export function historyRevoke(lines: readonly string[], domain: string, selector: string,
+                              options: HistoryChangeOptions = {}): string {
+  return keyhistory.historyRevoke([...lines], domain, selector, { time: options.time, endorser: endorserArg(options.endorser) });
 }

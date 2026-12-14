@@ -8,7 +8,9 @@ formats. A verifier checks the SHA-512 content digest and the signature. It then
 TXT record `v=SDPP1; a=<algorithm>; ph=<Base64 SHA-512 of the public key>` at `<selector>._sdpp.<domain>`. That
 record must be authenticated by DNSSEC or, for a proven-unsigned zone, confirmed by the byte-identical line at
 `https://<domain>/.well-known/sdpp/<selector>.txt`. Optional RFC 3161 timestamps (SHA-512 imprints, with renewals)
-show when a signature existed.
+show when a signature existed. A key record can carry a retirement cutoff `na`, after which only records with a trusted
+timestamp from before the cutoff verify. A domain may also publish an optional key history of its keys (*Key
+history* below), which is informational and never changes a verification result.
 
 Version 0.2.0 is post-quantum only. It does not read 0.1.0 (Ed25519) records, keys or DNS records.
 
@@ -161,10 +163,10 @@ record text through `b=`. Signing is hedged (randomized).
 | `byte[] PublicKey(PrivateKey key)` | The raw ML-DSA public key. |
 | `string KeyFingerprint(byte[] publicKey)` | `Base64(SHA-512(publicKey))`, the 88-character `ph` value. |
 | `string DnsName(string domain, string selector)` | `<selector>._sdpp.<domain>`. Rejects invalid or non-canonical names (`SdppFormatException`). |
-| `string DnsTxtRecord(byte[] publicKey)` | `v=SDPP1; a=<algorithm>; ph=<KeyFingerprint>`, the key record. |
+| `string DnsTxtRecord(byte[] publicKey, long? notAfter = null)` | `v=SDPP1; a=<algorithm>; ph=<KeyFingerprint>`, the key record. With `notAfter` (Unix seconds from 0 to 253402300799, otherwise `SdppException`) it ends in `; na=<notAfter>`, the key's retirement cutoff: a record then verifies only with a trusted timestamp from before it (see *Verifying*). |
 | `string RevocationTxtRecord(string algorithm = "mldsa87")` | `v=SDPP1; a=<algorithm>; ph=`, which revokes a selector. |
 | `string HttpsKeyUrl(string domain, string selector)` | `https://<domain>/.well-known/sdpp/<selector>.txt` |
-| `string HttpsKeyFile(byte[] publicKey)` | The body for that URL: `DnsTxtRecord(publicKey)` plus LF, byte-identical to the DNS line. |
+| `string HttpsKeyFile(byte[] publicKey, long? notAfter = null)` | The body for that URL: `DnsTxtRecord(publicKey, notAfter)` plus LF, byte-identical to the DNS line (including `; na=`). |
 | `string PublicKeyUrl(string domain, string selector)` | `https://<domain>/.well-known/sdpp/<selector>.pub` |
 | `string PublicKeyFile(byte[] publicKey)` | `Base64(publicKey)` plus LF: the optional discovery file at `PublicKeyUrl`. Verifiers never use it. |
 
@@ -175,14 +177,19 @@ record text through `b=`. Signing is hedged (randomized).
 
 | Signature | Description |
 |---|---|
-| `byte[] SignDetached(byte[] content, string domain, string selector, PrivateKey key, string? source = null, long? time = null, bool deterministic = false, byte[]? existingSidecar = null)` | A detached record line plus LF. With `existingSidecar`, the new record is appended after its lines (co-signing). The result may hold at most 16 records and 1,048,576 octets. |
-| `byte[] SignEmbedded(byte[] data, string domain, string selector, PrivateKey key, string? source = null, long? time = null, bool deterministic = false, string? filename = null)` | The file with the record embedded (16 formats), appended to any existing records. Throws `SdppUnsupportedContainerException` for other files, files outside the binding's profile, or a payload that does not fit (for example, an Office ZIP comment over 65,535 octets). The input is never modified. |
-| `SignResult SignFile(byte[] data, string domain, string selector, PrivateKey key, bool embed = true, string? source = null, long? time = null, bool deterministic = false, string? filename = null)` | Embeds when possible, otherwise returns a detached sidecar. Returns `SignResult(Mode, Format, File, Sidecar)`, where `Mode` is `"embedded"` or `"detached"`. |
-| `IReadOnlyList<string> SignFolder(string folder, string domain, string selector, PrivateKey key, bool embed = true, long? time = null, bool deterministic = false, Action<string>? warn = null)` | Signs every file under `folder` (recursively, in path order, case-insensitive on Windows) that lacks a current record from this domain and selector. Skips dot-paths, `.sdpp` files, and files whose embedded block already holds this signer's current record. A sidecar or embedded record set that is stale or unparsable is replaced as a whole; other signers' current records are kept. With `embed`, supported files are signed in place and a now-redundant sidecar is deleted. A file whose sidecar holds another signer's current record (embedding would change the file and invalidate it), whose block is malformed or outside the profile, or whose payload does not fit is signed in its `.sdpp` sidecar instead, with a warning; warnings come only when a sidecar is written, so a second run is silent. Returns the paths written; `warn` receives warnings (default: standard error). |
+| `byte[] SignDetached(byte[] content, string domain, string selector, PrivateKey key, string? source = null, long? time = null, bool deterministic = false, byte[]? existingSidecar = null, string? historyPointer = null)` | A detached record line plus LF. With `existingSidecar`, the new record is appended after its lines (co-signing). The result may hold at most 16 records and 1,048,576 octets. |
+| `byte[] SignEmbedded(byte[] data, string domain, string selector, PrivateKey key, string? source = null, long? time = null, bool deterministic = false, string? filename = null, string? historyPointer = null)` | The file with the record embedded (16 formats), appended to any existing records. Throws `SdppUnsupportedContainerException` for other files, files outside the binding's profile, or a payload that does not fit (for example, an Office ZIP comment over 65,535 octets). The input is never modified. |
+| `SignResult SignFile(byte[] data, string domain, string selector, PrivateKey key, bool embed = true, string? source = null, long? time = null, bool deterministic = false, string? filename = null, string? historyPointer = null)` | Embeds when possible, otherwise returns a detached sidecar. Returns `SignResult(Mode, Format, File, Sidecar)`, where `Mode` is `"embedded"` or `"detached"`. |
+| `IReadOnlyList<string> SignFolder(string folder, string domain, string selector, PrivateKey key, bool embed = true, long? time = null, bool deterministic = false, Action<string>? warn = null, string? historyPointer = null)` | Signs every file under `folder` (recursively, in path order, case-insensitive on Windows) that lacks a current record from this domain and selector. Skips dot-paths, `.sdpp` files, and files whose embedded block already holds this signer's current record. A sidecar or embedded record set that is stale or unparsable is replaced as a whole; other signers' current records are kept. With `embed`, supported files are signed in place and a now-redundant sidecar is deleted. A file whose sidecar holds another signer's current record (embedding would change the file and invalidate it), whose block is malformed or outside the profile, or whose payload does not fit is signed in its `.sdpp` sidecar instead, with a warning; warnings come only when a sidecar is written, so a second run is silent. Returns the paths written; `warn` receives warnings (default: standard error). |
 
 `source` is an optional absolute URI (stored as `u`, at most 2,048 octets). `filename` is used to recognize text
 formats (`.html/.htm`, `.js/.mjs/.cjs`, `.css`, `.json`). `deterministic: true` throws `SdppUnsupportedException`:
 .NET's ML-DSA signs hedged only, which SDPP allows (see *Implementation notes*).
+
+`historyPointer` is the value of `HistoryPointer(lines)` for the domain's key history (see *Key history*). Each record
+the call creates gets the unsigned evidence field `; kh=<value>` after `b=`; existing records are left unchanged. The
+value must be canonical padded Base64 of 64 octets, otherwise `SdppException` before anything is signed or written.
+Like all evidence it is not signed and never changes a verification result.
 
 ### Inspecting
 
@@ -191,12 +198,21 @@ formats (`.html/.htm`, `.js/.mjs/.cjs`, `.css`, `.json`). `deterministic: true` 
 | `string? DetectFormat(byte[] data, string? filename = null)` | The embedded binding identifier, or `null`. |
 | `Extracted? ExtractEmbedded(byte[] data, string? filename = null)` | `Extracted(Format, Content, Payload)`: `Content` is `C`, the exact signed bytes; `Payload` is the record lines, or `null` if unsigned. Returns `null` for unsupported files. Throws `SdppEmbedException` for a malformed, duplicated, misplaced or (JPEG) out-of-sequence block. |
 | `byte[] StripEmbedded(byte[] data, string? filename = null)` | `C`, the file without its SDPP block. An error if there is no embedded signature. |
-| `Record ParseRecord(string line)` / `ParseRecord(byte[] line)` | Strict version 1 grammar and limits. Returns `Record(Algorithm, Domain, Selector, PublicKey, Time, Digest, Signature, Source, TimestampTokens, Unsigned)`. Throws `SdppUnsupportedVersionException` for a well-framed future version, `SdppUnsupportedAlgorithmException` for a well-formed record with an algorithm the library does not implement, and `SdppFormatException` for anything else malformed. |
+| `Record ParseRecord(string line)` / `ParseRecord(byte[] line)` | Strict version 1 grammar and limits. Returns `Record(Algorithm, Domain, Selector, PublicKey, Time, Digest, Signature, Source, TimestampTokens, Unsigned)` with `Evidence` (see below). Throws `SdppUnsupportedVersionException` for a well-framed future version, `SdppUnsupportedAlgorithmException` for a well-formed record with an algorithm the library does not implement, and `SdppFormatException` for anything else malformed. |
 | `IReadOnlyList<string> ParseSidecar(byte[] data)` | The record lines of a sidecar. Strict framing: 1 to 16 printable-ASCII lines, each ending in LF, at most 1,048,576 octets in total. |
 
-Limits (exceeding one is `Invalid`): the signed part is at most 65,536 octets; a record line, including `tst`
-fields, at most 131,072; at most 4 `tst` per record; at most 16 records per file; at most 1,048,576 octets of SDPP
-data per file; a decoded `u` at most 2,048 octets.
+After `b=`, a record may carry unsigned evidence fields `; <name>=<value>`: the name matches `[a-z][a-z0-9-]{0,15}`
+and is not a signed field name, and the value is one or more printable ASCII characters other than space and `;`.
+`Record.Evidence`
+(`IReadOnlyList<KeyValuePair<string,string>>`) lists every field in wire order: `tst` (an RFC 3161 token, also
+decoded into `TimestampTokens`), `dns` (DNS evidence), `kh` (a key history pointer) and unknown names, which are kept
+and otherwise ignored. Evidence is not covered by the signature. Beyond the limits below, only `tst` affects
+verification (as time evidence and, when trusted, for the `na` cutoff); `Verify` ignores `dns`, `kh` and unknown
+fields.
+
+Limits (exceeding one is `Invalid`): the signed part is at most 65,536 octets; a record line, including evidence
+fields, at most 131,072; at most 8 evidence fields per record, of which at most 4 `tst` and at most 1 `dns`; at most
+16 records per file; at most 1,048,576 octets of SDPP data per file; a decoded `u` at most 2,048 octets.
 
 ### Verifying
 
@@ -205,7 +221,7 @@ data per file; a decoded `u` at most 2,048 octets.
 | `IReadOnlyList<OfflineResult> VerifyOffline(byte[] data, byte[]? sidecar = null, string? filename = null)` | Checks the SHA-512 digest and the ML-DSA signature with the enclosed key, without the network. Says nothing about domain authorization. Returns `OfflineResult(Domain, Selector, Time, Algorithm, Valid, Reason)`. |
 | `Report Verify(byte[] data, byte[]? sidecar = null, string? filename = null, string resolver = "cloudflare", TsaRoots? tsaRoots = null, IEnumerable<string>? algorithms = null, Func<string,Answer>? lookupTxt = null, Func<string,string,byte[]>? fetchHttpsKey = null)` | The draft's full procedure: the sidecar if given, otherwise the embedded signature, otherwise `Unsigned`. Timestamp tokens are checked only when `tsaRoots` is given. `algorithms` is the local policy (default: both); a refused record is `Unable to verify` and its reason contains `policy`. `lookupTxt` and `fetchHttpsKey` replace DNS and HTTPS, for tests or custom transports; they report failure by throwing or by returning `null`. |
 | `Answer LookupKey(string domain, string selector, string resolver = "cloudflare")` | DoH TXT lookup (RFC 8484, DO bit set). Returns `Answer(Txt, State)`. `State` is `secure` (AD bit), `insecure` (only for a proven unsigned delegation, including authenticated NSEC3 opt-out) or `indeterminate`. Throws `SdppDiscoveryException` on failure. |
-| `byte[] FetchHttpsKey(string domain, string selector)` | GETs `HttpsKeyUrl`: HTTPS only (TLS 1.2 or 1.3), public addresses only (the connection is pinned to the checked address), no credentials, query or referrer. Requires HTTP 200 and `text/plain`, and reads at most 256 octets. Follows at most one redirect, and only one that `RedirectAllowed` accepts. |
+| `byte[] FetchHttpsKey(string domain, string selector)` | GETs `HttpsKeyUrl`: HTTPS only (TLS 1.2 or 1.3), public DNS hostnames and public addresses only (the connection is pinned to a checked address; each resolved address is tried in turn when a connection fails), no credentials, query or referrer. Requires HTTP 200 and `text/plain`, and reads at most 256 octets within 8 seconds. Follows at most one redirect, and only one that `RedirectAllowed` accepts. |
 | `bool RedirectAllowed(string domain, string selector, int status, string? location)` | True only for 301, 302, 307 or 308 to `https://<alternate>/.well-known/sdpp/<selector>.txt`. The alternate is `www.<domain>`, or `<domain>` without its leading `www.` when at least two labels remain. Only the default port is allowed, with no userinfo, query or fragment. |
 | `bool IsVerified(Report report)` | True when there is at least one record and every record is `Verified (DNSSEC)` or `Verified (DNS + HTTPS)`. |
 
@@ -222,6 +238,12 @@ when ML-DSA is unavailable. For each record, in order:
      plus at most one LF or CRLF.
    - A revocation (`ph=` empty) is `Revoked`. In an unsigned zone it needs the identical revoked line over HTTPS;
      otherwise the reason contains `revocation not confirmed`.
+   - A matching key record with a retirement cutoff `na` authorizes the record only if one of its direct `tst` tokens
+     is trusted (this needs `tsaRoots`) and its time plus accuracy is at most `na`. Otherwise the record is
+     `Unable to verify` with the reason `Key record retired at <yyyy-MM-ddTHH:mm:ssZ> (na=<na>); <problem>`, where the
+     problem is `trusted timestamp exceeds retirement cutoff`, `the RFC 3161 timestamp omits accuracy (unknown
+     uncertainty)` or `verification requires a trusted RFC 3161 timestamp before cutoff`. This applies on both paths,
+     and the HTTPS line must repeat the same `na`.
    - Everything else is `Unable to verify`.
 
 A file looks up at most 16 distinct owner names.
@@ -232,8 +254,9 @@ Results:
   not a supported format. Otherwise it is the file's detected format, also when the file carries no signature or its
   embedded block is malformed or outside the profile. An unsigned PNG reports `png` with the reason
   `No embedded signature found`, while other unsigned data reports `detached` with `No detached signature supplied`.
-- `Result(Status, Reason, Domain, Selector, Algorithm, Time, TimeEvidence)`. A file-level failure is one result with
-  null fields: `Invalid` for a malformed sidecar or block, `Unable to verify` for a signed file outside its profile.
+- `Result(Status, Reason, Domain, Selector, Algorithm, Time, TimeEvidence)`, with `KeyNotAfter`: the `na` of the key
+  record when one parsed with it (null otherwise). A file-level failure is one result with null fields: `Invalid` for a
+  malformed sidecar or block, `Unable to verify` for a signed file outside its profile.
 - `TimeEvidence(Status, Tokens, TrustedTime, Authority, RenewedTime, RenewedAuthority, RenewBefore, Warnings)`:
   - `Status` is `absent`, `not checked`, `untrusted` or `trusted`. It is `trusted` when at least one direct token
     passes.
@@ -258,6 +281,67 @@ Results:
 the built-in bundle; any other string is parsed as PEM. `TsaRoots` also has `Public`, `FromPem`, `FromCertificates`
 and `Certificates`.
 
+### Key history
+
+Optional and informational (API.md section 6). A domain may publish an append-only, hash-chained list of its key
+events (`add`, `retire`, `revoke`) at `HistoryUrl(domain)` and log the SHA-256 of each line, never the line itself, in a
+transparency log (Sigsum). Nothing here changes a verification result: `Verify` never retrieves a history and ignores
+`kh`. Show history information beside, never instead of, the SDPP status. Only `FetchHistory` uses the network, and it
+contacts the publisher even on the DNSSEC path, so call it only after the user opts in. This library never contacts a
+transparency log.
+
+| Signature | Description |
+|---|---|
+| `string HistoryUrl(string domain)` | `https://<domain>/.well-known/sdpp/history/entries.txt` |
+| `string HistorySubmitterUrl(string domain)` | `https://<domain>/.well-known/sdpp/history/submitter.pub`: the log submitter's OpenSSH `ssh-ed25519` line, optionally preceded by `sigsum-policy="<name>"`. |
+| `string HistoryProofUrl(string domain, int index)` | `https://<domain>/.well-known/sdpp/history/<index>.proof`, the log proof of entry `index` (0 to 2047, otherwise `SdppException`). |
+| `byte[] FetchHistory(string domain)` | GETs `HistoryUrl` under the `FetchHttpsKey` rules (the one allowed redirect goes to the same path on the alternate host), reading at most 16,777,216 octets within 60 seconds. A failure is `SdppDiscoveryException`. |
+| `IReadOnlyList<string> SplitHistory(byte[] data)` / `SplitHistory(string data)` | The `entries.txt` framing: empty input has no entries; otherwise at most 16,777,216 octets ending in LF and at most 2,048 lines, each non-empty printable ASCII of at most 131,072 octets (so CRLF is refused). An error is `SdppHistoryException` `malformed` with a null index. |
+| `HistoryEntry ParseHistoryEntry(string line)` | One entry on its own: grammar, entry rules and the proof of possession `pb`. Every failure is `SdppHistoryException` `malformed`. |
+| `HistoryReport VerifyHistory(IEnumerable<string> lines, string domain)` | The chain rules, in order. The first failure is the history's only error (entry index and code) and nothing after it is accepted; unendorsed changes after the first entry are `unendorsed` warnings. An invalid `domain` throws. |
+| `HistoryReport ReadHistory(byte[] data, string domain)` / `ReadHistory(string data, string domain)` | `SplitHistory`, then `VerifyHistory`. A framing error becomes a report with no entries and one `malformed` error with a null index. |
+| `string HistoryKeySummary(HistoryReport report, string selector, byte[] publicKey)` | The one line to show beside the result of a record signed by `selector` with `publicKey`, for example `Key history: key2 added 2026-09-01, endorsed by root; 5 entries`. |
+| `IReadOnlyList<HistoryFinding> CompareHistoryDns(HistoryReport report, IReadOnlyDictionary<string,string?> dns)` | For monitors: warnings (with `Selector` set) from comparing a valid history with the live key records. `dns` maps each selector to its single SDPP key record, or `null` when there is none; active non-root keys missing from the map count as absent. Empty for an invalid history. |
+| `IReadOnlyList<IReadOnlyList<string>> FindHistoryForks(IEnumerable<string> lines)` | Groups of different entries for the same domain with the same `prev`, in order of first occurrence, each sorted without duplicates. An honest publisher never produces one. |
+| `int? HistoryDivergence(IReadOnlyList<string> pinned, IReadOnlyList<string> current)` | `null` when `current` keeps every entry of a previously seen copy (it may append); otherwise the first index that was rewritten or removed. |
+| `byte[] HistoryLogMessage(string line)` | SHA-256 of the entry line without its LF: the 32-octet message logged in Sigsum. |
+| `byte[] HistorySigningInput(string role, string unsigned)` | `"SDPP1-KH" \|\| 0x00 \|\| role \|\| 0x00 \|\| U` for the role `pop` (`pb`) or `endorse` (`ob`), for external signers such as an offline root key. |
+| `string HistoryPointer(IReadOnlyList<string> lines)` | The `kh` value for records signed now: canonical Base64 of SHA-512 of the last line. `SdppException` for an empty history. |
+| `IReadOnlyList<HistoryFinding> CheckHistoryPointer(HistoryReport report, Record record)` | Where the record's `kh` places its signing in a valid history of its domain: a `pointer-found` note, then `pointer-before-added` or `pointer-after-revoked` warnings; otherwise one `pointer-ambiguous`, `pointer-malformed` or `pointer-not-found` warning. Empty when the record has no `kh`, the history is invalid or the domains differ. |
+| `string HistoryAdd(IEnumerable<string> lines, string domain, string selector, PrivateKey key, long? time = null, (string Selector, PrivateKey Key)? endorser = null, bool root = false, long? notAfter = null)` | The `add` entry (without LF) that appends `key` under `selector` to the valid history `lines` (empty to start one). `time` defaults to now; `endorser` is the selector and private key of an active key; `root: true` marks a root key, which must not sign content. |
+| `string HistoryRetire(IEnumerable<string> lines, string domain, string selector, long notAfter, long? time = null, (string Selector, PrivateKey Key)? endorser = null)` | The `retire` entry that sets an active key's retirement cutoff, the `na` of its key record. |
+| `string HistoryRevoke(IEnumerable<string> lines, string domain, string selector, long? time = null, (string Selector, PrivateKey Key)? endorser = null)` | The `revoke` entry for an active key. Revoke its DNS key record first. |
+
+The builders throw `SdppHistoryException` with the rule's code rather than return an entry that breaks a rule. Their
+signatures are hedged. A key may endorse its own retirement or revocation. Without an endorser, every entry after the
+first is an unendorsed change.
+
+- `HistoryReport`: `Domain`, `Entries` (the entries accepted, in order), `Keys` (by selector, in order of addition),
+  `Findings` (in order; at most one error, which ends the check), `Valid` and `Error`.
+- `HistoryEntry(Line, Unsigned, Event, Domain, Selector, Algorithm, KeyFingerprint, Time, NotAfter, Root, Prev, Endorser,
+  PublicKey, Endorsement)`. `Unsigned` is `U`; `Digest` is SHA-512 of `Line`, which the next `prev` and a record's `kh`
+  commit to.
+- `HistoryKey(Selector, Algorithm, KeyFingerprint, PublicKey, Root, Added, EndorsedBy, Anchor, NotAfter, Revoked)`.
+  `Added`, `Anchor` and `Revoked` are entry indexes.
+- `HistoryFinding(Index, Level, Code, Text, Selector)`. `Level` is `error`, `warning` or `note`. Compare `Code`
+  (listed in API.md section 6); the `Text` wording is free, and this library uses Python's.
+
+```csharp
+// The publisher: an offline root key endorses the signing key. Serve the lines, each plus LF, at HistoryUrl.
+PrivateKey rootKey = GenerateKey();
+var lines = new List<string>();
+lines.Add(HistoryAdd(lines, "example.com", "root", rootKey, root: true));
+lines.Add(HistoryAdd(lines, "example.com", "key1", key, endorser: ("root", rootKey)));
+byte[] sidecar = SignDetached(content, "example.com", "key1", key, historyPointer: HistoryPointer(lines));
+
+// A verifier, after the user opts in: show the summary and pointer findings beside the status.
+HistoryReport history = ReadHistory(FetchHistory("example.com"), "example.com");
+Record record = ParseRecord(ParseSidecar(sidecar)[0]);
+Console.WriteLine(HistoryKeySummary(history, record.Selector, record.PublicKey));
+foreach (HistoryFinding f in CheckHistoryPointer(history, record))
+    Console.WriteLine($"{f.Level}: {f.Code}: {f.Text}");
+```
+
 ### Exceptions
 
 `SdppException` is the base class of every library error. It is also raised directly for invalid options, such as an
@@ -267,6 +351,8 @@ unknown resolver, an unknown policy algorithm or a bad `record` number.
   - `SdppEmbedException`: an invalid SDPP block in a file.
     - `SdppUnsupportedProfileException`: a signed file outside its binding's profile (`Unable to verify`).
   - `SdppUnsupportedContainerException`: not a supported container, or the payload does not fit.
+  - `SdppHistoryException`: a malformed key history or entry, or a builder input that would break a chain rule.
+    `Code` names the rule (`malformed`, `not-active`, `bad-genesis`, ...) and `Index` is the entry index, or null.
 - `SdppUnsupportedException`: something this library cannot do (also the `deterministic` signing option).
   - `SdppUnsupportedVersionException`: a well-framed future record version.
   - `SdppUnsupportedAlgorithmException`: a well-formed record with an unimplemented algorithm (`Algorithm`).
@@ -284,19 +370,28 @@ dotnet test
 
 The default run is offline. It has two parts:
 
-- `ConformanceTests` runs the five fixtures in `../../fixtures` exactly as listed in the *Conformance* section of
-  `libraries/API.md`. Signing is hedged, so it reproduces each reference record up to `b=` and verifies the
-  signature instead of comparing whole records.
-- `FocusedTests` covers behavior the fixtures do not, for example:
+- `ConformanceTests` and `KeyHistoryConformance` run the six fixtures in `../../fixtures` exactly as listed in the
+  *Conformance* section of `libraries/API.md`. `KeyHistoryConformance` is conformance item 6, the key history vectors
+  (`sdpp-keyhistory-vectors-00.json`): one test per section of the vectors, as
+  `python/tests/test_conformance_keyhistory.py` does. Signing is hedged, so the tests reproduce each reference record
+  up to `b=`, and each history entry up to `U`, and verify the signatures instead of comparing whole lines.
+- `FocusedTests` and the `Focused*` classes in `KeyHistoryFocusedTests.cs` cover behavior the fixtures do not, for
+  example:
   - key-file encryption parameters;
   - limits and local policy;
   - JPEG segmentation and the Office comment limit;
   - `SignFolder` co-signing beside another signer's sidecar, silent reruns, and moving a sidecar record into the file;
   - timestamps from a test TSA;
   - DNSSEC algorithm 15 in the NSEC3 opt-out check (RFC 8032 and RFC 8080 vectors, and an Ed25519-signed proof
-    from dnspython).
+    from dnspython);
+  - the `historyPointer` option of every signing function, including refused values that leave a folder unchanged;
+  - `DnsTxtRecord` and `HttpsKeyFile` with `notAfter`, and the `na` cutoff on both authorization paths;
+  - `FetchHistory` and `FetchHttpsKey` against a fake publisher, with no network: address pinning and fallback, the one
+    allowed redirect and the size limit;
+  - `examples/key-history/entries.txt`, read as the Python library reads it.
 
-Set `SDPP_FIXTURES` to use another fixtures folder.
+Set `SDPP_FIXTURES` to use another fixtures folder. A missing fixture, or one not yet regenerated for the current
+draft, skips its tests; set `SDPP_REQUIRE_FIXTURES=1` to make it fail instead.
 
 Opt-in tests, skipped by default:
 
@@ -336,6 +431,10 @@ Build the package with `dotnet pack src/Sdpp -c Release`.
     opt-out it verifies the parent zone's RRSIG. That supports RSA (DNSSEC algorithms 5, 7, 8, 10), ECDSA (13,
     14) and Ed25519 (15, RFC 8080). Ed25519 remains only for this DNSSEC check: it is not an SDPP signature
     algorithm. Parents signed with Ed448 (16) give `indeterminate`, which fails closed.
+- **Publisher HTTPS** (`FetchHttpsKey`, `FetchHistory` and the HTTPS key check in `Verify`). The host must be a public
+  DNS name, and every address it resolves to must be public. Each address is tried in turn when a connection fails,
+  with at most 3 seconds per attempt until the response headers. An overall deadline bounds the whole fetch, including
+  the one redirect and the body: 8 seconds for a key file and 60 seconds for a history.
 - **Names and addresses.** IDNA conversion uses `System.Globalization.IdnMapping`. The public-address check for the
   HTTPS key fetch follows Python's `ipaddress.is_global` tables.
 - **Error messages** can differ from the other libraries. Status strings and outcomes do not.

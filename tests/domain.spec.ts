@@ -43,6 +43,10 @@ test('the domain checker reports DNSSEC, DNS + HTTPS, revocation and each specif
       requests.push(`redirected ${url.hostname}`);
       return route.fulfill({ status: 200, contentType: 'text/plain', headers: ACAO, body: ref.https_body });
     }
+    // The checker also reads the optional key history, which example.org does not have (tests/keyhistory.spec.ts).
+    if (url.href === 'https://example.org/.well-known/sdpp/history/entries.txt') {
+      return route.fulfill({ status: 404, contentType: 'text/plain', headers: ACAO, body: 'Not found' });
+    }
     const query = dohQuery(url);
     if (!query) {
       problems.push(`${mode}: unexpected request ${url.href}`);

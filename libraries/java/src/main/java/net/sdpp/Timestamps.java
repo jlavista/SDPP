@@ -22,6 +22,7 @@ import java.security.cert.X509CertSelector;
 import java.security.cert.X509Certificate;
 import java.time.DateTimeException;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -60,6 +61,7 @@ import org.bouncycastle.asn1.ess.ESSCertID;
 import org.bouncycastle.asn1.ess.ESSCertIDv2;
 import org.bouncycastle.asn1.ess.SigningCertificate;
 import org.bouncycastle.asn1.ess.SigningCertificateV2;
+import org.bouncycastle.asn1.tsp.Accuracy;
 import org.bouncycastle.asn1.tsp.TSTInfo;
 import org.bouncycastle.asn1.tsp.TimeStampReq;
 import org.bouncycastle.asn1.tsp.TimeStampResp;
@@ -199,6 +201,70 @@ final class Timestamps {
         } catch (Exception | StackOverflowError e) {
             throw new SdppEvidenceException("Unusable RFC 3161 evidence: " + e.getMessage(), e);
         }
+    }
+
+    private static final Pattern GEN_TIME_FORM = Pattern.compile("([0-9]{14})(?:\\.([0-9]*[1-9]))?Z");
+    /** 9999-12-31T23:59:59.999999Z in Unix microseconds. */
+    private static final BigInteger MAX_UPPER_MICROS = BigInteger.valueOf(253402300799999999L);
+    private static final BigInteger MILLION = BigInteger.valueOf(1_000_000L);
+
+    /**
+     * {@code T_high} of a token: its genTime plus its accuracy, in Unix microseconds at full precision (fractions finer
+     * than a microsecond round up), or null when the token omits accuracy. Used against a key record's {@code na}
+     * retirement cutoff; the token must be validated separately.
+     */
+    static Long upperBoundMicros(byte[] token) {
+        TSTInfo info;
+        try {
+            info = info(ContentInfo.getInstance(strict(token))).info();
+        } catch (SdppEvidenceException e) {
+            throw e;
+        } catch (Exception | StackOverflowError e) {
+            throw new SdppEvidenceException("Unusable RFC 3161 evidence: " + e.getMessage(), e);
+        }
+        try {
+            Accuracy accuracy = info.getAccuracy();
+            if (accuracy == null) {
+                return null;
+            }
+            BigInteger seconds = accuracy.getSeconds() == null ? BigInteger.ZERO : accuracy.getSeconds().getValue();
+            BigInteger millis = accuracy.getMillis() == null ? BigInteger.ZERO : accuracy.getMillis().getValue();
+            BigInteger micros = accuracy.getMicros() == null ? BigInteger.ZERO : accuracy.getMicros().getValue();
+            if (seconds.signum() < 0 || (accuracy.getMillis() != null && !subSecond(millis))
+                    || (accuracy.getMicros() != null && !subSecond(micros))) {
+                throw new SdppEvidenceException("Invalid TSTInfo accuracy");
+            }
+            Matcher m = GEN_TIME_FORM.matcher(info.getGenTime().getTimeString());
+            if (!m.matches()) {
+                throw new SdppEvidenceException("genTime is not in the RFC 3161 form YYYYMMDDhhmmss[.f]Z");
+            }
+            String d = m.group(1);
+            int year = Integer.parseInt(d.substring(0, 4));
+            if (year < 1) {
+                throw new SdppEvidenceException("Unusable genTime or accuracy: year 0");
+            }
+            LocalDateTime exact = LocalDateTime.of(year, Integer.parseInt(d.substring(4, 6)),
+                    Integer.parseInt(d.substring(6, 8)), Integer.parseInt(d.substring(8, 10)),
+                    Integer.parseInt(d.substring(10, 12)), Integer.parseInt(d.substring(12, 14)));
+            String fraction = m.group(2) == null ? "" : m.group(2);
+            long fractionMicros = Long.parseLong((fraction + "000000").substring(0, 6));
+            boolean finer = fraction.length() > 6 && !fraction.substring(6).matches("0*");
+            BigInteger upper = BigInteger.valueOf(exact.toEpochSecond(ZoneOffset.UTC)).multiply(MILLION)
+                    .add(BigInteger.valueOf(fractionMicros + (finer ? 1 : 0)))
+                    .add(seconds.multiply(MILLION)).add(millis.multiply(BigInteger.valueOf(1000))).add(micros);
+            if (upper.compareTo(MAX_UPPER_MICROS) > 0) {
+                throw new SdppEvidenceException("Unusable genTime or accuracy: after the year 9999");
+            }
+            return upper.longValueExact();
+        } catch (SdppEvidenceException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw new SdppEvidenceException("Unusable genTime or accuracy: " + e.getMessage(), e);
+        }
+    }
+
+    private static boolean subSecond(BigInteger value) {
+        return value.compareTo(BigInteger.ONE) >= 0 && value.compareTo(BigInteger.valueOf(999)) <= 0;
     }
 
     private static ASN1Primitive strict(byte[] raw) throws IOException {

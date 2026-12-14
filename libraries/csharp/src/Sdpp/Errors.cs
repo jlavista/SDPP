@@ -70,6 +70,27 @@ public sealed class SdppUnsupportedContainerException : SdppFormatException
     public SdppUnsupportedContainerException(string message, Exception? inner = null) : base(message, inner) { }
 }
 
+/// <summary>
+/// A malformed key history entry or history, or a broken chain rule (API.md section 6, <c>HistoryError</c>):
+/// <see cref="Code"/> names the rule (<c>malformed</c>, <c>broken-chain</c>, <c>needs-root</c>, ...) and
+/// <see cref="Index"/> is the 0-based entry index, or null.
+/// </summary>
+public sealed class SdppHistoryException : SdppFormatException
+{
+    public SdppHistoryException(string message, string code = "malformed", int? index = null, Exception? inner = null)
+        : base(message, inner)
+    {
+        Code = code;
+        Index = index;
+    }
+
+    /// <summary>The rule that failed, for example <c>malformed</c>, <c>not-active</c> or <c>bad-genesis</c>.</summary>
+    public string Code { get; }
+
+    /// <summary>The 0-based entry index, or null.</summary>
+    public int? Index { get; }
+}
+
 /// <summary>Key discovery failed (DNS, DoH or publisher HTTPS). Hooks passed to <see cref="Sdpp.Verify"/> throw this to report a failure.</summary>
 public class SdppDiscoveryException : SdppException
 {

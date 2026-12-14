@@ -7,7 +7,7 @@
 //!
 //! ```no_run
 //! let key = sdpp::generate_key(None)?; // mldsa87
-//! println!("{} TXT \"{}\"", sdpp::dns_name("example.com", "s1")?, sdpp::dns_txt_record(key.public_key())?);
+//! println!("{} TXT \"{}\"", sdpp::dns_name("example.com", "s1")?, sdpp::dns_txt_record(key.public_key(), None)?);
 //! let signed = sdpp::sign_file(b"<html><body>Hi</body></html>", "example.com", "s1", &key,
 //!     &sdpp::SignOptions { filename: Some("page.html".into()), ..Default::default() })?;
 //! let report = sdpp::verify(&signed.file, &sdpp::VerifyOptions { filename: Some("page.html".into()), ..Default::default() })?;
@@ -23,6 +23,7 @@ mod doh;
 mod embed;
 mod error;
 mod folder;
+mod keyhistory;
 mod keys;
 mod mldsa;
 mod pdf;
@@ -39,6 +40,13 @@ use crate::mldsa::Algorithm;
 pub use crate::core::{Answer, DnsState, Record, RecordResult, Report, Status, TimeEvidence, TimeStatus};
 pub use crate::embed::Extracted;
 pub use crate::error::{Error, Result};
+pub use crate::keyhistory::{
+    HISTORY_DIRECTORY, HISTORY_ENTRY_VERSION, HistoryEntry, HistoryError, HistoryEvent, HistoryFinding, HistoryKey,
+    HistoryLevel, HistoryOptions, HistoryReport, HistoryRole, MAX_HISTORY_ENTRIES, MAX_HISTORY_OCTETS,
+    check_history_pointer, compare_history_dns, find_history_forks, history_add, history_divergence, history_key_summary,
+    history_log_message, history_pointer, history_proof_url, history_retire, history_revoke, history_signing_input,
+    history_submitter_url, history_url, parse_history_entry, read_history, split_history, verify_history,
+};
 pub use crate::keys::{PBKDF2_ITERATIONS, PrivateKey};
 pub use crate::timestamps::{TimestampProof, TsaRoots};
 
@@ -70,6 +78,8 @@ pub const MAX_SIGNED_PART: usize = crate::core::MAX_SIGNED;
 pub const MAX_RECORD_LINE: usize = crate::core::MAX_LINE;
 /// Maximum `tst` fields per record.
 pub const MAX_TIMESTAMPS: usize = crate::core::MAX_TOKENS;
+/// Maximum unsigned evidence fields after `b` per record (`tst`, `dns`, `kh` and unknown names together).
+pub const MAX_EVIDENCE_FIELDS: usize = crate::core::MAX_EVIDENCE;
 /// Maximum records per file.
 pub const MAX_RECORDS: usize = crate::core::MAX_RECORDS;
 /// Maximum octets of SDPP data per file (record lines, line ends and the binding's framing).
@@ -151,6 +161,9 @@ pub struct SignOptions {
     pub existing_sidecar: Option<Vec<u8>>,
     /// [`sign_folder`]: receives each warning; `None` writes `warning: ...` lines to standard error.
     pub warn: Option<WarnHook>,
+    /// The signer's [`history_pointer`], appended to every new record as the unsigned evidence field `; kh=<value>`
+    /// after `b=`. An error unless it is canonical padded Base64 of 64 octets. It never changes a verification result.
+    pub history_pointer: Option<String>,
 }
 
 impl Default for SignOptions {
@@ -163,6 +176,7 @@ impl Default for SignOptions {
             embed: true,
             existing_sidecar: None,
             warn: None,
+            history_pointer: None,
         }
     }
 }
@@ -177,6 +191,7 @@ impl std::fmt::Debug for SignOptions {
             .field("embed", &self.embed)
             .field("existing_sidecar", &self.existing_sidecar)
             .field("warn", &self.warn.is_some())
+            .field("history_pointer", &self.history_pointer)
             .finish()
     }
 }
@@ -276,7 +291,12 @@ fn now() -> u64 {
 }
 
 fn params(options: &SignOptions) -> SignParams<'_> {
-    SignParams { time: options.time.unwrap_or_else(now), source: options.source.as_deref(), deterministic: options.deterministic }
+    SignParams {
+        time: options.time.unwrap_or_else(now),
+        source: options.source.as_deref(),
+        deterministic: options.deterministic,
+        history_pointer: options.history_pointer.as_deref(),
+    }
 }
 
 fn joined(lines: &[Vec<u8>]) -> Vec<u8> {
@@ -350,10 +370,12 @@ pub fn dns_name(domain: &str, selector: &str) -> Result<String> {
     owner(domain, selector)
 }
 
-/// The key record `v=SDPP1; a=<algorithm>; ph=<key_fingerprint>`.
-pub fn dns_txt_record(public: &[u8]) -> Result<String> {
+/// The key record `v=SDPP1; a=<algorithm>; ph=<key_fingerprint>`, followed by `; na=<not_after>` when a retirement
+/// cutoff is given: verifiers then accept a signature only with a trusted RFC 3161 timestamp that places it at or
+/// before `not_after` (Unix seconds, 0 to 253402300799).
+pub fn dns_txt_record(public: &[u8], not_after: Option<u64>) -> Result<String> {
     let algorithm = keys::public_algorithm(public)?;
-    Ok(format!("v=SDPP1; a={}; ph={}", algorithm.name(), key_fingerprint(public)?))
+    crate::core::key_record_line(algorithm.name(), public, not_after)
 }
 
 /// The revocation record `v=SDPP1; a=<algorithm>; ph=`; `algorithm` defaults to [`DEFAULT_ALGORITHM`].
@@ -372,9 +394,10 @@ pub fn https_key_url(domain: &str, selector: &str) -> Result<String> {
     well_known(domain, selector, ".txt")
 }
 
-/// The body to serve at [`https_key_url`]: [`dns_txt_record`] + LF (byte-identical to the DNS line).
-pub fn https_key_file(public: &[u8]) -> Result<String> {
-    Ok(format!("{}\n", dns_txt_record(public)?))
+/// The body to serve at [`https_key_url`]: [`dns_txt_record`]`(public, not_after)` + LF (byte-identical to the DNS
+/// line).
+pub fn https_key_file(public: &[u8], not_after: Option<u64>) -> Result<String> {
+    Ok(format!("{}\n", dns_txt_record(public, not_after)?))
 }
 
 /// `https://<domain>/.well-known/sdpp/<selector>.pub`.
@@ -433,8 +456,8 @@ pub fn sign_file(data: &[u8], domain: &str, selector: &str, key: &PrivateKey, op
 }
 
 /// Signs every file in a folder that lacks a current record for `domain`/`selector` (like `sdpp sign-folder`) and
-/// returns the written paths (signed files and sidecars). Uses `source`, `time`, `deterministic`, `embed` and `warn`
-/// from `options`.
+/// returns the written paths (signed files and sidecars). Uses `source`, `time`, `deterministic`, `embed`, `warn`
+/// and `history_pointer` from `options`.
 ///
 /// Recursive, in path order (case-insensitive on Windows), skipping names that start with `.` and `.sdpp` files. A
 /// file whose embedded signature already holds this signer is skipped. With `embed`, a supported file whose block is
@@ -762,4 +785,16 @@ pub fn verify_timestamp(token: &[u8], target: &[u8], tsa_roots: &TsaTrust) -> Re
 /// Parses a PEM bundle of TSA root certificates (error if empty).
 pub fn load_tsa_roots(pem: &[u8]) -> Result<TsaRoots> {
     timestamps::load_roots(pem)
+}
+
+// --- 6. Key history --------------------------------------------------------------
+// The offline functions live in `keyhistory.rs` and are re-exported above; this is the one that uses the network.
+
+/// GETs [`history_url`] under the rules of [`fetch_https_key`] (HTTPS only; no credentials, query or referrer; HTTP
+/// 200 and `text/plain`; at most one redirect, to the same path on the alternate host that [`redirect_allowed`]
+/// accepts), at most 16,777,216 octets, and returns the body. A failure is an [`Error::Discovery`] (an invalid
+/// domain an [`Error::Format`]). It contacts the publisher even on the DNSSEC path, so file verifiers call it only
+/// after the user opts in; [`verify`] never does.
+pub fn fetch_history(domain: &str) -> Result<Vec<u8>> {
+    doh::fetch_history(domain)
 }

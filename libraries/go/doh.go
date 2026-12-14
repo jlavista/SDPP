@@ -492,10 +492,16 @@ func alternateHost(domain string) string {
 // leading "www." label when the remainder still has at least two labels. A relative Location is
 // resolved against the request URL first.
 func RedirectAllowed(domain, selector string, status int, location string) bool {
-	if !redirectStatus(status) {
+	if _, err := owner(domain, selector); err != nil {
 		return false
 	}
-	if _, err := owner(domain, selector); err != nil {
+	return redirectOK(domain, "/.well-known/sdpp/"+selector+".txt", status, location)
+}
+
+// redirectOK is RedirectAllowed for any absolute path on a validated domain: the same path on the
+// alternate host.
+func redirectOK(domain, path string, status int, location string) bool {
+	if !redirectStatus(status) {
 		return false
 	}
 	alt := alternateHost(domain)
@@ -507,7 +513,6 @@ func RedirectAllowed(domain, selector string, status int, location string) bool 
 			return false
 		}
 	}
-	path := "/.well-known/sdpp/" + selector + ".txt"
 	base, err := url.Parse("https://" + domain + path)
 	if err != nil {
 		return false
@@ -538,11 +543,24 @@ func publicHost(host string) error {
 // following redirects. For a 301, 302, 307 or 308 response it returns the status and Location;
 // otherwise it requires HTTP 200 text/plain of at most MaxHTTPSKeyFile octets and returns the body.
 func publisherGet(host, path string, deadline time.Time) (int, string, []byte, error) {
+	return publisherRequest(host, path, deadline, MaxHTTPSKeyFile, 3*time.Second, "Publisher HTTPS key unavailable or invalid")
+}
+
+// historyGet is publisherGet for the key history: at most MaxHistorySize octets, and each attempt may
+// last until the deadline once connected.
+func historyGet(host, path string, deadline time.Time) (int, string, []byte, error) {
+	return publisherRequest(host, path, deadline, MaxHistorySize, 0, "Key history unavailable")
+}
+
+// publisherRequest is the GET of publisherGet with a body limit of limit octets. A positive attempt
+// caps each connection attempt in total; 0 lets an attempt last until the deadline, with 3-second
+// connect, TLS handshake and response header timeouts. what begins the text of wrapped errors.
+func publisherRequest(host, path string, deadline time.Time, limit int, attempt time.Duration, what string) (int, string, []byte, error) {
 	if err := publicHost(host); err != nil {
 		return 0, "", nil, err
 	}
 	wrap := func(err error) error {
-		return discoveryErr("Publisher HTTPS key unavailable or invalid: " + err.Error())
+		return discoveryErr(what + ": " + err.Error())
 	}
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
@@ -571,25 +589,31 @@ func publisherGet(host, path string, deadline time.Time) (int, string, []byte, e
 		if remaining <= 0 {
 			return 0, "", nil, discoveryErr("Publisher HTTPS deadline exceeded")
 		}
-		if remaining > 3*time.Second {
-			remaining = 3 * time.Second
+		timeout, stage := remaining, time.Duration(0)
+		if attempt > 0 && timeout > attempt {
+			timeout = attempt
+		}
+		if attempt == 0 {
+			stage = min(remaining, 3*time.Second)
 		}
 		dialFailed := false
 		target := netip.AddrPortFrom(ip, 443).String()
 		transport := &http.Transport{
 			Proxy: nil,
 			DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-				c, err := (&net.Dialer{}).DialContext(ctx, network, target)
+				c, err := (&net.Dialer{Timeout: stage}).DialContext(ctx, network, target)
 				if err != nil {
 					dialFailed = true
 				}
 				return c, err
 			},
-			TLSClientConfig:    &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12},
-			DisableCompression: true,
-			DisableKeepAlives:  true,
+			TLSClientConfig:       &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12},
+			TLSHandshakeTimeout:   stage,
+			ResponseHeaderTimeout: stage,
+			DisableCompression:    true,
+			DisableKeepAlives:     true,
 		}
-		client := &http.Client{Transport: transport, CheckRedirect: noRedirect, Timeout: remaining}
+		client := &http.Client{Transport: transport, CheckRedirect: noRedirect, Timeout: timeout}
 		req, err := http.NewRequest("GET", "https://"+host+path, nil)
 		if err != nil {
 			return 0, "", nil, wrap(err)
@@ -607,7 +631,7 @@ func publisherGet(host, path string, deadline time.Time) (int, string, []byte, e
 			res.Body.Close()
 			return res.StatusCode, res.Header.Get("Location"), nil, nil
 		}
-		body, err := responseBytes(res, "text/plain", MaxHTTPSKeyFile, deadline)
+		body, err := responseBytes(res, "text/plain", limit, deadline)
 		res.Body.Close()
 		if err != nil {
 			if errors.Is(err, ErrDiscovery) {
@@ -628,9 +652,12 @@ func redirectStatus(status int) bool {
 	return false
 }
 
-// getPublisher is the single-request primitive used by fetchHTTPSKey; tests replace it to exercise
-// the redirect rules offline.
-var getPublisher = publisherGet
+// getPublisher is the single-request primitive used by fetchHTTPSKey, and getHistory the one used by
+// FetchHistory; tests replace them to exercise the redirect rules offline.
+var (
+	getPublisher = publisherGet
+	getHistory   = historyGet
+)
 
 // fetchHTTPSKey GETs https://<domain>/.well-known/sdpp/<selector>.txt, follows at most one redirect
 // allowed by RedirectAllowed, and returns the body.
@@ -638,19 +665,36 @@ func fetchHTTPSKey(domain, selector string) ([]byte, error) {
 	if _, err := owner(domain, selector); err != nil {
 		return nil, err
 	}
-	deadline := time.Now().Add(8 * time.Second)
-	path := "/.well-known/sdpp/" + selector + ".txt"
-	status, location, body, err := getPublisher(domain, path, deadline)
+	return fetchPublisher(getPublisher, domain, "/.well-known/sdpp/"+selector+".txt", time.Now().Add(8*time.Second))
+}
+
+// FetchHistory GETs the key history https://<domain>/.well-known/sdpp/history/entries.txt (HistoryURL)
+// under the rules of FetchHTTPSKey: HTTPS from a public address only, no credentials, query or
+// referrer, HTTP 200 and text/plain, at most one redirect, to the same path on the alternate host
+// RedirectAllowed accepts, and at most MaxHistorySize octets within 60 seconds. It returns the body; a
+// failure matches ErrDiscovery. It contacts the publisher even when DNSSEC alone verifies a record, so
+// file verifiers call it only after the user opts in.
+func FetchHistory(domain string) ([]byte, error) {
+	if _, err := owner(domain, "a"); err != nil {
+		return nil, err
+	}
+	return fetchPublisher(getHistory, domain, historyEntriesPath, time.Now().Add(60*time.Second))
+}
+
+// fetchPublisher GETs https://<domain><path> with get, follows at most one redirect to the same path on
+// the alternate host, and returns the body.
+func fetchPublisher(get func(host, path string, deadline time.Time) (int, string, []byte, error), domain, path string, deadline time.Time) ([]byte, error) {
+	status, location, body, err := get(domain, path, deadline)
 	if err != nil {
 		return nil, err
 	}
 	if !redirectStatus(status) {
 		return body, nil
 	}
-	if !RedirectAllowed(domain, selector, status, location) {
+	if !redirectOK(domain, path, status, location) {
 		return nil, discoveryErr(fmt.Sprintf("Publisher HTTPS redirect (HTTP %d) is not allowed", status))
 	}
-	status, _, body, err = getPublisher(alternateHost(domain), path, deadline)
+	status, _, body, err = get(alternateHost(domain), path, deadline)
 	if err != nil {
 		return nil, err
 	}

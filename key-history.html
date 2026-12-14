@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://cloudflare-dns.com/dns-query https://dns.google/dns-query https://dns.quad9.net/dns-query https://*:443/.well-known/sdpp/; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="The optional SDPP key history: an append-only public record of a domain's signing keys, signed with ML-DSA, chained with SHA-512 and logged in Sigsum. How to publish one, and a checker for any domain's history.">
+  <title>Key History | Simple Domain Provenance Protocol</title>
+  <link rel="icon" href="/favicon.ico" sizes="32x32">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="./web/style.css">
+</head>
+<body>
+  <a class="skip" href="#top">Skip to content</a>
+  <!-- site-header -->
+  <main class="wrap" id="top" tabindex="-1">
+    <header class="intro">
+      <div>
+        <p class="kicker">Key lifecycle</p>
+        <h1>Key history</h1>
+        <p class="lede">A key history is an optional, append-only public record of the keys that a domain uses to sign files. Publishers keep one so that every key change is public; anyone can check it.</p>
+        <div class="tool-strip">
+          <a href="#check">Check a key history</a>
+          <a href="./rotate.html#key-history">Record a key change</a>
+          <a href="./cli.html#history-verify">sdpp history-verify</a>
+          <a href="./specifications.html#core-optional-key-history">Key history in the draft</a>
+        </div>
+      </div>
+      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core-optional-key-history"><code>draft-lavista-sdpp-00</code></a></p>
+    </header>
+    <noscript><p>The key history checker needs JavaScript. You can still read this guide, or check a key history with <a href="./cli.html#history-verify"><code>sdpp history-verify</code></a>.</p></noscript>
+    <div class="primer">
+      <nav class="primer-index" aria-labelledby="contents-title">
+        <h2 id="contents-title">On this page</h2>
+        <ol>
+          <li><a href="#what">What it is</a></li>
+          <li><a href="#why">Why keep one</a></li>
+          <li><a href="#not">What it is not</a></li>
+          <li><a href="#post-quantum">Post-quantum security</a></li>
+          <li><a href="#publish">Publish a key history</a></li>
+          <li><a href="#check">Check a key history</a></li>
+          <li><a href="#links">Further reading</a></li>
+        </ol>
+      </nav>
+      <article class="primer-copy" aria-label="Key history guide">
+        <section>
+          <h2 id="what" tabindex="-1">What it is</h2>
+          <p>A key history is a text file, <code>entries.txt</code>, that a domain serves at <code>https://&lt;domain&gt;/.well-known/sdpp/history/entries.txt</code>. It has one line, an entry, for each key added, retired or revoked. Entries are only ever added at the end, never edited or removed.</p>
+          <ul>
+            <li><strong>Signed by the new key.</strong> An entry that adds a key is signed with ML-DSA by that key, which proves that the publisher holds it.</li>
+            <li><strong>Endorsed by an existing key.</strong> Each change is also signed by a key already in the history, ideally an offline root key that never signs files.</li>
+            <li><strong>Chained.</strong> Each entry contains the SHA-512 hash of the entry before it, so no entry can be changed, removed or reordered without breaking the chain.</li>
+            <li><strong>Logged.</strong> The SHA-256 hash of each entry is recorded in the Sigsum transparency log, so the publisher cannot quietly rewrite the history, or show different versions of it to different people.</li>
+          </ul>
+        </section>
+        <section>
+          <h2 id="why" tabindex="-1">Why keep one</h2>
+          <p>DNS shows only a domain's current keys. A key history keeps a public record of which keys the domain has used, and when. With it:</p>
+          <ul>
+            <li>anyone, including the publisher, can notice a key that appears unexpectedly, for example after someone takes over the domain's DNS;</li>
+            <li>people who check a file can see whether its key was endorsed by the domain's other keys, and whether it was later retired or revoked.</li>
+          </ul>
+        </section>
+        <section>
+          <h2 id="not" tabindex="-1">What it is not</h2>
+          <ul>
+            <li><strong>Not required.</strong> A key history is optional: signing and verification work without one.</li>
+            <li><strong>Not an authority.</strong> It is informational and never changes a verification result. The key record in DNS stays the only authority for a key.</li>
+            <li><strong>Not fetched without asking.</strong> Reading a key history contacts the publisher's website, so the <a href="./verify-file.html">file verifier</a> fetches it only when you choose <em>Also check the publisher's key history</em>. The <a href="./check-domain.html">domain checker</a>, which inspects the publisher's setup, always reads it.</li>
+          </ul>
+        </section>
+        <section>
+          <h2 id="post-quantum" tabindex="-1">Post-quantum security</h2>
+          <ul>
+            <li>The transparency log only ever sees hashes of the entries, never the entries or the keys.</li>
+            <li>All of the history's authority comes from ML-DSA signatures and the SHA-512 chain, which are designed to stay secure against quantum computers.</li>
+            <li>Sigsum signs its own checkpoints with classical Ed25519 signatures, which protect only the log. If Ed25519 were ever broken, an attacker could fake log proofs, but not entries, endorsements or the chain, and the unchanged entries could be logged again in a post-quantum log.</li>
+          </ul>
+          <p>The draft's <a href="./specifications.html#core-key-history-considerations">Key History Considerations</a> explain this in detail.</p>
+        </section>
+        <section>
+          <h2 id="publish" tabindex="-1">Publish a key history</h2>
+          <p>The <a href="./cli.html#history-add"><code>sdpp</code> command-line tool</a> writes the entries. The <a href="./publishers.html#key-history">publisher guide</a> has every step in detail.</p>
+          <ol>
+            <li><strong>Create an offline root key and start the history with it.</strong> The root key endorses key changes, has no key record and never signs files.
+              <pre><code>sdpp keygen --domain acme.example.org --selector root --root
+sdpp history-add --history entries.txt --domain acme.example.org --selector root --key root.pem --root</code></pre></li>
+            <li><strong>Add each signing key, endorsed by the root key.</strong>
+              <pre><code>sdpp keygen --domain acme.example.org --selector press1
+sdpp history-add --history entries.txt --domain acme.example.org --selector press1 --key press1.pem --endorser root --endorser-key root.pem</code></pre></li>
+            <li><strong>Log each new entry.</strong> <code>sdpp history-log</code> writes the SHA-256 of each entry, without contacting the log, and prints the <code>sigsum-submit</code> command, from Sigsum's own tools, that logs them and saves each proof as <code>&lt;n&gt;.proof</code>.
+              <pre><code>sdpp history-log entries.txt --out log-messages</code></pre></li>
+            <li><strong>Publish the files</strong> at <code>https://acme.example.org/.well-known/sdpp/history/</code>: <code>entries.txt</code>, each <code>&lt;n&gt;.proof</code>, and <code>submitter.pub</code>, the public key of your Sigsum submitter key (never an SDPP key). Serve <code>entries.txt</code> unchanged, as <code>text/plain</code> with <code>Access-Control-Allow-Origin: *</code>, and keep its LF line endings: any changed byte breaks the chain.</li>
+            <li><strong>Keep the order of the draft's <a href="./specifications.html#core-publisher-procedure">publisher procedure</a>.</strong> Add a new key to the history, and log it, before you publish its key record. Give a retirement the same <code>na</code> as the key record. Revoke a key record first, then record the revocation. The <a href="./rotate.html#key-history">rotation guide</a> has the commands.</li>
+            <li><strong>Point signatures at the history (optional).</strong> <code>sdpp sign --history entries.txt</code>, or the key history option of the <a href="./sign-file.html">web signer</a>, checks the signing key against your copy and adds <code>kh=</code>, the SHA-512 of its newest entry, to the signature. It is an unsigned pointer, not a proof.</li>
+          </ol>
+        </section>
+        <section>
+          <h2 id="check" tabindex="-1">Check a key history</h2>
+          <p>The checker applies every rule of the chain in your browser: the entry format, the signatures, the endorsements and the hashes. It does not check the transparency-log proofs; Sigsum's tools do. From the command line, use <a href="./cli.html#history-verify"><code>sdpp history-verify</code></a>.</p>
+          <form id="kh-fetch-form">
+            <fieldset><legend class="sr">Fetch a domain's key history</legend>
+              <label for="kh-domain">Domain</label>
+              <input id="kh-domain" type="text" placeholder="example.org" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="kh-domain-hint">
+              <p class="hint" id="kh-domain-hint">Fetching contacts <code>https://&lt;domain&gt;/.well-known/sdpp/history/entries.txt</code>. Browsers can read it only when the publisher sends <code>Access-Control-Allow-Origin: *</code>.</p>
+              <div class="actions"><button id="kh-fetch" class="primary" type="submit">Fetch the key history</button></div>
+            </fieldset>
+          </form>
+          <form id="kh-file-form">
+            <fieldset><legend class="sr">Check a key history file</legend>
+              <div class="file-pair">
+                <div><label for="kh-file">Key history file (entries.txt)</label><input id="kh-file" type="file" accept=".txt,text/plain" aria-describedby="kh-file-hint"></div>
+                <div><label for="kh-file-domain">Its domain</label><input id="kh-file-domain" type="text" placeholder="example.org" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="kh-file-hint"></div>
+              </div>
+              <p class="hint" id="kh-file-hint">The file stays in your browser. The example is a five-entry key history for <code>example.org</code>, made with throwaway keys.</p>
+              <div class="actions"><button id="kh-check-file" class="primary" type="submit">Check the file</button><button id="kh-example" type="button">Load the example</button></div>
+            </fieldset>
+          </form>
+          <div id="kh-result" class="result" aria-live="polite"></div>
+          <div id="kh-dns" hidden>
+            <h3>Compare with live DNS</h3>
+            <p class="hint" id="kh-dns-hint">Looks up the key record of each selector in the history through the selected DNS-over-HTTPS resolver, and warns where DNS and the history disagree: for example, a different key in DNS, an active key without a key record, or a revoked key that is still published.</p>
+            <form id="kh-dns-form">
+              <fieldset><legend class="sr">Compare the key history with live DNS</legend>
+                <label for="provider">Trusted DNS-over-HTTPS resolver</label>
+                <select id="provider" aria-describedby="kh-dns-hint"><option>Cloudflare</option><option>Google</option><option>Quad9</option></select>
+                <div class="actions"><button id="kh-dns-compare" type="submit">Compare with live DNS</button></div>
+              </fieldset>
+            </form>
+            <div id="kh-dns-result" class="result" aria-live="polite"></div>
+          </div>
+        </section>
+        <section>
+          <h2 id="links" tabindex="-1">Further reading</h2>
+          <ul>
+            <li>The draft's <a href="./specifications.html#core-optional-key-history">Optional Key History</a> section: the entry format, the chain rules and what verifiers do with a history.</li>
+            <li><a href="./rotate.html">Key rotation and revocation</a>, with the key history step for each change.</li>
+            <li>The <a href="./cli.html#history-add">key history commands</a> of the <code>sdpp</code> tool.</li>
+            <li>The <a href="https://github.com/jlavista/SDPP/tree/main/examples/key-history">example key history</a> in the repository, entry by entry.</li>
+          </ul>
+        </section>
+      </article>
+    </div>
+  </main>
+  <!-- site-footer -->
+  <script type="module" src="./web/key-history.ts"></script>
+</body>
+</html>

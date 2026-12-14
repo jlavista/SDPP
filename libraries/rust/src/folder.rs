@@ -116,6 +116,9 @@ pub(crate) fn sign_folder(
         return Err(Error::InvalidArgument(format!("{} is not a folder", folder.display())));
     }
     crate::core::owner(domain, selector)?;
+    if let Some(pointer) = params.history_pointer {
+        crate::core::check_history_pointer_value(pointer)?;
+    }
     let pub_key = key.public_key();
     let is_mine = |r: &Record| r.domain == domain && r.selector == selector && r.public_key == pub_key;
     let has_mine = |records: &[(Vec<u8>, Record)]| records.iter().any(|(_, r)| is_mine(r));

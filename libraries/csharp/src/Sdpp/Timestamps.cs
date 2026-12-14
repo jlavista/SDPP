@@ -1,4 +1,5 @@
 using System.Formats.Asn1;
+using System.Globalization;
 using System.Numerics;
 using System.Security.Cryptography;
 using System.Security.Cryptography.Pkcs;
@@ -139,6 +140,12 @@ internal static class Timestamps
         public BigInteger? Nonce { get; init; }
         public required DateTimeOffset GenTime { get; init; }
         public byte[]? Tsa { get; init; }
+
+        /// <summary>The encoded Accuracy SEQUENCE, or null when the token omits accuracy.</summary>
+        public byte[]? Accuracy { get; init; }
+
+        /// <summary>The genTime content octets, as encoded.</summary>
+        public byte[] GenTimeText { get; init; } = Array.Empty<byte>();
     }
 
     private sealed class SignerParts
@@ -204,11 +211,13 @@ internal static class Timestamps
         var hashOid = alg.ReadObjectIdentifier();
         var hashed = mi.ReadOctetString();
         s.ReadInteger();
+        var genTimeText = s.PeekContentBytes().ToArray();
         var genTime = s.ReadGeneralizedTime();
         BigInteger? nonce = null;
         byte[]? tsa = null;
+        byte[]? accuracy = null;
         var critical = false;
-        if (s.HasData && s.PeekTag().HasSameClassAndValue(Asn1Tag.Sequence)) s.ReadSequence();
+        if (s.HasData && s.PeekTag().HasSameClassAndValue(Asn1Tag.Sequence)) accuracy = s.ReadEncodedValue().ToArray();
         if (s.HasData && s.PeekTag().HasSameClassAndValue(Asn1Tag.Boolean)) s.ReadBoolean();
         if (s.HasData && s.PeekTag().HasSameClassAndValue(Asn1Tag.Integer)) nonce = s.ReadInteger();
         if (s.HasData && s.PeekTag().HasSameClassAndValue(new Asn1Tag(TagClass.ContextSpecific, 0, true)))
@@ -233,7 +242,11 @@ internal static class Timestamps
         if (version != 1 || hashOid != Sha512Oid)
             throw new SdppEvidenceException("Expected version 1 TSTInfo with a SHA-512 imprint");
         if (critical) throw new SdppEvidenceException("Unsupported critical TSTInfo extension");
-        return new TstInfo { Policy = policy, Hashed = hashed, Nonce = nonce, GenTime = genTime, Tsa = tsa };
+        return new TstInfo
+        {
+            Policy = policy, Hashed = hashed, Nonce = nonce, GenTime = genTime, Tsa = tsa, Accuracy = accuracy,
+            GenTimeText = genTimeText,
+        };
     }
 
     private static SignerParts ParseSigner(byte[] der)
@@ -444,6 +457,80 @@ internal static class Timestamps
     {
         if (roots.Certificates.Count == 0) throw new SdppException("No TSA trust anchor supplied");
         return (raw, target) => Validate(raw, target, roots.Certificates);
+    }
+
+    private static readonly Regex GenTimeForm = new(@"\A([0-9]{14})(?:\.([0-9]*[1-9]))?Z\z", RegexOptions.CultureInvariant);
+
+    // 9999-12-31T23:59:59.999999Z in microseconds since the epoch.
+    private static readonly BigInteger MaxMicros = new BigInteger(Core.MaxTime) * 1_000_000 + 999_999;
+
+    /// <summary>
+    /// T_high = genTime + accuracy in microseconds since the epoch, at full precision (fractions finer than a microsecond
+    /// round up), or null when the token omits accuracy.
+    /// </summary>
+    internal static BigInteger? UpperBound(TstInfo info)
+    {
+        if (info.Accuracy is null) return null;
+        try
+        {
+            var outer = new AsnReader(info.Accuracy, AsnEncodingRules.BER);
+            var seq = outer.ReadSequence();
+            outer.ThrowIfNotEmpty();
+            var millisTag = new Asn1Tag(TagClass.ContextSpecific, 0);
+            var microsTag = new Asn1Tag(TagClass.ContextSpecific, 1);
+            BigInteger? seconds = null, millis = null, micros = null;
+            if (seq.HasData && seq.PeekTag().HasSameClassAndValue(Asn1Tag.Integer)) seconds = seq.ReadInteger();
+            if (seq.HasData && seq.PeekTag().HasSameClassAndValue(millisTag)) millis = seq.ReadInteger(millisTag);
+            if (seq.HasData && seq.PeekTag().HasSameClassAndValue(microsTag)) micros = seq.ReadInteger(microsTag);
+            seq.ThrowIfNotEmpty();
+            if (seconds < 0 || millis is { } ms && (ms < 1 || ms > 999) || micros is { } us && (us < 1 || us > 999))
+                throw new SdppEvidenceException("Invalid TSTInfo accuracy");
+            var m = GenTimeForm.Match(Encoding.Latin1.GetString(info.GenTimeText));
+            if (!m.Success) throw new SdppEvidenceException("genTime is not in the RFC 3161 form YYYYMMDDhhmmss[.f]Z");
+            var digits = m.Groups[1].Value;
+            int Field(int start, int length) => int.Parse(digits.AsSpan(start, length), NumberStyles.None, CultureInfo.InvariantCulture);
+            var whole = new DateTime(Field(0, 4), Field(4, 2), Field(6, 2), Field(8, 2), Field(10, 2), Field(12, 2), DateTimeKind.Utc);
+            var fraction = m.Groups[2].Value;
+            var micro = int.Parse(fraction.Length > 6 ? fraction[..6] : fraction.PadRight(6, '0'), NumberStyles.None,
+                CultureInfo.InvariantCulture) + (fraction.Length > 6 && fraction[6..].Trim('0').Length > 0 ? 1 : 0);
+            var upper = new BigInteger(new DateTimeOffset(whole).ToUnixTimeSeconds()) * 1_000_000 + micro
+                        + (seconds ?? 0) * 1_000_000 + (millis ?? 0) * 1000 + (micros ?? 0);
+            if (upper > MaxMicros) throw new SdppEvidenceException("Unusable genTime or accuracy: the upper bound is after year 9999");
+            return upper;
+        }
+        catch (Exception ex) when (ex is AsnContentException or ArgumentException or FormatException or OverflowException)
+        {
+            throw new SdppEvidenceException($"Unusable genTime or accuracy: {ex.Message}", ex);
+        }
+    }
+
+    /// <summary>
+    /// Null when a token over the signature passes and establishes T_high &lt;= <paramref name="notAfter"/>, a key record's
+    /// <c>na</c> retirement cutoff (draft "Key records"); otherwise why not. Renewal tokens, and tokens that omit accuracy,
+    /// never qualify.
+    /// </summary>
+    public static string? CutoffProblem(Record record, IReadOnlyList<X509Certificate2> roots, long notAfter)
+    {
+        var cutoff = new BigInteger(notAfter) * 1_000_000;
+        var imprint = SHA512.HashData(record.Signature);
+        bool passed = false, exceeded = false;
+        foreach (var token in record.TimestampTokens)
+        {
+            BigInteger? upper;
+            try
+            {
+                var raw = Core.Decode64(token);
+                if (!B.Eq(Imprint(raw), imprint)) continue;
+                Validate(raw, record.Signature, roots);
+                upper = UpperBound(Info(raw).Info);
+            }
+            catch (Exception ex) when (ex is SdppFormatException or SdppEvidenceException) { continue; }
+            passed = true;
+            if (upper is not null && upper <= cutoff) return null;
+            exceeded |= upper is not null;
+        }
+        if (!passed) return Core.NoTimestampBeforeCutoff;
+        return exceeded ? "trusted timestamp exceeds retirement cutoff" : "the RFC 3161 timestamp omits accuracy (unknown uncertainty)";
     }
 
     private static TimestampProof Validate(byte[] raw, byte[] target, IReadOnlyList<X509Certificate2> roots)

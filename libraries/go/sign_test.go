@@ -163,6 +163,143 @@ func mustSign(t *testing.T, content []byte, key *PrivateKey, opts *SignOptions) 
 	return out
 }
 
+// HistoryPointer adds the unsigned evidence field "; kh=<pointer>" to the new record of every signing
+// function, leaves earlier records alone, and must be canonical Base64 of 64 octets.
+func TestSignHistoryPointer(t *testing.T) {
+	v, key := vectorKey(t, "mldsa87-detached")
+	content := mustHex(t, v.ContentHex)
+	png, _ := embeddedInput(t, "png")
+	keys := map[string]string{v.DNSOwner: v.DNSTXT}
+	pointer, err := HistoryPointer([]string{"an entry", "the newest entry"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkPointer := func(t *testing.T, payload []byte) {
+		t.Helper()
+		lines, err := ParseSidecar(payload)
+		if err != nil || len(lines) == 0 {
+			t.Fatalf("ParseSidecar: %v", err)
+		}
+		last := lines[len(lines)-1]
+		r, err := ParseRecord(last)
+		if err != nil || !strings.HasSuffix(last, "; kh="+pointer) || len(r.Evidence) != 1 || r.Evidence[0] != (EvidenceField{"kh", pointer}) {
+			t.Fatalf("record %q: %v", last, err)
+		}
+		for _, line := range lines[:len(lines)-1] {
+			if strings.Contains(line, "; kh=") {
+				t.Fatalf("an earlier record gained a pointer: %q", line)
+			}
+		}
+	}
+	verified := func(t *testing.T, data []byte, opts VerifyOptions, n int) {
+		t.Helper()
+		report, err := Verify(data, secureNet(t, keys).options(opts))
+		checkReport(t, report, err, slices.Repeat([]string{StatusVerifiedDNSSEC}, n), "")
+	}
+
+	sidecar, err := SignDetached(content, v.Domain, v.Selector, key, &SignOptions{HistoryPointer: pointer})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkPointer(t, sidecar)
+	verified(t, content, VerifyOptions{Sidecar: sidecar}, 1)
+	appended, err := SignDetached(content, v.Domain, v.Selector, key, &SignOptions{ExistingSidecar: mustSign(t, content, key, nil), HistoryPointer: pointer})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkPointer(t, appended)
+	verified(t, content, VerifyOptions{Sidecar: appended}, 2)
+
+	embedded, err := SignEmbedded(png, v.Domain, v.Selector, key, &SignOptions{Filename: "image.png", HistoryPointer: pointer})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cosigned, err := SignEmbedded(embedded, v.Domain, v.Selector, key, &SignOptions{Filename: "image.png"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, data := range [][]byte{embedded} {
+		x, err := ExtractEmbedded(data, "image.png")
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkPointer(t, x.Payload)
+	}
+	if x, err := ExtractEmbedded(cosigned, "image.png"); err != nil || bytes.Count(x.Payload, []byte("; kh=")) != 1 {
+		t.Fatalf("co-signed payload: %v", err)
+	}
+	verified(t, embedded, VerifyOptions{Filename: "image.png"}, 1)
+
+	res, err := SignFile(png, v.Domain, v.Selector, key, &SignOptions{HistoryPointer: pointer})
+	if err != nil || res.Mode != "embedded" {
+		t.Fatalf("SignFile: %v", err)
+	}
+	if x, err := ExtractEmbedded(res.File, ""); err != nil {
+		t.Fatal(err)
+	} else {
+		checkPointer(t, x.Payload)
+	}
+	res, err = SignFile([]byte("hello"), v.Domain, v.Selector, key, &SignOptions{HistoryPointer: pointer})
+	if err != nil || res.Mode != "detached" {
+		t.Fatalf("SignFile detached: %v", err)
+	}
+	checkPointer(t, res.Sidecar)
+	verified(t, []byte("hello"), VerifyOptions{Sidecar: res.Sidecar}, 1)
+
+	root := t.TempDir()
+	for name, data := range map[string][]byte{"image.png": png, "notes.txt": []byte("hello")} {
+		if err := os.WriteFile(filepath.Join(root, name), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	written, err := SignFolder(root, v.Domain, v.Selector, key, &SignFolderOptions{HistoryPointer: pointer, Warn: func(string) {}})
+	if err != nil || len(written) != 2 {
+		t.Fatalf("SignFolder: %v %v", written, err)
+	}
+	read := func(name string) []byte {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(root, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	if x, err := ExtractEmbedded(read("image.png"), "image.png"); err != nil {
+		t.Fatal(err)
+	} else {
+		checkPointer(t, x.Payload)
+	}
+	checkPointer(t, read("notes.txt.sdpp"))
+	detached := t.TempDir()
+	if err := os.WriteFile(filepath.Join(detached, "image.png"), png, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SignFolder(detached, v.Domain, v.Selector, key, &SignFolderOptions{Detached: true, HistoryPointer: pointer}); err != nil {
+		t.Fatal(err)
+	}
+	sc, err := os.ReadFile(filepath.Join(detached, "image.png.sdpp"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkPointer(t, sc)
+
+	for _, bad := range []string{"AAAA", pointer[:86] + "=", pointer[:85] + "B==", pointer + " ", " " + pointer, "kh=" + pointer} {
+		opts := &SignOptions{HistoryPointer: bad}
+		if _, err := SignDetached(content, v.Domain, v.Selector, key, opts); err == nil {
+			t.Errorf("SignDetached accepted the pointer %q", bad)
+		}
+		if _, err := SignEmbedded(png, v.Domain, v.Selector, key, opts); err == nil {
+			t.Errorf("SignEmbedded accepted the pointer %q", bad)
+		}
+		if _, err := SignFile([]byte("hello"), v.Domain, v.Selector, key, opts); err == nil {
+			t.Errorf("SignFile accepted the pointer %q", bad)
+		}
+		if _, err := SignFolder(detached, v.Domain, v.Selector, key, &SignFolderOptions{HistoryPointer: bad}); err == nil {
+			t.Errorf("SignFolder accepted the pointer %q", bad)
+		}
+	}
+}
+
 func TestSignFile(t *testing.T) {
 	v, key := vectorKey(t, "mldsa87-detached")
 	v65, key65 := vectorKey(t, "mldsa65-detached-source")

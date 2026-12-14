@@ -1,10 +1,12 @@
 import {
-  algorithmLabel, algorithmSpec, FormatError, httpsKeyUrl, httpsLineMatches, octets, owner,
+  algorithmLabel, algorithmSpec, FormatError, httpsKeyUrl, httpsLineMatches, isKeyCandidate, octets, owner,
   publicKeyUrl, revocationLine,
 } from './core';
 import { checkPublicKeyFile, pubFinding, verdict, type Finding } from './domain-helpers';
 import { el, element } from './dom';
 import { classifyDnsRecord, diagnoseDns, endpoints, type ClassifiedDns } from './doh';
+import { findingRow, lookupHistory, requestFailed, summaryText, type HistoryLookup } from './history-ui';
+import { compareHistoryDns } from './keyhistory';
 import { inspectPublicKeyFile, inspectPublisherHttps, type HttpsCheck } from './network';
 import { action, provider } from './verifier-ui';
 
@@ -79,7 +81,7 @@ function httpsFinding(dns: ClassifiedDns, https: HttpsCheck | undefined): Findin
 }
 
 function render(target: HTMLElement, domain: string, selector: string, ownerName: string, resolverUrl: string,
-  dns: ClassifiedDns, https: HttpsCheck | undefined, pubCheck: HttpsCheck | undefined) {
+  dns: ClassifiedDns, https: HttpsCheck | undefined, pubCheck: HttpsCheck | undefined): HTMLElement {
   const pub = pubFinding(dns, pubCheck);
   const v = verdict(dns, https, pub, domain, selector, ownerName);
   const head = document.createElement('section');
@@ -99,11 +101,51 @@ function render(target: HTMLElement, domain: string, selector: string, ownerName
     ];
     head.append(lineDetails('How to retire or revoke this selector later', lifecycleLines));
   }
+  const history = document.createElement('section');
+  history.className = 'history-block';
+  history.append(element('strong', 'Key history'), element('p', 'Checking the key history…'));
   target.replaceChildren(head,
     section('1. DNS TXT record and DNSSEC', dnsFinding(dns, ownerName)),
     section('2. Publisher HTTPS line', httpsFinding(dns, https)),
     section('3. Public key file (.pub, optional)', pub),
+    history,
     element('p', `Resolver: ${resolverUrl}.`));
+  return history;
+}
+
+/**
+ * The single `v=SDPP1` TXT string of the check's DNS lookup, or null when there is none; undefined when the history
+ * must not be compared with it (an alias error, an indeterminate DNSSEC state or several key records).
+ */
+function comparableTxt(dns: ClassifiedDns): string | null | undefined {
+  const { diag } = dns;
+  if (diag.aliasError || diag.state === 'indeterminate') return undefined;
+  const candidates = diag.txt.filter(isKeyCandidate);
+  return candidates.length > 1 ? undefined : candidates[0] ?? null;
+}
+
+/** Fills the key history block after the result; informational, it never changes the verdict. */
+function showHistory(block: HTMLElement, lookup: HistoryLookup, selector: string, txt: string | null | undefined) {
+  if (!block.isConnected) return;
+  const rows: HTMLElement[] = [];
+  if (!lookup.report) {
+    rows.push(element('p', `unavailable (${lookup.unavailable})`));
+    if (requestFailed(lookup.unavailable)) {
+      const note = document.createElement('p');
+      note.append('Browsers can read it only when the publisher sends ', code('Access-Control-Allow-Origin: *'), '.');
+      rows.push(note);
+    }
+  } else {
+    const { report } = lookup;
+    rows.push(element('p', summaryText(report, selector, report.keys.get(selector)?.publicKey ?? new Uint8Array())));
+    if (txt !== undefined) {
+      for (const finding of compareHistoryDns(report, new Map([[selector, txt]]))) {
+        if (finding.selector === selector) rows.push(element('p', findingRow(finding)));
+      }
+    }
+  }
+  rows.push(element('p', 'Key history is informational: it never changes the verdict above.'));
+  block.replaceChildren(block.firstElementChild!, ...rows);
 }
 
 export function wireDomainChecker() {
@@ -144,6 +186,8 @@ export function wireDomainChecker() {
     }
 
     const activeProvider = provider();
+    // The optional key history is fetched alongside, and shown after the result once it arrives.
+    const history = lookupHistory(domain);
     const dns = classifyDnsRecord(await diagnoseDns(ownerName, activeProvider));
     const classified = dns.diag.state !== 'indeterminate' && !!dns.key;
     // The HTTPS line is part of the setup only for a confirmed unsigned delegation (for a key or a revocation).
@@ -151,7 +195,8 @@ export function wireDomainChecker() {
       classified && dns.diag.state === 'insecure' ? inspectPublisherHttps(domain, selector) : undefined,
       classified && !dns.key!.revoked ? inspectPublicKeyFile(domain, selector) : undefined,
     ]);
-    render(resultEl, domain, selector, ownerName, endpoints[activeProvider], dns, https, pub);
+    const block = render(resultEl, domain, selector, ownerName, endpoints[activeProvider], dns, https, pub);
+    void history.then(lookup => showHistory(block, lookup, selector, comparableTxt(dns)));
   });
 
   form.addEventListener('submit', event => {

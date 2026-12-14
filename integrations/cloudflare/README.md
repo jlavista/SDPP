@@ -5,7 +5,7 @@ Publish SDPP on **any website** fronted by Cloudflare — including **Wix, Squar
 Because Cloudflare controls both DNS and edge routing, this package sets up:
 1. Your DNS TXT record (`<selector>._sdpp.<domain>`)
 2. An edge Worker serving `https://<domain>/.well-known/sdpp/<selector>.txt` and `<selector>.pub` with exact `Content-Type: text/plain; charset=utf-8` and `Access-Control-Allow-Origin: *` headers
-3. Transparent passthrough for every other URL on your site
+3. Transparent passthrough for every other URL on your site, and for your optional [key history](#key-history-optional) in `/.well-known/sdpp/history/`
 
 No private keys are ever uploaded to Cloudflare. Keep your `.pem` private key offline or in your signing environment.
 
@@ -66,6 +66,16 @@ npx wrangler deploy
 ## Key Rotation & Revocation
 
 `SDPP_KEYS` supports multiple selectors simultaneously. To rotate keys, add the new selector alongside the old one. To revoke a compromised selector, set its `txt` to the empty-fingerprint revocation record (`v=SDPP1; a=mldsa87; ph=`) and update the DNS TXT record to match.
+
+## Key history (optional)
+
+A [key history](https://sdpp.net/key-history.html) is an optional, append-only record of your key changes, made with `sdpp history-add`, `history-retire` and `history-revoke` (see the [publisher guide](https://sdpp.net/publishers.html#key-history)). It never changes a verification result. Its files are not stored in the Worker: keep them on your origin site, at `/.well-known/sdpp/history/`. For exactly these paths, the Worker passes `GET` and `HEAD` requests through to your origin with `fetch(request)` and returns the origin's response unchanged, except that it sets `Access-Control-Allow-Origin: *` so browser checkers can read it:
+
+- `/.well-known/sdpp/history/entries.txt`, the history itself
+- `/.well-known/sdpp/history/<n>.proof`, the transparency-log proof of entry `n` (`0` to `2047`, no leading zeros)
+- `/.well-known/sdpp/history/submitter.pub`, the public key that submits entries to the log
+
+`OPTIONS` gets the same CORS answer as for key files, other methods get 405, and every other path under `/.well-known/sdpp/` stays 404, including other names in `history/` and encoded path tricks. Your origin must serve `entries.txt` as `text/plain` and keep its LF line endings byte for byte. Your origin's other headers, status codes and caching are not changed. If your origin is a hosted builder that cannot serve files at `/.well-known/sdpp/history/`, you can still publish keys with this Worker; the history is optional.
 
 ## License
 

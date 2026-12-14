@@ -84,6 +84,7 @@ input::file-selector-button { border: 0; border-radius: .22rem; padding: .45rem 
 .file-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); align-items: end; gap: .65rem; margin-bottom: 1rem; }
 .hint, .downloads { color: var(--muted); font-size: .8rem; line-height: 1.5; }
 .hint { margin: .5rem 0 .95rem; }
+#sign-key-status { overflow-wrap: anywhere; }
 button, .launch {
   min-height: 2.5rem; border: 1px solid #c7cac3; border-radius: 2rem; padding: .45rem .85rem;
   background: white; font-size: .82rem; font-weight: 600; cursor: pointer;
@@ -310,6 +311,7 @@ summary { cursor: pointer; font-weight: 550; }
 .verdict-warnings { margin: .25rem 0 0; padding-inline-start: 1.1rem; font-family: var(--mono); font-size: .75rem; }
 @media (max-width: 34rem) { .verdict-detail-list > div { grid-template-columns: 1fr; } }
 .result-lookups { color: #525550; font: .74rem/1.5 var(--mono); margin: .65rem 0 0; }
+.result .history-note { margin: .65rem 0 0; color: #525550; font-size: .8rem; }
 
 /* Secondary section below the fold */
 .verify-secondary { margin-top: 2.75rem; padding-top: 2rem; border-top: 1px solid var(--line); display: grid; gap: 1.25rem; }

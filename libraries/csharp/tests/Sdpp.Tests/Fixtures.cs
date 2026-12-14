@@ -13,6 +13,7 @@ internal static class Fx
     public const string DnsCases = "sdpp-dns-assurance-cases-00.json";
     public const string TimestampExample = "sdpp-timestamp-example-00.json";
     public const string EmbeddedVectors = "sdpp-embedded-vectors-00.json";
+    public const string KeyHistoryVectors = "sdpp-keyhistory-vectors-00.json";
 
     public static readonly string Dir = FindFixtures();
 
@@ -40,10 +41,22 @@ internal static class Fx
     public static bool Ready(string name, string marker) =>
         File.Exists(Path.Combine(Dir, name)) && Load(name).ValueKind == JsonValueKind.Object && Load(name).TryGetProperty(marker, out _);
 
-    /// <summary>The fixture, or a skipped test while it still holds pre-ML-DSA content.</summary>
+    /// <summary>Set <c>SDPP_REQUIRE_FIXTURES</c> (to anything but empty or <c>0</c>) to fail instead of skipping on a missing or stale fixture.</summary>
+    public static bool FixturesRequired =>
+        Environment.GetEnvironmentVariable("SDPP_REQUIRE_FIXTURES") is { Length: > 0 } v && v != "0";
+
+    /// <summary>Skip the test unless <paramref name="ready"/>, or fail when <see cref="FixturesRequired"/>.</summary>
+    public static void Need(bool ready, string reason)
+    {
+        if (ready) return;
+        if (FixturesRequired) Assert.Fail(reason + " (SDPP_REQUIRE_FIXTURES is set)");
+        Skip.If(true, reason);
+    }
+
+    /// <summary>The fixture, or a skipped test while it is missing or still holds pre-ML-DSA content.</summary>
     public static JsonElement Require(string name, string marker)
     {
-        Skip.IfNot(Ready(name, marker), $"{name} has not been regenerated for draft-lavista-sdpp-00 yet (no '{marker}')");
+        Need(Ready(name, marker), $"{name} is missing or has not been regenerated for draft-lavista-sdpp-00 yet (no '{marker}')");
         return Load(name);
     }
 
@@ -96,7 +109,7 @@ internal static class Fx
         get
         {
             var cases = Require(EmbeddedVectors, "cases").GetProperty("cases").EnumerateArray().ToList();
-            Skip.IfNot(cases.Any(c => c.Has("content_sha512_base64")),
+            Need(cases.Any(c => c.Has("content_sha512_base64")),
                 $"{EmbeddedVectors} has not been regenerated for draft-lavista-sdpp-00 yet");
             return cases;
         }

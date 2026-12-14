@@ -62,7 +62,7 @@
         <div class="verify-meta-row">
           <p class="hint" id="lookup-note">Checked locally (max 32 MiB). Only the signing domain's public key is looked up; your file, hash, and signature stay local.</p>
           <details class="tsa-details" id="advanced-options">
-            <summary>Options: <span id="provider-label">Cloudflare</span> &middot; <span id="tsa-label">Built-in TSA roots</span><span id="mode-label"></span></summary>
+            <summary>Options: <span id="provider-label">Cloudflare</span> &middot; <span id="tsa-label">Built-in TSA roots</span><span id="mode-label"></span><span id="history-label"></span></summary>
             <div class="options-grid">
               <div class="field-gap">
                 <label for="provider">Trusted DNS-over-HTTPS resolver</label>
@@ -84,6 +84,10 @@
                 <option value="offline-archive">Offline archive-only (0 network lookups; live revocation NOT checked)</option>
               </select>
               <p class="hint">In live mode, archived DNSSEC evidence (<code>dns=</code>) is always reported separately and never overrides live <code>Revoked</code> or promotes a failed live lookup into <code>Verified</code>. Use offline archive-only mode only when you explicitly want zero network lookups and accept that current revocation cannot be checked.</p>
+            </div>
+            <div class="field-gap">
+              <label class="check-row"><input id="history-opt-in" type="checkbox" aria-describedby="history-opt-in-hint"><span>Also check the publisher's key history</span></label>
+              <p class="hint" id="history-opt-in-hint">Contacts the publisher's website for its optional <a href="./key-history.html">key history</a> (<code>https://&lt;domain&gt;/.well-known/sdpp/history/entries.txt</code>). Informational: it never changes the result.</p>
             </div>
             <div class="field-gap">
               <div class="sidecar-bar tsa-bar">

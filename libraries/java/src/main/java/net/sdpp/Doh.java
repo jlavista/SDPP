@@ -514,12 +514,20 @@ final class Doh {
 
     /** See {@link Sdpp#redirectAllowed(String, String, int, String)}. */
     static boolean redirectAllowed(String domain, String selector, int status, String location) {
-        if (status != 301 && status != 302 && status != 307 && status != 308) {
-            return false;
-        }
         try {
             Core.owner(domain, selector);
         } catch (RuntimeException e) {
+            return false;
+        }
+        return redirectOk(domain, "/.well-known/sdpp/" + selector + ".txt", status, location);
+    }
+
+    /**
+     * {@link #redirectAllowed} for any absolute {@code path} on a validated {@code domain}: status 301, 302, 307 or
+     * 308 to the same path on {@link #alternateHost}, on the default port, without userinfo, query or fragment.
+     */
+    static boolean redirectOk(String domain, String path, int status, String location) {
+        if (status != 301 && status != 302 && status != 307 && status != 308) {
             return false;
         }
         String alt = alternateHost(domain);
@@ -533,7 +541,6 @@ final class Doh {
                 return false;
             }
         }
-        String path = "/.well-known/sdpp/" + selector + ".txt";
         try {
             URI u = new URI("https://" + domain + path).resolve(new URI(location)).normalize();
             String authority = asciiLower(u.getRawAuthority());
@@ -560,72 +567,111 @@ final class Doh {
     }
 
     /**
-     * GETs {@code https://<domain>/.well-known/sdpp/<selector>.txt} (8-second budget) and returns the body, following
-     * at most one redirect allowed by {@link #redirectAllowed}.
+     * GETs {@code https://<domain>/.well-known/sdpp/<selector>.txt} (8-second budget, at most 256 octets) and returns
+     * the body, following at most one redirect allowed by {@link #redirectAllowed}.
      */
     static byte[] fetchHttpsKey(String domain, String selector) {
         Core.owner(domain, selector);
-        long deadline = System.nanoTime() + Duration.ofSeconds(8).toNanos();
-        String path = "/.well-known/sdpp/" + selector + ".txt";
-        Got got = publisherGet(domain, path, deadline);
-        if (got.body() != null) {
+        return publisherFetch(domain, "/.well-known/sdpp/" + selector + ".txt", Core.MAX_HTTPS_KEY_FILE, 8,
+                "Publisher HTTPS key unavailable or invalid", Doh::publisherGet);
+    }
+
+    /** The path of a domain's key history, {@code entries.txt}. */
+    static final String HISTORY_PATH = KeyHistory.DIRECTORY + "entries.txt";
+
+    /**
+     * GETs the key history {@code https://<domain>/.well-known/sdpp/history/entries.txt} under the rules of
+     * {@link #fetchHttpsKey} (60-second budget, at most 16,777,216 octets) and returns the body.
+     */
+    static byte[] fetchHistory(String domain) {
+        return fetchHistory(domain, Doh::publisherGet);
+    }
+
+    /** {@link #fetchHistory(String)} with {@code getter} in place of the network; a test seam. */
+    static byte[] fetchHistory(String domain, Getter getter) {
+        if (domain == null) {
+            throw new SdppFormatException("Invalid domain or selector");
+        }
+        Core.owner(domain, "a");
+        return publisherFetch(domain, HISTORY_PATH, KeyHistory.MAX_HISTORY, 60, "Key history unavailable", getter);
+    }
+
+    /**
+     * One GET of a publisher path from a host, without following redirects; a test seam for {@link #publisherFetch}.
+     */
+    @FunctionalInterface
+    interface Getter {
+        Got get(String host, String path, int limit, long deadline) throws IOException;
+    }
+
+    /**
+     * GETs {@code https://<domain><path>} under the publisher HTTPS rules with a {@code seconds} budget, following at
+     * most one redirect: to the same path on {@link #alternateHost} ({@link #redirectOk}). A transport failure is a
+     * discovery error whose message starts with {@code failure}.
+     */
+    static byte[] publisherFetch(String domain, String path, int limit, long seconds, String failure, Getter getter) {
+        long deadline = System.nanoTime() + Duration.ofSeconds(seconds).toNanos();
+        try {
+            Got got = getter.get(domain, path, limit, deadline);
+            if (got.body() != null) {
+                return got.body();
+            }
+            String alternate = alternateHost(domain);
+            if (alternate == null || !redirectOk(domain, path, got.status(), got.location())) {
+                throw new SdppDiscoveryException("Publisher HTTPS redirect (HTTP " + got.status() + ") is not allowed");
+            }
+            got = getter.get(alternate, path, limit, deadline);
+            if (got.body() == null) {
+                throw new SdppDiscoveryException("Publisher HTTPS redirected more than once");
+            }
             return got.body();
+        } catch (IOException e) {
+            throw new SdppDiscoveryException(failure + ": " + e.getMessage(), e);
         }
-        if (!redirectAllowed(domain, selector, got.status(), got.location())) {
-            throw new SdppDiscoveryException("Publisher HTTPS redirect (HTTP " + got.status() + ") is not allowed");
-        }
-        got = publisherGet(alternateHost(domain), path, deadline);
-        if (got.body() == null) {
-            throw new SdppDiscoveryException("Publisher HTTPS redirected more than once");
-        }
-        return got.body();
     }
 
     /** One publisher response: a redirect (status and Location, null body) or an accepted body. */
-    private record Got(int status, String location, byte[] body) {
+    record Got(int status, String location, byte[] body) {
     }
 
     /**
      * One GET of {@code https://<host><path>} from a public address of host, without following redirects: a 301, 302,
      * 307 or 308 response yields its status and Location; anything else must be HTTP 200 {@code text/plain} of at
-     * most 256 octets.
+     * most {@code limit} octets.
      */
-    private static Got publisherGet(String host, String path, long deadline) {
+    private static Got publisherGet(String host, String path, int limit, long deadline) throws IOException {
         if (host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")
                 || host.endsWith(".home.arpa") || host.equals("home.arpa")) {
             throw new SdppDiscoveryException("Publisher key requires a public DNS hostname");
         }
-        try {
-            InetAddress[] resolved = InetAddress.getAllByName(host + ".");
-            if (resolved.length == 0) {
+        InetAddress[] resolved = InetAddress.getAllByName(host + ".");
+        if (resolved.length == 0) {
+            throw new SdppDiscoveryException("Publisher HTTPS destination is not public");
+        }
+        for (InetAddress ip : resolved) {
+            if (!isGlobal(ip)) {
                 throw new SdppDiscoveryException("Publisher HTTPS destination is not public");
             }
-            for (InetAddress ip : resolved) {
-                if (!isGlobal(ip)) {
-                    throw new SdppDiscoveryException("Publisher HTTPS destination is not public");
-                }
-            }
-            List<InetAddress> addresses = new ArrayList<>(new LinkedHashSet<>(List.of(resolved)));
-            for (int i = 0; i < addresses.size(); i++) {
-                long remaining = deadline - System.nanoTime();
-                if (remaining <= 0) {
-                    throw new SdppDiscoveryException("Publisher HTTPS deadline exceeded");
-                }
-                int timeoutMs = (int) Math.max(1, Math.min(remaining / 1_000_000L, 3000));
-                try {
-                    return httpsGet(addresses.get(i), host, path, timeoutMs, deadline);
-                } catch (ConnectFailure e) {
-                    if (i == addresses.size() - 1) {
-                        throw e;
-                    }
-                }
-            }
-            throw new SdppDiscoveryException("Publisher HTTPS could not connect");
-        } catch (IOException e) {
-            throw new SdppDiscoveryException("Publisher HTTPS key unavailable or invalid: " + e.getMessage(), e);
         }
+        List<InetAddress> addresses = new ArrayList<>(new LinkedHashSet<>(List.of(resolved)));
+        for (int i = 0; i < addresses.size(); i++) {
+            long remaining = deadline - System.nanoTime();
+            if (remaining <= 0) {
+                throw new SdppDiscoveryException("Publisher HTTPS deadline exceeded");
+            }
+            int timeoutMs = (int) Math.max(1, Math.min(remaining / 1_000_000L, 3000));
+            try {
+                return httpsGet(addresses.get(i), host, path, limit, timeoutMs, deadline);
+            } catch (ConnectFailure e) {
+                if (i == addresses.size() - 1) {
+                    throw e;
+                }
+            }
+        }
+        throw new SdppDiscoveryException("Publisher HTTPS could not connect");
     }
-    private static Got httpsGet(InetAddress ip, String host, String path, int timeoutMs, long deadline)
+
+    private static Got httpsGet(InetAddress ip, String host, String path, int limit, int timeoutMs, long deadline)
             throws IOException {
         Socket raw = new Socket();
         SSLSocket tls;
@@ -701,7 +747,7 @@ final class Doh {
             } else {
                 body = in;
             }
-            return new Got(status, null, readLimited(body, Core.MAX_HTTPS_KEY_FILE, deadline));
+            return new Got(status, null, readLimited(body, limit, deadline));
         }
     }
 

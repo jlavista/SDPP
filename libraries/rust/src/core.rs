@@ -22,6 +22,12 @@ pub const MAX_SIGNED: usize = 65_536;
 pub const MAX_LINE: usize = 131_072;
 /// `tst` fields per record.
 pub const MAX_TOKENS: usize = 4;
+/// Unsigned evidence fields after `b` per record (`tst`, `dns`, `kh` and unknown names together).
+pub const MAX_EVIDENCE: usize = 8;
+/// `dns` evidence fields per record.
+const MAX_DNS_EVIDENCE: usize = 1;
+/// Names of the signed fields, which an evidence field may not use.
+const SIGNED_NAMES: [&str; 9] = ["v", "a", "d", "s", "p", "t", "u", "bh", "b"];
 /// Records per file.
 pub const MAX_RECORDS: usize = 16;
 /// Octets of SDPP data per file: every record line, its line end and the binding's framing.
@@ -310,6 +316,9 @@ pub struct Record {
     pub timestamp_tokens: Vec<String>,
     /// The signed part through `; b=` (`R` of the signing input).
     pub unsigned: String,
+    /// Every unsigned evidence field after `b`, as `(name, value)` in wire order, including `tst`, `dns`, `kh` and
+    /// unknown names.
+    pub evidence: Vec<(String, String)>,
 }
 
 /// A line matching the version 1 grammar; `known` is `None` for an algorithm this library does not implement.
@@ -335,11 +344,44 @@ fn binary_field(value: &str, size: Option<usize>, what: &str) -> Result<Vec<u8>>
     }
 }
 
+/// The signed part through the `b` value, and the `; `-separated unsigned evidence fields after it.
+fn split_evidence(line: &str) -> (&str, Vec<&str>) {
+    let tail = line.find("; b=").and_then(|marker| line[marker + 4..].find("; ").map(|i| marker + 4 + i));
+    match tail {
+        Some(i) => (&line[..i], line[i + 2..].split("; ").collect()),
+        None => (line, vec![]),
+    }
+}
+
+/// The evidence tail (`core._evidence_tail`): up to eight `name=value` fields, no name of a signed field, at most four
+/// `tst` and one `dns`. Other names, including `kh`, are kept but not interpreted here.
+fn evidence_fields(fields: &[&str]) -> Result<Vec<(String, String)>> {
+    static FIELD: OnceLock<Regex> = OnceLock::new();
+    if fields.len() > MAX_EVIDENCE {
+        return Err(malformed(format!("More than {MAX_EVIDENCE} evidence fields")));
+    }
+    let field_re = re(&FIELD, r"\A([a-z][a-z0-9-]{0,15})=([!-:<-~]+)\z");
+    let mut evidence = Vec::with_capacity(fields.len());
+    for field in fields {
+        match field_re.captures(field) {
+            Some(c) if !SIGNED_NAMES.contains(&&c[1]) => evidence.push((c[1].to_string(), c[2].to_string())),
+            _ => return Err(malformed("Malformed evidence field")),
+        }
+    }
+    let count = |name: &str| evidence.iter().filter(|(n, _)| n == name).count();
+    if count("tst") > MAX_TOKENS {
+        return Err(malformed(format!("More than {MAX_TOKENS} tst fields")));
+    }
+    if count("dns") > MAX_DNS_EVIDENCE {
+        return Err(malformed("More than one dns field"));
+    }
+    Ok(evidence)
+}
+
 /// The version envelope and the version 1 grammar and limits; an unknown algorithm is not an error here.
 pub(crate) fn parse_any(line: &str) -> Result<Parsed> {
     static VERSION: OnceLock<Regex> = OnceLock::new();
     static RECORD: OnceLock<Regex> = OnceLock::new();
-    static TOKEN: OnceLock<Regex> = OnceLock::new();
     if line.len() > MAX_LINE {
         return Err(malformed("Record line exceeds 131072 octets"));
     }
@@ -352,16 +394,7 @@ pub(crate) fn parse_any(line: &str) -> Result<Parsed> {
     if &version[1] != "1" {
         return Err(Error::Unsupported(format!("Unsupported SDPP version {}", &version[1])));
     }
-    let mut parts = line.split("; tst=");
-    let signed = parts.next().unwrap_or("");
-    let tokens: Vec<String> = parts.map(str::to_string).collect();
-    if tokens.len() > MAX_TOKENS {
-        return Err(malformed("A record carries at most 4 tst fields"));
-    }
-    let token_re = re(&TOKEN, r"\A[!-:<-~]+\z");
-    if !tokens.iter().all(|t| token_re.is_match(t)) {
-        return Err(malformed("Malformed tst field"));
-    }
+    let (signed, fields) = split_evidence(line);
     let caps = re(
         &RECORD,
         r"\Av=1; a=([a-z][a-z0-9-]{0,31}); d=([a-z0-9.-]+); s=([a-z0-9-]+); p=([A-Za-z0-9+/]+={0,2}); t=(0|[1-9][0-9]{0,11})(?:; u=([A-Za-z0-9_-]+))?; bh=([A-Za-z0-9+/]{86}==); b=([A-Za-z0-9+/]+={0,2})\z",
@@ -371,6 +404,8 @@ pub(crate) fn parse_any(line: &str) -> Result<Parsed> {
     if signed.len() > MAX_SIGNED {
         return Err(malformed("Signed part exceeds 65536 octets"));
     }
+    let evidence = evidence_fields(&fields)?;
+    let tokens: Vec<String> = evidence.iter().filter(|(name, _)| name == "tst").map(|(_, v)| v.clone()).collect();
     let domain = caps[2].to_string();
     let selector = caps[3].to_string();
     owner(&domain, &selector)?;
@@ -410,6 +445,7 @@ pub(crate) fn parse_any(line: &str) -> Result<Parsed> {
             source,
             timestamp_tokens: tokens,
             unsigned: signed[..signed.len() - sig.len()].to_string(),
+            evidence,
         },
         known,
     })
@@ -450,6 +486,15 @@ pub(crate) struct SignParams<'a> {
     pub time: u64,
     pub source: Option<&'a str>,
     pub deterministic: bool,
+    /// The unsigned `kh` evidence appended after `b` (see [`check_history_pointer_value`]).
+    pub history_pointer: Option<&'a str>,
+}
+
+/// A `kh` value: canonical padded Base64 of a 64-octet SHA-512 entry hash (`core.check_history_pointer_value`).
+pub(crate) fn check_history_pointer_value(value: &str) -> Result<()> {
+    decode64(value, Some(64))
+        .map(|_| ())
+        .map_err(|_| Error::InvalidArgument("A key history pointer is the canonical Base64 SHA-512 of a history entry".into()))
 }
 
 /// The `R` part of a record (through `; b=`).
@@ -472,7 +517,7 @@ pub(crate) fn unsigned_record(digest: &[u8], key: &PrivateKey, domain: &str, sel
     ))
 }
 
-/// One canonical record line without LF (`core.sign_line`).
+/// One canonical record line without LF (`core.sign_line`), followed by `; kh=<history_pointer>` when one is given.
 pub(crate) fn sign_line(
     digest: &[u8],
     key: &PrivateKey,
@@ -481,9 +526,16 @@ pub(crate) fn sign_line(
     params: SignParams,
     binding: &str,
 ) -> Result<String> {
+    if let Some(pointer) = params.history_pointer {
+        check_history_pointer_value(pointer)?;
+    }
     let unsigned = unsigned_record(digest, key, domain, selector, params)?;
     let signature = key.sign(&signing_input(&unsigned, binding)?, params.deterministic)?;
-    let line = format!("{unsigned}{}", b64(&signature));
+    let mut line = format!("{unsigned}{}", b64(&signature));
+    if let Some(pointer) = params.history_pointer {
+        line.push_str("; kh=");
+        line.push_str(pointer);
+    }
     parse(&line)?;
     Ok(line)
 }
@@ -493,7 +545,7 @@ pub(crate) fn verify_signature(algorithm: Algorithm, record: &Record, binding: &
     Ok(mldsa::verify(algorithm, &record.public_key, &signing_input(&record.unsigned, binding)?, &record.signature))
 }
 
-/// The single key record of a selector (`v=SDPP1; a=<alg>; ph=<fingerprint>`).
+/// The single key record of a selector (`v=SDPP1; a=<alg>; ph=<fingerprint>[; na=<unix>]`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct KeyRecord {
     /// The exact TXT value, compared byte for byte with the publisher HTTPS line.
@@ -501,6 +553,8 @@ pub(crate) struct KeyRecord {
     pub algorithm: String,
     /// SHA-512 of the public key; `None` for a revocation (`ph=` empty).
     pub fingerprint: Option<Vec<u8>>,
+    /// The retirement cutoff `na` in Unix seconds, if any (never on a revocation).
+    pub not_after: Option<u64>,
 }
 
 /// A TXT value that begins with `v=SDPP1` followed by `;` or the end of the value.
@@ -518,14 +572,34 @@ pub(crate) fn key_record(txt: &[String]) -> Result<KeyRecord> {
         n => return Err(Error::Discovery(format!("Expected exactly one SDPP key record, found {n}"))),
     }
     let line = candidates[0];
-    let caps = re(&KEY, r"\Av=SDPP1; a=([a-z][a-z0-9-]{0,31}); ph=((?:[A-Za-z0-9+/]{86}==)?)\z")
-        .captures(line)
-        .ok_or_else(|| Error::Discovery("Malformed SDPP key record".into()))?;
-    let fingerprint = match &caps[2] {
-        "" => None,
-        ph => Some(decode64(ph, Some(64)).map_err(|_| Error::Discovery("Malformed SDPP key record (ph)".into()))?),
+    let malformed_key = || Error::Discovery("Malformed SDPP key record".into());
+    let caps = re(
+        &KEY,
+        r"\Av=SDPP1; a=([a-z][a-z0-9-]{0,31}); ph=(?:([A-Za-z0-9+/]{86}==)(?:; na=(0|[1-9][0-9]{0,11}))?)?\z",
+    )
+    .captures(line)
+    .ok_or_else(malformed_key)?;
+    let not_after = match caps.get(3) {
+        Some(na) => Some(na.as_str().parse::<u64>().ok().filter(|n| *n <= LATEST_TIME).ok_or_else(malformed_key)?),
+        None => None,
     };
-    Ok(KeyRecord { line: line.clone(), algorithm: caps[1].to_string(), fingerprint })
+    let fingerprint = match caps.get(2) {
+        None => None,
+        Some(ph) => {
+            Some(decode64(ph.as_str(), Some(64)).map_err(|_| Error::Discovery("Malformed SDPP key record (ph)".into()))?)
+        }
+    };
+    Ok(KeyRecord { line: line.clone(), algorithm: caps[1].to_string(), fingerprint, not_after })
+}
+
+/// `v=SDPP1; a=<algorithm>; ph=<Base64 SHA-512(public)>[; na=<not_after>]` (`core.key_record_line`).
+pub(crate) fn key_record_line(algorithm: &str, public: &[u8], not_after: Option<u64>) -> Result<String> {
+    let line = format!("v=SDPP1; a={algorithm}; ph={}", b64(&Sha512::digest(public)));
+    match not_after {
+        None => Ok(line),
+        Some(na) if na <= LATEST_TIME => Ok(format!("{line}; na={na}")),
+        Some(_) => Err(Error::InvalidArgument(format!("na is a Unix time from 0 to {LATEST_TIME}"))),
+    }
 }
 
 /// True when `body` is exactly `line`, optionally followed by one LF or CRLF, in at most 256 octets.
@@ -668,6 +742,9 @@ pub struct RecordResult {
     /// The publisher-declared `t`.
     pub time: Option<u64>,
     pub time_evidence: Option<TimeEvidence>,
+    /// The key record's `na` retirement cutoff in Unix seconds, when the lookup found a well-formed key record that has
+    /// one.
+    pub key_not_after: Option<u64>,
 }
 
 impl RecordResult {
@@ -680,6 +757,7 @@ impl RecordResult {
             algorithm: None,
             time: None,
             time_evidence: None,
+            key_not_after: None,
         }
     }
 }
@@ -799,6 +877,57 @@ fn note_failure(evidence: &mut TimeEvidence, index: usize, err: &Error) {
     }
 }
 
+/// Why a key record's `na` cutoff fails when no TSA roots are given or no direct token passes.
+pub(crate) const NO_TIMESTAMP_BEFORE_CUTOFF: &str = "verification requires a trusted RFC 3161 timestamp before cutoff";
+
+/// `YYYY-MM-DDTHH:MM:SSZ` for Unix seconds up to [`LATEST_TIME`].
+pub(crate) fn iso(seconds: u64) -> String {
+    let rest = seconds % 86_400;
+    let (y, m, d) = crate::der::civil_from_days((seconds / 86_400) as i64);
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rest / 3600, rest / 60 % 60, rest % 60)
+}
+
+/// `None` when a direct token over the signature passes and establishes `T_high <= not_after`, the key record's `na`
+/// retirement cutoff; otherwise why not (`timestamps.cutoff_problem`). Renewal tokens, and tokens that omit accuracy,
+/// never qualify.
+fn cutoff_problem(record: &Record, validate: Option<Validator>, not_after: u64) -> Option<&'static str> {
+    let Some(validate) = validate else { return Some(NO_TIMESTAMP_BEFORE_CUTOFF) };
+    let cutoff = i128::from(not_after) * 1_000_000;
+    let signature_hash = Sha512::digest(&record.signature);
+    let (mut passed, mut exceeded) = (false, false);
+    for token in &record.timestamp_tokens {
+        let Ok(raw) = decode64(token, None) else { continue };
+        if !crate::timestamps::imprint(&raw).is_ok_and(|i| i == signature_hash.as_slice()) {
+            continue;
+        }
+        if validate(&raw, &record.signature).is_err() {
+            continue;
+        }
+        let Ok(upper) = crate::timestamps::upper_bound(&raw) else { continue };
+        passed = true;
+        if upper.is_some_and(|u| u <= cutoff) {
+            return None;
+        }
+        exceeded |= upper.is_some();
+    }
+    if !passed {
+        Some(NO_TIMESTAMP_BEFORE_CUTOFF)
+    } else if exceeded {
+        Some("trusted timestamp exceeds retirement cutoff")
+    } else {
+        Some("the RFC 3161 timestamp omits accuracy (unknown uncertainty)")
+    }
+}
+
+/// An error unless the key record has no `na` or a trusted timestamp places the signature at or before it.
+fn retired(record: &Record, not_after: Option<u64>, validate: Option<Validator>) -> Result<()> {
+    let Some(na) = not_after else { return Ok(()) };
+    match cutoff_problem(record, validate, na) {
+        None => Ok(()),
+        Some(problem) => Err(Error::Discovery(format!("Key record retired at {} (na={na}); {problem}", iso(na)))),
+    }
+}
+
 fn discovery(err: Error) -> Error {
     match err {
         Error::Discovery(_) | Error::Revoked(_) => err,
@@ -838,8 +967,14 @@ impl Lookups<'_> {
         self.confirmations[name].clone()
     }
 
-    /// The key-record outcome of a record whose digest and signature verified.
-    fn authorize(&mut self, record: &Record) -> Result<(Status, String)> {
+    /// The key-record outcome of a record whose digest and signature verified. `not_after` receives the `na` of a
+    /// well-formed key record.
+    fn authorize(
+        &mut self,
+        record: &Record,
+        validate: Option<Validator>,
+        not_after: &mut Option<u64>,
+    ) -> Result<(Status, String)> {
         let name = owner(&record.domain, &record.selector)?;
         let answer = self.answer(&name)?;
         if answer.state == DnsState::Indeterminate {
@@ -847,6 +982,7 @@ impl Lookups<'_> {
         }
         let secure = answer.state == DnsState::Secure;
         let key = key_record(&answer.txt)?;
+        *not_after = key.not_after;
         let Some(fingerprint) = &key.fingerprint else {
             if secure {
                 return Ok((Status::Revoked, "The DNSSEC-authenticated key record revokes this selector".into()));
@@ -872,6 +1008,7 @@ impl Lookups<'_> {
             return Err(Error::Discovery("Key record fingerprint (ph) does not match the enclosed key".into()));
         }
         if secure {
+            retired(record, key.not_after, validate)?;
             return Ok((Status::VerifiedDnssec, "Enclosed key matches the DNSSEC-authenticated key record".into()));
         }
         let body = self
@@ -880,6 +1017,7 @@ impl Lookups<'_> {
         if !https_line_matches(&body, &key.line) {
             return Err(Error::Discovery("The publisher HTTPS line is not identical to the DNS key record".into()));
         }
+        retired(record, key.not_after, validate)?;
         Ok((Status::VerifiedDnsHttps, "Enclosed key matches the DNS key record and the identical publisher HTTPS line".into()))
     }
 }
@@ -933,6 +1071,7 @@ pub(crate) fn verify_records(
             algorithm: Some(record.algorithm.clone()),
             time: Some(record.time),
             time_evidence: evidence,
+            key_not_after: None,
         };
         let Some(algorithm) = parsed.known else {
             report.records.push(meta(Status::UnableToVerify, unsupported_algorithm(&record.algorithm).to_string(), None));
@@ -959,14 +1098,15 @@ pub(crate) fn verify_records(
             }
         }
         let evidence = check_time(record, validate);
-        let (status, reason) = match lookups.authorize(record) {
+        let mut key_not_after = None;
+        let (status, reason) = match lookups.authorize(record, validate, &mut key_not_after) {
             Ok(outcome) => outcome,
             Err(e) => {
                 let status = if matches!(e, Error::Revoked(_)) { Status::Revoked } else { Status::UnableToVerify };
                 (status, e.message().to_string())
             }
         };
-        report.records.push(meta(status, reason, Some(evidence)));
+        report.records.push(RecordResult { key_not_after, ..meta(status, reason, Some(evidence)) });
     }
     report.key_lookups = lookups.key_lookups;
     report.https_lookups = lookups.https_lookups;
@@ -1046,18 +1186,61 @@ mod tests {
     }
 
     #[test]
+    fn evidence_tail_fields() {
+        let base = line("mldsa87", 2592, 4627);
+        let record = parse(&format!("{base}; zz=1; kh=AAAA; tst=BBBB")).unwrap();
+        let pairs: Vec<(&str, &str)> = record.evidence.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
+        assert_eq!(pairs, [("zz", "1"), ("kh", "AAAA"), ("tst", "BBBB")]);
+        assert_eq!(record.timestamp_tokens, ["BBBB"]);
+        assert!(base.starts_with(&record.unsigned) && record.unsigned.ends_with("; b="));
+        assert!(parse(&base).unwrap().evidence.is_empty());
+        assert_eq!(parse(&format!("{base}{}", "; f=1".repeat(8))).unwrap().evidence.len(), 8);
+        for (tail, message) in [
+            ("; f=1".repeat(9), "More than 8 evidence fields"),
+            ("; tst=A".repeat(5), "More than 4 tst fields"),
+            ("; dns=A; dns=B".to_string(), "More than one dns field"),
+            ("; bh=A".to_string(), "Malformed evidence field"),
+            ("; kh=".to_string(), "Malformed evidence field"),
+            ("; kh=x; ".to_string(), "Malformed evidence field"),
+            (";  kh=x".to_string(), "Malformed evidence field"),
+            ("; abcdefghijklmnopq=x".to_string(), "Malformed evidence field"),
+            (";kh=x".to_string(), "Malformed SDPP record"),
+        ] {
+            assert_eq!(parse(&format!("{base}{tail}")), Err(Error::Format(message.into())), "{tail}");
+        }
+    }
+
+    #[test]
     fn key_record_candidates() {
         let ph = b64(&[9u8; 64]);
         let good = format!("v=SDPP1; a=mldsa87; ph={ph}");
         let txt = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let k = key_record(&txt(&[&good, "v=spf1 -all", "v=SDPP10", "v=SDPP1x"])).unwrap();
-        assert_eq!((k.algorithm.as_str(), k.fingerprint.unwrap()), ("mldsa87", vec![9u8; 64]));
+        assert_eq!((k.algorithm.as_str(), k.fingerprint.unwrap(), k.not_after), ("mldsa87", vec![9u8; 64], None));
         assert_eq!(key_record(&txt(&["v=SDPP1; a=mldsa65; ph="])).unwrap().fingerprint, None);
+        for (na, value) in [("0", 0), ("1795284061", 1_795_284_061), ("253402300799", LATEST_TIME)] {
+            assert_eq!(key_record(&txt(&[&format!("{good}; na={na}")])).unwrap().not_after, Some(value), "{na}");
+        }
         for bad in [vec![], vec![good.as_str(), "v=SDPP1"], vec!["v=SDPP1"], vec!["v=SDPP1; a=mldsa87; ph=AAAA"]] {
             assert!(key_record(&txt(&bad)).is_err(), "{bad:?}");
         }
         assert!(key_record(&txt(&[&format!("{good} ")])).is_err());
         assert!(key_record(&txt(&[&format!("v=SDPP1; a=mldsa87; ph={}B==", &ph[..85])])).is_err());
+        let malformed = Err(Error::Discovery("Malformed SDPP key record".into()));
+        for na in ["01", "253402300800", "999999999999", "", "-1", "1 ", "1000000000000"] {
+            assert_eq!(key_record(&txt(&[&format!("{good}; na={na}")])), malformed, "{na}");
+        }
+        assert_eq!(key_record(&txt(&["v=SDPP1; a=mldsa87; ph=; na=1"])), malformed);
+        assert_eq!(key_record_line("mldsa65", &[1; 1952], Some(LATEST_TIME)).unwrap().rsplit_once("; ").unwrap().1, "na=253402300799");
+        assert!(matches!(key_record_line("mldsa65", &[1; 1952], Some(LATEST_TIME + 1)), Err(Error::InvalidArgument(_))));
+    }
+
+    #[test]
+    fn iso_dates() {
+        assert_eq!(iso(0), "1970-01-01T00:00:00Z");
+        assert_eq!(iso(1_795_284_061), "2026-11-21T18:01:01Z");
+        assert_eq!(iso(951_782_400), "2000-02-29T00:00:00Z");
+        assert_eq!(iso(LATEST_TIME), "9999-12-31T23:59:59Z");
     }
 
     #[test]

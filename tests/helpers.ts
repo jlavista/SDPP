@@ -150,12 +150,18 @@ export async function secureDns(page: Page, lookups: string[], state: { txt: str
 
 /**
  * sdpp.net as it is deployed: an unsigned zone (no DNSSEC) whose key records are also served over HTTPS.
- * `lines` maps selectors to key record lines, `pubs` to optional `.pub` bodies. Anything else is recorded and aborted.
+ * `lines` maps selectors to key record lines, `pubs` to optional `.pub` bodies; `history` is the optional key history
+ * (HTTP 404 without it). Anything else is recorded and aborted.
  */
 export async function sdppNetInsecure(page: Page, lines: Record<string, string>, unexpected: string[],
-  pubs: Record<string, string> = {}) {
+  pubs: Record<string, string> = {}, history?: string) {
   await page.route(/^https:\/\//, async route => {
     const url = new URL(route.request().url());
+    if (url.href === 'https://sdpp.net/.well-known/sdpp/history/entries.txt') {
+      return history === undefined
+        ? route.fulfill({ status: 404, contentType: 'text/plain', headers: ACAO, body: 'Not found' })
+        : route.fulfill({ status: 200, contentType: 'text/plain', headers: ACAO, body: history });
+    }
     const file = /^https:\/\/sdpp\.net\/\.well-known\/sdpp\/([a-z0-9-]+)\.(txt|pub)$/.exec(url.href);
     const body = file && (file[2] === 'txt' ? lines[file[1]] : pubs[file[1]]);
     if (file && body !== undefined) {

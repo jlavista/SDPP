@@ -133,8 +133,13 @@ public static class Sdpp
     /// <summary><c>&lt;selector&gt;._sdpp.&lt;domain&gt;</c>, validated like record parsing.</summary>
     public static string DnsName(string domain, string selector) => Core.Owner(domain, selector);
 
-    /// <summary>The key record <c>v=SDPP1; a=&lt;algorithm&gt;; ph=&lt;KeyFingerprint&gt;</c>.</summary>
-    public static string DnsTxtRecord(byte[] publicKey) => $"v=SDPP1; a={KeyAlgorithm(publicKey)}; ph={KeyFingerprint(publicKey)}";
+    /// <summary>
+    /// The key record <c>v=SDPP1; a=&lt;algorithm&gt;; ph=&lt;KeyFingerprint&gt;</c>, followed by <c>; na=&lt;notAfter&gt;</c>
+    /// when <paramref name="notAfter"/> (a Unix time from 0 to 253402300799) is given: the retirement cutoff, after which
+    /// only records with a trusted RFC 3161 timestamp before it verify.
+    /// </summary>
+    public static string DnsTxtRecord(byte[] publicKey, long? notAfter = null) =>
+        Core.KeyRecordLine(KeyAlgorithm(publicKey), publicKey, notAfter);
 
     /// <summary>The revocation key record <c>v=SDPP1; a=&lt;algorithm&gt;; ph=</c>.</summary>
     public static string RevocationTxtRecord(string algorithm = DefaultAlgorithm) => $"v=SDPP1; a={Alg.Require(algorithm).Name}; ph=";
@@ -148,8 +153,11 @@ public static class Sdpp
     /// <summary><c>https://&lt;domain&gt;/.well-known/sdpp/&lt;selector&gt;.txt</c>.</summary>
     public static string HttpsKeyUrl(string domain, string selector) => WellKnown(domain, selector, ".txt");
 
-    /// <summary>The body to serve at <see cref="HttpsKeyUrl"/>: <see cref="DnsTxtRecord"/> + LF (byte-identical to the DNS line).</summary>
-    public static string HttpsKeyFile(byte[] publicKey) => DnsTxtRecord(publicKey) + "\n";
+    /// <summary>
+    /// The body to serve at <see cref="HttpsKeyUrl"/>: <see cref="DnsTxtRecord"/> (with the same <paramref name="notAfter"/>)
+    /// + LF, byte-identical to the DNS line.
+    /// </summary>
+    public static string HttpsKeyFile(byte[] publicKey, long? notAfter = null) => DnsTxtRecord(publicKey, notAfter) + "\n";
 
     /// <summary><c>https://&lt;domain&gt;/.well-known/sdpp/&lt;selector&gt;.pub</c>.</summary>
     public static string PublicKeyUrl(string domain, string selector) => WellKnown(domain, selector, ".pub");
@@ -165,8 +173,9 @@ public static class Sdpp
 
     private static long When(long? time) => time ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
-    private static void CheckSigning(PrivateKey key, bool deterministic)
+    private static void CheckSigning(PrivateKey key, bool deterministic, string? historyPointer)
     {
+        if (historyPointer is not null) Core.CheckHistoryPointerValue(historyPointer);
         ArgumentNullException.ThrowIfNull(key);
         if (deterministic) throw new SdppUnsupportedException(Core.DeterministicUnavailable);
     }
@@ -175,14 +184,17 @@ public static class Sdpp
     /// A detached sidecar (record + LF) over SHA-512 of the exact content bytes, binding <c>detached</c>.
     /// <paramref name="existingSidecar"/> lines are kept and the new record appended (co-signature); an error if the result
     /// would exceed 16 records or 1,048,576 octets. <paramref name="deterministic"/> is an error: .NET signs hedged only.
+    /// <paramref name="historyPointer"/> (see <see cref="HistoryPointer"/>) appends the unsigned evidence field
+    /// <c>; kh=&lt;value&gt;</c> to the new record; it must be canonical Base64 of 64 octets.
     /// </summary>
     public static byte[] SignDetached(byte[] content, string domain, string selector, PrivateKey key, string? source = null,
-        long? time = null, bool deterministic = false, byte[]? existingSidecar = null)
+        long? time = null, bool deterministic = false, byte[]? existingSidecar = null, string? historyPointer = null)
     {
         ArgumentNullException.ThrowIfNull(content);
-        CheckSigning(key, deterministic);
+        CheckSigning(key, deterministic, historyPointer);
         var lines = existingSidecar is not null ? Core.SplitSidecar(existingSidecar) : new List<byte[]>();
-        var record = Core.Sign(SHA512.HashData(content), key, domain, selector, When(time), source, Core.Detached, deterministic);
+        var record = Core.Sign(SHA512.HashData(content), key, domain, selector, When(time), source, Core.Detached, deterministic,
+            historyPointer);
         var sidecar = B.Cat(Core.JoinLines(lines), record);
         Core.SplitSidecar(sidecar);
         return sidecar;
@@ -191,36 +203,38 @@ public static class Sdpp
     /// <summary>
     /// The file with a new record embedded with the format's binding (appended to any existing embedded payload). An error if
     /// the format is unsupported, outside its profile, or the payload does not fit; the input is never modified.
+    /// <paramref name="historyPointer"/> appends <c>; kh=&lt;value&gt;</c> to the new record.
     /// </summary>
     public static byte[] SignEmbedded(byte[] data, string domain, string selector, PrivateKey key, string? source = null,
-        long? time = null, bool deterministic = false, string? filename = null)
+        long? time = null, bool deterministic = false, string? filename = null, string? historyPointer = null)
     {
         ArgumentNullException.ThrowIfNull(data);
-        CheckSigning(key, deterministic);
-        return Embed.SignEmbedded(data, key, domain, selector, When(time), source, filename, deterministic);
+        CheckSigning(key, deterministic, historyPointer);
+        return Embed.SignEmbedded(data, key, domain, selector, When(time), source, filename, deterministic, historyPointer);
     }
 
     /// <summary>
     /// Embed when possible (default); when the file is not a supported format, is outside a profile, or the payload does
-    /// not fit, produce a detached sidecar instead.
+    /// not fit, produce a detached sidecar instead. <paramref name="historyPointer"/> appends <c>; kh=&lt;value&gt;</c> to
+    /// the new record.
     /// </summary>
     public static SignResult SignFile(byte[] data, string domain, string selector, PrivateKey key, bool embed = true,
-        string? source = null, long? time = null, bool deterministic = false, string? filename = null)
+        string? source = null, long? time = null, bool deterministic = false, string? filename = null, string? historyPointer = null)
     {
         ArgumentNullException.ThrowIfNull(data);
-        CheckSigning(key, deterministic);
+        CheckSigning(key, deterministic, historyPointer);
         var when = When(time);
         if (embed)
         {
             try
             {
-                var signed = Embed.SignEmbedded(data, key, domain, selector, when, source, filename, deterministic);
+                var signed = Embed.SignEmbedded(data, key, domain, selector, when, source, filename, deterministic, historyPointer);
                 return new SignResult("embedded", DetectFormat(data, filename), signed, null);
             }
             catch (SdppUnsupportedContainerException) { }
             catch (SdppUnsupportedProfileException) { }
         }
-        var sidecar = SignDetached(data, domain, selector, key, source, when, deterministic);
+        var sidecar = SignDetached(data, domain, selector, key, source, when, deterministic, historyPointer: historyPointer);
         return new SignResult("detached", null, (byte[])data.Clone(), sidecar);
     }
 
@@ -233,13 +247,14 @@ public static class Sdpp
     /// formats are signed in place and a now-redundant sidecar is deleted; a file whose sidecar holds another signer's current
     /// record (embedding would change the file and invalidate it), whose block is malformed or outside the profile, or whose
     /// payload does not fit is signed in its sidecar instead. <paramref name="warn"/> receives a warning (default: standard
-    /// error) only when such a sidecar is written, so a second run is silent.
+    /// error) only when such a sidecar is written, so a second run is silent. <paramref name="historyPointer"/> appends
+    /// <c>; kh=&lt;value&gt;</c> to every new record.
     /// </summary>
     public static IReadOnlyList<string> SignFolder(string folder, string domain, string selector, PrivateKey key, bool embed = true,
-        long? time = null, bool deterministic = false, Action<string>? warn = null)
+        long? time = null, bool deterministic = false, Action<string>? warn = null, string? historyPointer = null)
     {
-        CheckSigning(key, deterministic);
-        return Folder.Sign(folder, key, domain, selector, embed, When(time), deterministic, warn);
+        CheckSigning(key, deterministic, historyPointer);
+        return Folder.Sign(folder, key, domain, selector, embed, When(time), deterministic, warn, historyPointer);
     }
 
     // --- 3. Inspecting ---------------------------------------------------------------------------------------
@@ -363,6 +378,10 @@ public static class Sdpp
     /// <paramref name="algorithms"/> is the local policy (accepted algorithm names; null or empty accepts both): a refused
     /// record is <c>Unable to verify</c>. <paramref name="lookupTxt"/> and <paramref name="fetchHttpsKey"/> replace the
     /// network; they report a failure by throwing (for example <see cref="SdppDiscoveryException"/>) or returning null.
+    /// A key record with an <c>na</c> retirement cutoff authorizes a record only when a direct RFC 3161 token over its
+    /// signature validates against <paramref name="tsaRoots"/> and its upper bound (genTime + accuracy) is at or before
+    /// <c>na</c>; otherwise, and always without <paramref name="tsaRoots"/>, the result is <c>Unable to verify</c>
+    /// ("Key record retired at …"). <see cref="Result.KeyNotAfter"/> carries the live key record's <c>na</c>.
     /// Exceptions are raised only for invalid options; verification failures are statuses.
     /// </summary>
     public static Report Verify(byte[] data, byte[]? sidecar = null, string? filename = null, string resolver = DefaultResolver,
@@ -376,6 +395,7 @@ public static class Sdpp
             Resolve = lookupTxt ?? (name => Doh.Lookup(name, resolver)),
             Confirm = fetchHttpsKey ?? Doh.FetchHttpsKey,
             Validate = tsaRoots is null ? null : Timestamps.Validator(tsaRoots),
+            CheckCutoff = tsaRoots is null ? null : (record, notAfter) => Timestamps.CutoffProblem(record, tsaRoots.Certificates, notAfter),
             Allowed = CheckPolicy(algorithms),
         };
         string binding;
@@ -594,4 +614,152 @@ public static class Sdpp
         ArgumentNullException.ThrowIfNull(pem);
         return TsaRoots.FromPem(pem);
     }
+
+    // --- 6. Key history (optional; informational) ------------------------------------------------------------
+    // Nothing here changes a verification result: Verify never retrieves a history and ignores kh, and only
+    // FetchHistory uses the network. Show history information beside, never instead of, the SDPP status.
+
+    /// <summary><c>https://&lt;domain&gt;/.well-known/sdpp/history/entries.txt</c> (the domain validates like <see cref="DnsName"/>).</summary>
+    public static string HistoryUrl(string domain) => KeyHistory.Url(domain);
+
+    /// <summary>
+    /// <c>https://&lt;domain&gt;/.well-known/sdpp/history/submitter.pub</c>: the transparency log submitter's public key, one
+    /// OpenSSH <c>ssh-ed25519</c> line, optionally preceded by <c>sigsum-policy="&lt;name&gt;"</c>.
+    /// </summary>
+    public static string HistorySubmitterUrl(string domain) => KeyHistory.SubmitterUrl(domain);
+
+    /// <summary>
+    /// <c>https://&lt;domain&gt;/.well-known/sdpp/history/&lt;index&gt;.proof</c>, the log proof of entry <paramref name="index"/>;
+    /// <see cref="SdppException"/> unless the index is from 0 to 2047.
+    /// </summary>
+    public static string HistoryProofUrl(string domain, int index) => KeyHistory.ProofUrl(domain, index);
+
+    /// <summary>
+    /// GET <see cref="HistoryUrl"/> under the rules of <see cref="FetchHttpsKey"/> (HTTPS only; no credentials, query or
+    /// referrer; HTTP 200 and <c>text/plain</c>; at most one redirect, to the same path on the alternate host that
+    /// <see cref="RedirectAllowed"/> accepts), at most 16,777,216 octets within 60 seconds. A failure is
+    /// <see cref="SdppDiscoveryException"/>. It contacts the publisher even on the DNSSEC path: call it only after the user
+    /// opts in.
+    /// </summary>
+    public static byte[] FetchHistory(string domain) => Doh.FetchHistory(domain);
+
+    /// <summary>
+    /// The <c>entries.txt</c> framing: empty input has no entries; otherwise at most 16,777,216 octets ending in LF, at most
+    /// 2,048 lines, each non-empty printable ASCII of at most 131,072 octets (so CRLF is refused). An error is
+    /// <see cref="SdppHistoryException"/> <c>malformed</c> with null index.
+    /// </summary>
+    public static IReadOnlyList<string> SplitHistory(byte[] data) => KeyHistory.Split(data).AsReadOnly();
+
+    /// <inheritdoc cref="SplitHistory(byte[])"/>
+    public static IReadOnlyList<string> SplitHistory(string data) => KeyHistory.Split(data).AsReadOnly();
+
+    /// <summary>
+    /// One entry on its own: grammar, the entry rules and the proof of possession <c>pb</c>. Every failure is
+    /// <see cref="SdppHistoryException"/> <c>malformed</c>.
+    /// </summary>
+    public static HistoryEntry ParseHistoryEntry(string line) => KeyHistory.ParseEntry(line);
+
+    /// <summary>
+    /// The chain rules over a domain's entries, in order: the first failure is the history's only error (entry index and
+    /// code) and nothing after it is accepted; unendorsed changes after the first entry are <c>unendorsed</c> warnings. An
+    /// invalid <paramref name="domain"/> is an exception, not a finding.
+    /// </summary>
+    public static HistoryReport VerifyHistory(IEnumerable<string> lines, string domain) => KeyHistory.Verify(lines, domain);
+
+    /// <summary>
+    /// <see cref="SplitHistory(byte[])"/> then <see cref="VerifyHistory"/>; a framing error becomes a report with no entries
+    /// and one <c>malformed</c> error with null index.
+    /// </summary>
+    public static HistoryReport ReadHistory(byte[] data, string domain) => KeyHistory.Read(data, domain);
+
+    /// <inheritdoc cref="ReadHistory(byte[], string)"/>
+    public static HistoryReport ReadHistory(string data, string domain) => KeyHistory.Read(data, domain);
+
+    /// <summary>
+    /// The one line a verifier shows beside, never instead of, the result of a record signed by
+    /// <paramref name="selector"/> with <paramref name="publicKey"/> (API.md section 6, "Summary").
+    /// </summary>
+    public static string HistoryKeySummary(HistoryReport report, string selector, byte[] publicKey) =>
+        KeyHistory.Summary(report, selector, publicKey);
+
+    /// <summary>
+    /// For monitors: warnings (selector set, null index, sorted by selector) from comparing a valid history with live key
+    /// records. <paramref name="dns"/> maps each selector to its single SDPP key record TXT string, or null when there is
+    /// none; pass every selector in the history and any seen in signed content (active non-root history keys missing from
+    /// the map count as absent). Empty for an invalid history.
+    /// </summary>
+    public static IReadOnlyList<HistoryFinding> CompareHistoryDns(HistoryReport report, IReadOnlyDictionary<string, string?> dns) =>
+        KeyHistory.CompareDns(report, dns).AsReadOnly();
+
+    /// <summary>
+    /// Parses each line (<see cref="SdppHistoryException"/> <c>malformed</c> otherwise) and returns the groups of different
+    /// entries for the same domain with the same <c>prev</c> (rival first entries have none): groups with more than one
+    /// distinct line, in order of first occurrence, each sorted in ASCII order without duplicates. An honest publisher never
+    /// produces one.
+    /// </summary>
+    public static IReadOnlyList<IReadOnlyList<string>> FindHistoryForks(IEnumerable<string> lines) =>
+        KeyHistory.Forks(lines).Select(g => (IReadOnlyList<string>)g.AsReadOnly()).ToList().AsReadOnly();
+
+    /// <summary>
+    /// Null when <paramref name="current"/> keeps every entry of a previously seen copy <paramref name="pinned"/> (it may
+    /// append); otherwise the first index that was rewritten or removed.
+    /// </summary>
+    public static int? HistoryDivergence(IReadOnlyList<string> pinned, IReadOnlyList<string> current) =>
+        KeyHistory.Divergence(pinned, current);
+
+    /// <summary>
+    /// SHA-256 of the entry line without its LF: the 32-octet message logged in Sigsum. <see cref="SdppException"/> for an
+    /// empty line, a line over 131,072 octets or a character outside printable ASCII; the entry is not otherwise parsed.
+    /// </summary>
+    public static byte[] HistoryLogMessage(string line) => KeyHistory.LogMessage(line);
+
+    /// <summary>
+    /// <c>KI(role) = "SDPP1-KH" || 0x00 || role || 0x00 || U</c> for <paramref name="role"/> <c>pop</c> (<c>pb</c>) or
+    /// <c>endorse</c> (<c>ob</c>), for external signers such as an offline root key; another role is an
+    /// <see cref="SdppException"/>.
+    /// </summary>
+    public static byte[] HistorySigningInput(string role, string unsigned) => KeyHistory.SigningInput(role, unsigned);
+
+    /// <summary>
+    /// The <c>kh</c> value for records signed now (the <c>historyPointer</c> signing option): canonical Base64 SHA-512 of
+    /// the last line. <see cref="SdppException"/> for an empty history.
+    /// </summary>
+    public static string HistoryPointer(IReadOnlyList<string> lines) => KeyHistory.Pointer(lines);
+
+    /// <summary>
+    /// Where the record's <c>kh</c> places its signing in a valid history of the record's domain: a <c>pointer-found</c>
+    /// note at the matching entry <c>j</c>, then <c>pointer-before-added</c> or <c>pointer-after-revoked</c> warnings;
+    /// otherwise one <c>pointer-ambiguous</c>, <c>pointer-malformed</c> or <c>pointer-not-found</c> warning. Empty when the
+    /// record has no <c>kh</c>, the history is invalid or the domains differ.
+    /// </summary>
+    public static IReadOnlyList<HistoryFinding> CheckHistoryPointer(HistoryReport report, Record record) =>
+        KeyHistory.CheckPointer(report, record).AsReadOnly();
+
+    /// <summary>
+    /// The <c>add</c> entry (without LF) that appends <paramref name="key"/> under <paramref name="selector"/> to the valid
+    /// history <paramref name="lines"/> (empty to start one). <paramref name="time"/> defaults to now; <paramref name="endorser"/>
+    /// is the selector and private key of an active key (without it every entry after the first is an unendorsed change).
+    /// Throws <see cref="SdppHistoryException"/> with the rule's code rather than return an entry that breaks a rule.
+    /// Signatures are hedged.
+    /// </summary>
+    public static string HistoryAdd(IEnumerable<string> lines, string domain, string selector, PrivateKey key, long? time = null,
+        (string Selector, PrivateKey Key)? endorser = null, bool root = false, long? notAfter = null) =>
+        KeyHistory.Add(lines, domain, selector, key, time, endorser, root, notAfter);
+
+    /// <summary>
+    /// The <c>retire</c> entry that sets the retirement cutoff <paramref name="notAfter"/> (the key record's <c>na</c>) of an
+    /// active key; <c>a</c> and <c>ph</c> come from the history. A key may endorse its own retirement. Unendorsed, the entry is
+    /// exactly <c>U</c>.
+    /// </summary>
+    public static string HistoryRetire(IEnumerable<string> lines, string domain, string selector, long notAfter, long? time = null,
+        (string Selector, PrivateKey Key)? endorser = null) =>
+        KeyHistory.Retire(lines, domain, selector, notAfter, time, endorser);
+
+    /// <summary>
+    /// The <c>revoke</c> entry for an active key. A key may endorse its own revocation; revoke its DNS key record first.
+    /// Unendorsed, the entry is exactly <c>U</c>.
+    /// </summary>
+    public static string HistoryRevoke(IEnumerable<string> lines, string domain, string selector, long? time = null,
+        (string Selector, PrivateKey Key)? endorser = null) =>
+        KeyHistory.Revoke(lines, domain, selector, time, endorser);
 }

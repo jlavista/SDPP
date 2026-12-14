@@ -6,6 +6,12 @@
  * passing every other request straight through to your origin site (Wix,
  * Squarespace, Webflow, Shopify, Ghost, WordPress, or any custom host).
  *
+ * An optional key history stays on your origin: GET and HEAD requests for
+ * /.well-known/sdpp/history/entries.txt, /.well-known/sdpp/history/<n>.proof
+ * (n from 0 to 2047) and /.well-known/sdpp/history/submitter.pub are passed
+ * through unchanged, with Access-Control-Allow-Origin: * added. Every other
+ * path under /.well-known/sdpp/ is 404.
+ *
  * Configure keys either via the SDPP_KEYS environment variable (JSON map) or
  * directly in INLINE_KEYS below when pasting into the Cloudflare Dashboard.
  */
@@ -21,9 +27,17 @@ export const INLINE_KEYS = {
 const SELECTOR_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const PREFIX = '/.well-known/sdpp/';
 const MAX_CACHE_SECONDS = 300;
+const HISTORY_RE = /^history\/(?:entries\.txt|submitter\.pub|(0|[1-9][0-9]{0,3})\.proof)$/;
+const MAX_HISTORY_ENTRIES = 2048;
 
 export function isValidSelector(selector) {
   return typeof selector === 'string' && SELECTOR_RE.test(selector);
+}
+
+// True for exactly entries.txt, submitter.pub and <n>.proof (decimal, no leading zeros, n < 2048) under history/.
+export function isHistoryPath(tail) {
+  const match = typeof tail === 'string' ? HISTORY_RE.exec(tail) : null;
+  return match !== null && (match[1] === undefined || Number(match[1]) < MAX_HISTORY_ENTRIES);
 }
 
 const MAX_UNIX_TIME = 253402300799;
@@ -96,6 +110,13 @@ export async function handleSdppRequest(request, env, originFetch = fetch) {
   }
 
   const tail = url.pathname.slice(PREFIX.length);
+  if (isHistoryPath(tail)) {
+    const origin = await originFetch(request);
+    const response = new Response(origin.body, origin);
+    response.headers.set('Access-Control-Allow-Origin', '*');
+    return response;
+  }
+
   const match = /^([^/]+)\.(txt|pub)$/.exec(tail);
   if (!match) {
     return new Response('Not Found\n', { status: 404, headers: sdppHeaders({ 'Cache-Control': 'no-store' }) });

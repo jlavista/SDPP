@@ -521,10 +521,13 @@ internal static class Doh
         if ((int)response.StatusCode != 200 || type != mediaType || encoding != "identity")
             throw new SdppDiscoveryException($"Unexpected response (HTTP {(int)response.StatusCode}; expected {mediaType})");
         using var stream = response.Content.ReadAsStream(ct);
+        // Every read ends at the deadline: a server that stops sending would otherwise hold a synchronous read forever.
+        var remaining = deadline - DateTime.UtcNow;
+        using var timer = new CancellationTokenSource(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero);
         var body = new MemoryStream();
         var buffer = new byte[8192];
         int n;
-        while ((n = stream.Read(buffer, 0, buffer.Length)) > 0)
+        while ((n = stream.ReadAsync(buffer, timer.Token).AsTask().GetAwaiter().GetResult()) > 0)
         {
             if (body.Length + n > limit || DateTime.UtcNow > deadline)
                 throw new SdppDiscoveryException("Response exceeds size or time limit");
@@ -655,9 +658,16 @@ internal static class Doh
     /// </summary>
     public static bool RedirectAllowed(string domain, string selector, int status, string? location)
     {
-        if (status is not (301 or 302 or 307 or 308) || domain is null || selector is null || location is null) return false;
+        if (domain is null || selector is null) return false;
         try { Core.Owner(domain, selector); }
         catch (SdppFormatException) { return false; }
+        return RedirectOk(domain, $"/.well-known/sdpp/{selector}.txt", status, location);
+    }
+
+    /// <summary><see cref="RedirectAllowed"/> for any absolute <paramref name="path"/> on the validated <paramref name="domain"/>: the same path on the alternate host.</summary>
+    private static bool RedirectOk(string domain, string path, int status, string? location)
+    {
+        if (status is not (301 or 302 or 307 or 308) || location is null) return false;
         var alt = AlternateHost(domain);
         if (alt.Length == 0 || location.Any(c => c is <= ' ' or >= '\x7f' or '?' or '#' or '\\')) return false;
         var rest = location;
@@ -671,10 +681,10 @@ internal static class Doh
         if (!rest.StartsWith("//", StringComparison.Ordinal)) return false;
         var slash = rest.IndexOf('/', 2);
         var authority = slash < 0 ? rest[2..] : rest[2..slash];
-        var path = slash < 0 ? "" : rest[slash..];
+        var target = slash < 0 ? "" : rest[slash..];
         if (authority.Contains('@')) return false;
         var host = authority.ToLowerInvariant();
-        return (host == alt || host == alt + ":443") && RemoveDotSegments(path) == $"/.well-known/sdpp/{selector}.txt";
+        return (host == alt || host == alt + ":443") && RemoveDotSegments(target) == path;
     }
 
     /// <summary>The index of the colon ending a leading URI scheme, or -1.</summary>
@@ -733,19 +743,52 @@ internal static class Doh
         if (host.EndsWith(".localhost", StringComparison.Ordinal) || host.EndsWith(".local", StringComparison.Ordinal) ||
             host.EndsWith(".internal", StringComparison.Ordinal) || host.EndsWith(".home.arpa", StringComparison.Ordinal) ||
             host == "home.arpa")
-            throw new SdppDiscoveryException("Publisher key requires a public DNS hostname");
+            throw new SdppDiscoveryException("Publisher HTTPS requires a public DNS hostname");
     }
 
     /// <summary>
-    /// One GET of <c>https://&lt;host&gt;&lt;path&gt;</c> from a public address of the host, without following redirects:
-    /// a 301, 302, 307 or 308 yields its status and Location, anything else must be HTTP 200 text/plain of at most 256 octets.
+    /// The network under publisher HTTPS (a test seam): name resolution, and the HTTP handler whose connections go to one
+    /// checked address while TLS and Host use the name.
     /// </summary>
-    private static (int Status, string? Location, byte[]? Body) PublisherGet(string host, string path, DateTime deadline)
+    internal sealed record PublisherNet(Func<string, IPAddress[]> Resolve, Func<IPAddress, HttpMessageHandler> Handler)
+    {
+        public static readonly PublisherNet Real = new(host => Dns.GetHostAddresses(host + "."), PinnedHandler);
+    }
+
+    private static SocketsHttpHandler PinnedHandler(IPAddress pinned) => new()
+    {
+        AllowAutoRedirect = false,
+        AutomaticDecompression = DecompressionMethods.None,
+        UseProxy = false,
+        SslOptions = { EnabledSslProtocols = System.Security.Authentication.SslProtocols.Tls12 | System.Security.Authentication.SslProtocols.Tls13 },
+        ConnectCallback = async (_, token) =>
+        {
+            var socket = new Socket(pinned.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+            try
+            {
+                await socket.ConnectAsync(new IPEndPoint(pinned, 443), token).ConfigureAwait(false);
+                return new NetworkStream(socket, ownsSocket: true);
+            }
+            catch
+            {
+                socket.Dispose();
+                throw;
+            }
+        },
+    };
+
+    /// <summary>
+    /// One GET of <c>https://&lt;host&gt;&lt;path&gt;</c> from a public address of the host, without following redirects:
+    /// a 301, 302, 307 or 308 yields its status and Location, anything else must be HTTP 200 text/plain of at most
+    /// <paramref name="limit"/> octets. Transport failures are reported as "<paramref name="what"/>: reason".
+    /// </summary>
+    private static (int Status, string? Location, byte[]? Body) PublisherGet(PublisherNet net, string host, string path, int limit,
+        DateTime deadline, string what)
     {
         PublicHost(host);
         try
         {
-            var addresses = Dns.GetHostAddresses(host + ".");
+            var addresses = net.Resolve(host);
             if (addresses.Length == 0 || addresses.Any(ip => !IsPublic(ip)))
                 throw new SdppDiscoveryException("Publisher HTTPS destination is not public");
             var distinct = addresses.Distinct().ToList();
@@ -754,27 +797,7 @@ internal static class Doh
                 var remaining = deadline - DateTime.UtcNow;
                 if (remaining <= TimeSpan.Zero) throw new SdppDiscoveryException("Publisher HTTPS deadline exceeded");
                 var pinned = distinct[i];
-                using var handler = new SocketsHttpHandler
-                {
-                    AllowAutoRedirect = false,
-                    AutomaticDecompression = DecompressionMethods.None,
-                    UseProxy = false,
-                    SslOptions = { EnabledSslProtocols = System.Security.Authentication.SslProtocols.Tls12 | System.Security.Authentication.SslProtocols.Tls13 },
-                    ConnectCallback = async (_, token) =>
-                    {
-                        var socket = new Socket(pinned.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
-                        try
-                        {
-                            await socket.ConnectAsync(new IPEndPoint(pinned, 443), token).ConfigureAwait(false);
-                            return new NetworkStream(socket, ownsSocket: true);
-                        }
-                        catch
-                        {
-                            socket.Dispose();
-                            throw;
-                        }
-                    },
-                };
+                using var handler = net.Handler(pinned);
                 using var client = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
                 using var cts = new CancellationTokenSource(remaining < TimeSpan.FromSeconds(3) ? remaining : TimeSpan.FromSeconds(3));
                 try
@@ -789,7 +812,7 @@ internal static class Doh
                         var location = res.Headers.NonValidated.TryGetValues("Location", out var values) ? values.FirstOrDefault() : null;
                         return (status, location ?? "", null);
                     }
-                    return (status, null, ResponseBytes(res, "text/plain", Core.MaxHttpsBody, deadline, cts.Token));
+                    return (status, null, ResponseBytes(res, "text/plain", limit, deadline, cts.Token));
                 }
                 catch (Exception ex) when (IsConnectFailure(ex) && i < distinct.Count - 1)
                 {
@@ -799,26 +822,48 @@ internal static class Doh
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or SocketException)
         {
-            throw new SdppDiscoveryException($"Publisher HTTPS key unavailable or invalid: {HttpErrorText(ex)}", ex);
+            throw new SdppDiscoveryException($"{what}: {HttpErrorText(ex)}", ex);
         }
+    }
+
+    /// <summary>GET <c>https://&lt;domain&gt;&lt;path&gt;</c> under the publisher HTTPS rules, following at most one allowed redirect.</summary>
+    private static byte[] PublisherFetch(PublisherNet net, string domain, string path, int limit, int seconds, string what)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(seconds);
+        var (status, location, body) = PublisherGet(net, domain, path, limit, deadline, what);
+        if (body is not null) return body;
+        if (!RedirectOk(domain, path, status, location))
+            throw new SdppDiscoveryException($"Publisher HTTPS redirect (HTTP {status}) is not allowed");
+        (_, _, body) = PublisherGet(net, AlternateHost(domain), path, limit, deadline, what);
+        return body ?? throw new SdppDiscoveryException("Publisher HTTPS redirected more than once");
     }
 
     /// <summary>
     /// GET <c>https://&lt;domain&gt;/.well-known/sdpp/&lt;selector&gt;.txt</c>, following at most one redirect allowed by
     /// <see cref="RedirectAllowed"/>, and return the body (HTTP 200, text/plain, at most 256 octets).
     /// </summary>
-    public static byte[] FetchHttpsKey(string domain, string selector)
+    public static byte[] FetchHttpsKey(string domain, string selector) => FetchHttpsKey(domain, selector, PublisherNet.Real);
+
+    internal static byte[] FetchHttpsKey(string domain, string selector, PublisherNet net)
     {
         Core.Owner(domain, selector);
-        var deadline = DateTime.UtcNow.AddSeconds(8);
-        var path = $"/.well-known/sdpp/{selector}.txt";
-        var (status, location, body) = PublisherGet(domain, path, deadline);
-        if (body is not null) return body;
-        if (!RedirectAllowed(domain, selector, status, location))
-            throw new SdppDiscoveryException($"Publisher HTTPS redirect (HTTP {status}) is not allowed");
-        (_, _, body) = PublisherGet(AlternateHost(domain), path, deadline);
-        return body ?? throw new SdppDiscoveryException("Publisher HTTPS redirected more than once");
+        return PublisherFetch(net, domain, $"/.well-known/sdpp/{selector}.txt", Core.MaxHttpsBody, 8,
+            "Publisher HTTPS key unavailable or invalid");
     }
+
+    /// <summary>
+    /// GET the key history <c>https://&lt;domain&gt;/.well-known/sdpp/history/entries.txt</c> under the rules of
+    /// <see cref="FetchHttpsKey(string, string)"/> (the one redirect goes to the same path on the alternate host), with at
+    /// most 16777216 octets within 60 seconds.
+    /// </summary>
+    public static byte[] FetchHistory(string domain) => FetchHistory(domain, PublisherNet.Real);
+
+    internal static byte[] FetchHistory(string domain, PublisherNet net, int limit = KeyHistory.MaxHistory)
+    {
+        Core.Owner(domain, "a");
+        return PublisherFetch(net, domain, KeyHistory.HistoryPath, limit, 60, "Key history unavailable");
+    }
+
     private static bool IsConnectFailure(Exception ex) =>
         ex is OperationCanceledException ||
         (ex is HttpRequestException h && (h.InnerException is SocketException || h.HttpRequestError == HttpRequestError.ConnectionError));

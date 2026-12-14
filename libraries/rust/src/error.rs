@@ -1,5 +1,7 @@
 use std::fmt;
 
+use crate::keyhistory::HistoryError;
+
 /// Every failure reported by the library. The variant mirrors the exception class used by the
 /// Python reference implementation; `Display` prints only the message, like Python's `str(exc)`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,6 +31,9 @@ pub enum Error {
     Network(String),
     /// A file-system operation failed.
     Io(String),
+    /// A malformed key history entry or history, or a broken chain rule (`keyhistory.HistoryError`, a format error):
+    /// the rule's `code` and the 0-based entry `index`.
+    History(HistoryError),
 }
 
 impl Error {
@@ -47,14 +52,19 @@ impl Error {
             | Error::InvalidArgument(m)
             | Error::Network(m)
             | Error::Io(m) => m,
+            Error::History(e) => &e.message,
         }
     }
 
-    /// True for the Python `FormatError` family (format, embed, container and profile errors).
+    /// True for the Python `FormatError` family (format, embed, container, profile and key history errors).
     pub fn is_format(&self) -> bool {
         matches!(
             self,
-            Error::Format(_) | Error::Embed(_) | Error::UnsupportedContainer(_) | Error::UnsupportedProfile(_)
+            Error::Format(_)
+                | Error::Embed(_)
+                | Error::UnsupportedContainer(_)
+                | Error::UnsupportedProfile(_)
+                | Error::History(_)
         )
     }
 

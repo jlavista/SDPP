@@ -143,7 +143,7 @@ function errorCard(title, err) {
 function markInvalid(form, field) {
   form.querySelectorAll('[aria-invalid=true]').forEach(el => el.removeAttribute('aria-invalid'));
   const map = {
-    sign: { file: 'sign-file-btn', key: 'sign-key-btn', passphrase: 'sign-pass', domain: 'sign-domain', selector: 'sign-selector', folder: 'sign-folder', source: 'sign-source', tsa: 'sign-tsa' },
+    sign: { file: 'sign-file-btn', key: 'sign-key-btn', passphrase: 'sign-pass', domain: 'sign-domain', selector: 'sign-selector', folder: 'sign-folder', source: 'sign-source', tsa: 'sign-tsa', history: 'sign-history-btn' },
     keygen: { domain: 'kg-domain', selector: 'kg-selector', passphrase: 'kg-pass', alg: 'kg-alg-87' },
     check: { domain: 'ck-domain', selector: 'ck-selector' },
     verify: { file: 'verify-file-btn', sidecar: 'verify-sidecar-btn' },
@@ -155,6 +155,15 @@ function markInvalid(form, field) {
     if (options) options.open = true;
     if (!el.closest('[hidden]')) el.focus();
   }
+}
+
+// The key history rows of the command line (verify --history, check-domain): a summary, then one line
+// per finding. They are informational and never change a result.
+function historyFacts(rows) {
+  if (!rows?.length) return null;
+  const [summary, ...findings] = rows;
+  return facts(fact(summary.label, summary.value,
+    findings.map(f => h('small', { class: f.level === 'warning' ? 'warn' : null, text: f.value }))));
 }
 
 function savedList(files) {
@@ -376,6 +385,7 @@ function wireVerify() {
         sidecar: sidecar?.id || '',
         resolver: $('verify-resolver').value,
         tsaRoots: $('verify-tsa').checked ? 'public' : 'none',
+        history: $('verify-history').checked,
       });
       result.replaceChildren(...renderVerify(r));
     } catch (err) {
@@ -482,8 +492,9 @@ function renderVerify(r) {
       h('dl', {}, [...(rec.details || []), ...more].map(d => h('div', {}, h('dt', { text: d.label }), h('dd', { text: d.value })))),
       rec.record ? h('pre', { text: rec.record }) : null);
     return card(rec.kind, title, h('p', { class: 'verdict-headline' }, headline),
-      h('p', { class: 'verdict-reason', text: reason }), extra, facts(...rows), details);
+      h('p', { class: 'verdict-reason', text: reason }), extra, facts(...rows), historyFacts(rec.history), details);
   });
+  if (r.historyNote) cards.push(h('p', { class: 'note', text: r.historyNote }));
   return cards;
 }
 
@@ -564,6 +575,37 @@ function wireSign() {
       if (!r.cancelled) { $('sign-folder').value = r.path; clear(); }
     } catch (e) { toast(e.message); }
   });
+  // The optional key history (entries.txt): new signatures point to its newest entry (kh).
+  const historyName = $('sign-history-name');
+  const historyHelp = historyName.textContent;
+  const historyBtn = $('sign-history-btn');
+  const historyClear = $('sign-history-clear');
+  const historyInput = $('sign-history-input');
+  let historyFile = null;
+  const setHistory = info => {
+    historyFile = info;
+    clear();
+    historyName.textContent = info ? info.name : historyHelp;
+    historyName.classList.toggle('set', !!info);
+    historyClear.hidden = !info;
+  };
+  historyBtn.addEventListener('click', async () => {
+    if (INFO.native) {
+      try {
+        const r = await api('/api/pick', { purpose: 'history' });
+        if (!r.cancelled) setHistory(r);
+        return;
+      } catch (e) { toast(e.message); }
+    }
+    historyInput.click();
+  });
+  historyInput.addEventListener('change', async () => {
+    const f = historyInput.files?.[0];
+    historyInput.value = '';
+    if (f) { try { setHistory(await upload(f)); } catch (e) { toast(e.message); } }
+  });
+  historyClear.addEventListener('click', () => { setHistory(null); historyBtn.focus(); });
+
   $('sign-ts').addEventListener('change', clear);
   $('goto-keys').addEventListener('click', e => { e.preventDefault(); selectTab('keys', true); });
   for (const id of ['sign-pass', 'sign-domain', 'sign-selector', 'sign-folder', 'sign-source', 'sign-tsa']) {
@@ -585,6 +627,7 @@ function wireSign() {
       tsaUrl: $('sign-tsa').value,
       source: $('sign-source').value,
       folder: $('sign-folder').value,
+      history: historyFile?.id || '',
     };
     btn.disabled = true;
     const busy = folder
@@ -641,6 +684,7 @@ function renderSigned(r, info) {
       fact('Covers', `${r.signedBytes.toLocaleString('en-US')} bytes (SHA-512)`),
       timestamp,
       fact('Signatures', `${r.recordCount} in this ${embedded ? 'file' : '.sdpp file'}`),
+      r.keyHistory && fact('Key history', r.keyHistory),
     ),
     domainCaveat(r),
     h('details', { class: 'details' }, h('summary', { text: 'Show the signature record' }), h('pre', { id: 'sign-record', text: r.records })));
@@ -667,7 +711,7 @@ function renderFolder(r) {
       ? `In ${r.folder}. Every file has a .sdpp signature file next to it.`
       : `In ${r.folder}. Supported files carry the signature inside; others have a .sdpp file next to them.` }),
     ...body,
-    facts(fact('Algorithm', r.algorithmLabel), fact('Timestamps', stamps)),
+    facts(fact('Algorithm', r.algorithmLabel), fact('Timestamps', stamps), r.keyHistory && fact('Key history', r.keyHistory)),
     h('details', { class: 'details', open: n <= 12 }, h('summary', { text: `Written files (${n})` }), h('ul', { class: 'folder-list' }, rows)));
 }
 
@@ -1176,6 +1220,8 @@ function renderCheck(r) {
       fileFact('HTTPS line', r.https),
       fileFact('Public key (optional)', r.pub),
     ),
+    historyFacts(r.historyRows),
+    r.historyNote ? h('p', { class: 'note', text: r.historyNote }) : null,
     h('details', { class: 'details' }, h('summary', { text: 'Details' }),
       h('dl', {}, [['Selector', r.selector], ['Resolver', r.resolver], ['Algorithm', r.dns.algorithm || '—'], ['DNSSEC', r.dns.state || '—']]
         .map(([k, v]) => h('div', {}, h('dt', { text: k }), h('dd', { text: v })))),

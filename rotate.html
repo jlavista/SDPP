@@ -37,6 +37,7 @@
           <li><a href="#rotation">Rotate to a new key</a></li>
           <li><a href="#retire">Retire an old selector</a></li>
           <li><a href="#revocation">Revoke a compromised key</a></li>
+          <li><a href="#key-history">Record the change in your key history</a></li>
           <li><a href="#results">What readers see</a></li>
         </ol>
       </nav>
@@ -53,6 +54,7 @@
             <li><strong>Keep the old records published.</strong> Leave the <code>press1</code> TXT record and, for an unsigned zone, its HTTPS line in place for as long as files signed with <code>press1</code> should verify. They keep verifying against the old key; nothing needs to be re-signed.</li>
             <li><strong>Destroy the retired private key</strong> (<code>press1.pem</code> and its backups) once nothing signs with it any more.</li>
           </ol>
+          <p>If your domain keeps a key history, <a href="#key-history">add the new key to it</a>, and log the entry, before step 2.</p>
         </section>
         <section>
           <h2 id="retire" tabindex="-1">Retire an old selector</h2>
@@ -79,6 +81,37 @@
           <p>A revocation is one-way. Never delete the revocation record (that would turn Revoked into Unable to verify) and never reuse the selector. It applies to every signature under the selector, including files with an earlier trusted timestamp, because a timestamp cannot show that the key was still safe at that time. DNS caches can delay the change until the old record's TTL expires.</p>
         </section>
         <section>
+          <h2 id="key-history" tabindex="-1">Record the change in your key history</h2>
+          <p>A <a href="./key-history.html">key history</a> is optional. It is an append-only file, served at <code>https://acme.example.org/.well-known/sdpp/history/entries.txt</code>, with one line per key change. Each line is endorsed, with an ML-DSA signature, by your offline root key (a line that adds a key is also signed by that key), chained to the previous line by SHA-512, and logged as a hash in the Sigsum transparency log, so that monitors notice a key change you did not make. It never changes what readers see: the key record stays the only authority. If you keep one (<a href="./publishers.html#key-history">how to start one</a>), record each change in it, in the order below. The commands run on the computer that holds your root key, <code>root.pem</code>, and your copy of <code>entries.txt</code>.</p>
+          <h3>A new key: the history first, then the key record</h3>
+          <ol>
+            <li><strong>Append the new key, endorsed by the root key</strong>, once you have created <code>press2.pem</code> (step 1 above):
+              <pre><code>sdpp history-add --history entries.txt --domain acme.example.org --selector press2 --key press2.pem --endorser root --endorser-key root.pem</code></pre>
+              It prints the next steps:
+              <pre><code>entries.txt
+  Entry        #2  2026-12-14 07:31:54 UTC  add press2, endorsed by root
+  Entries      3
+
+Next:
+1. Publish entries.txt, unchanged, at https://acme.example.org/.well-known/sdpp/history/entries.txt
+2. Log the new entry in the Sigsum transparency log: sdpp history-log entries.txt --out log-messages
+3. Then publish the key record of press2 (and its HTTPS copy, if the zone is not DNSSEC-signed):
+     press2._sdpp.acme.example.org TXT "v=SDPP1; a=mldsa87; ph=BU2qxHmEi5Jn6kO+s72+HAz0SEIxtTjO7gH9N5huYEZ/WiHWBgAsKfeY/mYnWR7/bawEb2NHl0HlRX5j5lUrtQ=="</code></pre></li>
+            <li><strong>Publish <code>entries.txt</code> unchanged, then log the new entry.</strong> <code>sdpp history-log</code> writes the SHA-256 of each entry, which is all that the log receives, and prints the <code>sigsum-submit</code> command that logs it. The <a href="https://github.com/jlavista/SDPP/blob/main/examples/github-action/key-history-log.yml">key-history-log.yml</a> workflow can do this step for you. Publish the proof it gets, <code>2.proof</code>, next to <code>entries.txt</code>.
+              <pre><code>sdpp history-log entries.txt --out log-messages</code></pre></li>
+            <li><strong>Only then publish the key record of <code>press2</code></strong> (step 2 above), so that monitors never find a key in DNS that the history lacks.</li>
+          </ol>
+          <h3>A retirement: the same cutoff in the history and the key record</h3>
+          <p>Record the cutoff that you give the key record: the entry's <code>na</code> must equal the record's <code>na</code>.</p>
+          <pre><code>sdpp history-retire --history entries.txt --domain acme.example.org --selector press1 --not-after 1800000000 --endorser root --endorser-key root.pem</code></pre>
+          <p>Publish and log the entry as above, then end the key record of <code>press1</code>, and its HTTPS copy if you serve one, with <code>; na=1800000000</code>. The tool prints the exact line.</p>
+          <h3>A revocation: the key record first, then the history</h3>
+          <p>A revocation is urgent, and only the key record makes it effective. <a href="#revocation">Revoke the key record</a> first, then append the revocation to the history, publish it and log it:</p>
+          <pre><code>sdpp history-revoke --history entries.txt --domain acme.example.org --selector press1 --endorser root --endorser-key root.pem</code></pre>
+          <p>A key may also endorse its own retirement or revocation (<code>--endorser press1 --endorser-key press1.pem</code>) when the root key is out of reach.</p>
+          <p>Entries are never edited or deleted: to correct a mistake, append another entry. If you lose every key that can endorse a change, or the domain changes hands, continue the same history with an unendorsed entry (<code>--unendorsed</code>). Verifiers and monitors flag it, but a new history would look like a rewrite.</p>
+        </section>
+        <section>
           <h2 id="results" tabindex="-1">What readers see</h2>
           <dl>
             <dt>Key record published and matching</dt><dd><strong>Verified (DNSSEC)</strong> or <strong>Verified (DNS + HTTPS)</strong>, for files signed before and after a rotation.</dd>
@@ -86,6 +119,7 @@
             <dt>Key record deleted</dt><dd><strong>Unable to verify</strong>: a missing record is never evidence of revocation. Optional archived DNSSEC evidence (<code>dns=</code>), if attached, is reported separately and never upgrades live verification.</dd>
             <dt>Revocation through DNSSEC, or through DNS and HTTPS</dt><dd><strong>Revoked</strong>, for every file signed with that selector (overrides any timestamp or archived DNSSEC proof).</dd>
             <dt>Revocation on only one channel of an unsigned zone</dt><dd><strong>Unable to verify</strong> (revocation not confirmed).</dd>
+            <dt>Any key history entry</dt><dd>No change: the key history is informational. Readers who choose to check it see, with the result, when the key was added, which key endorsed it, and any retirement or revocation recorded for it.</dd>
           </dl>
         </section>
       </article>

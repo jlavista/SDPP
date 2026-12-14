@@ -15,8 +15,10 @@ import (
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"hash"
+	"strconv"
 	"strings"
 )
 
@@ -465,14 +467,26 @@ func KeyFingerprint(publicKey []byte) (string, error) {
 // DNSName returns "<selector>._sdpp.<domain>", validating labels exactly like record parsing.
 func DNSName(domain, selector string) (string, error) { return owner(domain, selector) }
 
-// DNSTXTRecord returns the key record "v=SDPP1; a=<algorithm>; ph=<KeyFingerprint>".
-func DNSTXTRecord(publicKey []byte) (string, error) {
+// DNSTXTRecord returns the key record "v=SDPP1; a=<algorithm>; ph=<KeyFingerprint>", followed by
+// "; na=<notAfter>" when a notAfter retirement cutoff (Unix seconds, 0 to 253402300799) is given.
+// At most one notAfter may be given.
+func DNSTXTRecord(publicKey []byte, notAfter ...int64) (string, error) {
 	alg, err := KeyAlgorithm(publicKey)
 	if err != nil {
 		return "", err
 	}
+	if len(notAfter) > 1 {
+		return "", errors.New("Expected at most one na retirement cutoff")
+	}
 	fp, _ := KeyFingerprint(publicKey)
-	return "v=SDPP1; a=" + alg + "; ph=" + fp, nil
+	line := "v=SDPP1; a=" + alg + "; ph=" + fp
+	if len(notAfter) == 1 {
+		if notAfter[0] < 0 || notAfter[0] > maxTimestamp {
+			return "", errors.New("na is a Unix time from 0 to 253402300799")
+		}
+		line += "; na=" + strconv.FormatInt(notAfter[0], 10)
+	}
+	return line, nil
 }
 
 // RevocationTXTRecord returns the revocation key record "v=SDPP1; a=<algorithm>; ph=". algorithm ""
@@ -495,9 +509,10 @@ func wellKnown(domain, selector, ext string) (string, error) {
 // HTTPSKeyURL returns "https://<domain>/.well-known/sdpp/<selector>.txt".
 func HTTPSKeyURL(domain, selector string) (string, error) { return wellKnown(domain, selector, ".txt") }
 
-// HTTPSKeyFile returns the body to serve at HTTPSKeyURL: DNSTXTRecord(publicKey) + LF.
-func HTTPSKeyFile(publicKey []byte) (string, error) {
-	line, err := DNSTXTRecord(publicKey)
+// HTTPSKeyFile returns the body to serve at HTTPSKeyURL: DNSTXTRecord(publicKey, notAfter...) + LF,
+// byte-identical to the DNS key record line.
+func HTTPSKeyFile(publicKey []byte, notAfter ...int64) (string, error) {
+	line, err := DNSTXTRecord(publicKey, notAfter...)
 	if err != nil {
 		return "", err
 	}

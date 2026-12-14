@@ -5,6 +5,8 @@
  * Automates both steps on Cloudflare:
  *   1. Creates or updates the DNS TXT record <selector>._sdpp.<domain>
  *   2. Deploys the SDPP /.well-known/sdpp/* Worker with your public .txt and .pub files
+ *      (an optional key history in /.well-known/sdpp/history/ stays on your origin;
+ *      the Worker passes it through)
  *   3. Attaches the route <domain>/.well-known/sdpp/*
  *
  * Usage:
@@ -398,6 +400,7 @@ async function main() {
   console.log(`  Route     (${result.routeAction}): ${result.routePattern}`);
   console.log(`  HTTPS     .txt: ${result.httpsTxtUrl}`);
   if (result.httpsPubUrl) console.log(`  HTTPS     .pub: ${result.httpsPubUrl}`);
+  console.log(`  History   (optional, from your origin): https://${cleanDomain}/.well-known/sdpp/history/entries.txt`);
   for (const w of result.warnings || []) {
     console.warn(`  Warning:  ${w}`);
   }

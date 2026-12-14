@@ -1701,13 +1701,13 @@ final class Embed {
     }
 
     static byte[] signEmbedded(byte[] data, SigningKey key, String domain, String selector, long timestamp,
-                               String source, String filename, boolean deterministic) {
+                               String source, String filename, boolean deterministic, String historyPointer) {
         Found found = extract(data, filename);
         if (found == null) {
             throw unsupported("Embedding supports " + SUPPORTED_TEXT + " files");
         }
         byte[] line = Core.signLine(Core.sha512(found.content()), key, domain, selector, timestamp, source,
-                found.binding(), deterministic);
+                found.binding(), deterministic, historyPointer);
         byte[] payload = Bytes.concat(found.payload() == null ? new byte[0] : found.payload(), line, new byte[] {'\n'});
         return rewrite(data, filename, found, payload);
     }

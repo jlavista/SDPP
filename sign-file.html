@@ -73,6 +73,9 @@
             <label class="check-row"><input id="sign-embed" type="checkbox" checked><span>Put the signature inside the file when the format supports it (otherwise a <code>.sdpp</code> file is created).</span></label>
             <label for="sign-source" class="field-gap">Source URL <span>(optional, where the file is published)</span></label>
             <input id="sign-source" type="text" placeholder="https://example.org/report.pdf" autocomplete="off" spellcheck="false">
+            <label for="sign-history" class="field-gap">Key history (entries.txt) <span>(optional)</span></label>
+            <input id="sign-history" type="file" accept=".txt,text/plain" aria-describedby="sign-history-hint">
+            <p class="hint" id="sign-history-hint">If you keep a <a href="./key-history.html">key history</a>, choose your copy of <code>entries.txt</code>. It is checked like <code>sdpp sign --history</code>, and the signature then points to its newest entry (<code>kh=</code>). The file stays in your browser.</p>
           </details>
 
           <div class="verify-actions">

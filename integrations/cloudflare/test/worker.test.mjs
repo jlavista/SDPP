@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { handleSdppRequest, isValidKeyRecord, isValidPublicKey, isValidSelector, parseKeysConfig } from '../src/worker.js';
+import worker, { handleSdppRequest, isValidKeyRecord, isValidPublicKey, isValidSelector, parseKeysConfig } from '../src/worker.js';
 import { buildDnsTxtPayload, defaultScriptName, mergeKeysMap, upsertSdppOnCloudflare } from '../setup-cloudflare.mjs';
 
 const VALID_TXT = 'v=SDPP1; a=mldsa87; ph=t9kt2pa9nphQostmw+04Ov6poXYYlvz0ze2pmSlKy50whzg7rzLG1dPmGQQz7743SLgzrMB31kVyKCidgjfB7Q==';
@@ -106,6 +106,114 @@ test('Worker passes non-SDPP traffic straight through to origin', async () => {
   const res = await handleSdppRequest(new Request('https://example.org/blog/post-1'), ENV, mockOrigin);
   assert.equal(calledWith, 'https://example.org/blog/post-1');
   assert.equal(await res.text(), 'origin ok');
+});
+
+function stubGlobalFetch(t) {
+  const realFetch = globalThis.fetch;
+  const origin = {
+    calls: [],
+    respond: () => {
+      throw new Error('the origin must not be contacted');
+    },
+  };
+  globalThis.fetch = async request => {
+    origin.calls.push({ url: request.url, method: request.method });
+    return origin.respond(request);
+  };
+  t.after(() => {
+    globalThis.fetch = realFetch;
+  });
+  return origin;
+}
+
+test('Worker passes the key history files through to the origin, adding only CORS', async t => {
+  const origin = stubGlobalFetch(t);
+  origin.respond = request => {
+    const missing = request.url.endsWith('/history/9.proof');
+    return new Response(request.method === 'HEAD' ? null : `origin ${new URL(request.url).pathname}\n`, {
+      status: missing ? 404 : 200,
+      statusText: missing ? 'Not Found' : 'OK',
+      headers: { 'Content-Type': 'text/plain', 'Cache-Control': 'max-age=60', ETag: '"v1"' },
+    });
+  };
+
+  const paths = ['entries.txt', '0.proof', '1.proof', '9.proof', '2047.proof', 'submitter.pub'];
+  for (const method of ['GET', 'HEAD']) {
+    for (const name of paths) {
+      const url = `https://example.org/.well-known/sdpp/history/${name}`;
+      origin.calls.length = 0;
+      const res = await handleSdppRequest(new Request(url, { method }), ENV);
+      const expected = name === '9.proof' ? [404, 'Not Found'] : [200, 'OK'];
+      assert.deepEqual(origin.calls, [{ url, method }], `${method} ${name} reaches the origin once`);
+      assert.deepEqual([res.status, res.statusText], expected, `${method} ${name} keeps the origin status`);
+      assert.deepEqual(
+        [...res.headers],
+        [
+          ['access-control-allow-origin', '*'],
+          ['cache-control', 'max-age=60'],
+          ['content-type', 'text/plain'],
+          ['etag', '"v1"'],
+        ],
+        `${method} ${name} keeps the origin headers and adds only CORS`,
+      );
+      assert.equal(await res.text(), method === 'HEAD' ? '' : `origin /.well-known/sdpp/history/${name}\n`);
+    }
+  }
+
+  // The deployed entry point uses the global fetch, and an origin CORS header becomes exactly "*".
+  origin.respond = () => new Response('x\n', { headers: { 'Access-Control-Allow-Origin': 'https://a.example' } });
+  const res = await worker.fetch(new Request('https://example.org/.well-known/sdpp/history/entries.txt'), ENV);
+  assert.equal(res.headers.get('Access-Control-Allow-Origin'), '*');
+  assert.equal(await res.text(), 'x\n');
+});
+
+test('Worker keeps 404 for every other history path and never asks the origin', async t => {
+  const origin = stubGlobalFetch(t);
+  for (const path of [
+    'history',
+    'history/',
+    'history/2048.proof',
+    'history/10000.proof',
+    'history/01.proof',
+    'history/00.proof',
+    'history/-1.proof',
+    'history/1.5.proof',
+    'history/.proof',
+    'history/1.proof.bak',
+    'history/proof',
+    'history/other.txt',
+    'history/ENTRIES.txt',
+    'history/entries.txt/x',
+    'history/entries.txt.sdpp',
+    'history//entries.txt',
+    'history/sub/entries.txt',
+    'history/submitter.pub.txt',
+    'history/%65ntries.txt',
+    'history/entries%2Etxt',
+    'history%2Fentries.txt',
+    'history/%2e%2e/entries.txt',
+    'history/%2e%2e/0.proof',
+    'history/..%2Fentries.txt',
+    'History/entries.txt',
+  ]) {
+    const res = await handleSdppRequest(new Request(`https://example.org/.well-known/sdpp/${path}`), ENV);
+    assert.equal(res.status, 404, `expected 404 for ${path}`);
+    assert.equal(res.headers.get('Access-Control-Allow-Origin'), '*');
+  }
+  assert.deepEqual(origin.calls, []);
+
+  const options = await handleSdppRequest(
+    new Request('https://example.org/.well-known/sdpp/history/entries.txt', { method: 'OPTIONS' }),
+    ENV,
+  );
+  assert.equal(options.status, 204);
+  assert.equal(options.headers.get('Access-Control-Allow-Origin'), '*');
+  const post = await handleSdppRequest(
+    new Request('https://example.org/.well-known/sdpp/history/entries.txt', { method: 'POST', body: 'x' }),
+    ENV,
+  );
+  assert.equal(post.status, 405);
+  assert.deepEqual(origin.calls, []);
 });
 
 test('parseKeysConfig ignores invalid entries and broken JSON safely', () => {

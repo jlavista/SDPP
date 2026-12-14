@@ -5,6 +5,9 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.text.Normalizer;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
@@ -36,10 +39,13 @@ final class Core {
     private static final Pattern RECORD = Pattern.compile(
             "v=1; a=([a-z][a-z0-9-]{0,31}); d=([a-z0-9.-]+); s=([a-z0-9-]+); p=([A-Za-z0-9+/=]+); "
             + "t=(0|[1-9][0-9]{0,11})(?:; u=([A-Za-z0-9_-]+))?; bh=([A-Za-z0-9+/=]+); b=([A-Za-z0-9+/=]+)");
-    private static final Pattern KEY_RECORD = Pattern.compile(
-            "v=SDPP1; a=([a-z][a-z0-9-]{0,31}); ph=((?:[A-Za-z0-9+/]{86}==)?)");
+    static final Pattern KEY_RECORD = Pattern.compile(
+            "v=SDPP1; a=([a-z][a-z0-9-]{0,31}); ph=(?:([A-Za-z0-9+/]{86}==)(?:; na=(0|[1-9][0-9]{0,11}))?)?");
     private static final Pattern VERSION = Pattern.compile("v=([1-9][0-9]{0,3})(?:; [ -~]+)?");
-    private static final Pattern TOKEN = Pattern.compile("[!-:<-~]+");
+    /** Maximum unsigned evidence fields after {@code b}: at most 4 {@code tst}, 1 {@code dns}, any others. */
+    static final int MAX_EVIDENCE = 8;
+    private static final Pattern EVIDENCE_FIELD = Pattern.compile("([a-z][a-z0-9-]{0,15})=([!-:<-~]+)");
+    private static final Set<String> SIGNED_NAMES = Set.of("v", "a", "d", "s", "p", "t", "u", "bh", "b");
     private static final Pattern NUMERIC = Pattern.compile("[0-9]+|0x[0-9a-f]*");
     private static final Pattern BINDING = Pattern.compile("[a-z][a-z0-9-]{0,31}");
     private static final Pattern B64 = Pattern.compile("[A-Za-z0-9+/]*={0,2}");
@@ -404,24 +410,19 @@ final class Core {
         if (!version.group(1).equals("1")) {
             throw new SdppUnsupportedException("Unsupported SDPP version " + version.group(1));
         }
-        String[] pieces = line.split("; tst=", -1);
-        String signed = pieces[0];
-        List<String> tokens = List.of(Arrays.copyOfRange(pieces, 1, pieces.length));
-        if (tokens.size() > MAX_TST) {
-            throw new SdppFormatException("Record has more than four tst fields");
-        }
-        for (String t : tokens) {
-            if (!TOKEN.matcher(t).matches()) {
-                throw new SdppFormatException("Malformed tst field");
-            }
-        }
-        if (signed.length() > MAX_SIGNED) {
-            throw new SdppFormatException("Signed part exceeds 65536 octets");
-        }
+        int marker = line.indexOf("; b=");
+        int tail = marker < 0 ? -1 : line.indexOf("; ", marker + 4);
+        String signed = tail < 0 ? line : line.substring(0, tail);
         Matcher m = RECORD.matcher(signed);
         if (!m.matches() || !b64Text(m.group(4)) || !hash512(m.group(7)) || !b64Text(m.group(8))) {
             throw new SdppFormatException("Malformed SDPP record");
         }
+        if (signed.length() > MAX_SIGNED) {
+            throw new SdppFormatException("Signed part exceeds 65536 octets");
+        }
+        List<Map.Entry<String, String>> evidence = evidenceTail(tail < 0 ? null : line.substring(tail + 2));
+        List<String> tokens = evidence.stream().filter(e -> e.getKey().equals("tst")).map(Map.Entry::getValue)
+                .toList();
         String alg = m.group(1);
         String domain = m.group(2);
         String selector = m.group(3);
@@ -436,7 +437,7 @@ final class Core {
         byte[] publicKey = decode64(m.group(4));
         byte[] signature = decode64(sig);
         Record r = new Record(alg, domain, selector, publicKey, timestamp, digest, signature, source, tokens,
-                signed.substring(0, signed.length() - sig.length()));
+                signed.substring(0, signed.length() - sig.length()), evidence);
         MlDsa.Alg a = MlDsa.byName(alg);
         if (a == null) {
             throw new SdppUnsupportedException("Unsupported signature algorithm " + alg, r);
@@ -448,6 +449,40 @@ final class Core {
             throw new SdppFormatException("Signature length does not match " + alg);
         }
         return r;
+    }
+
+    /**
+     * The evidence fields of the tail after {@code b} (without its leading {@code "; "}; null for none): up to eight
+     * {@code name=value} fields with at most four {@code tst} and one {@code dns}; other names, including {@code kh},
+     * are kept but not interpreted here.
+     */
+    private static List<Map.Entry<String, String>> evidenceTail(String tail) {
+        if (tail == null) {
+            return List.of();
+        }
+        String[] fields = tail.split("; ", -1);
+        if (fields.length > MAX_EVIDENCE) {
+            throw new SdppFormatException("More than " + MAX_EVIDENCE + " evidence fields");
+        }
+        List<Map.Entry<String, String>> evidence = new ArrayList<>(fields.length);
+        int tst = 0;
+        int dns = 0;
+        for (String field : fields) {
+            Matcher f = EVIDENCE_FIELD.matcher(field);
+            if (!f.matches() || SIGNED_NAMES.contains(f.group(1))) {
+                throw new SdppFormatException("Malformed evidence field");
+            }
+            tst += f.group(1).equals("tst") ? 1 : 0;
+            dns += f.group(1).equals("dns") ? 1 : 0;
+            evidence.add(Map.entry(f.group(1), f.group(2)));
+        }
+        if (tst > MAX_TST) {
+            throw new SdppFormatException("More than " + MAX_TST + " tst fields");
+        }
+        if (dns > 1) {
+            throw new SdppFormatException("More than one dns field");
+        }
+        return evidence;
     }
 
     private static String decodeSource(String url) {
@@ -484,9 +519,13 @@ final class Core {
         return MlDsa.verify(MlDsa.byName(r.algorithm()), r.publicKey(), message(r.unsigned(), binding), r.signature());
     }
 
-    /** One canonical record line (without LF). */
+    /**
+     * One canonical record line (without LF), followed by the unsigned evidence field {@code ; kh=<historyPointer>}
+     * when a key history pointer is given.
+     */
     static byte[] signLine(byte[] digest, SigningKey key, String domain, String selector, long timestamp,
-                           String source, String binding, boolean deterministic) {
+                           String source, String binding, boolean deterministic, String historyPointer) {
+        checkHistoryPointer(historyPointer);
         if (key == null) {
             throw new IllegalArgumentException("Expected an ML-DSA private key");
         }
@@ -505,28 +544,43 @@ final class Core {
         }
         String unsigned = "v=1; a=" + key.algorithm() + "; d=" + domain + "; s=" + selector + "; p="
                 + b64(key.publicKey()) + "; t=" + timestamp + url + "; bh=" + b64(digest) + "; b=";
-        String line = unsigned + b64(key.sign(message(unsigned, binding), deterministic));
+        String line = unsigned + b64(key.sign(message(unsigned, binding), deterministic))
+                + (historyPointer == null ? "" : "; kh=" + historyPointer);
         if (!signatureValid(parse(line), binding)) {
             throw new IllegalStateException("The new signature does not verify");
         }
         return line.getBytes(StandardCharsets.US_ASCII);
     }
 
+    /** Checks a non-null {@code kh} value: canonical padded Base64 of a 64-octet SHA-512 entry hash. */
+    static void checkHistoryPointer(String historyPointer) {
+        if (historyPointer == null) {
+            return;
+        }
+        try {
+            decode64(historyPointer, 64);
+        } catch (SdppFormatException e) {
+            throw new IllegalArgumentException("A key history pointer is the canonical Base64 SHA-512 of a history "
+                    + "entry", e);
+        }
+    }
+
     /** A detached record line + LF. */
     static byte[] sign(byte[] digest, SigningKey key, String domain, String selector, long timestamp, String source,
-                       boolean deterministic) {
-        return Bytes.concat(signLine(digest, key, domain, selector, timestamp, source, "detached", deterministic),
-                new byte[]{'\n'});
+                       boolean deterministic, String historyPointer) {
+        return Bytes.concat(signLine(digest, key, domain, selector, timestamp, source, "detached", deterministic,
+                historyPointer), new byte[]{'\n'});
     }
 
     // ---- key records ----
 
     /**
-     * A parsed DNS key record {@code v=SDPP1; a=<alg>; ph=<fingerprint>}.
+     * A parsed DNS key record {@code v=SDPP1; a=<alg>; ph=<fingerprint>[; na=<cutoff>]}.
      *
      * @param ph the fingerprint, or null for a revocation (empty {@code ph=})
+     * @param notAfter the retirement cutoff {@code na} in Unix seconds, or null
      */
-    record KeyRecord(String line, String algorithm, byte[] ph) {
+    record KeyRecord(String line, String algorithm, byte[] ph, Long notAfter) {
     }
 
     /** The single candidate key record of a TXT answer (a value beginning {@code v=SDPP1} then {@code ;} or end). */
@@ -544,18 +598,20 @@ final class Core {
             throw new SdppDiscoveryException("Expected exactly one SDPP key record; found " + candidates.size());
         }
         Matcher m = KEY_RECORD.matcher(candidates.get(0));
-        if (!m.matches()) {
-            throw new SdppDiscoveryException("Malformed DNS key record");
+        boolean matched = m.matches();
+        Long notAfter = matched && m.group(3) != null ? Long.valueOf(m.group(3)) : null;
+        if (!matched || (notAfter != null && notAfter > MAX_TIME)) {
+            throw new SdppDiscoveryException("Malformed SDPP key record");
         }
         byte[] ph = null;
-        if (!m.group(2).isEmpty()) {
+        if (m.group(2) != null) {
             try {
                 ph = decode64(m.group(2), 64);
             } catch (SdppFormatException e) {
-                throw new SdppDiscoveryException("Malformed DNS key fingerprint", e);
+                throw new SdppDiscoveryException("Malformed SDPP key record fingerprint", e);
             }
         }
-        return new KeyRecord(candidates.get(0), m.group(1), ph);
+        return new KeyRecord(candidates.get(0), m.group(1), ph, notAfter);
     }
 
     /** Whether a publisher HTTPS body is exactly the DNS key record line plus at most one LF or CRLF. */
@@ -569,8 +625,20 @@ final class Core {
     }
 
     static String keyRecordLine(byte[] publicKey) {
+        return keyRecordLine(publicKey, null);
+    }
+
+    /** {@code v=SDPP1; a=<alg>; ph=<Base64 SHA-512(publicKey)>}, then {@code ; na=<notAfter>} when it is set. */
+    static String keyRecordLine(byte[] publicKey, Long notAfter) {
         MlDsa.Alg a = publicKeyAlg(publicKey);
-        return "v=SDPP1; a=" + a.name() + "; ph=" + b64(sha512(publicKey));
+        String line = "v=SDPP1; a=" + a.name() + "; ph=" + b64(sha512(publicKey));
+        if (notAfter == null) {
+            return line;
+        }
+        if (notAfter < 0 || notAfter > MAX_TIME) {
+            throw new IllegalArgumentException("na is a Unix time from 0 to " + MAX_TIME);
+        }
+        return line + "; na=" + notAfter;
     }
 
     static MlDsa.Alg publicKeyAlg(byte[] publicKey) {
@@ -779,13 +847,65 @@ final class Core {
                 lk.error = describe(e);
             }
         }
-        String[] outcome = authorize(record, lk, confirm, counters);
+        String[] outcome = authorize(record, lk, confirm, validate, counters);
         return result(outcome[0], outcome[1], record, evidence);
+    }
+
+    static final String NO_TIMESTAMP_BEFORE_CUTOFF = "verification requires a trusted RFC 3161 timestamp before cutoff";
+    private static final DateTimeFormatter ISO_SECONDS = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss'Z'");
+
+    /**
+     * Null when a direct RFC 3161 token over the signature passes and establishes {@code T_high <= notAfter}, the key
+     * record's {@code na} retirement cutoff (draft "Key records"); otherwise why not. Renewal tokens, and tokens that
+     * omit accuracy, never qualify. Without TSA roots ({@code validate} null) no token can qualify.
+     */
+    static String cutoffProblem(Record record, Validator validate, long notAfter) {
+        if (validate == null) {
+            return NO_TIMESTAMP_BEFORE_CUTOFF;
+        }
+        byte[] imprint = sha512(record.signature());
+        long cutoff = notAfter * 1_000_000L;
+        boolean passed = false;
+        boolean exceeded = false;
+        for (String token : record.timestampTokens()) {
+            Long upper;
+            try {
+                byte[] raw = decode64(token);
+                if (!MessageDigest.isEqual(Timestamps.imprint(raw), imprint)) {
+                    continue;
+                }
+                validate.validate(raw, record.signature());
+                upper = Timestamps.upperBoundMicros(raw);
+            } catch (RuntimeException e) {
+                continue;
+            }
+            passed = true;
+            if (upper != null && upper <= cutoff) {
+                return null;
+            }
+            exceeded |= upper != null;
+        }
+        if (!passed) {
+            return NO_TIMESTAMP_BEFORE_CUTOFF;
+        }
+        return exceeded ? "trusted timestamp exceeds retirement cutoff"
+                : "the RFC 3161 timestamp omits accuracy (unknown uncertainty)";
+    }
+
+    /** Why a key record with a retirement cutoff does not authorize the record, or null when it does. */
+    private static String retired(Record record, KeyRecord key, Validator validate) {
+        if (key.notAfter() == null) {
+            return null;
+        }
+        String problem = cutoffProblem(record, validate, key.notAfter());
+        return problem == null ? null : "Key record retired at "
+                + ISO_SECONDS.format(LocalDateTime.ofEpochSecond(key.notAfter(), 0, ZoneOffset.UTC)) + " (na="
+                + key.notAfter() + "); " + problem;
     }
 
     /** The key-record outcomes of the draft's "Discovery failures and fallback" table. */
     private static String[] authorize(Record record, Lookup lk, BiFunction<String, String, byte[]> confirm,
-                                      Counters counters) {
+                                      Validator validate, Counters counters) {
         if (lk.error != null) {
             return new String[]{"Unable to verify", "DNS lookup failed: " + lk.error};
         }
@@ -817,6 +937,10 @@ final class Core {
             return new String[]{"Unable to verify", "DNS key fingerprint does not match the enclosed key"};
         }
         if (secure) {
+            String retired = retired(record, key, validate);
+            if (retired != null) {
+                return new String[]{"Unable to verify", retired};
+            }
             return new String[]{"Verified (DNSSEC)", "Enclosed key matches the DNSSEC-authenticated key record"};
         }
         if (!fetch(record, lk, confirm, counters)) {
@@ -824,6 +948,10 @@ final class Core {
         }
         if (!httpsLineMatches(lk.body, key.line())) {
             return new String[]{"Unable to verify", "Publisher HTTPS line differs from the DNS key record"};
+        }
+        String retired = retired(record, key, validate);
+        if (retired != null) {
+            return new String[]{"Unable to verify", retired};
         }
         return new String[]{"Verified (DNS + HTTPS)",
             "Enclosed key matches the DNS key record and the identical publisher HTTPS line"};

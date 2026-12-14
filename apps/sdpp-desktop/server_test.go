@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"hash/crc32"
 	"maps"
 	"net/http"
@@ -691,7 +692,7 @@ func TestCheckDomainAPI(t *testing.T) {
 	}
 	out, raw := check(200)
 	checkKeys(t, "check-domain", raw, "domain", "selector", "resolver", "verdict", "ready", "revoked", "summary", "dns", "https", "pub",
-		"revocation_record", "kind")
+		"revocation_record", "history", "kind", "historyRows", "historyNote")
 	if out.Kind != "other" || out.Verdict != "Not ready: No SDPP key record at key1._sdpp.example.org." || out.Resolver != "google" {
 		t.Errorf("no key: %s", raw)
 	}
@@ -736,5 +737,245 @@ func TestIdle(t *testing.T) {
 	s.mu.Unlock()
 	if s.idle(last.Add(30e9), 20e9, 300e9) {
 		t.Fatal("ping after bye should keep the app alive")
+	}
+}
+
+// Key history in the app: the key history file of Sign, the opt-in of Verify and the rows of Check
+// domain, with the checks and texts of the command line (history_test.go).
+
+func TestSignHistoryAPI(t *testing.T) {
+	freezeHistoryClock(t)
+	s, z := testServer(t)
+	k := newKey(t, sdpp.AlgorithmMLDSA87)
+	z.publish(t, histDomain, "key1", keyLine(t, k))
+	h := newKeyHistory(t, k, newKey(t, sdpp.AlgorithmMLDSA65))
+	pointer := must(t)(sdpp.HistoryPointer(h.lines))
+	key, root := s.uploadKey(t, "key1.pem", k, ""), s.uploadKey(t, "root.pem", h.root, "")
+	hist := s.upload(t, "entries.txt", []byte(historyText(h.lines)))
+	file := s.upload(t, "notes.txt", []byte("notes\n"))
+	sign := func(body map[string]any) (int, signResult, json.RawMessage) {
+		t.Helper()
+		body["file"], body["domain"], body["timestamp"] = file.ID, histDomain, false
+		if body["key"] == nil {
+			body["key"], body["selector"] = key.ID, "key1"
+		}
+		var raw json.RawMessage
+		code := s.postJSON(t, "/api/sign", body, &raw)
+		var res signResult
+		if err := json.Unmarshal(raw, &res); err != nil {
+			t.Fatal(err)
+		}
+		return code, res, raw
+	}
+	kh := func(res signResult) []string {
+		t.Helper()
+		records := parseRecords(t, s.download(t, res.Files[len(res.Files)-1].ID))
+		return khValues(records[len(records)-1])
+	}
+
+	code, res, _ := sign(map[string]any{"history": hist.ID})
+	if code != 200 || res.KeyHistory != "points to entry #2 of entries.txt (kh)" || len(res.Warnings) != 0 || len(res.Files) != 2 {
+		t.Fatalf("sign with a key history: %d %s", code, res.Error)
+	}
+	if got := kh(res); !slices.Equal(got, []string{pointer}) {
+		t.Errorf("kh %v, want %s", got, pointer)
+	}
+	// Without a key history file, the record and the response are unchanged.
+	if code, res, raw := sign(map[string]any{}); code != 200 || bytes.Contains(raw, []byte(`"keyHistory"`)) || kh(res) != nil {
+		t.Errorf("sign without a key history: %d %s", code, raw)
+	}
+	// The history's warnings, as for sign --history: the record still points to its newest entry.
+	revoked := append(slices.Clone(h.lines), must(t)(sdpp.HistoryRevoke(h.lines, histDomain, "key1", histOpts(h.root))))
+	code, res, _ = sign(map[string]any{"history": s.upload(t, "revoked.txt", []byte(historyText(revoked))).ID})
+	if code != 200 || res.KeyHistory != "points to entry #3 of revoked.txt (kh)" ||
+		!slices.Equal(res.Warnings, []string{"key1 is revoked in the key history revoked.txt (entry #3); a revoked key must not sign"}) ||
+		!slices.Equal(kh(res), []string{must(t)(sdpp.HistoryPointer(revoked))}) {
+		t.Errorf("revoked key: %d %+v", code, res)
+	}
+
+	broken := s.upload(t, "broken.txt", []byte(historyText([]string{h.lines[0], h.lines[2]})))
+	for _, tc := range []struct {
+		name string
+		body map[string]any
+		want string
+	}{
+		{"unknown file", map[string]any{"history": "nope"}, ""},
+		{"unreadable history", map[string]any{"history": s.upload(t, "crlf.txt", []byte(h.lines[0]+"\r\n")).ID},
+			"The key history crlf.txt cannot be read: Empty line, line over 131072 octets, or octet outside printable ASCII"},
+		{"invalid history", map[string]any{"history": broken.ID},
+			"The key history broken.txt is invalid at entry #1 (broken-chain): prev is not the SHA-512 of the previous entry"},
+		{"root key", map[string]any{"history": hist.ID, "key": root.ID, "selector": "root"},
+			`Key "root" is a root key in the key history entries.txt: root keys must not sign content`},
+	} {
+		if code, res, _ := sign(tc.body); code != 400 || res.Field != "history" || (tc.want != "" && res.Error != tc.want) {
+			t.Errorf("%s: %d %+v", tc.name, code, res)
+		}
+	}
+
+	folder := filepath.Join(t.TempDir(), "site")
+	notes := writeFile(t, filepath.Join(folder, "a.txt"), []byte("a\n"))
+	body := map[string]any{"folder": folder, "key": key.ID, "domain": histDomain, "selector": "key1", "timestamp": false, "history": hist.ID}
+	var fres signFolderResponse
+	if code := s.postJSON(t, "/api/sign-folder", body, &fres); code != 200 || fres.KeyHistory != "points to entry #2 of entries.txt (kh)" ||
+		!slices.Equal(fres.Written, []string{notes + ".sdpp"}) {
+		t.Fatalf("sign-folder with a key history: %d %+v", code, fres)
+	}
+	if got := khValues(parseRecords(t, mustRead(t, notes+".sdpp"))[0]); !slices.Equal(got, []string{pointer}) {
+		t.Errorf("sign-folder kh %v", got)
+	}
+	body["key"], body["selector"] = root.ID, "root"
+	var e apiError
+	if code := s.postJSON(t, "/api/sign-folder", body, &e); code != 400 || e.Field != "history" ||
+		e.Error != `Key "root" is a root key in the key history entries.txt: root keys must not sign content` {
+		t.Errorf("sign-folder with the root key: %d %+v", code, e)
+	}
+}
+
+func TestVerifyHistoryAPI(t *testing.T) {
+	s, z := testServer(t)
+	k := newKey(t, sdpp.AlgorithmMLDSA87)
+	z.publish(t, histDomain, "key1", keyLine(t, k))
+	h := newKeyHistory(t, k, newKey(t, sdpp.AlgorithmMLDSA65))
+	revoked := append(slices.Clone(h.lines), must(t)(sdpp.HistoryRevoke(h.lines, histDomain, "key1", histOpts(h.root))))
+	// signed uploads content with a sidecar whose record points to the newest entry of lines.
+	signed := func(name string, lines []string) (fileInfo, fileInfo) {
+		t.Helper()
+		content := []byte(name + "\n")
+		sidecar, err := sdpp.SignDetached(content, histDomain, "key1", k, &sdpp.SignOptions{HistoryPointer: must(t)(sdpp.HistoryPointer(lines))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.upload(t, name, content), s.upload(t, name+".sdpp", sidecar)
+	}
+	type verifyDoc struct {
+		Records []struct {
+			Status  string          `json:"status"`
+			History json.RawMessage `json:"history"`
+		} `json:"records"`
+		HistoryNote string `json:"historyNote"`
+	}
+	verify := func(body map[string]any) (verifyDoc, json.RawMessage) {
+		t.Helper()
+		var raw json.RawMessage
+		if code := s.postJSON(t, "/api/verify", body, &raw); code != 200 {
+			t.Fatalf("verify: %d %s", code, raw)
+		}
+		var doc verifyDoc
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		return doc, raw
+	}
+	file, sidecar := signed("notes.txt", h.lines)
+	body := map[string]any{"file": file.ID, "sidecar": sidecar.ID}
+
+	// Off by default: nothing is fetched and the response is unchanged.
+	s.fetchHistory = func(string) ([]byte, error) {
+		t.Error("verify fetched a key history without the opt-in")
+		return nil, errOffline
+	}
+	_, plain := verify(body)
+	body["history"] = false
+	if doc, raw := verify(body); !bytes.Equal(raw, plain) || bytes.Contains(raw, []byte(`"history`)) ||
+		doc.Records[0].Status != sdpp.StatusVerifiedDNSSEC {
+		t.Errorf("verify without the key history:\n%s\n%s", plain, raw)
+	}
+
+	served := revoked
+	var fetched []string
+	s.fetchHistory = func(domain string) ([]byte, error) {
+		fetched = append(fetched, domain)
+		if served == nil {
+			return nil, errors.New("Key history unavailable: HTTP 404")
+		}
+		return []byte(historyText(served)), nil
+	}
+	body["history"] = true
+	doc, _ := verify(body)
+	if doc.Records[0].Status != sdpp.StatusVerifiedDNSSEC || doc.HistoryNote != "Key history is informational: it never changes the results above." ||
+		!slices.Equal(fetched, []string{histDomain}) {
+		t.Errorf("verify with the key history: %+v, fetched %v", doc, fetched)
+	}
+	sameJSON(t, "history rows", doc.Records[0].History, `[{"label": "Key history", "value": "key1 added 2026-11-21, endorsed by root; `+
+		`revoked 2026-11-21; 4 entries"}, {"label": "", "value": "The record claims to have been signed when the history had 3 entries", `+
+		`"level": "note"}]`)
+
+	after, afterSidecar := signed("after.txt", revoked)
+	doc, _ = verify(map[string]any{"file": after.ID, "sidecar": afterSidecar.ID, "history": true})
+	sameJSON(t, "revoked before signing", doc.Records[0].History, `[{"label": "Key history", "value": "key1 added 2026-11-21, endorsed by `+
+		`root; revoked 2026-11-21; 4 entries"}, {"label": "", "value": "The record claims to have been signed when the history had 4 entries", `+
+		`"level": "note"}, {"label": "", "value": "WARNING: key1 was revoked at or before entry #3", "level": "warning"}]`)
+	if doc.Records[0].Status != sdpp.StatusVerifiedDNSSEC {
+		t.Errorf("the key history changed the result: %+v", doc)
+	}
+
+	served = nil
+	if doc, _ := verify(body); doc.Records[0].Status != sdpp.StatusVerifiedDNSSEC || doc.HistoryNote == "" {
+		t.Errorf("unavailable: %+v", doc)
+	} else {
+		sameJSON(t, "unavailable", doc.Records[0].History, `[{"label": "Key history", "value": "unavailable (Key history unavailable: HTTP 404)"}]`)
+	}
+
+	// An unsigned file has no record to look up.
+	fetched = nil
+	unsigned := s.upload(t, "plain.txt", []byte("plain\n"))
+	if doc, raw := verify(map[string]any{"file": unsigned.ID, "history": true}); doc.Records[0].Status != sdpp.StatusUnsigned ||
+		bytes.Contains(raw, []byte(`"history`)) || fetched != nil {
+		t.Errorf("unsigned file: %s, fetched %v", raw, fetched)
+	}
+}
+
+func TestCheckDomainHistoryAPI(t *testing.T) {
+	s, z := testServer(t)
+	key1, key2 := newKey(t, sdpp.AlgorithmMLDSA87), newKey(t, sdpp.AlgorithmMLDSA65)
+	h := newKeyHistory(t, key1, key2)
+	z.publish(t, histDomain, "key1", keyLine(t, key1))
+	s.lookupKey, s.get = z.lookupKey, publisher{}.get
+	type checkDoc struct {
+		Verdict     string          `json:"verdict"`
+		Kind        string          `json:"kind"`
+		Summary     string          `json:"summary"`
+		History     json.RawMessage `json:"history"`
+		HistoryRows json.RawMessage `json:"historyRows"`
+		HistoryNote string          `json:"historyNote"`
+	}
+	check := func() checkDoc {
+		t.Helper()
+		var raw json.RawMessage
+		if code := s.postJSON(t, "/api/check-domain", map[string]any{"domain": histDomain, "selector": "key1"}, &raw); code != 200 {
+			t.Fatalf("check: %d %s", code, raw)
+		}
+		var doc checkDoc
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if doc.HistoryNote != "Key history is informational: it never changes the verdict above." {
+			t.Errorf("note: %s", raw)
+		}
+		return doc
+	}
+
+	// The default fetch is offline in tests.
+	base := check()
+	sameJSON(t, "offline", base.HistoryRows, `[{"label": "Key history", "value": "unavailable (network disabled in tests)"}]`)
+
+	s.fetchHistory = func(string) ([]byte, error) { return []byte(historyText(h.lines)), nil }
+	doc := check()
+	sameJSON(t, "valid", doc.HistoryRows, `[{"label": "Key history", "value": "key1 added 2026-11-21, endorsed by root; 3 entries"}]`)
+	var history struct{ Status, Summary string }
+	if err := json.Unmarshal(doc.History, &history); err != nil || history.Status != "valid" ||
+		history.Summary != "Key history: key1 added 2026-11-21, endorsed by root; 3 entries" {
+		t.Errorf("history: %s", doc.History)
+	}
+	if doc.Verdict != base.Verdict || doc.Kind != base.Kind || doc.Summary != base.Summary || doc.Verdict != "Ready (DNSSEC)" {
+		t.Errorf("the key history changed the verdict: %+v, not %+v", doc, base)
+	}
+
+	z.publish(t, histDomain, "key1", keyLine(t, key2))
+	doc = check()
+	sameJSON(t, "changed key", doc.HistoryRows, `[{"label": "Key history", "value": "key1 added 2026-11-21, endorsed by root; 3 entries"}, `+
+		`{"label": "", "value": "WARNING: DNS publishes a different key for key1 than the history", "level": "warning"}]`)
+	if doc.Verdict != base.Verdict || doc.Kind != base.Kind {
+		t.Errorf("the key history changed the verdict: %+v", doc)
 	}
 }
