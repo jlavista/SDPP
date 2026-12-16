@@ -1,0 +1,6 @@
+a9f6aab33be42db39c300e7474bd682d35fa78b9992fc9fc349d78c437cd7f02  sdpp-cli-0.5.0-windows-amd64.zip
+4970ddeb0b3d8338cfc5e62a954f72ec3a73b6c44a96912800b872a554ac84fd  sdpp-cli-0.5.0-windows-arm64.zip
+fe3a328fd1d421dbb9752b79c49cdc92f82d69d79ca9e1458a74b692a09c96d1  sdpp-cli-0.5.0-macos-arm64.tar.gz
+ad9a9e6b1c1b7660073fcd0c1162fa2535f150c6cc2bb393ec2b866bc72486c2  sdpp-cli-0.5.0-macos-amd64.tar.gz
+cae44c751575d71f2d86b8193a4657b9fb57e10c242d45bda7cff4381a59162d  sdpp-cli-0.5.0-linux-amd64.tar.gz
+056813d4a264ae284bd808b1c74f1cfdc6ef5af6e36ea44acba2b36dcec314c1  sdpp-cli-0.5.0-linux-arm64.tar.gz

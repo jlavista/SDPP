@@ -173,21 +173,22 @@ sdpp timestamp-attach report-signed.pdf --request stamp.tsq --response stamp.tsr
         <section>
           <h2 id="verify" tabindex="-1"><code>sdpp verify</code>: check a file</h2>
           <pre><code>sdpp verify FILE [--sidecar FILE.sdpp] [--resolver cloudflare|google|quad9] [--tsa-ca PATH] [--no-tsa]
-            [--algorithms mldsa87,mldsa65] [--history] [--json]</code></pre>
+            [--algorithms mldsa87,mldsa65] [--history] [--registration] [--json]</code></pre>
           <dl>
             <dt><code>--sidecar</code></dt><dd>The detached signature. Defaults to <code>FILE.sdpp</code> if it exists; otherwise the embedded signature is used.</dd>
             <dt><code>--resolver</code></dt><dd>The DNS-over-HTTPS resolver used to look up the domain's key (default <code>cloudflare</code>).</dd>
             <dt><code>--tsa-ca</code></dt><dd>Trust the timestamp roots in this PEM file instead of the <a href="./downloads/public-tsa-roots.pem" download>built-in public roots</a>.</dd>
             <dt><code>--no-tsa</code></dt><dd>Skip timestamp checks; time evidence is reported as <code>not checked</code>.</dd>
             <dt><code>--algorithms</code></dt><dd>The signature algorithms you accept (default: both). Others are reported as <strong>Unable to verify</strong>.</dd>
-            <dt><code>--history</code></dt><dd>Also fetch each signing domain's <a href="#history-add">key history</a> and show when the key was added and which key endorsed it. Off by default, because it contacts the publisher, even for a DNSSEC-signed domain. Informational: it never changes a result or the exit code.</dd>
+            <dt><code>--history</code></dt><dd>Also fetch each signing domain's <a href="#history-add">key history</a> and show when the key was added and which key endorsed it. For a valid history, it also checks the Sigsum proofs served beside it (<code>submitter.pub</code> and <code>N.proof</code>, see <a href="#history-log"><code>history-log</code></a>) on your computer, and shows since when the history and the signing key have been on public record. Off by default, because it contacts the publisher, even for a DNSSEC-signed domain. Informational: it never changes a result or the exit code.</dd>
+            <dt><code>--registration</code></dt><dd>Also show when each signing domain was registered, as its registry reports over <a href="https://www.rfc-editor.org/rfc/rfc9082">RDAP</a>, with a warning when that was less than 30 days ago: lookalike domains, such as <code>examp1e.org</code> posing as <code>example.org</code>, are usually new. Off by default, because it tells <code>data.iana.org</code> and the domain's registry which domain you are checking. Informational: it never changes a result or the exit code.</dd>
             <dt><code>--json</code></dt><dd>Print the result as JSON (see <a href="#exit-codes">below</a>).</dd>
           </dl>
           <p>The standalone program also accepts the older spelling <code>--tsa-roots public|none|PATH</code> (<code>none</code> is <code>--no-tsa</code>; a path is <code>--tsa-ca PATH</code>).</p>
           <pre><code>sdpp verify dispatch.txt --sidecar dispatch.txt.sdpp
 sdpp verify report-signed.pdf --json</code></pre>
           <p>The result is one of <strong>Verified (DNSSEC)</strong>, <strong>Verified (DNS + HTTPS)</strong>, <strong>Invalid</strong>, <strong>Revoked</strong>, <strong>Unable to verify</strong> or <strong>Unsigned</strong> for each signature. Each result also names the signature algorithm (for example ML-DSA-87) and the time evidence: the trusted time and its authority, any renewal, and the date to renew before. See <a href="./verify-file.html#guide">what each result means</a>.</p>
-          <p>With <code>--history</code>, each signature gets a <strong>Key history</strong> row, and a warning row when its <code>kh=</code> pointer calls for one, for example <code>WARNING: key1 was revoked at or before entry #4</code>. For a file signed with <code>--history</code> as shown above, <code>sdpp verify report.txt --history</code> prints:</p>
+          <p>With <code>--history</code>, each signature gets a <strong>Key history</strong> row, and a warning row when its <code>kh=</code> pointer calls for one, for example <code>WARNING: key1 was revoked at or before entry #4</code>. A <strong>Public log</strong> row follows: since when the history's first entry, and the entry that added the signing key, have been on public record, which is when the Sigsum log's witnesses cosigned them. For a file signed with <code>--history</code> as shown above, with the history and its proofs published, <code>sdpp verify report.txt --history --registration</code> prints:</p>
           <pre><code>report.txt: signatures in report.txt.sdpp
 
   Result       Verified (DNSSEC)
@@ -198,16 +199,21 @@ sdpp verify report-signed.pdf --json</code></pre>
   Timestamp    none (the signing time is only the signer's claim)
   Key history  key2 added 2026-09-01, endorsed by root; 5 entries
                The record claims to have been signed when the history had 5 entries
+  Public log   key history on public record since 2026-01-12 15:02:13 UTC, 335 days ago (Sigsum policy sigsum-generic-2025-1)
+               key2 on public record since 2026-09-01 14:01:48 UTC, 103 days ago (entry #2)
+  Domain age   example.org registered 1995-08-31, 31 years ago (RDAP: rdap.publicinterestregistry.org)
 
-Key history is informational: it never changes the results above.</code></pre>
-          <p>If the domain serves no history, the row reads <code>unavailable</code>, with the reason. With <code>--json</code>, each record gets a <code>history</code> object (<code>summary</code> and <code>findings</code>), and a last key, <code>histories</code>, gives the status of each domain's history.</p>
+Key history and domain age are informational: they never change the results above.</code></pre>
+          <p>If the domain serves no history, the <strong>Key history</strong> row reads <code>unavailable</code>, with the reason. For a history without proofs, the <strong>Public log</strong> row reads <code>not checked: submitter.pub is unavailable</code> or <code>not on public record: no Sigsum proof for entry #0</code>, and a proof that does not verify gives a <code>WARNING:</code> row. Under a trust policy that requires no witnesses, an entry is <code>logged without a time</code>.</p>
+          <p>The <strong>Domain age</strong> row is about the registrable domain: <code>news.example.co.uk</code> is checked as <code>example.co.uk</code>. It warns <code>registered less than 30 days ago; make sure this is the domain you expect</code>, and also when the key history was on public record before the registration date, because the history may belong to an earlier holder of the domain or have been prepared in advance. Under a shared suffix such as <code>github.io</code>, the registration belongs to the suffix's operator, not to the site, so the row reads <code>not applicable</code>. A recent date does not make a file invalid, and an old one does not make it trustworthy: compare the domain with the one you expect.</p>
+          <p>With <code>--json</code>, each record gets a <code>history</code> object (<code>summary</code> and <code>findings</code>), and a last key, <code>histories</code>, gives the status of each domain's history and its <code>log</code> check. With <code>--registration</code>, a last key, <code>registrations</code>, gives each domain's registration date and warnings.</p>
         </section>
 
         <section>
           <h2 id="check-domain" tabindex="-1"><code>sdpp check-domain</code>: test your key setup</h2>
           <pre><code>sdpp check-domain DOMAIN SELECTOR [--resolver cloudflare|google|quad9] [--json]</code></pre>
           <p>Looks up the key record at <code>SELECTOR._sdpp.DOMAIN</code> (exactly one <code>v=SDPP1</code> line with a registered algorithm) and its DNSSEC state. When the domain has no DNSSEC, it also fetches <code>https://DOMAIN/.well-known/sdpp/SELECTOR.txt</code> and checks that it is the same line byte for byte, served with HTTP 200 as <code>text/plain</code>, at most 256 bytes, with <code>Access-Control-Allow-Origin: *</code> so browser verifiers can read it, after at most one redirect to the same path on the <code>www</code> or bare host. For an active key it also checks the optional <code>SELECTOR.pub</code>: a missing file is only a warning, but a file whose SHA-512 does not match the record's <code>ph=</code> makes the domain not ready. It prints <strong>Ready (DNSSEC)</strong>, <strong>Ready (DNS + HTTPS)</strong>, <strong>Revoked</strong> or <strong>Not ready</strong> with the reason, like the <a href="./check-domain.html">domain checker</a> page.</p>
-          <p>The standalone program also fetches the domain's <a href="#history-add">key history</a>, if it serves one, and shows what the history records for SELECTOR and whether it matches the key record. This part is informational: it never changes the verdict or the exit code. With <code>--json</code>, it is the last key, <code>history</code>.</p>
+          <p>The standalone program also fetches the domain's <a href="#history-add">key history</a>, if it serves one, and shows what the history records for SELECTOR and whether it matches the key record. It checks the Sigsum proofs served beside the history, to show since when the history and SELECTOR have been on public record, and shows when the domain was registered, as its registry reports over RDAP (this contacts <code>data.iana.org</code> and the registry), with the same warnings as <a href="#verify"><code>verify --registration</code></a>. These parts are informational: they never change the verdict or the exit code. With <code>--json</code>, they are the last two keys, <code>history</code> (with its <code>log</code> check) and <code>registration</code>.</p>
         </section>
 
         <section>
@@ -264,13 +270,14 @@ sdpp history-revoke --history entries.txt --domain example.org --selector key1 -
         <section>
           <h2 id="history-verify" tabindex="-1"><code>sdpp history-verify</code>: check a key history</h2>
           <pre><code>sdpp history-verify [FILE] --domain DOMAIN [--dns] [--selector NAME]... [--resolver cloudflare|google|quad9]
-                    [--pinned FILE] [--json]</code></pre>
+                    [--pinned FILE] [--log] [--json]</code></pre>
           <dl>
             <dt><code>FILE</code></dt><dd>The history to check. Without it, <code>sdpp</code> fetches the one that DOMAIN serves.</dd>
             <dt><code>--dns</code></dt><dd>Also compare the history with the live key record of each of its selectors, as a monitor does. A key record that the history lacks, or whose key or cutoff differs from it, is a warning.</dd>
             <dt><code>--selector</code></dt><dd>With <code>--dns</code>, also compare this selector, for example one seen in signed files. Repeat it for several.</dd>
             <dt><code>--resolver</code></dt><dd>The DNS-over-HTTPS resolver for <code>--dns</code> (default <code>cloudflare</code>).</dd>
             <dt><code>--pinned</code></dt><dd>A copy of the history saved earlier. If the history no longer extends it, an entry was rewritten or removed, which is a warning.</dd>
+            <dt><code>--log</code></dt><dd>Also check the Sigsum proof of every entry, as Sigsum's <code>sigsum-verify</code> does, and show since when each entry has been on public record. The proofs are <code>submitter.pub</code> and <code>N.proof</code> next to FILE or, without FILE, those served beside <code>entries.txt</code>. They are checked on your computer against the trust policy that <code>submitter.pub</code> names (by default <code>sigsum-generic-2025-1</code>); no log is contacted. A missing proof, or one that does not verify, is a warning.</dd>
           </dl>
           <p>It applies every chain rule (format, proofs of possession, SHA-512 links, times and endorsements), lists the entries and keys, and reports unendorsed changes. For the <a href="https://github.com/jlavista/SDPP/tree/main/examples/key-history">example history</a>, <code>sdpp history-verify entries.txt --domain example.org</code> prints:</p>
           <pre><code>entries.txt: key history of example.org
@@ -283,7 +290,15 @@ sdpp history-revoke --history entries.txt --domain example.org --selector key1 -
   Keys         root: ML-DSA-87 root key, added #0, first key, active
                key1: ML-DSA-87, added #1, endorsed by root, retired from 2026-10-01 00:00:00 UTC, revoked #4
                key2: ML-DSA-87, added #2, endorsed by root, active</code></pre>
-          <p>Each problem adds a <code>Warning</code> row, for example <code>Unendorsed add of key3: no active key approved it (unendorsed, entry #5)</code>, and <code>--dns</code> adds a <code>DNS</code> row with each key record (a root key has none). The exit code is 0 when the history is valid and has no warning, and 1 when it is invalid or has a warning, so a scheduled job can alert you: the <a href="./publishers.html#github-actions">example monitor workflow</a> does exactly that. Transparency-log proofs are checked with Sigsum's own <code>sigsum-verify</code>.</p>
+          <p>Each problem adds a <code>Warning</code> row, for example <code>Unendorsed add of key3: no active key approved it (unendorsed, entry #5)</code>, and <code>--dns</code> adds a <code>DNS</code> row with each key record (a root key has none). With <code>--log</code>, a <code>Public log</code> row lists each entry. For the example history with proofs for all but its newest entry, <code>sdpp history-verify entries.txt --domain example.org --log</code> ends with:</p>
+          <pre><code>  Public log   Sigsum policy sigsum-generic-2025-1
+               #0  on public record since 2026-01-12 15:02:13 UTC, 335 days ago, cosigned by witness.glasklar.is, witness.mullvad.net
+               #1  on public record since 2026-01-12 15:11:40 UTC, 335 days ago, cosigned by witness.glasklar.is, witness.mullvad.net
+               #2  on public record since 2026-09-01 14:01:48 UTC, 103 days ago, cosigned by witness.glasklar.is, witness.mullvad.net
+               #3  on public record since 2026-09-01 14:11:25 UTC, 103 days ago, cosigned by witness.glasklar.is, witness.mullvad.net
+               #4  no proof
+  Warning      Entry #4 has no Sigsum proof: 4.proof does not exist (log-missing, entry #4)</code></pre>
+          <p>The exit code is 0 when the history is valid and has no warning, and 1 when it is invalid or has a warning, so a scheduled job can alert you: the <a href="./publishers.html#github-actions">example monitor workflow</a> does exactly that.</p>
         </section>
 
         <section>
@@ -308,14 +323,14 @@ Check a proof:
   sigsum-verify --raw-hash -k submitter.pub -P sigsum-generic-2025-1 0.proof &lt; log-messages/0
 
 Publish each N.proof next to entries.txt, at https://example.org/.well-known/sdpp/history/0.proof and so on, and the submitter's public key at https://example.org/.well-known/sdpp/history/submitter.pub. Nothing was sent to a log.</code></pre>
-          <p>The submitter key, made with <code>sigsum-key generate</code>, is dedicated to logging: never an SDPP signing key or root key. The <a href="./publishers.html#github-actions">example log workflow</a> runs these steps each time you push a new <code>entries.txt</code>.</p>
+          <p>The submitter key, made with <code>sigsum-key generate</code>, is dedicated to logging: never an SDPP signing key or root key. The <a href="./publishers.html#github-actions">example log workflow</a> runs these steps each time you push a new <code>entries.txt</code>. Once the proofs are published, <a href="#history-verify"><code>history-verify --log</code></a> checks them, and verifiers that check your history show since when it and each key have been on public record.</p>
         </section>
 
         <section>
           <h2 id="exit-codes" tabindex="-1">Exit codes &amp; output</h2>
           <dl>
             <dt><code>0</code></dt><dd>Success. For <code>verify</code>: every signature is Verified. For <code>check-domain</code>: Ready. For <code>history-verify</code>: the key history is valid, with no warning.</dd>
-            <dt><code>1</code></dt><dd><code>verify</code>: at least one signature is not Verified, or the file is unsigned. <code>check-domain</code>: not ready or revoked. <code>history-verify</code>: the key history is invalid or has a warning. The key history never changes the exit code of <code>verify</code> or <code>check-domain</code>.</dd>
+            <dt><code>1</code></dt><dd><code>verify</code>: at least one signature is not Verified, or the file is unsigned. <code>check-domain</code>: not ready or revoked. <code>history-verify</code>: the key history is invalid or has a warning (with <code>--log</code>, also a missing or failing proof). The key history, its public log and the domain age never change the exit code of <code>verify</code> or <code>check-domain</code>.</dd>
             <dt><code>2</code></dt><dd>Error: bad arguments, missing or existing file, wrong passphrase, unsupported format. The message starts with <code>sdpp:</code>.</dd>
           </dl>
           <p>With <code>--json</code>, <code>verify</code> prints a document that scripts can read. For the live sample (<a href="./examples/dispatch.txt">dispatch.txt</a> with <a href="./examples/dispatch.txt.sdpp">dispatch.txt.sdpp</a>), <code>sdpp verify dispatch.txt --json</code> prints:</p>

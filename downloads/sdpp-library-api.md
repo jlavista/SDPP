@@ -172,7 +172,11 @@ The draft's "Optional Key History": a domain may serve `https://<domain>/.well-k
 append-only list of entries (one per key addition, retirement or revocation), each signed with ML-DSA and linked to the
 previous entry by SHA-512, and record SHA-256 of each entry in a public transparency log (Sigsum). Nothing in this
 section changes a verification result: `verify` never retrieves a history and ignores `kh`, and only `fetchHistory`
-uses the network. Tools show history information beside, never instead of, the SDPP status.
+uses the network. Tools show history information beside, never instead of, the SDPP status. Checking the Sigsum
+proofs (since when a history has been on public record) and looking up when a domain was registered (RDAP), the
+draft's "Lookalike Domains" signals, are not library functions: the Python package, the browser tools and the Go
+`sdpp` program implement them. `fixtures/sdpp-sigsum-vectors-00.json` tests their proof checks; it is not a
+conformance file.
 
 **Entry** (one line; fields in this order, `[...]` optional; `entries.txt` is every entry followed by LF):
 

@@ -10,14 +10,14 @@
   <link rel="icon" href="./favicon.ico" sizes="32x32">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <script type="module" crossorigin src="./assets/developers-DUPsiaAl.js"></script>
+  <script type="module" crossorigin src="./assets/developers-DLgYVHIE.js"></script>
   <link rel="modulepreload" crossorigin href="./assets/modulepreload-polyfill-P2Xu9kJm.js">
   <link rel="modulepreload" crossorigin href="./assets/clipboard-DHlP8goP.js">
   <link rel="modulepreload" crossorigin href="./assets/copy-CINBPtyP.js">
-  <link rel="modulepreload" crossorigin href="./assets/dom-kOBOQtjD.js">
-  <link rel="modulepreload" crossorigin href="./assets/embed-DWhEs2iE.js">
-  <link rel="modulepreload" crossorigin href="./assets/history-ui-jJaWUYHH.js">
-  <link rel="modulepreload" crossorigin href="./assets/verifier-ui-Nd4VH4ci.js">
+  <link rel="modulepreload" crossorigin href="./assets/dom-Cp79aBrg.js">
+  <link rel="modulepreload" crossorigin href="./assets/embed-4fq9TtXC.js">
+  <link rel="modulepreload" crossorigin href="./assets/history-ui-C_fyiWgT.js">
+  <link rel="modulepreload" crossorigin href="./assets/verifier-ui-bGMJ9M6c.js">
   <link rel="stylesheet" crossorigin href="./assets/style-D-JQCzqp.css">
   <link rel="canonical" href="https://sdpp.net/developers.html">
   <meta property="og:type" content="website">
@@ -294,6 +294,11 @@ result = sdpp.sign_file(content, "example.org", "key2", key, filename="report.tx
             <dd>Unsigned and signed samples for all 16 embedded formats (PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3, DOCX, XLSX, PPTX, HTML, JavaScript, CSS and JSON), a JPEG whose seven records span two APP15 segments, and broken JPEG segment layouts that must be <strong>Invalid</strong>.</dd>
             <dt><a href="./downloads/sdpp-keyhistory-vectors-00.json" download>Key history test vectors (JSON)</a></dt>
             <dd>The <a href="#key-history">key history</a>: six test keys, valid histories with every accepted entry, key and finding, 50 histories that each break one rule, the framing of <code>entries.txt</code>, the exact summary lines, DNS comparisons, <code>kh</code> pointers (with the verification status, which they never change), divergence from a saved copy, forks, the entry builders, URLs, signing inputs and log messages. It also covers the evidence fields after <code>b=</code> and the key record's retirement cutoff, <code>na=</code>. Entry signatures are hedged, so built entries compare only up to the signature.</dd>
+          </dl>
+          <p>One more file is for tools that show since when a key history has been on public record. It is not part of the library API: the Python package, the browser tools and the <code>sdpp</code> program run it.</p>
+          <dl>
+            <dt><a href="./downloads/sdpp-sigsum-vectors-00.json" download>Sigsum proof test vectors (JSON)</a></dt>
+            <dd>Sigsum proofs of the entries of the <a href="./examples/key-history/entries.txt">example key history</a> in test logs that do not exist: 60 proofs to accept or reject, with the expected "on public record" time (the earliest cosignature time at which the policy's quorum is met), 29 <code>submitter.pub</code> files and 29 trust policies, plus the four built-in Sigsum policies. The proofs were also checked with Sigsum's own <code>sigsum-verify</code>. The Python reference implementation writes it.</dd>
           </dl>
           <div class="vector-box" id="implementers" tabindex="-1">
             <h3>Run offline conformance checks</h3>
