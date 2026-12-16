@@ -364,13 +364,18 @@ type checkDomainResult struct {
 	Pub      *fileFinding `json:"pub"`
 	// RevocationRecord is the TXT value that would revoke the selector (for an active key).
 	RevocationRecord *string `json:"revocation_record"`
-	// History is the domain's key history as served: informational, it never changes the verdict.
+	// History is the domain's key history as served, with its public log check: informational, it never
+	// changes the verdict.
 	History *domainHistoryJSON `json:"history"`
+	// Registration is when the registrable domain was registered (RDAP), against lookalike domains:
+	// informational, it never changes the verdict.
+	Registration *registrationJSON `json:"registration"`
 }
 
-// checkDomain runs the checks; lookup, get and fetch (the key history fetch) default to the network.
+// checkDomain runs the checks; lookup, get and the fields of fetch (the key history, its log files and
+// RDAP) default to the network.
 func checkDomain(domain, selector, resolver string, lookup func(domain, selector, resolver string) (sdpp.Answer, error),
-	get func(host, path string, limit int) (*getResponse, error), fetch func(domain string) ([]byte, error)) (*checkDomainResult, error) {
+	get func(host, path string, limit int) (*getResponse, error), fetch signalFetch) (*checkDomainResult, error) {
 	if lookup == nil {
 		lookup = checkLookup
 	}
@@ -521,9 +526,21 @@ func checkDomain(domain, selector, resolver string, lookup func(domain, selector
 			r.RevocationRecord = &line
 		}
 	}
+	now := signalClock().Unix()
 	// The history is compared with the key record only when the lookup gave a usable answer.
-	r.History = checkDomainHistory(domain, selector, fetch, lookupErr == nil && state != "indeterminate", answer.TXT)
+	r.History = checkDomainHistory(domain, selector, fetch, now, lookupErr == nil && state != "indeterminate", answer.TXT)
+	r.Registration = newRegistrationJSON(checkRegistration(domain, fetch.rdap(), now, nil), logStart(r.History.log), now)
 	return r, nil
+}
+
+// signals are the informational rows of check-domain: the key history with its public log, and the domain age.
+func (r *checkDomainResult) signals() []historyRow {
+	return append(r.History.view(), r.Registration.rows()...)
+}
+
+// note ends the check-domain output after the informational rows.
+func (r *checkDomainResult) note() string {
+	return signalNote(r.History != nil, r.Registration != nil, "the verdict above")
 }
 
 // writeCheckDomain prints the human-readable check-domain report.
@@ -561,11 +578,11 @@ func writeCheckDomain(w io.Writer, r *checkDomainResult) {
 		}
 		row("To revoke", fmt.Sprintf("replace %s with: %s", where, *r.RevocationRecord))
 	}
-	if r.History != nil {
-		for _, h := range r.History.rows() {
-			row(h[0], h[1])
+	if rows := r.signals(); len(rows) > 0 {
+		for _, h := range rows {
+			row(h.Label, h.Value)
 		}
 		fmt.Fprintln(w)
-		fmt.Fprintln(w, domainHistoryNote)
+		fmt.Fprintln(w, r.note())
 	}
 }

@@ -55,9 +55,10 @@ interface EmbeddedCase {
   expect?: string;
 }
 
-// The key history vectors (about 1 MB) are not run here: the Node and other library tests run them.
+// The key history vectors (about 1 MB) are not run here: the Node and other library tests run them. The Sigsum
+// proof vectors are not library conformance vectors: tests/signals.spec.ts runs them against web/sigsum.ts.
 const fixtureFiles = import.meta.glob<unknown>(
-  ['../fixtures/sdpp-*-00.json', '!../fixtures/sdpp-keyhistory-vectors-00.json'],
+  ['../fixtures/sdpp-*-00.json', '!../fixtures/sdpp-keyhistory-vectors-00.json', '!../fixtures/sdpp-sigsum-vectors-00.json'],
   { eager: true, import: 'default' },
 );
 function fixtureFile<T>(name: string): T | undefined {

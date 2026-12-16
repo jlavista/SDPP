@@ -29,6 +29,8 @@ func TestMain(m *testing.M) {
 	checkLookup = func(string, string, string) (sdpp.Answer, error) { return sdpp.Answer{}, errOffline }
 	checkGet = func(string, string, int) (*getResponse, error) { return nil, errOffline }
 	fetchHistory = func(string) ([]byte, error) { return nil, errOffline }
+	fetchHistoryFile = func(string, string) ([]byte, error) { return nil, errOffline }
+	fetchURL = func(string, int, string) ([]byte, error) { return nil, errOffline }
 	os.Exit(m.Run())
 }
 

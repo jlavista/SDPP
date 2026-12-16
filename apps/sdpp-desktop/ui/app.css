@@ -157,7 +157,7 @@ a.button:hover { background: var(--wash); border-color: #8f938b; }
 .verdict-fact dt { font: 600 .7rem/1.4 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: #565954; }
 .verdict-fact dd { margin: 0; overflow-wrap: anywhere; }
 .verdict-fact dd small { display: block; color: var(--muted); font-size: .8rem; }
-.verdict-fact dd small.warn { color: var(--amber); font-weight: 600; }
+.verdict-fact dd small.warn, .verdict-fact dd span.warn { color: var(--amber); font-weight: 600; }
 .badge { display: inline-block; margin-right: .35rem; padding: .05rem .5rem; border-radius: 2rem; font: 600 .72rem/1.5 var(--mono); }
 .badge.good { background: #edf6f0; color: var(--green); border: 1px solid #b5d6c1; }
 .badge.warn { background: #fdf6e8; color: var(--amber); border: 1px solid #e6d1a3; }

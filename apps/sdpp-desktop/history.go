@@ -387,11 +387,12 @@ func signedRecords(data, sidecar []byte, name string, count int) []*sdpp.Record 
 }
 
 // domainHistories holds each signing domain's key history, or why it is unavailable, in the order the
-// domains were met.
+// domains were met, and the public log check of each valid one (checkLogs).
 type domainHistories struct {
 	domains []string
 	reports map[string]*sdpp.HistoryReport
 	reasons map[string]string
+	logs    map[string]*logCheck
 }
 
 func reasonText(err error) string {
@@ -443,10 +444,8 @@ func plainRows(rows []historyRow) [][2]string {
 	return out
 }
 
-// rows are the rows verify --history adds after a record's rows.
-func (h *domainHistories) rows(r *sdpp.Record) [][2]string { return plainRows(h.view(r)) }
-
-// view is rows with the level of each finding (nil for an unreadable record).
+// view is the key history rows verify --history adds after a record's rows, with the level of each
+// finding (nil for an unreadable record).
 func (h *domainHistories) view(r *sdpp.Record) []historyRow {
 	if r == nil {
 		return nil
@@ -484,47 +483,30 @@ type historyStatusJSON struct {
 	Entries *int              `json:"entries"`
 	Error   *historyErrorJSON `json:"error"`
 	Reason  *string           `json:"reason"`
+	Log     *logCheckJSON     `json:"log"`
 }
 
 // MarshalJSON writes the "histories" object of verify --history --json, with the domains in order.
 func (h *domainHistories) MarshalJSON() ([]byte, error) {
-	var b bytes.Buffer
-	b.WriteByte('{')
-	for i, domain := range h.domains {
+	return orderedJSON(h.domains, func(domain string) any {
 		u, _ := sdpp.HistoryURL(domain)
 		v := historyStatusJSON{URL: u}
 		if report := h.reports[domain]; report != nil {
 			n := len(report.Entries)
 			v.Status, v.Entries, v.Error = historyStatus(report), &n, historyError(report)
+			v.Log = newLogCheckJSON(h.logs[domain], report)
 		} else {
 			reason := h.reasons[domain]
 			v.Status, v.Reason = "unavailable", &reason
 		}
-		key, err := marshalPlain(domain)
-		if err != nil {
-			return nil, err
-		}
-		value, err := marshalPlain(v)
-		if err != nil {
-			return nil, err
-		}
-		if i > 0 {
-			b.WriteByte(',')
-		}
-		b.Write(key)
-		b.WriteByte(':')
-		b.Write(value)
-	}
-	b.WriteByte('}')
-	return b.Bytes(), nil
+		return v
+	})
 }
-
-// historyNote ends the output of a file verification that looked up key histories.
-const historyNote = "Key history is informational: it never changes the results above."
 
 // --- check-domain -------------------------------------------------------------------------------
 
-// domainHistoryJSON is the "history" of check-domain: informational, it never changes the verdict.
+// domainHistoryJSON is the "history" of check-domain, with the public log check of a valid one:
+// informational, it never changes the verdict.
 type domainHistoryJSON struct {
 	URL      string            `json:"url"`
 	Status   string            `json:"status"`
@@ -533,18 +515,27 @@ type domainHistoryJSON struct {
 	Findings []findingJSON     `json:"findings"`
 	Error    *historyErrorJSON `json:"error"`
 	Reason   *string           `json:"reason"`
+	Log      *logCheckJSON     `json:"log"`
+
+	// The public log rows: the check, the history's key for the selector and the time of the run.
+	log      *logCheck
+	selector string
+	key      *sdpp.HistoryKey
+	now      int64
 }
 
 // checkDomainHistory fetches domain's key history for check-domain and summarizes what it records for
 // selector. With compare, the history is compared with txt, the TXT strings of the key record lookup;
-// the comparison is skipped when txt holds several v=SDPP1 strings.
-func checkDomainHistory(domain, selector string, fetch func(string) ([]byte, error), compare bool, txt []string) *domainHistoryJSON {
-	if fetch == nil {
-		fetch = fetchHistory
+// the comparison is skipped when txt holds several v=SDPP1 strings. The public log of a valid history is
+// checked for its first entry and for the entry that added the selector's key.
+func checkDomainHistory(domain, selector string, fetch signalFetch, now int64, compare bool, txt []string) *domainHistoryJSON {
+	get := fetch.history
+	if get == nil {
+		get = fetchHistory
 	}
 	u, _ := sdpp.HistoryURL(domain)
-	h := &domainHistoryJSON{URL: u, Findings: []findingJSON{}}
-	data, err := fetch(domain)
+	h := &domainHistoryJSON{URL: u, Findings: []findingJSON{}, selector: selector, now: now}
+	data, err := get(domain)
 	var report *sdpp.HistoryReport
 	if err == nil {
 		report, err = sdpp.ReadHistory(data, domain)
@@ -575,13 +566,19 @@ func checkDomainHistory(domain, selector string, fetch func(string) ([]byte, err
 		}
 		h.Findings = findingsJSON(found)
 	}
+	if report.Valid() {
+		h.key = report.Key(selector)
+		indexes := []int{0}
+		if h.key != nil {
+			indexes = append(indexes, h.key.Added)
+		}
+		h.log = historyLog(report, indexes, fetch.historyFile(domain))
+		h.Log = newLogCheckJSON(h.log, report)
+	}
 	return h
 }
 
-// rows are the check-domain rows of the key history.
-func (h *domainHistoryJSON) rows() [][2]string { return plainRows(h.view()) }
-
-// view is rows with the level of each finding.
+// view is the check-domain rows of the key history and its public log, with the level of each finding.
 func (h *domainHistoryJSON) view() []historyRow {
 	if h == nil {
 		return nil
@@ -593,11 +590,11 @@ func (h *domainHistoryJSON) view() []historyRow {
 	for _, f := range h.Findings {
 		rows = append(rows, historyRow{Value: findingLine(f.Level, f.Text), Level: f.Level})
 	}
+	if h.log != nil {
+		rows = append(rows, signalRows("Public log", logTexts(h.log, h.selector, h.key, h.now))...)
+	}
 	return rows
 }
-
-// domainHistoryNote ends the check-domain output after the key history rows.
-const domainHistoryNote = "Key history is informational: it never changes the verdict above."
 
 // --- keygen --root ------------------------------------------------------------------------------
 
@@ -855,9 +852,11 @@ type historyVerifyJSON struct {
 	Keys     []historyKeyJSON   `json:"keys"`
 	Findings []findingJSON      `json:"findings"`
 	DNS      map[string]*string `json:"dns"`
+	Log      *logCheckJSON      `json:"log"`
 }
 
-// historyVerify checks a key history file, or the served one, and optionally compares it with DNS.
+// historyVerify checks a key history file, or the served one, and optionally compares it with DNS and
+// checks its public log.
 func (c *cli) historyVerify(args []string) (int, error) {
 	fs := c.flags("history-verify")
 	var domain, pinned strOpt
@@ -868,6 +867,7 @@ func (c *cli) historyVerify(args []string) (int, error) {
 	fs.Var(&selectors, "selector", "")
 	fs.Var(&resolver, "resolver", "")
 	fs.Var(&pinned, "pinned", "")
+	withLog := fs.Bool("log", false, "")
 	asJSON := fs.Bool("json", false, "")
 	pos, err := c.parse(fs, args, []string{"FILE?"}, "domain")
 	if err != nil {
@@ -939,6 +939,20 @@ func (c *cli) historyVerify(args []string) (int, error) {
 		}
 		findings = append(findings, sdpp.CompareHistoryDNS(report, dns)...)
 	}
+	var log *logCheck
+	if *withLog && report.Valid() {
+		fetch := signalFetch{}.historyFile(domain.v)
+		if len(pos) > 0 && pos[0] != "" {
+			folder := filepath.Dir(pos[0])
+			fetch = func(name string) ([]byte, error) { return localLogFile(folder, name) }
+		}
+		indexes := make([]int, len(report.Entries))
+		for i := range indexes {
+			indexes[i] = i
+		}
+		log = historyLog(report, indexes, fetch)
+		findings = append(findings, logFindings(log)...)
+	}
 	var warnings []sdpp.HistoryFinding
 	for _, f := range findings {
 		if f.Level == sdpp.HistoryLevelWarning {
@@ -951,7 +965,7 @@ func (c *cli) historyVerify(args []string) (int, error) {
 	}
 	if *asJSON {
 		doc := historyVerifyJSON{Domain: domain.v, Source: source, Valid: report.Valid(), Entries: []historyEntryJSON{},
-			Keys: []historyKeyJSON{}, Findings: findingsJSON(findings), DNS: dns}
+			Keys: []historyKeyJSON{}, Findings: findingsJSON(findings), DNS: dns, Log: newLogCheckJSON(log, report)}
 		for i, e := range report.Entries {
 			doc.Entries = append(doc.Entries, historyEntryJSON{Index: i, Event: e.Event, Selector: e.Selector,
 				Algorithm: e.Algorithm, Time: e.Time, NotAfter: e.NotAfter, Root: e.Root, Endorser: strPtr(e.Endorser),
@@ -1003,6 +1017,12 @@ func (c *cli) historyVerify(args []string) (int, error) {
 		}
 	case *withDNS:
 		rows = append(rows, [2]string{"DNS", "not compared: the key history is invalid"})
+	}
+	switch {
+	case log != nil:
+		rows = append(rows, logStatusRows(log, signalClock().Unix())...)
+	case *withLog:
+		rows = append(rows, [2]string{"Public log", "not checked: the key history is invalid"})
 	}
 	for _, f := range warnings {
 		rows = append(rows, [2]string{"Warning", findingText(f)})

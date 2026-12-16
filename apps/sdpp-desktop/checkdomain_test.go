@@ -225,7 +225,7 @@ func TestCheckDomain(t *testing.T) {
 				}
 				return sdpp.Answer{TXT: txt, State: c.state}, nil
 			}
-			r, err := checkDomain("example.org", "key1", "", lookup, g.get, nil)
+			r, err := checkDomain("example.org", "key1", "", lookup, g.get, signalFetch{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -266,8 +266,9 @@ func TestCheckDomain(t *testing.T) {
 		"Public key", pubURL,
 		"", "Present; its SHA-512 equals ph (ML-DSA-87 public key).",
 		"To revoke", "replace the DNS key record with: "+revocation,
-		"Key history", "unavailable (network disabled in tests)") +
-		"\nKey history is informational: it never changes the verdict above.\n"
+		"Key history", "unavailable (network disabled in tests)",
+		"Domain age", "unavailable (network disabled in tests)") +
+		"\nKey history and domain age are informational: they never change the verdict above.\n"
 	if code != 0 || out != want || errs != "" {
 		t.Errorf("check-domain: exit %d, %q\n%s\nwant\n%s", code, errs, out, want)
 	}
@@ -275,7 +276,7 @@ func TestCheckDomain(t *testing.T) {
 	var raw json.RawMessage
 	code, _ = runJSON(t, &raw, "check-domain", "example.org", "key1", "--resolver", "quad9", "--json")
 	checkKeys(t, "check-domain --json", raw, "domain", "selector", "resolver", "verdict", "ready", "revoked", "summary", "dns", "https",
-		"pub", "revocation_record", "history")
+		"pub", "revocation_record", "history", "registration")
 	var top map[string]json.RawMessage
 	json.Unmarshal(raw, &top)
 	checkKeys(t, "check-domain dns", top["dns"], "name", "state", "txt", "record", "algorithm", "revoked", "level", "summary")
@@ -360,7 +361,7 @@ func TestPublicIPAndOptionalPubWarning(t *testing.T) {
 	lookup := func(domain, selector, resolver string) (sdpp.Answer, error) {
 		return sdpp.Answer{TXT: []string{line}, State: "secure"}, nil
 	}
-	r, err := checkDomain("example.org", "key1", "", lookup, g.get, nil)
+	r, err := checkDomain("example.org", "key1", "", lookup, g.get, signalFetch{})
 	if err != nil {
 		t.Fatal(err)
 	}

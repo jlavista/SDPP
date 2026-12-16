@@ -692,7 +692,7 @@ func TestCheckDomainAPI(t *testing.T) {
 	}
 	out, raw := check(200)
 	checkKeys(t, "check-domain", raw, "domain", "selector", "resolver", "verdict", "ready", "revoked", "summary", "dns", "https", "pub",
-		"revocation_record", "history", "kind", "historyRows", "historyNote")
+		"revocation_record", "history", "registration", "kind", "historyRows", "historyNote")
 	if out.Kind != "other" || out.Verdict != "Not ready: No SDPP key record at key1._sdpp.example.org." || out.Resolver != "google" {
 		t.Errorf("no key: %s", raw)
 	}
@@ -831,6 +831,13 @@ func TestSignHistoryAPI(t *testing.T) {
 	}
 }
 
+// The public log row of a valid key history and the domain age row when the log files and RDAP cannot be fetched
+// (the TestMain stubs).
+const (
+	offlineLogRow = `{"label": "Public log", "value": "not checked: submitter.pub is unavailable: network disabled in tests"}`
+	offlineAgeRow = `{"label": "Domain age", "value": "unavailable (network disabled in tests)"}`
+)
+
 func TestVerifyHistoryAPI(t *testing.T) {
 	s, z := testServer(t)
 	k := newKey(t, sdpp.AlgorithmMLDSA87)
@@ -898,13 +905,13 @@ func TestVerifyHistoryAPI(t *testing.T) {
 	}
 	sameJSON(t, "history rows", doc.Records[0].History, `[{"label": "Key history", "value": "key1 added 2026-11-21, endorsed by root; `+
 		`revoked 2026-11-21; 4 entries"}, {"label": "", "value": "The record claims to have been signed when the history had 3 entries", `+
-		`"level": "note"}]`)
+		`"level": "note"}, `+offlineLogRow+`]`)
 
 	after, afterSidecar := signed("after.txt", revoked)
 	doc, _ = verify(map[string]any{"file": after.ID, "sidecar": afterSidecar.ID, "history": true})
 	sameJSON(t, "revoked before signing", doc.Records[0].History, `[{"label": "Key history", "value": "key1 added 2026-11-21, endorsed by `+
 		`root; revoked 2026-11-21; 4 entries"}, {"label": "", "value": "The record claims to have been signed when the history had 4 entries", `+
-		`"level": "note"}, {"label": "", "value": "WARNING: key1 was revoked at or before entry #3", "level": "warning"}]`)
+		`"level": "note"}, {"label": "", "value": "WARNING: key1 was revoked at or before entry #3", "level": "warning"}, `+offlineLogRow+`]`)
 	if doc.Records[0].Status != sdpp.StatusVerifiedDNSSEC {
 		t.Errorf("the key history changed the result: %+v", doc)
 	}
@@ -949,19 +956,21 @@ func TestCheckDomainHistoryAPI(t *testing.T) {
 		if err := json.Unmarshal(raw, &doc); err != nil {
 			t.Fatal(err)
 		}
-		if doc.HistoryNote != "Key history is informational: it never changes the verdict above." {
+		if doc.HistoryNote != "Key history and domain age are informational: they never change the verdict above." {
 			t.Errorf("note: %s", raw)
 		}
 		return doc
 	}
 
-	// The default fetch is offline in tests.
+	// The default fetches are offline in tests.
 	base := check()
-	sameJSON(t, "offline", base.HistoryRows, `[{"label": "Key history", "value": "unavailable (network disabled in tests)"}]`)
+	sameJSON(t, "offline", base.HistoryRows, `[{"label": "Key history", "value": "unavailable (network disabled in tests)"}, `+
+		offlineAgeRow+`]`)
 
 	s.fetchHistory = func(string) ([]byte, error) { return []byte(historyText(h.lines)), nil }
 	doc := check()
-	sameJSON(t, "valid", doc.HistoryRows, `[{"label": "Key history", "value": "key1 added 2026-11-21, endorsed by root; 3 entries"}]`)
+	sameJSON(t, "valid", doc.HistoryRows, `[{"label": "Key history", "value": "key1 added 2026-11-21, endorsed by root; 3 entries"}, `+
+		offlineLogRow+`, `+offlineAgeRow+`]`)
 	var history struct{ Status, Summary string }
 	if err := json.Unmarshal(doc.History, &history); err != nil || history.Status != "valid" ||
 		history.Summary != "Key history: key1 added 2026-11-21, endorsed by root; 3 entries" {
@@ -974,8 +983,104 @@ func TestCheckDomainHistoryAPI(t *testing.T) {
 	z.publish(t, histDomain, "key1", keyLine(t, key2))
 	doc = check()
 	sameJSON(t, "changed key", doc.HistoryRows, `[{"label": "Key history", "value": "key1 added 2026-11-21, endorsed by root; 3 entries"}, `+
-		`{"label": "", "value": "WARNING: DNS publishes a different key for key1 than the history", "level": "warning"}]`)
+		`{"label": "", "value": "WARNING: DNS publishes a different key for key1 than the history", "level": "warning"}, `+
+		offlineLogRow+`, `+offlineAgeRow+`]`)
 	if doc.Verdict != base.Verdict || doc.Kind != base.Kind {
 		t.Errorf("the key history changed the verdict: %+v", doc)
+	}
+}
+
+// The public log and the domain age in the app: /api/verify on request, /api/check-domain always, through the
+// server's hooks.
+func TestSignalsAPI(t *testing.T) {
+	s, z := testServer(t)
+	k := newKey(t, sdpp.AlgorithmMLDSA87)
+	z.publish(t, histDomain, "key1", keyLine(t, k))
+	h := newKeyHistory(t, k, newKey(t, sdpp.AlgorithmMLDSA65))
+	content := []byte("notes\n")
+	sidecar, err := sdpp.SignDetached(content, histDomain, "key1", k, &sdpp.SignOptions{HistoryPointer: must(t)(sdpp.HistoryPointer(h.lines))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := map[string]any{"file": s.upload(t, "notes.txt", content).ID, "sidecar": s.upload(t, "notes.txt.sdpp", sidecar).ID}
+	useTestPolicies(t)
+	freezeSignalClock(t, histTime+3*day)
+	var histories, fetched []string
+	s.fetchHistory = func(domain string) ([]byte, error) {
+		histories = append(histories, domain)
+		return []byte(historyText(h.lines)), nil
+	}
+	files := loggedHistory(t, h.lines, nil, "sdpp-test")
+	s.fetchHistoryFile = func(domain, name string) ([]byte, error) {
+		fetched = append(fetched, domain+" "+name)
+		if data, ok := files[name]; ok {
+			return data, nil
+		}
+		return nil, errors.New("Unexpected response (HTTP 404)")
+	}
+	var calls *[]rdapCall
+	s.fetchURL, calls = rdapServer(t, "2026-11-22T00:00:00Z", nil)
+	reset := func() { histories, fetched, *calls = nil, nil, nil }
+
+	type verifyDoc struct {
+		Records []struct {
+			Status  string          `json:"status"`
+			History json.RawMessage `json:"history"`
+		} `json:"records"`
+		HistoryNote string `json:"historyNote"`
+	}
+	verify := func(history, registration bool) verifyDoc {
+		t.Helper()
+		reset()
+		body["history"], body["registration"] = history, registration
+		var doc verifyDoc
+		if code := s.postJSON(t, "/api/verify", body, &doc); code != 200 || len(doc.Records) != 1 ||
+			doc.Records[0].Status != sdpp.StatusVerifiedDNSSEC {
+			t.Fatalf("verify: %d %+v", code, doc)
+		}
+		return doc
+	}
+	keyRow := `{"label": "Key history", "value": "key1 added 2026-11-21, endorsed by root; 3 entries"}`
+	logRows := `{"label": "Public log", "value": "key history on public record since 2026-11-21 18:01:30 UTC, 2 days ago (Sigsum policy ` +
+		`sdpp-test)"}, {"label": "", "value": "key1 on public record since 2026-11-21 18:03:00 UTC, 2 days ago (entry #1)"}`
+	ageRows := `{"label": "Domain age", "value": "example.org registered 2026-11-22, 2 days ago (RDAP: rdap.example)"}, ` +
+		`{"label": "", "value": ` + js("WARNING: "+recentFinding) + `, "level": "warning"}`
+	earlierRow := `{"label": "", "value": ` + js("WARNING: "+earlierFinding) + `, "level": "warning"}`
+
+	doc := verify(true, true)
+	if doc.HistoryNote != "Key history and domain age are informational: they never change the results above." {
+		t.Errorf("note %q", doc.HistoryNote)
+	}
+	sameJSON(t, "key history and registration", doc.Records[0].History, `[`+keyRow+`, {"label": "", "value": "The record claims `+
+		`to have been signed when the history had 3 entries", "level": "note"}, `+logRows+`, `+ageRows+`, `+earlierRow+`]`)
+	if !slices.Equal(fetched, []string{"example.org submitter.pub", "example.org 0.proof", "example.org 1.proof"}) || len(*calls) != 2 {
+		t.Errorf("fetched %v, RDAP requests %v", fetched, *calls)
+	}
+	doc = verify(false, true)
+	if doc.HistoryNote != "Domain age is informational: it never changes the results above." || histories != nil || fetched != nil ||
+		len(*calls) != 2 {
+		t.Errorf("registration only: note %q, fetched %v %v", doc.HistoryNote, histories, fetched)
+	}
+	sameJSON(t, "registration only", doc.Records[0].History, `[`+ageRows+`]`)
+
+	s.lookupKey, s.get = z.lookupKey, publisher{}.get
+	reset()
+	var check struct {
+		Verdict      string                        `json:"verdict"`
+		History      struct{ Log json.RawMessage } `json:"history"`
+		Registration json.RawMessage               `json:"registration"`
+		HistoryRows  json.RawMessage               `json:"historyRows"`
+		HistoryNote  string                        `json:"historyNote"`
+	}
+	if code := s.postJSON(t, "/api/check-domain", map[string]any{"domain": histDomain, "selector": "key1"}, &check); code != 200 ||
+		check.Verdict != "Ready (DNSSEC)" || check.HistoryNote != "Key history and domain age are informational: they never change the verdict above." {
+		t.Fatalf("check-domain: %d %+v", code, check)
+	}
+	sameJSON(t, "check-domain rows", check.HistoryRows, `[`+keyRow+`, `+logRows+`, `+ageRows+`, `+earlierRow+`]`)
+	sameJSON(t, "check-domain log", check.History.Log, checkedLog("root", "key1"))
+	sameJSON(t, "check-domain registration", check.Registration, foundRegistration(utc(2026, 11, 22, 0, 0, 0), recentFinding,
+		earlierFinding))
+	if !slices.Equal(fetched, []string{"example.org submitter.pub", "example.org 0.proof", "example.org 1.proof"}) || len(*calls) != 2 {
+		t.Errorf("check-domain fetched %v, RDAP requests %v", fetched, *calls)
 	}
 }

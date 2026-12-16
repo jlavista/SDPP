@@ -157,13 +157,20 @@ function markInvalid(form, field) {
   }
 }
 
-// The key history rows of the command line (verify --history, check-domain): a summary, then one line
-// per finding. They are informational and never change a result.
+// The informational rows of the command line (verify --history/--registration, check-domain): groups
+// (Key history, Public log, Domain age), each a labelled summary row, then one unlabelled row per finding.
+// They never change a result.
 function historyFacts(rows) {
   if (!rows?.length) return null;
-  const [summary, ...findings] = rows;
-  return facts(fact(summary.label, summary.value,
-    findings.map(f => h('small', { class: f.level === 'warning' ? 'warn' : null, text: f.value }))));
+  const groups = [];
+  for (const row of rows) {
+    if (row.label || !groups.length) groups.push([row]);
+    else groups.at(-1).push(row);
+  }
+  const warn = row => row.level === 'warning' ? 'warn' : null;
+  return facts(...groups.map(([summary, ...findings]) => fact(summary.label,
+    h('span', { class: warn(summary), text: summary.value }),
+    findings.map(f => h('small', { class: warn(f), text: f.value })))));
 }
 
 function savedList(files) {
@@ -386,6 +393,7 @@ function wireVerify() {
         resolver: $('verify-resolver').value,
         tsaRoots: $('verify-tsa').checked ? 'public' : 'none',
         history: $('verify-history').checked,
+        registration: $('verify-registration').checked,
       });
       result.replaceChildren(...renderVerify(r));
     } catch (err) {

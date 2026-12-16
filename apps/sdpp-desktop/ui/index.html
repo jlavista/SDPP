@@ -73,7 +73,9 @@
             </div>
             <label class="check-row"><input type="checkbox" id="verify-tsa" checked><span>Check trusted timestamps against the built-in public timestamp authorities</span></label>
             <label class="check-row"><input type="checkbox" id="verify-history" aria-describedby="verify-history-hint"><span>Also check the publisher's key history</span></label>
-            <p class="hint indent" id="verify-history-hint">This contacts the publisher's website to fetch its key history (<code>entries.txt</code>). The key history is informational: it never changes the result.</p>
+            <p class="hint indent" id="verify-history-hint">This contacts the publisher's website to fetch its key history (<code>entries.txt</code>) and the Sigsum proofs beside it, which show since when the history has been on public record. The key history is informational: it never changes the result.</p>
+            <label class="check-row"><input type="checkbox" id="verify-registration" aria-describedby="verify-registration-hint"><span>Also check when the domain was registered</span></label>
+            <p class="hint indent" id="verify-registration-hint">A lookalike of a well-known domain is usually registered shortly before it is used. This looks up the registration date of the signing domain in its registry's public RDAP service, found through IANA (<code>data.iana.org</code>); the registry learns which domain you checked. The domain age is informational: it never changes the result.</p>
           </div>
         </details>
         <button class="primary cta" type="submit" id="verify-btn">Verify</button>
@@ -390,7 +392,7 @@
 
   <footer class="foot wrap">
     <p><span>SDPP Desktop <span id="app-version">{{VERSION}}</span></span> · <a href="https://sdpp.net" target="_blank" rel="noopener noreferrer">sdpp.net</a></p>
-    <p>Everything runs on this computer; your files never leave it. Only lookups (DNS, and the publisher's key files and key history) and timestamp requests, which carry a hash of the signature, go out.</p>
+    <p>Everything runs on this computer; your files never leave it. Only lookups (DNS; the publisher's key files, key history and its Sigsum proofs; and the domain's registration date through IANA and the domain's registry) and timestamp requests, which carry a hash of the signature, go out.</p>
   </footer>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script type="module" src="/assets/app.js?t={{TOKEN}}"></script>

@@ -1,4 +1,4 @@
-// The public log and the domain age (the draft's "Transparency logging" and "Lookalike domains"): web/sigsum.ts and
+// The public log and the domain age (the draft's "Transparency logging" and "Lookalike Domains"): web/sigsum.ts and
 // web/rdap.ts against the vectors and cases of python/tests/test_sigsum.py and test_rdap.py, their presentation
 // (web/history-ui.ts), and the rows they add to the file verifier, check-domain.html and key-history.html. Every HTTPS
 // request is mocked; nothing reaches a real log, registry or domain.

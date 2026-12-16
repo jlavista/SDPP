@@ -36,10 +36,21 @@ const REPO_ROOT = resolve(HERE, '..', '..', '..');
 const AUTHENTIC_DATA = 1 << 5;
 const FIXED_TIME = 1775000000;
 
+// Vite's `?raw` imports (web/domain-age.ts reads the Public Suffix List that way), loaded as text.
+const rawImports = {
+  name: 'raw-imports',
+  resolveId(source, importer) {
+    return source.endsWith('?raw') && importer ? resolve(dirname(importer), source) : null;
+  },
+  async load(id) {
+    return id.endsWith('?raw') ? `export default ${JSON.stringify(await fs.readFile(id.slice(0, -4), 'utf8'))};` : null;
+  },
+};
+
 async function importWebModule(relPath) {
-  const bundle = await rolldown({ input: resolve(REPO_ROOT, relPath) });
+  const bundle = await rolldown({ input: resolve(REPO_ROOT, relPath), plugins: [rawImports] });
   try {
-    const { output } = await bundle.generate({ format: 'esm' });
+    const { output } = await bundle.generate({ format: 'esm', codeSplitting: false });
     const code = output[0].code;
     return await import(`data:text/javascript;base64,${Buffer.from(code, 'utf8').toString('base64')}`);
   } finally {

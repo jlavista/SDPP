@@ -427,6 +427,7 @@ test.describe('Reading guides without JavaScript', () => {
       ['DNS and HTTPS assurance cases (JSON)', 'sdpp-dns-assurance-cases-00.json'],
       ['RFC 3161 timestamp example (JSON)', 'sdpp-timestamp-example-00.json'],
       ['Embedded signature test vectors (JSON)', 'sdpp-embedded-vectors-00.json'],
+      ['Sigsum proof test vectors (JSON)', 'sdpp-sigsum-vectors-00.json'],
     ]) await checkDownload(name, `fixtures/${file}`);
     await checkDownload('web/core.ts', 'web/core.ts');
     await expect(page.locator('main')).not.toContainText(/ed25519/i);

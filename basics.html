@@ -67,7 +67,7 @@
         </section>
         <section>
           <h2 id="reading-a-result" tabindex="-1">What does a result tell me?</h2>
-          <p>Read the signing domain first. If you expect <code>acme.example.org</code>, a valid signature for a lookalike domain is not a signature from the company. Next, look at how the verifier obtained the key:</p>
+          <p>Read the signing domain first. If you expect <code>acme.example.org</code>, a valid signature for a lookalike domain is not a signature from the company. If you ask it to, the verifier also shows when the signing domain was registered and since when its keys have been on public record; lookalikes are usually registered shortly before they are used (see <a href="./faq.html#lookalike">lookalike domains</a>). Next, look at how the verifier obtained the key:</p>
           <dl>
             <dt>Verified (DNSSEC)</dt><dd>The signature matches, and the trusted resolver authenticated the domain's public-key record using DNS Security Extensions (DNSSEC).</dd>
             <dt>Verified (DNS + HTTPS)</dt><dd>The delegation is unsigned. The key in the signed record matches the TXT record, and the exact signing domain serves the identical record line over certificate-validated HTTPS. This is a separate connection from DNS over HTTPS. The publisher can see the key request; the press release and its hash never leave your browser.</dd>

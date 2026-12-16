@@ -61,13 +61,16 @@ type server struct {
 	keysDir string
 
 	// Test hooks; nil uses the network: the TXT lookup and HTTPS key fetch of verify, the key
-	// lookup and publisher file fetch of check-domain, and the key history fetch of check-domain
-	// and verify. Timestamp requests use the hooks in tsa.go.
-	lookupTXT     func(name string) (sdpp.Answer, error)
-	fetchHTTPSKey func(domain, selector string) ([]byte, error)
-	lookupKey     func(domain, selector, resolver string) (sdpp.Answer, error)
-	get           func(host, path string, limit int) (*getResponse, error)
-	fetchHistory  func(domain string) ([]byte, error)
+	// lookup and publisher file fetch of check-domain, and the key history fetch, the fetch of its
+	// log files and the RDAP fetch of check-domain and verify. Timestamp requests use the hooks in
+	// tsa.go.
+	lookupTXT        func(name string) (sdpp.Answer, error)
+	fetchHTTPSKey    func(domain, selector string) ([]byte, error)
+	lookupKey        func(domain, selector, resolver string) (sdpp.Answer, error)
+	get              func(host, path string, limit int) (*getResponse, error)
+	fetchHistory     func(domain string) ([]byte, error)
+	fetchHistoryFile func(domain, name string) ([]byte, error)
+	fetchURL         func(url string, limit int, accept string) ([]byte, error)
 
 	mu       sync.Mutex
 	entries  map[string]*entry
@@ -1070,8 +1073,8 @@ type verifyRecord struct {
 	OfflineValid     bool        `json:"offlineValid"`
 	OfflineReason    string      `json:"offlineReason"`
 	Record           string      `json:"record"`
-	// History holds the key history rows of verify --history, when the key history check was asked for
-	// and the record could be read.
+	// History holds the informational rows of the record (the key history, its public log and the
+	// domain age), when they were asked for and the record could be read.
 	History []historyRow `json:"history,omitempty"`
 }
 
@@ -1089,7 +1092,7 @@ type verifyResponse struct {
 	KeyLookups   int            `json:"keyLookups"`
 	HTTPSLookups int            `json:"httpsLookups"`
 	Resolver     string         `json:"resolver"`
-	// HistoryNote ends the results when key histories were looked up.
+	// HistoryNote ends the results when key histories or domain registrations were looked up.
 	HistoryNote string `json:"historyNote,omitempty"`
 }
 
@@ -1153,6 +1156,9 @@ func (s *server) handleVerify(w http.ResponseWriter, r *http.Request) {
 		// History asks for the signing domains' key histories (off by default): it contacts the
 		// publishers' websites and never changes the results.
 		History bool `json:"history"`
+		// Registration asks when the signing domains were registered (off by default): it contacts
+		// IANA and the registries' RDAP servers and never changes the results.
+		Registration bool `json:"registration"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		fail(w, "", err)
@@ -1226,17 +1232,20 @@ func (s *server) handleVerify(w http.ResponseWriter, r *http.Request) {
 		}
 		out.Records = append(out.Records, vr)
 	}
-	if req.History {
+	if req.History || req.Registration {
 		records := signedRecords(data, sidecar, fe.name, len(report.Records))
-		histories := fetchHistories(records, s.fetchHistory)
+		signals := lookupSignals(records, req.History, req.Registration, s.signalFetch())
 		for i := range out.Records {
-			out.Records[i].History = histories.view(records[i])
+			out.Records[i].History = signals.view(i)
 		}
-		if len(histories.domains) > 0 {
-			out.HistoryNote = historyNote
-		}
+		out.HistoryNote = signals.note()
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// signalFetch is the fetches of the informational lookups, with the server's test hooks.
+func (s *server) signalFetch() signalFetch {
+	return signalFetch{history: s.fetchHistory, file: s.fetchHistoryFile, url: s.fetchURL}
 }
 
 // --- keys ---
@@ -1473,7 +1482,8 @@ func (s *server) handleExportWebFiles(w http.ResponseWriter, r *http.Request) {
 }
 
 // checkResponse is the check-domain report (the keys of "sdpp check-domain --json") plus the card
-// kind and the key history rows and note of the command line, for the app.
+// kind and the informational rows (key history, public log, domain age) and note of the command
+// line, for the app.
 type checkResponse struct {
 	*checkDomainResult
 	Kind        string       `json:"kind"`
@@ -1500,7 +1510,7 @@ func (s *server) handleCheckDomain(w http.ResponseWriter, r *http.Request) {
 	if !slices.Contains(sdpp.ResolverNames, resolver) {
 		resolver = sdpp.ResolverNames[0]
 	}
-	res, err := checkDomain(domain, selector, resolver, s.lookupKey, s.get, s.fetchHistory)
+	res, err := checkDomain(domain, selector, resolver, s.lookupKey, s.get, s.signalFetch())
 	if err != nil {
 		fail(w, "domain", err)
 		return
@@ -1512,8 +1522,8 @@ func (s *server) handleCheckDomain(w http.ResponseWriter, r *http.Request) {
 	case res.Revoked:
 		kind = "invalid"
 	}
-	writeJSON(w, http.StatusOK, checkResponse{checkDomainResult: res, Kind: kind, HistoryRows: res.History.view(),
-		HistoryNote: domainHistoryNote})
+	writeJSON(w, http.StatusOK, checkResponse{checkDomainResult: res, Kind: kind, HistoryRows: res.signals(),
+		HistoryNote: res.note()})
 }
 
 // --- run ---

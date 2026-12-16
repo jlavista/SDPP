@@ -4,7 +4,8 @@
 //
 // It expects -bin to hold <goos>-<goarch>/sdpp[.exe] for every target, checks that each binary
 // has the right executable format (PE, Mach-O or ELF) and architecture, writes one .zip (Windows)
-// or .tar.gz (macOS, Linux) per target with the binary, README.txt and LICENSE, and a SHA256SUMS file.
+// or .tar.gz (macOS, Linux) per target with the binary, README.txt, LICENSE and NOTICES.txt (the notices of the
+// data files built into the binary), and a SHA256SUMS file.
 // -flavor cli packages the command-line-only build (go build -tags cli) as sdpp-cli-* archives.
 // For macOS desktop targets, a signed `SDPP Desktop.app` bundle in <goos>-<goarch>/ (built on a Mac by
 // build.sh) is packaged instead of the bare binary.
@@ -27,6 +28,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -134,6 +136,7 @@ func main() {
 	bin := flag.String("bin", "build", "folder with <goos>-<goarch>/sdpp[.exe]")
 	out := flag.String("out", "dist", "output folder")
 	license := flag.String("license", "LICENSE", "license file to include")
+	dataDir := flag.String("data", ".", "folder with the data files built into sdpp (public_suffix_list.dat, sigsum_policies)")
 	flavor := flag.String("flavor", "desktop", "desktop (app + CLI) or cli (command-line-only build)")
 	flag.Parse()
 	if *version == "" {
@@ -148,6 +151,10 @@ func main() {
 		fail(fmt.Errorf("-flavor must be desktop or cli"))
 	}
 	lic, err := os.ReadFile(*license)
+	if err != nil {
+		fail(err)
+	}
+	notices, err := bundledNotices(*dataDir)
 	if err != nil {
 		fail(err)
 	}
@@ -189,11 +196,14 @@ func main() {
 		}
 		readme := strings.NewReplacer("{{VERSION}}", *version, "{{PLATFORM}}", t.platform,
 			"{{FIRST_RUN}}", note, "{{BINARY}}", exe, "{{CONTENTS}}", contents).Replace(strings.ReplaceAll(template, "\r\n", "\n"))
+		notice := notices
 		if t.goos == "windows" {
 			readme = strings.ReplaceAll(readme, "\n", "\r\n")
+			notice = strings.ReplaceAll(notice, "\n", "\r\n")
 		}
 		base := fmt.Sprintf("%s-%s-%s", prefix, *version, t.platform)
-		files = append(files, file{"README.txt", []byte(readme), 0o644}, file{"LICENSE", lic, 0o644})
+		files = append(files, file{"README.txt", []byte(readme), 0o644}, file{"LICENSE", lic, 0o644},
+			file{"NOTICES.txt", []byte(notice), 0o644})
 		var archive []byte
 		name := base + ".tar.gz"
 		if t.goos == "windows" {
@@ -220,6 +230,45 @@ func main() {
 }
 
 const appBundle = "SDPP Desktop.app"
+
+// bundledNotices is NOTICES.txt: the notices of the unmodified data files that rdap.go and sigsum.go build into sdpp,
+// taken from the files themselves (the same notices as the web tools' dependency notices).
+func bundledNotices(dir string) (string, error) {
+	psl, err := os.ReadFile(filepath.Join(dir, "public_suffix_list.dat"))
+	if err != nil {
+		return "", err
+	}
+	m := regexp.MustCompile(`(?m)^// VERSION: (\S+)\r?$`).FindSubmatch(psl)
+	if m == nil {
+		return "", fmt.Errorf("public_suffix_list.dat has no VERSION line")
+	}
+	license, err := os.ReadFile(filepath.Join(dir, "sigsum_policies", "LICENSE"))
+	if err != nil {
+		return "", err
+	}
+	return strings.Join([]string{
+		"Bundled data",
+		"============",
+		"",
+		"sdpp has these data files built in, unmodified:",
+		"",
+		"Public Suffix List " + string(m[1]) + " (MPL-2.0)",
+		"",
+		"The Public Suffix List (https://publicsuffix.org/list/public_suffix_list.dat), used to find the",
+		"registrable domain whose registration date is looked up. This Source Code Form is subject to the",
+		"terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this",
+		"file, You can obtain one at https://mozilla.org/MPL/2.0/. Its source is",
+		"apps/sdpp-desktop/public_suffix_list.dat in the SDPP source repository (https://github.com/jlavista/SDPP).",
+		"",
+		"Sigsum trust policies - sigsum-go (BSD-2-Clause)",
+		"",
+		"The built-in Sigsum trust policies of sigsum-go (https://git.glasklar.is/sigsum/core/sigsum-go),",
+		"used to check the Sigsum proofs of key history entries.",
+		"",
+		strings.TrimSpace(strings.ReplaceAll(string(license), "\r\n", "\n")),
+		"",
+	}, "\n"), nil
+}
 
 // readBundle reads every file of a macOS .app bundle, keeping Contents/MacOS executables at 0755.
 func readBundle(appDir string) ([]file, error) {

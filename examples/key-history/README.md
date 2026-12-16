@@ -89,3 +89,10 @@ A real publisher serves `entries.txt`, every `<n>.proof` and `submitter.pub` at
 `https://<domain>/.well-known/sdpp/history/`. `entries.txt` must be served as `text/plain`, and
 `Access-Control-Allow-Origin: *` lets browser checkers read it. Keep its LF line endings: a Git repository that holds
 the history needs `.well-known/sdpp/history/** -text` in its `.gitattributes`.
+
+With the proofs in place, `sdpp history-verify history/entries.txt --domain example.org --log` checks each one on
+your computer, against the Sigsum trust policy that `submitter.pub` names (by default `sigsum-generic-2025-1`), and
+shows since when each entry has been on public record: the time at which the log's witnesses cosigned it. Verifiers
+that check the history show the same for its first entry and for the key that signed a file: a record that a lookalike
+domain registered last week cannot have. For this folder, which has no proofs, `--log` reports that `submitter.pub` is
+unavailable.

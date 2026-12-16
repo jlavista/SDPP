@@ -265,6 +265,11 @@ result = sdpp.sign_file(content, "example.org", "key2", key, filename="report.tx
             <dt><a href="./downloads/sdpp-keyhistory-vectors-00.json" download>Key history test vectors (JSON)</a></dt>
             <dd>The <a href="#key-history">key history</a>: six test keys, valid histories with every accepted entry, key and finding, 50 histories that each break one rule, the framing of <code>entries.txt</code>, the exact summary lines, DNS comparisons, <code>kh</code> pointers (with the verification status, which they never change), divergence from a saved copy, forks, the entry builders, URLs, signing inputs and log messages. It also covers the evidence fields after <code>b=</code> and the key record's retirement cutoff, <code>na=</code>. Entry signatures are hedged, so built entries compare only up to the signature.</dd>
           </dl>
+          <p>One more file is for tools that show since when a key history has been on public record. It is not part of the library API: the Python package, the browser tools and the <code>sdpp</code> program run it.</p>
+          <dl>
+            <dt><a href="./downloads/sdpp-sigsum-vectors-00.json" download>Sigsum proof test vectors (JSON)</a></dt>
+            <dd>Sigsum proofs of the entries of the <a href="./examples/key-history/entries.txt">example key history</a> in test logs that do not exist: 60 proofs to accept or reject, with the expected "on public record" time (the earliest cosignature time at which the policy's quorum is met), 29 <code>submitter.pub</code> files and 29 trust policies, plus the four built-in Sigsum policies. The proofs were also checked with Sigsum's own <code>sigsum-verify</code>. The Python reference implementation writes it.</dd>
+          </dl>
           <div class="vector-box" id="implementers" tabindex="-1">
             <h3>Run offline conformance checks</h3>
             <p class="description">Run this site's TypeScript verifier and signer against the first five files, here in your browser. DNS and HTTPS answers are simulated from the fixtures; nothing is sent over the network.</p>

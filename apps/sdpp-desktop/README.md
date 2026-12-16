@@ -19,12 +19,15 @@ Windows), that works two ways:
 Everything runs on your computer, and your files never leave it. The only network traffic is:
 
 - when verifying, DNS-over-HTTPS lookups of the publisher's key record, plus the publisher's
-  HTTPS key line when its zone is not DNSSEC-signed, and the publisher's key history only when
-  you ask for it (`verify --history`, or **Also check the publisher's key history** in the app);
-- when checking a domain, the same lookups plus the publisher's optional `.pub` file and key
-  history;
-- with `sdpp history-verify`, the domain's key history when no file is given, and with `--dns`
-  the key record of each selector;
+  HTTPS key line when its zone is not DNSSEC-signed. Two more lookups happen only when you ask
+  for them: the publisher's key history and the Sigsum proofs served beside it
+  (`verify --history`, or **Also check the publisher's key history** in the app), and the
+  signing domain's registration date, from its registry's RDAP service found through IANA
+  (`verify --registration`, or **Also check when the domain was registered** in the app);
+- when checking a domain, the same lookups plus the publisher's optional `.pub` file, its key
+  history with the Sigsum proofs, and the domain's registration date;
+- with `sdpp history-verify`, the domain's key history when no file is given (with `--log`, also
+  its Sigsum proofs), and with `--dns` the key record of each selector;
 - when signing (and with `sdpp timestamp`), a trusted timestamp request. It is on by default and
   sends only a hash of the signature; turn it off with `--no-timestamp`, or untick
   **Add a trusted timestamp** in the app.
@@ -56,20 +59,21 @@ hidden when you double-click `sdpp.exe`; when started from a terminal it stays t
 
 | Platform | File |
 |---|---|
-| Windows (Intel/AMD) | `sdpp-desktop-0.4.0-windows-amd64.zip` |
-| Windows (ARM) | `sdpp-desktop-0.4.0-windows-arm64.zip` |
-| macOS (Apple silicon) | `sdpp-desktop-0.4.0-macos-arm64.tar.gz` |
-| macOS (Intel) | `sdpp-desktop-0.4.0-macos-amd64.tar.gz` |
-| Linux (x86-64) | `sdpp-desktop-0.4.0-linux-amd64.tar.gz` |
-| Linux (ARM64) | `sdpp-desktop-0.4.0-linux-arm64.tar.gz` |
+| Windows (Intel/AMD) | `sdpp-desktop-0.5.0-windows-amd64.zip` |
+| Windows (ARM) | `sdpp-desktop-0.5.0-windows-arm64.zip` |
+| macOS (Apple silicon) | `sdpp-desktop-0.5.0-macos-arm64.tar.gz` |
+| macOS (Intel) | `sdpp-desktop-0.5.0-macos-amd64.tar.gz` |
+| Linux (x86-64) | `sdpp-desktop-0.5.0-linux-amd64.tar.gz` |
+| Linux (ARM64) | `sdpp-desktop-0.5.0-linux-arm64.tar.gz` |
 
-Each archive contains `README.txt`, `LICENSE` and the program: `sdpp` (`sdpp.exe` on Windows),
+Each archive contains `README.txt`, `LICENSE`, `NOTICES.txt` (see
+[Third-party data](#third-party-data)) and the program: `sdpp` (`sdpp.exe` on Windows),
 or, in the macOS archives, `SDPP Desktop.app` (the command-line tool is
 `SDPP Desktop.app/Contents/MacOS/sdpp`). Check your download against
-`sdpp-desktop-0.4.0-SHA256SUMS.txt`: use `Get-FileHash` on Windows or `shasum -a 256` on macOS
-and Linux. The smaller command-line-only tool comes as `sdpp-cli-0.4.0-<platform>.zip` (Windows)
-or `sdpp-cli-0.4.0-<platform>.tar.gz` (macOS and Linux), with the plain `sdpp` program on every
-platform, checked against `sdpp-cli-0.4.0-SHA256SUMS.txt`.
+`sdpp-desktop-0.5.0-SHA256SUMS.txt`: use `Get-FileHash` on Windows or `shasum -a 256` on macOS
+and Linux. The smaller command-line-only tool comes as `sdpp-cli-0.5.0-<platform>.zip` (Windows)
+or `sdpp-cli-0.5.0-<platform>.tar.gz` (macOS and Linux), with the plain `sdpp` program on every
+platform, checked against `sdpp-cli-0.5.0-SHA256SUMS.txt`.
 
 ## First run
 
@@ -109,8 +113,21 @@ To put the CLI on your PATH, copy the binary into a PATH folder, e.g. `/usr/loca
   signing domain's key history from its website, as `verify --history` does. Each card then
   shows a **Key history** row: when the key was added and which key endorsed it (or why the
   history is unavailable or invalid), then any finding about the signature's pointer into the
-  history, with warnings marked `WARNING:`. A note under the cards says that the key history is
-  informational: it never changes a result. When the option is off, nothing is fetched.
+  history, with warnings marked `WARNING:`. For a valid history, a **Public log** row follows:
+  the Sigsum proofs served beside the history are checked on your computer, and the row shows
+  since when the history, and the entry that added the signing key, have been on public record
+  (or that a proof is missing, with a warning when one does not verify).
+
+  **Also check when the domain was registered** (in **Options**, off by default) adds a
+  **Domain age** row, as `verify --registration` does: when the signing domain (its registrable
+  part, such as `example.co.uk` for `news.example.co.uk`) was registered, as its registry
+  reports over RDAP. Lookalike domains are usually new, so a domain registered less than 30 days
+  ago gets a warning, and so does one whose key history was on public record before it was
+  registered (the history may belong to an earlier holder of the domain). The registry learns
+  which domain you checked.
+
+  A note under the cards says that these rows are informational: they never change a result.
+  When an option is off, nothing is fetched for it.
 - **Sign.** Choose **One file** or **A whole folder**, then fill in:
   1. The file or folder.
   2. Your private key file. A passphrase field appears if the key is encrypted.
@@ -165,7 +182,10 @@ To put the CLI on your PATH, copy the binary into a PATH folder, e.g. `/usr/loca
   with one line each for the DNS record, the HTTPS line and the public key file. Like
   `check-domain`, it also fetches the domain's key history and adds a **Key history** row: when
   the key was added and which key endorsed it, whether the DNS record agrees with the history,
-  or why the history is unavailable. The key history never changes the verdict.
+  or why the history is unavailable. A **Public log** row shows since when the history and the
+  key have been on public record, from the Sigsum proofs served beside it, and a **Domain age**
+  row when the domain was registered (over RDAP), with a warning when that was less than 30
+  days ago. None of these rows changes the verdict.
 - **Quit** (or closing the window) stops the app. In a browser, it also stops by itself
   shortly after its tab is closed.
 
@@ -181,7 +201,7 @@ sdpp sign FILE --key KEY --domain DOMAIN --selector NAME [--embed] [--out FILE] 
 sdpp sign-folder FOLDER --key KEY --domain DOMAIN --selector NAME [--embed] [--history FILE]
           [--passphrase-env NAME] [--no-timestamp] [--tsa URL] [--tsa-ca PATH] [--json]
 sdpp verify FILE [--sidecar FILE.sdpp] [--resolver cloudflare|google|quad9] [--tsa-ca PATH] [--no-tsa]
-          [--algorithms mldsa87,mldsa65] [--history] [--json]
+          [--algorithms mldsa87,mldsa65] [--history] [--registration] [--json]
 sdpp inspect FILE [--sidecar FILE.sdpp] [--json]
 sdpp check-domain DOMAIN SELECTOR [--resolver cloudflare|google|quad9] [--json]
 sdpp strip FILE --out FILE
@@ -200,7 +220,7 @@ sdpp history-revoke --history FILE --domain DOMAIN --selector NAME
           [--endorser NAME --endorser-key KEY | --unendorsed] [--time UNIX]
           [--endorser-passphrase-env NAME] [--json]
 sdpp history-verify [FILE] --domain DOMAIN [--dns] [--selector NAME]... [--resolver cloudflare|google|quad9]
-          [--pinned FILE] [--json]
+          [--pinned FILE] [--log] [--json]
 sdpp history-log FILE --out DIR [--policy NAME] [--submitter-key KEY] [--json]
 sdpp version
 sdpp help [COMMAND]
@@ -269,8 +289,16 @@ sdpp help [COMMAND]
     verifies.
   - `--history` (off by default; it contacts the publisher) also fetches each signing domain's
     key history and shows, after each record, a `Key history` row and any finding about the
-    record's `kh=` pointer. It is informational: it never changes a result or the exit code.
-    `--json` adds `history` to each record and a last key, `histories`.
+    record's `kh=` pointer. For a valid history, it also checks the Sigsum proofs served beside
+    it (`submitter.pub`, `N.proof`) and adds a `Public log` row: since when the history's first
+    entry, and the entry that added the signing key, have been on public record. It is
+    informational: it never changes a result or the exit code. `--json` adds `history` to each
+    record and a last key, `histories`, with each domain's `log` check.
+  - `--registration` (off by default; it contacts `data.iana.org` and the domain's registry)
+    adds a `Domain age` row after each record: when the signing domain's registrable domain was
+    registered, as its registry reports over RDAP, with a warning when that was less than 30
+    days ago (lookalike domains are usually new) or after the key history was already on public
+    record. It is informational too. `--json` adds a last key, `registrations`.
 - **inspect** prints the format and every record (algorithm, domain, selector, claimed time,
   source, number of timestamps), and checks each signature offline against its enclosed key.
   It makes no network requests, so it does *not* show whether the domain authorized the key;
@@ -288,8 +316,11 @@ sdpp help [COMMAND]
   It prints the verdict, Ready (DNSSEC), Ready (DNS + HTTPS), Revoked, or Not ready with the
   reason, and, for a ready key, the record that would revoke it. It then fetches the domain's
   key history and shows when SELECTOR was added, which key endorsed it, and whether the key
-  record agrees with the history (or why the history is unavailable). This is informational:
-  it never changes the verdict or the exit code. `--json` adds a last key, `history`.
+  record agrees with the history (or why the history is unavailable); checks the Sigsum proofs
+  served beside it, to show since when the history and SELECTOR have been on public record; and
+  shows when the domain was registered, over RDAP, with a warning when that was less than 30
+  days ago. This is informational: it never changes the verdict or the exit code. `--json` adds
+  two last keys, `history` (with its `log` check) and `registration`.
 - **Key history.** A key history is an optional, append-only file of a domain's key changes,
   `entries.txt`, served at `https://DOMAIN/.well-known/sdpp/history/entries.txt`. Each entry
   adds, retires or revokes one key. An entry that adds a key is signed by that key; each later
@@ -304,9 +335,20 @@ sdpp help [COMMAND]
     revoked or is past its retirement cutoff only gets a warning.
   - `history-verify` checks a history (FILE, or the one the domain serves) and lists its entries
     and keys. With `--dns` it compares the history with the live key records, as a monitor does,
-    and `--pinned FILE` warns when it no longer extends a copy seen before.
+    and `--pinned FILE` warns when it no longer extends a copy seen before. With `--log` it
+    checks the Sigsum proof of every entry, as `sigsum-verify` does, and shows since when each
+    entry has been on public record. The proofs are `submitter.pub` and `N.proof` next to FILE,
+    or, without FILE, those served beside `entries.txt`; a missing or failing proof is a warning.
   - `history-log` writes the SHA-256 of each entry (the Sigsum transparency log messages) and
-    prints the `sigsum-submit` and `sigsum-verify` commands. It never contacts a log.
+    prints the `sigsum-submit` command that logs them and writes their proofs, and the
+    `sigsum-verify` command. It never contacts a log. Publish the proofs (`N.proof`) and the
+    submitter's public key (`submitter.pub`) beside `entries.txt`.
+
+  The proofs are checked on your computer, against the Sigsum trust policy that `submitter.pub`
+  names (`sigsum-policy="NAME"`; by default `sigsum-generic-2025-1`, Sigsum's production logs),
+  taken from the policies built into the program; no log is contacted. Sigsum's signatures are
+  classical and protect only the log's own records, so log proofs are never called
+  post-quantum; the entries themselves rest on ML-DSA and SHA-512 alone.
 
   The repository's [`examples/key-history`](../../examples/key-history) folder holds a valid
   example history, with its expected `history-verify` output.
@@ -377,12 +419,17 @@ The results depend on the key records that `sdpp.net` publishes at the time.
   - DNS-over-HTTPS queries to the chosen resolver (Cloudflare by default, Google or Quad9);
   - the publisher's files under `https://DOMAIN/.well-known/sdpp/`: the key line (`.txt`)
     when verifying or checking a domain without DNSSEC, the public key (`.pub`) when
-    checking a domain, and the key history (`history/entries.txt`) when checking a domain,
-    when verifying with the key history option, and with `sdpp history-verify`;
+    checking a domain, and the key history (`history/entries.txt`) with its Sigsum proofs
+    (`history/submitter.pub`, `history/N.proof`) when checking a domain, when verifying with
+    the key history option, and with `sdpp history-verify` (the proofs only with `--log`);
+  - for the domain age, when checking a domain or verifying with the registration option:
+    IANA's RDAP bootstrap registry (`https://data.iana.org/rdap/dns.json`) and the RDAP service
+    of the domain's registry, which learns the registrable domain name;
   - the timestamp authorities, when signing or timestamping: DigiCert, then Sectigo, or the
     one authority you chose. Only a hash of the signature is sent.
 
-  No command contacts a transparency log: `sdpp history-log` only prepares the messages.
+  No command contacts a transparency log: the Sigsum proofs are checked offline against the
+  built-in trust policies, and `sdpp history-log` only prepares the messages.
 
 ## Build from source
 
@@ -393,23 +440,23 @@ pure-Go binary that opens a browser app window instead.
 
 ```powershell
 # Windows
-.\build.ps1 -Version 0.4.0 -Out dist
+.\build.ps1 -Version 0.5.0 -Out dist
 ```
 
 ```sh
 # macOS / Linux
-./build.sh 0.4.0 dist
+./build.sh 0.5.0 dist
 ```
 
-Both scripts default to version 0.4.0 and the `dist` folder. They:
+Both scripts default to version 0.5.0 and the `dist` folder. They:
 
 1. run `go vet` and `go test`, for both the default build and `-tags cli`;
 2. build windows, darwin and linux for amd64 and arm64 with
    `-trimpath -ldflags "-s -w -X main.version=…"` — on a Mac, `build.sh` builds the macOS
    desktop app with cgo, adds the icon and `Info.plist` (`tools/macos`), and ad-hoc signs
    `SDPP Desktop.app`;
-3. package the archives, checking that each binary is the right PE, Mach-O or ELF type for
-   its architecture;
+3. package the archives, each with `README.txt`, `LICENSE` and `NOTICES.txt`, checking that
+   each binary is the right PE, Mach-O or ELF type for its architecture;
 4. write `sdpp-desktop-<version>-SHA256SUMS.txt` and `sdpp-cli-<version>-SHA256SUMS.txt`.
 
 They produce two sets of six archives: `sdpp-desktop-*` (app + CLI) and `sdpp-cli-*`,
@@ -442,13 +489,16 @@ go test -tags cli .                # the command-line tests against the command-
 node e2e/desktop.e2e.mjs [path/to/sdpp]   # Playwright run of the real binary (needs @playwright/test)
 ```
 
-The unit tests run offline: timestamp authorities, DNS answers, publisher web servers and key
-history fetches are local mocks. They use the shared fixtures in [`fixtures`](../../fixtures):
+The unit tests run offline: timestamp authorities, DNS answers, publisher web servers, key
+history and Sigsum proof fetches, and RDAP services are local mocks. They use the shared
+fixtures in [`fixtures`](../../fixtures):
 the DNS assurance and redirect cases (`sdpp-dns-assurance-cases-00.json`) and the negative and
 boundary cases (`sdpp-negative-vectors-00.json`) run through `sdpp verify --json` and the
 `check-domain` redirect rule, and `sdpp-test-vectors-00.json`, `sdpp-embedded-vectors-00.json`
 and `fixtures/embedded/` supply signed and unsigned sample files. The key history tests also
-use the example history in [`examples/key-history`](../../examples/key-history).
+use the example history in [`examples/key-history`](../../examples/key-history), and the
+Sigsum proof tests run the cases of `sdpp-sigsum-vectors-00.json` (test material only: its logs
+and witnesses do not exist), each also checked with `sigsum-verify` from sigsum-go v1.0.0.
 
 The end-to-end script starts `sdpp app --no-browser --no-native-dialogs` with a throwaway home
 folder and walks through these steps:
@@ -470,3 +520,16 @@ folder and walks through these steps:
 Steps 3, 7 and 9 need the internet; when it is unavailable, or the live key is not published,
 they only print a note (and step 8 skips the timestamp). `SDPP_E2E_WORK` sets the scratch folder
 (default `e2e/e2e-work`) and `SDPP_E2E_SHOTS` the screenshot folder (default `<work>/shots`).
+
+## Third-party data
+
+Two data files are built into the program, unmodified. Their notices are in `NOTICES.txt` in
+every release archive (written by `tools/package`), and `TestSigsumBundledCopies` checks that
+they equal the copies in the Python package, [`python/sdpp`](../../python/sdpp):
+
+- [`public_suffix_list.dat`](public_suffix_list.dat), the
+  [Public Suffix List](https://publicsuffix.org/) (MPL-2.0), used to find the registrable domain
+  whose registration date is looked up;
+- [`sigsum_policies`](sigsum_policies), the built-in Sigsum trust policies of
+  [sigsum-go](https://git.glasklar.is/sigsum/core/sigsum-go) (BSD-2-Clause, see its
+  [`LICENSE`](sigsum_policies/LICENSE)), used to check the Sigsum proofs of key history entries.

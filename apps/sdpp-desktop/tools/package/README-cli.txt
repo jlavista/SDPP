@@ -26,6 +26,7 @@ on errors.
 
 {{FIRST_RUN}}
 
-Contents: {{BINARY}} (the program), README.txt (this file), LICENSE.
+Contents: {{BINARY}} (the program), README.txt (this file), LICENSE, NOTICES.txt
+(the notices of the data built into the program).
 Full command reference: https://sdpp.net/cli.html
 Want an app window too? Download SDPP Desktop: https://sdpp.net/downloads.html

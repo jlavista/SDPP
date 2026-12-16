@@ -179,7 +179,7 @@ Options:
   --tsa-ca PATH           validate timestamps against the CA certificates in this PEM file instead
   --json                  print {"folder", "files": [{"path", "timestamp"}], "warnings"} instead`,
 	"verify": `Usage: sdpp verify FILE [--sidecar FILE.sdpp] [--resolver cloudflare|google|quad9] [--tsa-ca PATH] [--no-tsa]
-                   [--algorithms mldsa87,mldsa65] [--history] [--json]
+                   [--algorithms mldsa87,mldsa65] [--history] [--registration] [--json]
 
 Verifies FILE's signatures: those in --sidecar, else in FILE.sdpp when it exists, else the one embedded in
 FILE. Each signing key must match the domain's DNS TXT record at NAME._sdpp.DOMAIN (DNS-over-HTTPS with
@@ -198,8 +198,14 @@ Options:
   --tsa-roots WHICH       older spelling: public (the default), none (= --no-tsa) or PATH (= --tsa-ca PATH)
   --algorithms LIST       accepted algorithms (default mldsa87,mldsa65); others are "Unable to verify"
   --history               also fetch each signing domain's key history (https://DOMAIN/.well-known/sdpp/history/
-                          entries.txt; this contacts the publisher) and show when the key was added and which key
-                          endorsed it. Informational: it never changes a result or the exit code
+                          entries.txt; this contacts the publisher), show when the key was added and which key
+                          endorsed it, and check the Sigsum proofs served beside it (submitter.pub, N.proof) to
+                          show since when the history and the key have been on public record. Informational: it
+                          never changes a result or the exit code
+  --registration          also show when each signing domain was registered, as its registry reports over RDAP
+                          (this contacts data.iana.org and the registry); a domain registered less than 30 days
+                          ago gets a warning, as lookalike domains are usually new. Informational: it never
+                          changes a result or the exit code
   --json                  print the report as JSON`,
 	"inspect": `Usage: sdpp inspect FILE [--sidecar FILE.sdpp] [--json]
 
@@ -219,8 +225,11 @@ Prints the verdict: Ready (DNSSEC), Ready (DNS + HTTPS), Revoked, or Not ready w
 only when the domain is ready, 1 otherwise.
 
 Also fetches the domain's key history (https://DOMAIN/.well-known/sdpp/history/entries.txt), when it publishes
-one, and shows when SELECTOR was added, which key endorsed it and whether the key record agrees with it.
-Informational: it never changes the verdict or the exit code.
+one, and shows when SELECTOR was added, which key endorsed it and whether the key record agrees with it; checks
+the Sigsum proofs served beside it (submitter.pub, N.proof) to show since when the history and the key have been
+on public record; and shows when the domain was registered, as its registry reports over RDAP (this contacts
+data.iana.org and the registry), with a warning for a domain registered less than 30 days ago, as lookalike
+domains are usually new. Informational: none of these changes the verdict or the exit code.
 
 Options:
   --resolver NAME         DNS-over-HTTPS resolver: cloudflare (default), google or quad9
@@ -326,16 +335,19 @@ Options:
   --endorser-passphrase-env NAME  read the passphrase of --endorser-key from environment variable NAME
   --json                          print the result as JSON`,
 	"history-verify": `Usage: sdpp history-verify [FILE] --domain DOMAIN [--dns] [--selector NAME]... [--resolver cloudflare|google|quad9]
-                           [--pinned FILE] [--json]
+                           [--pinned FILE] [--log] [--json]
 
 Checks a key history: FILE, or else the one served at https://DOMAIN/.well-known/sdpp/history/entries.txt.
 Applies every chain rule (format, proofs of possession, SHA-512 links, times, endorsements), lists the entries
 and keys, and reports unendorsed changes. With --dns it also compares the history with the live key records of
 each selector in it and of each --selector, as a monitor does. With --pinned it warns when the history no
-longer extends a copy seen before (a rewrite). Transparency-log proofs are checked with Sigsum's own tool (see
-"sdpp help history-log").
+longer extends a copy seen before (a rewrite). With --log it checks the Sigsum proof of every entry as
+sigsum-verify does (submitter.pub and N.proof next to FILE, or else served beside entries.txt; the trust policy
+named in submitter.pub, by default sigsum-generic-2025-1) and shows since when each entry has been on public
+record.
 
-Exit code 0 when the history is valid and nothing needs attention; 1 when it is invalid or has warnings.
+Exit code 0 when the history is valid and nothing needs attention; 1 when it is invalid or has warnings (with
+--log, also an entry whose proof is missing or does not verify).
 
 Options:
   --domain DOMAIN         the domain whose key history it is
@@ -343,6 +355,7 @@ Options:
   --selector NAME         with --dns, also compare this selector, e.g. one seen in signed files (repeatable)
   --resolver NAME         DNS-over-HTTPS resolver: cloudflare (default), google or quad9
   --pinned FILE           a copy of the history seen before; warn unless the history extends it
+  --log                   check the Sigsum proof of every entry and show since when it has been on public record
   --json                  print the report as JSON`,
 	"history-log": `Usage: sdpp history-log FILE --out DIR [--policy NAME] [--submitter-key KEY] [--json]
 
@@ -350,7 +363,7 @@ Prepares the entries of the key history FILE for the Sigsum transparency log; it
 Writes DIR/N for each entry N: the 32-octet SHA-256 of the entry line, which is all that a log receives. Then
 prints the sigsum-submit command that logs the entries without a proof (N.proof next to FILE) and writes their
 proofs next to FILE, and the sigsum-verify command that checks a proof. Publish the proofs with entries.txt,
-and the submitter's public key as submitter.pub.
+and the submitter's public key as submitter.pub; "sdpp history-verify FILE --domain DOMAIN --log" checks them.
 
 Options:
   --out DIR               folder for the log messages (created if missing; existing files must match)
@@ -1254,6 +1267,8 @@ type verifyJSON struct {
 	Verified     bool               `json:"verified"`
 	// Histories is set by verify --history only (a *domainHistories).
 	Histories any `json:"histories,omitempty"`
+	// Registrations is set by verify --registration only (a *domainRegistrations).
+	Registrations any `json:"registrations,omitempty"`
 }
 
 func recordJSON(r sdpp.Result) verifyRecordJSON {
@@ -1443,6 +1458,7 @@ func (c *cli) verify(args []string) (int, error) {
 	fs.Var(&legacyRoots, "tsa-roots", "")
 	fs.Var(&algorithms, "algorithms", "")
 	withHistory := fs.Bool("history", false, "")
+	withRegistration := fs.Bool("registration", false, "")
 	asJSON := fs.Bool("json", false, "")
 	pos, err := c.parse(fs, args, []string{"FILE"})
 	if err != nil {
@@ -1482,20 +1498,23 @@ func (c *cli) verify(args []string) (int, error) {
 	if sdpp.IsVerified(report) {
 		code = 0
 	}
-	// The key histories are fetched only on request: informational, they never change the results.
-	records := make([]*sdpp.Record, len(report.Records))
-	var histories *domainHistories
-	if *withHistory {
-		records = signedRecords(data, sidecarData, filepath.Base(path), len(report.Records))
-		histories = fetchHistories(records, nil)
+	// The key histories (with their public logs) and the domain registrations are looked up only on
+	// request: informational, they never change the results.
+	var signals *verifySignals
+	if *withHistory || *withRegistration {
+		records := signedRecords(data, sidecarData, filepath.Base(path), len(report.Records))
+		signals = lookupSignals(records, *withHistory, *withRegistration, signalFetch{})
 	}
 	if *asJSON {
 		doc := reportJSON(path, report)
-		if histories != nil {
+		if signals != nil && signals.histories != nil {
 			for i := range doc.Records {
-				doc.Records[i].History = histories.recordJSON(records[i])
+				doc.Records[i].History = signals.histories.recordJSON(signals.records[i])
 			}
-			doc.Histories = histories
+			doc.Histories = signals.histories
+		}
+		if signals != nil && signals.registrations != nil {
+			doc.Registrations = signals.registrations
 		}
 		return code, c.printJSON(doc)
 	}
@@ -1505,17 +1524,14 @@ func (c *cli) verify(args []string) (int, error) {
 		if len(report.Records) > 1 {
 			fmt.Fprintf(c.stdout, "Signature %d of %d\n", i+1, len(report.Records))
 		}
-		rows := resultRows(r)
-		if histories != nil {
-			rows = append(rows, histories.rows(records[i])...)
-		}
+		rows := append(resultRows(r), plainRows(signals.view(i))...)
 		for _, row := range rows {
 			c.row(row[0], row[1])
 		}
 	}
-	if histories != nil && len(histories.domains) > 0 {
+	if note := signals.note(); note != "" {
 		fmt.Fprintln(c.stdout)
-		fmt.Fprintln(c.stdout, historyNote)
+		fmt.Fprintln(c.stdout, note)
 	}
 	return code, nil
 }
@@ -1672,7 +1688,7 @@ func (c *cli) checkDomain(args []string) (int, error) {
 	if err := choice("resolver", resolver.v, sdpp.ResolverNames); err != nil {
 		return 2, err
 	}
-	r, err := checkDomain(normalizeDomain(pos[0]), strings.ToLower(strings.TrimSpace(pos[1])), resolver.v, nil, nil, nil)
+	r, err := checkDomain(normalizeDomain(pos[0]), strings.ToLower(strings.TrimSpace(pos[1])), resolver.v, nil, nil, signalFetch{})
 	if err != nil {
 		return 2, err
 	}
