@@ -60,7 +60,8 @@
           <p>DNS shows only a domain's current keys. A key history keeps a public record of which keys the domain has used, and when. With it:</p>
           <ul>
             <li>anyone, including the publisher, can notice a key that appears unexpectedly, for example after someone takes over the domain's DNS;</li>
-            <li>people who check a file can see whether its key was endorsed by the domain's other keys, and whether it was later retired or revoked.</li>
+            <li>people who check a file can see whether its key was endorsed by the domain's other keys, and whether it was later retired or revoked;</li>
+            <li>people who check a file can see since when the domain's keys have been on public record. A lookalike domain registered for a scam has no such record, or only a very recent one.</li>
           </ul>
         </section>
         <section>
@@ -99,7 +100,7 @@ sdpp history-add --history entries.txt --domain acme.example.org --selector pres
         </section>
         <section>
           <h2 id="check" tabindex="-1">Check a key history</h2>
-          <p>The checker applies every rule of the chain in your browser: the entry format, the signatures, the endorsements and the hashes. It does not check the transparency-log proofs; Sigsum's tools do. From the command line, use <a href="./cli.html#history-verify"><code>sdpp history-verify</code></a>.</p>
+          <p>The checker applies every rule of the chain in your browser: the entry format, the signatures, the endorsements and the hashes. For a fetched history, it can then compare the history with live DNS and check the Sigsum proof of each entry, which shows since when the entry has been on public record. From the command line, use <a href="./cli.html#history-verify"><code>sdpp history-verify</code></a>.</p>
           <form id="kh-fetch-form">
             <fieldset><legend class="sr">Fetch a domain's key history</legend>
               <label for="kh-domain">Domain</label>
@@ -130,6 +131,16 @@ sdpp history-add --history entries.txt --domain acme.example.org --selector pres
               </fieldset>
             </form>
             <div id="kh-dns-result" class="result" aria-live="polite"></div>
+          </div>
+          <div id="kh-log" hidden>
+            <h3>Check the public log</h3>
+            <p class="hint" id="kh-log-hint">Fetches the Sigsum proof of each entry (<code>&lt;n&gt;.proof</code>) and <code>submitter.pub</code> from beside <code>entries.txt</code>, then checks each proof in your browser against the Sigsum trust policy that <code>submitter.pub</code> names (by default <code>sigsum-generic-2025-1</code>): the submitter's signature of the entry's hash, the log's signature, the witnesses' cosignatures and the inclusion of the entry. The log itself is not contacted. For a local file, use <code>sdpp history-verify entries.txt --domain &lt;domain&gt; --log</code>.</p>
+            <form id="kh-log-form">
+              <fieldset><legend class="sr">Check the Sigsum proofs of the key history</legend>
+                <div class="actions"><button id="kh-log-check" type="submit" aria-describedby="kh-log-hint">Check the public log</button></div>
+              </fieldset>
+            </form>
+            <div id="kh-log-result" class="result" aria-live="polite"></div>
           </div>
         </section>
         <section>

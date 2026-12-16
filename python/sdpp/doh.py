@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import ipaddress
+import re
 import socket
 import time
 from urllib.parse import urljoin, urlsplit
@@ -20,6 +21,7 @@ import dns.rdatatype
 import httpx
 
 from .core import CANDIDATE, MAX_HTTPS_KEY, Answer, DiscoveryError, FormatError, owner
+from .keyhistory import MAX_ENTRIES
 
 RESOLVERS = {
     "cloudflare": "https://cloudflare-dns.com/dns-query",
@@ -31,9 +33,13 @@ RESOLVERS = {
 # The number, not dns.edns.EDECode.SYNTHESIZED, which dnspython 2.7 does not define.
 INFORMATIONAL_EDE = frozenset({29})
 REDIRECT_STATUSES = frozenset({301, 302, 307, 308})
+URL_REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 LOCAL_SUFFIXES = (".localhost", ".local", ".internal", ".home.arpa")
 HISTORY_PATH = "/.well-known/sdpp/history/entries.txt"
 MAX_HISTORY = 16777216
+MAX_HISTORY_FILE = 65536
+HISTORY_FILE = re.compile(r"submitter\.pub|(?:0|[1-9][0-9]{0,3})\.proof")
+PUBLIC_HOST = re.compile(r"(?=.{4,253}\Z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])")
 
 
 def read_response(query: dns.message.Message, wire: bytes) -> dns.message.Message:
@@ -134,10 +140,14 @@ def unsigned_delegation(name, query):
 
 
 def response_bytes(response, media_type, limit, deadline):
+    """The body of an HTTP 200 response without content coding, of at most `limit` octets before `deadline`; of
+    `media_type` unless that is None."""
     if (response.status_code != 200
-            or response.headers.get("content-type", "").split(";")[0].strip().lower() != media_type
+            or (media_type is not None
+                and response.headers.get("content-type", "").split(";")[0].strip().lower() != media_type)
             or response.headers.get("content-encoding", "identity") != "identity"):
-        raise DiscoveryError(f"Unexpected response (HTTP {response.status_code}; expected {media_type})")
+        expected = f"; expected {media_type}" if media_type else ""
+        raise DiscoveryError(f"Unexpected response (HTTP {response.status_code}{expected})")
     body = bytearray()
     for chunk in response.iter_raw():
         if len(body) + len(chunk) > limit or time.monotonic() > deadline:
@@ -263,49 +273,54 @@ def _redirect_ok(domain: str, path: str, status: int, location: str | None) -> b
     return _remove_dot_segments(target.path) == path
 
 
-def _public_addresses(host: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
+def _public_addresses(host: str, what: str | None = None) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
     if host.endswith(LOCAL_SUFFIXES) or host == "home.arpa":
-        raise DiscoveryError("The publisher HTTPS line requires a public DNS hostname")
+        raise DiscoveryError(f"{what} requires a public DNS hostname" if what
+                             else "The publisher HTTPS line requires a public DNS hostname")
     addresses = [ipaddress.ip_address(a[4][0].split("%")[0])
                  for a in socket.getaddrinfo(host + ".", 443, type=socket.SOCK_STREAM)]
     if not addresses or any(not ip.is_global or ip.is_multicast or ip.is_reserved for ip in addresses):
-        raise DiscoveryError("The publisher HTTPS destination is not a public address")
+        raise DiscoveryError(f"The {what} destination {host} is not a public address" if what
+                             else "The publisher HTTPS destination is not a public address")
     return list(dict.fromkeys(addresses))
 
 
-def _get(client: httpx.Client, host: str, path: str, limit: int,
-         deadline: float) -> tuple[int, str | None, bytes | None]:
+def _get(client: httpx.Client, host: str, path: str, limit: int, deadline: float,
+         media_type: str | None = "text/plain", *, accept: str | None = None, what: str | None = None,
+         redirects: frozenset[int] = REDIRECT_STATUSES, attempt: float = 3) -> tuple[int, str | None, bytes | None]:
     """GET `path` from `host`, pinning TCP to its checked public addresses while TLS and Host use `host`."""
-    addresses = _public_addresses(host)
+    addresses = _public_addresses(host, what)
     for ip in addresses:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise DiscoveryError("Publisher HTTPS deadline exceeded")
+            raise DiscoveryError(f"{what or 'Publisher HTTPS'} deadline exceeded")
         literal = f"[{ip}]" if ip.version == 6 else str(ip)
         try:
             with client.stream("GET", f"https://{literal}{path}",
-                               extensions={"sni_hostname": host}, timeout=min(remaining, 3),
-                               headers={"Host": host, "Accept": "text/plain", "Accept-Encoding": "identity"}) as res:
-                if res.status_code in REDIRECT_STATUSES:
+                               extensions={"sni_hostname": host}, timeout=min(remaining, attempt),
+                               headers={"Host": host, "Accept": accept or media_type or "*/*",
+                                        "Accept-Encoding": "identity"}) as res:
+                if res.status_code in redirects:
                     return res.status_code, res.headers.get("location"), None
-                return res.status_code, None, response_bytes(res, "text/plain", limit, deadline)
+                return res.status_code, None, response_bytes(res, media_type, limit, deadline)
         except (httpx.ConnectError, httpx.ConnectTimeout):
             if ip == addresses[-1]:
                 raise
-    raise DiscoveryError("Publisher HTTPS could not connect")
+    raise DiscoveryError(f"{what or 'Publisher HTTPS'} could not connect")
 
 
-def _fetch(domain: str, path: str, limit: int, seconds: float, what: str) -> bytes:
+def _fetch(domain: str, path: str, limit: int, seconds: float, what: str,
+           media_type: str | None = "text/plain") -> bytes:
     """GET `https://<domain><path>` under the publisher HTTPS rules, following at most one allowed redirect."""
     deadline = time.monotonic() + seconds
     try:
         with httpx.Client(trust_env=False, follow_redirects=False) as client:
-            status, location, body = _get(client, domain, path, limit, deadline)
+            status, location, body = _get(client, domain, path, limit, deadline, media_type)
             if body is None:
                 alternate = alternate_host(domain)
                 if alternate is None or not _redirect_ok(domain, path, status, location):
                     raise DiscoveryError(f"Publisher HTTPS redirect is not allowed (HTTP {status})")
-                status, location, body = _get(client, alternate, path, limit, deadline)
+                status, location, body = _get(client, alternate, path, limit, deadline, media_type)
                 if body is None:
                     raise DiscoveryError("Publisher HTTPS redirected more than once")
             return body
@@ -325,3 +340,52 @@ def fetch_history(domain: str) -> bytes:
     `fetch_https_key`, with at most 16777216 octets. Returns the body; `DiscoveryError` means unavailable."""
     owner(domain, "a")
     return _fetch(domain, HISTORY_PATH, MAX_HISTORY, 60, "Key history")
+
+
+def fetch_history_file(domain: str, name: str) -> bytes:
+    """GET a transparency-log file of the key history, `https://<domain>/.well-known/sdpp/history/<name>` for
+    `submitter.pub` or `<n>.proof`, under the rules of `fetch_history` but with at most 65536 octets of any media
+    type (servers label these files variously). Returns the body; `DiscoveryError` means unavailable."""
+    owner(domain, "a")
+    if not HISTORY_FILE.fullmatch(name) or (name.endswith(".proof") and int(name[:-6]) >= MAX_ENTRIES):
+        raise ValueError(f"Not a key history log file: {name!r}")
+    return _fetch(domain, HISTORY_PATH.removesuffix("entries.txt") + name, MAX_HISTORY_FILE, 15, name, None)
+
+
+def _https_target(url: str) -> tuple[str, str]:
+    """The host and the path with any query of an absolute `https:` URL to a DNS name on the default port, without
+    userinfo or fragment."""
+    parts = None
+    if isinstance(url, str) and len(url) <= 2048 and all("!" <= c <= "~" for c in url):
+        try:
+            parts = urlsplit(url)
+            port = parts.port
+        except ValueError:
+            parts = None
+    host = (parts.hostname or "").removesuffix(".") if parts else ""
+    if (parts is None or parts.scheme.lower() != "https" or "@" in parts.netloc or parts.fragment
+            or port not in (None, 443) or not PUBLIC_HOST.fullmatch(host)):
+        raise DiscoveryError("Not an HTTPS URL to a DNS name on the default port")
+    return host, (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+
+
+def fetch_url(url: str, limit: int, seconds: float = 20, *, accept: str = "application/json") -> bytes:
+    """GET a public HTTPS `url`, such as an RDAP service or IANA's RDAP bootstrap registry: a DNS name on the
+    default port, connected only at its public addresses, without credentials, cookies or proxies, following at most
+    three redirects to such URLs. Returns the HTTP 200 body of at most `limit` octets; `DiscoveryError` means
+    unavailable."""
+    deadline = time.monotonic() + seconds
+    try:
+        with httpx.Client(trust_env=False, follow_redirects=False) as client:
+            for _ in range(4):
+                host, path = _https_target(url)
+                status, location, body = _get(client, host, path, limit, deadline, None, accept=accept, what="HTTPS",
+                                              redirects=URL_REDIRECT_STATUSES, attempt=10)
+                if body is not None:
+                    return body
+                if not location:
+                    raise DiscoveryError(f"HTTP {status} without a Location")
+                url = urljoin(url, location)
+            raise DiscoveryError("Redirected more than three times")
+    except (httpx.HTTPError, OSError, UnicodeError) as exc:
+        raise DiscoveryError(f"HTTPS request failed: {exc}") from exc

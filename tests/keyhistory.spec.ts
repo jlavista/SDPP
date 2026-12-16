@@ -5,34 +5,22 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { keyRecordLine } from '../web/core';
 import { exportPrivateKey, generateKey, publicKeyOf } from '../web/keyfile';
-import { historyAdd, historyPointer } from '../web/keyhistory';
+import { historyPointer } from '../web/keyhistory';
 import { signRecord } from '../web/sign-core';
 import {
-  ACAO, answerDns, AUTHENTIC_DATA, clickVerify, content, dnsResponse, dohQuery, downloadBytes, noOverflow, openAdvanced,
-  outcome, python, RECURSION_AVAILABLE, ref, REVOKED_TXT, selectFiles,
+  ACAO, accessibleAt320, answerDns, AUTHENTIC_DATA, clickVerify, content, dnsResponse, dohQuery, downloadBytes,
+  entriesText, newHistory, noOverflow, openAdvanced, outcome, python, RECURSION_AVAILABLE, ref, REVOKED_TXT, selectFiles,
 } from './helpers';
 
 /** The site's example: a valid five-entry history of example.org (add root, key1, key2; retire and revoke key1). */
 const EXAMPLE = readFileSync('examples/key-history/entries.txt', 'utf8');
 const DOMAIN = 'example.org';
 const HISTORY_URL = 'https://example.org/.well-known/sdpp/history/entries.txt';
-/** 2026-11-18 10:00:00 UTC, before the records signed below (2026-11-21). */
-const T0 = 1794996000;
+const SUBMITTER_URL = 'https://example.org/.well-known/sdpp/history/submitter.pub';
 
 /** The key record that publishes the example's key for `selector`. */
 function exampleKeyLine(selector: string): string {
   return `v=SDPP1; a=mldsa87; ph=${new RegExp(`; s=${selector}; a=mldsa87; ph=([^;]+);`).exec(EXAMPLE)![1]}`;
-}
-
-const entriesText = (lines: readonly string[]) => lines.map(line => `${line}\n`).join('');
-
-/** A root key and `selector`, endorsed by it, in a new history of example.org. */
-function newHistory(selector: string) {
-  const root = generateKey('mldsa87');
-  const key = generateKey('mldsa87');
-  const lines = [historyAdd([], DOMAIN, 'root', root, { root: true, time: T0 })];
-  lines.push(historyAdd(lines, DOMAIN, selector, key, { endorser: { selector: 'root', key: root }, time: T0 + 600 }));
-  return { root, key, lines };
 }
 
 type Served = { body: string } | { status: number } | 'abort';
@@ -70,19 +58,6 @@ async function serve(page: Page, site: Site) {
 /** The text of each cell of each body row. */
 const cells = (table: Locator) =>
   table.locator('tbody tr').evaluateAll(rows => rows.map(row => Array.from(row.children, cell => cell.textContent)));
-
-/** The page as shown passes WCAG 2.2 AA (checked in Chromium, as in demo.spec.ts) and fits 320 px without overflow. */
-async function accessibleAt320(page: Page, browserName: string) {
-  if (browserName === 'chromium') {
-    const { violations } = await new AxeBuilder({ page })
-      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
-    expect(violations.map(v => `${v.id} (${v.impact}) x${v.nodes.length}: ${v.nodes[0]?.target.join(' ')}`)).toEqual([]);
-  }
-  const size = page.viewportSize();
-  await page.setViewportSize({ width: 320, height: 800 });
-  expect(await noOverflow(page)).toBe(true);
-  if (size) await page.setViewportSize(size);
-}
 
 const EXAMPLE_ENTRIES = [
   ['#0', '2026-01-12 15:00:00', 'add (root key)', 'root', 'first key, trusted on first use'],
@@ -270,6 +245,11 @@ test.describe('check-domain.html key history block', () => {
     await page.fill('#selector', 'key1');
     await page.click('#domain-form button[type="submit"]');
   };
+  // The domain age block follows it (tests/signals.spec.ts).
+  const historyBlock = (page: Page) => page.locator('#domain-result section.history-block')
+    .filter({ has: page.locator('strong', { hasText: /^Key history$/ }) });
+  // These publishers have no submitter.pub, so the public log is not checked (tests/signals.spec.ts).
+  const notLogged = 'Public log: not checked: submitter.pub is unavailable: Request to example.org failed or timed out; no fallback';
 
   test('shows the served history after the result, without changing the verdict', async ({ page, browserName }) => {
     // DNS still publishes a key for key1, which the history revoked.
@@ -278,20 +258,23 @@ test.describe('check-domain.html key history block', () => {
     await runCheck(page);
     const result = page.locator('#domain-result');
     await expect(result.locator('strong').first()).toHaveText('Ready (DNSSEC)');
-    const block = result.locator('section.history-block');
+    const block = historyBlock(page);
     await expect(block.locator('p')).toHaveText([
       'key1 added 2026-01-12, endorsed by root; retired from 2026-10-01; revoked 2026-11-02; 5 entries',
       'WARNING: key1 is revoked in the history but still published',
+      notLogged,
       'Key history is informational: it never changes the verdict above.',
     ]);
     await expect(block.locator('strong')).toHaveText('Key history');
     await accessibleAt320(page, browserName);
-    // The block follows the three checks, before the resolver line.
+    // The block follows the three checks, before the domain age block and the resolver line.
     await expect(result.locator(':scope > *').last()).toHaveText('Resolver: https://cloudflare-dns.com/dns-query.');
-    await expect(result.locator(':scope > *').nth(-2)).toHaveClass('history-block');
+    await expect(result.locator(':scope > *').nth(-3).locator('strong')).toHaveText('Key history');
+    await expect(result.locator(':scope > *').nth(-2).locator('strong')).toHaveText('Domain age');
     await expect(block.locator('[data-kind]')).toHaveCount(0);
     await expect(page.getByRole('checkbox')).toHaveCount(0);
     expect(site.requests.filter(url => url === HISTORY_URL)).toEqual([HISTORY_URL]);
+    expect(site.requests).toContain(SUBMITTER_URL);
 
     // A selector the history lacks.
     site.txt = { 'key9._sdpp.example.org': ref.dns_txt };
@@ -301,6 +284,7 @@ test.describe('check-domain.html key history block', () => {
     await expect(block.locator('p')).toHaveText([
       'WARNING, key9 is not in the key history of example.org',
       'WARNING: DNS publishes a key for key9, which the history lacks',
+      notLogged,
       'Key history is informational: it never changes the verdict above.',
     ]);
   });
@@ -311,7 +295,7 @@ test.describe('check-domain.html key history block', () => {
     await runCheck(page);
     const result = page.locator('#domain-result');
     await expect(result.locator('strong').first()).toHaveText('Ready (DNSSEC)');
-    const block = result.locator('section.history-block');
+    const block = historyBlock(page);
     await expect(block.locator('p')).toHaveText([
       'unavailable (Request to example.org failed or timed out; no fallback)',
       'Browsers can read it only when the publisher sends Access-Control-Allow-Origin: *.',
@@ -363,10 +347,15 @@ test('the verifier checks the key history only when the reader opts in', async (
   await expect(row.locator('dd')).toContainText('key1 added 2026-11-18, endorsed by root; 2 entries');
   await expect(row.locator('dd')).toContainText('The record claims to have been signed when the history had 2 entries');
   await expect(outcome(page).locator('.history-note')).toHaveText('Key history is informational: it never changes the results above.');
-  expect(site.requests).toEqual([HISTORY_URL]);
-  // The opt-in adds the key history row and note; every other row is the one shown without it.
+  // The public log check (the Sigsum proofs of the history's first entry and of the entry that added key1) needs a
+  // submitter.pub beside entries.txt, which example.org lacks (tests/signals.spec.ts).
+  const log = outcome(page).locator('.verdict-fact', { has: page.locator('dt', { hasText: 'Public log' }) });
+  await expect(log.locator('dd')).toHaveText(
+    'not checked: submitter.pub is unavailable: Request to example.org failed or timed out; no fallback');
+  expect(site.requests).toEqual([HISTORY_URL, SUBMITTER_URL]);
+  // The opt-in adds the key history and public log rows and the note; every other row is the one shown without it.
   const withHistory = await terms();
-  expect(withHistory.filter(term => term !== 'Key history')).toEqual(plain);
+  expect(withHistory.filter(term => term !== 'Key history' && term !== 'Public log')).toEqual(plain);
   expect(withHistory).toContain('Key history');
   await accessibleAt320(page, browserName);
 

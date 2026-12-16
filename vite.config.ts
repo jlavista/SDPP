@@ -136,6 +136,30 @@ function socialMeta(): Plugin {
   };
 }
 
+// The web tools also bundle two data files that are not npm packages; add their notices to the dependency notices.
+function bundledDataNotices(): Plugin {
+  return {
+    name: 'sdpp-bundled-data-notices',
+    apply: 'build',
+    closeBundle() {
+      const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
+      const version = /^\/\/ VERSION: (\S+)\r?$/m.exec(read('./python/sdpp/public_suffix_list.dat'))?.[1];
+      if (!version) throw new Error('python/sdpp/public_suffix_list.dat has no VERSION line');
+      const notices = [
+        '# Bundled data',
+        'The web tools also bundle these data files, unmodified:',
+        `## Public Suffix List - ${version} (MPL-2.0)`,
+        'The Public Suffix List (https://publicsuffix.org/list/public_suffix_list.dat), used to find the registrable domain whose registration date is looked up. This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.',
+        '## Sigsum trust policies - sigsum-go (BSD-2-Clause)',
+        'The built-in Sigsum trust policies of sigsum-go (https://git.glasklar.is/sigsum/core/sigsum-go), used to check the Sigsum proofs of key history entries.',
+        read('./python/sdpp/sigsum_policies/LICENSE').trim(),
+      ];
+      const file = join('dist', 'notices', 'dependencies.md');
+      writeFileSync(file, `${readFileSync(file, 'utf8').trimEnd()}\n\n${notices.join('\n\n')}\n`);
+    },
+  };
+}
+
 // Published files must be byte-exact; fail the build if a labelling tool has rewritten any of them.
 function outputGuard(): Plugin {
   return {
@@ -280,7 +304,7 @@ export default defineConfig({
     transformIndexHtml(html) {
       return html.replace(/<!-- reading-copy: (draft-lavista-sdpp(?:-pdf)?-\d{2}) -->/g, (_, docname: string) => readingCopy(docname));
     },
-  }, socialMeta(), outputGuard()],
+  }, socialMeta(), bundledDataNotices(), outputGuard()],
   build: {
     target: 'es2022',
     rolldownOptions: { input: ['index.html', 'setup.html', 'integrations.html', 'verify-file.html', 'check-domain.html', 'sign.html', 'sign-file.html', 'cli.html', 'desktop.html', 'downloads.html', 'rotate.html', 'key-history.html', 'verify.html', 'demo.html', 'basics.html', 'requirements.html', 'principles.html', 'history.html', 'faq.html', 'publishers.html', 'users.html', 'developers.html', 'specifications.html', '404.html'] },

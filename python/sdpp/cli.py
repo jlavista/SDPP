@@ -6,8 +6,10 @@ history-log."""
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable, Iterable
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
+from functools import partial
 import getpass
 import hashlib
 import json
@@ -17,8 +19,9 @@ import shutil
 import sys
 import time
 from typing import Any
+from urllib.parse import urlsplit
 
-from . import api, core, embed as embedding, keyhistory, tsa
+from . import api, core, doh, embed as embedding, keyhistory, rdap, sigsum, tsa
 from .core import ALGORITHM_INFO, DiscoveryError, FormatError
 from .keyhistory import HistoryError, HistoryFinding, HistoryReport
 from .timestamps import TimestampProof
@@ -147,7 +150,7 @@ Options:
   --json                  print {"folder", "files": [{"path", "timestamp"}], "warnings"} instead""",
     "verify": """\
 Usage: sdpp verify FILE [--sidecar FILE.sdpp] [--resolver cloudflare|google|quad9] [--tsa-ca PATH] [--no-tsa]
-                   [--algorithms mldsa87,mldsa65] [--history] [--json]
+                   [--algorithms mldsa87,mldsa65] [--history] [--registration] [--json]
 
 Verifies FILE's signatures: those in --sidecar, else in FILE.sdpp when it exists, else the one embedded in
 FILE. Each signing key must match the domain's DNS TXT record at NAME._sdpp.DOMAIN (DNS-over-HTTPS with
@@ -165,8 +168,14 @@ Options:
   --no-tsa                do not check timestamps (time evidence "not checked")
   --algorithms LIST       accepted algorithms (default mldsa87,mldsa65); others are "Unable to verify"
   --history               also fetch each signing domain's key history (https://DOMAIN/.well-known/sdpp/history/
-                          entries.txt; this contacts the publisher) and show when the key was added and which key
-                          endorsed it. Informational: it never changes a result or the exit code
+                          entries.txt; this contacts the publisher), show when the key was added and which key
+                          endorsed it, and check the Sigsum proofs served beside it (submitter.pub, N.proof) to
+                          show since when the history and the key have been on public record. Informational: it
+                          never changes a result or the exit code
+  --registration          also show when each signing domain was registered, as its registry reports over RDAP
+                          (this contacts data.iana.org and the registry); a domain registered less than 30 days
+                          ago gets a warning, as lookalike domains are usually new. Informational: it never
+                          changes a result or the exit code
   --json                  print the report as JSON""",
     "inspect": """\
 Usage: sdpp inspect FILE [--sidecar FILE.sdpp] [--json]
@@ -283,16 +292,19 @@ Options:
   --json                          print the result as JSON""",
     "history-verify": """\
 Usage: sdpp history-verify [FILE] --domain DOMAIN [--dns] [--selector NAME]... [--resolver cloudflare|google|quad9]
-                           [--pinned FILE] [--json]
+                           [--pinned FILE] [--log] [--json]
 
 Checks a key history: FILE, or else the one served at https://DOMAIN/.well-known/sdpp/history/entries.txt.
 Applies every chain rule (format, proofs of possession, SHA-512 links, times, endorsements), lists the entries
 and keys, and reports unendorsed changes. With --dns it also compares the history with the live key records of
 each selector in it and of each --selector, as a monitor does. With --pinned it warns when the history no
-longer extends a copy seen before (a rewrite). Transparency-log proofs are checked with Sigsum's own tool (see
-"sdpp help history-log").
+longer extends a copy seen before (a rewrite). With --log it checks the Sigsum proof of every entry as
+sigsum-verify does (submitter.pub and N.proof next to FILE, or else served beside entries.txt; the trust policy
+named in submitter.pub, by default sigsum-generic-2025-1) and shows since when each entry has been on public
+record.
 
-Exit code 0 when the history is valid and nothing needs attention; 1 when it is invalid or has warnings.
+Exit code 0 when the history is valid and nothing needs attention; 1 when it is invalid or has warnings (with
+--log, also an entry whose proof is missing or does not verify).
 
 Options:
   --domain DOMAIN         the domain whose key history it is
@@ -300,6 +312,7 @@ Options:
   --selector NAME         with --dns, also compare this selector, e.g. one seen in signed files (repeatable)
   --resolver NAME         DNS-over-HTTPS resolver: cloudflare (default), google or quad9
   --pinned FILE           a copy of the history seen before; warn unless the history extends it
+  --log                   check the Sigsum proof of every entry and show since when it has been on public record
   --json                  print the report as JSON""",
     "history-log": """\
 Usage: sdpp history-log FILE --out DIR [--policy NAME] [--submitter-key KEY] [--json]
@@ -308,7 +321,7 @@ Prepares the entries of the key history FILE for the Sigsum transparency log; it
 Writes DIR/N for each entry N: the 32-octet SHA-256 of the entry line, which is all that a log receives. Then
 prints the sigsum-submit command that logs the entries without a proof (N.proof next to FILE) and writes their
 proofs next to FILE, and the sigsum-verify command that checks a proof. Publish the proofs with entries.txt,
-and the submitter's public key as submitter.pub.
+and the submitter's public key as submitter.pub; "sdpp history-verify FILE --domain DOMAIN --log" checks them.
 
 Options:
   --out DIR               folder for the log messages (created if missing; existing files must match)
@@ -827,6 +840,7 @@ def _verify_parser() -> _Parser:
     p.add_argument("--no-tsa", action="store_true")
     p.add_argument("--algorithms")
     p.add_argument("--history", action="store_true")
+    p.add_argument("--registration", action="store_true")
     p.add_argument("--json", action="store_true")
     return p
 
@@ -892,9 +906,16 @@ def _verify(args: argparse.Namespace) -> int:
     verified = api.is_verified(report)
     records: list[core.Record | None] = [None] * len(report.records)
     histories: dict[str, HistoryReport | str] = {}
-    if args.history:
+    logs: dict[str, sigsum.LogCheck] = {}
+    registrations: dict[str, rdap.Registration] = {}
+    now = _now()
+    if args.history or args.registration:
         records = _signed_records(data, sidecar, path.name, len(report.records))
+    if args.history:
         histories = _fetch_histories(records)
+        logs = _check_logs(records, histories)
+    if args.registration:
+        registrations = _fetch_registrations(records, now)
     if args.json:
         results = [asdict(r) for r in report.records]
         if args.history:
@@ -903,7 +924,9 @@ def _verify(args: argparse.Namespace) -> int:
         document = {"file": args.file, "binding": report.binding, "records": results,
                     "key_lookups": report.key_lookups, "https_lookups": report.https_lookups, "verified": verified}
         if args.history:
-            document["histories"] = _histories_json(histories)
+            document["histories"] = _histories_json(histories, logs)
+        if args.registration:
+            document["registrations"] = _registrations_json(registrations, logs, now)
         _json(document)
         return 0 if verified else 1
     results = report.records
@@ -935,11 +958,18 @@ def _verify(args: argparse.Namespace) -> int:
         if not authorization and result.reason:
             rows.append(("Details", result.reason))
         rows.extend(_history_rows(records[i - 1], histories))
+        rows.extend(_log_rows(records[i - 1], histories, logs, now))
+        rows.extend(_registration_rows(records[i - 1], registrations, logs, now))
         for label, value in rows:
             print(LABEL.format(label, value))
-    if histories:
+    if histories or registrations:
         print()
-        print("Key history is informational: it never changes the results above.")
+        if not registrations:
+            print("Key history is informational: it never changes the results above.")
+        elif not histories:
+            print("Domain age is informational: it never changes the results above.")
+        else:
+            print("Key history and domain age are informational: they never change the results above.")
     return 0 if verified else 1
 
 
@@ -1258,9 +1288,9 @@ def _fetch_histories(records: list[core.Record | None]) -> dict[str, HistoryRepo
 
 
 def _history_rows(record: core.Record | None, histories: dict[str, HistoryReport | str]) -> list[tuple[str, str]]:
-    if record is None:
+    report = None if record is None else histories.get(record.domain)
+    if report is None:
         return []
-    report = histories[record.domain]
     if isinstance(report, str):
         return [("Key history", f"unavailable ({report})")]
     summary = keyhistory.history_key_summary(report, record.selector, record.public_key)
@@ -1278,7 +1308,7 @@ def _history_json(record: core.Record | None, histories: dict[str, HistoryReport
             "findings": [asdict(f) for f in keyhistory.check_history_pointer(report, record)]}
 
 
-def _histories_json(histories: dict[str, HistoryReport | str]) -> dict:
+def _histories_json(histories: dict[str, HistoryReport | str], logs: dict[str, sigsum.LogCheck]) -> dict:
     document = {}
     for domain, report in histories.items():
         if isinstance(report, str):
@@ -1288,9 +1318,192 @@ def _histories_json(histories: dict[str, HistoryReport | str]) -> dict:
             entries, reason = len(report.entries), None
             error = None if report.error is None else {k: v for k, v in asdict(report.error).items()
                                                        if k in ("index", "code", "text")}
+        log = logs.get(domain)
         document[domain] = {"url": keyhistory.history_url(domain), "status": status, "entries": entries,
-                            "error": error, "reason": reason}
+                            "error": error, "reason": reason,
+                            "log": None if log is None or isinstance(report, str) else _log_json(log, report)}
     return document
+
+
+# The public log (Sigsum proofs of history entries) and the domain's registration (RDAP): informational
+
+def _ago(now: int, when: int) -> str:
+    age = rdap.age_text(now - when)
+    return "" if age is None else f", {age}"
+
+
+def _day(seconds: int) -> str:
+    return (EPOCH + timedelta(seconds=seconds)).strftime("%Y-%m-%d")
+
+
+def _signing_key(report: HistoryReport, record: core.Record) -> keyhistory.HistoryKey | None:
+    """The history's key for the record's selector, when it is the key that signed the record."""
+    key = report.keys.get(record.selector)
+    return key if key is not None and key.key_fingerprint == core.fingerprint(record.public_key) else None
+
+
+def _check_log(report: HistoryReport, indexes: Iterable[int], fetch: Callable[[str], bytes]) -> sigsum.LogCheck:
+    messages = {i: keyhistory.history_log_message(report.entries[i].line) for i in sorted(set(indexes))}
+    return sigsum.check_log(messages, fetch)
+
+
+def _check_logs(records: list[core.Record | None],
+                histories: dict[str, HistoryReport | str]) -> dict[str, sigsum.LogCheck]:
+    """For each signing domain with a valid key history, the Sigsum proofs of its first entry and of the entries
+    that added the keys that signed."""
+    wanted: dict[str, set[int]] = {}
+    for record in records:
+        report = None if record is None else histories[record.domain]
+        if report is None or isinstance(report, str) or not report.valid:
+            continue
+        indexes = wanted.setdefault(record.domain, {0})
+        key = _signing_key(report, record)
+        if key is not None:
+            indexes.add(key.added)
+    return {domain: _check_log(histories[domain], indexes, partial(doh.fetch_history_file, domain))
+            for domain, indexes in wanted.items()}
+
+
+def _logged(entry: sigsum.LogEntry, policy: str | None, now: int) -> str:
+    """How a verified entry is on public record."""
+    if entry.time is None:
+        return f"logged without a time: the Sigsum policy {policy} requires no witnesses"
+    return f"on public record since {_when(entry.time)}{_ago(now, entry.time)}"
+
+
+def _log_rows(record: core.Record | None, histories: dict[str, HistoryReport | str],
+              logs: dict[str, sigsum.LogCheck], now: int) -> list[tuple[str, str]]:
+    check = None if record is None else logs.get(record.domain)
+    if check is None:
+        return []
+    if check.status == "unavailable":
+        return [("Public log", f"not checked: submitter.pub is unavailable: {check.reason}")]
+    if check.status == "invalid":
+        return [("Public log", f"WARNING: submitter.pub is invalid: {check.reason}")]
+    if check.status == "unknown-policy":
+        return [("Public log", f"not checked: {check.reason}")]
+    report = histories[record.domain]
+    key = _signing_key(report, record)
+    texts = []
+    for entry in [check.entries[0]] + ([check.entries[key.added]] if key is not None and key.added else []):
+        i = entry.index
+        if entry.status == "missing":
+            texts.append(f"not on public record: no Sigsum proof for entry #0: {entry.reason}" if i == 0 else
+                         f"no Sigsum proof for entry #{i}, which added {record.selector}: {entry.reason}")
+        elif entry.status == "invalid":
+            texts.append(f"WARNING: the Sigsum proof for entry #{i} does not verify: {entry.reason}")
+        elif i == 0:
+            texts.append(f"key history {_logged(entry, check.policy, now)}"
+                         + ("" if entry.time is None else f" (Sigsum policy {check.policy})"))
+        else:
+            texts.append(f"{record.selector} {_logged(entry, check.policy, now)} (entry #{i})")
+    return [("Public log" if n == 0 else "", text) for n, text in enumerate(texts)]
+
+
+def _log_json(check: sigsum.LogCheck, report: HistoryReport) -> dict:
+    return {"status": check.status, "policy": check.policy,
+            "entries": [{"index": e.index, "selector": report.entries[e.index].selector, "status": e.status,
+                         "time": e.time, "witnesses": [{"name": name, "time": t} for name, t in e.witnesses],
+                         "reason": e.reason} for e in check.entries.values()],
+            "reason": check.reason}
+
+
+def _log_findings(check: sigsum.LogCheck) -> list[HistoryFinding]:
+    """history-verify --log: what needs attention, as warnings."""
+    if check.status == "unavailable":
+        return [HistoryFinding(None, "warning", "log-unavailable", "The log submitter key file submitter.pub is "
+                               f"unavailable, so no Sigsum proof was checked: {check.reason}")]
+    if check.status == "invalid":
+        return [HistoryFinding(None, "warning", "log-submitter-invalid",
+                               f"The log submitter key file submitter.pub is invalid: {check.reason}")]
+    if check.status == "unknown-policy":
+        return [HistoryFinding(None, "warning", "log-unknown-policy", f"No Sigsum proof was checked: {check.reason}")]
+    findings = []
+    for e in check.entries.values():
+        if e.status == "missing":
+            findings.append(HistoryFinding(e.index, "warning", "log-missing",
+                                           f"Entry #{e.index} has no Sigsum proof: {e.reason}"))
+        elif e.status == "invalid":
+            findings.append(HistoryFinding(e.index, "warning", "log-invalid",
+                                           f"The Sigsum proof of entry #{e.index} does not verify: {e.reason}"))
+    return findings
+
+
+def _log_status_rows(check: sigsum.LogCheck, now: int) -> list[tuple[str, str]]:
+    """history-verify --log: the policy and each entry's status (the warnings give the reasons)."""
+    if check.status != "checked":
+        return [("Public log", "not checked")]
+    rows = [("Public log", f"Sigsum policy {check.policy}")]
+    for e in check.entries.values():
+        if e.status == "verified":
+            text = _logged(e, check.policy, now)
+            if e.witnesses:
+                text += ", cosigned by " + ", ".join(name for name, _ in e.witnesses)
+        else:
+            text = "no proof" if e.status == "missing" else "the proof does not verify"
+        rows.append(("", f"#{e.index}  {text}"))
+    return rows
+
+
+def _local_log_file(folder: Path, name: str) -> bytes:
+    path = folder / name
+    if not path.is_file():
+        raise CliError(f"{path} does not exist")
+    return _read_limited(path, sigsum.MAX_PROOF)
+
+
+def _fetch_registrations(records: list[core.Record | None], now: int) -> dict[str, rdap.Registration]:
+    """When each signing domain's registrable domain was registered. The bootstrap registry is fetched once."""
+    fetched: dict[str, bytes | DiscoveryError] = {}
+
+    def fetch(url: str, limit: int) -> bytes:
+        if url not in fetched:
+            accept = "application/json" if url == rdap.BOOTSTRAP_URL else "application/rdap+json"
+            try:
+                fetched[url] = doh.fetch_url(url, limit, accept=accept)
+            except DiscoveryError as exc:
+                fetched[url] = exc
+        body = fetched[url]
+        if isinstance(body, DiscoveryError):
+            raise body
+        return body
+
+    found: dict[str, rdap.Registration] = {}
+    for record in records:
+        if record is not None and record.domain not in found:
+            found[record.domain] = rdap.check_registration(record.domain, fetch, now)
+    return found
+
+
+def _first_logged(logs: dict[str, sigsum.LogCheck], domain: str) -> int | None:
+    """Since when the domain's key history has been on public record, if its first entry's proof verified."""
+    check = logs.get(domain)
+    entry = None if check is None else check.entries.get(0)
+    return entry.time if entry is not None and entry.status == "verified" else None
+
+
+def _registration_rows(record: core.Record | None, registrations: dict[str, rdap.Registration],
+                       logs: dict[str, sigsum.LogCheck], now: int) -> list[tuple[str, str]]:
+    registration = None if record is None else registrations.get(record.domain)
+    if registration is None:
+        return []
+    if registration.status == "not-applicable":
+        return [("Domain age", f"not applicable: {registration.reason}")]
+    if registration.status == "unavailable" or registration.registered is None:
+        return [("Domain age", f"unavailable ({registration.reason})")]
+    rows = [("Domain age", f"{registration.registrable} registered {_day(registration.registered)}"
+                           f"{_ago(now, registration.registered)} (RDAP: {urlsplit(registration.source).hostname})")]
+    rows += [("", f"WARNING: {finding}")
+             for finding in rdap.findings(registration, now, _first_logged(logs, record.domain))]
+    return rows
+
+
+def _registrations_json(registrations: dict[str, rdap.Registration], logs: dict[str, sigsum.LogCheck],
+                        now: int) -> dict:
+    return {domain: {"domain": r.domain, "registrable": r.registrable, "status": r.status, "registered": r.registered,
+                     "source": r.source, "reason": r.reason,
+                     "findings": rdap.findings(r, now, _first_logged(logs, domain))}
+            for domain, r in registrations.items()}
 
 
 # history-add / history-retire / history-revoke
@@ -1422,6 +1635,7 @@ def _history_verify_parser() -> _Parser:
     p.add_argument("--selector", action="append", default=[])
     p.add_argument("--resolver", choices=tuple(api.RESOLVERS), default="cloudflare")
     p.add_argument("--pinned")
+    p.add_argument("--log", action="store_true")
     p.add_argument("--json", action="store_true")
     return p
 
@@ -1461,6 +1675,12 @@ def _history_verify(args: argparse.Namespace) -> int:
         dns = {selector: _dns_value(api.lookup_key(args.domain, selector, resolver=args.resolver))
                for selector in sorted(set(report.keys) | set(args.selector))}
         findings.extend(keyhistory.compare_history_dns(report, dns))
+    log = None
+    if args.log and report.valid:
+        fetch = (partial(_local_log_file, Path(args.file).parent) if args.file
+                 else partial(doh.fetch_history_file, args.domain))
+        log = _check_log(report, range(len(report.entries)), fetch)
+        findings.extend(_log_findings(log))
     warnings = [f for f in findings if f.level == "warning"]
     code = 0 if report.valid and not warnings else 1
     if args.json:
@@ -1471,7 +1691,8 @@ def _history_verify(args: argparse.Namespace) -> int:
                "keys": [{"selector": k.selector, "algorithm": k.algorithm, "fingerprint": core.b64(k.key_fingerprint),
                          "root": k.root, "added": k.added, "endorsed_by": k.endorsed_by, "anchor": k.anchor,
                          "not_after": k.not_after, "revoked": k.revoked} for k in report.keys.values()],
-               "findings": [asdict(f) for f in findings], "dns": dns})
+               "findings": [asdict(f) for f in findings], "dns": dns,
+               "log": None if log is None else _log_json(log, report)})
         return code
     error = report.error
     if error is not None:
@@ -1487,6 +1708,10 @@ def _history_verify(args: argparse.Namespace) -> int:
                  for i, (selector, txt) in enumerate(dns.items())]
     elif args.dns:
         rows.append(("DNS", "not compared: the key history is invalid"))
+    if log is not None:
+        rows += _log_status_rows(log, _now())
+    elif args.log:
+        rows.append(("Public log", "not checked: the key history is invalid"))
     rows += [("Warning", _finding_text(f)) for f in warnings]
     print(f"{source}: key history of {args.domain}")
     for label, value in rows:

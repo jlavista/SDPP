@@ -1,4 +1,5 @@
 // Shared fixtures and helpers for the Playwright suites (not a spec file itself).
+import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { AUTHENTIC_DATA, decode, encode, RECURSION_AVAILABLE, type Packet, type SoaAnswer } from '@leichtgewicht/dns-packet';
 import { execFileSync } from 'node:child_process';
@@ -7,6 +8,8 @@ import { readFileSync } from 'node:fs';
 import { delimiter, resolve } from 'node:path';
 import vectors from '../fixtures/sdpp-test-vectors-00.json' with { type: 'json' };
 import embedded from '../fixtures/sdpp-embedded-vectors-00.json' with { type: 'json' };
+import { generateKey } from '../web/keyfile';
+import { historyAdd } from '../web/keyhistory';
 
 export { AUTHENTIC_DATA, decode, encode, RECURSION_AVAILABLE, type Packet };
 
@@ -157,6 +160,10 @@ export async function sdppNetInsecure(page: Page, lines: Record<string, string>,
   pubs: Record<string, string> = {}, history?: string) {
   await page.route(/^https:\/\//, async route => {
     const url = new URL(route.request().url());
+    // check-domain.html also looks up the domain age, starting at IANA's RDAP bootstrap registry (tests/signals.spec.ts).
+    if (url.href === 'https://data.iana.org/rdap/dns.json') {
+      return route.fulfill({ status: 404, contentType: 'text/plain', headers: ACAO, body: 'Not found' });
+    }
     if (url.href === 'https://sdpp.net/.well-known/sdpp/history/entries.txt') {
       return history === undefined
         ? route.fulfill({ status: 404, contentType: 'text/plain', headers: ACAO, body: 'Not found' })
@@ -210,6 +217,33 @@ export async function openAdvanced(page: Page) {
 
 export const noOverflow = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
+
+/** The page as shown passes WCAG 2.2 AA (checked in Chromium, as in demo.spec.ts) and fits 320 px without overflow. */
+export async function accessibleAt320(page: Page, browserName: string) {
+  if (browserName === 'chromium') {
+    const { violations } = await new AxeBuilder({ page })
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
+    expect(violations.map(v => `${v.id} (${v.impact}) x${v.nodes.length}: ${v.nodes[0]?.target.join(' ')}`)).toEqual([]);
+  }
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 320, height: 800 });
+  expect(await noOverflow(page)).toBe(true);
+  if (size) await page.setViewportSize(size);
+}
+
+/** 2026-11-18 10:00:00 UTC, before the records signed in the key history tests (2026-11-21). */
+export const T0 = 1794996000;
+
+export const entriesText = (lines: readonly string[]) => lines.map(line => `${line}\n`).join('');
+
+/** A root key and `selector`, endorsed by it, in a new key history of example.org (added at T0 and T0 + 600). */
+export function newHistory(selector: string) {
+  const root = generateKey('mldsa87');
+  const key = generateKey('mldsa87');
+  const lines = [historyAdd([], 'example.org', 'root', root, { root: true, time: T0 })];
+  lines.push(historyAdd(lines, 'example.org', selector, key, { endorser: { selector: 'root', key: root }, time: T0 + 600 }));
+  return { root, key, lines };
+}
 
 /** Clicks a download link and returns the saved bytes (use only for text, key and PNG files). */
 export async function downloadBytes(page: Page, link: Locator, expectedName?: string): Promise<Buffer> {

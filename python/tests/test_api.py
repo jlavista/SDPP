@@ -30,7 +30,10 @@ def test_version_and_exports():
     assert sdpp.DEFAULT_TSA_URLS == ("http://timestamp.digicert.com", "https://timestamp.sectigo.com")
     assert sdpp.STATUSES == ("Verified (DNSSEC)", "Verified (DNS + HTTPS)", "Invalid", "Revoked", "Unable to verify",
                              "Unsigned")
-    source = "\n".join(p.read_text(encoding="utf-8") for p in [*PACKAGE.glob("*.py"), PACKAGE.parent / "pyproject.toml"])
+    # SDPP signs only with ML-DSA. Sigsum's logs, witnesses and submitters sign with Ed25519 by its design, so only
+    # sigsum.py, which checks their proofs as public-record evidence beside a key history, may name it.
+    source = "\n".join(p.read_text(encoding="utf-8") for p in [*PACKAGE.glob("*.py"), PACKAGE.parent / "pyproject.toml"]
+                       if p.name != "sigsum.py")
     assert not re.search(r"ed25519|nacl", source, re.I)
 
 

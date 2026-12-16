@@ -24,3 +24,6 @@ sdpp = "sdpp.cli:main"
 
 [tool.setuptools]
 packages = ["sdpp"]
+
+[tool.setuptools.package-data]
+sdpp = ["public_suffix_list.dat", "sigsum_policies/*.builtin-policy", "sigsum_policies/LICENSE"]

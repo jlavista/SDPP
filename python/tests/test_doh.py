@@ -193,3 +193,89 @@ def test_alternate_host_rejects_two_label_www_domain():
     assert sdpp.core.https_line_matches(LINE.encode("ascii") + b"\n", LINE)
     assert sdpp.core.https_line_matches(LINE.encode("ascii") + b"\r\n", LINE)
     assert not sdpp.core.https_line_matches(LINE.encode("ascii") + b"\r", LINE)
+
+
+def get(routes, call, addresses=None):
+    """Run `call()` with `routes[(host, path and query)]` = (status, headers, body) served at pinned public addresses
+    (or those in `addresses`); returns its result and the (host, path and query, Accept) of each request."""
+    ips = {host: f"9.9.8.{n}" for n, host in enumerate(sorted({host for host, _ in routes}), start=1)}
+    ips.update(addresses or {})
+    hosts = {ip: host for host, ip in ips.items()}
+    seen = []
+
+    def resolve(host, *args, **kwargs):
+        return [(2, 1, 6, "", (ips[host.removesuffix(".")], 443))]
+
+    def handle(request):
+        host = request.headers["host"]
+        assert hosts[request.url.host] == host == request.extensions["sni_hostname"]
+        assert "cookie" not in request.headers and "authorization" not in request.headers
+        target = request.url.raw_path.decode("ascii")
+        seen.append((host, target, request.headers["accept"]))
+        status, headers, body = routes[(host, target)]
+        return httpx.Response(status, headers=headers, stream=httpx.ByteStream(body))
+
+    with (patch.object(doh.socket, "getaddrinfo", side_effect=resolve),
+          patch.object(doh.httpx, "Client", side_effect=lambda **_: CLIENT(transport=httpx.MockTransport(handle)))):
+        return call(), seen
+
+
+def test_key_history_log_files_are_fetched_beside_entries_txt_in_any_media_type():
+    folder = doh.HISTORY_PATH.removesuffix("entries.txt")
+    proof = b"version=2\n" * 6553 + b"proof\n"
+    assert len(proof) == doh.MAX_HISTORY_FILE
+    routes = {("example.org", folder + "12.proof"): (200, {"Content-Type": "application/octet-stream"}, proof)}
+    assert get(routes, lambda: doh.fetch_history_file("example.org", "12.proof")) == (
+        proof, [("example.org", folder + "12.proof", "*/*")])
+    routes = {("example.org", folder + "submitter.pub"): (301, {"Location": "https://www.example.org" + folder
+                                                                            + "submitter.pub"}, b""),
+              ("www.example.org", folder + "submitter.pub"): (200, {}, b"keys\n")}
+    assert get(routes, lambda: doh.fetch_history_file("example.org", "submitter.pub"))[0] == b"keys\n"
+    for status, body, message in [(200, proof + b"x", "size or time"),
+                                  (404, b"", r"^Unexpected response \(HTTP 404\)$")]:
+        with pytest.raises(sdpp.DiscoveryError, match=message):
+            get({("example.org", folder + "0.proof"): (status, {}, body)},
+                lambda: doh.fetch_history_file("example.org", "0.proof"))
+    for name in ("entries.txt", "01.proof", "2048.proof", "-1.proof", "../key1.txt", "0.PROOF", "submitter.pub.txt"):
+        with pytest.raises(ValueError, match="Not a key history log file"):
+            doh.fetch_history_file("example.org", name)
+
+
+def test_urls_are_fetched_over_https_from_public_addresses_with_at_most_three_redirects():
+    rdap_json = {"Content-Type": "application/rdap+json"}
+    body = b'{"objectClassName": "domain"}'
+    url = "https://rdap.example.net/domain/example.org"
+    routes = {("rdap.example.net", "/domain/example.org"): (200, rdap_json, body)}
+    assert get(routes, lambda: doh.fetch_url(url, len(body), accept="application/rdap+json")) == (
+        body, [("rdap.example.net", "/domain/example.org", "application/rdap+json")])
+    assert get(routes, lambda: doh.fetch_url("https://RDAP.example.net:443/domain/example.org", 99))[1] == [
+        ("rdap.example.net", "/domain/example.org", "application/json")]
+    with pytest.raises(sdpp.DiscoveryError, match="size or time"):
+        get(routes, lambda: doh.fetch_url(url, len(body) - 1))
+
+    hops = {("a.example.net", "/x"): (302, {"Location": "https://b.example.net/y?q=1"}, b""),
+            ("b.example.net", "/y?q=1"): (303, {"Location": "/z"}, b""),
+            ("b.example.net", "/z"): (307, {"Location": url}, b""), **routes}
+    result, seen = get(hops, lambda: doh.fetch_url("https://a.example.net/x", 99))
+    assert result == body and [request[:2] for request in seen] == [
+        ("a.example.net", "/x"), ("b.example.net", "/y?q=1"), ("b.example.net", "/z"),
+        ("rdap.example.net", "/domain/example.org")]
+    hops[("rdap.example.net", "/domain/example.org")] = (308, {"Location": "https://a.example.net/x"}, b"")
+    with pytest.raises(sdpp.DiscoveryError, match="more than three"):
+        get(hops, lambda: doh.fetch_url("https://a.example.net/x", 99))
+
+    for status, headers, message in [(301, {}, "HTTP 301 without a Location"),
+                                     (302, {"Location": "http://rdap.example.net/"}, "Not an HTTPS URL"),
+                                     (404, rdap_json, r"\(HTTP 404\)"),
+                                     (200, {**rdap_json, "Content-Encoding": "gzip"}, r"\(HTTP 200\)")]:
+        with pytest.raises(sdpp.DiscoveryError, match=message):
+            get({("rdap.example.net", "/domain/example.org"): (status, headers, body)}, lambda: doh.fetch_url(url, 99))
+    for bad in ("http://rdap.example.net/", "ftp://rdap.example.net/", "https://user@rdap.example.net/",
+                "https://rdap.example.net:8443/", "https://192.0.2.1/", "https://[2001:db8::1]/", "https://localhost/",
+                "https://rdap.example.net/#top", "https://rdap.example.net/a b", "/domain/example.org"):
+        with pytest.raises(sdpp.DiscoveryError, match="Not an HTTPS URL"):
+            doh.fetch_url(bad, 99)
+    with pytest.raises(sdpp.DiscoveryError, match="not a public address"):
+        get(routes, lambda: doh.fetch_url(url, 99), addresses={"rdap.example.net": "10.0.0.1"})
+    with pytest.raises(sdpp.DiscoveryError, match="public DNS hostname"):
+        doh.fetch_url("https://printer.local/x", 99)

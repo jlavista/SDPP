@@ -5,9 +5,14 @@ import {
 import { checkPublicKeyFile, pubFinding, verdict, type Finding } from './domain-helpers';
 import { el, element } from './dom';
 import { classifyDnsRecord, diagnoseDns, endpoints, type ClassifiedDns } from './doh';
-import { findingRow, lookupHistory, requestFailed, summaryText, type HistoryLookup } from './history-ui';
+import {
+  findingRow, firstLogged, logTexts, lookupHistory, registrationTexts, requestFailed, summaryText,
+  unavailableRegistration, type HistoryLookup,
+} from './history-ui';
 import { compareHistoryDns } from './keyhistory';
 import { inspectPublicKeyFile, inspectPublisherHttps, type HttpsCheck } from './network';
+import type { Registration } from './rdap';
+import type { LogCheck } from './sigsum';
 import { action, provider } from './verifier-ui';
 
 export { checkPublicKeyFile, pubFinding, verdict };
@@ -81,7 +86,7 @@ function httpsFinding(dns: ClassifiedDns, https: HttpsCheck | undefined): Findin
 }
 
 function render(target: HTMLElement, domain: string, selector: string, ownerName: string, resolverUrl: string,
-  dns: ClassifiedDns, https: HttpsCheck | undefined, pubCheck: HttpsCheck | undefined): HTMLElement {
+  dns: ClassifiedDns, https: HttpsCheck | undefined, pubCheck: HttpsCheck | undefined): { history: HTMLElement; age: HTMLElement } {
   const pub = pubFinding(dns, pubCheck);
   const v = verdict(dns, https, pub, domain, selector, ownerName);
   const head = document.createElement('section');
@@ -104,13 +109,17 @@ function render(target: HTMLElement, domain: string, selector: string, ownerName
   const history = document.createElement('section');
   history.className = 'history-block';
   history.append(element('strong', 'Key history'), element('p', 'Checking the key history…'));
+  const age = document.createElement('section');
+  age.className = 'history-block';
+  age.append(element('strong', 'Domain age'), element('p', 'Checking when the domain was registered…'));
   target.replaceChildren(head,
     section('1. DNS TXT record and DNSSEC', dnsFinding(dns, ownerName)),
     section('2. Publisher HTTPS line', httpsFinding(dns, https)),
     section('3. Public key file (.pub, optional)', pub),
     history,
+    age,
     element('p', `Resolver: ${resolverUrl}.`));
-  return history;
+  return { history, age };
 }
 
 /**
@@ -124,9 +133,31 @@ function comparableTxt(dns: ClassifiedDns): string | null | undefined {
   return candidates.length > 1 ? undefined : candidates[0] ?? null;
 }
 
+/** A history lookup with the public log check of its first entry and of the entry that added the selector's key. */
+interface HistoryCheck {
+  lookup: HistoryLookup;
+  log: LogCheck | null;
+}
+
+/** Fetches the key history and, when it is valid, checks its public log; never rejects. */
+async function checkHistory(domain: string, selector: string): Promise<HistoryCheck> {
+  const lookup = await lookupHistory(domain);
+  const key = lookup.report?.keys.get(selector);
+  if (!lookup.report?.valid) return { lookup, log: null };
+  const indexes = new Set([0, ...(key ? [key.added] : [])]);
+  try {
+    const { checkHistoryLog } = await import('./public-log');
+    return { lookup, log: await checkHistoryLog(lookup.report, indexes) };
+  } catch {
+    return { lookup, log: null };
+  }
+}
+
 /** Fills the key history block after the result; informational, it never changes the verdict. */
-function showHistory(block: HTMLElement, lookup: HistoryLookup, selector: string, txt: string | null | undefined) {
+function showHistory(block: HTMLElement, checked: HistoryCheck, selector: string, txt: string | null | undefined,
+  now: number) {
   if (!block.isConnected) return;
+  const { lookup, log } = checked;
   const rows: HTMLElement[] = [];
   if (!lookup.report) {
     rows.push(element('p', `unavailable (${lookup.unavailable})`));
@@ -143,8 +174,28 @@ function showHistory(block: HTMLElement, lookup: HistoryLookup, selector: string
         if (finding.selector === selector) rows.push(element('p', findingRow(finding)));
       }
     }
+    if (log) {
+      logTexts(log, selector, report.keys.get(selector) ?? null, now)
+        .forEach((text, i) => rows.push(element('p', i ? text : `Public log: ${text}`)));
+    }
   }
   rows.push(element('p', 'Key history is informational: it never changes the verdict above.'));
+  block.replaceChildren(block.firstElementChild!, ...rows);
+}
+
+/** Fills the domain age block once the history check settles (a registration after the history was logged warns). */
+function showAge(block: HTMLElement, registration: Registration, checked: HistoryCheck, domain: string, selector: string,
+  now: number) {
+  if (!block.isConnected) return;
+  const logs = new Map<string, LogCheck>(checked.log ? [[domain, checked.log]] : []);
+  const rows = registrationTexts(registration, firstLogged(logs, domain), now).map(text => element('p', text));
+  if (registration.status === 'unavailable' && registration.reason && requestFailed(registration.reason)) {
+    const note = document.createElement('p');
+    note.append('Browsers can read it only when the registry\'s RDAP server sends ', code('Access-Control-Allow-Origin'),
+      '. The command-line tool has no such limit: ', code(`sdpp check-domain ${domain} ${selector}`), '.');
+    rows.push(note);
+  }
+  rows.push(element('p', 'Domain age is informational: it never changes the verdict above.'));
   block.replaceChildren(block.firstElementChild!, ...rows);
 }
 
@@ -186,8 +237,13 @@ export function wireDomainChecker() {
     }
 
     const activeProvider = provider();
-    // The optional key history is fetched alongside, and shown after the result once it arrives.
-    const history = lookupHistory(domain);
+    const now = Math.floor(Date.now() / 1000);
+    // The optional key history (with its public log) and the domain age are fetched alongside, and shown after the
+    // result once they arrive.
+    const history = checkHistory(domain, selector);
+    const registration = import('./domain-age').then(m => m.checkRegistrations([domain], now))
+      .then(found => found.get(domain)!)
+      .catch((error: unknown) => unavailableRegistration(domain, error instanceof Error ? error.message || error.name : String(error)));
     const dns = classifyDnsRecord(await diagnoseDns(ownerName, activeProvider));
     const classified = dns.diag.state !== 'indeterminate' && !!dns.key;
     // The HTTPS line is part of the setup only for a confirmed unsigned delegation (for a key or a revocation).
@@ -195,8 +251,9 @@ export function wireDomainChecker() {
       classified && dns.diag.state === 'insecure' ? inspectPublisherHttps(domain, selector) : undefined,
       classified && !dns.key!.revoked ? inspectPublicKeyFile(domain, selector) : undefined,
     ]);
-    const block = render(resultEl, domain, selector, ownerName, endpoints[activeProvider], dns, https, pub);
-    void history.then(lookup => showHistory(block, lookup, selector, comparableTxt(dns)));
+    const blocks = render(resultEl, domain, selector, ownerName, endpoints[activeProvider], dns, https, pub);
+    void history.then(checked => showHistory(blocks.history, checked, selector, comparableTxt(dns), now));
+    void Promise.all([registration, history]).then(([found, checked]) => showAge(blocks.age, found, checked, domain, selector, now));
   });
 
   form.addEventListener('submit', event => {

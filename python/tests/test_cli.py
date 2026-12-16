@@ -1,6 +1,7 @@
 """The `sdpp` command line (FILES/pq-port/CLI-CONTRACT.md) with the network mocked: TSA requests go to a test
 authority through `cli._send`, DNS answers come from the test keys, sleeps are recorded instead of slept."""
 
+import calendar
 from dataclasses import dataclass
 import hashlib
 import json
@@ -11,8 +12,9 @@ from typing import Any
 import pytest
 
 import sdpp
-from sdpp import cli, core, doh, keys, tsa
+from sdpp import cli, core, doh, keyhistory, keys, rdap, sigsum, tsa
 from support import DOMAIN, KEY65, KEY87, TIME, TXT, no_https, samples, secure
+from tools.sigsum_vectors import POLICIES as SIGSUM_POLICIES, Log, ssh_line
 from tsa_helper import GEN_TIME, LEAF_NOT_AFTER, issue_chain
 
 DIGICERT, SECTIGO = sdpp.DEFAULT_TSA_URLS
@@ -40,6 +42,10 @@ class Authority:
 
 def unexpected(*args, **kwargs):
     raise AssertionError(f"unexpected call {args}")
+
+
+def not_found(*args, **kwargs):
+    raise sdpp.DiscoveryError("Unexpected response (HTTP 404)")
 
 
 @dataclass
@@ -87,6 +93,8 @@ def env(tmp_path, chain, capsys, monkeypatch):
     monkeypatch.setattr(tsa, "post", unexpected)
     monkeypatch.setattr(doh, "lookup", lambda name, resolver="cloudflare": secure(name))
     monkeypatch.setattr(doh, "fetch_https_key", no_https)
+    monkeypatch.setattr(doh, "fetch_history_file", not_found)
+    monkeypatch.setattr(doh, "fetch_url", unexpected)
     return Env(tmp_path, key, root, root_pem, authority, sleeps, capsys)
 
 
@@ -697,8 +705,8 @@ def test_history_verify_checks_the_chain_dns_and_a_pinned_copy(env, monkeypatch)
         "  Warning      DNS publishes a different key for key2 than the history (dns-key-changed)")
     code, out, _ = env.run("history-verify", path, "--domain", DOMAIN, "--dns", "--selector", "key3", "--json")
     result = json.loads(out)
-    assert code == 1 and list(result) == ["domain", "source", "valid", "entries", "keys", "findings", "dns"]
-    assert (result["source"], result["valid"]) == (str(path), True)
+    assert code == 1 and list(result) == ["domain", "source", "valid", "entries", "keys", "findings", "dns", "log"]
+    assert (result["source"], result["valid"], result["log"]) == (str(path), True, None)
     assert [(f["code"], f["index"], f["selector"]) for f in result["findings"]] == [
         ("genesis", 0, None), ("dns-key-changed", None, "key2"), ("not-in-history", None, "key3")]
     assert result["dns"] == {"key1": TXT["key1._sdpp.example.org"], "key2": TXT["key1._sdpp.example.org"],
@@ -852,9 +860,10 @@ def test_verify_history_adds_informational_rows_and_never_changes_the_result(env
     env.sign(notes, "--no-timestamp", "--history", history_file(env, lines))
     code, out, err = env.run("verify", notes, "--history")
     assert (code, err, fetched) == (0, "", [DOMAIN])
-    assert out.splitlines()[-4:] == [
+    assert out.splitlines()[-5:] == [
         "  Key history  key1 added 2026-11-21, endorsed by root; revoked 2026-11-21; 4 entries",
         "               The record claims to have been signed when the history had 3 entries",
+        "  Public log   not checked: submitter.pub is unavailable: Unexpected response (HTTP 404)",
         "",
         "Key history is informational: it never changes the results above."]
 
@@ -868,7 +877,9 @@ def test_verify_history_adds_informational_rows_and_never_changes_the_result(env
                       "text": "The record claims to have been signed when the history had 3 entries",
                       "selector": None}]}
     assert result["histories"] == {DOMAIN: {"url": HISTORY_URL, "status": "valid", "entries": 4, "error": None,
-                                            "reason": None}}
+                                            "reason": None, "log": {
+                                                "status": "unavailable", "policy": None, "entries": [],
+                                                "reason": "Unexpected response (HTTP 404)"}}}
 
     after = env.file("after.txt", b"after\n")
     env.sign(after, "--no-timestamp", "--history", history_file(env, revoked, "revoked.txt"))
@@ -883,6 +894,7 @@ def test_verify_history_adds_informational_rows_and_never_changes_the_result(env
         "summary": "Key history: INVALID at entry #1 (broken-chain)", "findings": []}
     assert result["histories"][DOMAIN]["error"] == {
         "index": 1, "code": "broken-chain", "text": "prev is not the SHA-512 of the previous entry"}
+    assert result["histories"][DOMAIN]["log"] is None
 
     def unavailable(domain):
         raise sdpp.DiscoveryError("Key history unavailable: HTTP 404")
@@ -893,10 +905,244 @@ def test_verify_history_adds_informational_rows_and_never_changes_the_result(env
     result = json.loads(out)
     assert result["records"][0]["history"] is None and result["histories"][DOMAIN] == {
         "url": HISTORY_URL, "status": "unavailable", "entries": None, "error": None,
-        "reason": "Key history unavailable: HTTP 404"}
+        "reason": "Key history unavailable: HTTP 404", "log": None}
 
     monkeypatch.setattr(doh, "fetch_history", unexpected)
     code, out, _ = env.run("verify", notes)
     assert code == 0 and "Key history" not in out
     code, out, _ = env.run("verify", env.file("plain.txt", b"plain\n"), "--history")
     assert code == 1 and "Key history" not in out
+
+
+# --- the public log of the key history (Sigsum) and the domain's registration (RDAP) -----------------------------
+
+RDAP_URL = "https://rdap.example/domain/example.org"
+COSIGNED = ", 2 days ago, cosigned by witness-a, witness-b"
+
+
+def use_test_policies(monkeypatch):
+    """The Sigsum test policies of tools/sigsum_vectors.py, as if built in."""
+    policies = {**sigsum.builtin_policies(), **{name: text.encode() for name, text in SIGSUM_POLICIES.items()}}
+    monkeypatch.setattr(sigsum, "builtin_policies", lambda: policies)
+
+
+def logged_history(lines, cosign=None, policy="sdpp-test") -> dict[str, bytes]:
+    """submitter.pub, naming `policy`, and the proof of each entry in the test log log-a: entry #i cosigned by
+    witness-a at TIME + 60 (i + 1) and witness-b at TIME + 90 (i + 1), or by the (witness, time) of `cosign(i)`."""
+    log = Log("log-a")
+    for line in lines:
+        log.add(keyhistory.history_log_message(line), "submitter")
+    cosign = cosign or (lambda i: [("witness-a", TIME + 60 * (i + 1)), ("witness-b", TIME + 90 * (i + 1))])
+    files = {"submitter.pub": f"{ssh_line('submitter', 'sdpp test submitter', policy)}\n".encode()}
+    files.update({f"{i}.proof": log.proof(i, len(lines), cosign(i)).encode() for i in range(len(lines))})
+    return files
+
+
+def serve_log(monkeypatch, files) -> list[tuple[str, str]]:
+    """Serve `files` beside the key history; returns the (domain, name) of each request."""
+    fetched = []
+
+    def fetch(domain, name):
+        fetched.append((domain, name))
+        if name not in files:
+            raise sdpp.DiscoveryError("Unexpected response (HTTP 404)")
+        return files[name]
+    monkeypatch.setattr(doh, "fetch_history_file", fetch)
+    return fetched
+
+
+def rdap_service(monkeypatch, registered) -> list[tuple[str, int, str]]:
+    """Serve IANA's RDAP bootstrap registry, naming https://rdap.example/ for .org, and the RDAP domain object of
+    example.org registered at `registered` (RFC 3339), or raise `registered`; returns the (url, limit, Accept) of each
+    request."""
+    calls = []
+
+    def fetch(url, limit, seconds=20, *, accept="application/json"):
+        calls.append((url, limit, accept))
+        if url == rdap.BOOTSTRAP_URL:
+            return json.dumps({"services": [[["com"], ["https://rdap.example.com/"]],
+                                            [["org"], ["http://rdap.example/", "https://rdap.example/"]]]}).encode()
+        assert url == RDAP_URL
+        if isinstance(registered, Exception):
+            raise registered
+        return json.dumps({"objectClassName": "domain", "ldhName": "EXAMPLE.ORG", "events": [
+            {"eventAction": "last changed", "eventDate": "2026-11-20T00:00:00Z"},
+            {"eventAction": "registration", "eventDate": registered}]}).encode()
+    monkeypatch.setattr(doh, "fetch_url", fetch)
+    return calls
+
+
+def test_verify_history_shows_since_when_the_key_history_is_on_public_record(env, monkeypatch):
+    lines = history_lines()
+    use_test_policies(monkeypatch)
+    monkeypatch.setattr(doh, "fetch_history", lambda domain: "".join(f"{line}\n" for line in lines).encode())
+    notes = env.file("notes.txt", b"notes\n")
+    env.sign(notes, "--no-timestamp", "--history", history_file(env, lines))
+    monkeypatch.setattr(cli, "_now", lambda: TIME + 3 * 86400)
+    files = logged_history(lines)
+    fetched = serve_log(monkeypatch, files)
+    code, out, err = env.run("verify", notes, "--history")
+    assert (code, err) == (0, "") and "  Result       Verified (DNSSEC)\n" in out
+    assert fetched == [(DOMAIN, "submitter.pub"), (DOMAIN, "0.proof"), (DOMAIN, "1.proof")]
+    assert out.splitlines()[-4:] == [
+        "  Public log   key history on public record since 2026-11-21 18:01:30 UTC, 2 days ago "
+        "(Sigsum policy sdpp-test)",
+        "               key1 on public record since 2026-11-21 18:03:00 UTC, 2 days ago (entry #1)",
+        "",
+        "Key history is informational: it never changes the results above."]
+    code, out, _ = env.run("verify", notes, "--history", "--json")
+
+    def witnesses(i):
+        return [{"name": "witness-a", "time": TIME + 60 * (i + 1)}, {"name": "witness-b", "time": TIME + 90 * (i + 1)}]
+    assert code == 0 and json.loads(out)["histories"][DOMAIN]["log"] == {
+        "status": "checked", "policy": "sdpp-test", "reason": None, "entries": [
+            {"index": 0, "selector": "root", "status": "verified", "time": TIME + 90, "witnesses": witnesses(0),
+             "reason": None},
+            {"index": 1, "selector": "key1", "status": "verified", "time": TIME + 180, "witnesses": witnesses(1),
+             "reason": None}]}
+
+    def public_log(served):
+        serve_log(monkeypatch, served)
+        code, out, _ = env.run("verify", notes, "--history")
+        assert code == 0 and "  Result       Verified (DNSSEC)\n" in out
+        start = out.index("  Public log")
+        return out[start:out.index("\n\n", start)].splitlines()
+    assert public_log({"submitter.pub": files["submitter.pub"], "0.proof": files["2.proof"]}) == [
+        "  Public log   WARNING: the Sigsum proof for entry #0 does not verify: The leaf signature does not verify "
+        "for this entry",
+        "               no Sigsum proof for entry #1, which added key1: Unexpected response (HTTP 404)"]
+    assert public_log({"submitter.pub": files["submitter.pub"], "1.proof": files["1.proof"]}) == [
+        "  Public log   not on public record: no Sigsum proof for entry #0: Unexpected response (HTTP 404)",
+        "               key1 on public record since 2026-11-21 18:03:00 UTC, 2 days ago (entry #1)"]
+    assert public_log({**files, "submitter.pub": f"{ssh_line('submitter', policy='sdpp-test-x')}\n".encode()}) == [
+        "  Public log   not checked: unknown Sigsum policy 'sdpp-test-x'"]
+    assert public_log({**files, "submitter.pub": b"ssh-rsa AAAA\n"}) == [
+        "  Public log   WARNING: submitter.pub is invalid: Line 1 of the submitter key file is not an ssh-ed25519 key"]
+    assert public_log(logged_history(lines, lambda i: [], "sdpp-test-none")) == [
+        "  Public log   key history logged without a time: the Sigsum policy sdpp-test-none requires no witnesses",
+        "               key1 logged without a time: the Sigsum policy sdpp-test-none requires no witnesses (entry #1)"]
+
+
+def test_verify_history_and_registration_warn_of_a_history_logged_before_the_registration(env, monkeypatch):
+    lines = history_lines()
+    use_test_policies(monkeypatch)
+    monkeypatch.setattr(doh, "fetch_history", lambda domain: "".join(f"{line}\n" for line in lines).encode())
+    notes = env.file("notes.txt", b"notes\n")
+    env.sign(notes, "--no-timestamp", "--history", history_file(env, lines))
+    monkeypatch.setattr(cli, "_now", lambda: TIME + 3 * 86400)
+    serve_log(monkeypatch, logged_history(lines))
+    rdap_service(monkeypatch, "2026-11-22T00:00:00Z")
+    code, out, err = env.run("verify", notes, "--history", "--registration")
+    assert (code, err) == (0, "") and "  Result       Verified (DNSSEC)\n" in out
+    assert out.splitlines()[-6:] == [
+        "               key1 on public record since 2026-11-21 18:03:00 UTC, 2 days ago (entry #1)",
+        "  Domain age   example.org registered 2026-11-22, 2 days ago (RDAP: rdap.example)",
+        f"               WARNING: {rdap.RECENT_FINDING}",
+        f"               WARNING: {rdap.EARLIER_FINDING}",
+        "",
+        "Key history and domain age are informational: they never change the results above."]
+    code, out, _ = env.run("verify", notes, "--history", "--registration", "--json")
+    result = json.loads(out)
+    assert code == 0 and list(result)[-3:] == ["verified", "histories", "registrations"]
+    assert result["registrations"] == {DOMAIN: {
+        "domain": DOMAIN, "registrable": DOMAIN, "status": "found",
+        "registered": calendar.timegm((2026, 11, 22, 0, 0, 0)), "source": RDAP_URL, "reason": None,
+        "findings": [rdap.RECENT_FINDING, rdap.EARLIER_FINDING]}}
+
+
+def test_verify_registration_shows_when_the_signing_domain_was_registered(env, monkeypatch):
+    notes = env.file("notes.txt", b"notes\n")
+    env.sign(notes, "--no-timestamp")
+    env.sign(notes, "--no-timestamp")
+    calls = rdap_service(monkeypatch, "1995-04-30T04:00:00Z")
+    code, out, err = env.run("verify", notes, "--registration")
+    assert (code, err) == (0, "") and out.count("  Result       Verified (DNSSEC)\n") == 2
+    assert out.count("  Domain age   example.org registered 1995-04-30, 31 years ago (RDAP: rdap.example)\n") == 2
+    assert out.endswith("\n\nDomain age is informational: it never changes the results above.\n")
+    assert calls == [(rdap.BOOTSTRAP_URL, rdap.MAX_BOOTSTRAP, "application/json"),
+                     (RDAP_URL, rdap.MAX_RESPONSE, "application/rdap+json")]
+    code, out, _ = env.run("verify", notes, "--registration", "--json")
+    result = json.loads(out)
+    assert code == 0 and list(result) == ["file", "binding", "records", "key_lookups", "https_lookups", "verified",
+                                          "registrations"]
+    assert result["registrations"] == {DOMAIN: {
+        "domain": DOMAIN, "registrable": DOMAIN, "status": "found",
+        "registered": calendar.timegm((1995, 4, 30, 4, 0, 0)), "source": RDAP_URL, "reason": None, "findings": []}}
+
+    rdap_service(monkeypatch, "2026-11-16T09:30:00Z")
+    code, out, _ = env.run("verify", notes, "--registration")
+    assert code == 0 and out.splitlines()[-4:-2] == [
+        "  Domain age   example.org registered 2026-11-16, 5 days ago (RDAP: rdap.example)",
+        f"               WARNING: {rdap.RECENT_FINDING}"]
+    rdap_service(monkeypatch, sdpp.DiscoveryError("Unexpected response (HTTP 503)"))
+    code, out, _ = env.run("verify", notes, "--registration")
+    assert code == 0 and out.splitlines()[-3] == "  Domain age   unavailable (Unexpected response (HTTP 503))"
+    code, out, _ = env.run("verify", notes, "--registration", "--json")
+    assert code == 0 and json.loads(out)["registrations"][DOMAIN] == {
+        "domain": DOMAIN, "registrable": DOMAIN, "status": "unavailable", "registered": None, "source": RDAP_URL,
+        "reason": "Unexpected response (HTTP 503)", "findings": []}
+
+    monkeypatch.setattr(doh, "fetch_url", unexpected)
+    code, out, _ = env.run("verify", notes)
+    assert code == 0 and "Domain age" not in out
+    code, out, _ = env.run("verify", env.file("plain.txt", b"plain\n"), "--registration")
+    assert code == 1 and "Domain age" not in out
+
+
+def test_history_verify_log_checks_the_sigsum_proof_of_every_entry(env, monkeypatch):
+    lines = history_lines()
+    path = history_file(env, lines)
+    use_test_policies(monkeypatch)
+    monkeypatch.setattr(cli, "_now", lambda: TIME + 3 * 86400)
+    files = logged_history(lines)
+    for name, data in files.items():
+        env.file(f"history/{name}", data)
+    code, out, err = env.run("history-verify", path, "--domain", DOMAIN, "--log")
+    assert (code, err) == (0, "")
+    assert out.splitlines()[-4:] == [
+        "  Public log   Sigsum policy sdpp-test",
+        f"               #0  on public record since 2026-11-21 18:01:30 UTC{COSIGNED}",
+        f"               #1  on public record since 2026-11-21 18:03:00 UTC{COSIGNED}",
+        f"               #2  on public record since 2026-11-21 18:04:30 UTC{COSIGNED}"]
+    code, out, _ = env.run("history-verify", path, "--domain", DOMAIN, "--log", "--json")
+    log = json.loads(out)["log"]
+    assert code == 0 and (log["status"], log["policy"], log["reason"]) == ("checked", "sdpp-test", None)
+    assert [(e["index"], e["selector"], e["status"], e["time"]) for e in log["entries"]] == [
+        (0, "root", "verified", TIME + 90), (1, "key1", "verified", TIME + 180), (2, "key2", "verified", TIME + 270)]
+
+    folder = path.parent
+    (folder / "1.proof").unlink()
+    (folder / "2.proof").write_bytes(files["0.proof"])
+    code, out, _ = env.run("history-verify", path, "--domain", DOMAIN, "--log")
+    assert code == 1 and out.splitlines()[-6:] == [
+        "  Public log   Sigsum policy sdpp-test",
+        f"               #0  on public record since 2026-11-21 18:01:30 UTC{COSIGNED}",
+        "               #1  no proof",
+        "               #2  the proof does not verify",
+        f"  Warning      Entry #1 has no Sigsum proof: {folder / '1.proof'} does not exist "
+        "(log-missing, entry #1)",
+        "  Warning      The Sigsum proof of entry #2 does not verify: The leaf signature does not verify for this entry "
+        "(log-invalid, entry #2)"]
+    code, out, _ = env.run("history-verify", path, "--domain", DOMAIN, "--log", "--json")
+    result = json.loads(out)
+    assert code == 1 and [(f["code"], f["index"]) for f in result["findings"] if f["level"] == "warning"] == [
+        ("log-missing", 1), ("log-invalid", 2)]
+    (folder / "submitter.pub").unlink()
+    code, out, _ = env.run("history-verify", path, "--domain", DOMAIN, "--log")
+    assert code == 1 and out.splitlines()[-2:] == [
+        "  Public log   not checked",
+        "  Warning      The log submitter key file submitter.pub is unavailable, so no Sigsum proof was checked: "
+        f"{folder / 'submitter.pub'} does not exist (log-unavailable)"]
+
+    monkeypatch.setattr(doh, "fetch_history", lambda domain: path.read_bytes())
+    fetched = serve_log(monkeypatch, files)
+    code, out, _ = env.run("history-verify", "--domain", DOMAIN, "--log")
+    assert code == 0 and out.startswith(f"{HISTORY_URL}: key history of example.org\n")
+    assert out.splitlines()[-1] == f"               #2  on public record since 2026-11-21 18:04:30 UTC{COSIGNED}"
+    assert fetched == [(DOMAIN, "submitter.pub"), (DOMAIN, "0.proof"), (DOMAIN, "1.proof"), (DOMAIN, "2.proof")]
+
+    broken = history_file(env, [lines[0], lines[2]], "broken.txt")
+    code, out, _ = env.run("history-verify", broken, "--domain", DOMAIN, "--log")
+    assert code == 1 and "  Public log   not checked: the key history is invalid\n" in out
+    code, out, _ = env.run("history-verify", broken, "--domain", DOMAIN, "--log", "--json")
+    assert code == 1 and json.loads(out)["log"] is None

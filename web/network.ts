@@ -1,7 +1,8 @@
-// Browser network access: DoH transport for web/doh.ts and the publisher HTTPS files under /.well-known/sdpp/.
-// The Node.js library swaps this module for libraries/node/src/node-network.ts (DoH only).
+// Browser network access: DoH transport for web/doh.ts, the publisher HTTPS files under /.well-known/sdpp/ and the
+// public RDAP lookups of the domain age. The Node.js library swaps this module for libraries/node/src/node-network.ts
+// (DoH only).
 import { alternateHost, DiscoveryError, httpsKeyUrl, MAX_HTTPS_LINE, publicKeyUrl, type Confirm } from './core';
-import { historyUrl, MAX_HISTORY } from './keyhistory';
+import { historyProofUrl, historySubmitterUrl, historyUrl, MAX_ENTRIES, MAX_HISTORY } from './keyhistory';
 
 /** Upper bound for a `.pub` file read by the configuration checker (ML-DSA-87: 3,456 Base64 characters). */
 export const MAX_PUB_FILE = 16384;
@@ -60,18 +61,19 @@ async function readBounded(
 const mediaTypeOf = (res: Response) => res.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
 
 /**
- * GETs a bounded response of the given media type. Redirects fail unless `finalUrls` is given; then the browser follows
- * them and the final URL must be one of `finalUrls` (browsers cannot observe the individual redirects).
+ * GETs a bounded response of the given media type (null: any). Redirects fail unless `finalUrls` is given; then the
+ * browser follows them and the final URL must be one of `finalUrls` (browsers cannot observe the individual redirects).
  */
-export async function fetchBytes(url: URL, mediaType: string, limit: number, signal: AbortSignal,
+export async function fetchBytes(url: URL, mediaType: string | null, limit: number, signal: AbortSignal,
   finalUrls?: readonly string[]): Promise<Uint8Array> {
   try {
-    const res = await fetch(url, corsOptions(mediaType, signal, finalUrls ? 'follow' : 'error'));
+    const res = await fetch(url, corsOptions(mediaType ?? '*/*', signal, finalUrls ? 'follow' : 'error'));
     if (finalUrls && !finalUrls.includes(res.url)) {
       throw new DiscoveryError(`Redirect from ${url.hostname} to ${res.url} is not allowed`);
     }
-    if (res.status !== 200 || mediaTypeOf(res) !== mediaType || !res.body) {
-      throw new DiscoveryError(`Unexpected response from ${url.hostname} (HTTP ${res.status}; expected ${mediaType})`);
+    if (res.status !== 200 || (mediaType !== null && mediaTypeOf(res) !== mediaType) || !res.body) {
+      const expected = mediaType === null ? '' : `; expected ${mediaType}`;
+      throw new DiscoveryError(`Unexpected response from ${url.hostname} (HTTP ${res.status}${expected})`);
     }
     const { bytes, truncated } = await readBounded(res.body, limit);
     if (truncated) throw new DiscoveryError('Response exceeds size limit');
@@ -101,6 +103,66 @@ export async function fetchHistory(domain: string): Promise<Uint8Array> {
   const url = new URL(historyUrl(domain));
   if (!isPublicPublisherHost(url, domain)) throw new DiscoveryError('Key history requires a public DNS hostname');
   return fetchBytes(url, 'text/plain', MAX_HISTORY, AbortSignal.timeout(60000), allowedFinalUrls(url, domain));
+}
+
+/** Upper bound of a transparency-log file of the key history (submitter.pub or a proof). */
+export const MAX_HISTORY_FILE = 65536;
+const HISTORY_FILE = /^(?:submitter\.pub|(?:0|[1-9][0-9]{0,3})\.proof)$/;
+
+/**
+ * A transparency-log file of the key history, `https://<domain>/.well-known/sdpp/history/<name>` for `submitter.pub`
+ * or `<n>.proof`, under the rules of fetchHistory but of any media type (servers label these files variously), at most
+ * 65,536 octets and 15 seconds.
+ */
+export async function fetchHistoryFile(domain: string, name: string): Promise<Uint8Array> {
+  const index = name.endsWith('.proof') ? Number(name.slice(0, -'.proof'.length)) : null;
+  if (!HISTORY_FILE.test(name) || (index !== null && index >= MAX_ENTRIES)) {
+    throw new RangeError(`Not a key history log file: ${name}`);
+  }
+  const url = new URL(index === null ? historySubmitterUrl(domain) : historyProofUrl(domain, index));
+  if (!isPublicPublisherHost(url, domain)) throw new DiscoveryError('Key history requires a public DNS hostname');
+  return fetchBytes(url, null, MAX_HISTORY_FILE, AbortSignal.timeout(15000), allowedFinalUrls(url, domain));
+}
+
+const PUBLIC_HOST = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])$/;
+
+/** `href` as a URL when it is an absolute https: URL to a DNS name on the default port, without userinfo or fragment. */
+function publicUrl(href: string): URL {
+  let url: URL | null = null;
+  if (/^[!-~]{1,2048}$/.test(href) && !/^[^:]*:\/\/[^/?#]*@/.test(href)) {
+    try { url = new URL(href); } catch { url = null; }
+  }
+  const host = url?.hostname.replace(/\.$/, '') ?? '';
+  if (!url || url.protocol !== 'https:' || url.username || url.password || url.hash || url.port || !PUBLIC_HOST.test(host)) {
+    throw new DiscoveryError('Not an HTTPS URL to a DNS name on the default port');
+  }
+  return url;
+}
+
+/**
+ * GETs a public HTTPS `href`, such as an RDAP service or IANA's RDAP bootstrap registry: a DNS name on the default
+ * port, without credentials, referrer or cache, and a final URL after any redirects under the same rules. Resolves to
+ * the HTTP 200 body of at most `limit` octets; a DiscoveryError means unavailable (browsers can read the response only
+ * when the server allows CORS, which RDAP servers should: RFC 7480, section 5.6).
+ */
+export async function fetchPublicUrl(href: string, limit: number, accept = 'application/json', seconds = 20):
+  Promise<Uint8Array> {
+  const url = publicUrl(href);
+  try {
+    const res = await fetch(url, corsOptions(accept, AbortSignal.timeout(seconds * 1000), 'follow'));
+    try {
+      publicUrl(res.url || url.href);
+    } catch {
+      throw new DiscoveryError(`Redirect from ${url.hostname} to ${res.url} is not allowed`);
+    }
+    if (res.status !== 200 || !res.body) throw new DiscoveryError(`Unexpected response from ${url.hostname} (HTTP ${res.status})`);
+    const { bytes, truncated } = await readBounded(res.body, limit);
+    if (truncated) throw new DiscoveryError('Response exceeds size limit');
+    return bytes;
+  } catch (error) {
+    if (error instanceof TypeError || error instanceof DOMException) throw new DiscoveryError(`Request to ${url.hostname} failed or timed out`);
+    throw error;
+  }
 }
 
 export interface HttpsCheck {

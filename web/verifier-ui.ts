@@ -5,8 +5,13 @@ import {
 import { el, element } from './dom';
 import { endpoints, liveResolver, type Provider } from './doh';
 import { bindingLabel, detect, extract, SUPPORTED_FORMATS, UnsupportedProfile } from './embed';
-import { fetchHistories, historyRows, signedRecords } from './history-ui';
+import {
+  checkLogs, fetchHistories, signalNote, signalRows, signedRecords, unavailableRegistration, type HistoryLookup,
+  type Signal,
+} from './history-ui';
 import { publisherLine } from './network';
+import type { Registration } from './rdap';
+import type { LogCheck } from './sigsum';
 
 export type TsaSource = 'public' | 'custom' | 'off';
 
@@ -234,8 +239,8 @@ function detailsPanel(row: Result, lookupNote: string): HTMLDetailsElement {
 }
 
 /**
- * Shows a verification report. `history`, given only when the reader opted in to the key history, holds the
- * key-history rows of each record (see historyRows); they never change the results.
+ * Shows a verification report. `signals`, given only when the reader opted in to the key history or the domain age,
+ * holds the informational rows of each record (see signalRows); they never change the results.
  */
 export function show(
   target: HTMLElement,
@@ -243,7 +248,7 @@ export function show(
   fixture: boolean,
   scope?: string,
   tsaSource?: TsaSource,
-  history?: readonly (readonly string[])[],
+  signals?: readonly (readonly Signal[])[],
 ) {
   target.replaceChildren();
   const lookupNote = fixture
@@ -319,9 +324,8 @@ export function show(
       facts.append(factRow('Key retirement', `Retired at ${formatUtc(row.keyNotAfter).iso} (na=${row.keyNotAfter}); requires a trusted timestamp before cutoff.`));
     }
     if (scope) facts.append(factRow('Signature', scope));
-    const historyRowsOf = history?.[index];
-    if (historyRowsOf?.length) {
-      facts.append(factRow('Key history', element('span', historyRowsOf[0]), ...historyRowsOf.slice(1).map(sub)));
+    for (const { label, rows } of signals?.[index] ?? []) {
+      facts.append(factRow(label, element('span', rows[0]), ...rows.slice(1).map(sub)));
     }
     if (facts.childElementCount > 0) body.append(facts);
 
@@ -335,8 +339,9 @@ export function show(
     card.append(head, body);
     target.append(card);
   }
-  if (history?.some(rows => rows.length)) {
-    const note = element('p', 'Key history is informational: it never changes the results above.');
+  const signalText = signals ? signalNote(signals, 'the results above') : null;
+  if (signalText) {
+    const note = element('p', signalText);
     note.className = 'history-note';
     target.append(note);
   }
@@ -375,6 +380,8 @@ export function wireFileVerifier(onChange?: () => void) {
   const modeLabel = document.getElementById('mode-label');
   const historyInput = document.getElementById('history-opt-in') as HTMLInputElement | null;
   const historyLabel = document.getElementById('history-label');
+  const registrationInput = document.getElementById('registration-opt-in') as HTMLInputElement | null;
+  const registrationLabel = document.getElementById('registration-label');
   const dropzone = document.getElementById('dropzone');
   const contentChip = document.getElementById('content-chip');
   const contentName = document.getElementById('content-name');
@@ -408,6 +415,7 @@ export function wireFileVerifier(onChange?: () => void) {
       modeLabel.textContent = isOfflineArchiveOnly() ? ' · Offline archive-only' : '';
     }
     if (historyLabel) historyLabel.textContent = historyInput?.checked ? ' · Key history' : '';
+    if (registrationLabel) registrationLabel.textContent = registrationInput?.checked ? ' · Domain age' : '';
   }
 
   async function inspectSelection() {
@@ -475,6 +483,7 @@ export function wireFileVerifier(onChange?: () => void) {
   el('provider').addEventListener('change', clearResult);
   verifyMode?.addEventListener('change', clearResult);
   historyInput?.addEventListener('change', clearResult);
+  registrationInput?.addEventListener('change', clearResult);
 
   tsaInput.addEventListener('change', () => {
     if (tsaMode) tsaMode.value = tsaInput.files?.[0] ? 'custom' : 'public';
@@ -531,16 +540,32 @@ export function wireFileVerifier(onChange?: () => void) {
   syncLabels();
 
   /**
-   * The key-history rows of each record when the reader opted in; nothing is fetched otherwise. Offline archive-only
-   * mode makes no network requests, so the history is then unavailable.
+   * The informational rows of each record when the reader opted in; nothing is fetched otherwise. The key history
+   * comes with the Sigsum proofs of its entries (the public log), the domain age from RDAP. Offline archive-only mode
+   * makes no network requests, so both are then unavailable.
    */
-  async function historyFor(report: Report, payload: Uint8Array): Promise<string[][] | undefined> {
-    if (!historyInput?.checked) return undefined;
+  async function signalsFor(report: Report, payload: Uint8Array): Promise<Signal[][] | undefined> {
+    const history = !!historyInput?.checked, registration = !!registrationInput?.checked;
+    if (!history && !registration) return undefined;
     const records = signedRecords(payload, report.records.length);
-    const histories = await fetchHistories(records, isOfflineArchiveOnly()
-      ? async () => ({ unavailable: 'offline archive-only mode makes no network requests' })
-      : undefined);
-    return records.map(record => historyRows(record, histories));
+    const domains = [...new Set(records.filter(r => r !== null).map(r => r.domain))];
+    const now = Math.floor(Date.now() / 1000);
+    const offline = isOfflineArchiveOnly() ? 'offline archive-only mode makes no network requests' : null;
+    const registrationsFound: Promise<Map<string, Registration>> = !registration ? Promise.resolve(new Map())
+      : offline !== null ? Promise.resolve(new Map(domains.map(d => [d, unavailableRegistration(d, offline)])))
+        : import('./domain-age').then(m => m.checkRegistrations(domains, now))
+          .catch((error: unknown) => {
+            const reason = error instanceof Error ? error.message || error.name : String(error);
+            return new Map(domains.map(d => [d, unavailableRegistration(d, reason)]));
+          });
+    let histories = new Map<string, HistoryLookup>();
+    if (history) {
+      histories = await fetchHistories(records, offline !== null ? async () => ({ unavailable: offline }) : undefined);
+    }
+    // A log check that cannot run (its module failed to load) leaves out the public log rather than the result.
+    const logs = await checkLogs(records, histories).catch(() => new Map<string, LogCheck>());
+    const registrations = await registrationsFound;
+    return records.map(record => signalRows(record, histories, logs, registrations, now));
   }
 
   const runVerify = () => action(fileResult, async () => {
@@ -581,7 +606,7 @@ export function wireFileVerifier(onChange?: () => void) {
       }
       const sigBytes = new Uint8Array(await sig.arrayBuffer());
       const report = await verify(bytes, sigBytes, options);
-      show(fileResult, report, false, scope, effectiveSource, await historyFor(report, sigBytes));
+      show(fileResult, report, false, scope, effectiveSource, await signalsFor(report, sigBytes));
       return;
     }
     if (embedError) {
@@ -592,7 +617,7 @@ export function wireFileVerifier(onChange?: () => void) {
     }
     if (found?.payload) {
       const report = await verify(found.content, found.payload, { ...options, binding: found.binding });
-      show(fileResult, report, false, scopeText(found.binding), effectiveSource, await historyFor(report, found.payload));
+      show(fileResult, report, false, scopeText(found.binding), effectiveSource, await signalsFor(report, found.payload));
       return;
     }
     const reason = found ? `No .sdpp file selected and no signature embedded in this ${bindingLabel(found.binding)} file`
