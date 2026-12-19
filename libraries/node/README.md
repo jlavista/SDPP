@@ -272,7 +272,6 @@ These commands run in `libraries/node`:
 npm run build
 SDPP_PYTHON=/path/to/python npm test   # the Python interop tests need python/sdpp 0.2.1 with its dependencies
 SDPP_LIVE=1 npm test                   # also verify the live example on sdpp.net (selector pq1)
-SDPP_REQUIRE_FIXTURES=1 npm test       # fail test/keyhistory.test.mjs, instead of skipping, if its fixtures are missing
 ```
 
 `test/api.test.mjs` runs the shared fixtures in `fixtures/` as described in `libraries/API.md`, "Conformance": the

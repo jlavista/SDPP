@@ -36,10 +36,12 @@ FILENAMES = {
 MEDIA_FORMATS = ("png", "jpeg", "webp", "gif", "mov", "mp4", "webm", "mp3")
 
 
-def pq_fixture(name: str) -> dict | None:
-    """The parsed fixture, or None while it still holds pre-ML-DSA material (not yet regenerated)."""
+def pq_fixture(name: str) -> dict:
+    """Require current fixtures rather than silently skipping conformance."""
     raw = (FIXTURES / name).read_bytes()
-    return json.loads(raw) if b"mldsa87" in raw else None
+    if b"mldsa87" not in raw:
+        raise ValueError(f"{name}: missing ML-DSA fixture data")
+    return json.loads(raw)
 
 
 def secure(name: str) -> sdpp.Answer:

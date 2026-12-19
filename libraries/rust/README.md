@@ -470,14 +470,14 @@ network.
 - **URLs, signing inputs** (checked with ML-DSA), **log messages, the evidence tail and the key record cutoff**
   (`na`), the last with the test TSA.
 
-It finds the fixture like `tests/conformance.rs`, and `SDPP_REQUIRE_FIXTURES=1` makes a missing file fail.
+Both suites require the shared fixtures. A missing file fails the run.
 
 Interoperability tests run only when their tools are set:
 
 - `SDPP_GO`: a Go 1.27+ binary. The suite builds a helper against `libraries/go`, then signs and verifies in both
   directions. Set `GOTOOLCHAIN=local` to prevent toolchain downloads.
-- `SDPP_PYTHON`: a Python 3.11+ interpreter with the reference package's dependencies (`cryptography` 47+,
-  `asn1crypto`, `pyhanko`). It cross-verifies with `python/sdpp` and runs request, attach, renewal and limit tests
+- `SDPP_PYTHON`: a Python 3.11+ interpreter with the dependencies from `python/pyproject.toml`.
+  It cross-verifies with `python/sdpp` and runs request, attach, renewal and limit tests
   against the Python test TSA in `python/tests`.
 
 ## Limitations

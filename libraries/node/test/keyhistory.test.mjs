@@ -16,12 +16,8 @@ import { ROOT, SAMPLES, T, answers, b64, hex, same, str, text, toB64 } from './h
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FIXTURE = join(ROOT, 'fixtures', 'sdpp-keyhistory-vectors-00.json');
-const VECTORS = existsSync(FIXTURE) ? JSON.parse(readFileSync(FIXTURE, 'utf8')) : undefined;
-const SKIP = VECTORS ? false : 'fixtures/sdpp-keyhistory-vectors-00.json is missing';
-const PNG_SKIP = SAMPLES.has('png') ? false : 'fixtures/sdpp-embedded-vectors-00.json provides no PNG sample';
-// As in the other libraries: SDPP_REQUIRE_FIXTURES (anything but empty or 0) turns a missing fixture into a failure.
-const REQUIRED = !['', '0'].includes(process.env.SDPP_REQUIRE_FIXTURES ?? '');
-if (REQUIRED && (SKIP || PNG_SKIP)) throw new Error(`${SKIP || PNG_SKIP} (SDPP_REQUIRE_FIXTURES is set)`);
+const VECTORS = JSON.parse(readFileSync(FIXTURE, 'utf8'));
+if (!SAMPLES.has('png')) throw new Error('fixtures/sdpp-embedded-vectors-00.json provides no PNG sample');
 
 const byId = items => Object.fromEntries((items ?? []).map(item => [item.id, item]));
 const KEYS = byId(VECTORS?.keys);
@@ -80,7 +76,7 @@ async function verifyStatus(line, records, contentHex, tsaRoots = null) {
   return report.records[0];
 }
 
-describe('conformance 6: key history vectors', { skip: SKIP }, () => {
+describe('conformance 6: key history vectors', () => {
   for (const item of VECTORS?.keys ?? []) {
     test(`keys: ${item.id}`, async () => {
       const key = PRIVATE[item.id];
@@ -276,7 +272,7 @@ describe('conformance 6: key history vectors', { skip: SKIP }, () => {
 
 // --- The historyPointer option on every signing entry point -----------------------------------------------------
 
-describe('historyPointer on signEmbedded, signFile and signFolder', { skip: SKIP || PNG_SKIP }, () => {
+describe('historyPointer on signEmbedded, signFile and signFolder', () => {
   const D = 'example.org', S = 'key3';
   const pointer = () => HISTORIES.rotation.expect.pointer;
   const kh = line => sdpp.parseRecord(line).evidence;
@@ -347,7 +343,7 @@ describe('historyPointer on signEmbedded, signFile and signFolder', { skip: SKIP
   });
 });
 
-describe('key record retirement cutoff (na) builders', { skip: SKIP }, () => {
+describe('key record retirement cutoff (na) builders', () => {
   test('dnsTxtRecord and httpsKeyFile append na; out-of-range cutoffs are refused', () => {
     const key = publicOf('key1');
     for (const notAfter of [0, 1790812800, 253402300799]) {

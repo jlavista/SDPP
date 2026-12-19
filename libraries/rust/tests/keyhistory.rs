@@ -2,8 +2,7 @@
 //! written by `python/tools/keyhistory_vectors.py`. Each section's entry under `sections` in the fixture defines what
 //! is checked; the tests mirror `python/tests/test_conformance_keyhistory.py`.
 //!
-//! The fixture is read from `$SDPP_REPO/fixtures` (default: the repository two levels above this crate). When it is
-//! missing every test is skipped with a message on stderr; set `SDPP_REQUIRE_FIXTURES=1` to make that a failure.
+//! The fixture is required in `$SDPP_REPO/fixtures` (default: the repository two levels above this crate).
 //! Verification uses DNS hooks only: nothing here touches the network or a transparency log.
 
 use base64::engine::general_purpose::STANDARD;
@@ -29,24 +28,13 @@ fn repo() -> PathBuf {
     }
 }
 
-/// The parsed fixture, or `None` (skip) when it is missing.
-fn vectors() -> Option<&'static Value> {
-    static PARSED: OnceLock<Result<Value, String>> = OnceLock::new();
-    let parsed = PARSED.get_or_init(|| {
+fn vectors() -> &'static Value {
+    static PARSED: OnceLock<Value> = OnceLock::new();
+    PARSED.get_or_init(|| {
         let path = repo().join("fixtures").join(VECTORS);
-        let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        Ok(serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display())))
-    });
-    match parsed {
-        Ok(v) => Some(v),
-        Err(message) => {
-            if std::env::var_os("SDPP_REQUIRE_FIXTURES").is_some_and(|v| !v.is_empty() && v != "0") {
-                panic!("{message}");
-            }
-            eprintln!("skipped: {message}");
-            None
-        }
-    }
+        let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    })
 }
 
 fn s<'a>(v: &'a Value, key: &str) -> &'a str {
@@ -210,7 +198,7 @@ fn mldsa_verifies(algorithm: &str, public: &[u8], message: &[u8], signature: &[u
 
 #[test]
 fn keys() {
-    let Some(v) = vectors() else { return };
+    let v = vectors();
     for item in list(&v["keys"]) {
         let id = s(item, "id");
         let key = private(v, id);
@@ -227,7 +215,7 @@ fn keys() {
 
 #[test]
 fn histories() {
-    let Some(v) = vectors() else { return };
+    let v = vectors();
     for case in list(&v["histories"]) {
         let (id, domain) = (s(case, "id"), s(case, "domain"));
         let lines = strings(&case["lines"]);
@@ -242,7 +230,7 @@ fn histories() {
 
 #[test]
 fn invalid_histories() {
-    let Some(v) = vectors() else { return };
+    let v = vectors();
     let key1 = public(v, "key1");
     for case in list(&v["invalid"]) {
         let (id, domain) = (s(case, "id"), s(case, "domain"));
@@ -263,7 +251,7 @@ fn invalid_histories() {
 
 #[test]
 fn framing() {
-    let Some(v) = vectors() else { return };
+    let v = vectors();
     let key1 = public(v, "key1");
     for case in list(&v["framing"]) {
         let id = s(case, "id");
@@ -289,7 +277,7 @@ fn framing() {
 
 #[test]
 fn summaries() {
-    let Some(v) = vectors() else { return };
+    let v = vectors();
     for case in list(&v["summaries"]) {
         let (history, selector, key) = (s(case, "history"), s(case, "selector"), s(case, "key"));
         let summary = history_key_summary(&report_of(v, history), selector, &public(v, key));
@@ -299,7 +287,7 @@ fn summaries() {
 
 #[test]
 fn dns_comparison() {
-    let Some(v) = vectors() else { return };
+    let v = vectors();
     for case in list(&v["dns"]) {
         let id = s(case, "id");
         let dns: BTreeMap<String, Option<String>> = list(&case["dns"])
@@ -313,7 +301,7 @@ fn dns_comparison() {
 
 #[test]
 fn pointers() {
-    let Some(v) = vectors() else { return };
+    let v = vectors();
     let section = &v["pointers"];
     let digest = Sha512::digest(hex(s(section, "content_hex"))).to_vec();
     for case in list(&section["cases"]) {
@@ -330,7 +318,7 @@ fn pointers() {
 
 #[test]
 fn signing_with_a_pointer() {
-    let Some(v) = vectors() else { return };
+    let v = vectors();
     let key = private(v, "key3");
     let pointer = history_pointer(&lines_of(v, Some("rotation"))).unwrap();
     let options = SignOptions { history_pointer: Some(pointer), ..Default::default() };
@@ -344,7 +332,7 @@ fn signing_with_a_pointer() {
 
 #[test]
 fn divergence() {
-    let Some(v) = vectors() else { return };
+    let v = vectors();
     for case in list(&v["divergence"]) {
         let (pinned, current) = (prefix(v, &case["pinned"]), prefix(v, &case["current"]));
         assert_eq!(json!(history_divergence(&pinned, &current)), case["expect"], "{}", s(case, "id"));
@@ -353,7 +341,7 @@ fn divergence() {
 
 #[test]
 fn forks() {
-    let Some(v) = vectors() else { return };
+    let v = vectors();
     let resolve = |reference: &Value| {
         let (history, index) = reference.as_str().unwrap().split_once(':').unwrap();
         lines_of(v, Some(history))[index.parse::<usize>().unwrap()].clone()
@@ -368,7 +356,7 @@ fn forks() {
 
 #[test]
 fn builders() {
-    let Some(v) = vectors() else { return };
+    let v = vectors();
     let domain = s(v, "domain");
     for case in list(&v["builders"]) {
         let (id, selector, operation) = (s(case, "id"), s(case, "selector"), s(case, "operation"));
@@ -419,7 +407,7 @@ fn builders() {
 
 #[test]
 fn urls() {
-    let Some(v) = vectors() else { return };
+    let v = vectors();
     let urls = &v["urls"];
     let domain = s(urls, "domain");
     assert_eq!(history_url(domain).unwrap(), s(urls, "history_url"));
@@ -435,7 +423,7 @@ fn urls() {
 
 #[test]
 fn signing_inputs() {
-    let Some(v) = vectors() else { return };
+    let v = vectors();
     let section = &v["signing_inputs"];
     let line = &lines_of(v, Some(s(section, "history")))[n(section, "index")];
     let entry = parse_history_entry(line).unwrap();
@@ -457,7 +445,7 @@ fn signing_inputs() {
 
 #[test]
 fn log_message_rejects() {
-    let Some(v) = vectors() else { return };
+    let v = vectors();
     let mut values = strings(&v["log_message_rejects"]);
     values.push("x".repeat(n(v, "log_message_reject_length")));
     for value in values {
@@ -468,7 +456,7 @@ fn log_message_rejects() {
 
 #[test]
 fn evidence_tail() {
-    let Some(v) = vectors() else { return };
+    let v = vectors();
     let section = &v["evidence_tail"];
     for case in list(&section["cases"]) {
         let id = s(case, "id");
@@ -488,7 +476,7 @@ fn evidence_tail() {
 
 #[test]
 fn key_record_cutoff() {
-    let Some(v) = vectors() else { return };
+    let v = vectors();
     let section = &v["key_record_cutoff"];
     for case in list(&section["cases"]) {
         let id = s(case, "id");
