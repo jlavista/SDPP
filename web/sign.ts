@@ -324,12 +324,9 @@ export function wireSigner() {
 
   importPass.addEventListener('change', () => importInput.dispatchEvent(new Event('change')));
 
+  // A second render on blur replaces the download link's text between pointer down and up in WebKit.
   for (const input of [domainInput, selectorInput, pubInput, serverKind, zoneInput]) {
     input.addEventListener('input', () => {
-      updateSignerAvailability();
-      updateConfig();
-    });
-    input.addEventListener('change', () => {
       updateSignerAvailability();
       updateConfig();
     });

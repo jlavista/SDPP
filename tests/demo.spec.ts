@@ -295,7 +295,8 @@ test.describe('Reading guides without JavaScript', () => {
   test.use({ javaScriptEnabled: false, viewport: { width: 320, height: 700 } });
 
   test('the home page explains SDPP in plain language and leads to the signed sample', async ({ page }) => {
-    await page.goto('./');
+    // Windows WebKit can leave load pending on the MP4 even with preload=none. Check the assets separately.
+    await page.goto('./', { waitUntil: 'domcontentloaded' });
     await expect(page.getByRole('heading', { name: 'Check which domain signed a file, and whether it changed.', level: 1 })).toBeVisible();
     for (const name of [/SDPP in under 2 minutes/, /Origin and integrity/, /Files lose their origin/, /Three steps/, /What a check tells you/]) {
       await expect(page.getByRole('heading', { name, level: 2 })).toBeVisible();
@@ -318,7 +319,7 @@ test.describe('Reading guides without JavaScript', () => {
   });
 
   test('the top-right Verify a file button opens the consolidated file-verification page', async ({ page }) => {
-    await page.goto('./');
+    await page.goto('./', { waitUntil: 'domcontentloaded' });
     await page.getByRole('banner').getByRole('link', { name: /Verify a file/ }).click();
     await expect(page).toHaveURL(/\/verify-file\.html$/);
     await expect(page.getByRole('heading', { name: 'Check which domain signed your file.', level: 1 })).toBeVisible();
@@ -337,7 +338,7 @@ test.describe('Reading guides without JavaScript', () => {
 
   test('How it works connects the publisher FAQ and the one-byte experiment', async ({ page }) => {
     const mainNav = page.getByRole('navigation', { name: 'Main', exact: true });
-    await page.goto('./');
+    await page.goto('./', { waitUntil: 'domcontentloaded' });
     await mainNav.getByRole('link', { name: 'How it works' }).click();
     await expect(page.getByRole('heading', { name: 'How SDPP works', level: 1 })).toBeVisible();
     await page.getByRole('navigation', { name: 'On this page' }).getByRole('link', { name: 'Try it yourself' }).click();
@@ -351,7 +352,7 @@ test.describe('Reading guides without JavaScript', () => {
   });
 
   test('a reader can find a topic, expand an answer, and return to the verifier', async ({ page }) => {
-    await page.goto('./');
+    await page.goto('./', { waitUntil: 'domcontentloaded' });
     await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'FAQ' }).click();
     await expect(page).toHaveURL(/\/faq\.html$/);
     await expect(page.getByRole('heading', { name: 'Frequently asked questions' })).toBeVisible();
@@ -368,7 +369,7 @@ test.describe('Reading guides without JavaScript', () => {
   test('readers can navigate the main sections and footer guides cleanly', async ({ page }) => {
     const nav = page.getByRole('navigation', { name: 'Main', exact: true });
     const footerNav = page.getByRole('navigation', { name: 'Footer', exact: true });
-    await page.goto('./');
+    await page.goto('./', { waitUntil: 'domcontentloaded' });
     for (const [section, title] of [
       ['How it works', 'How SDPP works'],
       ['Publishers', 'Publish a signed file'],

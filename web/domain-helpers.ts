@@ -10,14 +10,14 @@ export type Kind = 'verified' | 'invalid' | 'other' | 'warn';
 export interface Finding { kind: Kind; summary: string; extras?: HTMLElement[] }
 export interface Verdict { badge: string; kind: Kind; summary: string }
 
-/** Suggests the short Name/Host most DNS consoles expect (e.g. `press1._sdpp` for `example.org` or `example.co.uk`). */
 export function dnsZones(domain: string) {
   const root = registrableDomain(domain, suffixList()).registrable ?? domain;
   const labels = domain.split('.');
-  return Array.from({ length: labels.length - root.split('.').length + 1 },
-    (_, i) => labels.slice(-root.split('.').length - i).join('.'));
+  const size = root.split('.').length;
+  return Array.from({ length: labels.length - size + 1 }, (_, i) => labels.slice(-size - i).join('.'));
 }
 
+/** Suggests the short Name/Host most DNS consoles expect. */
 export function suggestedDnsHost(domain: string, selector: string, selectedZone?: string): { shortHost: string; fullHost: string; hint: string } {
   const cleanDomain = domain.trim().toLowerCase().replace(/\.+$/, '');
   const cleanSelector = selector.trim().toLowerCase();
