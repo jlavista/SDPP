@@ -1,4 +1,6 @@
-# Signs the site's own release files with the live sdpp.net key. Run once per release, on your machine:
+# Signs the site's own release files with the live sdpp.net key. Use the current Go CLI.
+# For the staged site run after npm run build: .\scripts\sign-release.ps1 -Downloads
+# To create a versioned Python snapshot and sample image:
 #
 #   powershell -File scripts\sign-release.ps1 [-Sdpp C:\path\to\sdpp.exe] [-PassphraseEnv NAME]
 #
@@ -28,7 +30,7 @@ function Assert-VerifiedAndTimestamped([string]$Label, [string[]]$VerifyArgs) {
   if ($LASTEXITCODE -ne 0) { throw "$Label did not verify against live $Domain" }
   $report = $json | ConvertFrom-Json
   $trusted = @($report.records | Where-Object { $_.time_evidence -and $_.time_evidence.status -eq 'trusted' })
-  if ($trusted.Count -ne $report.records.Count -or $report.records.Count -eq 0) {
+  if ($report.verified -ne $true -or $trusted.Count -ne $report.records.Count -or $report.records.Count -eq 0) {
     throw "$Label does not have a trusted RFC 3161 timestamp"
   }
 }
@@ -37,14 +39,31 @@ function Assert-VerifiedAndTimestamped([string]$Label, [string[]]$VerifyArgs) {
 if ($Downloads) {
   $dir = Join-Path $root 'dist\downloads'
   $manifest = Join-Path $dir 'SHA256SUMS.txt'
-  $archives = @(Get-ChildItem -LiteralPath $dir -File | Where-Object { $_.Name -match '\.(tar|tar\.gz|zip|tgz|crate|nupkg|jar)$' })
-  if (!$archives.Count -or !(Test-Path $manifest)) { throw 'Build the complete downloads first' }
-  $lines = Get-Content -LiteralPath $manifest
-  foreach ($file in $archives) {
-    $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($lines -cnotcontains "$hash  $($file.Name)") { throw "Archive differs from manifest: $($file.Name)" }
+  $page = Join-Path $root 'dist\downloads.html'
+  $html = Get-Content -Raw -LiteralPath $page -Encoding UTF8
+  $files = @(Get-ChildItem -LiteralPath $dir -File | Where-Object { $_.Name -ne 'SHA256SUMS.txt' -and $_.Extension -ne '.sdpp' })
+  if (!$files.Count -or !(Test-Path $manifest)) { throw 'Build the complete downloads first' }
+  foreach ($doc in Get-ChildItem (Join-Path $root 'dist') -Filter '*.html' -File) {
+    foreach ($link in [regex]::Matches((Get-Content -Raw -LiteralPath $doc.FullName -Encoding UTF8), 'href="(?:\./|/)downloads/([^"#?]+)')) {
+      if (!(Test-Path -LiteralPath (Join-Path $dir $link.Groups[1].Value) -PathType Leaf)) {
+        throw "Missing download in $($doc.Name): $($link.Groups[1].Value)"
+      }
+    }
   }
-  foreach ($file in @($archives) + @(Get-Item $manifest)) {
+  if (!(Test-Path -LiteralPath (Join-Path $dir 'sdpp-cli-0.5.0-linux-amd64.tar.gz') -PathType Leaf)) {
+    throw 'Preserve the exact 0.5.0 Linux CLI archive used by existing pinned workflows'
+  }
+  $lines = @(Get-Content -LiteralPath $manifest)
+  foreach ($line in $lines) {
+    if ($line -cnotmatch '^([0-9a-f]{64})  ([a-zA-Z0-9._-]+)$') { throw "Bad checksum line: $line" }
+    $digest, $name = $Matches[1], $Matches[2]
+    $hash = (Get-FileHash -LiteralPath (Join-Path $dir $name) -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($hash -cne $digest) { throw "Download differs from manifest: $name" }
+  }
+  foreach ($file in $files) {
+    if (!($lines -cmatch "  $([regex]::Escape($file.Name))$")) { throw "Download missing from manifest: $($file.Name)" }
+  }
+  foreach ($file in @($files) + @(Get-Item $manifest)) {
     $path = $file.FullName
     if (!(Test-Path -LiteralPath "$path.sdpp")) {
       & $Sdpp sign $path --domain $Domain --selector $Selector --key $Key @pass
@@ -52,6 +71,10 @@ if ($Downloads) {
     }
     Assert-VerifiedAndTimestamped $path @($path, '--sidecar', "$path.sdpp")
   }
+  $notice = 'Unless a detached signature is listed, these downloads are not SDPP-signed.'
+  $signed = 'Verify the <a href="./downloads/SHA256SUMS.txt.sdpp">manifest signature</a> with an independently obtained verifier and require <code>sdpp.net</code>. Each download also has a detached signature at its URL plus <code>.sdpp</code>.'
+  if (!$html.Contains($notice) -and !$html.Contains($signed)) { throw 'Missing download signature notice' }
+  [IO.File]::WriteAllText($page, $html.Replace($notice, $signed), [Text.UTF8Encoding]::new($false))
   return
 }
 
@@ -59,6 +82,7 @@ if ($Downloads) {
 $tar = Join-Path $out "sdpp-python-$version.tar"
 if (Test-Path $tar) { throw "$tar already exists; bump the version in python\pyproject.toml for a new release" }
 tar -cf $tar --exclude=__pycache__ --exclude=*.pyc -C (Join-Path $root 'python') pyproject.toml LICENSE sdpp
+if ($LASTEXITCODE -ne 0) { throw "Creating $tar failed" }
 & $Sdpp sign $tar --domain $Domain --selector $Selector --key $Key @pass
 if ($LASTEXITCODE -ne 0) { throw "signing $tar failed" }
 

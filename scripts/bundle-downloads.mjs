@@ -5,8 +5,7 @@ import { buildIntegrations } from './build-integrations.mjs';
 
 const LIBRARY_VERSION = '0.2.1';
 const out = 'public/downloads';
-// Rebuilt from scratch so files from older releases are never published. Release archives
-// (libraries, desktop app and CLI) are built into libraries/packages and copied below.
+// Release archives (libraries, desktop app and CLI) are built into libraries/packages.
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 execFileSync('tar', ['-cf', `${out}/sdpp-python.tar`, '--exclude=__pycache__', '--exclude=*.pyc', '-C', 'python',
@@ -36,9 +35,15 @@ if (existsSync('libraries/node')) {
 copyFileSync('libraries/API.md', `${out}/sdpp-library-api.md`);
 if (existsSync('libraries/packages')) {
   const appVersion = JSON.parse(readFileSync('package.json', 'utf8')).version;
+  // Already-installed Actions pin this exact URL and hash. Never substitute a newer binary.
+  const pinned = 'sdpp-cli-0.5.0-linux-amd64.tar.gz';
   for (const name of readdirSync('libraries/packages')) {
     const version = /^sdpp-(cli|desktop)-/.test(name) ? appVersion : LIBRARY_VERSION;
-    if (name.includes(`-${version}.`) || name.includes(`-${version}-`) || name === `Sdpp.${version}.nupkg`) {
+    if (name === pinned) {
+      const hash = createHash('sha256').update(readFileSync(`libraries/packages/${name}`)).digest('hex');
+      if (hash !== 'cae44c751575d71f2d86b8193a4657b9fb57e10c242d45bda7cff4381a59162d') throw new Error(`Changed pinned archive: ${name}`);
+    }
+    if (name === pinned || name.includes(`-${version}.`) || name.includes(`-${version}-`) || name === `Sdpp.${version}.nupkg`) {
       copyFileSync(`libraries/packages/${name}`, `${out}/${name}`);
     }
   }

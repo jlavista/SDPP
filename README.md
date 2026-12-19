@@ -102,6 +102,15 @@ Add an entry, publish it and log it before you publish the new key record; retir
 
 - `examples/key-history/` holds a complete, valid five-entry history for `example.org`, made with deleted throwaway keys ([README](examples/key-history/README.md)). The build publishes it at `/examples/key-history/entries.txt`.
 - `examples/github-action/key-history-log.yml` logs each new entry with Sigsum, and `key-history-monitor.yml` checks a served history every day ([README](examples/github-action/README.md)).
+
+Keep an independently reviewed `approved/entries.txt` in the monitoring repository to alert on *any* unapproved history, even an otherwise valid extension. Do not automatically replace it with the publisher's copy. To also detect submissions omitted from that history, run the following on an independent host with a dedicated, pinned submitter key and Sigsum v1.0.0:
+
+```sh
+sdpp history-verify approved/entries.txt --domain example.org
+sigsum-monitor -P sigsum-generic-2025-1 pinned/submitter.pub | python examples/github-action/check-submissions.py approved/entries.txt
+```
+
+Restart the monitor after approving an append. Alert on process exit or upstream errors. This is a discovery feed, not proof verification: v1.0.0 rescans on restart and does not verify witness cosignatures. Keep the scheduled proof and pinned-history checks enabled. A missing proof or an interrupted feed does not establish that a submission was never logged.
 - The library functions are in [`libraries/API.md`](libraries/API.md), section 6, and the conformance vectors are `fixtures/sdpp-keyhistory-vectors-00.json` (conformance item 6).
 - The site explains it on `key-history.html`, `publishers.html#key-history` and `rotate.html#key-history`, and documents the commands on `cli.html#history-add`.
 
@@ -132,6 +141,8 @@ PDFs must also pass a strict structure check before they are signed or verified 
 
 ### Signing the site's own releases (owner action)
 
+For a complete site release, stage the native packages in `libraries/packages`, then run `npm run build` and `.\scripts\sign-release.ps1 -Downloads -Sdpp PATH_TO_CURRENT_GO_CLI`. The script checks download links and SHA-256 digests, signs the exact staged files and manifest, and verifies the signing domain and trusted timestamps before advertising signatures. Use `-PassphraseEnv NAME` with a securely populated local environment variable to avoid repeated prompts. Never put a passphrase on the command line. Publish that exact `dist` without rebuilding it. Do not publish on failure. SDPP signatures do not replace OS code signing or notarization.
+
 `scripts/sign-release.ps1` signs a versioned Python CLI archive (`releases/sdpp-python-<version>.tar` plus a detached `.sdpp`; the Go `sdpp` builds are the separate `sdpp-cli-0.5.1-*` archives) and an embedded-signature PNG (`releases/sample-signed.png`, from `examples/sample.png`) with the live `sdpp.net` key, timestamps them, then verifies both against live DNS and HTTPS. It prompts for the key passphrase, or reads it from the environment variable named by `-PassphraseEnv`. The build copies the archive to `/downloads/` and the PNG to `/examples/` unchanged.
 
 ## Activate the official example (owner action)
@@ -142,7 +153,9 @@ The official example is signed by `sdpp.net`, selector `pq1` (ML-DSA-87), which 
 2. In GoDaddy DNS for `sdpp.net`, add a TXT record named **`pq1._sdpp`** whose value is the line in `pq1.txt`, and keep the existing records. `sdpp.net` is DNSSEC-signed. For consistency and clients checking the HTTPS copy, also copy `pq1.txt` (and optionally `pq1.pub`) to `public/.well-known/sdpp/`, so the site serves it at `https://sdpp.net/.well-known/sdpp/pq1.txt`. GitHub Pages serves it as `text/plain` with `Access-Control-Allow-Origin: *` and no redirect.
 3. Sign an exact byte-for-byte copy of `examples/dispatch.txt` with `sdpp sign`, using the same domain, selector, and key. Put only `dispatch.txt.sdpp` next to the original so the file bytes and LF sidecar framing stay unchanged. After a rebuild, the site defaults to the **official sample** and uses live DNS. If that lookup fails, it never substitutes a fixture.
 4. Run `sdpp verify examples/dispatch.txt`. It must report **Verified (DNSSEC)** for `sdpp.net`, selector `pq1`, with trusted time evidence. The one-byte edit must be **Invalid**, with no network lookups.
-5. Publish the rebuilt `dist` to the `gh-pages` branch with `.nojekyll` added. The build already contains `CNAME` and `.well-known`. Never deploy a build without `.well-known/sdpp/pq1.txt` while signatures from that key should still verify.
+5. Publish the signed `dist` to the `gh-pages` branch without rebuilding. The build includes `.nojekyll`, `CNAME` and `.well-known`. Never deploy a build without `.well-known/sdpp/pq1.txt` while signatures from that key should still verify. Keep the original `sdpp-cli-0.5.0-linux-amd64.tar.gz` in `libraries/packages` for existing pinned workflows.
+
+GitHub Pages cannot set custom response headers. The pages use CSP and referrer metadata. When using a configurable HTTPS front end, also return `Content-Security-Policy: frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and `Permissions-Policy: camera=(), microphone=(), geolocation=()`. Preserve CORS and plain-text responses for the public key files.
 
 Rotate under a new selector and retain the old TXT and HTTPS key file for as long as old signatures should verify. Full revocation is different: publish the record with an empty `ph=` (`v=SDPP1; a=mldsa87; ph=`) forever, in DNS and, without DNSSEC, in the HTTPS file too. Once observed on a classified path, all signatures using that key are **Revoked**, including timestamped ones. Removing a key yields **Unable to verify** and does not count as revocation; for time-bounded key retirement, append `na=<unix>` to the key record.
 

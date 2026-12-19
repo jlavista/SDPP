@@ -181,9 +181,10 @@ function outputGuard(): Plugin {
         }
       }
       // GitHub Pages serves 404.html at any path, so its links must be root-relative.
+      writeFileSync(join('dist', '.nojekyll'), '');
       const notFound = join('dist', '404.html');
       writeFileSync(notFound, readFileSync(notFound, 'utf8').replace(/(href|src)="\.\//g, '$1="/'));
-      const pages = readdirSync('dist').filter(name => name.endsWith('.html') && name !== '404.html').sort();
+      const pages = readdirSync('dist').filter(name => name.endsWith('.html') && !['404.html', 'verify.html'].includes(name)).sort();
       const urls = pages.map(name => `  <url><loc>${SITE}/${name === 'index.html' ? '' : name}</loc></url>`);
       writeFileSync(join('dist', 'sitemap.xml'), [
         '<?xml version="1.0" encoding="UTF-8"?>',

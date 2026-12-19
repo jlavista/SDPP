@@ -57,17 +57,13 @@ var firstRun = map[string]string{
 --------------------
 Unzip the folder, then double-click sdpp.exe. The app opens in its own
 window (it uses Microsoft Edge WebView2, which is part of Windows 10 and
-11). Windows SmartScreen may say "Windows protected your PC" because this
-build is not code-signed: click "More info", then "Run anyway".`,
+11). This build is not code-signed. Do not bypass SmartScreen warnings.
+If blocked, use the web verifier or build from reviewed source.`,
 	"darwin-app": `First run on macOS
 ------------------
 Drag "SDPP Desktop.app" into Applications, then open it. This build is
-not notarized by Apple, so macOS warns the first time: right-click
-(Control-click) the app and choose Open, then Open again. On macOS 15 and
-later, if there is no Open button, go to System Settings > Privacy &
-Security and click "Open Anyway". Or, in Terminal:
-
-    xattr -dr com.apple.quarantine "/Applications/SDPP Desktop.app"
+not notarized by Apple. Do not bypass macOS warnings. If blocked, use
+the web verifier or build from reviewed source.
 
 The command-line tool is inside the app:
 
@@ -78,12 +74,9 @@ macos-arm64 download on Apple silicon (M1 and later) and macos-amd64 on
 Intel Macs.`,
 	"darwin": `First run on macOS
 ------------------
-This build is not signed or notarized by Apple, so macOS shows an
-"unidentified developer" (or "cannot be opened") warning the first time.
-Either right-click (Control-click) sdpp in Finder and choose Open, then
-Open again; or in Terminal run, in this folder:
+This build is not notarized by Apple. Do not bypass macOS warnings.
+If blocked, use the web verifier or build from reviewed source.
 
-    xattr -d com.apple.quarantine ./sdpp
     ./sdpp
 
 Use the macos-arm64 download on Apple silicon (M1 and later) and
@@ -110,13 +103,12 @@ Unzip, then open PowerShell or Command Prompt in the folder and run
 .\sdpp.exe help. To use it anywhere, copy sdpp.exe into a folder on your
 PATH (for example %LOCALAPPDATA%\Programs\sdpp, then add that folder to
 PATH). Windows SmartScreen may warn the first time because this build is
-not code-signed: choose "More info", then "Run anyway".`,
+not code-signed. Do not bypass SmartScreen warnings.`,
 	"darwin": `Install on macOS
 ----------------
-This build is not notarized by Apple, so remove the download quarantine
-flag once, then install it on your PATH:
+This build is not notarized by Apple. Do not bypass macOS warnings.
+Install it on your PATH only if your system permits it:
 
-    xattr -d com.apple.quarantine ./sdpp
     sudo install -m 755 ./sdpp /usr/local/bin/sdpp
     sdpp help
 
