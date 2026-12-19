@@ -10,7 +10,7 @@
   <link rel="icon" href="./favicon.ico" sizes="32x32">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <link rel="stylesheet" crossorigin href="./assets/style-D-JQCzqp.css">
+  <link rel="stylesheet" crossorigin href="./assets/style-B9q6YroP.css">
   <link rel="canonical" href="https://sdpp.net/faq.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Simple Domain Provenance Protocol">
@@ -37,6 +37,7 @@
       <a class="launch" href="./verify-file.html">Verify a file</a>
     </div>
   </header>
+  <p class="wrap draft-status">Individual Internet-Draft, not an IETF standard. Reference software has not had an independent security audit. All 16 embedded formats are experimental.</p>
   <main class="wrap" id="top" tabindex="-1">
     <header class="intro">
       <div>
@@ -109,7 +110,7 @@
         </details>
         <details id="lookalike">
           <summary>Can a lookalike domain get a Verified result?</summary>
-          <p>Yes. SDPP proves which domain signed a file, not that it is the domain you have in mind: whoever registers <code>examp1e.org</code> or <code>example-news.org</code> can publish a key and sign files that verify for that domain. Always read the domain in the result, character by character. Two optional signals help you notice a lookalike:</p>
+          <p>Yes. SDPP verifies a signature against a domain-authorized key, not that it is the domain you have in mind: whoever registers <code>examp1e.org</code> or <code>example-news.org</code> can publish a key and sign files that verify for that domain. Always read the domain in the result, character by character. Two optional signals help you notice a lookalike:</p>
           <p><strong>Domain age:</strong> when the domain was registered, as its registry reports over <a href="https://www.rfc-editor.org/rfc/rfc9082">RDAP</a>. Verifiers warn when that was less than 30 days ago, because lookalikes are usually registered shortly before they are used, and when the domain's key history was on public record before that date, because the history may then belong to an earlier holder of the domain.</p>
           <p><strong>Public log:</strong> since when the domain's <a href="#key-history">key history</a>, and the key that signed the file, have been on public record in the Sigsum transparency log. A domain that has published its keys for years has a long record; a lookalike registered last week has none, or only a very recent one.</p>
           <p>Both are informational: they never change the result. A new domain can be legitimate, and an old one can change hands or be compromised, so they are reasons to look closer, not verdicts. In the <a href="./verify-file.html">file verifier</a> and SDPP Desktop, tick "Also check the publisher's key history" and "Also check when the domain was registered"; with the command-line tool, use <a href="./cli.html#verify"><code>sdpp verify --history --registration</code></a>. The <a href="./check-domain.html">domain checker</a> shows both without asking.</p>
@@ -140,7 +141,7 @@
         </details>
         <details>
           <summary>How do I rotate, retire, or revoke a key?</summary>
-          <p>For a planned rotation, publish the key record (and, for unsigned DNS, the HTTPS line) of a new selector before switching signers. Moving to another algorithm, for example from ML-DSA-65 to ML-DSA-87, is also a rotation to a new selector. To retire an uncompromised old key without invalidating older timestamped documents, append a cutoff timestamp such as <code>; na=1800000000</code> to its key record (on both DNS and HTTPS for unsigned zones): signatures with a trusted RFC 3161 timestamp before the cutoff continue to verify, while post-cutoff or untimestamped signatures fail closed as <strong>Unable to verify</strong>.</p>
+          <p>For a planned rotation, publish the key record (and, for unsigned DNS, the HTTPS line) of a new selector before switching signers. Moving to another algorithm, for example from ML-DSA-65 to ML-DSA-87, is also a rotation to a new selector. To retire an uncompromised old key without invalidating older timestamped documents, append a cutoff timestamp such as <code>; na=1800000000</code> to its key record (on both DNS and HTTPS for unsigned zones): a trusted RFC 3161 timestamp must establish that the latest possible time, including uncertainty, is at or before the cutoff. If accuracy is unknown and no trusted bound is configured, or the signature has no qualifying timestamp, the result is <strong>Unable to verify</strong>.</p>
           <p>To revoke a compromised key, replace its line with an empty fingerprint, for example <code>v=SDPP1; a=mldsa87; ph=</code>, in DNS and, for unsigned DNS, in the HTTPS file too: without DNSSEC, readers see <strong>Revoked</strong> only when both agree. Never reactivate that selector or reuse it for another key. DNS caches can delay revocation; once observed, even a legitimate old signature or archived DNSSEC proof under that selector is <strong>Revoked</strong>. The <a href="./rotate.html">key rotation &amp; revocation guide</a> walks through rotation, retirement, and revocation, and shows how to record each change if you keep a <a href="#key-history">key history</a>.</p>
         </details>
         <details>
@@ -192,7 +193,7 @@
         </details>
         <details>
           <summary>Why are signatures larger, and why does DNS hold only a fingerprint?</summary>
-          <p>Post-quantum keys and signatures are much larger than classical ones. An ML-DSA-87 public key is 2,592 bytes and a signature 4,627 bytes, so a record is about 9.8&nbsp;KB of text (about 7.1&nbsp;KB for ML-DSA-65), and each timestamp adds another 8 to 9&nbsp;KB. That is small next to a PDF or a photo, and each record is still a single line.</p>
+          <p>Post-quantum keys and signatures are much larger than classical ones. An ML-DSA-87 public key is 2,592 bytes and a signature 4,627 bytes, so a record is about 9.8&nbsp;KB of text (about 7.2&nbsp;KB for ML-DSA-65). Timestamp sizes vary by authority and certificate chain. That is small next to a PDF or a photo, and each record is still a single line.</p>
           <p>A key that size would make DNS answers too large to travel reliably, so the domain publishes only a line of about 112 characters with the algorithm and a SHA-512 fingerprint of the key. The record carries the key itself, and the signature covers it.</p>
         </details>
       </div>
@@ -250,7 +251,7 @@
         </details>
         <details>
           <summary>Sigsum uses classical signatures; is that a post-quantum problem?</summary>
-          <p>No. Sigsum signs with Ed25519, a classical algorithm that a large quantum computer could one day forge. But the log holds only hashes and grants no authority, and everything that does is post-quantum: each entry is signed with ML-DSA and linked to the previous one with SHA-512, and keys are authorized by DNS alone. Someone able to forge Sigsum's signatures could fake a log proof, for example to make an entry look older, but could not forge an entry, an endorsement or a link of the chain, and copies that monitors kept earlier would still expose a rewrite. Because the entries do not depend on any log, they can be logged again, unchanged, in a post-quantum transparency log once one is available. Until then, verifiers do not call log proofs post-quantum.</p>
+          <p>No. Sigsum signs with Ed25519, a classical algorithm that a large quantum computer could one day forge. But the log holds only hashes and grants no authority, and everything that does is post-quantum: endorsed entries are signed with ML-DSA (unendorsed changes get a warning) and linked to the previous one with SHA-512, and keys are authorized by DNS alone. Someone able to forge Sigsum's signatures could fake a log proof, for example to make an entry look older, but could not forge an entry, an endorsement or a link of the chain, and copies that monitors kept earlier would still expose a rewrite. Because the entries do not depend on any log, they can be logged again, unchanged, in a post-quantum transparency log once one is available. Until then, verifiers do not call log proofs post-quantum.</p>
         </details>
         <details>
           <summary>What does "on public record since" mean?</summary>
@@ -311,6 +312,9 @@
         <a href="./specifications.html">Specifications</a>
         <a href="./verify-file.html#guide">Result guide</a>
         <a href="./notices/dependencies.md">Library notices</a>
+        <a href="./privacy.html">Privacy</a>
+        <a href="./changelog.html">Changelog</a>
+        <a href="https://github.com/jlavista/SDPP/issues">Report an issue</a>
       </div>
     </nav>
   </footer>

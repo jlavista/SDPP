@@ -13,7 +13,7 @@
   <script type="module" crossorigin src="./assets/modulepreload-polyfill-P2Xu9kJm.js"></script>
   <script type="module" crossorigin src="./assets/clipboard-DHlP8goP.js"></script>
   <script type="module" crossorigin src="./assets/copy-CINBPtyP.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/style-D-JQCzqp.css">
+  <link rel="stylesheet" crossorigin href="./assets/style-B9q6YroP.css">
   <link rel="canonical" href="https://sdpp.net/cli.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Simple Domain Provenance Protocol">
@@ -40,6 +40,7 @@
       <a class="launch" href="./verify-file.html">Verify a file</a>
     </div>
   </header>
+  <p class="wrap draft-status">Individual Internet-Draft, not an IETF standard. Reference software has not had an independent security audit. All 16 embedded formats are experimental.</p>
   <main class="wrap" id="top" tabindex="-1">
     <header class="intro">
       <div>
@@ -172,9 +173,10 @@ sdpp timestamp-attach report-signed.pdf --request stamp.tsq --response stamp.tsr
 
         <section>
           <h2 id="verify" tabindex="-1"><code>sdpp verify</code>: check a file</h2>
-          <pre><code>sdpp verify FILE [--sidecar FILE.sdpp] [--resolver cloudflare|google|quad9] [--tsa-ca PATH] [--no-tsa]
+          <pre><code>sdpp verify FILE [--expected-domain DOMAIN] [--sidecar FILE.sdpp] [--resolver cloudflare|google|quad9] [--tsa-ca PATH] [--no-tsa]
             [--algorithms mldsa87,mldsa65] [--history] [--registration] [--json]</code></pre>
           <dl>
+            <dt><code>--expected-domain DOMAIN</code></dt><dd>Require every signature to verify for this exact lowercase DNS name (use A-labels for internationalized names). A different domain returns exit code 1 even if its signature is valid.</dd>
             <dt><code>--sidecar</code></dt><dd>The detached signature. Defaults to <code>FILE.sdpp</code> if it exists; otherwise the embedded signature is used.</dd>
             <dt><code>--resolver</code></dt><dd>The DNS-over-HTTPS resolver used to look up the domain's key (default <code>cloudflare</code>).</dd>
             <dt><code>--tsa-ca</code></dt><dd>Trust the timestamp roots in this PEM file instead of the <a href="./downloads/public-tsa-roots.pem" download>built-in public roots</a>.</dd>
@@ -185,7 +187,7 @@ sdpp timestamp-attach report-signed.pdf --request stamp.tsq --response stamp.tsr
             <dt><code>--json</code></dt><dd>Print the result as JSON (see <a href="#exit-codes">below</a>).</dd>
           </dl>
           <p>The standalone program also accepts the older spelling <code>--tsa-roots public|none|PATH</code> (<code>none</code> is <code>--no-tsa</code>; a path is <code>--tsa-ca PATH</code>).</p>
-          <pre><code>sdpp verify dispatch.txt --sidecar dispatch.txt.sdpp
+          <pre><code>sdpp verify dispatch.txt --sidecar dispatch.txt.sdpp --expected-domain sdpp.net
 sdpp verify report-signed.pdf --json</code></pre>
           <p>The result is one of <strong>Verified (DNSSEC)</strong>, <strong>Verified (DNS + HTTPS)</strong>, <strong>Invalid</strong>, <strong>Revoked</strong>, <strong>Unable to verify</strong> or <strong>Unsigned</strong> for each signature. Each result also names the signature algorithm (for example ML-DSA-87) and the time evidence: the trusted time and its authority, any renewal, and the date to renew before. See <a href="./verify-file.html#guide">what each result means</a>.</p>
           <p>With <code>--history</code>, each signature gets a <strong>Key history</strong> row, and a warning row when its <code>kh=</code> pointer calls for one, for example <code>WARNING: key1 was revoked at or before entry #4</code>. A <strong>Public log</strong> row follows: since when the history's first entry, and the entry that added the signing key, have been on public record, which is when the Sigsum log's witnesses cosigned them. For a file signed with <code>--history</code> as shown above, with the history and its proofs published, <code>sdpp verify report.txt --history --registration</code> prints:</p>
@@ -204,7 +206,7 @@ sdpp verify report-signed.pdf --json</code></pre>
   Domain age   example.org registered 1995-08-31, 31 years ago (RDAP: rdap.publicinterestregistry.org)
 
 Key history and domain age are informational: they never change the results above.</code></pre>
-          <p>If the domain serves no history, the <strong>Key history</strong> row reads <code>unavailable</code>, with the reason. For a history without proofs, the <strong>Public log</strong> row reads <code>not checked: submitter.pub is unavailable</code> or <code>not on public record: no Sigsum proof for entry #0</code>, and a proof that does not verify gives a <code>WARNING:</code> row. Under a trust policy that requires no witnesses, an entry is <code>logged without a time</code>.</p>
+          <p>If the domain serves no history, the <strong>Key history</strong> row reads <code>unavailable</code>, with the reason. For a history without proofs, the <strong>Public log</strong> row reads <code>not checked: submitter.pub is unavailable</code> or <code>public record unknown: no Sigsum proof for entry #0</code>, and a proof that does not verify gives a <code>WARNING:</code> row. Under a trust policy that requires no witnesses, an entry is <code>logged without a time</code>.</p>
           <p>The <strong>Domain age</strong> row is about the registrable domain: <code>news.example.co.uk</code> is checked as <code>example.co.uk</code>. It warns <code>registered less than 30 days ago; make sure this is the domain you expect</code>, and also when the key history was on public record before the registration date, because the history may belong to an earlier holder of the domain or have been prepared in advance. Under a shared suffix such as <code>github.io</code>, the registration belongs to the suffix's operator, not to the site, so the row reads <code>not applicable</code>. A recent date does not make a file invalid, and an old one does not make it trustworthy: compare the domain with the one you expect.</p>
           <p>With <code>--json</code>, each record gets a <code>history</code> object (<code>summary</code> and <code>findings</code>), and a last key, <code>histories</code>, gives the status of each domain's history and its <code>log</code> check. With <code>--registration</code>, a last key, <code>registrations</code>, gives each domain's registration date and warnings.</p>
         </section>
@@ -401,6 +403,9 @@ Publish each N.proof next to entries.txt, at https://example.org/.well-known/sdp
         <a href="./specifications.html">Specifications</a>
         <a href="./verify-file.html#guide">Result guide</a>
         <a href="./notices/dependencies.md">Library notices</a>
+        <a href="./privacy.html">Privacy</a>
+        <a href="./changelog.html">Changelog</a>
+        <a href="https://github.com/jlavista/SDPP/issues">Report an issue</a>
       </div>
     </nav>
   </footer>

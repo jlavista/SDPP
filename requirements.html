@@ -10,7 +10,7 @@
   <link rel="icon" href="./favicon.ico" sizes="32x32">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <link rel="stylesheet" crossorigin href="./assets/style-D-JQCzqp.css">
+  <link rel="stylesheet" crossorigin href="./assets/style-B9q6YroP.css">
   <link rel="canonical" href="https://sdpp.net/requirements.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Simple Domain Provenance Protocol">
@@ -37,6 +37,7 @@
       <a class="launch" href="./verify-file.html">Verify a file</a>
     </div>
   </header>
+  <p class="wrap draft-status">Individual Internet-Draft, not an IETF standard. Reference software has not had an independent security audit. All 16 embedded formats are experimental.</p>
   <main class="wrap" id="top" tabindex="-1">
     <header class="intro">
       <div>
@@ -161,7 +162,7 @@
 
           <div class="req-item">
             <h3 id="r17" tabindex="-1">17. Credential revocation and recovery</h3>
-            <p>An entity must be able to revoke lost, stolen, or compromised signing credentials and replace them without unnecessarily invalidating legitimate historical signatures.</p>
+            <p>Revoke a compromised key immediately. Revocation overrides timestamps, including for older signatures. For a planned rotation of an uncompromised key, publish a retirement cutoff instead. A trusted timestamp with a known upper bound at or before the cutoff can preserve verification.</p>
             <p>The protocol should distinguish between signatures demonstrably created before a compromise and those potentially created afterward. Where insufficient evidence exists to make that determination, the uncertainty should be communicated to the recipient.</p>
           </div>
 
@@ -229,6 +230,9 @@
         <a href="./specifications.html">Specifications</a>
         <a href="./verify-file.html#guide">Result guide</a>
         <a href="./notices/dependencies.md">Library notices</a>
+        <a href="./privacy.html">Privacy</a>
+        <a href="./changelog.html">Changelog</a>
+        <a href="https://github.com/jlavista/SDPP/issues">Report an issue</a>
       </div>
     </nav>
   </footer>

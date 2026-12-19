@@ -10,7 +10,7 @@
   <link rel="icon" href="./favicon.ico" sizes="32x32">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <link rel="stylesheet" crossorigin href="./assets/style-D-JQCzqp.css">
+  <link rel="stylesheet" crossorigin href="./assets/style-B9q6YroP.css">
   <link rel="canonical" href="https://sdpp.net/basics.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Simple Domain Provenance Protocol">
@@ -37,6 +37,7 @@
       <a class="launch" href="./verify-file.html">Verify a file</a>
     </div>
   </header>
+  <p class="wrap draft-status">Individual Internet-Draft, not an IETF standard. Reference software has not had an independent security audit. All 16 embedded formats are experimental.</p>
   <main class="wrap" id="top" tabindex="-1">
     <header class="intro">
       <div>
@@ -63,7 +64,7 @@
         <section>
           <h2 id="what-is-sdpp" tabindex="-1">What is SDPP?</h2>
           <p>Simple Domain Provenance Protocol (SDPP) is a proposed way for an Internet domain to sign the exact contents of a file. The file stays unchanged. A companion file ending in <code>.sdpp</code>, called a <strong>sidecar</strong>, carries the signature and its public key. For 16 common formats (PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3, DOCX, XLSX, PPTX, HTML, JavaScript, CSS, and JSON), a publisher can alternatively embed the signature inside a signed copy of the file (experimental). Anyone can include a key, so seeing a match inside the file is only the first step: the reader must also check that the named domain authorized it.</p>
-          <p>SDPP signatures use ML-DSA, the post-quantum signature algorithm that NIST standardized in <a href="https://csrc.nist.gov/pubs/fips/204/final">FIPS 204</a>, so a future quantum computer cannot forge them by breaking the publisher's key.</p>
+          <p>SDPP signatures use ML-DSA, the post-quantum signature algorithm that NIST standardized in <a href="https://csrc.nist.gov/pubs/fips/204/final">FIPS 204</a>, designed to resist attacks by quantum computers.</p>
           <p>If you know <a href="https://www.rfc-editor.org/rfc/rfc6376">DKIM</a> from email, the idea is similar: look up a domain's key in DNS to verify who signed the data. SDPP applies that idea to files. Signing does not encrypt them.</p>
         </section>
         <section>
@@ -151,6 +152,9 @@
         <a href="./specifications.html">Specifications</a>
         <a href="./verify-file.html#guide">Result guide</a>
         <a href="./notices/dependencies.md">Library notices</a>
+        <a href="./privacy.html">Privacy</a>
+        <a href="./changelog.html">Changelog</a>
+        <a href="https://github.com/jlavista/SDPP/issues">Report an issue</a>
       </div>
     </nav>
   </footer>

@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="What SDPP verification, signing, and optional domain checks send over the network.">
+  <title>Privacy | SDPP</title>
+  <link rel="stylesheet" crossorigin href="./assets/style-B9q6YroP.css">
+  <link rel="canonical" href="https://sdpp.net/privacy.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Simple Domain Provenance Protocol">
+  <meta property="og:title" content="Privacy | SDPP">
+  <meta property="og:description" content="What SDPP verification, signing, and optional domain checks send over the network.">
+  <meta property="og:url" content="https://sdpp.net/privacy.html">
+  <meta property="og:image" content="https://sdpp.net/media/sdpp-social.png">
+  <meta property="og:image:alt" content="SDPP logo: an ibex traced from a 6,000-year-old stamp seal">
+  <meta name="twitter:card" content="summary_large_image">
+</head>
+<body>
+  <a class="skip" href="#top">Skip to content</a>
+  <header class="mast">
+    <div class="wrap mast-inner">
+      <a class="brand" href="./"><img class="brand-mark" src="./brand/sdpp-mark.svg" alt="" width="44" height="44"><img class="brand-word" src="./brand/sdpp-wordmark.svg" alt="SDPP" width="89" height="20"><span class="brand-name">Simple Domain Provenance Protocol</span></a>
+      <nav aria-label="Main">
+        <a href="./basics.html">How it works</a>
+        <a href="./publishers.html">Publishers</a>
+        <a href="./developers.html">Developers</a>
+        <a href="./specifications.html">Specifications</a>
+        <a href="./downloads.html">Downloads</a>
+        <a href="./faq.html">FAQ</a>
+      </nav>
+      <a class="launch" href="./verify-file.html">Verify a file</a>
+    </div>
+  </header>
+  <p class="wrap draft-status">Individual Internet-Draft, not an IETF standard. Reference software has not had an independent security audit. All 16 embedded formats are experimental.</p>
+  <main class="wrap" id="top" tabindex="-1">
+    <article class="primer-copy">
+      <h1>Privacy</h1>
+      <p>The browser tools process your file and private key locally. They do not upload them to sdpp.net. GitHub Pages serves this site and receives ordinary web requests, including your IP address. See <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub's privacy statement</a>.</p>
+      <h2>When you verify a file</h2>
+      <p>Live verification sends the selector and signing domain to the selected DNS-over-HTTPS resolver. A publisher HTTPS check can also disclose your IP address to the signing domain. Offline archive-only verification skips live lookups, including checks for current revocation.</p>
+      <p>Optional key history checks request a domain's history and Sigsum proofs from that domain. Registration checks use IANA's bootstrap data and send the registrable domain to the relevant RDAP service. These checks are informational. A registration date does not establish continuous ownership.</p>
+      <h2>When you sign or publish</h2>
+      <p>A timestamp request sends a hash to the timestamp authority, not your file. A published signature includes the domain, selector, public key, claimed signing time, file digest and any source URL you include. Do not put personal identifiers in selectors or private URLs in records. Submitting a history entry to a public log creates a lasting public commitment.</p>
+      <h2 id="contact">Contact</h2>
+      <p>Use the <a href="https://github.com/jlavista/SDPP/issues">project issue tracker</a> for questions or to request a private contact channel. Issues are public. Never post sensitive reports, documents, passphrases or private keys.</p>
+    </article>
+  </main>
+  <footer class="wrap footer">
+    <p class="footer-note">SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-00) without IETF standard status. Reference code is BSD-3-Clause.</p>
+    <nav class="footer-nav" aria-label="Footer">
+      <div class="footer-group">
+        <span class="footer-heading">Learn</span>
+        <a href="./">Home</a>
+        <a href="./basics.html">How it works</a>
+        <a href="./demo.html">Guided demo</a>
+        <a href="./requirements.html">Fundamental requirements</a>
+        <a href="./principles.html">Principles</a>
+        <a href="./history.html">History</a>
+        <a href="./faq.html">FAQ</a>
+      </div>
+      <div class="footer-group">
+        <span class="footer-heading">Tools</span>
+        <a href="./setup.html">Setup wizard</a>
+        <a href="./integrations.html">Platform plugins</a>
+        <a href="./downloads.html">Downloads</a>
+        <a href="./verify-file.html">Verify a file</a>
+        <a href="./sign-file.html">Sign a file</a>
+        <a href="./sign.html">Key &amp; DNS setup</a>
+        <a href="./check-domain.html">Check domain</a>
+        <a href="./rotate.html">Key rotation</a>
+        <a href="./key-history.html">Key history</a>
+        <a href="./cli.html">Command-line tool</a>
+        <a href="./desktop.html">Desktop app</a>
+        <a href="./users.html">Reader guide</a>
+      </div>
+      <div class="footer-group">
+        <span class="footer-heading">Reference</span>
+        <a href="./publishers.html">Publishers</a>
+        <a href="./developers.html">Developers</a>
+        <a href="./specifications.html">Specifications</a>
+        <a href="./verify-file.html#guide">Result guide</a>
+        <a href="./notices/dependencies.md">Library notices</a>
+        <a href="./privacy.html">Privacy</a>
+        <a href="./changelog.html">Changelog</a>
+        <a href="https://github.com/jlavista/SDPP/issues">Report an issue</a>
+      </div>
+    </nav>
+  </footer>
+</body>
+</html>
