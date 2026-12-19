@@ -418,10 +418,12 @@ summary { cursor: pointer; font-weight: 550; }
   .home-hero, .steps, .compare, .artifact-pair { grid-template-columns: minmax(0, 1fr); }
   .hero-mark { display: none; }
 }
+@media (max-width: 40rem), (64rem < width <= 72rem) {
+  .brand-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
 @media (max-width: 40rem) {
   .brand-mark { width: 2.35rem; height: 2.35rem; }
   .brand-word { height: .9rem; }
-  .brand-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .mast nav a { min-height: 2.2rem; }
   .draft { border: 0; padding: 0; }
   .catalog-head { align-items: flex-start; flex-direction: column; }

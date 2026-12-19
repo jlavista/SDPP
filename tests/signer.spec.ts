@@ -310,7 +310,8 @@ test('strict PDF profile: the browser signer and the Python library agree on PDF
   try {
     corpus = JSON.parse(python('import base64, json, pdf_corpus; print(json.dumps([{"name": n, "data": base64.b64encode(d).decode(), ' +
       '"expected": e} for n, d, e in pdf_corpus.corpus()]))'));
-  } catch {
+  } catch (error) {
+    if (process.env.CI) throw error;
     test.skip(true, 'The PDF corpus needs pikepdf, pypdf and reportlab');
     return;
   }
