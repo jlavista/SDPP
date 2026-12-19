@@ -162,6 +162,9 @@ test('setup wizard handles existing public key + DNSSEC and stays free of overfl
   // Subdomain short host suggestion
   await expect(page.locator('#wizard-step-2')).toBeVisible();
   await expect(page.locator('#w2-host-short')).toHaveText('key1._sdpp.news');
+  await page.locator('#w2-zone').selectOption('news.example.org');
+  await expect(page.locator('#w2-host-short')).toHaveText('key1._sdpp');
+  await expect(page.locator('#w2-host-full')).toHaveText('key1._sdpp.news.example.org');
   expect(await noOverflow(page)).toBe(true);
 
   // Step 3 detects DNSSEC

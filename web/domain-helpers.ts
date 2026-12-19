@@ -11,12 +11,20 @@ export interface Finding { kind: Kind; summary: string; extras?: HTMLElement[] }
 export interface Verdict { badge: string; kind: Kind; summary: string }
 
 /** Suggests the short Name/Host most DNS consoles expect (e.g. `press1._sdpp` for `example.org` or `example.co.uk`). */
-export function suggestedDnsHost(domain: string, selector: string): { shortHost: string; fullHost: string; hint: string } {
+export function dnsZones(domain: string) {
+  const root = registrableDomain(domain, suffixList()).registrable ?? domain;
+  const labels = domain.split('.');
+  return Array.from({ length: labels.length - root.split('.').length + 1 },
+    (_, i) => labels.slice(-root.split('.').length - i).join('.'));
+}
+
+export function suggestedDnsHost(domain: string, selector: string, selectedZone?: string): { shortHost: string; fullHost: string; hint: string } {
   const cleanDomain = domain.trim().toLowerCase().replace(/\.+$/, '');
   const cleanSelector = selector.trim().toLowerCase();
   const fullHost = owner(cleanDomain, cleanSelector);
   const parts = cleanDomain.split('.');
-  const zone = registrableDomain(cleanDomain, suffixList()).registrable ?? cleanDomain;
+  const zones = dnsZones(cleanDomain);
+  const zone = selectedZone && zones.includes(selectedZone) ? selectedZone : zones[0];
   const rootLabelCount = zone.split('.').length;
 
   if (parts.length <= rootLabelCount) {

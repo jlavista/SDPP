@@ -2,7 +2,7 @@ import {
   algorithmLabel, fileReport, FormatError, MAX_SDPP, verify, type ArchiveEvidence, type Report, type Result,
   type TimeEvidence, type TimestampValidator,
 } from './core';
-import { el, element } from './dom';
+import { download, el, element } from './dom';
 import { endpoints, liveResolver, type Provider } from './doh';
 import { bindingLabel, detect, extract, SUPPORTED_FORMATS, UnsupportedProfile } from './embed';
 import {
@@ -24,6 +24,8 @@ export function provider(): Provider {
 export async function action(target: HTMLElement, work: () => Promise<void>) {
   const groups = document.querySelectorAll('fieldset');
   groups.forEach(group => { group.disabled = true; });
+  const original = target.querySelector<HTMLAnchorElement>('#save-original');
+  if (original) URL.revokeObjectURL(original.href);
   target.textContent = 'Working...';
   try { await work(); } catch (error) {
     target.replaceChildren(element('strong', `Could not complete this action: ${error instanceof Error ? error.message : String(error)}`));
@@ -471,7 +473,13 @@ export function wireFileVerifier(onChange?: () => void) {
     }
   }
 
+  function releaseOriginal() {
+    const link = fileResult.querySelector<HTMLAnchorElement>('#save-original');
+    if (link) URL.revokeObjectURL(link.href);
+  }
+
   function clearResult() {
+    releaseOriginal();
     fileResult.replaceChildren();
     syncLabels();
     void inspectSelection();
@@ -621,6 +629,12 @@ export function wireFileVerifier(onChange?: () => void) {
     if (found?.payload) {
       const report = await verify(found.content, found.payload, { ...options, binding: found.binding });
       show(fileResult, report, false, scopeText(found.binding), effectiveSource, await signalsFor(report, found.payload));
+      if (found.binding === 'pdf' && report.records.length > 0 && report.records.every(row => row.status.startsWith('Verified'))) {
+        const link = element('a', 'Save authenticated original PDF');
+        link.id = 'save-original';
+        fileResult.append(link, element('p', 'This is the exact PDF covered by the signatures, without the SDPP block. Verification does not make a PDF safe to open.'));
+        download(link.id, 'authenticated-original.pdf', found.content);
+      }
       return;
     }
     const reason = found ? `No .sdpp file selected and no signature embedded in this ${bindingLabel(found.binding)} file`

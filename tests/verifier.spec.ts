@@ -4,7 +4,7 @@ import { answer, dnskey, rrsig, type DNSKeyData, type NSec3Answer } from '@leich
 import { createHash, generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import {
-  ACAO, AUTHENTIC_DATA, clickVerify, content, decode, dnsResponse, dohQuery, embeddedNegatives, embeddedPositives, encode,
+  ACAO, AUTHENTIC_DATA, clickVerify, content, decode, dnsResponse, dohQuery, downloadBytes, embeddedNegatives, embeddedPositives, encode,
   FORMAT_LABEL, openAdvanced, other, outcome, python, RECURSION_AVAILABLE, ref, REVOKED_TXT, routeHttps, secureDns, selectFiles, singleFormatCases, soa,
   wireFixture, type Packet,
 } from './helpers';
@@ -294,6 +294,10 @@ test('embedded signatures in all 16 formats verify without a sidecar; edits and 
     await expect(result.locator('strong'), c.id).toHaveText(c.records.map(() => 'Verified (DNSSEC)'));
     await expect(result, c.id).toContainText(`embedded in the ${FORMAT_LABEL[c.binding]} file`);
     await expect(result, c.id).toContainText('ML-DSA-87 (post-quantum)');
+    if (c.binding === 'pdf') {
+      const bytes = await downloadBytes(page, result.locator('#save-original'), 'authenticated-original.pdf');
+      expect(bytes).toEqual(Buffer.from(c.unsigned_base64, 'base64'));
+    }
 
     lookups.length = 0;
     const tampered = Buffer.from(signed);
@@ -301,6 +305,7 @@ test('embedded signatures in all 16 formats verify without a sidecar; edits and 
     await choose(c.filename, tampered);
     await clickVerify(page);
     await expect(result.locator('strong').first(), c.id).toHaveText('Invalid');
+    await expect(result.locator('#save-original')).toHaveCount(0);
     expect(lookups, c.id).toEqual([]);
 
     if (c.id === c.binding) {

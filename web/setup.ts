@@ -2,7 +2,7 @@ import {
   algorithmLabel, base64, DEFAULT_ALGORITHM, FormatError, from64, httpsKeyUrl, httpsLineMatches, keyRecordLine, owner,
   publicKeyUrl, revocationLine, utf8, type Algorithm,
 } from './core';
-import { checkPublicKeyFile, pubFinding, suggestedDnsHost, verdict } from './domain-helpers';
+import { checkPublicKeyFile, dnsZones, pubFinding, suggestedDnsHost, verdict } from './domain-helpers';
 import { wireCopyButton } from './clipboard';
 import { download, el, element } from './dom';
 import { classifyDnsRecord, diagnoseDns, endpoints, type ClassifiedDns } from './doh';
@@ -214,10 +214,13 @@ export function wireSetupWizard() {
     }
   }
 
+  const dnsZone = el<HTMLSelectElement>('w2-zone');
+  dnsZone.addEventListener('change', populateStepOutputs);
+
   function populateStepOutputs() {
     if (!state) return;
     const { domain, selector, ownerName, keyLine, pubBase64, zoneLine, revLine, dnsState } = state;
-    const { shortHost, fullHost, hint } = suggestedDnsHost(domain, selector);
+    const { shortHost, fullHost, hint } = suggestedDnsHost(domain, selector, dnsZone.value);
 
     // Step 2: DNS
     el('w2-domain-label').textContent = domain;
@@ -299,6 +302,7 @@ export function wireSetupWizard() {
     domain: string, selector: string, ownerName: string, algorithm: Algorithm, publicKey: Uint8Array,
     pemText: string | null,
   ) {
+    dnsZone.replaceChildren(...dnsZones(domain).map(zone => new Option(zone, zone)));
     const keyLine = keyRecordLine(algorithm, publicKey);
     const pubBase64 = base64(publicKey);
     state = {
@@ -510,7 +514,7 @@ export function wireSetupWizard() {
 
   function renderDnsCheck(current: WizardState, dns: ClassifiedDns, resolverUrl: string) {
     const { diag, key, dnsError } = dns;
-    const { shortHost } = suggestedDnsHost(current.domain, current.selector);
+    const { shortHost } = suggestedDnsHost(current.domain, current.selector, dnsZone.value);
     current.dnsState = diag.state;
     current.dnsMatched = false;
 
