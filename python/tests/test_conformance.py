@@ -215,6 +215,8 @@ def test_timestamp_tokens():
 def test_timestamp_time_evidence():
     roots = TIMESTAMP["tsa_root_pem"]
     evidence = time_evidence(TIMESTAMP["record_with_tokens"], roots)
+    assert time_evidence(TIMESTAMP["record_with_joint_token"], roots).trusted_time == TIMESTAMP["direct_time"]
+    assert time_evidence(TIMESTAMP["record_with_tampered_token"], roots).status == "untrusted"
     assert evidence_fields(evidence) == TIMESTAMP["expected_time_evidence"]
     backdated = evidence_fields(time_evidence(TIMESTAMP["record_with_backdated_renewal"], roots))
     assert backdated == TIMESTAMP["expected_backdated_time_evidence"]

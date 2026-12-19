@@ -705,6 +705,8 @@ type timestampFixture struct {
 	BackdatedRenewalToken      string          `json:"backdated_renewal_token_base64"`
 	BackdatedRenewalTime       int64           `json:"backdated_renewal_time"`
 	RecordWithTokens           string          `json:"record_with_tokens"`
+	JointRecord                string          `json:"record_with_joint_token"`
+	TamperedRecord             string          `json:"record_with_tampered_token"`
 	ExpectedTimeEvidence       fixtureEvidence `json:"expected_time_evidence"`
 	RecordWithBackdatedRenewal string          `json:"record_with_backdated_renewal"`
 	ExpectedBackdatedEvidence  fixtureEvidence `json:"expected_backdated_time_evidence"`
@@ -817,6 +819,9 @@ func TestFixtureTimestampExample(t *testing.T) {
 	}
 	rootPEM := []byte(f.TSARootPEM)
 	checkEvidence(t, evidence(f.RecordWithTokens, rootPEM), f.ExpectedTimeEvidence)
+	if evidence(f.JointRecord, rootPEM).Status != "trusted" || evidence(f.TamperedRecord, rootPEM).Status != "untrusted" {
+		t.Fatal("incorrect joint or tampered timestamp status")
+	}
 	checkEvidence(t, evidence(f.RecordWithBackdatedRenewal, rootPEM), f.ExpectedBackdatedEvidence)
 	// Without roots the tokens are not checked; with other roots none passes.
 	checkEvidence(t, evidence(f.RecordWithTokens, nil), fixtureEvidence{Status: "not checked", Tokens: 2, Warnings: []string{}})

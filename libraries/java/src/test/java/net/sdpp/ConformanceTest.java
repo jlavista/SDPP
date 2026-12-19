@@ -362,6 +362,8 @@ class ConformanceTest {
         assertThrows(SdppEvidenceException.class, () -> Sdpp.verifyTimestamp(direct, direct, roots));
 
         String withTokens = f.get("record_with_tokens").asText();
+        assertEquals("trusted", verifyWithRoots(f.get("record_with_joint_token").asText(), roots).records().get(0).timeEvidence().status());
+        assertEquals("untrusted", verifyWithRoots(f.get("record_with_tampered_token").asText(), roots).records().get(0).timeEvidence().status());
         assertEquals(List.of(b64(direct), b64(renewal)), Sdpp.parseRecord(withTokens).timestampTokens());
         Report report = verifyWithRoots(withTokens, roots);
         assertStatuses(List.of(Sdpp.VERIFIED_DNSSEC), report, null);

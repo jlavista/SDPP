@@ -201,8 +201,8 @@ func buildEmbeddedVectors(g *gen) any {
 			"(example.org, selector key1) at time 1795284000 with deterministic ML-DSA. Every case has " +
 			"extractEmbedded(signed).content == unsigned; each record verifies offline and, with dns_txt as a " +
 			"DNSSEC-secure answer for dns_owner, as Verified (DNSSEC). jpeg-multisegment carries seven records " +
-			"(times 1795284000 to 1795284006) in two APP15 segments; the cases with an expect field are JPEG " +
-			"files whose segmentation is malformed (API.md, JPEG segmentation).",
+			"(times 1795284000 to 1795284006) in two APP15 segments. Cases with an expect field instead have " +
+			"malformed JPEG segmentation or a truncated embedded record.",
 		Caveat:   caveat,
 		Vector:   "mldsa87-detached",
 		DNSOwner: "key1._sdpp.example.org",
@@ -223,6 +223,12 @@ func buildEmbeddedVectors(g *gen) any {
 			check(bytes.Equal(signed, jpeg.canonical(records)), "jpeg: library segments differ")
 		}
 		addCase(in.binding, in.binding, in.filename, unsigned, signed, records)
+		if in.binding != "jpeg" {
+			at := bytes.Index(signed, []byte("; a=mldsa87;"))
+			check(at >= 0, "%s: expected record prefix", in.binding)
+			f.Cases = append(f.Cases, embeddedNegative{ID: in.binding + "-truncated", Binding: in.binding,
+				Filename: in.filename, SignedBase64: b64(signed[:at+20]), Expect: statusInvalid})
+		}
 	}
 
 	signed, records := embedRecords(k, lib, "jpeg", "sample.jpg", jpeg.unsigned, multiRecords)

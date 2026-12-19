@@ -263,6 +263,8 @@ public class TimestampConformance
 
         var net = Net.Secure();
         var stamped = Fx.Line(s.S("record_with_tokens"));
+        Assert.Equal("trusted", net.Verify(Fx.Content, Fx.Line(s.S("record_with_joint_token")), roots: root).Records.Single().TimeEvidence!.Status);
+        Assert.Equal("untrusted", net.Verify(Fx.Content, Fx.Line(s.S("record_with_tampered_token")), roots: root).Records.Single().TimeEvidence!.Status);
         Assert.Equal(new[] { s.S("direct_token_base64"), s.S("renewal_token_base64") }, Sdpp.ParseSidecar(stamped).Select(l => Sdpp.ParseRecord(l)).Single().TimestampTokens);
         var result = net.Verify(Fx.Content, stamped, roots: root).Records.Single();
         Assert.Equal(Sdpp.VerifiedDnssec, result.Status);

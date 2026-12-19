@@ -43,6 +43,8 @@ type timestampFile struct {
 	Vector                     string       `json:"vector"`
 	TSARootPEM                 string       `json:"tsa_root_pem"`
 	DirectToken                string       `json:"direct_token_base64"`
+	JointRecord                string       `json:"record_with_joint_token"`
+	TamperedRecord             string       `json:"record_with_tampered_token"`
 	DirectTime                 int64        `json:"direct_time"`
 	RenewalToken               string       `json:"renewal_token_base64"`
 	RenewalTime                int64        `json:"renewal_time"`
@@ -110,6 +112,11 @@ func buildTimestampExample(*gen) any {
 	// Fresh authorities on every run; their private keys never leave memory.
 	classical := newTestTSA(testtsa.RSA, classicalRootCN, classicalTSACN)
 	direct := stamp(classical, sig, directTime)
+	dns := []byte("TEST: opaque archive for imprint verification only")
+	input := []byte("SDPP1\x00detached\x00" + record[:strings.LastIndex(record, "; b=")+4])
+	joint := stamp(classical, concat([]byte("SDPP-DNSSEC1\x00"), sha512Of(input), sha512Of(sig), sha512Of(dns)), directTime)
+	tampered := append([]byte(nil), direct...)
+	tampered[len(tampered)-1] ^= 1
 	renewal := stamp(classical, direct, renewalTime)
 	backdated := stamp(classical, direct, backdatedTime)
 	pq := newTestTSA(testtsa.MLDSA87, pqRootCN, pqTSACN)
@@ -131,6 +138,8 @@ func buildTimestampExample(*gen) any {
 		Vector:                "mldsa87-detached",
 		TSARootPEM:            string(classical.RootPEM()),
 		DirectToken:           b64(direct),
+		JointRecord:           record + "; dns=" + b64(dns) + "; tst=" + b64(joint),
+		TamperedRecord:        record + "; tst=" + b64(tampered),
 		DirectTime:            directTime,
 		RenewalToken:          b64(renewal),
 		RenewalTime:           renewalTime,

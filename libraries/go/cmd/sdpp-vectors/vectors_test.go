@@ -60,6 +60,7 @@ func compareShape(t *testing.T, got, want []byte) {
 	t.Helper()
 	variable := map[string]bool{"tsa_root_pem": true, "direct_token_base64": true, "renewal_token_base64": true,
 		"backdated_renewal_token_base64": true, "record_with_tokens": true, "record_with_backdated_renewal": true,
+		"record_with_joint_token": true, "record_with_tampered_token": true,
 		"token_base64": true, "record_with_token": true}
 	var walk func(path string, a, b json.RawMessage)
 	walk = func(path string, a, b json.RawMessage) {

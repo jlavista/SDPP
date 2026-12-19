@@ -1,5 +1,4 @@
-// Conformance items 1–5 of libraries/API.md (fixture-driven; each part is skipped while its fixture file still predates
-// ML-DSA) plus self-contained tests of keys, signing, verification, embedding, timestamp requests and signFolder.
+// Conformance items 1–5 of libraries/API.md and self-contained library tests.
 import assert from 'node:assert/strict';
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, getHashes } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -704,6 +703,8 @@ describe('conformance 4: timestamp example', { skip: PENDING.timestamp }, () => 
     const lookupTxt = answers({ [sdpp.dnsName(REF.domain, REF.selector)]: [REF.dns_txt] });
     const run = async (record, tsaRoots) => (await sdpp.verify(content, { sidecar: text(`${record}\n`), tsaRoots, lookupTxt })).records[0];
     const main = await run(STAMP.record_with_tokens, text(STAMP.tsa_root_pem));
+    assert.equal((await run(STAMP.record_with_joint_token, STAMP.tsa_root_pem)).timeEvidence.imprint, 'joint');
+    assert.equal((await run(STAMP.record_with_tampered_token, STAMP.tsa_root_pem)).timeEvidence.status, 'untrusted');
     assert.equal(main.status, 'Verified (DNSSEC)');
     assert.deepEqual(main.timeEvidence, { ...evidence(STAMP.expected_time_evidence), accuracyMs: 1000, imprint: 'bare' });
     const backdated = (await run(STAMP.record_with_backdated_renewal, STAMP.tsa_root_pem)).timeEvidence;

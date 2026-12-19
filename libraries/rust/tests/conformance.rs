@@ -2,8 +2,7 @@
 //! interoperability, and an opt-in live check.
 //!
 //! * Fixtures are read from `$SDPP_REPO/fixtures` (default: the repository two levels above this crate). A fixture
-//!   that is missing, or not yet regenerated for ML-DSA, is skipped with a message on stderr; set
-//!   `SDPP_REQUIRE_FIXTURES=1` to make that a failure.
+//!   that is missing or predates ML-DSA fails conformance.
 //! * Go interoperability runs when `SDPP_GO` names a Go toolchain (`go` executable) that can build
 //!   `$SDPP_REPO/libraries/go`; Python interoperability runs when `SDPP_PYTHON` names a Python interpreter with the
 //!   dependencies of `$SDPP_REPO/python` installed.
@@ -483,6 +482,10 @@ fn timestamp_example() {
 
     let evidence = time_evidence(&content, s(&ts, "record_with_tokens"), &root, dns_txt);
     assert_evidence(&evidence, &ts["expected_time_evidence"], "record_with_tokens");
+    let joint = time_evidence(&content, s(&ts, "record_with_joint_token"), &root, dns_txt);
+    assert_eq!(joint.status, TimeStatus::Trusted);
+    let tampered = time_evidence(&content, s(&ts, "record_with_tampered_token"), &root, dns_txt);
+    assert_eq!(tampered.status, TimeStatus::Untrusted);
     let evidence = time_evidence(&content, s(&ts, "record_with_backdated_renewal"), &root, dns_txt);
     assert_evidence(&evidence, &ts["expected_backdated_time_evidence"], "record_with_backdated_renewal");
     assert_eq!(
