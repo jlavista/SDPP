@@ -155,7 +155,7 @@ class SdppPlugin extends SdppBaseGenericPlugin {
     public function handleWellKnownRequest(string $hookName, array $args): bool {
         $rawUri = isset($_SERVER['REQUEST_URI']) ? (string) $_SERVER['REQUEST_URI'] : '';
         $path = parse_url($rawUri, PHP_URL_PATH);
-        if (!is_string($path) || !str_contains($path, '/.well-known/sdpp/')) {
+        if (!is_string($path) || strpos($path, '/.well-known/sdpp/') === false) {
             return false;
         }
         $pos = strpos($path, '/.well-known/sdpp/');

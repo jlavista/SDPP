@@ -65,7 +65,8 @@ final class WellKnownController extends ControllerBase {
       return new Response("Not Found\n", 404, $headers + ['Cache-Control' => 'no-store']);
     }
 
-    $body = $request->getMethod() === 'HEAD' ? '' : ($value . "\n");
+    // Cache the full representation. Symfony suppresses the body when sending HEAD.
+    $body = $value . "\n";
     $response = new CacheableResponse($body, 200, $headers + ['Cache-Control' => 'public, max-age=300']);
     $cacheable = (new CacheableMetadata())->addCacheableDependency($config);
     $response->addCacheableDependency($cacheable);

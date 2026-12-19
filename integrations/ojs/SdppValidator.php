@@ -22,7 +22,7 @@ final class SdppValidator {
 
     public static function isValidDomain(string $domain): bool {
         $d = self::normalizeDomain($domain);
-        if ($d === '' || strlen($d) > 253 || !str_contains($d, '.')) {
+        if ($d === '' || strlen($d) > 253 || strpos($d, '.') === false) {
             return false;
         }
         foreach (explode('.', $d) as $label) {

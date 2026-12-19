@@ -22,6 +22,15 @@ class SdppSettingsForm extends SdppBaseForm {
         $this->plugin = $plugin;
         $this->contextId = $contextId;
         parent::__construct($plugin->getTemplateResource('settingsForm.tpl'));
+        if (class_exists('PKP\form\validation\FormValidatorCSRF')) {
+            $this->addCheck(new \PKP\form\validation\FormValidatorPost($this));
+            $this->addCheck(new \PKP\form\validation\FormValidatorCSRF($this));
+        } else {
+            import('lib.pkp.classes.form.validation.FormValidatorPost');
+            import('lib.pkp.classes.form.validation.FormValidatorCSRF');
+            $this->addCheck(new FormValidatorPost($this));
+            $this->addCheck(new FormValidatorCSRF($this));
+        }
     }
 
     public function initData(): void {
@@ -82,7 +91,7 @@ class SdppSettingsForm extends SdppBaseForm {
             $existingTxt = (is_array($existingSelectors) && isset($existingSelectors[$selector]['txt']))
                 ? trim((string) $existingSelectors[$selector]['txt'])
                 : '';
-            if ($existingTxt !== '' && $existingTxt !== $txt) {
+            if ($existingTxt !== '' && $existingTxt !== $txt && explode('; na=', $txt, 2)[0] !== $existingTxt) {
                 $this->addError(
                     'activeSelector',
                     'Selector "' . $selector . '" is already published with a different key. Choose a new selector name (for example "' . $selector . '2") to rotate keys.'
@@ -124,6 +133,14 @@ class SdppSettingsForm extends SdppBaseForm {
             $selectors[$selector] = ['txt' => $txt, 'pub' => $revoking ? '' : $pub];
         }
 
+        $line = $selectors[$selector]['txt'] ?? '';
+        if (!SdppValidator::isValidKeyRecord($line) || SdppValidator::isRevocationRecord($line) || strpos($line, '; na=') !== false) {
+            $selector = (string) $this->plugin->getSetting($this->contextId, 'activeSelector');
+            $line = $selectors[$selector]['txt'] ?? '';
+            if (!SdppValidator::isValidKeyRecord($line) || SdppValidator::isRevocationRecord($line) || strpos($line, '; na=') !== false) {
+                $selector = '';
+            }
+        }
         $this->plugin->updateSetting($this->contextId, 'domain', $domain, 'string');
         $this->plugin->updateSetting($this->contextId, 'activeSelector', $selector, 'string');
         $this->plugin->updateSetting($this->contextId, 'selectors', $selectors, 'object');

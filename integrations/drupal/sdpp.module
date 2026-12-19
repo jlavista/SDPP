@@ -17,7 +17,14 @@ use Drupal\file\FileInterface;
  */
 function sdpp_file_insert(FileInterface $file): void {
   $config = \Drupal::config('sdpp.settings');
-  if (!$config->get('auto_sign')) {
+  $account = \Drupal::currentUser();
+  if (!$config->get('auto_sign') || !$account->hasPermission('administer sdpp')
+    || (int) $file->getOwnerId() !== (int) $account->id()) {
+    return;
+  }
+  $approved = FALSE;
+  \Drupal::moduleHandler()->alter('sdpp_approved_for_signing', $approved, $file);
+  if ($approved !== TRUE) {
     return;
   }
   $uri = $file->getFileUri();

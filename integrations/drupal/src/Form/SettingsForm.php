@@ -226,7 +226,7 @@ final class SettingsForm extends ConfigFormBase {
     ];
     $form['signing']['auto_sign'] = [
       '#type' => 'checkbox',
-      '#title' => $this->t('Automatically sign uploaded public files (PDF, PNG, JPEG, WebP, DOCX, MP4, etc.)'),
+      '#title' => $this->t('Sign administrator uploads only after editorial approval via hook_sdpp_approved_for_signing_alter(). Never approve unreviewed uploads.'),
       '#default_value' => (bool) $config->get('auto_sign'),
     ];
     $form['signing']['embed'] = [
@@ -274,7 +274,7 @@ final class SettingsForm extends ConfigFormBase {
       $existingTxt = (is_array($existingSelectors) && isset($existingSelectors[$selector]['txt']))
         ? trim((string) $existingSelectors[$selector]['txt'])
         : '';
-      if ($existingTxt !== '' && $existingTxt !== $txt) {
+      if ($existingTxt !== '' && $existingTxt !== $txt && explode('; na=', $txt, 2)[0] !== $existingTxt) {
         $form_state->setErrorByName(
           'active_selector',
           $this->t('Selector "@sel" is already published with a different key. Per SDPP rules, choose a new selector name (for example "@next") to rotate keys instead of replacing an existing selector.', [
@@ -303,6 +303,14 @@ final class SettingsForm extends ConfigFormBase {
       $selectors[$selector] = ['txt' => $txt, 'pub' => $revoking ? '' : $pub];
     }
 
+    $line = $selectors[$selector]['txt'] ?? '';
+    if (!$this->validator->isValidKeyRecord($line) || $this->validator->isRevocationRecord($line) || strpos($line, '; na=') !== false) {
+      $selector = (string) $config->get('active_selector');
+      $line = $selectors[$selector]['txt'] ?? '';
+      if (!$this->validator->isValidKeyRecord($line) || $this->validator->isRevocationRecord($line) || strpos($line, '; na=') !== false) {
+        $selector = '';
+      }
+    }
     $config
       ->set('domain', $domain)
       ->set('active_selector', $selector)
