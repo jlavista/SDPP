@@ -362,6 +362,14 @@ func TestExportPrivateKey(t *testing.T) {
 	if err != nil || !bytes.Equal(loaded.Seed(), key.Seed()) || loaded.Algorithm() != AlgorithmMLDSA87 {
 		t.Fatalf("reload: %v", err)
 	}
+	invalid, err := encryptPKCS8([]byte("not a private key"), pass, kdf.Salt, iv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := pem.EncodeToMemory(&pem.Block{Type: "ENCRYPTED PRIVATE KEY", Bytes: invalid})
+	if _, err := LoadPrivateKey(bad, pass); !errors.Is(err, ErrFormat) || !strings.Contains(err.Error(), "wrong passphrase or unsupported key file") {
+		t.Errorf("invalid encrypted key: %v", err)
+	}
 	for _, c := range []struct {
 		pass []byte
 		want string

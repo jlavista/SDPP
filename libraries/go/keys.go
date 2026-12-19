@@ -198,7 +198,11 @@ func LoadPrivateKey(data, passphrase []byte) (*PrivateKey, error) {
 			break
 		}
 	}
-	return parsePKCS8(der)
+	key, err := parsePKCS8(der)
+	if encrypted && err != nil {
+		return nil, fail(err.Error())
+	}
+	return key, err
 }
 
 // derNext reads one DER element with a low tag number and a minimal definite length.
