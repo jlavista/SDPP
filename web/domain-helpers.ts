@@ -1,6 +1,8 @@
 import {
   algorithmLabel, algorithmSpec, fingerprint, from64, httpsKeyUrl, httpsLineMatches, octets, owner, type KeyRecord,
 } from './core';
+import { suffixList } from './domain-age';
+import { registrableDomain } from './rdap';
 import type { ClassifiedDns } from './doh';
 import type { HttpsCheck } from './network';
 
@@ -8,49 +10,14 @@ export type Kind = 'verified' | 'invalid' | 'other' | 'warn';
 export interface Finding { kind: Kind; summary: string; extras?: HTMLElement[] }
 export interface Verdict { badge: string; kind: Kind; summary: string }
 
-/** Common two-label public suffixes so apex domains like `example.co.uk` are not split as subdomains. */
-const TWO_LABEL_SUFFIXES = new Set([
-  'ac.uk', 'co.uk', 'gov.uk', 'ltd.uk', 'me.uk', 'net.uk', 'nhs.uk', 'org.uk', 'plc.uk', 'sch.uk',
-  'asn.au', 'com.au', 'edu.au', 'gov.au', 'id.au', 'net.au', 'org.au',
-  'ac.nz', 'co.nz', 'geek.nz', 'govt.nz', 'net.nz', 'org.nz', 'school.nz',
-  'ac.jp', 'co.jp', 'ed.jp', 'go.jp', 'ne.jp', 'or.jp',
-  'com.br', 'edu.br', 'gov.br', 'net.br', 'org.br',
-  'ac.in', 'co.in', 'edu.in', 'gov.in', 'net.in', 'org.in',
-  'ac.za', 'co.za', 'gov.za', 'net.za', 'org.za',
-  'ac.kr', 'co.kr', 'go.kr', 'ne.kr', 'or.kr',
-  'com.cn', 'edu.cn', 'gov.cn', 'net.cn', 'org.cn',
-  'com.mx', 'edu.mx', 'gob.mx', 'net.mx', 'org.mx',
-  'com.sg', 'edu.sg', 'gov.sg', 'net.sg', 'org.sg',
-  'com.hk', 'edu.hk', 'gov.hk', 'net.hk', 'org.hk',
-  'com.tw', 'edu.tw', 'gov.tw', 'net.tw', 'org.tw',
-  'com.ar', 'edu.ar', 'gob.ar', 'net.ar', 'org.ar',
-  'com.tr', 'edu.tr', 'gov.tr', 'net.tr', 'org.tr',
-  'ac.il', 'co.il', 'gov.il', 'muni.il', 'org.il',
-  'ac.id', 'co.id', 'go.id', 'or.id', 'web.id',
-  'com.my', 'edu.my', 'gov.my', 'net.my', 'org.my',
-  'com.ph', 'edu.ph', 'gov.ph', 'net.ph', 'org.ph',
-  'ac.th', 'co.th', 'go.th', 'or.th',
-  'com.vn', 'edu.vn', 'gov.vn', 'net.vn', 'org.vn',
-  'com.ua', 'edu.ua', 'gov.ua', 'net.ua', 'org.ua',
-  'com.pl', 'edu.pl', 'gov.pl', 'net.pl', 'org.pl',
-  'com.es', 'edu.es', 'gob.es', 'nom.es', 'org.es',
-  'ac.ke', 'co.ke', 'go.ke', 'or.ke',
-  'com.ng', 'edu.ng', 'gov.ng', 'org.ng',
-  'com.co', 'edu.co', 'gov.co', 'org.co',
-  'com.pe', 'edu.pe', 'gob.pe', 'org.pe',
-  'com.eg', 'edu.eg', 'gov.eg', 'org.eg',
-  'com.sa', 'edu.sa', 'gov.sa', 'org.sa',
-  'com.pk', 'edu.pk', 'gov.pk', 'org.pk',
-]);
-
 /** Suggests the short Name/Host most DNS consoles expect (e.g. `press1._sdpp` for `example.org` or `example.co.uk`). */
 export function suggestedDnsHost(domain: string, selector: string): { shortHost: string; fullHost: string; hint: string } {
   const cleanDomain = domain.trim().toLowerCase().replace(/\.+$/, '');
   const cleanSelector = selector.trim().toLowerCase();
   const fullHost = owner(cleanDomain, cleanSelector);
   const parts = cleanDomain.split('.');
-  const lastTwo = parts.slice(-2).join('.');
-  const rootLabelCount = parts.length >= 3 && TWO_LABEL_SUFFIXES.has(lastTwo) ? 3 : 2;
+  const zone = registrableDomain(cleanDomain, suffixList()).registrable ?? cleanDomain;
+  const rootLabelCount = zone.split('.').length;
 
   if (parts.length <= rootLabelCount) {
     return {
