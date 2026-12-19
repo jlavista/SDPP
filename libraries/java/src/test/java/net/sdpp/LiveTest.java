@@ -36,17 +36,17 @@ class LiveTest {
         byte[] content = get(BASE);
         byte[] sidecar = get(BASE + ".sdpp");
         Report report = Sdpp.verify(content, VerifyOptions.builder().sidecar(sidecar).build());
-        assertEquals(List.of("Verified (DNS + HTTPS) sdpp.net pq1"), report.records().stream()
+        assertEquals(List.of("Verified (DNSSEC) sdpp.net pq1"), report.records().stream()
                 .map(r -> r.status() + " " + r.domain() + " " + r.selector()).toList());
         assertTrue(Sdpp.isVerified(report));
         assertEquals(1, report.keyLookups());
-        assertEquals(1, report.httpsLookups());
+        assertEquals(0, report.httpsLookups());
     }
 
     @Test
     void sdppNetKeyRecords() {
         Answer answer = Sdpp.lookupKey("sdpp.net", "pq1");
-        assertEquals("insecure", answer.state());
+        assertEquals("secure", answer.state());
         String line = answer.txt().stream().filter(t -> t.startsWith("v=SDPP1;")).findFirst().orElseThrow();
         String body = new String(Sdpp.fetchHttpsKey("sdpp.net", "pq1"), StandardCharsets.US_ASCII);
         assertTrue(body.startsWith("v=SDPP1; a="), body);

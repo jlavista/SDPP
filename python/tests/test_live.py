@@ -33,7 +33,7 @@ def test_published_key_record_and_https_line():
 
 def test_published_example_verifies_with_dns_and_https():
     report = sdpp.verify(download(EXAMPLE), sidecar=download(EXAMPLE + ".sdpp"), tsa_roots="public")
-    assert report.records and all(r.status == sdpp.VERIFIED_DNS_HTTPS for r in report.records)
+    assert report.records and all(r.status == sdpp.VERIFIED_DNSSEC for r in report.records)
     assert any((r.domain, r.selector, r.algorithm) == (DOMAIN, SELECTOR, "mldsa87") for r in report.records)
 
 

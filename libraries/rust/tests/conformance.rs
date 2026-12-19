@@ -41,24 +41,11 @@ fn repo() -> PathBuf {
     }
 }
 
-fn skip<T>(message: String) -> Option<T> {
-    if std::env::var_os("SDPP_REQUIRE_FIXTURES").is_some_and(|v| !v.is_empty() && v != "0") {
-        panic!("{message}");
-    }
-    eprintln!("skipped: {message}");
-    None
-}
-
-/// The parsed fixture, or `None` (skip) when it is missing or still in the pre-ML-DSA format.
+/// A conformance run without its protocol fixtures is not a passing run.
 fn fixture(name: &str) -> Option<Value> {
     let path = repo().join("fixtures").join(name);
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(e) => return skip(format!("{}: {e}", path.display())),
-    };
-    if !text.contains("mldsa87") {
-        return skip(format!("{} predates ML-DSA (not regenerated yet)", path.display()));
-    }
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    assert!(text.contains("mldsa87"), "{} predates ML-DSA", path.display());
     Some(serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display())))
 }
 
@@ -1195,7 +1182,7 @@ fn live_sdpp_net_dispatch() {
     let sidecar = get("https://sdpp.net/examples/dispatch.txt.sdpp");
     let report = verify(&content, &VerifyOptions { sidecar: Some(sidecar), ..Default::default() }).unwrap();
     let pq1 = report.records.iter().find(|r| r.domain.as_deref() == Some("sdpp.net") && r.selector.as_deref() == Some("pq1"));
-    assert_eq!(pq1.map(|r| r.status), Some(Status::VerifiedDnsHttps), "{}", describe(&report));
+    assert_eq!(pq1.map(|r| r.status), Some(Status::VerifiedDnssec), "{}", describe(&report));
     assert!(is_verified(&report), "{}", describe(&report));
     let body = fetch_https_key("sdpp.net", "pq1").unwrap();
     assert!(body.starts_with(b"v=SDPP1; a=mldsa"), "{}", String::from_utf8_lossy(&body));

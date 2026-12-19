@@ -46,7 +46,6 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.junit.jupiter.api.DynamicTest.dynamicTest;
 
 /** The shared fixtures, run as libraries/API.md "Conformance" describes. */
@@ -303,7 +302,7 @@ class ConformanceTest {
 
     private static JsonNode timestampFixture() {
         JsonNode f = read("sdpp-timestamp-example-00.json");
-        assumeTrue(f.has("direct_token_base64"), "sdpp-timestamp-example-00.json has not been regenerated yet");
+        org.junit.jupiter.api.Assertions.assertTrue(f.has("direct_token_base64"), "sdpp-timestamp-example-00.json has not been regenerated yet");
         return f;
     }
 

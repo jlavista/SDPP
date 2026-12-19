@@ -254,13 +254,13 @@ public class LiveTests
         Assert.True(Encoding.ASCII.GetString(sidecar).StartsWith("v=1; a=mldsa87;", StringComparison.Ordinal),
             "sdpp.net does not serve the 0.2.0 example yet (expected a v=1; a=mldsa87; record for selector pq1)");
         var report = Sdpp.Verify(content, sidecar);
-        Assert.Equal(new[] { (Sdpp.VerifiedDnsHttps, (string?)"sdpp.net", (string?)"pq1") },
+        Assert.Equal(new[] { (Sdpp.VerifiedDnssec, (string?)"sdpp.net", (string?)"pq1") },
             report.Records.Select(r => (r.Status, r.Domain, r.Selector)).ToArray());
         var answer = Sdpp.LookupKey("sdpp.net", "pq1");
-        Assert.Equal("insecure", answer.State);
+        Assert.Equal("secure", answer.State);
         var line = Assert.Single(answer.Txt, t => t.StartsWith("v=SDPP1", StringComparison.Ordinal));
         Assert.Equal(line, Encoding.ASCII.GetString(Sdpp.FetchHttpsKey("sdpp.net", "pq1")).TrimEnd('\n').TrimEnd('\r'));
-        Assert.Equal("insecure", Sdpp.LookupKey("sdpp.net", "pq1", "google").State);
+        Assert.Equal("secure", Sdpp.LookupKey("sdpp.net", "pq1", "google").State);
     }
 
     /// <summary>Both default authorities, validated with the bundled public roots (not covered by the fixtures).</summary>

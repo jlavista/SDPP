@@ -767,13 +767,13 @@ func TestLiveSDPPNet(t *testing.T) {
 		t.Fatal(err)
 	}
 	// libraries/API.md "Conformance" item 8.
-	if len(report.Records) == 0 || report.Records[0].Status != StatusVerifiedDNSHTTPS ||
+	if len(report.Records) == 0 || report.Records[0].Status != StatusVerifiedDNSSEC ||
 		report.Records[0].Domain != "sdpp.net" || report.Records[0].Selector != "pq1" || !IsVerified(report) {
 		t.Fatalf("%+v", report.Records)
 	}
 	t.Logf("live: %s (%s) - %s", report.Records[0].Status, report.Records[0].Algorithm, report.Records[0].Reason)
 	for _, r := range ResolverNames {
-		if a, err := LookupKey(record.Domain, record.Selector, r); err != nil || a.State != "insecure" {
+		if a, err := LookupKey(record.Domain, record.Selector, r); err != nil || a.State != "secure" {
 			t.Errorf("%s: %+v %v", r, a, err)
 		}
 	}

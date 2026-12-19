@@ -326,4 +326,4 @@ The fixtures use the hooks of `verify`: `lookupTxt(name)` receives the owner nam
    compare by `index` (or `selector`), `level` and `code`, never by `text`.
 7. Interoperability: files signed by the library verify with Go and Python, and the other way round.
 8. Live: `https://sdpp.net/examples/dispatch.txt` with `https://sdpp.net/examples/dispatch.txt.sdpp` verifies as
-   `Verified (DNS + HTTPS)` for `sdpp.net` / `pq1`.
+   `Verified (DNSSEC)` for `sdpp.net` / `pq1`.

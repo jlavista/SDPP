@@ -63,7 +63,7 @@ export function wireSampleDemo(): () => void {
     const sample = mode.value;
     const isOfficial = sample === 'official';
     el('sample-note').textContent = isOfficial
-      ? 'Live example: looks up the sdpp.net key record in DNS and, because sdpp.net is not DNSSEC-signed, the identical line at its HTTPS address.'
+      ? 'Live example: checks the sdpp.net key record using DNSSEC. If DNS is insecure, verification also requires the identical line over HTTPS.'
       : sample === 'stamped'
         ? 'Real RFC 3161 tokens (an original timestamp and a renewal), checked offline against a test-only TSA root. Domain authorization is simulated.'
         : 'Test data only: the DNS key record and the publisher HTTPS line are simulated. No live authorization for example.org.';

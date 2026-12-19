@@ -41,19 +41,9 @@ internal static class Fx
     public static bool Ready(string name, string marker) =>
         File.Exists(Path.Combine(Dir, name)) && Load(name).ValueKind == JsonValueKind.Object && Load(name).TryGetProperty(marker, out _);
 
-    /// <summary>Set <c>SDPP_REQUIRE_FIXTURES</c> (to anything but empty or <c>0</c>) to fail instead of skipping on a missing or stale fixture.</summary>
-    public static bool FixturesRequired =>
-        Environment.GetEnvironmentVariable("SDPP_REQUIRE_FIXTURES") is { Length: > 0 } v && v != "0";
+    public static void Need(bool ready, string reason) => Assert.True(ready, reason);
 
-    /// <summary>Skip the test unless <paramref name="ready"/>, or fail when <see cref="FixturesRequired"/>.</summary>
-    public static void Need(bool ready, string reason)
-    {
-        if (ready) return;
-        if (FixturesRequired) Assert.Fail(reason + " (SDPP_REQUIRE_FIXTURES is set)");
-        Skip.If(true, reason);
-    }
-
-    /// <summary>The fixture, or a skipped test while it is missing or still holds pre-ML-DSA content.</summary>
+    /// <summary>Require a current ML-DSA fixture.</summary>
     public static JsonElement Require(string name, string marker)
     {
         Need(Ready(name, marker), $"{name} is missing or has not been regenerated for draft-lavista-sdpp-00 yet (no '{marker}')");
