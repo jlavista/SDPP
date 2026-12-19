@@ -13,7 +13,7 @@
   <script type="module" crossorigin src="./assets/modulepreload-polyfill-P2Xu9kJm.js"></script>
   <script type="module" crossorigin src="./assets/clipboard-DHlP8goP.js"></script>
   <script type="module" crossorigin src="./assets/copy-CINBPtyP.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/style-B9q6YroP.css">
+  <link rel="stylesheet" crossorigin href="./assets/style-CQ1AXfx5.css">
   <link rel="canonical" href="https://sdpp.net/desktop.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Simple Domain Provenance Protocol">
@@ -64,21 +64,21 @@
       <article class="primer-copy" aria-label="SDPP Desktop">
         <section>
           <h2 id="download" tabindex="-1">Download</h2>
-          <p>Version 0.5.1, with post-quantum ML-DSA signatures and a built-in 4-step Domain Setup Wizard. The Windows and Linux archives contain the <code>sdpp</code> program; the macOS archives contain <code>SDPP Desktop.app</code>. Each also has a short <code>README.txt</code>, the BSD-3-Clause licence and <code>NOTICES.txt</code>, the notices of the two data files built into the program: the Public Suffix List and Sigsum's trust policies.</p>
+          <p>Version 0.5.2, with post-quantum ML-DSA signatures and a built-in 4-step Domain Setup Wizard. The Windows and Linux archives contain the <code>sdpp</code> program; the macOS archives contain <code>SDPP Desktop.app</code>. Each also has a short <code>README.txt</code>, the BSD-3-Clause licence and <code>NOTICES.txt</code>, the notices of the two data files built into the program: the Public Suffix List and Sigsum's trust policies.</p>
           <div class="table-scroll" tabindex="0" role="region" aria-label="Scrollable table">
             <table class="lib-table">
               <thead><tr><th scope="col">System</th><th scope="col">Download</th></tr></thead>
               <tbody>
-                <tr><th scope="row">Windows (Intel/AMD, most PCs)</th><td><a href="./downloads/sdpp-desktop-0.5.1-windows-amd64.zip" download>sdpp-desktop-0.5.1-windows-amd64.zip</a></td></tr>
-                <tr><th scope="row">Windows (ARM)</th><td><a href="./downloads/sdpp-desktop-0.5.1-windows-arm64.zip" download>sdpp-desktop-0.5.1-windows-arm64.zip</a></td></tr>
-                <tr><th scope="row">macOS (Apple silicon, M1 and later)</th><td><a href="./downloads/sdpp-desktop-0.5.1-macos-arm64.tar.gz" download>sdpp-desktop-0.5.1-macos-arm64.tar.gz</a></td></tr>
-                <tr><th scope="row">macOS (Intel)</th><td><a href="./downloads/sdpp-desktop-0.5.1-macos-amd64.tar.gz" download>sdpp-desktop-0.5.1-macos-amd64.tar.gz</a></td></tr>
-                <tr><th scope="row">Linux (x86-64)</th><td><a href="./downloads/sdpp-desktop-0.5.1-linux-amd64.tar.gz" download>sdpp-desktop-0.5.1-linux-amd64.tar.gz</a></td></tr>
-                <tr><th scope="row">Linux (ARM64)</th><td><a href="./downloads/sdpp-desktop-0.5.1-linux-arm64.tar.gz" download>sdpp-desktop-0.5.1-linux-arm64.tar.gz</a></td></tr>
+                <tr><th scope="row">Windows (Intel/AMD, most PCs)</th><td><a href="./downloads/sdpp-desktop-0.5.2-windows-amd64.zip" download>sdpp-desktop-0.5.2-windows-amd64.zip</a></td></tr>
+                <tr><th scope="row">Windows (ARM)</th><td><a href="./downloads/sdpp-desktop-0.5.2-windows-arm64.zip" download>sdpp-desktop-0.5.2-windows-arm64.zip</a></td></tr>
+                <tr><th scope="row">macOS (Apple silicon, M1 and later)</th><td><a href="./downloads/sdpp-desktop-0.5.2-macos-arm64.tar.gz" download>sdpp-desktop-0.5.2-macos-arm64.tar.gz</a></td></tr>
+                <tr><th scope="row">macOS (Intel)</th><td><a href="./downloads/sdpp-desktop-0.5.2-macos-amd64.tar.gz" download>sdpp-desktop-0.5.2-macos-amd64.tar.gz</a></td></tr>
+                <tr><th scope="row">Linux (x86-64)</th><td><a href="./downloads/sdpp-desktop-0.5.2-linux-amd64.tar.gz" download>sdpp-desktop-0.5.2-linux-amd64.tar.gz</a></td></tr>
+                <tr><th scope="row">Linux (ARM64)</th><td><a href="./downloads/sdpp-desktop-0.5.2-linux-arm64.tar.gz" download>sdpp-desktop-0.5.2-linux-arm64.tar.gz</a></td></tr>
               </tbody>
             </table>
           </div>
-          <p>Check your download against <a href="./downloads/sdpp-desktop-0.5.1-SHA256SUMS.txt" download>SHA256SUMS</a> with <code>Get-FileHash</code> (Windows) or <code>shasum -a 256</code> (macOS, Linux).</p>
+          <p>Check your download against <a href="./downloads/sdpp-desktop-0.5.2-SHA256SUMS.txt" download>SHA256SUMS</a> with <code>Get-FileHash</code> (Windows) or <code>shasum -a 256</code> (macOS, Linux).</p>
         </section>
 
         <section>
@@ -96,7 +96,7 @@
           <p>The app opens in its own window, using the web view built into your system: Microsoft Edge WebView2 on Windows and WebKit on macOS. Nothing else to install, and no browser tab. Prefer your browser? Run <code>sdpp app --browser</code>. It has three screens:</p>
           <ul>
             <li><strong>Verify:</strong> choose a file (and its <code>.sdpp</code> file if the signature is separate; one next to the file is found automatically). The result shows the signing domain, or flags it as changed, unsigned, revoked or unconfirmed. <strong>Details</strong> shows the signature algorithm (ML-DSA-87 or ML-DSA-65), how the domain was checked, and whether a trusted timestamp proves the signature existed no later than a given time. Under <strong>Options</strong> you can also check the publisher's <a href="./key-history.html">key history</a>, with its Sigsum proofs that show since when it has been on public record, and when the signing domain was registered, which helps you notice a <a href="./faq.html#lookalike">lookalike domain</a> registered just before it was used. Both are off by default because they contact the publisher's website or the domain's registry, and the lines they add never change the result.</li>
-            <li><strong>Sign:</strong> choose a file or a whole folder and your key. For PDF, images, audio, video, Office documents, HTML, JavaScript, CSS and JSON the signature goes inside the file; other files get a <code>.sdpp</code> file. A trusted RFC&nbsp;3161 timestamp is added automatically; you can turn it off.</li>
+            <li><strong>Sign:</strong> choose a file or a whole folder and your key. For PDF, images, audio, video, Office documents, JavaScript, CSS and JSON the signature goes inside the file; other files get a <code>.sdpp</code> file. A trusted RFC&nbsp;3161 timestamp is added automatically; you can turn it off.</li>
             <li><strong>Keys:</strong> a 4-step setup wizard that creates your post-quantum key (ML-DSA-87, or ML-DSA-65 for smaller signatures), gives you copy-paste DNS values, checks your DNS live, generates and places your website files, and verifies your domain. You can also check any existing domain in one click. Checking a domain also shows its key history, if it publishes one, since when that history has been on public record, and when the domain was registered. These are for information only: they never change the verdict.</li>
           </ul>
           <figure class="app-shot">

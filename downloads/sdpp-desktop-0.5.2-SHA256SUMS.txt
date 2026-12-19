@@ -1,0 +1,6 @@
+7303efed3bcb8ccacbefecef7333170863ccfa02e02a6edcb3597aa341a7bef4  sdpp-desktop-0.5.2-windows-amd64.zip
+7baec04fd57e26a056d1fcc41f2e548ae46f368d2afdc76571d1905b93329b20  sdpp-desktop-0.5.2-windows-arm64.zip
+dfd777cf45c61243c437e91b28de4aab2b9680453d5451718ddd3ddee06b5b43  sdpp-desktop-0.5.2-macos-arm64.tar.gz
+8ab654ab20b2d31bdcef28eb8648f007450498c19c9fd73e0ce82c08cbf9c0f3  sdpp-desktop-0.5.2-macos-amd64.tar.gz
+cf07ff8370a501c51330447a68001e5940bc71ebe7798ff996576a6b04cb25ed  sdpp-desktop-0.5.2-linux-amd64.tar.gz
+39ca8dfbff940f2c6401135812dfd0a2d5caa8f2adb615ea58117604339d2a9e  sdpp-desktop-0.5.2-linux-arm64.tar.gz

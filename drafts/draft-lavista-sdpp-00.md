@@ -275,6 +275,23 @@ A verifier computes `I` from the received record and checks `ML-DSA.Verify(p, I,
 
 The binding MUST ensure that excluding signature storage cannot allow unsigned data to change the content that the recipient interprets. This is a safety property of each binding, not a new core feature.
 
+## Experimental HTML Binding {#html-binding}
+
+For `F` = `html`, `C` is the original UTF-8 document, including any initial UTF-8 byte order mark (BOM). Let `BOM` be the three octets `EF BB BF` in hexadecimal. Remove one initial BOM, if present, to obtain `body`. The flag is the ASCII digit `1` if a BOM was removed, otherwise `0`. The binding MUST NOT be used for other encodings, a second initial BOM, a NUL octet, or a body containing the literal ASCII sequence `<!--SDPP-HTML1:`. After ignoring leading and trailing HTML whitespace (09, 0A, 0C, 0D and 20 in hexadecimal) for this check only, the body MUST begin with `<!doctype html` or `<html` and end with `</html>` (ASCII case-insensitive). This is a format check, not an HTML validator.
+
+The signed file is the following octet concatenation, with no intervening whitespace:
+
+~~~
+BOM || ASCII("<!--SDPP-HTML1:") || flag || ASCII(":") ||
+ASCII(Base64(payload)) || ASCII("-->") || body
+~~~
+
+The payload consists of the record lines, each terminated by a single LF, including the last. Use canonical padded standard Base64 {{RFC4648}} without line breaks. The increase in file size, including the encoded records and framing, MUST fit the per-file SDPP data limit. Co-signers replace the one header using the combined payload.
+
+Verifiers MUST recognize the header only at octet zero, including its mandatory BOM, and reject a misplaced or repeated marker, an unknown flag, an empty payload, or noncanonical framing or encoding as Invalid. Recover `C` by prepending `BOM` to `body` only if the flag is `1`. Reconstructing the signed file from `C` and the payload MUST reproduce every octet. A trailing comment is not a signature block.
+
+The BOM forces UTF-8 decoding in HTML browsers. The comment occurs before the doctype or any other markup, and the Base64 alphabet contains no hyphen, so its contents cannot close the comment. A signature authenticates the source bytes, not external resources or a rendered view. Scripts can observe the comment; publishers SHOULD use a detached signature for pages that inspect or interpret their own source or require an unchanged DOM.
+
 # Optional RFC 3161 Timestamps
 
 The timestamp is independent evidence about the **signature** (and, when a `dns` field is present, optionally about an archived DNSSEC chain), not a second signature by the publisher. After computing `b`, a publisher or archive MAY request a timestamp from a time-stamping authority (TSA) of its choice under {{RFC3161}} as updated by {{RFC5816}}. Set `messageImprint.hashAlgorithm` to SHA-512 and `certReq` to TRUE. Two direct-token `hashedMessage` imprints are defined:
