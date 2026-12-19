@@ -47,8 +47,8 @@ jobs:
       SIGSUM_POLICY: sigsum-generic-2025-1
       SIGSUM_GO_VERSION: v1.0.0         # sigsum-go release that provides sigsum-verify
       # The SDPP command-line tool, pinned by version and SHA-256 (from sdpp-cli-<version>-SHA256SUMS.txt).
-      SDPP_CLI_VERSION: 0.5.1
-      SDPP_CLI_SHA256: b165207b593630c2e42347097f9455e031ca123904e107c261bfb5d4d27138c4
+      SDPP_CLI_VERSION: 0.5.2
+      SDPP_CLI_SHA256: bd2d5bb5b17523a954ac5d1c35f940571b8ec0e2d83035248a97f64b0a3c5c6d
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install the SDPP command-line tool (pinned version and SHA-256)
