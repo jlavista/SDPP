@@ -683,7 +683,7 @@ describe('conformance 3: DNS and HTTPS assurance', { skip: PENDING.dns }, () => 
 describe('conformance 4: timestamp example', { skip: PENDING.timestamp }, () => {
   const evidence = e => ({
     status: e.status, tokens: e.tokens, trustedTime: e.trusted_time, authority: e.authority, renewedTime: e.renewed_time,
-    renewedAuthority: e.renewed_authority, renewBefore: e.renew_before, warnings: e.warnings,
+    accuracyMs: e.accuracy_ms, renewedAuthority: e.renewed_authority, renewBefore: e.renew_before, warnings: e.warnings,
   });
 
   test('verifyTimestamp: direct token, renewal, backdated renewal', async () => {
@@ -706,12 +706,16 @@ describe('conformance 4: timestamp example', { skip: PENDING.timestamp }, () => 
     assert.equal((await run(STAMP.record_with_joint_token, STAMP.tsa_root_pem)).timeEvidence.imprint, 'joint');
     assert.equal((await run(STAMP.record_with_tampered_token, STAMP.tsa_root_pem)).timeEvidence.status, 'untrusted');
     assert.equal(main.status, 'Verified (DNSSEC)');
-    assert.deepEqual(main.timeEvidence, { ...evidence(STAMP.expected_time_evidence), accuracyMs: 1000, imprint: 'bare' });
+    assert.deepEqual(main.timeEvidence, { ...evidence(STAMP.expected_time_evidence), imprint: 'bare' });
+    const branched = (await run(`${STAMP.record_with_tokens}; tst=${STAMP.direct_token_base64}`, STAMP.tsa_root_pem)).timeEvidence;
+    assert.deepEqual(branched.chains.map(c => [c.direct, c.renewed]), [
+      [STAMP.direct_time, STAMP.renewal_time], [STAMP.direct_time, null],
+    ]);
     const backdated = (await run(STAMP.record_with_backdated_renewal, STAMP.tsa_root_pem)).timeEvidence;
     const expected = evidence(STAMP.expected_backdated_time_evidence);
     assert.deepEqual(
       { ...backdated, warnings: backdated.warnings.length },
-      { ...expected, accuracyMs: 1000, imprint: 'bare', warnings: expected.warnings.length },
+      { ...expected, imprint: 'bare', warnings: expected.warnings.length },
     );
     assert.equal((await run(STAMP.record_with_tokens, null)).timeEvidence.status, 'not checked');
     assert.equal((await run(STAMP.record_with_tokens, 'public')).timeEvidence.status, 'untrusted');

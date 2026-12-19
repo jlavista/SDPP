@@ -16,11 +16,15 @@ public sealed record Answer(IReadOnlyList<string> Txt, string State);
 /// latest passing token (advisory); <c>Warnings</c> lists ignored tokens.
 /// </summary>
 public sealed record TimeEvidence(string Status, int Tokens, long? TrustedTime, string? Authority, long? RenewedTime,
-    string? RenewedAuthority, long? RenewBefore, IReadOnlyList<string> Warnings);
+    string? RenewedAuthority, long? RenewBefore, IReadOnlyList<string> Warnings)
+{
+    public decimal? AccuracyMs { get; init; }
+}
 
 /// <summary>A validated RFC 3161 token: the TSA's genTime (Unix seconds), the TSA signer's subject and the earliest <c>notAfter</c> in its path.</summary>
 public sealed record TimestampProof(long Time, string Authority, long NotAfter)
 {
+    public decimal? AccuracyMs { get; init; }
     /// <summary>The exact genTime, used to compare a renewal with the token it covers.</summary>
     internal DateTimeOffset GenTime { get; init; }
 }

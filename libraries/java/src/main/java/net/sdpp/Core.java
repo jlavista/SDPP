@@ -55,7 +55,7 @@ final class Core {
     }
 
     /** A validated RFC 3161 token retaining full sub-second {@code genTime} precision for renewal comparisons. */
-    record ValidatedTimestamp(TimestampProof proof, Instant genTime) {
+    record ValidatedTimestamp(TimestampProof proof, Instant genTime, Double accuracyMs) {
     }
 
     /** Validates one RFC 3161 token whose imprint must be SHA-512 of {@code target}. */
@@ -714,6 +714,7 @@ final class Core {
         }
         byte[][] raws = new byte[n][];
         ValidatedTimestamp[] proofs = new ValidatedTimestamp[n];
+        List<String> chains = new ArrayList<>();
         ValidatedTimestamp trusted = null;
         ValidatedTimestamp renewed = null;
         ValidatedTimestamp latest = null;
@@ -760,6 +761,11 @@ final class Core {
             }
             proofs[i] = validated;
             if (renewal) {
+                chains.set(chains.size() - 1, chains.getLast() + " -> " + (i + 1));
+            } else {
+                chains.add(Integer.toString(i + 1));
+            }
+            if (renewal) {
                 if (renewed == null || validated.genTime().isAfter(renewed.genTime())) {
                     renewed = validated;
                 }
@@ -770,10 +776,13 @@ final class Core {
                 latest = validated;
             }
         }
+        if (chains.size() > 1) {
+            warnings.add("Independent timestamp chains (token numbers): " + String.join("; ", chains));
+        }
         return new TimeEvidence(trusted != null ? "trusted" : "untrusted", n,
                 trusted == null ? null : trusted.proof().time(), trusted == null ? null : trusted.proof().authority(),
                 renewed == null ? null : renewed.proof().time(), renewed == null ? null : renewed.proof().authority(),
-                latest == null ? null : latest.proof().notAfter(), warnings);
+                latest == null ? null : latest.proof().notAfter(), warnings, trusted == null ? null : trusted.accuracyMs());
     }
 
     // ---- verification ----

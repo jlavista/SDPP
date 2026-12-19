@@ -248,10 +248,11 @@ nil), set once the fingerprint matches, whatever the status. A file-level failur
 file outside its profile. An unsigned file gives one `Unsigned` result with the reason `No embedded signature found`
 for a supported format, or `No detached signature supplied` otherwise.
 
-`TimeEvidence{Status string; Tokens int; TrustedTime *int64; Authority string; RenewedTime *int64; RenewedAuthority string; RenewBefore *int64; Warnings []string}`:
+`TimeEvidence{Status string; Tokens int; TrustedTime *int64; AccuracyMs *float64; Authority string; RenewedTime *int64; RenewedAuthority string; RenewBefore *int64; Warnings []string}`:
 `Status` is `absent`, `not checked` (nil `TSARoots`), `untrusted` or `trusted` (at least one direct token passes);
 `Tokens` counts the `tst` fields; `TrustedTime` is the earliest passing direct token and `RenewedTime` the latest
-passing renewal; `RenewBefore` is the earliest certificate `notAfter` in the validated path of the latest passing
+passing renewal; `AccuracyMs` is the earliest direct token's uncertainty in milliseconds (nil if omitted);
+`RenewBefore` is the earliest certificate `notAfter` in the validated path of the latest passing
 token (advisory); `Warnings` lists ignored tokens, such as a renewal earlier than the token it covers. Times are Unix
 seconds; `Authority` and `RenewedAuthority` name the TSA, formatted like asn1crypto's `Name.human_friendly`.
 

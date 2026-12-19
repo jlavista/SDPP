@@ -504,7 +504,7 @@ func TestVerifyResults(t *testing.T) {
 	var rec map[string]json.RawMessage
 	json.Unmarshal(records[0], &rec)
 	checkKeys(t, "time_evidence", rec["time_evidence"], "status", "tokens", "trusted_time", "authority", "renewed_time",
-		"renewed_authority", "renew_before", "warnings")
+		"renewed_authority", "renew_before", "warnings", "accuracy_ms")
 	var res verifyJSON
 	json.Unmarshal([]byte(out), &res)
 	r := res.Records[0]
@@ -513,6 +513,14 @@ func TestVerifyResults(t *testing.T) {
 		deref(r.Algorithm) != "mldsa87" || r.Time == nil || r.TimeEvidence == nil || r.TimeEvidence.Status != "absent" ||
 		r.TimeEvidence.Tokens != 0 || r.TimeEvidence.TrustedTime != nil || r.TimeEvidence.Warnings == nil {
 		t.Errorf("verify --json: exit %d, %+v %+v", code, res, r.TimeEvidence)
+	}
+	for domain, wantCode := range map[string]int{"example.org": 0, "sub.example.org": 1} {
+		code, out, errs := runCLI(t, "", "verify", file, "--expected-domain", domain, "--json")
+		var matching verifyJSON
+		if err := json.Unmarshal([]byte(out), &matching); err != nil || code != wantCode ||
+			matching.Verified != (wantCode == 0) || matching.ExpectedDomain != domain {
+			t.Fatalf("expected %s: exit %d, %s %s", domain, code, out, errs)
+		}
 	}
 	code, out, _ = runCLI(t, "", "verify", file)
 	if code != 0 || !strings.HasPrefix(out, file+": signatures in "+file+".sdpp\n\n"+

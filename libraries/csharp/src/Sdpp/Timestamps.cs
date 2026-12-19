@@ -468,8 +468,11 @@ internal static class Timestamps
     /// T_high = genTime + accuracy in microseconds since the epoch, at full precision (fractions finer than a microsecond
     /// round up), or null when the token omits accuracy.
     /// </summary>
-    internal static BigInteger? UpperBound(TstInfo info)
+    internal static BigInteger? UpperBound(TstInfo info) => UpperBound(info, out _);
+
+    private static BigInteger? UpperBound(TstInfo info, out decimal? accuracyMs)
     {
+        accuracyMs = null;
         if (info.Accuracy is null) return null;
         try
         {
@@ -496,6 +499,7 @@ internal static class Timestamps
             var upper = new BigInteger(new DateTimeOffset(whole).ToUnixTimeSeconds()) * 1_000_000 + micro
                         + (seconds ?? 0) * 1_000_000 + (millis ?? 0) * 1000 + (micros ?? 0);
             if (upper > MaxMicros) throw new SdppEvidenceException("Unusable genTime or accuracy: the upper bound is after year 9999");
+            accuracyMs = (decimal)((seconds ?? 0) * 1_000_000 + (millis ?? 0) * 1000 + (micros ?? 0)) / 1000m;
             return upper;
         }
         catch (Exception ex) when (ex is AsnContentException or ArgumentException or FormatException or OverflowException)
@@ -613,7 +617,9 @@ internal static class Timestamps
                     throw new SdppEvidenceException("Signing-certificate identifier does not match TSA path");
             }
             var notAfter = path.Min(c => new DateTimeOffset(c.NotAfter.ToUniversalTime()).ToUnixTimeSeconds());
-            return new TimestampProof(moment.ToUnixTimeSeconds(), HumanFriendly(leaf.SubjectName.RawData), notAfter) { GenTime = moment };
+            UpperBound(info, out var accuracyMs);
+            return new TimestampProof(moment.ToUnixTimeSeconds(), HumanFriendly(leaf.SubjectName.RawData), notAfter)
+                { GenTime = moment, AccuracyMs = accuracyMs };
         }
         catch (SdppEvidenceException) { throw; }
         catch (Exception ex) when (ex is AsnContentException or CryptographicException or FormatException or ArgumentException

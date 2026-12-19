@@ -43,6 +43,7 @@ class TimestampProof:
     time: int
     authority: str
     not_after: int
+    accuracy_ms: float | None = None
 
 
 def load_roots(pem: bytes | str) -> list[x509.Certificate]:
@@ -152,7 +153,7 @@ def _validate(raw: bytes, target: bytes, roots: Sequence[x509.Certificate]) -> t
         context = ValidationContext(trust_roots=list(roots), moment=moment, allow_fetching=False,
                                     time_tolerance=timedelta(0), revocation_mode="soft-fail")
         status = TimestampSignatureStatus(**_run(validate_tst_signed_data(sd, context, lambda _: imprint)))
-        if not status.trusted:
+        if not (status.intact and status.valid and status.trusted):
             raise EvidenceError("TSA signature or certification path did not validate")
         leaf = status.signing_cert
         if ("extended_key_usage" not in leaf.critical_extensions or
@@ -177,7 +178,7 @@ def _validate(raw: bytes, target: bytes, roots: Sequence[x509.Certificate]) -> t
                     any(not any(check_ess_certid(c, ref) for c in path) for ref in list(ids)[1:])):
                 raise EvidenceError("Signing-certificate identifier does not match TSA path")
         not_after = min(_unix(c.not_valid_after) for c in path)
-        return TimestampProof(_unix(moment), leaf.subject.human_friendly, not_after), moment
+        return TimestampProof(_unix(moment), leaf.subject.human_friendly, not_after, _accuracy_ms(info)), moment
     except EvidenceError:
         raise
     except (ValueError, TypeError, AttributeError, LookupError, OverflowError, RecursionError, NotImplementedError,
@@ -220,6 +221,7 @@ def evaluate(record: Record, roots: Sequence[x509.Certificate] | None, binding: 
     passed: list[tuple[TimestampProof, datetime] | None] = []
     direct: list[tuple[TimestampProof, datetime]] = []
     renewals: list[tuple[TimestampProof, datetime]] = []
+    chains: list[str] = []
     warnings: list[str] = []
     for index, token in enumerate(tokens, 1):
         result = None
@@ -236,6 +238,7 @@ def evaluate(record: Record, roots: Sequence[x509.Certificate] | None, binding: 
                 if imprint in targets:
                     result = _validate(raw, targets[imprint], roots)
                     direct.append(result)
+                    chains.append(str(index))
                 elif previous is not None and imprint == hashlib.sha512(previous).digest():
                     covered = passed[index - 2]
                     if covered is None:
@@ -247,6 +250,7 @@ def evaluate(record: Record, roots: Sequence[x509.Certificate] | None, binding: 
                         result = None
                     else:
                         renewals.append(result)
+                        chains[-1] += f" -> {index}"
                 else:
                     raise EvidenceError("its imprint covers neither the signature nor the preceding token")
             except EvidenceError as exc:
@@ -255,18 +259,30 @@ def evaluate(record: Record, roots: Sequence[x509.Certificate] | None, binding: 
         passed.append(result)
     if not direct:
         return TimeEvidence("untrusted", len(tokens), warnings=tuple(warnings))
+    if len(chains) > 1:
+        warnings.append("Independent timestamp chains (token numbers): " + "; ".join(chains))
     original = min(direct, key=lambda r: r[1])[0]
     renewed = max(renewals, key=lambda r: r[1])[0] if renewals else None
     latest = max((r for r in passed if r is not None), key=lambda r: r[1])[0]
     return TimeEvidence("trusted", len(tokens), original.time, original.authority,
                         renewed.time if renewed else None, renewed.authority if renewed else None,
-                        latest.not_after, tuple(warnings))
+                        latest.not_after, tuple(warnings), original.accuracy_ms)
 
 
 GEN_TIME_FORM = re.compile(rb"([0-9]{14})(?:\.([0-9]*[1-9]))?Z")
 
 
+def _accuracy_ms(info: tsp.TSTInfo) -> float | None:
+    bounds = _time_bounds(info)
+    return None if bounds is None else bounds[1]
+
+
 def _upper_bound(info: tsp.TSTInfo) -> datetime | None:
+    bounds = _time_bounds(info)
+    return None if bounds is None else bounds[0]
+
+
+def _time_bounds(info: tsp.TSTInfo) -> tuple[datetime, float] | None:
     """T_high = genTime + accuracy at full precision (fractions finer than a microsecond round up), or None when the
     token omits accuracy."""
     try:
@@ -283,7 +299,8 @@ def _upper_bound(info: tsp.TSTInfo) -> datetime | None:
         fraction = (m[2] or b"").decode()
         exact = (datetime.strptime(m[1].decode(), "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc)
                  + timedelta(microseconds=int(fraction[:6].ljust(6, "0")) + (1 if fraction[6:].strip("0") else 0)))
-        return exact + timedelta(seconds=seconds or 0, milliseconds=millis or 0, microseconds=micros or 0)
+        delta = timedelta(seconds=seconds or 0, milliseconds=millis or 0, microseconds=micros or 0)
+        return exact + delta, (seconds or 0) * 1000 + (millis or 0) + (micros or 0) / 1000
     except EvidenceError:
         raise
     except (ValueError, TypeError, LookupError, OverflowError) as exc:

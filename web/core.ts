@@ -440,6 +440,7 @@ export interface TimeEvidence {
   renewedTime: number | null;
   renewedAuthority: string | null;
   renewBefore: number | null;
+  chains?: { direct: number; authority: string; renewed: number | null; renewedAuthority: string | null }[];
   /** Exact TSTInfo.accuracy in ms of the earliest passing direct token, or null when omitted. */
   accuracyMs?: number | null;
   /** Whether the reported direct token binds the bare signature ('bare') or the archival DNSSEC imprint ('joint'). */
@@ -729,7 +730,10 @@ async function checkTimeInternal(
 
   if (!chains.length) return { evidence, chains };
 
-  // Report the earliest passing direct chain without mixing renewals across separate branches.
+  // The earliest direct proof and the latest renewal need not be in the same chain.
+  const renewed = chains.flatMap(c => c.renewed ? [c.renewed] : [])
+    .sort((a, b) => b.exactTime - a.exactTime)[0];
+  const latest = chains.reduce((a, b) => b.latest.exactTime >= a.latest.exactTime ? b : a);
   const primary = chains.reduce((a, b) => (b.direct.exactTime < a.direct.exactTime ? b : a));
   return {
     evidence: {
@@ -737,9 +741,11 @@ async function checkTimeInternal(
       status: 'trusted',
       trustedTime: primary.direct.time,
       authority: primary.direct.authority,
-      renewedTime: primary.renewed?.time ?? null,
-      renewedAuthority: primary.renewed?.authority ?? null,
-      renewBefore: primary.latest.notAfter,
+      renewedTime: renewed?.time ?? null,
+      renewedAuthority: renewed?.authority ?? null,
+      renewBefore: latest.latest.notAfter,
+      ...(chains.length > 1 ? { chains: chains.map(c => ({ direct: c.direct.time, authority: c.direct.authority,
+        renewed: c.renewed?.time ?? null, renewedAuthority: c.renewed?.authority ?? null })) } : {}),
       accuracyMs: primary.direct.accuracyMs ?? null,
       imprint: primary.kind,
     },

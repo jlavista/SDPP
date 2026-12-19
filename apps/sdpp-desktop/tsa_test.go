@@ -83,7 +83,7 @@ func TestSignTimestampFallback(t *testing.T) {
 		t.Errorf("time evidence: %+v", e)
 	}
 	_, out, _ := runCLI(t, "", "verify", file)
-	if !strings.Contains(out, "\n  Timestamp    "+formatTime(res.Timestamp.Time)+" by "+deref(e.Authority)+" (trusted)\n  Renew before ") {
+	if !strings.Contains(out, "\n  Timestamp    "+formatTime(res.Timestamp.Time)+" by "+deref(e.Authority)+" (trusted)\n  Accuracy     ") {
 		t.Errorf("verify:\n%s", out)
 	}
 	for _, args := range [][]string{{file, "--no-tsa"}, {file, "--tsa-roots", "none"}} {

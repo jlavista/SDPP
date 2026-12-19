@@ -451,6 +451,7 @@ fn assert_evidence(got: &TimeEvidence, want: &Value, label: &str) {
     assert_eq!(got.status.as_str(), s(want, "status"), "{label}: status");
     assert_eq!(got.tokens as u64, want["tokens"].as_u64().unwrap(), "{label}: tokens");
     assert_eq!(got.trusted_time, want["trusted_time"].as_i64(), "{label}: trusted_time");
+    assert_eq!(got.accuracy_us, want["accuracy_ms"].as_i64().map(|ms| ms * 1000), "{label}: accuracy_us");
     assert_eq!(got.authority.as_deref(), text("authority"), "{label}: authority");
     assert_eq!(got.renewed_time, want["renewed_time"].as_i64(), "{label}: renewed_time");
     assert_eq!(got.renewed_authority.as_deref(), text("renewed_authority"), "{label}: renewed_authority");

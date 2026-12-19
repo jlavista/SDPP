@@ -440,7 +440,9 @@ function timestampFact(rec) {
     case 'trusted':
       return fact('Timestamp', h('span', { class: 'badge good', text: 'Trusted' }), rec.trustedTime,
         h('small', { text: `by ${authorityName(rec.authority)}`, title: rec.authority }),
-        rec.renewedTime ? h('small', { text: `renewed ${rec.renewedTime} by ${authorityName(rec.renewedAuthority)}`, title: rec.renewedAuthority }) : null,
+        h('small', { text: `accuracy: ${rec.accuracyMs == null ? 'unknown' : rec.accuracyMs + ' ms'}` }),
+        ...(rec.timeWarnings || []).map(text => h('small', { text })),
+        rec.renewedTime ? h('small', { text: `latest renewal ${rec.renewedTime} by ${authorityName(rec.renewedAuthority)}`, title: rec.renewedAuthority }) : null,
         rec.renewBefore ? h('small', { text: `renew before ${rec.renewBefore}` }) : null);
     case 'untrusted':
       return fact('Timestamp', h('span', { class: 'badge warn', text: 'Not trusted' }),

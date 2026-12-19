@@ -14,10 +14,16 @@ import java.util.List;
  * @param renewedAuthority TSA of {@code renewedTime}, or null
  * @param renewBefore earliest certificate notAfter in the validated path of the latest passing token in Unix
  *                    seconds (advisory), or null
+ * @param accuracyMs uncertainty of the earliest trusted direct token in milliseconds, or null if absent
  * @param warnings ignored tokens, such as a renewal earlier than the token it covers
  */
 public record TimeEvidence(String status, int tokens, Long trustedTime, String authority, Long renewedTime,
-                           String renewedAuthority, Long renewBefore, List<String> warnings) {
+                           String renewedAuthority, Long renewBefore, List<String> warnings, Double accuracyMs) {
+    public TimeEvidence(String status, int tokens, Long trustedTime, String authority, Long renewedTime,
+                        String renewedAuthority, Long renewBefore, List<String> warnings) {
+        this(status, tokens, trustedTime, authority, renewedTime, renewedAuthority, renewBefore, warnings, null);
+    }
+
     public TimeEvidence {
         warnings = List.copyOf(warnings);
     }

@@ -315,6 +315,7 @@ class ConformanceTest {
         assertEquals(expect.get("status").asText(), got.status(), "status");
         assertEquals(expect.get("tokens").asInt(), got.tokens(), "tokens");
         assertEquals(longOrNull(expect, "trusted_time"), got.trustedTime(), "trusted_time");
+        assertEquals(expect.get("accuracy_ms").asDouble(), got.accuracyMs(), "accuracy_ms");
         assertEquals(text(expect, "authority"), got.authority(), "authority");
         assertEquals(longOrNull(expect, "renewed_time"), got.renewedTime(), "renewed_time");
         assertEquals(text(expect, "renewed_authority"), got.renewedAuthority(), "renewed_authority");

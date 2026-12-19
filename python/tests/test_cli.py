@@ -376,6 +376,7 @@ def test_verify_output_json_and_exit_codes(env):
         "  Authorized   DNSSEC-signed key record at key1._sdpp.example.org",
         "  Signed at    2026-11-21 18:00:00 UTC (stated by the signer)",
         f"  Timestamp    2026-11-21 18:01:00 UTC by {SIGNER} (trusted)",
+        "  Accuracy     unknown",
         "  Renew before 2026-12-15 00:00:00 UTC"]
     assert "post-quantum verified" not in out.lower()
 
@@ -386,7 +387,7 @@ def test_verify_output_json_and_exit_codes(env):
     assert list(record) == ["status", "reason", "domain", "selector", "algorithm", "time", "time_evidence"]
     assert record["time_evidence"] == {
         "status": "trusted", "tokens": 1, "trusted_time": GEN_TIME, "authority": SIGNER, "renewed_time": None,
-        "renewed_authority": None, "renew_before": int(LEAF_NOT_AFTER.timestamp()), "warnings": []}
+        "renewed_authority": None, "accuracy_ms": None, "renew_before": int(LEAF_NOT_AFTER.timestamp()), "warnings": []}
     assert (result["binding"], result["key_lookups"], result["https_lookups"], result["verified"]) == \
         ("detached", 1, 0, True)
 

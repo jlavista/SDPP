@@ -56,6 +56,7 @@ export interface TimeEvidence {
   renewedAuthority: string | null;
   /** Earliest certificate notAfter in the latest passing token's path (advisory, Unix seconds). */
   renewBefore: number | null;
+  chains?: { direct: number; authority: string; renewed: number | null; renewedAuthority: string | null }[];
   /** Exact TSTInfo.accuracy in ms of the earliest passing direct token, or null when omitted. */
   accuracyMs?: number | null;
   /** Direct imprint type ('bare' or 'joint'). */

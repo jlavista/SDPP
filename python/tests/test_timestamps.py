@@ -80,6 +80,8 @@ def test_renewal_chain_and_renew_before():
     assert hashlib.sha512(core.decode64(first)).digest() == timestamps.token_imprint(core.decode64(second))
     assert evidence(renewed, both) == sdpp.TimeEvidence("trusted", 2, GEN, SIGNER, GEN + 86400, OTHER_SIGNER,
                                                         LEAF_END, ())
+    independent = evidence(with_tokens(core.decode64(first), core.decode64(second), token()), both)
+    assert independent.warnings == ("Independent timestamp chains (token numbers): 1 -> 2; 3",)
     only_direct = evidence(renewed, ROOT)
     assert (only_direct.trusted_time, only_direct.renewed_time, len(only_direct.warnings)) == (GEN, None, 1)
     no_direct = evidence(renewed, OTHER_ROOT)
@@ -229,6 +231,7 @@ def test_joint_timestamp_binds_the_signing_input_and_dns_at_retirement():
     line = SIDECAR[:-1] + f"; dns={core.b64(dns)}; tst={core.b64(proof)}\n".encode()
     txt = sdpp.dns_txt_record(sdpp.public_key(KEY87), GEN + 1)
     assert evidence(line).trusted_time == GEN
+    assert evidence(line).accuracy_ms == 1000
     assert cutoff_result(line, txt)[0] == "Verified (DNSSEC)"
     changed = line.replace(core.b64(dns).encode(), core.b64(b"different").encode())
     assert cutoff_result(changed, txt)[0] == "Unable to verify"

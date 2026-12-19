@@ -707,6 +707,8 @@ type TimeEvidence struct {
 	Tokens int `json:"tokens"`
 	// TrustedTime is the original time: the earliest passing direct token, in Unix seconds.
 	TrustedTime *int64 `json:"trusted_time"`
+	// AccuracyMs belongs to the earliest trusted direct token; nil means unknown.
+	AccuracyMs *float64 `json:"accuracy_ms"`
 	// Authority is the TSA of TrustedTime.
 	Authority string `json:"authority,omitempty"`
 	// RenewedTime is the latest passing renewal token, in Unix seconds.
@@ -790,6 +792,7 @@ func checkTime(r *Record, validate timestampValidator, binding string) *TimeEvid
 	ev.Status = evidenceUntrusted
 	raws := make([][]byte, n)
 	proofs := make([]*TimestampProof, n) // nil unless the token passes
+	var chains []string
 	var earliestDirect, latestRenewal, latest *TimestampProof
 	for i, token := range r.TimestampTokens {
 		raw, err := decode64(token, -1)
@@ -820,6 +823,11 @@ func checkTime(r *Record, validate timestampValidator, binding string) *TimeEvid
 			continue
 		}
 		proofs[i] = proof
+		if !renewal {
+			chains = append(chains, strconv.Itoa(i+1))
+		} else {
+			chains[len(chains)-1] += " -> " + strconv.Itoa(i+1)
+		}
 		if renewal {
 			if latestRenewal == nil || proof.moment().After(latestRenewal.moment()) {
 				latestRenewal = proof
@@ -828,11 +836,14 @@ func checkTime(r *Record, validate timestampValidator, binding string) *TimeEvid
 		} else if earliestDirect == nil || proof.moment().Before(earliestDirect.moment()) {
 			earliestDirect = proof
 			ev.Status = evidenceTrusted
-			ev.TrustedTime, ev.Authority = Int64(proof.Time), proof.Authority
+			ev.TrustedTime, ev.Authority, ev.AccuracyMs = Int64(proof.Time), proof.Authority, proof.AccuracyMs
 		}
 		if latest == nil || !proof.moment().Before(latest.moment()) {
 			latest = proof
 		}
+	}
+	if len(chains) > 1 {
+		ev.Warnings = append(ev.Warnings, "Independent timestamp chains (token numbers): "+strings.Join(chains, "; "))
 	}
 	if latest != nil {
 		ev.RenewBefore = Int64(latest.NotAfter)

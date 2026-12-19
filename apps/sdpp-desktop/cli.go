@@ -1237,6 +1237,7 @@ var (
 )
 
 type timeEvidenceJSON struct {
+	AccuracyMs       *float64 `json:"accuracy_ms"`
 	Status           string   `json:"status"`
 	Tokens           int      `json:"tokens"`
 	TrustedTime      *int64   `json:"trusted_time"`
@@ -1281,7 +1282,7 @@ func recordJSON(r sdpp.Result) verifyRecordJSON {
 		if warnings == nil {
 			warnings = []string{}
 		}
-		out.TimeEvidence = &timeEvidenceJSON{Status: e.Status, Tokens: e.Tokens, TrustedTime: e.TrustedTime,
+		out.TimeEvidence = &timeEvidenceJSON{AccuracyMs: e.AccuracyMs, Status: e.Status, Tokens: e.Tokens, TrustedTime: e.TrustedTime,
 			Authority: strPtr(e.Authority), RenewedTime: e.RenewedTime, RenewedAuthority: strPtr(e.RenewedAuthority),
 			RenewBefore: e.RenewBefore, Warnings: warnings}
 	}
@@ -1335,6 +1336,13 @@ func timeRows(e *sdpp.TimeEvidence) [][2]string {
 		rows = append(rows, [2]string{"Timestamp", count + ", none trusted"})
 	default:
 		rows = append(rows, [2]string{"Timestamp", fmt.Sprintf("%s by %s (trusted)", when(e.TrustedTime), e.Authority)})
+	}
+	if e.Status == "trusted" {
+		accuracy := "unknown"
+		if e.AccuracyMs != nil {
+			accuracy = fmt.Sprintf("%g ms", *e.AccuracyMs)
+		}
+		rows = append(rows, [2]string{"Accuracy", accuracy})
 	}
 	if e.RenewedTime != nil {
 		rows = append(rows, [2]string{"Renewed", fmt.Sprintf("%s by %s", when(e.RenewedTime), e.RenewedAuthority)})

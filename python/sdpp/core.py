@@ -425,6 +425,7 @@ class TimeEvidence:
     renewed_authority: str | None = None
     renew_before: int | None = None
     warnings: tuple[str, ...] = ()
+    accuracy_ms: float | None = None
 
 
 @dataclass(frozen=True)

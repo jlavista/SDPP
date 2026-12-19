@@ -145,15 +145,21 @@ profile), `records` (list of `Result`), `keyLookups`, `httpsLookups`.
 key-retirement cutoff Unix timestamp, when present). A file-level failure is one `Result` with null fields: `Invalid`
 for a malformed sidecar or block, `Unable to verify` for a signed file outside its profile.
 `TimeEvidence` = `status` (`absent`, `not checked`, `untrusted`, `trusted`), `tokens` (count), `trustedTime` (original
-time: earliest passing direct token, Unix seconds, or null), `authority` (its TSA), `renewedTime` (latest passing
+time: earliest passing direct token, Unix seconds, or null), `authority` (its TSA), `accuracyMs` (its uncertainty in milliseconds; Python/CLI `accuracy_ms`,
+Rust `accuracy_us` in microseconds; null when not stated, never assumed to be zero), `renewedTime` (latest passing
 renewal, or null), `renewedAuthority`, `renewBefore` (earliest certificate `notAfter` in the latest passing token's
 validated path, or null; advisory), `warnings` (list of text, e.g. a renewal earlier than its target, which is ignored).
-`status` is `trusted` when at least one direct token passes.
+`status` is `trusted` when at least one direct token passes. When multiple direct tokens pass, the latest
+renewal need not cover the earliest token: the native ports list independent chains by one-based token number
+in `warnings`, and the browser and Node expose `chains` with the times and authorities for each branch.
+Use current policy for the whole chain when reliable historical policy is unavailable.
 `Answer` = `txt` (list of strings), `state`.
 
 ## 5. RFC 3161 timestamps
 
-Imprints are SHA-512. A **direct** token covers `SHA-512(decoded b)`; a **renewal** covers SHA-512 of the exact decoded
+Imprints are SHA-512. A **direct** token covers `SHA-512(decoded b)` or the joint archival imprint
+`SHA-512("SDPP-DNSSEC1" || 0x00 || SHA-512(I) || SHA-512(decoded b) || SHA-512(decoded dns))`.
+Accepting the latter as time evidence does not validate the archive. A **renewal** covers SHA-512 of the exact decoded
 octets of the immediately preceding `tst`. A renewal passes only when the token it covers passes and its `genTime` is
 not earlier. Tokens signed with ML-DSA (RFC 9882) are verified by Go; the other libraries treat them as establishing no
 trusted time (reason: unsupported token algorithm) until they add support.

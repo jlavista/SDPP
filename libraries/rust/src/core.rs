@@ -109,7 +109,15 @@ fn check_idna(domain: &str) -> Result<()> {
     use idna::uts46::{AsciiDenyList, DnsLength, Hyphens, Uts46};
     let uts = Uts46::new();
     let (unicode, decoded) = uts.to_unicode(domain.as_bytes(), AsciiDenyList::STD3, Hyphens::Check);
-    if decoded.is_err() {
+    // UTS #46 also admits symbols such as emoji. Apply the RFC 5892 category and exception
+    // rules to the decoded labels before accepting their round trip.
+    static ALLOWED: OnceLock<Regex> = OnceLock::new();
+    let allowed = ALLOWED.get_or_init(|| Regex::new(
+        r"\A[.\-\p{Ll}\p{Lu}\p{Lo}\p{Lm}\p{Mn}\p{Mc}\p{Nd}\u{06fd}\u{06fe}\u{0f0b}\u{3007}\u{b7}\u{375}\u{5f3}\u{5f4}\u{30fb}\u{200c}\u{200d}]+\z"
+    ).expect("IDNA categories"));
+    if decoded.is_err() || !allowed.is_match(&unicode) || unicode.chars().any(|c| matches!(c as u32,
+        0x0640 | 0x07fa | 0x302e..=0x302f | 0x3031..=0x3035 | 0x303b | 0x20d0..=0x20ff |
+        0x1d100..=0x1d24f | 0x1100..=0x11ff | 0xa960..=0xa97f | 0xd7b0..=0xd7ff)) {
         return Err(Error::Format("Invalid IDNA domain".into()));
     }
     match uts.to_ascii(unicode.as_bytes(), AsciiDenyList::STD3, Hyphens::Check, DnsLength::Verify) {
@@ -668,6 +676,8 @@ pub struct TimeEvidence {
     pub tokens: usize,
     /// Original time: the earliest genTime of a passing direct token (Unix seconds).
     pub trusted_time: Option<i64>,
+    /// Uncertainty of the earliest trusted direct token in microseconds, or None if omitted.
+    pub accuracy_us: Option<i64>,
     /// Subject of the TSA that produced `trusted_time`.
     pub authority: Option<String>,
     /// The latest genTime of a passing renewal.
@@ -686,6 +696,7 @@ impl TimeEvidence {
             status,
             tokens,
             trusted_time: None,
+            accuracy_us: None,
             authority: None,
             renewed_time: None,
             renewed_authority: None,
@@ -828,6 +839,7 @@ fn check_time(record: &Record, binding: &str, validate: Option<Validator>) -> Ti
     let mut evidence = TimeEvidence::new(TimeStatus::Untrusted, n);
     let mut decoded: Vec<Option<Vec<u8>>> = Vec::with_capacity(n);
     let mut passed: Vec<Option<ValidatedTimestamp>> = Vec::with_capacity(n);
+    let mut chains = Vec::<String>::new();
     let mut earliest_direct: Option<(i64, u32)> = None;
     let mut latest_renewal: Option<(i64, u32)> = None;
     let mut latest: Option<ValidatedTimestamp> = None;
@@ -840,9 +852,11 @@ fn check_time(record: &Record, binding: &str, validate: Option<Validator>) -> Ti
             if let Some(target) = direct_target(record, binding, &imprint) {
                 match validate(raw, &target) {
                     Ok(p) => {
+                        chains.push((i + 1).to_string());
                         if earliest_direct.is_none_or(|t| p.gen_time < t) {
                             earliest_direct = Some(p.gen_time);
                             evidence.trusted_time = Some(p.proof.time);
+                            evidence.accuracy_us = p.accuracy_us;
                             evidence.authority = Some(p.proof.authority.clone());
                         }
                         proof = Some(p);
@@ -852,6 +866,9 @@ fn check_time(record: &Record, binding: &str, validate: Option<Validator>) -> Ti
             } else if let Some(previous) = previous.filter(|prev| Sha512::digest(prev).as_slice() == imprint) {
                 match (validate(raw, previous), &passed[i - 1]) {
                     (Ok(p), Some(covered)) if p.gen_time >= covered.gen_time => {
+                        if let Some(chain) = chains.last_mut() {
+                            chain.push_str(&format!(" -> {}", i + 1));
+                        }
                         if latest_renewal.is_none_or(|t| p.gen_time >= t) {
                             latest_renewal = Some(p.gen_time);
                             evidence.renewed_time = Some(p.proof.time);
@@ -876,6 +893,9 @@ fn check_time(record: &Record, binding: &str, validate: Option<Validator>) -> Ti
         }
         decoded.push(raw);
         passed.push(proof);
+    }
+    if chains.len() > 1 {
+        evidence.warnings.push(format!("Independent timestamp chains (token numbers): {}", chains.join("; ")));
     }
     if evidence.trusted_time.is_some() {
         evidence.status = TimeStatus::Trusted;

@@ -233,6 +233,7 @@ public class TimestampConformance
         Assert.Equal(expected.S("status"), got.Status);
         Assert.Equal(expected.GetProperty("tokens").GetInt32(), got.Tokens);
         Assert.Equal(N(expected, "trusted_time"), got.TrustedTime);
+        Assert.Equal(expected.GetProperty("accuracy_ms").GetDecimal(), got.AccuracyMs);
         Assert.Equal(expected.Str("authority"), got.Authority);
         Assert.Equal(N(expected, "renewed_time"), got.RenewedTime);
         Assert.Equal(expected.Str("renewed_authority"), got.RenewedAuthority);

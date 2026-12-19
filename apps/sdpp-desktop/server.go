@@ -1051,6 +1051,7 @@ type detailRow struct {
 }
 
 type verifyRecord struct {
+	AccuracyMs       *float64    `json:"accuracyMs"`
 	Status           string      `json:"status"`
 	Kind             string      `json:"kind"`
 	Reason           string      `json:"reason"`
@@ -1132,6 +1133,7 @@ func newVerifyRecord(rec sdpp.Result) verifyRecord {
 		vr.TimeText = formatTime(*rec.Time)
 	}
 	if te := rec.TimeEvidence; te != nil {
+		vr.AccuracyMs = te.AccuracyMs
 		vr.TimeStatus, vr.Tokens, vr.Authority, vr.RenewedAuthority = te.Status, te.Tokens, te.Authority, te.RenewedAuthority
 		if te.TrustedTime != nil {
 			vr.TrustedTime = formatTime(*te.TrustedTime)

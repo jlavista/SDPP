@@ -222,6 +222,13 @@ final class Timestamps {
         } catch (Exception | StackOverflowError e) {
             throw new SdppEvidenceException("Unusable RFC 3161 evidence: " + e.getMessage(), e);
         }
+        TimeBounds bounds = timeBounds(info);
+        return bounds == null ? null : bounds.upperMicros();
+    }
+
+    private record TimeBounds(long upperMicros, double accuracyMs) {}
+
+    private static TimeBounds timeBounds(TSTInfo info) {
         try {
             Accuracy accuracy = info.getAccuracy();
             if (accuracy == null) {
@@ -255,7 +262,8 @@ final class Timestamps {
             if (upper.compareTo(MAX_UPPER_MICROS) > 0) {
                 throw new SdppEvidenceException("Unusable genTime or accuracy: after the year 9999");
             }
-            return upper.longValueExact();
+            return new TimeBounds(upper.longValueExact(),
+                    seconds.doubleValue() * 1000 + millis.doubleValue() + micros.doubleValue() / 1000);
         } catch (SdppEvidenceException e) {
             throw e;
         } catch (RuntimeException e) {
@@ -720,7 +728,8 @@ final class Timestamps {
                 moment.getEpochSecond(),
                 humanFriendly(X500Name.getInstance(leaf.getSubjectX500Principal().getEncoded())),
                 notAfter.getEpochSecond());
-        return new Core.ValidatedTimestamp(proof, moment);
+        TimeBounds bounds = timeBounds(info);
+        return new Core.ValidatedTimestamp(proof, moment, bounds == null ? null : bounds.accuracyMs());
     }
 
     /** Leaf-to-root path including the trust anchor, or null. */

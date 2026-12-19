@@ -870,6 +870,7 @@ def _time_lines(evidence: core.TimeEvidence | None) -> list[tuple[str, str]]:
         lines = [("Timestamp", f"{count}, none trusted")]
     else:
         lines = [("Timestamp", f"{_when(evidence.trusted_time)} by {evidence.authority} (trusted)")]
+        lines.append(("Accuracy", "unknown" if evidence.accuracy_ms is None else f"{evidence.accuracy_ms} ms"))
     if evidence.renewed_time is not None:
         lines.append(("Renewed", f"{_when(evidence.renewed_time)} by {evidence.renewed_authority}"))
     if evidence.renew_before is not None:

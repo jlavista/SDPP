@@ -241,11 +241,12 @@ func TestTimestampChain(t *testing.T) {
 		return report.Records[0].TimeEvidence
 	}
 	direct, renewed2 := tsDirect, tsRenewal2
+	accuracy := 1000.0
 	notAfter := tsaStart.AddDate(5, 0, 0).Unix()
-	checkEvidence(t, evidence(sidecar, both), fixtureEvidence{Status: "trusted", Tokens: 3, TrustedTime: &direct,
+	checkEvidence(t, evidence(sidecar, both), fixtureEvidence{Status: "trusted", Tokens: 3, TrustedTime: &direct, AccuracyMs: &accuracy,
 		Authority: &rsaName, RenewedTime: &renewed2, RenewedAuthority: &rsaName, RenewBefore: &notAfter, Warnings: []string{}})
 	// Without the ML-DSA-65 root the second token fails, and so does the third, which covers it.
-	checkEvidence(t, evidence(sidecar, rsaRoot), fixtureEvidence{Status: "trusted", Tokens: 3, TrustedTime: &direct,
+	checkEvidence(t, evidence(sidecar, rsaRoot), fixtureEvidence{Status: "trusted", Tokens: 3, TrustedTime: &direct, AccuracyMs: &accuracy,
 		Authority: &rsaName, RenewBefore: &notAfter, Warnings: []string{}})
 	checkEvidence(t, evidence(sidecar, pqRoot), fixtureEvidence{Status: "untrusted", Tokens: 3, Warnings: []string{}})
 	checkEvidence(t, evidence(sidecar, nil), fixtureEvidence{Status: "not checked", Tokens: 3, Warnings: []string{}})
@@ -257,7 +258,7 @@ func TestTimestampChain(t *testing.T) {
 	// A fourth token fits; a fifth cannot be requested.
 	full := stampAt(t, pqTSA, pqRoot, sidecar, tsRenewal2+60, &TimestampOptions{Renew: true})
 	renewed4 := tsRenewal2 + 60
-	checkEvidence(t, evidence(full, both), fixtureEvidence{Status: "trusted", Tokens: 4, TrustedTime: &direct,
+	checkEvidence(t, evidence(full, both), fixtureEvidence{Status: "trusted", Tokens: 4, TrustedTime: &direct, AccuracyMs: &accuracy,
 		Authority: &rsaName, RenewedTime: &renewed4, RenewedAuthority: &pqName, RenewBefore: &notAfter, Warnings: []string{}})
 	for _, renew := range []bool{false, true} {
 		if _, err := TimestampRequest(full, &TimestampOptions{Renew: renew}); err == nil {

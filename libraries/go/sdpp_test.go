@@ -687,6 +687,7 @@ type fixtureEvidence struct {
 	Status           string   `json:"status"`
 	Tokens           int      `json:"tokens"`
 	TrustedTime      *int64   `json:"trusted_time"`
+	AccuracyMs       *float64 `json:"accuracy_ms"`
 	Authority        *string  `json:"authority"`
 	RenewedTime      *int64   `json:"renewed_time"`
 	RenewedAuthority *string  `json:"renewed_authority"`
@@ -737,6 +738,7 @@ func jsonText(v any) string {
 func checkEvidence(t *testing.T, got *TimeEvidence, want fixtureEvidence) {
 	t.Helper()
 	if got == nil || got.Status != want.Status || got.Tokens != want.Tokens || !sameInt64(got.TrustedTime, want.TrustedTime) ||
+		(got.AccuracyMs == nil) != (want.AccuracyMs == nil) || (got.AccuracyMs != nil && *got.AccuracyMs != *want.AccuracyMs) ||
 		got.Authority != deref(want.Authority) || !sameInt64(got.RenewedTime, want.RenewedTime) ||
 		got.RenewedAuthority != deref(want.RenewedAuthority) || !sameInt64(got.RenewBefore, want.RenewBefore) ||
 		got.Warnings == nil || len(got.Warnings) != len(want.Warnings) {
@@ -838,10 +840,15 @@ func TestFixtureTimestampExample(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkEvidence(t, evidence(f.PQ.RecordWithToken, []byte(f.PQ.TSARootPEM)), fixtureEvidence{Status: "trusted", Tokens: 1,
-		TrustedTime: &f.PQ.Time, Authority: &f.PQ.Authority, RenewBefore: &pqProof.NotAfter, Warnings: []string{}})
+		TrustedTime: &f.PQ.Time, AccuracyMs: f.ExpectedTimeEvidence.AccuracyMs, Authority: &f.PQ.Authority, RenewBefore: &pqProof.NotAfter, Warnings: []string{}})
 	// With both roots: the trusted time is the earliest passing direct token, whatever the order, and
 	// renew_before comes from the latest passing token.
 	both := append(append([]byte(nil), rootPEM...), f.PQ.TSARootPEM...)
 	checkEvidence(t, evidence(v.Record+"; tst="+f.PQ.Token+"; tst="+f.DirectToken, both), fixtureEvidence{Status: "trusted", Tokens: 2,
-		TrustedTime: &f.DirectTime, Authority: f.ExpectedTimeEvidence.Authority, RenewBefore: &pqProof.NotAfter, Warnings: []string{}})
+		TrustedTime: &f.DirectTime, AccuracyMs: f.ExpectedTimeEvidence.AccuracyMs, Authority: f.ExpectedTimeEvidence.Authority, RenewBefore: &pqProof.NotAfter,
+		Warnings: []string{"Independent timestamp chains (token numbers): 1; 2"}})
+	branched := evidence(f.RecordWithTokens+"; tst="+f.DirectToken, rootPEM)
+	if len(branched.Warnings) != 1 || branched.Warnings[0] != "Independent timestamp chains (token numbers): 1 -> 2; 3" {
+		t.Fatalf("unexpected timestamp chains: %v", branched.Warnings)
+	}
 }

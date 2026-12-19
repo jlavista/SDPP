@@ -73,6 +73,19 @@ internal static class Core
 
     public static string UrlB64NoPad(byte[] data) => Convert.ToBase64String(data).Replace('+', '-').Replace('/', '_').TrimEnd('=');
 
+    // A platform IDN round trip alone also accepts non-IDNA2008 symbols on some hosts.
+    private static bool IdnaCodePoint(Rune r) => r.Value switch
+    {
+        '.' or '-' or 0x06fd or 0x06fe or 0x0f0b or 0x3007 or 0xb7 or 0x375 or 0x5f3 or 0x5f4
+            or 0x30fb or 0x200c or 0x200d => true,
+        0x0640 or 0x07fa or 0x302e or 0x302f or 0x303b or >= 0x3031 and <= 0x3035
+            or >= 0x20d0 and <= 0x20ff or >= 0x1d100 and <= 0x1d24f or >= 0x1100 and <= 0x11ff
+            or >= 0xa960 and <= 0xa97f or >= 0xd7b0 and <= 0xd7ff => false,
+        _ => Rune.GetUnicodeCategory(r) is UnicodeCategory.LowercaseLetter or UnicodeCategory.UppercaseLetter
+            or UnicodeCategory.OtherLetter or UnicodeCategory.ModifierLetter or UnicodeCategory.NonSpacingMark
+            or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.DecimalDigitNumber
+    };
+
     /// <summary>The DNS owner name <c>&lt;selector&gt;._sdpp.&lt;domain&gt;</c> after validating both.</summary>
     public static string Owner(string domain, string selector)
     {
@@ -89,7 +102,10 @@ internal static class Core
             try
             {
                 var idn = new IdnMapping { UseStd3AsciiRules = true, AllowUnassigned = false };
-                again = idn.GetAscii(idn.GetUnicode(domain));
+                var unicode = idn.GetUnicode(domain);
+                foreach (var rune in unicode.EnumerateRunes())
+                    if (!IdnaCodePoint(rune)) throw new SdppFormatException("Invalid IDNA domain");
+                again = idn.GetAscii(unicode);
             }
             catch (ArgumentException ex) { throw new SdppFormatException("Invalid IDNA domain", ex); }
             if (again != domain) throw new SdppFormatException("Noncanonical IDNA domain");
@@ -389,6 +405,7 @@ internal static class Core
         var warnings = new List<string>();
         var raws = new byte[]?[n];
         var proofs = new TimestampProof?[n];
+        var chains = new List<string>();
         TimestampProof? original = null, renewed = null, latest = null;
         for (var i = 0; i < n; i++)
         {
@@ -424,6 +441,8 @@ internal static class Core
                 continue;
             }
             proofs[i] = proof;
+            if (renewal) chains[^1] += $" -> {i + 1}";
+            else chains.Add((i + 1).ToString(CultureInfo.InvariantCulture));
             if (renewal)
             {
                 if (renewed is null || When(proof) > When(renewed)) renewed = proof;
@@ -431,8 +450,10 @@ internal static class Core
             else if (original is null || When(proof) < When(original)) original = proof;
             if (latest is null || When(proof) >= When(latest)) latest = proof;
         }
+        if (chains.Count > 1)
+            warnings.Add("Independent timestamp chains (token numbers): " + string.Join("; ", chains));
         return new TimeEvidence(original is null ? "untrusted" : "trusted", n, original?.Time, original?.Authority,
-            renewed?.Time, renewed?.Authority, latest?.NotAfter, warnings);
+            renewed?.Time, renewed?.Authority, latest?.NotAfter, warnings) { AccuracyMs = original?.AccuracyMs };
     }
 
     /// <summary>The cached DNS answer and publisher HTTPS body of one owner name.</summary>

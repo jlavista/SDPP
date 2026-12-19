@@ -21,11 +21,15 @@ export function provider(): Provider {
   throw new Error('Unrecognized resolver');
 }
 
+function releaseOriginal(target: HTMLElement) {
+  const link = target.querySelector<HTMLAnchorElement>('#save-original');
+  if (link) URL.revokeObjectURL(link.href);
+}
+
 export async function action(target: HTMLElement, work: () => Promise<void>) {
   const groups = document.querySelectorAll('fieldset');
   groups.forEach(group => { group.disabled = true; });
-  const original = target.querySelector<HTMLAnchorElement>('#save-original');
-  if (original) URL.revokeObjectURL(original.href);
+  releaseOriginal(target);
   target.textContent = 'Working...';
   try { await work(); } catch (error) {
     target.replaceChildren(element('strong', `Could not complete this action: ${error instanceof Error ? error.message : String(error)}`));
@@ -131,7 +135,11 @@ function timestampFact(row: Result, time: TimeEvidence, tsaSource?: TsaSource): 
     if (time.imprint === 'joint') {
       nodes.push(sub('Joint archival imprint binding the signature and attached DNSSEC evidence (dns=).'));
     }
-    if (time.renewedTime !== null) {
+    if (time.chains && time.chains.length > 1) {
+      time.chains.forEach((chain, i) => nodes.push(sub(
+        `Chain ${i + 1}: ${formatUtc(chain.direct).iso} by ${chain.authority}; ` +
+        (chain.renewed === null ? 'not renewed.' : `renewed ${formatUtc(chain.renewed).iso} by ${chain.renewedAuthority}.`))));
+    } else if (time.renewedTime !== null) {
       nodes.push(sub(`Renewed on ${formatUtc(time.renewedTime).iso} by ${time.renewedAuthority}.`));
     }
     if (time.renewBefore !== null) {
@@ -213,7 +221,7 @@ function detailsPanel(row: Result, lookupNote: string): HTMLDetailsElement {
     add('Timestamp accuracy', formatAccuracy(time.accuracyMs));
     add('Timestamp imprint', time.imprint === 'joint' ? 'Joint archival (binds dns=)' : 'Bare signature');
   }
-  add('Renewed time', time?.renewedTime != null ? `${at(time.renewedTime)} (${time.renewedAuthority})` : '-');
+  add('Latest renewal across chains', time?.renewedTime != null ? `${at(time.renewedTime)} (${time.renewedAuthority})` : '-');
   add('Renew before', at(time?.renewBefore));
   if (archive && archive.status !== 'absent') {
     add('Archived DNSSEC status', archive.status);
@@ -473,13 +481,8 @@ export function wireFileVerifier(onChange?: () => void) {
     }
   }
 
-  function releaseOriginal() {
-    const link = fileResult.querySelector<HTMLAnchorElement>('#save-original');
-    if (link) URL.revokeObjectURL(link.href);
-  }
-
   function clearResult() {
-    releaseOriginal();
+    releaseOriginal(fileResult);
     fileResult.replaceChildren();
     syncLabels();
     void inspectSelection();

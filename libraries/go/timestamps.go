@@ -489,7 +489,11 @@ func implicitInteger(t tlv) (int64, error) {
 
 // upperBound returns T_high = genTime + accuracy at microsecond precision (a finer fraction rounds
 // up); ok is false when the token omits accuracy. An invalid accuracy or genTime is an error.
-func (info *tstInfo) upperBound() (upper time.Time, ok bool, err error) {
+func (info *tstInfo) upperBound() (time.Time, bool, error) {
+	return info.timeBounds(nil)
+}
+
+func (info *tstInfo) timeBounds(accuracyMs **float64) (upper time.Time, ok bool, err error) {
 	if info.accuracy == nil {
 		return time.Time{}, false, nil
 	}
@@ -548,6 +552,10 @@ func (info *tstInfo) upperBound() (upper time.Time, ok bool, err error) {
 	upper = time.Unix(exact.Unix()+seconds, (micro+millis*1000+micros)*1000).UTC()
 	if upper.After(lastInstant) {
 		return time.Time{}, false, evidenceErr("Unusable genTime or accuracy: out of range")
+	}
+	if accuracyMs != nil {
+		ms := float64(seconds*1000+millis) + float64(micros)/1000
+		*accuracyMs = &ms
 	}
 	return upper, true, nil
 }
@@ -1293,7 +1301,11 @@ func validateTimestampInner(roots []*x509.Certificate, raw, target []byte) (*Tim
 	if !matched {
 		return nil, pathErr
 	}
-	return &TimestampProof{Time: moment.Unix(), Authority: humanFriendlyName(leaf.RawSubject), NotAfter: notAfter.Unix(), genTime: moment}, nil
+	proof := &TimestampProof{Time: moment.Unix(), Authority: humanFriendlyName(leaf.RawSubject), NotAfter: notAfter.Unix(), genTime: moment}
+	if _, _, err := info.timeBounds(&proof.AccuracyMs); err != nil {
+		return nil, err
+	}
+	return proof, nil
 }
 
 // responseToken checks a TimeStampResp against its request and the covered target bytes and

@@ -61,6 +61,8 @@ type TimestampProof struct {
 	Authority string
 	// NotAfter is the earliest certificate notAfter in the validated path, in Unix seconds.
 	NotAfter int64
+	// AccuracyMs is the RFC 3161 uncertainty in milliseconds, or nil if omitted.
+	AccuracyMs *float64
 	// genTime preserves sub-second genTime for renewal ordering comparisons.
 	genTime time.Time
 }

@@ -61,6 +61,7 @@ type timeEvidence struct {
 	Status           string   `json:"status"`
 	Tokens           int      `json:"tokens"`
 	TrustedTime      *int64   `json:"trusted_time"`
+	AccuracyMs       int      `json:"accuracy_ms"`
 	Authority        *string  `json:"authority"`
 	RenewedTime      *int64   `json:"renewed_time"`
 	RenewedAuthority *string  `json:"renewed_authority"`
@@ -148,14 +149,14 @@ func buildTimestampExample(*gen) any {
 		RecordWithTokens:      withTokens,
 		ExpectedTimeEvidence: timeEvidence{
 			Status: "trusted", Tokens: 2,
-			TrustedTime: int64Ptr(directTime), Authority: strPtr(classicalAuthority),
+			TrustedTime: int64Ptr(directTime), AccuracyMs: 1000, Authority: strPtr(classicalAuthority),
 			RenewedTime: int64Ptr(renewalTime), RenewedAuthority: strPtr(classicalAuthority),
 			RenewBefore: int64Ptr(tsaLeafNotAfter), Warnings: []string{},
 		},
 		RecordWithBackdatedRenewal: withBackdated,
 		ExpectedBackdatedEvidence: timeEvidence{
 			Status: "trusted", Tokens: 2,
-			TrustedTime: int64Ptr(directTime), Authority: strPtr(classicalAuthority),
+			TrustedTime: int64Ptr(directTime), AccuracyMs: 1000, Authority: strPtr(classicalAuthority),
 			RenewBefore: int64Ptr(tsaLeafNotAfter), Warnings: []string{backdatedWarning},
 		},
 		PQ: pqTimestamp{

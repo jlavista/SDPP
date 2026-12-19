@@ -658,6 +658,10 @@ pub(crate) fn upper_bound(raw: &[u8]) -> Result<Option<i128>> {
 }
 
 fn info_upper_bound(info: &Info) -> Result<Option<i128>> {
+    Ok(time_bounds(info)?.map(|(upper, _)| upper))
+}
+
+fn time_bounds(info: &Info) -> Result<Option<(i128, i64)>> {
     static GEN_TIME_FORM: OnceLock<Regex> = OnceLock::new();
     let Some(accuracy) = info.accuracy else { return Ok(None) };
     // seconds INTEGER, millis [0] INTEGER (1..999), micros [1] INTEGER (1..999), each optional, in this order.
@@ -693,7 +697,7 @@ fn info_upper_bound(info: &Info) -> Result<Option<i128>> {
     if upper > LATEST_MICROS {
         return ev("Unusable genTime or accuracy: out of range");
     }
-    Ok(Some(upper))
+    Ok(Some((upper, (upper - exact) as i64)))
 }
 
 struct Attr<'a> {
@@ -716,6 +720,7 @@ pub struct TimestampProof {
 pub(crate) struct ValidatedTimestamp {
     pub proof: TimestampProof,
     pub gen_time: (i64, u32),
+    pub accuracy_us: Option<i64>,
 }
 
 /// Validates one token with sub-second `genTime` preserved for renewal monotonicity checks.
@@ -859,6 +864,7 @@ fn validate_inner(roots: &TsaRoots, raw: &[u8], target: &[u8]) -> Result<Validat
     Ok(ValidatedTimestamp {
         proof: TimestampProof { time: moment.0, authority: human_friendly(leaf.subject_value)?, not_after },
         gen_time: moment,
+        accuracy_us: time_bounds(info)?.map(|(_, us)| us),
     })
 }
 
