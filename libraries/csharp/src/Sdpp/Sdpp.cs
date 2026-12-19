@@ -395,7 +395,7 @@ public static class Sdpp
             Resolve = lookupTxt ?? (name => Doh.Lookup(name, resolver)),
             Confirm = fetchHttpsKey ?? Doh.FetchHttpsKey,
             Validate = tsaRoots is null ? null : Timestamps.Validator(tsaRoots),
-            CheckCutoff = tsaRoots is null ? null : (record, notAfter) => Timestamps.CutoffProblem(record, tsaRoots.Certificates, notAfter),
+            CheckCutoff = tsaRoots is null ? null : (record, binding, notAfter) => Timestamps.CutoffProblem(record, binding, tsaRoots.Certificates, notAfter),
             Allowed = CheckPolicy(algorithms),
         };
         string binding;

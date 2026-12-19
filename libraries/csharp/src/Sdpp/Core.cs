@@ -365,14 +365,28 @@ internal static class Core
     private static DateTimeOffset When(TimestampProof p) => p.GenTime == default ? DateTimeOffset.FromUnixTimeSeconds(p.Time) : p.GenTime;
 
     /// <summary>The <c>tst</c> fields of a record whose signature verified (draft section "Verification of timestamps").</summary>
-    public static TimeEvidence CheckTime(Record record, Func<byte[], byte[], TimestampProof>? validate)
+    internal static byte[]? DirectTarget(Record record, string binding, byte[] imprint)
+    {
+        var hash = SHA512.HashData(record.Signature);
+        if (B.Eq(hash, imprint)) return record.Signature;
+        var value = record.Evidence.FirstOrDefault(f => f.Key == "dns").Value;
+        if (value is null) return null;
+        byte[] dns;
+        try { dns = Decode64(value); }
+        catch (SdppFormatException) { return null; }
+        if (dns.Length > 16_384) return null;
+        var joint = B.Cat(Encoding.ASCII.GetBytes("SDPP-DNSSEC1\0"), SHA512.HashData(SigningInput(record.Unsigned, binding)),
+            hash, SHA512.HashData(dns));
+        return B.Eq(SHA512.HashData(joint), imprint) ? joint : null;
+    }
+
+    public static TimeEvidence CheckTime(Record record, string binding, Func<byte[], byte[], TimestampProof>? validate)
     {
         var tokens = record.TimestampTokens;
         var n = tokens.Count;
         if (n == 0) return new TimeEvidence("absent", 0, null, null, null, null, null, Array.Empty<string>());
         if (validate is null) return new TimeEvidence("not checked", n, null, null, null, null, null, Array.Empty<string>());
         var warnings = new List<string>();
-        var direct = SHA512.HashData(record.Signature);
         var raws = new byte[]?[n];
         var proofs = new TimestampProof?[n];
         TimestampProof? original = null, renewed = null, latest = null;
@@ -384,9 +398,9 @@ internal static class Core
             raws[i] = raw;
             try { imprint = Timestamps.Imprint(raw); }
             catch (SdppException ex) { warnings.Add($"Timestamp {i + 1}: {ex.Message}; ignored"); continue; }
-            var target = record.Signature;
+            var target = DirectTarget(record, binding, imprint);
             var renewal = false;
-            if (!B.Eq(imprint, direct))
+            if (target is null)
             {
                 if (i == 0 || raws[i - 1] is null || !B.Eq(imprint, SHA512.HashData(raws[i - 1]!)))
                 {
@@ -442,7 +456,7 @@ internal static class Core
         /// For a key record with an <c>na</c> retirement cutoff: null when a trusted direct timestamp establishes an upper
         /// bound at or before the cutoff, otherwise why not. Without it, every key record with <c>na</c> fails closed.
         /// </summary>
-        public Func<Record, long, string?>? CheckCutoff { get; init; }
+        public Func<Record, string, long, string?>? CheckCutoff { get; init; }
 
         /// <summary>Accepted algorithm names; null accepts every supported algorithm.</summary>
         public IReadOnlySet<string>? Allowed { get; init; }
@@ -487,7 +501,7 @@ internal static class Core
                 return Done(UnableToVerify, $"Algorithm {record.Algorithm} is refused by local policy", null);
             if (!B.Eq(digest, record.Digest)) return Done(Invalid, "Content digest mismatch", null);
             if (!SignatureValid(record, binding)) return Done(Invalid, "Signature does not match the enclosed key", null);
-            var evidence = CheckTime(record, Validate);
+            var evidence = CheckTime(record, binding, Validate);
             var name = Owner(record.Domain, record.Selector);
             if (!lookups.TryGetValue(name, out var lookup))
             {
@@ -499,7 +513,7 @@ internal static class Core
                 try { lookup.Answer = Resolve(name) ?? throw new SdppDiscoveryException("no answer"); }
                 catch (Exception ex) when (HookFailure(ex)) { lookup.Error = ex.Message; }
             }
-            var (status, reason, notAfter) = Authorize(record, lookup);
+            var (status, reason, notAfter) = Authorize(record, binding, lookup);
             return Done(status, reason, evidence) with { KeyNotAfter = notAfter };
         }
 
@@ -507,10 +521,10 @@ internal static class Core
         /// Null when the key record has no <c>na</c> or a trusted direct timestamp precedes it; otherwise the reason the
         /// retired key record does not authorize the record.
         /// </summary>
-        private string? Retired(Record record, long? notAfter)
+        private string? Retired(Record record, string binding, long? notAfter)
         {
             if (notAfter is not { } na) return null;
-            var problem = CheckCutoff is null ? NoTimestampBeforeCutoff : CheckCutoff(record, na);
+            var problem = CheckCutoff is null ? NoTimestampBeforeCutoff : CheckCutoff(record, binding, na);
             if (problem is null) return null;
             var when = DateTimeOffset.FromUnixTimeSeconds(na).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
             return $"Key record retired at {when} (na={na.ToString(CultureInfo.InvariantCulture)}); {problem}";
@@ -520,7 +534,7 @@ internal static class Core
         /// The key-record outcomes of the draft's section "Discovery failures and fallback", with the <c>na</c> retirement
         /// cutoff of the key record when it parsed.
         /// </summary>
-        private (string Status, string Reason, long? NotAfter) Authorize(Record record, Lookup lookup)
+        private (string Status, string Reason, long? NotAfter) Authorize(Record record, string binding, Lookup lookup)
         {
             if (lookup.Error is not null) return (UnableToVerify, "DNS lookup failed: " + lookup.Error, null);
             var answer = lookup.Answer!;
@@ -529,11 +543,11 @@ internal static class Core
             KeyRecord key;
             try { key = ParseKeyRecord(answer.Txt); }
             catch (SdppDiscoveryException ex) { return (UnableToVerify, ex.Message, null); }
-            var (status, reason) = AuthorizeKey(record, lookup, key, secure);
+            var (status, reason) = AuthorizeKey(record, binding, lookup, key, secure);
             return (status, reason, key.NotAfter);
         }
 
-        private (string Status, string Reason) AuthorizeKey(Record record, Lookup lookup, KeyRecord key, bool secure)
+        private (string Status, string Reason) AuthorizeKey(Record record, string binding, Lookup lookup, KeyRecord key, bool secure)
         {
             byte[]? Fetch()
             {
@@ -560,14 +574,14 @@ internal static class Core
             string? retired;
             if (secure)
             {
-                retired = Retired(record, key.NotAfter);
+                retired = Retired(record, binding, key.NotAfter);
                 if (retired is not null) return (UnableToVerify, retired);
                 return (VerifiedDnssec, "Enclosed key matches the DNSSEC-authenticated key record");
             }
             var body = Fetch();
             if (body is null) return (UnableToVerify, "Publisher HTTPS key file unavailable: " + lookup.FetchError);
             if (!HttpsLineMatches(body, key.Line)) return (UnableToVerify, "Publisher HTTPS line differs from the DNS key record");
-            retired = Retired(record, key.NotAfter);
+            retired = Retired(record, binding, key.NotAfter);
             if (retired is not null) return (UnableToVerify, retired);
             return (VerifiedDnsHttps, "Enclosed key matches the DNS key record and the identical publisher HTTPS line");
         }

@@ -677,8 +677,33 @@ final class Core {
 
     // ---- timestamps ----
 
+    private static byte[] directTarget(Record record, String binding, byte[] imprint) {
+        byte[] signatureHash = sha512(record.signature());
+        if (MessageDigest.isEqual(imprint, signatureHash)) {
+            return record.signature();
+        }
+        for (var field : record.evidence()) {
+            if (!field.getKey().equals("dns")) {
+                continue;
+            }
+            byte[] dns;
+            try {
+                dns = decode64(field.getValue());
+            } catch (SdppFormatException e) {
+                return null;
+            }
+            if (dns.length > 16384) {
+                return null;
+            }
+            byte[] joint = Bytes.concat("SDPP-DNSSEC1\0".getBytes(StandardCharsets.US_ASCII),
+                    sha512(message(record.unsigned(), binding)), signatureHash, sha512(dns));
+            return MessageDigest.isEqual(imprint, sha512(joint)) ? joint : null;
+        }
+        return null;
+    }
+
     /** The time evidence of a record whose signature verified (draft section "Verification of timestamps"). */
-    static TimeEvidence checkTime(Record record, Validator validate) {
+    static TimeEvidence checkTime(Record record, String binding, Validator validate) {
         int n = record.timestampTokens().size();
         List<String> warnings = new ArrayList<>();
         if (n == 0) {
@@ -687,7 +712,6 @@ final class Core {
         if (validate == null) {
             return new TimeEvidence("not checked", n, null, null, null, null, null, warnings);
         }
-        byte[] direct = sha512(record.signature());
         byte[][] raws = new byte[n][];
         ValidatedTimestamp[] proofs = new ValidatedTimestamp[n];
         ValidatedTimestamp trusted = null;
@@ -707,9 +731,9 @@ final class Core {
             } catch (RuntimeException e) {
                 continue;
             }
-            byte[] target = record.signature();
+            byte[] target = directTarget(record, binding, imprint);
             boolean renewal = false;
-            if (!MessageDigest.isEqual(imprint, direct)) {
+            if (target == null) {
                 if (i == 0 || raws[i - 1] == null || !MessageDigest.isEqual(imprint, sha512(raws[i - 1]))) {
                     continue;
                 }
@@ -828,7 +852,7 @@ final class Core {
         if (!signatureValid(record, binding)) {
             return result("Invalid", "Signature does not match the enclosed key", record, null);
         }
-        TimeEvidence evidence = checkTime(record, validate);
+        TimeEvidence evidence = checkTime(record, binding, validate);
         String name = owner(record.domain(), record.selector());
         Lookup lk = lookups.get(name);
         if (lk == null) {
@@ -847,7 +871,7 @@ final class Core {
                 lk.error = describe(e);
             }
         }
-        String[] outcome = authorize(record, lk, confirm, validate, counters);
+        String[] outcome = authorize(record, binding, lk, confirm, validate, counters);
         return result(outcome[0], outcome[1], record, evidence);
     }
 
@@ -859,11 +883,10 @@ final class Core {
      * record's {@code na} retirement cutoff (draft "Key records"); otherwise why not. Renewal tokens, and tokens that
      * omit accuracy, never qualify. Without TSA roots ({@code validate} null) no token can qualify.
      */
-    static String cutoffProblem(Record record, Validator validate, long notAfter) {
+    static String cutoffProblem(Record record, String binding, Validator validate, long notAfter) {
         if (validate == null) {
             return NO_TIMESTAMP_BEFORE_CUTOFF;
         }
-        byte[] imprint = sha512(record.signature());
         long cutoff = notAfter * 1_000_000L;
         boolean passed = false;
         boolean exceeded = false;
@@ -871,10 +894,11 @@ final class Core {
             Long upper;
             try {
                 byte[] raw = decode64(token);
-                if (!MessageDigest.isEqual(Timestamps.imprint(raw), imprint)) {
+                byte[] target = directTarget(record, binding, Timestamps.imprint(raw));
+                if (target == null) {
                     continue;
                 }
-                validate.validate(raw, record.signature());
+                validate.validate(raw, target);
                 upper = Timestamps.upperBoundMicros(raw);
             } catch (RuntimeException e) {
                 continue;
@@ -893,18 +917,18 @@ final class Core {
     }
 
     /** Why a key record with a retirement cutoff does not authorize the record, or null when it does. */
-    private static String retired(Record record, KeyRecord key, Validator validate) {
+    private static String retired(Record record, String binding, KeyRecord key, Validator validate) {
         if (key.notAfter() == null) {
             return null;
         }
-        String problem = cutoffProblem(record, validate, key.notAfter());
+        String problem = cutoffProblem(record, binding, validate, key.notAfter());
         return problem == null ? null : "Key record retired at "
                 + ISO_SECONDS.format(LocalDateTime.ofEpochSecond(key.notAfter(), 0, ZoneOffset.UTC)) + " (na="
                 + key.notAfter() + "); " + problem;
     }
 
     /** The key-record outcomes of the draft's "Discovery failures and fallback" table. */
-    private static String[] authorize(Record record, Lookup lk, BiFunction<String, String, byte[]> confirm,
+    private static String[] authorize(Record record, String binding, Lookup lk, BiFunction<String, String, byte[]> confirm,
                                       Validator validate, Counters counters) {
         if (lk.error != null) {
             return new String[]{"Unable to verify", "DNS lookup failed: " + lk.error};
@@ -937,7 +961,7 @@ final class Core {
             return new String[]{"Unable to verify", "DNS key fingerprint does not match the enclosed key"};
         }
         if (secure) {
-            String retired = retired(record, key, validate);
+            String retired = retired(record, binding, key, validate);
             if (retired != null) {
                 return new String[]{"Unable to verify", retired};
             }
@@ -949,7 +973,7 @@ final class Core {
         if (!httpsLineMatches(lk.body, key.line())) {
             return new String[]{"Unable to verify", "Publisher HTTPS line differs from the DNS key record"};
         }
-        String retired = retired(record, key, validate);
+        String retired = retired(record, binding, key, validate);
         if (retired != null) {
             return new String[]{"Unable to verify", retired};
         }

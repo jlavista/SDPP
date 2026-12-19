@@ -555,9 +555,8 @@ func (info *tstInfo) upperBound() (upper time.Time, ok bool, err error) {
 // cutoffProblem returns "" when a token over the record's signature passes validate and establishes
 // T_high <= notAfter, a key record's na= retirement cutoff (draft "Key records"); otherwise why not.
 // Renewal tokens, and tokens that omit accuracy, never qualify. A nil validate passes no token.
-func cutoffProblem(r *Record, validate timestampValidator, notAfter int64) string {
+func cutoffProblem(r *Record, validate timestampValidator, notAfter int64, binding string) string {
 	cutoff := time.Unix(notAfter, 0).UTC()
-	imprint := sha512Of(r.Signature)
 	passed, exceeded := false, false
 	for _, token := range r.TimestampTokens {
 		if validate == nil {
@@ -568,10 +567,14 @@ func cutoffProblem(r *Record, validate timestampValidator, notAfter int64) strin
 			continue
 		}
 		_, info, err := tokenInfo(raw)
-		if err != nil || !bytes.Equal(info.hashed, imprint) {
+		if err != nil {
 			continue
 		}
-		if _, err := validate(raw, r.Signature); err != nil {
+		target := directTarget(r, binding, info.hashed)
+		if target == nil {
+			continue
+		}
+		if _, err := validate(raw, target); err != nil {
 			continue
 		}
 		upper, ok, err := info.upperBound()

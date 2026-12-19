@@ -800,7 +800,24 @@ pub fn split_sidecar(sidecar: &[u8]) -> Result<Vec<Vec<u8>>> {
 /// Validates one token against TSA roots: `(token, target)` where the imprint must be SHA-512 of `target`.
 pub(crate) type Validator<'a> = &'a dyn Fn(&[u8], &[u8]) -> Result<ValidatedTimestamp>;
 
-fn check_time(record: &Record, validate: Option<Validator>) -> TimeEvidence {
+fn direct_target(record: &Record, binding: &str, imprint: &[u8]) -> Option<Vec<u8>> {
+    let sig_hash = Sha512::digest(&record.signature);
+    if imprint == sig_hash.as_slice() {
+        return Some(record.signature.clone());
+    }
+    let (_, value) = record.evidence.iter().find(|(name, _)| name == "dns")?;
+    let dns = decode64(value, None).ok()?;
+    if dns.len() > 16_384 {
+        return None;
+    }
+    let mut joint = b"SDPP-DNSSEC1\0".to_vec();
+    joint.extend_from_slice(&Sha512::digest(signing_input(&record.unsigned, binding).ok()?));
+    joint.extend_from_slice(&sig_hash);
+    joint.extend_from_slice(&Sha512::digest(dns));
+    (imprint == Sha512::digest(&joint).as_slice()).then_some(joint)
+}
+
+fn check_time(record: &Record, binding: &str, validate: Option<Validator>) -> TimeEvidence {
     let n = record.timestamp_tokens.len();
     if n == 0 {
         return TimeEvidence::new(TimeStatus::Absent, 0);
@@ -809,7 +826,6 @@ fn check_time(record: &Record, validate: Option<Validator>) -> TimeEvidence {
         return TimeEvidence::new(TimeStatus::NotChecked, n);
     };
     let mut evidence = TimeEvidence::new(TimeStatus::Untrusted, n);
-    let signature_hash = Sha512::digest(&record.signature);
     let mut decoded: Vec<Option<Vec<u8>>> = Vec::with_capacity(n);
     let mut passed: Vec<Option<ValidatedTimestamp>> = Vec::with_capacity(n);
     let mut earliest_direct: Option<(i64, u32)> = None;
@@ -821,8 +837,8 @@ fn check_time(record: &Record, validate: Option<Validator>) -> TimeEvidence {
         let imprint = raw.as_deref().and_then(|r| crate::timestamps::imprint(r).ok());
         if let (Some(raw), Some(imprint)) = (raw.as_deref(), imprint) {
             let previous = if i > 0 { decoded[i - 1].as_deref() } else { None };
-            if imprint == signature_hash.as_slice() {
-                match validate(raw, &record.signature) {
+            if let Some(target) = direct_target(record, binding, &imprint) {
+                match validate(raw, &target) {
                     Ok(p) => {
                         if earliest_direct.is_none_or(|t| p.gen_time < t) {
                             earliest_direct = Some(p.gen_time);
@@ -890,17 +906,15 @@ pub(crate) fn iso(seconds: u64) -> String {
 /// `None` when a direct token over the signature passes and establishes `T_high <= not_after`, the key record's `na`
 /// retirement cutoff; otherwise why not (`timestamps.cutoff_problem`). Renewal tokens, and tokens that omit accuracy,
 /// never qualify.
-fn cutoff_problem(record: &Record, validate: Option<Validator>, not_after: u64) -> Option<&'static str> {
+fn cutoff_problem(record: &Record, binding: &str, validate: Option<Validator>, not_after: u64) -> Option<&'static str> {
     let Some(validate) = validate else { return Some(NO_TIMESTAMP_BEFORE_CUTOFF) };
     let cutoff = i128::from(not_after) * 1_000_000;
-    let signature_hash = Sha512::digest(&record.signature);
     let (mut passed, mut exceeded) = (false, false);
     for token in &record.timestamp_tokens {
         let Ok(raw) = decode64(token, None) else { continue };
-        if !crate::timestamps::imprint(&raw).is_ok_and(|i| i == signature_hash.as_slice()) {
-            continue;
-        }
-        if validate(&raw, &record.signature).is_err() {
+        let Ok(imprint) = crate::timestamps::imprint(&raw) else { continue };
+        let Some(target) = direct_target(record, binding, &imprint) else { continue };
+        if validate(&raw, &target).is_err() {
             continue;
         }
         let Ok(upper) = crate::timestamps::upper_bound(&raw) else { continue };
@@ -920,9 +934,9 @@ fn cutoff_problem(record: &Record, validate: Option<Validator>, not_after: u64) 
 }
 
 /// An error unless the key record has no `na` or a trusted timestamp places the signature at or before it.
-fn retired(record: &Record, not_after: Option<u64>, validate: Option<Validator>) -> Result<()> {
+fn retired(record: &Record, binding: &str, not_after: Option<u64>, validate: Option<Validator>) -> Result<()> {
     let Some(na) = not_after else { return Ok(()) };
-    match cutoff_problem(record, validate, na) {
+    match cutoff_problem(record, binding, validate, na) {
         None => Ok(()),
         Some(problem) => Err(Error::Discovery(format!("Key record retired at {} (na={na}); {problem}", iso(na)))),
     }
@@ -974,6 +988,7 @@ impl Lookups<'_> {
         record: &Record,
         validate: Option<Validator>,
         not_after: &mut Option<u64>,
+        binding: &str,
     ) -> Result<(Status, String)> {
         let name = owner(&record.domain, &record.selector)?;
         let answer = self.answer(&name)?;
@@ -1008,7 +1023,7 @@ impl Lookups<'_> {
             return Err(Error::Discovery("Key record fingerprint (ph) does not match the enclosed key".into()));
         }
         if secure {
-            retired(record, key.not_after, validate)?;
+            retired(record, binding, key.not_after, validate)?;
             return Ok((Status::VerifiedDnssec, "Enclosed key matches the DNSSEC-authenticated key record".into()));
         }
         let body = self
@@ -1017,7 +1032,7 @@ impl Lookups<'_> {
         if !https_line_matches(&body, &key.line) {
             return Err(Error::Discovery("The publisher HTTPS line is not identical to the DNS key record".into()));
         }
-        retired(record, key.not_after, validate)?;
+        retired(record, binding, key.not_after, validate)?;
         Ok((Status::VerifiedDnsHttps, "Enclosed key matches the DNS key record and the identical publisher HTTPS line".into()))
     }
 }
@@ -1097,9 +1112,9 @@ pub(crate) fn verify_records(
                 continue;
             }
         }
-        let evidence = check_time(record, validate);
+        let evidence = check_time(record, binding, validate);
         let mut key_not_after = None;
-        let (status, reason) = match lookups.authorize(record, validate, &mut key_not_after) {
+        let (status, reason) = match lookups.authorize(record, validate, &mut key_not_after, binding) {
             Ok(outcome) => outcome,
             Err(e) => {
                 let status = if matches!(e, Error::Revoked(_)) { Status::Revoked } else { Status::UnableToVerify };

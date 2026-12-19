@@ -509,10 +509,9 @@ internal static class Timestamps
     /// <c>na</c> retirement cutoff (draft "Key records"); otherwise why not. Renewal tokens, and tokens that omit accuracy,
     /// never qualify.
     /// </summary>
-    public static string? CutoffProblem(Record record, IReadOnlyList<X509Certificate2> roots, long notAfter)
+    public static string? CutoffProblem(Record record, string binding, IReadOnlyList<X509Certificate2> roots, long notAfter)
     {
         var cutoff = new BigInteger(notAfter) * 1_000_000;
-        var imprint = SHA512.HashData(record.Signature);
         bool passed = false, exceeded = false;
         foreach (var token in record.TimestampTokens)
         {
@@ -520,8 +519,9 @@ internal static class Timestamps
             try
             {
                 var raw = Core.Decode64(token);
-                if (!B.Eq(Imprint(raw), imprint)) continue;
-                Validate(raw, record.Signature, roots);
+                var target = Core.DirectTarget(record, binding, Imprint(raw));
+                if (target is null) continue;
+                Validate(raw, target, roots);
                 upper = UpperBound(Info(raw).Info);
             }
             catch (Exception ex) when (ex is SdppFormatException or SdppEvidenceException) { continue; }

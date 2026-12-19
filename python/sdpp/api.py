@@ -505,8 +505,8 @@ def verify(data: bytes, *, sidecar: bytes | None = None, filename: str | None = 
     roots = None if tsa_roots is None else _roots(tsa_roots)
     resolve = lookup_txt or (lambda name: doh.lookup(name, resolver))
     confirm = fetch_https_key or doh.fetch_https_key
-    check_time = None if roots is None else (lambda record: timestamps.evaluate(record, roots))
-    check_cutoff = None if roots is None else (lambda record, na: timestamps.cutoff_problem(record, roots, na))
+    check_time = None if roots is None else (lambda record: timestamps.evaluate(record, roots, binding))
+    check_cutoff = None if roots is None else (lambda record, na: timestamps.cutoff_problem(record, roots, na, binding))
     try:
         binding, content, payload = _signed_target(bytes(data), sidecar, filename)
     except FormatError as exc:

@@ -754,9 +754,30 @@ func sha512Of(data []byte) []byte {
 	return sum[:]
 }
 
+func directTarget(r *Record, binding string, imprint []byte) []byte {
+	if bytes.Equal(imprint, sha512Of(r.Signature)) {
+		return r.Signature
+	}
+	for _, field := range r.Evidence {
+		if field.Name != "dns" {
+			continue
+		}
+		dns, err := decode64(field.Value, -1)
+		input, inputErr := signingInput(r.Unsigned, binding)
+		if err != nil || inputErr != nil || len(dns) > 16384 {
+			return nil
+		}
+		joint := cat([]byte("SDPP-DNSSEC1\x00"), sha512Of(input), sha512Of(r.Signature), sha512Of(dns))
+		if bytes.Equal(imprint, sha512Of(joint)) {
+			return joint
+		}
+	}
+	return nil
+}
+
 // checkTime evaluates the tst fields of a record whose signature verified (draft section
 // "Verification of timestamps").
-func checkTime(r *Record, validate timestampValidator) *TimeEvidence {
+func checkTime(r *Record, validate timestampValidator, binding string) *TimeEvidence {
 	n := len(r.TimestampTokens)
 	ev := &TimeEvidence{Status: evidenceAbsent, Tokens: n, Warnings: []string{}}
 	if n == 0 {
@@ -767,7 +788,6 @@ func checkTime(r *Record, validate timestampValidator) *TimeEvidence {
 		return ev
 	}
 	ev.Status = evidenceUntrusted
-	direct := sha512Of(r.Signature)
 	raws := make([][]byte, n)
 	proofs := make([]*TimestampProof, n) // nil unless the token passes
 	var earliestDirect, latestRenewal, latest *TimestampProof
@@ -781,8 +801,8 @@ func checkTime(r *Record, validate timestampValidator) *TimeEvidence {
 		if err != nil {
 			continue
 		}
-		target, renewal := r.Signature, false
-		if !bytes.Equal(imprint, direct) {
+		target, renewal := directTarget(r, binding, imprint), false
+		if target == nil {
 			if i == 0 || raws[i-1] == nil || !bytes.Equal(imprint, sha512Of(raws[i-1])) {
 				continue
 			}
@@ -890,7 +910,7 @@ func (v *verifier) record(line string, digest []byte, binding string, lookups ma
 	if !signatureValid(record, binding) {
 		return done(StatusInvalid, "Signature does not match the enclosed key", nil)
 	}
-	evidence := checkTime(record, v.validate)
+	evidence := checkTime(record, v.validate, binding)
 	name, _ := owner(record.Domain, record.Selector)
 	lk, ok := lookups[name]
 	if !ok {
@@ -912,11 +932,11 @@ const noTimestampBeforeCutoff = "verification requires a trusted RFC 3161 timest
 
 // retired returns "" when a key record's na= retirement cutoff (if any) is met by a trusted
 // timestamp whose upper bound is at or before it, and otherwise why the record is Unable to verify.
-func (v *verifier) retired(record *Record, notAfter *int64) string {
+func (v *verifier) retired(record *Record, notAfter *int64, binding string) string {
 	if notAfter == nil {
 		return ""
 	}
-	problem := cutoffProblem(record, v.validate, *notAfter)
+	problem := cutoffProblem(record, v.validate, *notAfter, binding)
 	if problem == "" {
 		return ""
 	}
@@ -964,7 +984,7 @@ func (v *verifier) authorize(record *Record, lk *lookup, report *Report) (string
 	}
 	notAfter := key.notAfter
 	if secure {
-		if problem := v.retired(record, notAfter); problem != "" {
+		if problem := v.retired(record, notAfter, report.Binding); problem != "" {
 			return StatusUnableToVerify, problem, notAfter
 		}
 		return StatusVerifiedDNSSEC, "Enclosed key matches the DNSSEC-authenticated key record", notAfter
@@ -976,7 +996,7 @@ func (v *verifier) authorize(record *Record, lk *lookup, report *Report) (string
 	if !httpsLineMatches(body, key.line) {
 		return StatusUnableToVerify, "Publisher HTTPS line differs from the DNS key record", notAfter
 	}
-	if problem := v.retired(record, notAfter); problem != "" {
+	if problem := v.retired(record, notAfter, report.Binding); problem != "" {
 		return StatusUnableToVerify, problem, notAfter
 	}
 	return StatusVerifiedDNSHTTPS, "Enclosed key matches the DNS key record and the identical publisher HTTPS line", notAfter

@@ -24,7 +24,7 @@ from pyhanko.sign.validation.status import TimestampSignatureStatus
 from pyhanko_certvalidator import ValidationContext
 from pyhanko_certvalidator.errors import PathError, ValidationError
 
-from .core import MAX_LINE, NO_TIMESTAMP_BEFORE_CUTOFF, EvidenceError, FormatError, Record, TimeEvidence, decode64
+from .core import MAX_LINE, NO_TIMESTAMP_BEFORE_CUTOFF, EvidenceError, FormatError, Record, TimeEvidence, decode64, signing_input
 
 # id-ml-dsa-44/65/87, id-slh-dsa-*, id-hash-ml-dsa-* and id-hash-slh-dsa-* (NIST CSOR sigAlgs arc .17-.46).
 PQ_SIGNATURE_OIDS = frozenset(f"2.16.840.1.101.3.4.3.{n}" for n in range(17, 47))
@@ -190,7 +190,24 @@ def verify_token(raw: bytes, target: bytes, roots: Sequence[x509.Certificate]) -
     return _validate(raw, target, roots)[0]
 
 
-def evaluate(record: Record, roots: Sequence[x509.Certificate] | None) -> TimeEvidence:
+def _direct_targets(record: Record, binding: str) -> dict[bytes, bytes]:
+    signature_hash = hashlib.sha512(record.signature).digest()
+    targets = {signature_hash: record.signature}
+    for name, value in record.evidence:
+        if name != "dns":
+            continue
+        try:
+            dns = decode64(value)
+        except FormatError:
+            continue
+        if len(dns) <= 16_384:
+            joint = (b"SDPP-DNSSEC1\0" + hashlib.sha512(signing_input(record.unsigned, binding)).digest()
+                     + signature_hash + hashlib.sha512(dns).digest())
+            targets[hashlib.sha512(joint).digest()] = joint
+    return targets
+
+
+def evaluate(record: Record, roots: Sequence[x509.Certificate] | None, binding: str = "detached") -> TimeEvidence:
     """The time evidence of a record whose digest and signature already verified (draft "Verification of
     timestamps"). `roots` None means timestamps are not checked."""
     tokens = record.timestamp_tokens
@@ -198,7 +215,7 @@ def evaluate(record: Record, roots: Sequence[x509.Certificate] | None) -> TimeEv
         return TimeEvidence("absent", 0)
     if roots is None:
         return TimeEvidence("not checked", len(tokens))
-    signature_imprint = hashlib.sha512(record.signature).digest()
+    targets = _direct_targets(record, binding)
     decoded: list[bytes | None] = []
     passed: list[tuple[TimestampProof, datetime] | None] = []
     direct: list[tuple[TimestampProof, datetime]] = []
@@ -216,8 +233,8 @@ def evaluate(record: Record, roots: Sequence[x509.Certificate] | None) -> TimeEv
             previous = decoded[index - 2] if index > 1 else None
             try:
                 imprint = token_imprint(raw)
-                if imprint == signature_imprint:
-                    result = _validate(raw, record.signature, roots)
+                if imprint in targets:
+                    result = _validate(raw, targets[imprint], roots)
                     direct.append(result)
                 elif previous is not None and imprint == hashlib.sha512(previous).digest():
                     covered = passed[index - 2]
@@ -273,19 +290,20 @@ def _upper_bound(info: tsp.TSTInfo) -> datetime | None:
         raise EvidenceError(f"Unusable genTime or accuracy: {exc}") from exc
 
 
-def cutoff_problem(record: Record, roots: Sequence[x509.Certificate], not_after: int) -> str | None:
+def cutoff_problem(record: Record, roots: Sequence[x509.Certificate], not_after: int, binding: str = "detached") -> str | None:
     """None when a token over the signature passes and establishes T_high <= `not_after`, a key record's `na`
     retirement cutoff (draft "Key records"); otherwise why not. Renewal tokens, and tokens that omit accuracy, never
     qualify."""
     cutoff = datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=not_after)
-    imprint = hashlib.sha512(record.signature).digest()
+    targets = _direct_targets(record, binding)
     passed = exceeded = False
     for token in record.timestamp_tokens:
         try:
             raw = decode64(token)
-            if token_imprint(raw) != imprint:
+            imprint = token_imprint(raw)
+            if imprint not in targets:
                 continue
-            _validate(raw, record.signature, roots)
+            _validate(raw, targets[imprint], roots)
             upper = _upper_bound(_parse(raw)[1])
         except (FormatError, EvidenceError):
             continue

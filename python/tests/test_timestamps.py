@@ -219,6 +219,22 @@ def cutoff_result(sidecar, txt, roots=ROOT, https=None):
     return result.status, result.reason
 
 
+def test_joint_timestamp_binds_the_signing_input_and_dns_at_retirement():
+    record = sdpp.parse_record(SIDECAR[:-1])
+    digest = lambda data: hashlib.sha512(data).digest()
+    dns = b"test archive"
+    target = (b"SDPP-DNSSEC1\0" + digest(core.signing_input(record.unsigned))
+              + digest(SIGNATURE) + digest(dns))
+    proof = token(target, reply=accurate(seconds=1))
+    line = SIDECAR[:-1] + f"; dns={core.b64(dns)}; tst={core.b64(proof)}\n".encode()
+    txt = sdpp.dns_txt_record(sdpp.public_key(KEY87), GEN + 1)
+    assert evidence(line).trusted_time == GEN
+    assert cutoff_result(line, txt)[0] == "Verified (DNSSEC)"
+    changed = line.replace(core.b64(dns).encode(), core.b64(b"different").encode())
+    assert cutoff_result(changed, txt)[0] == "Unable to verify"
+    assert cutoff_result(line.replace(core.b64(proof).encode(), core.b64(flip(proof, -1)).encode()), txt)[0] == "Unable to verify"
+
+
 def test_key_record_na_requires_a_trusted_timestamp_by_the_cutoff():
     public = sdpp.public_key(KEY87)
     line = sdpp.dns_txt_record(public)
