@@ -1079,7 +1079,9 @@ type verifyRecord struct {
 }
 
 type verifyResponse struct {
-	Name string `json:"name"`
+	Name           string `json:"name"`
+	ExpectedDomain string `json:"expectedDomain,omitempty"`
+	DomainMismatch bool   `json:"domainMismatch,omitempty"`
 	// Binding is the detected format ("detached" for a sidecar or an unsupported format), also for
 	// an unsigned file; Signature says where the signatures are: "embedded", "detached", "unreadable"
 	// (a malformed embedded block) or "none".
@@ -1149,10 +1151,11 @@ func newVerifyRecord(rec sdpp.Result) verifyRecord {
 
 func (s *server) handleVerify(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		File     string `json:"file"`
-		Sidecar  string `json:"sidecar"`
-		Resolver string `json:"resolver"`
-		TSARoots string `json:"tsaRoots"`
+		ExpectedDomain string `json:"expectedDomain"`
+		File           string `json:"file"`
+		Sidecar        string `json:"sidecar"`
+		Resolver       string `json:"resolver"`
+		TSARoots       string `json:"tsaRoots"`
 		// History asks for the signing domains' key histories (off by default): it contacts the
 		// publishers' websites and never changes the results.
 		History bool `json:"history"`
@@ -1163,6 +1166,12 @@ func (s *server) handleVerify(w http.ResponseWriter, r *http.Request) {
 	if err := decodeJSON(r, &req); err != nil {
 		fail(w, "", err)
 		return
+	}
+	if req.ExpectedDomain != "" {
+		if _, err := sdpp.DNSName(req.ExpectedDomain, "a"); err != nil {
+			fail(w, "expectedDomain", errors.New("Enter a lowercase DNS domain, for example example.org"))
+			return
+		}
 	}
 	if req.File == "" {
 		fail(w, "file", errors.New("Choose a file to verify"))
@@ -1225,8 +1234,13 @@ func (s *server) handleVerify(w http.ResponseWriter, r *http.Request) {
 	case fileLevelFailure(report) && report.Binding != "detached":
 		out.Signature = "unreadable"
 	}
+	out.ExpectedDomain = req.ExpectedDomain
 	for i, rec := range report.Records {
 		vr := newVerifyRecord(rec)
+		if req.ExpectedDomain != "" && vr.Kind == "verified" && rec.Domain != req.ExpectedDomain {
+			out.Verified = false
+			out.DomainMismatch = true
+		}
 		if insp != nil && i < len(insp.Records) && rec.Status != sdpp.StatusUnsigned {
 			vr.OfflineValid, vr.OfflineReason, vr.Record = insp.Records[i].Valid, insp.Records[i].Reason, insp.Records[i].Record
 		}

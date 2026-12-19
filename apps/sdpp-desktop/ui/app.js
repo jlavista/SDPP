@@ -149,7 +149,7 @@ function markInvalid(form, field) {
     sign: { file: 'sign-file-btn', key: 'sign-key-btn', passphrase: 'sign-pass', domain: 'sign-domain', selector: 'sign-selector', folder: 'sign-folder', source: 'sign-source', tsa: 'sign-tsa', history: 'sign-history-btn' },
     keygen: { domain: 'kg-domain', selector: 'kg-selector', passphrase: 'kg-pass', alg: 'kg-alg-87' },
     check: { domain: 'ck-domain', selector: 'ck-selector' },
-    verify: { file: 'verify-file-btn', sidecar: 'verify-sidecar-btn' },
+    verify: { file: 'verify-file-btn', sidecar: 'verify-sidecar-btn', expectedDomain: 'verify-expected' },
   }[form.dataset.name] || {};
   const el = field && map[field] ? $(map[field]) : null;
   if (el) {
@@ -357,6 +357,8 @@ function wireVerify() {
     },
   });
 
+  const expected = $('verify-expected');
+  expected.addEventListener('input', () => result.replaceChildren());
   $('verify-sidecar-btn').addEventListener('click', async () => {
     if (INFO.native) {
       try {
@@ -389,8 +391,10 @@ function wireVerify() {
     }
     btn.disabled = true;
     result.replaceChildren(busyCard('Checking the signature and asking the domain…'));
+    expected.disabled = true;
     try {
       const r = await api('/api/verify', {
+        expectedDomain: expected.value.trim(),
         file: picker.state.info.id,
         sidecar: sidecar?.id || '',
         resolver: $('verify-resolver').value,
@@ -403,6 +407,7 @@ function wireVerify() {
       result.replaceChildren(errorCard('Could not verify', err));
       markInvalid(form, err.field);
     } finally {
+      expected.disabled = false;
       btn.disabled = false;
     }
   });
@@ -488,7 +493,7 @@ function renderVerify(r) {
         }
     }
     const rows = rec.status === 'Unsigned' ? [fact('File', r.name)] : [
-      rec.domain && fact('Signed by', rec.domain, h('small', { text: `key "${rec.selector}"` })),
+      rec.domain && fact(rec.kind === 'verified' ? 'Signed by' : 'Claimed domain', rec.domain, h('small', { text: `key "${rec.selector}"` })),
       rec.timeText && fact('Signed on', rec.timeText, h('small', { text: 'as stated by the signer' })),
       rec.domain && timestampFact(rec),
       fact('Signature', whereText(r)),
@@ -505,6 +510,8 @@ function renderVerify(r) {
     return card(rec.kind, title, h('p', { class: 'verdict-headline' }, headline),
       h('p', { class: 'verdict-reason', text: reason }), extra, facts(...rows), historyFacts(rec.history), details);
   });
+  if (r.domainMismatch) cards.unshift(card('invalid', 'Signing domain mismatch',
+    h('p', { class: 'verdict-headline', text: `Not all signatures are from ${r.expectedDomain}. Do not accept this file as a match.` })));
   if (r.historyNote) cards.push(h('p', { class: 'note', text: r.historyNote }));
   return cards;
 }

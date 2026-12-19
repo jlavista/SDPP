@@ -71,6 +71,8 @@
                 <option value="quad9">Quad9</option>
               </select>
             </div>
+            <label for="verify-expected">Expected signing domain (optional, exact match)</label>
+            <input id="verify-expected" type="text" placeholder="example.org" autocapitalize="none" spellcheck="false">
             <label class="check-row"><input type="checkbox" id="verify-tsa" checked><span>Check trusted timestamps against the built-in public timestamp authorities</span></label>
             <label class="check-row"><input type="checkbox" id="verify-history" aria-describedby="verify-history-hint"><span>Also check the publisher's key history</span></label>
             <p class="hint indent" id="verify-history-hint">This contacts the publisher's website to fetch its key history (<code>entries.txt</code>) and the Sigsum proofs beside it, which show since when the history has been on public record. The key history is informational: it never changes the result.</p>

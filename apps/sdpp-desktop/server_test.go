@@ -234,6 +234,17 @@ func TestSignVerifyRoundTrip(t *testing.T) {
 				t.Fatalf("unexpected record: %+v", r)
 			}
 
+			req["expectedDomain"] = "other.example.org"
+			var mismatch verifyResult
+			if s.postJSON(t, "/api/verify", req, &mismatch) != 200 || mismatch.Verified || !mismatch.DomainMismatch {
+				t.Fatalf("expected exact domain mismatch: %+v", mismatch)
+			}
+			req["expectedDomain"] = "example.org"
+			var matched verifyResult
+			if s.postJSON(t, "/api/verify", req, &matched) != 200 || !matched.Verified || matched.DomainMismatch {
+				t.Fatalf("expected domain match: %+v", matched)
+			}
+
 			// A tampered file must come back Invalid.
 			bad := s.download(t, res.Files[0].ID)
 			if tc.mode == "embedded" {
