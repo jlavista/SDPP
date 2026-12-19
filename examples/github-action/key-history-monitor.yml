@@ -76,6 +76,10 @@ jobs:
           esac
       - name: Check the history, the key records in DNS and the pinned copy
         run: |
+          if [ -f approved/entries.txt ] && ! cmp -s approved/entries.txt current/entries.txt; then
+            echo "::error::Published history differs from the independently approved copy. Check for an unexpected addition or conflicting history."
+            exit 1
+          fi
           args=(current/entries.txt --domain "$SDPP_DOMAIN" --dns)
           for selector in $SDPP_SELECTORS; do
             args+=(--selector "$selector")
@@ -138,7 +142,7 @@ jobs:
           failed=0
           for ((n = 0; n < count; n++)); do
             if ! get "$n.proof"; then
-              echo "::error::No Sigsum proof for entry #$n at $base/$n.proof (an entry added minutes ago may not be logged yet)."
+              echo "::error::Could not retrieve $base/$n.proof. Public logging of entry #$n is unknown."
               failed=1
             elif ! "$RUNNER_TEMP/sigsum/sigsum-verify" --raw-hash -k current/submitter.pub "${policy[@]}" \
                 "current/$n.proof" < "$messages/$n"; then
