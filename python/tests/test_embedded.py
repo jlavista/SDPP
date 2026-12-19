@@ -45,6 +45,11 @@ def test_html_requires_clean_end_state_even_with_trailing_slash(tag):
         check_html(f"<html><{tag}/></{tag}></html>".encode())
 
 
+@pytest.mark.parametrize("data", ["hello".encode("utf-16"), b"\xff\xf1\x50\x80", b"\xff\xe0", b"\xff\xfb\xfc\x00"])
+def test_non_audio_does_not_get_an_mp3_tag(data):
+    assert sdpp.detect_format(data, "notes.txt") is None
+
+
 def test_every_binding_round_trips_and_strips_to_the_original():
     assert sdpp.SUPPORTED_FORMATS == ("png", "jpeg", "webp", "gif", "pdf", "mov", "mp4", "webm", "mp3", "docx", "xlsx",
                                       "pptx", "html", "js", "css", "json")

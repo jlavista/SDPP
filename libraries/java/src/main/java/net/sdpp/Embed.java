@@ -954,9 +954,15 @@ final class Embed {
         return raw[0] << 21 | raw[1] << 14 | raw[2] << 7 | raw[3];
     }
 
+    private static boolean layer3(byte[] d, int pos) {
+        return d.length - pos >= 4 && Bytes.u8(d, pos) == 0xFF && (d[pos + 1] & 0xE6) == 0xE2
+                && (d[pos + 1] & 0x18) != 8 && (d[pos + 2] & 0xF0) != 0 && (d[pos + 2] & 0xF0) != 0xF0
+                && (d[pos + 2] & 12) != 12;
+    }
+
     private static boolean mp3Detect(byte[] data) {
         return (data.length >= 6 && Bytes.sliceEquals(data, 0, 3, b("ID3")) && data[3] >= 2 && data[3] <= 4 && data[4] == 0)
-                || (data.length > 1 && Bytes.u8(data, 0) == 0xFF && (Bytes.u8(data, 1) & 0xE0) == 0xE0);
+                || layer3(data, 0);
     }
 
     private record Tag(int start, int end, byte[] payload) {
@@ -994,6 +1000,9 @@ final class Embed {
             }
             tags.add(new Tag(pos, (int) end, payload));
             pos = (int) end;
+        }
+        if (!layer3(data, pos)) {
+            throw unsupported("Expected MPEG Layer III audio after ID3 tags");
         }
         return tags;
     }

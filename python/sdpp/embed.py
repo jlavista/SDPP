@@ -693,10 +693,16 @@ def _unsynchsafe(raw: bytes) -> int:
     return raw[0] << 21 | raw[1] << 14 | raw[2] << 7 | raw[3]
 
 
+def _layer3(data: bytes, pos: int) -> bool:
+    # Require MPEG sync, a defined version, Layer III, bitrate and sample rate.
+    return (len(data) - pos >= 4 and data[pos] == 0xFF and data[pos + 1] & 0xE6 == 0xE2
+            and data[pos + 1] & 0x18 != 8 and 0 < data[pos + 2] >> 4 < 15 and data[pos + 2] & 12 != 12)
+
+
 def _mp3_detect(data: bytes) -> bool:
     return (
         (len(data) >= 6 and data[:3] == b"ID3" and data[3] in (2, 3, 4) and data[4] == 0)
-        or (len(data) > 1 and data[0] == 0xFF and data[1] & 0xE0 == 0xE0)
+        or _layer3(data, 0)
     )
 
 
@@ -723,6 +729,8 @@ def _mp3_tags(data: bytes) -> list[tuple[int, int, bytes | None]]:
             payload = frame[10 + len(MP3_OWNER):]
         tags.append((pos, end, payload))
         pos = end
+    if not _layer3(data, pos):
+        raise UnsupportedContainer("Expected MPEG Layer III audio after ID3 tags")
     return tags
 
 

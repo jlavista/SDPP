@@ -653,9 +653,12 @@ function unsynchsafe(d: Uint8Array, at: number) {
   if ((d[at] | d[at + 1] | d[at + 2] | d[at + 3]) & 0x80) throw new EmbedError('Malformed ID3 size');
   return d[at] << 21 | d[at + 1] << 14 | d[at + 2] << 7 | d[at + 3];
 }
+const layer3 = (d: Uint8Array, pos: number) =>
+  d.length - pos >= 4 && d[pos] === 0xFF && (d[pos + 1] & 0xE6) === 0xE2 && (d[pos + 1] & 0x18) !== 8
+  && (d[pos + 2] >> 4) > 0 && (d[pos + 2] >> 4) < 15 && (d[pos + 2] & 12) !== 12;
 const mp3Detect = (d: Uint8Array) =>
   (d.length >= 6 && startsWith(d, ascii('ID3')) && (d[3] === 2 || d[3] === 3 || d[3] === 4) && d[4] === 0)
-  || (d.length > 1 && d[0] === 0xFF && (d[1] & 0xE0) === 0xE0);
+  || layer3(d, 0);
 
 function mp3Tags(data: Uint8Array) {
   if (!mp3Detect(data)) throw new UnsupportedContainer('Not an MP3 file');
@@ -676,6 +679,7 @@ function mp3Tags(data: Uint8Array) {
     tags.push({ start: pos, end, payload });
     pos = end;
   }
+  if (!layer3(data, pos)) throw new UnsupportedContainer('Expected MPEG Layer III audio after ID3 tags');
   return tags;
 }
 function mp3Split(data: Uint8Array): [Uint8Array, Uint8Array?] {

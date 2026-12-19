@@ -702,9 +702,13 @@ internal static class Embed
         return raw[0] << 21 | raw[1] << 14 | raw[2] << 7 | raw[3];
     }
 
+    private static bool Layer3(byte[] d, int pos) =>
+        d.Length - pos >= 4 && d[pos] == 0xFF && (d[pos + 1] & 0xE6) == 0xE2 && (d[pos + 1] & 0x18) != 8
+        && (d[pos + 2] >> 4) is > 0 and < 15 && (d[pos + 2] & 12) != 12;
+
     private static bool Mp3Detect(byte[] d) =>
         (d.Length >= 6 && B.At(d, 0, "ID3") && d[3] is 2 or 3 or 4 && d[4] == 0)
-        || (d.Length > 1 && d[0] == 0xFF && (d[1] & 0xE0) == 0xE0);
+        || Layer3(d, 0);
 
     private static List<(int start, int end, byte[]? payload)> Mp3Tags(byte[] d)
     {
@@ -730,6 +734,7 @@ internal static class Embed
             tags.Add((pos, end, payload));
             pos = end;
         }
+        if (!Layer3(d, pos)) throw UC("Expected MPEG Layer III audio after ID3 tags");
         return tags;
     }
 

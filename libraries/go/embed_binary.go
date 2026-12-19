@@ -1081,9 +1081,14 @@ func unsynchsafe(raw []byte) (int, error) {
 	return int(raw[0])<<21 | int(raw[1])<<14 | int(raw[2])<<7 | int(raw[3]), nil
 }
 
+func layer3(d []byte) bool {
+	return len(d) >= 4 && d[0] == 0xFF && d[1]&0xE6 == 0xE2 && d[1]&0x18 != 8 &&
+		d[2]>>4 > 0 && d[2]>>4 < 15 && d[2]&12 != 12
+}
+
 func mp3Detect(data []byte) bool {
 	return (len(data) >= 6 && string(data[:3]) == "ID3" && data[3] >= 2 && data[3] <= 4 && data[4] == 0) ||
-		(len(data) > 1 && data[0] == 0xFF && data[1]&0xE0 == 0xE0)
+		layer3(data)
 }
 
 type mp3T struct {
@@ -1131,6 +1136,9 @@ func mp3Tags(data []byte) ([]mp3T, error) {
 		}
 		tags = append(tags, t)
 		pos = end
+	}
+	if !layer3(data[pos:]) {
+		return nil, containerErr("Expected MPEG Layer III audio after ID3 tags")
 	}
 	return tags, nil
 }

@@ -912,9 +912,14 @@ fn unsynchsafe(raw: &[u8]) -> Result<usize> {
     Ok((raw[0] as usize) << 21 | (raw[1] as usize) << 14 | (raw[2] as usize) << 7 | raw[3] as usize)
 }
 
+fn layer3(d: &[u8]) -> bool {
+    d.len() >= 4 && d[0] == 0xFF && d[1] & 0xE6 == 0xE2 && d[1] & 0x18 != 8
+        && (1..15).contains(&(d[2] >> 4)) && d[2] & 12 != 12
+}
+
 fn mp3_detect(data: &[u8]) -> bool {
     (data.len() >= 6 && &data[..3] == b"ID3" && matches!(data[3], 2..=4) && data[4] == 0)
-        || (data.len() > 1 && data[0] == 0xFF && data[1] & 0xE0 == 0xE0)
+        || layer3(data)
 }
 
 fn mp3_tags(data: &[u8]) -> Result<Vec<(usize, usize, Option<Vec<u8>>)>> {
@@ -945,6 +950,9 @@ fn mp3_tags(data: &[u8]) -> Result<Vec<(usize, usize, Option<Vec<u8>>)>> {
         }
         tags.push((pos, end, payload));
         pos = end;
+    }
+    if !layer3(&data[pos..]) {
+        return uc("Expected MPEG Layer III audio after ID3 tags");
     }
     Ok(tags)
 }
