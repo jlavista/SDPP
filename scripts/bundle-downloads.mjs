@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { buildIntegrations } from './build-integrations.mjs';
 
@@ -34,7 +35,13 @@ if (existsSync('libraries/node')) {
 }
 copyFileSync('libraries/API.md', `${out}/sdpp-library-api.md`);
 if (existsSync('libraries/packages')) {
-  for (const name of readdirSync('libraries/packages')) copyFileSync(`libraries/packages/${name}`, `${out}/${name}`);
+  const appVersion = JSON.parse(readFileSync('package.json', 'utf8')).version;
+  for (const name of readdirSync('libraries/packages')) {
+    const version = /^sdpp-(cli|desktop)-/.test(name) ? appVersion : LIBRARY_VERSION;
+    if (name.includes(`-${version}.`) || name.includes(`-${version}-`) || name === `Sdpp.${version}.nupkg`) {
+      copyFileSync(`libraries/packages/${name}`, `${out}/${name}`);
+    }
+  }
 }
 for (const name of ['sdpp-test-vectors-00.json', 'sdpp-negative-vectors-00.json', 'sdpp-dns-assurance-cases-00.json',
   'sdpp-timestamp-example-00.json', 'sdpp-embedded-vectors-00.json', 'sdpp-keyhistory-vectors-00.json',
@@ -70,3 +77,9 @@ if (existsSync('releases')) {
 
 // Platform integrations (WordPress plugin, Cloudflare Worker, Drupal module, OJS plugin).
 await buildIntegrations(out);
+
+const sums = readdirSync(out).sort().map(name => {
+  const digest = createHash('sha256').update(readFileSync(`${out}/${name}`)).digest('hex');
+  return `${digest}  ${name}`;
+});
+writeFileSync(`${out}/SHA256SUMS.txt`, sums.join('\n') + '\n');

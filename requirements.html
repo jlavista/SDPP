@@ -139,7 +139,7 @@
 
           <div class="req-item">
             <h3 id="r17" tabindex="-1">17. Credential revocation and recovery</h3>
-            <p>An entity must be able to revoke lost, stolen, or compromised signing credentials and replace them without unnecessarily invalidating legitimate historical signatures.</p>
+            <p>Revoke a compromised key immediately. Revocation overrides timestamps, including for older signatures. For a planned rotation of an uncompromised key, publish a retirement cutoff instead. A trusted timestamp with a known upper bound at or before the cutoff can preserve verification.</p>
             <p>The protocol should distinguish between signatures demonstrably created before a compromise and those potentially created afterward. Where insufficient evidence exists to make that determination, the uncertainty should be communicated to the recipient.</p>
           </div>
 

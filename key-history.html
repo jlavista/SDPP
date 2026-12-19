@@ -50,7 +50,7 @@
           <p>A key history is a text file, <code>entries.txt</code>, that a domain serves at <code>https://&lt;domain&gt;/.well-known/sdpp/history/entries.txt</code>. It has one line, an entry, for each key added, retired or revoked. Entries are only ever added at the end, never edited or removed.</p>
           <ul>
             <li><strong>Signed by the new key.</strong> An entry that adds a key is signed with ML-DSA by that key, which proves that the publisher holds it.</li>
-            <li><strong>Endorsed by an existing key.</strong> Each change is also signed by a key already in the history, ideally an offline root key that never signs files.</li>
+            <li><strong>Endorsed by an existing key.</strong> An existing key, ideally an offline root, normally endorses each change. Recovery, retirement and revocation entries can lack this endorsement. They carry an unendorsed warning, not proof of authorization.</li>
             <li><strong>Chained.</strong> Each entry contains the SHA-512 hash of the entry before it, so no entry can be changed, removed or reordered without breaking the chain.</li>
             <li><strong>Logged.</strong> The SHA-256 hash of each entry is recorded in the Sigsum transparency log, so the publisher cannot quietly rewrite the history, or show different versions of it to different people.</li>
           </ul>

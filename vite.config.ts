@@ -54,6 +54,9 @@ const FOOTER_GROUPS: ReadonlyArray<{ heading: string; links: ReadonlyArray<{ hre
       { href: './specifications.html', label: 'Specifications' },
       { href: './verify-file.html#guide', label: 'Result guide' },
       { href: './notices/dependencies.md', label: 'Library notices' },
+      { href: './privacy.html', label: 'Privacy' },
+      { href: './changelog.html', label: 'Changelog' },
+      { href: 'https://github.com/jlavista/SDPP/issues', label: 'Report an issue' },
     ],
   },
 ];
@@ -75,7 +78,8 @@ ${nav}
       </nav>
       <a class="launch" href="./verify-file.html"${isVerify ? ' aria-current="page"' : ''}>Verify a file</a>
     </div>
-  </header>`;
+  </header>
+  <p class="wrap draft-status">Individual Internet-Draft, not an IETF standard. Reference software has not had an independent security audit. All 16 embedded formats are experimental.</p>`;
 }
 
 function renderFooter(note?: string): string {
@@ -101,6 +105,7 @@ function siteChrome(): Plugin {
       handler(html, ctx) {
         const page = ctx.path.replace(/^\//, '');
         return html
+          .replaceAll('<div class="table-scroll">', '<div class="table-scroll" tabindex="0" role="region" aria-label="Scrollable table">')
           .replace(/<!--\s*site-header\s*-->/g, () => renderHeader(page))
           .replace(/<!--\s*site-footer(?:\s*:\s*([\s\S]*?))?\s*-->/g, (_, note?: string) => renderFooter(note));
       },
@@ -178,6 +183,12 @@ function outputGuard(): Plugin {
       // GitHub Pages serves 404.html at any path, so its links must be root-relative.
       const notFound = join('dist', '404.html');
       writeFileSync(notFound, readFileSync(notFound, 'utf8').replace(/(href|src)="\.\//g, '$1="/'));
+      const pages = readdirSync('dist').filter(name => name.endsWith('.html') && name !== '404.html').sort();
+      const urls = pages.map(name => `  <url><loc>${SITE}/${name === 'index.html' ? '' : name}</loc></url>`);
+      writeFileSync(join('dist', 'sitemap.xml'), [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">', ...urls, '</urlset>', '',
+      ].join('\n'));
     },
   };
 }
@@ -307,7 +318,7 @@ export default defineConfig({
   }, socialMeta(), bundledDataNotices(), outputGuard()],
   build: {
     target: 'es2022',
-    rolldownOptions: { input: ['index.html', 'setup.html', 'integrations.html', 'verify-file.html', 'check-domain.html', 'sign.html', 'sign-file.html', 'cli.html', 'desktop.html', 'downloads.html', 'rotate.html', 'key-history.html', 'verify.html', 'demo.html', 'basics.html', 'requirements.html', 'principles.html', 'history.html', 'faq.html', 'publishers.html', 'users.html', 'developers.html', 'specifications.html', '404.html'] },
+    rolldownOptions: { input: ['index.html', 'setup.html', 'integrations.html', 'verify-file.html', 'check-domain.html', 'sign.html', 'sign-file.html', 'cli.html', 'desktop.html', 'downloads.html', 'rotate.html', 'key-history.html', 'verify.html', 'demo.html', 'basics.html', 'requirements.html', 'principles.html', 'history.html', 'faq.html', 'publishers.html', 'users.html', 'developers.html', 'specifications.html', 'privacy.html', 'changelog.html', '404.html'] },
     license: { fileName: 'notices/dependencies.md' },
   },
 });

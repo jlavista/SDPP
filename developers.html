@@ -71,7 +71,7 @@ open("report-signed.pdf", "wb").write(result.file)      # result.mode == "embedd
 if result.sidecar:                                       # other formats: keep the original + .sdpp
     open("report.pdf.sdpp", "wb").write(result.sidecar)
 
-report = sdpp.verify(result.file, filename="report.pdf", tsa_roots="public")
+report = sdpp.verify(result.file, sidecar=result.sidecar, filename="report.pdf", tsa_roots="public")
 for r in report.records:
     print(r.status, r.domain, r.reason)                  # Verified (DNSSEC) example.org ...
 print(sdpp.is_verified(report))</code></pre></details>
@@ -79,25 +79,34 @@ print(sdpp.is_verified(report))</code></pre></details>
 <pre><code>import { readFile, writeFile } from 'node:fs/promises';
 import * as sdpp from 'sdpp';
 
-const key = sdpp.loadPrivateKey(await readFile('key1.pem'), 'passphrase');
+const key = await sdpp.loadPrivateKey(await readFile('key1.pem'), 'passphrase');
 const result = await sdpp.signFile(await readFile('report.pdf'), 'example.org', 'key1', key, { filename: 'report.pdf' });
 await writeFile('report-signed.pdf', result.file);
 if (result.sidecar) await writeFile('report.pdf.sdpp', result.sidecar);
 
-const report = await sdpp.verify(result.file, { filename: 'report.pdf', tsaRoots: 'public' });
+const report = await sdpp.verify(result.file, { sidecar: result.sidecar, filename: 'report.pdf', tsaRoots: 'public' });
 for (const r of report.records) console.log(r.status, r.domain, r.reason);
 console.log(sdpp.isVerified(report));</code></pre></details>
           <details class="lib-example"><summary>Go</summary>
 <pre><code>import sdpp "github.com/jlavista/SDPP/libraries/go"
 
-pem, _ := os.ReadFile("key1.pem")
+pem, err := os.ReadFile("key1.pem")
+if err != nil { return err }
 key, err := sdpp.LoadPrivateKey(pem, []byte("passphrase"))
-data, _ := os.ReadFile("report.pdf")
+if err != nil { return err }
+data, err := os.ReadFile("report.pdf")
+if err != nil { return err }
 res, err := sdpp.SignFile(data, "example.org", "key1", key, &amp;sdpp.SignOptions{Filename: "report.pdf"})
-os.WriteFile("report-signed.pdf", res.File, 0o644)
-if res.Sidecar != nil { os.WriteFile("report.pdf.sdpp", res.Sidecar, 0o644) }
+if err != nil { return err }
+if res.Sidecar != nil {
+    err = os.WriteFile("report.pdf.sdpp", res.Sidecar, 0o644)
+} else {
+    err = os.WriteFile("report-signed.pdf", res.File, 0o644)
+}
+if err != nil { return err }
 
-report, err := sdpp.Verify(res.File, &amp;sdpp.VerifyOptions{Filename: "report.pdf", TSARoots: []byte(sdpp.PublicRoots)})
+report, err := sdpp.Verify(res.File, &amp;sdpp.VerifyOptions{Sidecar: res.Sidecar, Filename: "report.pdf", TSARoots: []byte(sdpp.PublicRoots)})
+if err != nil { return err }
 for _, r := range report.Records { fmt.Println(r.Status, r.Domain, r.Reason) }
 fmt.Println(sdpp.IsVerified(report))</code></pre></details>
           <details class="lib-example"><summary>Rust</summary>
@@ -110,8 +119,8 @@ let res = sdpp::sign_file(&amp;data, "example.org", "key1", &amp;key,
 std::fs::write("report-signed.pdf", &amp;res.file)?;
 if let Some(s) = &amp;res.sidecar { std::fs::write("report.pdf.sdpp", s)?; }
 
-let report = sdpp::verify(&amp;res.file, &amp;VerifyOptions::default())?;
-for r in &amp;report.records { println!("{} {} {}", r.status, r.domain, r.reason); }
+let report = sdpp::verify(&amp;res.file, &amp;VerifyOptions { sidecar: res.sidecar.clone(), ..Default::default() })?;
+for r in &amp;report.records { println!("{} {} {}", r.status, r.domain.as_deref().unwrap_or("-"), r.reason); }
 println!("{}", sdpp::is_verified(&amp;report));</code></pre></details>
           <details class="lib-example"><summary>C#</summary>
 <pre><code>using Sdpp;
@@ -122,7 +131,7 @@ SignResult res = SignFile(File.ReadAllBytes("report.pdf"), "example.org", "key1"
 File.WriteAllBytes("report-signed.pdf", res.File);
 if (res.Sidecar is not null) File.WriteAllBytes("report.pdf.sdpp", res.Sidecar);
 
-Report report = Verify(res.File, filename: "report.pdf");
+Report report = Verify(res.File, sidecar: res.Sidecar, filename: "report.pdf");
 foreach (Result r in report.Records) Console.WriteLine($"{r.Status} {r.Domain} {r.Reason}");
 Console.WriteLine(IsVerified(report));</code></pre></details>
           <details class="lib-example"><summary>Java</summary>
@@ -383,7 +392,7 @@ func SignBytes(content []byte, key *mldsa.PrivateKey, domain, selector string, t
             <li><strong>Binding name.</strong> Records are signed with <code>F</code> set to <code>png</code>, <code>jpeg</code>, <code>webp</code>, <code>gif</code>, <code>pdf</code>, <code>mov</code>, <code>mp4</code>, <code>webm</code>, <code>mp3</code>, <code>docx</code>, <code>xlsx</code>, <code>pptx</code>, <code>html</code>, <code>js</code>, <code>css</code> or <code>json</code> instead of <code>detached</code>, so a record cannot be moved between a sidecar and a file, or between formats.</li>
             <li><strong>Canonical placement.</strong> A verifier locates the block structurally, never by searching for a byte pattern. It then re-inserts the payload into <code>C</code> at the one allowed position and requires the result to equal the received file byte for byte. A duplicate, misplaced, padded or malformed block is <strong>Invalid</strong>.</li>
             <li><strong>Co-signing.</strong> Another domain appends its record to the same block. <code>C</code> doesn't change, so earlier signatures remain valid.</li>
-            <li><strong>Size.</strong> Post-quantum records are large: an ML-DSA-87 record is about 9.8&nbsp;KB (a 3,456-character public key and a 6,172-character signature; ML-DSA-65 about 7.2&nbsp;KB), and each RFC 3161 token adds a few more. A record line, including at most four timestamps, may be up to 131,072 octets (128&nbsp;KiB) and its signed part up to 65,536 octets. A file carries at most 16 records and 1,048,576 octets (1&nbsp;MiB) of SDPP data. Signing never modifies the input when the result would break a limit or not fit the container.</li>
+            <li><strong>Size.</strong> Post-quantum records are large: an ML-DSA-87 record is about 9.8&nbsp;KB (a 3,456-character public key and a 6,172-character signature; ML-DSA-65 about 7.2&nbsp;KB), and each RFC 3161 token adds a variable amount depending on the TSA and certificate chain. A record line, including at most four timestamps, may be up to 131,072 octets (128&nbsp;KiB) and its signed part up to 65,536 octets. A file carries at most 16 records and 1,048,576 octets (1&nbsp;MiB) of SDPP data. Signing never modifies the input when the result would break a limit or not fit the container.</li>
           </ol>
           <dl>
             <dt>PNG</dt><dd>A private ancillary chunk named <code>sdPP</code>, immediately before <code>IEND</code>, with a valid CRC. The file must start with <code>IHDR</code>, have valid CRCs throughout and nothing after <code>IEND</code>. Viewers skip unknown ancillary chunks, and because the name marks it as unsafe to copy, editors drop it instead of carrying a stale signature.</dd>

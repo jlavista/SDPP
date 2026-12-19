@@ -269,14 +269,14 @@
         <details class="ref-drawer" id="guide" tabindex="-1">
           <summary>What each result means</summary>
           <div class="ref-drawer-body">
-            <p class="description">A verified result proves which domain signed these exact bytes. It makes no claim about authorship, truth, or safety. Read the domain name carefully.</p>
+            <p class="description">A verified result links these exact bytes to a key authorized by the signing domain. It makes no claim about authorship, truth, or safety. Read the domain name carefully.</p>
             <dl class="compact-dl">
               <div><dt>Verified (DNSSEC)</dt><dd>Exact bytes match; the ML-DSA key is authorized by a DNSSEC-authenticated key record. No publisher HTTPS request.</dd></div>
               <div><dt>Verified (DNS + HTTPS)</dt><dd>Exact bytes match; the DNS key record matches the key and the signing domain serves the identical line over HTTPS. This path relies on classical (not post-quantum) HTTPS.</dd></div>
               <div><dt>Invalid</dt><dd>The file bytes, record framing, or signature failed a local check (zero network lookups).</dd></div>
               <div><dt>Revoked</dt><dd>The domain explicitly withdrew this key selector with an empty <code>ph=</code> key record (in DNS, and for zones without DNSSEC also at its HTTPS address). Applies even to timestamped or archived files.</dd></div>
               <div><dt>Unable to verify</dt><dd>A required key record was missing, retired past its <code>na=</code> cutoff without a qualifying timestamp, or mismatched; DNSSEC status failed; a network lookup failed; a revocation was not confirmed on both channels; offline archive-only mode skipped live DNS; or the version or algorithm is not supported.</dd></div>
-              <div><dt>Archived DNSSEC evidence verified</dt><dd>Shown separately when a record carries a self-contained DNSSEC chain (<code>dns=</code>) bound by a joint RFC 3161 timestamp. Proves the key was authorized in DNSSEC at that historical time, without ever overriding live <code>Revoked</code> or claiming current DNS verification.</dd></div>
+              <div><dt>Archived DNSSEC evidence verified</dt><dd>Shown separately when a record carries a self-contained DNSSEC chain (<code>dns=</code>) bound by a joint RFC 3161 timestamp. Provides historical evidence of DNSSEC authorization, without ever overriding live <code>Revoked</code> or claiming current DNS verification.</dd></div>
               <div><dt>Unsigned</dt><dd>No <code>.sdpp</code> file was added and no signature is embedded in the file.</dd></div>
             </dl>
           </div>

@@ -57,7 +57,7 @@
             <li>In WordPress Admin, open <strong>Plugins &gt; Add New &gt; Upload Plugin</strong> and upload <code>sdpp-wordpress-0.2.0.zip</code>, then click <strong>Activate</strong>.</li>
             <li>Open <strong>Settings &gt; SDPP Provenance</strong> and follow the 4-step wizard: generate your ML-DSA-87 key locally in the browser (the encrypted <code>.pem</code> saves to your computer and is never uploaded to WordPress), copy the one DNS TXT record to your registrar, and click <strong>Check DNS &amp; HTTPS Live</strong>.</li>
             <li>Sign PDFs, images, or Office documents directly from the <strong>Sign media</strong> tab (or by clicking <strong>Sign...</strong> on any file in the Media Library), or embed <code>[sdpp_badge id="123"]</code> and <code>[sdpp_download id="123"]</code> in any post.</li>
-            <li><em>Optional unattended auto-signing:</em> install the standalone <a href="./downloads.html#cli"><code>sdpp</code> CLI</a> on your server and set <code>SDPP_CLI_PATH</code>, <code>SDPP_KEY_PATH</code> (outside webroot), and <code>SDPP_KEY_PASSPHRASE</code> in <code>wp-config.php</code> so every new upload is signed and RFC 3161 timestamped automatically.</li>
+            <li><em>Optional unattended auto-signing:</em> Never sign unreviewed uploads. WordPress requires an administrator and explicit per-file approval via <code>sdpp_approved_for_signing</code>; Drupal requires the SDPP administrator permission and <code>hook_sdpp_approved_for_signing_alter()</code>. Without approval, automatic signing is skipped. install the standalone <a href="./downloads.html#cli"><code>sdpp</code> CLI</a> on your server and set <code>SDPP_CLI_PATH</code>, <code>SDPP_KEY_PATH</code> (outside webroot), and <code>SDPP_KEY_PASSPHRASE</code> in <code>wp-config.php</code> so every new upload is signed and RFC 3161 timestamped automatically.</li>
           </ol>
         </section>
 
@@ -221,7 +221,7 @@
 
         <section>
           <h2 id="key-history" tabindex="-1">Key history (optional)</h2>
-          <p>A <a href="./key-history.html">key history</a> is an optional, append-only record of your domain's key changes. Each entry is signed with ML-DSA and chained to the previous one, and its hash is recorded in the Sigsum transparency log. It never changes a verification result. You make it offline with the <a href="./cli.html#history-add"><code>sdpp</code> command-line tool</a>, not in your CMS, and publish its files unchanged at <code>/.well-known/sdpp/history/</code> on your domain:</p>
+          <p>A <a href="./key-history.html">key history</a> is an optional, append-only record of your domain's key changes. Entries form a hash chain. ML-DSA endorsements can be absent for recovery, retirement or revocation; verifiers warn about unendorsed entries. Publishing hashes to the Sigsum log is optional. It never changes a verification result. You make it offline with the <a href="./cli.html#history-add"><code>sdpp</code> command-line tool</a>, not in your CMS, and publish its files unchanged at <code>/.well-known/sdpp/history/</code> on your domain:</p>
           <ul>
             <li><code>entries.txt</code>, the history itself;</li>
             <li><code>0.proof</code>, <code>1.proof</code> and so on, the transparency-log proof of each entry;</li>

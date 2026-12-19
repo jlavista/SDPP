@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="SDPP software changes and migration notes for publishers and verifiers.">
+  <title>Changelog | SDPP</title>
+  <link rel="stylesheet" href="./web/style.css">
+</head>
+<body>
+  <a class="skip" href="#top">Skip to content</a>
+  <!-- site-header -->
+  <main class="wrap" id="top" tabindex="-1">
+    <article class="primer-copy">
+      <h1>Changelog</h1>
+      <h2>Desktop and CLI 0.5.1 · Libraries and integrations 0.2.1</h2>
+      <p>Verification now recognizes joint archival timestamps in all six libraries. This does not make archived proof validation available in every library, or override live revocation.</p>
+      <p>Use <code>sdpp verify FILE --expected-domain example.org</code> to require an exact signer. Domain registration and history checks skip invalid signatures. File pickers, HTML and MP3 handling, and timestamp processing have stricter safeguards. Use a detached signature for files outside the experimental profiles.</p>
+      <p>Folder signing keeps valid co-signatures alongside unsupported records and replaces each output atomically. Back up originals before any batch operation.</p>
+      <p><strong>Publisher action:</strong> WordPress and Drupal now require explicit editorial approval before automatic signing. Check your approval hook before enabling it. All four integrations can publish a retirement cutoff without replacing the key.</p>
+      <p><a href="./downloads.html">Downloads and checksums</a> · <a href="https://github.com/jlavista/SDPP/commits/main/">Source history</a></p>
+    </article>
+  </main>
+  <!-- site-footer -->
+</body>
+</html>

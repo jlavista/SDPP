@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="What SDPP verification, signing, and optional domain checks send over the network.">
+  <title>Privacy | SDPP</title>
+  <link rel="stylesheet" href="./web/style.css">
+</head>
+<body>
+  <a class="skip" href="#top">Skip to content</a>
+  <!-- site-header -->
+  <main class="wrap" id="top" tabindex="-1">
+    <article class="primer-copy">
+      <h1>Privacy</h1>
+      <p>The browser tools process your file and private key locally. They do not upload them to sdpp.net. GitHub Pages serves this site and receives ordinary web requests, including your IP address. See <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub's privacy statement</a>.</p>
+      <h2>When you verify a file</h2>
+      <p>Live verification sends the selector and signing domain to the selected DNS-over-HTTPS resolver. A publisher HTTPS check can also disclose your IP address to the signing domain. Offline archive-only verification skips live lookups, including checks for current revocation.</p>
+      <p>Optional key history checks request a domain's history and Sigsum proofs from that domain. Registration checks use IANA's bootstrap data and send the registrable domain to the relevant RDAP service. These checks are informational. A registration date does not establish continuous ownership.</p>
+      <h2>When you sign or publish</h2>
+      <p>A timestamp request sends a hash to the timestamp authority, not your file. A published signature includes the domain, selector, public key, claimed signing time, file digest and any source URL you include. Do not put personal identifiers in selectors or private URLs in records. Submitting a history entry to a public log creates a lasting public commitment.</p>
+      <h2 id="contact">Contact</h2>
+      <p>Use the <a href="https://github.com/jlavista/SDPP/issues">project issue tracker</a> for questions or to request a private contact channel. Issues are public. Never post sensitive reports, documents, passphrases or private keys.</p>
+    </article>
+  </main>
+  <!-- site-footer -->
+</body>
+</html>

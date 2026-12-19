@@ -169,8 +169,7 @@ Signing never uses the network.
 
 - It handles files in path order (case-insensitive on Windows) and skips every name that starts with `.` and every
   `.sdpp` file.
-- The records of a file's sidecar, and those of its embedded block, count only when every one of them parses and
-  covers the current content. Otherwise that set is stale and is replaced as a whole.
+- Each supported sidecar or embedded record is independently checked. Valid co-signatures are retained.
 - A file whose embedded block already holds a record for this domain and selector is skipped.
 - With `embed`, a supported file with a usable block gets the record embedded, and its sidecar, if any, is deleted.
   This does not happen when the sidecar holds another signer's current record, because embedding would change the
@@ -437,7 +436,7 @@ The key history types are:
 
 ```sh
 cargo test                                   # unit, API, conformance and key history tests; no network
-SDPP_REQUIRE_FIXTURES=1 cargo test           # fail instead of skipping a missing or pre-0.2.0 fixture
+cargo test                                  # missing or pre-ML-DSA fixtures fail
 SDPP_GO=go SDPP_PYTHON=python cargo test --test conformance -- --test-threads=1   # + interoperability
 cargo test --test keyhistory                 # the key history vectors only
 cargo test --test conformance -- --ignored   # live check against https://sdpp.net/examples/dispatch.txt

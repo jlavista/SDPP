@@ -77,15 +77,11 @@ platform, checked against `sdpp-cli-0.5.0-SHA256SUMS.txt`.
 
 ## First run
 
-The apps are not code-signed or notarized yet, so each OS asks once:
+The binaries have no independently validated publisher certificate and the macOS app is not notarized.
+Do not bypass OS warnings. Use the browser verifier or build from reviewed source if your system blocks the app.
 
-- **Windows.** Unzip, then double-click `sdpp.exe`. If SmartScreen says "Windows protected
-  your PC", choose **More info → Run anyway**. The app opens in its own window.
-- **macOS.** Unpack it (double-click the `.tar.gz`) and drag `SDPP Desktop.app` into
-  Applications. macOS warns that it cannot check the app: right-click it, choose **Open**,
-  then **Open** again (on macOS 15 and later use **System Settings → Privacy & Security →
-  Open Anyway**). Alternatively, run
-  `xattr -dr com.apple.quarantine "/Applications/SDPP Desktop.app"`.
+- **Windows.** Unzip and open `sdpp.exe` if permitted.
+- **macOS.** Unpack and move `SDPP Desktop.app` to Applications.
 - **Linux.** Unpack it, run `chmod +x sdpp`, then `./sdpp`. File pickers use `zenity` or
   `kdialog` when installed; otherwise the app's own picker is used.
 

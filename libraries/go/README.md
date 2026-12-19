@@ -182,8 +182,7 @@ error); `HistoryPointer` is appended to every new record, as in `SignOptions`.
 `SignFolder` walks `folder` recursively in path order (case-insensitive on Windows), skipping every name that starts
 with `.` (files and folders) and `.sdpp` files. Its records carry no `u=`. For each file:
 
-1. The sidecar set (the records of `<file>.sdpp`) and the embedded set each count only when every record parses and
-   covers the current content (SHA-512 of the file, or of `C`); otherwise the set is stale and is replaced as a whole.
+1. Keep each sidecar and embedded record that independently verifies against the current content and binding.
 2. If the embedded set holds a record for this domain and selector, the file is skipped.
 3. Unless `Detached`, a supported file whose block is well formed and inside the profile, and whose sidecar set holds
    no other signer's record, gets the new record appended to its embedded set, and its `<file>.sdpp`, if any, is

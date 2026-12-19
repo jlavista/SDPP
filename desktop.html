@@ -57,10 +57,10 @@
 
         <section>
           <h2 id="first-run" tabindex="-1">First run</h2>
-          <p>The app is not code-signed or notarized yet, so your system asks once before opening it.</p>
+          <p>These builds do not have a verified publisher signature from Microsoft or Apple. Do not override operating-system warnings. If the app is blocked, use the <a href="./verify-file.html">browser verifier</a> or build from reviewed source.</p>
           <ul>
-            <li><strong>Windows:</strong> unzip, then double-click <code>sdpp.exe</code>. If SmartScreen says "Windows protected your PC", choose <strong>More info</strong> &gt; <strong>Run anyway</strong>. The app opens in its own window.</li>
-            <li><strong>macOS:</strong> unpack the archive and drag <code>SDPP Desktop.app</code> into Applications. Right-click it and choose <strong>Open</strong>, then <strong>Open</strong> again (on macOS 15 and later: <strong>System Settings</strong> &gt; <strong>Privacy &amp; Security</strong> &gt; <strong>Open Anyway</strong>). Or in Terminal: <code>xattr -dr com.apple.quarantine "/Applications/SDPP Desktop.app"</code>.</li>
+            <li><strong>Windows:</strong> extract the archive. Run <code>sdpp.exe</code> only if your system permits it.</li>
+            <li><strong>macOS:</strong> unpack the archive and move the app to Applications. The app is not notarized.</li>
             <li><strong>Linux:</strong> unpack, then <code>chmod +x sdpp &amp;&amp; ./sdpp</code>. The app opens as a standalone window in Chrome, Chromium or Edge (or your default browser). Native file pickers use <code>zenity</code> or <code>kdialog</code> when installed.</li>
           </ul>
         </section>
@@ -69,12 +69,12 @@
           <h2 id="app" tabindex="-1">Using the app</h2>
           <p>The app opens in its own window, using the web view built into your system: Microsoft Edge WebView2 on Windows and WebKit on macOS. Nothing else to install, and no browser tab. Prefer your browser? Run <code>sdpp app --browser</code>. It has three screens:</p>
           <ul>
-            <li><strong>Verify:</strong> choose a file (and its <code>.sdpp</code> file if the signature is separate; one next to the file is found automatically). The result identifies who published it, or flags it as changed, unsigned, revoked or unconfirmed. <strong>Details</strong> shows the signature algorithm (ML-DSA-87 or ML-DSA-65), how the domain was checked, and whether a trusted timestamp proves the signature existed no later than a given time. Under <strong>Options</strong> you can also check the publisher's <a href="./key-history.html">key history</a>, with its Sigsum proofs that show since when it has been on public record, and when the signing domain was registered, which helps you notice a <a href="./faq.html#lookalike">lookalike domain</a> registered just before it was used. Both are off by default because they contact the publisher's website or the domain's registry, and the lines they add never change the result.</li>
+            <li><strong>Verify:</strong> choose a file (and its <code>.sdpp</code> file if the signature is separate; one next to the file is found automatically). The result shows the signing domain, or flags it as changed, unsigned, revoked or unconfirmed. <strong>Details</strong> shows the signature algorithm (ML-DSA-87 or ML-DSA-65), how the domain was checked, and whether a trusted timestamp proves the signature existed no later than a given time. Under <strong>Options</strong> you can also check the publisher's <a href="./key-history.html">key history</a>, with its Sigsum proofs that show since when it has been on public record, and when the signing domain was registered, which helps you notice a <a href="./faq.html#lookalike">lookalike domain</a> registered just before it was used. Both are off by default because they contact the publisher's website or the domain's registry, and the lines they add never change the result.</li>
             <li><strong>Sign:</strong> choose a file or a whole folder and your key. For PDF, images, audio, video, Office documents, HTML, JavaScript, CSS and JSON the signature goes inside the file; other files get a <code>.sdpp</code> file. A trusted RFC&nbsp;3161 timestamp is added automatically; you can turn it off.</li>
             <li><strong>Keys:</strong> a 4-step setup wizard that creates your post-quantum key (ML-DSA-87, or ML-DSA-65 for smaller signatures), gives you copy-paste DNS values, checks your DNS live, generates and places your website files, and verifies your domain. You can also check any existing domain in one click. Checking a domain also shows its key history, if it publishes one, since when that history has been on public record, and when the domain was registered. These are for information only: they never change the verdict.</li>
           </ul>
           <figure class="app-shot">
-            <img src="/media/sdpp-desktop-verify.png" alt="SDPP Desktop verify screen showing dispatch.txt as Verified (DNSSEC), published by sdpp.net with key pq1 and a trusted DigiCert timestamp" width="1180" height="1124" loading="lazy">
+            <img src="/media/sdpp-desktop-verify.png" alt="SDPP Desktop verify screen showing dispatch.txt as Verified (DNSSEC), signed for sdpp.net with key pq1 and a trusted DigiCert timestamp" width="1180" height="1124" loading="lazy">
             <figcaption>Verifying the site's signed sample in SDPP Desktop.</figcaption>
           </figure>
         </section>

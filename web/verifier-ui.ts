@@ -330,7 +330,7 @@ export function show(
     if (facts.childElementCount > 0) body.append(facts);
 
     if (success && !fixture) {
-      const caveat = element('p', 'Proves which domain signed these exact bytes. Does not certify authorship, truth, or safety.');
+      const caveat = element('p', 'Links these exact bytes to a domain-authorized key. Does not certify authorship, truth, or safety.');
       caveat.className = 'verdict-caveat';
       body.append(caveat);
     }

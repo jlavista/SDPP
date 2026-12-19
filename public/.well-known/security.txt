@@ -1,0 +1,4 @@
+Contact: https://sdpp.net/privacy.html#contact
+Expires: 2027-11-30T23:59:59Z
+Canonical: https://sdpp.net/.well-known/security.txt
+Preferred-Languages: en
