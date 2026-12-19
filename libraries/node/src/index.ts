@@ -5,7 +5,8 @@
  * browser reference implementation in web/*.ts, bundled into this package at build time.
  */
 import { promises as fs } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { dirname, join, relative, sep } from 'node:path';
 import { Boolean as Asn1Boolean, fromBER, Integer, ObjectIdentifier, OctetString, Sequence } from 'asn1js';
 import { ContentInfo, SignedData, TimeStampReq, TimeStampResp, TSTInfo } from 'pkijs';
 import * as core from '../../../web/core';
@@ -499,21 +500,39 @@ export async function signFile(data: Uint8Array, domain: string, selector: strin
 
 interface CurrentRecord { line: string; record: core.SdppRecord }
 
-/**
- * The payload's parsed records when every record parses, covers `digest`, and verifies cryptographically under its
- * enclosed public key for `binding`; otherwise none (stale or forged records are dropped).
- */
 function currentRecords(payload: Uint8Array | null | undefined, digest: Uint8Array, binding: string): CurrentRecord[] {
   if (payload == null) return [];
-  try {
-    const parsed = core.splitLines(payload).map(line => ({ line, record: core.parse(line) }));
-    return parsed.every(({ record }) => core.equalBytes(record.digest, digest) && core.verifySignature(record, binding))
-      ? parsed
-      : [];
-  } catch (error) {
-    if (error instanceof core.FormatError || error instanceof core.Unsupported) return [];
+  let lines;
+  try { lines = core.splitLines(payload); } catch (error) {
+    if (error instanceof core.FormatError) return [];
     throw error;
   }
+  const current: CurrentRecord[] = [];
+  for (const line of lines) {
+    try {
+      const record = core.parse(line);
+      if (core.equalBytes(record.digest, digest) && core.verifySignature(record, binding)) current.push({ line, record });
+    } catch (error) {
+      if (!(error instanceof core.FormatError || error instanceof core.Unsupported)) throw error;
+    }
+  }
+  return current;
+}
+
+async function replaceFile(path: string, data: Uint8Array): Promise<void> {
+  const tmp = join(dirname(path), `.sdpp-${randomUUID()}`);
+  const handle = await fs.open(tmp, 'wx', 0o600);
+  try {
+    try {
+      await handle.writeFile(data);
+      let mode;
+      try { mode = (await fs.stat(path)).mode; } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
+      if (mode !== undefined) await handle.chmod(mode & 0o777);
+    } finally { await handle.close(); }
+    await fs.rename(tmp, path);
+  } finally { await fs.rm(tmp, { force: true }); }
 }
 
 async function isSymlinkPath(path: string): Promise<boolean> {
@@ -552,8 +571,7 @@ async function readOptional(path: string): Promise<Uint8Array | null> {
 /**
  * Sign every file in `folder` (recursively) that lacks a current record from `domain`/`selector` under `key`; returns
  * the written paths (the signed file when embedded in place, otherwise its `.sdpp` sidecar). Dot-paths, symbolic links
- * and `.sdpp` files are skipped. A sidecar set or embedded set counts only when every record in it parses, covers the
- * current content and verifies cryptographically for the binding; otherwise it is replaced as a whole. Supported
+ * and `.sdpp` files are skipped. Keep each record that independently verifies for the content and binding. Supported
  * formats are embedded in place (unless `embed` is false) and a now-redundant sidecar is deleted; a file whose sidecar
  * holds another signer's current record is co-signed in the sidecar instead, because embedding would change the file
  * and invalidate that record.
@@ -611,7 +629,7 @@ export async function signFolder(folder: string, domain: string, selector: strin
           warn(`${path}: refusing to overwrite symbolic link`);
           continue;
         }
-        await fs.writeFile(path, signed);
+        await replaceFile(path, signed);
         if (existing !== null && !(await isSymlinkPath(sidecarPath))) await fs.unlink(sidecarPath);
         written.push(path);
         continue;
@@ -628,7 +646,7 @@ export async function signFolder(folder: string, domain: string, selector: strin
       warn(`${sidecarPath}: refusing to overwrite symbolic link`);
       continue;
     }
-    await fs.writeFile(sidecarPath, out);
+    await replaceFile(sidecarPath, out);
     written.push(sidecarPath);
   }
   return written;

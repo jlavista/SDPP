@@ -35,6 +35,7 @@ regex = "1"
 rsa = { version = "0.9", default-features = false, features = ["std", "sha2"] }
 sha1 = { version = "0.10", features = ["oid"] }
 sha2 = "0.10"
+tempfile = "3"
 ureq = { version = "2", default-features = false, features = ["tls"] }
 zeroize = "1"
 

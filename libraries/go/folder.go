@@ -19,9 +19,7 @@ type verifiedRecord struct {
 	rec  *Record
 }
 
-// currentRecords returns the lines and parsed records of payload when every record parses, covers
-// digest, and passes cryptographic verification for binding; otherwise nil so a missing, malformed,
-// forged or stale set is replaced as a whole.
+// Keep independently verified co-signatures in wire order.
 func currentRecords(payload, digest []byte, binding string) []verifiedRecord {
 	if payload == nil {
 		return nil
@@ -34,11 +32,36 @@ func currentRecords(payload, digest []byte, binding string) []verifiedRecord {
 	for _, l := range lines {
 		r, err := ParseRecord(string(l))
 		if err != nil || !bytes.Equal(r.Digest, digest) || !signatureValid(r, binding) {
-			return nil
+			continue
 		}
 		out = append(out, verifiedRecord{line: l, rec: r})
 	}
 	return out
+}
+
+func replaceFile(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".sdpp-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	info, err := os.Stat(path)
+	if err == nil {
+		err = tmp.Chmod(info.Mode().Perm())
+	} else if errors.Is(err, os.ErrNotExist) {
+		err = nil
+	}
+	if err == nil {
+		_, err = tmp.Write(data)
+	}
+	closeErr := tmp.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 func isMine(r *Record, domain, selector string, pub []byte) bool {
@@ -182,9 +205,8 @@ func folderFiles(folder string) ([]string, error) {
 // domain/selector, like `sdpp sign-folder`, and returns the written paths (signed files and
 // sidecars). Names starting with "." and .sdpp files are skipped.
 //
-// Per file, the sidecar set (the records of <file>.sdpp) and the embedded set each count only when
-// every record parses, covers the current content, and passes cryptographic verification; otherwise
-// the set is replaced as a whole. A file whose embedded set holds this signer's record is skipped.
+// Sidecar and embedded records are checked independently. A file whose embedded set holds this
+// signer's current record is skipped.
 // Unless opts.Detached, a supported file whose block is well formed and inside the profile, and
 // whose sidecar set holds no other signer's record, gets the new record appended to its embedded
 // set, and its sidecar (now only this signer's or stale records) is deleted. Otherwise the file is
@@ -266,7 +288,7 @@ func SignFolder(folder, domain, selector string, key *PrivateKey, opts *SignFold
 			}
 			signed, err := rewriteEmbedded(data, name, found, append(joinVerified(embedded), append(line, '\n')...))
 			if err == nil {
-				if err := os.WriteFile(path, signed, 0o666); err != nil {
+				if err := replaceFile(path, signed); err != nil {
 					return written, err
 				}
 				if exists {
@@ -296,7 +318,7 @@ func SignFolder(folder, domain, selector string, key *PrivateKey, opts *SignFold
 		if _, err := splitSidecar(out); err != nil {
 			return written, fmt.Errorf("%s: %w", sidecar, err)
 		}
-		if err := os.WriteFile(sidecar, out, 0o666); err != nil {
+		if err := replaceFile(sidecar, out); err != nil {
 			return written, err
 		}
 		written = append(written, sidecar)

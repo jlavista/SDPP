@@ -15,7 +15,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
 import sys
 import time
 from typing import Any
@@ -426,22 +425,6 @@ def _write_new(path: str | os.PathLike[str], data: bytes, mode: int = 0o666) -> 
         raise
 
 
-def _replace(path: Path, data: bytes) -> None:
-    """Atomically replace `path` (a dot-named temporary file in the same folder, then a rename)."""
-    tmp = path.with_name(f".{path.name}.sdpp-tmp")
-    tmp.unlink(missing_ok=True)
-    _write_new(tmp, data)
-    try:
-        try:
-            shutil.copymode(path, tmp)
-        except OSError:
-            pass
-        os.replace(tmp, path)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
-
-
 def _json(document: Any) -> None:
     print(json.dumps(document, indent=2))
 
@@ -686,7 +669,7 @@ def _sign_parser(name: str) -> _Parser:
 
 
 def _current_lines(payload: bytes | None, content: bytes, where: str, binding: str = api.DETACHED) -> list[bytes]:
-    """The existing records to keep: all of them when each one is current, otherwise none (with a warning)."""
+    """Keep independently verified records in their original order."""
     if payload is None:
         return []
     lines = api._current_records(payload, hashlib.sha512(content).digest(), binding)
@@ -765,7 +748,7 @@ def _sign(args: argparse.Namespace) -> int:
             _warn(message)
             warnings.append(message)
     if target == sidecar_path and sidecar_path.exists():
-        _replace(target, output)
+        api._replace(target, output)
     else:
         _write_new(target, output)
     algorithm = api.key_algorithm(key)
@@ -812,7 +795,7 @@ def _sign_folder(args: argparse.Namespace) -> int:
         for path in written:
             try:
                 out, url, proof = _stamp(path.read_bytes(), path.name, client, roots)
-                _replace(path, out)
+                api._replace(path, out)
             except (tsa.TsaError, ValueError, OSError) as exc:
                 warn(_stamp_failed(path, exc))
                 continue
@@ -1087,7 +1070,7 @@ def _timestamp(args: argparse.Namespace) -> int:
     if args.out:
         _write_new(target, out)
     else:
-        _replace(target, out)
+        api._replace(target, out)
     if args.json:
         _json({"path": str(target), "record": record, "renew": args.renew, "timestamp": _stamp_json(url, proof)})
         return 0
@@ -1570,7 +1553,7 @@ def _history_change(event: str, args: argparse.Namespace) -> int:
         line = keyhistory.history_revoke(lines, args.domain, args.selector, time=when, endorser=endorser)
     output = data + line.encode("ascii") + b"\n"
     if exists:
-        _replace(path, output)
+        api._replace(path, output)
     else:
         path.parent.mkdir(parents=True, exist_ok=True)
         _write_new(path, output)

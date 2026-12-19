@@ -9,16 +9,28 @@ use sha2::{Digest, Sha512};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-/// Records whose digest and ML-DSA signature still verify for `binding`; `None` if the payload is missing or any
-/// record is malformed, stale or cryptographically invalid.
+fn replace_file(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
+    tmp.write_all(data)?;
+    match path.metadata() {
+        Ok(meta) => tmp.as_file().set_permissions(meta.permissions())?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+        Err(e) => return Err(e),
+    }
+    tmp.persist(path).map_err(|e| e.error)?;
+    Ok(())
+}
+
+/// Independently verified records in their original order.
 pub(crate) fn current_records(payload: Option<&[u8]>, digest: &[u8], binding: &str) -> Option<Vec<(Vec<u8>, Record)>> {
     let lines = split_sidecar(payload?).ok()?;
     let mut out = Vec::with_capacity(lines.len());
     for line in lines {
-        let record = parse(std::str::from_utf8(&line).ok()?).ok()?;
-        let algorithm = Algorithm::from_name(&record.algorithm)?;
-        if record.digest != digest || !verify_signature(algorithm, &record, binding).ok()? {
-            return None;
+        let Some(record) = std::str::from_utf8(&line).ok().and_then(|s| parse(s).ok()) else { continue };
+        let Some(algorithm) = Algorithm::from_name(&record.algorithm) else { continue };
+        if record.digest != digest || !matches!(verify_signature(algorithm, &record, binding), Ok(true)) {
+            continue;
         }
         out.push((line, record));
     }
@@ -173,7 +185,7 @@ pub(crate) fn sign_folder(
             payload.push(b'\n');
             match embed::rewrite(&data, name.as_deref(), &found, &payload) {
                 Ok(signed) => {
-                    std::fs::write(&path, signed)?;
+                    replace_file(&path, &signed)?;
                     if existing.is_some() {
                         std::fs::remove_file(&sidecar)?;
                     }
@@ -194,7 +206,7 @@ pub(crate) fn sign_folder(
         out.extend_from_slice(sign_line(&whole, key, domain, selector, params, "detached")?.as_bytes());
         out.push(b'\n');
         split_sidecar(&out).map_err(|e| Error::Format(format!("{}: {e}", sidecar.display())))?;
-        std::fs::write(&sidecar, out)?;
+        replace_file(&sidecar, &out)?;
         written.push(sidecar);
     }
     Ok(written)

@@ -196,6 +196,15 @@ def test_sign_folder_t1_co_signs_another_signers_sidecar(tmp_path):
     assert records(tmp_path, "photo.png") == [("Unable to verify", "key2"), (VERIFIED, "key1")]
 
 
+def test_folder_preserves_verified_cosigner_beside_unknown_version(tmp_path):
+    png = samples()["png"]
+    theirs = sdpp.sign_detached(png, "other.example", "key2", KEY65, time=TIME)
+    photo, sidecar = photo_folder(tmp_path, png, theirs.replace(b"v=1;", b"v=2;") + theirs)
+    assert sign_as_key1(tmp_path, []) == [sidecar]
+    assert photo.read_bytes() == png and sidecar.read_bytes().startswith(theirs)
+    assert len(sdpp.parse_sidecar(sidecar.read_bytes())) == 2
+
+
 def test_sign_folder_t2_second_run_is_idempotent(tmp_path):
     png = samples()["png"]
     photo_folder(tmp_path, png, sdpp.sign_detached(png, "other.example", "key2", KEY65, time=TIME))

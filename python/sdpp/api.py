@@ -9,6 +9,7 @@ import hashlib
 import os
 from pathlib import Path
 import sys
+import tempfile
 import time as _clock
 from typing import Any, Literal
 
@@ -224,26 +225,45 @@ def sign_file(data: bytes, domain: str, selector: str, key: Any, *, embed: bool 
 
 
 def _current_parsed(payload: bytes | None, digest: bytes, binding: str = DETACHED) -> list[tuple[bytes, Record]]:
-    """(line, parsed Record) pairs when every record parses, covers `digest`, and verifies cryptographically under its
-    enclosed public key for `binding`; otherwise empty (stale or invalid records are dropped)."""
+    """Keep each independently verified record, even when a sibling is unsupported."""
     if payload is None:
         return []
     try:
         lines = core.split_sidecar(payload)
-        parsed: list[tuple[bytes, Record]] = []
-        for line in lines:
-            record = core.parse(line.decode("ascii"))
-            if record.digest != digest or not core.check_signature(record, binding):
-                return []
-            parsed.append((line, record))
-        return parsed
-    except (FormatError, Unsupported, UnicodeError):
+    except FormatError:
         return []
+    parsed: list[tuple[bytes, Record]] = []
+    for line in lines:
+        try:
+            record = core.parse(line.decode("ascii"))
+        except (FormatError, Unsupported, UnicodeError):
+            continue
+        if record.digest == digest and core.check_signature(record, binding):
+            parsed.append((line, record))
+    return parsed
 
 
 def _current_records(payload: bytes | None, digest: bytes, binding: str = DETACHED) -> list[bytes]:
-    """The payload's lines when every record parses, covers `digest`, and verifies cryptographically; otherwise none."""
+    """Independently verified lines in their original order."""
     return [line for line, _ in _current_parsed(payload, digest, binding)]
+
+
+def _replace(path: Path, data: bytes) -> None:
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".sdpp-", delete=False) as stream:
+        tmp = Path(stream.name)
+        try:
+            stream.write(data)
+            stream.close()
+            try:
+                mode = path.stat().st_mode
+            except FileNotFoundError:
+                mode = None
+            if mode is not None:
+                tmp.chmod(mode)
+            os.replace(tmp, path)
+        finally:
+            stream.close()
+            tmp.unlink(missing_ok=True)
 
 
 def _read_optional(path: Path) -> bytes | None:
@@ -285,8 +305,7 @@ def sign_folder(folder: str | os.PathLike[str], domain: str, selector: str, key:
 
     Dot-paths, `.sdpp` files, and symlinks (files and directories) are skipped, and so is a file whose embedded
     signature already holds a current cryptographically verified record from this signer and key. Symlinked sidecars
-    are refused. When any existing record of a file is stale (its digest no longer matches or its signature fails to
-    verify) or unparsable, all of them are dropped; otherwise other signers' records are kept. Supported formats are
+    are refused. Stale, invalid and unsupported records are omitted individually; valid co-signatures are kept. Supported formats are
     embedded in place (unless `embed` is false) with a sidecar fallback, and a now-redundant sidecar (only this
     signer's or stale records) is removed. A file whose sidecar holds other signers' current records is co-signed in
     the sidecar instead: embedding would change the file and invalidate them. `history_pointer` adds `kh` to every
@@ -343,7 +362,7 @@ def sign_folder(folder: str | os.PathLike[str], domain: str, selector: str, key:
             except FormatError as exc:
                 fallback = str(exc)
             else:
-                path.write_bytes(signed)
+                _replace(path, signed)
                 if existing is not None:
                     sidecar.unlink()
                 written.append(path)
@@ -358,7 +377,7 @@ def sign_folder(folder: str | os.PathLike[str], domain: str, selector: str, key:
             core.split_sidecar(out)
         except FormatError as exc:
             raise FormatError(f"{sidecar}: {exc}") from exc
-        sidecar.write_bytes(out)
+        _replace(sidecar, out)
         written.append(sidecar)
     return written
 

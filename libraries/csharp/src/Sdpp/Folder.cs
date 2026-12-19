@@ -10,8 +10,26 @@ internal static class Folder
 
     private sealed record VerifiedLine(byte[] Raw, Record Record);
 
-    // The payload's lines when every record parses, covers the digest, and verifies cryptographically under its enclosed
-    // public key for the binding; otherwise none (a stale or forged set is replaced whole).
+    private static void ReplaceFile(string path, byte[] contents)
+    {
+        var tmp = Path.Combine(Path.GetDirectoryName(path)!, ".sdpp-" + Guid.NewGuid().ToString("N"));
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        using var file = new FileStream(tmp, options);
+        try
+        {
+            file.Write(contents);
+            file.Close();
+            if (!OperatingSystem.IsWindows() && File.Exists(path)) File.SetUnixFileMode(tmp, File.GetUnixFileMode(path));
+            File.Move(tmp, path, true);
+        }
+        finally
+        {
+            file.Dispose();
+            File.Delete(tmp);
+        }
+    }
+
     private static List<VerifiedLine> CurrentRecords(byte[]? payload, byte[] digest, string binding)
     {
         if (payload is null) return new List<VerifiedLine>();
@@ -21,10 +39,11 @@ internal static class Folder
             var parsed = new List<VerifiedLine>(lines.Count);
             foreach (var l in lines)
             {
-                var record = Core.Parse(Encoding.ASCII.GetString(l));
-                if (!B.Eq(record.Digest, digest) || !Core.SignatureValid(record, binding))
-                    return new List<VerifiedLine>();
-                parsed.Add(new VerifiedLine(l, record));
+                Record record;
+                try { record = Core.Parse(Encoding.ASCII.GetString(l)); }
+                catch (Exception ex) when (ex is SdppFormatException or SdppUnsupportedException) { continue; }
+                if (B.Eq(record.Digest, digest) && Core.SignatureValid(record, binding))
+                    parsed.Add(new VerifiedLine(l, record));
             }
             return parsed;
         }
@@ -167,7 +186,7 @@ internal static class Folder
                 if (signed is not null)
                 {
                     if (IsLink(new FileInfo(path))) continue;
-                    File.WriteAllBytes(path, signed);
+                    ReplaceFile(path, signed);
                     if (existing is not null && !IsLink(new FileInfo(sidecar))) File.Delete(sidecar);
                     written.Add(path);
                     continue;
@@ -179,7 +198,7 @@ internal static class Folder
             try { Core.SplitSidecar(output); }
             catch (SdppFormatException ex) { throw new SdppFormatException($"{sidecar}: {ex.Message}", ex); }
             if (IsLink(new FileInfo(sidecar))) continue;
-            File.WriteAllBytes(sidecar, output);
+            ReplaceFile(sidecar, output);
             written.Add(sidecar);
         }
         return written;

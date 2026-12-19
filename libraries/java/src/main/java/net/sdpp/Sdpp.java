@@ -303,8 +303,7 @@ public final class Sdpp {
      *
      * <p>Names starting with {@code .} (files and folders) and {@code .sdpp} files are skipped, and so is a file whose
      * embedded signature already holds a current record from this signer. The records of a sidecar, and those of an
-     * embedded block, count only when every one of them parses and covers the current content; otherwise the set is
-     * stale and is replaced as a whole, while other signers' current records are kept. With option {@code embed}
+     * embedded block, are checked independently; other signers' current records are kept. With option {@code embed}
      * (default true) a supported file whose block is well formed and inside the profile, and whose sidecar holds no
      * other signer's record, is signed in place and its now-redundant sidecar deleted. Otherwise (embed false, an
      * unsupported format, a malformed or out-of-profile block, another signer's record in the sidecar, which embedding
@@ -1090,7 +1089,7 @@ public final class Sdpp {
                         if (Files.isSymbolicLink(path)) {
                             continue;
                         }
-                        Files.write(path, signed);
+                        replaceFile(path, signed);
                         if (existing != null && !Files.isSymbolicLink(sidecar)) {
                             Files.deleteIfExists(sidecar);
                         }
@@ -1114,7 +1113,7 @@ public final class Sdpp {
                 if (Files.isSymbolicLink(sidecar)) {
                     throw new IllegalArgumentException("Refusing to follow symlinked sidecar " + sidecar);
                 }
-                Files.write(sidecar, out);
+                replaceFile(sidecar, out);
                 written.add(sidecar);
             }
             return written;
@@ -1176,10 +1175,20 @@ public final class Sdpp {
             return out.add(line).add('\n').toByteArray();
         }
 
-        /**
-         * The payload's parsed records when every record parses, covers {@code digest}, and verifies cryptographically
-         * under its enclosed public key for {@code binding}; otherwise none (stale).
-         */
+        private static void replaceFile(Path path, byte[] data) throws IOException {
+            Path tmp = Files.createTempFile(path.toAbsolutePath().getParent(), ".sdpp-", ".tmp");
+            try {
+                Files.write(tmp, data);
+                if (Files.exists(path) && Files.getFileStore(tmp).supportsFileAttributeView("posix")) {
+                    Files.setPosixFilePermissions(tmp, Files.getPosixFilePermissions(path));
+                }
+                Files.move(tmp, path, java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            } finally {
+                Files.deleteIfExists(tmp);
+            }
+        }
+
         static List<ParsedLine> currentRecords(byte[] payload, byte[] digest, String binding) {
             if (payload == null) {
                 return List.of();
@@ -1188,11 +1197,15 @@ public final class Sdpp {
                 List<byte[]> lines = Core.splitSidecar(payload);
                 List<ParsedLine> out = new ArrayList<>(lines.size());
                 for (byte[] line : lines) {
-                    Record r = Core.parse(new String(line, StandardCharsets.US_ASCII));
-                    if (!Arrays.equals(r.digest(), digest) || !Core.signatureValid(r, binding)) {
-                        return List.of();
+                    Record r;
+                    try {
+                        r = Core.parse(new String(line, StandardCharsets.US_ASCII));
+                    } catch (SdppFormatException | SdppUnsupportedException e) {
+                        continue;
                     }
-                    out.add(new ParsedLine(line, r));
+                    if (Arrays.equals(r.digest(), digest) && Core.signatureValid(r, binding)) {
+                        out.add(new ParsedLine(line, r));
+                    }
                 }
                 return out;
             } catch (SdppFormatException | SdppUnsupportedException e) {
