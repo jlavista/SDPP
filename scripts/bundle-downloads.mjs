@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { buildIntegrations } from './build-integrations.mjs';
 
-const LIBRARY_VERSION = '0.2.0';
+const LIBRARY_VERSION = '0.2.1';
 const out = 'public/downloads';
 // Rebuilt from scratch so files from older releases are never published. Release archives
 // (libraries, desktop app and CLI) are built into libraries/packages and copied below.

@@ -1,5 +1,5 @@
-// Conformance item 7: interoperability with the Python implementation (python/sdpp 0.2.0 and its CLI), both
-// directions. Skipped until python/sdpp declares version 0.2.0 (set SDPP_PYTHON to an interpreter with pyhanko).
+// Conformance item 7: interoperability with the Python implementation (python/sdpp 0.2.1 and its CLI), both
+// directions. Skipped until python/sdpp declares version 0.2.1 (set SDPP_PYTHON to an interpreter with pyhanko).
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';

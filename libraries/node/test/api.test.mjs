@@ -33,7 +33,7 @@ const ownKeys = lines => answers(Object.fromEntries(lines.map(line => {
 
 describe('constants', () => {
   test('versions, algorithms, formats, resolvers, TSAs, statuses', () => {
-    assert.equal(sdpp.VERSION, '0.2.0');
+    assert.equal(sdpp.VERSION, '0.2.1');
     assert.deepEqual([...sdpp.ALGORITHMS], ['mldsa87', 'mldsa65']);
     assert.equal(sdpp.DEFAULT_ALGORITHM, 'mldsa87');
     assert.deepEqual([...sdpp.SUPPORTED_FORMATS],

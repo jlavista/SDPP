@@ -70,14 +70,14 @@ test.describe('Platform Integrations page (integrations.html)', () => {
     );
   });
 
-  test('serves all packaged 0.2.0 integration downloads and SHA256SUMS cleanly', async ({ request }) => {
+  test('serves all packaged 0.2.1 integration downloads and SHA256SUMS cleanly', async ({ request }) => {
     const files = [
-      './downloads/sdpp-wordpress-0.2.0.zip',
-      './downloads/sdpp-cloudflare-0.2.0.zip',
+      './downloads/sdpp-wordpress-0.2.1.zip',
+      './downloads/sdpp-cloudflare-0.2.1.zip',
       './downloads/sdpp-cloudflare-worker.js',
-      './downloads/sdpp-drupal-0.2.0.tar.gz',
-      './downloads/sdpp-ojs-0.2.0.tar.gz',
-      './downloads/sdpp-integrations-0.2.0-SHA256SUMS.txt',
+      './downloads/sdpp-drupal-0.2.1.tar.gz',
+      './downloads/sdpp-ojs-0.2.1.tar.gz',
+      './downloads/sdpp-integrations-0.2.1-SHA256SUMS.txt',
     ];
     for (const file of files) {
       const res = await request.get(file);

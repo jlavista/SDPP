@@ -1,6 +1,6 @@
 # sdpp (Rust)
 
-This is the Rust implementation of the **Simple Domain Provenance Protocol** (SDPP) library API, version 0.2.0
+This is the Rust implementation of the **Simple Domain Provenance Protocol** (SDPP) library API, version 0.2.1
 (`libraries/API.md`). It implements the protocol defined in `draft-lavista-sdpp-00` (`public/drafts/`).
 
 You sign files offline with a post-quantum **ML-DSA** key (FIPS 204). The default algorithm is `mldsa87`; `mldsa65`
@@ -101,7 +101,7 @@ Every fallible function returns `sdpp::Result<T>` (`Result<T, sdpp::Error>`). Na
 
 | Name | Description |
 |---|---|
-| `VERSION: &str` | Library API version (`"0.2.0"`). |
+| `VERSION: &str` | Library API version (`"0.2.1"`). |
 | `ALGORITHMS: [&str; 2]` | `["mldsa87", "mldsa65"]`, default first. |
 | `DEFAULT_ALGORITHM: &str` | `"mldsa87"`. |
 | `SUPPORTED_FORMATS: [&str; 16]` | Embedded binding identifiers, in routing order. |
@@ -436,7 +436,6 @@ The key history types are:
 
 ```sh
 cargo test                                   # unit, API, conformance and key history tests; no network
-cargo test                                  # missing or pre-ML-DSA fixtures fail
 SDPP_GO=go SDPP_PYTHON=python cargo test --test conformance -- --test-threads=1   # + interoperability
 cargo test --test keyhistory                 # the key history vectors only
 cargo test --test conformance -- --ignored   # live check against https://sdpp.net/examples/dispatch.txt

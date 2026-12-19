@@ -1,11 +1,13 @@
 # SDPP Provenance — Open Journal Systems (OJS 3.3 / 3.4) Plugin
 
+Requires PHP 8.0 or later and a compatible OJS installation. Use a PHP release still receiving security updates.
+
 Cryptographically sign published academic PDFs with **Simple Document Provenance Protocol (SDPP)** post-quantum ML-DSA signatures and RFC 3161 timestamps right inside OJS.
 
 ## Install (2 minutes)
 
-1. Download **`sdpp-ojs-0.2.0.tar.gz`** from https://sdpp.net/integrations.html.
-2. In OJS, go to **Website Settings → Plugins → Upload A New Plugin** and upload `sdpp-ojs-0.2.0.tar.gz`.
+1. Download **`sdpp-ojs-0.2.1.tar.gz`** from https://sdpp.net/integrations.html.
+2. In OJS, go to **Website Settings → Plugins → Upload A New Plugin** and upload `sdpp-ojs-0.2.1.tar.gz`.
 3. Enable **SDPP Provenance** under **Generic Plugins**, then click **Settings**.
 4. Click **Generate ML-DSA-87 Key Pair** (private `.pem` downloads straight to your computer — never saved in OJS), add the displayed DNS TXT record, and click **Save**.
 5. Click **Check DNS & HTTPS Live** to confirm `Ready`.

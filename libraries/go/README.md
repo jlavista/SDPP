@@ -2,7 +2,7 @@
 
 Go implementation of the **Simple Domain Provenance Protocol**
 ([`draft-lavista-sdpp-00`](../../public/drafts/draft-lavista-sdpp-00.md)) library API
-([`libraries/API.md`](../API.md), version 0.2.0). Version 0.2.0 is post-quantum: records are signed with pure ML-DSA
+([`libraries/API.md`](../API.md), version 0.2.1). Version 0.2.1 is post-quantum: records are signed with pure ML-DSA
 (FIPS 204), ML-DSA-87 (`mldsa87`) by default or ML-DSA-65 (`mldsa65`), and every SDPP hash is SHA-512. SDPP keys and
 records have no Ed25519 support.
 
@@ -102,7 +102,7 @@ Optional arguments are passed in an options struct; a nil pointer means all defa
 
 | Name | Value |
 |---|---|
-| `Version` | `"0.2.0"` |
+| `Version` | `"0.2.1"` |
 | `AlgorithmMLDSA87`, `AlgorithmMLDSA65` | `"mldsa87"` (ML-DSA-87: 2592-octet public key, 4627-octet signature), `"mldsa65"` (ML-DSA-65: 1952, 3309) |
 | `DefaultAlgorithm` | `AlgorithmMLDSA87` |
 | `Algorithms []string` | `mldsa87, mldsa65` (default first) |
@@ -412,7 +412,7 @@ four deterministic fixtures (all but the timestamp example) regenerate byte for 
 The interoperability tests run `testdata/pyref.py` (key files, files signed by each library in every format,
 unsigned and malformed files, timestamp requests and tokens, NSEC3 opt-out proofs) and are skipped unless
 `SDPP_PYTHON` names an interpreter with the dependencies of `python/sdpp` and `python/sdpp/__init__.py` declares
-`__version__ = "0.2.0"`. The live test runs only with `SDPP_LIVE=1`, expects `Verified (DNS + HTTPS)` for
+`__version__ = "0.2.1"`. The live test runs only with `SDPP_LIVE=1`, expects `Verified (DNS + HTTPS)` for
 `sdpp.net` / `pq1`, and is skipped until `https://sdpp.net/examples/dispatch.txt.sdpp` holds a post-quantum record.
 
 ## Notes

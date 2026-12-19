@@ -107,7 +107,7 @@ export async function runChecks(): Promise<Check[]> {
   let ref;
   try { ref = referenceVector(); } catch (error) {
     group = 'Fixtures';
-    add('Fixtures regenerated for ML-DSA (library API 0.2.0)', 'yes', `no: ${message(error)}`);
+    add('Fixtures regenerated for ML-DSA (library API 0.2.1)', 'yes', `no: ${message(error)}`);
     return checks;
   }
   const refContent = hexToBytes(ref.content_hex);

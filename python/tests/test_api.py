@@ -1,4 +1,4 @@
-"""The package surface (API.md 0.2.0): exports and version, the signing conveniences, sign_folder and verify options."""
+"""The package surface (API.md 0.2.1): exports and version, the signing conveniences, sign_folder and verify options."""
 
 import base64
 import os
@@ -18,10 +18,10 @@ VERIFIED = "Verified (DNSSEC)"
 
 
 def test_version_and_exports():
-    assert sdpp.__version__ == sdpp.VERSION == "0.2.0"
+    assert sdpp.__version__ == sdpp.VERSION == "0.2.1"
     # Other libraries' interop tests read this exact line.
-    assert '__version__ = "0.2.0"' in (PACKAGE / "__init__.py").read_text().splitlines()
-    assert re.search(r'^version = "0\.2\.0"$', (PACKAGE.parent / "pyproject.toml").read_text(), re.M)
+    assert '__version__ = "0.2.1"' in (PACKAGE / "__init__.py").read_text().splitlines()
+    assert re.search(r'^version = "0\.2\.1"$', (PACKAGE.parent / "pyproject.toml").read_text(), re.M)
     assert [name for name in sdpp.__all__ if not hasattr(sdpp, name)] == []
     assert sdpp.ALGORITHMS == ("mldsa87", "mldsa65") and sdpp.DEFAULT_ALGORITHM == "mldsa87"
     assert sdpp.SUPPORTED_FORMATS == ("png", "jpeg", "webp", "gif", "pdf", "mov", "mp4", "webm", "mp3", "docx",
