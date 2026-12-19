@@ -27,7 +27,7 @@ function decodeUtf8NoNul(data: Uint8Array, label: string): string {
 // --- HTML structural validator ------------------------------------------------
 
 const HTML_WS = new Set([' ', '\t', '\r', '\n', '\f']);
-const HTML_RAW_TAGS = new Set(['script', 'style', 'textarea', 'title']);
+const HTML_RAW_TAGS = new Set(['script', 'style', 'textarea', 'title', 'iframe', 'xmp', 'noembed', 'noframes', 'noscript']);
 const HTML_DOCTYPE_RE = /^<!doctype\s+html(?:\s|>)/i;
 const HTML_TAG_NAME_RE = /^[A-Za-z][A-Za-z0-9:-]*/;
 
@@ -54,11 +54,10 @@ export function checkHtml(data: Uint8Array): void {
       const bodyStart = i + 4;
       if (text.startsWith('>', bodyStart)) { i = bodyStart + 1; continue; }
       if (text.startsWith('->', bodyStart)) { i = bodyStart + 2; continue; }
-      const endStd = text.indexOf('-->', bodyStart);
-      const endAlt = text.indexOf('--!>', bodyStart);
-      if (endStd < 0 && endAlt < 0) throw new TextFormatError('Unclosed HTML comment');
-      if (endStd >= 0 && (endAlt < 0 || endStd < endAlt)) i = endStd + 3;
-      else i = endAlt + 4;
+      const end = /--!?>/g;
+      end.lastIndex = bodyStart;
+      if (!end.test(text)) throw new TextFormatError('Unclosed HTML comment');
+      i = end.lastIndex;
       continue;
     }
 
@@ -109,12 +108,12 @@ export function checkHtml(data: Uint8Array): void {
       if (tag !== 'html') throw new TextFormatError('HTML must begin with <!DOCTYPE html> or <html>');
       firstSig = 'html';
     }
-    const selfClosing = text[p - 1] === '/';
+    if (tag === 'plaintext') throw new TextFormatError('HTML plaintext consumes the rest of the document');
     lastSig = tag;
     i = p + 1;
 
-    if (HTML_RAW_TAGS.has(tag) && !selfClosing) {
-      const closeRe = new RegExp(`</${tag}(?=[\\s/>])`, 'gi');
+    if (HTML_RAW_TAGS.has(tag)) {
+      const closeRe = new RegExp(`</${tag}(?=[ \\t\\r\\n\\f/>])`, 'gi');
       closeRe.lastIndex = i;
       const cm = closeRe.exec(text);
       if (!cm) throw new TextFormatError(`Unclosed <${tag}> element in HTML`);

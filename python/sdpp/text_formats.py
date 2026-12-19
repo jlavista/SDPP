@@ -33,10 +33,11 @@ def _decode_utf8_no_nul(data: bytes, label: str) -> str:
 
 # --- HTML structural validator ------------------------------------------------
 
+_HTML_COMMENT_END = re.compile(r"--!?>")
 _HTML_WS = " \t\r\n\f"
-_HTML_RAW_TAGS = frozenset(("script", "style", "textarea", "title"))
-_HTML_DOCTYPE_RE = re.compile(r"^<!doctype\s+html(?:\s|>)", re.IGNORECASE)
-_HTML_TAG_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9:-]*")
+_HTML_RAW_TAGS = frozenset(("script", "style", "textarea", "title", "iframe", "xmp", "noembed", "noframes", "noscript"))
+_HTML_DOCTYPE_RE = re.compile(r"<!doctype\s+html(?:\s|>)", re.IGNORECASE)
+_HTML_TAG_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9:-]*")
 
 
 def check_html(data: bytes) -> None:
@@ -75,18 +76,14 @@ def check_html(data: bytes) -> None:
             if text.startswith("->", body_start):
                 i = body_start + 2
                 continue
-            end_std = text.find("-->", body_start)
-            end_alt = text.find("--!>", body_start)
-            if end_std < 0 and end_alt < 0:
+            end = _HTML_COMMENT_END.search(text, body_start)
+            if end is None:
                 raise TextFormatError("Unclosed HTML comment")
-            if end_std >= 0 and (end_alt < 0 or end_std < end_alt):
-                i = end_std + 3
-            else:
-                i = end_alt + 4
+            i = end.end()
             continue
 
         # DOCTYPE declaration
-        if text[i:i + 2].lower() == "<!" and _HTML_DOCTYPE_RE.match(text[i:]):
+        if text[i:i + 2].lower() == "<!" and _HTML_DOCTYPE_RE.match(text, i):
             gt = text.find(">", i + 2)
             if gt < 0:
                 raise TextFormatError("Unclosed HTML DOCTYPE declaration")
@@ -98,7 +95,7 @@ def check_html(data: bytes) -> None:
 
         # Closing tag </name ...>
         if text.startswith("</", i):
-            m = _HTML_TAG_NAME_RE.match(text[i + 2:])
+            m = _HTML_TAG_NAME_RE.match(text, i + 2)
             if not m:
                 raise TextFormatError("Malformed HTML closing tag")
             tag = m.group(0).lower()
@@ -112,7 +109,7 @@ def check_html(data: bytes) -> None:
             continue
 
         # Opening tag <name ...>
-        m = _HTML_TAG_NAME_RE.match(text[i + 1:])
+        m = _HTML_TAG_NAME_RE.match(text, i + 1)
         if not m:
             # Bare '<' in text (e.g. "a < b")
             if first_sig is None:
@@ -141,13 +138,14 @@ def check_html(data: bytes) -> None:
             if tag != "html":
                 raise TextFormatError("HTML must begin with <!DOCTYPE html> or <html>")
             first_sig = "html"
-        self_closing = text[p - 1] == "/"
+        if tag == "plaintext":
+            raise TextFormatError("HTML plaintext consumes the rest of the document")
         last_sig = tag
         i = p + 1
 
-        # Raw text elements (<script>, <style>, <textarea>, <title>)
-        if tag in _HTML_RAW_TAGS and not self_closing:
-            close_re = re.compile(rf"</{tag}(?=[\s/>])", re.IGNORECASE)
+        # A trailing slash does not close non-void HTML elements.
+        if tag in _HTML_RAW_TAGS:
+            close_re = re.compile(rf"</{tag}(?=[ \t\r\n\f/>])", re.IGNORECASE | re.ASCII)
             cm = close_re.search(text, i)
             if cm is None:
                 raise TextFormatError(f"Unclosed <{tag}> element in HTML")

@@ -59,7 +59,7 @@ fn find(text: &[char], pat: &str, from: usize) -> Option<usize> {
 }
 
 const HTML_WS: [char; 5] = [' ', '\t', '\r', '\n', '\x0c'];
-const HTML_RAW_TAGS: [&str; 4] = ["script", "style", "textarea", "title"];
+const HTML_RAW_TAGS: [&str; 9] = ["script", "style", "textarea", "title", "iframe", "xmp", "noembed", "noframes", "noscript"];
 
 /// Python `re.IGNORECASE` equality of a text character with a lowercase ASCII pattern letter.
 fn ci_eq(ch: char, pat: char) -> bool {
@@ -146,14 +146,12 @@ pub fn check_html(data: &[u8]) -> R<()> {
                 i = body_start + 2;
                 continue;
             }
-            let end_std = find(&text, "-->", body_start);
-            let end_alt = find(&text, "--!>", body_start);
-            match (end_std, end_alt) {
-                (None, None) => return fail("Unclosed HTML comment"),
-                (Some(s), alt) if alt.map_or(true, |a| s < a) => i = s + 3,
-                (_, Some(a)) => i = a + 4,
-                _ => unreachable!(),
-            }
+            let Some(end) = (body_start..n).find(|&k| {
+                text[k..].starts_with(&['-', '-', '>']) || text[k..].starts_with(&['-', '-', '!', '>'])
+            }) else {
+                return fail("Unclosed HTML comment");
+            };
+            i = end + if text[end + 2] == '!' { 4 } else { 3 };
             continue;
         }
         if i + 1 < n && text[i + 1] == '!' && doctype_match(&text, i) {
@@ -217,16 +215,18 @@ pub fn check_html(data: &[u8]) -> R<()> {
             }
             first_sig = Some("html".into());
         }
-        let self_closing = text[p - 1] == '/';
+        if tag == "plaintext" {
+            return fail("HTML plaintext consumes the rest of the document");
+        }
         last_sig = Some(tag.clone());
         i = p + 1;
-        if HTML_RAW_TAGS.contains(&tag.as_str()) && !self_closing {
+        if HTML_RAW_TAGS.contains(&tag.as_str()) {
             let mut close_end = None;
             let mut q = i;
             while q < n {
                 if text[q] == '<' && q + 1 < n && text[q + 1] == '/' && ci_starts_with(&text, q + 2, &tag) {
                     let after = q + 2 + tag.len();
-                    if after < n && (py_isspace(text[after]) || text[after] == '/' || text[after] == '>') {
+                    if after < n && (HTML_WS.contains(&text[after]) || text[after] == '/' || text[after] == '>') {
                         close_end = Some(after);
                         break;
                     }

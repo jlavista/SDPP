@@ -239,16 +239,15 @@ final class TextFormats {
                     i = bodyStart + 2;
                     continue;
                 }
-                int endStd = find(text, "-->", bodyStart);
-                int endAlt = find(text, "--!>", bodyStart);
-                if (endStd < 0 && endAlt < 0) {
+                i = bodyStart;
+                while (i + 2 < n && !(text[i] == '-' && text[i + 1] == '-'
+                        && (text[i + 2] == '>' || (text[i + 2] == '!' && i + 3 < n && text[i + 3] == '>')))) {
+                    i++;
+                }
+                if (i + 2 >= n) {
                     throw new TextFormatException("Unclosed HTML comment");
                 }
-                if (endStd >= 0 && (endAlt < 0 || endStd < endAlt)) {
-                    i = endStd + 3;
-                } else {
-                    i = endAlt + 4;
-                }
+                i += text[i + 2] == '!' ? 4 : 3;
                 continue;
             }
             if (i + 1 < n && text[i + 1] == '!' && doctypeAt(text, i)) {
@@ -314,11 +313,13 @@ final class TextFormats {
                 }
                 firstSig = "html";
             }
-            boolean selfClosing = text[p - 1] == '/';
+            if (tag.equals("plaintext")) {
+                throw new TextFormatException("HTML plaintext consumes the rest of the document");
+            }
             lastSig = tag;
             i = p + 1;
-            if ((tag.equals("script") || tag.equals("style") || tag.equals("textarea") || tag.equals("title"))
-                    && !selfClosing) {
+            if (java.util.Set.of("script", "style", "textarea", "title", "iframe", "xmp", "noembed",
+                    "noframes", "noscript").contains(tag)) {
                 int cmEnd = -1;
                 for (int s = i; s + 2 + tag.length() < n; s++) {
                     if (text[s] != '<' || text[s + 1] != '/') {
@@ -332,7 +333,7 @@ final class TextFormats {
                         }
                     }
                     int after = s + 2 + tag.length();
-                    if (ok && (isSpace(text[after]) || text[after] == '/' || text[after] == '>')) {
+                    if (ok && (htmlWs(text[after]) || text[after] == '/' || text[after] == '>')) {
                         cmEnd = after;
                         break;
                     }

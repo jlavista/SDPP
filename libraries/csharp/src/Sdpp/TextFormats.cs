@@ -39,9 +39,10 @@ internal static class TextFormats
     // --- HTML ------------------------------------------------------------------------------------
 
     private const string HtmlWs = " \t\r\n\f";
-    private static readonly HashSet<string> HtmlRawTags = new() { "script", "style", "textarea", "title" };
-    private static readonly Regex HtmlDoctype = new(@"\A<!doctype\s+html(?:\s|>)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-    private static readonly Regex HtmlTagName = new(@"\A[A-Za-z][A-Za-z0-9:-]*", RegexOptions.CultureInvariant);
+    private static readonly HashSet<string> HtmlRawTags = new() { "script", "style", "textarea", "title", "iframe", "xmp", "noembed", "noframes", "noscript" };
+    private static readonly Regex HtmlCommentEnd = new("--!?>");
+    private static readonly Regex HtmlDoctype = new(@"\G<!doctype\s+html(?:\s|>)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex HtmlTagName = new(@"\G[A-Za-z][A-Za-z0-9:-]*", RegexOptions.CultureInvariant);
 
     public static void CheckHtml(byte[] data)
     {
@@ -67,13 +68,12 @@ internal static class TextFormats
                 var bodyStart = i + 4;
                 if (At(text, bodyStart, ">")) { i = bodyStart + 1; continue; }
                 if (At(text, bodyStart, "->")) { i = bodyStart + 2; continue; }
-                var endStd = text.IndexOf("-->", bodyStart, StringComparison.Ordinal);
-                var endAlt = text.IndexOf("--!>", bodyStart, StringComparison.Ordinal);
-                if (endStd < 0 && endAlt < 0) throw new TextFormatError("Unclosed HTML comment");
-                i = endStd >= 0 && (endAlt < 0 || endStd < endAlt) ? endStd + 3 : endAlt + 4;
+                var end = HtmlCommentEnd.Match(text, bodyStart);
+                if (!end.Success) throw new TextFormatError("Unclosed HTML comment");
+                i = end.Index + end.Length;
                 continue;
             }
-            if (At(text, i, "<!") && HtmlDoctype.IsMatch(text[i..]))
+            if (At(text, i, "<!") && HtmlDoctype.IsMatch(text, i))
             {
                 var gt = text.IndexOf('>', i + 2);
                 if (gt < 0) throw new TextFormatError("Unclosed HTML DOCTYPE declaration");
@@ -84,7 +84,7 @@ internal static class TextFormats
             }
             if (At(text, i, "</"))
             {
-                var m0 = HtmlTagName.Match(text[(i + 2)..]);
+                var m0 = HtmlTagName.Match(text, i + 2);
                 if (!m0.Success) throw new TextFormatError("Malformed HTML closing tag");
                 var ctag = m0.Value.ToLowerInvariant();
                 var gt = text.IndexOf('>', i + 2 + ctag.Length);
@@ -94,7 +94,7 @@ internal static class TextFormats
                 i = gt + 1;
                 continue;
             }
-            var m = HtmlTagName.Match(text[(i + 1)..]);
+            var m = HtmlTagName.Match(text, i + 1);
             if (!m.Success)
             {
                 if (firstSig is null) throw new TextFormatError("HTML must begin with <!DOCTYPE html> or <html>");
@@ -119,12 +119,12 @@ internal static class TextFormats
                 if (tag != "html") throw new TextFormatError("HTML must begin with <!DOCTYPE html> or <html>");
                 firstSig = "html";
             }
-            var selfClosing = text[p - 1] == '/';
+            if (tag == "plaintext") throw new TextFormatError("HTML plaintext consumes the rest of the document");
             lastSig = tag;
             i = p + 1;
-            if (HtmlRawTags.Contains(tag) && !selfClosing)
+            if (HtmlRawTags.Contains(tag))
             {
-                var closeRe = new Regex("</" + tag + @"(?=[\s/>])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                var closeRe = new Regex("</" + tag + @"(?=[ \t\r\n\f/>])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
                 var cm = closeRe.Match(text, i);
                 if (!cm.Success) throw new TextFormatError($"Unclosed <{tag}> element in HTML");
                 var gt = text.IndexOf('>', cm.Index + cm.Length);

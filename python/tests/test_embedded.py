@@ -34,6 +34,17 @@ def payload_of(signed: bytes) -> bytes:
     return embed.extract(signed).payload
 
 
+@pytest.mark.parametrize("tag", ["script", "style", "textarea", "title", "iframe", "xmp",
+                                 "noembed", "noframes", "noscript", "plaintext"])
+def test_html_requires_clean_end_state_even_with_trailing_slash(tag):
+    from sdpp.text_formats import TextFormatError, check_html
+
+    with pytest.raises(TextFormatError):
+        check_html(f"<html><{tag}/></html>".encode())
+    if tag != "plaintext":
+        check_html(f"<html><{tag}/></{tag}></html>".encode())
+
+
 def test_every_binding_round_trips_and_strips_to_the_original():
     assert sdpp.SUPPORTED_FORMATS == ("png", "jpeg", "webp", "gif", "pdf", "mov", "mp4", "webm", "mp3", "docx", "xlsx",
                                       "pptx", "html", "js", "css", "json")

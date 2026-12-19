@@ -222,16 +222,17 @@ func checkHTML(data []byte) error {
 				i = bs + 2
 				continue
 			}
-			endStd := runeFind(text, "-->", bs)
-			endAlt := runeFind(text, "--!>", bs)
-			if endStd < 0 && endAlt < 0 {
+			i = bs
+			for i < n && !runeStarts(text, i, "-->") && !runeStarts(text, i, "--!>") {
+				i++
+			}
+			if i == n {
 				return terr("Unclosed HTML comment")
 			}
-			if endStd >= 0 && (endAlt < 0 || endStd < endAlt) {
-				i = endStd + 3
-			} else {
-				i = endAlt + 4
+			if text[i+2] == '!' {
+				i++
 			}
+			i += 3
 			continue
 		}
 		if i+1 < n && text[i+1] == '!' && matchDoctype(text, i) {
@@ -297,10 +298,13 @@ func checkHTML(data []byte) error {
 			}
 			firstSig = "html"
 		}
-		selfClosing := text[p-1] == '/'
+		if tag == "plaintext" {
+			return terr("HTML plaintext consumes the rest of the document")
+		}
 		lastSig = tag
 		i = p + 1
-		if (tag == "script" || tag == "style" || tag == "textarea" || tag == "title") && !selfClosing {
+		switch tag {
+		case "script", "style", "textarea", "title", "iframe", "xmp", "noembed", "noframes", "noscript":
 			cmEnd := -1
 			tr := []rune(tag)
 			for k := i; k+2+len(tr) < n; k++ {
@@ -318,7 +322,7 @@ func checkHTML(data []byte) error {
 					continue
 				}
 				f := text[k+2+len(tr)]
-				if pyIsSpace(f) || f == '/' || f == '>' {
+				if isHTMLWS(f) || f == '/' || f == '>' {
 					cmEnd = k + 2 + len(tr)
 					break
 				}
