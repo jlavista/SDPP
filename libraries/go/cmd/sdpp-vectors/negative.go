@@ -313,6 +313,8 @@ func buildNegativeVectors(g *gen) any {
 	n.lines("domain-single-label", "d=localhost (one label): Invalid.", []string{mod(domain("localhost"))}, invalid, 0)
 	n.lines("domain-trailing-dot", "d=example.org. (trailing dot): Invalid.",
 		[]string{mod(domain("example.org."))}, invalid, 0)
+	n.lines("domain-idna-symbol", "IDNA2008 rejects an A-label encoding an emoji even if UTS 46 accepts it.",
+		[]string{mod(domain("xn--ls8h.example"))}, invalid, 0)
 	n.lines("domain-ipv4", "d=192.0.2.1 (an IP literal; numeric top-level label): Invalid.",
 		[]string{mod(domain("192.0.2.1"))}, invalid, 0)
 	n.lines("domain-label-64-octets", "A 64-octet label in d: Invalid.",

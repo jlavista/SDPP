@@ -22,6 +22,8 @@ test('retirement preserves a key and cannot be undone or extended', () => {
   assert.throws(() => mergeKeysMap(retired, 'pq1', `${VALID_TXT}; na=200`));
   assert.throws(() => mergeKeysMap(keys, 'old1', VALID_TXT));
   assert.ok(buildDnsTxtPayload('xn--e1afmkfd.xn--p1ai', 'pq1', VALID_TXT));
+  assert.throws(() => buildDnsTxtPayload('xn--ls8h.example', 'pq1', VALID_TXT));
+  assert.throws(() => buildDnsTxtPayload('xn--abc.example', 'pq1', VALID_TXT));
 });
 
 test('selector, key record, and public key validators follow SDPP ABNF', () => {

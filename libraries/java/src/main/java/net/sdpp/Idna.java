@@ -255,7 +255,10 @@ final class Idna {
     private static String fold(String s) {
         StringBuilder out = new StringBuilder();
         s.codePoints().forEach(cp -> {
-            if (in(cp, 0xAB70, 0xABBF) || in(cp, 0x13F8, 0x13FD)) {
+            // Default case folding preserves dotless i and folds Cherokee to uppercase.
+            if (cp == 0x0131 || in(cp, 0x13A0, 0x13F5)) {
+                out.appendCodePoint(cp);
+            } else if (in(cp, 0xAB70, 0xABBF) || in(cp, 0x13F8, 0x13FD)) {
                 out.appendCodePoint(Character.toUpperCase(cp));
             } else {
                 out.append(new String(Character.toChars(cp)).toUpperCase(Locale.ROOT).toLowerCase(Locale.ROOT));

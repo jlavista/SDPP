@@ -32,7 +32,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
-import { fileURLToPath } from 'node:url';
+import { domainToASCII, domainToUnicode, fileURLToPath } from 'node:url';
 import { isValidKeyRecord, isValidPublicKey, isValidSelector, parseKeysConfig } from './src/worker.js';
 
 const CF_API = 'https://api.cloudflare.com/client/v4';
@@ -70,7 +70,13 @@ export function resolveTextOrFile(value) {
 export function buildDnsTxtPayload(domain, selector, txtRecord) {
   const cleanDomain = normalizeDomain(domain);
   const cleanSelector = String(selector || '').trim().toLowerCase();
-  if (cleanDomain.length > 253 || !cleanDomain.includes('.') || /^\d+$/.test(cleanDomain.split('.').at(-1))
+  const unicode = domainToUnicode(cleanDomain);
+  if (`${cleanSelector}._sdpp.${cleanDomain}`.length > 253 || !cleanDomain.includes('.')
+      || /^(?:\d+|0x[0-9a-f]*)$/.test(cleanDomain.split('.').at(-1))
+      || domainToASCII(unicode) !== cleanDomain
+      || unicode.split('.').some(label => label.startsWith('xn--'))
+      || /[^\p{Ll}\p{Lu}\p{Lo}\p{Lm}\p{Mn}\p{Mc}\p{Nd}.\u06fd\u06fe\u0f0b\u3007\u00b7\u0375\u05f3\u05f4\u30fb\u200c\u200d-]/u.test(unicode)
+      || /[\u0640\u07fa\u302e\u302f\u3031-\u3035\u303b\u20d0-\u20ff\u{1d100}-\u{1d24f}\u1100-\u11ff\ua960-\ua97f\ud7b0-\ud7ff]/u.test(unicode)
       || !cleanDomain.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) {
     throw new Error(`Invalid domain: "${domain}"`);
   }

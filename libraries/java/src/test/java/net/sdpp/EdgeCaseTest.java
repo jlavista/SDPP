@@ -433,6 +433,9 @@ class EdgeCaseTest {
                     assertThrows(SdppFormatException.class, () -> Sdpp.dnsName(bad, "key1")).getMessage(), bad);
         }
         assertEquals("key1._sdpp.xn--bcher-kva.example", Sdpp.dnsName("xn--bcher-kva.example", "key1"));
+        for (String label : new String[]{"xn--cfa", "xn--58d", "xn--lce"}) {
+            assertEquals("key1._sdpp." + label + ".example", Sdpp.dnsName(label + ".example", "key1"));
+        }
         assertEquals("Invalid domain or selector",
                 assertThrows(SdppFormatException.class, () -> Sdpp.dnsName("xn--Bcher-kva.de", "key1")).getMessage());
     }
