@@ -457,11 +457,11 @@ function renderVerify(r) {
     let headline, reason, extra = null;
     switch (rec.status) {
       case 'Verified (DNSSEC)':
-        headline = ['Published by ', domain];
+        headline = ['Signature verified for ', domain];
         reason = `The signature is valid, and ${rec.domain}'s DNSSEC-protected DNS confirms the signing key is theirs.`;
         break;
       case 'Verified (DNS + HTTPS)':
-        headline = ['Published by ', domain];
+        headline = ['Signature verified for ', domain];
         reason = `The signature is valid, and ${rec.domain} confirms the signing key both in DNS and on its website (HTTPS).`;
         break;
       case 'Revoked':

@@ -149,7 +149,7 @@ Options:
   --json                  print {"folder", "files": [{"path", "timestamp"}], "warnings"} instead""",
     "verify": """\
 Usage: sdpp verify FILE [--sidecar FILE.sdpp] [--resolver cloudflare|google|quad9] [--tsa-ca PATH] [--no-tsa]
-                   [--algorithms mldsa87,mldsa65] [--history] [--registration] [--json]
+                   [--algorithms mldsa87,mldsa65] [--expected-domain DOMAIN] [--history] [--registration] [--json]
 
 Verifies FILE's signatures: those in --sidecar, else in FILE.sdpp when it exists, else the one embedded in
 FILE. Each signing key must match the domain's DNS TXT record at NAME._sdpp.DOMAIN (DNS-over-HTTPS with
@@ -166,6 +166,7 @@ Options:
   --tsa-ca PATH           trust the TSA CA certificates in this PEM file instead of the built-in roots
   --no-tsa                do not check timestamps (time evidence "not checked")
   --algorithms LIST       accepted algorithms (default mldsa87,mldsa65); others are "Unable to verify"
+  --expected-domain DOMAIN  require every signature to verify for this exact lower-case DNS name
   --history               also fetch each signing domain's key history (https://DOMAIN/.well-known/sdpp/history/
                           entries.txt; this contacts the publisher), show when the key was added and which key
                           endorsed it, and check the Sigsum proofs served beside it (submitter.pub, N.proof) to
@@ -823,6 +824,7 @@ def _verify_parser() -> _Parser:
     p.add_argument("--no-tsa", action="store_true")
     p.add_argument("--algorithms")
     p.add_argument("--history", action="store_true")
+    p.add_argument("--expected-domain")
     p.add_argument("--registration", action="store_true")
     p.add_argument("--json", action="store_true")
     return p
@@ -879,6 +881,11 @@ def _time_lines(evidence: core.TimeEvidence | None) -> list[tuple[str, str]]:
 def _verify(args: argparse.Namespace) -> int:
     if args.no_tsa and args.tsa_ca:
         raise UsageError("--no-tsa cannot be combined with --tsa-ca")
+    if args.expected_domain is not None:
+        try:
+            core.owner(args.expected_domain, "a")
+        except FormatError as exc:
+            raise UsageError("invalid --expected-domain") from exc
     algorithms = _algorithms_option(args.algorithms)
     path = Path(args.file)
     data = path.read_bytes()
@@ -886,7 +893,8 @@ def _verify(args: argparse.Namespace) -> int:
     roots = None if args.no_tsa else _tsa_roots(args.tsa_ca)
     report = api.verify(data, sidecar=sidecar, filename=path.name, resolver=args.resolver, tsa_roots=roots,
                         algorithms=algorithms)
-    verified = api.is_verified(report)
+    matches = args.expected_domain is None or all(r.domain == args.expected_domain for r in report.records)
+    verified = api.is_verified(report) and matches
     records: list[core.Record | None] = [None] * len(report.records)
     histories: dict[str, HistoryReport | str] = {}
     logs: dict[str, sigsum.LogCheck] = {}
@@ -894,6 +902,9 @@ def _verify(args: argparse.Namespace) -> int:
     now = _now()
     if args.history or args.registration:
         records = _signed_records(data, sidecar, path.name, len(report.records))
+        for index, row in enumerate(report.records):
+            if row.status not in (api.VERIFIED_DNSSEC, api.VERIFIED_DNS_HTTPS, api.REVOKED):
+                records[index] = None
     if args.history:
         histories = _fetch_histories(records)
         logs = _check_logs(records, histories)
@@ -906,6 +917,8 @@ def _verify(args: argparse.Namespace) -> int:
                 result["history"] = _history_json(record, histories)
         document = {"file": args.file, "binding": report.binding, "records": results,
                     "key_lookups": report.key_lookups, "https_lookups": report.https_lookups, "verified": verified}
+        if args.expected_domain is not None:
+            document["expected_domain"] = args.expected_domain
         if args.history:
             document["histories"] = _histories_json(histories, logs)
         if args.registration:
@@ -922,6 +935,8 @@ def _verify(args: argparse.Namespace) -> int:
     else:
         where = f"signature embedded in the {_format(report.binding)}"
     print(f"{args.file}: {where}")
+    if not matches:
+        print(f"Domain mismatch: expected {args.expected_domain}")
     total = len(report.records)
     for i, result in enumerate(report.records, 1):
         print()
@@ -929,7 +944,8 @@ def _verify(args: argparse.Namespace) -> int:
             print(f"Signature {i} of {total}")
         rows = [("Result", result.status)]
         if result.domain is not None:
-            rows.append(("Signed by", f'{result.domain} (selector "{result.selector}")'))
+            label = "Signed by" if result.status in (api.VERIFIED_DNSSEC, api.VERIFIED_DNS_HTTPS) else "Claimed domain"
+            rows.append((label, f'{result.domain} (selector "{result.selector}")'))
         if result.algorithm is not None:
             rows.append(("Algorithm", _algorithm(result.algorithm)))
         authorization = _authorization(result)

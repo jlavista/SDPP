@@ -1233,7 +1233,7 @@ func (s *server) handleVerify(w http.ResponseWriter, r *http.Request) {
 		out.Records = append(out.Records, vr)
 	}
 	if req.History || req.Registration {
-		records := signedRecords(data, sidecar, fe.name, len(report.Records))
+		records := signedRecords(data, sidecar, fe.name, report.Records)
 		signals := lookupSignals(records, req.History, req.Registration, s.signalFetch())
 		for i := range out.Records {
 			out.Records[i].History = signals.view(i)

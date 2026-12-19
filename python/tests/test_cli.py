@@ -411,6 +411,19 @@ def test_verify_output_json_and_exit_codes(env):
     assert code == 0 and f"signatures in {path}.sdpp" in out
 
 
+def test_verify_pins_domain_and_skips_invalid_signal_lookups(env):
+    path = env.file("report.txt", b"report")
+    env.sign(path, "--no-timestamp")
+    assert env.run("verify", path, "--expected-domain", DOMAIN)[0] == 0
+    code, out, _ = env.run("verify", path, "--expected-domain", "other.example", "--json")
+    assert code == 1 and not json.loads(out)["verified"]
+    path.write_bytes(b"edited")
+    code, out, _ = env.run("verify", path, "--history", "--registration", "--json")
+    doc = json.loads(out)
+    assert code == 1 and doc["histories"] == {} and doc["registrations"] == {}
+    assert "Claimed domain" in env.run("verify", path)[1]
+
+
 def test_verify_embedded_and_https_confirmed(env, monkeypatch):
     photo = env.file("photo.png", samples()["png"])
     env.sign(photo, "--embed", "--no-timestamp")

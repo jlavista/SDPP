@@ -179,7 +179,7 @@ Options:
   --tsa-ca PATH           validate timestamps against the CA certificates in this PEM file instead
   --json                  print {"folder", "files": [{"path", "timestamp"}], "warnings"} instead`,
 	"verify": `Usage: sdpp verify FILE [--sidecar FILE.sdpp] [--resolver cloudflare|google|quad9] [--tsa-ca PATH] [--no-tsa]
-                   [--algorithms mldsa87,mldsa65] [--history] [--registration] [--json]
+                   [--algorithms mldsa87,mldsa65] [--expected-domain DOMAIN] [--history] [--registration] [--json]
 
 Verifies FILE's signatures: those in --sidecar, else in FILE.sdpp when it exists, else the one embedded in
 FILE. Each signing key must match the domain's DNS TXT record at NAME._sdpp.DOMAIN (DNS-over-HTTPS with
@@ -197,6 +197,7 @@ Options:
   --no-tsa                do not check timestamps (time evidence "not checked")
   --tsa-roots WHICH       older spelling: public (the default), none (= --no-tsa) or PATH (= --tsa-ca PATH)
   --algorithms LIST       accepted algorithms (default mldsa87,mldsa65); others are "Unable to verify"
+  --expected-domain DOMAIN  require every signature to verify for this exact lower-case DNS name
   --history               also fetch each signing domain's key history (https://DOMAIN/.well-known/sdpp/history/
                           entries.txt; this contacts the publisher), show when the key was added and which key
                           endorsed it, and check the Sigsum proofs served beside it (submitter.pub, N.proof) to
@@ -1259,12 +1260,13 @@ type verifyRecordJSON struct {
 }
 
 type verifyJSON struct {
-	File         string             `json:"file"`
-	Binding      string             `json:"binding"`
-	Records      []verifyRecordJSON `json:"records"`
-	KeyLookups   int                `json:"key_lookups"`
-	HTTPSLookups int                `json:"https_lookups"`
-	Verified     bool               `json:"verified"`
+	File           string             `json:"file"`
+	Binding        string             `json:"binding"`
+	Records        []verifyRecordJSON `json:"records"`
+	KeyLookups     int                `json:"key_lookups"`
+	HTTPSLookups   int                `json:"https_lookups"`
+	Verified       bool               `json:"verified"`
+	ExpectedDomain string             `json:"expected_domain,omitempty"`
 	// Histories is set by verify --history only (a *domainHistories).
 	Histories any `json:"histories,omitempty"`
 	// Registrations is set by verify --registration only (a *domainRegistrations).
@@ -1350,7 +1352,11 @@ func timeRows(e *sdpp.TimeEvidence) [][2]string {
 func resultRows(r sdpp.Result) [][2]string {
 	rows := [][2]string{{"Result", r.Status}}
 	if r.Domain != "" {
-		rows = append(rows, [2]string{"Signed by", fmt.Sprintf(`%s (selector "%s")`, r.Domain, r.Selector)})
+		label := "Claimed domain"
+		if r.Status == sdpp.StatusVerifiedDNSSEC || r.Status == sdpp.StatusVerifiedDNSHTTPS {
+			label = "Signed by"
+		}
+		rows = append(rows, [2]string{label, fmt.Sprintf(`%s (selector "%s")`, r.Domain, r.Selector)})
 	}
 	if r.Algorithm != "" {
 		rows = append(rows, [2]string{"Algorithm", algorithmLabel(r.Algorithm)})
@@ -1458,6 +1464,8 @@ func (c *cli) verify(args []string) (int, error) {
 	fs.Var(&legacyRoots, "tsa-roots", "")
 	fs.Var(&algorithms, "algorithms", "")
 	withHistory := fs.Bool("history", false, "")
+	var expectedDomain strOpt
+	fs.Var(&expectedDomain, "expected-domain", "")
 	withRegistration := fs.Bool("registration", false, "")
 	asJSON := fs.Bool("json", false, "")
 	pos, err := c.parse(fs, args, []string{"FILE"})
@@ -1472,6 +1480,11 @@ func (c *cli) verify(args []string) (int, error) {
 	}
 	if legacyRoots.set && (*noTSA || tsaCA.set) {
 		return 2, usageError{"--tsa-roots cannot be combined with --tsa-ca or --no-tsa"}
+	}
+	if expectedDomain.set {
+		if _, err := sdpp.DNSName(expectedDomain.v, "a"); err != nil {
+			return 2, usageError{"invalid --expected-domain"}
+		}
 	}
 	algs, err := algorithmsOption(&algorithms)
 	if err != nil {
@@ -1494,19 +1507,27 @@ func (c *cli) verify(args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
+	matches := true
+	for _, record := range report.Records {
+		if expectedDomain.set && record.Domain != expectedDomain.v {
+			matches = false
+		}
+	}
 	code := 1
-	if sdpp.IsVerified(report) {
+	if matches && sdpp.IsVerified(report) {
 		code = 0
 	}
 	// The key histories (with their public logs) and the domain registrations are looked up only on
 	// request: informational, they never change the results.
 	var signals *verifySignals
 	if *withHistory || *withRegistration {
-		records := signedRecords(data, sidecarData, filepath.Base(path), len(report.Records))
+		records := signedRecords(data, sidecarData, filepath.Base(path), report.Records)
 		signals = lookupSignals(records, *withHistory, *withRegistration, signalFetch{})
 	}
 	if *asJSON {
 		doc := reportJSON(path, report)
+		doc.Verified = code == 0
+		doc.ExpectedDomain = expectedDomain.v
 		if signals != nil && signals.histories != nil {
 			for i := range doc.Records {
 				doc.Records[i].History = signals.histories.recordJSON(signals.records[i])
@@ -1519,6 +1540,9 @@ func (c *cli) verify(args []string) (int, error) {
 		return code, c.printJSON(doc)
 	}
 	fmt.Fprintf(c.stdout, "%s: %s\n", path, signatureWhere(report, sidecarPath))
+	if !matches {
+		fmt.Fprintf(c.stdout, "Domain mismatch: expected %s\n", expectedDomain.v)
+	}
 	for i, r := range report.Records {
 		fmt.Fprintln(c.stdout)
 		if len(report.Records) > 1 {

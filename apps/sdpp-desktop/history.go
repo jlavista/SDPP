@@ -361,7 +361,8 @@ func marshalPlain(v any) ([]byte, error) {
 
 // signedRecords returns the record behind each of count verification results, or nil where it
 // cannot be read.
-func signedRecords(data, sidecar []byte, name string, count int) []*sdpp.Record {
+func signedRecords(data, sidecar []byte, name string, results []sdpp.Result) []*sdpp.Record {
+	count := len(results)
 	records := make([]*sdpp.Record, count)
 	payload := sidecar
 	if payload == nil {
@@ -379,6 +380,11 @@ func signedRecords(data, sidecar []byte, name string, count int) []*sdpp.Record 
 		return records
 	}
 	for i, line := range lines {
+		switch results[i].Status {
+		case sdpp.StatusVerifiedDNSSEC, sdpp.StatusVerifiedDNSHTTPS, sdpp.StatusRevoked:
+		default:
+			continue
+		}
 		if r, err := sdpp.ParseRecord(line); err == nil {
 			records[i] = r
 		}

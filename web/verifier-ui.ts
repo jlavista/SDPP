@@ -547,7 +547,10 @@ export function wireFileVerifier(onChange?: () => void) {
   async function signalsFor(report: Report, payload: Uint8Array): Promise<Signal[][] | undefined> {
     const history = !!historyInput?.checked, registration = !!registrationInput?.checked;
     if (!history && !registration) return undefined;
-    const records = signedRecords(payload, report.records.length);
+    const records = signedRecords(payload, report.records.length).map((record, i) => {
+      const status = report.records[i].status;
+      return status.startsWith('Verified') || status === 'Revoked' ? record : null;
+    });
     const domains = [...new Set(records.filter(r => r !== null).map(r => r.domain))];
     const now = Math.floor(Date.now() / 1000);
     const offline = isOfflineArchiveOnly() ? 'offline archive-only mode makes no network requests' : null;
