@@ -14,6 +14,16 @@ const ENV = {
   }),
 };
 
+test('retirement preserves a key and cannot be undone or extended', () => {
+  const keys = JSON.parse(ENV.SDPP_KEYS);
+  const retired = mergeKeysMap(keys, 'pq1', `${VALID_TXT}; na=100`);
+  assert.equal(retired.pq1.pub, VALID_PUB);
+  assert.throws(() => mergeKeysMap(retired, 'pq1', VALID_TXT));
+  assert.throws(() => mergeKeysMap(retired, 'pq1', `${VALID_TXT}; na=200`));
+  assert.throws(() => mergeKeysMap(keys, 'old1', VALID_TXT));
+  assert.ok(buildDnsTxtPayload('xn--e1afmkfd.xn--p1ai', 'pq1', VALID_TXT));
+});
+
 test('selector, key record, and public key validators follow SDPP ABNF', () => {
   assert.equal(isValidSelector('pq1'), true);
   assert.equal(isValidSelector('press-2026'), true);
@@ -340,6 +350,14 @@ test('setup-cloudflare scopes Workers per domain, merges selectors on rotation, 
   );
 
   // Revoking press1 succeeds and clears its .pub entry while keeping press2 intact.
+  const failingFetch = (url, init) => String(url).endsWith('/settings')
+    ? new Response('{}', { status: 503 }) : mockFetch(url, init);
+  const before = [...storedWorkers];
+  await assert.rejects(upsertSdppOnCloudflare({
+    token: 'test', domain: 'news.example.org', selector: 'press3', txt: VALID_TXT, fetchImpl: failingFetch,
+  }), /Cannot read existing Worker settings/);
+  assert.deepEqual([...storedWorkers], before);
+
   const rev = mergeKeysMap(JSON.parse(storedWorkers.get('sdpp-news-example-org')), 'press1', REVOKED_TXT, VALID_PUB);
   assert.equal(rev.press1.txt, REVOKED_TXT);
   assert.equal(rev.press1.pub, '');

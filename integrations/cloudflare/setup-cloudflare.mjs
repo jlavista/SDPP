@@ -70,7 +70,8 @@ export function resolveTextOrFile(value) {
 export function buildDnsTxtPayload(domain, selector, txtRecord) {
   const cleanDomain = normalizeDomain(domain);
   const cleanSelector = String(selector || '').trim().toLowerCase();
-  if (!cleanDomain || !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(cleanDomain)) {
+  if (cleanDomain.length > 253 || !cleanDomain.includes('.') || /^\d+$/.test(cleanDomain.split('.').at(-1))
+      || !cleanDomain.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) {
     throw new Error(`Invalid domain: "${domain}"`);
   }
   if (!isValidSelector(cleanSelector)) {
@@ -143,14 +144,23 @@ async function fetchExistingWorkerKeys(fetchImpl, token, accountId, scriptName) 
     { headers },
   );
   if (res.status === 404) return {};
-  const data = await res.json().catch(() => null);
-  if (!res.ok || !data?.success) {
-    return {};
+  const data = await res.json();
+  if (!res.ok || !data?.success || !Array.isArray(data.result?.bindings)) {
+    throw new Error(`Cannot read existing Worker settings (HTTP ${res.status}); no keys were updated.`);
   }
-  const bindings = Array.isArray(data.result?.bindings) ? data.result.bindings : [];
-  const sdppBinding = bindings.find(b => b && b.name === 'SDPP_KEYS' && typeof b.text === 'string');
-  if (!sdppBinding) return {};
-  return parseKeysConfig({ SDPP_KEYS: sdppBinding.text });
+  const bindings = data.result.bindings.filter(b => b?.name === 'SDPP_KEYS');
+  if (bindings.length !== 1 || typeof bindings[0].text !== 'string') {
+    throw new Error('Existing Worker has no readable SDPP_KEYS binding; refusing to replace it.');
+  }
+  const source = JSON.parse(bindings[0].text);
+  if (!source || typeof source !== 'object' || Array.isArray(source)) throw new Error('Malformed SDPP_KEYS map');
+  const keys = parseKeysConfig({ SDPP_KEYS: source });
+  for (const [name, entry] of Object.entries(source)) {
+    if (!keys[name] || (entry.pub && keys[name].pub !== entry.pub)) {
+      throw new Error('Cannot preserve all existing SDPP_KEYS entries; refusing to update.');
+    }
+  }
+  return keys;
 }
 
 /** Merges a new or revoked selector into an existing SDPP_KEYS map while protecting selector immutability. */
@@ -162,7 +172,8 @@ export function mergeKeysMap(existingKeys, selector, txt, pub, { allowOverwrite 
   const merged = { ...(existingKeys || {}) };
   const prev = merged[cleanSelector];
 
-  if (prev && prev.txt && prev.txt !== cleanTxt && !revoking && !allowOverwrite) {
+  const retiring = prev && isValidKeyRecord(cleanTxt) && cleanTxt.split('; na=')[0] === prev.txt;
+  if (prev && prev.txt && prev.txt !== cleanTxt && !revoking && !retiring && !allowOverwrite) {
     throw new Error(
       `Selector "${cleanSelector}" is already published with a different key. ` +
       `Per SDPP rules, never replace an active selector's key material: rotate to a new selector (for example, "${cleanSelector}2"), ` +
@@ -170,7 +181,7 @@ export function mergeKeysMap(existingKeys, selector, txt, pub, { allowOverwrite 
     );
   }
 
-  merged[cleanSelector] = { txt: cleanTxt, pub: cleanPub };
+  merged[cleanSelector] = { txt: cleanTxt, pub: cleanPub || (retiring ? prev.pub : '') };
   return merged;
 }
 
