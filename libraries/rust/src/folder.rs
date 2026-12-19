@@ -11,12 +11,22 @@ use std::path::{Path, PathBuf};
 
 fn replace_file(path: &Path, data: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
-    let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
-    tmp.write_all(data)?;
-    match path.metadata() {
-        Ok(meta) => tmp.as_file().set_permissions(meta.permissions())?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+    let permissions = match path.metadata() {
+        Ok(meta) => Some(meta.permissions()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(e),
+    };
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(".sdpp-");
+    #[cfg(unix)]
+    if permissions.is_none() {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o666));
+    }
+    let mut tmp = builder.tempfile_in(path.parent().unwrap_or(Path::new(".")))?;
+    tmp.write_all(data)?;
+    if let Some(mode) = permissions {
+        tmp.as_file().set_permissions(mode)?;
     }
     tmp.persist(path).map_err(|e| e.error)?;
     Ok(())

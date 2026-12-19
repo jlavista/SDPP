@@ -8,8 +8,8 @@ from dataclasses import dataclass
 import hashlib
 import os
 from pathlib import Path
+import secrets
 import sys
-import tempfile
 import time as _clock
 from typing import Any, Literal
 
@@ -249,21 +249,20 @@ def _current_records(payload: bytes | None, digest: bytes, binding: str = DETACH
 
 
 def _replace(path: Path, data: bytes) -> None:
-    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".sdpp-", delete=False) as stream:
-        tmp = Path(stream.name)
-        try:
+    try:
+        mode = path.stat().st_mode & 0o777
+    except FileNotFoundError:
+        mode = None
+    tmp = path.with_name(".sdpp-" + secrets.token_hex(16))
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666 if mode is None else 0o600)
+    try:
+        with os.fdopen(fd, "wb") as stream:
             stream.write(data)
-            stream.close()
-            try:
-                mode = path.stat().st_mode
-            except FileNotFoundError:
-                mode = None
-            if mode is not None:
-                tmp.chmod(mode)
-            os.replace(tmp, path)
-        finally:
-            stream.close()
-            tmp.unlink(missing_ok=True)
+        if mode is not None:
+            tmp.chmod(mode)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _read_optional(path: Path) -> bytes | None:

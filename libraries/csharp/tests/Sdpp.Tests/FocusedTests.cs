@@ -316,6 +316,8 @@ public class FocusedSigning
             var warnings = new List<string>();
 
             var written = Sdpp.SignFolder(dir, "example.org", "key1", Fx.Key, time: Fx.T, warn: warnings.Add);
+            if (!OperatingSystem.IsWindows())
+                Assert.Equal(File.GetUnixFileMode(Path.Combine(dir, "notes.txt")), File.GetUnixFileMode(Path.Combine(dir, "notes.txt.sdpp")));
             Assert.Equal(new[] { "a.png", "notes.txt.sdpp", Path.Combine("sub", "c.png"), Path.Combine("sub", "d.txt.sdpp") },
                 written.Select(p => Path.GetRelativePath(dir, p)));
             Assert.Empty(warnings);

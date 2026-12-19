@@ -358,6 +358,35 @@ func TestSignFile(t *testing.T) {
 	}
 }
 
+func TestAtomicSidecarPermissions(t *testing.T) {
+	dir := t.TempDir()
+	control, sidecar := filepath.Join(dir, "ordinary"), filepath.Join(dir, "notes.sdpp")
+	if err := os.WriteFile(control, nil, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	mode := func(name string) os.FileMode {
+		info, err := os.Stat(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.Mode().Perm()
+	}
+	check := func(want os.FileMode) {
+		t.Helper()
+		if err := replaceFile(sidecar, []byte("record\n")); err != nil {
+			t.Fatal(err)
+		}
+		if got := mode(sidecar); got != want {
+			t.Fatalf("sidecar permissions: got %o, want %o", got, want)
+		}
+	}
+	check(mode(control))
+	if err := os.Chmod(sidecar, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check(mode(sidecar))
+}
+
 func TestSignFolder(t *testing.T) {
 	v, key := vectorKey(t, "mldsa87-detached")
 	png, _ := embeddedInput(t, "png")

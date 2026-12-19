@@ -1,7 +1,7 @@
 // Conformance items 1–5 of libraries/API.md and self-contained library tests.
 import assert from 'node:assert/strict';
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, getHashes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, test } from 'node:test';
@@ -440,6 +440,7 @@ describe('embedding', { skip: sampleSkip }, () => {
       writeFileSync(join(root, '.hidden'), 'skip');
       const written = await sdpp.signFolder(root, D, S, KEY87, options);
       assert.deepEqual(written.map(p => basename(p)), ['notes.txt.sdpp', 'image.png']);
+      assert.equal(statSync(join(root, 'notes.txt.sdpp')).mode, statSync(join(root, 'notes.txt')).mode);
       assert.deepEqual(await sdpp.signFolder(root, D, S, KEY87, options), []);
       assert.ok(sdpp.isVerified(await sdpp.verify(readFileSync(join(root, 'sub', 'image.png')), { lookupTxt: secure87 })));
       assert.ok(sdpp.isVerified(await sdpp.verify(text('hello'), { sidecar: readFileSync(join(root, 'notes.txt.sdpp')), lookupTxt: secure87 })));

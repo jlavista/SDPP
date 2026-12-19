@@ -521,15 +521,15 @@ function currentRecords(payload: Uint8Array | null | undefined, digest: Uint8Arr
 }
 
 async function replaceFile(path: string, data: Uint8Array): Promise<void> {
+  let mode;
+  try { mode = (await fs.stat(path)).mode; } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
   const tmp = join(dirname(path), `.sdpp-${randomUUID()}`);
-  const handle = await fs.open(tmp, 'wx', 0o600);
+  const handle = await fs.open(tmp, 'wx', mode === undefined ? 0o666 : 0o600);
   try {
     try {
       await handle.writeFile(data);
-      let mode;
-      try { mode = (await fs.stat(path)).mode; } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      }
       if (mode !== undefined) await handle.chmod(mode & 0o777);
     } finally { await handle.close(); }
     await fs.rename(tmp, path);

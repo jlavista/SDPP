@@ -578,6 +578,12 @@ fn sign_folder_signs_each_file_once() {
         n
     };
     assert_eq!(names(sign_folder(&root, "example.org", "key1", &k, &at(T)).unwrap()), ["notes.txt.sdpp", "photo.jpg"]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |name: &str| root.join(name).metadata().unwrap().permissions().mode();
+        assert_eq!(mode("notes.txt.sdpp"), mode("notes.txt"));
+    }
     assert!(sign_folder(&root, "example.org", "key1", &k, &at(T)).unwrap().is_empty());
     assert!(!root.join(".hidden.sdpp").exists() && !root.join(".git").join("config.sdpp").exists());
     let photo = std::fs::read(root.join("sub").join("photo.jpg")).unwrap();

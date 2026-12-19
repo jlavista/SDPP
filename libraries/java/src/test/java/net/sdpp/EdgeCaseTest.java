@@ -237,6 +237,10 @@ class EdgeCaseTest {
         Files.write(dir.resolve("sub").resolve("c.json"), Fixtures.unsigned("json"));
 
         List<Path> written = Sdpp.signFolder(dir, DOMAIN, SELECTOR, KEY, AT_T);
+        if (Files.getFileStore(dir).supportsFileAttributeView("posix")) {
+            assertEquals(Files.getPosixFilePermissions(dir.resolve("a.txt")),
+                    Files.getPosixFilePermissions(dir.resolve("a.txt.sdpp")));
+        }
         assertEquals(List.of(dir.resolve("a.txt.sdpp"), dir.resolve("b.png"), dir.resolve("d.gif"),
                 dir.resolve("sub").resolve("c.json")), written);
         assertFalse(Files.exists(dir.resolve("d.gif.sdpp")), "a sidecar made redundant by embedding is removed");

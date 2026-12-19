@@ -117,6 +117,10 @@ def test_sign_folder(tmp_path):
               "release.pdf", "reports/q4.txt.sdpp", "styles.css"]
     targets = [name.removesuffix(".sdpp") for name in signed]
     assert sign() == signed
+    sidecar = tmp_path / "reports/q4.txt.sdpp"
+    assert sidecar.stat().st_mode == (tmp_path / "reports/q4.txt").stat().st_mode
+    sidecar.chmod(0o600)
+    restricted = sidecar.stat().st_mode
     assert len(warnings) == 2
     for warning, name in zip(warnings, ("array.json", "broken.pdf")):
         assert warning.startswith(f"{tmp_path / name}: ") and warning.endswith(f"; signing in {name}.sdpp instead")
@@ -133,6 +137,7 @@ def test_sign_folder(tmp_path):
     assert sign() == [] and warnings == [] and files_in(tmp_path) == before
     (tmp_path / "reports/q4.txt").write_bytes(b"Q4 revenue: $12.5M (restated)\n")
     assert sign() == ["reports/q4.txt.sdpp"]
+    assert sidecar.stat().st_mode == restricted
     assert len(sdpp.parse_sidecar((tmp_path / "reports/q4.txt.sdpp").read_bytes())) == 1
     assert records(tmp_path, "reports/q4.txt") == [(VERIFIED, "key1")]
 

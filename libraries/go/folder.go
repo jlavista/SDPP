@@ -2,6 +2,7 @@ package sdpp
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha512"
 	"errors"
 	"fmt"
@@ -40,16 +41,21 @@ func currentRecords(payload, digest []byte, binding string) []verifiedRecord {
 }
 
 func replaceFile(path string, data []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".sdpp-*")
+	info, err := os.Stat(path)
+	mode := fs.FileMode(0o600)
+	if errors.Is(err, os.ErrNotExist) {
+		mode = 0o666 // A new sidecar uses the caller's umask, like a normal file.
+	} else if err != nil {
+		return err
+	}
+	name := filepath.Join(filepath.Dir(path), ".sdpp-"+rand.Text())
+	tmp, err := os.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	info, err := os.Stat(path)
-	if err == nil {
+	if info != nil {
 		err = tmp.Chmod(info.Mode().Perm())
-	} else if errors.Is(err, os.ErrNotExist) {
-		err = nil
 	}
 	if err == nil {
 		_, err = tmp.Write(data)

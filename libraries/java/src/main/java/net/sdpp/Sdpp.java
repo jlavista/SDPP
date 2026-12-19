@@ -15,6 +15,7 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.security.cert.X509Certificate;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -1176,10 +1177,15 @@ public final class Sdpp {
         }
 
         private static void replaceFile(Path path, byte[] data) throws IOException {
-            Path tmp = Files.createTempFile(path.toAbsolutePath().getParent(), ".sdpp-", ".tmp");
+            Path dir = path.toAbsolutePath().getParent();
+            boolean posix = Files.getFileStore(dir).supportsFileAttributeView("posix");
+            Path tmp = posix && Files.notExists(path)
+                    ? Files.createTempFile(dir, ".sdpp-", ".tmp",
+                            PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-rw-rw-")))
+                    : Files.createTempFile(dir, ".sdpp-", ".tmp");
             try {
                 Files.write(tmp, data);
-                if (Files.exists(path) && Files.getFileStore(tmp).supportsFileAttributeView("posix")) {
+                if (posix && Files.exists(path)) {
                     Files.setPosixFilePermissions(tmp, Files.getPosixFilePermissions(path));
                 }
                 Files.move(tmp, path, java.nio.file.StandardCopyOption.ATOMIC_MOVE,
