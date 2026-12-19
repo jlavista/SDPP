@@ -703,8 +703,27 @@ final class Doh {
                     + "Accept-Encoding: identity\r\nUser-Agent: " + USER_AGENT + "\r\nConnection: close\r\n\r\n";
             out.write(request.getBytes(StandardCharsets.US_ASCII));
             out.flush();
-            InputStream in = s.getInputStream();
+            InputStream in = new java.io.FilterInputStream(s.getInputStream()) {
+                private void checkDeadline() throws IOException {
+                    if (System.nanoTime() - deadline >= 0) {
+                        throw new java.net.SocketTimeoutException("Publisher HTTPS deadline exceeded");
+                    }
+                }
+
+                @Override
+                public int read() throws IOException {
+                    checkDeadline();
+                    return super.read();
+                }
+
+                @Override
+                public int read(byte[] bytes, int offset, int length) throws IOException {
+                    checkDeadline();
+                    return super.read(bytes, offset, length);
+                }
+            };
             int status;
+            int interim = 0;
             Map<String, String> headers;
             while (true) {
                 String statusLine = readLine(in);
@@ -729,6 +748,9 @@ final class Doh {
                     headers.merge(k, v, (x, y) -> x + ", " + y);
                 }
                 if (status >= 100 && status < 200 && status != 101) {
+                    if (++interim > 8) {
+                        throw new IOException("Too many interim HTTP responses");
+                    }
                     continue;
                 }
                 break;

@@ -147,7 +147,7 @@ async function inflate(data: Uint8Array, parms: PdfValue | undefined): Promise<U
     throw new ProfileError('Unsupported cross-reference stream predictor parameters');
   }
   const columns = parms.get('Columns') ?? 1;
-  if (!isInt(columns) || columns < 1 || out.length % (columns + 1)) throw new ProfileError('Malformed predicted cross-reference stream');
+  if (!isInt(columns) || columns < 1 || columns > MAX_INFLATE || out.length / (columns + 1) > MAX_ENTRIES || out.length % (columns + 1)) throw new ProfileError('Malformed predicted cross-reference stream');
   const rows = out.length / (columns + 1), result = new Uint8Array(rows * columns);
   let prev = new Uint8Array(columns);
   for (let r = 0; r < rows; r++) {

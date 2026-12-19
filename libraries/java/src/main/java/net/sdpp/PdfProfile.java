@@ -299,7 +299,8 @@ final class PdfProfile {
             throw new ProfileException("Unsupported cross-reference stream predictor parameters");
         }
         Object col = getOr(p, "Columns", BigInteger.ONE);
-        if (!isInt(col) || big(col).signum() < 1
+        if (!isInt(col) || big(col).signum() < 1 || big(col).compareTo(BigInteger.valueOf(MAX_INFLATE)) > 0
+                || out.length / (big(col).intValueExact() + 1) > MAX_ENTRIES
                 || !BigInteger.valueOf(out.length).mod(big(col).add(BigInteger.ONE)).equals(BigInteger.ZERO)) {
             throw new ProfileException("Malformed predicted cross-reference stream");
         }

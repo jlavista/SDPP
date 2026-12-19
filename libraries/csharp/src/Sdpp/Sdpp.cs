@@ -526,13 +526,14 @@ public static class Sdpp
         req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/timestamp-reply"));
         try
         {
-            using var res = client.Send(req, HttpCompletionOption.ResponseHeadersRead);
+            using var timer = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
+            using var res = client.Send(req, HttpCompletionOption.ResponseHeadersRead, timer.Token);
             if ((int)res.StatusCode != 200) throw new SdppEvidenceException($"TSA returned HTTP {(int)res.StatusCode}");
-            using var stream = res.Content.ReadAsStream();
+            using var stream = res.Content.ReadAsStream(timer.Token);
             var body = new MemoryStream();
             var buffer = new byte[8192];
             int n;
-            while ((n = stream.Read(buffer, 0, buffer.Length)) > 0)
+            while ((n = stream.ReadAsync(buffer, timer.Token).AsTask().GetAwaiter().GetResult()) > 0)
             {
                 body.Write(buffer, 0, n);
                 if (body.Length > Core.MaxLine) throw new SdppEvidenceException("TSA response exceeds 131072 bytes");

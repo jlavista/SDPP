@@ -391,10 +391,10 @@ fn inflate(data: &[u8], parms: Option<&Value>) -> R<Vec<u8>> {
         None => Some(1),
         Some(v) => v.as_int(),
     };
-    let Some(columns) = columns.filter(|&c| c >= 1) else {
+    let Some(columns) = columns.filter(|&c| (1..=MAX_INFLATE as i128).contains(&c)) else {
         return fail("Malformed predicted cross-reference stream");
     };
-    if (out.len() as i128) % (columns + 1) != 0 {
+    if (out.len() as i128) / (columns + 1) > MAX_ENTRIES || (out.len() as i128) % (columns + 1) != 0 {
         return fail("Malformed predicted cross-reference stream");
     }
     if out.is_empty() {

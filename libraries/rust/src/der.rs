@@ -222,6 +222,9 @@ pub fn uint(magnitude: &[u8]) -> Vec<u8> {
 /// Parses a UTCTime or GeneralizedTime into (Unix seconds, fractional nanoseconds).
 pub fn time(t: &Tlv) -> Result<(i64, u32)> {
     let s = std::str::from_utf8(t.value).map_err(|_| err())?;
+    if !s.is_ascii() {
+        return Err(err());
+    }
     let (year, rest) = match t.tag {
         UTC_TIME => {
             if s.len() != 13 || !s.ends_with('Z') {

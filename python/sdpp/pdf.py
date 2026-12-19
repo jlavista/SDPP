@@ -150,7 +150,7 @@ def _inflate(data: bytes, parms) -> bytes:
     if parms.get(b"Colors", 1) != 1 or parms.get(b"BitsPerComponent", 8) != 8:
         raise ProfileError("Unsupported cross-reference stream predictor parameters")
     columns = parms.get(b"Columns", 1)
-    if not isinstance(columns, int) or columns < 1 or len(out) % (columns + 1):
+    if not isinstance(columns, int) or not 1 <= columns <= MAX_INFLATE or len(out) // (columns + 1) > MAX_ENTRIES or len(out) % (columns + 1):
         raise ProfileError("Malformed predicted cross-reference stream")
     rows, prev = [], bytearray(columns)
     for i in range(0, len(out), columns + 1):

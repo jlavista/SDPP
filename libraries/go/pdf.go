@@ -425,7 +425,7 @@ func pdfInflate(data []byte, parms any) ([]byte, error) {
 		colV = int64(1)
 	}
 	columns64, ok := pyInt(colV)
-	if !ok || columns64 < 1 || int64(len(out))%(columns64+1) != 0 {
+	if !ok || columns64 < 1 || columns64 > pdfMaxInflate || int64(len(out))/(columns64+1) > pdfMaxEntries || int64(len(out))%(columns64+1) != 0 {
 		return nil, perr("Malformed predicted cross-reference stream")
 	}
 	if len(out) == 0 {

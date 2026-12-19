@@ -320,7 +320,7 @@ internal static class Pdf
         var colObj = pd.Has("Columns") ? pd.Get("Columns") : BigInteger.One;
         if (!IsInt(colObj)) throw new ProfileError("Malformed predicted cross-reference stream");
         var colBig = IntOf(colObj!);
-        if (colBig < 1 || colBig > MaxInflate || o.Length % (colBig + 1) != 0)
+        if (colBig < 1 || colBig > MaxInflate || o.Length / (colBig + 1) > MaxEntries || o.Length % (colBig + 1) != 0)
             throw new ProfileError("Malformed predicted cross-reference stream");
         if (o.Length == 0) return o;
         var columns = (int)colBig;

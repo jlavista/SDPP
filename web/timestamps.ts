@@ -130,6 +130,8 @@ function parseAccuracyMs(info: TSTInfo): number | null {
 // issuer candidates that cannot reach a configured trust anchor before PKI.js traverses them.
 function makeFindIssuer(): FindIssuerCallback {
   const raw = new Map<Certificate, Certificate[]>();
+  let remaining = 512;
+  const spend = () => requireProof(--remaining >= 0, 'Timestamp certificate path search limit exceeded');
   const lookup = async (cert: Certificate, engine: CertificateChainValidationEngine, crypto?: ICryptoEngine) => {
     let list = raw.get(cert);
     if (!list) {
@@ -139,9 +141,11 @@ function makeFindIssuer(): FindIssuerCallback {
     return list;
   };
   return async (certificate, engine, crypto) => {
+    spend();
     const isAnchor = (c: Certificate) => engine.trustedCerts.some(r => equalBytes(r.tbsView, c.tbsView));
     const validAt = (c: Certificate) => c.notBefore.value <= engine.checkDate && engine.checkDate <= c.notAfter.value;
     const reachesAnchor = async (c: Certificate, seen: Certificate[], checkDate: boolean): Promise<boolean> => {
+      spend();
       if (checkDate && !validAt(c)) return false;
       if (isAnchor(c)) return true;
       if (seen.length > 10 || seen.some(s => equalBytes(s.tbsView, c.tbsView))) return false;

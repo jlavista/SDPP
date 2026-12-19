@@ -893,6 +893,7 @@ fn build_path<'a>(leaf: &Cert<'a>, pool: &[Cert<'a>], roots: &[Cert<'a>], moment
         pool: &[Cert<'a>],
         roots: &[Cert<'a>],
         moment: (i64, u32),
+        remaining: &mut usize,
     ) -> Option<Vec<Cert<'a>>> {
         let cur = path.last().expect("non-empty").clone();
         if roots.iter().any(|r| r.raw == cur.raw) {
@@ -911,6 +912,7 @@ fn build_path<'a>(leaf: &Cert<'a>, pool: &[Cert<'a>], roots: &[Cert<'a>], moment
             }
         }
         for r in roots {
+            *remaining = remaining.checked_sub(1)?;
             if r.signed(&cur) {
                 path.push(r.clone());
                 if let Some(p) = finish(path) {
@@ -920,11 +922,12 @@ fn build_path<'a>(leaf: &Cert<'a>, pool: &[Cert<'a>], roots: &[Cert<'a>], moment
             }
         }
         for c in pool {
+            *remaining = remaining.checked_sub(1)?;
             if path.iter().any(|p| p.raw == c.raw) || !c.signed(&cur) {
                 continue;
             }
             path.push(c.clone());
-            if let Some(p) = walk(path, pool, roots, moment) {
+            if let Some(p) = walk(path, pool, roots, moment, remaining) {
                 return Some(p);
             }
             path.pop();
@@ -948,7 +951,8 @@ fn build_path<'a>(leaf: &Cert<'a>, pool: &[Cert<'a>], roots: &[Cert<'a>], moment
         path.iter().all(Cert::strong_key).then(|| path.to_vec())
     }
     let mut path = vec![leaf.clone()];
-    walk(&mut path, pool, roots, moment)
+    let mut remaining = 512;
+    walk(&mut path, pool, roots, moment, &mut remaining)
 }
 
 fn tsa_name_matches(name: &Tlv, leaf: &Cert) -> bool {
