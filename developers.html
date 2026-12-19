@@ -60,20 +60,21 @@
           <p class="hint">Source for every library is in <a href="https://github.com/jlavista/SDPP/tree/main/libraries"><code>libraries/</code></a> on GitHub (Python: <a href="https://github.com/jlavista/SDPP/tree/main/python"><code>python/</code></a>). All six libraries implement the optional <a href="./key-history.html">key history</a>, key retirement cutoffs (<code>na=</code>) and explicit <code>TSTInfo.accuracy</code> handling. Optional archived DNSSEC evidence (<code>dns=</code>) and RFC 4998 &sect;5.3 historical-policy chain renewal are so far only in the browser verifier and the Node.js <code>0.2.1</code> package. The C# library uses the ML-DSA built into .NET 10, which works on Windows 11 24H2 or later and Windows Server 2025 (with the November 2025 update or later) and on Linux with OpenSSL 3.5 or later, but not yet on macOS. The Java jar needs BouncyCastle (for timestamps) and dnsjava on the classpath; Maven adds them for you.</p>
 
           <h3 id="library-quick-start">Quick start: sign, then verify</h3>
-          <p>The same three steps in every language: load your key, sign (embedded when the format supports it, otherwise a sidecar), and verify. Choose your language:</p>
+          <p>The same three steps in every language: load your key, sign (embedded when the format supports it, otherwise a sidecar), and verify. The example uses an illustrative domain: live verification requires publishing the matching key under a domain you control. Choose your language:</p>
           <details class="lib-example" open><summary>Python</summary>
 <pre><code>import sdpp
 
 key = sdpp.load_private_key(open("key1.pem", "rb").read(), "passphrase")
 data = open("report.pdf", "rb").read()
 result = sdpp.sign_file(data, "example.org", "key1", key, filename="report.pdf")
-open("report-signed.pdf", "wb").write(result.file)      # result.mode == "embedded"
-if result.sidecar:                                       # other formats: keep the original + .sdpp
+if result.sidecar:
     open("report.pdf.sdpp", "wb").write(result.sidecar)
+else:
+    open("report-signed.pdf", "wb").write(result.file)
 
 report = sdpp.verify(result.file, sidecar=result.sidecar, filename="report.pdf", tsa_roots="public")
 for r in report.records:
-    print(r.status, r.domain, r.reason)                  # Verified (DNSSEC) example.org ...
+    print(r.status, r.domain, r.reason)                  # domain authorization needs a live key
 print(sdpp.is_verified(report))</code></pre></details>
           <details class="lib-example"><summary>Node.js</summary>
 <pre><code>import { readFile, writeFile } from 'node:fs/promises';
@@ -81,55 +82,71 @@ import * as sdpp from 'sdpp';
 
 const key = await sdpp.loadPrivateKey(await readFile('key1.pem'), 'passphrase');
 const result = await sdpp.signFile(await readFile('report.pdf'), 'example.org', 'key1', key, { filename: 'report.pdf' });
-await writeFile('report-signed.pdf', result.file);
 if (result.sidecar) await writeFile('report.pdf.sdpp', result.sidecar);
+else await writeFile('report-signed.pdf', result.file);
 
 const report = await sdpp.verify(result.file, { sidecar: result.sidecar, filename: 'report.pdf', tsaRoots: 'public' });
 for (const r of report.records) console.log(r.status, r.domain, r.reason);
 console.log(sdpp.isVerified(report));</code></pre></details>
           <details class="lib-example"><summary>Go</summary>
-<pre><code>import sdpp "github.com/jlavista/SDPP/libraries/go"
+<pre><code>package main
 
-pem, err := os.ReadFile("key1.pem")
-if err != nil { return err }
-key, err := sdpp.LoadPrivateKey(pem, []byte("passphrase"))
-if err != nil { return err }
-data, err := os.ReadFile("report.pdf")
-if err != nil { return err }
-res, err := sdpp.SignFile(data, "example.org", "key1", key, &amp;sdpp.SignOptions{Filename: "report.pdf"})
-if err != nil { return err }
-if res.Sidecar != nil {
-    err = os.WriteFile("report.pdf.sdpp", res.Sidecar, 0o644)
-} else {
-    err = os.WriteFile("report-signed.pdf", res.File, 0o644)
+import (
+    "fmt"
+    "os"
+    sdpp "github.com/jlavista/SDPP/libraries/go"
+)
+
+func run() error {
+    pem, err := os.ReadFile("key1.pem")
+    if err != nil { return err }
+    key, err := sdpp.LoadPrivateKey(pem, []byte("passphrase"))
+    if err != nil { return err }
+    data, err := os.ReadFile("report.pdf")
+    if err != nil { return err }
+    res, err := sdpp.SignFile(data, "example.org", "key1", key, &amp;sdpp.SignOptions{Filename: "report.pdf"})
+    if err != nil { return err }
+    if res.Sidecar != nil {
+        err = os.WriteFile("report.pdf.sdpp", res.Sidecar, 0o644)
+    } else {
+        err = os.WriteFile("report-signed.pdf", res.File, 0o644)
+    }
+    if err != nil { return err }
+
+    report, err := sdpp.Verify(res.File, &amp;sdpp.VerifyOptions{Sidecar: res.Sidecar, Filename: "report.pdf", TSARoots: []byte(sdpp.PublicRoots)})
+    if err != nil { return err }
+    for _, r := range report.Records { fmt.Println(r.Status, r.Domain, r.Reason) }
+    fmt.Println(sdpp.IsVerified(report))
+    return nil
 }
-if err != nil { return err }
 
-report, err := sdpp.Verify(res.File, &amp;sdpp.VerifyOptions{Sidecar: res.Sidecar, Filename: "report.pdf", TSARoots: []byte(sdpp.PublicRoots)})
-if err != nil { return err }
-for _, r := range report.Records { fmt.Println(r.Status, r.Domain, r.Reason) }
-fmt.Println(sdpp.IsVerified(report))</code></pre></details>
+func main() {
+    if err := run(); err != nil { panic(err) }
+}</code></pre></details>
           <details class="lib-example"><summary>Rust</summary>
 <pre><code>use sdpp::{SignOptions, VerifyOptions};
 
-let key = sdpp::load_private_key(&amp;std::fs::read("key1.pem")?, Some("passphrase"))?;
-let data = std::fs::read("report.pdf")?;
-let res = sdpp::sign_file(&amp;data, "example.org", "key1", &amp;key,
-    &amp;SignOptions { filename: Some("report.pdf".into()), ..Default::default() })?;
-std::fs::write("report-signed.pdf", &amp;res.file)?;
-if let Some(s) = &amp;res.sidecar { std::fs::write("report.pdf.sdpp", s)?; }
+fn main() -> Result&lt;(), Box&lt;dyn std::error::Error&gt;&gt; {
+    let key = sdpp::load_private_key(&amp;std::fs::read("key1.pem")?, Some("passphrase"))?;
+    let data = std::fs::read("report.pdf")?;
+    let res = sdpp::sign_file(&amp;data, "example.org", "key1", &amp;key,
+        &amp;SignOptions { filename: Some("report.pdf".into()), ..Default::default() })?;
+    if let Some(s) = &amp;res.sidecar { std::fs::write("report.pdf.sdpp", s)?; }
+    else { std::fs::write("report-signed.pdf", &amp;res.file)?; }
 
-let report = sdpp::verify(&amp;res.file, &amp;VerifyOptions { sidecar: res.sidecar.clone(), ..Default::default() })?;
-for r in &amp;report.records { println!("{} {} {}", r.status, r.domain.as_deref().unwrap_or("-"), r.reason); }
-println!("{}", sdpp::is_verified(&amp;report));</code></pre></details>
+    let report = sdpp::verify(&amp;res.file, &amp;VerifyOptions { sidecar: res.sidecar.clone(), ..Default::default() })?;
+    for r in &amp;report.records { println!("{} {} {}", r.status, r.domain.as_deref().unwrap_or("-"), r.reason); }
+    println!("{}", sdpp::is_verified(&amp;report));
+    Ok(())
+}</code></pre></details>
           <details class="lib-example"><summary>C#</summary>
 <pre><code>using Sdpp;
 using static Sdpp.Sdpp;
 
 PrivateKey key = LoadPrivateKey(File.ReadAllText("key1.pem"), "passphrase");
 SignResult res = SignFile(File.ReadAllBytes("report.pdf"), "example.org", "key1", key, filename: "report.pdf");
-File.WriteAllBytes("report-signed.pdf", res.File);
 if (res.Sidecar is not null) File.WriteAllBytes("report.pdf.sdpp", res.Sidecar);
+else File.WriteAllBytes("report-signed.pdf", res.File);
 
 Report report = Verify(res.File, sidecar: res.Sidecar, filename: "report.pdf");
 foreach (Result r in report.Records) Console.WriteLine($"{r.Status} {r.Domain} {r.Reason}");
@@ -138,13 +155,18 @@ Console.WriteLine(IsVerified(report));</code></pre></details>
 <pre><code>import net.sdpp.*;
 import java.nio.file.*;
 
-SigningKey key = Sdpp.loadPrivateKey(Files.readAllBytes(Path.of("key1.pem")), "passphrase");
-byte[] signed = Sdpp.signEmbedded(Files.readAllBytes(Path.of("report.pdf")), "example.org", "key1", key);
-Files.write(Path.of("report-signed.pdf"), signed);   // use Sdpp.signFile(...) to fall back to a sidecar
+class QuickStart {
+    public static void main(String[] args) throws Exception {
+        SigningKey key = Sdpp.loadPrivateKey(Files.readAllBytes(Path.of("key1.pem")), "passphrase");
+        SignResult res = Sdpp.signFile(Files.readAllBytes(Path.of("report.pdf")), "example.org", "key1", key);
+        if (res.sidecar() != null) Files.write(Path.of("report.pdf.sdpp"), res.sidecar());
+        else Files.write(Path.of("report-signed.pdf"), res.file());
 
-Report report = Sdpp.verify(signed);
-for (Result r : report.records()) System.out.println(r.status() + " " + r.domain() + " " + r.reason());
-System.out.println(Sdpp.isVerified(report));</code></pre></details>
+        Report report = Sdpp.verify(res.file(), VerifyOptions.builder().sidecar(res.sidecar()).build());
+        for (Result r : report.records()) System.out.println(r.status() + " " + r.domain() + " " + r.reason());
+        System.out.println(Sdpp.isVerified(report));
+    }
+}</code></pre></details>
 
           <h3 id="library-functions">Every function</h3>
           <p>Names follow each language's style: <code>snake_case</code> in Python and Rust, <code>camelCase</code> in Node.js and Java, and <code>PascalCase</code> in Go and C#. The last column shows the Python &middot; Node.js/Java &middot; Go names; C# uses the Go name with normal casing (for example <code>DnsName</code>, <code>FetchHttpsKey</code>).</p>
