@@ -96,7 +96,10 @@ final class SDPP_Signer {
      */
     public static function maybe_auto_sign_attachment(array $metadata, int $attachment_id): array {
         $settings = SDPP_Validator::get_settings();
-        if (empty($settings['auto_sign'])) {
+        if (empty($settings['auto_sign']) || !current_user_can('manage_options')
+            || !current_user_can('edit_post', $attachment_id)
+            || (int) get_post_field('post_author', $attachment_id) !== get_current_user_id()
+            || !apply_filters('sdpp_approved_for_signing', false, $attachment_id)) {
             return $metadata;
         }
         $file = get_attached_file($attachment_id);
@@ -133,6 +136,10 @@ final class SDPP_Signer {
             return ['ok' => false, 'message' => 'Configure a valid domain and selector first.'];
         }
 
+        $line = $settings['selectors'][$selector]['txt'] ?? '';
+        if (!SDPP_Validator::is_valid_key_record($line) || SDPP_Validator::is_revocation_record($line) || str_contains($line, '; na=')) {
+            return ['ok' => false, 'message' => 'Choose a published signing key without a retirement cutoff.'];
+        }
         $cli = self::get_cli_path();
         $key = self::get_key_path();
         $passphrase = self::get_key_passphrase();

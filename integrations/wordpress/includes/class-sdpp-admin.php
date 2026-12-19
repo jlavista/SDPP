@@ -261,7 +261,7 @@ final class SDPP_Admin {
                             <table class="form-table">
                                 <tr>
                                     <th>Auto-sign new uploads</th>
-                                    <td><label><input type="checkbox" name="sdpp_auto_sign" value="1" <?php checked(!empty($settings['auto_sign'])); ?>> Automatically sign every new Media Library upload with the <code>sdpp</code> CLI</label></td>
+                                    <td><label><input type="checkbox" name="sdpp_auto_sign" value="1" <?php checked(!empty($settings['auto_sign'])); ?>> Sign administrator uploads only after editorial approval via the <code>sdpp_approved_for_signing</code> filter. Never approve unreviewed uploads.</label></td>
                                 </tr>
                                 <tr>
                                     <th>Embed signatures</th>

@@ -35,7 +35,7 @@ final class SDPP_REST {
             'callback'            => [self::class, 'store_browser_signature'],
             'permission_callback' => static function (WP_REST_Request $request): bool {
                 $id = (int) $request->get_param('id');
-                return current_user_can('upload_files') && current_user_can('edit_post', $id);
+                return current_user_can('manage_options') && current_user_can('edit_post', $id);
             },
         ]);
 
@@ -44,7 +44,7 @@ final class SDPP_REST {
             'callback'            => [self::class, 'sign_with_cli'],
             'permission_callback' => static function (WP_REST_Request $request): bool {
                 $id = (int) $request->get_param('id');
-                return current_user_can('upload_files') && current_user_can('edit_post', $id);
+                return current_user_can('manage_options') && current_user_can('edit_post', $id);
             },
         ]);
     }
@@ -86,7 +86,8 @@ final class SDPP_REST {
             is_array($existing) &&
             !empty($existing['txt']) &&
             $existing['txt'] !== $txt &&
-            !$revoking
+            !$revoking &&
+            explode('; na=', $txt, 2)[0] !== $existing['txt']
         ) {
             return new WP_Error(
                 'sdpp_selector_exists',
@@ -100,7 +101,11 @@ final class SDPP_REST {
             'pub'        => $revoking ? '' : $pub,
             'updated_at' => gmdate('c'),
         ];
-        if ($set_active && !$revoking) {
+        if ($revoking || str_contains($txt, '; na=')) {
+            if ($settings['active_selector'] === $selector) {
+                $settings['active_selector'] = '';
+            }
+        } elseif ($set_active) {
             $settings['active_selector'] = $selector;
         }
 
@@ -125,8 +130,7 @@ final class SDPP_REST {
         if (isset($settings['selectors'][$selector])) {
             unset($settings['selectors'][$selector]);
             if ($settings['active_selector'] === $selector) {
-                $keys = array_keys($settings['selectors']);
-                $settings['active_selector'] = $keys[0] ?? 'press1';
+                $settings['active_selector'] = '';
             }
             update_option('sdpp_provenance_settings', $settings, false);
         }

@@ -62,7 +62,7 @@ final class SDPP_Validator {
     }
 
     /**
-     * Parses a single SDPP signature record line (`v=1; a=...; d=...; s=...; bh=...; ...; p=...; sig=...`).
+     * Parses a single SDPP signature record line (`v=1; a=...; d=...; s=...; p=...; t=...; bh=...; b=...`).
      *
      * @return array<string, string>|null
      */
@@ -110,8 +110,11 @@ final class SDPP_Validator {
         if (($rec['bh'] ?? '') !== $expected_bh) {
             return ['ok' => false, 'message' => 'Signature content digest (bh) does not match the attachment file on disk.'];
         }
+        if (!preg_match('/^(0|[1-9][0-9]{0,11})$/D', $rec['t'] ?? '') || (int) $rec['t'] > 253402300799) {
+            return ['ok' => false, 'message' => 'Invalid or missing signing time.'];
+        }
         $pub_raw = base64_decode((string) ($rec['p'] ?? ''), true);
-        $sig_raw = base64_decode((string) ($rec['sig'] ?? ''), true);
+        $sig_raw = base64_decode((string) ($rec['b'] ?? ''), true);
         $expected_pub_len = $alg === 'mldsa87' ? 2592 : 1952;
         $expected_sig_len = $alg === 'mldsa87' ? 4627 : 3309;
         if (!is_string($pub_raw) || strlen($pub_raw) !== $expected_pub_len) {

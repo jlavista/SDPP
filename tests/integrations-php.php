@@ -53,7 +53,16 @@ try {
 
     $bh = base64_encode(hash('sha512', $pdfContent, true));
     $sigB64 = base64_encode(random_bytes(4627));
-    $record = "v=1; a=mldsa87; d=example.org; s=press1; bh={$bh}; p={$fakePubB64}; sig={$sigB64}\n";
+    $record = "v=1; a=mldsa87; d=example.org; s=press1; p={$fakePubB64}; t=1700000000; bh={$bh}; b={$sigB64}\n";
+
+    $badTag = SDPP_Validator::validate_detached_sidecar(str_replace('; b=', '; sig=', $record), $origFile, 'example.org', 'press1', $validTxt);
+    assertTrue(!$badTag['ok'], 'WP rejects an unknown field in place of b');
+    $sample = __DIR__ . '/../examples/dispatch.txt';
+    $wire = file_get_contents($sample . '.sdpp');
+    $fields = SDPP_Validator::parse_signature_record($wire);
+    $keyLine = 'v=SDPP1; a=mldsa87; ph=' . base64_encode(hash('sha512', base64_decode($fields['p'], true), true));
+    $real = SDPP_Validator::validate_detached_sidecar($wire, $sample, 'sdpp.net', 'pq1', $keyLine);
+    assertTrue($real['ok'], 'WP accepts the published ML-DSA sidecar');
 
     $okDet = SDPP_Validator::validate_detached_sidecar($record, $origFile, 'example.org', 'press1', $validTxt);
     assertTrue($okDet['ok'] === true, 'WP accepts valid detached sidecar matching file SHA-512 and published ph');
