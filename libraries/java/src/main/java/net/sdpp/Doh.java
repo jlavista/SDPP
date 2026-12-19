@@ -26,6 +26,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import javax.net.ssl.SNIHostName;
 import javax.net.ssl.SSLContext;
@@ -611,7 +615,9 @@ final class Doh {
      */
     static byte[] publisherFetch(String domain, String path, int limit, long seconds, String failure, Getter getter) {
         long deadline = System.nanoTime() + Duration.ofSeconds(seconds).toNanos();
-        try {
+        // SO_TIMEOUT limits individual reads, not the lifetime of a TLS handshake.
+        // Interrupting a virtual thread closes its blocking java.net socket.
+        var task = new FutureTask<byte[]>(() -> {
             Got got = getter.get(domain, path, limit, deadline);
             if (got.body() != null) {
                 return got.body();
@@ -625,8 +631,22 @@ final class Doh {
                 throw new SdppDiscoveryException("Publisher HTTPS redirected more than once");
             }
             return got.body();
-        } catch (IOException e) {
-            throw new SdppDiscoveryException(failure + ": " + e.getMessage(), e);
+        });
+        Thread.startVirtualThread(task);
+        try {
+            return task.get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
+        } catch (TimeoutException e) {
+            throw new SdppDiscoveryException(failure + ": publisher HTTPS deadline exceeded", e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new SdppDiscoveryException(failure + ": interrupted", e);
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof RuntimeException ex) throw ex;
+            if (cause instanceof Error error) throw error;
+            throw new SdppDiscoveryException(failure + ": " + cause.getMessage(), cause);
+        } finally {
+            task.cancel(true);
         }
     }
 

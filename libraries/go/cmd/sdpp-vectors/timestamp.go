@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto"
 	"crypto/rand"
 	"crypto/x509/pkix"
 	"encoding/base64"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jlavista/SDPP/libraries/go/internal/testtsa"
+	"github.com/miekg/dns"
 )
 
 // Times of sdpp-timestamp-example-00.json, in Unix seconds.
@@ -37,24 +39,25 @@ const (
 )
 
 type timestampFile struct {
-	Protocol                   string       `json:"protocol"`
-	Description                string       `json:"description"`
-	Caveat                     string       `json:"caveat"`
-	Vector                     string       `json:"vector"`
-	TSARootPEM                 string       `json:"tsa_root_pem"`
-	DirectToken                string       `json:"direct_token_base64"`
-	JointRecord                string       `json:"record_with_joint_token"`
-	TamperedRecord             string       `json:"record_with_tampered_token"`
-	DirectTime                 int64        `json:"direct_time"`
-	RenewalToken               string       `json:"renewal_token_base64"`
-	RenewalTime                int64        `json:"renewal_time"`
-	BackdatedRenewalToken      string       `json:"backdated_renewal_token_base64"`
-	BackdatedRenewalTime       int64        `json:"backdated_renewal_time"`
-	RecordWithTokens           string       `json:"record_with_tokens"`
-	ExpectedTimeEvidence       timeEvidence `json:"expected_time_evidence"`
-	RecordWithBackdatedRenewal string       `json:"record_with_backdated_renewal"`
-	ExpectedBackdatedEvidence  timeEvidence `json:"expected_backdated_time_evidence"`
-	PQ                         pqTimestamp  `json:"pq"`
+	Protocol                   string         `json:"protocol"`
+	Description                string         `json:"description"`
+	Caveat                     string         `json:"caveat"`
+	Vector                     string         `json:"vector"`
+	TSARootPEM                 string         `json:"tsa_root_pem"`
+	DirectToken                string         `json:"direct_token_base64"`
+	DNSRoot                    map[string]any `json:"test_dns_root"`
+	JointRecord                string         `json:"record_with_joint_token"`
+	TamperedRecord             string         `json:"record_with_tampered_token"`
+	DirectTime                 int64          `json:"direct_time"`
+	RenewalToken               string         `json:"renewal_token_base64"`
+	RenewalTime                int64          `json:"renewal_time"`
+	BackdatedRenewalToken      string         `json:"backdated_renewal_token_base64"`
+	BackdatedRenewalTime       int64          `json:"backdated_renewal_time"`
+	RecordWithTokens           string         `json:"record_with_tokens"`
+	ExpectedTimeEvidence       timeEvidence   `json:"expected_time_evidence"`
+	RecordWithBackdatedRenewal string         `json:"record_with_backdated_renewal"`
+	ExpectedBackdatedEvidence  timeEvidence   `json:"expected_backdated_time_evidence"`
+	PQ                         pqTimestamp    `json:"pq"`
 }
 
 type timeEvidence struct {
@@ -104,6 +107,46 @@ func stamp(tsa *testtsa.TSA, target []byte, at int64) []byte {
 	return token
 }
 
+// A private test hierarchy, never a production trust anchor. The archive is a flat sequence
+// of uncompressed RRs: signed DNSKEY sets, signed DS delegations and the publisher TXT.
+func archiveExample(line string) ([]byte, map[string]any) {
+	var bag []byte
+	var anchor map[string]any
+	var parent *dns.DNSKEY
+	var parentSigner crypto.Signer
+	add := func(rr dns.RR, key *dns.DNSKEY, signer crypto.Signer) {
+		sig := &dns.RRSIG{Hdr: dns.RR_Header{Name: rr.Header().Name, Rrtype: dns.TypeRRSIG, Class: dns.ClassINET, Ttl: 300},
+			Algorithm: key.Algorithm, KeyTag: key.KeyTag(), SignerName: key.Hdr.Name,
+			Inception: directTime - 3600, Expiration: directTime + 3600}
+		must(sig.Sign(signer, []dns.RR{rr}))
+		must(sig.Verify(key, []dns.RR{rr}))
+		for _, item := range []dns.RR{rr, sig} {
+			buf := make([]byte, dns.Len(item))
+			n, err := dns.PackRR(item, buf, 0, nil, false)
+			must(err)
+			bag = append(bag, buf[:n]...)
+		}
+	}
+	for _, zone := range []string{".", "org.", "example.org."} {
+		key := &dns.DNSKEY{Hdr: dns.RR_Header{Name: zone, Rrtype: dns.TypeDNSKEY, Class: dns.ClassINET, Ttl: 300},
+			Flags: dns.ZONE | dns.SEP, Protocol: 3, Algorithm: dns.ECDSAP256SHA256}
+		private, err := key.Generate(256)
+		must(err)
+		ds := key.ToDS(dns.SHA256)
+		if parent == nil {
+			anchor = map[string]any{"id": "SDPP-TEST-ONLY", "keyTag": ds.KeyTag, "algorithm": ds.Algorithm,
+				"digestType": ds.DigestType, "digest": strings.ToUpper(ds.Digest), "validFrom": 0, "validUntil": nil}
+		} else {
+			add(ds, parent, parentSigner)
+		}
+		parent, parentSigner = key, private.(crypto.Signer)
+		add(key, parent, parentSigner)
+	}
+	add(&dns.TXT{Hdr: dns.RR_Header{Name: "key1._sdpp.example.org.", Rrtype: dns.TypeTXT, Class: dns.ClassINET, Ttl: 300},
+		Txt: []string{line}}, parent, parentSigner)
+	return bag, anchor
+}
+
 func buildTimestampExample(*gen) any {
 	k := key87()
 	record := newRec(k, exampleDomain, "key1", referenceTime, "", helloContent).signed(k, "detached")
@@ -113,7 +156,7 @@ func buildTimestampExample(*gen) any {
 	// Fresh authorities on every run; their private keys never leave memory.
 	classical := newTestTSA(testtsa.RSA, classicalRootCN, classicalTSACN)
 	direct := stamp(classical, sig, directTime)
-	dns := []byte("TEST: opaque archive for imprint verification only")
+	dns, root := archiveExample(k.dnsLine())
 	input := []byte("SDPP1\x00detached\x00" + record[:strings.LastIndex(record, "; b=")+4])
 	joint := stamp(classical, concat([]byte("SDPP-DNSSEC1\x00"), sha512Of(input), sha512Of(sig), sha512Of(dns)), directTime)
 	tampered := append([]byte(nil), direct...)
@@ -134,11 +177,12 @@ func buildTimestampExample(*gen) any {
 		Description: "RFC 3161 timestamp tokens for the mldsa87-detached vector of sdpp-test-vectors-00.json, issued by " +
 			"two in-memory test-only TSAs whose private keys were discarded: an RSA-2048 TSA (a direct token, a renewal " +
 			"of it, and a backdated renewal that is ignored with a warning) and an ML-DSA-87 TSA signing per RFC 9882 " +
-			"(pq). Every regeneration creates new authorities, so this file is not byte-for-byte reproducible.",
+			"(pq). The joint token binds a signed DNSSEC test chain under test_dns_root, never a public anchor. Every regeneration creates new authorities, so this file is not byte-for-byte reproducible.",
 		Caveat:                caveat,
 		Vector:                "mldsa87-detached",
 		TSARootPEM:            string(classical.RootPEM()),
 		DirectToken:           b64(direct),
+		DNSRoot:               root,
 		JointRecord:           record + "; dns=" + b64(dns) + "; tst=" + b64(joint),
 		TamperedRecord:        record + "; tst=" + b64(tampered),
 		DirectTime:            directTime,

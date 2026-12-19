@@ -308,6 +308,24 @@ test('setup-cloudflare scopes Workers per domain, merges selectors on rotation, 
     throw new Error(`Unexpected API call: ${method} ${u}`);
   };
 
+  for (const failure of ['upload', 'route']) {
+    const writes = [];
+    await assert.rejects(upsertSdppOnCloudflare({
+      token: 'test-token', domain: 'news.example.org', selector: 'press1', txt: VALID_TXT, pub: VALID_PUB,
+      workerSource: 'export default {}',
+      fetchImpl: async (url, init = {}) => {
+        if (init.method === 'POST' || init.method === 'PUT') {
+          const action = url.includes('/dns_records') ? 'dns' : url.endsWith('/workers/routes') ? 'route' : 'upload';
+          writes.push(action);
+          if (action === failure) throw new Error('deployment failed');
+        }
+        return mockFetch(url, init);
+      },
+    }), /deployment failed/);
+    assert.deepEqual(writes, failure === 'upload' ? ['upload'] : ['upload', 'route']);
+    storedWorkers.clear();
+  }
+
   // First deployment: press1
   const r1 = await upsertSdppOnCloudflare({
     token: 'test-token',

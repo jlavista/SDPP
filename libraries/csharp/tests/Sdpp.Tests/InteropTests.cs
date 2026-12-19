@@ -6,7 +6,7 @@ namespace Sdpp.Tests;
 
 /// <summary>
 /// Interop with the Python library (repository folder <c>python</c>). Opt-in: set SDPP_PYTHON to a Python that has the
-/// library's dependencies (cryptography, asn1crypto, pyhanko, httpx). Skipped while the Python package is not 0.2.1.
+/// library's dependencies (cryptography, asn1crypto, pyhanko, httpx). Skipped while the Python package is not 0.2.2.
 /// </summary>
 public class InteropTests
 {
@@ -25,8 +25,8 @@ public class InteropTests
         Skip.If(string.IsNullOrEmpty(PythonExe), "set SDPP_PYTHON to run the Python interop tests");
         var python = Path.Combine(Fx.Repo, "python");
         var init = Path.Combine(python, "sdpp", "__init__.py");
-        Skip.IfNot(File.Exists(init) && File.ReadAllText(init).Contains("__version__ = \"0.2.1\"", StringComparison.Ordinal),
-            "the Python library is not version 0.2.1 yet");
+        Skip.IfNot(File.Exists(init) && File.ReadAllText(init).Contains("__version__ = \"0.2.2\"", StringComparison.Ordinal),
+            "the Python library is not version 0.2.2 yet");
         var psi = new ProcessStartInfo(PythonExe!, $"\"{Path.Combine(AppContext.BaseDirectory, "interop_helper.py")}\"")
         {
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
@@ -252,7 +252,7 @@ public class LiveTests
         var content = http.GetByteArrayAsync("https://sdpp.net/examples/dispatch.txt").Result;
         var sidecar = http.GetByteArrayAsync("https://sdpp.net/examples/dispatch.txt.sdpp").Result;
         Assert.True(Encoding.ASCII.GetString(sidecar).StartsWith("v=1; a=mldsa87;", StringComparison.Ordinal),
-            "sdpp.net does not serve the 0.2.1 example yet (expected a v=1; a=mldsa87; record for selector pq1)");
+            "sdpp.net does not serve the 0.2.2 example yet (expected a v=1; a=mldsa87; record for selector pq1)");
         var report = Sdpp.Verify(content, sidecar);
         Assert.Equal(new[] { (Sdpp.VerifiedDnssec, (string?)"sdpp.net", (string?)"pq1") },
             report.Records.Select(r => (r.Status, r.Domain, r.Selector)).ToArray());

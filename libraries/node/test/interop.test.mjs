@@ -1,5 +1,5 @@
-// Conformance item 7: interoperability with the Python implementation (python/sdpp 0.2.1 and its CLI), both
-// directions. Skipped until python/sdpp declares version 0.2.1 (set SDPP_PYTHON to an interpreter with pyhanko).
+// Conformance item 7: interoperability with the Python implementation (python/sdpp 0.2.2 and its CLI), both
+// directions. Skipped until python/sdpp declares version 0.2.2 (set SDPP_PYTHON to an interpreter with pyhanko).
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -11,7 +11,7 @@ import { KEY65, KEY87, PYTHON_SKIP, python, same, SAMPLES, str, T, text, toB64, 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const HELPER = join(HERE, 'python_helper.py');
 const CLI = ['-c', "import sys; from sdpp.cli import main; sys.argv[0] = 'sdpp'; raise SystemExit(main())"];
-const SKIP = PYTHON_SKIP || (SAMPLES.size === 16 ? false : 'fixtures/sdpp-embedded-vectors-00.json does not provide 16 sample files');
+const SKIP = PYTHON_SKIP;
 /** The test TSA's genTime (python/tests/tsa_helper.py GEN_TIME) and its signer certificate's notAfter. */
 const GEN_TIME = 1795284060;
 const LEAF_NOT_AFTER = Date.UTC(2026, 11, 15) / 1000;

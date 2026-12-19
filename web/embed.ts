@@ -6,10 +6,10 @@
 // The protected bytes C are the file without that block, and a signed file is
 // accepted only if re-inserting its payload into C at the canonical position
 // reproduces it byte for byte.
-import { FormatError, MAX_SDPP } from './core';
+import { base64, FormatError, from64, MAX_SDPP, octets } from './core';
 import { checkProfile, ProfileError } from './pdf';
 import {
-  checkCss, checkHtml, checkJs, parseJsonObject, parseJsonStringArray,
+  checkCss, checkJs, parseJsonObject, parseJsonStringArray,
   TextDuplicateKeyError, TextFormatError,
 } from './text-formats';
 
@@ -904,33 +904,39 @@ function makeOoxmlInsert(kind: string) {
   };
 }
 
-// --- HTML: trailing comment block after </html> ------------------------------
-
-const HTML_BEGIN = ascii('\n<!--SDPP-BEGIN\n');
-const HTML_HINT = ascii('<!--SDPP-BEGIN\n');
-const HTML_END = ascii('SDPP-END-->\n');
+// HTML starts with a UTF-8 BOM and one Base64-only comment, before any parser state set by C.
+const HTML_BOM = Uint8Array.of(0xef, 0xbb, 0xbf);
+const HTML_HINT = ascii('<!--SDPP-HTML1:');
+const HTML_BEGIN = concat(HTML_BOM, HTML_HINT);
+const HTML_END = ascii('-->');
 
 function htmlSplit(data: Uint8Array): [Uint8Array, Uint8Array?] {
-  if (!endsWith(data, HTML_END)) {
-    if (contains(data, HTML_HINT)) throw new EmbedError('SDPP block is not at the end of the HTML file');
+  if (!startsWith(data, HTML_BEGIN)) {
+    if (contains(data, HTML_HINT)) throw new EmbedError('Misplaced HTML signature');
     return [data];
   }
-  const begin = lastIndexOfBytes(data, HTML_BEGIN);
-  if (begin < 0) throw new EmbedError('Malformed SDPP block framing in HTML');
-  const content = data.slice(0, begin);
-  if (contains(content, HTML_HINT)) throw new EmbedError('Multiple SDPP blocks in HTML');
-  return [content, data.slice(begin + HTML_BEGIN.length, data.length - HTML_END.length)];
+  const at = HTML_BEGIN.length;
+  const end = data.subarray(0, MAX_SDPP + HTML_BOM.length - HTML_END.length + 1).indexOf(0x2d, at + 2);
+  if (end <= at + 2 || !startsWith(data, HTML_END, end) ||
+      (data[at] !== 48 && data[at] !== 49) || data[at + 1] !== 58) throw new EmbedError('Malformed HTML signature header');
+  let payload: Uint8Array;
+  try { payload = from64(octets(data.subarray(at + 2, end))); }
+  catch (error) {
+    if (!(error instanceof FormatError)) throw error;
+    throw new EmbedError('Invalid HTML signature Base64');
+  }
+  const body = data.subarray(end + HTML_END.length);
+  if (contains(body, HTML_HINT) || startsWith(body, HTML_BOM)) throw new EmbedError('Duplicate HTML signature or BOM');
+  return [data[at] === 49 ? concat(HTML_BOM, body) : body.slice(), payload];
 }
+
 function htmlInsert(content: Uint8Array, payload: Uint8Array): Uint8Array {
-  if (contains(content, HTML_HINT)) throw new UnsupportedContainer('HTML already contains an SDPP block');
-  try { checkHtml(content); } catch (error) {
-    if (error instanceof TextFormatError) throw new UnsupportedContainer(error.message);
-    throw error;
+  const bom = startsWith(content, HTML_BOM);
+  const body = bom ? content.subarray(HTML_BOM.length) : content;
+  if (contains(body, HTML_HINT) || startsWith(body, HTML_BOM) || !htmlSniff(content)) {
+    throw new UnsupportedContainer('Expected a complete UTF-8 HTML document');
   }
-  if (payload.at(-1) !== 10 || contains(payload, ascii('-->')) || contains(payload, ascii('--!>')) || contains(payload, ascii('<!--'))) {
-    throw new UnsupportedContainer('Invalid SDPP payload for HTML comment');
-  }
-  return concat(content, HTML_BEGIN, payload, HTML_END);
+  return concat(HTML_BEGIN, ascii(bom ? '1:' : '0:'), ascii(base64(payload)), HTML_END, body);
 }
 
 // --- JavaScript: trailing line-comment block ----------------------------------
@@ -1111,7 +1117,10 @@ function htmlSniff(data: Uint8Array): boolean {
   if (!data.length || data.includes(0)) return false;
   let text: string;
   try { text = utf8Strict.decode(data); } catch { return false; }
-  const trimmed = text.replace(/^\ufeff/, '').replace(/^[ \t\r\n\f]+|[ \t\r\n\f]+$/g, '').toLowerCase();
+  let start = 0, end = text.length;
+  while (start < end && ' \t\r\n\f'.includes(text[start])) start++;
+  while (end > start && ' \t\r\n\f'.includes(text[end - 1])) end--;
+  const trimmed = text.slice(start, end).toLowerCase();
   return (trimmed.startsWith('<!doctype html') || trimmed.startsWith('<html')) && trimmed.endsWith('</html>');
 }
 
@@ -1184,7 +1193,7 @@ export function detect(data: Uint8Array, filename?: string): Binding | undefined
     if (b.detect(data)) return b;
   }
   // 2a. Cleanly terminated signed text formats detect from bytes alone (no filename needed).
-  if (endsWith(data, HTML_END) && contains(data, HTML_BEGIN)) return HTML_BINDING;
+  if (startsWith(data, HTML_BEGIN)) return HTML_BINDING;
   if (endsWith(data, JS_END) && contains(data, JS_BEGIN)) return JS_BINDING;
   if (endsWith(data, CSS_END) && contains(data, CSS_BEGIN)) return CSS_BINDING;
   const s = trimJsonStart(data), e = trimJsonEnd(data);

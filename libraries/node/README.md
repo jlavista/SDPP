@@ -3,7 +3,7 @@
 Sign files with your domain's post-quantum ML-DSA key (FIPS 204: ML-DSA-87 by default, ML-DSA-65 also supported)
 and verify signed files through DNS (DNSSEC, or DNS plus the publisher's HTTPS line), with optional RFC 3161 trusted
 timestamps. Every hash is SHA-512. This package implements the common SDPP library API (`libraries/API.md`, version
-0.2.1, for draft-lavista-sdpp-00). It has the same functions and behavior as the Go reference and the Python, Rust, C#
+0.2.2, for draft-lavista-sdpp-00). It has the same functions and behavior as the Go reference and the Python, Rust, C#
 and Java libraries, with names in camelCase.
 
 - ESM only, Node.js 24 or later, no runtime dependencies. The protocol code is the site's browser verifier in
@@ -22,7 +22,7 @@ and Java libraries, with names in camelCase.
 ## Install
 
 ```sh
-npm install ./sdpp-0.2.1.tgz
+npm install ./sdpp-0.2.2.tgz
 ```
 
 To build the tarball from a checkout of the repository, run this inside `libraries/node`. It builds `dist/` with
@@ -78,7 +78,7 @@ verify the same way.
 
 | Name | Value |
 |---|---|
-| `VERSION` | `'0.2.1'` |
+| `VERSION` | `'0.2.2'` |
 | `ALGORITHMS` | `['mldsa87', 'mldsa65']` |
 | `DEFAULT_ALGORITHM` | `'mldsa87'` |
 | `SUPPORTED_FORMATS` | `['png', 'jpeg', 'webp', 'gif', 'pdf', 'mov', 'mp4', 'webm', 'mp3', 'docx', 'xlsx', 'pptx', 'html', 'js', 'css', 'json']` |
@@ -270,7 +270,7 @@ These commands run in `libraries/node`:
 
 ```sh
 npm run build
-SDPP_PYTHON=/path/to/python npm test   # the Python interop tests need python/sdpp 0.2.1 with its dependencies
+SDPP_PYTHON=/path/to/python npm test   # the Python interop tests need python/sdpp 0.2.2 with its dependencies
 SDPP_LIVE=1 npm test                   # also verify the live example on sdpp.net (selector pq1)
 ```
 

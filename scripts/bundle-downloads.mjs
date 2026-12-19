@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { buildIntegrations } from './build-integrations.mjs';
 
-const LIBRARY_VERSION = '0.2.1';
+const LIBRARY_VERSION = '0.2.2';
 const out = 'public/downloads';
 // Release archives (libraries, desktop app and CLI) are built into libraries/packages.
 rmSync(out, { recursive: true, force: true });
@@ -36,14 +36,17 @@ copyFileSync('libraries/API.md', `${out}/sdpp-library-api.md`);
 if (existsSync('libraries/packages')) {
   const appVersion = JSON.parse(readFileSync('package.json', 'utf8')).version;
   // Already-installed Actions pin this exact URL and hash. Never substitute a newer binary.
-  const pinned = 'sdpp-cli-0.5.0-linux-amd64.tar.gz';
+  const pinned = new Map([
+    ['sdpp-cli-0.5.0-linux-amd64.tar.gz', 'cae44c751575d71f2d86b8193a4657b9fb57e10c242d45bda7cff4381a59162d'],
+    ['sdpp-cli-0.5.1-linux-amd64.tar.gz', 'b165207b593630c2e42347097f9455e031ca123904e107c261bfb5d4d27138c4'],
+  ]);
   for (const name of readdirSync('libraries/packages')) {
     const version = /^sdpp-(cli|desktop)-/.test(name) ? appVersion : LIBRARY_VERSION;
-    if (name === pinned) {
+    if (pinned.has(name)) {
       const hash = createHash('sha256').update(readFileSync(`libraries/packages/${name}`)).digest('hex');
-      if (hash !== 'cae44c751575d71f2d86b8193a4657b9fb57e10c242d45bda7cff4381a59162d') throw new Error(`Changed pinned archive: ${name}`);
+      if (hash !== pinned.get(name)) throw new Error(`Changed pinned archive: ${name}`);
     }
-    if (name === pinned || name.includes(`-${version}.`) || name.includes(`-${version}-`) || name === `Sdpp.${version}.nupkg`) {
+    if (pinned.has(name) || name.includes(`-${version}.`) || name.includes(`-${version}-`) || name === `Sdpp.${version}.nupkg`) {
       copyFileSync(`libraries/packages/${name}`, `${out}/${name}`);
     }
   }

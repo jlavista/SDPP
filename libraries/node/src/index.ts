@@ -1,5 +1,5 @@
 /**
- * SDPP (Simple Domain Provenance Protocol) for Node.js — the public library API of libraries/API.md (version 0.2.1).
+ * SDPP (Simple Domain Provenance Protocol) for Node.js — the public library API of libraries/API.md (version 0.2.2).
  *
  * Signatures are pure ML-DSA (FIPS 204, `@noble/post-quantum`) and every hash is SHA-512. The protocol logic is the
  * browser reference implementation in web/*.ts, bundled into this package at build time.
@@ -232,7 +232,7 @@ export interface TimestampAttachOptions extends TimestampTargetOptions {
 
 interface ErrorClass<T extends Error = Error> { new (message?: string): T; readonly prototype: T }
 
-export const VERSION = '0.2.1';
+export const VERSION = '0.2.2';
 export const ALGORITHMS: readonly Algorithm[] = Object.freeze(['mldsa87', 'mldsa65'] as const);
 export const DEFAULT_ALGORITHM: Algorithm = 'mldsa87';
 export const SUPPORTED_FORMATS: readonly string[] = Object.freeze(embed.BINDINGS.map(b => b.name));
@@ -411,7 +411,7 @@ export function httpsKeyFile(key: Uint8Array | PrivateKey, notAfter?: number): s
 /** Pinned IANA DNSSEC Root Trust Anchors used for archived `dns=` chain validation. */
 export const DEFAULT_ROOT_ANCHORS: readonly RootTrustAnchor[] = DEFAULT_ARCHIVE_ROOT_ANCHORS;
 
-/** Joint archival timestamp imprint input: `"SDPP-DNSSEC1" || 0x00 || I || 0x00 || decoded_b || 0x00 || decoded_dns`. */
+/** Joint archival timestamp imprint input: `"SDPP-DNSSEC1" || 0x00 || SHA-512(I) || SHA-512(decoded_b) || SHA-512(decoded_dns)`. */
 export function archivalImprintInput(record: SdppRecord, binding = 'detached'): Uint8Array {
   if (record.dnsArchive === null) throw new core.FormatError('Record does not contain a dns= archive field');
   return plain(rawArchivalImprintInput(core.signingInput(record.unsigned, binding), record.signature, core.from64(record.dnsArchive)));
@@ -501,7 +501,7 @@ export async function signFile(data: Uint8Array, domain: string, selector: strin
 
 interface CurrentRecord { line: string; record: core.SdppRecord }
 
-function currentRecords(payload: Uint8Array | null | undefined, digest: Uint8Array, binding: string): CurrentRecord[] {
+function currentRecords(payload: Uint8Array | null | undefined, digest: Uint8Array, binding: string): CurrentRecord[] | null {
   if (payload == null) return [];
   let lines;
   try { lines = core.splitLines(payload); } catch (error) {
@@ -514,7 +514,8 @@ function currentRecords(payload: Uint8Array | null | undefined, digest: Uint8Arr
       const record = core.parse(line);
       if (core.equalBytes(record.digest, digest) && core.verifySignature(record, binding)) current.push({ line, record });
     } catch (error) {
-      if (!(error instanceof core.FormatError || error instanceof core.Unsupported)) throw error;
+      if (error instanceof core.Unsupported) return null;
+      if (!(error instanceof core.FormatError)) throw error;
     }
   }
   return current;
@@ -610,6 +611,10 @@ export async function signFolder(folder: string, domain: string, selector: strin
       fallback = error.message;
     }
     const embedded = found ? currentRecords(found.payload, await core.digest(found.content), found.binding) : [];
+    if (detached === null || embedded === null) {
+      warn(`${path}: unsupported record; leaving file and sidecar unchanged`);
+      continue;
+    }
     if (embedded.some(item => isMine(item.record))) continue;
     if (embedding && found && detached.some(item => !isMine(item.record))) {
       found = undefined;

@@ -12,7 +12,7 @@ from cryptography.hazmat.primitives.asymmetric import mldsa
 import pytest
 
 import sdpp
-from sdpp import core, embed, keys
+from sdpp import core, doh, embed, keys
 from support import KEY87, flip, no_https, pq_fixture
 
 VECTORS = pq_fixture("sdpp-test-vectors-00.json") or {}
@@ -156,6 +156,20 @@ def test_negative_vector(case):
 
 
 # --- 3. sdpp-dns-assurance-cases-00.json ----------------------------------------------------------------------
+
+@cases(ASSURANCE["wire_cases"])
+def test_dns_wire(case):
+    import dns.message
+
+    q = dns.message.make_query(ASSURANCE["dns_owner"], "TXT", id=0, want_dnssec=True)
+    wire = base64.b64decode(case["wire_base64"], validate=True)
+    if case["expect"] == "error":
+        with pytest.raises(sdpp.DiscoveryError):
+            doh.read_response(q, wire)
+    else:
+        answer = doh.read_txt(q.question[0].name, doh.read_response(q, wire))
+        assert answer == sdpp.Answer((REFERENCE["dns_txt"],), case["expect"])
+
 
 @cases(ASSURANCE.get("cases", []))
 def test_dns_assurance(case):

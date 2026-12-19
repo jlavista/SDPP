@@ -1,6 +1,10 @@
 package main
 
-import "encoding/hex"
+import (
+	"encoding/hex"
+
+	"github.com/miekg/dns"
+)
 
 const (
 	stateSecure        = "secure"
@@ -16,6 +20,7 @@ type dnsFile struct {
 	Vector        string         `json:"vector"`
 	DNSOwner      string         `json:"dns_owner"`
 	Cases         []dnsCase      `json:"cases"`
+	WireCases     []wireCase     `json:"wire_cases"`
 	RedirectCases []redirectCase `json:"redirect_cases"`
 }
 
@@ -165,8 +170,50 @@ func buildDNSCases() *dnsFile {
 		Vector:        "mldsa87-detached",
 		DNSOwner:      "key1._sdpp.example.org",
 		Cases:         cases,
+		WireCases:     buildWireCases(line),
 		RedirectCases: buildRedirectCases(),
 	}
+}
+
+type wireCase struct {
+	ID     string `json:"id"`
+	Wire   string `json:"wire_base64"`
+	Expect string `json:"expect"`
+}
+
+// Classify the initial TXT response. Absence of AD alone is not proof of an unsigned delegation.
+func buildWireCases(line string) []wireCase {
+	const owner = "key1._sdpp.example.org."
+	var cases []wireCase
+	add := func(id, want string, edit func(*dns.Msg)) {
+		q := new(dns.Msg).SetQuestion(owner, dns.TypeTXT)
+		q.Id = 0
+		m := new(dns.Msg).SetReply(q)
+		m.RecursionAvailable, m.AuthenticatedData = true, true
+		m.Answer = []dns.RR{&dns.TXT{Hdr: dns.RR_Header{Name: owner, Rrtype: dns.TypeTXT, Class: dns.ClassINET, Ttl: 300}, Txt: []string{line[:6], line[6:]}}}
+		if edit != nil {
+			edit(m)
+		}
+		wire, err := m.Pack()
+		must(err)
+		cases = append(cases, wireCase{id, b64(wire), want})
+	}
+	add("ad", stateSecure, nil)
+	add("no-ad", stateIndeterminate, func(m *dns.Msg) { m.AuthenticatedData = false })
+	add("checking-disabled", stateError, func(m *dns.Msg) { m.CheckingDisabled = true })
+	add("truncated", stateError, func(m *dns.Msg) { m.Truncated = true })
+	add("no-recursion", stateError, func(m *dns.Msg) { m.RecursionAvailable = false })
+	add("wrong-question", stateError, func(m *dns.Msg) { m.Question[0].Name = "other.example.org." })
+	add("servfail", stateError, func(m *dns.Msg) { m.Rcode = dns.RcodeServerFailure })
+	ede := func(code uint16) func(*dns.Msg) {
+		return func(m *dns.Msg) {
+			m.SetEdns0(1232, true)
+			m.IsEdns0().Option = []dns.EDNS0{&dns.EDNS0_EDE{InfoCode: code}}
+		}
+	}
+	add("ede-bogus", stateError, ede(6))
+	add("ede-synthesized", stateSecure, ede(29))
+	return cases
 }
 
 func buildRedirectCases() []redirectCase {

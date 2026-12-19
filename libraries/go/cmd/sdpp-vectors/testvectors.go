@@ -224,6 +224,9 @@ func buildTestVectors() *testVectorsFile {
 		Vectors: []vector{
 			makeVector("mldsa87-detached", k87, exampleDomain, "key1", "detached", referenceTime, "", helloContent),
 			makeVector("mldsa65-detached-source", k65, exampleDomain, "key2", "detached", referenceTime, helloSourceURL, helloContent),
+			makeVector("idn-sharp-s", k87, "xn--fa-hia.example", "key1", "detached", referenceTime, "", helloContent),
+			makeVector("idn-tibetan-tsheg", k87, "xn--nbd.example", "key1", "detached", referenceTime, "", helloContent),
+			makeVector("idn-virama-zwj", k87, "xn--11b2ezcw70k.example", "key1", "detached", referenceTime, "", helloContent),
 			makeVector("mldsa87-idn", k87, "xn--e1afmkfd.xn--p1ai", "key1", "detached", referenceTime, "", helloContent),
 		},
 		KeyFiles:         buildKeyFiles(k87),

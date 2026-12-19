@@ -922,6 +922,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dns_wire_cases() {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let root = std::env::var_os("SDPP_REPO").map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
+        let fixture = std::fs::read(root.join("fixtures/sdpp-dns-assurance-cases-00.json")).unwrap();
+        let f: serde_json::Value = serde_json::from_slice(&fixture).unwrap();
+        let name = Name::from_text(f["dns_owner"].as_str().unwrap());
+        let cases = f["wire_cases"].as_array().unwrap();
+        assert!(!cases.is_empty());
+        for c in cases {
+            let wire = STANDARD.decode(c["wire_base64"].as_str().unwrap()).unwrap();
+            let response = read_response(&name, TXT, &wire);
+            if c["expect"] == "error" {
+                assert!(response.is_err(), "{}", c["id"]);
+            } else {
+                let answer = read_txt(name.clone(), &response.unwrap()).unwrap();
+                assert_eq!(answer.state.as_str(), c["expect"].as_str().unwrap(), "{}", c["id"]);
+                assert_eq!(answer.txt.len(), 1);
+            }
+        }
+    }
+
+    #[test]
     fn nsec3_hash_matches_rfc5155() {
         // RFC 5155 Appendix A: example, salt aabbccdd, 12 iterations.
         let h = nsec3_hash(&Name::from_text("example"), &[0xaa, 0xbb, 0xcc, 0xdd], 12);

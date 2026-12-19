@@ -266,7 +266,7 @@ internal static class Doh
     private const int EdeOption = 15;
     private const int EdeSynthesized = 29;
 
-    private static DnsMessage ReadResponse(byte[] query, DnsWireName qname, int qtype, byte[] wire)
+    internal static DnsMessage ReadResponse(byte[] query, DnsWireName qname, int qtype, byte[] wire)
     {
         var response = DnsMessage.Parse(wire);
         var isResponse = (response.Flags & DnsMessage.QR) != 0 && response.Id == B.Be16(query, 0) &&
@@ -281,7 +281,7 @@ internal static class Doh
         return response;
     }
 
-    private static Answer ReadTxt(DnsWireName name, DnsMessage response)
+    internal static Answer ReadTxt(DnsWireName name, DnsMessage response)
     {
         var seen = new HashSet<DnsWireName>();
         var ad = (response.Flags & DnsMessage.AD) != 0;

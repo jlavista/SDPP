@@ -2,7 +2,7 @@
 //!
 //! Sign files offline with a post-quantum ML-DSA key (FIPS 204; `mldsa87` by default, or `mldsa65`) and verify
 //! them against key records published in DNS (DNSSEC) or DNS plus publisher HTTPS. Every hash is SHA-512. This
-//! crate implements version 0.2.1 of the cross-language SDPP library API (`libraries/API.md`) and the protocol of
+//! crate implements version 0.2.2 of the cross-language SDPP library API (`libraries/API.md`) and the protocol of
 //! `draft-lavista-sdpp-00`; with the `deterministic` option its records are byte-identical to the Go reference.
 //!
 //! ```no_run
@@ -10,7 +10,7 @@
 //! println!("{} TXT \"{}\"", sdpp::dns_name("example.com", "s1")?, sdpp::dns_txt_record(key.public_key(), None)?);
 //! let signed = sdpp::sign_file(b"<html><body>Hi</body></html>", "example.com", "s1", &key,
 //!     &sdpp::SignOptions { filename: Some("page.html".into()), ..Default::default() })?;
-//! let report = sdpp::verify(&signed.file, &sdpp::VerifyOptions { filename: Some("page.html".into()), ..Default::default() })?;
+//! let report = sdpp::verify(&signed.file, &sdpp::VerifyOptions { sidecar: signed.sidecar, filename: Some("page.html".into()), ..Default::default() })?;
 //! println!("{}", report.records[0].status);
 //! # Ok::<(), sdpp::Error>(())
 //! ```
@@ -51,7 +51,7 @@ pub use crate::keys::{PBKDF2_ITERATIONS, PrivateKey};
 pub use crate::timestamps::{TimestampProof, TsaRoots};
 
 /// Library API version (`libraries/API.md`).
-pub const VERSION: &str = "0.2.1";
+pub const VERSION: &str = "0.2.2";
 
 /// Signature algorithm registry names, default first.
 pub const ALGORITHMS: [&str; 2] = ["mldsa87", "mldsa65"];

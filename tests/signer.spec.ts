@@ -5,6 +5,8 @@ import { ml_dsa65, ml_dsa87 } from '@noble/post-quantum/ml-dsa.js';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { generateKey } from '../web/keyfile';
+import { signFile } from '../web/sign-core';
 import {
   captureBlobs, content, downloadBytes, FORMAT_LABEL, keyFiles, noOverflow, python, readBlob, ref, REVOKED_TXT, sha512b64,
   singleFormatCases,
@@ -12,6 +14,36 @@ import {
 
 const PASSPHRASE = 'correct horse battery';
 const signedName = (name: string) => name.replace(/\.([^.]+)$/, '-signed.$1');
+
+test('the HTML signature stays outside page markup regardless of the final parser state', async ({ page }) => {
+  const key = generateKey();
+  const tails = [
+    '<script><!-- <script></script>', '<p "><textarea><p ">', '<svg><![CDATA[', '<svg><title><textarea>',
+    '<script/>', '<textarea>', '<title>', '<noscript>', '<style/>', '<iframe>', '<xmp>', '',
+  ];
+  let bytes: Buffer;
+  await page.route('**/render.html?*', route => route.fulfill({ contentType: 'text/html', body: bytes }));
+  const render = async (data: Uint8Array, id: string) => {
+    bytes = Buffer.from(data);
+    await page.goto(`./render.html?${id}`);
+    return page.evaluate(() => ({
+      mode: document.compatMode, encoding: document.characterSet, markup: document.documentElement.outerHTML,
+      text: document.body.innerText, first: document.firstChild?.nodeName,
+    }));
+  };
+  for (const [i, tail] of tails.entries()) {
+    const doctype = tail ? '<!doctype html>' : '';
+    const input = Buffer.from(`${i % 2 ? '\ufeff' : ''}${doctype}<html><head><meta charset="utf-8"></head>` +
+      `<body><p>caf\u00e9</p>${tail}</body></html>`);
+    const result = await signFile(input, 'page.html', key, 'example.org', 'key1', { requireEmbed: true });
+    expect(result.binding).toBe('html');
+    const original = await render(input, `unsigned-${i}`);
+    const signed = await render(result.file, `signed-${i}`);
+    expect(signed, tail).toEqual({ ...original, first: '#comment' });
+    expect(signed.mode).toBe(doctype ? 'CSS1Compat' : 'BackCompat');
+    expect(signed.text).toContain('caf\u00e9');
+  }
+});
 
 test('key & DNS setup: ML-DSA keys, DNS and HTTPS records, encrypted export, import and offline signing', async ({ page }) => {
   test.setTimeout(120_000);

@@ -31,7 +31,7 @@ internal static class Folder
         }
     }
 
-    private static List<VerifiedLine> CurrentRecords(byte[]? payload, byte[] digest, string binding)
+    private static List<VerifiedLine>? CurrentRecords(byte[]? payload, byte[] digest, string binding)
     {
         if (payload is null) return new List<VerifiedLine>();
         try
@@ -42,7 +42,8 @@ internal static class Folder
             {
                 Record record;
                 try { record = Core.Parse(Encoding.ASCII.GetString(l)); }
-                catch (Exception ex) when (ex is SdppFormatException or SdppUnsupportedException) { continue; }
+                catch (SdppUnsupportedException) { return null; }
+                catch (SdppFormatException) { continue; }
                 if (B.Eq(record.Digest, digest) && Core.SignatureValid(record, binding))
                     parsed.Add(new VerifiedLine(l, record));
             }
@@ -172,6 +173,11 @@ internal static class Folder
             catch (SdppFormatException ex) { found = null; fallback = ex.Message; }
             var digest = found is null ? null : SHA512.HashData(found.Content);
             var embedded = found is null ? new List<VerifiedLine>() : CurrentRecords(found.Payload, digest!, found.Binding);
+            if (detached is null || embedded is null)
+            {
+                warn($"{path}: unsupported record; leaving file and sidecar unchanged");
+                continue;
+            }
             if (HasMine(embedded, domain, selector, pub)) continue;
             if (embedFiles && found is not null && detached.Any(x => !IsMine(x.Record, domain, selector, pub)))
             {

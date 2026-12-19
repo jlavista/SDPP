@@ -50,8 +50,10 @@ if ($Downloads) {
       }
     }
   }
-  if (!(Test-Path -LiteralPath (Join-Path $dir 'sdpp-cli-0.5.0-linux-amd64.tar.gz') -PathType Leaf)) {
-    throw 'Preserve the exact 0.5.0 Linux CLI archive used by existing pinned workflows'
+  foreach ($pin in '0.5.0', '0.5.1') {
+    if (!(Test-Path -LiteralPath (Join-Path $dir "sdpp-cli-$pin-linux-amd64.tar.gz") -PathType Leaf)) {
+      throw "Preserve the exact $pin Linux CLI archive used by existing pinned workflows"
+    }
   }
   $lines = @(Get-Content -LiteralPath $manifest)
   foreach ($line in $lines) {
@@ -71,10 +73,19 @@ if ($Downloads) {
     }
     Assert-VerifiedAndTimestamped $path @($path, '--sidecar', "$path.sdpp")
   }
-  $notice = 'Unless a detached signature is listed, these downloads are not SDPP-signed.'
-  $signed = 'Verify the <a href="./downloads/SHA256SUMS.txt.sdpp">manifest signature</a> with an independently obtained verifier and require <code>sdpp.net</code>. Each download also has a detached signature at its URL plus <code>.sdpp</code>.'
+  $notice = 'This build has no verified release manifest. Do not install unverified files.'
+  $signed = 'Verify the <a href="./downloads/SHA256SUMS.txt.sdpp">manifest signature</a> with an independently obtained verifier and require <code>sdpp.net</code>. Use the signature link beside each download to check the file directly.'
   if (!$html.Contains($notice) -and !$html.Contains($signed)) { throw 'Missing download signature notice' }
-  [IO.File]::WriteAllText($page, $html.Replace($notice, $signed), [Text.UTF8Encoding]::new($false))
+  if ($html.Contains($notice)) {
+    $html = [regex]::Replace($html, '<a href="(?:\./|/)downloads/([a-zA-Z0-9._-]+)"[^>]*>.*?</a>', {
+      param($link)
+      $name = $link.Groups[1].Value
+      if ($name.EndsWith('.sdpp') -or $name -in 'SHA256SUMS.txt', 'sdpp-python-0.2.0.tar') { return $link.Value }
+      if (!(Test-Path -LiteralPath (Join-Path $dir "$name.sdpp") -PathType Leaf)) { throw "Missing signature for $name" }
+      return $link.Value + ' <a href="./downloads/' + $name + '.sdpp" aria-label="Detached signature for ' + $name + '" download>signature</a>'
+    })
+    [IO.File]::WriteAllText($page, $html.Replace($notice, $signed), [Text.UTF8Encoding]::new($false))
+  }
   return
 }
 

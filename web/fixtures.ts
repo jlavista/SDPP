@@ -49,6 +49,8 @@ export interface TimeEvidenceJson {
 }
 
 export interface TimestampExample {
+  record_with_joint_token: string;
+  test_dns_root: import('./dnssec-archive').RootTrustAnchor;
   tsa_root_pem: string;
   direct_token_base64: string;
   direct_time: number;

@@ -7,6 +7,25 @@ namespace Sdpp.Tests;
 /// <summary>API.md "Conformance" 1: <c>sdpp-test-vectors-00.json</c> (vectors, key files, version envelopes).</summary>
 public class VectorConformance
 {
+    [Theory]
+    [InlineData("xn--ll-0ea", true)]
+    [InlineData("xn--ab-0ea", false)]
+    [InlineData("xn--a-vbb", false)]
+    [InlineData("xn--9ca", true)]
+    [InlineData("xn--a-zhc", false)]
+    [InlineData("xn--4dbc", true)]
+    [InlineData("xn--ngb6d445h", true)]
+    [InlineData("xn--11b2ezcw70k", true)]
+    [InlineData("xn--ab-m1t", false)]
+    [InlineData("xn--fa-hia", true)]
+    [InlineData("xn--ls8h", false)]
+    public void IdnaWireLabels(string label, bool valid)
+    {
+        var domain = label + ".example";
+        if (valid) Assert.Equal("k._sdpp." + domain, Sdpp.DnsName(domain, "k"));
+        else Assert.Throws<SdppFormatException>(() => Sdpp.DnsName(domain, "k"));
+    }
+
     [SkippableFact]
     public void ReferenceVectors()
     {
@@ -168,6 +187,28 @@ public class NegativeConformance
 /// <summary>API.md "Conformance" 3: <c>sdpp-dns-assurance-cases-00.json</c>.</summary>
 public class DnsConformance
 {
+    [Fact]
+    public void WireCases()
+    {
+        var root = Fx.Require(Fx.DnsCases, "wire_cases");
+        var owner = DnsWireName.FromText(root.S("dns_owner"));
+        var query = DnsMessage.Query(owner, DnsMessage.TXT);
+        var cases = root.GetProperty("wire_cases").EnumerateArray();
+        Assert.NotEmpty(cases);
+        foreach (var c in cases)
+        {
+            var wire = Convert.FromBase64String(c.S("wire_base64"));
+            DnsMessage Read() => Doh.ReadResponse(query, owner, DnsMessage.TXT, wire);
+            if (c.S("expect") == "error") Assert.Throws<SdppDiscoveryException>(() => Read());
+            else
+            {
+                var answer = Doh.ReadTxt(owner, Read());
+                Assert.Equal(c.S("expect"), answer.State);
+                Assert.Single(answer.Txt);
+            }
+        }
+    }
+
     [SkippableFact]
     public void AssuranceCases()
     {
@@ -305,7 +346,7 @@ public class EmbeddedConformance
         "mov" or "mp4" => unsigned.Length - 40,
         "webm" => 80,
         "docx" or "xlsx" or "pptx" => 100,
-        "html" => 60,
+        "html" => signed.Length - 40,
         "js" => 20,
         "css" => 15,
         "json" => 12,

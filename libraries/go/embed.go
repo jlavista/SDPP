@@ -3,6 +3,7 @@ package sdpp
 import (
 	"bytes"
 	"crypto/sha512"
+	"encoding/base64"
 	"errors"
 	"regexp"
 	"strings"
@@ -29,9 +30,10 @@ type Extracted struct {
 // --- HTML ---
 
 var (
-	htmlBegin = []byte("\n<!--SDPP-BEGIN\n")
-	htmlHint  = []byte("<!--SDPP-BEGIN\n")
-	htmlEnd   = []byte("SDPP-END-->\n")
+	htmlBOM   = []byte{0xef, 0xbb, 0xbf}
+	htmlHint  = []byte("<!--SDPP-HTML1:")
+	htmlBegin = cat(htmlBOM, htmlHint)
+	htmlEnd   = []byte("-->")
 	jsBegin   = []byte("\n//SDPP-BEGIN\n")
 	jsHint    = []byte("//SDPP-BEGIN\n")
 	jsLine    = []byte("//SDPP ")
@@ -46,35 +48,41 @@ var (
 const jsonKey = "$sdpp"
 
 func htmlSplit(data []byte) ([]byte, []byte, bool, error) {
-	if !bytes.HasSuffix(data, htmlEnd) {
+	if !bytes.HasPrefix(data, htmlBegin) {
 		if bytes.Contains(data, htmlHint) {
-			return nil, nil, false, embedErr("SDPP block is not at the end of the HTML file")
+			return nil, nil, false, embedErr("Misplaced HTML signature")
 		}
 		return data, nil, false, nil
 	}
-	begin := bytes.LastIndex(data, htmlBegin)
-	if begin < 0 {
-		return nil, nil, false, embedErr("Malformed SDPP block framing in HTML")
+	header := data[len(htmlBegin):]
+	end := bytes.Index(header[:min(len(header), MaxSDPPData-len(htmlHint))], htmlEnd)
+	if end <= 2 || (header[0] != '0' && header[0] != '1') || header[1] != ':' {
+		return nil, nil, false, embedErr("Malformed HTML signature header")
 	}
-	content := data[:begin]
-	if bytes.Contains(content, htmlHint) {
-		return nil, nil, false, embedErr("Multiple SDPP blocks in HTML")
+	payload, err := base64.StdEncoding.Strict().DecodeString(string(header[2:end]))
+	if err != nil {
+		return nil, nil, false, embedErr("Invalid HTML signature Base64")
 	}
-	return content, sl(data, begin+len(htmlBegin), len(data)-len(htmlEnd)), true, nil
+	body := header[end+len(htmlEnd):]
+	if bytes.Contains(body, htmlHint) || bytes.HasPrefix(body, htmlBOM) {
+		return nil, nil, false, embedErr("Duplicate HTML signature or BOM")
+	}
+	if header[0] == '1' {
+		body = cat(htmlBOM, body)
+	}
+	return body, payload, true, nil
 }
 
 func htmlInsert(content, payload []byte) ([]byte, error) {
-	if bytes.Contains(content, htmlHint) {
-		return nil, containerErr("HTML already contains an SDPP block")
+	body := bytes.TrimPrefix(content, htmlBOM)
+	if bytes.Contains(body, htmlHint) || bytes.HasPrefix(body, htmlBOM) || !htmlSniff(content) {
+		return nil, containerErr("Expected a complete UTF-8 HTML document")
 	}
-	if err := checkHTML(content); err != nil {
-		return nil, containerErr(err.Error())
+	flag := []byte("0:")
+	if len(content) != len(body) {
+		flag[0] = '1'
 	}
-	if !bytes.HasSuffix(payload, []byte("\n")) || bytes.Contains(payload, []byte("-->")) ||
-		bytes.Contains(payload, []byte("--!>")) || bytes.Contains(payload, []byte("<!--")) {
-		return nil, containerErr("Invalid SDPP payload for HTML comment")
-	}
-	return cat(content, htmlBegin, payload, htmlEnd), nil
+	return cat(htmlBegin, flag, base64.StdEncoding.AppendEncode(nil, payload), htmlEnd, body), nil
 }
 
 func jsSplit(data []byte) ([]byte, []byte, bool, error) {
@@ -272,7 +280,7 @@ func htmlSniff(data []byte) bool {
 	if len(data) == 0 || bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
 		return false
 	}
-	text := strings.TrimRight(strings.TrimLeft(string(data), "\ufeff \t\r\n\f"), " \t\r\n\f")
+	text := strings.Trim(string(bytes.TrimPrefix(data, htmlBOM)), " \t\r\n\f")
 	low := pyLower(text)
 	return (strings.HasPrefix(low, "<!doctype html") || strings.HasPrefix(low, "<html")) && strings.HasSuffix(low, "</html>")
 }
@@ -352,7 +360,7 @@ func detectBinding(data []byte, filename string) *bindingDef {
 			return b
 		}
 	}
-	if bytes.HasSuffix(data, htmlEnd) && bytes.Contains(data, htmlBegin) {
+	if bytes.HasPrefix(data, htmlBegin) {
 		return htmlBinding
 	}
 	if bytes.HasSuffix(data, jsEnd) && bytes.Contains(data, jsBegin) {

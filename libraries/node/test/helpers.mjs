@@ -57,6 +57,8 @@ for (const c of EMBEDDED?.cases ?? []) {
   SAMPLES.set(c.binding, { filename: c.filename ?? NAMES_BY_BINDING[c.binding] ?? `sample.${c.binding}`, data: b64(c.unsigned_base64) });
 }
 
+if (SAMPLES.size !== 16) throw new Error('Expected samples for all 16 active embedded bindings');
+
 export const noNetwork = () => { throw new Error('Unexpected network access'); };
 /** A lookupTxt hook answering one table of owner name → TXT strings with one DNSSEC state. */
 export const answers = (table, state = 'secure') => name => ({ txt: table[name] ?? [], state });
@@ -69,16 +71,16 @@ function pythonEnv() {
   return { ...process.env, PYTHONPATH: [...extra, ...current].join(process.platform === 'win32' ? ';' : ':'), PYTHONIOENCODING: 'utf-8' };
 }
 
-/** Why the Python interop tests are skipped, or false (the Python port must declare version 0.2.1). */
+/** Why the Python interop tests are skipped, or false (the Python port must declare version 0.2.2). */
 export const PYTHON_SKIP = (() => {
   const init = existsSync(PYTHON_INIT) ? readFileSync(PYTHON_INIT, 'utf8') : '';
-  if (!/^__version__\s*=\s*["']0\.2\.1["']/m.test(init)) return 'python/sdpp does not declare __version__ = "0.2.1" yet';
+  if (!/^__version__\s*=\s*["']0\.2\.2["']/m.test(init)) return 'python/sdpp does not declare __version__ = "0.2.2" yet';
   try {
-    execFileSync(process.env.SDPP_PYTHON || 'python', ['-c', 'import sdpp, pyhanko; assert sdpp.__version__ == "0.2.1"'],
+    execFileSync(process.env.SDPP_PYTHON || 'python', ['-c', 'import sdpp, pyhanko; assert sdpp.__version__ == "0.2.2"'],
       { env: pythonEnv(), stdio: 'ignore' });
     return false;
   } catch {
-    return 'no Python with python/sdpp 0.2.1 and pyhanko (set SDPP_PYTHON)';
+    return 'no Python with python/sdpp 0.2.2 and pyhanko (set SDPP_PYTHON)';
   }
 })();
 

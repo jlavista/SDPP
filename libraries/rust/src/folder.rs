@@ -32,12 +32,18 @@ fn replace_file(path: &Path, data: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Independently verified records in their original order.
+/// Independently verified records in wire order, or None if rewriting would discard an unsupported record.
 pub(crate) fn current_records(payload: Option<&[u8]>, digest: &[u8], binding: &str) -> Option<Vec<(Vec<u8>, Record)>> {
-    let lines = split_sidecar(payload?).ok()?;
+    let Some(payload) = payload else { return Some(Vec::new()) };
+    let Ok(lines) = split_sidecar(payload) else { return Some(Vec::new()) };
     let mut out = Vec::with_capacity(lines.len());
     for line in lines {
-        let Some(record) = std::str::from_utf8(&line).ok().and_then(|s| parse(s).ok()) else { continue };
+        let Ok(text) = std::str::from_utf8(&line) else { continue };
+        let record = match parse(text) {
+            Ok(record) => record,
+            Err(Error::Unsupported(_)) => return None,
+            Err(_) => continue,
+        };
         let Some(algorithm) = Algorithm::from_name(&record.algorithm) else { continue };
         if record.digest != digest || !matches!(verify_signature(algorithm, &record, binding), Ok(true)) {
             continue;
@@ -163,7 +169,6 @@ pub(crate) fn sign_folder(
             SidecarState::File(bytes) => Some(bytes),
         };
         let whole = Sha512::digest(&data);
-        let detached = current_records(existing.as_deref(), &whole, "detached").unwrap_or_default();
         // Why a file that could carry an embedded signature gets a sidecar instead.
         let mut fallback = None;
         let mut found = match embed::extract(&data, name.as_deref()) {
@@ -175,10 +180,15 @@ pub(crate) fn sign_folder(
             Err(e) => return Err(e),
         };
         let digest = found.as_ref().map(|f| Sha512::digest(&f.content)).unwrap_or_default();
-        let embedded = found
-            .as_ref()
-            .and_then(|f| current_records(f.payload.as_deref(), &digest, &f.format))
-            .unwrap_or_default();
+        let detached = current_records(existing.as_deref(), &whole, "detached");
+        let embedded = found.as_ref().map_or_else(
+            || Some(Vec::new()),
+            |f| current_records(f.payload.as_deref(), &digest, &f.format),
+        );
+        let (Some(detached), Some(embedded)) = (detached, embedded) else {
+            warn(&format!("{}: unsupported record; leaving file and sidecar unchanged", path.display()));
+            continue;
+        };
         if has_mine(&embedded) {
             continue;
         }

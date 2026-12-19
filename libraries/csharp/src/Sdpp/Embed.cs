@@ -940,9 +940,10 @@ internal static class Embed
 
     // --- HTML -----------------------------------------------------------------------------------
 
-    private static readonly byte[] HtmlBegin = B.A("\n<!--SDPP-BEGIN\n");
-    private static readonly byte[] HtmlHint = B.A("<!--SDPP-BEGIN\n");
-    private static readonly byte[] HtmlEnd = B.A("SDPP-END-->\n");
+    private static readonly byte[] HtmlBom = [0xef, 0xbb, 0xbf];
+    private static readonly byte[] HtmlHint = B.A("<!--SDPP-HTML1:");
+    private static readonly byte[] HtmlBegin = B.Cat(HtmlBom, HtmlHint);
+    private static readonly byte[] HtmlEnd = B.A("-->");
 
     private static (byte[], byte[]?) TrailerSplit(byte[] d, byte[] begin, byte[] hint, byte[] end, string label)
     {
@@ -958,16 +959,33 @@ internal static class Embed
         return (content, B.S(d, b + begin.Length, d.Length - end.Length));
     }
 
-    private static (byte[], byte[]?) HtmlSplit(byte[] d) => TrailerSplit(d, HtmlBegin, HtmlHint, HtmlEnd, "HTML");
+    private static (byte[], byte[]?) HtmlSplit(byte[] d)
+    {
+        if (!B.At(d, 0, HtmlBegin))
+        {
+            if (B.Contains(d, HtmlHint)) throw new SdppEmbedException("Misplaced HTML signature");
+            return (d, null);
+        }
+        var at = HtmlBegin.Length;
+        var end = B.Find(d, HtmlEnd, at + 2, Core.MaxData + HtmlBom.Length);
+        if (end <= at + 2 || (d[at] != '0' && d[at] != '1') || d[at + 1] != ':')
+            throw new SdppEmbedException("Malformed HTML signature header");
+        byte[] payload;
+        try { payload = Convert.FromBase64String(Encoding.ASCII.GetString(d, at + 2, end - at - 2)); }
+        catch (FormatException) { throw new SdppEmbedException("Invalid HTML signature Base64"); }
+        var body = d[(end + HtmlEnd.Length)..];
+        if (B.Contains(body, HtmlHint) || B.At(body, 0, HtmlBom))
+            throw new SdppEmbedException("Duplicate HTML signature or BOM");
+        return (d[at] == '1' ? B.Cat(HtmlBom, body) : body, payload);
+    }
 
     private static byte[] HtmlInsert(byte[] content, byte[] payload)
     {
-        if (B.Contains(content, HtmlHint)) throw UC("HTML already contains an SDPP block");
-        try { TextFormats.CheckHtml(content); }
-        catch (TextFormatError ex) { throw UC(ex.Message, ex); }
-        if (payload.Length == 0 || payload[^1] != 10 || B.Contains(payload, B.A("-->")) || B.Contains(payload, B.A("--!>")) || B.Contains(payload, B.A("<!--")))
-            throw UC("Invalid SDPP payload for HTML comment");
-        return B.Cat(content, HtmlBegin, payload, HtmlEnd);
+        var bom = B.At(content, 0, HtmlBom);
+        var body = bom ? content[HtmlBom.Length..] : content;
+        if (B.Contains(body, HtmlHint) || B.At(body, 0, HtmlBom) || !HtmlSniff(content))
+            throw UC("Expected a complete UTF-8 HTML document");
+        return B.Cat(HtmlBegin, B.A(bom ? "1:" : "0:"), B.A(Convert.ToBase64String(payload)), HtmlEnd, body);
     }
 
     // --- JavaScript -----------------------------------------------------------------------------
@@ -1092,7 +1110,8 @@ internal static class Embed
         string text;
         try { text = B.StrictUtf8.GetString(d); }
         catch (DecoderFallbackException) { return false; }
-        text = text.TrimStart('\ufeff', ' ', '\t', '\r', '\n', '\f').TrimEnd(' ', '\t', '\r', '\n', '\f');
+        if (text.StartsWith('\ufeff')) text = text[1..];
+        text = text.Trim(' ', '\t', '\r', '\n', '\f');
         var low = PyLowerFull(text);
         return (low.StartsWith("<!doctype html", StringComparison.Ordinal) || low.StartsWith("<html", StringComparison.Ordinal))
                && low.EndsWith("</html>", StringComparison.Ordinal);
@@ -1175,7 +1194,7 @@ internal static class Embed
             if (b.Name is "docx" or "xlsx" or "pptx") continue;
             if (b.Detect(d)) return b;
         }
-        if (B.Ends(d, HtmlEnd) && B.Contains(d, HtmlBegin)) return HtmlBinding;
+        if (B.At(d, 0, HtmlBegin)) return HtmlBinding;
         if (B.Ends(d, JsEnd) && B.Contains(d, JsBegin)) return JsBinding;
         if (B.Ends(d, CssEnd) && B.Contains(d, CssBegin)) return CssBinding;
         var stripped = StripJsonWs(d, true, false);

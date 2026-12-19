@@ -2,10 +2,11 @@
 // developers.html#implementers. Every DNS and HTTPS answer is simulated; nothing leaves the page.
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 import {
-  archivalImprintInput, base64, digest, fingerprint, from64, httpsKeyUrl, keyRecordLine, octets, owner, parse,
+  archivalImprintInput, base64, digest, DiscoveryError, fingerprint, from64, httpsKeyUrl, keyRecordLine, octets, owner, parse,
   parseKeyRecord, publicKeyUrl, redirectAllowed, signingInput, splitLines, utf8, verify, verifySignature,
   type Algorithm, type Confirm, type DnssecState, type Resolver, type TimeEvidence,
 } from './core';
+import { readPacket, readTxt } from './doh';
 import { extract } from './embed';
 import { ownerName, referenceVector, testVectors, timestampExample, type TimeEvidenceJson } from './fixtures';
 import { loadPrivateKey, publicKeyOf, type PrivateKey } from './keyfile';
@@ -107,7 +108,7 @@ export async function runChecks(): Promise<Check[]> {
   let ref;
   try { ref = referenceVector(); } catch (error) {
     group = 'Fixtures';
-    add('Fixtures regenerated for ML-DSA (library API 0.2.1)', 'yes', `no: ${message(error)}`);
+    add('Fixtures regenerated for ML-DSA (library API 0.2.2)', 'yes', `no: ${message(error)}`);
     return checks;
   }
   const refContent = hexToBytes(ref.content_hex);
@@ -206,7 +207,20 @@ export async function runChecks(): Promise<Check[]> {
 
   // 3. DNS and HTTPS assurance, and the publisher HTTPS redirect rule.
   group = 'DNS and HTTPS assurance';
-  const assurance = fixtureFile<{ cases?: AssuranceCase[]; redirect_cases?: RedirectCase[] }>('sdpp-dns-assurance-cases-00.json');
+  const assurance = fixtureFile<{ cases?: AssuranceCase[]; redirect_cases?: RedirectCase[]; wire_cases: { id: string; wire_base64: string; expect: string }[] }>('sdpp-dns-assurance-cases-00.json');
+  if (!assurance?.wire_cases?.length) add('DNS wire cases', 'present', 'missing');
+  for (const c of assurance?.wire_cases ?? []) {
+    await attempt(`DoH wire: ${c.id}`, c.expect, async () => {
+      const bytes = from64(c.wire_base64);
+      try {
+        const answer = readTxt(ref.dns_owner, readPacket(ref.dns_owner, 'TXT', bytes));
+        return answer.txt.length === 1 && answer.txt[0] === ref.dns_txt ? answer.state : 'wrong TXT';
+      } catch (error) {
+        if (!(error instanceof DiscoveryError)) throw error;
+        return 'error';
+      }
+    });
+  }
   for (const c of assurance?.cases ?? []) {
     const resolve: Resolver = async () => (c.dns_state === 'error' ? failDns() : { state: c.dns_state as DnssecState, txt: c.dns_txt });
     const confirm: Confirm = async () => {
@@ -246,6 +260,14 @@ export async function runChecks(): Promise<Check[]> {
     const test = timestampValidator(t.tsa_root_pem);
     const signature = parse(ref.record).signature;
     const direct = from64(t.direct_token_base64);
+    await attempt('Joint timestamp and archived DNSSEC chain', 'joint, verified', async () => {
+      const report = await verify(refContent, utf8.encode(`${t.record_with_joint_token}\n`), {
+        resolve: secureResolver(ref.dns_txt), confirm: noHttps, validateTimestamp: test,
+        archiveRootAnchors: [t.test_dns_root],
+      });
+      const r = report.records[0];
+      return `${r.timeEvidence?.imprint}, ${r.archiveEvidence?.status}`;
+    });
     await attempt('Direct token with the test root', t.direct_time, async () => (await test(direct, signature)).time);
     await attempt('Direct token without the test root', 'rejected', async () => {
       try { await timestampValidator(PUBLIC_TSA_ROOTS_PEM)(direct, signature); } catch { return 'rejected'; }

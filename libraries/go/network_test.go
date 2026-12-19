@@ -21,6 +21,34 @@ import (
 	"github.com/miekg/dns"
 )
 
+func TestWireAssurance(t *testing.T) {
+	var f dnsFixture
+	readFixture(t, "sdpp-dns-assurance-cases-00.json", &f)
+	if len(f.WireCases) == 0 {
+		t.Fatal("no DNS wire cases")
+	}
+	q := new(dns.Msg).SetQuestion(dns.Fqdn(f.DNSOwner), dns.TypeTXT)
+	q.Id = 0
+	for _, c := range f.WireCases {
+		t.Run(c.ID, func(t *testing.T) {
+			m, err := readResponse(q, c.Wire)
+			if c.Expect == "error" {
+				if err == nil {
+					t.Fatal("accepted unusable answer")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			answer, err := readTXT(dns.Fqdn(f.DNSOwner), m)
+			if err != nil || answer.State != c.Expect || len(answer.TXT) != 1 {
+				t.Fatalf("got %+v, %v", answer, err)
+			}
+		})
+	}
+}
+
 // --- publisher HTTPS key ---
 
 type publisherReply struct {

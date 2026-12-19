@@ -35,9 +35,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Interoperability with the Python library 0.2.1 ({@code python/sdpp}). Runs only with
+ * Interoperability with the Python library 0.2.2 ({@code python/sdpp}). Runs only with
  * {@code -Dsdpp.python=<python with the library's dependencies>} and when {@code python/sdpp/__init__.py} declares
- * version 0.2.1.
+ * version 0.2.2.
  */
 @EnabledIfSystemProperty(named = "sdpp.python", matches = "[^$].*",
         disabledReason = "set -Dsdpp.python=<python executable> to run the interop tests")
@@ -52,8 +52,8 @@ class PythonInteropTest {
         python = System.getProperty("sdpp.python");
         Path init = PYTHON_LIBRARY.resolve("sdpp").resolve("__init__.py");
         Assumptions.assumeTrue(Files.isRegularFile(init)
-                        && Files.readString(init, StandardCharsets.UTF_8).contains("__version__ = \"0.2.1\""),
-                "the Python library at " + init + " is not version 0.2.1");
+                        && Files.readString(init, StandardCharsets.UTF_8).contains("__version__ = \"0.2.2\""),
+                "the Python library at " + init + " is not version 0.2.2");
     }
 
     /** Runs a Python script in {@code dir} and returns its last output line. */

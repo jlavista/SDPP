@@ -1239,7 +1239,7 @@ func (s *server) handleVerify(w http.ResponseWriter, r *http.Request) {
 	out.ExpectedDomain = req.ExpectedDomain
 	for i, rec := range report.Records {
 		vr := newVerifyRecord(rec)
-		if req.ExpectedDomain != "" && vr.Kind == "verified" && rec.Domain != req.ExpectedDomain {
+		if req.ExpectedDomain != "" && rec.Domain != req.ExpectedDomain {
 			out.Verified = false
 			out.DomainMismatch = true
 		}

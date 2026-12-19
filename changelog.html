@@ -15,6 +15,9 @@
   <main class="wrap" id="top" tabindex="-1">
     <article class="primer-copy">
       <h1>Changelog</h1>
+      <h2>Desktop and CLI 0.5.2 · Libraries and integrations 0.2.2</h2>
+      <p>Embedded HTML signatures now use a UTF-8 prefix before the page markup instead of a trailing comment. The new verifier does not accept the old format. Sign the reviewed original again or use a detached <code>.sdpp</code> file.</p>
+      <p>Folder signing now skips files containing unsupported versions or algorithms without rewriting either file. This release also aligns expected-domain checks, bounds Java HTTPS handshakes, updates Cloudflare deployment order and adds shared DNS, IDNA and archived timestamp examples.</p>
       <h2>Desktop and CLI 0.5.1 · Libraries and integrations 0.2.1</h2>
       <p>Verification now recognizes joint archival timestamps in all six libraries. This does not make archived proof validation available in every library, or override live revocation.</p>
       <p>Use <code>sdpp verify FILE --expected-domain example.org</code> to require an exact signer. Domain registration and history checks skip invalid signatures. File pickers, HTML and MP3 handling, and timestamp processing have stricter safeguards. Use a detached signature for files outside the experimental profiles.</p>

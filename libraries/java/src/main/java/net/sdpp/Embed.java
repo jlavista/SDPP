@@ -4,6 +4,7 @@ import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -1300,9 +1301,10 @@ final class Embed {
 
     // --- HTML / JS / CSS ---
 
-    static final byte[] HTML_BEGIN = b("\n<!--SDPP-BEGIN\n");
-    static final byte[] HTML_HINT = b("<!--SDPP-BEGIN\n");
-    static final byte[] HTML_END = b("SDPP-END-->\n");
+    static final byte[] HTML_BOM = {(byte) 0xef, (byte) 0xbb, (byte) 0xbf};
+    static final byte[] HTML_HINT = b("<!--SDPP-HTML1:");
+    static final byte[] HTML_BEGIN = Bytes.concat(HTML_BOM, HTML_HINT);
+    static final byte[] HTML_END = b("-->");
     static final byte[] JS_BEGIN = b("\n//SDPP-BEGIN\n");
     static final byte[] JS_HINT = b("//SDPP-BEGIN\n");
     static final byte[] JS_LINE = b("//SDPP ");
@@ -1330,23 +1332,35 @@ final class Embed {
     }
 
     private static Split htmlSplit(byte[] data) {
-        return trailingSplit(data, HTML_BEGIN, HTML_HINT, HTML_END, "HTML");
+        if (!Bytes.startsWith(data, HTML_BEGIN)) {
+            if (Bytes.contains(data, HTML_HINT)) throw embedError("Misplaced HTML signature");
+            return new Split(data, null);
+        }
+        int at = HTML_BEGIN.length;
+        int end = Bytes.find(data, HTML_END, at + 2, Core.MAX_DATA + HTML_BOM.length);
+        if (end <= at + 2 || (data[at] != '0' && data[at] != '1') || data[at + 1] != ':') {
+            throw embedError("Malformed HTML signature header");
+        }
+        byte[] payload;
+        try {
+            payload = Base64.getDecoder().decode(Bytes.slice(data, at + 2, end));
+        } catch (IllegalArgumentException e) {
+            throw embedError("Invalid HTML signature Base64");
+        }
+        byte[] body = Bytes.slice(data, end + HTML_END.length);
+        if (Bytes.contains(body, HTML_HINT) || Bytes.startsWith(body, HTML_BOM)) {
+            throw embedError("Duplicate HTML signature or BOM");
+        }
+        return new Split(data[at] == '1' ? Bytes.concat(HTML_BOM, body) : body, payload);
     }
 
     private static byte[] htmlInsert(byte[] content, byte[] payload) {
-        if (Bytes.contains(content, HTML_HINT)) {
-            throw unsupported("HTML already contains an SDPP block");
+        boolean bom = Bytes.startsWith(content, HTML_BOM);
+        byte[] body = bom ? Bytes.slice(content, HTML_BOM.length) : content;
+        if (Bytes.contains(body, HTML_HINT) || Bytes.startsWith(body, HTML_BOM) || !htmlSniff(content)) {
+            throw unsupported("Expected a complete UTF-8 HTML document");
         }
-        try {
-            TextFormats.checkHtml(content);
-        } catch (TextFormats.TextFormatException e) {
-            throw unsupported(e.getMessage());
-        }
-        if (!Bytes.endsWith(payload, new byte[] {'\n'}) || Bytes.contains(payload, b("-->"))
-                || Bytes.contains(payload, b("--!>")) || Bytes.contains(payload, b("<!--"))) {
-            throw unsupported("Invalid SDPP payload for HTML comment");
-        }
-        return Bytes.concat(content, HTML_BEGIN, payload, HTML_END);
+        return Bytes.concat(HTML_BEGIN, b(bom ? "1:" : "0:"), Base64.getEncoder().encode(payload), HTML_END, body);
     }
 
     private static boolean jsBlock(byte[] data) {
@@ -1531,9 +1545,9 @@ final class Embed {
         if (text == null) {
             return false;
         }
-        int a = 0;
+        int a = text.startsWith("\ufeff") ? 1 : 0;
         int z = text.length();
-        while (a < z && "\ufeff \t\r\n\f".indexOf(text.charAt(a)) >= 0) {
+        while (a < z && " \t\r\n\f".indexOf(text.charAt(a)) >= 0) {
             a++;
         }
         while (z > a && " \t\r\n\f".indexOf(text.charAt(z - 1)) >= 0) {
@@ -1629,7 +1643,7 @@ final class Embed {
                 return x;
             }
         }
-        if (Bytes.endsWith(data, HTML_END) && Bytes.contains(data, HTML_BEGIN)) {
+        if (Bytes.startsWith(data, HTML_BEGIN)) {
             return HTML;
         }
         if (Bytes.endsWith(data, JS_END) && Bytes.contains(data, JS_BEGIN)) {

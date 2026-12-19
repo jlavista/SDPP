@@ -5,6 +5,7 @@ use crate::error::{Error, Result};
 use crate::keys::PrivateKey;
 use crate::pdf::check_profile;
 use crate::text_formats::{self, TextError};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use sha2::{Digest, Sha512};
 
 const SUPPORTED_FORMATS_TEXT: &str =
@@ -1227,9 +1228,10 @@ fn ooxml_insert(content: &[u8], payload: &[u8], kind: &str) -> Result<Vec<u8>> {
 
 // --- HTML / JavaScript / CSS -------------------------------------------------
 
-const HTML_BEGIN: &[u8] = b"\n<!--SDPP-BEGIN\n";
-const HTML_HINT: &[u8] = b"<!--SDPP-BEGIN\n";
-const HTML_END: &[u8] = b"SDPP-END-->\n";
+const HTML_BOM: &[u8] = b"\xef\xbb\xbf";
+const HTML_HINT: &[u8] = b"<!--SDPP-HTML1:";
+const HTML_BEGIN: &[u8] = b"\xef\xbb\xbf<!--SDPP-HTML1:";
+const HTML_END: &[u8] = b"-->";
 const JS_BEGIN: &[u8] = b"\n//SDPP-BEGIN\n";
 const JS_HINT: &[u8] = b"//SDPP-BEGIN\n";
 const JS_LINE: &[u8] = b"//SDPP ";
@@ -1242,7 +1244,6 @@ fn text_uc(r: std::result::Result<(), TextError>) -> Result<()> {
     r.map_err(|e| Error::UnsupportedContainer(e.message()))
 }
 
-/// Shared split for the trailing-comment bindings (HTML and CSS).
 fn comment_split(data: &[u8], begin_m: &[u8], hint: &[u8], end_m: &[u8], label: &str) -> Result<Split> {
     if !data.ends_with(end_m) {
         if contains(data, hint) {
@@ -1261,15 +1262,35 @@ fn comment_split(data: &[u8], begin_m: &[u8], hint: &[u8], end_m: &[u8], label: 
     Ok((content.to_vec(), Some(payload)))
 }
 
+fn html_split(data: &[u8]) -> Result<Split> {
+    let Some(header) = data.strip_prefix(HTML_BEGIN) else {
+        if contains(data, HTML_HINT) {
+            return ee("Misplaced HTML signature");
+        }
+        return Ok((data.to_vec(), None));
+    };
+    let Some(end) = find_in(header, HTML_END, 2, MAX_FILE_DATA - HTML_HINT.len()) else {
+        return ee("Missing HTML signature terminator");
+    };
+    if end <= 2 || !matches!(header[0], b'0' | b'1') || header[1] != b':' {
+        return ee("Malformed HTML signature header");
+    }
+    let payload = STANDARD.decode(&header[2..end]).map_err(|_| Error::Embed("Invalid HTML signature Base64".into()))?;
+    let body = &header[end + HTML_END.len()..];
+    if contains(body, HTML_HINT) || body.starts_with(HTML_BOM) {
+        return ee("Duplicate HTML signature or BOM");
+    }
+    let content = if header[0] == b'1' { cat(&[HTML_BOM, body]) } else { body.to_vec() };
+    Ok((content, Some(payload)))
+}
+
 fn html_insert(content: &[u8], payload: &[u8]) -> Result<Vec<u8>> {
-    if contains(content, HTML_HINT) {
-        return uc("HTML already contains an SDPP block");
+    let body = content.strip_prefix(HTML_BOM).unwrap_or(content);
+    if contains(body, HTML_HINT) || body.starts_with(HTML_BOM) || !html_sniff(content) {
+        return uc("Expected a complete UTF-8 HTML document");
     }
-    text_uc(text_formats::check_html(content))?;
-    if !payload.ends_with(b"\n") || contains(payload, b"-->") || contains(payload, b"--!>") || contains(payload, b"<!--") {
-        return uc("Invalid SDPP payload for HTML comment");
-    }
-    Ok(cat(&[content, HTML_BEGIN, payload, HTML_END]))
+    let flag = if body.len() == content.len() { b"0:" } else { b"1:" };
+    Ok(cat(&[HTML_BEGIN, flag, STANDARD.encode(payload).as_bytes(), HTML_END, body]))
 }
 
 fn js_split(data: &[u8]) -> Result<Split> {
@@ -1468,7 +1489,7 @@ impl Binding {
             Binding::Webm => webm_split(data),
             Binding::Mp3 => mp3_split(data),
             Binding::Docx | Binding::Xlsx | Binding::Pptx => ooxml_split(data, self.name()),
-            Binding::Html => comment_split(data, HTML_BEGIN, HTML_HINT, HTML_END, "HTML"),
+            Binding::Html => html_split(data),
             Binding::Js => js_split(data),
             Binding::Css => comment_split(data, CSS_BEGIN, CSS_HINT, CSS_END, "CSS"),
             Binding::Json => json_split(data),
@@ -1503,9 +1524,7 @@ fn html_sniff(data: &[u8]) -> bool {
         return false;
     }
     let Ok(text) = std::str::from_utf8(data) else { return false };
-    let text = text
-        .trim_start_matches(['\u{feff}', ' ', '\t', '\r', '\n', '\x0c'])
-        .trim_end_matches([' ', '\t', '\r', '\n', '\x0c']);
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text).trim_matches([' ', '\t', '\r', '\n', '\x0c']);
     let low = text.to_lowercase();
     (low.starts_with("<!doctype html") || low.starts_with("<html")) && low.ends_with("</html>")
 }
@@ -1582,7 +1601,7 @@ pub(crate) fn detect(data: &[u8], filename: Option<&str>) -> Option<Binding> {
     if let Some(b) = BINARY_ORDER.iter().copied().find(|&b| binary_detect(b, data)) {
         return Some(b);
     }
-    if data.ends_with(HTML_END) && contains(data, HTML_BEGIN) {
+    if data.starts_with(HTML_BEGIN) {
         return Some(Binding::Html);
     }
     if data.ends_with(JS_END) && contains(data, JS_BEGIN) {

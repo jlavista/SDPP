@@ -1,5 +1,6 @@
 """Embedded bindings (API.md sections 2-4 and the draft's embedding rules) with records signed here by the test key."""
 
+import base64
 import hashlib
 import importlib.util
 import io
@@ -34,15 +35,30 @@ def payload_of(signed: bytes) -> bytes:
     return embed.extract(signed).payload
 
 
-@pytest.mark.parametrize("tag", ["script", "style", "textarea", "title", "iframe", "xmp",
-                                 "noembed", "noframes", "noscript", "plaintext"])
-def test_html_requires_clean_end_state_even_with_trailing_slash(tag):
-    from sdpp.text_formats import TextFormatError, check_html
+@pytest.mark.parametrize("bom", [b"", b"\xef\xbb\xbf"])
+@pytest.mark.parametrize("tail", [
+    b"<script/>", b"<textarea>", b"<svg><![CDATA[", b"<title>", b"<noscript>",
+    b"<script><!-- <script></script>", b'<p "><textarea><p ">', b"<svg><title><textarea>",
+])
+def test_html_prefix_is_independent_of_final_parser_state(bom, tail):
+    original = bom + b"<!doctype html><html><body>Release" + tail + b"</body></html>"
+    signed = sdpp.sign_embedded(original, DOMAIN, "key1", KEY87, time=TIME, filename="page.htm")
+    prefix = embed.HTML_BEGIN + (b"1:" if bom else b"0:")
+    assert signed == prefix + base64.b64encode(payload_of(signed)) + b"-->" + original[len(bom):]
+    assert sdpp.strip_embedded(signed) == original
+    assert check(signed) == ["Verified (DNSSEC)"]
+    assert check(signed.replace(b"Release", b"ReleasE")) == ["Invalid"]
+    assert check(signed.replace(b"-->", b"--> ", 1)) == ["Invalid"]
+    assert check(signed.replace(b"-->", b"\n-->", 1)) == ["Invalid"]
+    assert check(signed.replace(prefix, embed.HTML_BEGIN + (b"0:" if bom else b"1:"), 1)) == ["Invalid"]
 
-    with pytest.raises(TextFormatError):
-        check_html(f"<html><{tag}/></html>".encode())
-    if tag != "plaintext":
-        check_html(f"<html><{tag}/></{tag}></html>".encode())
+
+def test_html_only_recognizes_the_initial_header():
+    original = b"<html><body>Release</body></html>"
+    signed = sdpp.sign_embedded(original, DOMAIN, "key1", KEY87, time=TIME)
+    trailer = b"\n<!--SDPP-BEGIN\n" + payload_of(signed) + b"SDPP-END-->\n"
+    assert embed.extract(original + trailer, "old.html").payload is None
+    assert check(signed + trailer) != ["Verified (DNSSEC)"]
 
 
 @pytest.mark.parametrize("data", ["hello".encode("utf-16"), b"\xff\xf1\x50\x80", b"\xff\xe0", b"\xff\xfb\xfc\x00"])
@@ -70,7 +86,7 @@ def test_every_binding_round_trips_and_strips_to_the_original():
 def test_one_changed_content_byte_fails():
     offsets = {"png": 40, "jpeg": -40, "webp": 24, "gif": 24, "pdf": 200, "mov": len(SAMPLES["mov"]) - 40,
                "mp4": len(SAMPLES["mp4"]) - 40, "webm": 80, "mp3": -100, "docx": 100, "xlsx": 100, "pptx": 100,
-               "html": 60, "js": 20, "css": 15, "json": 12}
+               "html": -40, "js": 20, "css": 15, "json": 12}
     for binding, (_, signed) in CASES.items():
         assert check(flip(signed, offsets[binding] % len(signed))) == ["Invalid"], binding
 
@@ -151,8 +167,8 @@ def test_duplicate_and_misplaced_blocks_are_rejected():
         "mp3 before original tag": mp3_tag + embed.extract(signed["mp3"]).content,
         "docx duplicate comment": docx_dup,
         "docx trailing comment": docx_trail,
-        "html duplicate": signed["html"] + signed["html"][len(orig["html"]):],
-        "html trailing bytes": signed["html"] + b"<!-- extra -->",
+        "html duplicate": signed["html"] + signed["html"],
+        "html misplaced": b" " + signed["html"],
         "js duplicate": signed["js"] + signed["js"][len(orig["js"]):],
         "js trailing bytes": signed["js"] + b"console.log(1);\n",
         "js bad line framing": signed["js"].replace(b"//SDPP v=1", b"//SDPP  v=1"),
@@ -279,8 +295,9 @@ def test_unsupported_inputs_are_refused_for_signing():
         ("encrypted docx", bytes(enc_docx), "a.docx"),
         ("polyglot prefixed docx", b"JUNK" + SAMPLES["docx"], "a.docx"),
         ("html fragment", b"<div>hello</div>", "a.html"),
-        ("html unclosed comment", b"<!DOCTYPE html><html><!-- open</html>", "a.html"),
-        ("html unclosed script", b"<!DOCTYPE html><html><script>alert(1)</html>", "a.html"),
+        ("html non-utf8", b"<html>\xff</html>", "a.html"),
+        ("html nul", b"<html>\0</html>", "a.html"),
+        ("html repeated BOM", b"\xef\xbb\xbf\xef\xbb\xbf<html></html>", "a.html"),
         ("html trailing text", b"<!DOCTYPE html><html></html>extra", "a.html"),
         ("js unclosed block comment", b"const x = 1; /* open", "a.js"),
         ("js unclosed string", b'const x = "open', "a.js"),

@@ -1,4 +1,4 @@
-"""The package surface (API.md 0.2.1): exports and version, the signing conveniences, sign_folder and verify options."""
+"""The package surface (API.md 0.2.2): exports and version, the signing conveniences, sign_folder and verify options."""
 
 import base64
 import os
@@ -18,10 +18,10 @@ VERIFIED = "Verified (DNSSEC)"
 
 
 def test_version_and_exports():
-    assert sdpp.__version__ == sdpp.VERSION == "0.2.1"
+    assert sdpp.__version__ == sdpp.VERSION == "0.2.2"
     # Other libraries' interop tests read this exact line.
-    assert '__version__ = "0.2.1"' in (PACKAGE / "__init__.py").read_text().splitlines()
-    assert re.search(r'^version = "0\.2\.1"$', (PACKAGE.parent / "pyproject.toml").read_text(), re.M)
+    assert '__version__ = "0.2.2"' in (PACKAGE / "__init__.py").read_text().splitlines()
+    assert re.search(r'^version = "0\.2\.2"$', (PACKAGE.parent / "pyproject.toml").read_text(), re.M)
     assert [name for name in sdpp.__all__ if not hasattr(sdpp, name)] == []
     assert sdpp.ALGORITHMS == ("mldsa87", "mldsa65") and sdpp.DEFAULT_ALGORITHM == "mldsa87"
     assert sdpp.SUPPORTED_FORMATS == ("png", "jpeg", "webp", "gif", "pdf", "mov", "mp4", "webm", "mp3", "docx",
@@ -201,13 +201,18 @@ def test_sign_folder_t1_co_signs_another_signers_sidecar(tmp_path):
     assert records(tmp_path, "photo.png") == [("Unable to verify", "key2"), (VERIFIED, "key1")]
 
 
-def test_folder_preserves_verified_cosigner_beside_unknown_version(tmp_path):
+@pytest.mark.parametrize("embed", [True, False])
+@pytest.mark.parametrize("mixed", [True, False])
+@pytest.mark.parametrize("old,new", [(b"v=1;", b"v=2;"), (b"a=mldsa65;", b"a=future;")])
+def test_folder_skips_unsupported_records(tmp_path, embed, mixed, old, new):
     png = samples()["png"]
     theirs = sdpp.sign_detached(png, "other.example", "key2", KEY65, time=TIME)
-    photo, sidecar = photo_folder(tmp_path, png, theirs.replace(b"v=1;", b"v=2;") + theirs)
-    assert sign_as_key1(tmp_path, []) == [sidecar]
-    assert photo.read_bytes() == png and sidecar.read_bytes().startswith(theirs)
-    assert len(sdpp.parse_sidecar(sidecar.read_bytes())) == 2
+    original = theirs.replace(old, new) + (theirs if mixed else b"")
+    photo, sidecar = photo_folder(tmp_path, png, original)
+    warnings = []
+    assert sign_as_key1(tmp_path, warnings, embed=embed) == []
+    assert photo.read_bytes() == png and sidecar.read_bytes() == original
+    assert len(warnings) == 1 and "unsupported record" in warnings[0]
 
 
 def test_sign_folder_t2_second_run_is_idempotent(tmp_path):
@@ -274,7 +279,7 @@ def test_sign_file_propagates_malformed_embedded_and_format_errors():
         sdpp.sign_file(dup_pdf, DOMAIN, "key1", KEY87, time=TIME, filename="report.pdf")
 
     signed_html = sdpp.sign_embedded(samples()["html"], DOMAIN, "key1", KEY87, time=TIME, filename="page.html")
-    trailing_html = signed_html + b"<!-- trailing -->"
+    trailing_html = b" " + signed_html
     with pytest.raises(embed.EmbedError):
         sdpp.sign_file(trailing_html, DOMAIN, "key1", KEY87, time=TIME, filename="page.html")
 

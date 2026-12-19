@@ -32,7 +32,7 @@ Everything runs on your computer, and your files never leave it. The only networ
   sends only a hash of the signature; turn it off with `--no-timestamp`, or untick
   **Add a trusted timestamp** in the app.
 
-Version 0.3.0 is the first post-quantum release. Keys made with 0.2.1 and earlier are refused,
+Version 0.3.0 is the first post-quantum release. Keys made before 0.3.0 are refused,
 and signatures made with them do not verify: create a new key and sign again.
 
 It is built on the Go SDPP library in [`libraries/go`](../../libraries/go).
@@ -59,21 +59,21 @@ hidden when you double-click `sdpp.exe`; when started from a terminal it stays t
 
 | Platform | File |
 |---|---|
-| Windows (Intel/AMD) | `sdpp-desktop-0.5.1-windows-amd64.zip` |
-| Windows (ARM) | `sdpp-desktop-0.5.1-windows-arm64.zip` |
-| macOS (Apple silicon) | `sdpp-desktop-0.5.1-macos-arm64.tar.gz` |
-| macOS (Intel) | `sdpp-desktop-0.5.1-macos-amd64.tar.gz` |
-| Linux (x86-64) | `sdpp-desktop-0.5.1-linux-amd64.tar.gz` |
-| Linux (ARM64) | `sdpp-desktop-0.5.1-linux-arm64.tar.gz` |
+| Windows (Intel/AMD) | `sdpp-desktop-0.5.2-windows-amd64.zip` |
+| Windows (ARM) | `sdpp-desktop-0.5.2-windows-arm64.zip` |
+| macOS (Apple silicon) | `sdpp-desktop-0.5.2-macos-arm64.tar.gz` |
+| macOS (Intel) | `sdpp-desktop-0.5.2-macos-amd64.tar.gz` |
+| Linux (x86-64) | `sdpp-desktop-0.5.2-linux-amd64.tar.gz` |
+| Linux (ARM64) | `sdpp-desktop-0.5.2-linux-arm64.tar.gz` |
 
 Each archive contains `README.txt`, `LICENSE`, `NOTICES.txt` (see
 [Third-party data](#third-party-data)) and the program: `sdpp` (`sdpp.exe` on Windows),
 or, in the macOS archives, `SDPP Desktop.app` (the command-line tool is
 `SDPP Desktop.app/Contents/MacOS/sdpp`). Check your download against
-`sdpp-desktop-0.5.1-SHA256SUMS.txt`: use `Get-FileHash` on Windows or `shasum -a 256` on macOS
-and Linux. The smaller command-line-only tool comes as `sdpp-cli-0.5.1-<platform>.zip` (Windows)
-or `sdpp-cli-0.5.1-<platform>.tar.gz` (macOS and Linux), with the plain `sdpp` program on every
-platform, checked against `sdpp-cli-0.5.1-SHA256SUMS.txt`.
+`sdpp-desktop-0.5.2-SHA256SUMS.txt`: use `Get-FileHash` on Windows or `shasum -a 256` on macOS
+and Linux. The smaller command-line-only tool comes as `sdpp-cli-0.5.2-<platform>.zip` (Windows)
+or `sdpp-cli-0.5.2-<platform>.tar.gz` (macOS and Linux), with the plain `sdpp` program on every
+platform, checked against `sdpp-cli-0.5.2-SHA256SUMS.txt`.
 
 ## First run
 
@@ -436,15 +436,15 @@ pure-Go binary that opens a browser app window instead.
 
 ```powershell
 # Windows
-.\build.ps1 -Version 0.5.1 -Out dist
+.\build.ps1 -Version 0.5.2 -Out dist
 ```
 
 ```sh
 # macOS / Linux
-./build.sh 0.5.1 dist
+./build.sh 0.5.2 dist
 ```
 
-Both scripts default to version 0.5.1 and the `dist` folder. They:
+Both scripts default to version 0.5.2 and the `dist` folder. They:
 
 1. run `go vet` and `go test`, for both the default build and `-tags cli`;
 2. build windows, darwin and linux for amd64 and arm64 with

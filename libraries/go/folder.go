@@ -21,23 +21,26 @@ type verifiedRecord struct {
 }
 
 // Keep independently verified co-signatures in wire order.
-func currentRecords(payload, digest []byte, binding string) []verifiedRecord {
+func currentRecords(payload, digest []byte, binding string) ([]verifiedRecord, error) {
 	if payload == nil {
-		return nil
+		return nil, nil
 	}
 	lines, err := splitSidecar(payload)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	out := make([]verifiedRecord, 0, len(lines))
 	for _, l := range lines {
 		r, err := ParseRecord(string(l))
+		if errors.Is(err, ErrUnsupported) {
+			return nil, err
+		}
 		if err != nil || !bytes.Equal(r.Digest, digest) || !signatureValid(r, binding) {
 			continue
 		}
 		out = append(out, verifiedRecord{line: l, rec: r})
 	}
-	return out
+	return out, nil
 }
 
 func replaceFile(path string, data []byte) error {
@@ -264,7 +267,6 @@ func SignFolder(folder, domain, selector string, key *PrivateKey, opts *SignFold
 			return written, err
 		}
 		whole := sha512.Sum512(data)
-		detached := currentRecords(existing, whole[:], detachedBinding)
 		// fallback says why a file that could carry an embedded signature gets a sidecar instead.
 		fallback := ""
 		found, err := extract(data, name)
@@ -276,9 +278,14 @@ func SignFolder(folder, domain, selector string, key *PrivateKey, opts *SignFold
 		}
 		var digest []byte
 		var embedded []verifiedRecord
-		if found != nil {
+		detached, err := currentRecords(existing, whole[:], detachedBinding)
+		if err == nil && found != nil {
 			digest = sha512Of(found.Content)
-			embedded = currentRecords(found.Payload, digest, found.Format)
+			embedded, err = currentRecords(found.Payload, digest, found.Format)
+		}
+		if err != nil {
+			warn(fmt.Sprintf("%s: unsupported record; leaving file and sidecar unchanged: %v", path, err))
+			continue
 		}
 		if hasMine(embedded, domain, selector, pub) {
 			continue

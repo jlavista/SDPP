@@ -109,9 +109,9 @@ def test_help_and_version(env):
     assert code == 2 and out == "" and "Usage:" in err
     for args in (["help"], ["--help"], ["-h"]):
         code, out, _ = env.run(*args)
-        assert code == 0 and out.startswith("sdpp 0.2.1 - Simple Domain Provenance Protocol")
+        assert code == 0 and out.startswith("sdpp 0.2.2 - Simple Domain Provenance Protocol")
     for args in (["version"], ["--version"]):
-        assert env.run(*args) == (0, "sdpp 0.2.1 (Python)\n", "")
+        assert env.run(*args) == (0, "sdpp 0.2.2 (Python)\n", "")
     for command, text in cli.HELP.items():
         assert env.run("help", command) == (0, text + "\n", "")
         assert env.run(command, "--help") == (0, text + "\n", "")
@@ -450,7 +450,7 @@ def test_verify_header_for_unsigned_and_unreadable_files(env):
     code, out, _ = env.run("verify", plain, "--json")
     assert code == 1 and json.loads(out)["binding"] == "png"
     signed = sdpp.sign_embedded(sample["html"], DOMAIN, "key1", KEY87, time=TIME, filename="page.html")
-    page = env.file("page.html", signed + b"<!-- edited -->\n")
+    page = env.file("page.html", b" " + signed)
     code, out, _ = env.run("verify", page)
     assert code == 1 and out.splitlines()[:3] == [
         f"{page}: the signature embedded in the HTML page could not be read", "", "  Result       Invalid"]

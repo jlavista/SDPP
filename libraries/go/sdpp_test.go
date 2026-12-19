@@ -421,6 +421,10 @@ type dnsFixture struct {
 		ExpectKeyLookups     int      `json:"expect_key_lookups"`
 		ExpectHTTPSLookups   int      `json:"expect_https_lookups"`
 	} `json:"cases"`
+	WireCases []struct {
+		ID, Expect string
+		Wire       []byte `json:"wire_base64"`
+	} `json:"wire_cases"`
 	RedirectCases []struct {
 		Domain   string `json:"domain"`
 		Selector string `json:"selector"`
@@ -528,7 +532,7 @@ func flipOffset(binding string, unsigned, signed []byte) int {
 	case "docx", "xlsx", "pptx":
 		return 100
 	case "html":
-		return 60
+		return len(signed) - 40
 	case "js":
 		return 20
 	case "css":
@@ -706,6 +710,7 @@ type timestampFixture struct {
 	BackdatedRenewalToken      string          `json:"backdated_renewal_token_base64"`
 	BackdatedRenewalTime       int64           `json:"backdated_renewal_time"`
 	RecordWithTokens           string          `json:"record_with_tokens"`
+	TestDNSRoot                map[string]any  `json:"test_dns_root"`
 	JointRecord                string          `json:"record_with_joint_token"`
 	TamperedRecord             string          `json:"record_with_tampered_token"`
 	ExpectedTimeEvidence       fixtureEvidence `json:"expected_time_evidence"`

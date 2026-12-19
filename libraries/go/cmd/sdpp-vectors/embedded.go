@@ -9,8 +9,7 @@ import (
 )
 
 // The embedded vectors are the one place where the generator calls the sdpp package: SignEmbedded places
-// the payload in each container (placements unchanged since version 0.1, where they were cross-checked
-// against the Python reference). The generator still builds every record line itself and checks that the
+// the payload in each container (HTML uses an initial UTF-8 comment). The generator still builds every record line itself and checks that the
 // signed file carries it, and it builds the JPEG APP15 segments itself (API.md, "JPEG segmentation") and
 // checks that the library wrote exactly the same bytes. The negative cases are built by hand.
 
@@ -101,11 +100,13 @@ func payloadOf(records []string) []byte {
 }
 
 // carried returns the bytes that must appear verbatim in a file carrying records: the payload itself,
-// except for GIF, where it is split into data sub-blocks of at most 255 octets inside the
+// except for HTML (Base64), GIF, where it is split into data sub-blocks of at most 255 octets inside the
 // "SDPP    1.0" application extension, and JSON, where it is the "$sdpp" array of record strings.
 func carried(binding string, records []string) []byte {
 	payload := payloadOf(records)
 	switch binding {
+	case "html":
+		return []byte(b64(payload))
 	case "json":
 		return []byte(`"$sdpp":["` + strings.Join(records, `","`) + `"]`)
 	case "gif":
@@ -202,7 +203,7 @@ func buildEmbeddedVectors(g *gen) any {
 			"extractEmbedded(signed).content == unsigned; each record verifies offline and, with dns_txt as a " +
 			"DNSSEC-secure answer for dns_owner, as Verified (DNSSEC). jpeg-multisegment carries seven records " +
 			"(times 1795284000 to 1795284006) in two APP15 segments. Cases with an expect field instead have " +
-			"malformed JPEG segmentation, an unclosed HTML raw-text element or a truncated embedded record.",
+			"malformed JPEG segmentation, malformed HTML framing or a truncated embedded record.",
 		Caveat:   caveat,
 		Vector:   "mldsa87-detached",
 		DNSOwner: "key1._sdpp.example.org",
@@ -224,12 +225,27 @@ func buildEmbeddedVectors(g *gen) any {
 		}
 		addCase(in.binding, in.binding, in.filename, unsigned, signed, records)
 		if in.binding == "html" {
-			unclosed := bytes.Replace(signed, []byte("</body>"), []byte("<script>x</\u017fcript></body>"), 1)
-			check(!bytes.Equal(unclosed, signed), "html: missing body end tag")
-			f.Cases = append(f.Cases, embeddedNegative{ID: "html-non-ascii-end-tag", Binding: in.binding,
-				Filename: in.filename, SignedBase64: b64(unclosed), Expect: statusUnable})
-		}
-		if in.binding != "jpeg" {
+			header := []byte("\xef\xbb\xbf<!--SDPP-HTML1:0:" + b64(payloadOf(records)) + "-->")
+			check(bytes.Equal(signed, concat(header, unsigned)), "noncanonical HTML header")
+			withBOM := concat(header[:3], unsigned)
+			stamped, lines := embedRecords(k, lib, in.binding, in.filename, withBOM, 1)
+			check(bytes.Equal(stamped, concat([]byte("\xef\xbb\xbf<!--SDPP-HTML1:1:"+b64(payloadOf(lines))+"-->"), unsigned)), "wrong HTML BOM handling")
+			addCase("html-bom", in.binding, in.filename, withBOM, stamped, lines)
+			bad := func(id string, data []byte) {
+				f.Cases = append(f.Cases, embeddedNegative{ID: "html-" + id, Binding: "html",
+					Filename: in.filename, SignedBase64: b64(data), Expect: statusInvalid})
+			}
+			bad("truncated", header[:40])
+			bad("missing-bom", signed[3:])
+			bad("misplaced", concat(unsigned, header))
+			bad("duplicate", concat(header, signed[3:]))
+			bad("double-bom", concat(header, withBOM))
+			bad("unknown-flag", bytes.Replace(signed, []byte(":0:"), []byte(":2:"), 1))
+			bad("empty", concat([]byte("\xef\xbb\xbf<!--SDPP-HTML1:0:-->"), unsigned))
+			bad("padding", bytes.Replace(signed, []byte("-->"), []byte("=-->"), 1))
+			bad("whitespace", bytes.Replace(signed, []byte("-->"), []byte(" -->"), 1))
+			bad("non-base64", bytes.Replace(signed, []byte("-->"), []byte("<p>-->"), 1))
+		} else if in.binding != "jpeg" {
 			at := bytes.Index(signed, []byte("; a=mldsa87;"))
 			check(at >= 0, "%s: expected record prefix", in.binding)
 			f.Cases = append(f.Cases, embeddedNegative{ID: in.binding + "-truncated", Binding: in.binding,

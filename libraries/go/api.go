@@ -14,7 +14,7 @@ import (
 )
 
 // Version is the SDPP library API version (libraries/API.md).
-const Version = "0.2.1"
+const Version = "0.2.2"
 
 // PublicRoots selects PublicTSARootsPEM when passed as VerifyOptions.TSARoots.
 const PublicRoots = "public"

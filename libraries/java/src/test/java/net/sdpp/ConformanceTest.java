@@ -252,6 +252,43 @@ class ConformanceTest {
 
     // ---- 3. sdpp-dns-assurance-cases-00.json ----
 
+    @Test
+    void publisherDeadlineCancelsStalledTransport() {
+        var stopped = new java.util.concurrent.CountDownLatch(1);
+        assertThrows(SdppDiscoveryException.class, () ->
+            Doh.publisherFetch("example.org", "/", 256, 1, "timeout", (host, path, limit, deadline) -> {
+                try {
+                    Thread.sleep(10000);
+                    throw new AssertionError("transport not cancelled");
+                } catch (InterruptedException e) {
+                    stopped.countDown();
+                    throw new java.io.IOException(e);
+                }
+            }));
+        org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(java.time.Duration.ofSeconds(2), () -> stopped.await());
+    }
+
+    @Test
+    void dnsWireCases() throws Exception {
+        JsonNode f = read("sdpp-dns-assurance-cases-00.json");
+        var owner = org.xbill.DNS.Name.fromString(DNS_OWNER + ".");
+        var query = org.xbill.DNS.Message.newQuery(org.xbill.DNS.Record.newRecord(owner,
+                org.xbill.DNS.Type.TXT, org.xbill.DNS.DClass.IN));
+        query.getHeader().setID(0);
+        var cases = list(f.get("wire_cases"));
+        assertFalse(cases.isEmpty());
+        for (var c : cases) {
+            byte[] wire = c.get("wire_base64").binaryValue();
+            String expected = c.get("expect").asText();
+            if (expected.equals("error")) {
+                assertThrows(SdppDiscoveryException.class, () -> Doh.readResponse(query, wire), c.get("id").asText());
+            } else {
+                Answer answer = Doh.readTxt(owner, Doh.readResponse(query, wire));
+                assertEquals(new Answer(List.of(DNS_TXT), expected), answer, c.get("id").asText());
+            }
+        }
+    }
+
     @TestFactory
     Stream<DynamicTest> dnsAssurance() {
         JsonNode f = read("sdpp-dns-assurance-cases-00.json");
@@ -414,7 +451,7 @@ class ConformanceTest {
             case "mov", "mp4" -> unsigned.length - 40;
             case "webm" -> 80;
             case "docx", "xlsx", "pptx" -> 100;
-            case "html" -> 60;
+            case "html" -> signed.length - 40;
             case "js" -> 20;
             case "css" -> 15;
             case "json" -> 12;

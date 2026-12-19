@@ -13,6 +13,7 @@ data in a file (records, timestamps and framing) is at most 1048576 octets.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 from pathlib import Path
 import re
@@ -28,7 +29,6 @@ from .text_formats import (
     TextDuplicateKeyError,
     TextFormatError,
     check_css,
-    check_html,
     check_js,
     parse_json_object,
     parse_json_string_array,
@@ -933,38 +933,39 @@ def _make_ooxml_insert(kind: str) -> Callable[[bytes, bytes], bytes]:
     return _insert
 
 
-# --- HTML: trailing comment block after </html> ------------------------------
+# --- HTML: the parser always starts in the data state, before any page bytes. ---
 
-HTML_BEGIN = b"\n<!--SDPP-BEGIN\n"
-HTML_HINT = b"<!--SDPP-BEGIN\n"
-HTML_END = b"SDPP-END-->\n"
+HTML_BOM = b"\xef\xbb\xbf"
+HTML_HINT = b"<!--SDPP-HTML1:"
+HTML_BEGIN = HTML_BOM + HTML_HINT
+HTML_END = b"-->"
 
 
 def _html_split(data: bytes) -> tuple[bytes, bytes | None]:
-    if not data.endswith(HTML_END):
+    if not data.startswith(HTML_BEGIN):
         if HTML_HINT in data:
-            raise EmbedError("SDPP block is not at the end of the HTML file")
+            raise EmbedError("Misplaced HTML signature")
         return data, None
-    begin = data.rfind(HTML_BEGIN)
-    if begin < 0:
-        raise EmbedError("Malformed SDPP block framing in HTML")
-    content = data[:begin]
-    if HTML_HINT in content:
-        raise EmbedError("Multiple SDPP blocks in HTML")
-    payload = data[begin + len(HTML_BEGIN):-len(HTML_END)]
-    return content, payload
+    at = len(HTML_BEGIN)
+    end = data.find(HTML_END, at + 2, MAX_SDPP + len(HTML_BOM))
+    if end <= at + 2 or data[at:at + 2] not in (b"0:", b"1:"):
+        raise EmbedError("Malformed HTML signature header")
+    try:
+        payload = base64.b64decode(data[at + 2:end], validate=True)
+    except ValueError as exc:
+        raise EmbedError("Invalid HTML signature Base64") from exc
+    body = data[end + len(HTML_END):]
+    if HTML_HINT in body or body.startswith(HTML_BOM):
+        raise EmbedError("Duplicate HTML signature or BOM")
+    return (HTML_BOM + body if data[at] == ord("1") else body), payload
 
 
 def _html_insert(content: bytes, payload: bytes) -> bytes:
-    if HTML_HINT in content:
-        raise UnsupportedContainer("HTML already contains an SDPP block")
-    try:
-        check_html(content)
-    except TextFormatError as exc:
-        raise UnsupportedContainer(str(exc)) from exc
-    if not payload.endswith(b"\n") or b"-->" in payload or b"--!>" in payload or b"<!--" in payload:
-        raise UnsupportedContainer("Invalid SDPP payload for HTML comment")
-    return content + HTML_BEGIN + payload + HTML_END
+    body = content.removeprefix(HTML_BOM)
+    if HTML_HINT in body or body.startswith(HTML_BOM) or not _html_sniff(content):
+        raise UnsupportedContainer("Expected a complete UTF-8 HTML document")
+    flag = b"1:" if content.startswith(HTML_BOM) else b"0:"
+    return HTML_BEGIN + flag + base64.b64encode(payload) + HTML_END + body
 
 
 # --- JavaScript: trailing line-comment block ----------------------------------
@@ -1124,7 +1125,7 @@ def _html_sniff(data: bytes) -> bool:
     if b"\x00" in data or not data:
         return False
     try:
-        text = data.decode("utf-8").lstrip("\ufeff \t\r\n\f").rstrip(" \t\r\n\f")
+        text = data.decode("utf-8-sig").strip(" \t\r\n\f")
     except UnicodeDecodeError:
         return False
     low = text.lower()
@@ -1191,7 +1192,7 @@ def detect(data: bytes, filename: str | None = None) -> _Binding | None:
         if b.detect(data):
             return b
     # 2a. Cleanly terminated signed text formats detect from bytes alone (no filename needed).
-    if data.endswith(HTML_END) and HTML_BEGIN in data:
+    if data.startswith(HTML_BEGIN):
         return _HTML_BINDING
     if data.endswith(JS_END) and JS_BEGIN in data:
         return _JS_BINDING

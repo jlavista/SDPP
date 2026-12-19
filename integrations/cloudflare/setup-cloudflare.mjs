@@ -275,27 +275,13 @@ export async function upsertSdppOnCloudflare({
   const combinedExisting = { ...legacyKeys, ...remoteKeys, ...(existingKeys || {}) };
   const keysMap = mergeKeysMap(combinedExisting, cleanSelector, cleanTxt, cleanPub, { allowOverwrite });
 
-  // 1. Upsert DNS TXT record
+  // Read existing DNS before making any changes.
   const existingDns = await cfRequest(
     fetchImpl,
     token,
     `/zones/${zoneId}/dns_records?type=TXT&name=${encodeURIComponent(dnsPayload.name)}`,
   );
-  let dnsAction = 'created';
-  if (Array.isArray(existingDns) && existingDns.length > 0) {
-    await cfRequest(fetchImpl, token, `/zones/${zoneId}/dns_records/${existingDns[0].id}`, {
-      method: 'PUT',
-      body: JSON.stringify(dnsPayload),
-    });
-    dnsAction = 'updated';
-  } else {
-    await cfRequest(fetchImpl, token, `/zones/${zoneId}/dns_records`, {
-      method: 'POST',
-      body: JSON.stringify(dnsPayload),
-    });
-  }
-
-  // 2. Upload Worker script with merged SDPP_KEYS binding (preserves all previous selectors!)
+  // 1. Upload Worker script with merged SDPP_KEYS binding (preserves all previous selectors!)
   const src = workerSource ?? readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'src', 'worker.js'), 'utf8');
   const form = buildWorkerFormData(src, keysMap);
   await cfRequest(fetchImpl, token, `/accounts/${accountId}/workers/scripts/${encodeURIComponent(resolvedScriptName)}`, {
@@ -303,7 +289,7 @@ export async function upsertSdppOnCloudflare({
     body: form,
   });
 
-  // 3. Attach Worker route for <domain>/.well-known/sdpp/*
+  // 2. Attach Worker route for <domain>/.well-known/sdpp/*
   let routeAction = 'created';
   if (matchedRoute) {
     if (matchedRoute.script !== resolvedScriptName) {
@@ -319,6 +305,21 @@ export async function upsertSdppOnCloudflare({
     await cfRequest(fetchImpl, token, `/zones/${zoneId}/workers/routes`, {
       method: 'POST',
       body: JSON.stringify({ pattern: routePattern, script: resolvedScriptName }),
+    });
+  }
+
+  // 3. Publish DNS only after both the Worker and its route are ready.
+  let dnsAction = 'created';
+  if (Array.isArray(existingDns) && existingDns.length > 0) {
+    await cfRequest(fetchImpl, token, `/zones/${zoneId}/dns_records/${existingDns[0].id}`, {
+      method: 'PUT',
+      body: JSON.stringify(dnsPayload),
+    });
+    dnsAction = 'updated';
+  } else {
+    await cfRequest(fetchImpl, token, `/zones/${zoneId}/dns_records`, {
+      method: 'POST',
+      body: JSON.stringify(dnsPayload),
     });
   }
 

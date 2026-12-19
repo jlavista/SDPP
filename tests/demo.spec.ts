@@ -123,7 +123,7 @@ test('the offline sample, tampering, downloads and conformance checks make no ne
   await expect(vectors.locator('strong')).toContainText('offline checks passed', { timeout: 200_000 });
   expect(await vectors.locator('li[data-pass="false"]').allTextContents()).toEqual([]);
   await expect(vectors.locator('strong')).toHaveText(/^(\d+)\/\1 offline checks passed$/);
-  for (const [group, count] of [['Negative vectors', 1], ['DNS and HTTPS assurance', 38], ['HTTPS redirects', 26],
+  for (const [group, count] of [['Negative vectors', 1], ['DNS and HTTPS assurance', 47], ['HTTPS redirects', 26],
     ['Timestamps', 1], ['Embedded signatures', 1], ['Key files', 1]] as const) {
     const items = vectors.locator('li', { hasText: `· ${group} ·` });
     if (count === 1) expect(await items.count(), group).toBeGreaterThan(0);

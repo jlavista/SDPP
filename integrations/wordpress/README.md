@@ -1,10 +1,10 @@
-# SDPP Provenance for WordPress (v0.2.1)
+# SDPP Provenance for WordPress (v0.2.2)
 
 Publish post-quantum SDPP domain keys at `/.well-known/sdpp/` and sign uploaded WordPress PDFs, images, and documents — with zero FTP uploads and no private keys ever stored in your WordPress database.
 
 ## Installation (2 minutes)
 
-1. Download `sdpp-wordpress-0.2.1.zip` from [sdpp.net/integrations.html](https://sdpp.net/integrations.html).
+1. Download `sdpp-wordpress-0.2.2.zip` from [sdpp.net/integrations.html](https://sdpp.net/integrations.html).
 2. In WordPress Admin, go to **Plugins → Add New → Upload Plugin**, choose the ZIP, and click **Install Now → Activate**.
 3. Open **Settings → SDPP Provenance** and follow the 4-step wizard:
    - **Step 1:** Generate an ML-DSA-87 signing key in your browser (your `.pem` downloads to your computer; WordPress stores only the public `.txt` and `.pub` records).
@@ -21,6 +21,8 @@ define('SDPP_CLI_PATH', '/usr/local/bin/sdpp');
 define('SDPP_KEY_PATH', '/path/outside/webroot/press1.pem');
 define('SDPP_KEY_PASSPHRASE', 'your-passphrase');
 ```
+
+The checkbox alone never grants approval. Only administrator uploads are eligible. Your code must implement the `sdpp_approved_for_signing` filter (default `false`, second argument: attachment ID) and return `true` only after editorial approval of that file. Never approve unreviewed uploads.
 
 Then enable **Auto-sign new uploads** under **Settings → SDPP Provenance → Step 4**.
 

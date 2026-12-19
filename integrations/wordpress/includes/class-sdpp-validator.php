@@ -232,7 +232,7 @@ final class SDPP_Validator {
             }
         }
 
-        // Match embedded ASCII record lines across PDF, PNG, JPEG, WebP, MP4, MOV, WebM, MP3, OOXML, HTML, JS, CSS, JSON.
+        // Match embedded ASCII record lines across PDF, PNG, JPEG, WebP, MP4, MOV, WebM, MP3, OOXML, JS, CSS, JSON.
         if (preg_match_all('/v=1; [A-Za-z0-9=; \/+:._-]{200,}/', $raw, $matches)) {
             foreach ($matches[0] as $match) {
                 $candidates[] = rtrim($match, '"\'\\');

@@ -562,6 +562,14 @@ func TestSignFolderCoSigners(t *testing.T) {
 		t.Fatalf("T2: %q %q", written, warnings)
 	}
 
+	for _, prior := range [][]byte{[]byte("v=2; future\n"), append([]byte("v=2; future\n"), others...)} {
+		warnings = nil
+		root = folder(map[string][]byte{"a.png": png, "a.png.sdpp": prior})
+		if len(sign(root, false)) != 0 || len(warnings) != 1 || !bytes.Equal(read(root, "a.png.sdpp"), prior) || !bytes.Equal(read(root, "a.png"), png) {
+			t.Fatal("unsupported record must leave the entire file pair unchanged with a warning")
+		}
+	}
+
 	// T3: in detached mode, a file whose embedded set holds this signer's current record is skipped.
 	signedPNG, err := SignEmbedded(png, v.Domain, v.Selector, key, opts)
 	if err != nil {

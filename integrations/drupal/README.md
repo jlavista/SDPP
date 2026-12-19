@@ -1,13 +1,13 @@
-# SDPP Provenance Module for Drupal 10 / 11 (v0.2.1)
+# SDPP Provenance Module for Drupal 10 / 11 (v0.2.2)
 
 Publish post-quantum SDPP domain keys directly from Drupal at `/.well-known/sdpp/<selector>.{txt,pub}` (with exact `text/plain` and CORS headers) and automatically sign uploaded PDFs, images, and documents with ML-DSA.
 
 ## Installation
 
-1. Download `sdpp-drupal-0.2.1.tar.gz` from [sdpp.net/integrations.html](https://sdpp.net/integrations.html).
+1. Download `sdpp-drupal-0.2.2.tar.gz` from [sdpp.net/integrations.html](https://sdpp.net/integrations.html).
 2. Extract it into your site's `modules/contrib/sdpp` (or `modules/custom/sdpp`) folder:
    ```bash
-   tar -xzf sdpp-drupal-0.2.1.tar.gz -C web/modules/contrib/
+   tar -xzf sdpp-drupal-0.2.2.tar.gz -C web/modules/contrib/
    ```
 3. Enable the module via Drupal Admin (**Extend → SDPP Provenance**) or Drush:
    ```bash
@@ -20,7 +20,9 @@ Publish post-quantum SDPP domain keys directly from Drupal at `/.well-known/sdpp
 
 ## Optional Automatic Upload Signing
 
-To automatically sign every uploaded public PDF, image, or Office file via `hook_file_insert()`:
+Signing is off by default. Only public files owned by the current uploader with the `administer sdpp` permission are eligible. Your module must implement `hook_sdpp_approved_for_signing_alter(&$approved, $file)` and set `$approved = TRUE` only after editorial review of that file. Without that code, approval stays false even if the checkbox is enabled.
+
+To configure signing via `hook_file_insert()`:
 
 1. Install the standalone `sdpp` CLI from [sdpp.net/downloads.html](https://sdpp.net/downloads.html).
 2. Add your signing key settings to `sites/default/settings.php` (never commit private keys into `config/sync/`):

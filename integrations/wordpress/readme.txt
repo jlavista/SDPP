@@ -4,7 +4,7 @@ Tags: provenance, digital-signature, post-quantum, ml-dsa, authenticity
 Requires at least: 6.0
 Tested up to: 6.7
 Requires PHP: 8.0
-Stable tag: 0.2.1
+Stable tag: 0.2.2
 License: BSD-3-Clause
 License URI: https://opensource.org/licenses/BSD-3-Clause
 
@@ -17,12 +17,12 @@ SDPP Provenance makes your WordPress site a verified Simple Domain Provenance Pr
 * **Built-in 4-step Setup Wizard** inside Settings -> SDPP Provenance.
 * **Automatic `/.well-known/sdpp/` hosting** with exact `Content-Type: text/plain; charset=utf-8` and `Access-Control-Allow-Origin: *` headers (no FTP or server edits needed).
 * **Zero-install browser signing** using FIPS 204 ML-DSA-87 / ML-DSA-65 — works on every WordPress host, and your private key never leaves your browser.
-* **Optional background CLI auto-signing** via the standalone `sdpp` binary (with RFC 3161 DigiCert/Sectigo timestamps) when `SDPP_KEY_PATH` and `SDPP_KEY_PASSPHRASE` are set in `wp-config.php`.
+* **Optional background CLI auto-signing** for administrator uploads explicitly approved by your `sdpp_approved_for_signing` filter (default false), via the standalone `sdpp` binary (with RFC 3161 DigiCert/Sectigo timestamps) when `SDPP_KEY_PATH` and `SDPP_KEY_PASSPHRASE` are set in `wp-config.php`.
 * **Reader-friendly shortcodes**: `[sdpp_badge id="123"]` and `[sdpp_download id="123"]`.
 
 == Installation ==
 
-1. Download `sdpp-wordpress-0.2.1.zip` from https://sdpp.net/integrations.html.
+1. Download `sdpp-wordpress-0.2.2.zip` from https://sdpp.net/integrations.html.
 2. In WordPress Admin, go to **Plugins -> Add New -> Upload Plugin** and upload the ZIP file.
 3. Activate **SDPP Provenance**.
 4. Open **Settings -> SDPP Provenance** and follow the 4-step wizard.
@@ -34,6 +34,9 @@ SDPP Provenance makes your WordPress site a verified Simple Domain Provenance Pr
 Yes. A key history is optional and never changes a verification result. Make it offline with the `sdpp` CLI (see https://sdpp.net/publishers.html#key-history) and upload `entries.txt`, its `N.proof` files and `submitter.pub`, unchanged and in binary mode, to `/.well-known/sdpp/history/` in your document root. The plugin does not intercept these files: the web server serves files that exist before WordPress runs. Serve them as `text/plain` with `Access-Control-Allow-Origin: *`; the plugin's README.md has Apache and nginx examples.
 
 == Changelog ==
+
+= 0.2.2 =
+* Clarify per-file approval requirements for automatic signing.
 
 = 0.2.1 =
 * Require approval for automatic signing, accept b= records and support selector retirement.

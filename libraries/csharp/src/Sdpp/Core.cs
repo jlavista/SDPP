@@ -73,19 +73,6 @@ internal static class Core
 
     public static string UrlB64NoPad(byte[] data) => Convert.ToBase64String(data).Replace('+', '-').Replace('/', '_').TrimEnd('=');
 
-    // A platform IDN round trip alone also accepts non-IDNA2008 symbols on some hosts.
-    private static bool IdnaCodePoint(Rune r) => r.Value switch
-    {
-        '.' or '-' or 0x06fd or 0x06fe or 0x0f0b or 0x3007 or 0xb7 or 0x375 or 0x5f3 or 0x5f4
-            or 0x30fb or 0x200c or 0x200d => true,
-        0x0640 or 0x07fa or 0x302e or 0x302f or 0x303b or >= 0x3031 and <= 0x3035
-            or >= 0x20d0 and <= 0x20ff or >= 0x1d100 and <= 0x1d24f or >= 0x1100 and <= 0x11ff
-            or >= 0xa960 and <= 0xa97f or >= 0xd7b0 and <= 0xd7ff => false,
-        _ => Rune.GetUnicodeCategory(r) is UnicodeCategory.LowercaseLetter or UnicodeCategory.UppercaseLetter
-            or UnicodeCategory.OtherLetter or UnicodeCategory.ModifierLetter or UnicodeCategory.NonSpacingMark
-            or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.DecimalDigitNumber
-    };
-
     /// <summary>The DNS owner name <c>&lt;selector&gt;._sdpp.&lt;domain&gt;</c> after validating both.</summary>
     public static string Owner(string domain, string selector)
     {
@@ -96,20 +83,8 @@ internal static class Core
         if (labels.Length < 2 || !Label.IsMatch(selector) || !labels.All(Label.IsMatch) || name.Length > 253)
             throw new SdppFormatException("Invalid domain or selector");
         if (NumericTld.IsMatch(labels[^1])) throw new SdppFormatException("Signing domain cannot be a numeric host");
-        if (labels.Any(s => s.StartsWith("xn--", StringComparison.Ordinal)))
-        {
-            string again;
-            try
-            {
-                var idn = new IdnMapping { UseStd3AsciiRules = true, AllowUnassigned = false };
-                var unicode = idn.GetUnicode(domain);
-                foreach (var rune in unicode.EnumerateRunes())
-                    if (!IdnaCodePoint(rune)) throw new SdppFormatException("Invalid IDNA domain");
-                again = idn.GetAscii(unicode);
-            }
-            catch (ArgumentException ex) { throw new SdppFormatException("Invalid IDNA domain", ex); }
-            if (again != domain) throw new SdppFormatException("Noncanonical IDNA domain");
-        }
+        foreach (var label in labels)
+            if (label.StartsWith("xn--", StringComparison.Ordinal)) Idna.Validate(label.AsSpan(4));
         return name;
     }
 

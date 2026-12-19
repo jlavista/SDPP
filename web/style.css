@@ -46,7 +46,7 @@ h3 { font-size: 1.15rem; letter-spacing: -.028em; }
 .catalog-head { justify-content: space-between; gap: .7rem; border-top: 1px solid var(--line); padding-block: 1.15rem; }
 .tool-index { gap: .4rem; }
 .tool-index a { display: inline-flex; align-items: center; gap: .45rem; min-height: 2.1rem; border: 1px solid var(--line); border-radius: 2rem; padding: .25rem .7rem; text-decoration: none; font-size: .78rem; }
-.tool-index a:hover, button:hover:not(:disabled) { background: var(--wash); border-color: #9c9f96; }
+.tool-index a:hover, button:hover:not(:disabled) { background: var(--wash); border-color: #767972; }
 .tool-index span { font: .66rem var(--mono); color: var(--muted); }
 .gallery { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(1rem, 2vw, 2rem); align-items: start; }
 .tool, .tool-body, .file-pair > div { min-width: 0; }
@@ -174,7 +174,7 @@ summary { cursor: pointer; font-weight: 550; }
 .hero-mark { width: clamp(9rem, 20vw, 16rem); height: auto; }
 .hero-actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: 1.5rem; }
 .button { display: inline-flex; align-items: center; min-height: 2.75rem; padding: .55rem 1.1rem; border: 1px solid #767b74; border-radius: 2rem; font-size: .9rem; font-weight: 600; text-decoration: none; }
-.button:hover { background: var(--wash); border-color: #9c9f96; }
+.button:hover { background: var(--wash); border-color: #767972; }
 .button.primary { background: var(--ink); border-color: var(--ink); color: #fff; }
 .button.primary:hover { background: #40433e; border-color: #40433e; }
 .home-section { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: clamp(1rem, 3vw, 3rem); border-top: 1px solid var(--line); padding-block: clamp(1.75rem, 4vw, 3rem); }
@@ -200,7 +200,7 @@ summary { cursor: pointer; font-weight: 550; }
 .home-tip strong { color: var(--ink); }
 .cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr)); gap: .75rem; }
 .cards a { display: block; height: 100%; padding: .9rem 1rem; border: 1px solid var(--line); border-radius: .55rem; text-decoration: none; }
-.cards a:hover { background: var(--wash); border-color: #9c9f96; }
+.cards a:hover { background: var(--wash); border-color: #767972; }
 .cards strong { display: block; font-weight: 600; }
 .cards span { display: block; margin-top: .3rem; color: var(--muted); font-size: .84rem; line-height: 1.45; }
 .video-frame { border: 1px solid var(--line); border-radius: .55rem; overflow: hidden; background: var(--wash); }
@@ -390,7 +390,7 @@ summary { cursor: pointer; font-weight: 550; }
 .plan-list li + li { margin-top: .55rem; }
 .tool-strip { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .85rem; }
 .tool-strip a { display: inline-flex; align-items: center; min-height: 2.2rem; padding: .25rem .75rem; border: 1px solid var(--line); border-radius: 2rem; font-size: .8rem; font-weight: 600; text-decoration: none; }
-.tool-strip a:hover { background: var(--wash); border-color: #9c9f96; }
+.tool-strip a:hover { background: var(--wash); border-color: #767972; }
 .verify-aside { display: grid; gap: 1.5rem; }
 .aside-block { padding: 1.15rem 1.25rem; border: 1px solid var(--line); border-radius: .55rem; background: var(--wash); }
 .aside-block h3 { font-size: 1.05rem; }
@@ -468,7 +468,7 @@ summary { cursor: pointer; font-weight: 550; }
 .wizard-shell { max-width: 48rem; margin-top: 1.25rem; }
 .wizard-stepper ol { list-style: none; margin: 0 0 1rem; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .5rem; }
 .wizard-step-btn { width: 100%; display: flex; align-items: center; gap: .55rem; justify-content: flex-start; min-height: 2.85rem; padding: .5rem .75rem; border: 1px solid var(--line); border-radius: .5rem; background: #fff; color: var(--ink); font-size: .84rem; font-weight: 600; text-align: left; }
-.wizard-step-btn:hover:not(:disabled) { background: var(--wash); border-color: #9c9f96; }
+.wizard-step-btn:hover:not(:disabled) { background: var(--wash); border-color: #767972; }
 .wizard-step-btn:disabled { opacity: .55; cursor: not-allowed; }
 .wizard-step-btn[aria-current="step"] { background: #1e3326; border-color: #1e3326; color: #fff; }
 .wizard-step-btn[data-done="true"]:not([aria-current="step"]) { background: #eef6f0; border-color: #9bc4a8; color: #194d32; }

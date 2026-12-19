@@ -253,8 +253,12 @@ func TestSignVerifyRoundTrip(t *testing.T) {
 				bad = append(bad, '!')
 			}
 			req["file"] = s.upload(t, tc.name, bad).ID
+			req["expectedDomain"] = "other.example.org"
 			var tv verifyResult
 			s.postJSON(t, "/api/verify", req, &tv)
+			if !tv.DomainMismatch {
+				t.Fatal("expected-domain must check invalid records too")
+			}
 			if tv.Verified || len(tv.Records) != 1 || tv.Records[0].Status != sdpp.StatusInvalid || tv.Records[0].Kind != "invalid" ||
 				tv.Records[0].Reason != "Content digest mismatch" {
 				t.Fatalf("tampered file not rejected: %+v", tv.Records)

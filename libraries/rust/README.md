@@ -1,6 +1,6 @@
 # sdpp (Rust)
 
-This is the Rust implementation of the **Simple Domain Provenance Protocol** (SDPP) library API, version 0.2.1
+This is the Rust implementation of the **Simple Domain Provenance Protocol** (SDPP) library API, version 0.2.2
 (`libraries/API.md`). It implements the protocol defined in `draft-lavista-sdpp-00` (`public/drafts/`).
 
 You sign files offline with a post-quantum **ML-DSA** key (FIPS 204). The default algorithm is `mldsa87`; `mldsa65`
@@ -8,8 +8,8 @@ is also supported. Every hash is SHA-512. Verifiers check each signature against
 `<selector>._sdpp.<domain>`. With DNSSEC, DNS alone is enough. Without it, the verifier also fetches the
 byte-identical line from the publisher's HTTPS site (`https://<domain>/.well-known/sdpp/<selector>.txt`).
 
-Signatures can be embedded in 16 formats: png, jpeg, webp, gif, pdf, mov, mp4, webm, mp3, docx, xlsx, pptx, html,
-js, css and json. Any other file gets a detached `.sdpp` sidecar.
+Signatures can be embedded in 16 formats: png, jpeg, webp, gif, pdf, mov, mp4, webm, mp3, docx, xlsx, pptx,
+html, js, css and json. Any other file gets a detached `.sdpp` sidecar.
 
 Signing uses pure ML-DSA with an empty context. It is hedged (randomized) by default. With the `deterministic`
 option, records are byte-identical to the Go reference library, which generates the shared conformance fixtures.
@@ -101,7 +101,7 @@ Every fallible function returns `sdpp::Result<T>` (`Result<T, sdpp::Error>`). Na
 
 | Name | Description |
 |---|---|
-| `VERSION: &str` | Library API version (`"0.2.1"`). |
+| `VERSION: &str` | Library API version (`"0.2.2"`). |
 | `ALGORITHMS: [&str; 2]` | `["mldsa87", "mldsa65"]`, default first. |
 | `DEFAULT_ALGORITHM: &str` | `"mldsa87"`. |
 | `SUPPORTED_FORMATS: [&str; 16]` | Embedded binding identifiers, in routing order. |

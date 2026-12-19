@@ -22,7 +22,7 @@ const secure87 = answers({ [`${S}._sdpp.${D}`]: [LINE87] });
 const FLIP = {
   png: () => 40, jpeg: (u, s) => s.length - 40, webp: () => 24, gif: () => 24, pdf: () => 200,
   mov: u => u.length - 40, mp4: u => u.length - 40, webm: () => 80, mp3: () => 600,
-  docx: () => 100, xlsx: () => 100, pptx: () => 100, html: () => 60, js: () => 20, css: () => 15, json: () => 12,
+  docx: () => 100, xlsx: () => 100, pptx: () => 100, html: (u, s) => s.length - 40, js: () => 20, css: () => 15, json: () => 12,
 };
 const statuses = report => report.records.map(r => r.status);
 /** A lookupTxt table for records whose keys are known: owner name → the key record of the record's own key. */
@@ -33,7 +33,7 @@ const ownKeys = lines => answers(Object.fromEntries(lines.map(line => {
 
 describe('constants', () => {
   test('versions, algorithms, formats, resolvers, TSAs, statuses', () => {
-    assert.equal(sdpp.VERSION, '0.2.1');
+    assert.equal(sdpp.VERSION, '0.2.2');
     assert.deepEqual([...sdpp.ALGORITHMS], ['mldsa87', 'mldsa65']);
     assert.equal(sdpp.DEFAULT_ALGORITHM, 'mldsa87');
     assert.deepEqual([...sdpp.SUPPORTED_FORMATS],
@@ -322,9 +322,7 @@ describe('signing and verification', () => {
   });
 });
 
-const sampleSkip = SAMPLES.size === 16 ? false : 'fixtures/sdpp-embedded-vectors-00.json does not provide 16 unsigned sample files';
-
-describe('embedding', { skip: sampleSkip }, () => {
+describe('embedding', () => {
   test('all 16 formats: sign, detect, extract, strip, verify, co-sign, tamper', async () => {
     assert.deepEqual([...SAMPLES.keys()].sort(), [...sdpp.SUPPORTED_FORMATS].sort());
     const both = answers({ [`${S}._sdpp.${D}`]: [LINE87], 'k65._sdpp.example.com': [LINE65] });
@@ -423,7 +421,7 @@ describe('embedding', { skip: sampleSkip }, () => {
     same(forced.file, data);
     const html = SAMPLES.get('html');
     const signedHtml = await sdpp.signEmbedded(html.data, D, S, KEY87, { time: T, filename: html.filename });
-    const broken = text(`${str(signedHtml)}<p>after</p>\n`);
+    const broken = Buffer.concat([Buffer.from(' '), signedHtml]);
     const report = await sdpp.verify(broken, { filename: html.filename, lookupTxt: noNetwork });
     assert.deepEqual([report.binding, report.records.map(r => [r.status, r.domain])], ['html', [['Invalid', null]]]);
   });

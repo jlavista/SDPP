@@ -673,7 +673,10 @@ def _current_lines(payload: bytes | None, content: bytes, where: str, binding: s
     """Keep independently verified records in their original order."""
     if payload is None:
         return []
-    lines = api._current_records(payload, hashlib.sha512(content).digest(), binding)
+    try:
+        lines = api._current_records(payload, hashlib.sha512(content).digest(), binding)
+    except core.Unsupported as exc:
+        raise FormatError(f"{where}: refusing to replace unsupported record: {exc}") from exc
     if not lines:
         _warn(f"{where} holds stale or unreadable signatures; replacing them")
     return lines

@@ -1,4 +1,4 @@
-"""SDPP library API 0.2.1 (`libraries/API.md`): the same functions as the Go, Node.js, Rust, C# and Java libraries,
+"""SDPP library API 0.2.2 (`libraries/API.md`): the same functions as the Go, Node.js, Rust, C# and Java libraries,
 in Python naming. Signatures are pure ML-DSA (FIPS 204) and every hash is SHA-512."""
 
 from __future__ import annotations
@@ -93,7 +93,7 @@ __all__ = [
     "history_log_message", "history_signing_input", "history_add", "history_retire", "history_revoke",
 ]
 
-VERSION = "0.2.1"
+VERSION = "0.2.2"
 SUPPORTED_FORMATS: tuple[str, ...] = tuple(b.name for b in embedding.BINDINGS)
 DETACHED = "detached"
 PUBLIC_ROOTS = "public"
@@ -225,7 +225,7 @@ def sign_file(data: bytes, domain: str, selector: str, key: Any, *, embed: bool 
 
 
 def _current_parsed(payload: bytes | None, digest: bytes, binding: str = DETACHED) -> list[tuple[bytes, Record]]:
-    """Keep each independently verified record, even when a sibling is unsupported."""
+    """An unsupported record must prevent a destructive rewrite of the set."""
     if payload is None:
         return []
     try:
@@ -236,7 +236,7 @@ def _current_parsed(payload: bytes | None, digest: bytes, binding: str = DETACHE
     for line in lines:
         try:
             record = core.parse(line.decode("ascii"))
-        except (FormatError, Unsupported, UnicodeError):
+        except (FormatError, UnicodeError):
             continue
         if record.digest == digest and core.check_signature(record, binding):
             parsed.append((line, record))
@@ -304,7 +304,7 @@ def sign_folder(folder: str | os.PathLike[str], domain: str, selector: str, key:
 
     Dot-paths, `.sdpp` files, and symlinks (files and directories) are skipped, and so is a file whose embedded
     signature already holds a current cryptographically verified record from this signer and key. Symlinked sidecars
-    are refused. Stale, invalid and unsupported records are omitted individually; valid co-signatures are kept. Supported formats are
+    are refused. Stale and invalid records are omitted individually; files with unsupported records are skipped with a warning. Supported formats are
     embedded in place (unless `embed` is false) with a sidecar fallback, and a now-redundant sidecar (only this
     signer's or stale records) is removed. A file whose sidecar holds other signers' current records is co-signed in
     the sidecar instead: embedding would change the file and invalidate them. `history_pointer` adds `kh` to every
@@ -339,14 +339,18 @@ def sign_folder(folder: str | os.PathLike[str], domain: str, selector: str, key:
             raise ValueError(f"Refusing to follow symlinked sidecar {sidecar}")
         existing = _read_optional(sidecar)
         whole = hashlib.sha512(data).digest()
-        detached = _current_parsed(existing, whole, DETACHED)
         fallback = None  # why a file that could carry an embedded signature gets a sidecar instead
         try:
             found = embedding.extract(data, path.name)
         except FormatError as exc:
             found, fallback = None, str(exc)
         digest = None if found is None else hashlib.sha512(found.content).digest()
-        embedded = [] if found is None else _current_parsed(found.payload, digest, found.format)
+        try:
+            detached = _current_parsed(existing, whole, DETACHED)
+            embedded = [] if found is None else _current_parsed(found.payload, digest, found.format)
+        except Unsupported as exc:
+            warn(f"{path}: unsupported record; leaving file and sidecar unchanged: {exc}")
+            continue
         if any(_is_mine(rec) for _, rec in embedded):
             continue
         if embed and found is not None and any(not _is_mine(rec) for _, rec in detached):

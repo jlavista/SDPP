@@ -22,7 +22,7 @@ function rejectsEde(option: unknown) {
   return !(data instanceof Uint8Array && data.length >= 2 && informationalEde.has(data[0] << 8 | data[1]));
 }
 
-function readPacket(owner: string, type: string, bytes: Uint8Array, allowNxdomain = false): Packet {
+export function readPacket(owner: string, type: string, bytes: Uint8Array, allowNxdomain = false): Packet {
   if (bytes.length < 12 || bytes.length > maxBytes) throw new DiscoveryError('Invalid DNS message size');
   const header = new DataView(bytes.buffer, bytes.byteOffset, 12);
   if (header.getUint16(4) !== 1 || header.getUint16(6) + header.getUint16(8) + header.getUint16(10) > 256) {
@@ -47,7 +47,7 @@ function readPacket(owner: string, type: string, bytes: Uint8Array, allowNxdomai
   return msg;
 }
 
-function readTxt(owner: string, msg: Packet): Answer {
+export function readTxt(owner: string, msg: Packet): Answer {
   let name = owner;
   const seen = new Set<string>();
   for (let i = 0; i <= 8; i++) {
