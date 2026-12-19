@@ -126,12 +126,9 @@ final class TextFormats {
         return -1;
     }
 
-    /** Python re.IGNORECASE equality for an ASCII pattern character. */
+    /** HTML matches tag names using ASCII case folding only. */
     private static boolean eqIgnoreCase(int c, int p) {
-        if (c == p) {
-            return true;
-        }
-        return Character.toLowerCase(c) == Character.toLowerCase(p) || Character.toUpperCase(c) == Character.toUpperCase(p);
+        return c == p || (c >= 'A' && c <= 'Z' && c + ('a' - 'A') == p);
     }
 
     // --- HTML ---

@@ -202,7 +202,7 @@ func buildEmbeddedVectors(g *gen) any {
 			"extractEmbedded(signed).content == unsigned; each record verifies offline and, with dns_txt as a " +
 			"DNSSEC-secure answer for dns_owner, as Verified (DNSSEC). jpeg-multisegment carries seven records " +
 			"(times 1795284000 to 1795284006) in two APP15 segments. Cases with an expect field instead have " +
-			"malformed JPEG segmentation or a truncated embedded record.",
+			"malformed JPEG segmentation, an unclosed HTML raw-text element or a truncated embedded record.",
 		Caveat:   caveat,
 		Vector:   "mldsa87-detached",
 		DNSOwner: "key1._sdpp.example.org",
@@ -223,6 +223,12 @@ func buildEmbeddedVectors(g *gen) any {
 			check(bytes.Equal(signed, jpeg.canonical(records)), "jpeg: library segments differ")
 		}
 		addCase(in.binding, in.binding, in.filename, unsigned, signed, records)
+		if in.binding == "html" {
+			unclosed := bytes.Replace(signed, []byte("</body>"), []byte("<script>x</\u017fcript></body>"), 1)
+			check(!bytes.Equal(unclosed, signed), "html: missing body end tag")
+			f.Cases = append(f.Cases, embeddedNegative{ID: "html-non-ascii-end-tag", Binding: in.binding,
+				Filename: in.filename, SignedBase64: b64(unclosed), Expect: statusUnable})
+		}
 		if in.binding != "jpeg" {
 			at := bytes.Index(signed, []byte("; a=mldsa87;"))
 			check(at >= 0, "%s: expected record prefix", in.binding)

@@ -119,26 +119,10 @@ func asciiLowerRune(r rune) rune {
 	return r
 }
 
-// reFoldEq mirrors Python re IGNORECASE matching of an ASCII lowercase pattern letter.
-func reFoldEq(r rune, c rune) bool {
-	if asciiLowerRune(r) == c {
-		return true
-	}
-	switch c {
-	case 'i':
-		return r == 0x130 || r == 0x131
-	case 's':
-		return r == 0x17F
-	case 'k':
-		return r == 0x212A
-	}
-	return false
-}
-
 func matchDoctype(text []rune, i int) bool {
 	p := i
 	for _, c := range "<!doctype" {
-		if p >= len(text) || !reFoldEq(text[p], c) {
+		if p >= len(text) || asciiLowerRune(text[p]) != c {
 			return false
 		}
 		p++
@@ -150,7 +134,7 @@ func matchDoctype(text []rune, i int) bool {
 		p++
 	}
 	for _, c := range "html" {
-		if p >= len(text) || !reFoldEq(text[p], c) {
+		if p >= len(text) || asciiLowerRune(text[p]) != c {
 			return false
 		}
 		p++
@@ -313,7 +297,7 @@ func checkHTML(data []byte) error {
 				}
 				ok := true
 				for j, c := range tr {
-					if !reFoldEq(text[k+2+j], c) {
+					if asciiLowerRune(text[k+2+j]) != c {
 						ok = false
 						break
 					}

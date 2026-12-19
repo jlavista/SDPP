@@ -61,18 +61,10 @@ fn find(text: &[char], pat: &str, from: usize) -> Option<usize> {
 const HTML_WS: [char; 5] = [' ', '\t', '\r', '\n', '\x0c'];
 const HTML_RAW_TAGS: [&str; 9] = ["script", "style", "textarea", "title", "iframe", "xmp", "noembed", "noframes", "noscript"];
 
-/// Python `re.IGNORECASE` equality of a text character with a lowercase ASCII pattern letter.
-fn ci_eq(ch: char, pat: char) -> bool {
-    if ch.to_ascii_lowercase() == pat {
-        return true;
-    }
-    matches!((pat, ch), ('s', '\u{17f}') | ('k', '\u{212a}') | ('i', '\u{130}') | ('i', '\u{131}'))
-}
-
 fn ci_starts_with(text: &[char], at: usize, pat: &str) -> bool {
     let mut i = at;
     for p in pat.chars() {
-        if i >= text.len() || !ci_eq(text[i], p) {
+        if i >= text.len() || !text[i].eq_ignore_ascii_case(&p) {
             return false;
         }
         i += 1;
