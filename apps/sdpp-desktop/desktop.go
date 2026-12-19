@@ -264,10 +264,11 @@ func nativeSave(name string) (string, error) {
 	case "windows":
 		script := `Add-Type -AssemblyName System.Windows.Forms; [Console]::OutputEncoding = [Text.Encoding]::UTF8;` +
 			`$o = New-Object System.Windows.Forms.Form; $o.TopMost = $true;` +
-			`$d = New-Object System.Windows.Forms.SaveFileDialog; $d.Title = ` + psQuote(title) + `; $d.FileName = ` + psQuote(name) + `;` +
+			`$d = New-Object System.Windows.Forms.SaveFileDialog; $d.Title = ` + psQuote(title) + `; $d.FileName = $env:SDPP_SAVE_NAME;` +
 			`$d.Filter = 'All files (*.*)|*.*'; $d.OverwritePrompt = $true;` +
 			`if ($d.ShowDialog($o) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.FileName) }`
 		cmd = exec.Command("powershell", "-NoProfile", "-NonInteractive", "-STA", "-ExecutionPolicy", "Bypass", "-Command", script)
+		cmd.Env = append(cmd.Environ(), "SDPP_SAVE_NAME="+name)
 	case "darwin":
 		cmd = exec.Command("osascript", "-e", "on run argv",
 			"-e", `tell application (path to frontmost application as text) to POSIX path of (choose file name with prompt "`+title+`" default name (item 1 of argv))`,

@@ -3,6 +3,9 @@ const TOKEN = document.querySelector('meta[name="sdpp-token"]').content;
 const $ = id => document.getElementById(id);
 let INFO = { native: false, window: false, defaultTsa: [], saveDir: '', keysDir: '' };
 
+// Keep drops outside a picker from navigating the app window.
+for (const event of ['dragover', 'drop']) window.addEventListener(event, e => e.preventDefault());
+
 // ---------- helpers ----------
 
 function h(tag, props = {}, ...children) {
