@@ -182,7 +182,7 @@ export function logTexts(check: LogCheck, selector: string, key: HistoryKey | nu
   return entries.filter((entry): entry is LogEntry => entry !== undefined).map(entry => {
     const i = entry.index;
     if (entry.status === 'missing') {
-      return i === 0 ? `not on public record: no Sigsum proof for entry #0: ${entry.reason}`
+      return i === 0 ? `public record unknown: no Sigsum proof for entry #0: ${entry.reason}`
         : `no Sigsum proof for entry #${i}, which added ${selector}: ${entry.reason}`;
     }
     if (entry.status === 'invalid') return `WARNING: the Sigsum proof for entry #${i} does not verify: ${entry.reason}`;

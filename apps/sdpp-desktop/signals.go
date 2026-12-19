@@ -203,7 +203,7 @@ func logTexts(c *logCheck, selector string, key *sdpp.HistoryKey, now int64) []s
 		}
 		switch i := e.index; {
 		case e.status == "missing" && i == 0:
-			texts = append(texts, "not on public record: no Sigsum proof for entry #0: "+e.reason)
+			texts = append(texts, "public record unknown: no Sigsum proof for entry #0: "+e.reason)
 		case e.status == "missing":
 			texts = append(texts, fmt.Sprintf("no Sigsum proof for entry #%d, which added %s: %s", i, selector, e.reason))
 		case e.status == "invalid":

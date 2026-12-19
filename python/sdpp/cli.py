@@ -1387,7 +1387,7 @@ def _log_rows(record: core.Record | None, histories: dict[str, HistoryReport | s
     for entry in [check.entries[0]] + ([check.entries[key.added]] if key is not None and key.added else []):
         i = entry.index
         if entry.status == "missing":
-            texts.append(f"not on public record: no Sigsum proof for entry #0: {entry.reason}" if i == 0 else
+            texts.append(f"public record unknown: no Sigsum proof for entry #0: {entry.reason}" if i == 0 else
                          f"no Sigsum proof for entry #{i}, which added {record.selector}: {entry.reason}")
         elif entry.status == "invalid":
             texts.append(f"WARNING: the Sigsum proof for entry #{i} does not verify: {entry.reason}")

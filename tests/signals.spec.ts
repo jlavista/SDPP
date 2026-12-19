@@ -445,7 +445,7 @@ print(json.dumps([list(rdap.registrable_domain(name, suffixes)) for name in json
       ['invalid, then missing', checked('sdpp-test', invalid(0, R), missing(1, R)), 'key1', key('key1'),
         [`WARNING: the Sigsum proof for entry #0 does not verify: ${R}`, `no Sigsum proof for entry #1, which added key1: ${R}`]],
       ['no first proof', checked(DEFAULT_POLICY, missing(0, R), verified(1, AT)), 'key1', key('key1'),
-        [`not on public record: no Sigsum proof for entry #0: ${R}`, `key1 ${SINCE} (entry #1)`]],
+        [`public record unknown: no Sigsum proof for entry #0: ${R}`, `key1 ${SINCE} (entry #1)`]],
       ['no witnesses', checked('sdpp-test-none', verified(0, null)), 'root', key('root'),
         ['key history logged without a time: the Sigsum policy sdpp-test-none requires no witnesses']],
       ['a witness clock ahead of ours', checked('sdpp-test', verified(0, NOW + 10)), 'root', key('root'),

@@ -1025,7 +1025,7 @@ def test_verify_history_shows_since_when_the_key_history_is_on_public_record(env
         "for this entry",
         "               no Sigsum proof for entry #1, which added key1: Unexpected response (HTTP 404)"]
     assert public_log({"submitter.pub": files["submitter.pub"], "1.proof": files["1.proof"]}) == [
-        "  Public log   not on public record: no Sigsum proof for entry #0: Unexpected response (HTTP 404)",
+        "  Public log   public record unknown: no Sigsum proof for entry #0: Unexpected response (HTTP 404)",
         "               key1 on public record since 2026-11-21 18:03:00 UTC, 2 days ago (entry #1)"]
     assert public_log({**files, "submitter.pub": f"{ssh_line('submitter', policy='sdpp-test-x')}\n".encode()}) == [
         "  Public log   not checked: unknown Sigsum policy 'sdpp-test-x'"]

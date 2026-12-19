@@ -164,7 +164,7 @@ func TestVerifyHistoryLog(t *testing.T) {
 			"  Public log   WARNING: the Sigsum proof for entry #0 does not verify: The leaf signature does not verify for this entry",
 			"               no Sigsum proof for entry #1, which added key1: Unexpected response (HTTP 404)"}},
 		{"no proof of the first entry", map[string][]byte{"submitter.pub": files["submitter.pub"], "1.proof": files["1.proof"]}, []string{
-			"  Public log   not on public record: no Sigsum proof for entry #0: Unexpected response (HTTP 404)",
+			"  Public log   public record unknown: no Sigsum proof for entry #0: Unexpected response (HTTP 404)",
 			"               key1 on public record since 2026-11-21 18:03:00 UTC, 2 days ago (entry #1)"}},
 		{"an unknown policy", with("submitter.pub", []byte(sshLine(t, "submitter", "", "sdpp-test-x")+"\n")), []string{
 			"  Public log   not checked: unknown Sigsum policy 'sdpp-test-x'"}},
