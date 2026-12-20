@@ -1,5 +1,6 @@
 package net.sdpp;
 
+import java.io.StringReader;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -14,6 +15,12 @@ import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.CRC32;
+import java.util.zip.DataFormatException;
+import java.util.zip.Inflater;
+import javax.xml.stream.XMLInputFactory;
+import javax.xml.stream.XMLStreamConstants;
+import javax.xml.stream.XMLStreamException;
+import javax.xml.stream.XMLStreamReader;
 
 /** The 16 embedded bindings (port of embed.py). */
 final class Embed {
@@ -201,6 +208,9 @@ final class Embed {
             return new Split(data, null);
         }
         List<Seg> block = segs.subList(first, last + 1);
+        if (block.size() > 16) {
+            throw embedError("Too many JPEG SDPP segments");
+        }
         Bytes.Builder payload = new Bytes.Builder();
         for (int i = 0; i < block.size(); i++) {
             Seg s = block.get(i);
@@ -241,8 +251,8 @@ final class Embed {
             throw unsupported("JPEG already contains an SDPP segment");
         }
         int n = (payload.length + JPEG_CHUNK - 1) / JPEG_CHUNK;
-        if (n == 0 || n > 0xFF) {
-            throw unsupported("JPEG SDPP payload must be 1 to 255 segments");
+        if (n == 0 || n > 16 || payload.length + 11 * n > Core.MAX_DATA) {
+            throw unsupported("JPEG SDPP payload exceeds 16 APP15 segments or the framed size limit");
         }
         int at = segs.stream().filter(s -> !isAppn(s.marker())).findFirst().get().start();
         Bytes.Builder block = new Bytes.Builder();
@@ -956,9 +966,27 @@ final class Embed {
     }
 
     private static boolean layer3(byte[] d, int pos) {
-        return d.length - pos >= 4 && Bytes.u8(d, pos) == 0xFF && (d[pos + 1] & 0xE6) == 0xE2
-                && (d[pos + 1] & 0x18) != 8 && (d[pos + 2] & 0xF0) != 0 && (d[pos + 2] & 0xF0) != 0xF0
-                && (d[pos + 2] & 12) != 12;
+        // Two complete frames at calculated offsets. VBR and padding may vary.
+        int start = pos;
+        for (int i = 0; i < 2; i++) {
+            if (d.length - pos < 4 || Bytes.u8(d, pos) != 0xFF || (d[pos + 1] & 0xE6) != 0xE2) {
+                return false;
+            }
+            int version = d[pos + 1] >> 3 & 3, rate = d[pos + 2] >> 2 & 3, index = Bytes.u8(d, pos + 2) >> 4;
+            if (version == 1 || rate == 3 || index == 0 || index == 15 || (d[pos + 3] & 3) == 2
+                    || ((d[start + 1] ^ d[pos + 1]) & 24) != 0 || ((d[start + 2] ^ d[pos + 2]) & 12) != 0) {
+                return false;
+            }
+            int[] kbps = version == 3 ? new int[]{0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320}
+                    : new int[]{0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160};
+            int hz = new int[]{44100, 48000, 32000}[rate] >> (version == 3 ? 0 : version == 2 ? 1 : 2);
+            int size = (version == 3 ? 144000 : 72000) * kbps[index] / hz + (d[pos + 2] >> 1 & 1);
+            if (size > d.length - pos) {
+                return false;
+            }
+            pos += size;
+        }
+        return true;
     }
 
     private static boolean mp3Detect(byte[] data) {
@@ -976,7 +1004,8 @@ final class Embed {
         int pos = 0;
         List<Tag> tags = new ArrayList<>();
         while (Bytes.sliceEquals(data, pos, pos + 3, b("ID3"))) {
-            if (tags.size() >= MP3_MAX_LEADING_TAGS || pos + 10 > data.length) {
+            if (tags.size() >= MP3_MAX_LEADING_TAGS || data.length - pos < 10 || data[pos + 3] < 2 || data[pos + 3] > 4
+                    || data[pos + 4] != 0 || (data[pos + 5] & (255 >> data[pos + 3])) != 0) {
                 throw unsupported("Malformed leading ID3v2 tags");
             }
             int size;
@@ -1022,6 +1051,9 @@ final class Embed {
 
     private static byte[] mp3Insert(byte[] content, byte[] payload) {
         List<Tag> tags = mp3Tags(content);
+        if (tags.size() >= MP3_MAX_LEADING_TAGS) {
+            throw unsupported("Too many leading ID3v2 tags to add a signature");
+        }
         if (tags.stream().anyMatch(t -> t.payload() != null)) {
             throw unsupported("MP3 already contains an SDPP tag");
         }
@@ -1044,17 +1076,115 @@ final class Embed {
     private static final String[][] OOXML_PARTS = {
         {"docx", "word/document.xml"}, {"xlsx", "xl/workbook.xml"}, {"pptx", "ppt/presentation.xml"}};
 
-    private static boolean zipExtraHasZip64(byte[] extra) {
+    private static final Map<String, String> MAIN_TYPES = Map.of(
+            "word/document.xml", "wordprocessingml.document",
+            "xl/workbook.xml", "spreadsheetml.sheet",
+            "ppt/presentation.xml", "presentationml.presentation");
+    private static final Pattern OFFICE_PATH = Pattern.compile("[a-zA-Z0-9._~/-]+");
+
+    private static boolean officePath(String name) {
+        if (name.equals("[Content_Types].xml")) {
+            return true;
+        }
+        return OFFICE_PATH.matcher(name).matches()
+                && Arrays.stream(name.split("/", -1)).allMatch(p -> !p.isEmpty() && !p.endsWith("."));
+    }
+
+    private static String officeManifest(byte[] data, int start, ZEntry e) {
+        String bad = "Malformed or unsupported OOXML content types";
+        if (e.uncomp() > Core.MAX_DATA || e.comp() > Core.MAX_DATA) {
+            throw unsupported(bad);
+        }
+        byte[] raw;
+        if (e.method() == 8) {
+            Inflater inflater = new Inflater(true);
+            try {
+                inflater.setInput(data, start, (int) e.comp());
+                byte[] out = new byte[(int) e.uncomp() + 1];
+                int n = inflater.inflate(out);
+                if (n != e.uncomp() || !inflater.finished() || inflater.getRemaining() != 0) {
+                    throw unsupported(bad);
+                }
+                raw = Arrays.copyOf(out, n);
+            } catch (DataFormatException ex) {
+                throw unsupported(bad);
+            } finally {
+                inflater.end();
+            }
+        } else {
+            raw = Bytes.slice(data, start, start + e.comp());
+        }
+        String text = Bytes.utf8(raw);
+        if (text == null || text.indexOf(0) >= 0 || crc32(raw) != e.crc()) {
+            throw unsupported(bad);
+        }
+        XMLInputFactory factory = XMLInputFactory.newDefaultFactory();
+        factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
+        factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
+        int depth = 0;
+        String main = "";
+        Set<String> seen = new HashSet<>();
+        try {
+            XMLStreamReader reader = factory.createXMLStreamReader(new StringReader(text.startsWith("\ufeff") ? text.substring(1) : text));
+            while (reader.hasNext()) {
+                int event = reader.next();
+                if (event == XMLStreamConstants.DTD || ((event == XMLStreamConstants.CHARACTERS
+                        || event == XMLStreamConstants.CDATA) && !reader.isWhiteSpace())) {
+                    throw unsupported(bad);
+                }
+                if (event == XMLStreamConstants.END_ELEMENT) {
+                    depth--;
+                }
+                if (event != XMLStreamConstants.START_ELEMENT) {
+                    continue;
+                }
+                if (!"http://schemas.openxmlformats.org/package/2006/content-types".equals(reader.getNamespaceURI())) {
+                    throw unsupported(bad);
+                }
+                String local = reader.getLocalName();
+                if (++depth == 1 && local.equals("Types")) {
+                    continue;
+                }
+                boolean override = local.equals("Override");
+                String part = reader.getAttributeValue("", override ? "PartName" : "Extension");
+                String mime = reader.getAttributeValue("", "ContentType");
+                if (depth != 2 || (!override && !local.equals("Default")) || reader.getAttributeCount() != 2
+                        || part == null || part.isEmpty() || !seen.add(pyLower(part)) || mime == null || mime.isEmpty()
+                        || (override ? !part.startsWith("/") || !officePath(part.substring(1)) : part.contains("/"))) {
+                    throw unsupported(bad);
+                }
+                mime = pyLower(mime);
+                if (mime.contains("macro") || mime.contains("vba") || mime.contains("digital-signature")) {
+                    throw unsupported(bad);
+                }
+                String name = override ? part.substring(1) : "";
+                if (MAIN_TYPES.containsKey(pyLower(name)) || mime.endsWith(".main+xml")) {
+                    String expected = MAIN_TYPES.get(name);
+                    if (!main.isEmpty() || expected == null
+                            || !mime.equals("application/vnd.openxmlformats-officedocument." + expected + ".main+xml")) {
+                        throw unsupported(bad);
+                    }
+                    main = name;
+                }
+            }
+            reader.close();
+        } catch (XMLStreamException ex) {
+            throw unsupported(bad);
+        }
+        return main;
+    }
+
+    private static boolean unsupportedZipExtra(byte[] extra) {
         int pos = 0;
         while (pos + 4 <= extra.length) {
             int hid = Bytes.u16le(extra, pos);
             int size = Bytes.u16le(extra, pos + 2);
-            if (hid == 0x0001) {
+            if (hid == 1 || hid == 0x7075) { // ZIP64 or Unicode path alias
                 return true;
             }
             pos += 4 + size;
         }
-        return false;
+        return pos != extra.length;
     }
 
     private record ZEntry(long lfhOff, int flags, int method, long crc, long comp, long uncomp, byte[] nameBytes) {
@@ -1088,6 +1218,9 @@ final class Embed {
         if (eocdPos < 0) {
             throw unsupported("Malformed or trailing data around ZIP end-of-central-directory");
         }
+        if (Bytes.contains(Bytes.slice(data, eocdPos + 22), ZIP_EOCD)) {
+            throw unsupported("Ambiguous ZIP end-of-central-directory");
+        }
         int disk = Bytes.u16le(data, eocdPos + 4);
         int cdDisk = Bytes.u16le(data, eocdPos + 6);
         int nDisk = Bytes.u16le(data, eocdPos + 8);
@@ -1107,6 +1240,7 @@ final class Embed {
         }
         List<ZEntry> entries = new ArrayList<>();
         Set<String> names = new HashSet<>();
+        Set<String> folded = new HashSet<>();
         long cpos = cdOff;
         for (int k = 0; k < nTot; k++) {
             if (cpos + 46 > eocdPos || !Bytes.sliceEquals(data, cpos, cpos + 4, ZIP_CDH)) {
@@ -1126,12 +1260,13 @@ final class Embed {
             if (end > eocdPos) {
                 throw unsupported("Truncated OOXML central directory entry");
             }
-            if ((flags & 0x0001) != 0 || (flags & 0x0040) != 0 || method == 99) {
-                throw unsupported("Encrypted OOXML files are not supported");
+            if ((flags & ~0x080E) != 0 || (method != 0 && method != 8) || (method == 0 && comp != uncomp)
+                    || Bytes.u16le(data, c + 34) != 0) {
+                throw unsupported("Unsupported OOXML ZIP flags, method or disk");
             }
             byte[] extra = Bytes.slice(data, c + 46 + nlen, c + 46 + nlen + elen);
-            if (comp == 0xFFFFFFFFL || uncomp == 0xFFFFFFFFL || lfhOff == 0xFFFFFFFFL || zipExtraHasZip64(extra)) {
-                throw unsupported("ZIP64 OOXML entries are not supported");
+            if (comp == 0xFFFFFFFFL || uncomp == 0xFFFFFFFFL || lfhOff == 0xFFFFFFFFL || unsupportedZipExtra(extra)) {
+                throw unsupported("Unsupported OOXML ZIP entry metadata");
             }
             byte[] nameBytes = Bytes.slice(data, c + 46, c + 46 + nlen);
             if (nameBytes.length == 0 || Bytes.contains(nameBytes, new byte[1])) {
@@ -1141,11 +1276,12 @@ final class Embed {
             if (name == null) {
                 throw unsupported("Non-UTF-8 OOXML entry name");
             }
-            boolean dotdot = Arrays.asList(name.replace("\\", "/").split("/", -1)).contains("..");
-            if (names.contains(name) || name.startsWith("/") || name.startsWith("\\") || dotdot) {
+            String lower = pyLower(name);
+            if (!officePath(name) || !folded.add(lower) || (MAIN_TYPES.containsKey(lower) && !name.equals(lower))
+                    || ("/" + lower).endsWith("/vbaproject.bin") || ("/" + lower).endsWith("/vbadata.xml")
+                    || lower.contains("/macrosheets/")) {
                 throw unsupported("Unsafe or duplicate OOXML entry name");
             }
-            String lower = pyLower(name);
             if (lower.equals("_xmlsignatures") || lower.startsWith("_xmlsignatures/")) {
                 throw unsupported("OOXML files with existing digital signatures are not supported");
             }
@@ -1158,6 +1294,7 @@ final class Embed {
         }
         entries.sort((x, y) -> Long.compare(x.lfhOff(), y.lfhOff()));
         long lpos = 0;
+        String main = "";
         for (ZEntry e : entries) {
             if (e.lfhOff() != lpos) {
                 throw unsupported("Unreferenced gap or overlap between OOXML entries");
@@ -1177,18 +1314,24 @@ final class Embed {
             if (hdrEnd > cdOff) {
                 throw unsupported("Truncated OOXML local file header");
             }
-            if (lmethod != e.method() || !Bytes.sliceEquals(data, l + 30, l + 30 + lnlen, e.nameBytes())) {
+            if (lflags != e.flags() || lmethod != e.method() || !Bytes.sliceEquals(data, l + 30, l + 30 + lnlen, e.nameBytes())) {
                 throw unsupported("OOXML local header does not match central directory");
             }
             byte[] lextra = Bytes.slice(data, l + 30 + lnlen, hdrEnd);
-            if (lcomp == 0xFFFFFFFFL || luncomp == 0xFFFFFFFFL || zipExtraHasZip64(lextra)) {
-                throw unsupported("ZIP64 OOXML local header is not supported");
+            if (lcomp == 0xFFFFFFFFL || luncomp == 0xFFFFFFFFL || unsupportedZipExtra(lextra)) {
+                throw unsupported("Unsupported OOXML ZIP local metadata");
             }
             lpos = hdrEnd + e.comp();
             if (lpos > cdOff) {
                 throw unsupported("OOXML entry data overflows central directory");
             }
-            if ((e.flags() & 0x0008) != 0 || (lflags & 0x0008) != 0) {
+            if (Arrays.equals(e.nameBytes(), b("[Content_Types].xml"))) {
+                main = officeManifest(data, (int) hdrEnd, e);
+            }
+            if ((e.flags() & 8) != 0) {
+                if ((lcrc | lcomp | luncomp) != 0 && (lcrc != e.crc() || lcomp != e.comp() || luncomp != e.uncomp())) {
+                    throw unsupported("Conflicting OOXML descriptor metadata");
+                }
                 int q = (int) lpos;
                 if (lpos + 16 <= cdOff && Bytes.sliceEquals(data, lpos, lpos + 4, ZIP_DD)
                         && Bytes.u32le(data, q + 4) == e.crc() && Bytes.u32le(data, q + 8) == e.comp()
@@ -1216,7 +1359,7 @@ final class Embed {
                 matched.add(part[0]);
             }
         }
-        if (matched.size() != 1) {
+        if (matched.size() != 1 || !names.contains(main)) {
             throw unsupported("ZIP archive does not uniquely identify DOCX, XLSX or PPTX");
         }
         String kind = matched.get(0);
@@ -1354,11 +1497,26 @@ final class Embed {
         return new Split(data[at] == '1' ? Bytes.concat(HTML_BOM, body) : body, payload);
     }
 
+    private static final Pattern HTML_CHARSET = Pattern.compile("(?i)charset[\\t\\n\\f\\r ]*=[\\t\\n\\f\\r ]*[\"']?([^\\t\\n\\f\\r \"';/>]*)");
+
     private static byte[] htmlInsert(byte[] content, byte[] payload) {
         boolean bom = Bytes.startsWith(content, HTML_BOM);
         byte[] body = bom ? Bytes.slice(content, HTML_BOM.length) : content;
         if (Bytes.contains(body, HTML_HINT) || Bytes.startsWith(body, HTML_BOM) || !htmlSniff(content)) {
             throw unsupported("Expected a complete UTF-8 HTML document");
+        }
+        if (!bom) {
+            Matcher matcher = HTML_CHARSET.matcher(new String(body, 0, Math.min(body.length, 1024), StandardCharsets.ISO_8859_1));
+            boolean declared = false;
+            while (matcher.find()) {
+                declared = true;
+                if (!matcher.group(1).equalsIgnoreCase("utf-8") && !matcher.group(1).equalsIgnoreCase("utf8")) {
+                    throw unsupported("Conflicting HTML encoding; use a sidecar");
+                }
+            }
+            if (!declared) {
+                for (byte value : body) if (value < 0) throw unsupported("No UTF-8 declaration; use a sidecar");
+            }
         }
         return Bytes.concat(HTML_BEGIN, b(bom ? "1:" : "0:"), Base64.getEncoder().encode(payload), HTML_END, body);
     }
@@ -1639,6 +1797,10 @@ final class Embed {
             if (x.name().equals("docx") || x.name().equals("xlsx") || x.name().equals("pptx")) {
                 continue;
             }
+            if (x.name().equals("mp3") && !Bytes.startsWith(data, b("ID3"))
+                    && (filename == null || !suffix(filename).equalsIgnoreCase(".mp3"))) {
+                continue;
+            }
             if (x.detect().test(data)) {
                 return x;
             }
@@ -1714,6 +1876,9 @@ final class Embed {
         try {
             canonical = binding.insert().insert(split.content(), split.payload());
         } catch (SdppContainerException e) {
+            if (binding == HTML) {
+                throw embedError("Malformed signed HTML document: " + e.getMessage());
+            }
             throw new SdppProfileException("Signed " + binding.name().toUpperCase(Locale.ROOT)
                     + " content is outside the supported profile: " + e.getMessage());
         }

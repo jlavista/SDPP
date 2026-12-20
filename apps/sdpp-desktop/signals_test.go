@@ -243,7 +243,7 @@ func TestVerifyRegistration(t *testing.T) {
 		code, _ := runJSON(t, &raw, "verify", notes, "--registration", "--json")
 		var doc struct{ Registrations map[string]json.RawMessage }
 		json.Unmarshal(raw, &doc)
-		if !slices.Equal(orderedKeys(t, raw), []string{"file", "binding", "records", "key_lookups", "https_lookups", "verified",
+		if !slices.Equal(orderedKeys(t, raw), []string{"file", "binding", "records", "key_lookups", "https_lookups", "summary", "verified",
 			"registrations"}) || code != 0 || len(doc.Registrations) != 1 {
 			t.Fatalf("verify --registration --json: exit %d\n%s", code, raw)
 		}

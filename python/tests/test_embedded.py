@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import random
 import zipfile
 import zlib
 
@@ -256,9 +257,40 @@ def test_one_mebibyte_of_sdpp_data_per_file():
         assert len(longest) == core.MAX_LINE + 1
         fits = BY_NAME[binding].insert(SAMPLES[binding], longest * 7)
         assert check(fits) == ["Verified (DNSSEC)"] * 7, binding
-        assert check(BY_NAME[binding].insert(SAMPLES[binding], longest * 8)) == ["Invalid"], binding
+        if binding != "jpeg":
+            assert check(BY_NAME[binding].insert(SAMPLES[binding], longest * 8)) == ["Invalid"], binding
         with pytest.raises(sdpp.FormatError):
             embed.rewrite(SAMPLES[binding], FILENAMES[binding], embed.extract(SAMPLES[binding]), longest * 8)
+
+
+def test_jpeg_framing_fits_exactly_sixteen_segments():
+    data = SAMPLES["jpeg"]
+    limit = core.MAX_SDPP - 16 * 11
+    signed = embed._jpeg_insert(data, b"A" * limit)
+    assert len(signed) - len(data) == core.MAX_SDPP
+    assert embed.extract(signed).content == data
+    with pytest.raises(embed.UnsupportedContainer):
+        embed._jpeg_insert(data, b"A" * (limit + 1))
+    with pytest.raises(embed.UnsupportedContainer):
+        embed._jpeg_insert(data, b"A" * (16 * embed.JPEG_CHUNK + 1))
+
+
+@pytest.mark.parametrize("binding", SAMPLES)
+def test_mutated_signed_container_rebuilds_exactly_or_rejects(binding):
+    rng = random.Random(binding)
+    original, signed = CASES[binding]
+    spec = BY_NAME[binding]
+    for _ in range(24):
+        at = rng.randrange(len(signed))
+        for data in (signed[:at], flip(signed, at), signed[:at] + rng.randbytes(3) + signed[at:]):
+            try:
+                found = embed.extract(data, FILENAMES[binding])
+            except sdpp.FormatError:
+                continue
+            if found is not None and found.payload is not None:
+                assert spec.insert(found.content, found.payload) == data
+            elif found is not None:
+                assert found.content == data
 
 
 def test_unsupported_inputs_are_refused_for_signing():
@@ -338,10 +370,12 @@ def test_format_variants_and_subtle_cases():
     finite = b"\x18\x53\x80\x67" + embed._ebml_encode_size(len(void_inner)) + void_inner
     assert check(ebml_hdr + finite) == ["Invalid"]
 
+    with zipfile.ZipFile(io.BytesIO(SAMPLES["docx"])) as zf:
+        types = zf.read("[Content_Types].xml")
     deflated = io.BytesIO()
     with zipfile.ZipFile(deflated, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.comment = b"Existing archive comment"
-        zf.writestr("[Content_Types].xml", b"<Types/>")
+        zf.writestr("[Content_Types].xml", types)
         zf.writestr("word/document.xml", b"<w:document>hello world " * 20 + b"</w:document>")
 
     class NonSeekable(io.RawIOBase):  # makes zipfile write bit-3 data descriptors
@@ -360,7 +394,7 @@ def test_format_variants_and_subtle_cases():
     streamed = NonSeekable()
     with zipfile.ZipFile(streamed, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.comment = b"DD comment"
-        zf.writestr("[Content_Types].xml", b"<Types/>")
+        zf.writestr("[Content_Types].xml", types)
         zf.writestr("word/document.xml", b"<w:document>streamed</w:document>")
     for raw in (deflated.getvalue(), b"".join(streamed.chunks)):
         signed = sign(raw)

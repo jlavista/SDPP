@@ -2,6 +2,7 @@ import { AUTHENTIC_DATA, decode, DNSSEC_OK, encode, RECURSION_DESIRED, type Pack
 import { base64, DiscoveryError, isKeyCandidate, keyCandidate, octets, type Answer, type KeyRecord, type Resolver } from './core';
 import { fetchBytes } from './network';
 import { authenticatedOptOut } from './optout';
+import { validateLive, type Query } from './dnssec-live';
 
 export const endpoints = {
   Cloudflare: 'https://cloudflare-dns.com/dns-query',
@@ -10,8 +11,6 @@ export const endpoints = {
 } as const;
 export type Provider = keyof typeof endpoints;
 const maxBytes = 65535;
-
-type Query = (owner: string, type: 'TXT' | 'DS' | 'SOA' | 'DNSKEY') => Promise<Packet>;
 
 // RFC 8914 code 29 (Synthesized) only reports that a validated answer came from the resolver's cache.
 // Every other extended DNS error, such as stale, forged, filtered or bogus data, still fails closed.
@@ -96,7 +95,8 @@ async function unsignedDelegation(owner: string, query: Query): Promise<boolean>
 function makeQuery(provider: Provider, signal: AbortSignal) {
   return async (name: string, type: 'TXT' | 'DS' | 'SOA' | 'DNSKEY', allowNxdomain = false): Promise<Packet> => {
     // The codec models OPT as generic RR data; the wire DO bit is in `flags`.
-    const opt = { type: 'OPT' as const, name: '.', flags: DNSSEC_OK, udpPayloadSize: 1232, data: [] };
+    const options = [{ code: 'CLIENT_SUBNET' as const, family: 1 as const, ip: '0.0.0.0', sourcePrefixLength: 0, scopePrefixLength: 0 }];
+    const opt = { type: 'OPT' as const, name: '.', flags: DNSSEC_OK, udpPayloadSize: 1232, data: options, options };
     const bytes = encode({ id: 0, type: 'query', flags: RECURSION_DESIRED | AUTHENTIC_DATA,
       questions: [{ name, type, class: 'IN' }], additionals: [opt] });
     const url = new URL(endpoints[provider]);
@@ -105,11 +105,14 @@ function makeQuery(provider: Provider, signal: AbortSignal) {
   };
 }
 
-export function liveResolver(provider: Provider): Resolver {
+export function liveResolver(provider: Provider, local = false): Resolver {
+  const fileBudget = { used: 0, limit: 128 };
   return async owner => {
     const fetchMsg = makeQuery(provider, AbortSignal.timeout(10000));
     const query: Query = (name, type) => fetchMsg(name, type, false);
-    const answer = readTxt(owner, await fetchMsg(owner, 'TXT', true));
+    const packet = await fetchMsg(owner, 'TXT', true);
+    if (local) return validateLive(owner, packet, query, { fileBudget });
+    const answer = readTxt(owner, packet);
     if (answer.state !== 'secure' && answer.txt.some(isKeyCandidate) && await unsignedDelegation(owner, query)) {
       return { txt: answer.txt, state: 'insecure' };
     }

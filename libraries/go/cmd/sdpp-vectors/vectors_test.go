@@ -2,7 +2,10 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"encoding/pem"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -54,6 +57,29 @@ func TestFixturesAreReproducible(t *testing.T) {
 	}
 }
 
+// Each run generates a fresh TSA. Check each proof against its own root before
+// comparing the remaining fields, including their original JSON order.
+func normalizeTSAAnchor(t *testing.T, data []byte) []byte {
+	t.Helper()
+	var f timestampFile
+	if err := json.Unmarshal(data, &f); err != nil {
+		t.Fatal(err)
+	}
+	root, rest := pem.Decode([]byte(f.TSARootPEM))
+	if root == nil || root.Type != "CERTIFICATE" || len(bytes.TrimSpace(rest)) != 0 {
+		t.Fatal("expected one TSA root certificate")
+	}
+	fingerprint := fmt.Sprintf("%x", sha256.Sum256(root.Bytes))
+	for _, evidence := range []timeEvidence{f.ExpectedTimeEvidence, f.ExpectedBackdatedEvidence} {
+		for _, proof := range evidence.Proofs {
+			if proof.AnchorSHA256 != fingerprint {
+				t.Fatalf("timestamp %d anchor %q, want %q from tsa_root_pem", proof.Token, proof.AnchorSHA256, fingerprint)
+			}
+		}
+	}
+	return bytes.ReplaceAll(data, []byte(`"`+fingerprint+`"`), []byte(`"<tsa-root-sha256>"`))
+}
+
 // compareShape checks that two timestamp examples have the same keys in the same order and the same
 // values everywhere except in certificates, tokens and the records carrying them.
 func compareShape(t *testing.T, got, want []byte) {
@@ -84,7 +110,7 @@ func compareShape(t *testing.T, got, want []byte) {
 			}
 		}
 	}
-	walk("$", got, want)
+	walk("$", normalizeTSAAnchor(t, got), normalizeTSAAnchor(t, want))
 }
 
 // members returns the keys and values of a JSON object in document order, or nil for another value.

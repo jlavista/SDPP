@@ -13,6 +13,9 @@ import {
   SignedData, SignerInfo, TSTInfo,
 } from 'pkijs';
 import { expect, test } from '@playwright/test';
+import { answer, decode, type Answer as RR, type Packet } from '@leichtgewicht/dns-packet';
+import live from '../fixtures/sdpp-live-dnssec-00.json' with { type: 'json' };
+import { validateLive, type Query } from '../web/dnssec-live';
 import {
   archivalImprintInput, base64, keyRecordLine, parse, sha512, signingInput, utf8, verify,
   type DnssecState, type RootTrustAnchor,
@@ -279,6 +282,57 @@ function buildArchiveChain(opts: {
 // =============================================================================
 // Programmatic real RFC 3161 TSA builder (WebCrypto + pkijs)
 // =============================================================================
+
+test('live DNSSEC conformance: freshness and authenticated delegation denials', async () => {
+  const owner = 'key1._sdpp.example.org';
+  const rootAnchors = [{ id: 'test', keyTag: live.root_tag, digest: live.root_digest, digestType: 2,
+    algorithm: 15, validFrom: 0, validUntil: null }];
+  const run = async (denial?: string, offset = 0) => {
+    const packets = new Map(Object.entries(live.replies));
+    if (denial) {
+      packets.set('example.org. DS', denial);
+      packets.set(`${owner}. TXT`, live.unsigned_txt);
+    }
+    const query: Query = async (name, type) => {
+      const key = `${name === '.' ? '' : name}. ${type}`;
+      const value = packets.get(key);
+      if (!value) throw new Error(`Missing test response for ${key}`);
+      return decode(Buffer.from(value, 'base64'));
+    };
+    return validateLive(owner, await query(owner, 'TXT'), query, { rootAnchors }, (live.now + offset) * 1000);
+  };
+  expect(await run()).toEqual({ state: 'secure', txt: ['verified locally'] });
+  for (const offset of [-61, 61]) await expect(run(undefined, offset)).rejects.toThrow();
+  for (const packet of Object.values(live.denials)) {
+    expect(await run(packet)).toEqual({ state: 'insecure', txt: ['verified locally'] });
+  }
+  for (const packet of Object.values(live.invalid_denials)) await expect(run(packet)).rejects.toThrow(/delegation/);
+});
+
+test('local DNSSEC validates the fetched chain, not the resolver AD flag', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const chain = buildArchiveChain({ txtLine: 'verified locally', cnameHops: 1, inception: now - 60, expiration: now + 600 });
+  const rows: RR[] = [];
+  for (let offset = 0; offset < chain.rawDns.length;) {
+    const row = answer.decode(chain.rawDns, offset);
+    rows.push(row);
+    offset += answer.encodingLength(row);
+  }
+  const query: Query = async (owner, type) => ({ answers: rows.filter(rr => rr.name === owner &&
+    (rr.type === type || (rr.type === 'RRSIG' && rr.data.typeCovered === type))) });
+  const packet: Packet = { flag_ad: false, answers: rows.filter(rr => rr.type === 'TXT' || rr.type === 'CNAME' ||
+    (rr.type === 'RRSIG' && ['TXT', 'CNAME'].includes(rr.data.typeCovered))) };
+  const run = (rootAnchors = [chain.rootAnchor]) => validateLive('key1._sdpp.example.org', packet, query, { rootAnchors });
+  expect(await run()).toEqual({ state: 'secure', txt: ['verified locally'] });
+  packet.flag_ad = true;
+  await expect(run([])).rejects.toThrow();
+  const sig = packet.answers!.find(rr => rr.type === 'RRSIG');
+  if (sig?.type !== 'RRSIG') throw new Error('missing test signature');
+  sig.data.signature[0] ^= 1;
+  await expect(run()).rejects.toThrow();
+  packet.answers = packet.answers!.filter(rr => rr.type !== 'RRSIG');
+  await expect(run()).rejects.toThrow();
+});
 
 interface TestTsa {
   pem: string;
@@ -708,13 +762,16 @@ test.describe('archived DNSSEC chains, na= retirement, and RFC 4998 §5.3 renewa
     const tsa3 = await createTestTsa({ cn: 'Archive TSA Three' });
     const earlyOutTok = await tsa3.issueToken(archivalImprintInput(sample.sigInput, sample.parsed.signature, goodChain.rawDns), (goodChain.inception - 60) * 1000, { seconds: 1 });
     const threeTsaLine = `${sample.baseRecord}; dns=${goodChain.dnsBase64}; tst=${base64(earlyOutTok)}; tst=${base64(goodJointTok)}; tst=${base64(secondJointTok)}\n`;
-    expect((await verify(sample.data, utf8.encode(threeTsaLine), {
+    const selected = (await verify(sample.data, utf8.encode(threeTsaLine), {
       resolve: async () => ({ txt: [sample.txtLine], state: 'secure' as DnssecState }),
       confirm: async () => { throw new Error('unused'); },
       validateTimestamp: timestampValidator(`${tsa1.pem}\n${tsa2.pem}\n${tsa3.pem}`),
       archiveRootAnchors: [goodChain.rootAnchor],
       minArchiveTsas: 2,
-    })).records[0].archiveEvidence?.status).toBe('verified');
+    })).records[0].archiveEvidence;
+    expect(selected?.status).toBe('verified');
+    expect(selected?.proofs.map(p => p.token)).toEqual([2, 3]);
+    expect(new Set(selected?.proofs.map(p => p.anchorSha256)).size).toBe(2);
 
     // (j3) Duplicate identical TXT RR in archived bag must be deduplicated cleanly (not treated as ambiguous)
     const dupTxtRr = encodeWireRr(goodChain.txtOwner, 16, 300, Buffer.concat([Buffer.from([sample.txtLine.length]), Buffer.from(sample.txtLine, 'utf8')]));

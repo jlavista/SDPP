@@ -8,7 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	_ "crypto/sha1"
-	_ "crypto/sha256"
+	"crypto/sha256"
 	"crypto/sha512"
 	"crypto/x509"
 	"encoding/asn1"
@@ -1252,7 +1252,7 @@ func validateTimestampInner(roots []*x509.Certificate, raw, target []byte) (*Tim
 	}
 	var pathErr error
 	var notAfter time.Time
-	matched := false
+	var anchor *x509.Certificate
 	for _, path := range chains {
 		candidateNotAfter := path[0].NotAfter
 		var err error
@@ -1291,17 +1291,19 @@ func validateTimestampInner(roots []*x509.Certificate, raw, target []byte) (*Tim
 		}
 		if err == nil {
 			notAfter = candidateNotAfter
-			matched = true
+			anchor = path[len(path)-1]
 			break
 		}
 		if pathErr == nil {
 			pathErr = err
 		}
 	}
-	if !matched {
+	if anchor == nil {
 		return nil, pathErr
 	}
 	proof := &TimestampProof{Time: moment.Unix(), Authority: humanFriendlyName(leaf.RawSubject), NotAfter: notAfter.Unix(), genTime: moment}
+	proof.AnchorSHA256 = fmt.Sprintf("%x", sha256.Sum256(anchor.Raw))
+	proof.TrustSource = "user-supplied"
 	if _, _, err := info.timeBounds(&proof.AccuracyMs); err != nil {
 		return nil, err
 	}

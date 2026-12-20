@@ -35,9 +35,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Interoperability with the Python library 0.2.2 ({@code python/sdpp}). Runs only with
+ * Interoperability with the Python library 0.3.0 ({@code python/sdpp}). Runs only with
  * {@code -Dsdpp.python=<python with the library's dependencies>} and when {@code python/sdpp/__init__.py} declares
- * version 0.2.2.
+ * version 0.3.0.
  */
 @EnabledIfSystemProperty(named = "sdpp.python", matches = "[^$].*",
         disabledReason = "set -Dsdpp.python=<python executable> to run the interop tests")
@@ -52,8 +52,8 @@ class PythonInteropTest {
         python = System.getProperty("sdpp.python");
         Path init = PYTHON_LIBRARY.resolve("sdpp").resolve("__init__.py");
         Assumptions.assumeTrue(Files.isRegularFile(init)
-                        && Files.readString(init, StandardCharsets.UTF_8).contains("__version__ = \"0.2.2\""),
-                "the Python library at " + init + " is not version 0.2.2");
+                        && Files.readString(init, StandardCharsets.UTF_8).contains("__version__ = \"0.3.0\""),
+                "the Python library at " + init + " is not version 0.3.0");
     }
 
     /** Runs a Python script in {@code dir} and returns its last output line. */
@@ -198,7 +198,7 @@ class PythonInteropTest {
                     keyed = sdpp.sign_embedded(unsigned, "example.org", "key1", key, time=t,
                                                source="https://example.org/" + b, filename=name)
                     open(f"keyed{i}", "wb").write(keyed)
-                    res = sdpp.sign_file(unsigned, "example.net", "p1", fresh, filename=name)
+                    res = sdpp.sign_file(unsigned, "example.net", "p1", fresh, filename=name, embed=True)
                     open(f"fresh{i}", "wb").write(res.file)
                     out["files"].append({"id": c["id"], "binding": b, "filename": name, "mode": res.mode,
                                          "keyed": f"keyed{i}", "fresh": f"fresh{i}"})

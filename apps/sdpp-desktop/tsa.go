@@ -41,8 +41,8 @@ var (
 	tsaSend   = tsaPost
 	tsaSleep  = time.Sleep
 	tsaClock  = time.Now
-	// builtinTSARoots is the PEM bundle that validates tokens when no --tsa-ca is given.
-	builtinTSARoots = sdpp.PublicTSARootsPEM
+	// Tests can replace the public selector with a private fixture PEM.
+	builtinTSARoots = sdpp.PublicRoots
 )
 
 // tsaError is a failed exchange with an authority. retry: trying it again may help; retryAfter: the
@@ -244,6 +244,7 @@ type stampResult struct {
 }
 
 type stampJSON struct {
+	sdpp.TimestampTrust
 	Time      int64  `json:"time"`
 	Authority string `json:"authority"`
 	NotAfter  int64  `json:"not_after"`
@@ -254,11 +255,19 @@ func (s *stampResult) json() *stampJSON {
 	if s == nil {
 		return nil
 	}
-	return &stampJSON{s.Proof.Time, s.Proof.Authority, s.Proof.NotAfter, s.URL}
+	return &stampJSON{s.Proof.TimestampTrust, s.Proof.Time, s.Proof.Authority, s.Proof.NotAfter, s.URL}
+}
+
+func trustText(t sdpp.TimestampTrust) string {
+	source := t.TrustSource
+	if t.TrustVersion != nil {
+		source += " " + *t.TrustVersion
+	}
+	return source + ", anchor SHA-256 " + t.AnchorSHA256
 }
 
 func (s *stampResult) text() string {
-	return fmt.Sprintf("%s by %s (%s)", formatTime(s.Proof.Time), s.Proof.Authority, s.URL)
+	return fmt.Sprintf("%s by %s (%s); %s", formatTime(s.Proof.Time), s.Proof.Authority, s.URL, trustText(s.Proof.TimestampTrust))
 }
 
 func stampFailed(path string, err error) string {
@@ -268,7 +277,7 @@ func stampFailed(path string, err error) string {
 
 // stamp requests, fetches (with fallback), validates and attaches one token to the selected record
 // of target (a .sdpp file when name ends in .sdpp, else a file with an embedded signature).
-func stamp(target []byte, name string, client *tsaClient, roots []*x509.Certificate, record string, renew bool) ([]byte, *stampResult, error) {
+func stamp(target []byte, name string, client *tsaClient, roots *stampRoots, record string, renew bool) ([]byte, *stampResult, error) {
 	opts := &sdpp.TimestampOptions{Record: record, Filename: name, Renew: renew}
 	request, err := sdpp.TimestampRequest(target, opts)
 	if err != nil {
@@ -277,7 +286,7 @@ func stamp(target []byte, name string, client *tsaClient, roots []*x509.Certific
 	var out []byte
 	var proof *sdpp.TimestampProof
 	u, err := client.fetch(request, func(response []byte) error {
-		o, err := sdpp.TimestampAttach(target, request, response, roots, opts)
+		o, err := sdpp.TimestampAttach(target, request, response, roots.certs, opts)
 		if err != nil {
 			return err
 		}
@@ -316,10 +325,20 @@ func tsaURLs(noTimestamp bool, tsa, tsaCA *strOpt) ([]string, error) {
 	return []string{tsa.v}, nil
 }
 
+type stampRoots struct {
+	certs  []*x509.Certificate
+	public bool
+}
+
 // tsaRoots loads the trusted TSA roots: the built-in public roots, or the PEM bundle at path.
-func tsaRoots(path *strOpt) ([]*x509.Certificate, error) {
+func tsaRoots(path *strOpt) (*stampRoots, error) {
 	if path == nil || !path.set {
-		return sdpp.LoadTSARoots([]byte(builtinTSARoots))
+		pem := builtinTSARoots
+		if pem == sdpp.PublicRoots {
+			pem = sdpp.PublicTSARootsPEM
+		}
+		certs, err := sdpp.LoadTSARoots([]byte(pem))
+		return &stampRoots{certs, builtinTSARoots == sdpp.PublicRoots}, err
 	}
 	data, err := readLimited(path.v, maxRootsFile)
 	if err != nil {
@@ -329,5 +348,5 @@ func tsaRoots(path *strOpt) ([]*x509.Certificate, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %s", path.v, err)
 	}
-	return roots, nil
+	return &stampRoots{roots, false}, nil
 }

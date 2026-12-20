@@ -1001,6 +1001,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "roxmltree"
+version = "0.21.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4a9cd7b33b8883867a277a43930e18c9ba8a6e0c4950fddc95e4bab50609787a"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "rsa"
 version = "0.9.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1080,7 +1089,7 @@ dependencies = [
 
 [[package]]
 name = "sdpp"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "aes",
  "base64",
@@ -1098,6 +1107,7 @@ dependencies = [
  "p521",
  "pbkdf2",
  "regex",
+ "roxmltree",
  "rsa",
  "serde_json",
  "sha1",

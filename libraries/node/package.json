@@ -1,6 +1,6 @@
 {
   "name": "sdpp",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "Simple Domain Provenance Protocol (SDPP): sign files with a domain's post-quantum ML-DSA key (FIPS 204, SHA-512) and verify them through DNS and HTTPS.",
   "license": "BSD-3-Clause",
   "type": "module",
@@ -44,10 +44,13 @@
     "@noble/hashes": "2.4.0",
     "@noble/post-quantum": "0.7.1",
     "@types/node": "^24.0.0",
+    "@types/pako": "2.0.4",
     "asn1js": "^3.0.6",
     "idn-hostname": "17.0.4",
+    "pako": "2.1.0",
     "pkijs": "3.4.3",
     "rolldown": "^1.0.0",
+    "saxes": "6.0.0",
     "typescript": "~5.9.0"
   }
 }

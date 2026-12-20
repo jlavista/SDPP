@@ -24,7 +24,9 @@ from pyhanko.sign.validation.status import TimestampSignatureStatus
 from pyhanko_certvalidator import ValidationContext
 from pyhanko_certvalidator.errors import PathError, ValidationError
 
-from .core import MAX_LINE, NO_TIMESTAMP_BEFORE_CUTOFF, EvidenceError, FormatError, Record, TimeEvidence, decode64, signing_input
+from .core import (MAX_LINE, NO_TIMESTAMP_BEFORE_CUTOFF, EvidenceError, FormatError, Record, TimeEvidence,
+                   TimestampEvidence, decode64, signing_input)
+from .public_tsa_roots import PUBLIC_TSA_ROOTS_VERSION
 
 # id-ml-dsa-44/65/87, id-slh-dsa-*, id-hash-ml-dsa-* and id-hash-slh-dsa-* (NIST CSOR sigAlgs arc .17-.46).
 PQ_SIGNATURE_OIDS = frozenset(f"2.16.840.1.101.3.4.3.{n}" for n in range(17, 47))
@@ -44,6 +46,13 @@ class TimestampProof:
     authority: str
     not_after: int
     accuracy_ms: float | None = None
+    anchor_sha256: str = ""
+    trust_source: str = "user-supplied"
+    trust_version: str | None = None
+
+
+class _PublicRoots(list[x509.Certificate]):
+    """Only the explicit public selector uses this type, never an uploaded copy of the PEM."""
 
 
 def load_roots(pem: bytes | str) -> list[x509.Certificate]:
@@ -168,6 +177,9 @@ def _validate(raw: bytes, target: bytes, roots: Sequence[x509.Certificate]) -> t
                 any(name.untag().dump() == san.dump() for san in (leaf.subject_alt_name_value or []))):
             raise EvidenceError("TSA name does not identify signer")
         path = list(status.validation_path.iter_certs(include_root=True))
+        anchor = path[0]
+        if not any(c.dump() == anchor.dump() for c in roots):
+            raise EvidenceError("TSA did not chain to a configured root")
         if any(not c.not_valid_before <= moment <= c.not_valid_after for c in path):
             raise EvidenceError("TSA certificate path not valid at genTime")
         for attr in ess:
@@ -178,7 +190,10 @@ def _validate(raw: bytes, target: bytes, roots: Sequence[x509.Certificate]) -> t
                     any(not any(check_ess_certid(c, ref) for c in path) for ref in list(ids)[1:])):
                 raise EvidenceError("Signing-certificate identifier does not match TSA path")
         not_after = min(_unix(c.not_valid_after) for c in path)
-        return TimestampProof(_unix(moment), leaf.subject.human_friendly, not_after, _accuracy_ms(info)), moment
+        public = isinstance(roots, _PublicRoots)
+        return TimestampProof(_unix(moment), leaf.subject.human_friendly, not_after, _accuracy_ms(info),
+                              anchor.sha256.hex(), "built-in" if public else "user-supplied",
+                              PUBLIC_TSA_ROOTS_VERSION if public else None), moment
     except EvidenceError:
         raise
     except (ValueError, TypeError, AttributeError, LookupError, OverflowError, RecursionError, NotImplementedError,
@@ -219,6 +234,7 @@ def evaluate(record: Record, roots: Sequence[x509.Certificate] | None, binding: 
     targets = _direct_targets(record, binding)
     decoded: list[bytes | None] = []
     passed: list[tuple[TimestampProof, datetime] | None] = []
+    proofs: list[TimestampEvidence] = []
     direct: list[tuple[TimestampProof, datetime]] = []
     renewals: list[tuple[TimestampProof, datetime]] = []
     chains: list[str] = []
@@ -257,6 +273,10 @@ def evaluate(record: Record, roots: Sequence[x509.Certificate] | None, binding: 
                 result = None
                 warnings.append(f"Timestamp {index}: {exc}; no trusted time")
         passed.append(result)
+        if result is not None:
+            proof = result[0]
+            proofs.append(TimestampEvidence(index, imprint not in targets, proof.time, proof.authority,
+                                            proof.anchor_sha256, proof.trust_source, proof.trust_version))
     if not direct:
         return TimeEvidence("untrusted", len(tokens), warnings=tuple(warnings))
     if len(chains) > 1:
@@ -266,7 +286,7 @@ def evaluate(record: Record, roots: Sequence[x509.Certificate] | None, binding: 
     latest = max((r for r in passed if r is not None), key=lambda r: r[1])[0]
     return TimeEvidence("trusted", len(tokens), original.time, original.authority,
                         renewed.time if renewed else None, renewed.authority if renewed else None,
-                        latest.not_after, tuple(warnings), original.accuracy_ms)
+                        latest.not_after, tuple(warnings), original.accuracy_ms, tuple(proofs))
 
 
 GEN_TIME_FORM = re.compile(rb"([0-9]{14})(?:\.([0-9]*[1-9]))?Z")

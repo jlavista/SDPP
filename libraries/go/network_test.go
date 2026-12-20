@@ -21,6 +21,57 @@ import (
 	"github.com/miekg/dns"
 )
 
+func TestLocalDNSSEC(t *testing.T) {
+	var f struct {
+		fixtureHeader
+		Now         int64
+		RootDigest  string `json:"root_digest"`
+		RootTag     uint16 `json:"root_tag"`
+		Replies     map[string]string
+		UnsignedTXT string `json:"unsigned_txt"`
+		Denials     map[string]string
+		Invalid     map[string]string `json:"invalid_denials"`
+	}
+	readFixture(t, "sdpp-live-dnssec-00.json", &f)
+	const owner = "key1._sdpp.example.org."
+	run := func(t *testing.T, denial string, offset int64, want string) {
+		t.Helper()
+		query := func(name string, kind uint16) (*dns.Msg, error) {
+			body := f.Replies[name+" "+dns.TypeToString[kind]]
+			if denial != "" && name == "example.org." && kind == dns.TypeDS {
+				body = denial
+			}
+			if denial != "" && kind == dns.TypeTXT {
+				body = f.UnsignedTXT
+			}
+			m := new(dns.Msg)
+			if err := m.Unpack(mustB64(t, body)); err != nil {
+				t.Fatal(name, kind, err)
+			}
+			return m, nil
+		}
+		packet, _ := query(owner, dns.TypeTXT)
+		packet.AuthenticatedData = want == "error"
+		got, err := validateLive(owner, packet, query, []string{f.RootDigest}, time.Unix(f.Now+offset, 0))
+		if want == "error" {
+			if !errors.Is(err, ErrDiscovery) {
+				t.Fatalf("expected discovery failure, got %+v %v", got, err)
+			}
+		} else if err != nil || got.State != want || !slices.Equal(got.TXT, []string{"verified locally"}) {
+			t.Fatalf("wanted %s, got %+v %v", want, got, err)
+		}
+	}
+	run(t, "", 0, "secure")
+	run(t, "", -61, "error")
+	run(t, "", 61, "error")
+	for name, packet := range f.Denials {
+		t.Run(name, func(t *testing.T) { run(t, packet, 0, "insecure") })
+	}
+	for name, packet := range f.Invalid {
+		t.Run(name, func(t *testing.T) { run(t, packet, 0, "error") })
+	}
+}
+
 func TestWireAssurance(t *testing.T) {
 	var f dnsFixture
 	readFixture(t, "sdpp-dns-assurance-cases-00.json", &f)
@@ -573,6 +624,9 @@ func (f *fakeDoH) serve(r *http.Request) (*http.Response, error) {
 		return nil, errors.New("bad query")
 	}
 	opt := q.IsEdns0()
+	if !bytes.HasSuffix(wire, []byte{0, 8, 0, 4, 0, 1, 0, 0}) {
+		t.Error("DoH must request zero-prefix ECS without address bytes")
+	}
 	if q.Id != 0 || !q.RecursionDesired || !q.AuthenticatedData || q.CheckingDisabled || opt == nil || opt.UDPSize() != 1232 || !opt.Do() {
 		t.Errorf("unexpected DNS query header: %v", q)
 	}
@@ -729,7 +783,7 @@ func TestDoHLookup(t *testing.T) {
 	}
 }
 
-// TestVerifyDefaultNetwork runs Verify without hooks, over the fake DoH resolver and publisher HTTPS.
+// TestVerifyDefaultNetwork checks publisher consent over the fake DoH resolver and HTTPS transport.
 func TestVerifyDefaultNetwork(t *testing.T) {
 	v := vectorByID(t, "mldsa87-detached")
 	content, sidecar := mustHex(t, v.ContentHex), []byte(v.Record+"\n")
@@ -753,7 +807,14 @@ func TestVerifyDefaultNetwork(t *testing.T) {
 			replies["example.org"] = publisherReply{body: c.body}
 		}
 		calls := stubPublisher(t, replies)
-		report, err := Verify(content, &VerifyOptions{Sidecar: sidecar})
+		if c.https != 0 {
+			report, err := Verify(content, &VerifyOptions{Sidecar: sidecar})
+			checkReport(t, report, err, []string{StatusUnableToVerify}, "")
+			if report.HTTPSLookups != 0 || len(*calls) != 0 {
+				t.Fatal("publisher was contacted before opt-in")
+			}
+		}
+		report, err := Verify(content, &VerifyOptions{Sidecar: sidecar, FetchHTTPSKey: FetchHTTPSKey})
 		checkReport(t, report, err, []string{c.status}, "")
 		if report.KeyLookups != c.lookups || report.HTTPSLookups != c.https || len(*calls) != c.https {
 			t.Errorf("%s: %d key lookups, %d HTTPS lookups, requests %q", c.zone, report.KeyLookups, report.HTTPSLookups, *calls)

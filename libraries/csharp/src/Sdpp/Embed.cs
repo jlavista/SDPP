@@ -1,6 +1,9 @@
+using System.IO.Compression;
 using System.Numerics;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Xml;
+using System.Xml.Linq;
 
 namespace Sdpp;
 
@@ -130,6 +133,7 @@ internal static class Embed
         }
         if (first < 0) return (d, null);
         var count = last - first + 1;
+        if (count > 16) throw new SdppEmbedException("Too many JPEG SDPP segments");
         var payload = new MemoryStream();
         for (var i = 0; i < count; i++)
         {
@@ -153,7 +157,8 @@ internal static class Embed
         var segs = JpegSegments(content);
         if (segs.Any(s => IsJpegBlock(content, s))) throw UC("JPEG already contains an SDPP segment");
         var n = (payload.Length + JpegChunk - 1) / JpegChunk;
-        if (n is 0 or > 0xFF) throw UC("JPEG SDPP payload must be 1 to 255 segments");
+        if (n is 0 or > 16 || payload.Length + 11 * n > Core.MaxData)
+            throw UC("JPEG SDPP payload exceeds 16 APP15 segments or the framed size limit");
         var at = segs.First(s => !IsAppN(s.marker)).start;
         var block = new MemoryStream();
         for (var i = 0; i < n; i++)
@@ -702,9 +707,26 @@ internal static class Embed
         return raw[0] << 21 | raw[1] << 14 | raw[2] << 7 | raw[3];
     }
 
-    private static bool Layer3(byte[] d, int pos) =>
-        d.Length - pos >= 4 && d[pos] == 0xFF && (d[pos + 1] & 0xE6) == 0xE2 && (d[pos + 1] & 0x18) != 8
-        && (d[pos + 2] >> 4) is > 0 and < 15 && (d[pos + 2] & 12) != 12;
+    private static bool Layer3(byte[] d, int pos)
+    {
+        // Two complete frames at calculated offsets. VBR and padding may vary.
+        var start = pos;
+        for (var i = 0; i < 2; i++)
+        {
+            if (d.Length - pos < 4 || d[pos] != 0xFF || (d[pos + 1] & 0xE6) != 0xE2) return false;
+            int version = d[pos + 1] >> 3 & 3, rate = d[pos + 2] >> 2 & 3, index = d[pos + 2] >> 4;
+            if (version == 1 || rate == 3 || index is 0 or 15 || (d[pos + 3] & 3) == 2
+                || ((d[start + 1] ^ d[pos + 1]) & 24) != 0 || ((d[start + 2] ^ d[pos + 2]) & 12) != 0) return false;
+            ReadOnlySpan<int> rates = [44100, 48000, 32000];
+            ReadOnlySpan<int> kbps = version == 3 ? [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320]
+                : [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
+            var hz = rates[rate] >> (version == 3 ? 0 : version == 2 ? 1 : 2);
+            var size = (version == 3 ? 144000 : 72000) * kbps[index] / hz + (d[pos + 2] >> 1 & 1);
+            if (size > d.Length - pos) return false;
+            pos += size;
+        }
+        return true;
+    }
 
     private static bool Mp3Detect(byte[] d) =>
         (d.Length >= 6 && B.At(d, 0, "ID3") && d[3] is 2 or 3 or 4 && d[4] == 0)
@@ -717,7 +739,8 @@ internal static class Embed
         var tags = new List<(int, int, byte[]?)>();
         while (B.At(d, pos, "ID3"))
         {
-            if (tags.Count >= Mp3MaxLeadingTags || pos + 10 > d.Length) throw UC("Malformed leading ID3v2 tags");
+            if (tags.Count >= Mp3MaxLeadingTags || d.Length - pos < 10 || d[pos + 3] is < 2 or > 4
+                || d[pos + 4] != 0 || (d[pos + 5] & (255 >> d[pos + 3])) != 0) throw UC("Malformed leading ID3v2 tags");
             int size;
             try { size = Unsynchsafe(d[(pos + 6)..(pos + 10)]); }
             catch (SdppEmbedException ex) { throw UC("Malformed ID3v2 size", ex); }
@@ -750,6 +773,7 @@ internal static class Embed
     private static byte[] Mp3Insert(byte[] content, byte[] payload)
     {
         var tags = Mp3Tags(content);
+        if (tags.Count >= Mp3MaxLeadingTags) throw UC("Too many leading ID3v2 tags to add a signature");
         if (tags.Any(t => t.payload is not null)) throw UC("MP3 already contains an SDPP tag");
         var body = B.Cat(Mp3Owner, payload);
         var frame = B.Cat(B.A("PRIV"), Synchsafe(body.Length), new byte[] { 0, 0 }, body);
@@ -771,17 +795,90 @@ internal static class Embed
         ("docx", "word/document.xml"), ("xlsx", "xl/workbook.xml"), ("pptx", "ppt/presentation.xml"),
     };
 
-    private static bool ZipExtraHasZip64(byte[] extra)
+    private static string? OfficeMainType(string part) => part switch
+    {
+        "word/document.xml" => "wordprocessingml.document",
+        "xl/workbook.xml" => "spreadsheetml.sheet",
+        "ppt/presentation.xml" => "presentationml.presentation",
+        _ => null
+    };
+
+    private static bool OfficePath(string name) => name == "[Content_Types].xml"
+        || (name.All(c => char.IsAsciiLetterOrDigit(c) || "._~/-".Contains(c))
+            && name.Split('/').All(p => p.Length > 0 && !p.EndsWith('.')));
+
+    // DeflateStream can silently accept EOF and read ahead. Deliver the last byte separately
+    // so Position reveals trailing data; asking for another byte indicates an unfinished stream.
+    private sealed class ManifestSource(byte[] data, int start, int length) : MemoryStream(data, start, length, false)
+    {
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            int remaining = (int)(Length - Position);
+            if (count > 0 && remaining == 0) throw new EndOfStreamException();
+            if (remaining > 1) count = Math.Min(count, remaining - 1);
+            return base.Read(buffer, offset, count);
+        }
+    }
+
+    private static string OfficeManifest(byte[] d, int start, uint comp, int method, uint size, uint crc)
+    {
+        const string bad = "Malformed or unsupported OOXML content types";
+        if (size > Core.MaxData || comp > Core.MaxData) throw UC(bad);
+        XElement root;
+        try
+        {
+            using var source = method == 8 ? new ManifestSource(d, start, (int)comp) : new MemoryStream(d, start, (int)comp, false);
+            using Stream stream = method == 8 ? new DeflateStream(source, CompressionMode.Decompress) : source;
+            var raw = new byte[size];
+            stream.ReadExactly(raw);
+            if (stream.ReadByte() != -1 || source.Position != source.Length ||
+                Crc32(raw, 0, raw.Length) != crc || Array.IndexOf(raw, (byte)0) >= 0)
+                throw UC(bad);
+            using var text = new StringReader(B.StrictUtf8.GetString(raw).TrimStart('\ufeff'));
+            using var reader = XmlReader.Create(text, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
+            root = XElement.Load(reader);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or XmlException or DecoderFallbackException)
+        {
+            throw UC(bad, ex);
+        }
+        XNamespace ns = "http://schemas.openxmlformats.org/package/2006/content-types";
+        if (root.Name != ns + "Types" || root.Nodes().OfType<XText>().Any(t => !string.IsNullOrWhiteSpace(t.Value))) throw UC(bad);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var main = "";
+        foreach (var child in root.Elements())
+        {
+            var over = child.Name == ns + "Override";
+            var part = (string?)child.Attribute(over ? "PartName" : "Extension") ?? "";
+            var mime = ((string?)child.Attribute("ContentType") ?? "").ToLowerInvariant();
+            if ((!over && child.Name != ns + "Default") || child.HasElements || !string.IsNullOrWhiteSpace(child.Value)
+                || child.Attributes().Count(a => !a.IsNamespaceDeclaration) != 2 || part.Length == 0 || !seen.Add(part)
+                || (over ? part[0] != '/' || !OfficePath(part[1..]) : part.Contains('/'))
+                || mime.Length == 0 || mime.Contains("macro") || mime.Contains("vba") || mime.Contains("digital-signature"))
+                throw UC(bad);
+            var name = over ? part[1..] : "";
+            if (OfficeMainType(name.ToLowerInvariant()) is not null || mime.EndsWith(".main+xml", StringComparison.Ordinal))
+            {
+                var expected = OfficeMainType(name);
+                if (main != "" || expected is null || mime != $"application/vnd.openxmlformats-officedocument.{expected}.main+xml")
+                    throw UC(bad);
+                main = name;
+            }
+        }
+        return main;
+    }
+
+    private static bool UnsupportedZipExtra(byte[] extra)
     {
         var pos = 0;
         while (pos + 4 <= extra.Length)
         {
             var hid = B.Le16(extra, pos);
             var size = B.Le16(extra, pos + 2);
-            if (hid == 0x0001) return true;
+            if (hid is 1 or 0x7075) return true; // ZIP64 or Unicode path alias
             pos += 4 + size;
         }
-        return false;
+        return pos != extra.Length;
     }
 
     private static (string kind, int eocdPos, byte[] comment) OoxmlParse(byte[] d, string? expected = null)
@@ -808,6 +905,7 @@ internal static class Embed
             pos = idx - 1;
         }
         if (eocdPos < 0) throw UC("Malformed or trailing data around ZIP end-of-central-directory");
+        if (d.AsSpan(eocdPos + 22).IndexOf(ZipEocd) >= 0) throw UC("Ambiguous ZIP end-of-central-directory");
         int disk = B.Le16(d, eocdPos + 4), cdDisk = B.Le16(d, eocdPos + 6), nDisk = B.Le16(d, eocdPos + 8), nTot = B.Le16(d, eocdPos + 10);
         long cdSize = B.Le32(d, eocdPos + 12), cdOffL = B.Le32(d, eocdPos + 16);
         if ((eocdPos >= 20 && B.Eq(d, eocdPos - 20, eocdPos - 16, ZipZip64Loc))
@@ -819,6 +917,7 @@ internal static class Embed
 
         var entries = new List<(long lfhOff, int flags, int method, uint crc, uint comp, uint uncomp, byte[] nameBytes, string name)>();
         var names = new HashSet<string>(StringComparer.Ordinal);
+        var folded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var cpos = cdOff;
         for (var k = 0; k < nTot; k++)
         {
@@ -829,18 +928,20 @@ internal static class Embed
             uint lfhOff = B.Le32(d, cpos + 42);
             var end = cpos + 46 + nlen + elen + clen;
             if (end > eocdPos) throw UC("Truncated OOXML central directory entry");
-            if ((flags & 0x0001) != 0 || (flags & 0x0040) != 0 || method == 99) throw UC("Encrypted OOXML files are not supported");
+            if ((flags & ~0x080E) != 0 || method is not (0 or 8) || (method == 0 && comp != uncomp) || B.Le16(d, cpos + 34) != 0)
+                throw UC("Unsupported OOXML ZIP flags, method or disk");
             var extra = d[(cpos + 46 + nlen)..(cpos + 46 + nlen + elen)];
-            if (comp == 0xFFFFFFFF || uncomp == 0xFFFFFFFF || lfhOff == 0xFFFFFFFF || ZipExtraHasZip64(extra))
-                throw UC("ZIP64 OOXML entries are not supported");
+            if (comp == 0xFFFFFFFF || uncomp == 0xFFFFFFFF || lfhOff == 0xFFFFFFFF || UnsupportedZipExtra(extra))
+                throw UC("Unsupported OOXML ZIP entry metadata");
             var nameBytes = d[(cpos + 46)..(cpos + 46 + nlen)];
             if (nameBytes.Length == 0 || Array.IndexOf(nameBytes, (byte)0) >= 0) throw UC("Invalid OOXML entry name");
             string name;
             try { name = B.StrictUtf8.GetString(nameBytes); }
             catch (DecoderFallbackException ex) { throw UC("Non-UTF-8 OOXML entry name", ex); }
-            if (names.Contains(name) || name.StartsWith('/') || name.StartsWith('\\') || name.Replace('\\', '/').Split('/').Contains(".."))
-                throw UC("Unsafe or duplicate OOXML entry name");
             var lower = PyLower(name);
+            if (!OfficePath(name) || !folded.Add(name) || (OfficeMainType(lower) is not null && lower != name)
+                || lower.Split('/')[^1] is "vbaproject.bin" or "vbadata.xml" || lower.Contains("/macrosheets/"))
+                throw UC("Unsafe or duplicate OOXML entry name");
             if (lower == "_xmlsignatures" || lower.StartsWith("_xmlsignatures/", StringComparison.Ordinal))
                 throw UC("OOXML files with existing digital signatures are not supported");
             names.Add(name);
@@ -851,7 +952,8 @@ internal static class Embed
 
         entries = entries.OrderBy(e => e.lfhOff).ToList();
         long lpos = 0;
-        foreach (var (lfhOff, flags, method, crc, comp, uncomp, nameBytes, _) in entries)
+        var main = "";
+        foreach (var (lfhOff, flags, method, crc, comp, uncomp, nameBytes, name) in entries)
         {
             if (lfhOff != lpos) throw UC("Unreferenced gap or overlap between OOXML entries");
             var lp = (int)lpos;
@@ -861,15 +963,18 @@ internal static class Embed
             int lnlen = B.Le16(d, lp + 26), lelen = B.Le16(d, lp + 28);
             var hdrEnd = lp + 30 + lnlen + lelen;
             if (hdrEnd > cdOff) throw UC("Truncated OOXML local file header");
-            if (lmethod != method || !B.Eq(d, lp + 30, lp + 30 + lnlen, nameBytes))
+            if (lflags != flags || lmethod != method || !B.Eq(d, lp + 30, lp + 30 + lnlen, nameBytes))
                 throw UC("OOXML local header does not match central directory");
             var lextra = d[(lp + 30 + lnlen)..hdrEnd];
-            if (lcomp == 0xFFFFFFFF || luncomp == 0xFFFFFFFF || ZipExtraHasZip64(lextra))
-                throw UC("ZIP64 OOXML local header is not supported");
+            if (lcomp == 0xFFFFFFFF || luncomp == 0xFFFFFFFF || UnsupportedZipExtra(lextra))
+                throw UC("Unsupported OOXML ZIP local metadata");
             lpos = hdrEnd + (long)comp;
             if (lpos > cdOff) throw UC("OOXML entry data overflows central directory");
-            if ((flags & 0x0008) != 0 || (lflags & 0x0008) != 0)
+            if (name == "[Content_Types].xml") main = OfficeManifest(d, hdrEnd, comp, method, uncomp, crc);
+            if ((flags & 8) != 0)
             {
+                if ((lcrc | lcomp | luncomp) != 0 && (lcrc != crc || lcomp != comp || luncomp != uncomp))
+                    throw UC("Conflicting OOXML descriptor metadata");
                 var q = (int)lpos;
                 if (q + 16 <= cdOff && B.Eq(d, q, q + 4, ZipDd)
                     && B.Le32(d, q + 4) == crc && B.Le32(d, q + 8) == comp && B.Le32(d, q + 12) == uncomp)
@@ -884,7 +989,7 @@ internal static class Embed
 
         if (!names.Contains("[Content_Types].xml")) throw UC("ZIP archive is not an OOXML document");
         var matched = OoxmlParts.Where(p => names.Contains(p.part)).Select(p => p.kind).ToList();
-        if (matched.Count != 1) throw UC("ZIP archive does not uniquely identify DOCX, XLSX or PPTX");
+        if (matched.Count != 1 || !names.Contains(main)) throw UC("ZIP archive does not uniquely identify DOCX, XLSX or PPTX");
         var kind = matched[0];
         if (expected is not null && kind != expected)
             throw UC($"Expected {expected.ToUpperInvariant()} archive, found {kind.ToUpperInvariant()}");
@@ -985,6 +1090,17 @@ internal static class Embed
         var body = bom ? content[HtmlBom.Length..] : content;
         if (B.Contains(body, HtmlHint) || B.At(body, 0, HtmlBom) || !HtmlSniff(content))
             throw UC("Expected a complete UTF-8 HTML document");
+        if (!bom)
+        {
+            var prefix = Encoding.Latin1.GetString(body, 0, Math.Min(body.Length, 1024));
+            var matches = Regex.Matches(prefix, @"charset[\t\n\f\r ]*=[\t\n\f\r ]*[""']?([^\t\n\f\r ""';/>]*)",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+            if (matches.Count == 0 && body.Any(b => b > 127))
+                throw UC("No UTF-8 declaration; use a sidecar");
+            foreach (Match m in matches)
+                if (m.Groups[1].Value.ToLowerInvariant() is not ("utf8" or "utf-8"))
+                    throw UC("Conflicting HTML encoding; use a sidecar");
+        }
         return B.Cat(HtmlBegin, B.A(bom ? "1:" : "0:"), B.A(Convert.ToBase64String(payload)), HtmlEnd, body);
     }
 
@@ -1192,6 +1308,7 @@ internal static class Embed
         foreach (var b in BinaryBindings)
         {
             if (b.Name is "docx" or "xlsx" or "pptx") continue;
+            if (b.Name == "mp3" && !B.At(d, 0, "ID3") && !Suffix(filename ?? "").Equals(".mp3", StringComparison.OrdinalIgnoreCase)) continue;
             if (b.Detect(d)) return b;
         }
         if (B.At(d, 0, HtmlBegin)) return HtmlBinding;
@@ -1232,6 +1349,7 @@ internal static class Embed
         try { canonical = binding.Insert(content, payload); }
         catch (SdppUnsupportedContainerException ex)
         {
+            if (binding == HtmlBinding) throw new SdppEmbedException($"Malformed signed HTML document: {ex.Message}", ex);
             throw new SdppUnsupportedProfileException(
                 $"Signed {binding.Name.ToUpperInvariant()} content is outside the supported profile: {ex.Message}", ex);
         }

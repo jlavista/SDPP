@@ -21,6 +21,8 @@ OTHER_SIGNER = "Common Name: SDPP TEST TWO timestamp signer"
 CONTENT = b"Quarterly results: revenue $12.4M\n"
 SIDECAR = sdpp.sign_detached(CONTENT, DOMAIN, "key1", KEY87, time=TIME)
 SIGNATURE = sdpp.parse_record(SIDECAR[:-1]).signature
+ANCHOR = sdpp.load_tsa_roots(ROOT)[0].sha256.hex()
+DIRECT = sdpp.TimestampEvidence(1, False, GEN, SIGNER, ANCHOR, "user-supplied", None)
 
 
 def stamp(target, *, reply=REPLY, epoch=GEN, roots=ROOT, **options):
@@ -64,8 +66,8 @@ def test_direct_token_request_attach_and_evidence():
     assert source == SIDECAR
     assert stamped.startswith(SIDECAR[:-1] + b"; tst=") and stamped.count(b"\n") == 1
     raw = core.decode64(sdpp.parse_record(stamped[:-1]).timestamp_tokens[0])
-    assert sdpp.verify_timestamp(raw, SIGNATURE, ROOT) == sdpp.TimestampProof(GEN, SIGNER, LEAF_END)
-    assert evidence(stamped) == sdpp.TimeEvidence("trusted", 1, GEN, SIGNER, None, None, LEAF_END, ())
+    assert sdpp.verify_timestamp(raw, SIGNATURE, ROOT) == sdpp.TimestampProof(GEN, SIGNER, LEAF_END, anchor_sha256=ANCHOR)
+    assert evidence(stamped) == sdpp.TimeEvidence("trusted", 1, GEN, SIGNER, None, None, LEAF_END, (), proofs=(DIRECT,))
     assert evidence(stamped, roots=None) == sdpp.TimeEvidence("not checked", 1)
     assert evidence(SIDECAR) == sdpp.TimeEvidence("absent", 0)
     assert evidence(stamped, roots=sdpp.load_tsa_roots(ROOT)).status == "trusted"
@@ -78,13 +80,17 @@ def test_renewal_chain_and_renew_before():
     renewed = stamp(direct, reply=OTHER_REPLY, epoch=GEN + 86400, roots=both, renew=True)
     first, second = sdpp.parse_record(renewed[:-1]).timestamp_tokens
     assert hashlib.sha512(core.decode64(first)).digest() == timestamps.token_imprint(core.decode64(second))
+    renewal = sdpp.TimestampEvidence(2, True, GEN + 86400, OTHER_SIGNER, sdpp.load_tsa_roots(OTHER_ROOT)[0].sha256.hex(),
+                                     "user-supplied", None)
     assert evidence(renewed, both) == sdpp.TimeEvidence("trusted", 2, GEN, SIGNER, GEN + 86400, OTHER_SIGNER,
-                                                        LEAF_END, ())
+                                                        LEAF_END, (), proofs=(DIRECT, renewal))
     independent = evidence(with_tokens(core.decode64(first), core.decode64(second), token()), both)
     assert independent.warnings == ("Independent timestamp chains (token numbers): 1 -> 2; 3",)
     only_direct = evidence(renewed, ROOT)
+    assert only_direct.proofs == (DIRECT,)
     assert (only_direct.trusted_time, only_direct.renewed_time, len(only_direct.warnings)) == (GEN, None, 1)
     no_direct = evidence(renewed, OTHER_ROOT)
+    assert not no_direct.proofs
     assert (no_direct.status, no_direct.trusted_time, len(no_direct.warnings)) == ("untrusted", None, 2)
     assert "renews a token that did not pass" in no_direct.warnings[1]
 

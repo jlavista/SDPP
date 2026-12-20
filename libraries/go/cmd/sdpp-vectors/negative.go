@@ -310,6 +310,22 @@ func buildNegativeVectors(g *gen) any {
 	// --- Domain, selector and time syntax ---
 	domain := func(d string) func(r *rec) { return func(r *rec) { r.domain = d } }
 	n.lines("domain-uppercase", "d=Example.org: Invalid.", []string{mod(domain("Example.org"))}, invalid, 0)
+	n.lines("domain-reserved-ldh", "Reserved hyphens at positions 3-4 require a valid A-label.",
+		[]string{mod(domain("ab--cd.example"))}, invalid, 0)
+	n.lines("domain-unicode-wire", "A Unicode domain in the record is not canonical ASCII.",
+		[]string{mod(domain("fa\u00df.example"))}, invalid, 0)
+	n.lines("domain-mixed-case-ace", "Do not case-fold received A-labels.",
+		[]string{mod(domain("xn--Fa-hia.example"))}, invalid, 0)
+	n.lines("domain-mixed-bidi", "An A-label mixing LTR and RTL characters in violation of RFC 5893.",
+		[]string{mod(domain("xn--a-0hc.example"))}, invalid, 0)
+	n.lines("domain-bidi-sibling", "A digit-only sibling is not an LTR label under the domain-wide Bidi rule.",
+		[]string{mod(domain("123.xn--4db.example"))}, invalid, 0)
+	n.lines("domain-beyond-unicode-15", "U+1C8A is unassigned in the pinned Unicode 15.0 repertoire.",
+		[]string{mod(domain("xn--d4f.example"))}, invalid, 0)
+	n.lines("domain-contexto-dot", "U+00B7 is allowed only between two lowercase l characters.",
+		[]string{mod(domain("xn--a-fda.example"))}, invalid, 0)
+	n.lines("domain-contexto-katakana", "U+30FB requires Han, Hiragana or Katakana in the same label.",
+		[]string{mod(domain("xn--a-iju.example"))}, invalid, 0)
 	n.lines("domain-single-label", "d=localhost (one label): Invalid.", []string{mod(domain("localhost"))}, invalid, 0)
 	n.lines("domain-trailing-dot", "d=example.org. (trailing dot): Invalid.",
 		[]string{mod(domain("example.org."))}, invalid, 0)
@@ -353,6 +369,19 @@ func buildNegativeVectors(g *gen) any {
 		SidecarBase64: sidecarJSON(line87), Algorithms: []string{"mldsa87"}, Expect: ok, ExpectKeyLookups: 1})
 
 	// --- Several records ---
+	other := mod(domain("other.example"))
+	both := maps.Clone(n.dns)
+	both["key1._sdpp.other.example"] = dnsAnswer{stateSecure, []string{k87.dnsLine()}}
+	n.add(negativeCase{ID: "two-domains", Description: "Independent authorizations by two domains.",
+		SidecarBase64: sidecarJSON(line87, other), DNS: both, Expect: statuses(statusDNSSEC, 2), ExpectKeyLookups: 2})
+	n.add(negativeCase{ID: "other-domain-invalid", Description: "A bad signature from another domain remains visible.",
+		SidecarBase64: sidecarJSON(other, withSig(b64(flipped))), DNS: both,
+		Expect: []string{statusDNSSEC, statusInvalid}, ExpectKeyLookups: 1})
+	revoked := maps.Clone(n.dns)
+	revoked["key2._sdpp.example.org"] = dnsAnswer{stateSecure, []string{"v=SDPP1; a=mldsa65; ph="}}
+	n.add(negativeCase{ID: "same-domain-revoked", Description: "The second selector is revoked, not the first.",
+		SidecarBase64: sidecarJSON(line87, line65), DNS: revoked,
+		Expect: []string{statusDNSSEC, statusRevoked}, ExpectKeyLookups: 2})
 	next := mod(func(r *rec) { r.t = "1795284001" })
 	n.lines("mixed-valid-and-bad-signature",
 		"The reference record and a second record with a flipped signature bit: each is reported.",

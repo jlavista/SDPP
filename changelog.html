@@ -15,8 +15,13 @@
   <main class="wrap" id="top" tabindex="-1">
     <article class="primer-copy">
       <h1>Changelog</h1>
+      <h2>20 December 2026 · Desktop and CLI 0.6.0 · Libraries and integrations 0.3.0</h2>
+      <p><strong>Verification default changed:</strong> verifying a file no longer contacts the publisher for HTTPS confirmation without permission. For an unsigned DNS delegation, authorization and revocation remain unconfirmed unless you opt in. The CLI uses <code>--confirm-publisher</code>. Use <code>--local-dnssec</code> to validate the DNSSEC chain on your device instead of trusting the resolver's assertion.</p>
+      <p>The verifier shows the exact signer, flags mixed results and identifies the source of timestamp trust. The libraries share a Unicode 15.0 domain profile. File and folder signing now use sidecars for JavaScript, CSS and JSON unless you explicitly request embedding.</p>
+      <p>The <a href="./specifications.html">five proposed drafts</a> separate core requirements from optional timestamp and DNSSEC evidence, optional key history, and two experimental binding documents. The core now distinguishes local and trusted-resolver DNSSEC validation, requires separate permission for publisher HTTPS, and explains exact expected-domain checks and mixed results.</p>
+      <p>All 16 embedded formats are experimental. The <a href="./specifications.html#embedded">embedded draft</a> covers 15 formats including HTML and the common rules used by <a href="./specifications.html#pdf">PDF</a>. JPEG allows at most 16 APP15 segments including framing in the size budget. Office packages need an unambiguous non-macro content type. Automatic MP3 signing requires consecutive complete frames. Prefer a sidecar for JavaScript, CSS and JSON.</p>
       <h2>Desktop and CLI 0.5.2 · Libraries and integrations 0.2.2</h2>
-      <p>Embedded HTML signatures now use a UTF-8 prefix before the page markup instead of a trailing comment. The new verifier does not accept the old format. Sign the reviewed original again or use a detached <code>.sdpp</code> file.</p>
+      <p>Embedded HTML signatures now use a UTF-8 prefix before the page markup instead of a trailing comment. The trailing format from 0.5.1 and earlier reads as <strong>Unsigned</strong>. Sign the reviewed original again or use a detached <code>.sdpp</code> file.</p>
       <p>Folder signing now skips files containing unsupported versions or algorithms without rewriting either file. This release also aligns expected-domain checks, bounds Java HTTPS handshakes, updates Cloudflare deployment order and adds shared DNS, IDNA and archived timestamp examples.</p>
       <h2>Desktop and CLI 0.5.1 · Libraries and integrations 0.2.1</h2>
       <p>Verification now recognizes joint archival timestamps in all six libraries. This does not make archived proof validation available in every library, or override live revocation.</p>

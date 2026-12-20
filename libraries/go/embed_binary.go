@@ -2,10 +2,13 @@ package sdpp
 
 import (
 	"bytes"
+	"compress/flate"
 	"encoding/binary"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"io"
 	"regexp"
 	"sort"
 	"strings"
@@ -209,6 +212,9 @@ func jpegSplit(data []byte) ([]byte, []byte, bool, error) {
 		return data, nil, false, nil
 	}
 	block := segs[first : last+1]
+	if len(block) > 16 {
+		return nil, nil, false, embedErr("Too many JPEG SDPP segments")
+	}
 	var payload []byte
 	for i, s := range block {
 		if !isJpegBlock(data, s) {
@@ -252,8 +258,8 @@ func jpegInsert(content, payload []byte) ([]byte, error) {
 		}
 	}
 	n := (len(payload) + jpegChunk - 1) / jpegChunk
-	if n == 0 || n > 0xFF {
-		return nil, containerErr("JPEG SDPP payload must be 1 to 255 segments")
+	if n == 0 || n > 16 || len(payload)+11*n > MaxSDPPData {
+		return nil, containerErr("JPEG SDPP payload exceeds 16 APP15 segments or the framed size limit")
 	}
 	at := 0
 	for _, s := range segs {
@@ -1082,8 +1088,29 @@ func unsynchsafe(raw []byte) (int, error) {
 }
 
 func layer3(d []byte) bool {
-	return len(d) >= 4 && d[0] == 0xFF && d[1]&0xE6 == 0xE2 && d[1]&0x18 != 8 &&
-		d[2]>>4 > 0 && d[2]>>4 < 15 && d[2]&12 != 12
+	// Two complete frames at calculated offsets. VBR and padding may vary.
+	first := d
+	for range 2 {
+		if len(d) < 4 || d[0] != 0xFF || d[1]&0xE6 != 0xE2 {
+			return false
+		}
+		version, rate, index := d[1]>>3&3, d[2]>>2&3, d[2]>>4
+		if version == 1 || rate == 3 || index == 0 || index == 15 || d[3]&3 == 2 ||
+			(first[1]^d[1])&24 != 0 || (first[2]^d[2])&12 != 0 {
+			return false
+		}
+		hz := [...]int{44100, 48000, 32000}[rate] >> [...]int{2, 0, 1, 0}[version]
+		bits := 72000 * [...]int{0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160}[index]
+		if version == 3 {
+			bits = 144000 * [...]int{0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320}[index]
+		}
+		size := bits/hz + int(d[2]>>1&1)
+		if size > len(d) {
+			return false
+		}
+		d = d[size:]
+	}
+	return true
 }
 
 func mp3Detect(data []byte) bool {
@@ -1104,7 +1131,8 @@ func mp3Tags(data []byte) ([]mp3T, error) {
 	pos := 0
 	var tags []mp3T
 	for string(sl(data, pos, pos+3)) == "ID3" {
-		if len(tags) >= mp3MaxLeadingTags || pos+10 > len(data) {
+		if len(tags) >= mp3MaxLeadingTags || pos+10 > len(data) || data[pos+3] < 2 || data[pos+3] > 4 ||
+			data[pos+4] != 0 || data[pos+5]&(255>>data[pos+3]) != 0 {
 			return nil, containerErr("Malformed leading ID3v2 tags")
 		}
 		size, err := unsynchsafe(data[pos+6 : pos+10])
@@ -1169,6 +1197,9 @@ func mp3Insert(content, payload []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(tags) >= mp3MaxLeadingTags {
+		return nil, containerErr("Too many leading ID3v2 tags to add a signature")
+	}
 	for _, t := range tags {
 		if t.has {
 			return nil, containerErr("MP3 already contains an SDPP tag")
@@ -1204,17 +1235,130 @@ var (
 	ooxmlParts  = [][2]string{{"docx", "word/document.xml"}, {"xlsx", "xl/workbook.xml"}, {"pptx", "ppt/presentation.xml"}}
 )
 
-func zipExtraHasZip64(extra []byte) bool {
+var officeMainTypes = map[string]string{
+	"word/document.xml":    "wordprocessingml.document",
+	"xl/workbook.xml":      "spreadsheetml.sheet",
+	"ppt/presentation.xml": "presentationml.presentation",
+}
+
+var officeName = regexp.MustCompile(`^[a-zA-Z0-9._~/-]+$`)
+
+func officePath(name string) bool {
+	if name == "[Content_Types].xml" {
+		return true
+	}
+	if !officeName.MatchString(name) {
+		return false
+	}
+	for _, part := range strings.Split(name, "/") {
+		if part == "" || strings.HasSuffix(part, ".") {
+			return false
+		}
+	}
+	return true
+}
+
+func officeManifest(raw []byte, e zipEntry) (string, error) {
+	bad := containerErr("Malformed or unsupported OOXML content types")
+	if e.uncomp > MaxSDPPData || len(raw) > MaxSDPPData {
+		return "", bad
+	}
+	if e.method == 8 {
+		source := bytes.NewReader(raw)
+		reader := flate.NewReader(source)
+		defer reader.Close()
+		var err error
+		raw, err = io.ReadAll(io.LimitReader(reader, int64(e.uncomp)+1))
+		if err != nil || source.Len() != 0 {
+			return "", bad
+		}
+	}
+	if uint32(len(raw)) != e.uncomp || crc32.ChecksumIEEE(raw) != e.crc {
+		return "", bad
+	}
+	const ns = "http://schemas.openxmlformats.org/package/2006/content-types"
+	dec := xml.NewDecoder(bytes.NewReader(bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf"))))
+	seen := map[string]bool{}
+	main, depth, root := "", 0, false
+	for {
+		token, err := dec.Token()
+		if err == io.EOF && root && main != "" && depth == 0 {
+			return main, nil
+		}
+		if err != nil {
+			return "", bad
+		}
+		switch t := token.(type) {
+		case xml.Directive:
+			return "", bad
+		case xml.CharData:
+			if len(bytes.TrimSpace(t)) != 0 {
+				return "", bad
+			}
+		case xml.EndElement:
+			depth--
+		case xml.StartElement:
+			depth++
+			if t.Name.Space != ns || depth > 2 {
+				return "", bad
+			}
+			if depth == 1 {
+				if root || t.Name.Local != "Types" {
+					return "", bad
+				}
+				root = true
+				continue
+			}
+			override := t.Name.Local == "Override"
+			if !override && t.Name.Local != "Default" {
+				return "", bad
+			}
+			var part, mime string
+			for _, attr := range t.Attr {
+				if attr.Name.Space == "xmlns" || attr.Name.Local == "xmlns" {
+					continue
+				}
+				if attr.Name.Space != "" {
+					return "", bad
+				}
+				switch {
+				case attr.Name.Local == "ContentType" && mime == "":
+					mime = strings.ToLower(attr.Value)
+				case (override && attr.Name.Local == "PartName" || !override && attr.Name.Local == "Extension") && part == "":
+					part = attr.Value
+				default:
+					return "", bad
+				}
+			}
+			low := strings.ToLower(part)
+			if part == "" || seen[low] || mime == "" || strings.Contains(mime, "macro") || strings.Contains(mime, "vba") ||
+				strings.Contains(mime, "digital-signature") || override && (part[0] != '/' || !officePath(part[1:])) ||
+				!override && strings.Contains(part, "/") {
+				return "", bad
+			}
+			seen[low] = true
+			if officeMainTypes[low[1:]] != "" || strings.HasSuffix(mime, ".main+xml") {
+				expected := officeMainTypes[part[1:]]
+				if main != "" || !override || expected == "" || mime != "application/vnd.openxmlformats-officedocument."+expected+".main+xml" {
+					return "", bad
+				}
+				main = part[1:]
+			}
+		}
+	}
+}
+
+func unsupportedZipExtra(extra []byte) bool {
 	pos := 0
 	for pos+4 <= len(extra) {
 		hid := binary.LittleEndian.Uint16(extra[pos:])
 		size := int(binary.LittleEndian.Uint16(extra[pos+2:]))
-		if hid == 1 {
+		if hid == 1 || hid == 0x7075 { // ZIP64 or Unicode path alias
 			return true
 		}
 		pos += 4 + size
 	}
-	return false
+	return pos != len(extra)
 }
 
 type zipEntry struct {
@@ -1253,6 +1397,9 @@ func ooxmlParse(data []byte, expected string) (string, int, []byte, error) {
 	if eocd < 0 {
 		return "", 0, nil, containerErr("Malformed or trailing data around ZIP end-of-central-directory")
 	}
+	if bytes.Contains(data[eocd+22:], zipEOCD) {
+		return "", 0, nil, containerErr("Ambiguous ZIP end-of-central-directory")
+	}
 	disk, cdDisk, nDisk, nTot := u16(data, eocd+4), u16(data, eocd+6), u16(data, eocd+8), u16(data, eocd+10)
 	cdSize, cdOff32 := u32(data, eocd+12), u32(data, eocd+16)
 	if (eocd >= 20 && bytes.Equal(data[eocd-20:eocd-16], zipZip64Loc)) ||
@@ -1268,6 +1415,7 @@ func ooxmlParse(data []byte, expected string) (string, int, []byte, error) {
 	cdOff := int(cdOff32)
 	var entries []zipEntry
 	names := map[string]bool{}
+	folded := map[string]bool{}
 	cpos := cdOff
 	for i := 0; i < nTot; i++ {
 		if cpos+46 > eocd || !bytes.Equal(data[cpos:cpos+4], zipCDH) {
@@ -1281,12 +1429,12 @@ func ooxmlParse(data []byte, expected string) (string, int, []byte, error) {
 		if end > eocd {
 			return "", 0, nil, containerErr("Truncated OOXML central directory entry")
 		}
-		if flags&1 != 0 || flags&0x40 != 0 || method == 99 {
-			return "", 0, nil, containerErr("Encrypted OOXML files are not supported")
+		if flags&^0x080E != 0 || method != 0 && method != 8 || method == 0 && comp != uncomp || u16(data, cpos+34) != 0 {
+			return "", 0, nil, containerErr("Unsupported OOXML ZIP flags, method or disk")
 		}
 		extra := data[cpos+46+nlen : cpos+46+nlen+elen]
-		if comp == 0xFFFFFFFF || uncomp == 0xFFFFFFFF || lfhOff == 0xFFFFFFFF || zipExtraHasZip64(extra) {
-			return "", 0, nil, containerErr("ZIP64 OOXML entries are not supported")
+		if comp == 0xFFFFFFFF || uncomp == 0xFFFFFFFF || lfhOff == 0xFFFFFFFF || unsupportedZipExtra(extra) {
+			return "", 0, nil, containerErr("Unsupported OOXML ZIP entry metadata")
 		}
 		nameBytes := data[cpos+46 : cpos+46+nlen]
 		if len(nameBytes) == 0 || bytes.IndexByte(nameBytes, 0) >= 0 {
@@ -1296,14 +1444,13 @@ func ooxmlParse(data []byte, expected string) (string, int, []byte, error) {
 			return "", 0, nil, containerErr("Non-UTF-8 OOXML entry name")
 		}
 		name := string(nameBytes)
-		unsafe := names[name] || strings.HasPrefix(name, "/") || strings.HasPrefix(name, "\\")
-		for _, part := range strings.Split(strings.ReplaceAll(name, "\\", "/"), "/") {
-			unsafe = unsafe || part == ".."
-		}
-		if unsafe {
+		lower := pyLower(name)
+		if !officePath(name) || folded[lower] || officeMainTypes[lower] != "" && lower != name ||
+			strings.HasSuffix("/"+lower, "/vbaproject.bin") || strings.HasSuffix("/"+lower, "/vbadata.xml") ||
+			strings.Contains(lower, "/macrosheets/") {
 			return "", 0, nil, containerErr("Unsafe or duplicate OOXML entry name")
 		}
-		lower := pyLower(name)
+		folded[lower] = true
 		if lower == "_xmlsignatures" || strings.HasPrefix(lower, "_xmlsignatures/") {
 			return "", 0, nil, containerErr("OOXML files with existing digital signatures are not supported")
 		}
@@ -1316,6 +1463,7 @@ func ooxmlParse(data []byte, expected string) (string, int, []byte, error) {
 	}
 	sort.SliceStable(entries, func(i, j int) bool { return entries[i].lfhOff < entries[j].lfhOff })
 	lpos := 0
+	main := ""
 	for _, e := range entries {
 		if e.lfhOff != lpos {
 			return "", 0, nil, containerErr("Unreferenced gap or overlap between OOXML entries")
@@ -1330,18 +1478,28 @@ func ooxmlParse(data []byte, expected string) (string, int, []byte, error) {
 		if hdrEnd > cdOff {
 			return "", 0, nil, containerErr("Truncated OOXML local file header")
 		}
-		if lmethod != e.method || !bytes.Equal(data[lpos+30:lpos+30+lnlen], e.nameBytes) {
+		if lflags != e.flags || lmethod != e.method || !bytes.Equal(data[lpos+30:lpos+30+lnlen], e.nameBytes) {
 			return "", 0, nil, containerErr("OOXML local header does not match central directory")
 		}
 		lextra := data[lpos+30+lnlen : hdrEnd]
-		if lcomp == 0xFFFFFFFF || luncomp == 0xFFFFFFFF || zipExtraHasZip64(lextra) {
-			return "", 0, nil, containerErr("ZIP64 OOXML local header is not supported")
+		if lcomp == 0xFFFFFFFF || luncomp == 0xFFFFFFFF || unsupportedZipExtra(lextra) {
+			return "", 0, nil, containerErr("Unsupported OOXML ZIP local metadata")
 		}
 		lpos = hdrEnd + int(e.comp)
 		if lpos > cdOff {
 			return "", 0, nil, containerErr("OOXML entry data overflows central directory")
 		}
-		if e.flags&8 != 0 || lflags&8 != 0 {
+		if string(e.nameBytes) == "[Content_Types].xml" {
+			var err error
+			main, err = officeManifest(data[hdrEnd:lpos], e)
+			if err != nil {
+				return "", 0, nil, err
+			}
+		}
+		if e.flags&8 != 0 {
+			if (lcrc|lcomp|luncomp) != 0 && (lcrc != e.crc || lcomp != e.comp || luncomp != e.uncomp) {
+				return "", 0, nil, containerErr("Conflicting OOXML descriptor metadata")
+			}
 			if lpos+16 <= cdOff && bytes.Equal(data[lpos:lpos+4], zipDD) &&
 				u32(data, lpos+4) == e.crc && u32(data, lpos+8) == e.comp && u32(data, lpos+12) == e.uncomp {
 				lpos += 16
@@ -1366,7 +1524,7 @@ func ooxmlParse(data []byte, expected string) (string, int, []byte, error) {
 			matched = append(matched, p[0])
 		}
 	}
-	if len(matched) != 1 {
+	if len(matched) != 1 || !names[main] {
 		return "", 0, nil, containerErr("ZIP archive does not uniquely identify DOCX, XLSX or PPTX")
 	}
 	kind := matched[0]

@@ -10,7 +10,7 @@ public final class SignOptions {
     private final Long time;
     private final String filename;
     private final byte[] existingSidecar;
-    private final boolean embed;
+    private final Boolean embed;
     private final boolean deterministic;
     private final Consumer<String> warn;
     private final String historyPointer;
@@ -54,9 +54,13 @@ public final class SignOptions {
         return existingSidecar == null ? null : existingSidecar.clone();
     }
 
-    /** Whether {@code signFile} and {@code signFolder} embed into supported formats (default true). */
+    /** Embedding is enabled by default except for JS, CSS and JSON, which require explicit {@code embed(true)}. */
     public boolean embed() {
-        return embed;
+        return !Boolean.FALSE.equals(embed);
+    }
+
+    boolean embedFor(String binding) {
+        return embed != null ? embed : !"js".equals(binding) && !"css".equals(binding) && !"json".equals(binding);
     }
 
     /**
@@ -94,7 +98,7 @@ public final class SignOptions {
         private Long time;
         private String filename;
         private byte[] existingSidecar;
-        private boolean embed = true;
+        private Boolean embed;
         private boolean deterministic;
         private Consumer<String> warn;
         private String historyPointer;

@@ -1,3 +1,5 @@
+export const PUBLIC_TSA_ROOTS_VERSION = '2026-12-19';
+
 // WebTrust-audited public CA roots from Mozilla NSS (via certifi) for common public RFC 3161
 // Time Stamping Authorities (Sectigo/USERTrust, DigiCert, GlobalSign, Certum, SSL.com, QuoVadis).
 // Loaded lazily only when verifying a signature that carries an inline RFC 3161 timestamp token.

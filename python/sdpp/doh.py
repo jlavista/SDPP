@@ -22,6 +22,7 @@ import httpx
 
 from .core import CANDIDATE, MAX_HTTPS_KEY, Answer, DiscoveryError, FormatError, owner
 from .keyhistory import MAX_ENTRIES
+from .live_dnssec import validate_live
 
 RESOLVERS = {
     "cloudflare": "https://cloudflare-dns.com/dns-query",
@@ -156,7 +157,7 @@ def response_bytes(response, media_type, limit, deadline):
     return bytes(body)
 
 
-def lookup(name: str, resolver: str = "cloudflare") -> Answer:
+def lookup(name: str, resolver: str = "cloudflare", *, local_dnssec: bool = False) -> Answer:
     """TXT RRset at `name` from a validating DoH resolver: `secure` (AD set), `insecure` (only for a proven unsigned
     delegation, including authenticated NSEC3 opt-out) or `indeterminate`."""
     if resolver not in RESOLVERS:
@@ -168,14 +169,18 @@ def lookup(name: str, resolver: str = "cloudflare") -> Answer:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise DiscoveryError("DNS lookup deadline exceeded")
-                q = dns.message.make_query(qname, qtype, id=0, want_dnssec=True)
+                q = dns.message.make_query(qname, qtype, id=0, want_dnssec=True,
+                                           options=[dns.edns.ECSOption("0.0.0.0", 0, 0)])
                 q.flags |= dns.flags.AD
                 encoded = base64.urlsafe_b64encode(q.to_wire()).rstrip(b"=").decode()
                 with client.stream("GET", RESOLVERS[resolver], params={"dns": encoded}, timeout=min(remaining, 5),
                                    headers={"Accept": "application/dns-message", "Accept-Encoding": "identity"}) as res:
                     return read_response(q, response_bytes(res, "application/dns-message", 65535, deadline))
             qname = dns.name.from_text(name)
-            answer = read_txt(qname, query(qname, "TXT"))
+            response = query(qname, "TXT")
+            if local_dnssec:
+                return validate_live(qname, response, query)
+            answer = read_txt(qname, response)
             if (answer.state != "secure" and any(CANDIDATE.match(v) for v in answer.txt)
                     and unsigned_delegation(qname, query)):
                 return Answer(answer.txt, "insecure")

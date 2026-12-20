@@ -2,7 +2,8 @@
 // verification procedure. Shared by the browser pages and the Node.js library (libraries/node).
 import { sha512 } from '@noble/hashes/sha2.js';
 import { ml_dsa65, ml_dsa87 } from '@noble/post-quantum/ml-dsa.js';
-import { isIdnHostname } from 'idn-hostname';
+import { isIdnHostname, punycode } from 'idn-hostname';
+import { boundaries } from './idna-data';
 import {
   archivalImprintInput, DEFAULT_ROOT_ANCHORS, MAX_ARCHIVE_VERIFICATIONS_PER_FILE, MAX_DNS_ARCHIVE_BYTES,
   validateDnssecArchiveChain, type ArchiveChainResult, type RootTrustAnchor, type VerificationBudget,
@@ -137,6 +138,16 @@ export function fingerprint(publicKey: Uint8Array): string {
 
 const label = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
+function inIdnaRepertoire(cp: number) {
+  let lo = 0, hi = boundaries.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (boundaries[mid] <= cp) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo % 2 === 1;
+}
+
 /** `<selector>._sdpp.<domain>` after validating the signing domain and selector. */
 export function owner(domain: string, selector: string) {
   const labels = domain.split('.');
@@ -145,8 +156,16 @@ export function owner(domain: string, selector: string) {
       /^(?:[0-9]+|0x[0-9a-f]*)$/.test(labels.at(-1)!)) {
     throw new FormatError('Invalid signing domain or selector');
   }
+  if (labels.some(s => s.slice(2, 4) === '--' && !s.startsWith('xn--'))) throw new FormatError('Reserved domain label');
   if (labels.some(s => s.startsWith('xn--'))) {
-    try { isIdnHostname(domain); }
+    try {
+      isIdnHostname(domain);
+      const decoded = punycode.toUnicode(domain);
+      if (punycode.toASCII(decoded) !== domain ||
+          [...decoded].some(c => c !== '.' && !inIdnaRepertoire(c.codePointAt(0)!))) {
+        throw new FormatError('Invalid IDNA domain');
+      }
+    }
     catch (error) {
       if (error instanceof SyntaxError || error instanceof RangeError) throw new FormatError('Invalid IDNA domain');
       throw error;
@@ -407,7 +426,14 @@ export type Status = 'Verified (DNSSEC)' | 'Verified (DNS + HTTPS)' | 'Invalid' 
 export type DnssecState = 'secure' | 'insecure' | 'indeterminate';
 export type AuthorizationPath = 'dnssec' | 'dns+https';
 
-export interface TimeProof {
+export interface TimestampTrust {
+  /** SHA-256 of the configured trust anchor's DER certificate, in lowercase hex. */
+  anchorSha256: string;
+  trustSource: 'built-in' | 'user-supplied';
+  trustVersion: string | null;
+}
+
+export interface TimeProof extends TimestampTrust {
   /** genTime in Unix seconds (fraction discarded). */
   time: number;
   /** genTime in milliseconds, for ordering renewals. */
@@ -435,6 +461,8 @@ export type TimestampValidator = (
 export interface TimeEvidence {
   status: 'absent' | 'not checked' | 'untrusted' | 'trusted';
   tokens: number;
+  /** Accepted tokens in wire order, numbered from one. */
+  proofs: (TimestampTrust & { token: number; renewal: boolean; time: number; authority: string })[];
   trustedTime: number | null;
   authority: string | null;
   renewedTime: number | null;
@@ -449,6 +477,8 @@ export interface TimeEvidence {
 }
 
 export interface ArchiveEvidence {
+  /** Joint timestamp chains selected by the archival TSA policy, not the DNS root. */
+  proofs: TimeEvidence['proofs'];
   status: 'absent' | 'not checked' | 'verified' | 'revoked' | 'unverified';
   reason: string;
   attestedTime: number | null;
@@ -466,6 +496,7 @@ export interface ArchiveEvidence {
 }
 
 export interface Result {
+  publisherConsentRequired?: boolean;
   status: Status;
   reason: string;
   domain: string | null;
@@ -491,8 +522,9 @@ export interface VerifyOptions {
   binding?: string;
   /** Required in online mode; unused when `offlineArchiveOnly` is true. */
   resolve?: Resolver;
-  /** Required in online mode; unused when `offlineArchiveOnly` is true. */
+  /** Supplying a callback explicitly permits publisher contact for an unsigned delegation. */
   confirm?: Confirm;
+  confirmDomain?: string;
   /** Omit to leave timestamps unchecked. */
   validateTimestamp?: TimestampValidator;
   /** Optional separate validator/trust-anchor policy for archival DNSSEC joint timestamps. Defaults to `validateTimestamp`. */
@@ -529,18 +561,19 @@ export function fileReport(binding: string, status: Status, reason: string): Rep
 }
 
 function emptyEvidence(tokens: number, status: TimeEvidence['status']): TimeEvidence {
-  return { status, tokens, trustedTime: null, authority: null, renewedTime: null, renewedAuthority: null, renewBefore: null, warnings: [] };
+  return { status, tokens, proofs: [], trustedTime: null, authority: null, renewedTime: null, renewedAuthority: null, renewBefore: null, warnings: [] };
 }
 
 function emptyArchiveEvidence(status: ArchiveEvidence['status'], reason: string, revocationChecked: boolean): ArchiveEvidence {
   return {
-    status, reason, attestedTime: null, accuracyMs: null, authority: null,
+    status, reason, attestedTime: null, accuracyMs: null, authority: null, proofs: [],
     renewedTime: null, renewedAuthority: null, chainDepth: null, cnameHops: null,
     algorithmsUsed: [], rootAnchorId: null, revocationChecked, warnings: [],
   };
 }
 
 interface PassingChain {
+  proofs: TimeEvidence['proofs'];
   kind: 'bare' | 'joint';
   direct: TimeProof;
   renewed: TimeProof | null;
@@ -698,7 +731,11 @@ async function checkTimeInternal(
       const direct = bestProofs[0];
       const latest = bestProofs[bestProofs.length - 1];
       const renewed = bestProofs.length > 1 ? latest : null;
-      chains.push({ kind: start.kind, direct, renewed, latest });
+      const proofs = bestProofs.map(({ time, authority, anchorSha256, trustSource, trustVersion }, offset) => ({
+        token: i + offset + 1, renewal: offset !== 0, time, authority, anchorSha256, trustSource, trustVersion,
+      }));
+      chains.push({ kind: start.kind, direct, renewed, latest, proofs });
+      evidence.proofs.push(...proofs);
 
       // Emit warnings for any unaccepted trailing renewals in this chain.
       for (let k = bestTop + 1; k <= end; k++) {
@@ -911,10 +948,11 @@ async function evaluateArchiveEvidence(
       tLow: item.tLow,
       tHigh: item.tHigh,
       authorities: [item.chain.direct.authority],
+      proofs: item.chain.proofs,
     }))
     : (() => {
       const items = [...byAuthority.values()];
-      const combos: { primary: TimedJoint; tLow: number; tHigh: number; authorities: string[] }[] = [];
+      const combos: { primary: TimedJoint; tLow: number; tHigh: number; authorities: string[]; proofs: TimeEvidence['proofs'] }[] = [];
       const pick = (start: number, chosen: TimedJoint[]) => {
         if (chosen.length === minTsas) {
           combos.push({
@@ -922,6 +960,7 @@ async function evaluateArchiveEvidence(
             tLow: Math.min(...chosen.map(g => g.tLow)),
             tHigh: Math.max(...chosen.map(g => g.tHigh)),
             authorities: chosen.map(g => g.chain.direct.authority),
+            proofs: chosen.flatMap(g => g.chain.proofs).sort((a, b) => a.token - b.token),
           });
           return;
         }
@@ -962,6 +1001,7 @@ async function evaluateArchiveEvidence(
 
     const baseFields = {
       attestedTime: cand.primary.chain.direct.time,
+      proofs: cand.proofs,
       accuracyMs: cand.primary.accuracyMs,
       authority: cand.authorities.join(', '),
       renewedTime: cand.primary.chain.renewed?.time ?? null,
@@ -1041,6 +1081,7 @@ export async function verify(content: Uint8Array, payload: Uint8Array | undefine
       continue;
     }
     const { domain, selector, name, algorithm } = record;
+    let publisherConsentRequired = false;
     const result = (
       status: Status,
       reason: string,
@@ -1050,6 +1091,7 @@ export async function verify(content: Uint8Array, payload: Uint8Array | undefine
       keyNotAfter?: number | null,
     ): Result => ({
       status, reason, domain, selector, algorithm, time: record.time, timeEvidence,
+      ...(publisherConsentRequired ? { publisherConsentRequired } : {}),
       ...(archiveEvidence !== undefined ? { archiveEvidence } : {}),
       ...(path ? { path } : {}),
       ...(keyNotAfter !== undefined ? { keyNotAfter } : {}),
@@ -1097,8 +1139,8 @@ export async function verify(content: Uint8Array, payload: Uint8Array | undefine
     let liveRevocationChecked = false;
     let liveKeyNotAfter: number | null = null;
     try {
-      if (!options.resolve || !options.confirm) {
-        throw new DiscoveryError('Live DNS resolver and HTTPS confirmation are required in online mode');
+      if (!options.resolve) {
+        throw new DiscoveryError('Live DNS resolver is required in online mode');
       }
       let pending = answers.get(name);
       if (!pending) {
@@ -1141,6 +1183,10 @@ export async function verify(content: Uint8Array, payload: Uint8Array | undefine
         liveReason = 'Enclosed key matches the DNSSEC-authenticated key record';
       } else {
         path = 'dns+https';
+        if (!options.confirm || (options.confirmDomain !== undefined && options.confirmDomain !== domain)) {
+          publisherConsentRequired = true;
+          throw new DiscoveryError(key.revoked ? 'Revocation not confirmed. Publisher HTTPS is off.' : 'Signature valid; domain not confirmed. Publisher HTTPS is off.');
+        }
         let published = confirmations.get(name);
         if (!published) {
           const confirmFn = options.confirm;

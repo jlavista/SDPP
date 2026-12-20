@@ -236,7 +236,7 @@ class EdgeCaseTest {
         Files.createDirectories(dir.resolve("sub"));
         Files.write(dir.resolve("sub").resolve("c.json"), Fixtures.unsigned("json"));
 
-        List<Path> written = Sdpp.signFolder(dir, DOMAIN, SELECTOR, KEY, AT_T);
+        List<Path> written = Sdpp.signFolder(dir, DOMAIN, SELECTOR, KEY, SignOptions.builder().time(T).embed(true).build());
         if (Files.getFileStore(dir).supportsFileAttributeView("posix")) {
             assertEquals(Files.getPosixFilePermissions(dir.resolve("a.txt")),
                     Files.getPosixFilePermissions(dir.resolve("a.txt.sdpp")));

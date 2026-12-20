@@ -290,6 +290,9 @@ func SignFolder(folder, domain, selector string, key *PrivateKey, opts *SignFold
 		if hasMine(embedded, domain, selector, pub) {
 			continue
 		}
+		if found != nil && !opts.EmbedText && preferSidecar(found.Format) {
+			found = nil
+		}
 		if embed && found != nil && hasOther(detached, domain, selector, pub) {
 			found = nil
 			fallback = name + ".sdpp holds other signers' signatures, which embedding would invalidate by changing the file"

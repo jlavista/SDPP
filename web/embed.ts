@@ -6,6 +6,8 @@
 // The protected bytes C are the file without that block, and a signed file is
 // accepted only if re-inserting its payload into C at the canonical position
 // reproduces it byte for byte.
+import { Inflate } from 'pako';
+import { SaxesParser } from 'saxes';
 import { base64, FormatError, from64, MAX_SDPP, octets } from './core';
 import { checkProfile, ProfileError } from './pdf';
 import {
@@ -149,6 +151,7 @@ function jpegSplit(data: Uint8Array): [Uint8Array, Uint8Array?] {
   const segments = jpegSegments(data);
   const indexes = segments.flatMap((s, i) => (isJpegBlock(data, s) ? [i] : []));
   if (!indexes.length) return [data];
+  if (indexes.length > 16) throw new EmbedError('Too many JPEG SDPP segments');
   const found = indexes.map(i => segments[i]);
   if (found.some(s => s.end - s.start - 4 < JPEG_ID.length + 3)) throw new EmbedError('JPEG SDPP segment is shorter than 8 octets');
   const seqs = found.map(s => data[s.start + 4 + JPEG_ID.length]);
@@ -172,7 +175,7 @@ function jpegInsert(content: Uint8Array, payload: Uint8Array) {
   const segments = jpegSegments(content);
   if (segments.some(s => isJpegBlock(content, s))) throw new UnsupportedContainer('JPEG already contains an SDPP segment');
   const count = Math.ceil(payload.length / JPEG_CHUNK);
-  if (!count || count > 255) throw new UnsupportedContainer('JPEG SDPP payload size out of range');
+  if (!count || count > 16 || payload.length + 11 * count > MAX_SDPP) throw new UnsupportedContainer('JPEG SDPP payload size out of range');
   const at = segments.find(s => !isAppn(s.marker))!.start;
   const parts: Uint8Array[] = [];
   for (let k = 0; k < count; k++) {
@@ -653,9 +656,21 @@ function unsynchsafe(d: Uint8Array, at: number) {
   if ((d[at] | d[at + 1] | d[at + 2] | d[at + 3]) & 0x80) throw new EmbedError('Malformed ID3 size');
   return d[at] << 21 | d[at + 1] << 14 | d[at + 2] << 7 | d[at + 3];
 }
-const layer3 = (d: Uint8Array, pos: number) =>
-  d.length - pos >= 4 && d[pos] === 0xFF && (d[pos + 1] & 0xE6) === 0xE2 && (d[pos + 1] & 0x18) !== 8
-  && (d[pos + 2] >> 4) > 0 && (d[pos + 2] >> 4) < 15 && (d[pos + 2] & 12) !== 12;
+function layer3(d: Uint8Array, pos: number) {
+  // Two complete frames at calculated offsets. VBR and padding may vary.
+  const start = pos;
+  for (let i = 0; i < 2; i++) {
+    if (d.length - pos < 4 || d[pos] !== 0xFF || (d[pos + 1] & 0xE6) !== 0xE2) return false;
+    const version = d[pos + 1] >> 3 & 3, rate = d[pos + 2] >> 2 & 3, index = d[pos + 2] >> 4;
+    if (version === 1 || rate === 3 || !index || index === 15 || (d[pos + 3] & 3) === 2
+        || ((d[start + 1] ^ d[pos + 1]) & 24) || ((d[start + 2] ^ d[pos + 2]) & 12)) return false;
+    const kbps = (version === 3 ? [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320]
+      : [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160])[index];
+    const hz = [44100, 48000, 32000][rate] >> (version === 3 ? 0 : version === 2 ? 1 : 2);
+    pos += Math.floor((version === 3 ? 144000 : 72000) * kbps / hz) + (d[pos + 2] >> 1 & 1);
+  }
+  return pos <= d.length;
+}
 const mp3Detect = (d: Uint8Array) =>
   (d.length >= 6 && startsWith(d, ascii('ID3')) && (d[3] === 2 || d[3] === 3 || d[3] === 4) && d[4] === 0)
   || layer3(d, 0);
@@ -665,7 +680,9 @@ function mp3Tags(data: Uint8Array) {
   const tags: { start: number; end: number; payload?: Uint8Array }[] = [];
   let pos = 0;
   while (startsWith(data, ascii('ID3'), pos)) {
-    if (tags.length >= MP3_MAX_LEADING_TAGS || pos + 10 > data.length) throw new UnsupportedContainer('Malformed leading ID3v2 tags');
+    const version = data[pos + 3];
+    if (tags.length >= MP3_MAX_LEADING_TAGS || pos + 10 > data.length || version < 2 || version > 4
+        || data[pos + 4] || (data[pos + 5] & (255 >> version))) throw new UnsupportedContainer('Malformed leading ID3v2 tags');
     let size: number;
     try { size = unsynchsafe(data, pos + 6); } catch { throw new UnsupportedContainer('Malformed ID3v2 size'); }
     const end = pos + 10 + size + (data[pos + 5] & 0x10 ? 10 : 0);
@@ -690,6 +707,7 @@ function mp3Split(data: Uint8Array): [Uint8Array, Uint8Array?] {
 }
 function mp3Insert(content: Uint8Array, payload: Uint8Array) {
   const tags = mp3Tags(content);
+  if (tags.length >= MP3_MAX_LEADING_TAGS) throw new UnsupportedContainer('Too many leading ID3v2 tags to add a signature');
   if (tags.some(t => t.payload)) throw new UnsupportedContainer('MP3 already contains an SDPP tag');
   const body = concat(MP3_OWNER, payload);
   const frame = concat(ascii('PRIV'), synchsafe(body.length), new Uint8Array(2), body);
@@ -711,15 +729,80 @@ const OOXML_PARTS: readonly [string, string][] = [
   ['pptx', 'ppt/presentation.xml'],
 ];
 
-function zipExtraHasZip64(extra: Uint8Array): boolean {
+const MAIN_TYPES = new Map([
+  ['word/document.xml', 'wordprocessingml.document'],
+  ['xl/workbook.xml', 'spreadsheetml.sheet'],
+  ['ppt/presentation.xml', 'presentationml.presentation'],
+]);
+
+function officePath(name: string) {
+  return name === '[Content_Types].xml' || (/^[A-Za-z0-9._~/-]+$/.test(name)
+    && name.split('/').every(part => part && !part.endsWith('.')));
+}
+
+function inflateManifest(raw: Uint8Array, size: number): Uint8Array {
+  // A full buffer means overrun. Feed the final byte separately to detect trailing compressed data.
+  const stream = new Inflate({ raw: true, chunkSize: size + 1 });
+  let complete = false;
+  let result: Uint8Array | undefined;
+  stream.onData = chunk => {
+    if (!(chunk instanceof Uint8Array) || chunk.length > size || result) throw new UnsupportedContainer('Oversized OOXML content types');
+    result = chunk;
+  };
+  stream.onEnd = status => { complete = status === 0; };
+  if (!stream.push(raw.subarray(0, -1)) || complete || !stream.push(raw.subarray(-1), true) || !complete || !result) {
+    throw new UnsupportedContainer('Malformed OOXML content types stream');
+  }
+  return result;
+}
+
+function officeManifest(raw: Uint8Array, method: number, size: number, crc: number): string {
+  const invalid = () => { throw new UnsupportedContainer('Malformed or unsupported OOXML content types'); };
+  if (size > MAX_SDPP || raw.length > MAX_SDPP) invalid();
+  let main = '', depth = 0;
+  const seen = new Set<string>();
+  try {
+    const xml = method === 8 ? inflateManifest(raw, size) : raw;
+    if (xml.length !== size || crc32(xml) !== crc || xml.includes(0)) invalid();
+    const parser = new SaxesParser({ xmlns: true });
+    parser.on('doctype', invalid);
+    parser.on('text', s => { if (s.trim()) invalid(); });
+    parser.on('cdata', s => { if (s.trim()) invalid(); });
+    parser.on('opentag', tag => {
+      if (tag.uri !== 'http://schemas.openxmlformats.org/package/2006/content-types') invalid();
+      if (++depth === 1) {
+        if (tag.local !== 'Types') invalid();
+        return;
+      }
+      const override = tag.local === 'Override';
+      const part = tag.attributes[override ? 'PartName' : 'Extension']?.value ?? '';
+      const mime = tag.attributes.ContentType?.value.toLowerCase() ?? '';
+      if (depth !== 2 || (!override && tag.local !== 'Default') || !part || seen.has(part.toLowerCase())
+          || Object.values(tag.attributes).filter(a => a.uri !== 'http://www.w3.org/2000/xmlns/').length !== 2
+          || (override ? !part.startsWith('/') || !officePath(part.slice(1)) : part.includes('/'))
+          || !mime || /macro|vba|digital-signature/.test(mime)) invalid();
+      seen.add(part.toLowerCase());
+      const name = part.slice(1), expected = MAIN_TYPES.get(name);
+      if (MAIN_TYPES.has(name.toLowerCase()) || mime.endsWith('.main+xml')) {
+        if (main || !override || !expected || mime !== `application/vnd.openxmlformats-officedocument.${expected}.main+xml`) invalid();
+        main = name;
+      }
+    });
+    parser.on('closetag', () => { depth--; });
+    parser.write(utf8Strict.decode(xml)).close();
+  } catch { invalid(); }
+  return main;
+}
+
+function unsupportedZipExtra(extra: Uint8Array): boolean {
   let pos = 0;
   while (pos + 4 <= extra.length) {
     const hid = u16le(extra, pos);
     const size = u16le(extra, pos + 2);
-    if (hid === 0x0001) return true;
+    if (hid === 1 || hid === 0x7075) return true; // ZIP64 or Unicode path alias
     pos += 4 + size;
   }
-  return false;
+  return pos !== extra.length;
 }
 
 function ooxmlParse(data: Uint8Array, expected?: string): { kind: string; eocdPos: number; comment: Uint8Array } {
@@ -739,6 +822,7 @@ function ooxmlParse(data: Uint8Array, expected?: string): { kind: string; eocdPo
     }
   }
   if (eocdPos < 0) throw new UnsupportedContainer('Malformed or trailing data around ZIP end-of-central-directory');
+  if (contains(data.subarray(eocdPos + 22), ZIP_EOCD)) throw new UnsupportedContainer('Ambiguous ZIP end-of-central-directory');
 
   const disk = u16le(data, eocdPos + 4);
   const cdDisk = u16le(data, eocdPos + 6);
@@ -763,6 +847,7 @@ function ooxmlParse(data: Uint8Array, expected?: string): { kind: string; eocdPo
   }
   const entries: ZipEntry[] = [];
   const names = new Set<string>();
+  const folded = new Set<string>();
   let cpos = cdOff;
   for (let i = 0; i < nTot; i++) {
     if (cpos + 46 > eocdPos || !startsWith(data, ZIP_CDH, cpos)) {
@@ -779,12 +864,12 @@ function ooxmlParse(data: Uint8Array, expected?: string): { kind: string; eocdPo
     const lfhOff = u32le(data, cpos + 42);
     const end = cpos + 46 + nlen + elen + clen;
     if (end > eocdPos) throw new UnsupportedContainer('Truncated OOXML central directory entry');
-    if ((flags & 0x0001) || (flags & 0x0040) || method === 99) {
-      throw new UnsupportedContainer('Encrypted OOXML files are not supported');
+    if ((flags & ~0x080E) || (method !== 0 && method !== 8) || (!method && comp !== uncomp) || u16le(data, cpos + 34)) {
+      throw new UnsupportedContainer('Unsupported OOXML ZIP flags, method or disk');
     }
     const extra = data.subarray(cpos + 46 + nlen, cpos + 46 + nlen + elen);
-    if (comp === 0xFFFFFFFF || uncomp === 0xFFFFFFFF || lfhOff === 0xFFFFFFFF || zipExtraHasZip64(extra)) {
-      throw new UnsupportedContainer('ZIP64 OOXML entries are not supported');
+    if (comp === 0xFFFFFFFF || uncomp === 0xFFFFFFFF || lfhOff === 0xFFFFFFFF || unsupportedZipExtra(extra)) {
+      throw new UnsupportedContainer('Unsupported OOXML ZIP entry metadata');
     }
     const nameBytes = data.subarray(cpos + 46, cpos + 46 + nlen);
     if (!nameBytes.length || nameBytes.includes(0)) throw new UnsupportedContainer('Invalid OOXML entry name');
@@ -792,11 +877,12 @@ function ooxmlParse(data: Uint8Array, expected?: string): { kind: string; eocdPo
     try { name = utf8Strict.decode(nameBytes); } catch {
       throw new UnsupportedContainer('Non-UTF-8 OOXML entry name');
     }
-    if (names.has(name) || name.startsWith('/') || name.startsWith('\\')
-        || name.replace(/\\/g, '/').split('/').includes('..')) {
+    const low = name.toLowerCase();
+    if (nameBytes.length !== name.length || !officePath(name) || folded.has(low) || (MAIN_TYPES.has(low) && low !== name)
+        || /(?:^|\/)(?:vbaproject\.bin|vbadata\.xml)$/.test(low) || low.includes('/macrosheets/')) {
       throw new UnsupportedContainer('Unsafe or duplicate OOXML entry name');
     }
-    const low = name.toLowerCase();
+    folded.add(low);
     if (low === '_xmlsignatures' || low.startsWith('_xmlsignatures/')) {
       throw new UnsupportedContainer('OOXML files with existing digital signatures are not supported');
     }
@@ -807,7 +893,7 @@ function ooxmlParse(data: Uint8Array, expected?: string): { kind: string; eocdPo
   if (cpos !== eocdPos) throw new UnsupportedContainer('Unexpected gap between OOXML central directory and EOCD');
 
   entries.sort((a, b) => a.lfhOff - b.lfhOff);
-  let lpos = 0;
+  let lpos = 0, main = '';
   for (const e of entries) {
     if (e.lfhOff !== lpos) throw new UnsupportedContainer('Unreferenced gap or overlap between OOXML entries');
     if (lpos + 30 > cdOff || !startsWith(data, ZIP_LFH, lpos)) {
@@ -822,16 +908,20 @@ function ooxmlParse(data: Uint8Array, expected?: string): { kind: string; eocdPo
     const lelen = u16le(data, lpos + 28);
     const hdrEnd = lpos + 30 + lnlen + lelen;
     if (hdrEnd > cdOff) throw new UnsupportedContainer('Truncated OOXML local file header');
-    if (lmethod !== e.method || !equal(data.subarray(lpos + 30, lpos + 30 + lnlen), e.nameBytes)) {
+    if (lflags !== e.flags || lmethod !== e.method || !equal(data.subarray(lpos + 30, lpos + 30 + lnlen), e.nameBytes)) {
       throw new UnsupportedContainer('OOXML local header does not match central directory');
     }
     const lextra = data.subarray(lpos + 30 + lnlen, hdrEnd);
-    if (lcomp === 0xFFFFFFFF || luncomp === 0xFFFFFFFF || zipExtraHasZip64(lextra)) {
-      throw new UnsupportedContainer('ZIP64 OOXML local header is not supported');
+    if (lcomp === 0xFFFFFFFF || luncomp === 0xFFFFFFFF || unsupportedZipExtra(lextra)) {
+      throw new UnsupportedContainer('Unsupported OOXML ZIP local metadata');
     }
     lpos = hdrEnd + e.comp;
     if (lpos > cdOff) throw new UnsupportedContainer('OOXML entry data overflows central directory');
-    if ((e.flags & 0x0008) || (lflags & 0x0008)) {
+    if (e.name === '[Content_Types].xml') main = officeManifest(data.subarray(hdrEnd, lpos), e.method, e.uncomp, e.crc);
+    if (e.flags & 8) {
+      if ((lcrc || lcomp || luncomp) && (lcrc !== e.crc || lcomp !== e.comp || luncomp !== e.uncomp)) {
+        throw new UnsupportedContainer('Conflicting OOXML descriptor metadata');
+      }
       if (lpos + 16 <= cdOff && startsWith(data, ZIP_DD, lpos)
           && u32le(data, lpos + 4) === e.crc && u32le(data, lpos + 8) === e.comp && u32le(data, lpos + 12) === e.uncomp) {
         lpos += 16;
@@ -849,7 +939,7 @@ function ooxmlParse(data: Uint8Array, expected?: string): { kind: string; eocdPo
 
   if (!names.has('[Content_Types].xml')) throw new UnsupportedContainer('ZIP archive is not an OOXML document');
   const matched = OOXML_PARTS.filter(([, part]) => names.has(part)).map(([k]) => k);
-  if (matched.length !== 1) throw new UnsupportedContainer('ZIP archive does not uniquely identify DOCX, XLSX or PPTX');
+  if (matched.length !== 1 || !names.has(main)) throw new UnsupportedContainer('ZIP archive does not uniquely identify DOCX, XLSX or PPTX');
   const kind = matched[0];
   if (expected && kind !== expected) throw new UnsupportedContainer(`Expected ${expected.toUpperCase()} archive, found ${kind.toUpperCase()}`);
   return { kind, eocdPos, comment: data.subarray(eocdPos + 22) };
@@ -935,6 +1025,13 @@ function htmlInsert(content: Uint8Array, payload: Uint8Array): Uint8Array {
   const body = bom ? content.subarray(HTML_BOM.length) : content;
   if (contains(body, HTML_HINT) || startsWith(body, HTML_BOM) || !htmlSniff(content)) {
     throw new UnsupportedContainer('Expected a complete UTF-8 HTML document');
+  }
+  if (!bom) {
+    const prefix = String.fromCharCode(...body.subarray(0, 1024));
+    const encodings = [...prefix.matchAll(/charset[\t\n\f\r ]*=[\t\n\f\r ]*["']?([^\t\n\f\r "';/>]*)/gi)];
+    if ((!encodings.length && body.some(byte => byte > 127)) || encodings.some(m => !/^utf-?8$/i.test(m[1]))) {
+      throw new UnsupportedContainer('Uncertain or conflicting HTML encoding; use a sidecar');
+    }
   }
   return concat(HTML_BEGIN, ascii(bom ? '1:' : '0:'), ascii(base64(payload)), HTML_END, body);
 }
@@ -1183,13 +1280,14 @@ function extOf(filename: string): string {
 }
 
 export function detect(data: Uint8Array, filename?: string): Binding | undefined {
-  // 1. Binary container formats always detect from bytes alone.
+  // 1. Only untagged MP3 additionally requires an advisory filename.
   if (data.length >= 22 && startsWith(data, ZIP_LFH)) {
     const kind = ooxmlDetectKind(data);
     return kind ? BINARY_BINDINGS.find(b => b.name === kind) : undefined;
   }
   for (const b of BINARY_BINDINGS) {
     if (b.name === 'docx' || b.name === 'xlsx' || b.name === 'pptx') continue;
+    if (b.name === 'mp3' && !startsWith(data, ascii('ID3')) && extOf(filename ?? '') !== '.mp3') continue;
     if (b.detect(data)) return b;
   }
   // 2a. Cleanly terminated signed text formats detect from bytes alone (no filename needed).
@@ -1220,6 +1318,10 @@ export function bindingLabel(name: string) {
   return BINDINGS.find(b => b.name === name)?.label ?? name;
 }
 
+export function preferSidecar(binding?: string) {
+  return binding === 'js' || binding === 'css' || binding === 'json';
+}
+
 /** Returns C and the embedded payload, or undefined if the file type is not supported. */
 export async function extract(data: Uint8Array, filename?: string): Promise<Extracted | undefined> {
   const binding = detect(data, filename);
@@ -1245,6 +1347,7 @@ export async function extract(data: Uint8Array, filename?: string): Promise<Extr
     if (binding.name === 'pdf') await pdfStructure(content);
   } catch (error) {
     if (!(error instanceof UnsupportedContainer)) throw error;
+    if (binding === HTML_BINDING) throw new EmbedError(`Malformed signed HTML document: ${error.message}`);
     throw new UnsupportedProfile(`Signed ${binding.label} content is outside the supported profile: ${error.message}`);
   }
   if (!equal(canonical, data)) throw new EmbedError('SDPP block is not in its canonical position');

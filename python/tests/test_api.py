@@ -1,4 +1,4 @@
-"""The package surface (API.md 0.2.2): exports and version, the signing conveniences, sign_folder and verify options."""
+"""The package surface (API.md 0.3.0): exports and version, the signing conveniences, sign_folder and verify options."""
 
 import base64
 import os
@@ -18,10 +18,10 @@ VERIFIED = "Verified (DNSSEC)"
 
 
 def test_version_and_exports():
-    assert sdpp.__version__ == sdpp.VERSION == "0.2.2"
+    assert sdpp.__version__ == sdpp.VERSION == "0.3.0"
     # Other libraries' interop tests read this exact line.
-    assert '__version__ = "0.2.2"' in (PACKAGE / "__init__.py").read_text().splitlines()
-    assert re.search(r'^version = "0\.2\.2"$', (PACKAGE.parent / "pyproject.toml").read_text(), re.M)
+    assert '__version__ = "0.3.0"' in (PACKAGE / "__init__.py").read_text().splitlines()
+    assert re.search(r'^version = "0\.3\.0"$', (PACKAGE.parent / "pyproject.toml").read_text(), re.M)
     assert [name for name in sdpp.__all__ if not hasattr(sdpp, name)] == []
     assert sdpp.ALGORITHMS == ("mldsa87", "mldsa65") and sdpp.DEFAULT_ALGORITHM == "mldsa87"
     assert sdpp.SUPPORTED_FORMATS == ("png", "jpeg", "webp", "gif", "pdf", "mov", "mp4", "webm", "mp3", "docx",
@@ -113,17 +113,20 @@ def test_sign_folder(tmp_path):
         written = sdpp.sign_folder(tmp_path, DOMAIN, selector, key, time=TIME, warn=warnings.append, **options)
         return [p.relative_to(tmp_path).as_posix() for p in written]
 
-    signed = ["app.js", "array.json.sdpp", "broken.pdf.sdpp", "data.json", "memo.docx", "page.html", "photo.png",
-              "release.pdf", "reports/q4.txt.sdpp", "styles.css"]
+    signed = ["app.js.sdpp", "array.json.sdpp", "broken.pdf.sdpp", "data.json.sdpp", "memo.docx", "page.html", "photo.png",
+              "release.pdf", "reports/q4.txt.sdpp", "styles.css.sdpp"]
     targets = [name.removesuffix(".sdpp") for name in signed]
     assert sign() == signed
     sidecar = tmp_path / "reports/q4.txt.sdpp"
     assert sidecar.stat().st_mode == (tmp_path / "reports/q4.txt").stat().st_mode
     sidecar.chmod(0o600)
     restricted = sidecar.stat().st_mode
-    assert len(warnings) == 2
-    for warning, name in zip(warnings, ("array.json", "broken.pdf")):
-        assert warning.startswith(f"{tmp_path / name}: ") and warning.endswith(f"; signing in {name}.sdpp instead")
+    assert len(warnings) == 1
+    assert warnings[0].startswith(f"{tmp_path / 'broken.pdf'}: ") and warnings[0].endswith("; signing in broken.pdf.sdpp instead")
+    for name in ("app.js", "data.json", "styles.css"):
+        assert (tmp_path / name).read_bytes() == tree[name]
+        explicit = sdpp.sign_file(tree[name], DOMAIN, "key1", KEY87, filename=name, embed=True)
+        assert sdpp.strip_embedded(explicit.file, name) == tree[name]
     for name in targets:
         assert records(tmp_path, name) == [(VERIFIED, "key1")], name
     for name in (".hidden", ".git/config", "orphan.txt.sdpp"):

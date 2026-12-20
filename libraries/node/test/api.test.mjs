@@ -33,7 +33,7 @@ const ownKeys = lines => answers(Object.fromEntries(lines.map(line => {
 
 describe('constants', () => {
   test('versions, algorithms, formats, resolvers, TSAs, statuses', () => {
-    assert.equal(sdpp.VERSION, '0.2.2');
+    assert.equal(sdpp.VERSION, '0.3.0');
     assert.deepEqual([...sdpp.ALGORITHMS], ['mldsa87', 'mldsa65']);
     assert.equal(sdpp.DEFAULT_ALGORITHM, 'mldsa87');
     assert.deepEqual([...sdpp.SUPPORTED_FORMATS],
@@ -239,7 +239,7 @@ describe('signing and verification', () => {
       if (reason) assert.ok(r.reason.includes(reason), `${label}: ${r.reason}`);
       assert.deepEqual([r.domain, r.selector, r.algorithm, r.time], [D, S, 'mldsa87', T]);
       assert.deepEqual(r.timeEvidence, {
-        status: 'absent', tokens: 0, trustedTime: null, authority: null, renewedTime: null, renewedAuthority: null, renewBefore: null, warnings: [],
+        status: 'absent', tokens: 0, proofs: [], trustedTime: null, authority: null, renewedTime: null, renewedAuthority: null, renewBefore: null, warnings: [],
       });
     }
   });
@@ -680,15 +680,37 @@ describe('conformance 3: DNS and HTTPS assurance', { skip: PENDING.dns }, () => 
 });
 
 describe('conformance 4: timestamp example', { skip: PENDING.timestamp }, () => {
+  const proof = p => ({
+    time: p.time, authority: p.authority, token: p.token, renewal: p.renewal,
+    anchorSha256: p.anchor_sha256, trustSource: p.trust_source, trustVersion: p.trust_version,
+  });
   const evidence = e => ({
+    proofs: e.proofs.map(proof),
     status: e.status, tokens: e.tokens, trustedTime: e.trusted_time, authority: e.authority, renewedTime: e.renewed_time,
     accuracyMs: e.accuracy_ms, renewedAuthority: e.renewed_authority, renewBefore: e.renew_before, warnings: e.warnings,
+  });
+
+  test('built-in and user-supplied trust of the same public token', async () => {
+    const f = JSON.parse(readFileSync(new URL('../../../fixtures/sdpp-timestamp-trust-00.json', import.meta.url), 'utf8'));
+    const run = async tsaRoots => (await sdpp.verify(hex(f.content_hex), {
+      sidecar: text(f.record + '\n'), lookupTxt: ownKeys([f.record]), tsaRoots,
+    })).records[0];
+    const empty = await run(null);
+    assert.equal(empty.status, 'Verified (DNSSEC)');
+    assert.deepEqual(empty.timeEvidence.proofs, f.expected_without_anchors.proofs);
+    assert.equal(empty.timeEvidence.trustedTime, null);
+    assert.deepEqual((await run('public')).timeEvidence.proofs, [proof(f.expected_public)]);
+    assert.deepEqual((await run(sdpp.PUBLIC_TSA_ROOTS_PEM)).timeEvidence.proofs, [proof(f.expected_custom)]);
   });
 
   test('verifyTimestamp: direct token, renewal, backdated renewal', async () => {
     const signature = sdpp.parseRecord(REF.record).signature;
     const direct = b64(STAMP.direct_token_base64);
-    assert.equal((await sdpp.verifyTimestamp(direct, signature, STAMP.tsa_root_pem)).time, STAMP.direct_time);
+    const validated = await sdpp.verifyTimestamp(direct, signature, STAMP.tsa_root_pem);
+    assert.equal(validated.time, STAMP.direct_time);
+    assert.equal(validated.anchorSha256, STAMP.expected_time_evidence.proofs[0].anchor_sha256);
+    assert.equal(validated.trustSource, 'user-supplied');
+    assert.equal(validated.trustVersion, null);
     assert.equal((await sdpp.verifyTimestamp(direct, signature, sdpp.loadTsaRoots(text(STAMP.tsa_root_pem)))).time, STAMP.direct_time);
     await assert.rejects(sdpp.verifyTimestamp(direct, signature, 'public'), sdpp.EvidenceError);
     assert.equal((await sdpp.verifyTimestamp(b64(STAMP.renewal_token_base64), direct, STAMP.tsa_root_pem)).time, STAMP.renewal_time);
@@ -730,6 +752,17 @@ describe('conformance 4: timestamp example', { skip: PENDING.timestamp }, () => 
 });
 
 describe('conformance 5: embedded vectors', { skip: PENDING.embedded }, () => {
+  test('default signing and embedded detection profiles', async () => {
+    assert.ok(EMBEDDED.profiles.length);
+    for (const c of EMBEDDED.profiles) {
+      const data = b64(c.input_base64);
+      assert.equal(sdpp.detectFormat(data, c.filename) ?? '', c.detect, c.id);
+      const result = await sdpp.signFile(data, D, S, KEY87, { filename: c.filename });
+      assert.equal(result.mode, c.mode, c.id);
+      same(result.sidecar ? result.file : await sdpp.stripEmbedded(result.file, c.filename), data, c.id);
+    }
+  });
+
   test('every case', async () => {
     const keys = new Map(V.vectors.map(v => [v.public_key_base64, { algorithm: v.algorithm, seed: hex(v.seed_hex) }]));
     for (const c of EMBEDDED.cases) {

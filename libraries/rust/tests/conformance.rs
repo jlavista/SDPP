@@ -456,8 +456,31 @@ fn assert_evidence(got: &TimeEvidence, want: &Value, label: &str) {
     assert_eq!(got.renewed_time, want["renewed_time"].as_i64(), "{label}: renewed_time");
     assert_eq!(got.renewed_authority.as_deref(), text("renewed_authority"), "{label}: renewed_authority");
     assert_eq!(got.renew_before, want["renew_before"].as_i64(), "{label}: renew_before");
+    let proofs = got.proofs.iter().map(|p| json!({
+        "token": p.token, "renewal": p.renewal, "time": p.time, "authority": p.authority,
+        "anchor_sha256": p.anchor_sha256, "trust_source": p.trust_source, "trust_version": p.trust_version
+    })).collect::<Vec<_>>();
+    assert_eq!(proofs, want["proofs"].as_array().unwrap().as_slice(), "{label}: proofs");
     let count = want["warnings"].as_array().map_or(0, Vec::len);
     assert_eq!(got.warnings.len(), count, "{label}: warnings {:?}", got.warnings);
+}
+
+#[test]
+fn timestamp_trust() {
+    let f = fixture("sdpp-timestamp-trust-00.json").unwrap();
+    let r = parse_record(s(&f, "record")).unwrap();
+    let token = b64d(&r.timestamp_tokens[0]);
+    for (roots, expected) in [
+        (TsaTrust::Public, &f["expected_public"]),
+        (TsaTrust::Pem(PUBLIC_TSA_ROOTS_PEM.as_bytes().to_vec()), &f["expected_custom"]),
+    ] {
+        let p = verify_timestamp(&token, &r.signature, &roots).unwrap();
+        assert_eq!(p.authority, s(expected, "authority"));
+        assert_eq!(p.anchor_sha256, s(expected, "anchor_sha256"));
+        assert_eq!(p.trust_source, s(expected, "trust_source"));
+        assert_eq!(p.trust_version, expected["trust_version"].as_str());
+    }
+    assert!(verify_timestamp(&token, &r.signature, &TsaTrust::Pem(vec![])).is_err());
 }
 
 #[test]
@@ -525,6 +548,20 @@ fn secure_options(filename: Option<&str>, dns_txt: &str) -> VerifyOptions {
 #[test]
 fn embedded_vectors() {
     let (Some(tv), Some(ev)) = (fixture(TEST_VECTORS), fixture(EMBEDDED)) else { return };
+    let key = vector_key(vector(&tv, REFERENCE));
+    let profiles = ev["profiles"].as_array().unwrap();
+    assert!(!profiles.is_empty());
+    for c in profiles {
+        let id = s(c, "id");
+        let data = b64d(s(c, "input_base64"));
+        let filename = Some(s(c, "filename"));
+        assert_eq!(detect_format(&data, filename).unwrap_or_default(), s(c, "detect"), "{id}");
+        let opts = SignOptions { filename: filename.map(String::from), ..Default::default() };
+        let result = sign_file(&data, "example.org", "key1", &key, &opts).unwrap();
+        assert_eq!(result.mode.as_str(), s(c, "mode"), "{id}");
+        let bytes = if result.sidecar.is_some() { result.file } else { strip_embedded(&result.file, filename).unwrap() };
+        assert_eq!(bytes, data, "{id}");
+    }
     let dns_txt = s(vector(&tv, REFERENCE), "dns_txt");
     let keys = known_keys(&tv);
     let cases = ev["cases"].as_array().unwrap();

@@ -83,6 +83,53 @@ function makeOptOutProof(kind: 'rsa-big-exp' | 'ed25519'): [Buffer, Buffer] {
   return [Buffer.from(encode(denial)), Buffer.from(encode(keys))];
 }
 
+test('expected domains come from the reader, not the URL, and a lookalike never satisfies the expectation', async ({ page }) => {
+  const calls: string[] = [];
+  await secureDns(page, calls);
+  await page.goto('./verify-file.html?expected-domain=example.org&domain=example.org');
+  await openAdvanced(page);
+  const expected = page.locator('#expected-domain');
+  await expect(expected).toHaveValue('');
+  await selectFiles(page, content, ref.record + '\n');
+  await expected.fill('examp1e.org');
+  await clickVerify(page);
+  await expect(outcome(page)).toContainText('No record from the expected domain: examp1e.org');
+  await expect(outcome(page)).toContainText('example.org resembles examp1e.org');
+  await expect(outcome(page)).toContainText('Signed by example.org');
+  expect(await page.evaluate(() => localStorage.getItem('sdpp-saved-domains'))).toBeNull();
+  await page.locator('#remember-domains').check();
+  await expected.fill('FA\u00df.example');
+  await page.locator('#save-domain').click();
+  await expect(page.locator('#domain-list')).toContainText('xn--fa-hia.example');
+  await page.locator('#clear-domains').click();
+  expect(await page.evaluate(() => localStorage.getItem('sdpp-saved-domains'))).toBeNull();
+  await expected.fill('EXAMPLE.ORG.');
+  await clickVerify(page);
+  await expect(outcome(page)).toContainText('All signatures verified for the expected domain: example.org');
+  await page.locator('#publisher-opt-in').check();
+  await page.locator('#sidecar').setInputFiles([]);
+  await expect(page.locator('#publisher-opt-in')).not.toBeChecked();
+  await clickVerify(page);
+  await expect(outcome(page)).toContainText('No record from the expected domain: example.org');
+  await expect(outcome(page)).toContainText('No signature');
+  expect(calls).toEqual(['TXT key1._sdpp.example.org', 'TXT key1._sdpp.example.org']);
+});
+
+test('local mode never treats a resolver AD bit without a chain as proof', async ({ page }) => {
+  const calls: string[] = [];
+  await secureDns(page, calls);
+  await page.goto('./verify-file.html');
+  await openAdvanced(page);
+  await selectFiles(page, content, ref.record + '\n');
+  await page.locator('#verify-mode').selectOption('local');
+  await page.locator('#publisher-opt-in').check();
+  await clickVerify(page);
+  await expect(outcome(page)).toContainText('Could not check');
+  await expect(outcome(page)).toContainText('DNSSEC validation: on this device');
+  await expect(outcome(page)).toContainText('0 publisher HTTPS lookup(s)');
+  expect(calls).toEqual(['TXT key1._sdpp.example.org', 'SOA key1._sdpp.example.org']);
+});
+
 test('preflight failures never reach a resolver; malformed is not unsigned', async ({ page }) => {
   const calls: string[] = [];
   await page.route(/^https:\/\//, route => { calls.push(route.request().url()); return route.abort(); });
@@ -161,7 +208,8 @@ test('the DoH wire protocol: authenticated TXT, or a proven unsigned delegation 
       problems.push(`${mode}: unexpected request ${url.href}`);
       return route.abort();
     }
-    const opt = query.additionals?.[0] as { type?: string; flag_do?: boolean } | undefined;
+    const opt = query.additionals?.[0] as { type?: string; flag_do?: boolean; options?: {code: number; sourcePrefixLength: number}[] } | undefined;
+    if (!opt?.options?.some(o => o.code === 8 && o.sourcePrefixLength === 0)) problems.push('Missing ECS opt-out');
     if (query.questions?.length !== 1 || query.flag_cd || opt?.type !== 'OPT' || !opt.flag_do) {
       problems.push(`${mode}: the query must have one question, CD clear and an OPT record with DO set`);
     }
@@ -219,6 +267,16 @@ test('the DoH wire protocol: authenticated TXT, or a proven unsigned delegation 
   await page.getByLabel('Trusted DNS-over-HTTPS resolver').selectOption('Google');
   await selectFiles(page, Buffer.from(sample.content, 'base64'), `v=2; ignored\n${sample.record}\n${sample.record}\n`);
   expect(requests).toEqual([]);
+  mode = 'unsigned';
+  await clickVerify(page);
+  await expect(outcome(page)).toContainText('Signature valid; domain not confirmed');
+  expect(requests).not.toContain('publisher');
+  await page.getByRole('button', { name: 'Confirm with example.org' }).click();
+  await expect(outcome(page)).toContainText('Verified (DNS + HTTPS)');
+  await expect(outcome(page)).toContainText('Mixed results - example.org: Verified (DNS + HTTPS)');
+  await expect(outcome(page)).toContainText('Unidentified: Unable to verify');
+  expect(requests.filter(r => r === 'publisher')).toHaveLength(1);
+  await page.locator('#publisher-opt-in').check();
   const scenarios: [string, string, number][] = [
     ['secure', 'Verified (DNSSEC)', 0],
     ['unsigned', 'Verified (DNS + HTTPS)', 1],

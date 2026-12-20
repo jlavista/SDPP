@@ -1,5 +1,5 @@
 /**
- * SDPP (Simple Domain Provenance Protocol) for Node.js — the public library API of libraries/API.md (version 0.2.2).
+ * SDPP (Simple Domain Provenance Protocol) for Node.js — the public library API of libraries/API.md (version 0.3.0).
  *
  * Signatures are pure ML-DSA (FIPS 204, `@noble/post-quantum`) and every hash is SHA-512. The protocol logic is the
  * browser reference implementation in web/*.ts, bundled into this package at build time.
@@ -14,10 +14,11 @@ import * as embed from '../../../web/embed';
 import * as keyfile from '../../../web/keyfile';
 import * as keyhistory from '../../../web/keyhistory';
 import { liveResolver, type Provider } from '../../../web/doh';
+import { summarize as summarizeRecords, inputDomain as mapDomain } from '../../../web/results';
 import { archivalImprintInput as rawArchivalImprintInput, DEFAULT_ROOT_ANCHORS as DEFAULT_ARCHIVE_ROOT_ANCHORS } from '../../../web/dnssec-archive';
-import { PUBLIC_TSA_ROOTS_PEM as PUBLIC_ROOTS } from '../../../web/public-tsa-roots';
+import { PUBLIC_TSA_ROOTS_PEM as PUBLIC_ROOTS, PUBLIC_TSA_ROOTS_VERSION as ROOTS_VERSION } from '../../../web/public-tsa-roots';
 import { signRecord } from '../../../web/sign-core';
-import { timestampValidator } from '../../../web/timestamps';
+import { publicTimestampValidator, timestampValidator } from '../../../web/timestamps';
 import { verifyInput } from '../../../web/verify-input';
 import { fetchHistory as fetchHistoryBytes, publisherGet } from './node-network';
 
@@ -45,9 +46,15 @@ export interface SdppRecord {
 export interface OfflineResult {
   domain: string | null; selector: string | null; time: number | null; algorithm: string | null; valid: boolean; reason: string;
 }
+export interface TimestampTrust {
+  anchorSha256: string;
+  trustSource: 'built-in' | 'user-supplied';
+  trustVersion: string | null;
+}
 export interface TimeEvidence {
   status: 'absent' | 'not checked' | 'untrusted' | 'trusted';
   tokens: number;
+  proofs: (TimestampTrust & { token: number; renewal: boolean; time: number; authority: string })[];
   /** Original time: the earliest passing direct token (Unix seconds). */
   trustedTime: number | null;
   authority: string | null;
@@ -64,6 +71,7 @@ export interface TimeEvidence {
   warnings: string[];
 }
 export interface ArchiveEvidence {
+  proofs: TimeEvidence['proofs'];
   status: 'absent' | 'not checked' | 'verified' | 'revoked' | 'unverified';
   reason: string;
   attestedTime: number | null;
@@ -90,7 +98,7 @@ export interface RootTrustAnchor {
 export interface TimestampValidateOptions {
   policyTime?: number;
 }
-export interface TimeProof {
+export interface TimeProof extends TimestampTrust {
   time: number;
   exactTime: number;
   accuracyMs?: number | null;
@@ -98,12 +106,23 @@ export interface TimeProof {
   notAfter: number;
 }
 export interface Result {
+  publisherConsentRequired?: boolean;
   status: Status; reason: string; domain: string | null; selector: string | null; algorithm: string | null;
   time: number | null; timeEvidence: TimeEvidence | null; archiveEvidence?: ArchiveEvidence | null;
   path?: AuthorizationPath; keyNotAfter?: number | null;
 }
-export interface Report { binding: string; records: Result[]; keyLookups: number; httpsLookups: number }
-export interface TimestampProof {
+export interface Report {
+  binding: string; records: Result[]; keyLookups: number; httpsLookups: number;
+  dnssecValidation?: 'local' | 'resolver' | 'caller';
+  resolver?: ResolverName;
+}
+
+export function inputDomain(text: string): string { return mapDomain(text); }
+
+export function summarize(value: Report, expectedDomain?: string) {
+  return summarizeRecords(value, expectedDomain);
+}
+export interface TimestampProof extends TimestampTrust {
   time: number;
   exactTime?: number;
   accuracyMs?: number | null;
@@ -194,6 +213,8 @@ export interface SignFolderOptions {
 export interface FileOptions { sidecar?: Uint8Array | null; filename?: string | null }
 export type TsaRootsInput = 'public' | string | Uint8Array | TsaRoots;
 export interface VerifyOptions extends FileOptions {
+  /** Verify DNSSEC proofs against pinned IANA roots rather than trusting AD. */
+  localDnssec?: boolean;
   resolver?: ResolverName;
   /** TSA trust anchors (`public`, PEM text or bytes, or loadTsaRoots output); null or absent skips timestamps. */
   tsaRoots?: TsaRootsInput | null;
@@ -213,7 +234,7 @@ export interface VerifyOptions extends FileOptions {
   archiveMinRsaBits?: number;
   /** Testing hook replacing DNS: receives the owner name without a trailing dot. */
   lookupTxt?: (name: string) => Answer | Promise<Answer>;
-  /** Testing hook replacing the publisher HTTPS GET: returns the body (a string is encoded as UTF-8) or throws. */
+  /** Explicitly authorize publisher contact. Pass fetchHttpsKey or a callback returning the key body. */
   fetchHttpsKey?: (domain: string, selector: string) => Uint8Array | string | Promise<Uint8Array | string>;
 }
 export interface TimestampTargetOptions {
@@ -232,7 +253,7 @@ export interface TimestampAttachOptions extends TimestampTargetOptions {
 
 interface ErrorClass<T extends Error = Error> { new (message?: string): T; readonly prototype: T }
 
-export const VERSION = '0.2.2';
+export const VERSION = '0.3.0';
 export const ALGORITHMS: readonly Algorithm[] = Object.freeze(['mldsa87', 'mldsa65'] as const);
 export const DEFAULT_ALGORITHM: Algorithm = 'mldsa87';
 export const SUPPORTED_FORMATS: readonly string[] = Object.freeze(embed.BINDINGS.map(b => b.name));
@@ -244,6 +265,7 @@ export const RESOLVERS: Readonly<Record<ResolverName, string>> = Object.freeze({
 /** Tool default authorities, tried in this order (the protocol names no TSA). */
 export const DEFAULT_TSA_URLS: readonly string[] = Object.freeze(['http://timestamp.digicert.com', 'https://timestamp.sectigo.com']);
 export const PUBLIC_TSA_ROOTS_PEM: string = PUBLIC_ROOTS;
+export const PUBLIC_TSA_ROOTS_VERSION: string = ROOTS_VERSION;
 
 export const VERIFIED_DNSSEC = 'Verified (DNSSEC)';
 export const VERIFIED_DNS_HTTPS = 'Verified (DNS + HTTPS)';
@@ -480,13 +502,13 @@ export async function signEmbedded(data: Uint8Array, domain: string, selector: s
   return plain(await embed.embedPayload(found.binding, found.content, payload));
 }
 
-/** Embed when possible (default); otherwise, or when the payload does not fit, a detached sidecar. */
+/** Embed when possible (JS, CSS and JSON require explicit `embed: true`); otherwise a detached sidecar. */
 export async function signFile(data: Uint8Array, domain: string, selector: string, key: PrivateKey,
                                options: SignFileOptions = {}): Promise<SignResult> {
   const input = bytesArg(data, 'data');
   if (options.historyPointer != null) keyhistory.checkHistoryPointerValue(options.historyPointer);
   const signing = { ...options, time: when(options.time) };
-  if (options.embed ?? true) {
+  if (options.embed ?? !embed.preferSidecar(embed.detect(input, options.filename ?? undefined)?.name)) {
     try {
       const file = await signEmbedded(input, domain, selector, key, signing);
       return { mode: 'embedded', format: detectFormat(input, options.filename), file, sidecar: null };
@@ -574,7 +596,7 @@ async function readOptional(path: string): Promise<Uint8Array | null> {
  * Sign every file in `folder` (recursively) that lacks a current record from `domain`/`selector` under `key`; returns
  * the written paths (the signed file when embedded in place, otherwise its `.sdpp` sidecar). Dot-paths, symbolic links
  * and `.sdpp` files are skipped. Keep each record that independently verifies for the content and binding. Supported
- * formats are embedded in place (unless `embed` is false) and a now-redundant sidecar is deleted; a file whose sidecar
+ * formats are embedded in place (JS/CSS/JSON require explicit `embed: true`) and a now-redundant sidecar is deleted; a file whose sidecar
  * holds another signer's current record is co-signed in the sidecar instead, because embedding would change the file
  * and invalidate that record.
  */
@@ -584,7 +606,6 @@ export async function signFolder(folder: string, domain: string, selector: strin
   core.owner(domain, selector);
   if (options.historyPointer != null) keyhistory.checkHistoryPointerValue(options.historyPointer);
   const pub = keyfile.publicKeyOf(checkKey(key));
-  const embedding = options.embed ?? true;
   const warn = options.warn ?? ((message: string) => { process.stderr.write(`warning: ${message}\n`); });
   const signing: SignOptions = { time: when(options.time), deterministic: options.deterministic,
     historyPointer: options.historyPointer };
@@ -599,6 +620,7 @@ export async function signFolder(folder: string, domain: string, selector: strin
       continue;
     }
     const data = new Uint8Array(await fs.readFile(path));
+    const embedding = options.embed ?? !embed.preferSidecar(embed.detect(data, name)?.name);
     const existing = await readOptional(sidecarPath);
     const detached = currentRecords(existing, await core.digest(data), 'detached');
     // Why a file that could carry an embedded signature gets a sidecar instead.
@@ -767,10 +789,10 @@ export class TsaRoots {
   }
 }
 
-function roots(input: TsaRootsInput): TsaRoots {
+function roots(input: TsaRootsInput): Pick<TsaRoots, 'validate'> {
   if (input instanceof TsaRoots) return input;
   if (input == null) throw new TypeError('No TSA trust anchors supplied');
-  return loadTsaRoots(input === 'public' ? PUBLIC_TSA_ROOTS_PEM : input);
+  return input === 'public' ? { validate: publicTimestampValidator() } : loadTsaRoots(input);
 }
 
 function evidence(value: core.TimeEvidence | null): TimeEvidence | null {
@@ -784,6 +806,7 @@ function archiveEvidenceCopy(value: core.ArchiveEvidence | null | undefined): Ar
 
 function report(value: core.Report): Report {
   const records = value.records.map((r): Result => ({
+    ...(r.publisherConsentRequired ? { publisherConsentRequired: true } : {}),
     status: r.status, reason: r.reason, domain: r.domain, selector: r.selector, algorithm: r.algorithm, time: r.time,
     timeEvidence: evidence(r.timeEvidence),
     ...(r.archiveEvidence !== undefined ? { archiveEvidence: archiveEvidenceCopy(r.archiveEvidence) } : {}),
@@ -800,11 +823,12 @@ export async function verify(data: Uint8Array, options: VerifyOptions = {}): Pro
   const accepted = policy(options.algorithms);
   const anchors = options.tsaRoots != null ? roots(options.tsaRoots) : undefined;
   const lookupTxt = options.lookupTxt, fetchKey = options.fetchHttpsKey;
+  if (lookupTxt && options.localDnssec) throw new Error('localDnssec cannot use a preclassified lookupTxt callback');
   const resolve: core.Resolver | undefined = options.offlineArchiveOnly
     ? undefined
     : lookupTxt
       ? async name => { const answer = await lookupTxt(name); return { txt: [...answer.txt], state: answer.state }; }
-      : liveResolver(PROVIDERS[provider]);
+      : liveResolver(PROVIDERS[provider], options.localDnssec);
   const confirm: core.Confirm | undefined = options.offlineArchiveOnly
     ? undefined
     : fetchKey
@@ -812,8 +836,8 @@ export async function verify(data: Uint8Array, options: VerifyOptions = {}): Pro
         const body = await fetchKey(domain, selector);
         return typeof body === 'string' ? new TextEncoder().encode(body) : bytesArg(body, 'body');
       }
-      : fetchHttpsKey;
-  return report(await verifyInput(input, {
+      : undefined;
+  const result = report(await verifyInput(input, {
     sidecar: options.sidecar != null ? bytesArg(options.sidecar, 'sidecar') : undefined, filename: options.filename ?? undefined,
     resolve, confirm, algorithms: accepted,
     offlineArchiveOnly: options.offlineArchiveOnly,
@@ -824,6 +848,11 @@ export async function verify(data: Uint8Array, options: VerifyOptions = {}): Pro
     archiveMinRsaBits: options.archiveMinRsaBits,
     validateTimestamp: anchors && ((token, target, opts) => anchors.validate(token, target, opts)),
   }));
+  if (result.keyLookups) {
+    result.dnssecValidation = lookupTxt ? 'caller' : options.localDnssec ? 'local' : 'resolver';
+    if (!lookupTxt) result.resolver = provider;
+  }
+  return result;
 }
 
 /** DNS-over-HTTPS (RFC 8484, DO bit) TXT lookup at dnsName(domain, selector) with its DNSSEC state. */
@@ -1061,6 +1090,9 @@ export async function verifyTimestamp(token: Uint8Array, target: Uint8Array, tsa
     exactTime: proof.exactTime,
     accuracyMs: proof.accuracyMs ?? null,
     authority: proof.authority,
+    anchorSha256: proof.anchorSha256,
+    trustSource: proof.trustSource,
+    trustVersion: proof.trustVersion,
     notAfter: proof.notAfter,
   };
 }

@@ -58,6 +58,10 @@ class Env:
     sleeps: list
     capsys: Any
 
+    @property
+    def anchor(self):
+        return sdpp.load_tsa_roots(self.roots)[0].sha256.hex()
+
     def run(self, *args) -> tuple[int, str, str]:
         code = cli.main([str(a) for a in args])
         captured = self.capsys.readouterr()
@@ -109,9 +113,9 @@ def test_help_and_version(env):
     assert code == 2 and out == "" and "Usage:" in err
     for args in (["help"], ["--help"], ["-h"]):
         code, out, _ = env.run(*args)
-        assert code == 0 and out.startswith("sdpp 0.2.2 - Simple Domain Provenance Protocol")
+        assert code == 0 and out.startswith("sdpp 0.3.0 - Simple Domain Provenance Protocol")
     for args in (["version"], ["--version"]):
-        assert env.run(*args) == (0, "sdpp 0.2.2 (Python)\n", "")
+        assert env.run(*args) == (0, "sdpp 0.3.0 (Python)\n", "")
     for command, text in cli.HELP.items():
         assert env.run("help", command) == (0, text + "\n", "")
         assert env.run(command, "--help") == (0, text + "\n", "")
@@ -199,7 +203,7 @@ def test_sign_adds_a_timestamp_by_default(env):
     assert out.splitlines() == [str(sidecar), "  Signature    detached (.sdpp)",
                                 "  Algorithm    ML-DSA-87 (post-quantum signature)",
                                 '  Signed by    example.org (selector "key1")',
-                                f"  Timestamp    2026-11-21 18:01:00 UTC by {SIGNER} ({DIGICERT})"]
+                                f"  Timestamp    2026-11-21 18:01:00 UTC by {SIGNER} ({DIGICERT}); user-supplied, anchor SHA-256 {env.anchor}"]
     (record,) = records(sidecar)
     assert (record.time, len(record.timestamp_tokens)) == (TIME, 1)
     result = env.report(path).records[0]
@@ -369,7 +373,7 @@ def test_verify_output_json_and_exit_codes(env):
     code, out, err = env.run("verify", path, "--tsa-ca", env.root)
     assert code == 0 and err == ""
     assert out.splitlines() == [
-        f"{path}: signatures in {path}.sdpp", "",
+        f"{path}: signatures in {path}.sdpp", "DNSSEC validation: resolver (DoH: cloudflare)", "",
         "  Result       Verified (DNSSEC)",
         '  Signed by    example.org (selector "key1")',
         "  Algorithm    ML-DSA-87 (post-quantum signature)",
@@ -377,15 +381,18 @@ def test_verify_output_json_and_exit_codes(env):
         "  Signed at    2026-11-21 18:00:00 UTC (stated by the signer)",
         f"  Timestamp    2026-11-21 18:01:00 UTC by {SIGNER} (trusted)",
         "  Accuracy     unknown",
+        f"  Token 1      2026-11-21 18:01:00 UTC by {SIGNER}; user-supplied, anchor SHA-256 {env.anchor}",
         "  Renew before 2026-12-15 00:00:00 UTC"]
     assert "post-quantum verified" not in out.lower()
 
     code, out, _ = env.run("verify", path, "--tsa-ca", env.root, "--json")
     result = json.loads(out)
-    assert code == 0 and list(result) == ["file", "binding", "records", "key_lookups", "https_lookups", "verified"]
+    assert code == 0 and list(result) == ["file", "binding", "records", "key_lookups", "https_lookups", "summary", "verified"]
     (record,) = result["records"]
     assert list(record) == ["status", "reason", "domain", "selector", "algorithm", "time", "time_evidence"]
     assert record["time_evidence"] == {
+        "proofs": [{"token": 1, "renewal": False, "time": GEN_TIME, "authority": SIGNER,
+                    "anchor_sha256": env.anchor, "trust_source": "user-supplied", "trust_version": None}],
         "status": "trusted", "tokens": 1, "trusted_time": GEN_TIME, "authority": SIGNER, "renewed_time": None,
         "renewed_authority": None, "accuracy_ms": None, "renew_before": int(LEAF_NOT_AFTER.timestamp()), "warnings": []}
     assert (result["binding"], result["key_lookups"], result["https_lookups"], result["verified"]) == \
@@ -425,20 +432,49 @@ def test_verify_pins_domain_and_skips_invalid_signal_lookups(env):
     assert "Claimed domain" in env.run("verify", path)[1]
 
 
+def test_mixed_script_domain_display(env):
+    path = env.file("idn.txt", b"report")
+    code, out, err = env.run("sign", path, "--key", env.key, "--domain", "ex\u0430mple.org", "--selector", "key1",
+                             "--no-timestamp")
+    assert (code, err) == (0, "")
+    assert "xn--exmple-4nf.org (\u2068ex\u0430mple.org\u2069) - mixed scripts" in out
+    assert "mixed scripts" not in cli._display_domain("xn--e1afmkfd.org")
+
+
+def test_mixed_results_and_expected_domain_policy(env):
+    path = env.file("mixed.txt", b"report")
+    env.sign(path, "--no-timestamp")
+    sidecar = path.with_name("mixed.txt.sdpp")
+    sidecar.write_bytes(b"v=2; a=future\n" + sidecar.read_bytes())
+    args = ("verify", path, "--expected-domain", DOMAIN.upper() + ".", "--json")
+    assert env.run(*args)[0] == 1
+    code, out, _ = env.run(*args, "--any-expected")
+    doc = json.loads(out)
+    summary = doc["summary"]
+    assert code == 0 and doc["verified"] and summary["expected_domain_verified"]
+    assert summary["mixed_results"] and not summary["all_records_verified"]
+    assert summary["states"] == ["Could not check", "Verified"]
+    assert summary["domains"] == [{"domain": DOMAIN, "records": [1]}, {"domain": None, "records": [0]}]
+    assert env.run("verify", path, "--any-expected")[0] == 2
+    assert env.run("verify", path, "--any-expected", "--expected-domain", "sub." + DOMAIN)[0] == 1
+
+
 def test_verify_embedded_and_https_confirmed(env, monkeypatch):
     photo = env.file("photo.png", samples()["png"])
     env.sign(photo, "--embed", "--no-timestamp")
     line = TXT["key1._sdpp.example.org"]
     monkeypatch.setattr(doh, "lookup", lambda name, resolver: sdpp.Answer((line,), "insecure"))
+    code, out, _ = env.run("verify", env.tmp / "photo-signed.png", "--json")
+    assert code == 1 and json.loads(out)["https_lookups"] == 0
     monkeypatch.setattr(doh, "fetch_https_key", lambda domain, selector: (line + "\n").encode())
-    code, out, _ = env.run("verify", env.tmp / "photo-signed.png")
+    code, out, _ = env.run("verify", env.tmp / "photo-signed.png", "--confirm-publisher")
     assert code == 0
     assert out.startswith(f"{env.tmp / 'photo-signed.png'}: signature embedded in the PNG image\n")
     assert ("  Authorized   key record at key1._sdpp.example.org (zone not DNSSEC-signed) and the identical line at "
             "https://example.org/.well-known/sdpp/key1.txt") in out
     assert "  Timestamp    none (the signing time is only the signer's claim)" in out
     monkeypatch.setattr(doh, "fetch_https_key", lambda domain, selector: b"")
-    code, out, _ = env.run("verify", env.tmp / "photo-signed.png")
+    code, out, _ = env.run("verify", env.tmp / "photo-signed.png", "--confirm-publisher")
     assert code == 1 and "Unable to verify" in out
 
 
@@ -446,14 +482,15 @@ def test_verify_header_for_unsigned_and_unreadable_files(env):
     sample = samples()
     plain = env.file("plain.png", sample["png"])
     code, out, _ = env.run("verify", plain)
-    assert code == 1 and out.splitlines()[:3] == [f"{plain}: no signature found", "", "  Result       Unsigned"]
+    assert code == 1 and out.splitlines()[:4] == [
+        f"{plain}: no signature found", "", "  Summary      No signature", "  Result       Unsigned"]
     code, out, _ = env.run("verify", plain, "--json")
     assert code == 1 and json.loads(out)["binding"] == "png"
     signed = sdpp.sign_embedded(sample["html"], DOMAIN, "key1", KEY87, time=TIME, filename="page.html")
     page = env.file("page.html", b" " + signed)
     code, out, _ = env.run("verify", page)
-    assert code == 1 and out.splitlines()[:3] == [
-        f"{page}: the signature embedded in the HTML page could not be read", "", "  Result       Invalid"]
+    assert code == 1 and out.splitlines()[:4] == [
+        f"{page}: the signature embedded in the HTML page could not be read", "", "  Summary      Not verified", "  Result       Invalid"]
 
 
 # --- inspect / strip ------------------------------------------------------------------------------------------
@@ -500,7 +537,7 @@ def test_timestamp_adds_and_renews_in_one_step(env):
     before = sidecar.read_bytes()
     code, out, _ = env.run("timestamp", sidecar, "--in-place", "--tsa-ca", env.root)
     assert code == 0 and out.splitlines() == [
-        str(sidecar), f"  Timestamp    2026-11-21 18:01:00 UTC by {SIGNER} ({DIGICERT})",
+        str(sidecar), f"  Timestamp    2026-11-21 18:01:00 UTC by {SIGNER} ({DIGICERT}); user-supplied, anchor SHA-256 {env.anchor}",
         "  Renew before 2026-12-15 00:00:00 UTC"]
     assert sidecar.read_bytes() != before and len(records(sidecar)[0].timestamp_tokens) == 1
 
@@ -509,6 +546,8 @@ def test_timestamp_adds_and_renews_in_one_step(env):
     result = json.loads(out)
     assert code == 0 and (result["path"], result["record"], result["renew"]) == (str(renewed), "last", True)
     assert result["timestamp"]["url"] == DIGICERT and result["timestamp"]["time"] == GEN_TIME
+    assert result["timestamp"]["anchor_sha256"] == env.anchor
+    assert result["timestamp"]["trust_source"] == "user-supplied" and result["timestamp"]["trust_version"] is None
     evidence = env.report(path, renewed).records[0].time_evidence
     assert (evidence.tokens, evidence.renewed_time) == (2, GEN_TIME)
 
@@ -883,7 +922,7 @@ def test_verify_history_adds_informational_rows_and_never_changes_the_result(env
 
     code, out, _ = env.run("verify", notes, "--history", "--json")
     result = json.loads(out)
-    assert code == 0 and list(result) == ["file", "binding", "records", "key_lookups", "https_lookups", "verified",
+    assert code == 0 and list(result) == ["file", "binding", "records", "key_lookups", "https_lookups", "summary", "verified",
                                           "histories"]
     assert result["records"][0]["history"] == {
         "summary": "Key history: key1 added 2026-11-21, endorsed by root; revoked 2026-11-21; 4 entries",
@@ -1077,7 +1116,7 @@ def test_verify_registration_shows_when_the_signing_domain_was_registered(env, m
                      (RDAP_URL, rdap.MAX_RESPONSE, "application/rdap+json")]
     code, out, _ = env.run("verify", notes, "--registration", "--json")
     result = json.loads(out)
-    assert code == 0 and list(result) == ["file", "binding", "records", "key_lookups", "https_lookups", "verified",
+    assert code == 0 and list(result) == ["file", "binding", "records", "key_lookups", "https_lookups", "summary", "verified",
                                           "registrations"]
     assert result["registrations"] == {DOMAIN: {
         "domain": DOMAIN, "registrable": DOMAIN, "status": "found",

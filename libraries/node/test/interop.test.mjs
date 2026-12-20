@@ -1,6 +1,7 @@
-// Conformance item 7: interoperability with the Python implementation (python/sdpp 0.2.2 and its CLI), both
-// directions. Skipped until python/sdpp declares version 0.2.2 (set SDPP_PYTHON to an interpreter with pyhanko).
+// Conformance item 7: interoperability with the Python implementation (python/sdpp 0.3.0 and its CLI), both
+// directions. Skipped until python/sdpp declares version 0.3.0 (set SDPP_PYTHON to an interpreter with pyhanko).
 import assert from 'node:assert/strict';
+import { X509Certificate } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -150,7 +151,10 @@ describe('conformance 7: Python interoperability', { skip: SKIP }, () => {
     const nodeNotes = await sdpp.verify(content, { sidecar: notes.renewed, tsaRoots: roots, lookupTxt });
     const nodeImage = await sdpp.verify(image.renewed, { filename: png.filename, tsaRoots: roots, lookupTxt });
     const evidence = nodeNotes.records[0].timeEvidence;
-    assert.deepEqual({ ...evidence, authority: typeof evidence.authority, renewedAuthority: typeof evidence.renewedAuthority }, {
+    const { proofs, ...summary } = evidence;
+    assert.deepEqual(proofs.map(p => p.anchorSha256),
+      [root1, root2].map(pem => new X509Certificate(pem).fingerprint256.replaceAll(':', '').toLowerCase()));
+    assert.deepEqual({ ...summary, authority: typeof evidence.authority, renewedAuthority: typeof evidence.renewedAuthority }, {
       status: 'trusted', tokens: 2, trustedTime: GEN_TIME, authority: 'string', renewedTime: GEN_TIME + 3600,
       renewedAuthority: 'string', renewBefore: LEAF_NOT_AFTER, accuracyMs: null, imprint: 'bare', warnings: [],
     });
@@ -166,6 +170,8 @@ describe('conformance 7: Python interoperability', { skip: SKIP }, () => {
       { path: join(dir, 'renewed-image'), filename: png.filename },
     ].map((f, i) => (i === 0 && writeFileSync(f.path, content), f)), NODE_DNS, roots);
     const snake = e => ({
+      proofs: e.proofs.map(p => ({ token: p.token, renewal: p.renewal, time: p.time, authority: p.authority,
+        anchor_sha256: p.anchorSha256, trust_source: p.trustSource, trust_version: p.trustVersion })),
       status: e.status, tokens: e.tokens, trusted_time: e.trustedTime, authority: e.authority, renewed_time: e.renewedTime,
       renewed_authority: e.renewedAuthority, renew_before: e.renewBefore, warnings: e.warnings,
     });

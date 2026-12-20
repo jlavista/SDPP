@@ -3,10 +3,40 @@ import { expect, test } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { readFileSync } from 'node:fs';
 import stamped from '../fixtures/sdpp-timestamp-example-00.json' with { type: 'json' };
+import trust from '../fixtures/sdpp-timestamp-trust-00.json' with { type: 'json' };
 import {
   clickVerify, content, downloadBytes, keyLineFor, noOverflow, openAdvanced, outcome, recordField, ref, requirePostQuantum,
   REVOKED_TXT, sdppNetInsecure, secureDns, selectFiles,
 } from './helpers';
+
+test('timestamp provenance follows the selected roots, not the certificates inside the token', async ({ page }) => {
+  await page.route(/^https:\/\//, route => route.abort());
+  await page.goto('./verify-file.html');
+  await openAdvanced(page);
+  const p = trust.expected_public;
+  await expect(page.locator('#tsa-label')).toContainText(p.trust_version);
+  await page.locator('#verify-mode').selectOption('offline-archive');
+  await selectFiles(page, Buffer.from(trust.content_hex, 'hex'), `${trust.record}\n`);
+  const result = outcome(page);
+  await clickVerify(page);
+  await expect(result).toContainText(p.authority);
+  await expect(result).toContainText(`built-in public TSA roots ${p.trust_version}. Anchor SHA-256: ${p.anchor_sha256}`);
+  await page.locator('#tsa-ca').setInputFiles(`trust/public-tsa-roots-${p.trust_version}.pem`);
+  await clickVerify(page);
+  await expect(result).toContainText(`user-supplied TSA roots. Anchor SHA-256: ${p.anchor_sha256}`);
+  await page.locator('#tsa-mode').selectOption('off');
+  await clickVerify(page);
+  await expect(result).toContainText('Timestamp present, not checked');
+  await expect(result).not.toContainText(p.anchor_sha256);
+  await page.locator('#tsa-mode').selectOption('public');
+  await expect(page.locator('#tsa-label')).toContainText(p.trust_version);
+  await page.getByRole('link', { name: 'built-in list of 16 TSA roots' }).click();
+  for (const name of [`public-tsa-roots-${p.trust_version}.pem`, `tsa-policy-${p.trust_version}.txt`]) {
+    const link = page.locator(`#timestamp-trust a[href$="${name}"]`);
+    const response = await page.request.get(new URL((await link.getAttribute('href'))!, page.url()).href);
+    expect((await response.body()).equals(readFileSync(`trust/${name}`)), name).toBe(true);
+  }
+});
 
 test('timestamps give an independent time only with a trusted TSA, never domain authorization', async ({ page }) => {
   const lookups: string[] = [];
@@ -55,6 +85,8 @@ test('timestamps give an independent time only with a trusted TSA, never domain 
   await clickVerify(page);
   await expect(result).toContainText('Signature existed by 2026-11-21T18:01:00Z');
   await expect(result).toContainText(`Timestamp authority: ${stamped.expected_time_evidence.authority}.`);
+  await expect(result).toContainText('Token 2 (renewal)');
+  await expect(result).toContainText(`user-supplied TSA roots. Anchor SHA-256: ${stamped.expected_time_evidence.proofs[1].anchor_sha256}`);
   await expect(result).toContainText('Renewed on 2027-11-21T18:01:00Z');
   await expect(result).toContainText('Renew before 2031-01-01T00:00:00Z');
 
@@ -62,6 +94,7 @@ test('timestamps give an independent time only with a trusted TSA, never domain 
   await expect(result).toContainText('Timestamp 2 renews timestamp 1 but has an earlier time; ignored');
   await expect(result).toContainText('Signature existed by 2026-11-21T18:01:00Z');
   await expect(result).not.toContainText('Renewed on');
+  await expect(result).not.toContainText('Token 2 (renewal)');
 
   // A token signed by an ML-DSA TSA is reported, not trusted: RFC 3161 validation here supports classical TSAs only.
   await check(stamped.pq.record_with_token);
@@ -132,6 +165,21 @@ test('the offline sample, tampering, downloads and conformance checks make no ne
   expect(outbound).toEqual([]);
 });
 
+test('offline archive mode never sends the official sample to discovery', async ({ page }) => {
+  const calls: string[] = [];
+  await page.route(/^https:\/\//, route => {
+    calls.push(route.request().url());
+    return route.abort();
+  });
+  await page.goto('./verify-file.html');
+  await expect(page.locator('#sample')).toHaveValue('official');
+  await openAdvanced(page);
+  await page.locator('#verify-mode').selectOption('offline-archive');
+  await page.getByRole('button', { name: 'Verify example' }).click();
+  await expect(page.locator('#demo-result')).toContainText('No network lookup performed.');
+  expect(calls).toEqual([]);
+});
+
 test('the official samples verify through DNS + HTTPS and fail after a one-byte change', async ({ page }) => {
   const sidecars = Object.fromEntries(['dispatch', 'mldsa65', 'revoked']
     .map(name => [name, readFileSync(`examples/${name}.txt.sdpp`, 'ascii')]));
@@ -151,6 +199,7 @@ test('the official samples verify through DNS + HTTPS and fail after a one-byte 
   await expect(page.locator('#sample-state')).toHaveText('Original bytes');
   const demo = page.locator('#demo-result');
   await page.getByRole('button', { name: 'Verify example' }).click();
+  await demo.getByRole('button', { name: 'Confirm with sdpp.net' }).click();
   await expect(demo.locator('strong')).toHaveText(['Verified (DNS + HTTPS)']);
   await expect(demo).toContainText('Signed by sdpp.net.');
   await expect(demo).toContainText('ML-DSA-87 (post-quantum)');
@@ -170,10 +219,13 @@ test('the official samples verify through DNS + HTTPS and fail after a one-byte 
 
   await selectFiles(page, readFileSync('examples/mldsa65.txt'), sidecars.mldsa65, 'mldsa65.txt');
   await clickVerify(page);
+  await outcome(page).getByRole('button', { name: 'Confirm with sdpp.net' }).click();
   await expect(outcome(page).locator('strong')).toHaveText(['Verified (DNS + HTTPS)']);
   await expect(outcome(page)).toContainText('ML-DSA-65 (post-quantum)');
   await selectFiles(page, readFileSync('examples/revoked.txt'), sidecars.revoked, 'revoked.txt');
   await clickVerify(page);
+  await expect(outcome(page)).toContainText('Revocation not confirmed');
+  await outcome(page).getByRole('button', { name: 'Confirm with sdpp.net' }).click();
   await expect(outcome(page).locator('strong')).toHaveText(['Revoked']);
   await expect(outcome(page)).toContainText('Revoked key for sdpp.net.');
   expect(unexpected).toEqual([]);
@@ -225,6 +277,7 @@ test('verify-file.html lists the signed example documents with working download 
 
   // Detached example first, then embedded examples (ensures switching clears the prior .sdpp sidecar).
   await section.getByRole('button', { name: 'Verify now: signing-test.txt with signing-test.txt.sdpp' }).click();
+  await outcome(page).getByRole('button', { name: 'Confirm with sdpp.net' }).click();
   await expect(outcome(page).locator('strong')).toHaveText(['Verified (DNS + HTTPS)']);
   await expect(outcome(page)).toContainText('Signed by sdpp.net.');
   await expect(outcome(page)).toContainText('Organization: DigiCert, Inc.');
@@ -237,12 +290,14 @@ test('verify-file.html lists the signed example documents with working download 
   ]) {
     await section.getByRole('button', { name: btnLabel }).click();
     await expect(page.locator('#content-name')).toHaveText(expectedName);
+    await outcome(page).getByRole('button', { name: 'Confirm with sdpp.net' }).click();
     await expect(outcome(page).locator('strong')).toHaveText(['Verified (DNS + HTTPS)']);
     await expect(outcome(page)).toContainText('Signed by sdpp.net.');
     await expect(outcome(page)).toContainText('Organization: DigiCert, Inc.');
   }
 
   await section.getByRole('button', { name: 'Verify now: revoked.txt with revoked.txt.sdpp' }).click();
+  await outcome(page).getByRole('button', { name: 'Confirm with sdpp.net' }).click();
   await expect(outcome(page).locator('strong')).toHaveText(['Revoked']);
   await expect(outcome(page)).toContainText('Revoked key for sdpp.net.');
   expect(unexpected).toEqual([]);
@@ -439,6 +494,17 @@ test.describe('Reading guides without JavaScript', () => {
     expect(await noOverflow(page)).toBe(true);
     await checkDownload('Download the core draft (IETF Markdown)', 'public/drafts/draft-lavista-sdpp-00.md');
     await checkDownload('Download the PDF-binding draft (IETF Markdown)', 'public/drafts/draft-lavista-sdpp-pdf-00.md');
+    for (const [label, part, anchor] of [
+      ['evidence', 'evidence', 'trust-policy-and-reporting'],
+      ['key-history', 'key-history', 'transparency-logging'],
+      ['embedded-bindings', 'embedded', 'html'],
+    ]) {
+      await checkDownload(`Download the ${label} draft (IETF Markdown)`, `public/drafts/draft-lavista-sdpp-${part}-00.md`);
+      const id = `${part}-${anchor}`;
+      await page.locator(`a[href="#${id}"]`).first().click();
+      await expect(page.locator(`#${id}`)).toBeInViewport();
+      expect(await noOverflow(page)).toBe(true);
+    }
     await page.getByText('Read the full experimental PDF proposal', { exact: true }).click();
     await expect(page.getByRole('heading', { name: 'PDF Comment Block Grammar' })).toBeVisible();
   });

@@ -564,13 +564,17 @@ final class Timestamps {
     }
 
     static Core.Validator validator(List<X509Certificate> roots) {
+        return validator(roots, false);
+    }
+
+    static Core.Validator validator(List<X509Certificate> roots, boolean builtIn) {
         if (roots == null || roots.isEmpty()) {
             throw new IllegalArgumentException("No TSA trust anchor supplied");
         }
         List<X509Certificate> trusted = List.copyOf(roots);
         return (raw, target) -> {
             try {
-                return validate(trusted, raw, target);
+                return validate(trusted, raw, target, builtIn);
             } catch (SdppEvidenceException e) {
                 throw e;
             } catch (Exception | StackOverflowError e) {
@@ -579,7 +583,7 @@ final class Timestamps {
         };
     }
 
-    private static Core.ValidatedTimestamp validate(List<X509Certificate> roots, byte[] raw, byte[] target)
+    private static Core.ValidatedTimestamp validate(List<X509Certificate> roots, byte[] raw, byte[] target, boolean builtIn)
             throws Exception {
         if (raw == null || raw.length == 0 || raw.length > Core.MAX_LINE || target == null || target.length == 0) {
             throw new SdppEvidenceException("Unexpected token or target size");
@@ -727,7 +731,8 @@ final class Timestamps {
         TimestampProof proof = new TimestampProof(
                 moment.getEpochSecond(),
                 humanFriendly(X500Name.getInstance(leaf.getSubjectX500Principal().getEncoded())),
-                notAfter.getEpochSecond());
+                notAfter.getEpochSecond(), java.util.HexFormat.of().formatHex(digest("SHA-256", path.getLast().getEncoded())),
+                builtIn ? "built-in" : "user-supplied", builtIn ? Sdpp.PUBLIC_TSA_ROOTS_VERSION : null);
         TimeBounds bounds = timeBounds(info);
         return new Core.ValidatedTimestamp(proof, moment, bounds == null ? null : bounds.accuracyMs());
     }

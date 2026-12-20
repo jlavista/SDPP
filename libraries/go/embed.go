@@ -73,6 +73,9 @@ func htmlSplit(data []byte) ([]byte, []byte, bool, error) {
 	return body, payload, true, nil
 }
 
+// Conservative signing policy, not an HTML tokenizer. The prefix forces UTF-8.
+var htmlCharset = regexp.MustCompile(`(?i)charset[\t\n\f\r ]*=[\t\n\f\r ]*["']?([^\t\n\f\r "';/>]*)`)
+
 func htmlInsert(content, payload []byte) ([]byte, error) {
 	body := bytes.TrimPrefix(content, htmlBOM)
 	if bytes.Contains(body, htmlHint) || bytes.HasPrefix(body, htmlBOM) || !htmlSniff(content) {
@@ -81,6 +84,16 @@ func htmlInsert(content, payload []byte) ([]byte, error) {
 	flag := []byte("0:")
 	if len(content) != len(body) {
 		flag[0] = '1'
+	} else {
+		matches := htmlCharset.FindAllSubmatch(body[:min(len(body), 1024)], -1)
+		if len(matches) == 0 && bytes.IndexFunc(body, func(r rune) bool { return r > 127 }) != -1 {
+			return nil, containerErr("No UTF-8 declaration; use a sidecar")
+		}
+		for _, match := range matches {
+			if !bytes.EqualFold(match[1], []byte("utf-8")) && !bytes.EqualFold(match[1], []byte("utf8")) {
+				return nil, containerErr("Conflicting HTML encoding; use a sidecar")
+			}
+		}
 	}
 	return cat(htmlBegin, flag, base64.StdEncoding.AppendEncode(nil, payload), htmlEnd, body), nil
 }
@@ -344,6 +357,10 @@ func pathSuffix(filename string) string {
 	return ""
 }
 
+func preferSidecar(binding string) bool {
+	return binding == "js" || binding == "css" || binding == "json"
+}
+
 func detectBinding(data []byte, filename string) *bindingDef {
 	if len(data) >= 22 && bytes.HasPrefix(data, zipLFH) {
 		if kind := ooxmlDetectKind(data); kind != "" {
@@ -356,6 +373,9 @@ func detectBinding(data []byte, filename string) *bindingDef {
 		return nil
 	}
 	for _, b := range binaryBindings[:9] {
+		if b.name == "mp3" && !bytes.HasPrefix(data, []byte("ID3")) && pathSuffix(filename) != ".mp3" {
+			continue
+		}
 		if b.detect(data) {
 			return b
 		}
@@ -429,6 +449,9 @@ func extract(data []byte, filename string) (*Extracted, error) {
 	canonical, err := b.insert(content, payload)
 	if err != nil {
 		if isContainer(err) {
+			if b == htmlBinding {
+				return nil, embedErr("Malformed signed HTML document: " + err.Error())
+			}
 			return nil, profileErr("Signed " + strings.ToUpper(b.name) + " content is outside the supported profile: " + err.Error())
 		}
 		return nil, err

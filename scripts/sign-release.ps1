@@ -50,7 +50,7 @@ if ($Downloads) {
       }
     }
   }
-  foreach ($pin in '0.5.0', '0.5.1') {
+  foreach ($pin in '0.5.0', '0.5.1', '0.5.2') {
     if (!(Test-Path -LiteralPath (Join-Path $dir "sdpp-cli-$pin-linux-amd64.tar.gz") -PathType Leaf)) {
       throw "Preserve the exact $pin Linux CLI archive used by existing pinned workflows"
     }

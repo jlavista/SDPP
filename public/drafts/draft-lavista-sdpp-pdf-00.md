@@ -5,15 +5,13 @@ docname: draft-lavista-sdpp-pdf-00
 category: exp
 ipr: trust200902
 submissiontype: IETF
-date: 2026-12-13
+date: 2026-12-19
 workgroup: Individual Submission
 pi: [toc, sortrefs, symrefs]
 author:
   - name: Juan Lavista Ferres
     ins: J. Lavista Ferres
 normative:
-  RFC2119:
-  RFC8174:
   RFC5234:
   RFC7405:
   SDPPCORE:
@@ -22,6 +20,12 @@ normative:
       - name: Juan Lavista Ferres
     seriesinfo:
       Internet-Draft: draft-lavista-sdpp-00
+  SDPPEMB:
+    title: "Simple Domain Provenance Protocol (SDPP): Experimental Embedded Signature Bindings"
+    author:
+      - name: Juan Lavista Ferres
+    seriesinfo:
+      Internet-Draft: draft-lavista-sdpp-embedded-00
   PDF17:
     title: "Document management -- Portable document format -- Part 1: PDF 1.7"
     author:
@@ -39,6 +43,11 @@ normative:
       ISO: 32000-2:2020
     target: https://www.iso.org/standard/75839.html
 informative:
+  SDPPVECTORS:
+    title: "SDPP test vectors"
+    author:
+      - name: Juan Lavista Ferres
+    target: https://sdpp.net/specifications.html
   PDFATTACKS:
     title: "1 Trillion Dollar Refund: How To Spoof PDF Signatures"
     author:
@@ -68,11 +77,9 @@ SDPP core {{SDPPCORE}} does not define PDF-specific interpretation rules. This d
 
 # Scope and Experimental Status
 
-The binding identifier is exactly `pdf`, whose ASCII bytes are used in the SDPP core signing input. The protected bytes `C` are a reconstructed PDF produced by removing the single, designated SDPP block from the distributed file. No rendering, text extraction, object recompression, or file canonicalization is allowed.
+The identifier `pdf` is registered by {{SDPPCORE}}. Implementations claiming PDF conformance MUST apply the common embedded procedures, limits, detection, reconstruction and outcome mapping of {{SDPPEMB}} plus this PDF profile. Identify a candidate by `%PDF-` at byte zero, not by its filename.
 
 This specification is **experimental**. It currently excludes linearized PDFs, encrypted PDFs, PDFs with existing native digital signatures, damaged PDFs requiring repair, and any document whose unambiguous structure cannot be established. These restrictions are not acceptable as a long-term universal PDF solution; their actual impact must be measured.
-
-The detached `detached` binding defined by SDPP core {{SDPPCORE}} remains an interoperable fallback for unsupported files, but it requires a separate signature file and is therefore **not** a substitute for the flagship one-PDF experience.
 
 # Signature Storage Proposal
 
@@ -89,13 +96,10 @@ startxref
 The shown Base64 fields are placeholders; the example is **not** a valid signed document. The record line is wrapped for display; in a file it is a single line. In the actual format:
 
 * The block starts with the exact ASCII line `%SDPP-BEGIN` followed by LF (`0x0A`).
-* Each record is prefixed with `%SDPP ` and ends in LF. The core record, including any inline unsigned evidence fields (`tst`, `dns`, `kh`, or future evidence fields, up to 8 total), is at most 131072 printable ASCII octets, excluding the prefix and LF.
+* Each payload line receives the prefix `%SDPP `, retaining its LF.
 * The block ends with the exact line `%SDPP-END` followed by LF.
-* The block contains between 1 and 16 records. A second SDPP block is prohibited.
-* The block, including its delimiter lines, counts toward the core limit of 1048576 octets of SDPP data per file.
-* The signed representation preserves every non-SDPP octet of the original file exactly; no cross-reference or object offsets are rewritten.
 
-The block's delimiters and the exact removal rule are part of the binding. Records use the SDPP core signing input with `F = pdf`. Optional unsigned evidence (`tst` RFC 3161 timestamps, a `dns` archived DNSSEC chain, and/or a `kh` key-history pointer) follows `b` on that same comment line, not in a second block. A bare timestamp covers the decoded PDF-binding signature; a joint archival timestamp covers the `SDPP-DNSSEC1` imprint over `I` (with `F = pdf`), `b`, and `dns`. Neither unsigned evidence nor its delimiter enters the publisher signing input. The core version envelope and per-record unsupported-version handling apply.
+For `insert`, prepend the encoded block to the final `startxref` line. For `split`, remove the entire adjacent block including its final LF and remove just the prefix from each record to recover the payload. Do not rewrite offsets, cross-references, existing line endings or earlier revisions. Every whitespace-delimited token in the block MUST begin with `%` or contain `=`. Thus no token can be a standalone `obj`, `xref`, `trailer` or `stream` keyword. Reject any block that violates this constraint, including a future record syntax that is unsafe here.
 
 ## Supported PDF structural profile
 
@@ -111,32 +115,11 @@ An implementation unable to establish these properties MUST reject the input as 
 
 A file with existing standard PDF digital signatures is excluded because inserting bytes may change its existing signed byte ranges or signature validation. This document does not define an Adobe Acrobat-compatible native signature dictionary.
 
-# Signing
+Walk the active cross-reference chain, including earlier revisions via `/Prev`, rejecting cycles, hybrid-reference structures and out-of-bounds offsets. For classic cross-reference tables and supported cross-reference streams, check that every ordinary in-use object offset identifies the matching number and generation and parses to `endobj`; check compressed references against their object streams. Reject overlaps and hidden objects. Outside the recognized structures allow only whitespace, comments and valid earlier revision footers. Check both the received file and reconstructed PDF without repair.
 
-A publisher signing an eligible PDF:
+# Authenticated Viewing
 
-1. Validates the unsigned original and establishes the unique insertion location before the final `startxref`.
-2. Defines `C` as **all** the original PDF's bytes and `F = pdf`.
-3. Performs the normal SDPP core signing procedure over `C`.
-4. Encodes the resulting record inside the comment block without altering any other original bytes.
-5. Confirms that removing the block yields a file byte-for-byte identical to `C`, and that both the unsigned and embedded forms parse without repair under the supported profile.
-
-When adding an independent second domain signature, the signer extracts `C` from the existing valid block, appends one new canonical record inside the **same** block, and repeats the validation. The signatures are over identical `C`. The protocol does not prove that no other signatures were stripped before distribution.
-
-# Verification and Authenticated Viewing
-
-A verifier MUST locate the **one** designated SDPP block from the validated final `startxref` structure. It MUST NOT search the whole file for arbitrary `%SDPP-BEGIN` substrings and remove whichever it finds. It MUST reject duplicate candidate blocks, malformed block framing, or an unsupported PDF structure.
-
-A verifier then:
-
-1. Removes the entire block, including its final LF, leaving every other byte unchanged; the result is `C`.
-2. Confirms that `C` has the same valid supported PDF structure and that insertion/removal cannot change the active object graph or effective PDF content.
-3. Computes SHA-512(`C`) and performs SDPP core verification with `F = pdf`, independently for each record.
-4. Reports each signing domain and its core authorization path: matching DNSSEC-authenticated TXT, or matching TXT and publisher HTTPS for a confirmed unsigned delegation. An embedded key or optional timestamp cannot authorize a domain or override full revocation. Report trusted time separately. Verification is not proof that the PDF is safe, correct, or identically rendered by every PDF viewer.
-
-A verifier SHOULD provide a **view or save authenticated original** action that uses the reconstructed, cryptographically authenticated `C`, instead of an untrusted interpretation of the signed file. This is a user-interface safeguard and requires no extra user action for cryptographic verification.
-
-An appended PDF incremental update after the designated block MUST NOT be considered authenticated by a signature covering an earlier revision. The verifier MUST reject structural circumstances that make the current interpreted document depend on bytes excluded from `C`.
+Locate the block from the validated final footer, never from bytes in a stream. A later incremental update leaves any earlier block misplaced; it cannot authenticate the current revision. Offer to view or save the authenticated reconstructed original, rather than assuming every PDF viewer interprets the distributed bytes the same way.
 
 # Security Considerations
 
@@ -163,19 +146,23 @@ Synthetic interoperability testing alone is insufficient to establish production
 
 # IANA Considerations
 
-This binding defines the literal core binding identifier `pdf` and requests no DNS name, cryptographic suite, or other IANA allocation. Any future binding name coordination belongs to the SDPP core or a subsequent document, not to publisher configuration.
+No additional registration is requested.
 
 --- back
 
 # PDF Comment Block Grammar
 
-The ABNF uses {{RFC5234}} and case-sensitive literals {{RFC7405}}. `record-line` must also conform to the SDPP core version envelope (`versioned-record`), with version 1 records conforming to the full SDPP core record syntax and semantic checks.
+The ABNF uses {{RFC5234}} and case-sensitive literals {{RFC7405}}. The record and size limits in {{SDPPCORE}} and {{SDPPEMB}} apply in addition to this placement grammar.
 
 ~~~
 pdf-block = %s"%SDPP-BEGIN" LF
-            1*16( %s"%SDPP " record-line LF )
+            1*( %s"%SDPP " record-line LF )
             %s"%SDPP-END" LF
-record-line = 1*131072( %x20-7E )
+record-line = 1*( %x20-7E )
 ~~~
 
 This grammar alone does not establish that the block is safely positioned in a valid PDF. Structural requirements in the body are mandatory. No arbitrary whitespace or additional comment lines are allowed inside a block.
+
+# Test Vectors
+
+Use `sdpp-pdf-vectors-00.json`, the `pdf` subset of `sdpp-embedded-vectors-00.json` {{SDPPVECTORS}}. Check reconstruction against the unsigned PDF as well as the outcome. A correct footer alone does not establish profile compliance.

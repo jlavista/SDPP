@@ -1,12 +1,12 @@
 # sdpp (Rust)
 
-This is the Rust implementation of the **Simple Domain Provenance Protocol** (SDPP) library API, version 0.2.2
+This is the Rust implementation of the **Simple Domain Provenance Protocol** (SDPP) library API, version 0.3.0
 (`libraries/API.md`). It implements the protocol defined in `draft-lavista-sdpp-00` (`public/drafts/`).
 
 You sign files offline with a post-quantum **ML-DSA** key (FIPS 204). The default algorithm is `mldsa87`; `mldsa65`
 is also supported. Every hash is SHA-512. Verifiers check each signature against the key record published at
-`<selector>._sdpp.<domain>`. With DNSSEC, DNS alone is enough. Without it, the verifier also fetches the
-byte-identical line from the publisher's HTTPS site (`https://<domain>/.well-known/sdpp/<selector>.txt`).
+`<selector>._sdpp.<domain>`. With DNSSEC, DNS alone is enough. Without it, the verifier needs permission to
+fetch the byte-identical line from the publisher's HTTPS site. Otherwise it reports `Unable to verify`.
 
 Signatures can be embedded in 16 formats: png, jpeg, webp, gif, pdf, mov, mp4, webm, mp3, docx, xlsx, pptx,
 html, js, css and json. Any other file gets a detached `.sdpp` sidecar.
@@ -68,7 +68,7 @@ fn main() -> sdpp::Result<()> {
         std::fs::write("photo.png.sdpp", sidecar)?; // detached fallback
     }
 
-    // Verify with DNS-over-HTTPS, plus the publisher's HTTPS key file when the zone is not signed.
+    // Verify using a trusted validating DoH resolver. No publisher contact by default.
     let report = sdpp::verify(&std::fs::read("photo.png")?, &VerifyOptions::default())?;
     for record in &report.records {
         println!("{} [{}]: {}", record.status, record.algorithm.as_deref().unwrap_or("?"), record.reason);
@@ -101,7 +101,7 @@ Every fallible function returns `sdpp::Result<T>` (`Result<T, sdpp::Error>`). Na
 
 | Name | Description |
 |---|---|
-| `VERSION: &str` | Library API version (`"0.2.2"`). |
+| `VERSION: &str` | Library API version (`"0.3.0"`). |
 | `ALGORITHMS: [&str; 2]` | `["mldsa87", "mldsa65"]`, default first. |
 | `DEFAULT_ALGORITHM: &str` | `"mldsa87"`. |
 | `SUPPORTED_FORMATS: [&str; 16]` | Embedded binding identifiers, in routing order. |
@@ -154,7 +154,7 @@ Signing never uses the network.
 |---|---|
 | `sign_detached(content: &[u8], domain: &str, selector: &str, key: &PrivateKey, options: &SignOptions) -> Result<Vec<u8>>` | Returns sidecar bytes: one record line plus LF over SHA-512 of `content`. The record is appended to `options.existing_sidecar` if one is given (co-signature). It is an error if the result would exceed 16 records or 1,048,576 octets. |
 | `sign_embedded(data: &[u8], domain: &str, selector: &str, key: &PrivateKey, options: &SignOptions) -> Result<Vec<u8>>` | Returns the file with a record embedded. Existing records are kept, so this co-signs. See the notes below the table. |
-| `sign_file(data: &[u8], domain: &str, selector: &str, key: &PrivateKey, options: &SignOptions) -> Result<SignResult>` | Embeds when `options.embed` is set (the default). Signs detached when the file is not a supported format, is outside a profile, or the payload does not fit. |
+| `sign_file(data: &[u8], domain: &str, selector: &str, key: &PrivateKey, options: &SignOptions) -> Result<SignResult>` | Embeds when enabled for the format. Signs detached when the file is not a supported format, is outside a profile, or the payload does not fit. |
 | `sign_folder(folder: impl AsRef<Path>, domain: &str, selector: &str, key: &PrivateKey, options: &SignOptions) -> Result<Vec<PathBuf>>` | Signs every file in the folder tree that lacks a current record for this domain and selector. Returns the paths it wrote (signed files and sidecars). See the notes below the table. |
 
 `sign_embedded` behaves as follows:
@@ -171,7 +171,7 @@ Signing never uses the network.
   `.sdpp` file.
 - Each supported sidecar or embedded record is independently checked. Valid co-signatures are retained.
 - A file whose embedded block already holds a record for this domain and selector is skipped.
-- With `embed`, a supported file with a usable block gets the record embedded, and its sidecar, if any, is deleted.
+- When embedding is enabled for the format, a file with a usable block gets the record embedded, and its sidecar, if any, is deleted.
   This does not happen when the sidecar holds another signer's current record, because embedding would change the
   file and invalidate that record.
 - Otherwise the record is appended to `<file>.sdpp`, unless the sidecar already holds a record for this domain and
@@ -185,7 +185,8 @@ Signing never uses the network.
 - `time: Option<u64>`: the signing time in Unix seconds. The default is now.
 - `deterministic: bool`: FIPS 204 deterministic signing, for test vectors. The default is `false`, which signs hedged.
 - `filename: Option<String>`: routes the text formats (`.html`, `.js`, `.css`, `.json`).
-- `embed: bool`: the default is `true`.
+- `embed: bool`: defaults to `true`. Set to `false` to disable embedding in `sign_file` and `sign_folder`.
+- `embed_text: bool`: defaults to `false`. Set to `true` alongside `embed` to embed JavaScript, CSS and JSON.
 - `existing_sidecar: Option<Vec<u8>>`: used by `sign_detached`.
 - `warn: Option<Arc<dyn Fn(&str) + Send + Sync>>`: receives the warnings of `sign_folder`. The default, `None`, writes
   `warning: ...` lines to standard error.
@@ -257,8 +258,8 @@ Otherwise the record is `Unable to verify`, with a reason like
   contains `policy`, and causes no lookup.
 - `lookup_txt: Option<Box<dyn Fn(&str) -> Result<Answer>>>`: a test hook that replaces network access. It receives the
   owner name without a trailing dot. If it returns `Err`, discovery fails.
-- `fetch_https_key: Option<Box<dyn Fn(&str, &str) -> Result<Vec<u8>>>>`: a test hook that replaces network access. If
-  it returns `Err`, discovery fails.
+- `fetch_https_key`: off by default. Set `Some(Box::new(sdpp::fetch_https_key))` only with permission to share
+  the reader's IP address, selector and time with the publisher, or supply a custom callback. An error fails discovery.
 
 A file looks up at most 16 distinct owner names. Duplicate names are looked up once.
 
@@ -287,6 +288,9 @@ A file looks up at most 16 distinct owner names. Duplicate names are looked up o
 
 - `status: TimeStatus`: `absent`, `not checked`, `untrusted` or `trusted`.
 - `tokens`
+- `proofs`: accepted tokens in order, with one-based `token`, `renewal`, `time`, `authority`, `anchor_sha256`
+  (lowercase DER fingerprint), `trust_source` and `trust_version`. `TsaTrust::Public` reports `built-in` and
+  `Some(PUBLIC_TSA_ROOTS_VERSION)`; caller-supplied roots report `user-supplied` and `None`.
 - `trusted_time`: the original time, from the earliest passing direct token.
 - `authority`
 - `renewed_time`: from the latest passing renewal.
@@ -313,7 +317,7 @@ A record holds at most four tokens.
 | `timestamp_request(target: &[u8], options: &TimestampOptions) -> Result<Vec<u8>>` | Builds a DER TimeStampReq for the selected record of a sidecar or embedded-signature file, after checking that record's digest and signature. See the notes below the table. |
 | `fetch_timestamp(url: &str, request: &[u8], timeout: Option<Duration>) -> Result<Vec<u8>>` | POSTs the request to an `http(s)` TSA, without redirects (default timeout 30 s), and returns the response. |
 | `timestamp_attach(target: &[u8], request: &[u8], response: &[u8], tsa_roots: &TsaTrust, options: &TimestampOptions) -> Result<Vec<u8>>` | Checks the response against the request and validates the token. Then it appends `; tst=` to the record and rewrites the sidecar or embedded block. Nothing is returned if a limit would break. |
-| `verify_timestamp(token: &[u8], target: &[u8], tsa_roots: &TsaTrust) -> Result<TimestampProof>` | Validates one token whose imprint is SHA-512 of `target`. Returns `TimestampProof { time, authority, not_after }`. |
+| `verify_timestamp(token: &[u8], target: &[u8], tsa_roots: &TsaTrust) -> Result<TimestampProof>` | Validates one token whose imprint is SHA-512 of `target`. Returns `TimestampProof { time, authority, not_after, anchor_sha256, trust_source, trust_version }`. |
 | `load_tsa_roots(pem: &[u8]) -> Result<TsaRoots>` | Parses trusted TSA root certificates from PEM. |
 
 The `timestamp_request` request has these properties:

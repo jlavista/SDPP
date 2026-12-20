@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -179,16 +178,18 @@ Options:
   --tsa-ca PATH           validate timestamps against the CA certificates in this PEM file instead
   --json                  print {"folder", "files": [{"path", "timestamp"}], "warnings"} instead`,
 	"verify": `Usage: sdpp verify FILE [--sidecar FILE.sdpp] [--resolver cloudflare|google|quad9] [--tsa-ca PATH] [--no-tsa]
-                   [--algorithms mldsa87,mldsa65] [--expected-domain DOMAIN] [--history] [--registration] [--json]
+                   [--algorithms mldsa87,mldsa65] [--expected-domain DOMAIN] [--any-expected]
+                   [--local-dnssec] [--confirm-publisher] [--history] [--registration] [--json]
 
 Verifies FILE's signatures: those in --sidecar, else in FILE.sdpp when it exists, else the one embedded in
 FILE. Each signing key must match the domain's DNS TXT record at NAME._sdpp.DOMAIN (DNS-over-HTTPS with
 DNSSEC); when the zone is not DNSSEC-signed, the identical line must also be served at
-https://DOMAIN/.well-known/sdpp/NAME.txt. Timestamps are checked against the built-in public TSA roots.
+https://DOMAIN/.well-known/sdpp/NAME.txt. Use --confirm-publisher to allow that request.
+Timestamps are checked against the built-in public TSA roots.
 
 Shows, per signature: the result, the signing domain and key, the algorithm, how the key was authorized, the
-signer's claimed time and the timestamp evidence. Exit code 0 when every signature is Verified, 1 otherwise
-(including Unsigned).
+signer's claimed time and the timestamp evidence. Exit code 0 when every signature is Verified and matches
+the expected domain if supplied, 1 otherwise (including Unsigned). --any-expected relaxes this policy.
 
 Options:
   --sidecar FILE.sdpp     detached signature file to check
@@ -197,7 +198,10 @@ Options:
   --no-tsa                do not check timestamps (time evidence "not checked")
   --tsa-roots WHICH       older spelling: public (the default), none (= --no-tsa) or PATH (= --tsa-ca PATH)
   --algorithms LIST       accepted algorithms (default mldsa87,mldsa65); others are "Unable to verify"
-  --expected-domain DOMAIN  require every signature to verify for this exact lower-case DNS name
+  --expected-domain DOMAIN  require every signature to verify for this exact domain
+  --any-expected          accept at least one verified record for --expected-domain; still show all records
+  --local-dnssec          verify live DNSSEC proofs locally instead of trusting the resolver
+  --confirm-publisher     allow publisher HTTPS for unsigned DNS (reveals your IP address and time)
   --history               also fetch each signing domain's key history (https://DOMAIN/.well-known/sdpp/history/
                           entries.txt; this contacts the publisher), show when the key was added and which key
                           endorsed it, and check the Sigsum proofs served beside it (submitter.pub, N.proof) to
@@ -801,6 +805,7 @@ func (c *cli) keygen(args []string) (int, error) {
 	if err := choice("alg", alg.v, sdpp.Algorithms); err != nil {
 		return 2, err
 	}
+	domain.v = normalizeDomain(domain.v)
 	if _, err := sdpp.DNSName(domain.v, selector.v); err != nil {
 		return 2, err
 	}
@@ -991,6 +996,7 @@ func (c *cli) sign(args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
+	domain.v = normalizeDomain(domain.v)
 	if _, err := sdpp.DNSName(domain.v, selector.v); err != nil {
 		return 2, err
 	}
@@ -1005,7 +1011,7 @@ func (c *cli) sign(args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
-	var roots []*x509.Certificate
+	var roots *stampRoots
 	if !*noTimestamp {
 		if roots, err = tsaRoots(&tsaCA); err != nil {
 			return 2, err
@@ -1103,7 +1109,7 @@ func (c *cli) sign(args []string) (int, error) {
 	}
 	c.row("Signature", where)
 	c.row("Algorithm", algorithmLabel(k.Algorithm()))
-	c.row("Signed by", fmt.Sprintf(`%s (selector "%s")`, domain.v, selector.v))
+	c.row("Signed by", fmt.Sprintf(`%s (selector "%s")`, sdpp.DisplayDomain(domain.v), selector.v))
 	if pointer != "" {
 		c.row("Key history", hist.pointerText())
 	}
@@ -1130,7 +1136,7 @@ type signFolderJSON struct {
 }
 
 // stampFolder timestamps each newly signed file of a folder in turn; failures are only warnings.
-func stampFolder(written []string, client *tsaClient, roots []*x509.Certificate, warn, note func(string)) map[string]*stampResult {
+func stampFolder(written []string, client *tsaClient, roots *stampRoots, warn, note func(string)) map[string]*stampResult {
 	stamps := map[string]*stampResult{}
 	for _, p := range written {
 		data, err := readTarget(p)
@@ -1175,6 +1181,7 @@ func (c *cli) signFolder(args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
+	domain.v = normalizeDomain(domain.v)
 	if _, err := sdpp.DNSName(domain.v, selector.v); err != nil {
 		return 2, err
 	}
@@ -1182,7 +1189,7 @@ func (c *cli) signFolder(args []string) (int, error) {
 	if st, err := os.Stat(folder); err != nil || !st.IsDir() {
 		return 2, fmt.Errorf("%s is not a folder", folder)
 	}
-	var roots []*x509.Certificate
+	var roots *stampRoots
 	if !*noTimestamp {
 		if roots, err = tsaRoots(&tsaCA); err != nil {
 			return 2, err
@@ -1205,7 +1212,7 @@ func (c *cli) signFolder(args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
-	written, err := sdpp.SignFolder(folder, domain.v, selector.v, k, &sdpp.SignFolderOptions{Detached: !*embed, Warn: warn,
+	written, err := sdpp.SignFolder(folder, domain.v, selector.v, k, &sdpp.SignFolderOptions{Detached: !*embed, EmbedText: *embed, Warn: warn,
 		HistoryPointer: pointer})
 	if err != nil {
 		return 2, err
@@ -1237,15 +1244,16 @@ var (
 )
 
 type timeEvidenceJSON struct {
-	AccuracyMs       *float64 `json:"accuracy_ms"`
-	Status           string   `json:"status"`
-	Tokens           int      `json:"tokens"`
-	TrustedTime      *int64   `json:"trusted_time"`
-	Authority        *string  `json:"authority"`
-	RenewedTime      *int64   `json:"renewed_time"`
-	RenewedAuthority *string  `json:"renewed_authority"`
-	RenewBefore      *int64   `json:"renew_before"`
-	Warnings         []string `json:"warnings"`
+	Proofs           []sdpp.TimestampEvidence `json:"proofs"`
+	AccuracyMs       *float64                 `json:"accuracy_ms"`
+	Status           string                   `json:"status"`
+	Tokens           int                      `json:"tokens"`
+	TrustedTime      *int64                   `json:"trusted_time"`
+	Authority        *string                  `json:"authority"`
+	RenewedTime      *int64                   `json:"renewed_time"`
+	RenewedAuthority *string                  `json:"renewed_authority"`
+	RenewBefore      *int64                   `json:"renew_before"`
+	Warnings         []string                 `json:"warnings"`
 }
 
 type verifyRecordJSON struct {
@@ -1261,13 +1269,14 @@ type verifyRecordJSON struct {
 }
 
 type verifyJSON struct {
-	File           string             `json:"file"`
-	Binding        string             `json:"binding"`
-	Records        []verifyRecordJSON `json:"records"`
-	KeyLookups     int                `json:"key_lookups"`
-	HTTPSLookups   int                `json:"https_lookups"`
-	Verified       bool               `json:"verified"`
-	ExpectedDomain string             `json:"expected_domain,omitempty"`
+	File           string                   `json:"file"`
+	Binding        string                   `json:"binding"`
+	Records        []verifyRecordJSON       `json:"records"`
+	KeyLookups     int                      `json:"key_lookups"`
+	HTTPSLookups   int                      `json:"https_lookups"`
+	Summary        sdpp.VerificationSummary `json:"summary"`
+	Verified       bool                     `json:"verified"`
+	ExpectedDomain string                   `json:"expected_domain,omitempty"`
 	// Histories is set by verify --history only (a *domainHistories).
 	Histories any `json:"histories,omitempty"`
 	// Registrations is set by verify --registration only (a *domainRegistrations).
@@ -1284,7 +1293,7 @@ func recordJSON(r sdpp.Result) verifyRecordJSON {
 		}
 		out.TimeEvidence = &timeEvidenceJSON{AccuracyMs: e.AccuracyMs, Status: e.Status, Tokens: e.Tokens, TrustedTime: e.TrustedTime,
 			Authority: strPtr(e.Authority), RenewedTime: e.RenewedTime, RenewedAuthority: strPtr(e.RenewedAuthority),
-			RenewBefore: e.RenewBefore, Warnings: warnings}
+			RenewBefore: e.RenewBefore, Warnings: warnings, Proofs: e.Proofs}
 	}
 	return out
 }
@@ -1347,6 +1356,14 @@ func timeRows(e *sdpp.TimeEvidence) [][2]string {
 	if e.RenewedTime != nil {
 		rows = append(rows, [2]string{"Renewed", fmt.Sprintf("%s by %s", when(e.RenewedTime), e.RenewedAuthority)})
 	}
+	for _, p := range e.Proofs {
+		label := "Token"
+		if p.Renewal {
+			label = "Renewal"
+		}
+		rows = append(rows, [2]string{fmt.Sprintf("%s %d", label, p.Token),
+			fmt.Sprintf("%s by %s; %s", when(&p.Time), p.Authority, trustText(p.TimestampTrust))})
+	}
 	if e.RenewBefore != nil {
 		rows = append(rows, [2]string{"Renew before", when(e.RenewBefore)})
 	}
@@ -1364,7 +1381,7 @@ func resultRows(r sdpp.Result) [][2]string {
 		if r.Status == sdpp.StatusVerifiedDNSSEC || r.Status == sdpp.StatusVerifiedDNSHTTPS {
 			label = "Signed by"
 		}
-		rows = append(rows, [2]string{label, fmt.Sprintf(`%s (selector "%s")`, r.Domain, r.Selector)})
+		rows = append(rows, [2]string{label, fmt.Sprintf(`%s (selector "%s")`, sdpp.DisplayDomain(r.Domain), r.Selector)})
 	}
 	if r.Algorithm != "" {
 		rows = append(rows, [2]string{"Algorithm", algorithmLabel(r.Algorithm)})
@@ -1438,10 +1455,14 @@ func signatureSource(path string, option *strOpt) ([]byte, string, error) {
 	return sidecarFor(path)
 }
 
-// verifyData verifies data with the hooks above.
-func verifyData(data, sidecar []byte, name, resolver string, roots []byte, algorithms []string) (*sdpp.Report, error) {
-	return sdpp.Verify(data, &sdpp.VerifyOptions{Sidecar: sidecar, Filename: name, Resolver: resolver, TSARoots: roots,
-		Algorithms: algorithms, LookupTXT: verifyLookupTXT, FetchHTTPSKey: verifyFetchHTTPSKey})
+func publisherConfirmation(enabled bool, hook func(string, string) ([]byte, error)) func(string, string) ([]byte, error) {
+	if !enabled {
+		return nil
+	}
+	if hook != nil {
+		return hook
+	}
+	return sdpp.FetchHTTPSKey
 }
 
 // signatureWhere is the first line of the human verify output: where the signatures were found.
@@ -1474,6 +1495,9 @@ func (c *cli) verify(args []string) (int, error) {
 	withHistory := fs.Bool("history", false, "")
 	var expectedDomain strOpt
 	fs.Var(&expectedDomain, "expected-domain", "")
+	anyExpected := fs.Bool("any-expected", false, "")
+	confirmPublisher := fs.Bool("confirm-publisher", false, "")
+	localDNSSEC := fs.Bool("local-dnssec", false, "")
 	withRegistration := fs.Bool("registration", false, "")
 	asJSON := fs.Bool("json", false, "")
 	pos, err := c.parse(fs, args, []string{"FILE"})
@@ -1489,8 +1513,12 @@ func (c *cli) verify(args []string) (int, error) {
 	if legacyRoots.set && (*noTSA || tsaCA.set) {
 		return 2, usageError{"--tsa-roots cannot be combined with --tsa-ca or --no-tsa"}
 	}
+	if *anyExpected && !expectedDomain.set {
+		return 2, usageError{"--any-expected requires --expected-domain"}
+	}
 	if expectedDomain.set {
-		if _, err := sdpp.DNSName(expectedDomain.v, "a"); err != nil {
+		expectedDomain.v, err = sdpp.InputDomain(expectedDomain.v)
+		if err != nil {
 			return 2, usageError{"invalid --expected-domain"}
 		}
 	}
@@ -1511,7 +1539,9 @@ func (c *cli) verify(args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
-	report, err := verifyData(data, sidecarData, filepath.Base(path), resolver.v, roots, algs)
+	report, err := sdpp.Verify(data, &sdpp.VerifyOptions{Sidecar: sidecarData, Filename: filepath.Base(path), Resolver: resolver.v,
+		LocalDNSSEC: *localDNSSEC, TSARoots: roots, Algorithms: algs, LookupTXT: verifyLookupTXT,
+		FetchHTTPSKey: publisherConfirmation(*confirmPublisher, verifyFetchHTTPSKey)})
 	if err != nil {
 		return 2, err
 	}
@@ -1522,7 +1552,9 @@ func (c *cli) verify(args []string) (int, error) {
 		}
 	}
 	code := 1
-	if matches && sdpp.IsVerified(report) {
+	summary := report.Summary(expectedDomain.v)
+	if (*anyExpected && summary.ExpectedDomainVerified != nil && *summary.ExpectedDomainVerified) ||
+		(!*anyExpected && matches && summary.AllRecordsVerified) {
 		code = 0
 	}
 	// The key histories (with their public logs) and the domain registrations are looked up only on
@@ -1534,6 +1566,7 @@ func (c *cli) verify(args []string) (int, error) {
 	}
 	if *asJSON {
 		doc := reportJSON(path, report)
+		doc.Summary = summary
 		doc.Verified = code == 0
 		doc.ExpectedDomain = expectedDomain.v
 		if signals != nil && signals.histories != nil {
@@ -1548,13 +1581,27 @@ func (c *cli) verify(args []string) (int, error) {
 		return code, c.printJSON(doc)
 	}
 	fmt.Fprintf(c.stdout, "%s: %s\n", path, signatureWhere(report, sidecarPath))
-	if !matches {
+	if summary.MixedResults {
+		fmt.Fprintln(c.stdout, "Mixed results: check each signature below.")
+	}
+	if summary.ExpectedDomainPresent != nil && !*summary.ExpectedDomainPresent {
+		fmt.Fprintf(c.stdout, "No record from the expected domain: %s\n", expectedDomain.v)
+	}
+	if summary.Resolver != "" {
+		fmt.Fprintf(c.stdout, "DNSSEC validation: %s (DoH: %s)\n", summary.DNSSECValidation, summary.Resolver)
+	}
+	if *anyExpected {
+		fmt.Fprintf(c.stdout, "At least one verified signature for %s: %t\n", expectedDomain.v, code == 0)
+	} else if !matches {
 		fmt.Fprintf(c.stdout, "Domain mismatch: expected %s\n", expectedDomain.v)
 	}
 	for i, r := range report.Records {
 		fmt.Fprintln(c.stdout)
 		if len(report.Records) > 1 {
 			fmt.Fprintf(c.stdout, "Signature %d of %d\n", i+1, len(report.Records))
+		}
+		if summary.States[i] != "Verified" {
+			c.row("Summary", summary.States[i])
 		}
 		rows := append(resultRows(r), plainRows(signals.view(i))...)
 		for _, row := range rows {
@@ -1917,7 +1964,7 @@ func (c *cli) timestampAttach(args []string) (int, error) {
 	name := filepath.Base(pos[0])
 	// The library does not tell a renewal request from a first one; compare the request's imprint.
 	renew := isRenewalRequest(data, name, rec, req)
-	output, err := sdpp.TimestampAttach(data, req, resp, roots, &sdpp.TimestampOptions{Record: rec, Filename: name, Renew: renew})
+	output, err := sdpp.TimestampAttach(data, req, resp, roots.certs, &sdpp.TimestampOptions{Record: rec, Filename: name, Renew: renew})
 	if err != nil {
 		return 2, err
 	}

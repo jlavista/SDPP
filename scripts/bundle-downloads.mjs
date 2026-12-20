@@ -2,8 +2,9 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { buildIntegrations } from './build-integrations.mjs';
+import { listName } from './check-tsa-roots.mjs';
 
-const LIBRARY_VERSION = '0.2.2';
+const LIBRARY_VERSION = '0.3.0';
 const out = 'public/downloads';
 // Release archives (libraries, desktop app and CLI) are built into libraries/packages.
 rmSync(out, { recursive: true, force: true });
@@ -17,9 +18,12 @@ copyFileSync('web/dnssec-archive.ts', `${out}/dnssec-archive.ts.txt`);
 copyFileSync('web/dnssec-crypto.ts', `${out}/dnssec-crypto.ts.txt`);
 
 // The built-in public TSA roots as a PEM file, for `sdpp verify --tsa-ca public-tsa-roots.pem`.
-const roots = /PUBLIC_TSA_ROOTS_PEM = `([\s\S]*?)`/.exec(readFileSync('web/public-tsa-roots.ts', 'utf8'));
-if (!roots) throw new Error('PUBLIC_TSA_ROOTS_PEM not found');
-writeFileSync(`${out}/public-tsa-roots.pem`, roots[1].trim() + '\n');
+copyFileSync(`trust/${listName}`, `${out}/public-tsa-roots.pem`);
+for (const name of readdirSync('trust')) {
+  if (/^(public-tsa-roots-\d{4}-\d{2}-\d{2}\.pem|tsa-policy-\d{4}-\d{2}-\d{2}\.txt)$/.test(name)) {
+    copyFileSync(`trust/${name}`, `${out}/${name}`);
+  }
+}
 
 // Source archives for each language library (packages built by the library toolchains, if present).
 for (const lang of ['go', 'rust', 'csharp', 'java']) {
@@ -39,6 +43,7 @@ if (existsSync('libraries/packages')) {
   const pinned = new Map([
     ['sdpp-cli-0.5.0-linux-amd64.tar.gz', 'cae44c751575d71f2d86b8193a4657b9fb57e10c242d45bda7cff4381a59162d'],
     ['sdpp-cli-0.5.1-linux-amd64.tar.gz', 'b165207b593630c2e42347097f9455e031ca123904e107c261bfb5d4d27138c4'],
+    ['sdpp-cli-0.5.2-linux-amd64.tar.gz', 'bd2d5bb5b17523a954ac5d1c35f940571b8ec0e2d83035248a97f64b0a3c5c6d'],
   ]);
   for (const name of readdirSync('libraries/packages')) {
     const version = /^sdpp-(cli|desktop)-/.test(name) ? appVersion : LIBRARY_VERSION;
@@ -52,10 +57,19 @@ if (existsSync('libraries/packages')) {
   }
 }
 for (const name of ['sdpp-test-vectors-00.json', 'sdpp-negative-vectors-00.json', 'sdpp-dns-assurance-cases-00.json',
-  'sdpp-timestamp-example-00.json', 'sdpp-embedded-vectors-00.json', 'sdpp-keyhistory-vectors-00.json',
+  'sdpp-timestamp-example-00.json', 'sdpp-timestamp-trust-00.json', 'sdpp-embedded-vectors-00.json', 'sdpp-keyhistory-vectors-00.json',
+  'sdpp-live-dnssec-00.json',
   'sdpp-sigsum-vectors-00.json']) {
   copyFileSync(`fixtures/${name}`, `${out}/${name}`);
 }
+
+// The PDF draft has its own download, derived from the shared suite so cases cannot drift.
+const embedded = JSON.parse(readFileSync('fixtures/sdpp-embedded-vectors-00.json', 'utf8'));
+const pdfCases = embedded.cases.filter(c => c.binding === 'pdf');
+if (!pdfCases.length) throw new Error('Missing PDF conformance cases');
+writeFileSync(`${out}/sdpp-pdf-vectors-00.json`, JSON.stringify({
+  ...embedded, description: 'PDF cases from sdpp-embedded-vectors-00.json.', cases: pdfCases,
+}, null, 2) + '\n');
 
 // Stable, byte-exact URLs for the live samples and their detached signatures: /examples/dispatch.txt (pq1, the
 // official sample), /examples/mldsa65.txt (pq65) and /examples/revoked.txt (revoked-pq).

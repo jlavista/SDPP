@@ -115,6 +115,9 @@ final class Core {
         }
         boolean idn = false;
         for (String l : labels) {
+            if (l.startsWith("--", 2) && !l.startsWith("xn--")) {
+                throw new SdppFormatException("Invalid IDNA domain");
+            }
             idn |= l.startsWith("xn--");
         }
         if (idn) {
@@ -714,6 +717,7 @@ final class Core {
         }
         byte[][] raws = new byte[n][];
         ValidatedTimestamp[] proofs = new ValidatedTimestamp[n];
+        List<TimeEvidence.Proof> accepted = new ArrayList<>();
         List<String> chains = new ArrayList<>();
         ValidatedTimestamp trusted = null;
         ValidatedTimestamp renewed = null;
@@ -760,6 +764,9 @@ final class Core {
                 continue;
             }
             proofs[i] = validated;
+            TimestampProof p = validated.proof();
+            accepted.add(new TimeEvidence.Proof(i + 1, renewal, p.time(), p.authority(), p.anchorSha256(),
+                    p.trustSource(), p.trustVersion()));
             if (renewal) {
                 chains.set(chains.size() - 1, chains.getLast() + " -> " + (i + 1));
             } else {
@@ -782,7 +789,8 @@ final class Core {
         return new TimeEvidence(trusted != null ? "trusted" : "untrusted", n,
                 trusted == null ? null : trusted.proof().time(), trusted == null ? null : trusted.proof().authority(),
                 renewed == null ? null : renewed.proof().time(), renewed == null ? null : renewed.proof().authority(),
-                latest == null ? null : latest.proof().notAfter(), warnings, trusted == null ? null : trusted.accuracyMs());
+                latest == null ? null : latest.proof().notAfter(), warnings, trusted == null ? null : trusted.accuracyMs(),
+                accepted);
     }
 
     // ---- verification ----
@@ -956,6 +964,9 @@ final class Core {
             if (secure) {
                 return new String[]{"Revoked", "DNSSEC-authenticated key record revokes this selector (empty ph=)"};
             }
+            if (confirm == null) {
+                return new String[]{"Unable to verify", "Revocation not confirmed. Publisher HTTPS is off."};
+            }
             if (fetch(record, lk, confirm, counters) && httpsLineMatches(lk.body, key.line())) {
                 return new String[]{"Revoked", "DNS key record and publisher HTTPS revoke this selector (empty ph=)"};
             }
@@ -975,6 +986,9 @@ final class Core {
                 return new String[]{"Unable to verify", retired};
             }
             return new String[]{"Verified (DNSSEC)", "Enclosed key matches the DNSSEC-authenticated key record"};
+        }
+        if (confirm == null) {
+            return new String[]{"Unable to verify", "Signature valid; domain not confirmed. Publisher HTTPS is off."};
         }
         if (!fetch(record, lk, confirm, counters)) {
             return new String[]{"Unable to verify", "Publisher HTTPS key file unavailable: " + lk.fetchError};

@@ -202,7 +202,25 @@ def time_evidence(line: str, roots: str) -> sdpp.TimeEvidence:
 
 
 def evidence_fields(evidence: sdpp.TimeEvidence) -> dict:
-    return {**asdict(evidence), "warnings": list(evidence.warnings)}
+    return {**asdict(evidence), "warnings": list(evidence.warnings), "proofs": [asdict(p) for p in evidence.proofs]}
+
+
+def test_timestamp_trust_source():
+    f = pq_fixture("sdpp-timestamp-trust-00.json")
+    record = sdpp.parse_record(f["record"])
+    data, sidecar = bytes.fromhex(f["content_hex"]), (f["record"] + "\n").encode()
+    assert sdpp.verify_offline(data, sidecar=sidecar)[0].valid
+    for roots, expected in (("public", "expected_public"), (sdpp.PUBLIC_TSA_ROOTS_PEM, "expected_custom"),
+                            (None, "expected_without_anchors")):
+        report = sdpp.verify(data, sidecar=sidecar, tsa_roots=roots, lookup_txt=lambda _: sdpp.Answer(
+            (sdpp.dns_txt_record(record.public_key),), "secure"), fetch_https_key=no_https)
+        result = report.records[0]
+        assert result.status == sdpp.VERIFIED_DNSSEC
+        assert [asdict(p) for p in result.time_evidence.proofs] == ([f[expected]] if roots else f[expected]["proofs"])
+        if roots is None:
+            assert result.time_evidence.trusted_time is None
+    with pytest.raises(ValueError):
+        sdpp.verify_timestamp(decode(record.timestamp_tokens[0]), record.signature, [])
 
 
 @pytest.mark.skipif(not TIMESTAMP, reason="the timestamp fixture has not been regenerated for ML-DSA")
@@ -274,6 +292,16 @@ def content_byte(signed: bytes, unsigned: bytes) -> int:
 
 POSITIVE = [case for case in EMBEDDED.get("cases", []) if "expect" not in case]
 BROKEN = [case for case in EMBEDDED.get("cases", []) if "expect" in case]
+
+
+@cases(EMBEDDED["profiles"] if EMBEDDED else [])
+def test_embedded_profile(case):
+    data, name = decode(case["input_base64"]), case["filename"]
+    assert (sdpp.detect_format(data, name) or "") == case["detect"]
+    result = sdpp.sign_file(data, "example.org", "key1", KEY87, filename=name)
+    assert result.mode == case["mode"]
+    assert (sdpp.strip_embedded(result.file, name) if result.sidecar is None else result.file) == data
+    assert sdpp.verify_offline(result.file, filename=name, sidecar=result.sidecar)[0].valid
 
 
 @cases(POSITIVE)

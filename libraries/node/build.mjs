@@ -31,7 +31,9 @@ const bundle = await rolldown({
     },
   }],
 });
-await bundle.write({ file: join(here, 'dist', 'index.js'), format: 'esm', sourcemap: false });
+// Dependency JSDoc can include example require() calls. Keep license notices in the bundle.
+await bundle.write({ file: join(here, 'dist', 'index.js'), format: 'esm', sourcemap: false,
+  comments: { legal: true, annotation: true, jsdoc: false } });
 await bundle.close();
 
 execFileSync(process.execPath, [require.resolve('typescript/bin/tsc'), '-p', join(here, 'tsconfig.json')], { stdio: 'inherit' });

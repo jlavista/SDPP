@@ -279,7 +279,7 @@ fn build_query(name: &Name, qtype: u16) -> Vec<u8> {
     q.extend(qtype.to_be_bytes());
     q.extend(IN.to_be_bytes());
     // OPT: root, payload 1232, DO bit.
-    q.extend([0, 0, 41, 0x04, 0xD0, 0, 0, 0x80, 0, 0, 0]);
+    q.extend([0, 0, 41, 0x04, 0xD0, 0, 0, 0x80, 0, 0, 8, 0, 8, 0, 4, 0, 1, 0, 0]);
     q
 }
 
@@ -1006,6 +1006,7 @@ mod tests {
     #[test]
     fn query_wire_parses_back() {
         let q = build_query(&Name::from_text("s._sdpp.example.com"), TXT);
+        assert!(q.ends_with(&[0, 8, 0, 4, 0, 1, 0, 0]), "zero-prefix ECS without address bytes");
         let m = parse_message(&q).unwrap();
         assert_eq!(m.question[0].1, TXT);
         assert_eq!(m.flags, FLAG_RD | FLAG_AD);

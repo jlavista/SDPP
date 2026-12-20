@@ -18,6 +18,16 @@ import (
 
 const fixtureProtocol = "draft-lavista-sdpp-00"
 
+func TestDomainPresentation(t *testing.T) {
+	name, err := InputDomain("EX\u0430MPLE.org.")
+	if err != nil || name != "xn--exmple-4nf.org" || !strings.Contains(DisplayDomain(name), "mixed scripts") {
+		t.Fatalf("mixed-script display: %s, %v", DisplayDomain(name), err)
+	}
+	if display := DisplayDomain("xn--e1afmkfd.org"); !strings.Contains(display, "\u2068") || strings.Contains(display, "mixed scripts") {
+		t.Fatalf("separate scripts in different labels: %s", display)
+	}
+}
+
 type fixtureHeader struct {
 	Protocol    string `json:"protocol"`
 	Description string `json:"description"`
@@ -500,6 +510,10 @@ type embeddedFixture struct {
 	DNSOwner string           `json:"dns_owner"`
 	DNSTXT   string           `json:"dns_txt"`
 	Cases    []embeddedVector `json:"cases"`
+	Profiles []struct {
+		ID, Filename, Detect, Mode string
+		Input                      string `json:"input_base64"`
+	} `json:"profiles"`
 }
 
 // embeddedCase returns a case of the embedded fixture by id.
@@ -569,6 +583,28 @@ func TestFixtureEmbeddedVectors(t *testing.T) {
 	if strings.Join(bindings, ",") != strings.Join(SupportedFormats, ",") {
 		t.Fatalf("bindings %v, want %v", bindings, SupportedFormats)
 	}
+	if len(f.Profiles) == 0 {
+		t.Fatal("missing embedded profile vectors")
+	}
+	for _, c := range f.Profiles {
+		t.Run(c.ID, func(t *testing.T) {
+			input := mustB64(t, c.Input)
+			if got := DetectFormat(input, c.Filename); got != c.Detect {
+				t.Fatalf("DetectFormat = %q, want %q", got, c.Detect)
+			}
+			res, err := SignFile(input, v.Domain, v.Selector, key, &SignOptions{Filename: c.Filename})
+			if err != nil || res.Mode != c.Mode {
+				t.Fatalf("SignFile: %v, want %s", err, c.Mode)
+			}
+			result := res.File
+			if res.Sidecar == nil {
+				result, err = StripEmbedded(result, c.Filename)
+			}
+			if err != nil || !bytes.Equal(result, input) {
+				t.Fatalf("input bytes changed: %v", err)
+			}
+		})
+	}
 	for _, c := range f.Cases {
 		t.Run(c.ID, func(t *testing.T) {
 			signed := mustB64(t, c.SignedBase64)
@@ -625,7 +661,7 @@ func TestFixtureEmbeddedVectors(t *testing.T) {
 			}
 			again := unsigned
 			for i := range c.Records {
-				opts := &SignOptions{Time: Int64(v.Time + int64(i)), Deterministic: true, Filename: c.Filename}
+				opts := &SignOptions{Time: Int64(v.Time + int64(i)), Deterministic: true, Filename: c.Filename, EmbedText: true}
 				if i == 0 {
 					res, err := SignFile(again, v.Domain, v.Selector, key, opts)
 					if err != nil || res.Mode != "embedded" || res.Format != c.Binding || res.Sidecar != nil {
@@ -688,15 +724,16 @@ func TestOfficeCapacity(t *testing.T) {
 // --- sdpp-timestamp-example-00.json ---
 
 type fixtureEvidence struct {
-	Status           string   `json:"status"`
-	Tokens           int      `json:"tokens"`
-	TrustedTime      *int64   `json:"trusted_time"`
-	AccuracyMs       *float64 `json:"accuracy_ms"`
-	Authority        *string  `json:"authority"`
-	RenewedTime      *int64   `json:"renewed_time"`
-	RenewedAuthority *string  `json:"renewed_authority"`
-	RenewBefore      *int64   `json:"renew_before"`
-	Warnings         []string `json:"warnings"`
+	Proofs           []TimestampEvidence `json:"proofs"`
+	Status           string              `json:"status"`
+	Tokens           int                 `json:"tokens"`
+	TrustedTime      *int64              `json:"trusted_time"`
+	AccuracyMs       *float64            `json:"accuracy_ms"`
+	Authority        *string             `json:"authority"`
+	RenewedTime      *int64              `json:"renewed_time"`
+	RenewedAuthority *string             `json:"renewed_authority"`
+	RenewBefore      *int64              `json:"renew_before"`
+	Warnings         []string            `json:"warnings"`
 }
 
 type timestampFixture struct {
@@ -743,11 +780,52 @@ func jsonText(v any) string {
 func checkEvidence(t *testing.T, got *TimeEvidence, want fixtureEvidence) {
 	t.Helper()
 	if got == nil || got.Status != want.Status || got.Tokens != want.Tokens || !sameInt64(got.TrustedTime, want.TrustedTime) ||
+		(want.Proofs != nil && jsonText(got.Proofs) != jsonText(want.Proofs)) || (want.Status != "trusted" && len(got.Proofs) != 0) ||
 		(got.AccuracyMs == nil) != (want.AccuracyMs == nil) || (got.AccuracyMs != nil && *got.AccuracyMs != *want.AccuracyMs) ||
 		got.Authority != deref(want.Authority) || !sameInt64(got.RenewedTime, want.RenewedTime) ||
 		got.RenewedAuthority != deref(want.RenewedAuthority) || !sameInt64(got.RenewBefore, want.RenewBefore) ||
 		got.Warnings == nil || len(got.Warnings) != len(want.Warnings) {
 		t.Fatalf("time evidence %s, want %s", jsonText(got), jsonText(want))
+	}
+}
+
+func TestFixtureTimestampTrust(t *testing.T) {
+	var f struct {
+		fixtureHeader
+		ContentHex string            `json:"content_hex"`
+		Record     string            `json:"record"`
+		Public     TimestampEvidence `json:"expected_public"`
+		Custom     TimestampEvidence `json:"expected_custom"`
+		NoAnchors  json.RawMessage   `json:"expected_without_anchors"`
+	}
+	readFixture(t, "sdpp-timestamp-trust-00.json", &f)
+	record, err := ParseRecord(f.Record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line, err := DNSTXTRecord(record.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	net := secureNet(t, map[string]string{"pq1._sdpp.sdpp.net": line})
+	for _, c := range []struct {
+		roots []byte
+		want  []TimestampEvidence
+	}{
+		{[]byte(PublicRoots), []TimestampEvidence{f.Public}},
+		{[]byte(PublicTSARootsPEM), []TimestampEvidence{f.Custom}},
+		{nil, []TimestampEvidence{}},
+	} {
+		report, err := Verify(mustHex(t, f.ContentHex), net.options(VerifyOptions{Sidecar: []byte(f.Record + "\n"), TSARoots: c.roots}))
+		checkReport(t, report, err, []string{StatusVerifiedDNSSEC}, "")
+		ev := report.Records[0].TimeEvidence
+		if jsonText(ev.Proofs) != jsonText(c.want) || (ev.TrustedTime != nil) != (c.roots != nil) {
+			t.Errorf("unexpected timestamp provenance: %s, want %s", jsonText(ev.Proofs), jsonText(c.want))
+		}
+	}
+	proof, err := VerifyPublicTimestamp(mustB64(t, record.TimestampTokens[0]), record.Signature)
+	if err != nil || proof.AnchorSHA256 != f.Public.AnchorSHA256 || deref(proof.TrustVersion) != PublicTSARootsVersion {
+		t.Fatalf("public proof %+v, %v", proof, err)
 	}
 }
 

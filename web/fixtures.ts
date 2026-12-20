@@ -38,6 +38,8 @@ export interface TestVectors {
 }
 
 export interface TimeEvidenceJson {
+  proofs: { token: number; renewal: boolean; time: number; authority: string; anchor_sha256: string;
+    trust_source: string; trust_version: string | null }[];
   status: string;
   tokens: number;
   trusted_time: number | null;

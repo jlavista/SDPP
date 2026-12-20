@@ -719,16 +719,19 @@ func TestSignWithHistory(t *testing.T) {
 
 	site := filepath.Join(dir, "site")
 	writeFile(t, filepath.Join(site, "a.txt"), []byte("a\n"))
-	writeFile(t, filepath.Join(site, "b.json"), []byte("{\"title\": \"b\"}\n"))
+	writeFile(t, filepath.Join(site, "b.png"), fixture(t, "sample.png"))
+	writeFile(t, filepath.Join(site, "c.json"), []byte("{\"title\": \"c\"}\n"))
 	code, out, errs = runCLI(t, "", argv("sign-folder", site, s.opts(), "--no-timestamp", "--embed", "--history", path)...)
-	if code != 0 || errs != "" || out != filepath.Join(site, "a.txt.sdpp")+"\n"+filepath.Join(site, "b.json")+"\n" {
+	if code != 0 || errs != "" || out != filepath.Join(site, "a.txt.sdpp")+"\n"+filepath.Join(site, "b.png")+"\n"+filepath.Join(site, "c.json")+"\n" {
 		t.Fatalf("sign-folder --history: exit %d, %q\n%s", code, errs, out)
 	}
 	if got := khValues(parseRecords(t, mustRead(t, filepath.Join(site, "a.txt.sdpp")))[0]); !slices.Equal(got, []string{pointer}) {
-		t.Errorf("sign-folder kh %v", got)
+		t.Errorf("sign-folder detached kh %v", got)
 	}
-	if got := khValues(embeddedRecords(t, filepath.Join(site, "b.json"))[0]); !slices.Equal(got, []string{pointer}) {
-		t.Errorf("sign-folder embedded kh %v", got)
+	for _, name := range []string{"b.png", "c.json"} {
+		if got := khValues(embeddedRecords(t, filepath.Join(site, name))[0]); !slices.Equal(got, []string{pointer}) {
+			t.Errorf("sign-folder %s embedded kh %v", name, got)
+		}
 	}
 	code, _, errs = runCLI(t, "", "sign-folder", site, "--key", rootPEM, "--domain", histDomain, "--selector", "root",
 		"--no-timestamp", "--history", path)
@@ -762,7 +765,7 @@ func TestVerifyHistory(t *testing.T) {
 	runJSON(t, &raw, "verify", notes, "--json")
 	var off struct{ Records []json.RawMessage }
 	json.Unmarshal(raw, &off)
-	if !slices.Equal(orderedKeys(t, raw), []string{"file", "binding", "records", "key_lookups", "https_lookups", "verified"}) ||
+	if !slices.Equal(orderedKeys(t, raw), []string{"file", "binding", "records", "key_lookups", "https_lookups", "summary", "verified"}) ||
 		slices.Contains(orderedKeys(t, off.Records[0]), "history") {
 		t.Errorf("verify --json without --history:\n%s", raw)
 	}
@@ -796,7 +799,7 @@ func TestVerifyHistory(t *testing.T) {
 	var doc verifyDoc
 	code, _ = runJSON(t, &raw, "verify", notes, "--history", "--json")
 	json.Unmarshal(raw, &doc)
-	if code != 0 || !slices.Equal(orderedKeys(t, raw), []string{"file", "binding", "records", "key_lookups", "https_lookups", "verified",
+	if code != 0 || !slices.Equal(orderedKeys(t, raw), []string{"file", "binding", "records", "key_lookups", "https_lookups", "summary", "verified",
 		"histories"}) || len(doc.Records) != 1 {
 		t.Fatalf("verify --history --json: exit %d\n%s", code, raw)
 	}

@@ -3,6 +3,7 @@ import {
   keyRecordLine, owner, publicKeyAlgorithm, revocationLine, utf8, type Algorithm,
 } from './core';
 import { wireCopyButton } from './clipboard';
+import { displayDomain, inputDomain } from './results';
 import { download, el, element } from './dom';
 import { bindingLabel } from './embed';
 import {
@@ -151,9 +152,11 @@ export function wireSigner() {
   }
 
   function updateConfig() {
-    const { domain, selector, pubText } = normalizedInputs();
+    const { selector, pubText } = normalizedInputs();
+    let domain: string;
     let ownerName = '';
     try {
+      domain = inputDomain(domainInput.value);
       ownerName = owner(domain, selector);
     } catch (error) {
       configStatus.textContent = error instanceof FormatError ? error.message : 'Enter a valid domain and selector.';
@@ -170,7 +173,8 @@ export function wireSigner() {
       return;
     }
 
-    configStatus.textContent = '';
+    const display = displayDomain(domain);
+    configStatus.textContent = display === domainInput.value ? '' : `Signing domain: ${display}`;
     configPanel.hidden = false;
 
     const line = keyRecordLine(algorithm, publicKey);
@@ -343,7 +347,9 @@ export function wireSigner() {
     try {
       const key = activeKey;
       if (!key) throw new Error('Generate or load an ML-DSA private key first');
-      const { domain, selector, pubText } = normalizedInputs();
+      const { selector, pubText } = normalizedInputs();
+      const domain = inputDomain(domainInput.value);
+      domainInput.value = domain;
       owner(domain, selector);
       const file = signFileInput.files?.[0];
       if (!file) throw new Error('Choose a file to sign first');

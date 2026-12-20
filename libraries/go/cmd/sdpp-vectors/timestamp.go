@@ -3,12 +3,15 @@ package main
 import (
 	"crypto"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"fmt"
 	"math/big"
 	"strings"
 	"time"
 
+	sdpp "github.com/jlavista/SDPP/libraries/go"
 	"github.com/jlavista/SDPP/libraries/go/internal/testtsa"
 	"github.com/miekg/dns"
 )
@@ -70,6 +73,7 @@ type timeEvidence struct {
 	RenewedAuthority *string  `json:"renewed_authority"`
 	RenewBefore      *int64   `json:"renew_before"`
 	Warnings         []string `json:"warnings"`
+	Proofs           []sdpp.TimestampEvidence `json:"proofs"`
 }
 
 type pqTimestamp struct {
@@ -172,6 +176,11 @@ func buildTimestampExample(*gen) any {
 	for _, line := range []string{withTokens, withBackdated, withPQ} {
 		check(len(line) <= 131072, "record line of %d octets", len(line))
 	}
+	trust := sdpp.TimestampTrust{AnchorSHA256: fmt.Sprintf("%x", sha256.Sum256(classical.Root.Raw)), TrustSource: "user-supplied"}
+	proofs := []sdpp.TimestampEvidence{
+		{Token: 1, Time: directTime, Authority: classicalAuthority, TimestampTrust: trust},
+		{Token: 2, Renewal: true, Time: renewalTime, Authority: classicalAuthority, TimestampTrust: trust},
+	}
 	return &timestampFile{
 		Protocol: protocol,
 		Description: "RFC 3161 timestamp tokens for the mldsa87-detached vector of sdpp-test-vectors-00.json, issued by " +
@@ -196,12 +205,14 @@ func buildTimestampExample(*gen) any {
 			TrustedTime: int64Ptr(directTime), AccuracyMs: 1000, Authority: strPtr(classicalAuthority),
 			RenewedTime: int64Ptr(renewalTime), RenewedAuthority: strPtr(classicalAuthority),
 			RenewBefore: int64Ptr(tsaLeafNotAfter), Warnings: []string{},
+			Proofs: proofs,
 		},
 		RecordWithBackdatedRenewal: withBackdated,
 		ExpectedBackdatedEvidence: timeEvidence{
 			Status: "trusted", Tokens: 2,
 			TrustedTime: int64Ptr(directTime), AccuracyMs: 1000, Authority: strPtr(classicalAuthority),
 			RenewBefore: int64Ptr(tsaLeafNotAfter), Warnings: []string{backdatedWarning},
+			Proofs: proofs[:1],
 		},
 		PQ: pqTimestamp{
 			TSARootPEM:      string(pq.RootPEM()),

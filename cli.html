@@ -148,9 +148,13 @@ sdpp timestamp-attach report-signed.pdf --request stamp.tsq --response stamp.tsr
         <section>
           <h2 id="verify" tabindex="-1"><code>sdpp verify</code>: check a file</h2>
           <pre><code>sdpp verify FILE [--expected-domain DOMAIN] [--sidecar FILE.sdpp] [--resolver cloudflare|google|quad9] [--tsa-ca PATH] [--no-tsa]
-            [--algorithms mldsa87,mldsa65] [--history] [--registration] [--json]</code></pre>
+            [--algorithms mldsa87,mldsa65] [--any-expected] [--local-dnssec] [--confirm-publisher]
+            [--history] [--registration] [--json]</code></pre>
           <dl>
-            <dt><code>--expected-domain DOMAIN</code></dt><dd>Require every signature to verify for this exact lowercase DNS name (use A-labels for internationalized names). A different domain returns exit code 1 even if its signature is valid.</dd>
+            <dt><code>--expected-domain DOMAIN</code></dt><dd>Require every signature to verify for this exact domain. Human input is converted to its canonical ASCII spelling. A parent, subdomain or similar name is not a match.</dd>
+            <dt><code>--any-expected</code></dt><dd>With <code>--expected-domain</code>, accept at least one verified signature from that domain. All other results, including revocations, remain visible.</dd>
+            <dt><code>--local-dnssec</code></dt><dd>Check the DNSSEC proofs on this device using the bundled root trust anchors. Otherwise the selected validating resolver is trusted. Neither mode hides the query from the resolver.</dd>
+            <dt><code>--confirm-publisher</code></dt><dd>For proven unsigned delegations, permit HTTPS confirmation, revealing your IP address, selector and request time to each publisher. Off by default. Without permission, unsigned DNS cannot authorize or revoke a key.</dd>
             <dt><code>--sidecar</code></dt><dd>The detached signature. Defaults to <code>FILE.sdpp</code> if it exists; otherwise the embedded signature is used.</dd>
             <dt><code>--resolver</code></dt><dd>The DNS-over-HTTPS resolver used to look up the domain's key (default <code>cloudflare</code>).</dd>
             <dt><code>--tsa-ca</code></dt><dd>Trust the timestamp roots in this PEM file instead of the <a href="./downloads/public-tsa-roots.pem" download>built-in public roots</a>.</dd>
@@ -305,18 +309,18 @@ Publish each N.proof next to entries.txt, at https://example.org/.well-known/sdp
         <section>
           <h2 id="exit-codes" tabindex="-1">Exit codes &amp; output</h2>
           <dl>
-            <dt><code>0</code></dt><dd>Success. For <code>verify</code>: every signature is Verified. For <code>check-domain</code>: Ready. For <code>history-verify</code>: the key history is valid, with no warning.</dd>
-            <dt><code>1</code></dt><dd><code>verify</code>: at least one signature is not Verified, or the file is unsigned. <code>check-domain</code>: not ready or revoked. <code>history-verify</code>: the key history is invalid or has a warning (with <code>--log</code>, also a missing or failing proof). The key history, its public log and the domain age never change the exit code of <code>verify</code> or <code>check-domain</code>.</dd>
+            <dt><code>0</code></dt><dd>Success. For <code>verify</code>: every signature verifies and matches the expected domain if supplied, unless you explicitly use <code>--any-expected</code> as described above. For <code>check-domain</code>: Ready. For <code>history-verify</code>: the key history is valid, with no warning.</dd>
+            <dt><code>1</code></dt><dd><code>verify</code>: the selected policy is not satisfied, or the file is unsigned. <code>check-domain</code>: not ready or revoked. <code>history-verify</code>: the key history is invalid or has a warning (with <code>--log</code>, also a missing or failing proof). The key history, its public log and the domain age never change the exit code of <code>verify</code> or <code>check-domain</code>.</dd>
             <dt><code>2</code></dt><dd>Error: bad arguments, missing or existing file, wrong passphrase, unsupported format. The message starts with <code>sdpp:</code>.</dd>
           </dl>
-          <p>With <code>--json</code>, <code>verify</code> prints a document that scripts can read. For the live sample (<a href="./examples/dispatch.txt">dispatch.txt</a> with <a href="./examples/dispatch.txt.sdpp">dispatch.txt.sdpp</a>), <code>sdpp verify dispatch.txt --json</code> prints:</p>
+          <p>With <code>--json</code>, <code>verified</code> reports whether the selected policy passed. The summary groups records by zero-based index and distinguishes a verified expected domain from every record verifying. Here is an abbreviated example for <a href="./examples/dispatch.txt">dispatch.txt</a> with <a href="./examples/dispatch.txt.sdpp">dispatch.txt.sdpp</a>:</p>
           <pre><code>{
   "file": "dispatch.txt",
   "binding": "detached",
   "records": [
     {
-      "status": "Verified (DNS + HTTPS)",
-      "reason": "Enclosed key matches the DNS key record and the identical publisher HTTPS line",
+      "status": "Verified (DNSSEC)",
+      "reason": "Enclosed key matches the DNSSEC-authenticated key record",
       "domain": "sdpp.net",
       "selector": "pq1",
       "algorithm": "mldsa87",
@@ -334,7 +338,17 @@ Publish each N.proof next to entries.txt, at https://example.org/.well-known/sdp
     }
   ],
   "key_lookups": 1,
-  "https_lookups": 1,
+  "https_lookups": 0,
+  "summary": {
+    "states": ["Verified"],
+    "domains": [{"domain": "sdpp.net", "records": [0]}],
+    "mixed_results": false,
+    "all_records_verified": true,
+    "expected_domain_present": null,
+    "expected_domain_verified": null,
+    "dnssec_validation": "resolver",
+    "resolver": "cloudflare"
+  },
   "verified": true
 }</code></pre>
           <p><code>time</code> is the signer's own claimed time; <code>trusted_time</code> is the time proven by a timestamp authority (both in seconds since 1970, UTC). <code>renew_before</code> is when the timestamp evidence should be renewed with <code>sdpp timestamp --renew</code>. Other commands print the path of each file they write; warnings go to standard error. To use SDPP from code instead, see the <a href="./developers.html#libraries">libraries for Python, Node.js, Go, Rust, C# and Java</a>.</p>

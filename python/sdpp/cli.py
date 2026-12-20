@@ -18,7 +18,10 @@ from pathlib import Path
 import sys
 import time
 from typing import Any
+import unicodedata
 from urllib.parse import urlsplit
+
+import idna
 
 from . import api, core, doh, embed as embedding, keyhistory, rdap, sigsum, tsa
 from .core import ALGORITHM_INFO, DiscoveryError, FormatError
@@ -149,16 +152,18 @@ Options:
   --json                  print {"folder", "files": [{"path", "timestamp"}], "warnings"} instead""",
     "verify": """\
 Usage: sdpp verify FILE [--sidecar FILE.sdpp] [--resolver cloudflare|google|quad9] [--tsa-ca PATH] [--no-tsa]
-                   [--algorithms mldsa87,mldsa65] [--expected-domain DOMAIN] [--history] [--registration] [--json]
+                   [--algorithms mldsa87,mldsa65] [--expected-domain DOMAIN] [--any-expected]
+                   [--local-dnssec] [--confirm-publisher] [--history] [--registration] [--json]
 
 Verifies FILE's signatures: those in --sidecar, else in FILE.sdpp when it exists, else the one embedded in
 FILE. Each signing key must match the domain's DNS TXT record at NAME._sdpp.DOMAIN (DNS-over-HTTPS with
 DNSSEC); when the zone is not DNSSEC-signed, the identical line must also be served at
-https://DOMAIN/.well-known/sdpp/NAME.txt. Timestamps are checked against the built-in public TSA roots.
+https://DOMAIN/.well-known/sdpp/NAME.txt. Use --confirm-publisher to allow that request.
+Timestamps are checked against the built-in public TSA roots.
 
 Shows, per signature: the result, the signing domain and key, the algorithm, how the key was authorized, the
-signer's claimed time and the timestamp evidence. Exit code 0 when every signature is Verified, 1 otherwise
-(including Unsigned).
+signer's claimed time and the timestamp evidence. Exit code 0 when every signature is Verified and matches
+the expected domain if supplied, 1 otherwise (including Unsigned). --any-expected relaxes this policy.
 
 Options:
   --sidecar FILE.sdpp     detached signature file to check
@@ -166,7 +171,10 @@ Options:
   --tsa-ca PATH           trust the TSA CA certificates in this PEM file instead of the built-in roots
   --no-tsa                do not check timestamps (time evidence "not checked")
   --algorithms LIST       accepted algorithms (default mldsa87,mldsa65); others are "Unable to verify"
-  --expected-domain DOMAIN  require every signature to verify for this exact lower-case DNS name
+  --expected-domain DOMAIN  require every signature to verify for this exact domain
+  --any-expected          accept at least one verified record for --expected-domain; still show all records
+  --local-dnssec          verify live DNSSEC proofs locally instead of trusting the resolver
+  --confirm-publisher     allow publisher HTTPS for unsigned DNS (reveals your IP address and time)
   --history               also fetch each signing domain's key history (https://DOMAIN/.well-known/sdpp/history/
                           entries.txt; this contacts the publisher), show when the key was added and which key
                           endorsed it, and check the Sigsum proofs served beside it (submitter.pub, N.proof) to
@@ -511,9 +519,9 @@ def _tsa_url(args: argparse.Namespace) -> str | None:
         raise UsageError("--tsa must be an http:// or https:// URL") from None
 
 
-def _tsa_roots(path: str | None) -> list:
+def _tsa_roots(path: str | None) -> list | str:
     if path is None:
-        return api.load_tsa_roots(api.PUBLIC_TSA_ROOTS_PEM)
+        return api.PUBLIC_ROOTS
     try:
         return api.load_tsa_roots(_read_limited(path, MAX_ROOTS_FILE))
     except ValueError as exc:
@@ -524,7 +532,7 @@ def _tsa_client(url: str | None) -> tsa.Client:
     return tsa.Client([url] if url else api.DEFAULT_TSA_URLS, send=_send, sleep=_sleep, log=_note)
 
 
-def _stamp(data: bytes, filename: str, client: tsa.Client, roots: list, *, record: int | str = api.LAST_RECORD,
+def _stamp(data: bytes, filename: str, client: tsa.Client, roots: list | str, *, record: int | str = api.LAST_RECORD,
            renew: bool = False) -> tuple[bytes, str, TimestampProof]:
     """Request, fetch (with fallback), validate and attach one token: (new bytes, TSA URL, proof)."""
     request = api.timestamp_request(data, record=record, filename=filename, renew=renew)
@@ -537,11 +545,17 @@ def _stamp(data: bytes, filename: str, client: tsa.Client, roots: list, *, recor
 
 
 def _stamp_json(url: str, proof: TimestampProof) -> dict:
-    return {"time": proof.time, "authority": proof.authority, "not_after": proof.not_after, "url": url}
+    return {"time": proof.time, "authority": proof.authority, "not_after": proof.not_after, "url": url,
+            "anchor_sha256": proof.anchor_sha256, "trust_source": proof.trust_source, "trust_version": proof.trust_version}
+
+
+def _trust_text(proof: TimestampProof | core.TimestampEvidence) -> str:
+    source = f"{proof.trust_source} {proof.trust_version}" if proof.trust_version else proof.trust_source
+    return f"{source}, anchor SHA-256 {proof.anchor_sha256}"
 
 
 def _stamp_text(url: str, proof: TimestampProof) -> str:
-    return f"{_when(proof.time)} by {proof.authority} ({url})"
+    return f"{_when(proof.time)} by {proof.authority} ({url}); {_trust_text(proof)}"
 
 
 def _stamp_failed(path: str | os.PathLike[str], error: Exception) -> str:
@@ -566,6 +580,7 @@ def _keygen_parser() -> _Parser:
 
 
 def _keygen(args: argparse.Namespace) -> int:
+    args.domain = api.input_domain(args.domain)
     owner = api.dns_name(args.domain, args.selector)
     if args.insecure_plaintext and args.passphrase_env:
         raise UsageError("--insecure-plaintext cannot be combined with --passphrase-env")
@@ -701,6 +716,7 @@ def _embed(data: bytes, filename: str, key: Any, args: argparse.Namespace,
 
 def _sign(args: argparse.Namespace) -> int:
     tsa_url = _tsa_url(args)
+    args.domain = api.input_domain(args.domain)
     api.dns_name(args.domain, args.selector)
     if args.source is not None:
         core.encode_source(args.source)
@@ -765,7 +781,7 @@ def _sign(args: argparse.Namespace) -> int:
     where = f"embedded in the {_format(binding)}" if mode == "embedded" else "detached (.sdpp)"
     print(LABEL.format("Signature", where))
     print(LABEL.format("Algorithm", _algorithm(algorithm)))
-    print(LABEL.format("Signed by", f'{args.domain} (selector "{args.selector}")'))
+    print(LABEL.format("Signed by", f'{_display_domain(args.domain)} (selector "{args.selector}")'))
     if pointer is not None:
         print(LABEL.format("Key history", f"points to entry #{len(history[0]) - 1} of {args.history} (kh)"))
     if stamp:
@@ -777,6 +793,7 @@ def _sign(args: argparse.Namespace) -> int:
 
 def _sign_folder(args: argparse.Namespace) -> int:
     tsa_url = _tsa_url(args)
+    args.domain = api.input_domain(args.domain)
     api.dns_name(args.domain, args.selector)
     folder = Path(args.folder)
     if not folder.is_dir():
@@ -828,6 +845,9 @@ def _verify_parser() -> _Parser:
     p.add_argument("--algorithms")
     p.add_argument("--history", action="store_true")
     p.add_argument("--expected-domain")
+    p.add_argument("--any-expected", action="store_true")
+    p.add_argument("--confirm-publisher", action="store_true")
+    p.add_argument("--local-dnssec", action="store_true")
     p.add_argument("--registration", action="store_true")
     p.add_argument("--json", action="store_true")
     return p
@@ -847,6 +867,20 @@ def _signature_source(path: Path, option: str | None) -> tuple[Path | None, byte
     if sidecar_path is None:
         return None, None
     return sidecar_path, _read_head(sidecar_path, core.MAX_SDPP + 1)
+
+
+def _display_domain(domain: str) -> str:
+    if not any(part.startswith("xn--") for part in domain.split(".")):
+        return domain
+    decoded = idna.decode(domain)
+    display = f"{domain} (\u2068{decoded}\u2069)"
+    # Advisory only: flag common script mixtures within a label, not across labels.
+    scripts = {"LATIN", "CYRILLIC", "GREEK", "ARABIC", "HEBREW"}
+    for label in decoded.split("."):
+        names = {unicodedata.name(c, "").partition(" ")[0] for c in label}
+        if len(names & scripts) > 1:
+            return display + " - mixed scripts; check the ASCII spelling"
+    return display
 
 
 def _authorization(result: core.Result) -> str | None:
@@ -876,6 +910,9 @@ def _time_lines(evidence: core.TimeEvidence | None) -> list[tuple[str, str]]:
         lines.append(("Accuracy", "unknown" if evidence.accuracy_ms is None else f"{evidence.accuracy_ms} ms"))
     if evidence.renewed_time is not None:
         lines.append(("Renewed", f"{_when(evidence.renewed_time)} by {evidence.renewed_authority}"))
+    for proof in evidence.proofs:
+        label = "Renewal" if proof.renewal else "Token"
+        lines.append((f"{label} {proof.token}", f"{_when(proof.time)} by {proof.authority}; {_trust_text(proof)}"))
     if evidence.renew_before is not None:
         lines.append(("Renew before", _when(evidence.renew_before)))
     lines.extend(("Warning", warning) for warning in evidence.warnings)
@@ -885,9 +922,11 @@ def _time_lines(evidence: core.TimeEvidence | None) -> list[tuple[str, str]]:
 def _verify(args: argparse.Namespace) -> int:
     if args.no_tsa and args.tsa_ca:
         raise UsageError("--no-tsa cannot be combined with --tsa-ca")
+    if args.any_expected and args.expected_domain is None:
+        raise UsageError("--any-expected requires --expected-domain")
     if args.expected_domain is not None:
         try:
-            core.owner(args.expected_domain, "a")
+            args.expected_domain = core.input_domain(args.expected_domain)
         except FormatError as exc:
             raise UsageError("invalid --expected-domain") from exc
     algorithms = _algorithms_option(args.algorithms)
@@ -896,9 +935,11 @@ def _verify(args: argparse.Namespace) -> int:
     sidecar_path, sidecar = _signature_source(path, args.sidecar)
     roots = None if args.no_tsa else _tsa_roots(args.tsa_ca)
     report = api.verify(data, sidecar=sidecar, filename=path.name, resolver=args.resolver, tsa_roots=roots,
-                        algorithms=algorithms)
+                        algorithms=algorithms, local_dnssec=args.local_dnssec,
+                        fetch_https_key=api.fetch_https_key if args.confirm_publisher else None)
+    summary = report.summary(args.expected_domain)
     matches = args.expected_domain is None or all(r.domain == args.expected_domain for r in report.records)
-    verified = api.is_verified(report) and matches
+    verified = summary["expected_domain_verified"] if args.any_expected else summary["all_records_verified"] and matches
     records: list[core.Record | None] = [None] * len(report.records)
     histories: dict[str, HistoryReport | str] = {}
     logs: dict[str, sigsum.LogCheck] = {}
@@ -920,7 +961,8 @@ def _verify(args: argparse.Namespace) -> int:
             for result, record in zip(results, records):
                 result["history"] = _history_json(record, histories)
         document = {"file": args.file, "binding": report.binding, "records": results,
-                    "key_lookups": report.key_lookups, "https_lookups": report.https_lookups, "verified": verified}
+                    "key_lookups": report.key_lookups, "https_lookups": report.https_lookups, "summary": summary,
+                    "verified": verified}
         if args.expected_domain is not None:
             document["expected_domain"] = args.expected_domain
         if args.history:
@@ -939,7 +981,15 @@ def _verify(args: argparse.Namespace) -> int:
     else:
         where = f"signature embedded in the {_format(report.binding)}"
     print(f"{args.file}: {where}")
-    if not matches:
+    if summary["mixed_results"]:
+        print("Mixed results: check each signature below.")
+    if summary["expected_domain_present"] is False:
+        print(f"No record from the expected domain: {args.expected_domain}")
+    if report.resolver:
+        print(f"DNSSEC validation: {report.dnssec_validation} (DoH: {report.resolver})")
+    if args.any_expected:
+        print(f"At least one verified signature for {args.expected_domain}: {verified}")
+    elif not matches:
         print(f"Domain mismatch: expected {args.expected_domain}")
     total = len(report.records)
     for i, result in enumerate(report.records, 1):
@@ -947,9 +997,11 @@ def _verify(args: argparse.Namespace) -> int:
         if total > 1:
             print(f"Signature {i} of {total}")
         rows = [("Result", result.status)]
+        if summary["states"][i - 1] != "Verified":
+            rows.insert(0, ("Summary", summary["states"][i - 1]))
         if result.domain is not None:
             label = "Signed by" if result.status in (api.VERIFIED_DNSSEC, api.VERIFIED_DNS_HTTPS) else "Claimed domain"
-            rows.append((label, f'{result.domain} (selector "{result.selector}")'))
+            rows.append((label, f'{_display_domain(result.domain)} (selector "{result.selector}")'))
         if result.algorithm is not None:
             rows.append(("Algorithm", _algorithm(result.algorithm)))
         authorization = _authorization(result)
@@ -1533,6 +1585,7 @@ def _history_change_parser(name: str) -> _Parser:
 
 
 def _history_change(event: str, args: argparse.Namespace) -> int:
+    args.domain = api.input_domain(args.domain)
     owner = api.dns_name(args.domain, args.selector)
     if (args.endorser is None) != (args.endorser_key is None):
         raise UsageError("--endorser and --endorser-key go together")

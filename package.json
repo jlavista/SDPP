@@ -1,6 +1,6 @@
 {
   "name": "sdpp",
-  "version": "0.5.2",
+  "version": "0.6.0",
   "private": true,
   "license": "BSD-3-Clause",
   "type": "module",
@@ -23,12 +23,15 @@
     "@noble/post-quantum": "0.7.1",
     "asn1js": "^3.0.6",
     "idn-hostname": "17.0.4",
-    "pkijs": "3.4.3"
+    "pako": "2.1.0",
+    "pkijs": "3.4.3",
+    "saxes": "6.0.0"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.0",
     "@playwright/test": "1.65.1",
     "@types/node": "^24.0.0",
+    "@types/pako": "2.0.4",
     "marked": "^17.0.0",
     "typescript": "~5.9.3",
     "vite": "^8.0.0"

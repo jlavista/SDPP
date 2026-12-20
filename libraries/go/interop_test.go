@@ -3,7 +3,7 @@ package sdpp
 // Interoperability with the Python library (libraries/API.md "Conformance" item 7): keys, signed files and timestamp
 // tokens made by one library are read by the other, and both report the same results. The tests run
 // testdata/pyref.py and are skipped unless SDPP_PYTHON names a Python interpreter with the dependencies of
-// python/sdpp and python/sdpp/__init__.py declares __version__ = "0.2.2". SDPP_PYTHON_SRC overrides ../../python.
+// python/sdpp and python/sdpp/__init__.py declares __version__ = "0.3.0". SDPP_PYTHON_SRC overrides ../../python.
 
 import (
 	"bytes"
@@ -40,8 +40,8 @@ func python(t *testing.T, req any) []byte {
 		t.Fatal(err)
 	}
 	if version, err := os.ReadFile(filepath.Join(src, "sdpp", "__init__.py")); err != nil ||
-		!bytes.Contains(version, []byte(`__version__ = "0.2.2"`)) {
-		t.Skip(`python/sdpp does not declare __version__ = "0.2.2"`)
+		!bytes.Contains(version, []byte(`__version__ = "0.3.0"`)) {
+		t.Skip(`python/sdpp does not declare __version__ = "0.3.0"`)
 	}
 	in, err := json.Marshal(req)
 	if err != nil {
@@ -264,7 +264,7 @@ func TestInteropGoSignsPythonVerifies(t *testing.T) {
 	for i, in := range inputs {
 		a, b := i%2, 1-i%2
 		res, err := SignFile(in.data, vectors[a].Domain, vectors[a].Selector, keys[a],
-			&SignOptions{Filename: in.filename, Source: "https://example.org/files/" + in.filename, Time: Int64(vectors[a].Time)})
+			&SignOptions{Filename: in.filename, EmbedText: true, Source: "https://example.org/files/" + in.filename, Time: Int64(vectors[a].Time)})
 		if err != nil {
 			t.Fatalf("%s: %v", in.name, err)
 		}
@@ -343,7 +343,7 @@ func TestInteropPythonSignsGoVerifies(t *testing.T) {
 
 		// Go lays out the same signature identically: same lengths and the same record text up to b=.
 		mine, err := SignFile(in.data, v.Domain, v.Selector, keys[a],
-			&SignOptions{Filename: in.filename, Time: Int64(v.Time), Source: "https://example.org/files/" + in.filename})
+			&SignOptions{Filename: in.filename, EmbedText: true, Time: Int64(v.Time), Source: "https://example.org/files/" + in.filename})
 		if err != nil {
 			t.Fatal(err)
 		}

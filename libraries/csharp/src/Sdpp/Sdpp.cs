@@ -9,7 +9,7 @@ using System.Text.RegularExpressions;
 namespace Sdpp;
 
 /// <summary>
-/// The SDPP (Simple Domain Provenance Protocol) library API, version 0.2.2 (see <c>libraries/API.md</c>): pure ML-DSA
+/// The SDPP (Simple Domain Provenance Protocol) library API, version 0.3.0 (see <c>libraries/API.md</c>): pure ML-DSA
 /// (FIPS 204) signatures and SHA-512. Outside the <c>Sdpp</c> namespace, call it as <c>Sdpp.Sdpp.SignFile(...)</c> or add
 /// <c>using static Sdpp.Sdpp;</c>. ML-DSA needs .NET 10 on Windows (CNG) or Linux with OpenSSL 3.5 or later; macOS is not
 /// supported (<see cref="SdppPlatformException"/>).
@@ -17,7 +17,7 @@ namespace Sdpp;
 public static class Sdpp
 {
     /// <summary>Library API version.</summary>
-    public const string Version = "0.2.2";
+    public const string Version = "0.3.0";
 
     /// <summary>Signature algorithm registry names, default first (<c>mldsa87</c>, <c>mldsa65</c>).</summary>
     public static readonly IReadOnlyList<string> Algorithms = Array.AsReadOnly(Alg.Names.ToArray());
@@ -41,6 +41,8 @@ public static class Sdpp
 
     /// <summary>The built-in public RFC 3161 TSA roots (PEM bundle copied from <c>web/public-tsa-roots.ts</c>).</summary>
     public const string PublicTsaRootsPem = PublicTsaRoots.Pem;
+    /// <summary>Version of the built-in timestamp trust anchors.</summary>
+    public const string PublicTsaRootsVersion = "2026-12-19";
 
     /// <summary>Selects <see cref="PublicTsaRootsPem"/> where TSA roots are expected.</summary>
     public const string PublicRoots = "public";
@@ -214,17 +216,17 @@ public static class Sdpp
     }
 
     /// <summary>
-    /// Embed when possible (default); when the file is not a supported format, is outside a profile, or the payload does
+    /// Embed when possible (JS/CSS/JSON require explicit <c>embed: true</c>); when the file is not supported, is outside a profile, or the payload does
     /// not fit, produce a detached sidecar instead. <paramref name="historyPointer"/> appends <c>; kh=&lt;value&gt;</c> to
     /// the new record.
     /// </summary>
-    public static SignResult SignFile(byte[] data, string domain, string selector, PrivateKey key, bool embed = true,
+    public static SignResult SignFile(byte[] data, string domain, string selector, PrivateKey key, bool? embed = null,
         string? source = null, long? time = null, bool deterministic = false, string? filename = null, string? historyPointer = null)
     {
         ArgumentNullException.ThrowIfNull(data);
         CheckSigning(key, deterministic, historyPointer);
         var when = When(time);
-        if (embed)
+        if (embed ?? DetectFormat(data, filename) is not ("js" or "css" or "json"))
         {
             try
             {
@@ -250,7 +252,7 @@ public static class Sdpp
     /// error) only when such a sidecar is written, so a second run is silent. <paramref name="historyPointer"/> appends
     /// <c>; kh=&lt;value&gt;</c> to every new record.
     /// </summary>
-    public static IReadOnlyList<string> SignFolder(string folder, string domain, string selector, PrivateKey key, bool embed = true,
+    public static IReadOnlyList<string> SignFolder(string folder, string domain, string selector, PrivateKey key, bool? embed = null,
         long? time = null, bool deterministic = false, Action<string>? warn = null, string? historyPointer = null)
     {
         CheckSigning(key, deterministic, historyPointer);
@@ -393,7 +395,7 @@ public static class Sdpp
         var verifier = new Core.Verifier
         {
             Resolve = lookupTxt ?? (name => Doh.Lookup(name, resolver)),
-            Confirm = fetchHttpsKey ?? Doh.FetchHttpsKey,
+            Confirm = fetchHttpsKey,
             Validate = tsaRoots is null ? null : Timestamps.Validator(tsaRoots),
             CheckCutoff = tsaRoots is null ? null : (record, binding, notAfter) => Timestamps.CutoffProblem(record, binding, tsaRoots.Certificates, notAfter),
             Allowed = CheckPolicy(algorithms),
@@ -407,7 +409,12 @@ public static class Sdpp
             var status = ex is SdppUnsupportedProfileException ? UnableToVerify : Invalid;
             return new Report(DetectedBinding(data, filename), new[] { new Result(status, ex.Message) }, 0, 0);
         }
-        return verifier.Run(SHA512.HashData(content), payload, binding);
+        var report = verifier.Run(SHA512.HashData(content), payload, binding);
+        return report.KeyLookups == 0 ? report : report with
+        {
+            DnssecValidation = lookupTxt is null ? "resolver" : "caller",
+            Resolver = lookupTxt is null ? resolver : null
+        };
     }
 
     // A malformed or out-of-profile embedded block still reports the detected format (`detached` when there is none).

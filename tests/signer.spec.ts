@@ -236,7 +236,11 @@ test('the simple signer signs with a passphrase-protected key: 1 file when embed
   await page.getByLabel(/Key file/).setInputFiles({ name: 'press1.pem', mimeType: 'application/x-pem-file', buffer: Buffer.from(keyFile.pem) });
   await expect(page.getByLabel('Key passphrase')).toBeVisible();
   await expect(page.getByLabel('Key selector')).toHaveValue('press1');
+  await page.getByLabel('Domain', { exact: true }).fill('ex\u0430mple.org');
+  await expect(page.locator('#domain-preview')).toContainText('xn--exmple-4nf.org');
+  await expect(page.locator('#domain-preview')).toContainText('mixed scripts');
   await page.getByLabel('Domain', { exact: true }).fill('example.org');
+  await expect(page.locator('#domain-preview')).toBeHidden();
 
   await page.getByLabel('Key passphrase').fill('wrong passphrase');
   await signButton.click();

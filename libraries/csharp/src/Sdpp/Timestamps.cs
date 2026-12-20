@@ -57,7 +57,7 @@ internal static class Timestamps
     private static readonly Regex CertPattern = new(
         @"-----BEGIN CERTIFICATE-----([\s\S]*?)-----END CERTIFICATE-----", RegexOptions.CultureInvariant);
 
-    public static TsaRoots LoadRoots(string pem)
+    public static TsaRoots LoadRoots(string pem, bool builtIn = false)
     {
         var roots = new List<X509Certificate2>();
         foreach (Match m in CertPattern.Matches(pem))
@@ -70,7 +70,7 @@ internal static class Timestamps
         }
         if (roots.Count == 0)
             throw new SdppException("Supply at least one independently trusted TSA CA certificate in PEM format");
-        return new TsaRoots(roots);
+        return new TsaRoots(roots, builtIn);
     }
 
     /// <summary>
@@ -456,7 +456,7 @@ internal static class Timestamps
     public static Func<byte[], byte[], TimestampProof> Validator(TsaRoots roots)
     {
         if (roots.Certificates.Count == 0) throw new SdppException("No TSA trust anchor supplied");
-        return (raw, target) => Validate(raw, target, roots.Certificates);
+        return (raw, target) => Validate(raw, target, roots.Certificates, roots.BuiltIn);
     }
 
     private static readonly Regex GenTimeForm = new(@"\A([0-9]{14})(?:\.([0-9]*[1-9]))?Z\z", RegexOptions.CultureInvariant);
@@ -537,7 +537,7 @@ internal static class Timestamps
         return exceeded ? "trusted timestamp exceeds retirement cutoff" : "the RFC 3161 timestamp omits accuracy (unknown uncertainty)";
     }
 
-    private static TimestampProof Validate(byte[] raw, byte[] target, IReadOnlyList<X509Certificate2> roots)
+    private static TimestampProof Validate(byte[] raw, byte[] target, IReadOnlyList<X509Certificate2> roots, bool builtIn = false)
     {
         try
         {
@@ -619,7 +619,12 @@ internal static class Timestamps
             var notAfter = path.Min(c => new DateTimeOffset(c.NotAfter.ToUniversalTime()).ToUnixTimeSeconds());
             UpperBound(info, out var accuracyMs);
             return new TimestampProof(moment.ToUnixTimeSeconds(), HumanFriendly(leaf.SubjectName.RawData), notAfter)
-                { GenTime = moment, AccuracyMs = accuracyMs };
+            {
+                GenTime = moment, AccuracyMs = accuracyMs,
+                AnchorSha256 = Convert.ToHexStringLower(SHA256.HashData(anchor.RawData)),
+                TrustSource = builtIn ? "built-in" : "user-supplied",
+                TrustVersion = builtIn ? Sdpp.PublicTsaRootsVersion : null,
+            };
         }
         catch (SdppEvidenceException) { throw; }
         catch (Exception ex) when (ex is AsnContentException or CryptographicException or FormatException or ArgumentException

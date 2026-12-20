@@ -14,6 +14,7 @@ public final class VerifyOptions {
     private final String filename;
     private final String resolver;
     private final List<X509Certificate> tsaRoots;
+    final boolean publicTsaRoots;
     private final Set<String> algorithms;
     private final Function<String, Answer> lookupTxt;
     private final BiFunction<String, String, byte[]> fetchHttpsKey;
@@ -23,6 +24,7 @@ public final class VerifyOptions {
         this.filename = b.filename;
         this.resolver = b.resolver;
         this.tsaRoots = b.tsaRoots == null ? null : List.copyOf(b.tsaRoots);
+        this.publicTsaRoots = b.publicTsaRoots;
         this.algorithms = b.algorithms == null ? null : Set.copyOf(b.algorithms);
         this.lookupTxt = b.lookupTxt;
         this.fetchHttpsKey = b.fetchHttpsKey;
@@ -73,6 +75,7 @@ public final class VerifyOptions {
         private String filename;
         private String resolver = "cloudflare";
         private List<X509Certificate> tsaRoots;
+        private boolean publicTsaRoots;
         private Set<String> algorithms;
         private Function<String, Answer> lookupTxt;
         private BiFunction<String, String, byte[]> fetchHttpsKey;
@@ -98,6 +101,7 @@ public final class VerifyOptions {
         /** PEM bytes of independently trusted TSA roots, or null to skip timestamps. */
         public Builder tsaRoots(byte[] pem) {
             this.tsaRoots = pem == null ? null : Timestamps.loadRoots(pem);
+            this.publicTsaRoots = false;
             return this;
         }
 
@@ -110,6 +114,7 @@ public final class VerifyOptions {
             } else {
                 this.tsaRoots = Timestamps.loadRoots(pemOrPublic.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
             }
+            this.publicTsaRoots = "public".equals(pemOrPublic);
             return this;
         }
 
@@ -119,6 +124,7 @@ public final class VerifyOptions {
                 throw new IllegalArgumentException("No TSA trust anchor supplied");
             }
             this.tsaRoots = roots;
+            this.publicTsaRoots = false;
             return this;
         }
 
@@ -138,7 +144,7 @@ public final class VerifyOptions {
         }
 
         /**
-         * Test hook replacing the publisher HTTPS fetch: (domain, selector) returns the body of
+         * Explicitly permit publisher confirmation (off by default). The callback returns the body of
          * {@code https://<domain>/.well-known/sdpp/<selector>.txt}; throwing or returning null means unavailable.
          */
         public Builder fetchHttpsKey(BiFunction<String, String, byte[]> fetchHttpsKey) {

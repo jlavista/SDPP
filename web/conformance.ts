@@ -7,7 +7,7 @@ import {
   type Algorithm, type Confirm, type DnssecState, type Resolver, type TimeEvidence,
 } from './core';
 import { readPacket, readTxt } from './doh';
-import { extract } from './embed';
+import { detect, extract } from './embed';
 import { ownerName, referenceVector, testVectors, timestampExample, type TimeEvidenceJson } from './fixtures';
 import { loadPrivateKey, publicKeyOf, type PrivateKey } from './keyfile';
 import { signFile, signRecord } from './sign-core';
@@ -83,12 +83,14 @@ function evidenceText(e: TimeEvidence | null | undefined, warningsByCount: boole
   if (!e) return 'no time evidence';
   return `${e.status}; ${e.tokens} token(s); trusted ${e.trustedTime} by ${e.authority}; renewed ${e.renewedTime} by ` +
     `${e.renewedAuthority}; renew before ${e.renewBefore}; ` +
+    JSON.stringify(e.proofs.map(p => [p.token, p.renewal, p.time, p.authority, p.anchorSha256, p.trustSource, p.trustVersion])) +
     (warningsByCount ? `${e.warnings.length} warning(s)` : JSON.stringify(e.warnings));
 }
 
 function expectedEvidenceText(e: TimeEvidenceJson, warningsByCount: boolean) {
   return `${e.status}; ${e.tokens} token(s); trusted ${e.trusted_time} by ${e.authority}; renewed ${e.renewed_time} by ` +
     `${e.renewed_authority}; renew before ${e.renew_before}; ` +
+    JSON.stringify(e.proofs.map(p => [p.token, p.renewal, p.time, p.authority, p.anchor_sha256, p.trust_source, p.trust_version])) +
     (warningsByCount ? `${e.warnings.length} warning(s)` : JSON.stringify(e.warnings));
 }
 
@@ -108,7 +110,7 @@ export async function runChecks(): Promise<Check[]> {
   let ref;
   try { ref = referenceVector(); } catch (error) {
     group = 'Fixtures';
-    add('Fixtures regenerated for ML-DSA (library API 0.2.2)', 'yes', `no: ${message(error)}`);
+    add('Fixtures regenerated for ML-DSA (library API 0.3.0)', 'yes', `no: ${message(error)}`);
     return checks;
   }
   const refContent = hexToBytes(ref.content_hex);
@@ -255,8 +257,19 @@ export async function runChecks(): Promise<Check[]> {
   if (typeof t.record_with_tokens !== 'string') {
     add('sdpp-timestamp-example-00.json is regenerated', 'yes', 'no');
   } else {
-    const { timestampValidator } = await import('./timestamps');
+    const { timestampValidator, publicTimestampValidator } = await import('./timestamps');
     const { PUBLIC_TSA_ROOTS_PEM } = await import('./public-tsa-roots');
+    const trust = fixtureFile<{ record: string; expected_public: TimeEvidenceJson['proofs'][number];
+      expected_custom: TimeEvidenceJson['proofs'][number] }>('sdpp-timestamp-trust-00.json')!;
+    for (const [validate, expected] of [[publicTimestampValidator(), trust.expected_public],
+      [timestampValidator(PUBLIC_TSA_ROOTS_PEM), trust.expected_custom]] as const) {
+      await attempt(`Timestamp trust: ${expected.trust_source}`,
+        [expected.authority, expected.anchor_sha256, expected.trust_source, expected.trust_version], async () => {
+          const record = parse(trust.record);
+          const p = await validate(from64(record.tokens[0]), record.signature);
+          return [p.authority, p.anchorSha256, p.trustSource, p.trustVersion];
+        });
+    }
     const test = timestampValidator(t.tsa_root_pem);
     const signature = parse(ref.record).signature;
     const direct = from64(t.direct_token_base64);
@@ -297,8 +310,16 @@ export async function runChecks(): Promise<Check[]> {
 
   // 5. Embedded signatures in all 16 formats, JPEG segmentation and malformed blocks.
   group = 'Embedded signatures';
-  const embedded = fixtureFile<{ cases?: EmbeddedCase[] }>('sdpp-embedded-vectors-00.json');
+  interface Profile { id: string; filename: string; input_base64: string; detect: string; mode: string }
+  const embedded = fixtureFile<{ cases?: EmbeddedCase[]; profiles?: Profile[] }>('sdpp-embedded-vectors-00.json');
   const resolve = secureResolver(ref.dns_txt);
+  for (const c of embedded?.profiles ?? []) {
+    await attempt(`${c.id}: detection and default signing`, `${c.detect}: ${c.mode}`, async () => {
+      const data = from64(c.input_base64);
+      const result = await signFile(data, c.filename, keys.get(ref.public_key_base64)!, ref.domain, ref.selector);
+      return `${detect(data, c.filename)?.name ?? ''}: ${result.mode}`;
+    });
+  }
   for (const c of embedded?.cases ?? []) {
     const signed = from64(c.signed_base64);
     if (c.expect) {

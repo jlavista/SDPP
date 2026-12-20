@@ -353,6 +353,19 @@ func TestSignDetachedAndEmbedded(t *testing.T) {
 		t.Errorf("verify: exit %d:\n%s", code, out)
 	}
 
+	var policy verifyJSON
+	for _, mode := range []struct {
+		flags []string
+		exit  int
+	}{{nil, 1}, {[]string{"--any-expected"}, 0}} {
+		args := append([]string{"verify", report, "--expected-domain", "EXAMPLE.NET.", "--json"}, mode.flags...)
+		code, errs := runJSON(t, &policy, args...)
+		if code != mode.exit || errs != "" || policy.Verified != (mode.exit == 0) || !policy.Summary.AllRecordsVerified ||
+			policy.Summary.ExpectedDomainVerified == nil || !*policy.Summary.ExpectedDomainVerified || len(policy.Records) != 2 {
+			t.Fatalf("expected-domain policy: exit %d, %s, %+v", code, errs, policy)
+		}
+	}
+
 	// Embedded in a PNG image.
 	png := writeFile(t, filepath.Join(dir, "photo.png"), fixture(t, "sample.png"))
 	signedPNG := filepath.Join(dir, "photo-signed.png")
@@ -494,7 +507,7 @@ func TestVerifyResults(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &top); err != nil {
 		t.Fatalf("exit %d, %s %s", code, out, errs)
 	}
-	checkKeys(t, "verify --json", []byte(out), "file", "binding", "records", "key_lookups", "https_lookups", "verified")
+	checkKeys(t, "verify --json", []byte(out), "file", "binding", "records", "key_lookups", "https_lookups", "summary", "verified")
 	var records []json.RawMessage
 	json.Unmarshal(top["records"], &records)
 	if len(records) != 1 {
@@ -504,7 +517,7 @@ func TestVerifyResults(t *testing.T) {
 	var rec map[string]json.RawMessage
 	json.Unmarshal(records[0], &rec)
 	checkKeys(t, "time_evidence", rec["time_evidence"], "status", "tokens", "trusted_time", "authority", "renewed_time",
-		"renewed_authority", "renew_before", "warnings", "accuracy_ms")
+		"renewed_authority", "renew_before", "warnings", "accuracy_ms", "proofs")
 	var res verifyJSON
 	json.Unmarshal([]byte(out), &res)
 	r := res.Records[0]
@@ -536,12 +549,16 @@ func TestVerifyResults(t *testing.T) {
 
 	// Not DNSSEC-signed: the publisher's HTTPS line must match.
 	z.state = "insecure"
-	code, out, _ = runCLI(t, "", "verify", file)
+	code, _ = runJSON(t, &res, "verify", file, "--json")
+	if code != 1 || res.HTTPSLookups != 0 || res.Verified {
+		t.Fatal("publisher contact requires consent")
+	}
+	code, out, _ = runCLI(t, "", "verify", file, "--confirm-publisher")
 	if code != 0 || !strings.Contains(out, "  Result       Verified (DNS + HTTPS)\n") || !strings.Contains(out, "  Authorized   key record at "+
 		"key1._sdpp.example.org (zone not DNSSEC-signed) and the identical line at https://example.org/.well-known/sdpp/key1.txt\n") {
 		t.Errorf("verify (DNS + HTTPS): exit %d:\n%s", code, out)
 	}
-	runJSON(t, &res, "verify", file, "--json")
+	runJSON(t, &res, "verify", file, "--confirm-publisher", "--json")
 	if res.KeyLookups != 1 || res.HTTPSLookups != 1 {
 		t.Errorf("lookups %d/%d", res.KeyLookups, res.HTTPSLookups)
 	}
@@ -589,7 +606,7 @@ func TestVerifyResults(t *testing.T) {
 	// Unsigned and malformed files (the binding names the format, not where a signature is).
 	png := writeFile(t, filepath.Join(dir, "plain.png"), fixture(t, "sample.png"))
 	code, out, _ = runCLI(t, "", "verify", png)
-	if code != 1 || !strings.HasPrefix(out, png+": no signature found\n\n  Result       Unsigned\n") {
+	if code != 1 || !strings.HasPrefix(out, png+": no signature found\n\n  Summary      No signature\n  Result       Unsigned\n") {
 		t.Errorf("unsigned: exit %d:\n%s", code, out)
 	}
 	runJSON(t, &res, "verify", png, "--json")
@@ -601,7 +618,7 @@ func TestVerifyResults(t *testing.T) {
 	}
 	dup := writeFile(t, filepath.Join(dir, "dup.png"), duplicateSDPPChunk(t, mustRead(t, filepath.Join(dir, "plain-signed.png"))))
 	code, out, _ = runCLI(t, "", "verify", dup)
-	if code != 1 || !strings.HasPrefix(out, dup+": the signature embedded in the PNG image could not be read\n\n  Result       Invalid\n") {
+	if code != 1 || !strings.HasPrefix(out, dup+": the signature embedded in the PNG image could not be read\n\n  Summary      Not verified\n  Result       Invalid\n") {
 		t.Errorf("malformed: exit %d:\n%s", code, out)
 	}
 	if code, status, reason := statuses(dup); code != 1 || status != sdpp.StatusInvalid || !strings.Contains(reason, "Multiple SDPP chunks") {

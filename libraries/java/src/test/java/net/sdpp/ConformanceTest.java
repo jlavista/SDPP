@@ -272,9 +272,9 @@ class ConformanceTest {
     void dnsWireCases() throws Exception {
         JsonNode f = read("sdpp-dns-assurance-cases-00.json");
         var owner = org.xbill.DNS.Name.fromString(DNS_OWNER + ".");
-        var query = org.xbill.DNS.Message.newQuery(org.xbill.DNS.Record.newRecord(owner,
-                org.xbill.DNS.Type.TXT, org.xbill.DNS.DClass.IN));
-        query.getHeader().setID(0);
+        var query = Doh.buildQuery(owner, org.xbill.DNS.Type.TXT);
+        byte[] bytes = query.toWire();
+        assertArrayEquals(new byte[]{0, 8, 0, 4, 0, 1, 0, 0}, java.util.Arrays.copyOfRange(bytes, bytes.length - 8, bytes.length));
         var cases = list(f.get("wire_cases"));
         assertFalse(cases.isEmpty());
         for (var c : cases) {
@@ -357,6 +357,13 @@ class ConformanceTest {
         assertEquals(longOrNull(expect, "renewed_time"), got.renewedTime(), "renewed_time");
         assertEquals(text(expect, "renewed_authority"), got.renewedAuthority(), "renewed_authority");
         assertEquals(longOrNull(expect, "renew_before"), got.renewBefore(), "renew_before");
+        assertEquals(expect.get("proofs").size(), got.proofs().size());
+        for (int i = 0; i < got.proofs().size(); i++) {
+            JsonNode p = expect.get("proofs").get(i);
+            assertEquals(new TimeEvidence.Proof(p.get("token").asInt(), p.get("renewal").asBoolean(),
+                    p.get("time").asLong(), text(p, "authority"), text(p, "anchor_sha256"),
+                    text(p, "trust_source"), text(p, "trust_version")), got.proofs().get(i));
+        }
         if (exactWarnings) {
             assertEquals(strings(expect.get("warnings")), got.warnings(), "warnings");
         } else {
@@ -373,6 +380,22 @@ class ConformanceTest {
         Report report = Sdpp.verify(CONTENT, net.options(b));
         assertEquals(0, net.httpsCalls);
         return report;
+    }
+
+    @Test
+    void timestampTrust() {
+        JsonNode f = read("sdpp-timestamp-trust-00.json");
+        Record record = Sdpp.parseRecord(f.get("record").asText());
+        byte[] token = b64(record.timestampTokens().getFirst());
+        for (String roots : List.of("public", Sdpp.PUBLIC_TSA_ROOTS_PEM)) {
+            JsonNode expect = f.get(roots.equals("public") ? "expected_public" : "expected_custom");
+            TimestampProof p = Sdpp.verifyTimestamp(token, record.signature(), roots);
+            assertEquals(text(expect, "authority"), p.authority());
+            assertEquals(text(expect, "anchor_sha256"), p.anchorSha256());
+            assertEquals(text(expect, "trust_source"), p.trustSource());
+            assertEquals(text(expect, "trust_version"), p.trustVersion());
+        }
+        assertThrows(IllegalArgumentException.class, () -> Sdpp.verifyTimestamp(token, record.signature(), List.of()));
     }
 
     @Test
@@ -475,7 +498,18 @@ class ConformanceTest {
         assertEquals(Sdpp.SUPPORTED_FORMATS, bindings, "one case per binding, in routing order");
         assertTrue(cases.stream().anyMatch(c -> c.get("id").asText().equals("jpeg-multisegment")));
         assertTrue(cases.stream().anyMatch(c -> c.has("expect")));
-        return cases.stream().map(c -> dynamicTest(c.get("id").asText(), () -> embeddedCase(c)));
+        List<JsonNode> profiles = list(f.get("profiles"));
+        assertFalse(profiles.isEmpty());
+        return Stream.concat(cases.stream().map(c -> dynamicTest(c.get("id").asText(), () -> embeddedCase(c))),
+                profiles.stream().map(c -> dynamicTest(c.get("id").asText(), () -> {
+                    String filename = c.get("filename").asText();
+                    byte[] input = b64(c.get("input_base64").asText());
+                    String detected = Sdpp.detectFormat(input, filename);
+                    assertEquals(c.get("detect").asText(), detected == null ? "" : detected);
+                    SignResult r = Sdpp.signFile(input, DOMAIN, SELECTOR, KEY, SignOptions.builder().filename(filename).build());
+                    assertEquals(c.get("mode").asText(), r.mode());
+                    assertArrayEquals(input, r.sidecar() == null ? Sdpp.stripEmbedded(r.file(), filename) : r.file());
+                })));
     }
 
     private static void embeddedCase(JsonNode c) {
@@ -524,7 +558,7 @@ class ConformanceTest {
 
         byte[] again = unsigned;
         for (int i = 0; i < records.size(); i++) {
-            SignOptions opts = SignOptions.builder().time(T + i).deterministic(true).filename(filename).build();
+            SignOptions opts = SignOptions.builder().time(T + i).deterministic(true).filename(filename).embed(true).build();
             if (i == 0) {
                 SignResult res = Sdpp.signFile(again, DOMAIN, SELECTOR, KEY, opts);
                 assertEquals("embedded", res.mode());

@@ -138,6 +138,7 @@ pub(crate) fn sign_folder(
     selector: &str,
     params: SignParams,
     embed_files: bool,
+    embed_text: bool,
     warn: &dyn Fn(&str),
 ) -> Result<Vec<PathBuf>> {
     if !folder.is_dir() {
@@ -191,6 +192,9 @@ pub(crate) fn sign_folder(
         };
         if has_mine(&embedded) {
             continue;
+        }
+        if !embed_text && found.as_ref().is_some_and(|f| matches!(f.format.as_str(), "js" | "css" | "json")) {
+            found = None;
         }
         if embed_files && found.is_some() && detached.iter().any(|(_, r)| !is_mine(r)) {
             found = None;

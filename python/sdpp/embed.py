@@ -18,6 +18,7 @@ import hashlib
 from pathlib import Path
 import re
 import struct
+import xml.etree.ElementTree as ET
 import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -114,7 +115,7 @@ def _png_insert(content: bytes, payload: bytes) -> bytes:
 
 JPEG_ID = b"SDPP\0"
 JPEG_CHUNK = 0xFFFF - 2 - len(JPEG_ID) - 2  # 65526 payload octets in every segment but the last
-JPEG_MAX_SEGMENTS = 255
+JPEG_MAX_SEGMENTS = 16
 
 
 def _jpeg_segments(data: bytes) -> list[tuple[int, int, int]]:
@@ -146,6 +147,8 @@ def _jpeg_split(data: bytes) -> tuple[bytes, bytes | None]:
     found = [s for s in _jpeg_segments(data) if _is_jpeg_block(data, s)]
     if not found:
         return data, None
+    if len(found) > JPEG_MAX_SEGMENTS:
+        raise EmbedError("Too many JPEG SDPP segments")
     chunks = []
     for i, (_, start, end) in enumerate(found, 1):
         body = data[start + 4:end]
@@ -170,8 +173,8 @@ def _jpeg_insert(content: bytes, payload: bytes) -> bytes:
     if any(_is_jpeg_block(content, s) for s in segments):
         raise UnsupportedContainer("JPEG already contains an SDPP segment")
     chunks = [payload[i:i + JPEG_CHUNK] for i in range(0, len(payload), JPEG_CHUNK)]
-    if not chunks or len(chunks) > JPEG_MAX_SEGMENTS:
-        raise UnsupportedContainer("JPEG SDPP payload does not fit in 1 to 255 APP15 segments")
+    if not chunks or len(chunks) > JPEG_MAX_SEGMENTS or len(payload) + 11 * len(chunks) > MAX_SDPP:
+        raise UnsupportedContainer("JPEG SDPP payload exceeds 16 APP15 segments or the framed size limit")
     at = next(start for marker, start, _ in segments if not 0xE0 <= marker <= 0xEF)
     block = b"".join(b"\xff\xef" + (2 + len(JPEG_ID) + 2 + len(chunk)).to_bytes(2, "big") + JPEG_ID
                      + bytes((i, len(chunks))) + chunk for i, chunk in enumerate(chunks, 1))
@@ -694,9 +697,20 @@ def _unsynchsafe(raw: bytes) -> int:
 
 
 def _layer3(data: bytes, pos: int) -> bool:
-    # Require MPEG sync, a defined version, Layer III, bitrate and sample rate.
-    return (len(data) - pos >= 4 and data[pos] == 0xFF and data[pos + 1] & 0xE6 == 0xE2
-            and data[pos + 1] & 0x18 != 8 and 0 < data[pos + 2] >> 4 < 15 and data[pos + 2] & 12 != 12)
+    # Require two complete frames at calculated offsets. VBR and padding may vary.
+    start = pos
+    for _ in range(2):
+        if len(data) - pos < 4 or data[pos] != 0xFF or data[pos + 1] & 0xE6 != 0xE2:
+            return False
+        version, rate, index = data[pos + 1] >> 3 & 3, data[pos + 2] >> 2 & 3, data[pos + 2] >> 4
+        if (version == 1 or rate == 3 or not 0 < index < 15 or data[pos + 3] & 3 == 2
+                or (data[start + 1] ^ data[pos + 1]) & 24 or (data[start + 2] ^ data[pos + 2]) & 12):
+            return False
+        kbps = ((0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320) if version == 3 else
+                (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160))[index]
+        hz = (44100, 48000, 32000)[rate] >> (0 if version == 3 else 1 if version == 2 else 2)
+        pos += (144000 if version == 3 else 72000) * kbps // hz + (data[pos + 2] >> 1 & 1)
+    return pos <= len(data)
 
 
 def _mp3_detect(data: bytes) -> bool:
@@ -712,7 +726,8 @@ def _mp3_tags(data: bytes) -> list[tuple[int, int, bytes | None]]:
         raise UnsupportedContainer("Not an MP3 file")
     pos, tags = 0, []
     while data[pos:pos + 3] == b"ID3":
-        if len(tags) >= MP3_MAX_LEADING_TAGS or pos + 10 > len(data):
+        if (len(tags) >= MP3_MAX_LEADING_TAGS or pos + 10 > len(data) or data[pos + 3] not in (2, 3, 4)
+                or data[pos + 4] or data[pos + 5] & (0xFF >> data[pos + 3])):
             raise UnsupportedContainer("Malformed leading ID3v2 tags")
         try:
             size = _unsynchsafe(data[pos + 6:pos + 10])
@@ -746,6 +761,8 @@ def _mp3_split(data: bytes) -> tuple[bytes, bytes | None]:
 
 def _mp3_insert(content: bytes, payload: bytes) -> bytes:
     tags = _mp3_tags(content)
+    if len(tags) >= MP3_MAX_LEADING_TAGS:
+        raise UnsupportedContainer("Too many leading ID3v2 tags to add a signature")
     if any(t[2] is not None for t in tags):
         raise UnsupportedContainer("MP3 already contains an SDPP tag")
     body = MP3_OWNER + payload
@@ -770,14 +787,68 @@ OOXML_PARTS = (
 )
 
 
-def _zip_extra_has_zip64(extra: bytes) -> bool:
+_MAIN_TYPES = {
+    "word/document.xml": "wordprocessingml.document",
+    "xl/workbook.xml": "spreadsheetml.sheet",
+    "ppt/presentation.xml": "presentationml.presentation",
+}
+_TYPES_NS = "{http://schemas.openxmlformats.org/package/2006/content-types}"
+
+
+def _office_path(name: str) -> bool:
+    return (name == "[Content_Types].xml" or
+            (re.fullmatch(r"[A-Za-z0-9._~/-]+", name) is not None
+             and all(part and not part.endswith(".") for part in name.split("/"))))
+
+
+def _office_manifest(raw: bytes, method: int, size: int, crc: int) -> str:
+    """Read only the bounded OPC manifest; no DTD, entity declarations or alternate encodings."""
+    if size > MAX_SDPP or len(raw) > MAX_SDPP:
+        raise UnsupportedContainer("Oversized OOXML content types")
+    try:
+        if method == 8:
+            inflater = zlib.decompressobj(-15)
+            raw = inflater.decompress(raw, size + 1)
+            if not inflater.eof or inflater.unused_data:
+                raise UnsupportedContainer("Malformed OOXML content types stream")
+        if len(raw) != size or zlib.crc32(raw) != crc or b"<!DOCTYPE" in raw or b"\0" in raw:
+            raise UnsupportedContainer("Malformed OOXML content types")
+        root = ET.fromstring(raw.decode("utf-8-sig"))
+    except (UnicodeError, ET.ParseError, zlib.error) as exc:
+        raise UnsupportedContainer("Malformed OOXML content types") from exc
+    if root.tag != _TYPES_NS + "Types" or (root.text or "").strip():
+        raise UnsupportedContainer("Expected OPC Types element")
+    seen: set[str] = set()
+    main = ""
+    for child in root:
+        override = child.tag == _TYPES_NS + "Override"
+        part = child.get("PartName" if override else "Extension", "")
+        mime = child.get("ContentType", "").lower()
+        if ((not override and child.tag != _TYPES_NS + "Default") or len(child)
+                or (child.text or "").strip() or (child.tail or "").strip() or len(child.attrib) != 2
+                or not part or part.lower() in seen or not mime
+                or (override and (not part.startswith("/") or not _office_path(part[1:])))
+                or (not override and "/" in part)
+                or any(bad in mime for bad in ("macro", "vba", "digital-signature"))):
+            raise UnsupportedContainer("Ambiguous or unsupported OOXML content type")
+        seen.add(part.lower())
+        if part[1:].lower() in _MAIN_TYPES or mime.endswith(".main+xml"):
+            expected = _MAIN_TYPES.get(part[1:])
+            if (main or not override or not expected
+                    or mime != f"application/vnd.openxmlformats-officedocument.{expected}.main+xml"):
+                raise UnsupportedContainer("Unsupported or ambiguous OOXML main document")
+            main = part[1:]
+    return main
+
+
+def _unsupported_zip_extra(extra: bytes) -> bool:
     pos = 0
     while pos + 4 <= len(extra):
         hid, size = struct.unpack_from("<HH", extra, pos)
-        if hid == 0x0001:
+        if hid in (0x0001, 0x7075):  # ZIP64 and Unicode path aliases
             return True
         pos += 4 + size
-    return False
+    return pos != len(extra)
 
 
 def _ooxml_parse(data: bytes, expected: str | None = None) -> tuple[str, int, bytes]:
@@ -799,6 +870,8 @@ def _ooxml_parse(data: bytes, expected: str | None = None) -> tuple[str, int, by
         pos = idx - 1
     if eocd_pos < 0:
         raise UnsupportedContainer("Malformed or trailing data around ZIP end-of-central-directory")
+    if ZIP_EOCD in data[eocd_pos + 22:]:
+        raise UnsupportedContainer("Ambiguous ZIP end-of-central-directory")
     disk, cd_disk, n_disk, n_tot, cd_size, cd_off, com_len = struct.unpack_from("<HHHHIIH", data, eocd_pos + 4)
     if (eocd_pos >= 20 and data[eocd_pos - 20:eocd_pos - 16] == ZIP_ZIP64_LOC) or (
         0xFFFF in (disk, cd_disk, n_disk, n_tot) or 0xFFFFFFFF in (cd_size, cd_off)
@@ -811,6 +884,7 @@ def _ooxml_parse(data: bytes, expected: str | None = None) -> tuple[str, int, by
 
     entries: list[tuple[int, int, int, int, int, int, bytes, str]] = []
     names: set[str] = set()
+    folded: set[str] = set()
     cpos = cd_off
     for _ in range(n_tot):
         if cpos + 46 > eocd_pos or data[cpos:cpos + 4] != ZIP_CDH:
@@ -821,11 +895,12 @@ def _ooxml_parse(data: bytes, expected: str | None = None) -> tuple[str, int, by
         end = cpos + 46 + nlen + elen + clen
         if end > eocd_pos:
             raise UnsupportedContainer("Truncated OOXML central directory entry")
-        if (flags & 0x0001) or (flags & 0x0040) or method == 99:
-            raise UnsupportedContainer("Encrypted OOXML files are not supported")
+        if (flags & ~0x080E or method not in (0, 8) or (method == 0 and comp != uncomp)
+                or data[cpos + 34:cpos + 36] != b"\0\0"):
+            raise UnsupportedContainer("Unsupported OOXML ZIP flags, method or disk")
         extra = data[cpos + 46 + nlen:cpos + 46 + nlen + elen]
-        if 0xFFFFFFFF in (comp, uncomp, lfh_off) or _zip_extra_has_zip64(extra):
-            raise UnsupportedContainer("ZIP64 OOXML entries are not supported")
+        if 0xFFFFFFFF in (comp, uncomp, lfh_off) or _unsupported_zip_extra(extra):
+            raise UnsupportedContainer("Unsupported OOXML ZIP entry metadata")
         name_bytes = data[cpos + 46:cpos + 46 + nlen]
         if not name_bytes or b"\x00" in name_bytes:
             raise UnsupportedContainer("Invalid OOXML entry name")
@@ -833,8 +908,12 @@ def _ooxml_parse(data: bytes, expected: str | None = None) -> tuple[str, int, by
             name = name_bytes.decode("utf-8")
         except UnicodeDecodeError as exc:
             raise UnsupportedContainer("Non-UTF-8 OOXML entry name") from exc
-        if name in names or name.startswith(("/", "\\")) or ".." in name.replace("\\", "/").split("/"):
+        low = name.lower()
+        if (not _office_path(name) or low in folded or (low in _MAIN_TYPES and low != name)
+                or low.endswith(("/vbaproject.bin", "/vbadata.xml")) or low in ("vbaproject.bin", "vbadata.xml")
+                or "/macrosheets/" in low):
             raise UnsupportedContainer("Unsafe or duplicate OOXML entry name")
+        folded.add(low)
         if name.lower() == "_xmlsignatures" or name.lower().startswith("_xmlsignatures/"):
             raise UnsupportedContainer("OOXML files with existing digital signatures are not supported")
         names.add(name)
@@ -845,7 +924,8 @@ def _ooxml_parse(data: bytes, expected: str | None = None) -> tuple[str, int, by
 
     entries.sort(key=lambda e: e[0])
     lpos = 0
-    for lfh_off, flags, method, crc, comp, uncomp, name_bytes, _ in entries:
+    main = ""
+    for lfh_off, flags, method, crc, comp, uncomp, name_bytes, name in entries:
         if lfh_off != lpos:
             raise UnsupportedContainer("Unreferenced gap or overlap between OOXML entries")
         if lpos + 30 > cd_off or data[lpos:lpos + 4] != ZIP_LFH:
@@ -854,15 +934,21 @@ def _ooxml_parse(data: bytes, expected: str | None = None) -> tuple[str, int, by
         hdr_end = lpos + 30 + lnlen + lelen
         if hdr_end > cd_off:
             raise UnsupportedContainer("Truncated OOXML local file header")
-        if lmethod != method or data[lpos + 30:lpos + 30 + lnlen] != name_bytes:
+        if lflags != flags or lmethod != method or data[lpos + 30:lpos + 30 + lnlen] != name_bytes:
             raise UnsupportedContainer("OOXML local header does not match central directory")
         lextra = data[lpos + 30 + lnlen:hdr_end]
-        if 0xFFFFFFFF in (lcomp, luncomp) or _zip_extra_has_zip64(lextra):
-            raise UnsupportedContainer("ZIP64 OOXML local header is not supported")
+        if 0xFFFFFFFF in (lcomp, luncomp) or _unsupported_zip_extra(lextra):
+            raise UnsupportedContainer("Unsupported OOXML ZIP local metadata")
         lpos = hdr_end + comp
         if lpos > cd_off:
             raise UnsupportedContainer("OOXML entry data overflows central directory")
-        if (flags & 0x0008) or (lflags & 0x0008):
+        if name == "[Content_Types].xml":
+            if comp > MAX_SDPP:
+                raise UnsupportedContainer("Oversized OOXML content types")
+            main = _office_manifest(data[hdr_end:lpos], method, uncomp, crc)
+        if flags & 0x0008:
+            if (lcrc, lcomp, luncomp) not in ((0, 0, 0), (crc, comp, uncomp)):
+                raise UnsupportedContainer("Conflicting OOXML descriptor metadata")
             if (lpos + 16 <= cd_off and data[lpos:lpos + 4] == ZIP_DD
                     and struct.unpack_from("<III", data, lpos + 4) == (crc, comp, uncomp)):
                 lpos += 16
@@ -878,7 +964,7 @@ def _ooxml_parse(data: bytes, expected: str | None = None) -> tuple[str, int, by
     if "[Content_Types].xml" not in names:
         raise UnsupportedContainer("ZIP archive is not an OOXML document")
     matched = [kind for kind, part in OOXML_PARTS if part in names]
-    if len(matched) != 1:
+    if len(matched) != 1 or main not in names:
         raise UnsupportedContainer("ZIP archive does not uniquely identify DOCX, XLSX or PPTX")
     kind = matched[0]
     if expected is not None and kind != expected:
@@ -964,6 +1050,10 @@ def _html_insert(content: bytes, payload: bytes) -> bytes:
     body = content.removeprefix(HTML_BOM)
     if HTML_HINT in body or body.startswith(HTML_BOM) or not _html_sniff(content):
         raise UnsupportedContainer("Expected a complete UTF-8 HTML document")
+    if not content.startswith(HTML_BOM):
+        encodings = re.findall(rb"""charset[\t\n\f\r ]*=[\t\n\f\r ]*["']?([^\t\n\f\r "';/>]*)""", body[:1024], re.I)
+        if (not encodings and not body.isascii()) or any(enc.lower() not in (b"utf-8", b"utf8") for enc in encodings):
+            raise UnsupportedContainer("Uncertain or conflicting HTML encoding; use a sidecar")
     flag = b"1:" if content.startswith(HTML_BOM) else b"0:"
     return HTML_BEGIN + flag + base64.b64encode(payload) + HTML_END + body
 
@@ -1180,7 +1270,7 @@ _TEXT_BY_EXT = {
 
 
 def detect(data: bytes, filename: str | None = None) -> _Binding | None:
-    # 1. Binary container formats always detect from bytes alone.
+    # 1. Only untagged MP3 additionally requires an advisory filename.
     if len(data) >= 22 and data[:4] == ZIP_LFH:
         kind = _ooxml_detect_kind(data)
         if kind is not None:
@@ -1188,6 +1278,8 @@ def detect(data: bytes, filename: str | None = None) -> _Binding | None:
         return None
     for b in _BINARY_BINDINGS:
         if b.name in ("docx", "xlsx", "pptx"):
+            continue
+        if b.name == "mp3" and not data.startswith(b"ID3") and Path(filename or "").suffix.lower() != ".mp3":
             continue
         if b.detect(data):
             return b
@@ -1244,6 +1336,8 @@ def extract(data: bytes, filename: str | None = None) -> Extracted | None:
     try:
         canonical = binding.insert(content, payload)
     except UnsupportedContainer as exc:
+        if binding.name == "html":
+            raise EmbedError(f"Malformed signed HTML document: {exc}") from exc
         raise UnsupportedProfile(f"Signed {binding.name.upper()} content is outside the supported profile: {exc}") from exc
     if canonical != data:
         raise EmbedError("SDPP block is not in its canonical position")

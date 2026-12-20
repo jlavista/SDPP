@@ -1,5 +1,8 @@
 package sdpp
 
+// PublicTSARootsVersion identifies the built-in reference list, not a caller-supplied PEM.
+const PublicTSARootsVersion = "2026-12-19"
+
 // PublicTSARootsPEM is the built-in bundle of public RFC 3161 TSA roots used by verify-file.html
 // (copied from web/public-tsa-roots.ts). Embedded token certificates are never trust anchors.
 const PublicTSARootsPEM = `

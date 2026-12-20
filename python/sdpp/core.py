@@ -5,18 +5,22 @@ from __future__ import annotations
 
 import base64
 import binascii
+from bisect import bisect_right
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
 import re
 from typing import Any, Literal
+import unicodedata
 from urllib.parse import urlsplit
 
 import idna
 from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives.asymmetric import mldsa
 from rfc3986_validator import validate_rfc3986
+
+from ._idna_data import BOUNDARIES
 
 MAX_SIGNED = 65536
 MAX_LINE = 131072
@@ -141,6 +145,17 @@ def fingerprint(public: bytes) -> bytes:
     return hashlib.sha512(public).digest()
 
 
+def input_domain(value: str) -> str:
+    """Map user input once. Never apply this transformation to a received record."""
+    try:
+        domain = idna.encode(value.strip(), uts46=True, transitional=False, std3_rules=True).decode("ascii")
+    except idna.IDNAError as exc:
+        raise FormatError("Invalid domain name") from exc
+    domain = domain.removesuffix(".")
+    owner(domain, "a")
+    return domain
+
+
 def owner(domain: str, selector: str) -> str:
     """The DNS owner name `<selector>._sdpp.<domain>`, validating both."""
     if not isinstance(domain, str) or not isinstance(selector, str):
@@ -152,11 +167,22 @@ def owner(domain: str, selector: str) -> str:
         raise FormatError("Invalid domain or selector")
     if re.fullmatch(r"[0-9]+|0x[0-9a-f]*", labels[-1]):
         raise FormatError("Signing domain cannot be a numeric host")
+    if any(s[2:4] == "--" and not s.startswith("xn--") for s in labels):
+        raise FormatError("Reserved domain label")
     if any(s.startswith("xn--") for s in labels):
         try:
+            decoded = [s[4:].encode("ascii").decode("punycode") if s.startswith("xn--") else s for s in labels]
+            if any(bisect_right(BOUNDARIES, ord(c)) % 2 == 0 for s in decoded for c in s):
+                raise FormatError("Invalid IDNA domain")
+            directions = {unicodedata.bidirectional(c) for s in decoded for c in s}
+            if "" in directions:
+                raise Unsupported("Unicode 15.0 tables required for this domain")
+            if directions & {"R", "AL", "AN"}:
+                for s in decoded:
+                    idna.check_bidi(s, check_ltr=True)
             if idna.encode(idna.decode(domain)).decode("ascii") != domain:
                 raise FormatError("Noncanonical IDNA domain")
-        except idna.IDNAError as exc:
+        except (idna.IDNAError, UnicodeError) as exc:
             raise FormatError("Invalid IDNA domain") from exc
     return name
 
@@ -416,6 +442,18 @@ def to_answer(value: Any) -> Answer:
 
 
 @dataclass(frozen=True)
+class TimestampEvidence:
+    """An accepted timestamp in wire order, with its one-based token number."""
+    token: int
+    renewal: bool
+    time: int
+    authority: str
+    anchor_sha256: str
+    trust_source: str
+    trust_version: str | None
+
+
+@dataclass(frozen=True)
 class TimeEvidence:
     status: Literal["absent", "not checked", "untrusted", "trusted"]
     tokens: int
@@ -426,6 +464,7 @@ class TimeEvidence:
     renew_before: int | None = None
     warnings: tuple[str, ...] = ()
     accuracy_ms: float | None = None
+    proofs: tuple[TimestampEvidence, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -445,6 +484,28 @@ class Report:
     records: list[Result]
     key_lookups: int
     https_lookups: int
+    dnssec_validation: str | None = None
+    resolver: str | None = None
+
+    def summary(self, expected_domain: str | None = None) -> dict:
+        """Group by exact claimed name without suppressing or reordering any result."""
+        expected = input_domain(expected_domain) if expected_domain is not None else None
+        labels = {VERIFIED_DNSSEC: "Verified", VERIFIED_DNS_HTTPS: "Verified", INVALID: "Not verified",
+                  REVOKED: "Not verified", UNABLE_TO_VERIFY: "Could not check", UNSIGNED: "No signature"}
+        groups: dict[str | None, list[int]] = {}
+        states = []
+        for i, row in enumerate(self.records):
+            states.append(labels[row.status])
+            groups.setdefault(row.domain, []).append(i)
+        priority = {VERIFIED_DNSSEC: 0, VERIFIED_DNS_HTTPS: 0, REVOKED: 1, INVALID: 2}
+        ordered = sorted(groups, key=lambda d: min(priority.get(self.records[i].status, 3) for i in groups[d]))
+        return {"states": states, "domains": [{"domain": d, "records": groups[d]} for d in ordered],
+                "mixed_results": len({row.status for row in self.records}) > 1,
+                "expected_domain_present": None if expected is None else expected in groups,
+                "dnssec_validation": self.dnssec_validation, "resolver": self.resolver,
+                "all_records_verified": bool(states) and all(state == "Verified" for state in states),
+                "expected_domain_verified": None if expected is None else
+                any(states[i] == "Verified" for i in groups.get(expected, []))}
 
 
 def policy(algorithms: Iterable[str] | None) -> frozenset[str]:
@@ -470,7 +531,7 @@ def _iso(seconds: int) -> str:
 
 
 def verify(content: bytes, payload: bytes | None, binding: str, resolve: Callable[[str], Any],
-           confirm: Callable[[str, str], bytes | None], check_time: Callable[[Record], TimeEvidence] | None = None,
+           confirm: Callable[[str, str], bytes | None] | None, check_time: Callable[[Record], TimeEvidence] | None = None,
            algorithms: Iterable[str] | None = None,
            check_cutoff: Callable[[Record, int], str | None] | None = None) -> Report:
     """The draft's verification procedure for the records in `payload` over protected bytes `content`.
@@ -497,8 +558,10 @@ def verify(content: bytes, payload: bytes | None, binding: str, resolve: Callabl
         if problem is not None:
             raise DiscoveryError(f"Key record retired at {_iso(not_after)} (na={not_after}); {problem}")
 
-    def https(record: Record, name: str) -> bytes | None:
+    def https(record: Record, name: str, *, revoked: bool = False) -> bytes | None:
         nonlocal https_lookups
+        if confirm is None:
+            raise DiscoveryError("Revocation not confirmed. Publisher HTTPS is off." if revoked else "Signature valid; domain not confirmed. Publisher HTTPS is off.")
         if name not in bodies:
             https_lookups += 1
             try:
@@ -555,7 +618,7 @@ def verify(content: bytes, payload: bytes | None, binding: str, resolve: Callabl
             if ph is None:
                 if answer.state == "secure":
                     raise Revoked("The DNSSEC-authenticated key record revokes this selector (empty ph=)")
-                body = https(record, name)
+                body = https(record, name, revoked=True)
                 if body is not None and https_line_matches(body, key_line):
                     raise Revoked("DNS and the publisher's HTTPS line both revoke this selector (empty ph=)")
                 raise DiscoveryError("DNS revokes this selector but HTTPS does not (revocation not confirmed)")

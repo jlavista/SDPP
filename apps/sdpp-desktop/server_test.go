@@ -313,6 +313,8 @@ func TestSignTimestamps(t *testing.T) {
 	req := map[string]any{"file": s.upload(t, "a.txt", []byte("a\n")).ID, "sidecar": s.upload(t, "a.txt.sdpp", s.download(t, res.Files[1].ID)).ID}
 	var v verifyResult
 	if s.postJSON(t, "/api/verify", req, &v); !v.Verified || v.Records[0].TimeStatus != "trusted" || v.Records[0].Tokens != 1 ||
+		len(v.Records[0].Proofs) != 1 || v.Records[0].Proofs[0].TimestampTrust != res.Timestamp.TimestampTrust ||
+		res.Timestamp.TrustSource != "user-supplied" || len(res.Timestamp.AnchorSHA256) != 64 ||
 		v.Records[0].TrustedTime != res.Timestamp.Text || v.Records[0].RenewBefore != res.Timestamp.NotAfterText {
 		t.Errorf("verify: %+v", v.Records)
 	}

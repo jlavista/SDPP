@@ -419,7 +419,7 @@ func TestSignFolder(t *testing.T) {
 	write(".hidden", []byte("skip"))
 	write(".git/x.txt", []byte("skip"))
 	var warnings []string
-	opts := &SignFolderOptions{Warn: func(m string) { warnings = append(warnings, m) }}
+	opts := &SignFolderOptions{EmbedText: true, Warn: func(m string) { warnings = append(warnings, m) }}
 	bases := func(paths []string) string {
 		var out []string
 		for _, p := range paths {

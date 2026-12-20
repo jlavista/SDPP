@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"crypto/rand"
 	"crypto/subtle"
-	"crypto/x509"
 	"embed"
 	"encoding/hex"
 	"encoding/json"
@@ -596,6 +595,7 @@ type savedFile struct {
 
 // timeInfo is a timestamp added while signing.
 type timeInfo struct {
+	sdpp.TimestampTrust
 	Time         int64  `json:"time"`
 	Text         string `json:"text"`
 	Authority    string `json:"authority"`
@@ -608,7 +608,7 @@ func newTimeInfo(s *stampResult) *timeInfo {
 	if s == nil {
 		return nil
 	}
-	return &timeInfo{s.Proof.Time, formatTime(s.Proof.Time), s.Proof.Authority, s.URL, s.Proof.NotAfter, formatTime(s.Proof.NotAfter)}
+	return &timeInfo{s.Proof.TimestampTrust, s.Proof.Time, formatTime(s.Proof.Time), s.Proof.Authority, s.URL, s.Proof.NotAfter, formatTime(s.Proof.NotAfter)}
 }
 
 type signResponse struct {
@@ -713,7 +713,7 @@ func checkSigner(domain, selector string) (string, string, error) {
 
 // timestampSetup returns the authorities to ask and the roots that must validate their tokens
 // (nil authorities: no timestamp), and the field to blame on error.
-func timestampSetup(req *signRequest) ([]string, []*x509.Certificate, string, error) {
+func timestampSetup(req *signRequest) ([]string, *stampRoots, string, error) {
 	if req.Timestamp != nil && !*req.Timestamp {
 		return nil, nil, "", nil
 	}
@@ -1051,38 +1051,41 @@ type detailRow struct {
 }
 
 type verifyRecord struct {
-	AccuracyMs       *float64    `json:"accuracyMs"`
-	Status           string      `json:"status"`
-	Kind             string      `json:"kind"`
-	Reason           string      `json:"reason"`
-	Domain           string      `json:"domain"`
-	Selector         string      `json:"selector"`
-	Algorithm        string      `json:"algorithm"`
-	AlgorithmLabel   string      `json:"algorithmLabel"`
-	Authorization    string      `json:"authorization"`
-	Time             *int64      `json:"time"`
-	TimeText         string      `json:"timeText"`
-	TimeStatus       string      `json:"timeStatus"`
-	Tokens           int         `json:"tokens"`
-	TrustedTime      string      `json:"trustedTime"`
-	Authority        string      `json:"authority"`
-	RenewedTime      string      `json:"renewedTime"`
-	RenewedAuthority string      `json:"renewedAuthority"`
-	RenewBefore      string      `json:"renewBefore"`
-	TimeWarnings     []string    `json:"timeWarnings"`
-	Details          []detailRow `json:"details"`
-	OfflineValid     bool        `json:"offlineValid"`
-	OfflineReason    string      `json:"offlineReason"`
-	Record           string      `json:"record"`
+	DisplayDomain    string                   `json:"displayDomain"`
+	AccuracyMs       *float64                 `json:"accuracyMs"`
+	Status           string                   `json:"status"`
+	Kind             string                   `json:"kind"`
+	Reason           string                   `json:"reason"`
+	Domain           string                   `json:"domain"`
+	Selector         string                   `json:"selector"`
+	Algorithm        string                   `json:"algorithm"`
+	AlgorithmLabel   string                   `json:"algorithmLabel"`
+	Authorization    string                   `json:"authorization"`
+	Time             *int64                   `json:"time"`
+	TimeText         string                   `json:"timeText"`
+	TimeStatus       string                   `json:"timeStatus"`
+	Tokens           int                      `json:"tokens"`
+	TrustedTime      string                   `json:"trustedTime"`
+	Authority        string                   `json:"authority"`
+	RenewedTime      string                   `json:"renewedTime"`
+	RenewedAuthority string                   `json:"renewedAuthority"`
+	RenewBefore      string                   `json:"renewBefore"`
+	TimeWarnings     []string                 `json:"timeWarnings"`
+	Proofs           []sdpp.TimestampEvidence `json:"proofs"`
+	Details          []detailRow              `json:"details"`
+	OfflineValid     bool                     `json:"offlineValid"`
+	OfflineReason    string                   `json:"offlineReason"`
+	Record           string                   `json:"record"`
 	// History holds the informational rows of the record (the key history, its public log and the
 	// domain age), when they were asked for and the record could be read.
 	History []historyRow `json:"history,omitempty"`
 }
 
 type verifyResponse struct {
-	Name           string `json:"name"`
-	ExpectedDomain string `json:"expectedDomain,omitempty"`
-	DomainMismatch bool   `json:"domainMismatch,omitempty"`
+	Summary        sdpp.VerificationSummary `json:"summary"`
+	Name           string                   `json:"name"`
+	ExpectedDomain string                   `json:"expectedDomain,omitempty"`
+	DomainMismatch bool                     `json:"domainMismatch,omitempty"`
 	// Binding is the detected format ("detached" for a sidecar or an unsupported format), also for
 	// an unsigned file; Signature says where the signatures are: "embedded", "detached", "unreadable"
 	// (a malformed embedded block) or "none".
@@ -1123,7 +1126,7 @@ func detailRows(r sdpp.Result) []detailRow {
 }
 
 func newVerifyRecord(rec sdpp.Result) verifyRecord {
-	vr := verifyRecord{Status: rec.Status, Kind: statusKind(rec.Status), Reason: rec.Reason, Domain: rec.Domain,
+	vr := verifyRecord{Status: rec.Status, Kind: statusKind(rec.Status), Reason: rec.Reason, Domain: rec.Domain, DisplayDomain: sdpp.DisplayDomain(rec.Domain),
 		Selector: rec.Selector, Algorithm: rec.Algorithm, Authorization: authorization(rec), Time: rec.Time,
 		TimeWarnings: []string{}, Details: detailRows(rec)}
 	if rec.Algorithm != "" {
@@ -1134,6 +1137,7 @@ func newVerifyRecord(rec sdpp.Result) verifyRecord {
 	}
 	if te := rec.TimeEvidence; te != nil {
 		vr.AccuracyMs = te.AccuracyMs
+		vr.Proofs = te.Proofs
 		vr.TimeStatus, vr.Tokens, vr.Authority, vr.RenewedAuthority = te.Status, te.Tokens, te.Authority, te.RenewedAuthority
 		if te.TrustedTime != nil {
 			vr.TrustedTime = formatTime(*te.TrustedTime)
@@ -1153,11 +1157,13 @@ func newVerifyRecord(rec sdpp.Result) verifyRecord {
 
 func (s *server) handleVerify(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ExpectedDomain string `json:"expectedDomain"`
-		File           string `json:"file"`
-		Sidecar        string `json:"sidecar"`
-		Resolver       string `json:"resolver"`
-		TSARoots       string `json:"tsaRoots"`
+		ExpectedDomain   string `json:"expectedDomain"`
+		ConfirmPublisher bool   `json:"confirmPublisher"`
+		LocalDNSSEC      bool   `json:"localDnssec"`
+		File             string `json:"file"`
+		Sidecar          string `json:"sidecar"`
+		Resolver         string `json:"resolver"`
+		TSARoots         string `json:"tsaRoots"`
 		// History asks for the signing domains' key histories (off by default): it contacts the
 		// publishers' websites and never changes the results.
 		History bool `json:"history"`
@@ -1170,7 +1176,9 @@ func (s *server) handleVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.ExpectedDomain != "" {
-		if _, err := sdpp.DNSName(req.ExpectedDomain, "a"); err != nil {
+		expected, err := sdpp.InputDomain(req.ExpectedDomain)
+		req.ExpectedDomain = expected
+		if err != nil {
 			fail(w, "expectedDomain", errors.New("Enter a lowercase DNS domain, for example example.org"))
 			return
 		}
@@ -1219,7 +1227,8 @@ func (s *server) handleVerify(w http.ResponseWriter, r *http.Request) {
 		roots = []byte(builtinTSARoots)
 	}
 	report, err := sdpp.Verify(data, &sdpp.VerifyOptions{Sidecar: sidecar, Filename: fe.name, Resolver: resolver,
-		TSARoots: roots, LookupTXT: s.lookupTXT, FetchHTTPSKey: s.fetchHTTPSKey})
+		TSARoots: roots, LocalDNSSEC: req.LocalDNSSEC, LookupTXT: s.lookupTXT,
+		FetchHTTPSKey: publisherConfirmation(req.ConfirmPublisher, s.fetchHTTPSKey)})
 	if err != nil {
 		fail(w, "", err)
 		return
@@ -1237,6 +1246,7 @@ func (s *server) handleVerify(w http.ResponseWriter, r *http.Request) {
 		out.Signature = "unreadable"
 	}
 	out.ExpectedDomain = req.ExpectedDomain
+	out.Summary = report.Summary(req.ExpectedDomain)
 	for i, rec := range report.Records {
 		vr := newVerifyRecord(rec)
 		if req.ExpectedDomain != "" && rec.Domain != req.ExpectedDomain {

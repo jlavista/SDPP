@@ -5,8 +5,7 @@ import java.util.Locale;
 
 /**
  * IDNA2008 round-trip check equivalent to Python's {@code idna.encode(idna.decode(domain))}.
- * Code point validity is derived from the JDK's Unicode tables (RFC 5892 rules), which approximates
- * the generated tables of the Python {@code idna} package.
+ * Use the shared Unicode 15.0 repertoire, not the current JDK's set of assigned characters.
  */
 final class Idna {
     static final class IdnaException extends Exception {
@@ -22,12 +21,21 @@ final class Idna {
     static String roundTrip(String domain) throws IdnaException {
         String[] labels = domain.split("\\.", -1);
         StringBuilder out = new StringBuilder();
+        boolean bidiDomain = false;
         for (int i = 0; i < labels.length; i++) {
             String u = ulabel(labels[i]);
+            labels[i] = u;
+            bidiDomain |= u.codePoints().anyMatch(cp -> switch (bidi(cp)) {
+                case "R", "AL", "AN" -> true;
+                default -> false;
+            });
             if (i > 0) {
                 out.append('.');
             }
             out.append(alabel(u));
+        }
+        if (bidiDomain) {
+            for (String label : labels) checkBidi(label.codePoints().toArray());
         }
         return out.toString();
     }
@@ -245,85 +253,24 @@ final class Idna {
             }
             throw new IdnaException("Codepoint not allowed at position " + (pos + 1));
         }
-        checkBidi(label);
     }
 
     private static boolean in(int cp, int lo, int hi) {
         return cp >= lo && cp <= hi;
     }
 
-    private static String fold(String s) {
-        StringBuilder out = new StringBuilder();
-        s.codePoints().forEach(cp -> {
-            // Default case folding preserves dotless i and folds Cherokee to uppercase.
-            if (cp == 0x0131 || in(cp, 0x13A0, 0x13F5)) {
-                out.appendCodePoint(cp);
-            } else if (in(cp, 0xAB70, 0xABBF) || in(cp, 0x13F8, 0x13FD)) {
-                out.appendCodePoint(Character.toUpperCase(cp));
-            } else {
-                out.append(new String(Character.toChars(cp)).toUpperCase(Locale.ROOT).toLowerCase(Locale.ROOT));
-            }
-        });
-        return out.toString();
-    }
-
-    private static boolean stable(int cp) {
-        String s = new String(Character.toChars(cp));
-        String nf = Normalizer.normalize(fold(Normalizer.normalize(s, Normalizer.Form.NFKC)), Normalizer.Form.NFKC);
-        return nf.equals(s);
-    }
-
-    private static boolean defaultIgnorable(int cp) {
-        return cp == 0x034F || in(cp, 0x115F, 0x1160) || in(cp, 0x17B4, 0x17B5) || in(cp, 0x180B, 0x180F)
-                || cp == 0x3164 || in(cp, 0xFE00, 0xFE0F) || cp == 0xFFA0 || in(cp, 0xE0000, 0xE0FFF)
-                || Character.getType(cp) == Character.FORMAT;
-    }
-
     static String codepointClass(int cp) {
-        if (cp == 0x00DF || cp == 0x03C2 || cp == 0x06FD || cp == 0x06FE || cp == 0x0F0B || cp == 0x3007) {
-            return "PVALID";
-        }
+        int index = java.util.Arrays.binarySearch(IdnaData.BOUNDARIES, cp);
+        int count = index < 0 ? ~index : index + 1;
+        if ((count & 1) == 0) return "DISALLOWED";
         if (cp == 0x00B7 || cp == 0x0375 || cp == 0x05F3 || cp == 0x05F4 || cp == 0x30FB || in(cp, 0x0660, 0x0669)
                 || in(cp, 0x06F0, 0x06F9)) {
             return "CONTEXTO";
         }
-        if (cp == 0x0640 || cp == 0x07FA || cp == 0x302E || cp == 0x302F || in(cp, 0x3031, 0x3035) || cp == 0x303B) {
-            return "DISALLOWED";
-        }
-        if ((cp >= 'a' && cp <= 'z') || (cp >= '0' && cp <= '9') || cp == '-') {
-            return "PVALID";
-        }
-        if (cp < 0x80) {
-            return "DISALLOWED";
-        }
-        int type = Character.getType(cp);
-        if (type == Character.UNASSIGNED || type == Character.SURROGATE || type == Character.PRIVATE_USE) {
-            return "DISALLOWED";
-        }
         if (cp == 0x200C || cp == 0x200D) {
             return "CONTEXTJ";
         }
-        if (!stable(cp) || defaultIgnorable(cp) || Character.isWhitespace(cp)) {
-            return "DISALLOWED";
-        }
-        if (in(cp, 0x20D0, 0x20FF) || in(cp, 0x1D100, 0x1D1FF) || in(cp, 0x1D200, 0x1D24F)) {
-            return "DISALLOWED";
-        }
-        if (in(cp, 0x1100, 0x11FF) || in(cp, 0xA960, 0xA97F) || in(cp, 0xD7B0, 0xD7FF)) {
-            return "DISALLOWED";
-        }
-        switch (type) {
-            case Character.LOWERCASE_LETTER:
-            case Character.UPPERCASE_LETTER:
-            case Character.OTHER_LETTER:
-            case Character.DECIMAL_DIGIT_NUMBER:
-            case Character.MODIFIER_LETTER:
-            case Character.NON_SPACING_MARK:
-            case Character.COMBINING_SPACING_MARK:
-                return "PVALID";
-            default:
-                return "DISALLOWED";
-        }
+        return "PVALID";
     }
 
     // Sorted inclusive [start, end] pairs for Unicode ArabicShaping Joining_Type L, D, R (RFC 5892 Appendix A.1).
@@ -496,19 +443,6 @@ final class Idna {
     }
 
     private static void checkBidi(int[] label) throws IdnaException {
-        boolean bidiLabel = false;
-        for (int cp : label) {
-            String d = bidi(cp);
-            if (d.isEmpty()) {
-                throw new IdnaException("Unknown directionality");
-            }
-            if (d.equals("R") || d.equals("AL") || d.equals("AN")) {
-                bidiLabel = true;
-            }
-        }
-        if (!bidiLabel) {
-            return;
-        }
         String first = bidi(label[0]);
         boolean rtl;
         if (first.equals("R") || first.equals("AL")) {

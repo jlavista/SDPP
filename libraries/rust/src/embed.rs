@@ -196,6 +196,9 @@ fn jpeg_split(data: &[u8]) -> Result<Split> {
     };
     let last = segments.iter().rposition(|s| is_jpeg_block(data, s)).expect("first");
     let block = &segments[first..=last];
+    if block.len() > 16 {
+        return ee("Too many JPEG SDPP segments");
+    }
     let mut payload = vec![];
     for (i, seg) in block.iter().enumerate() {
         if !is_jpeg_block(data, seg) {
@@ -230,8 +233,8 @@ fn jpeg_insert(content: &[u8], payload: &[u8]) -> Result<Vec<u8>> {
         return uc("JPEG already contains an SDPP segment");
     }
     let chunks: Vec<&[u8]> = payload.chunks(JPEG_CHUNK).collect();
-    if chunks.is_empty() || chunks.len() > 255 {
-        return uc("JPEG SDPP payload does not fit in 255 APP15 segments");
+    if chunks.is_empty() || chunks.len() > 16 || payload.len() + 11 * chunks.len() > MAX_FILE_DATA {
+        return uc("JPEG SDPP payload exceeds 16 APP15 segments or the framed size limit");
     }
     let at = segments.iter().find(|s| !is_app(s.0)).expect("SOS").1;
     let mut out = Vec::with_capacity(content.len() + payload.len() + 11 * chunks.len());
@@ -913,9 +916,30 @@ fn unsynchsafe(raw: &[u8]) -> Result<usize> {
     Ok((raw[0] as usize) << 21 | (raw[1] as usize) << 14 | (raw[2] as usize) << 7 | raw[3] as usize)
 }
 
-fn layer3(d: &[u8]) -> bool {
-    d.len() >= 4 && d[0] == 0xFF && d[1] & 0xE6 == 0xE2 && d[1] & 0x18 != 8
-        && (1..15).contains(&(d[2] >> 4)) && d[2] & 12 != 12
+fn layer3(mut d: &[u8]) -> bool {
+    // Two complete frames at calculated offsets. VBR and padding may vary.
+    let first = d;
+    for _ in 0..2 {
+        if d.len() < 4 || d[0] != 0xFF || d[1] & 0xE6 != 0xE2 {
+            return false;
+        }
+        let (version, rate, index) = ((d[1] >> 3 & 3) as usize, (d[2] >> 2 & 3) as usize, (d[2] >> 4) as usize);
+        if version == 1 || rate == 3 || !(1..15).contains(&index) || d[3] & 3 == 2
+            || (first[1] ^ d[1]) & 24 != 0 || (first[2] ^ d[2]) & 12 != 0
+        {
+            return false;
+        }
+        let hz = [44100usize, 48000, 32000][rate] >> [2, 0, 1, 0][version];
+        let bits = if version == 3 {
+            144000 * [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320][index]
+        } else {
+            72000 * [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160][index]
+        };
+        let size = bits / hz + (d[2] >> 1 & 1) as usize;
+        let Some(next) = d.get(size..) else { return false };
+        d = next;
+    }
+    true
 }
 
 fn mp3_detect(data: &[u8]) -> bool {
@@ -930,7 +954,9 @@ fn mp3_tags(data: &[u8]) -> Result<Vec<(usize, usize, Option<Vec<u8>>)>> {
     let mut pos = 0;
     let mut tags = vec![];
     while sl(data, pos, pos + 3) == b"ID3" {
-        if tags.len() >= MP3_MAX_LEADING_TAGS || pos + 10 > data.len() {
+        if tags.len() >= MP3_MAX_LEADING_TAGS || pos + 10 > data.len() || !matches!(data[pos + 3], 2..=4)
+            || data[pos + 4] != 0 || data[pos + 5] & (255 >> data[pos + 3]) != 0
+        {
             return uc("Malformed leading ID3v2 tags");
         }
         let Ok(size) = unsynchsafe(&data[pos + 6..pos + 10]) else {
@@ -972,6 +998,9 @@ fn mp3_split(data: &[u8]) -> Result<Split> {
 
 fn mp3_insert(content: &[u8], payload: &[u8]) -> Result<Vec<u8>> {
     let tags = mp3_tags(content)?;
+    if tags.len() >= MP3_MAX_LEADING_TAGS {
+        return uc("Too many leading ID3v2 tags to add a signature");
+    }
     if tags.iter().any(|t| t.2.is_some()) {
         return uc("MP3 already contains an SDPP tag");
     }
@@ -1001,15 +1030,91 @@ fn u32le(d: &[u8], p: usize) -> u64 {
     le(&d[p..p + 4])
 }
 
-fn zip_extra_has_zip64(extra: &[u8]) -> bool {
+fn office_main_type(part: &str) -> Option<&'static str> {
+    match part {
+        "word/document.xml" => Some("wordprocessingml.document"),
+        "xl/workbook.xml" => Some("spreadsheetml.sheet"),
+        "ppt/presentation.xml" => Some("presentationml.presentation"),
+        _ => None,
+    }
+}
+
+fn office_path(name: &str) -> bool {
+    name == "[Content_Types].xml"
+        || (name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._~/-".contains(&b))
+            && name.split('/').all(|p| !p.is_empty() && !p.ends_with('.')))
+}
+
+fn office_manifest(raw: &[u8], method: u64, size: u64, crc: u64) -> Result<String> {
+    const NS: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
+    const BAD: &str = "Malformed or unsupported OOXML content types";
+    if size > MAX_FILE_DATA as u64 || raw.len() > MAX_FILE_DATA {
+        return uc(BAD);
+    }
+    let mut decoded = Vec::new();
+    let xml = if method == 8 {
+        use flate2::{Decompress, FlushDecompress, Status};
+        decoded.resize(size as usize + 1, 0);
+        let mut inflater = Decompress::new(false);
+        if !matches!(inflater.decompress(raw, &mut decoded, FlushDecompress::Finish), Ok(Status::StreamEnd))
+            || inflater.total_in() != raw.len() as u64 || inflater.total_out() != size
+        {
+            return uc(BAD);
+        }
+        &decoded[..size as usize]
+    } else {
+        raw
+    };
+    if xml.len() as u64 != size || crc32fast::hash(xml) as u64 != crc || xml.contains(&0) {
+        return uc(BAD);
+    }
+    let Ok(text) = std::str::from_utf8(xml) else { return uc(BAD) };
+    let Ok(doc) = roxmltree::Document::parse(text) else { return uc(BAD) };
+    let root = doc.root_element();
+    if !root.has_tag_name((NS, "Types")) {
+        return uc(BAD);
+    }
+    let mut main = String::new();
+    let mut seen = std::collections::HashSet::new();
+    for child in root.children() {
+        if child.is_text() && !child.text().unwrap_or_default().trim().is_empty() {
+            return uc(BAD);
+        }
+        if !child.is_element() {
+            continue;
+        }
+        let is_override = child.has_tag_name((NS, "Override"));
+        let part = child.attribute(if is_override { "PartName" } else { "Extension" }).unwrap_or_default();
+        let mime = child.attribute("ContentType").unwrap_or_default().to_ascii_lowercase();
+        if (!is_override && !child.has_tag_name((NS, "Default"))) || child.attributes().len() != 2
+            || child.children().any(|n| n.is_element() || (n.is_text() && !n.text().unwrap_or_default().trim().is_empty()))
+            || part.is_empty() || !seen.insert(part.to_ascii_lowercase()) || mime.is_empty()
+            || (is_override && !part.strip_prefix('/').is_some_and(office_path)) || (!is_override && part.contains('/'))
+            || ["macro", "vba", "digital-signature"].iter().any(|s| mime.contains(s))
+        {
+            return uc(BAD);
+        }
+        let name = part.strip_prefix('/').unwrap_or_default();
+        if office_main_type(&name.to_ascii_lowercase()).is_some() || mime.ends_with(".main+xml") {
+            let Some(expected) = office_main_type(name) else { return uc(BAD) };
+            if !main.is_empty() || !is_override || mime != format!("application/vnd.openxmlformats-officedocument.{expected}.main+xml") {
+                return uc(BAD);
+            }
+            main = name.into();
+        }
+    }
+    Ok(main)
+}
+
+fn unsupported_zip_extra(extra: &[u8]) -> bool {
     let mut pos = 0;
     while pos + 4 <= extra.len() {
-        if u16le(extra, pos) == 1 {
+        if matches!(u16le(extra, pos), 1 | 0x7075) { // ZIP64 or Unicode path alias
             return true;
         }
         pos += 4 + u16le(extra, pos + 2) as usize;
     }
-    false
+    pos != extra.len()
 }
 
 fn ooxml_parse<'a>(data: &'a [u8], expected: Option<&str>) -> Result<(&'static str, usize, &'a [u8])> {
@@ -1032,6 +1137,9 @@ fn ooxml_parse<'a>(data: &'a [u8], expected: Option<&str>) -> Result<(&'static s
     let Some(eocd_pos) = eocd_pos else {
         return uc("Malformed or trailing data around ZIP end-of-central-directory");
     };
+    if contains(&data[eocd_pos + 22..], ZIP_EOCD) {
+        return uc("Ambiguous ZIP end-of-central-directory");
+    }
     let e = eocd_pos + 4;
     let (disk, cd_disk, n_disk, n_tot) = (u16le(data, e), u16le(data, e + 2), u16le(data, e + 4), u16le(data, e + 6));
     let (cd_size, cd_off) = (u32le(data, e + 8), u32le(data, e + 12));
@@ -1060,6 +1168,7 @@ fn ooxml_parse<'a>(data: &'a [u8], expected: Option<&str>) -> Result<(&'static s
     }
     let mut entries: Vec<Entry> = vec![];
     let mut names: std::collections::HashSet<String> = Default::default();
+    let mut folded = std::collections::HashSet::new();
     let mut cpos = cd_off;
     for _ in 0..n_tot {
         if cpos + 46 > eocd_pos || &data[cpos..cpos + 4] != ZIP_CDH {
@@ -1074,12 +1183,12 @@ fn ooxml_parse<'a>(data: &'a [u8], expected: Option<&str>) -> Result<(&'static s
         if end > eocd_pos {
             return uc("Truncated OOXML central directory entry");
         }
-        if flags & 0x0001 != 0 || flags & 0x0040 != 0 || method == 99 {
-            return uc("Encrypted OOXML files are not supported");
+        if flags & !0x080E != 0 || !matches!(method, 0 | 8) || (method == 0 && comp != uncomp) || u16le(data, cpos + 34) != 0 {
+            return uc("Unsupported OOXML ZIP flags, method or disk");
         }
         let extra = &data[cpos + 46 + nlen..cpos + 46 + nlen + elen];
-        if [comp, uncomp, lfh_off].contains(&0xFFFF_FFFF) || zip_extra_has_zip64(extra) {
-            return uc("ZIP64 OOXML entries are not supported");
+        if [comp, uncomp, lfh_off].contains(&0xFFFF_FFFF) || unsupported_zip_extra(extra) {
+            return uc("Unsupported OOXML ZIP entry metadata");
         }
         let name_bytes = &data[cpos + 46..cpos + 46 + nlen];
         if name_bytes.is_empty() || name_bytes.contains(&0) {
@@ -1088,13 +1197,12 @@ fn ooxml_parse<'a>(data: &'a [u8], expected: Option<&str>) -> Result<(&'static s
         let Ok(name) = std::str::from_utf8(name_bytes) else {
             return uc("Non-UTF-8 OOXML entry name");
         };
-        if names.contains(name)
-            || name.starts_with(['/', '\\'])
-            || name.replace('\\', "/").split('/').any(|p| p == "..")
+        let lower = name.to_ascii_lowercase();
+        if !office_path(name) || !folded.insert(lower.clone()) || (office_main_type(&lower).is_some() && lower != name)
+            || matches!(lower.rsplit('/').next(), Some("vbaproject.bin" | "vbadata.xml")) || lower.contains("/macrosheets/")
         {
             return uc("Unsafe or duplicate OOXML entry name");
         }
-        let lower = name.to_lowercase();
         if lower == "_xmlsignatures" || lower.starts_with("_xmlsignatures/") {
             return uc("OOXML files with existing digital signatures are not supported");
         }
@@ -1108,6 +1216,7 @@ fn ooxml_parse<'a>(data: &'a [u8], expected: Option<&str>) -> Result<(&'static s
 
     entries.sort_by_key(|e| e.lfh_off);
     let mut lpos = 0usize;
+    let mut main = String::new();
     for en in &entries {
         if en.lfh_off != lpos as u64 {
             return uc("Unreferenced gap or overlap between OOXML entries");
@@ -1123,19 +1232,25 @@ fn ooxml_parse<'a>(data: &'a [u8], expected: Option<&str>) -> Result<(&'static s
         if hdr_end > cd_off {
             return uc("Truncated OOXML local file header");
         }
-        if lmethod != en.method || &data[lpos + 30..lpos + 30 + lnlen] != en.name_bytes {
+        if lflags != en.flags || lmethod != en.method || &data[lpos + 30..lpos + 30 + lnlen] != en.name_bytes {
             return uc("OOXML local header does not match central directory");
         }
         let lextra = &data[lpos + 30 + lnlen..hdr_end];
-        if [lcomp, luncomp].contains(&0xFFFF_FFFF) || zip_extra_has_zip64(lextra) {
-            return uc("ZIP64 OOXML local header is not supported");
+        if [lcomp, luncomp].contains(&0xFFFF_FFFF) || unsupported_zip_extra(lextra) {
+            return uc("Unsupported OOXML ZIP local metadata");
         }
         lpos = hdr_end + en.comp as usize;
         if lpos > cd_off {
             return uc("OOXML entry data overflows central directory");
         }
+        if en.name_bytes == b"[Content_Types].xml" {
+            main = office_manifest(&data[hdr_end..lpos], en.method, en.uncomp, en.crc)?;
+        }
         let expect = (en.crc, en.comp, en.uncomp);
-        if en.flags & 0x0008 != 0 || lflags & 0x0008 != 0 {
+        if en.flags & 8 != 0 {
+            if (lcrc | lcomp | luncomp) != 0 && (lcrc, lcomp, luncomp) != expect {
+                return uc("Conflicting OOXML descriptor metadata");
+            }
             if lpos + 16 <= cd_off
                 && &data[lpos..lpos + 4] == ZIP_DD
                 && (u32le(data, lpos + 4), u32le(data, lpos + 8), u32le(data, lpos + 12)) == expect
@@ -1158,7 +1273,7 @@ fn ooxml_parse<'a>(data: &'a [u8], expected: Option<&str>) -> Result<(&'static s
         return uc("ZIP archive is not an OOXML document");
     }
     let matched: Vec<&'static str> = OOXML_PARTS.iter().filter(|(_, part)| names.contains(*part)).map(|(k, _)| *k).collect();
-    if matched.len() != 1 {
+    if matched.len() != 1 || !names.contains(&main) {
         return uc("ZIP archive does not uniquely identify DOCX, XLSX or PPTX");
     }
     let kind = matched[0];
@@ -1288,6 +1403,23 @@ fn html_insert(content: &[u8], payload: &[u8]) -> Result<Vec<u8>> {
     let body = content.strip_prefix(HTML_BOM).unwrap_or(content);
     if contains(body, HTML_HINT) || body.starts_with(HTML_BOM) || !html_sniff(content) {
         return uc("Expected a complete UTF-8 HTML document");
+    }
+    if body.len() == content.len() {
+        static CHARSET: std::sync::OnceLock<regex::bytes::Regex> = std::sync::OnceLock::new();
+        let pattern = CHARSET.get_or_init(|| {
+            regex::bytes::Regex::new(r#"(?i-u)charset[\t\n\f\r ]*=[\t\n\f\r ]*["']?([^\t\n\f\r "';/>]*)"#)
+                .expect("HTML charset pattern")
+        });
+        let mut declared = false;
+        for m in pattern.captures_iter(&body[..body.len().min(1024)]) {
+            declared = true;
+            if !m[1].eq_ignore_ascii_case(b"utf-8") && !m[1].eq_ignore_ascii_case(b"utf8") {
+                return uc("Conflicting HTML encoding; use a sidecar");
+            }
+        }
+        if !declared && !body.is_ascii() {
+            return uc("No UTF-8 declaration; use a sidecar");
+        }
     }
     let flag = if body.len() == content.len() { b"0:" } else { b"1:" };
     Ok(cat(&[HTML_BEGIN, flag, STANDARD.encode(payload).as_bytes(), HTML_END, body]))
@@ -1598,8 +1730,13 @@ pub(crate) fn detect(data: &[u8], filename: Option<&str>) -> Option<Binding> {
             _ => None,
         };
     }
-    if let Some(b) = BINARY_ORDER.iter().copied().find(|&b| binary_detect(b, data)) {
-        return Some(b);
+    for b in BINARY_ORDER {
+        if b == Binding::Mp3 && !data.starts_with(b"ID3") && suffix(filename.unwrap_or_default()) != ".mp3" {
+            continue;
+        }
+        if binary_detect(b, data) {
+            return Some(b);
+        }
     }
     if data.starts_with(HTML_BEGIN) {
         return Some(Binding::Html);
@@ -1681,6 +1818,9 @@ pub(crate) fn extract(data: &[u8], filename: Option<&str>) -> Result<Option<Extr
     }
     let canonical = match binding.insert(&content, &payload) {
         Ok(c) => c,
+        Err(Error::UnsupportedContainer(msg)) if binding == Binding::Html => {
+            return ee(format!("Malformed signed HTML document: {msg}"));
+        }
         Err(Error::UnsupportedContainer(msg)) => {
             return Err(Error::UnsupportedProfile(format!(
                 "Signed {} content is outside the supported profile: {msg}",

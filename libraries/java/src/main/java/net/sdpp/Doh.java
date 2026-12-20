@@ -41,6 +41,7 @@ import org.xbill.DNS.CNAMERecord;
 import org.xbill.DNS.DClass;
 import org.xbill.DNS.DNSKEYRecord;
 import org.xbill.DNS.DNSSEC;
+import org.xbill.DNS.ClientSubnetOption;
 import org.xbill.DNS.EDNSOption;
 import org.xbill.DNS.ExtendedErrorCodeOption;
 import org.xbill.DNS.ExtendedFlags;
@@ -112,6 +113,15 @@ final class Doh {
         return sets;
     }
 
+    static Message buildQuery(Name qname, int qtype) throws IOException {
+        Message q = Message.newQuery(Record.newRecord(qname, qtype, DClass.IN));
+        q.getHeader().setID(0);
+        q.getHeader().setFlag(Flags.AD);
+        q.addRecord(new OPTRecord(1232, 0, 0, ExtendedFlags.DO,
+                List.of(new ClientSubnetOption(0, InetAddress.getByAddress(new byte[4])))), Section.ADDITIONAL);
+        return q;
+    }
+
     /** Sends DoH queries for one lookup. */
     private static final class Client {
         final HttpClient http;
@@ -130,10 +140,7 @@ final class Doh {
             if (remaining <= 0) {
                 throw new SdppDiscoveryException("DNS lookup deadline exceeded");
             }
-            Message q = Message.newQuery(Record.newRecord(qname, qtype, DClass.IN));
-            q.getHeader().setID(0);
-            q.getHeader().setFlag(Flags.AD);
-            q.addRecord(new OPTRecord(1232, 0, 0, ExtendedFlags.DO), Section.ADDITIONAL);
+            Message q = buildQuery(qname, qtype);
             String encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(q.toWire());
             HttpRequest req = HttpRequest.newBuilder(URI.create(url + "?dns=" + encoded))
                     .timeout(Duration.ofNanos(Math.min(remaining, Duration.ofSeconds(5).toNanos())))

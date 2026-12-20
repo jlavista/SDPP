@@ -3,7 +3,7 @@ import {
   ALGORITHM_SPECS, base64, digest, encodeSource, FormatError, MAX_RECORDS, MAX_SDPP, octets, owner, parse,
   signingInput, splitLines, utf8,
 } from './core';
-import { embedPayload, prepareForSigning, UnsupportedContainer, UnsupportedProfile } from './embed';
+import { detect, embedPayload, preferSidecar, prepareForSigning, UnsupportedContainer, UnsupportedProfile } from './embed';
 import type { PrivateKey } from './keyfile';
 import { checkHistoryPointerValue } from './keyhistory';
 
@@ -21,7 +21,7 @@ export interface RecordOptions {
 }
 
 export interface SignOptions extends Omit<RecordOptions, 'binding'> {
-  /** Embed inside supported formats (default true); otherwise, or if unsupported, write a .sdpp sidecar. */
+  /** Embed inside supported formats (default true except JS, CSS and JSON); otherwise write a .sdpp sidecar. */
   embed?: boolean;
   /** Fail instead of falling back to a sidecar when embedding is requested but unsupported. */
   requireEmbed?: boolean;
@@ -97,7 +97,7 @@ export async function signFile(data: Uint8Array, name: string, key: PrivateKey, 
   options: SignOptions = {}): Promise<SignResult> {
   if (options.historyPointer != null) checkHistoryPointerValue(options.historyPointer);
   owner(domain, selector);
-  const wantEmbed = options.embed ?? true;
+  const wantEmbed = options.embed ?? (options.requireEmbed || !preferSidecar(detect(data, name)?.name));
   let fallbackReason: string | undefined;
   if (wantEmbed) {
     try {

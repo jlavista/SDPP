@@ -103,7 +103,7 @@ internal sealed class DnsMessage
         ms.Write(B.ToBe16(type));
         ms.Write(B.ToBe16(1));
         // OPT: root owner, payload 1232, DO bit.
-        ms.Write(new byte[] { 0, 0, 41, 0x04, 0xd0, 0, 0, 0x80, 0, 0, 0 });
+        ms.Write(new byte[] { 0, 0, 41, 0x04, 0xd0, 0, 0, 0x80, 0, 0, 8, 0, 8, 0, 4, 0, 1, 0, 0 });
         return ms.ToArray();
     }
 

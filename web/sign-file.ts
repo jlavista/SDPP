@@ -1,6 +1,7 @@
 import { algorithmLabel, fingerprint, FormatError, keyRecordLine, owner } from './core';
 import { el, element } from './dom';
-import { bindingLabel, detect } from './embed';
+import { displayDomain, inputDomain } from './results';
+import { bindingLabel, detect, preferSidecar } from './embed';
 import { isEncryptedKey, loadPrivateKey, PassphraseError, publicKeyOf, selectorFromKeyName, type PrivateKey } from './keyfile';
 import { signFile, type SignResult } from './sign-core';
 import {
@@ -86,7 +87,24 @@ export function wireSimpleSigner() {
   }
   if (params.get('selector')) selectorInput.value = params.get('selector')!;
 
+  function previewDomain() {
+    const preview = el('domain-preview');
+    const value = domainInput.value.trim();
+    try {
+      const name = value && displayDomain(inputDomain(value));
+      preview.textContent = name === value ? '' : `Signing domain: ${name}`;
+    } catch (error) {
+      if (!(error instanceof FormatError)) throw error;
+      preview.textContent = error.message;
+    }
+    preview.hidden = !preview.textContent;
+  }
+  domainInput.addEventListener('input', previewDomain);
+  previewDomain();
+
   const clear = () => result.replaceChildren();
+  let explicitMode = false;
+  embedInput.addEventListener('change', () => { explicitMode = true; void describeFile(); });
 
   async function describeFile() {
     const file = contentInput.files?.[0];
@@ -103,8 +121,10 @@ export function wireSimpleSigner() {
       return;
     }
     const bytes = new Uint8Array(await file.arrayBuffer());
+    if (contentInput.files?.[0] !== file) return;
     const kind = detect(bytes, file.name);
-    chipMeta.textContent = kind
+    if (!explicitMode) embedInput.checked = !preferSidecar(kind?.name);
+    chipMeta.textContent = kind && embedInput.checked
       ? `${formatBytes(file.size)} · ${bindingLabel(kind.name)}: signature goes inside the file`
       : `${formatBytes(file.size)} · Signature goes in a separate .sdpp file`;
   }
@@ -131,7 +151,7 @@ export function wireSimpleSigner() {
     if (encrypted) passInput.focus();
   }
 
-  contentInput.addEventListener('change', () => { clear(); void describeFile(); });
+  contentInput.addEventListener('change', () => { explicitMode = false; clear(); void describeFile(); });
   keyInput.addEventListener('change', () => { clear(); void describeKey(); });
   for (const input of [passInput, domainInput, selectorInput, embedInput, sourceInput]) {
     input.addEventListener('input', clear);
@@ -152,7 +172,10 @@ export function wireSimpleSigner() {
     const dropped = Array.from(e.dataTransfer?.files ?? []);
     const key = dropped.find(f => /\.(pem|key)$/i.test(f.name));
     const main = dropped.find(f => f !== key);
-    if (main) setInputFile(contentInput, main);
+    if (main) {
+      explicitMode = false;
+      setInputFile(contentInput, main);
+    }
     if (key) setInputFile(keyInput, key);
     clear();
     void describeFile();
@@ -167,7 +190,7 @@ export function wireSimpleSigner() {
     if (res.mode === 'embedded') {
       headline = `Signed. Your file is ready (1 file).`;
       downloads.append(downloadButton('download-signed', `Download ${res.fileName}`, res.fileName, res.file));
-      explain = [`The signature is inside this ${bindingLabel(res.binding)} file. Share it as it is: it opens normally, and anyone can check it on the `, linkTo('./verify-file.html', 'verify page'), '.'];
+      explain = [`The signature is inside this ${bindingLabel(res.binding)} file. Check it in the intended application before sharing. Anyone can verify it on the `, linkTo('./verify-file.html', 'verify page'), '.'];
     } else {
       headline = `Signed. Keep these 2 files together.`;
       downloads.append(
@@ -186,7 +209,7 @@ export function wireSimpleSigner() {
     const facts = document.createElement('dl');
     facts.className = 'verdict-facts';
     facts.append(
-      fact('Signed by', `${domain} (key "${selector}")`),
+      fact('Signed by', `${displayDomain(domain)} (key "${selector}")`),
       fact('Algorithm', algorithmLabel(key.algorithm)),
       fact('Covers', `${res.signedBytes.toLocaleString('en-US')} bytes, SHA-512`),
       fact('Records', `${count} signature${count === 1 ? '' : 's'} in this ${res.mode === 'embedded' ? 'file' : '.sdpp file'}`),
@@ -221,7 +244,8 @@ export function wireSimpleSigner() {
       const keyFile = keyInput.files?.[0];
       if (!keyFile) throw new Error('Choose your private key file (.pem).');
       if (keyFile.size > 16 * 1024) throw new Error('The key file is larger than 16 KiB; choose your .pem key file.');
-      const domain = domainInput.value.trim().replace(/\.+$/, '').toLowerCase();
+      const domain = inputDomain(domainInput.value);
+      domainInput.value = domain;
       const selector = selectorInput.value.trim().toLowerCase();
       if (!domain) throw new Error('Enter the domain you are signing for.');
       if (!selector) throw new Error('Enter the key selector.');
@@ -245,7 +269,7 @@ export function wireSimpleSigner() {
       let res: SignResult;
       try {
         res = await signFile(data, file.name, key, domain, selector, {
-          embed: embedInput.checked, source: sourceInput.value,
+          embed: explicitMode ? embedInput.checked : undefined, source: sourceInput.value,
           historyPointer: history ? signingHistoryPointer(history) : undefined,
         });
       } finally {

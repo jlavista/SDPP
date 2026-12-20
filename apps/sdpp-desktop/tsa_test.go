@@ -72,17 +72,25 @@ func TestSignTimestampFallback(t *testing.T) {
 	}
 	var stamp map[string]json.RawMessage
 	json.Unmarshal(raw, &stamp)
-	checkKeys(t, "sign --json timestamp", stamp["timestamp"], "time", "authority", "not_after", "url")
+	checkKeys(t, "sign --json timestamp", stamp["timestamp"], "time", "authority", "not_after", "url",
+		"anchor_sha256", "trust_source", "trust_version")
 	if errs != digicert+": TSA returned HTTP 503; retrying in 2 s\n"+digicert+": TSA returned HTTP 503; retrying in 4 s\n" {
 		t.Errorf("progress: %q", errs)
 	}
 
 	e := timeEvidence(t, file)
+	if len(e.Proofs) != 1 || e.Proofs[0].AnchorSHA256 != res.Timestamp.AnchorSHA256 ||
+		len(e.Proofs[0].AnchorSHA256) != 64 || e.Proofs[0].TrustSource != "user-supplied" || e.Proofs[0].TrustVersion != nil {
+		t.Fatalf("test root provenance: %+v", e.Proofs)
+	}
 	if e.Status != "trusted" || e.Tokens != 1 || e.TrustedTime == nil || *e.TrustedTime != res.Timestamp.Time ||
 		!strings.Contains(deref(e.Authority), "SDPP Test TSA") || e.RenewBefore == nil {
 		t.Errorf("time evidence: %+v", e)
 	}
 	_, out, _ := runCLI(t, "", "verify", file)
+	if !strings.Contains(out, "user-supplied, anchor SHA-256 "+res.Timestamp.AnchorSHA256) {
+		t.Errorf("missing trust details: %s", out)
+	}
 	if !strings.Contains(out, "\n  Timestamp    "+formatTime(res.Timestamp.Time)+" by "+deref(e.Authority)+" (trusted)\n  Accuracy     ") {
 		t.Errorf("verify:\n%s", out)
 	}
@@ -255,7 +263,8 @@ func TestTimestampCommand(t *testing.T) {
 	sidecar := file + ".sdpp"
 	code, out, errs := runCLI(t, "", "timestamp", sidecar, "--in-place")
 	sameCalls(t, "timestamp", n.callLog(), digicert)
-	if code != 0 || errs != "" || !strings.HasPrefix(out, sidecar+"\n  Timestamp    ") || !strings.Contains(out, "(http://timestamp.digicert.com)\n  Renew before ") {
+	if code != 0 || errs != "" || !strings.HasPrefix(out, sidecar+"\n  Timestamp    ") ||
+		!strings.Contains(out, "(http://timestamp.digicert.com); user-supplied, anchor SHA-256 ") || !strings.Contains(out, "\n  Renew before ") {
 		t.Fatalf("timestamp --in-place: exit %d, %s\n%s", code, errs, out)
 	}
 	if e := timeEvidence(t, file); e.Status != "trusted" {
@@ -279,7 +288,8 @@ func TestTimestampCommand(t *testing.T) {
 		t.Fatalf("timestamp --renew: exit %d, %s %s", code, raw, errs)
 	}
 	e := timeEvidence(t, file, "--sidecar", renewed)
-	if e.Status != "trusted" || e.Tokens != 2 || e.RenewedTime == nil || *e.RenewedTime != res.Timestamp.Time || e.RenewedAuthority == nil {
+	if e.Status != "trusted" || e.Tokens != 2 || e.RenewedTime == nil || *e.RenewedTime != res.Timestamp.Time || e.RenewedAuthority == nil ||
+		len(e.Proofs) != 2 || !e.Proofs[1].Renewal || e.Proofs[1].AnchorSHA256 != res.Timestamp.AnchorSHA256 {
 		t.Errorf("renewed evidence: %+v", e)
 	}
 	_, out, _ = runCLI(t, "", "verify", file, "--sidecar", renewed)

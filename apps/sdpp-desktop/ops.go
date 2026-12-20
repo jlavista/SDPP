@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"crypto/sha512"
-	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"encoding/base64"
@@ -248,9 +247,13 @@ func when(unix *int64) string {
 	return formatTime(*unix)
 }
 
-// normalizeDomain trims spaces and trailing dots and lowercases.
+// normalizeDomain maps human input to the wire spelling, never a received record.
 func normalizeDomain(d string) string {
-	return strings.ToLower(strings.TrimRight(strings.TrimSpace(d), "."))
+	canonical, err := sdpp.InputDomain(d)
+	if err != nil {
+		return d // The caller reports a DNSName validation error.
+	}
+	return canonical
 }
 
 // sidecarFor returns the head of <path>.sdpp when that regular file exists.
@@ -349,7 +352,7 @@ func selectedRecord(payload []byte, record string) (*sdpp.Record, error) {
 
 // timestampProof validates the newest token of the selected record of target, as attached by
 // sdpp.TimestampAttach, and describes it.
-func timestampProof(target []byte, name, record string, renew bool, roots []*x509.Certificate) (*sdpp.TimestampProof, error) {
+func timestampProof(target []byte, name, record string, renew bool, roots *stampRoots) (*sdpp.TimestampProof, error) {
 	payload, err := signaturePayload(target, name)
 	if err != nil {
 		return nil, err
@@ -372,7 +375,10 @@ func timestampProof(target []byte, name, record string, renew bool, roots []*x50
 			return nil, err
 		}
 	}
-	return sdpp.VerifyTimestamp(token, covered, roots)
+	if roots.public {
+		return sdpp.VerifyPublicTimestamp(token, covered)
+	}
+	return sdpp.VerifyTimestamp(token, covered, roots.certs)
 }
 
 // requestImprint returns the hashed message of a DER TimeStampReq, or nil.

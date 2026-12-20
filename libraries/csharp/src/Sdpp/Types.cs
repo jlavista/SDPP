@@ -8,6 +8,10 @@ namespace Sdpp;
 /// <summary>A DNS TXT answer: the TXT strings and the DNSSEC <c>State</c> (<c>secure</c>, <c>insecure</c> or <c>indeterminate</c>).</summary>
 public sealed record Answer(IReadOnlyList<string> Txt, string State);
 
+/// <summary>An accepted timestamp with its one-based token number and SHA-256 of the trust anchor DER.</summary>
+public sealed record TimestampEvidence(int Token, bool Renewal, long Time, string Authority, string AnchorSha256,
+    string TrustSource, string? TrustVersion);
+
 /// <summary>
 /// RFC 3161 evidence for one record. <c>Status</c> is <c>absent</c>, <c>not checked</c>, <c>untrusted</c> or <c>trusted</c>
 /// (at least one direct token passes). <c>TrustedTime</c> is the original time (earliest passing direct token, Unix
@@ -19,11 +23,15 @@ public sealed record TimeEvidence(string Status, int Tokens, long? TrustedTime, 
     string? RenewedAuthority, long? RenewBefore, IReadOnlyList<string> Warnings)
 {
     public decimal? AccuracyMs { get; init; }
+    public IReadOnlyList<TimestampEvidence> Proofs { get; init; } = Array.Empty<TimestampEvidence>();
 }
 
 /// <summary>A validated RFC 3161 token: the TSA's genTime (Unix seconds), the TSA signer's subject and the earliest <c>notAfter</c> in its path.</summary>
 public sealed record TimestampProof(long Time, string Authority, long NotAfter)
 {
+    public string AnchorSha256 { get; init; } = "";
+    public string TrustSource { get; init; } = "user-supplied";
+    public string? TrustVersion { get; init; }
     public decimal? AccuracyMs { get; init; }
     /// <summary>The exact genTime, used to compare a renewal with the token it covers.</summary>
     internal DateTimeOffset GenTime { get; init; }
@@ -62,7 +70,40 @@ public sealed record Result(string Status, string Reason, string? Domain = null,
 /// supported format; otherwise it is the file's detected format, also when the file carries no signature or its embedded
 /// block is malformed or outside the profile.
 /// </summary>
-public sealed record Report(string Binding, IReadOnlyList<Result> Records, int KeyLookups, int HttpsLookups);
+public sealed record Report(string Binding, IReadOnlyList<Result> Records, int KeyLookups, int HttpsLookups)
+{
+    public string? DnssecValidation { get; init; }
+    public string? Resolver { get; init; }
+
+    public VerificationSummary Summary(string? expectedDomain = null)
+    {
+        if (expectedDomain is not null) Sdpp.DnsName(expectedDomain, "a");
+        var states = Records.Select(r => r.Status switch
+        {
+            Sdpp.VerifiedDnssec or Sdpp.VerifiedDnsHttps => "Verified",
+            Sdpp.Invalid or Sdpp.Revoked => "Not verified",
+            Sdpp.Unsigned => "No signature",
+            _ => "Could not check"
+        }).ToArray();
+        var groups = Records.Select((r, i) => (r.Domain, Index: i)).GroupBy(row => row.Domain)
+            .Select(g => new DomainGroup(g.Key, g.Select(row => row.Index).ToArray()))
+            .OrderBy(g => g.Records.Min(i => Records[i].Status switch
+            {
+                Sdpp.VerifiedDnssec or Sdpp.VerifiedDnsHttps => 0,
+                Sdpp.Revoked => 1,
+                Sdpp.Invalid => 2,
+                _ => 3
+            })).ToArray();
+        return new(states, groups, Sdpp.IsVerified(this), expectedDomain is null ? null :
+            groups.Any(g => g.Domain == expectedDomain && g.Records.Any(i => states[i] == "Verified")),
+            expectedDomain is null ? null : groups.Any(g => g.Domain == expectedDomain),
+            Records.Select(r => r.Status).Distinct().Skip(1).Any());
+    }
+}
+
+public sealed record DomainGroup(string? Domain, IReadOnlyList<int> Records);
+public sealed record VerificationSummary(IReadOnlyList<string> States, IReadOnlyList<DomainGroup> Domains,
+    bool AllRecordsVerified, bool? ExpectedDomainVerified, bool? ExpectedDomainPresent, bool MixedResults);
 
 /// <summary>
 /// RFC 3161 TSA trust anchors. Strings and byte arrays convert implicitly: the string <c>"public"</c> selects the
@@ -70,13 +111,19 @@ public sealed record Report(string Binding, IReadOnlyList<Result> Records, int K
 /// </summary>
 public sealed class TsaRoots
 {
-    internal TsaRoots(IReadOnlyList<X509Certificate2> certificates) => Certificates = certificates;
+    internal TsaRoots(IReadOnlyList<X509Certificate2> certificates, bool builtIn = false)
+    {
+        Certificates = Array.AsReadOnly(certificates.ToArray());
+        BuiltIn = builtIn;
+    }
+
+    internal bool BuiltIn { get; }
 
     /// <summary>The root certificates.</summary>
     public IReadOnlyList<X509Certificate2> Certificates { get; }
 
     /// <summary>The built-in public TSA roots.</summary>
-    public static TsaRoots Public => Timestamps.LoadRoots(PublicTsaRoots.Pem);
+    public static TsaRoots Public => Timestamps.LoadRoots(PublicTsaRoots.Pem, builtIn: true);
 
     /// <summary>Parse a PEM bundle (error if empty).</summary>
     public static TsaRoots FromPem(string pem) => Timestamps.LoadRoots(pem);

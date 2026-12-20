@@ -16,9 +16,19 @@ import java.util.List;
  *                    seconds (advisory), or null
  * @param accuracyMs uncertainty of the earliest trusted direct token in milliseconds, or null if absent
  * @param warnings ignored tokens, such as a renewal earlier than the token it covers
+ * @param proofs accepted tokens in wire order, numbered from one
  */
 public record TimeEvidence(String status, int tokens, Long trustedTime, String authority, Long renewedTime,
-                           String renewedAuthority, Long renewBefore, List<String> warnings, Double accuracyMs) {
+                           String renewedAuthority, Long renewBefore, List<String> warnings, Double accuracyMs,
+                           List<Proof> proofs) {
+    public record Proof(int token, boolean renewal, long time, String authority, String anchorSha256,
+                        String trustSource, String trustVersion) {}
+
+    public TimeEvidence(String status, int tokens, Long trustedTime, String authority, Long renewedTime,
+                        String renewedAuthority, Long renewBefore, List<String> warnings, Double accuracyMs) {
+        this(status, tokens, trustedTime, authority, renewedTime, renewedAuthority, renewBefore, warnings, accuracyMs, List.of());
+    }
+
     public TimeEvidence(String status, int tokens, Long trustedTime, String authority, Long renewedTime,
                         String renewedAuthority, Long renewBefore, List<String> warnings) {
         this(status, tokens, trustedTime, authority, renewedTime, renewedAuthority, renewBefore, warnings, null);
@@ -26,5 +36,6 @@ public record TimeEvidence(String status, int tokens, Long trustedTime, String a
 
     public TimeEvidence {
         warnings = List.copyOf(warnings);
+        proofs = List.copyOf(proofs);
     }
 }

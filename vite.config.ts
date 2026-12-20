@@ -5,6 +5,14 @@ import { defineConfig, type Plugin } from 'vite';
 
 const SITE = 'https://sdpp.net';
 
+const DRAFTS = new Map([
+  ['SDPPCORE', { prefix: 'core', docname: 'draft-lavista-sdpp-00' }],
+  ['SDPPEVIDENCE', { prefix: 'evidence', docname: 'draft-lavista-sdpp-evidence-00' }],
+  ['SDPPHISTORY', { prefix: 'key-history', docname: 'draft-lavista-sdpp-key-history-00' }],
+  ['SDPPEMB', { prefix: 'embedded', docname: 'draft-lavista-sdpp-embedded-00' }],
+  ['SDPPPDF', { prefix: 'pdf', docname: 'draft-lavista-sdpp-pdf-00' }],
+]);
+
 const DEFAULT_FOOTER_NOTE = 'SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-00) without IETF standard status. Reference code is BSD-3-Clause.';
 
 const NAV_ITEMS: ReadonlyArray<{ href: string; page: string; label: string }> = [
@@ -185,6 +193,7 @@ function outputGuard(): Plugin {
       const notFound = join('dist', '404.html');
       writeFileSync(notFound, readFileSync(notFound, 'utf8').replace(/(href|src)="\.\//g, '$1="/'));
       const pages = readdirSync('dist').filter(name => name.endsWith('.html') && !['404.html', 'verify.html'].includes(name)).sort();
+      for (const { docname } of DRAFTS.values()) pages.push(`drafts/${docname}.html`);
       const urls = pages.map(name => `  <url><loc>${SITE}/${name === 'index.html' ? '' : name}</loc></url>`);
       writeFileSync(join('dist', 'sitemap.xml'), [
         '<?xml version="1.0" encoding="UTF-8"?>',
@@ -259,7 +268,8 @@ function renderRefsSection(refs: Map<string, DraftRef>, prefix: string): string 
   const formatItem = (r: DraftRef) => {
     const id = `${prefix}-ref-${r.key.toLowerCase()}`;
     const rfc = /^RFC(\d+)$/.exec(r.key);
-    const url = r.target || (rfc ? `https://www.rfc-editor.org/rfc/rfc${rfc[1]}` : (r.key === 'SDPPPDF' ? '#pdf' : r.key === 'SDPPCORE' ? '#core' : ''));
+    const draft = DRAFTS.get(r.key);
+    const url = r.target || (rfc ? `https://www.rfc-editor.org/rfc/rfc${rfc[1]}` : draft ? `#${draft.prefix}` : '');
     const label = url ? `[${r.key}](${url})` : `[${r.key}]`;
     const parts: string[] = [];
     if (r.authors.length) parts.push(r.authors.join(', '));
@@ -278,10 +288,12 @@ function renderRefsSection(refs: Map<string, DraftRef>, prefix: string): string 
 }
 
 function readingCopy(docname: string): string {
+  const draft = [...DRAFTS.values()].find(d => d.docname === docname);
+  if (!draft) throw new Error(`Unknown reading copy: ${docname}`);
+  const { prefix } = draft;
   const source = readFileSync(new URL(`./public/drafts/${docname}.md`, import.meta.url), 'utf8');
   const [front, abstract, middle, back] = source.split(/^--- (?:abstract|middle|back)\r?$/m);
   if (!front || !abstract || !middle || !back) throw new Error(`Missing a draft section in ${docname}`);
-  const prefix = docname.includes('-pdf-') ? 'pdf' : 'core';
   const refs = parseDraftRefs(front);
   const slug = (text: string) => `${prefix}-${text.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
   const renderer = new Renderer();
@@ -298,14 +310,15 @@ function readingCopy(docname: string): string {
       return `${hashes}${title}${cr}`;
     })
     .replace(/\{\{([\w-]+)\}\}/g, (_, key: string) => {
-    const section = sections.get(key);
-    if (section) return `[${section.title}](#${section.id})`;
-    const rfc = /^RFC(\d+)$/.exec(key);
-    if (rfc) return `[${key}](https://www.rfc-editor.org/rfc/rfc${rfc[1]})`;
-    if (key === 'SDPPPDF' || key === 'SDPPCORE') return `[${key}](#${key === 'SDPPPDF' ? 'pdf' : 'core'})`;
-    if (refs.has(key)) return `[${key}](#${prefix}-ref-${key.toLowerCase()})`;
-    return `[${key}]`;
-  });
+      const section = sections.get(key);
+      if (section) return `[${section.title}](#${section.id})`;
+      const rfc = /^RFC(\d+)$/.exec(key);
+      if (rfc) return `[${key}](https://www.rfc-editor.org/rfc/rfc${rfc[1]})`;
+      const companion = DRAFTS.get(key);
+      if (companion) return `[${key}](#${companion.prefix})`;
+      if (refs.has(key)) return `[${key}](#${prefix}-ref-${key.toLowerCase()})`;
+      throw new Error(`Unresolved reference ${key} in ${docname}`);
+    });
   return marked.parse(body, { renderer, async: false });
 }
 
@@ -314,7 +327,7 @@ export default defineConfig({
   plugins: [siteChrome(), {
     name: 'sdpp-draft-reading-copies',
     transformIndexHtml(html) {
-      return html.replace(/<!-- reading-copy: (draft-lavista-sdpp(?:-pdf)?-\d{2}) -->/g, (_, docname: string) => readingCopy(docname));
+      return html.replace(/<!-- reading-copy: ([\w-]+) -->/g, (_, docname: string) => readingCopy(docname));
     },
   }, socialMeta(), bundledDataNotices(), outputGuard()],
   build: {

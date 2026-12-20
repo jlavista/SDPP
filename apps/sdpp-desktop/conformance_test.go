@@ -112,7 +112,7 @@ func TestDNSAssuranceFixture(t *testing.T) {
 				return []byte(*c.HTTPSBody), nil
 			}
 			var res verifyJSON
-			code, errs := runJSON(t, &res, "verify", path, "--json")
+			code, errs := runJSON(t, &res, "verify", path, "--confirm-publisher", "--json")
 			want := 1
 			if strings.HasPrefix(c.Expect, "Verified") {
 				want = 0
@@ -173,7 +173,7 @@ func TestNegativeVectorsFixture(t *testing.T) {
 			}
 			dir := t.TempDir()
 			path := writeFile(t, filepath.Join(dir, c.Filename), content)
-			args := []string{"verify", path, "--json", "--no-tsa"}
+			args := []string{"verify", path, "--confirm-publisher", "--json", "--no-tsa"}
 			var sidecar []byte
 			switch {
 			case c.Generate != nil:

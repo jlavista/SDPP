@@ -465,9 +465,16 @@ const KNOWN_EXTENSIONS: [&str; 12] = [
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TsaRoots {
     certs: Vec<Vec<u8>>,
+    built_in: bool,
 }
 
 impl TsaRoots {
+    pub(crate) fn public() -> Result<Self> {
+        let mut roots = load_roots(crate::PUBLIC_TSA_ROOTS_PEM.as_bytes())?;
+        roots.built_in = true;
+        Ok(roots)
+    }
+
     /// The DER encodings of the root certificates.
     pub fn certificates(&self) -> &[Vec<u8>] {
         &self.certs
@@ -499,7 +506,7 @@ pub fn load_roots(pem: &[u8]) -> Result<TsaRoots> {
     if certs.is_empty() {
         return Err(empty());
     }
-    Ok(TsaRoots { certs })
+    Ok(TsaRoots { certs, built_in: false })
 }
 
 /// A DER RFC 3161 TimeStampReq for `target` (SHA-512 imprint, random 128-bit nonce, certReq true).
@@ -714,6 +721,22 @@ pub struct TimestampProof {
     pub authority: String,
     /// The earliest certificate `notAfter` in the validated path, in Unix seconds.
     pub not_after: i64,
+    /// SHA-256 of the accepted path's trust anchor DER, in lowercase hex.
+    pub anchor_sha256: String,
+    pub trust_source: &'static str,
+    pub trust_version: Option<&'static str>,
+}
+
+/// An accepted timestamp with its one-based token number.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TimestampEvidence {
+    pub token: usize,
+    pub renewal: bool,
+    pub time: i64,
+    pub authority: String,
+    pub anchor_sha256: String,
+    pub trust_source: &'static str,
+    pub trust_version: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -861,8 +884,16 @@ fn validate_inner(roots: &TsaRoots, raw: &[u8], target: &[u8]) -> Result<Validat
         }
     }
     let not_after = path.iter().map(|c| c.not_after.0).min().unwrap_or(leaf.not_after.0);
+    let anchor = path.last().ok_or_else(untrusted)?;
     Ok(ValidatedTimestamp {
-        proof: TimestampProof { time: moment.0, authority: human_friendly(leaf.subject_value)?, not_after },
+        proof: TimestampProof {
+            time: moment.0,
+            authority: human_friendly(leaf.subject_value)?,
+            not_after,
+            anchor_sha256: format!("{:x}", Sha256::digest(anchor.raw)),
+            trust_source: if roots.built_in { "built-in" } else { "user-supplied" },
+            trust_version: roots.built_in.then_some(crate::PUBLIC_TSA_ROOTS_VERSION),
+        },
         gen_time: moment,
         accuracy_us: time_bounds(info)?.map(|(_, us)| us),
     })
@@ -1218,7 +1249,7 @@ mod tests {
     const SIGNING_CERT_V2_OID: &str = "1.2.840.113549.1.9.16.2.47";
 
     fn check_token(root: Vec<u8>, tok: &[u8], target: &[u8]) -> Result<ValidatedTimestamp> {
-        validate_precise(&TsaRoots { certs: vec![root] }, tok, target)
+        validate_precise(&TsaRoots { certs: vec![root], built_in: false }, tok, target)
     }
 
     enum Key {
@@ -1670,7 +1701,7 @@ mod tests {
             let txt_clone = txt.clone();
             let opts = crate::VerifyOptions {
                 sidecar: Some(line.into_bytes()),
-                tsa_roots: Some(crate::TsaTrust::Roots(TsaRoots { certs: vec![root.clone()] })),
+                tsa_roots: Some(crate::TsaTrust::Roots(TsaRoots { certs: vec![root.clone()], built_in: false })),
                 lookup_txt: Some(Box::new(move |_| {
                     Ok(crate::Answer { txt: vec![txt_clone.clone()], state: crate::DnsState::Secure })
                 })),

@@ -193,6 +193,7 @@ public class DnsConformance
         var root = Fx.Require(Fx.DnsCases, "wire_cases");
         var owner = DnsWireName.FromText(root.S("dns_owner"));
         var query = DnsMessage.Query(owner, DnsMessage.TXT);
+        Assert.Equal(new byte[] { 0, 8, 0, 4, 0, 1, 0, 0 }, query[^8..]);
         var cases = root.GetProperty("wire_cases").EnumerateArray();
         Assert.NotEmpty(cases);
         foreach (var c in cases)
@@ -279,7 +280,28 @@ public class TimestampConformance
         Assert.Equal(N(expected, "renewed_time"), got.RenewedTime);
         Assert.Equal(expected.Str("renewed_authority"), got.RenewedAuthority);
         Assert.Equal(N(expected, "renew_before"), got.RenewBefore);
+        Assert.Equal(expected.Items("proofs").Select(p => new TimestampEvidence(
+            p.GetProperty("token").GetInt32(), p.GetProperty("renewal").GetBoolean(), p.L("time"), p.S("authority"),
+            p.S("anchor_sha256"), p.S("trust_source"), p.Str("trust_version"))), got.Proofs);
         Assert.Equal(expected.Items("warnings").Count(), got.Warnings.Count);
+    }
+
+    [SkippableFact]
+    public void TimestampTrust()
+    {
+        var f = Fx.Load("sdpp-timestamp-trust-00.json");
+        var record = Sdpp.ParseRecord(f.S("record"));
+        var token = Convert.FromBase64String(record.TimestampTokens.Single());
+        foreach (var (roots, expected) in new[] { ("public", "expected_public"), (Sdpp.PublicTsaRootsPem, "expected_custom") })
+        {
+            var want = f.GetProperty(expected);
+            var p = Sdpp.VerifyTimestamp(token, record.Signature, roots);
+            Assert.Equal(want.S("authority"), p.Authority);
+            Assert.Equal(want.S("anchor_sha256"), p.AnchorSha256);
+            Assert.Equal(want.S("trust_source"), p.TrustSource);
+            Assert.Equal(want.Str("trust_version"), p.TrustVersion);
+        }
+        Assert.Throws<SdppException>(() => Sdpp.VerifyTimestamp(token, record.Signature, ""));
     }
 
     [SkippableFact]
@@ -365,6 +387,22 @@ public class EmbeddedConformance
     }
 
     [SkippableFact]
+    public void EmbeddedProfiles()
+    {
+        var profiles = Fx.Load(Fx.EmbeddedVectors).Items("profiles").ToArray();
+        Assert.NotEmpty(profiles);
+        foreach (var c in profiles)
+        {
+            var filename = c.S("filename");
+            var input = Convert.FromBase64String(c.S("input_base64"));
+            Assert.True(c.S("detect") == (Sdpp.DetectFormat(input, filename) ?? ""), c.S("id"));
+            var res = Sdpp.SignFile(input, "example.org", "key1", Fx.Key, filename: filename);
+            Assert.Equal(c.S("mode"), res.Mode);
+            Assert.Equal(input, res.Sidecar is null ? Sdpp.StripEmbedded(res.File, filename) : res.File);
+        }
+    }
+
+    [SkippableFact]
     public void EmbeddedCases()
     {
         var failures = new List<string>();
@@ -420,7 +458,7 @@ public class EmbeddedConformance
                     if (!rec.PublicKey.SequenceEqual(Sdpp.PublicKey(key)) || rec.Time != Fx.T + i) failures.Add($"{id}: record {i + 1} key or time");
                     if (i == 0)
                     {
-                        var res = Sdpp.SignFile(again, rec.Domain, rec.Selector, key, source: rec.Source, time: rec.Time, filename: filename);
+                        var res = Sdpp.SignFile(again, rec.Domain, rec.Selector, key, embed: true, source: rec.Source, time: rec.Time, filename: filename);
                         if (res.Mode != "embedded" || res.Format != binding || res.Sidecar is not null) failures.Add($"{id}: SignFile {res.Mode} {res.Format}");
                     }
                     again = Sdpp.SignEmbedded(again, rec.Domain, rec.Selector, key, rec.Source, rec.Time, filename: filename);

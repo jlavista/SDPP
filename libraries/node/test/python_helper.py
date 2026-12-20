@@ -1,9 +1,10 @@
-"""Reference-side helper for interop.test.mjs: runs the Python implementation (python/sdpp 0.2.2) on files from Node.
+"""Reference-side helper for interop.test.mjs: runs the Python implementation (python/sdpp 0.3.0) on files from Node.
 
 Usage: python python_helper.py verify MANIFEST.json | sign OUT_DIR | key PEM PASSPHRASE | tsa MANIFEST.json
 """
 
 import base64
+from dataclasses import asdict
 import json
 from pathlib import Path
 import sys
@@ -39,6 +40,7 @@ def verify(manifest: str) -> None:
                 "status": r.status, "reason": r.reason, "domain": r.domain, "selector": r.selector,
                 "algorithm": r.algorithm, "time": r.time,
                 "time_evidence": None if e is None else {
+                    "proofs": [asdict(p) for p in e.proofs],
                     "status": e.status, "tokens": e.tokens, "trusted_time": e.trusted_time, "authority": e.authority,
                     "renewed_time": e.renewed_time, "renewed_authority": e.renewed_authority,
                     "renew_before": e.renew_before, "warnings": list(e.warnings),
@@ -72,7 +74,7 @@ def sign(out_dir: str) -> None:
         unsigned = out / ("unsigned-" + name)
         unsigned.write_bytes(base64.b64decode(case["unsigned_base64"]))
         signed = out / ("py-" + name)
-        result = sdpp.sign_file(unsigned.read_bytes(), "example.com", "py87", key87, time=T, filename=name)
+        result = sdpp.sign_file(unsigned.read_bytes(), "example.com", "py87", key87, time=T, filename=name, embed=True)
         assert result.mode == "embedded", case["binding"]
         signed.write_bytes(result.file)
         files.append({"path": str(signed), "filename": name, "unsigned": str(unsigned), "format": case["binding"]})

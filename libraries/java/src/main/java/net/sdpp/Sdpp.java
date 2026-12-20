@@ -32,7 +32,7 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
- * The SDPP (Simple Domain Provenance Protocol) library API, version 0.2.2 (post-quantum: pure ML-DSA, SHA-512).
+ * The SDPP (Simple Domain Provenance Protocol) library API, version 0.3.0 (post-quantum: pure ML-DSA, SHA-512).
  *
  * <p>Every method mirrors the function of the same name in {@code libraries/API.md}. Signing never touches the
  * network; {@link #verify}, {@link #lookupKey}, {@link #fetchHttpsKey}, {@link #fetchTimestamp} and
@@ -40,7 +40,7 @@ import java.util.function.Function;
  */
 public final class Sdpp {
     /** Library version. */
-    public static final String VERSION = "0.2.2";
+    public static final String VERSION = "0.3.0";
 
     /** Registry names of the supported signature algorithms, default first. */
     public static final List<String> ALGORITHMS = List.of("mldsa87", "mldsa65");
@@ -60,6 +60,8 @@ public final class Sdpp {
 
     /** The built-in public RFC 3161 TSA roots (PEM). */
     public static final String PUBLIC_TSA_ROOTS_PEM = Timestamps.PUBLIC_PEM;
+    /** Version of the built-in timestamp trust anchors. */
+    public static final String PUBLIC_TSA_ROOTS_VERSION = "2026-12-19";
 
     public static final String VERIFIED_DNSSEC = "Verified (DNSSEC)";
     public static final String VERIFIED_DNS_HTTPS = "Verified (DNS + HTTPS)";
@@ -273,11 +275,12 @@ public final class Sdpp {
     public static SignResult signFile(byte[] data, String domain, String selector, SigningKey key,
                                       SignOptions options) {
         long when = options.timeOrNow();
-        if (options.embed()) {
+        String binding = options.embed() ? detectFormat(data, options.filename()) : null;
+        if (binding != null && options.embedFor(binding)) {
             try {
                 byte[] signed = Embed.signEmbedded(data, key, domain, selector, when, options.source(),
                         options.filename(), options.deterministic(), options.historyPointer());
-                return new SignResult("embedded", detectFormat(data, options.filename()), signed, null);
+                return new SignResult("embedded", binding, signed, null);
             } catch (SdppContainerException | SdppProfileException e) {
                 // fall back to a detached sidecar
             }
@@ -316,7 +319,7 @@ public final class Sdpp {
     public static List<Path> signFolder(Path folder, String domain, String selector, SigningKey key,
                                         SignOptions options) {
         try {
-            return FolderSigner.sign(folder, key, domain, selector, options.embed(), options.timeOrNow(),
+            return FolderSigner.sign(folder, key, domain, selector, options, options.timeOrNow(),
                     options.deterministic(), options.warn(), options.historyPointer());
         } catch (IOException e) {
             throw new UncheckedIOException(e);
@@ -436,11 +439,10 @@ public final class Sdpp {
     public static Report verify(byte[] data, VerifyOptions options) {
         String resolver = resolverName(options.resolver());
         Set<String> allowed = policy(options.algorithms());
-        Core.Validator validate = options.tsaRoots() == null ? null : Timestamps.validator(options.tsaRoots());
+        Core.Validator validate = options.tsaRoots() == null ? null : Timestamps.validator(options.tsaRoots(), options.publicTsaRoots);
         Function<String, Answer> resolve = options.lookupTxt() != null ? options.lookupTxt()
                 : name -> Doh.lookup(name, resolver);
-        BiFunction<String, String, byte[]> confirm = options.fetchHttpsKey() != null ? options.fetchHttpsKey()
-                : Doh::fetchHttpsKey;
+        BiFunction<String, String, byte[]> confirm = options.fetchHttpsKey();
         Target t;
         try {
             t = signedTarget(data, options.sidecar(), options.filename());
@@ -449,7 +451,11 @@ public final class Sdpp {
             return new Report(failureBinding(data, options), List.of(new Result(status, e.getMessage(), null, null,
                     null, null, null)), 0, 0);
         }
-        return Core.verify(Core.sha512(t.content()), t.payload(), resolve, confirm, validate, t.binding(), allowed);
+        Report report = Core.verify(Core.sha512(t.content()), t.payload(), resolve, confirm, validate, t.binding(), allowed);
+        if (report.keyLookups() == 0) return report;
+        boolean builtin = options.lookupTxt() == null;
+        return new Report(report.binding(), report.records(), report.keyLookups(), report.httpsLookups(),
+                builtin ? "resolver" : "caller", builtin ? resolver : null);
     }
 
     /** The binding of a file whose signature block cannot be read: its detected format, else {@code detached}. */
@@ -780,7 +786,7 @@ public final class Sdpp {
 
     /** Like {@link #verifyTimestamp(byte[], byte[], List)} with PEM text or the string {@code public}. */
     public static TimestampProof verifyTimestamp(byte[] token, byte[] target, String tsaRoots) {
-        return verifyTimestamp(token, target, roots(tsaRoots));
+        return Timestamps.validator(roots(tsaRoots), "public".equals(tsaRoots)).validate(token, target).proof();
     }
 
     /** Parses a PEM bundle of TSA root certificates (error if empty). */
@@ -1023,7 +1029,7 @@ public final class Sdpp {
         private record ParsedLine(byte[] line, Record record) {
         }
 
-        static List<Path> sign(Path folder, SigningKey key, String domain, String selector, boolean embed, long now,
+        static List<Path> sign(Path folder, SigningKey key, String domain, String selector, SignOptions options, long now,
                                boolean deterministic, Consumer<String> warn, String historyPointer)
                 throws IOException {
             if (!Files.isDirectory(folder)) {
@@ -1077,6 +1083,7 @@ public final class Sdpp {
                 if (holdsMine(embedded, domain, selector, myPub)) {
                     continue;
                 }
+                boolean embed = options.embedFor(found == null ? null : found.binding());
                 if (embed && found != null
                         && detached.stream().anyMatch(p -> !isMine(p.record(), domain, selector, myPub))) {
                     found = null;

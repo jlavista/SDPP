@@ -110,7 +110,7 @@ export function wireSampleDemo(): () => void {
   mode.addEventListener('change', () => void action(demoResult, selectSample));
   el('tamper').addEventListener('click', () => { changed = true; displaySample(); });
   el('restore').addEventListener('click', () => { changed = false; displaySample(); });
-  el('demo-verify').addEventListener('click', () => void action(demoResult, async () => {
+  const checkSample = (confirmDomain?: string) => action(demoResult, async () => {
     if (mode.value !== 'official') {
       const f = (await import('./fixtures')).demoFixture();
       const validateTimestamp = mode.value === 'stamped' && f.testTsaRoot
@@ -118,10 +118,21 @@ export function wireSampleDemo(): () => void {
       show(demoResult, await verify(current(), sidecar, { resolve: f.resolve, confirm: f.confirm, validateTimestamp }), true);
       return;
     }
+    const verification = el<HTMLSelectElement>('verify-mode').value;
+    if (verification === 'offline-archive') {
+      show(demoResult, await verify(current(), sidecar, {
+        offlineArchiveOnly: true, validateTimestamp: publicTsaValidator(),
+      }), false);
+      return;
+    }
+    const local = verification === 'local';
+    const resolver = provider();
     show(demoResult, await verify(current(), sidecar, {
-      resolve: liveResolver(provider()), confirm: publisherLine, validateTimestamp: publicTsaValidator(),
-    }), false);
-  }));
+      resolve: liveResolver(resolver, local), validateTimestamp: publicTsaValidator(),
+      confirmDomain, confirm: confirmDomain ? publisherLine : undefined,
+    }), false, undefined, 'public', undefined, { local, resolver, confirm: domain => { void checkSample(domain); } });
+  });
+  el('demo-verify').addEventListener('click', () => void checkSample());
 
   return () => {
     if (mode.value === 'official') demoResult.replaceChildren();

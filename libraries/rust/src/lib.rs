@@ -2,7 +2,7 @@
 //!
 //! Sign files offline with a post-quantum ML-DSA key (FIPS 204; `mldsa87` by default, or `mldsa65`) and verify
 //! them against key records published in DNS (DNSSEC) or DNS plus publisher HTTPS. Every hash is SHA-512. This
-//! crate implements version 0.2.2 of the cross-language SDPP library API (`libraries/API.md`) and the protocol of
+//! crate implements version 0.3.0 of the cross-language SDPP library API (`libraries/API.md`) and the protocol of
 //! `draft-lavista-sdpp-00`; with the `deterministic` option its records are byte-identical to the Go reference.
 //!
 //! ```no_run
@@ -23,6 +23,7 @@ mod doh;
 mod embed;
 mod error;
 mod folder;
+mod idna_data;
 mod keyhistory;
 mod keys;
 mod mldsa;
@@ -37,7 +38,7 @@ use std::time::Duration;
 use crate::core::{SignParams, b64, owner, sign_line, split_sidecar};
 use crate::mldsa::Algorithm;
 
-pub use crate::core::{Answer, DnsState, Record, RecordResult, Report, Status, TimeEvidence, TimeStatus};
+pub use crate::core::{Answer, DnsState, DomainGroup, Record, RecordResult, Report, Status, TimeEvidence, TimeStatus, VerificationSummary};
 pub use crate::embed::Extracted;
 pub use crate::error::{Error, Result};
 pub use crate::keyhistory::{
@@ -48,10 +49,10 @@ pub use crate::keyhistory::{
     history_submitter_url, history_url, parse_history_entry, read_history, split_history, verify_history,
 };
 pub use crate::keys::{PBKDF2_ITERATIONS, PrivateKey};
-pub use crate::timestamps::{TimestampProof, TsaRoots};
+pub use crate::timestamps::{TimestampEvidence, TimestampProof, TsaRoots};
 
 /// Library API version (`libraries/API.md`).
-pub const VERSION: &str = "0.2.2";
+pub const VERSION: &str = "0.3.0";
 
 /// Signature algorithm registry names, default first.
 pub const ALGORITHMS: [&str; 2] = ["mldsa87", "mldsa65"];
@@ -71,6 +72,8 @@ pub const DEFAULT_TSA_URLS: [&str; 2] = ["http://timestamp.digicert.com", "https
 
 /// The built-in public RFC 3161 TSA roots (copied from `web/public-tsa-roots.ts`).
 pub const PUBLIC_TSA_ROOTS_PEM: &str = include_str!("public_tsa_roots.pem");
+/// Version of the built-in timestamp trust anchors.
+pub const PUBLIC_TSA_ROOTS_VERSION: &str = "2026-12-19";
 
 /// Maximum octets of the signed part of a record (from `v=` through the end of the `b` value).
 pub const MAX_SIGNED_PART: usize = crate::core::MAX_SIGNED;
@@ -157,6 +160,8 @@ pub struct SignOptions {
     pub filename: Option<String>,
     /// [`sign_file`] and [`sign_folder`]: embed when possible (default `true`).
     pub embed: bool,
+    /// Opt into embedding JS, CSS and JSON instead of using sidecars.
+    pub embed_text: bool,
     /// [`sign_detached`]: an existing sidecar whose lines are kept (co-signature).
     pub existing_sidecar: Option<Vec<u8>>,
     /// [`sign_folder`]: receives each warning; `None` writes `warning: ...` lines to standard error.
@@ -174,6 +179,7 @@ impl Default for SignOptions {
             deterministic: false,
             filename: None,
             embed: true,
+            embed_text: false,
             existing_sidecar: None,
             warn: None,
             history_pointer: None,
@@ -189,6 +195,7 @@ impl std::fmt::Debug for SignOptions {
             .field("deterministic", &self.deterministic)
             .field("filename", &self.filename)
             .field("embed", &self.embed)
+            .field("embed_text", &self.embed_text)
             .field("existing_sidecar", &self.existing_sidecar)
             .field("warn", &self.warn.is_some())
             .field("history_pointer", &self.history_pointer)
@@ -225,7 +232,7 @@ pub struct VerifyOptions {
     pub algorithms: Option<Vec<String>>,
     /// Test hook replacing the DoH TXT lookup; receives the owner name without a trailing dot.
     pub lookup_txt: Option<LookupHook>,
-    /// Test hook replacing the publisher HTTPS key fetch; returns the body.
+    /// Opt into publisher contact with `Some(Box::new(sdpp::fetch_https_key))` or another callback.
     pub fetch_https_key: Option<FetchHook>,
 }
 
@@ -437,7 +444,7 @@ pub fn sign_embedded(data: &[u8], domain: &str, selector: &str, key: &PrivateKey
 /// a detached sidecar.
 pub fn sign_file(data: &[u8], domain: &str, selector: &str, key: &PrivateKey, options: &SignOptions) -> Result<SignResult> {
     let options = SignOptions { time: Some(options.time.unwrap_or_else(now)), existing_sidecar: None, ..options.clone() };
-    if options.embed {
+    if options.embed && (options.embed_text || !matches!(detect_format(data, options.filename.as_deref()).as_deref(), Some("js" | "css" | "json"))) {
         match sign_embedded(data, domain, selector, key, &options) {
             Ok(signed) => {
                 return Ok(SignResult {
@@ -471,7 +478,7 @@ pub fn sign_folder(folder: impl AsRef<Path>, domain: &str, selector: &str, key: 
         Some(hook) => hook.as_ref(),
         None => &stderr,
     };
-    folder::sign_folder(folder.as_ref(), key, domain, selector, params(options), options.embed, warn)
+    folder::sign_folder(folder.as_ref(), key, domain, selector, params(options), options.embed, options.embed_text, warn)
 }
 
 // --- 3. Inspecting -------------------------------------------------------------
@@ -567,7 +574,7 @@ pub fn verify_offline(data: &[u8], sidecar: Option<&[u8]>, filename: Option<&str
 
 fn roots(trust: &TsaTrust) -> Result<TsaRoots> {
     match trust {
-        TsaTrust::Public => load_tsa_roots(PUBLIC_TSA_ROOTS_PEM.as_bytes()),
+        TsaTrust::Public => TsaRoots::public(),
         TsaTrust::Pem(pem) => load_tsa_roots(pem),
         TsaTrust::Roots(r) if r.certificates().is_empty() => invalid("No TSA trust anchor supplied"),
         TsaTrust::Roots(r) => Ok(r.clone()),
@@ -601,20 +608,27 @@ pub fn verify(data: &[u8], options: &VerifyOptions) -> Result<Report> {
         Some(hook) => hook(name),
         None => doh::lookup(name, &resolver),
     };
-    let mut confirm = |domain: &str, selector: &str| match &options.fetch_https_key {
-        Some(hook) => hook(domain, selector),
-        None => doh::fetch_https_key(domain, selector),
-    };
     match signed_target(data, options.sidecar.as_deref(), options.filename.as_deref()) {
-        Ok((binding, content, payload)) => Ok(crate::core::verify_records(
-            &Sha512::digest(&content),
-            payload.as_deref(),
-            &binding,
-            policy.as_deref(),
-            tsa.as_ref().map(|_| &validate as crate::core::Validator),
-            &mut resolve,
-            &mut confirm,
-        )),
+        Ok((binding, content, payload)) => {
+            let mut report = crate::core::verify_records(
+                &Sha512::digest(&content),
+                payload.as_deref(),
+                &binding,
+                policy.as_deref(),
+                tsa.as_ref().map(|_| &validate as crate::core::Validator),
+                &mut resolve,
+                options.fetch_https_key.as_ref(),
+            );
+            if report.key_lookups > 0 {
+                if options.lookup_txt.is_some() {
+                    report.dnssec_validation = Some("caller");
+                } else {
+                    report.dnssec_validation = Some("resolver");
+                    report.resolver = Some(resolver);
+                }
+            }
+            Ok(report)
+        }
         Err(e) if e.is_format() => {
             let status = if matches!(e, Error::UnsupportedProfile(_)) { Status::UnableToVerify } else { Status::Invalid };
             let format = if options.sidecar.is_some() { None } else { detect_format(data, options.filename.as_deref()) };
@@ -623,6 +637,8 @@ pub fn verify(data: &[u8], options: &VerifyOptions) -> Result<Report> {
                 records: vec![RecordResult::bare(status, e.message())],
                 key_lookups: 0,
                 https_lookups: 0,
+                dnssec_validation: None,
+                resolver: None,
             })
         }
         Err(e) => Err(e),

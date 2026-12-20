@@ -73,6 +73,8 @@
             </div>
             <label for="verify-expected">Expected signing domain (optional, exact match)</label>
             <input id="verify-expected" type="text" placeholder="example.org" autocapitalize="none" spellcheck="false">
+            <label class="check-row"><input type="checkbox" id="verify-local-dnssec"><span>Validate DNSSEC on this device instead of trusting the resolver</span></label>
+            <label class="check-row"><input type="checkbox" id="verify-publisher" autocomplete="off"><span>Confirm unsigned DNS with publisher HTTPS (shares your IP address, selector and time with each publisher)</span></label>
             <label class="check-row"><input type="checkbox" id="verify-tsa" checked><span>Check trusted timestamps against the built-in public timestamp authorities</span></label>
             <label class="check-row"><input type="checkbox" id="verify-history" aria-describedby="verify-history-hint"><span>Also check the publisher's key history</span></label>
             <p class="hint indent" id="verify-history-hint">This contacts the publisher's website to fetch its key history (<code>entries.txt</code>) and the Sigsum proofs beside it, which show since when the history has been on public record. The key history is informational: it never changes the result.</p>

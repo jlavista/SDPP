@@ -99,25 +99,47 @@ pub fn owner(domain: &str, selector: &str) -> Result<String> {
     if numeric {
         return Err(Error::Format("Signing domain cannot be a numeric host".into()));
     }
+    if labels.iter().any(|s| s.get(2..4) == Some("--") && !s.starts_with("xn--")) {
+        return Err(Error::Format("Reserved domain label".into()));
+    }
     if labels.iter().any(|s| s.starts_with("xn--")) {
         check_idna(domain)?;
     }
     Ok(name)
 }
 
+// UTS #46 checks joiners and bidi, but not the pinned repertoire or RFC 5892 CONTEXTO.
+fn valid_ulabel(label: &str) -> bool {
+    use crate::idna_data::BOUNDARIES;
+    static GREEK: OnceLock<Regex> = OnceLock::new();
+    static HEBREW: OnceLock<Regex> = OnceLock::new();
+    static JAPANESE: OnceLock<Regex> = OnceLock::new();
+    let mut arabic = false;
+    let mut extended = false;
+    for (i, c) in label.char_indices() {
+        if BOUNDARIES.partition_point(|&n| n <= c as u32) % 2 == 0 {
+            return false;
+        }
+        let before = &label[..i];
+        let after = &label[i + c.len_utf8()..];
+        match c as u32 {
+            0xb7 if !before.ends_with('l') || !after.starts_with('l') => return false,
+            0x375 if !re(&GREEK, r"^\p{Greek}").is_match(after) => return false,
+            0x5f3 | 0x5f4 if !re(&HEBREW, r"\p{Hebrew}$").is_match(before) => return false,
+            0x30fb if !re(&JAPANESE, r"[\p{Han}\p{Katakana}\p{Hiragana}]").is_match(label) => return false,
+            0x660..=0x669 => arabic = true,
+            0x6f0..=0x6f9 => extended = true,
+            _ => {}
+        }
+    }
+    !arabic || !extended
+}
+
 fn check_idna(domain: &str) -> Result<()> {
     use idna::uts46::{AsciiDenyList, DnsLength, Hyphens, Uts46};
     let uts = Uts46::new();
     let (unicode, decoded) = uts.to_unicode(domain.as_bytes(), AsciiDenyList::STD3, Hyphens::Check);
-    // UTS #46 also admits symbols such as emoji. Apply the RFC 5892 category and exception
-    // rules to the decoded labels before accepting their round trip.
-    static ALLOWED: OnceLock<Regex> = OnceLock::new();
-    let allowed = ALLOWED.get_or_init(|| Regex::new(
-        r"\A[.\-\p{Ll}\p{Lu}\p{Lo}\p{Lm}\p{Mn}\p{Mc}\p{Nd}\u{06fd}\u{06fe}\u{0f0b}\u{3007}\u{b7}\u{375}\u{5f3}\u{5f4}\u{30fb}\u{200c}\u{200d}]+\z"
-    ).expect("IDNA categories"));
-    if decoded.is_err() || !allowed.is_match(&unicode) || unicode.chars().any(|c| matches!(c as u32,
-        0x0640 | 0x07fa | 0x302e..=0x302f | 0x3031..=0x3035 | 0x303b | 0x20d0..=0x20ff |
-        0x1d100..=0x1d24f | 0x1100..=0x11ff | 0xa960..=0xa97f | 0xd7b0..=0xd7ff)) {
+    if decoded.is_err() || !unicode.split('.').all(valid_ulabel) {
         return Err(Error::Format("Invalid IDNA domain".into()));
     }
     match uts.to_ascii(unicode.as_bytes(), AsciiDenyList::STD3, Hyphens::Check, DnsLength::Verify) {
@@ -674,6 +696,8 @@ pub struct TimeEvidence {
     pub status: TimeStatus,
     /// Number of `tst=` fields on the record.
     pub tokens: usize,
+    /// Accepted direct tokens and renewals in wire order.
+    pub proofs: Vec<crate::timestamps::TimestampEvidence>,
     /// Original time: the earliest genTime of a passing direct token (Unix seconds).
     pub trusted_time: Option<i64>,
     /// Uncertainty of the earliest trusted direct token in microseconds, or None if omitted.
@@ -696,6 +720,7 @@ impl TimeEvidence {
             status,
             tokens,
             trusted_time: None,
+            proofs: Vec::new(),
             accuracy_us: None,
             authority: None,
             renewed_time: None,
@@ -784,6 +809,67 @@ pub struct Report {
     pub key_lookups: u32,
     /// Publisher HTTPS fetches.
     pub https_lookups: u32,
+    pub dnssec_validation: Option<&'static str>,
+    pub resolver: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct DomainGroup<'a> {
+    pub domain: Option<&'a str>,
+    pub records: Vec<usize>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct VerificationSummary<'a> {
+    pub states: Vec<&'static str>,
+    pub domains: Vec<DomainGroup<'a>>,
+    pub all_records_verified: bool,
+    pub expected_domain_verified: Option<bool>,
+    pub expected_domain_present: Option<bool>,
+    pub mixed_results: bool,
+}
+
+impl Report {
+    /// Group zero-based record indices without discarding individual results.
+    pub fn summary(&self, expected: Option<&str>) -> Result<VerificationSummary<'_>> {
+        if let Some(name) = expected {
+            owner(name, "a")?;
+        }
+        let mut domains: Vec<DomainGroup<'_>> = Vec::new();
+        let mut states = Vec::new();
+        for (i, r) in self.records.iter().enumerate() {
+            states.push(match r.status {
+                Status::VerifiedDnssec | Status::VerifiedDnsHttps => "Verified",
+                Status::Invalid | Status::Revoked => "Not verified",
+                Status::Unsigned => "No signature",
+                Status::UnableToVerify => "Could not check",
+            });
+            let domain = r.domain.as_deref();
+            if let Some(group) = domains.iter_mut().find(|g| g.domain == domain) {
+                group.records.push(i);
+            } else {
+                domains.push(DomainGroup { domain, records: vec![i] });
+            }
+        }
+        domains.sort_by_key(|g| {
+            g.records.iter().map(|&i| match self.records[i].status {
+                Status::VerifiedDnssec | Status::VerifiedDnsHttps => 0,
+                Status::Revoked => 1,
+                Status::Invalid => 2,
+                _ => 3,
+            }).min()
+        });
+        Ok(VerificationSummary {
+            states,
+            domains,
+            mixed_results: self.records.windows(2).any(|pair| pair[0].status != pair[1].status),
+            expected_domain_present: expected.map(|name| self.records.iter().any(|r| r.domain.as_deref() == Some(name))),
+            all_records_verified: crate::is_verified(self),
+            expected_domain_verified: expected.map(|name| {
+                self.records.iter().any(|r| r.domain.as_deref() == Some(name) && r.status.is_verified())
+            }),
+        })
+    }
 }
 
 /// Strict detached framing: 1–16 printable-ASCII lines of at most 131072 octets, each ending in LF, at most
@@ -846,6 +932,7 @@ fn check_time(record: &Record, binding: &str, validate: Option<Validator>) -> Ti
     for (i, token) in record.timestamp_tokens.iter().enumerate() {
         let raw = decode64(token, None).ok();
         let mut proof = None;
+        let mut renewal = false;
         let imprint = raw.as_deref().and_then(|r| crate::timestamps::imprint(r).ok());
         if let (Some(raw), Some(imprint)) = (raw.as_deref(), imprint) {
             let previous = if i > 0 { decoded[i - 1].as_deref() } else { None };
@@ -866,6 +953,7 @@ fn check_time(record: &Record, binding: &str, validate: Option<Validator>) -> Ti
             } else if let Some(previous) = previous.filter(|prev| Sha512::digest(prev).as_slice() == imprint) {
                 match (validate(raw, previous), &passed[i - 1]) {
                     (Ok(p), Some(covered)) if p.gen_time >= covered.gen_time => {
+                        renewal = true;
                         if let Some(chain) = chains.last_mut() {
                             chain.push_str(&format!(" -> {}", i + 1));
                         }
@@ -887,6 +975,15 @@ fn check_time(record: &Record, binding: &str, validate: Option<Validator>) -> Ti
             }
         }
         if let Some(p) = &proof {
+            evidence.proofs.push(crate::timestamps::TimestampEvidence {
+                token: i + 1,
+                renewal,
+                time: p.proof.time,
+                authority: p.proof.authority.clone(),
+                anchor_sha256: p.proof.anchor_sha256.clone(),
+                trust_source: p.proof.trust_source,
+                trust_version: p.proof.trust_version,
+            });
             if latest.as_ref().is_none_or(|l| p.gen_time >= l.gen_time) {
                 latest = Some(p.clone());
             }
@@ -972,7 +1069,7 @@ fn discovery(err: Error) -> Error {
 /// Deduplicated DNS and publisher HTTPS lookups for one file.
 struct Lookups<'a> {
     resolve: &'a mut dyn FnMut(&str) -> Result<Answer>,
-    confirm: &'a mut dyn FnMut(&str, &str) -> Result<Vec<u8>>,
+    confirm: Option<&'a crate::FetchHook>,
     answers: HashMap<String, Result<Answer>>,
     confirmations: HashMap<String, Result<Vec<u8>>>,
     key_lookups: u32,
@@ -994,8 +1091,9 @@ impl Lookups<'_> {
 
     fn https(&mut self, name: &str, domain: &str, selector: &str) -> Result<Vec<u8>> {
         if !self.confirmations.contains_key(name) {
+            let confirm = self.confirm.ok_or_else(|| Error::Discovery("Signature valid; domain not confirmed. Publisher HTTPS is off.".into()))?;
             self.https_lookups += 1;
-            let body = (self.confirm)(domain, selector).map_err(discovery);
+            let body = confirm(domain, selector).map_err(discovery);
             self.confirmations.insert(name.to_string(), body);
         }
         self.confirmations[name].clone()
@@ -1021,6 +1119,9 @@ impl Lookups<'_> {
         let Some(fingerprint) = &key.fingerprint else {
             if secure {
                 return Ok((Status::Revoked, "The DNSSEC-authenticated key record revokes this selector".into()));
+            }
+            if self.confirm.is_none() {
+                return Err(Error::Discovery("Revocation not confirmed. Publisher HTTPS is off.".into()));
             }
             let confirmed = self
                 .https(&name, &record.domain, &record.selector)
@@ -1065,9 +1166,12 @@ pub(crate) fn verify_records(
     policy: Option<&[Algorithm]>,
     validate: Option<Validator>,
     resolve: &mut dyn FnMut(&str) -> Result<Answer>,
-    confirm: &mut dyn FnMut(&str, &str) -> Result<Vec<u8>>,
+    confirm: Option<&crate::FetchHook>,
 ) -> Report {
-    let mut report = Report { binding: binding.to_string(), records: vec![], key_lookups: 0, https_lookups: 0 };
+    let mut report = Report {
+        binding: binding.to_string(), records: vec![], key_lookups: 0, https_lookups: 0,
+        dnssec_validation: None, resolver: None,
+    };
     let Some(payload) = payload else {
         let reason = if binding == "detached" { "No detached signature supplied" } else { "No embedded signature found" };
         report.records.push(RecordResult::bare(Status::Unsigned, reason));

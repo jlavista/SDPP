@@ -1,8 +1,9 @@
-"""Interop helper for the Go tests (interop_test.go): runs the Python library (python/sdpp 0.2.2) on a JSON request
+"""Interop helper for the Go tests (interop_test.go): runs the Python library (python/sdpp 0.3.0) on a JSON request
 read from stdin and writes a JSON reply to stdout. A request {"batch": [...]} runs several independent requests and
 replies {"results": [...]}. Binary values are standard Base64; a failed request replies {"error": "Type: text"}."""
 
 import base64
+from dataclasses import asdict
 import json
 import sys
 
@@ -25,9 +26,7 @@ def no_network(*_):
 def evidence(ev):
     if ev is None:
         return None
-    return {"status": ev.status, "tokens": ev.tokens, "trusted_time": ev.trusted_time, "authority": ev.authority,
-            "renewed_time": ev.renewed_time, "renewed_authority": ev.renewed_authority,
-            "renew_before": ev.renew_before, "warnings": list(ev.warnings), "accuracy_ms": ev.accuracy_ms}
+    return asdict(ev)
 
 
 def run(req):
@@ -50,6 +49,7 @@ def run(req):
                              lookup_txt=lambda name: sdpp.Answer(tuple(dns.get(name, [])), "secure"),
                              fetch_https_key=no_network)
         return {"binding": report.binding,
+                "dnssec_validation": report.dnssec_validation, "resolver": report.resolver,
                 "records": [{"status": r.status, "reason": r.reason, "domain": r.domain, "selector": r.selector,
                              "algorithm": r.algorithm, "time": r.time, "time_evidence": evidence(r.time_evidence)}
                             for r in report.records],

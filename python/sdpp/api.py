@@ -1,4 +1,4 @@
-"""SDPP library API 0.2.2 (`libraries/API.md`): the same functions as the Go, Node.js, Rust, C# and Java libraries,
+"""SDPP library API 0.3.0 (`libraries/API.md`): the same functions as the Go, Node.js, Rust, C# and Java libraries,
 in Python naming. Signatures are pure ML-DSA (FIPS 204) and every hash is SHA-512."""
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from cryptography.hazmat.primitives.serialization import Encoding as _Encoding
 
 from . import core, doh, embed as embedding, keys, timestamps, tsa
 from .core import (
+    input_domain,
     ALGORITHMS,
     DEFAULT_ALGORITHM,
     INVALID,
@@ -37,6 +38,7 @@ from .core import (
     Result,
     Revoked,
     TimeEvidence,
+    TimestampEvidence,
     Unsupported,
 )
 from .doh import RESOLVERS, redirect_allowed
@@ -67,20 +69,20 @@ from .keyhistory import (
     split_history,
     verify_history,
 )
-from .public_tsa_roots import PUBLIC_TSA_ROOTS_PEM
+from .public_tsa_roots import PUBLIC_TSA_ROOTS_PEM, PUBLIC_TSA_ROOTS_VERSION
 from .timestamps import TimestampProof
 from .tsa import DEFAULT_TSA_URLS
 
 __all__ = [
     "VERSION", "ALGORITHMS", "DEFAULT_ALGORITHM", "SUPPORTED_FORMATS", "RESOLVERS", "DEFAULT_TSA_URLS",
-    "PUBLIC_TSA_ROOTS_PEM",
+    "PUBLIC_TSA_ROOTS_PEM", "PUBLIC_TSA_ROOTS_VERSION",
     "VERIFIED_DNSSEC", "VERIFIED_DNS_HTTPS", "INVALID", "REVOKED", "UNABLE_TO_VERIFY", "UNSIGNED", "STATUSES",
     "FormatError", "Unsupported", "DiscoveryError", "Revoked", "EvidenceError",
     "EmbedError", "UnsupportedContainer", "UnsupportedProfile",
     "Answer", "TimeEvidence", "Result", "Report", "Record", "Extracted", "SignResult", "OfflineResult",
-    "TimestampProof",
+    "TimestampProof", "TimestampEvidence",
     "generate_key", "load_private_key", "export_private_key", "key_algorithm", "public_key", "key_fingerprint",
-    "dns_name", "dns_txt_record", "revocation_txt_record", "https_key_url", "https_key_file", "public_key_url",
+    "input_domain", "dns_name", "dns_txt_record", "revocation_txt_record", "https_key_url", "https_key_file", "public_key_url",
     "public_key_file",
     "sign_detached", "sign_embedded", "sign_file", "sign_folder",
     "detect_format", "extract_embedded", "strip_embedded", "parse_record", "parse_sidecar",
@@ -93,7 +95,7 @@ __all__ = [
     "history_log_message", "history_signing_input", "history_add", "history_retire", "history_revoke",
 ]
 
-VERSION = "0.2.2"
+VERSION = "0.3.0"
 SUPPORTED_FORMATS: tuple[str, ...] = tuple(b.name for b in embedding.BINDINGS)
 DETACHED = "detached"
 PUBLIC_ROOTS = "public"
@@ -205,18 +207,19 @@ def sign_embedded(data: bytes, domain: str, selector: str, key: Any, *, source: 
                                    history_pointer)
 
 
-def sign_file(data: bytes, domain: str, selector: str, key: Any, *, embed: bool = True, source: str | None = None,
+def sign_file(data: bytes, domain: str, selector: str, key: Any, *, embed: bool | None = None, source: str | None = None,
               time: int | None = None, deterministic: bool = False, filename: str | None = None,
               history_pointer: str | None = None) -> SignResult:
-    """Embed when possible (default), otherwise sign detached: when the file is not a supported format, is outside a
-    profile, or the payload does not fit."""
+    """Embed when possible, except JS/CSS/JSON which require explicit `embed=True`. Fall back to a sidecar
+    for unsupported formats, content outside a profile or payloads that do not fit."""
     data = bytes(data)
     when = _when(time)
-    if embed:
+    binding = detect_format(data, filename) if embed is not False else None
+    if binding and (embed or binding not in ("js", "css", "json")):
         try:
             signed = sign_embedded(data, domain, selector, key, source=source, time=when,
                                    deterministic=deterministic, filename=filename, history_pointer=history_pointer)
-            return SignResult("embedded", detect_format(data, filename), signed, None)
+            return SignResult("embedded", binding, signed, None)
         except (embedding.UnsupportedContainer, embedding.UnsupportedProfile):
             pass
     sidecar = sign_detached(data, domain, selector, key, source=source, time=when, deterministic=deterministic,
@@ -296,7 +299,7 @@ def _folder_files(folder: Path) -> list[Path]:
     return sorted(found, key=order)
 
 
-def sign_folder(folder: str | os.PathLike[str], domain: str, selector: str, key: Any, *, embed: bool = True,
+def sign_folder(folder: str | os.PathLike[str], domain: str, selector: str, key: Any, *, embed: bool | None = None,
                 time: int | None = None, deterministic: bool = False,
                 warn: Callable[[str], None] | None = None, history_pointer: str | None = None) -> list[Path]:
     """Sign every file in `folder` (recursively) that lacks a current record from `domain`/`selector`, and return the
@@ -305,7 +308,7 @@ def sign_folder(folder: str | os.PathLike[str], domain: str, selector: str, key:
     Dot-paths, `.sdpp` files, and symlinks (files and directories) are skipped, and so is a file whose embedded
     signature already holds a current cryptographically verified record from this signer and key. Symlinked sidecars
     are refused. Stale and invalid records are omitted individually; files with unsupported records are skipped with a warning. Supported formats are
-    embedded in place (unless `embed` is false) with a sidecar fallback, and a now-redundant sidecar (only this
+    embedded in place (unless `embed` is false; JS/CSS/JSON require explicit `embed=True`) with a sidecar fallback, and a now-redundant sidecar (only this
     signer's or stale records) is removed. A file whose sidecar holds other signers' current records is co-signed in
     the sidecar instead: embedding would change the file and invalidate them. `history_pointer` adds `kh` to every
     new record."""
@@ -353,11 +356,12 @@ def sign_folder(folder: str | os.PathLike[str], domain: str, selector: str, key:
             continue
         if any(_is_mine(rec) for _, rec in embedded):
             continue
-        if embed and found is not None and any(not _is_mine(rec) for _, rec in detached):
+        want_embed = embed if embed is not None else found is None or found.format not in ("js", "css", "json")
+        if want_embed and found is not None and any(not _is_mine(rec) for _, rec in detached):
             found = None
             fallback = (f"{sidecar.name} holds other signers' signatures, which embedding would invalidate by "
                         f"changing the file")
-        if embed and found is not None:
+        if want_embed and found is not None:
             line = core.sign_line(digest, key, domain, selector, now, None, found.format, deterministic,
                                   history_pointer)
             try:
@@ -372,7 +376,7 @@ def sign_folder(folder: str | os.PathLike[str], domain: str, selector: str, key:
                 continue
         if any(_is_mine(rec) for _, rec in detached):
             continue
-        if embed and fallback is not None:
+        if want_embed and fallback is not None:
             warn(f"{path}: {fallback}; signing in {sidecar.name} instead")
         out = _lines([*(ln for ln, _ in detached), core.sign_line(whole, key, domain, selector, now, None, DETACHED,
                                                                    deterministic, history_pointer)])
@@ -476,7 +480,7 @@ def _roots(tsa_roots: Any) -> list[_asn1_x509.Certificate]:
     """`public`, a PEM bundle (text or bytes), or a list of certificates."""
     if isinstance(tsa_roots, (str, bytes, bytearray)):
         if tsa_roots in (PUBLIC_ROOTS, PUBLIC_ROOTS.encode("ascii")):
-            return timestamps.load_roots(PUBLIC_TSA_ROOTS_PEM)
+            return timestamps._PublicRoots(timestamps.load_roots(PUBLIC_TSA_ROOTS_PEM))
         return timestamps.load_roots(bytes(tsa_roots) if not isinstance(tsa_roots, str) else tsa_roots)
     if tsa_roots is None:
         raise ValueError("No TSA trust anchor supplied")
@@ -496,18 +500,25 @@ def _resolver(name: str | None) -> str:
 def verify(data: bytes, *, sidecar: bytes | None = None, filename: str | None = None, resolver: str = "cloudflare",
            tsa_roots: Any = None, algorithms: Iterable[str] | None = None,
            lookup_txt: Callable[[str], Any] | None = None,
-           fetch_https_key: Callable[[str, str], bytes] | None = None) -> Report:
+           fetch_https_key: Callable[[str, str], bytes] | None = None, local_dnssec: bool = False) -> Report:
     """The draft's full verification procedure: `sidecar` if given, otherwise the embedded signature, otherwise
     `Unsigned`. `tsa_roots`: `public`, PEM, certificates, or None to skip timestamps. `algorithms`: the accepted
-    algorithm names (default both). `lookup_txt(name)` and `fetch_https_key(domain, selector)` replace the network.
+    algorithm names (default both). `lookup_txt(name)` replaces DNS. Publisher contact is off unless the caller passes
+    `fetch_https_key=sdpp.fetch_https_key` or another explicit confirmation callback.
     Raises only for invalid options; verification failures are statuses. The report's `binding` is `detached` for a
     sidecar or a file of no supported format, otherwise the detected format, also when the file is unsigned or its
     block is malformed or outside the profile."""
     resolver = _resolver(resolver)
     accepted = core.policy(algorithms or None)
     roots = None if tsa_roots is None else _roots(tsa_roots)
-    resolve = lookup_txt or (lambda name: doh.lookup(name, resolver))
-    confirm = fetch_https_key or doh.fetch_https_key
+    if local_dnssec and lookup_txt is not None:
+        raise ValueError("local_dnssec cannot use a preclassified lookup_txt callback")
+    if local_dnssec:
+        def resolve(name):
+            return doh.lookup(name, resolver, local_dnssec=True)
+    else:
+        resolve = lookup_txt or (lambda name: doh.lookup(name, resolver))
+    confirm = fetch_https_key
     check_time = None if roots is None else (lambda record: timestamps.evaluate(record, roots, binding))
     check_cutoff = None if roots is None else (lambda record, na: timestamps.cutoff_problem(record, roots, na, binding))
     try:
@@ -515,7 +526,12 @@ def verify(data: bytes, *, sidecar: bytes | None = None, filename: str | None = 
     except FormatError as exc:
         status = UNABLE_TO_VERIFY if isinstance(exc, UnsupportedProfile) else INVALID
         return Report(detect_format(data, filename) or DETACHED, [Result(status, str(exc))], 0, 0)
-    return core.verify(content, payload, binding, resolve, confirm, check_time, accepted, check_cutoff)
+    report = core.verify(content, payload, binding, resolve, confirm, check_time, accepted, check_cutoff)
+    if not report.key_lookups:
+        return report
+    mode = "caller" if lookup_txt is not None else "local" if local_dnssec else "resolver"
+    return Report(report.binding, report.records, report.key_lookups, report.https_lookups,
+                  mode, resolver if lookup_txt is None else None)
 
 
 def lookup_key(domain: str, selector: str, *, resolver: str = "cloudflare") -> Answer:

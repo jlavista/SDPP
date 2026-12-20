@@ -63,14 +63,16 @@
 
           <p class="sign-step">3. Who is signing</p>
           <div class="file-pair">
-            <div><label for="sign-domain">Domain</label><input id="sign-domain" type="text" placeholder="example.org" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+            <div><label for="sign-domain">Domain</label><input id="sign-domain" type="text" placeholder="example.org" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="domain-preview"></div>
             <div><label for="sign-selector">Key selector</label><input id="sign-selector" type="text" placeholder="press1" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
           </div>
+          <p class="hint" id="domain-preview" aria-live="polite" hidden></p>
           <p class="hint">The selector is the name of your key in DNS (<code>&lt;selector&gt;._sdpp.&lt;domain&gt;</code>). It is filled in from the key file name when possible.</p>
 
           <details class="tsa-details field-gap" id="sign-options">
             <summary>Options</summary>
             <label class="check-row"><input id="sign-embed" type="checkbox" checked><span>Put the signature inside the file when the format supports it (otherwise a <code>.sdpp</code> file is created).</span></label>
+            <p class="hint">Embedding is experimental. Use a sidecar for scripts, styles, schema-validated JSON, or HTML with uncertain encoding or scripts that read their own source. Embedding changes the distributed bytes and adds a property to JSON.</p>
             <label for="sign-source" class="field-gap">Source URL <span>(optional, where the file is published)</span></label>
             <input id="sign-source" type="text" placeholder="https://example.org/report.pdf" autocomplete="off" spellcheck="false">
             <label for="sign-history" class="field-gap">Key history (entries.txt) <span>(optional)</span></label>

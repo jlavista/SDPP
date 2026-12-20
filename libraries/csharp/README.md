@@ -1,7 +1,7 @@
 # Sdpp for .NET
 
 C# (.NET 10) implementation of the **Simple Domain Provenance Protocol (SDPP) version 1**
-([`draft-lavista-sdpp-00`](../../public/drafts/draft-lavista-sdpp-00.md)) and of the cross-language library API 0.2.2
+([`draft-lavista-sdpp-00`](../../public/drafts/draft-lavista-sdpp-00.md)) and of the cross-language library API 0.3.0
 ([`libraries/API.md`](../API.md)). A domain signs files offline with post-quantum **ML-DSA** (FIPS 204): `mldsa87`
 (ML-DSA-87, the default) or `mldsa65`. The record goes in a detached `.sdpp` sidecar or is embedded in one of 16 file
 formats. A verifier checks the SHA-512 content digest and the signature. It then authorizes the key through the DNS
@@ -12,9 +12,9 @@ show when a signature existed. A key record can carry a retirement cutoff `na`, 
 timestamp from before the cutoff verify. A domain may also publish an optional key history of its keys (*Key
 history* below), which is informational and never changes a verification result.
 
-Version 0.2.2 is post-quantum only. It does not read 0.1.0 (Ed25519) records, keys or DNS records.
+Version 0.3.0 is post-quantum only. It does not read 0.1.0 (Ed25519) records, keys or DNS records.
 
-- Package id: `Sdpp` 0.2.2 · Target: `net10.0` · License: BSD-3-Clause
+- Package id: `Sdpp` 0.3.0 · Target: `net10.0` · License: BSD-3-Clause
 - ML-DSA comes from `System.Security.Cryptography.MLDsa` in .NET 10; there is no third-party cryptography.
 - Dependency: `System.Security.Cryptography.Pkcs` 10.0.x (CMS for RFC 3161 tokens).
 - PKCS#8 and PBES2 key files, the DNS wire format and DNSSEC proof checking are implemented in the package.
@@ -45,10 +45,10 @@ platform:
 
 ## Install
 
-From a downloaded `.nupkg` (for example `Sdpp.0.2.2.nupkg` saved in `C:\packages`):
+From a downloaded `.nupkg` (for example `Sdpp.0.3.0.nupkg` saved in `C:\packages`):
 
 ```
-dotnet add package Sdpp --version 0.2.2 --source C:\packages
+dotnet add package Sdpp --version 0.3.0 --source C:\packages
 ```
 
 Or reference the source project:
@@ -79,12 +79,15 @@ SignResult signed = SignFile(File.ReadAllBytes("photo.jpg"), "example.com", "key
 File.WriteAllBytes("photo.jpg", signed.File);
 if (signed.Sidecar is not null) File.WriteAllBytes("photo.jpg.sdpp", signed.Sidecar);
 
-// Verify: DNS-over-HTTPS with DNSSEC, and the HTTPS key line for unsigned zones.
+// Verify using a trusted validating DoH resolver. No publisher contact by default.
 Report report = Verify(File.ReadAllBytes("photo.jpg"), filename: "photo.jpg");
 foreach (Result r in report.Records)
     Console.WriteLine($"{r.Status}: {r.Domain}/{r.Selector} ({r.Algorithm}) - {r.Reason}");
 Console.WriteLine(IsVerified(report) ? "OK" : "NOT VERIFIED");
 ```
+
+Pass `fetchHttpsKey: FetchHttpsKey` only with permission to disclose the reader's IP address, selector and
+request time to the publisher. Without a callback, unsigned DNS cannot establish authorization or revocation.
 
 When `SignFile` returns a sidecar, verify with `Verify(content, sidecar)`. Detached signatures, co-signatures,
 algorithm policy and revocation:
@@ -128,7 +131,7 @@ arguments are optional parameters, so name them (`filename: "a.png"`).
 
 | Member | Value |
 |---|---|
-| `const string Version` | `"0.2.2"` |
+| `const string Version` | `"0.3.0"` |
 | `IReadOnlyList<string> Algorithms` | `mldsa87`, `mldsa65` (default first) |
 | `const string DefaultAlgorithm` | `"mldsa87"` |
 | `IReadOnlyList<string> SupportedFormats` | `png, jpeg, webp, gif, pdf, mov, mp4, webm, mp3, docx, xlsx, pptx, html, js, css, json` (routing order) |
@@ -180,8 +183,11 @@ record text through `b=`. Signing is hedged (randomized).
 |---|---|
 | `byte[] SignDetached(byte[] content, string domain, string selector, PrivateKey key, string? source = null, long? time = null, bool deterministic = false, byte[]? existingSidecar = null, string? historyPointer = null)` | A detached record line plus LF. With `existingSidecar`, the new record is appended after its lines (co-signing). The result may hold at most 16 records and 1,048,576 octets. |
 | `byte[] SignEmbedded(byte[] data, string domain, string selector, PrivateKey key, string? source = null, long? time = null, bool deterministic = false, string? filename = null, string? historyPointer = null)` | The file with the record embedded (16 formats), appended to any existing records. Throws `SdppUnsupportedContainerException` for other files, files outside the binding's profile, or a payload that does not fit (for example, an Office ZIP comment over 65,535 octets). The input is never modified. |
-| `SignResult SignFile(byte[] data, string domain, string selector, PrivateKey key, bool embed = true, string? source = null, long? time = null, bool deterministic = false, string? filename = null, string? historyPointer = null)` | Embeds when possible, otherwise returns a detached sidecar. Returns `SignResult(Mode, Format, File, Sidecar)`, where `Mode` is `"embedded"` or `"detached"`. |
-| `IReadOnlyList<string> SignFolder(string folder, string domain, string selector, PrivateKey key, bool embed = true, long? time = null, bool deterministic = false, Action<string>? warn = null, string? historyPointer = null)` | Signs every file under `folder` (recursively, in path order, case-insensitive on Windows) that lacks a current record from this domain and selector. Skips dot-paths, `.sdpp` files, and files whose embedded block already holds this signer's current record. Keep each sidecar and embedded record that independently verifies against the current content and binding. With `embed`, supported files are signed in place and a now-redundant sidecar is deleted. A file whose sidecar holds another signer's current record (embedding would change the file and invalidate it), whose block is malformed or outside the profile, or whose payload does not fit is signed in its `.sdpp` sidecar instead, with a warning; warnings come only when a sidecar is written, so a second run is silent. Returns the paths written; `warn` receives warnings (default: standard error). |
+| `SignResult SignFile(byte[] data, string domain, string selector, PrivateKey key, bool? embed = null, string? source = null, long? time = null, bool deterministic = false, string? filename = null, string? historyPointer = null)` | Embeds when enabled for the format and possible, otherwise returns a detached sidecar. Returns `SignResult(Mode, Format, File, Sidecar)`, where `Mode` is `"embedded"` or `"detached"`. |
+| `IReadOnlyList<string> SignFolder(string folder, string domain, string selector, PrivateKey key, bool? embed = null, long? time = null, bool deterministic = false, Action<string>? warn = null, string? historyPointer = null)` | Signs every file under `folder` (recursively, in path order, case-insensitive on Windows) that lacks a current record from this domain and selector. Skips dot-paths, `.sdpp` files, and files whose embedded block already holds this signer's current record. Keep each sidecar and embedded record that independently verifies against the current content and binding. When embedding is enabled for the format, supported files are signed in place and a now-redundant sidecar is deleted. A file whose sidecar holds another signer's current record (embedding would change the file and invalidate it), whose block is malformed or outside the profile, or whose payload does not fit is signed in its `.sdpp` sidecar instead, with a warning; warnings come only when a sidecar is written, so a second run is silent. Returns the paths written; `warn` receives warnings (default: standard error). |
+
+For both methods, `embed: null` uses a sidecar for JavaScript, CSS and JSON and tries to embed other supported
+formats. Use `embed: true` to include those three formats or `embed: false` for sidecars only.
 
 `source` is an optional absolute URI (stored as `u`, at most 2,048 octets). `filename` is used to recognize text
 formats (`.js/.mjs/.cjs`, `.css`, `.json`). `deterministic: true` throws `SdppUnsupportedException`:
@@ -263,6 +269,10 @@ Results:
     passes.
   - `TrustedTime` is the original time (the earliest passing direct token), issued by `Authority`.
   - `RenewedTime` is the latest passing renewal, issued by `RenewedAuthority`.
+  - `Proofs` lists accepted timestamps in order, with one-based `Token`, `Renewal`, `Time`, `Authority` and
+    the same `AnchorSha256` (lowercase DER fingerprint), `TrustSource` and `TrustVersion` as `TimestampProof`.
+    The `PublicRoots` selector reports `built-in` with `PublicTsaRootsVersion`; explicit PEM or certificates
+    report `user-supplied` and null.
   - `RenewBefore` is the earliest certificate `notAfter` in the latest passing token's path. It is advisory.
   - `Warnings` lists ignored tokens, for example a renewal earlier than the token it covers.
 
@@ -399,7 +409,7 @@ Opt-in tests, skipped by default:
 ```powershell
 # Python interop (API.md conformance item 7): both directions, both algorithms, all 16 formats and sidecars,
 # key files (including OpenSSL reading the encrypted export) and timestamps from the Python test TSA.
-# Needs a Python 3.11+ with the dependencies of python/pyproject.toml; runs once python/sdpp is version 0.2.2.
+# Needs a Python 3.11+ with the dependencies of python/pyproject.toml; runs once python/sdpp is version 0.3.0.
 $env:SDPP_PYTHON = "C:\path\to\python.exe"; dotnet test --filter "FullyQualifiedName~InteropTests"
 
 # Live checks (API.md conformance item 8): https://sdpp.net/examples/dispatch.txt verifies as
@@ -436,6 +446,6 @@ Build the package with `dotnet pack src/Sdpp -c Release`.
   DNS name, and every address it resolves to must be public. Each address is tried in turn when a connection fails,
   with at most 3 seconds per attempt until the response headers. An overall deadline bounds the whole fetch, including
   the one redirect and the body: 8 seconds for a key file and 60 seconds for a history.
-- **Names and addresses.** IDNA conversion uses `System.Globalization.IdnMapping`. The public-address check for the
+- **Names and addresses.** Wire names use the pinned IDNA tables, not `IdnMapping`. The public-address check for the
   HTTPS key fetch follows Python's `ipaddress.is_global` tables.
 - **Error messages** can differ from the other libraries. Status strings and outcomes do not.

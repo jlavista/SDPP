@@ -351,6 +351,10 @@ var dohClient = &http.Client{
 }
 
 func dohLookup(name, resolver string) (Answer, error) {
+	return lookupMode(name, resolver, false)
+}
+
+func lookupMode(name, resolver string, local bool) (Answer, error) {
 	endpoint, ok := Resolvers[resolver]
 	if !ok {
 		return Answer{}, fmt.Errorf("Unknown resolver '%s'; expected one of cloudflare, google, quad9", resolver)
@@ -370,6 +374,7 @@ func dohLookup(name, resolver string) (Answer, error) {
 		q.RecursionDesired = true
 		q.AuthenticatedData = true
 		q.SetEdns0(1232, true)
+		q.IsEdns0().Option = []dns.EDNS0{&dns.EDNS0_SUBNET{Code: dns.EDNS0SUBNET, Family: 1, Address: net.IPv4zero}}
 		wire, err := q.Pack()
 		if err != nil {
 			return nil, fmt.Errorf("DoH lookup failed: %v", err)
@@ -404,6 +409,9 @@ func dohLookup(name, resolver string) (Answer, error) {
 	res, err := query(qname, dns.TypeTXT)
 	if err != nil {
 		return Answer{}, err
+	}
+	if local {
+		return validateLive(qname, res, query, rootDS, time.Now())
 	}
 	answer, err := readTXT(qname, res)
 	if err != nil {

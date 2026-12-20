@@ -1,5 +1,7 @@
 """DNS-over-HTTPS answers and the publisher HTTPS channel, with packets and HTTP responses built in memory."""
 
+import base64
+import json
 from unittest.mock import patch
 
 import dns.edns
@@ -12,13 +14,48 @@ import pytest
 
 import sdpp
 from sdpp import doh
-from support import TXT
+from support import FIXTURES, TXT
 from wire_fixture import opt_out_packets
 
 OWNER = "key1._sdpp.example.org."
 LINE = TXT["key1._sdpp.example.org"]
 BODY = (LINE + "\n").encode()
 CLIENT = httpx.Client  # the real class: the tests patch httpx.Client
+
+
+def test_local_dnssec_chain_and_denials(monkeypatch):
+    f = json.loads((FIXTURES / "sdpp-live-dnssec-00.json").read_text())
+    now = f["now"]
+    replies = f["replies"]
+
+    def handle(request):
+        encoded = request.url.params["dns"]
+        wire = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
+        assert wire.endswith(bytes.fromhex("0008 0004 0001 00 00"))
+        question = dns.message.from_wire(wire).question[0]
+        data = replies[f"{question.name} {dns.rdatatype.to_text(question.rdtype)}"]
+        return httpx.Response(200, headers={"Content-Type": "application/dns-message"},
+                              stream=httpx.ByteStream(base64.b64decode(data)))
+
+    monkeypatch.setattr(doh.httpx, "Client", lambda **kw: CLIENT(transport=httpx.MockTransport(handle)))
+    monkeypatch.setattr("sdpp.live_dnssec.ROOT_DS", {f["root_digest"]})
+
+    def check(offset=0):
+        with patch("sdpp.live_dnssec.time.time", return_value=now + offset):
+            return doh.lookup(OWNER, local_dnssec=True)
+
+    assert check() == sdpp.Answer(("verified locally",), "secure")
+    for offset in (-61, 61):
+        with pytest.raises(sdpp.DiscoveryError):
+            check(offset)
+    replies[f"{OWNER} TXT"] = f["unsigned_txt"]
+    for proof in f["denials"].values():
+        replies["example.org. DS"] = proof
+        assert check() == sdpp.Answer(("verified locally",), "insecure")
+    for proof in f["invalid_denials"].values():
+        replies["example.org. DS"] = proof
+        with pytest.raises(sdpp.DiscoveryError):
+            check()
 
 
 def test_wire_reply_errors_alias_and_chunked_txt():

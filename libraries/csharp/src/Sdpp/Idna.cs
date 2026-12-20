@@ -59,7 +59,7 @@ internal static partial class Idna
         return p.Bits == 0 ? throw Invalid() : p;
     }
 
-    internal static void Validate(ReadOnlySpan<char> encoded)
+    internal static (bool Rtl, bool ValidBidiLabel) Validate(ReadOnlySpan<char> encoded)
     {
         var s = Decode(encoded);
         var p = s.ConvertAll(Lookup);
@@ -94,6 +94,7 @@ internal static partial class Idna
             };
             if (!valid) throw Invalid();
         }
+        return (rtl, rtl || (p[0].Bidi == 1 && p.FindLast(x => x.Bidi != 5).Bidi is 1 or 3));
     }
 
     private static bool JoiningContext(List<Props> p, int i)

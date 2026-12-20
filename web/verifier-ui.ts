@@ -10,6 +10,7 @@ import {
   type Signal,
 } from './history-ui';
 import { publisherLine } from './network';
+import { displayDomain, humanState, inputDomain, resembles, summarize } from './results';
 import type { Registration } from './rdap';
 import type { LogCheck } from './sigsum';
 
@@ -125,6 +126,12 @@ function formatAccuracy(ms: number | null | undefined): string {
   return `±${ms} ms`;
 }
 
+function trustNote(proof: TimeEvidence['proofs'][number]) {
+  const source = proof.trustVersion ? `built-in public TSA roots ${proof.trustVersion}` : 'user-supplied TSA roots';
+  return sub(`Token ${proof.token}${proof.renewal ? ' (renewal)' : ''}: ${formatUtc(proof.time).iso} by ${proof.authority}. ` +
+    `Checked locally against ${source}. Anchor SHA-256: ${proof.anchorSha256}.`);
+}
+
 function timestampFact(row: Result, time: TimeEvidence, tsaSource?: TsaSource): HTMLDivElement {
   if (time.status === 'trusted' && time.trustedTime !== null) {
     const ts = formatUtc(time.trustedTime);
@@ -145,9 +152,7 @@ function timestampFact(row: Result, time: TimeEvidence, tsaSource?: TsaSource): 
     if (time.renewBefore !== null) {
       nodes.push(sub(`Renew before ${formatUtc(time.renewBefore).iso} (earliest certificate expiry in the latest timestamp's chain).`));
     }
-    const trustNote = tsaSource === 'public' ? 'Checked locally against built-in public TSA roots.'
-      : tsaSource === 'custom' ? 'Checked locally against your selected TSA root file.' : '';
-    if (trustNote) nodes.push(sub(trustNote));
+    nodes.push(...time.proofs.map(trustNote));
     return factRow('Timestamp', ...nodes);
   }
   if (time.status === 'absent') {
@@ -175,6 +180,7 @@ function archiveFact(row: Result, archive: ArchiveEvidence): HTMLDivElement {
         'ts-archive',
       ),
       sub(`Joint timestamp authority: ${archive.authority} · Root anchor: ${archive.rootAnchorId ?? 'pinned'} · Chain depth: ${archive.chainDepth ?? 0} zone cut(s)${archive.cnameHops ? `, ${archive.cnameHops} CNAME hop(s)` : ''}.`),
+      ...archive.proofs.map(trustNote),
     ];
     if (archive.renewedTime !== null) {
       nodes.push(sub(`Archival proof renewed on ${formatUtc(archive.renewedTime).iso} by ${archive.renewedAuthority}.`));
@@ -259,13 +265,43 @@ export function show(
   scope?: string,
   tsaSource?: TsaSource,
   signals?: readonly (readonly Signal[])[],
+  context?: { expected?: string; local: boolean; resolver: Provider; saved?: string[]; confirm: (domain: string) => void },
 ) {
   target.replaceChildren();
+  if (context) {
+    const summary = summarize(report, context.expected);
+    if (context.expected) {
+      const message = !summary.expectedDomainPresent ? 'No record from the expected domain'
+        : !summary.expectedDomainVerified ? 'No verified signature from the expected domain'
+        : summary.allRecordsVerified && summary.domains.length === 1 ? 'All signatures verified for the expected domain'
+          : 'Expected signature verified, but other results require review';
+      target.append(element('p', `${message}: ${displayDomain(context.expected)}.`));
+    }
+    if (report.records.length > 1) {
+      const text = summary.domains.map(({ domain, records }) =>
+        `${domain ? displayDomain(domain) : 'Unidentified'}: ${records.map(i => report.records[i].status).join(', ')}`).join('; ');
+      target.append(element('p', `${summary.mixedResults ? 'Mixed results' : 'Signatures'} - ${text}`));
+    }
+    for (const { domain, records } of summary.domains) {
+      if (!domain) continue;
+      if (records.some(i => report.records[i].publisherConsentRequired)) {
+        target.append(element('p', `Contacting ${domain} reveals your IP address, the time and the key selector.`));
+        const button = element('button', `Confirm with ${domain} - shares your IP address`);
+        button.type = 'button';
+        button.addEventListener('click', () => context.confirm(domain), { once: true });
+        target.append(button);
+      }
+      if (!records.some(i => summary.states[i] === 'Verified')) continue;
+      const similar = [context.expected, ...context.saved ?? []].find(other => other && resembles(domain, other));
+      if (similar) target.append(element('p', `Check spelling: ${domain} resembles ${similar}. These are different domains.`));
+      else if (context.saved && !context.saved.includes(domain)) target.append(element('p', `${domain} is not in your saved domains.`));
+    }
+  }
   const lookupNote = fixture
     ? 'Offline fixture, no real domain authorization.'
     : report.keyLookups === 0 && report.httpsLookups === 0
       ? 'No network lookup performed.'
-      : `Resolver: ${endpoints[provider()]}.`;
+      : `Resolver: ${endpoints[context?.resolver ?? provider()]}. DNSSEC validation: ${context?.local ? 'on this device' : 'by the trusted resolver'}.`;
   for (const [index, row] of report.records.entries()) {
     const success = row.status.startsWith('Verified');
     const kind: 'verified' | 'fixture' | 'invalid' | 'other' =
@@ -279,6 +315,7 @@ export function show(
     head.className = 'verdict-head';
     const title = element('strong', fixture && success ? 'Signature matches the test key' : row.status);
     title.dataset.kind = kind;
+    if (!fixture && !success) head.append(element('span', `${humanState(row.status)} - `));
     head.append(statusIcon(kind), title);
 
     const body = document.createElement('div');
@@ -288,15 +325,15 @@ export function show(
       const headline = document.createElement('p');
       headline.className = 'verdict-headline';
       if (success && !fixture) {
-        const domain = element('span', `${row.domain}.`);
+        const domain = element('span', `${displayDomain(row.domain)}.`);
         domain.className = 'verdict-domain';
         headline.append('Signed by ', domain);
       } else if (fixture && success) {
         headline.textContent = `Test fixture domain: ${row.domain} (simulated, not live).`;
       } else if (row.status === 'Revoked') {
-        headline.textContent = `Revoked key for ${row.domain}.`;
+        headline.textContent = `Revoked key for ${displayDomain(row.domain)}.`;
       } else {
-        headline.textContent = `Claimed domain: ${row.domain} (not verified).`;
+        headline.textContent = `Claimed domain: ${displayDomain(row.domain)} (not verified).`;
       }
       const reason = element('p', success && !fixture
         ? `Exact file match; no bytes changed since signing. ${row.reason}.`
@@ -367,8 +404,7 @@ let cachedPublicValidator: Promise<TimestampValidator> | undefined;
 
 export function publicTsaValidator(): TimestampValidator {
   return async (token, target, options) => {
-    cachedPublicValidator ??= Promise.all([import('./timestamps'), import('./public-tsa-roots')])
-      .then(([ts, roots]) => ts.timestampValidator(roots.PUBLIC_TSA_ROOTS_PEM));
+    cachedPublicValidator ??= import('./timestamps').then(ts => ts.publicTimestampValidator());
     return (await cachedPublicValidator)(token, target, options);
   };
 }
@@ -387,8 +423,36 @@ export function wireFileVerifier(onChange?: () => void) {
   const tsaMode = document.getElementById('tsa-mode') as HTMLSelectElement | null;
   const verifyMode = document.getElementById('verify-mode') as HTMLSelectElement | null;
   const tsaLabel = document.getElementById('tsa-label');
+  const builtInTsaLabel = tsaLabel?.textContent ?? 'Built-in TSA roots';
   const modeLabel = document.getElementById('mode-label');
   const historyInput = document.getElementById('history-opt-in') as HTMLInputElement | null;
+  const publisher = el<HTMLInputElement>('publisher-opt-in');
+  const expected = el<HTMLInputElement>('expected-domain');
+  const remember = el<HTMLInputElement>('remember-domains');
+  const savedPanel = el('saved-domains');
+  const list = el('domain-list');
+  const storageKey = 'sdpp-saved-domains';
+  function savedDomains(add?: string) {
+    if (!remember.checked) return undefined;
+    try {
+      const now = Date.now();
+      const parsed: unknown = JSON.parse(localStorage.getItem(storageKey) ?? '[]');
+      if (!Array.isArray(parsed)) throw new Error('Invalid saved data');
+      const kept = new Map<string, number>();
+      for (const item of parsed) {
+        if (!Array.isArray(item) || typeof item[0] !== 'string' || typeof item[1] !== 'number') continue;
+        if (item[1] <= now && now - item[1] < 90 * 86400000 && inputDomain(item[0]) === item[0]) kept.set(item[0], item[1]);
+      }
+      if (add) kept.set(inputDomain(add), now);
+      const entries = [...kept].slice(-100);
+      localStorage.setItem(storageKey, JSON.stringify(entries));
+      list.textContent = entries.map(([name, date]) => `${name} (${new Date(date).toISOString().slice(0, 10)})`).join(', ') || 'No saved domains.';
+      return entries.map(([name]) => name);
+    } catch (error) {
+      list.textContent = `Cannot access saved domains: ${error instanceof Error ? error.message : String(error)}`;
+      return undefined;
+    }
+  }
   const historyLabel = document.getElementById('history-label');
   const registrationInput = document.getElementById('registration-opt-in') as HTMLInputElement | null;
   const registrationLabel = document.getElementById('registration-label');
@@ -413,16 +477,18 @@ export function wireFileVerifier(onChange?: () => void) {
   }
 
   function syncLabels() {
+    publisher.disabled = isOfflineArchiveOnly();
     if (tsaClear) tsaClear.hidden = !tsaInput.files?.[0];
     if (sidecarClear) sidecarClear.hidden = !sigInput.files?.[0];
     if (tsaLabel) {
       const src = currentTsaSource();
       tsaLabel.textContent = src === 'custom'
         ? (tsaInput.files?.[0]?.name ? `Custom roots (${tsaInput.files[0].name})` : 'Custom TSA roots (none loaded)')
-        : src === 'off' ? 'Timestamps off' : 'Built-in TSA roots';
+        : src === 'off' ? 'Timestamps off' : builtInTsaLabel;
     }
     if (modeLabel) {
-      modeLabel.textContent = isOfflineArchiveOnly() ? ' · Offline archive-only' : '';
+      modeLabel.textContent = isOfflineArchiveOnly() ? ' · Offline archive-only'
+        : `${verifyMode?.value === 'local' ? ' · Local DNSSEC' : ''}${publisher.checked ? ' · Publisher HTTPS' : ''}`;
     }
     if (historyLabel) historyLabel.textContent = historyInput?.checked ? ' · Key history' : '';
     if (registrationLabel) registrationLabel.textContent = registrationInput?.checked ? ' · Domain age' : '';
@@ -489,8 +555,28 @@ export function wireFileVerifier(onChange?: () => void) {
     onChange?.();
   }
 
-  contentInput.addEventListener('change', clearResult);
-  sigInput.addEventListener('change', clearResult);
+  contentInput.addEventListener('change', () => { publisher.checked = false; clearResult(); });
+  publisher.addEventListener('change', clearResult);
+  expected.addEventListener('input', clearResult);
+  remember.addEventListener('change', () => {
+    savedPanel.hidden = !remember.checked;
+    list.textContent = '';
+    savedDomains();
+    clearResult();
+  });
+  el('save-domain').addEventListener('click', () => {
+    if (!expected.value.trim()) { list.textContent = 'Enter an expected domain first.'; return; }
+    savedDomains(expected.value);
+    clearResult();
+  });
+  el('clear-domains').addEventListener('click', () => {
+    try {
+      localStorage.removeItem(storageKey);
+      list.textContent = 'Saved domains cleared.';
+    } catch { list.textContent = 'Browser storage is unavailable. No domains were cleared.'; }
+    clearResult();
+  });
+  sigInput.addEventListener('change', () => { publisher.checked = false; clearResult(); });
   el('provider').addEventListener('change', clearResult);
   verifyMode?.addEventListener('change', clearResult);
   historyInput?.addEventListener('change', clearResult);
@@ -510,11 +596,13 @@ export function wireFileVerifier(onChange?: () => void) {
 
   contentClear?.addEventListener('click', () => {
     contentInput.value = '';
+    publisher.checked = false;
     clearResult();
   });
 
   sidecarClear?.addEventListener('click', () => {
     sigInput.value = '';
+    publisher.checked = false;
     clearResult();
   });
 
@@ -542,6 +630,7 @@ export function wireFileVerifier(onChange?: () => void) {
       if (!dropped.length) return;
       const sdppFile = dropped.find(f => f.name.toLowerCase().endsWith('.sdpp'));
       const mainFile = dropped.find(f => f !== sdppFile);
+      publisher.checked = false;
       if (mainFile) setInputFile(contentInput, mainFile);
       if (sdppFile) setInputFile(sigInput, sdppFile);
       clearResult();
@@ -582,12 +671,18 @@ export function wireFileVerifier(onChange?: () => void) {
     return records.map(record => signalRows(record, histories, logs, registrations, now));
   }
 
-  const runVerify = () => action(fileResult, async () => {
+  const runVerify = (confirmDomain?: string) => action(fileResult, async () => {
+    const context = {
+      expected: expected.value.trim() ? inputDomain(expected.value) : undefined,
+      local: verifyMode?.value === 'local', resolver: provider(), saved: savedDomains(),
+      confirm: (domain: string) => { void runVerify(domain); },
+    };
     const file = contentInput.files?.[0], sig = sigInput.files?.[0];
     if (!file) throw new Error('Choose a content file first');
     if (file.size > 32 * 1024 * 1024) throw new Error('Browser limit is 32 MiB; use the sdpp command-line tool for larger files');
     if (sig && sig.size > MAX_SDPP) {
-      show(fileResult, fileReport('detached', 'Invalid', `Invalid detached framing: sidecar exceeds ${MAX_SDPP} octets`), false);
+      show(fileResult, fileReport('detached', 'Invalid', `Invalid detached framing: sidecar exceeds ${MAX_SDPP} octets`),
+        false, undefined, undefined, undefined, context);
       return;
     }
     const bytes = new Uint8Array(await file.arrayBuffer());
@@ -607,7 +702,8 @@ export function wireFileVerifier(onChange?: () => void) {
     const offlineArchiveOnly = isOfflineArchiveOnly();
     const options = offlineArchiveOnly
       ? { offlineArchiveOnly: true, validateTimestamp: tsa }
-      : { resolve: liveResolver(provider()), confirm: publisherLine, validateTimestamp: tsa };
+      : { resolve: liveResolver(context.resolver, context.local), confirmDomain,
+        confirm: publisher.checked || confirmDomain ? publisherLine : undefined, validateTimestamp: tsa };
     let found, embedError: FormatError | undefined;
     try { found = await extract(bytes, file.name); } catch (error) {
       if (!(error instanceof FormatError)) throw error;
@@ -620,19 +716,20 @@ export function wireFileVerifier(onChange?: () => void) {
       }
       const sigBytes = new Uint8Array(await sig.arrayBuffer());
       const report = await verify(bytes, sigBytes, options);
-      show(fileResult, report, false, scope, effectiveSource, await signalsFor(report, sigBytes));
+      show(fileResult, report, false, scope, effectiveSource, await signalsFor(report, sigBytes), context);
       return;
     }
     if (embedError) {
       const binding = detect(bytes, file.name)?.name ?? 'detached';
       const status = embedError instanceof UnsupportedProfile ? 'Unable to verify' : 'Invalid';
-      show(fileResult, fileReport(binding, status, embedError.message), false, scopeText(binding), effectiveSource);
+      show(fileResult, fileReport(binding, status, embedError.message), false, scopeText(binding), effectiveSource, undefined, context);
       return;
     }
     if (found?.payload) {
       const report = await verify(found.content, found.payload, { ...options, binding: found.binding });
-      show(fileResult, report, false, scopeText(found.binding), effectiveSource, await signalsFor(report, found.payload));
-      if (found.binding === 'pdf' && report.records.length > 0 && report.records.every(row => row.status.startsWith('Verified'))) {
+      show(fileResult, report, false, scopeText(found.binding), effectiveSource, await signalsFor(report, found.payload), context);
+      if (found.binding === 'pdf' && report.records.length > 0 && report.records.every(row =>
+        row.status.startsWith('Verified') && (!context.expected || row.domain === context.expected))) {
         const link = element('a', 'Save authenticated original PDF');
         link.id = 'save-original';
         fileResult.append(link, element('p', 'This is the exact PDF covered by the signatures, without the SDPP block. Verification does not make a PDF safe to open.'));
@@ -642,13 +739,14 @@ export function wireFileVerifier(onChange?: () => void) {
     }
     const reason = found ? `No .sdpp file selected and no signature embedded in this ${bindingLabel(found.binding)} file`
       : `No .sdpp file selected (embedded signatures are supported in ${SUPPORTED_FORMATS} files)`;
-    show(fileResult, fileReport(found?.binding ?? 'detached', 'Unsigned', reason), false);
+    show(fileResult, fileReport(found?.binding ?? 'detached', 'Unsigned', reason), false, undefined, undefined, undefined, context);
   });
 
   el('file-verify').addEventListener('click', () => void runVerify());
 
   return {
     async loadAndVerify(file: File, sidecar?: File) {
+      publisher.checked = false;
       setInputFile(contentInput, file);
       if (sidecar) setInputFile(sigInput, sidecar);
       else sigInput.value = '';

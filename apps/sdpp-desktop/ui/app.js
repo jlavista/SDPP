@@ -301,7 +301,6 @@ const isSidecarName = name => /\.sdpp$/i.test(name);
 
 // ---------- verify ----------
 
-const STATUS_TITLES = { Unsigned: 'Not signed' };
 
 function wireVerify() {
   const form = $('verify-form');
@@ -347,7 +346,7 @@ function wireVerify() {
       else parts.push(' · ', h('span', { text: 'no signature inside; add its .sdpp file if you have one' }));
       return parts;
     },
-    onSet: () => { result.replaceChildren(); showSidecar(); },
+    onSet: () => { $('verify-publisher').checked = false; result.replaceChildren(); showSidecar(); },
     onClear: () => { result.replaceChildren(); showSidecar(); },
     onDrop: files => {
       const sc = files.find(f => isSidecarName(f.name));
@@ -358,6 +357,9 @@ function wireVerify() {
   });
 
   const expected = $('verify-expected');
+  for (const id of ['verify-local-dnssec', 'verify-publisher', 'verify-resolver', 'verify-history', 'verify-registration', 'verify-tsa']) {
+    $(id).addEventListener('change', () => result.replaceChildren());
+  }
   expected.addEventListener('input', () => result.replaceChildren());
   $('verify-sidecar-btn').addEventListener('click', async () => {
     if (INFO.native) {
@@ -395,6 +397,8 @@ function wireVerify() {
     try {
       const r = await api('/api/verify', {
         expectedDomain: expected.value.trim(),
+        localDnssec: $('verify-local-dnssec').checked,
+        confirmPublisher: $('verify-publisher').checked,
         file: picker.state.info.id,
         sidecar: sidecar?.id || '',
         resolver: $('verify-resolver').value,
@@ -435,12 +439,20 @@ function authorityName(dn) {
   return org && !cn.includes(org) ? `${cn} (${org})` : cn;
 }
 
+function timestampTrust(t) {
+  const source = t.trust_version ? `${t.trust_source} ${t.trust_version}` : t.trust_source;
+  return `${source}, anchor SHA-256 ${t.anchor_sha256}`;
+}
+
 function timestampFact(rec) {
   switch (rec.timeStatus) {
     case 'trusted':
       return fact('Timestamp', h('span', { class: 'badge good', text: 'Trusted' }), rec.trustedTime,
         h('small', { text: `by ${authorityName(rec.authority)}`, title: rec.authority }),
         h('small', { text: `accuracy: ${rec.accuracyMs == null ? 'unknown' : rec.accuracyMs + ' ms'}` }),
+        ...(rec.proofs || []).map(p => h('small', {
+          text: `${p.renewal ? 'Renewal' : 'Token'} ${p.token}: ${new Date(p.time * 1000).toISOString()} by ${p.authority}; ${timestampTrust(p)}`,
+        })),
         ...(rec.timeWarnings || []).map(text => h('small', { text })),
         rec.renewedTime ? h('small', { text: `latest renewal ${rec.renewedTime} by ${authorityName(rec.renewedAuthority)}`, title: rec.renewedAuthority }) : null,
         rec.renewBefore ? h('small', { text: `renew before ${rec.renewBefore}` }) : null);
@@ -459,8 +471,8 @@ function timestampFact(rec) {
 function renderVerify(r) {
   const many = r.records.length > 1;
   const cards = r.records.map((rec, i) => {
-    const title = (STATUS_TITLES[rec.status] || rec.status) + (many ? ` · signature ${i + 1} of ${r.records.length}` : '');
-    const domain = rec.domain ? h('span', { class: 'verdict-domain', text: rec.domain }) : null;
+    const title = `${r.summary.states[i]} - ${rec.status}` + (many ? ` · signature ${i + 1} of ${r.records.length}` : '');
+    const domain = rec.domain ? h('span', { class: 'verdict-domain', text: rec.displayDomain }) : null;
     let headline, reason, extra = null;
     switch (rec.status) {
       case 'Verified (DNSSEC)':
@@ -491,7 +503,7 @@ function renderVerify(r) {
         if (rec.offlineValid) {
           extra = h('p', { class: 'note' }, 'The signature itself is intact and matches the key inside it, but ',
             rec.domain || 'the domain', ' did not confirm that key, so who signed it is not proven yet. ',
-            'Check your connection or try another resolver under Options.');
+            rec.reason.includes('Publisher HTTPS is off') ? 'Use Options to allow publisher HTTPS only if you accept this disclosure.' : 'Check the reported reason before retrying.');
         }
     }
     const rows = rec.status === 'Unsigned' ? [fact('File', r.name)] : [
@@ -504,6 +516,7 @@ function renderVerify(r) {
     const more = [
       rec.record ? { label: 'Offline check', value: rec.offlineValid ? 'The signature matches the public key it carries' : (rec.offlineReason || 'Failed') } : null,
       { label: 'Resolver', value: r.resolver },
+      r.summary.dnssec_validation ? { label: 'DNSSEC validation', value: r.summary.dnssec_validation } : null,
       { label: 'Lookups', value: `${r.keyLookups} DNS, ${r.httpsLookups} HTTPS` },
     ].filter(Boolean);
     const details = h('details', { class: 'details' }, h('summary', { text: 'Details' }),
@@ -512,8 +525,12 @@ function renderVerify(r) {
     return card(rec.kind, title, h('p', { class: 'verdict-headline' }, headline),
       h('p', { class: 'verdict-reason', text: reason }), extra, facts(...rows), historyFacts(rec.history), details);
   });
+  if (many) cards.unshift(h('p', { class: 'note', text: (r.summary.mixed_results ? 'Mixed results: ' : '') + r.summary.domains.map(group =>
+    `${group.domain || 'Unidentified'}: ${group.records.map(i => r.records[i].status).join(', ')}`).join('; ') }));
   if (r.domainMismatch) cards.unshift(card('invalid', 'Signing domain mismatch',
-    h('p', { class: 'verdict-headline', text: `Not all signatures are from ${r.expectedDomain}. Do not accept this file as a match.` })));
+    h('p', { class: 'verdict-headline', text: r.summary.expected_domain_present
+      ? `Not all signatures are from ${r.expectedDomain}. Do not accept this file as a match.`
+      : `No record from the expected domain: ${r.expectedDomain}.` })));
   if (r.historyNote) cards.push(h('p', { class: 'note', text: r.historyNote }));
   return cards;
 }
@@ -532,7 +549,12 @@ function wireSign() {
   let autoSelector = '';
   const clear = () => result.replaceChildren();
 
+  let described;
   const describeFile = info => {
+    if (info !== described) {
+      described = info;
+      if (['js', 'css', 'json'].includes(info.format)) embed.checked = false;
+    }
     const parts = [`${formatBytes(info.size)} · `];
     if (info.format && embed.checked) {
       parts.push(h('span', { class: 'ok', text: `${info.formatLabel}: signature goes inside the file` }));
@@ -675,7 +697,7 @@ function domainCaveat(r) {
 
 function stampFact(t) {
   return fact('Timestamp', h('span', { class: 'badge good', text: 'Trusted' }), t.text,
-    h('small', { text: `by ${authorityName(t.authority)}`, title: `${t.authority} (${t.url})` }));
+    h('small', { text: `by ${t.authority}; ${timestampTrust(t)}`, title: t.url }));
 }
 
 function renderSigned(r, info) {
@@ -683,7 +705,7 @@ function renderSigned(r, info) {
   const title = embedded ? 'Signed. Your file is ready (1 file).' : 'Signed. Keep these 2 files together.';
   const sidecar = r.files.find(f => f.role === 'sidecar');
   const reason = embedded
-    ? `The signature is inside this ${r.formatLabel}. Share it as it is: it opens normally, and anyone can check it with SDPP.`
+    ? `The signature is inside this ${r.formatLabel}. Check it in the intended application before sharing. Anyone can verify it with SDPP.`
     : `${info && !info.format ? 'This file type cannot carry a signature inside it, so ' : 'Your file is unchanged; '}the signature is in ${sidecar?.name}. Publish both files side by side.`;
   const where = r.nextToOriginal ? `Saved next to the original, in ${r.folder}:` : `Saved in ${r.folder}:`;
   const notes = [];
@@ -714,7 +736,7 @@ function renderFolder(r) {
   const n = r.written.length;
   const rel = p => p.startsWith(r.folder) ? p.slice(r.folder.length).replace(/^[\\/]/, '') : p;
   const rows = r.files.map(f => h('li', {}, rel(f.path),
-    f.timestamp ? h('span', { class: 'muted', text: ` · timestamp ${f.timestamp.text}` }) : null));
+    f.timestamp ? h('span', { class: 'muted', text: ` · timestamp ${f.timestamp.text} by ${f.timestamp.authority}; ${timestampTrust(f.timestamp)}` }) : null));
   const body = [];
   if (r.error) body.push(h('p', { class: 'note warn', text: `Stopped early: ${r.error}` }));
   for (const w of r.warnings) body.push(h('p', { class: 'note warn', text: w }));

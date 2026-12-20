@@ -1,5 +1,5 @@
 /**
- * SDPP .well-known/sdpp/ Cloudflare Worker (v0.2.2, BSD-3-Clause)
+ * SDPP .well-known/sdpp/ Cloudflare Worker (v0.3.0, BSD-3-Clause)
  *
  * Serves /.well-known/sdpp/<selector>.txt and /.well-known/sdpp/<selector>.pub
  * at the Cloudflare edge with exact SDPP headers (text/plain + CORS), while

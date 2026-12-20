@@ -14,13 +14,14 @@ import (
 // checks that the library wrote exactly the same bytes. The negative cases are built by hand.
 
 type embeddedFile struct {
-	Protocol    string `json:"protocol"`
-	Description string `json:"description"`
-	Caveat      string `json:"caveat"`
-	Vector      string `json:"vector"`
-	DNSOwner    string `json:"dns_owner"`
-	DNSTXT      string `json:"dns_txt"`
-	Cases       []any  `json:"cases"`
+	Protocol    string            `json:"protocol"`
+	Description string            `json:"description"`
+	Caveat      string            `json:"caveat"`
+	Vector      string            `json:"vector"`
+	DNSOwner    string            `json:"dns_owner"`
+	DNSTXT      string            `json:"dns_txt"`
+	Cases       []any             `json:"cases"`
+	Profiles    []embeddedProfile `json:"profiles"`
 }
 
 type embeddedCase struct {
@@ -203,11 +204,12 @@ func buildEmbeddedVectors(g *gen) any {
 			"extractEmbedded(signed).content == unsigned; each record verifies offline and, with dns_txt as a " +
 			"DNSSEC-secure answer for dns_owner, as Verified (DNSSEC). jpeg-multisegment carries seven records " +
 			"(times 1795284000 to 1795284006) in two APP15 segments. Cases with an expect field instead have " +
-			"malformed JPEG segmentation, malformed HTML framing or a truncated embedded record.",
+			"malformed framing or damaged structure. Profiles give detection and default signing results for unsigned inputs.",
 		Caveat:   caveat,
 		Vector:   "mldsa87-detached",
 		DNSOwner: "key1._sdpp.example.org",
 		DNSTXT:   k.dnsLine(),
+		Profiles: embeddedProfiles(g),
 	}
 	addCase := func(id, binding, filename string, unsigned, signed []byte, records []string) {
 		f.Cases = append(f.Cases, embeddedCase{ID: id, Binding: binding, Filename: filename,
@@ -245,11 +247,38 @@ func buildEmbeddedVectors(g *gen) any {
 			bad("padding", bytes.Replace(signed, []byte("-->"), []byte("=-->"), 1))
 			bad("whitespace", bytes.Replace(signed, []byte("-->"), []byte(" -->"), 1))
 			bad("non-base64", bytes.Replace(signed, []byte("-->"), []byte("<p>-->"), 1))
+			bad("newline", bytes.Replace(signed, []byte("-->"), []byte("\r\n-->"), 1))
+			bad("missing-colon", bytes.Replace(signed, []byte(":0:"), []byte(":0"), 1))
+			bad("wrong-terminator", bytes.Replace(signed, []byte("-->"), []byte("--!>"), 1))
+			bad("before-bom", concat([]byte(" "), signed))
+			bad("before-doctype", concat(header, []byte("added"), unsigned))
+			bad("after-document", concat(signed, []byte("added")))
+			bad("invalid-utf8", concat(header, []byte("<html>\xff</html>")))
+			bad("second-header", concat(header, []byte("<html><!--SDPP-HTML1:0:QQ==--></html>")))
 		} else if in.binding != "jpeg" {
 			at := bytes.Index(signed, []byte("; a=mldsa87;"))
 			check(at >= 0, "%s: expected record prefix", in.binding)
 			f.Cases = append(f.Cases, embeddedNegative{ID: in.binding + "-truncated", Binding: in.binding,
 				Filename: in.filename, SignedBase64: b64(signed[:at+20]), Expect: statusInvalid})
+		}
+		switch in.binding {
+		case "docx", "xlsx", "pptx":
+			end := bytes.LastIndex(signed, []byte("PK\x05\x06")) + 20
+			comment := signed[end+2:]
+			for _, extra := range []struct {
+				id     string
+				suffix []byte
+			}{
+				{"duplicate", comment}, {"misplaced", []byte("extra")},
+			} {
+				n := len(comment) + len(extra.suffix)
+				data := concat(signed[:end], []byte{byte(n), byte(n >> 8)}, comment, extra.suffix)
+				f.Cases = append(f.Cases, embeddedNegative{ID: in.binding + "-" + extra.id, Binding: in.binding,
+					Filename: in.filename, SignedBase64: b64(data), Expect: statusInvalid})
+			}
+		case "mp3":
+			f.Cases = append(f.Cases, embeddedNegative{ID: "mp3-truncated-audio", Binding: in.binding,
+				Filename: in.filename, SignedBase64: b64(signed[:len(signed)-len(unsigned)+80]), Expect: statusInvalid})
 		}
 	}
 

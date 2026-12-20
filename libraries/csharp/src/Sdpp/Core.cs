@@ -83,8 +83,22 @@ internal static class Core
         if (labels.Length < 2 || !Label.IsMatch(selector) || !labels.All(Label.IsMatch) || name.Length > 253)
             throw new SdppFormatException("Invalid domain or selector");
         if (NumericTld.IsMatch(labels[^1])) throw new SdppFormatException("Signing domain cannot be a numeric host");
+        bool bidiDomain = false, validBidiLabels = true;
         foreach (var label in labels)
-            if (label.StartsWith("xn--", StringComparison.Ordinal)) Idna.Validate(label.AsSpan(4));
+        {
+            if (label.StartsWith("xn--", StringComparison.Ordinal))
+            {
+                var (rtl, valid) = Idna.Validate(label.AsSpan(4));
+                bidiDomain |= rtl;
+                validBidiLabels &= valid;
+            }
+            else
+            {
+                if (label.Length >= 4 && label[2] == '-' && label[3] == '-') throw new SdppFormatException("Reserved domain label");
+                validBidiLabels &= !char.IsAsciiDigit(label[0]);
+            }
+        }
+        if (bidiDomain && !validBidiLabels) throw new SdppFormatException("Invalid IDNA domain");
         return name;
     }
 
@@ -380,6 +394,7 @@ internal static class Core
         var warnings = new List<string>();
         var raws = new byte[]?[n];
         var proofs = new TimestampProof?[n];
+        var accepted = new List<TimestampEvidence>();
         var chains = new List<string>();
         TimestampProof? original = null, renewed = null, latest = null;
         for (var i = 0; i < n; i++)
@@ -416,6 +431,8 @@ internal static class Core
                 continue;
             }
             proofs[i] = proof;
+            accepted.Add(new TimestampEvidence(i + 1, renewal, proof.Time, proof.Authority, proof.AnchorSha256,
+                proof.TrustSource, proof.TrustVersion));
             if (renewal) chains[^1] += $" -> {i + 1}";
             else chains.Add((i + 1).ToString(CultureInfo.InvariantCulture));
             if (renewal)
@@ -428,7 +445,8 @@ internal static class Core
         if (chains.Count > 1)
             warnings.Add("Independent timestamp chains (token numbers): " + string.Join("; ", chains));
         return new TimeEvidence(original is null ? "untrusted" : "trusted", n, original?.Time, original?.Authority,
-            renewed?.Time, renewed?.Authority, latest?.NotAfter, warnings) { AccuracyMs = original?.AccuracyMs };
+            renewed?.Time, renewed?.Authority, latest?.NotAfter, warnings)
+            { AccuracyMs = original?.AccuracyMs, Proofs = accepted.AsReadOnly() };
     }
 
     /// <summary>The cached DNS answer and publisher HTTPS body of one owner name.</summary>
@@ -445,7 +463,7 @@ internal static class Core
     internal sealed class Verifier
     {
         public required Func<string, Answer> Resolve { get; init; }
-        public required Func<string, string, byte[]> Confirm { get; init; }
+        public required Func<string, string, byte[]>? Confirm { get; init; }
         public Func<byte[], byte[], TimestampProof>? Validate { get; init; }
 
         /// <summary>
@@ -551,7 +569,7 @@ internal static class Core
                 {
                     lookup.Fetched = true;
                     _httpsLookups++;
-                    try { lookup.Body = Confirm(record.Domain, record.Selector) ?? throw new SdppDiscoveryException("no body"); }
+                    try { lookup.Body = Confirm!(record.Domain, record.Selector) ?? throw new SdppDiscoveryException("no body"); }
                     catch (Exception ex) when (HookFailure(ex)) { lookup.FetchError = ex.Message; }
                 }
                 return lookup.Body;
@@ -559,6 +577,7 @@ internal static class Core
             if (key.Ph is null)
             {
                 if (secure) return (Revoked, "DNSSEC-authenticated key record revokes this selector (empty ph=)");
+                if (Confirm is null) return (UnableToVerify, "Revocation not confirmed. Publisher HTTPS is off.");
                 if (HttpsLineMatches(Fetch(), key.Line))
                     return (Revoked, "DNS key record and publisher HTTPS revoke this selector (empty ph=)");
                 return (UnableToVerify, "DNS key record revokes this selector, but publisher HTTPS does not confirm it (revocation not confirmed)");
@@ -574,6 +593,7 @@ internal static class Core
                 if (retired is not null) return (UnableToVerify, retired);
                 return (VerifiedDnssec, "Enclosed key matches the DNSSEC-authenticated key record");
             }
+            if (Confirm is null) return (UnableToVerify, "Signature valid; domain not confirmed. Publisher HTTPS is off.");
             var body = Fetch();
             if (body is null) return (UnableToVerify, "Publisher HTTPS key file unavailable: " + lookup.FetchError);
             if (!HttpsLineMatches(body, key.Line)) return (UnableToVerify, "Publisher HTTPS line differs from the DNS key record");

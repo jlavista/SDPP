@@ -14,7 +14,7 @@ import (
 )
 
 // Version is the SDPP library API version (libraries/API.md).
-const Version = "0.2.2"
+const Version = "0.3.0"
 
 // PublicRoots selects PublicTSARootsPEM when passed as VerifyOptions.TSARoots.
 const PublicRoots = "public"
@@ -53,8 +53,16 @@ type OfflineResult struct {
 	Reason string
 }
 
+// TimestampTrust identifies the accepted path's trust anchor by SHA-256 of its DER certificate.
+type TimestampTrust struct {
+	AnchorSHA256 string  `json:"anchor_sha256"`
+	TrustSource  string  `json:"trust_source"`
+	TrustVersion *string `json:"trust_version"`
+}
+
 // TimestampProof is the outcome of VerifyTimestamp.
 type TimestampProof struct {
+	TimestampTrust
 	// Time is the token's genTime in Unix seconds (fraction discarded).
 	Time int64
 	// Authority names the TSA signer certificate subject.
@@ -88,6 +96,8 @@ type SignOptions struct {
 	ExistingSidecar []byte
 	// Detached (SignFile only) disables embedding, which is the default.
 	Detached bool
+	// EmbedText opts SignFile into embedding JS, CSS and JSON instead of using sidecars.
+	EmbedText bool
 	// HistoryPointer, when not "", is appended to the new record as the unsigned evidence field
 	// "; kh=<value>" (see HistoryPointer); it must be canonical padded Base64 of 64 octets.
 	HistoryPointer string
@@ -97,6 +107,8 @@ type SignOptions struct {
 type SignFolderOptions struct {
 	// Detached writes <file>.sdpp sidecars for every file instead of embedding.
 	Detached bool
+	// EmbedText opts into embedding JS, CSS and JSON instead of using sidecars.
+	EmbedText bool
 	// Time is the signing time in Unix seconds; nil means now.
 	Time *int64
 	// Deterministic selects FIPS 204 deterministic signing; the default is hedged.
@@ -110,6 +122,8 @@ type SignFolderOptions struct {
 
 // VerifyOptions are the optional arguments of Verify.
 type VerifyOptions struct {
+	// LocalDNSSEC checks DNSSEC proofs locally instead of relying on the resolver's AD bit.
+	LocalDNSSEC bool
 	// Sidecar is a detached signature; nil uses the embedded signature.
 	Sidecar []byte
 	// Filename routes text formats.
@@ -123,7 +137,7 @@ type VerifyOptions struct {
 	Algorithms []string
 	// LookupTXT replaces the DNS-over-HTTPS lookup (for tests). name has no trailing dot.
 	LookupTXT func(name string) (Answer, error)
-	// FetchHTTPSKey replaces the publisher HTTPS key fetch (for tests); it returns the body.
+	// Publisher HTTPS is off by default. Pass sdpp.FetchHTTPSKey or an explicit confirmation callback to opt in.
 	FetchHTTPSKey func(domain, selector string) ([]byte, error)
 }
 
@@ -193,7 +207,7 @@ func SignFile(data []byte, domain, selector string, key *PrivateKey, opts *SignO
 	}
 	t := when(o.Time)
 	o.Time = &t
-	if !o.Detached {
+	if !o.Detached && (o.EmbedText || !preferSidecar(DetectFormat(data, o.Filename))) {
 		signed, err := SignEmbedded(data, domain, selector, key, &o)
 		if err == nil {
 			return &SignResult{Mode: "embedded", Format: DetectFormat(data, o.Filename), File: signed}, nil
@@ -361,15 +375,12 @@ func Verify(data []byte, opts *VerifyOptions) (*Report, error) {
 		if err != nil {
 			return nil, err
 		}
-		v.validate = func(token, target []byte) (*TimestampProof, error) {
-			return validateTimestamp(roots, token, target)
-		}
+		v.validate = validatorForRoots(roots, string(opts.TSARoots) == PublicRoots)
 	}
 	if v.resolve == nil {
-		v.resolve = func(name string) (Answer, error) { return dohLookup(name, resolver) }
-	}
-	if v.confirm == nil {
-		v.confirm = fetchHTTPSKey
+		v.resolve = func(name string) (Answer, error) { return lookupMode(name, resolver, opts.LocalDNSSEC) }
+	} else if opts.LocalDNSSEC {
+		return nil, fmt.Errorf("LocalDNSSEC cannot be combined with a classified LookupTXT hook")
 	}
 	binding, content, payload, err := signedTarget(data, opts.Sidecar, opts.Filename)
 	if err != nil {
@@ -383,7 +394,18 @@ func Verify(data []byte, opts *VerifyOptions) (*Report, error) {
 		return &Report{Binding: binding, Records: []Result{{Status: status, Reason: err.Error()}}}, nil
 	}
 	digest := sha512.Sum512(content)
-	return verifyCore(digest[:], payload, binding, v), nil
+	report := verifyCore(digest[:], payload, binding, v)
+	if report.KeyLookups > 0 {
+		report.Resolver = resolver
+		report.DNSSECValidation = "resolver"
+		if opts.LocalDNSSEC {
+			report.DNSSECValidation = "local"
+		}
+		if opts.LookupTXT != nil {
+			report.Resolver, report.DNSSECValidation = "", "caller"
+		}
+	}
+	return report, nil
 }
 
 // LookupKey performs the DNS-over-HTTPS TXT lookup at DNSName(domain, selector) with DNSSEC state.
@@ -595,6 +617,26 @@ func TimestampAttach(target, request, response []byte, roots []*x509.Certificate
 		return nil, errors.New("Timestamped embedded signature did not round-trip")
 	}
 	return data, nil
+}
+
+func validatorForRoots(roots []*x509.Certificate, public bool) timestampValidator {
+	return func(token, target []byte) (*TimestampProof, error) {
+		proof, err := validateTimestamp(roots, token, target)
+		if err == nil && public {
+			version := PublicTSARootsVersion
+			proof.TrustSource, proof.TrustVersion = "built-in", &version
+		}
+		return proof, err
+	}
+}
+
+// VerifyPublicTimestamp checks a single token against the built-in reference list.
+func VerifyPublicTimestamp(token, target []byte) (*TimestampProof, error) {
+	roots, err := LoadTSARoots([]byte(PublicTSARootsPEM))
+	if err != nil {
+		return nil, err
+	}
+	return validatorForRoots(roots, true)(token, target)
 }
 
 // VerifyTimestamp validates one RFC 3161 token whose imprint must be SHA-512 of target (the decoded

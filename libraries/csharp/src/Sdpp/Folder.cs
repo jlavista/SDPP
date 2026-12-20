@@ -139,7 +139,7 @@ internal static class Folder
     // pathlib compares Windows paths case-insensitively.
     private static string Norm(string s) => OperatingSystem.IsWindows() ? s.ToLowerInvariant() : s;
 
-    public static IReadOnlyList<string> Sign(string folder, PrivateKey key, string domain, string selector, bool embedFiles,
+    public static IReadOnlyList<string> Sign(string folder, PrivateKey key, string domain, string selector, bool? embed,
         long now, bool deterministic, Action<string>? warn, string? historyPointer = null)
     {
         ArgumentNullException.ThrowIfNull(folder);
@@ -179,6 +179,7 @@ internal static class Folder
                 continue;
             }
             if (HasMine(embedded, domain, selector, pub)) continue;
+            var embedFiles = embed ?? found?.Binding is not ("js" or "css" or "json");
             if (embedFiles && found is not null && detached.Any(x => !IsMine(x.Record, domain, selector, pub)))
             {
                 found = null;

@@ -1,6 +1,6 @@
 # SDPP for Java
 
-Java implementation of the Simple Domain Provenance Protocol (SDPP), library version 0.2.2
+Java implementation of the Simple Domain Provenance Protocol (SDPP), library version 0.3.0
 ([`draft-lavista-sdpp-00`](../../public/drafts/draft-lavista-sdpp-00.md)). A domain signs files with a post-quantum
 ML-DSA key (FIPS 204: `mldsa87`, the default, or `mldsa65`) and authorizes the key with a DNS TXT record. Verifiers
 check that record over DNSSEC-validated DNS-over-HTTPS or, for zones without DNSSEC, DNS plus the identical line served
@@ -11,7 +11,7 @@ The library implements the cross-language contract in [`../API.md`](../API.md). 
 records are byte-identical to the Go reference library, which generates the shared conformance fixtures in
 [`fixtures/`](../../fixtures).
 
-- Coordinates: `net.sdpp:sdpp:0.2.2`
+- Coordinates: `net.sdpp:sdpp:0.3.0`
 - License: BSD-3-Clause
 - Runtime: Java 25 or newer. ML-DSA comes from the JDK itself (JEP 497, provider `SUN`). The library always uses the
   JDK's implementation, even when another ML-DSA provider such as Bouncy Castle is registered ahead of it.
@@ -26,7 +26,7 @@ records are byte-identical to the Go reference library, which generates the shar
 <dependency>
   <groupId>net.sdpp</groupId>
   <artifactId>sdpp</artifactId>
-  <version>0.2.2</version>
+  <version>0.3.0</version>
 </dependency>
 ```
 
@@ -34,10 +34,10 @@ To build and install it into your local repository from this directory, run `mvn
 
 ### Downloaded jar
 
-Put `sdpp-0.2.2.jar` on the classpath together with its runtime dependencies:
+Put `sdpp-0.3.0.jar` on the classpath together with its runtime dependencies:
 
 ```
-sdpp-0.2.2.jar
+sdpp-0.3.0.jar
 bcprov-jdk18on-1.79.jar
 bcpkix-jdk18on-1.79.jar
 bcutil-jdk18on-1.79.jar
@@ -113,7 +113,7 @@ arguments are overloads or an options builder (`SignOptions`, `VerifyOptions`, `
 
 | Name | Value |
 |---|---|
-| `String VERSION` | `"0.2.2"` |
+| `String VERSION` | `"0.3.0"` |
 | `List<String> ALGORITHMS` | `mldsa87`, `mldsa65` (default first) |
 | `String DEFAULT_ALGORITHM` | `mldsa87` |
 | `List<String> SUPPORTED_FORMATS` | The 16 embedded bindings: png, jpeg, webp, gif, pdf, mov, mp4, webm, mp3, docx, xlsx, pptx, html, js, css, json |
@@ -159,8 +159,11 @@ seed)`, `algorithm()`, `seed()` and `publicKey()`, and `toString()` never shows 
 |---|---|
 | `byte[] signDetached(byte[] content, String domain, String selector, SigningKey key[, SignOptions o])` | Returns a sidecar: one record + LF over SHA-512 of `content`, binding `detached`. With `existingSidecar`, keeps its lines and appends the new record (co-signature). |
 | `byte[] signEmbedded(byte[] data, String domain, String selector, SigningKey key[, SignOptions o])` | Returns the file with the record embedded, appended to any existing payload. JPEG payloads span consecutive APP15 segments. Throws if the format is unsupported, outside its profile, or the payload does not fit (for example, an Office ZIP comment holds at most 65,535 octets). The input is never modified. |
-| `SignResult signFile(byte[] data, String domain, String selector, SigningKey key[, SignOptions o])` | Embeds when possible (`embed`, default true), otherwise signs detached. Returns `SignResult(mode, format, file, sidecar)`. |
-| `List<Path> signFolder(Path folder, String domain, String selector, SigningKey key[, boolean embed \| SignOptions o])` | Recursively signs every file that lacks a current record for this domain and selector, like `sdpp sign-folder`, in path order (case-insensitive on Windows). Skips names starting with `.` and `.sdpp` files. Keep each sidecar and embedded record that independently verifies against the current content and binding. With `embed` (default true), a supported file with a well-formed block is signed in place and its sidecar deleted, unless the sidecar holds another signer's current record (embedding would invalidate it). Otherwise the record is appended to `<file>.sdpp`, unless the sidecar or the embedded block already holds one from this signer. With `embed`, each sidecar written for a supported file comes with a warning that says why, so a second run is silent. Returns the files it wrote. |
+| `SignResult signFile(byte[] data, String domain, String selector, SigningKey key[, SignOptions o])` | Embeds when enabled for the format and possible, otherwise signs detached. Returns `SignResult(mode, format, file, sidecar)`. |
+| `List<Path> signFolder(Path folder, String domain, String selector, SigningKey key[, boolean embed \| SignOptions o])` | Recursively signs every file that lacks a current record for this domain and selector, like `sdpp sign-folder`, in path order (case-insensitive on Windows). Skips names starting with `.` and `.sdpp` files. Keep each sidecar and embedded record that independently verifies against the current content and binding. When embedding is enabled for the format, a supported file with a well-formed block is signed in place and its sidecar deleted, unless the sidecar holds another signer's current record (embedding would invalidate it). Otherwise the record is appended to `<file>.sdpp`, unless the sidecar or the embedded block already holds one from this signer. When embedding was requested, each sidecar written for a supported file comes with a warning that says why, so a second run is silent. Returns the files it wrote. |
+
+By default `signFile` and `signFolder` try to embed except for JavaScript, CSS and JSON. Use `.embed(true)`
+to include those formats, or `.embed(false)` to request sidecars for all formats.
 
 `SignOptions.builder()` has `.source(String)` (an absolute HTTP(S) URI of at most 2,048 octets, stored as `u=`),
 `.time(long)`, `.deterministic(boolean)` (FIPS 204 deterministic signing, for test vectors), `.filename(String)` (routes
@@ -198,7 +201,9 @@ signed and never changes a verification result. A value that is not canonical pa
 `.tsaRoots(byte[] pem | String pemOrPublic | List<X509Certificate>)` (null skips timestamps; `"public"` uses
 `PUBLIC_TSA_ROOTS_PEM`), `.algorithms(Collection<String>)` (local policy; a refused record is `Unable to verify` with
 a reason containing `policy`), `.lookupTxt(Function<String,Answer>)`, `.fetchHttpsKey(BiFunction<String,String,byte[]>)`
-and `.build()`. The last two replace the network, for tests or custom transports.
+and `.build()`. The lookup uses a trusted validating resolver unless the caller supplies `lookupTxt`.
+Publisher contact is off by default. Use `.fetchHttpsKey(Sdpp::fetchHttpsKey)` only with permission to share the
+reader's IP address, selector and time. Without a callback, unsigned DNS cannot establish authorization or revocation.
 
 A key record with a retirement cutoff `na` authorizes a record only when a direct RFC 3161 token over its signature
 passes with the configured `tsaRoots` and the token's upper bound (genTime plus accuracy) is at or before `na`. This
@@ -279,10 +284,13 @@ System.out.println(Sdpp.historyKeySummary(history, "key2", Sdpp.publicKey(key2))
   signature found") or has a file-level failure.
 - `Result(status, reason, domain, selector, algorithm, time, timeEvidence)`: a file-level failure is one result with
   null fields: `Invalid` for a malformed sidecar or block, `Unable to verify` for a signed file outside its profile.
-- `TimeEvidence(status, tokens, trustedTime, authority, renewedTime, renewedAuthority, renewBefore, warnings)`:
+- `TimeEvidence(status, tokens, trustedTime, authority, renewedTime, renewedAuthority, renewBefore, warnings, accuracyMs, proofs)`:
   `status` is `absent`, `not checked`, `untrusted` or `trusted`, and it is `trusted` when at least one direct token
   passes. `trustedTime` is the earliest passing direct token. `renewedTime` is the latest passing renewal.
   `renewBefore` is the earliest certificate `notAfter` in the latest passing token's path.
+  `proofs` lists each accepted token in order: `token` (one-based), `renewal`, `time`, `authority`, `anchorSha256`
+  (lowercase DER fingerprint), `trustSource` and `trustVersion`. Only `"public"` reports `built-in` and
+  `PUBLIC_TSA_ROOTS_VERSION`; supplied roots report `user-supplied` and null.
 - `OfflineResult(domain, selector, time, algorithm, valid, reason)`
 - `Record(algorithm, domain, selector, publicKey, time, digest, signature, source, timestampTokens, unsigned,
   evidence)`: `evidence` lists every unsigned evidence field after `b=` as name/value pairs in wire order, including
@@ -290,7 +298,7 @@ System.out.println(Sdpp.historyKeySummary(history, "key2", Sdpp.publicKey(key2))
 - `Extracted(format, content, payload)`
 - `SignResult(mode, format, file, sidecar)`
 - `Answer(txt, state)`
-- `TimestampProof(time, authority, notAfter)`
+- `TimestampProof(time, authority, notAfter, anchorSha256, trustSource, trustVersion)`
 - `HistoryEntry(line, unsigned, event, domain, selector, algorithm, keyFingerprint, time, notAfter, root, prev, endorser,
   publicKey, endorsement, digest)`
 - `HistoryKey(selector, algorithm, keyFingerprint, publicKey, root, added, endorsedBy, anchor, notAfter, revoked)`
@@ -318,14 +326,14 @@ selector, and unknown option values. I/O failures throw `UncheckedIOException`.
 
 ```
 mvn test                                                      # conformance, edge cases, timestamp attach
-mvn test -Dtest=PythonInteropTest -Dsdpp.python=<python.exe>  # + interop with the Python 0.2.2 library
+mvn test -Dtest=PythonInteropTest -Dsdpp.python=<python.exe>  # + interop with the Python 0.3.0 library
 mvn test -Dtest=LiveTest -Dsdpp.live=true                     # + live DNS/HTTPS check against sdpp.net
 mvn test -Dsdpp.fixtures=<path to fixtures>                   # if fixtures/ isn't found by walking up
 ```
 
 The default run uses no network. `LiveTest` and `PythonInteropTest` are reported as skipped unless enabled:
 
-- `PythonInteropTest` also needs `python/sdpp/__init__.py` at version 0.2.2 and an interpreter with that library's
+- `PythonInteropTest` also needs `python/sdpp/__init__.py` at version 0.3.0 and an interpreter with that library's
   dependencies.
 - `LiveTest` verifies `https://sdpp.net/examples/dispatch.txt` (selector `pq1`) and needs the published sdpp.net
   records.
@@ -371,8 +379,7 @@ a fake transport, and the example history `examples/key-history/entries.txt` as 
 - The whole expanded key of a `both` key is compared with the seed's. JDK 25.0.4 and later compare it in their RFC 9881
   parser. On earlier JDK 25 updates, the library compares it with the JDK's own expanded encoding of the key.
 - `verifyOffline` throws `SdppFormatException` for malformed framing.
-- IDNA uses the JDK's Unicode data, which approximates the tables of the Python `idna` package. CONTEXTJ code points
-  are always rejected.
+- IDNA uses the shared Unicode 15.0 repertoire with contextual joiner and domain-wide bidi checks.
 - The HTTPS key fetch refuses non-global addresses using a table modelled on Python's `ipaddress.is_global`. It uses
   the JDK default trust store.
 - dnsjava prints a harmless SLF4J "StaticLoggerBinder" warning unless an SLF4J binding is on the classpath.

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -166,21 +167,82 @@ func decode64(value string, size int) ([]byte, error) {
 
 var idnaProfile = idna.New(idna.ValidateForRegistration())
 
-// idna2008 reports whether r may appear in an IDNA2008 U-label (PVALID, CONTEXTJ or CONTEXTO under the
-// RFC 5892 derivation). x/net/idna checks only the UTS #46 tables, which also accept the symbols and
-// punctuation UTS #46 marks NV8 (emoji, for example); the draft requires IDNA2008 A-labels.
-func idna2008(r rune) bool {
-	switch {
-	case r == 0x00DF || r == 0x03C2 || r == 0x06FD || r == 0x06FE || r == 0x0F0B || r == 0x3007,
-		r == 0x00B7 || r == 0x0375 || r == 0x05F3 || r == 0x05F4 || r == 0x30FB, r == 0x200C || r == 0x200D,
-		r == '-', r >= 0x0660 && r <= 0x0669, r >= 0x06F0 && r <= 0x06F9:
-		return true
-	case r == 0x0640 || r == 0x07FA || r == 0x302E || r == 0x302F || r == 0x303B, r >= 0x3031 && r <= 0x3035,
-		r >= 0x20D0 && r <= 0x20FF, r >= 0x1D100 && r <= 0x1D24F, // ignorable blocks
-		r >= 0x1100 && r <= 0x11FF, r >= 0xA960 && r <= 0xA97F, r >= 0xD7B0 && r <= 0xD7FF: // old Hangul jamo
-		return false
+// InputDomain maps user input, never received records, to the canonical ASCII name.
+func InputDomain(input string) (string, error) {
+	d, err := idna.Lookup.ToASCII(strings.TrimSpace(input))
+	if err != nil {
+		return "", formatErr("Invalid IDNA domain")
 	}
-	return unicode.In(r, unicode.Ll, unicode.Lu, unicode.Lo, unicode.Lm, unicode.Mn, unicode.Mc, unicode.Nd)
+	d = strings.TrimSuffix(d, ".")
+	if _, err := owner(d, "a"); err != nil {
+		return "", err
+	}
+	return d, nil
+}
+
+// DisplayDomain keeps the wire spelling first and bidi-isolates the Unicode display form.
+// It must never be used for a lookup or identity comparison.
+func DisplayDomain(domain string) string {
+	if !strings.Contains(domain, "xn--") {
+		return domain
+	}
+	if _, err := owner(domain, "a"); err != nil {
+		return domain
+	}
+	decoded, err := idnaProfile.ToUnicode(domain)
+	if err != nil || decoded == domain {
+		return domain
+	}
+	display := domain + " (\u2068" + decoded + "\u2069)"
+	for label := range strings.SplitSeq(decoded, ".") {
+		var script *unicode.RangeTable
+		for _, c := range label {
+			for _, candidate := range []*unicode.RangeTable{unicode.Latin, unicode.Cyrillic, unicode.Greek, unicode.Arabic, unicode.Hebrew} {
+				if unicode.Is(candidate, c) {
+					if script != nil && script != candidate {
+						return display + " - mixed scripts; check the ASCII spelling"
+					}
+					script = candidate
+					break
+				}
+			}
+		}
+	}
+	return display
+}
+
+// x/net/idna enforces joiners and bidi; also enforce the pinned repertoire and RFC 5892 CONTEXTO.
+func validULabel(label string) bool {
+	chars := []rune(label)
+	var arabic, extended bool
+	for i, r := range chars {
+		if n, _ := slices.BinarySearch(idnaBoundaries, r+1); n%2 == 0 {
+			return false
+		}
+		switch r {
+		case 0xb7:
+			if i == 0 || i+1 == len(chars) || chars[i-1] != 'l' || chars[i+1] != 'l' {
+				return false
+			}
+		case 0x375:
+			if i+1 == len(chars) || !unicode.Is(unicode.Greek, chars[i+1]) {
+				return false
+			}
+		case 0x5f3, 0x5f4:
+			if i == 0 || !unicode.Is(unicode.Hebrew, chars[i-1]) {
+				return false
+			}
+		case 0x30fb:
+			if !slices.ContainsFunc(chars, func(c rune) bool {
+				return unicode.In(c, unicode.Han, unicode.Katakana, unicode.Hiragana)
+			}) {
+				return false
+			}
+		}
+		arabic = arabic || r >= 0x660 && r <= 0x669
+		extended = extended || r >= 0x6f0 && r <= 0x6f9
+	}
+	return !arabic || !extended
 }
 
 func owner(domain, selector string) (string, error) {
@@ -197,10 +259,20 @@ func owner(domain, selector string) (string, error) {
 		return "", formatErr("Signing domain cannot be a numeric host")
 	}
 	for _, l := range labels {
+		if len(l) >= 4 && l[2:4] == "--" && !strings.HasPrefix(l, "xn--") {
+			return "", formatErr("Reserved domain label")
+		}
+	}
+	for _, l := range labels {
 		if strings.HasPrefix(l, "xn--") {
 			u, err := idnaProfile.ToUnicode(domain)
-			if err != nil || strings.IndexFunc(u, func(r rune) bool { return r != '.' && !idna2008(r) }) >= 0 {
+			if err != nil {
 				return "", formatErr("Invalid IDNA domain")
+			}
+			for label := range strings.SplitSeq(u, ".") {
+				if !validULabel(label) {
+					return "", formatErr("Invalid IDNA domain")
+				}
 			}
 			a, err := idnaProfile.ToASCII(u)
 			if err != nil {
@@ -699,8 +771,18 @@ type Answer struct {
 	State string `json:"state"`
 }
 
+// TimestampEvidence is one accepted timestamp, numbered from one in wire order.
+type TimestampEvidence struct {
+	Token     int    `json:"token"`
+	Renewal   bool   `json:"renewal"`
+	Time      int64  `json:"time"`
+	Authority string `json:"authority"`
+	TimestampTrust
+}
+
 // TimeEvidence summarizes the RFC 3161 timestamp tokens of one record.
 type TimeEvidence struct {
+	Proofs []TimestampEvidence `json:"proofs"`
 	// Status is "absent", "not checked", "untrusted" or "trusted" (at least one direct token passes).
 	Status string `json:"status"`
 	// Tokens is the number of tst fields.
@@ -740,6 +822,8 @@ type Result struct {
 
 // Report is the outcome of Verify.
 type Report struct {
+	DNSSECValidation string `json:"dnssec_validation,omitempty"`
+	Resolver         string `json:"resolver,omitempty"`
 	// Binding is "detached" when a sidecar is given or the file is not a supported format, and
 	// otherwise the file's format identifier, also when the file carries no signature or its block is
 	// malformed or outside the profile.
@@ -747,6 +831,82 @@ type Report struct {
 	Records      []Result `json:"records"`
 	KeyLookups   int      `json:"key_lookups"`
 	HTTPSLookups int      `json:"https_lookups"`
+}
+
+// DomainGroup identifies records by their zero-based position, preserving duplicates.
+type DomainGroup struct {
+	Domain  *string `json:"domain"`
+	Records []int   `json:"records"`
+}
+
+type VerificationSummary struct {
+	States                 []string      `json:"states"`
+	Domains                []DomainGroup `json:"domains"`
+	MixedResults           bool          `json:"mixed_results"`
+	ExpectedDomainPresent  *bool         `json:"expected_domain_present"`
+	AllRecordsVerified     bool          `json:"all_records_verified"`
+	ExpectedDomainVerified *bool         `json:"expected_domain_verified"`
+	DNSSECValidation       string        `json:"dnssec_validation,omitempty"`
+	Resolver               string        `json:"resolver,omitempty"`
+}
+
+// Summary distinguishes at least one verified record for a canonical expected domain
+// from every record verifying. Neither hides a failed or revoked selector.
+func (r *Report) Summary(expected string) VerificationSummary {
+	out := VerificationSummary{AllRecordsVerified: IsVerified(r), DNSSECValidation: r.DNSSECValidation, Resolver: r.Resolver}
+	if expected != "" {
+		out.ExpectedDomainVerified = new(bool)
+		out.ExpectedDomainPresent = new(bool)
+	}
+	groups := map[string]int{}
+	for i, row := range r.Records {
+		if row.Status != r.Records[0].Status {
+			out.MixedResults = true
+		}
+		if expected != "" && row.Domain == expected {
+			*out.ExpectedDomainPresent = true
+		}
+		state := "Could not check"
+		switch row.Status {
+		case StatusVerifiedDNSSEC, StatusVerifiedDNSHTTPS:
+			state = "Verified"
+			if expected != "" && row.Domain == expected {
+				*out.ExpectedDomainVerified = true
+			}
+		case StatusRevoked, StatusInvalid:
+			state = "Not verified"
+		case StatusUnsigned:
+			state = "No signature"
+		}
+		out.States = append(out.States, state)
+		j, found := groups[row.Domain]
+		if !found {
+			j = len(out.Domains)
+			groups[row.Domain] = j
+			group := DomainGroup{}
+			if row.Domain != "" {
+				group.Domain = &row.Domain
+			}
+			out.Domains = append(out.Domains, group)
+		}
+		out.Domains[j].Records = append(out.Domains[j].Records, i)
+	}
+	priority := func(group DomainGroup) int {
+		rank := 3
+		for _, i := range group.Records {
+			switch r.Records[i].Status {
+			case StatusVerifiedDNSSEC, StatusVerifiedDNSHTTPS:
+				return 0
+			case StatusRevoked:
+				rank = 1
+			case StatusInvalid:
+				rank = min(rank, 2)
+			}
+		}
+		return rank
+	}
+	slices.SortStableFunc(out.Domains, func(a, b DomainGroup) int { return priority(a) - priority(b) })
+	return out
 }
 
 type timestampValidator func(token, target []byte) (*TimestampProof, error)
@@ -781,7 +941,7 @@ func directTarget(r *Record, binding string, imprint []byte) []byte {
 // "Verification of timestamps").
 func checkTime(r *Record, validate timestampValidator, binding string) *TimeEvidence {
 	n := len(r.TimestampTokens)
-	ev := &TimeEvidence{Status: evidenceAbsent, Tokens: n, Warnings: []string{}}
+	ev := &TimeEvidence{Status: evidenceAbsent, Tokens: n, Warnings: []string{}, Proofs: []TimestampEvidence{}}
 	if n == 0 {
 		return ev
 	}
@@ -823,6 +983,7 @@ func checkTime(r *Record, validate timestampValidator, binding string) *TimeEvid
 			continue
 		}
 		proofs[i] = proof
+		ev.Proofs = append(ev.Proofs, TimestampEvidence{i + 1, renewal, proof.Time, proof.Authority, proof.TimestampTrust})
 		if !renewal {
 			chains = append(chains, strconv.Itoa(i+1))
 		} else {
@@ -982,6 +1143,9 @@ func (v *verifier) authorize(record *Record, lk *lookup, report *Report) (string
 		if secure {
 			return StatusRevoked, "DNSSEC-authenticated key record revokes this selector (empty ph=)", nil
 		}
+		if v.confirm == nil {
+			return StatusUnableToVerify, "Revocation not confirmed. Publisher HTTPS is off.", nil
+		}
 		if body, err := fetch(); err == nil && httpsLineMatches(body, key.line) {
 			return StatusRevoked, "DNS key record and publisher HTTPS revoke this selector (empty ph=)", nil
 		}
@@ -999,6 +1163,9 @@ func (v *verifier) authorize(record *Record, lk *lookup, report *Report) (string
 			return StatusUnableToVerify, problem, notAfter
 		}
 		return StatusVerifiedDNSSEC, "Enclosed key matches the DNSSEC-authenticated key record", notAfter
+	}
+	if v.confirm == nil {
+		return StatusUnableToVerify, "Signature valid; domain not confirmed. Publisher HTTPS is off.", notAfter
 	}
 	body, err := fetch()
 	if err != nil {

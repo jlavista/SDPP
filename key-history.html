@@ -25,10 +25,10 @@
           <a href="#check">Check a key history</a>
           <a href="./rotate.html#key-history">Record a key change</a>
           <a href="./cli.html#history-verify">sdpp history-verify</a>
-          <a href="./specifications.html#core-optional-key-history">Key history in the draft</a>
+          <a href="./specifications.html#key-history-optional-key-history">Key history in the draft</a>
         </div>
       </div>
-      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core-optional-key-history"><code>draft-lavista-sdpp-00</code></a></p>
+      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#key-history-optional-key-history"><code>draft-lavista-sdpp-key-history-00</code></a></p>
     </header>
     <noscript><p>The key history checker needs JavaScript. You can still read this guide, or check a key history with <a href="./cli.html#history-verify"><code>sdpp history-verify</code></a>.</p></noscript>
     <div class="primer">
@@ -79,7 +79,7 @@
             <li>All of the history's authority comes from ML-DSA signatures and the SHA-512 chain, which are designed to stay secure against quantum computers.</li>
             <li>Sigsum signs its own checkpoints with classical Ed25519 signatures, which protect only the log. If Ed25519 were ever broken, an attacker could fake log proofs, but not entries, endorsements or the chain, and the unchanged entries could be logged again in a post-quantum log.</li>
           </ul>
-          <p>The draft's <a href="./specifications.html#core-key-history-considerations">Key History Considerations</a> explain this in detail.</p>
+          <p>The draft's <a href="./specifications.html#key-history-key-history-considerations">Key History Considerations</a> explain this in detail.</p>
         </section>
         <section>
           <h2 id="publish" tabindex="-1">Publish a key history</h2>
@@ -94,7 +94,7 @@ sdpp history-add --history entries.txt --domain acme.example.org --selector pres
             <li><strong>Log each new entry.</strong> <code>sdpp history-log</code> writes the SHA-256 of each entry, without contacting the log, and prints the <code>sigsum-submit</code> command, from Sigsum's own tools, that logs them and saves each proof as <code>&lt;n&gt;.proof</code>.
               <pre><code>sdpp history-log entries.txt --out log-messages</code></pre></li>
             <li><strong>Publish the files</strong> at <code>https://acme.example.org/.well-known/sdpp/history/</code>: <code>entries.txt</code>, each <code>&lt;n&gt;.proof</code>, and <code>submitter.pub</code>, the public key of your Sigsum submitter key (never an SDPP key). Serve <code>entries.txt</code> unchanged, as <code>text/plain</code> with <code>Access-Control-Allow-Origin: *</code>, and keep its LF line endings: any changed byte breaks the chain.</li>
-            <li><strong>Keep the order of the draft's <a href="./specifications.html#core-publisher-procedure">publisher procedure</a>.</strong> Add a new key to the history, and log it, before you publish its key record. Give a retirement the same <code>na</code> as the key record. Revoke a key record first, then record the revocation. The <a href="./rotate.html#key-history">rotation guide</a> has the commands.</li>
+            <li><strong>Keep the order of the draft's <a href="./specifications.html#key-history-publisher-procedure">publisher procedure</a>.</strong> Add a new key to the history, and log it, before you publish its key record. Give a retirement the same <code>na</code> as the key record. Revoke a key record first, then record the revocation. The <a href="./rotate.html#key-history">rotation guide</a> has the commands.</li>
             <li><strong>Point signatures at the history (optional).</strong> <code>sdpp sign --history entries.txt</code>, or the key history option of the <a href="./sign-file.html">web signer</a>, checks the signing key against your copy and adds <code>kh=</code>, the SHA-512 of its newest entry, to the signature. It is an unsigned pointer, not a proof.</li>
           </ol>
         </section>
@@ -146,7 +146,7 @@ sdpp history-add --history entries.txt --domain acme.example.org --selector pres
         <section>
           <h2 id="links" tabindex="-1">Further reading</h2>
           <ul>
-            <li>The draft's <a href="./specifications.html#core-optional-key-history">Optional Key History</a> section: the entry format, the chain rules and what verifiers do with a history.</li>
+            <li>The draft's <a href="./specifications.html#key-history-optional-key-history">Optional Key History</a> section: the entry format, the chain rules and what verifiers do with a history.</li>
             <li><a href="./rotate.html">Key rotation and revocation</a>, with the key history step for each change.</li>
             <li>The <a href="./cli.html#history-add">key history commands</a> of the <code>sdpp</code> tool.</li>
             <li>The <a href="https://github.com/jlavista/SDPP/tree/main/examples/key-history">example key history</a> in the repository, entry by entry.</li>
