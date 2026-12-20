@@ -1,0 +1,76 @@
+SDPP reference timestamp trust policy
+Version: 2026-12-19
+List: public-tsa-roots-2026-12-19.pem
+Certificates: 16
+PEM SHA-256: dd0c10bcb370b7fe85bc15e03a622d5c24141846aa90a44c28108f6348174d2d
+
+Scope
+-----
+This is a recommendation maintained by the SDPP project, not a protocol
+requirement or an endorsement of every service using a listed CA. Version
+2026-12-19 identifies the existing 16 public roots sourced from Mozilla NSS
+via certifi. This initial snapshot changes no anchors. The PEM contains only
+public certificates; the hash above covers the exact LF-terminated file.
+
+Verifiers may replace, extend or disable the list. For each accepted direct
+or renewal token report the TSA signing certificate subject, SHA-256 of the
+DER trust anchor on the accepted path, and either "built-in" with this
+version or "user-supplied" without a list version. An uploaded copy of this
+list is user-supplied. The timestamp signature, imprint, path at genTime,
+signing usage and algorithm checks still apply. Never import trust from
+token certificates, the document, a URL in the evidence or the OS store.
+
+Review and removal
+------------------
+Propose a change at https://github.com/jlavista/SDPP/issues with the root
+subject, DER SHA-256, issuer documentation, audit and policy URLs, affected
+services, reason and an offline RFC 3161 example. The project maintainers
+review changes publicly. Admission requires a stable CA root independently
+obtained from an authoritative source, a current public independent audit
+covering the timestamp service, a public issuance and incident policy,
+and an interoperable RFC 3161 service accepting SHA-512 message imprints.
+An example must pass with that anchor and fail without it.
+
+Review before each release and on incident reports. Remove an anchor for
+compromise, applicable distrust, loss of audit or policy compliance,
+obsolete algorithms, expiry or discontinued service. For urgent incidents
+issue a new version promptly; operators may distrust sooner. State which
+roots changed, why, the effective date and implications for old timestamps.
+Keep old versions for reproducibility, not automatic fallback. Re-evaluate
+historical evidence under the operator's current distrust policy.
+
+Update and authentication
+-------------------------
+1. Require maintainer review independent of the proposer. Create a new
+   dated PEM and policy in trust/; never overwrite a published version.
+   Update embedded copies, versions, fixtures, downloads and this inventory.
+   Run node scripts/check-tsa-roots.mjs and the six conformance suites.
+2. The authorized release operator signs the exact versioned PEM and policy
+   as detached SDPP files for sdpp.net. Publish them together under
+   https://sdpp.net/downloads/ with .sdpp appended for each signature.
+   An unsigned development build is not an authenticated update.
+3. Before installation, use an independently obtained verifier and existing
+   trust configuration to verify BOTH files, requiring sdpp.net as the
+   signing domain. Check the matching version, PEM hash, certificate count,
+   individual fingerprints and change notice. Reject missing or invalid
+   signatures, unexpected changes and rollback. Do not bootstrap verification
+   with the candidate bundle. Install only by explicit operator action.
+
+DER SHA-256 inventory (certificate order, abbreviated names)
+------------------------------------------------------------
+e793c9b02fd8aa13e21c31228accb08119643b749c898964b1746d46c3d4cbd2  USERTrust RSA Certification Authority
+4ff460d54b9c86dabfbcfc5712e0400d2bed3fbc4d4fbdaa86e06adcd2a9ad7a  USERTrust ECC Certification Authority
+552f7bdcf1a7af9e6ce672017f4f12abf77240c78e761ac203d1d9d20ac89988  DigiCert Trusted Root G4
+cb3ccbb76031e5e0138f8dd39a23f9de47ffc35e43c1144cea27d46a5ab1cb5f  DigiCert Global Root G2
+31ad6648f8104138c738f39ea4320133393e3a18cc02296ef97c2ac9ef6731d0  DigiCert Global Root G3
+7d05ebb682339f8c9451ee094eebfefa7953a114edb2f44949452fab7d2fc185  DigiCert Assured ID Root G2
+7e37cb8b4c47090cab36551ba6f45db840680fba166a952db100717f43053fc2  DigiCert Assured ID Root G3
+cbb522d7b7f127ad6a0113865bdf1cd4102e7d0759af635a7cf4720dc963c53b  GlobalSign Root CA - R3
+2cabeafe37d06ca22aba7391c0033d25982952c453647349763a3ab5ad6ccf69  GlobalSign Root CA - R6
+4fa3126d8d3a11d1c4855a4f807cbad6cf919d3a5a88b03bea2c6372d93c40c9  GlobalSign Root R46
+cbb9c44d84b8043e1050ea31a69f514955d7bfd2e2c6b49301019ad61d9f5058  GlobalSign Root E46
+b676f2eddae8775cd36cb0f63cd1d4603961f49e6265ba013a2f0307b6d0b804  Certum Trusted Network CA 2
+fe7696573855773e37a95e7ad4d9cc96c30157c15d31765ba9b15704e1ae78fd  Certum Trusted Root CA
+85666a562ee0be5ce925c1d8890a6f76a87ec16d4d7d5f29ea7419cf20123b69  SSL.com Root Certification Authority RSA
+3417bb06cc6007da1b961c920b8ab4ce3fad820e4aa30b9acbc4a74ebdcebc65  SSL.com Root Certification Authority ECC
+8fe4fb0af93a4d0d67db0bebb23e37c71bf325dcbcdd240ea04daf58b47e1840  QuoVadis Root CA 2 G3

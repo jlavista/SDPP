@@ -458,6 +458,17 @@ export async function validateDnssecArchiveChain(
   tHighMs: number,
   options: ArchiveChainOptions = {},
 ): Promise<ArchiveChainResult> {
+  return validateChain(raw, targetOwner, tLowMs, tHighMs, options, false);
+}
+
+/** Authenticate the exact parent DNSKEY RRset before checking live denial-of-DS evidence. */
+export async function validateZoneKeys(raw: Uint8Array, zone: string, now: number, options: ArchiveChainOptions) {
+  return validateChain(raw, zone, now, now, options, true);
+}
+
+async function validateChain(
+  raw: Uint8Array, targetOwner: string, tLowMs: number, tHighMs: number, options: ArchiveChainOptions, keysOnly: boolean,
+): Promise<ArchiveChainResult> {
   const recordLimit = options.recordVerificationLimit ?? MAX_ARCHIVE_VERIFICATIONS_PER_RECORD;
   let recordUsed = 0;
   const fileBudget = options.fileBudget;
@@ -756,6 +767,16 @@ export async function validateDnssecArchiveChain(
       cutDepth: current.cutDepth,
     };
   };
+
+  if (keysOnly) {
+    const zone = await resolveEnclosingZone(targetOwner);
+    if (!zone.ok) return zone;
+    if (zone.zoneName !== targetOwner) {
+      return { ok: false, reason: 'Parent DNSKEY was not authenticated', verificationsUsed: recordUsed };
+    }
+    return { ok: true, txtRecords: [], finalOwner: targetOwner, chainDepth: zone.cutDepth, cnameHops: 0,
+      algorithmsUsed: [...algorithmsUsed], rootAnchorId: verifiedRootAnchorId, verificationsUsed: recordUsed };
+  }
 
   // Step 2: Follow targetOwner (and bounded CNAME chain up to 8 hops) to authenticated TXT RRset.
   let currentName = targetOwner.replace(/\.$/, '').toLowerCase();

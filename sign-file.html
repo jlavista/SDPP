@@ -10,15 +10,15 @@
   <link rel="icon" href="./favicon.ico" sizes="32x32">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <script type="module" crossorigin src="./assets/sign-file-BGLUnIy0.js"></script>
+  <script type="module" crossorigin src="./assets/sign-file-D7V0qB7H.js"></script>
   <link rel="modulepreload" crossorigin href="./assets/modulepreload-polyfill-P2Xu9kJm.js">
-  <link rel="modulepreload" crossorigin href="./assets/dom-CdAhc7bQ.js">
-  <link rel="modulepreload" crossorigin href="./assets/embed-oudhl1hQ.js">
-  <link rel="modulepreload" crossorigin href="./assets/keyfile-xARKBtd-.js">
-  <link rel="modulepreload" crossorigin href="./assets/sign-core-VgOryeZd.js">
-  <link rel="modulepreload" crossorigin href="./assets/rdap-BQ297CoJ.js">
-  <link rel="modulepreload" crossorigin href="./assets/history-ui-DbqiHpJQ.js">
-  <link rel="modulepreload" crossorigin href="./assets/sign-history-End6Y_ce.js">
+  <link rel="modulepreload" crossorigin href="./assets/dom-C3tI0EJl.js">
+  <link rel="modulepreload" crossorigin href="./assets/rdap-C8eEBdHj.js">
+  <link rel="modulepreload" crossorigin href="./assets/results-BTawzKnK.js">
+  <link rel="modulepreload" crossorigin href="./assets/embed-CKY6ZEA-.js">
+  <link rel="modulepreload" crossorigin href="./assets/keyfile-c533rcMj.js">
+  <link rel="modulepreload" crossorigin href="./assets/sign-core-p-LPDO-b.js">
+  <link rel="modulepreload" crossorigin href="./assets/sign-history-BRp2yGdk.js">
   <link rel="stylesheet" crossorigin href="./assets/style-CQ1AXfx5.css">
   <link rel="canonical" href="https://sdpp.net/sign-file.html">
   <meta property="og:type" content="website">
@@ -95,14 +95,16 @@
 
           <p class="sign-step">3. Who is signing</p>
           <div class="file-pair">
-            <div><label for="sign-domain">Domain</label><input id="sign-domain" type="text" placeholder="example.org" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+            <div><label for="sign-domain">Domain</label><input id="sign-domain" type="text" placeholder="example.org" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="domain-preview"></div>
             <div><label for="sign-selector">Key selector</label><input id="sign-selector" type="text" placeholder="press1" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
           </div>
+          <p class="hint" id="domain-preview" aria-live="polite" hidden></p>
           <p class="hint">The selector is the name of your key in DNS (<code>&lt;selector&gt;._sdpp.&lt;domain&gt;</code>). It is filled in from the key file name when possible.</p>
 
           <details class="tsa-details field-gap" id="sign-options">
             <summary>Options</summary>
             <label class="check-row"><input id="sign-embed" type="checkbox" checked><span>Put the signature inside the file when the format supports it (otherwise a <code>.sdpp</code> file is created).</span></label>
+            <p class="hint">Embedding is experimental. Use a sidecar for scripts, styles, schema-validated JSON, or HTML with uncertain encoding or scripts that read their own source. Embedding changes the distributed bytes and adds a property to JSON.</p>
             <label for="sign-source" class="field-gap">Source URL <span>(optional, where the file is published)</span></label>
             <input id="sign-source" type="text" placeholder="https://example.org/report.pdf" autocomplete="off" spellcheck="false">
             <label for="sign-history" class="field-gap">Key history (entries.txt) <span>(optional)</span></label>

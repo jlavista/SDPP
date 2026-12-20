@@ -10,13 +10,13 @@
   <link rel="icon" href="./favicon.ico" sizes="32x32">
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./apple-touch-icon.png">
-  <script type="module" crossorigin src="./assets/verify-file-DPgksHXj.js"></script>
+  <script type="module" crossorigin src="./assets/verify-file-isJ8DQiB.js"></script>
   <link rel="modulepreload" crossorigin href="./assets/modulepreload-polyfill-P2Xu9kJm.js">
-  <link rel="modulepreload" crossorigin href="./assets/dom-CdAhc7bQ.js">
-  <link rel="modulepreload" crossorigin href="./assets/rdap-BQ297CoJ.js">
-  <link rel="modulepreload" crossorigin href="./assets/embed-oudhl1hQ.js">
-  <link rel="modulepreload" crossorigin href="./assets/history-ui-DbqiHpJQ.js">
-  <link rel="modulepreload" crossorigin href="./assets/verifier-ui-Chkxsmwd.js">
+  <link rel="modulepreload" crossorigin href="./assets/dom-C3tI0EJl.js">
+  <link rel="modulepreload" crossorigin href="./assets/rdap-C8eEBdHj.js">
+  <link rel="modulepreload" crossorigin href="./assets/embed-CKY6ZEA-.js">
+  <link rel="modulepreload" crossorigin href="./assets/results-BTawzKnK.js">
+  <link rel="modulepreload" crossorigin href="./assets/verifier-ui-Dbsvg3js.js">
   <link rel="stylesheet" crossorigin href="./assets/style-CQ1AXfx5.css">
   <link rel="canonical" href="https://sdpp.net/verify-file.html">
   <meta property="og:type" content="website">
@@ -90,9 +90,9 @@
         </div>
 
         <div class="verify-meta-row">
-          <p class="hint" id="lookup-note">Checked locally (max 32 MiB). Only the signing domain's public key is looked up; your file, hash, and signature stay local.</p>
+          <p class="hint" id="lookup-note">Checked locally (max 32 MiB). The DNS resolver sees your IP address, signing domain and selector. Your file, hash and signature stay local. No publisher HTTPS request by default.</p>
           <details class="tsa-details" id="advanced-options">
-            <summary>Options: <span id="provider-label">Cloudflare</span> &middot; <span id="tsa-label">Built-in TSA roots</span><span id="mode-label"></span><span id="history-label"></span><span id="registration-label"></span></summary>
+            <summary>Options: <span id="provider-label">Cloudflare</span> &middot; <span id="tsa-label">Built-in TSA roots 2026-12-19</span><span id="mode-label"></span><span id="history-label"></span><span id="registration-label"></span></summary>
             <div class="options-grid">
               <div class="field-gap">
                 <label for="provider">Trusted DNS-over-HTTPS resolver</label>
@@ -110,10 +110,27 @@
             <div class="field-gap">
               <label for="verify-mode">Verification mode</label>
               <select id="verify-mode">
-                <option value="online" selected>Live DNS + archived evidence (default; checks current revocation)</option>
+                <option value="online" selected>Live DNS + archived evidence (trusted resolver checks DNSSEC)</option>
+                <option value="local">Live DNS + archived evidence (validate DNSSEC on this device)</option>
                 <option value="offline-archive">Offline archive-only (0 network lookups; live revocation NOT checked)</option>
               </select>
               <p class="hint">In live mode, archived DNSSEC evidence (<code>dns=</code>) is always reported separately and never overrides live <code>Revoked</code> or promotes a failed live lookup into <code>Verified</code>. Use offline archive-only mode only when you explicitly want zero network lookups and accept that current revocation cannot be checked.</p>
+            </div>
+            <div class="field-gap">
+              <label for="expected-domain">Expected signing domain (optional, exact match)</label>
+              <input id="expected-domain" type="text" maxlength="1024" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="example.org">
+              <p class="hint">Enter a domain you trust independently of this file. The verifier never takes this value from a link.</p>
+              <label class="check-row"><input id="remember-domains" type="checkbox" autocomplete="off"><span>Compare with domains I save on this device</span></label>
+              <p class="hint">Optional. Only names you choose and their dates are stored in this browser. Entries expire after 90 days and are removed on next use. Leave off on private or shared devices.</p>
+              <div id="saved-domains" hidden>
+                <button type="button" id="save-domain">Save expected domain</button>
+                <button type="button" id="clear-domains">Clear saved domains</button>
+                <p id="domain-list" class="hint" aria-live="polite"></p>
+              </div>
+            </div>
+            <div class="field-gap">
+              <label class="check-row"><input id="publisher-opt-in" type="checkbox" autocomplete="off" aria-describedby="publisher-hint"><span>Also confirm unsigned DNS records with the publisher</span></label>
+              <p class="hint" id="publisher-hint">For each proven unsigned delegation, request the key over HTTPS. This reveals your IP address, the selector and the time to that publisher.</p>
             </div>
             <div class="field-gap">
               <label class="check-row"><input id="history-opt-in" type="checkbox" aria-describedby="history-opt-in-hint"><span>Also check the publisher's key history</span></label>
@@ -131,7 +148,7 @@
                 </div>
                 <button type="button" class="chip-clear" id="tsa-clear" hidden>Remove</button>
               </div>
-              <p class="hint">Upload a PEM root bundle to check timestamps against your own trusted CA instead of the built-in WebTrust public TSA roots. All timestamp checks run locally.</p>
+              <p class="hint">Upload a PEM root bundle to use your own trusted CA instead of the <a href="./downloads.html#timestamp-trust">built-in list of 16 TSA roots</a>. All timestamp checks run locally.</p>
             </div>
           </details>
         </div>
@@ -317,7 +334,7 @@
           <div class="ref-drawer-body">
             <ol class="ref-steps">
               <li><strong>Local check first:</strong> hashes the file (SHA-512) and checks the ML-DSA signature in your browser. Tampered files stop immediately with zero network lookups.</li>
-              <li><strong>Domain key lookup:</strong> asks your DNS resolver for the domain's key record (algorithm and SHA-512 key fingerprint), and fetches the identical line from the publisher over HTTPS only if the zone is proven unsigned.</li>
+              <li><strong>Domain key lookup:</strong> asks your DNS resolver for the domain's key record. Only with your permission and a proven unsigned delegation does the verifier request the identical line from the publisher over HTTPS.</li>
               <li><strong>Local timestamp check:</strong> if an RFC 3161 timestamp token is attached, validates its signature and certificate chain offline against the selected TSA roots, including chained renewals.</li>
             </ol>
             <pre><code>sdpp verify dispatch.txt --sidecar dispatch.txt.sdpp

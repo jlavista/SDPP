@@ -8,6 +8,7 @@ import {
   equalBytes, EvidenceError, from64, ImprintMismatch, sha512,
   type TimestampValidateOptions, type TimestampValidator,
 } from './core';
+import { PUBLIC_TSA_ROOTS_PEM, PUBLIC_TSA_ROOTS_VERSION } from './public-tsa-roots';
 
 export interface TimestampPolicy {
   /**
@@ -206,6 +207,14 @@ export function humanFriendlyName(name: Certificate['subject']): string {
 }
 
 export function timestampValidator(pem: string, policy?: TimestampPolicy): TimestampValidator {
+  return validator(pem, null, policy);
+}
+
+export function publicTimestampValidator(policy?: TimestampPolicy): TimestampValidator {
+  return validator(PUBLIC_TSA_ROOTS_PEM, PUBLIC_TSA_ROOTS_VERSION, policy);
+}
+
+function validator(pem: string, trustVersion: string | null, policy?: TimestampPolicy): TimestampValidator {
   const certPattern = /-----BEGIN CERTIFICATE-----([\s\S]*?)-----END CERTIFICATE-----/g;
   const roots = Array.from(pem.matchAll(certPattern), m =>
     new Certificate({ schema: schema(from64(m[1].replace(/\s/g, ''))) }));
@@ -246,8 +255,9 @@ export function timestampValidator(pem: string, policy?: TimestampPolicy): Times
       const result = await sd.verify({ signer: 0, data: target.slice().buffer, trustedCerts: roots,
         checkChain: true, extendedMode: true, findIssuer: makeFindIssuer() });
       const leaf = result.signerCertificate, path = result.certificatePath, anchor = path.at(-1);
-      requireProof(result.signatureVerified && result.signerCertificateVerified && leaf && anchor &&
-        roots.some(root => equalBytes(root.tbsView, anchor.tbsView)), 'TSA did not chain to a configured root');
+      const trusted = anchor && roots.find(root => equalBytes(root.tbsView, anchor.tbsView));
+      requireProof(result.signatureVerified && result.signerCertificateVerified && leaf && trusted,
+        'TSA did not chain to a configured root');
       const eku = leaf.extensions?.find(ext => ext.extnID === '2.5.29.37');
       requireProof(eku?.critical && eku.parsedValue instanceof ExtKeyUsage && eku.parsedValue.keyPurposes.length === 1 &&
         eku.parsedValue.keyPurposes[0] === '1.3.6.1.5.5.7.3.8', 'TSA requires critical, exclusive timestamp-signing EKU');
@@ -273,7 +283,10 @@ export function timestampValidator(pem: string, policy?: TimestampPolicy): Times
       const authority = humanFriendlyName(leaf.subject);
       const exactTime = info.genTime.getTime();
       const notAfter = Math.min(...path.map(cert => cert.notAfter.value.getTime()));
-      return { time: Math.floor(exactTime / 1000), exactTime, accuracyMs, authority, notAfter: Math.floor(notAfter / 1000) };
+      const digest = await crypto.subtle.digest('SHA-256', certificateBytes(trusted));
+      const anchorSha256 = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+      return { time: Math.floor(exactTime / 1000), exactTime, accuracyMs, authority, notAfter: Math.floor(notAfter / 1000),
+        anchorSha256, trustSource: trustVersion ? 'built-in' : 'user-supplied', trustVersion };
     } catch (error) {
       if (error instanceof EvidenceError) throw error;
       // ASN.1, CMS and WebCrypto report malformed or unsupported token data with different Error types.
