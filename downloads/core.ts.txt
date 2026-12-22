@@ -4,6 +4,7 @@ import { sha512 } from '@noble/hashes/sha2.js';
 import { ml_dsa65, ml_dsa87 } from '@noble/post-quantum/ml-dsa.js';
 import { isIdnHostname, punycode } from 'idn-hostname';
 import { boundaries } from './idna-data';
+import { checkPointer, checkWitnesses, type Assessment, type WitnessOptions } from './witness';
 import {
   archivalImprintInput, DEFAULT_ROOT_ANCHORS, MAX_ARCHIVE_VERIFICATIONS_PER_FILE, MAX_DNS_ARCHIVE_BYTES,
   validateDnssecArchiveChain, type ArchiveChainResult, type RootTrustAnchor, type VerificationBudget,
@@ -73,6 +74,7 @@ export const MAX_HTTPS_LINE = 256;
 export class FormatError extends Error {}
 /** Key discovery failed (result `Unable to verify`). */
 export class DiscoveryError extends Error {}
+export class TransportUnavailable extends DiscoveryError {}
 /** The key record revokes the selector (result `Revoked`). */
 export class Revoked extends DiscoveryError {}
 /** Invalid or untrusted RFC 3161 evidence. */
@@ -257,6 +259,7 @@ export function parse(line: string): SdppRecord {
   const tokens: string[] = [];
   let dns: string | null = null;
   let dnsCount = 0;
+  let witnessCount = 0;
   const evidence: EvidenceField[] = [];
   for (const part of tailParts) {
     const ev = evFieldPattern.exec(part);
@@ -270,6 +273,9 @@ export function parse(line: string): SdppRecord {
       dnsCount++;
       if (dnsCount > MAX_DNS_EVIDENCE) throw new FormatError(`More than ${MAX_DNS_EVIDENCE} dns field`);
       dns = evValue;
+    } else if (evName === 'wit') {
+      if (++witnessCount > 4) throw new FormatError('More than four wit fields');
+      checkPointer(evValue);
     }
   }
   const [, algorithm, domain, selector, p, t, u, bh, b] = m;
@@ -422,9 +428,10 @@ export function redirectAllowedTo(domain: string, path: string, status: number, 
 
 // --- Verification -----------------------------------------------------------------------------------------------
 
-export type Status = 'Verified (DNSSEC)' | 'Verified (DNS + HTTPS)' | 'Invalid' | 'Revoked' | 'Unable to verify' | 'Unsigned';
+export type Status = 'Verified (DNSSEC)' | 'Verified (DNS + HTTPS)' | 'Verified (DNS, 3 resolvers)' |
+  'Verified (DNS + public record)' | 'Invalid' | 'Revoked' | 'Unable to verify' | 'Unsigned';
 export type DnssecState = 'secure' | 'insecure' | 'indeterminate';
-export type AuthorizationPath = 'dnssec' | 'dns+https';
+export type AuthorizationPath = 'dnssec' | 'dns+https' | 'dns' | 'dns+public-record';
 
 export interface TimestampTrust {
   /** SHA-256 of the configured trust anchor's DER certificate, in lowercase hex. */
@@ -495,7 +502,8 @@ export interface ArchiveEvidence {
   warnings: string[];
 }
 
-export interface Result {
+export interface Result extends Partial<Assessment> {
+  resolvers?: readonly string[];
   publisherConsentRequired?: boolean;
   status: Status;
   reason: string;
@@ -512,7 +520,7 @@ export interface Result {
   keyNotAfter?: number | null;
 }
 export interface Report { binding: string; records: Result[]; keyLookups: number; httpsLookups: number }
-export interface Answer { txt: readonly string[]; state: DnssecState }
+export interface Answer { txt: readonly string[]; state: DnssecState; resolvers?: readonly string[]; problem?: string }
 export type Resolver = (name: string) => Promise<Answer>;
 /** Returns the body served at https://<domain>/.well-known/sdpp/<selector>.txt (throws DiscoveryError on failure). */
 export type Confirm = (domain: string, selector: string) => Promise<Uint8Array>;
@@ -525,6 +533,8 @@ export interface VerifyOptions {
   /** Supplying a callback explicitly permits publisher contact for an unsigned delegation. */
   confirm?: Confirm;
   confirmDomain?: string;
+  witness?: WitnessOptions | false;
+  onAgreement?: (domain: string, selector: string) => void;
   /** Omit to leave timestamps unchecked. */
   validateTimestamp?: TimestampValidator;
   /** Optional separate validator/trust-anchor policy for archival DNSSEC joint timestamps. Defaults to `validateTimestamp`. */
@@ -1064,6 +1074,20 @@ export async function verify(content: Uint8Array, payload: Uint8Array | undefine
   let hash: Uint8Array | undefined;
   const answers = new Map<string, Promise<Answer>>();
   const confirmations = new Map<string, Promise<Uint8Array>>();
+  async function confirmKey(name: string, domain: string, selector: string, key: KeyRecord, confirm: Confirm) {
+    let pending = confirmations.get(name);
+    if (!pending) {
+      pending = Promise.resolve().then(() => confirm(domain, selector));
+      confirmations.set(name, pending);
+    }
+    let body: Uint8Array | undefined, failure = '';
+    try { body = await pending; } catch (error) {
+      failure = error instanceof Error ? error.message : String(error);
+    }
+    if (body !== undefined && httpsLineMatches(body, key.line)) return;
+    throw new DiscoveryError(body === undefined ? `Publisher HTTPS confirmation failed: ${failure}`
+      : 'Publisher HTTPS line is not byte-identical to the DNS key record');
+  }
   const archiveCache = new Map<string, Promise<ArchiveChainResult>>();
   const archiveBudget: VerificationBudget = { used: 0, limit: MAX_ARCHIVE_VERIFICATIONS_PER_FILE };
   const records: Result[] = [];
@@ -1082,6 +1106,8 @@ export async function verify(content: Uint8Array, payload: Uint8Array | undefine
     }
     const { domain, selector, name, algorithm } = record;
     let publisherConsentRequired = false;
+    let resolvers: readonly string[] | undefined;
+    let assessment: Assessment | undefined;
     const result = (
       status: Status,
       reason: string,
@@ -1091,6 +1117,7 @@ export async function verify(content: Uint8Array, payload: Uint8Array | undefine
       keyNotAfter?: number | null,
     ): Result => ({
       status, reason, domain, selector, algorithm, time: record.time, timeEvidence,
+      ...(resolvers ? { resolvers } : {}), ...assessment,
       ...(publisherConsentRequired ? { publisherConsentRequired } : {}),
       ...(archiveEvidence !== undefined ? { archiveEvidence } : {}),
       ...(path ? { path } : {}),
@@ -1154,6 +1181,8 @@ export async function verify(content: Uint8Array, payload: Uint8Array | undefine
         if (error instanceof DiscoveryError) throw error;
         throw new DiscoveryError(`DNS lookup failed: ${error instanceof Error ? error.message : String(error)}`);
       }
+      resolvers = answer.resolvers;
+      if (answer.problem) throw new DiscoveryError(answer.problem);
       if (answer.state !== 'secure' && answer.state !== 'insecure') {
         throw new DiscoveryError('DNSSEC status not established (indeterminate); no publisher HTTPS lookup');
       }
@@ -1181,42 +1210,41 @@ export async function verify(content: Uint8Array, payload: Uint8Array | undefine
         }
         liveStatus = 'Verified (DNSSEC)';
         liveReason = 'Enclosed key matches the DNSSEC-authenticated key record';
-      } else {
-        path = 'dns+https';
-        if (!options.confirm || (options.confirmDomain !== undefined && options.confirmDomain !== domain)) {
-          publisherConsentRequired = true;
-          throw new DiscoveryError(key.revoked ? 'Revocation not confirmed. Publisher HTTPS is off.' : 'Signature valid; domain not confirmed. Publisher HTTPS is off.');
-        }
-        let published = confirmations.get(name);
-        if (!published) {
-          const confirmFn = options.confirm;
-          published = Promise.resolve().then(() => confirmFn(domain, selector));
-          confirmations.set(name, published);
-        }
-        let body: Uint8Array | undefined, failure = '';
-        try { body = await published; } catch (error) {
-          failure = error instanceof Error ? error.message : String(error);
-        }
-        const identical = body !== undefined && httpsLineMatches(body, key.line);
-        if (key.revoked) {
-          if (identical) {
-            liveRevocationChecked = true;
-            throw new Revoked('Key record revokes this selector (empty ph=) in DNS and at publisher HTTPS');
-          }
-          throw new DiscoveryError('DNS revokes this selector, but revocation not confirmed by an identical publisher HTTPS line' +
-            (failure ? ` (${failure})` : ''));
-        }
-        if (!identical) {
-          throw new DiscoveryError(body === undefined ? `Publisher HTTPS confirmation failed: ${failure}`
-            : 'Publisher HTTPS line is not byte-identical to the DNS key record');
-        }
+      } else if (key.revoked) {
+        path = 'dns';
+        liveRevocationChecked = true;
+        throw new Revoked('A resolver reports a revoked selector (empty ph=)');
+      } else if (new Set(resolvers).size >= 3) {
         liveRevocationChecked = true;
         if (key.notAfter !== null) {
           const naCheck = checkKeyNotAfter(key.notAfter, timeRes.chains, unknownAccuracyMs, minTsas);
           if (!naCheck.ok) throw new DiscoveryError(naCheck.reason);
         }
-        liveStatus = 'Verified (DNS + HTTPS)';
-        liveReason = 'Enclosed key matches the DNS key record and the identical publisher HTTPS line';
+        if (options.witness !== false) {
+          options.onAgreement?.(domain, selector);
+          assessment = await checkWitnesses(domain, selector, key.line,
+            record.evidence.filter(f => f.name === 'wit').map(f => f.value), options.witness);
+          if (assessment.conflict !== null) {
+            throw new DiscoveryError(`Newest public key record differs from DNS at ${isoUtc(assessment.conflict)}`);
+          }
+        }
+        if (assessment?.onRecordSince != null) {
+          path = 'dns+public-record';
+          liveStatus = 'Verified (DNS + public record)';
+          liveReason = 'Three resolvers agree and dated captures corroborate the key';
+        } else if (options.confirm && (options.confirmDomain === undefined || options.confirmDomain === domain)) {
+          path = 'dns+https';
+          await confirmKey(name, domain, selector, key, options.confirm);
+          liveStatus = 'Verified (DNS + HTTPS)';
+          liveReason = 'Three resolvers agree and the publisher HTTPS line matches';
+        } else {
+          path = 'dns';
+          publisherConsentRequired = true;
+          liveStatus = 'Verified (DNS, 3 resolvers)';
+          liveReason = 'Three independent resolvers agree on the key record';
+        }
+      } else {
+        throw new DiscoveryError('Fewer than three independent DNS answers; no publisher lookup');
       }
     } catch (error) {
       if (!(error instanceof DiscoveryError)) throw error;

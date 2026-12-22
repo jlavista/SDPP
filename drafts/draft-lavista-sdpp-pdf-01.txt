@@ -1,0 +1,448 @@
+
+
+
+
+Individual Submission                                  J. Lavista Ferres
+Internet-Draft                                          22 December 2026
+Intended status: Experimental
+Expires: 25 June 2027
+
+
+  Simple Domain Provenance Protocol (SDPP): Experimental PDF Signature
+                                Binding
+                       draft-lavista-sdpp-pdf-01
+
+Abstract
+
+   This document describes an experimental binding for carrying Simple
+   Domain Provenance Protocol (SDPP) signatures inside a PDF file,
+   without requiring an additional sidecar.  The SDPP core specification
+   defines domain identity, cryptographic signing, and key authorization
+   through DNSSEC or three independent resolvers for proven unsigned
+   delegations.  This document specifies only the protected PDF bytes,
+   signature framing, and extraction requirements.  The proposed
+   comment-based placement requires broad PDF interoperability and
+   adversarial security evaluation.  It is intended for experimentation,
+   not production assurance.
+
+Status of This Memo
+
+   This Internet-Draft is submitted in full conformance with the
+   provisions of BCP 78 and BCP 79.
+
+   Internet-Drafts are working documents of the Internet Engineering
+   Task Force (IETF).  Note that other groups may also distribute
+   working documents as Internet-Drafts.  The list of current Internet-
+   Drafts is at https://datatracker.ietf.org/drafts/current/.
+
+   Internet-Drafts are draft documents valid for a maximum of six months
+   and may be updated, replaced, or obsoleted by other documents at any
+   time.  It is inappropriate to use Internet-Drafts as reference
+   material or to cite them other than as "work in progress."
+
+   This Internet-Draft will expire on 25 June 2027.
+
+Copyright Notice
+
+   Copyright (c) 2026 IETF Trust and the persons identified as the
+   document authors.  All rights reserved.
+
+   This document is subject to BCP 78 and the IETF Trust's Legal
+   Provisions Relating to IETF Documents (https://trustee.ietf.org/
+   license-info) in effect on the date of publication of this document.
+
+
+
+Lavista Ferres            Expires 25 June 2027                  [Page 1]
+
+Internet-Draft                  SDPP-PDF                   December 2026
+
+
+   Please review these documents carefully, as they describe your rights
+   and restrictions with respect to this document.  Code Components
+   extracted from this document must include Revised BSD License text as
+   described in Section 4.e of the Trust Legal Provisions and are
+   provided without warranty as described in the Revised BSD License.
+
+Table of Contents
+
+   1.  Introduction  . . . . . . . . . . . . . . . . . . . . . . . .   2
+   2.  Requirements Language . . . . . . . . . . . . . . . . . . . .   2
+   3.  Scope and Experimental Status . . . . . . . . . . . . . . . .   3
+   4.  Signature Storage Proposal  . . . . . . . . . . . . . . . . .   3
+     4.1.  Supported PDF structural profile  . . . . . . . . . . . .   4
+   5.  Authenticated Viewing . . . . . . . . . . . . . . . . . . . .   5
+   6.  Security Considerations . . . . . . . . . . . . . . . . . . .   5
+   7.  Compatibility and Measurement Plan  . . . . . . . . . . . . .   5
+   8.  IANA Considerations . . . . . . . . . . . . . . . . . . . . .   6
+   9.  References  . . . . . . . . . . . . . . . . . . . . . . . . .   6
+     9.1.  Normative References  . . . . . . . . . . . . . . . . . .   6
+     9.2.  Informative References  . . . . . . . . . . . . . . . . .   7
+   Appendix A.  PDF Comment Block Grammar  . . . . . . . . . . . . .   7
+   Appendix B.  Test Vectors . . . . . . . . . . . . . . . . . . . .   8
+   Author's Address  . . . . . . . . . . . . . . . . . . . . . . . .   8
+
+1.  Introduction
+
+   For ordinary recipients, the desired experience is one downloadable
+   PDF that remains readable in existing PDF viewers and contains domain
+   authentication information.  That signature should survive an
+   unmodified file copy, email attachment, or download without extra
+   files or manual action.
+
+   SDPP core [SDPPCORE] does not define PDF-specific interpretation
+   rules.  This document defines a candidate embedded PDF format
+   binding.  It MUST NOT introduce new domain identities, public key
+   discovery methods, signature algorithms, or verification policies.
+   Those belong to SDPP core.
+
+2.  Requirements Language
+
+   The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT",
+   "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and
+   "OPTIONAL" in this document are to be interpreted as described in
+   BCP 14 [RFC2119] [RFC8174] when, and only when, they appear in all
+   capitals, as shown here.
+
+
+
+
+
+
+Lavista Ferres            Expires 25 June 2027                  [Page 2]
+
+Internet-Draft                  SDPP-PDF                   December 2026
+
+
+3.  Scope and Experimental Status
+
+   The identifier pdf is registered by [SDPPCORE].  Implementations
+   claiming PDF conformance MUST apply the common embedded procedures,
+   limits, detection, reconstruction and outcome mapping of [SDPPEMB]
+   plus this PDF profile.  Identify a candidate by %PDF- at byte zero,
+   not by its filename.
+
+   This specification is *experimental*. It currently excludes
+   linearized PDFs, encrypted PDFs, PDFs with existing native digital
+   signatures, damaged PDFs requiring repair, and any document whose
+   unambiguous structure cannot be established.  These restrictions are
+   not acceptable as a long-term universal PDF solution; their actual
+   impact must be measured.
+
+4.  Signature Storage Proposal
+
+   A signer inserts exactly one comment block directly before the final
+   startxref keyword in a structurally supported PDF.  The block
+   contains one or more SDPP records, one per line (version 1 records
+   are canonical single lines; see [SDPPCORE]).  For illustration:
+
+   %SDPP-BEGIN
+   %SDPP v=1; a=mldsa87; d=example.org; s=key1; p=BASE64_PUBLIC_KEY;
+         t=1795284000; bh=BASE64_DIGEST; b=BASE64_SIGNATURE
+   %SDPP-END
+   startxref
+
+   The shown Base64 fields are placeholders; the example is *not* a
+   valid signed document.  The record line is wrapped for display; in a
+   file it is a single line.  In the actual format:
+
+   *  The block starts with the exact ASCII line %SDPP-BEGIN followed by
+      LF (0x0A).
+
+   *  Each payload line receives the prefix %SDPP, retaining its LF.
+
+   *  The block ends with the exact line %SDPP-END followed by LF.
+
+   For insert, prepend the encoded block to the final startxref line.
+   For split, remove the entire adjacent block including its final LF
+   and remove just the prefix from each record to recover the payload.
+   Do not rewrite offsets, cross-references, existing line endings or
+   earlier revisions.  Every whitespace-delimited token in the block
+   MUST begin with % or contain =. Thus no token can be a standalone
+   obj, xref, trailer or stream keyword.  Reject any block that violates
+   this constraint, including a future record syntax that is unsafe
+   here.
+
+
+
+Lavista Ferres            Expires 25 June 2027                  [Page 3]
+
+Internet-Draft                  SDPP-PDF                   December 2026
+
+
+4.1.  Supported PDF structural profile
+
+   Before signing, an implementation MUST establish that:
+
+   1.  The input conforms to a supported interpretation of [PDF17] or
+       [PDF20] and can be parsed without repair.
+
+   2.  The final startxref appears on its own line outside every PDF
+       object, content stream, and cross-reference structure, with a
+       valid cross-reference offset and valid active revision chain.
+
+   3.  The final trailer is unambiguous and ends with startxref, a
+       decimal offset, and %%EOF, each in the expected line layout,
+       optionally followed by an existing final LF or CRLF and no other
+       trailing bytes.
+
+   4.  Inserting a PDF comment at that position cannot change the
+       effective object graph, active cross-reference entries, document
+       rendering instructions, or interpreted content.
+
+   5.  Neither the PDF's actual parser state nor its revision history
+       depends on recovery heuristics, overlapping objects, or ambiguous
+       offsets.
+
+   An implementation unable to establish these properties MUST reject
+   the input as *unsupported*, not silently rewrite it or claim
+   successful embedded authentication.  These checks need a well-tested
+   PDF parser or validator.  A superficial search for the last startxref
+   string or a regular expression over the end of the file is
+   insufficient.
+
+   A file with existing standard PDF digital signatures is excluded
+   because inserting bytes may change its existing signed byte ranges or
+   signature validation.  This document does not define an Adobe
+   Acrobat-compatible native signature dictionary.
+
+   Walk the active cross-reference chain, including earlier revisions
+   via /Prev, rejecting cycles, hybrid-reference structures and out-of-
+   bounds offsets.  For classic cross-reference tables and supported
+   cross-reference streams, check that every ordinary in-use object
+   offset identifies the matching number and generation and parses to
+   endobj; check compressed references against their object streams.
+   Reject overlaps and hidden objects.  Outside the recognized
+   structures allow only whitespace, comments and valid earlier revision
+   footers.  Check both the received file and reconstructed PDF without
+   repair.
+
+
+
+
+
+Lavista Ferres            Expires 25 June 2027                  [Page 4]
+
+Internet-Draft                  SDPP-PDF                   December 2026
+
+
+5.  Authenticated Viewing
+
+   Locate the block from the validated final footer, never from bytes in
+   a stream.  A later incremental update leaves any earlier block
+   misplaced; it cannot authenticate the current revision.  Offer to
+   view or save the authenticated reconstructed original, rather than
+   assuming every PDF viewer interprets the distributed bytes the same
+   way.
+
+6.  Security Considerations
+
+   PDF is a flexible container with multiple parser implementations,
+   incremental updates, embedded actions, streams, and repaired
+   malformed files.  Cryptographically validating some bytes is
+   insufficient if an application can display an unsigned revision.
+   Previous research has demonstrated attacks exploiting PDF signature
+   validation and interpretation differences [PDFATTACKS].
+
+   Accordingly, the primary security condition for this embedding is *no
+   unsigned interpretation-changing data*. The comment-block approach
+   attempts to exclude only a syntax region that is inert to a
+   conforming parser, but this assumption requires substantial
+   adversarial testing.  A verifier MUST fail closed if the safe
+   insertion/extraction condition cannot be established.
+
+   PDF parsers used in verification MUST NOT execute embedded scripts,
+   remote actions, or active content.  Malicious input may exhaust
+   memory or CPU; bound file size, object traversal, decompression, and
+   parser recursion.  SDPP validates domain-linked bytes, not viewer
+   safety or semantic equivalence across viewers.
+
+   The publisher's signing pipeline MUST sign after the last content-
+   changing PDF processing stage.  A subsequent PDF save or optimization
+   may remove metadata or change bytes and invalidate the signature.
+   Unmodified file copying preserves the embedded record.
+
+7.  Compatibility and Measurement Plan
+
+   This proposal MUST be treated as provisional until the following
+   experiments are complete:
+
+   *  Test a representative corpus of PDF 1.7 and PDF 2.0 files,
+      including xref tables, xref streams, incremental revisions, object
+      streams, linearized PDFs, encrypted PDFs, and native signatures.
+
+
+
+
+
+
+
+Lavista Ferres            Expires 25 June 2027                  [Page 5]
+
+Internet-Draft                  SDPP-PDF                   December 2026
+
+
+   *  Verify identical original-byte reconstruction, active-object
+      interpretation, and content rendering across independent
+      implementations (for example, Acrobat, Chrome/Edge PDF viewers,
+      PDF.js, Apple Preview, MuPDF, and Poppler).
+
+   *  Run malformed-file and malicious-revision tests, including
+      trailing garbage, duplicate blocks, marker bytes inside streams,
+      forged xref targets, and append-only modifications.
+
+   *  Check that viewers and PDF tools accept long comment lines: post-
+      quantum records are about 7 to 10 KB, and up to 128 KiB with
+      timestamps.
+
+   *  Measure the percentage of common PDFs accepted without rewriting
+      and the implementation effort required for secure verification.
+
+   *  Compare the comment-block method with a profile of existing ISO
+      PDF signature dictionaries or other safe embedded structures.
+      Prefer the mechanism that achieves equivalent security and
+      compatibility at the lowest deployment and implementation cost.
+
+   Synthetic interoperability testing alone is insufficient to establish
+   production readiness.  The embedding mechanism can be reconsidered on
+   the basis of security and interoperability evidence without modifying
+   the SDPP core.  If it is not practical to make one-file SDPP-PDF both
+   safe and interoperable across major PDF readers, the limitations MUST
+   be stated explicitly and never hidden by the verification interface.
+
+8.  IANA Considerations
+
+   No additional registration is requested.
+
+9.  References
+
+9.1.  Normative References
+
+   [PDF17]    International Organization for Standardization, "Document
+              management -- Portable document format -- Part 1: PDF
+              1.7", ISO 32000-1:2008, 2008,
+              <https://pdfa.org/resource/pdf-specification-archive/>.
+
+   [PDF20]    International Organization for Standardization, "Document
+              management -- Portable document format -- Part 2: PDF
+              2.0", ISO 32000-2:2020, 2020,
+              <https://www.iso.org/standard/75839.html>.
+
+
+
+
+
+
+Lavista Ferres            Expires 25 June 2027                  [Page 6]
+
+Internet-Draft                  SDPP-PDF                   December 2026
+
+
+   [RFC2119]  Bradner, S., "Key words for use in RFCs to Indicate
+              Requirement Levels", BCP 14, RFC 2119,
+              DOI 10.17487/RFC2119, March 1997,
+              <https://www.rfc-editor.org/info/rfc2119>.
+
+   [RFC5234]  Crocker, D., Ed. and P. Overell, "Augmented BNF for Syntax
+              Specifications: ABNF", STD 68, RFC 5234,
+              DOI 10.17487/RFC5234, January 2008,
+              <https://www.rfc-editor.org/info/rfc5234>.
+
+   [RFC7405]  Kyzivat, P., "Case-Sensitive String Support in ABNF",
+              STD 68, RFC 7405, DOI 10.17487/RFC7405, December 2014,
+              <https://www.rfc-editor.org/info/rfc7405>.
+
+   [RFC8174]  Leiba, B., "Ambiguity of Uppercase vs Lowercase in RFC
+              2119 Key Words", BCP 14, RFC 8174, DOI 10.17487/RFC8174,
+              May 2017, <https://www.rfc-editor.org/info/rfc8174>.
+
+   [SDPPCORE] Ferres, J. L., "Simple Domain Provenance Protocol (SDPP):
+              Domain-Based Content Authentication", Work in Progress,
+              Internet-Draft, draft-lavista-sdpp-01, n.d.,
+              <https://datatracker.ietf.org/doc/html/draft-lavista-sdpp-
+              01>.
+
+   [SDPPEMB]  Ferres, J. L., "Simple Domain Provenance Protocol (SDPP):
+              Experimental Embedded Signature Bindings", Work in
+              Progress, Internet-Draft, draft-lavista-sdpp-embedded-01,
+              n.d., <https://datatracker.ietf.org/doc/html/draft-
+              lavista-sdpp-embedded-01>.
+
+9.2.  Informative References
+
+   [PDFATTACKS]
+              Mladenov, V., Mainka, C., Meyer zu Selhausen, K., Grothe,
+              M., and J. Somorovsky, "1 Trillion Dollar Refund: How To
+              Spoof PDF Signatures", 2019, <https://www.ndss-
+              symposium.org/ndss-paper/1-trillion-dollar-refund-how-to-
+              spoof-pdf-signatures/>.
+
+   [SDPPVECTORS]
+              Ferres, J. L., "SDPP test vectors", n.d.,
+              <https://sdpp.net/specifications.html>.
+
+Appendix A.  PDF Comment Block Grammar
+
+   The ABNF uses [RFC5234] and case-sensitive literals [RFC7405].  The
+   record and size limits in [SDPPCORE] and [SDPPEMB] apply in addition
+   to this placement grammar.
+
+
+
+Lavista Ferres            Expires 25 June 2027                  [Page 7]
+
+Internet-Draft                  SDPP-PDF                   December 2026
+
+
+   pdf-block = %s"%SDPP-BEGIN" LF
+               1*( %s"%SDPP " record-line LF )
+               %s"%SDPP-END" LF
+   record-line = 1*( %x20-7E )
+
+   This grammar alone does not establish that the block is safely
+   positioned in a valid PDF.  Structural requirements in the body are
+   mandatory.  No arbitrary whitespace or additional comment lines are
+   allowed inside a block.
+
+Appendix B.  Test Vectors
+
+   Use sdpp-pdf-vectors-00.json, the pdf subset of sdpp-embedded-
+   vectors-00.json [SDPPVECTORS].  Check reconstruction against the
+   unsigned PDF as well as the outcome.  A correct footer alone does not
+   establish profile compliance.
+
+Author's Address
+
+   Juan Lavista Ferres
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Lavista Ferres            Expires 25 June 2027                  [Page 8]
