@@ -194,7 +194,7 @@ public class FocusedKeyRecordCutoff
                 Https = (_, _) => Encoding.ASCII.GetBytes(https ?? Sdpp.HttpsKeyFile(pub, na)),
             };
             var r = net.Verify(content, Fx.Line(line ?? record), roots: tsa).Records.Single();
-            Assert.Equal(state == "secure" ? 0 : 1, net.Fetches.Count);
+            Assert.Equal(state == "insecure" && (na == null || (na == upper && tsa != null && line == null)) ? 1 : 0, net.Fetches.Count);
             return (r.Status, r.Reason, r.KeyNotAfter);
         }
 
@@ -204,7 +204,7 @@ public class FocusedKeyRecordCutoff
         Assert.Equal((Sdpp.UnableToVerify, exceeds, (long?)below), Check("secure", below, roots));
         Assert.Equal((Sdpp.UnableToVerify, untimed, (long?)upper), Check("secure", upper, null));
 
-        // DNS + HTTPS path: the same cutoff, after the identical publisher line.
+        // DNS + HTTPS path: the same cutoff, before fetching the publisher line.
         Assert.Equal((Sdpp.VerifiedDnsHttps, (long?)null), Pick(Check("insecure", null, roots)));
         Assert.Equal((Sdpp.VerifiedDnsHttps, (long?)upper), Pick(Check("insecure", upper, roots)));
         Assert.Equal((Sdpp.UnableToVerify, exceeds, (long?)below), Check("insecure", below, roots));

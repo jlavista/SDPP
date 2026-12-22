@@ -6,7 +6,8 @@
 #   powershell -File scripts\sign-release.ps1 [-Sdpp C:\path\to\sdpp.exe] [-PassphraseEnv NAME]
 #
 # It prompts for the key passphrase twice (one signature each) unless -PassphraseEnv names an environment variable
-# that holds it. It timestamps both signatures, then verifies the results against live DNS and HTTPS. Outputs go to
+# that holds it. With a witness-aware CLI, signing includes the public locators saved for this domain and selector.
+# It timestamps both signatures, then verifies the results against live DNS. Outputs go to
 # releases\, which the build copies to /downloads/ and /examples/ unchanged.
 param(
   [string]$Key = "$HOME\sdpp-keys\pq1.pem",
@@ -162,7 +163,9 @@ if ($Downloads -or $Site) {
       Assert-VerifiedAndTimestamped $name @($path, '--sidecar', "$path.sdpp") -RevokedExample
     } elseif (Test-Path -LiteralPath "$path.sdpp") {
       Assert-VerifiedAndTimestamped $name @($path, '--sidecar', "$path.sdpp")
-    } elseif ($name -eq 'examples/sample-signed.png' -or $name -like 'examples/documents/*') {
+    } elseif ($name -eq 'examples/sample-signed.png' -or $name -like 'examples/documents/*' -or
+              ($name -like 'drafts/*.html' -and [IO.File]::ReadAllText($path).StartsWith('<!--SDPP-HTML1:', [StringComparison]::Ordinal))) {
+      # Keep previously published, signed draft revisions byte-for-byte.
       Assert-VerifiedAndTimestamped $name @($path)
     } else {
       New-SiteSignature $name -Embed:($name -match '\.html?$')

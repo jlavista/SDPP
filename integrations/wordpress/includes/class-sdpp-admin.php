@@ -220,10 +220,12 @@ final class SDPP_Admin {
 
             <!-- Step 3 -->
             <section class="sdpp-card" id="sdpp-step-3" hidden>
-                <h2>3. Check DNS &amp; HTTPS live</h2>
-                <p>Click below to confirm that your DNS TXT record and WordPress <code>/.well-known/sdpp/</code> file match byte-for-byte.</p>
+                <h2>3. Check your domain</h2>
+                <p>Check the configured key against DNSSEC or, for a proven unsigned delegation, three independent DNS resolvers.</p>
+                <p><label><input type="checkbox" id="sdpp-check-witnesses" checked> Check the public record for unsigned DNS. Internet Archive and Arquivo.pt see your IP address and key URL.</label></p>
+                <p><label><input type="checkbox" id="sdpp-check-site"> Also fetch the optional .txt and .pub files from your website.</label></p>
                 <p class="sdpp-actions">
-                    <button type="button" class="button button-primary" id="sdpp-btn-check">Check DNS &amp; HTTPS now</button>
+                    <button type="button" class="button button-primary" id="sdpp-btn-check">Check domain setup</button>
                     <button type="button" class="button" id="sdpp-goto-4">Continue to sign media &rarr;</button>
                 </p>
                 <div id="sdpp-check-status" class="sdpp-status" aria-live="polite"></div>

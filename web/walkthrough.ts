@@ -48,7 +48,7 @@ function render() {
   el('publication-hint').textContent = secure.checked
     ? (dns ? 'The simulated resolver marks this TXT record as DNSSEC-authenticated. No publisher HTTPS lookup is needed.'
       : 'This path models a DNSSEC-authenticated answer. Install the key record in DNS only.')
-    : (httpsFile ? 'Both copies are installed. The verifier can now check that DNS and HTTPS serve the identical line.'
+    : (httpsFile ? 'A simulated key record witness saved this line 31 days ago. Readers can compare it without contacting the website.'
       : dns ? 'TXT installed. Now serve the same line on the simulated website.'
       : 'This path models a confirmed unsigned delegation. Install the TXT record first, then the identical HTTPS line.');
   button('create-document').hidden = !published();
@@ -146,11 +146,15 @@ action('authenticate', async () => {
   const report = await verify(utf8.encode(editor.value), signed.sidecar, {
     resolve: async name => {
       if (name !== owner || !dns) throw new DiscoveryError('No matching TXT record in the demo DNS');
-      return dns;
+      return dns.state === 'secure' ? dns : { ...dns, resolvers: ['Example A', 'Example B', 'Example C'] };
     },
-    confirm: async (d, s) => {
-      if (d !== domain || s !== selector || !httpsFile) throw new DiscoveryError('No matching line on the demo website');
-      return httpsFile;
+    witness: {
+      witnesses: ['arquivo'],
+      get: async url => {
+        if (!httpsFile) throw new DiscoveryError('No simulated key record capture');
+        const timestamp = new Date(Date.now() - 31 * 86400000).toISOString().replace(/\D/g, '').slice(0, 14);
+        return url.includes('/cdx?') ? utf8.encode(JSON.stringify({ timestamp, url: endpoint, status: '200' })) : httpsFile;
+      },
     },
   });
   const [row] = report.records, matches = row.status.startsWith('Verified');
@@ -163,6 +167,8 @@ action('authenticate', async () => {
       : row.reason));
   if (matches) result.append(element('p', `Domain authorization (simulated): ${row.status} for ${row.domain}.`),
     element('p', 'Signing time: publisher claim only. No independent timestamp was requested.'));
+  if (row.onRecordSince != null) result.append(element('p',
+    `Public record (simulated): three resolvers agree. On record since ${new Date(row.onRecordSince * 1000).toISOString().slice(0, 10)}. This is a key observation, not a signing date.`));
   result.append(element('p', `Simulated lookups: DNS TXT ${report.keyLookups}; publisher HTTPS ${report.httpsLookups}. No network requests.`));
 });
 

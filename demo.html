@@ -22,7 +22,7 @@
         <p class="kicker">Hands-on SDPP demo</p>
         <h1>Sign a document. Then change it.</h1>
         <p class="lede">Your browser generates a real key pair, hashes your text with SHA-512, and signs it with ML-DSA-87, a post-quantum signature algorithm. When you check a copy, it verifies the signature with the public key in your <code>.sdpp</code> file.</p>
-        <p class="lede"><strong>Only domain authorization is simulated.</strong> To check whether <code>publisher.example</code> authorized that key, the demo uses the DNS key record and, when needed, the identical HTTPS line you install in this tab. It never contacts a live resolver or publisher.</p>
+        <p class="lede"><strong>Domain authorization and the public record are simulated.</strong> Try DNSSEC, or see what happens when three resolvers agree and an archive saved the same key record 31 days ago. The signature is real. This demo never contacts a live resolver, witness or publisher.</p>
       </div>
     </header>
     <noscript><p>This interactive demo needs JavaScript. You can still <a href="./basics.html#how-it-works">walk through the signing and verification steps</a> without it.</p></noscript>
@@ -67,7 +67,7 @@
           <fieldset class="path-picker">
             <legend>Which DNS path do you want to try?</legend>
             <div class="path-options">
-              <label><input id="unsigned-path" type="radio" name="path" checked><span><strong>DNS (unsigned)</strong>TXT and the identical HTTPS line</span></label>
+              <label><input id="unsigned-path" type="radio" name="path" checked><span><strong>DNS (unsigned)</strong>Three resolvers and a public record</span></label>
               <label><input id="secure-path" type="radio" name="path"><span><strong>DNSSEC</strong>Authenticated TXT only</span></label>
             </div>
           </fieldset>
@@ -82,6 +82,7 @@
             <code id="https-url"></code>
             <details><summary>See the HTTPS line</summary><code id="https-value"></code></details>
             <button type="button" id="install-https" disabled>Install HTTPS line</button>
+            <p class="hint">In this simulation, a witness saves the file and 31 days pass. The reader checks that copy, not the publisher.</p>
           </div>
           <p class="hint" id="publication-hint" role="status"></p>
           <button type="button" class="primary" id="create-document" hidden>Create a document</button>

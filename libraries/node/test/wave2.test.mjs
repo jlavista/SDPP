@@ -321,7 +321,8 @@ function makeOptOutPackets({ kind, minExponent, tamperSig = false, leadingZeroEx
 function makeVerifierNetwork(key, { dnssec = true, revoked = false, httpsLine = null } = {}) {
   const txt = revoked ? 'v=SDPP1; a=mldsa87; ph=' : dnsTxtRecord(key);
   return {
-    lookupTxt: async () => ({ txt: [txt], state: dnssec ? 'secure' : 'insecure' }),
+    witnesses: [],
+    lookupProvider: async () => ({ txt: [txt], state: dnssec ? 'secure' : 'insecure' }),
     fetchHttpsKey: async () => httpsLine ?? (txt + '\n'),
   };
 }
@@ -585,11 +586,13 @@ test('web/check-domain.ts reports optional .pub errors as warnings and preserves
   assert.equal(dnssecReady.badge, 'Ready (DNSSEC)');
   assert.ok(!/Verifiers cannot confirm/i.test(dnssecReady.summary));
 
-  // Valid DNS+HTTPS domain remains Ready (DNS + HTTPS) even when optional .pub is wrong.
+  // The optional files do not supply the missing DNS votes.
   const httpsOk = { ok: true, body: new TextEncoder().encode(line + '\n'), reason: 'HTTP 200', contentType: 'text/plain' };
+  assert.equal(verdict(dnsInsecure, httpsOk, wrong, 'example.org', 'key1', 'key1._sdpp.example.org').kind, 'invalid');
+  dnsInsecure.diag.resolvers = ['Cloudflare', 'Google', 'Quad9'];
   const httpsReady = verdict(dnsInsecure, httpsOk, wrong, 'example.org', 'key1', 'key1._sdpp.example.org');
   assert.equal(httpsReady.kind, 'verified');
-  assert.equal(httpsReady.badge, 'Ready (DNS + HTTPS)');
+  assert.equal(httpsReady.badge, 'Ready (DNS, 3 resolvers)');
   assert.ok(!/Verifiers cannot confirm/i.test(httpsReady.summary));
 });
 
@@ -762,9 +765,14 @@ test('verify preserves authorization path for Verified/Revoked and omits it othe
   assert.equal(rDnssec.status, 'Revoked');
   assert.equal(rDnssec.path, 'dnssec');
 
-  const { records: [rHttps] } = await verify(data, { sidecar, ...makeVerifierNetwork(priv, { dnssec: false, revoked: true }) });
-  assert.equal(rHttps.status, 'Revoked');
-  assert.equal(rHttps.path, 'dns+https');
+  const { records: [rDns], httpsLookups } = await verify(data, { sidecar, ...makeVerifierNetwork(priv, { dnssec: false, revoked: true }) });
+  assert.equal(rDns.status, 'Revoked');
+  assert.equal(rDns.path, 'dns');
+  assert.equal(httpsLookups, 0);
+  const single = await verify(data, { sidecar, lookupTxt: () => ({ state: 'insecure', txt: [dnsTxtRecord(priv)] }),
+    fetchHttpsKey: () => dnsTxtRecord(priv) });
+  assert.equal(single.records[0].status, 'Unable to verify');
+  assert.equal(single.httpsLookups, 0);
 
   const { records: [invalid] } = await verify(new TextEncoder().encode('tampered'), { sidecar, ...makeVerifierNetwork(priv, { dnssec: true }) });
   assert.equal(invalid.status, 'Invalid');
@@ -803,7 +811,8 @@ test('verify trusts RFC 3161 tokens that embed a cross-signed copy of a trusted 
   const sidecar = new Uint8Array(await fs.readFile(join(REPO_ROOT, 'examples', 'dispatch.txt.sdpp')));
   const keyLine = (await fs.readFile(join(REPO_ROOT, 'public', '.well-known', 'sdpp', 'pq1.txt'), 'ascii')).trim();
   const net = {
-    lookupTxt: async () => ({ txt: [keyLine], state: 'insecure' }),
+    witnesses: [],
+    lookupProvider: async () => ({ txt: [keyLine], state: 'insecure' }),
     fetchHttpsKey: async () => `${keyLine}\n`,
   };
 

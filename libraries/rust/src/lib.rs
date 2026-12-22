@@ -1,9 +1,9 @@
 //! # SDPP — Simple Domain Provenance Protocol
 //!
 //! Sign files offline with a post-quantum ML-DSA key (FIPS 204; `mldsa87` by default, or `mldsa65`) and verify
-//! them against key records published in DNS (DNSSEC) or DNS plus publisher HTTPS. Every hash is SHA-512. This
+//! them using DNSSEC or three independent resolvers, with optional key record witnesses. This
 //! crate implements version 0.3.0 of the cross-language SDPP library API (`libraries/API.md`) and the protocol of
-//! `draft-lavista-sdpp-00`; with the `deterministic` option its records are byte-identical to the Go reference.
+//! `draft-lavista-sdpp-01`; with the `deterministic` option its records are byte-identical to the Go reference.
 //!
 //! ```no_run
 //! let key = sdpp::generate_key(None)?; // mldsa87
@@ -30,6 +30,7 @@ mod mldsa;
 mod pdf;
 mod text_formats;
 mod timestamps;
+mod witness;
 
 use sha2::{Digest, Sha512};
 use std::path::{Path, PathBuf};
@@ -50,6 +51,7 @@ pub use crate::keyhistory::{
 };
 pub use crate::keys::{PBKDF2_ITERATIONS, PrivateKey};
 pub use crate::timestamps::{TimestampEvidence, TimestampProof, TsaRoots};
+pub use crate::witness::{Observation, Witness, WitnessPolicy, WitnessReport};
 
 /// Library API version (`libraries/API.md`).
 pub const VERSION: &str = "0.3.0";
@@ -65,7 +67,7 @@ pub const SUPPORTED_FORMATS: [&str; 16] =
     ["png", "jpeg", "webp", "gif", "pdf", "mov", "mp4", "webm", "mp3", "docx", "xlsx", "pptx", "html", "js", "css", "json"];
 
 /// Built-in DNS-over-HTTPS resolvers as (name, URL).
-pub const RESOLVERS: [(&str, &str); 3] = doh::RESOLVERS;
+pub const RESOLVERS: [(&str, &str); 4] = doh::RESOLVERS;
 
 /// Tool-default RFC 3161 TSAs, in order of preference (the protocol names no TSA).
 pub const DEFAULT_TSA_URLS: [&str; 2] = ["http://timestamp.digicert.com", "https://timestamp.sectigo.com"];
@@ -81,7 +83,7 @@ pub const MAX_SIGNED_PART: usize = crate::core::MAX_SIGNED;
 pub const MAX_RECORD_LINE: usize = crate::core::MAX_LINE;
 /// Maximum `tst` fields per record.
 pub const MAX_TIMESTAMPS: usize = crate::core::MAX_TOKENS;
-/// Maximum unsigned evidence fields after `b` per record (`tst`, `dns`, `kh` and unknown names together).
+/// Maximum unsigned evidence fields after `b` per record (`tst`, `dns`, `kh`, `wit` and unknown names together).
 pub const MAX_EVIDENCE_FIELDS: usize = crate::core::MAX_EVIDENCE;
 /// Maximum records per file.
 pub const MAX_RECORDS: usize = crate::core::MAX_RECORDS;
@@ -95,13 +97,16 @@ pub const MAX_LOOKUPS: usize = crate::core::MAX_LOOKUPS;
 pub const MAX_HTTPS_KEY_FILE: usize = crate::core::MAX_HTTPS_BODY;
 
 pub const VERIFIED_DNSSEC: &str = "Verified (DNSSEC)";
+pub const VERIFIED_DNS: &str = "Verified (DNS, 3 resolvers)";
+pub const VERIFIED_PUBLIC_RECORD: &str = "Verified (DNS + public record)";
 pub const VERIFIED_DNS_HTTPS: &str = "Verified (DNS + HTTPS)";
 pub const INVALID: &str = "Invalid";
 pub const REVOKED: &str = "Revoked";
 pub const UNABLE_TO_VERIFY: &str = "Unable to verify";
 pub const UNSIGNED: &str = "Unsigned";
 /// Every status string, in the order above.
-pub const STATUSES: [&str; 6] = [VERIFIED_DNSSEC, VERIFIED_DNS_HTTPS, INVALID, REVOKED, UNABLE_TO_VERIFY, UNSIGNED];
+pub const STATUSES: [&str; 8] = [VERIFIED_DNSSEC, VERIFIED_DNS, VERIFIED_PUBLIC_RECORD, VERIFIED_DNS_HTTPS,
+    INVALID, REVOKED, UNABLE_TO_VERIFY, UNSIGNED];
 
 // --- Result and option types -------------------------------------------------
 
@@ -169,6 +174,8 @@ pub struct SignOptions {
     /// The signer's [`history_pointer`], appended to every new record as the unsigned evidence field `; kh=<value>`
     /// after `b=`. An error unless it is canonical padded Base64 of 64 octets. It never changes a verification result.
     pub history_pointer: Option<String>,
+    /// Up to four unsigned `id:locator` hints per new signature.
+    pub witness_pointers: Vec<String>,
 }
 
 impl Default for SignOptions {
@@ -183,6 +190,7 @@ impl Default for SignOptions {
             existing_sidecar: None,
             warn: None,
             history_pointer: None,
+            witness_pointers: vec![],
         }
     }
 }
@@ -199,6 +207,7 @@ impl std::fmt::Debug for SignOptions {
             .field("existing_sidecar", &self.existing_sidecar)
             .field("warn", &self.warn.is_some())
             .field("history_pointer", &self.history_pointer)
+            .field("witness_pointers", &self.witness_pointers)
             .finish()
     }
 }
@@ -215,6 +224,7 @@ pub enum TsaTrust {
 }
 
 type LookupHook = Box<dyn Fn(&str) -> Result<Answer>>;
+type ProviderHook = Box<dyn Fn(&str, &str) -> Result<Answer> + Send + Sync>;
 type FetchHook = Box<dyn Fn(&str, &str) -> Result<Vec<u8>>>;
 type WarnHook = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
 
@@ -223,7 +233,7 @@ pub struct VerifyOptions {
     /// A detached sidecar; otherwise the embedded signature is used.
     pub sidecar: Option<Vec<u8>>,
     pub filename: Option<String>,
-    /// `cloudflare` (default), `google` or `quad9`.
+    /// First operator: `cloudflare` (default), `google`, `quad9` or `dnssb`.
     pub resolver: String,
     /// Validate `tst=` tokens against these roots; `None` skips timestamps (`not checked`).
     pub tsa_roots: Option<TsaTrust>,
@@ -232,6 +242,9 @@ pub struct VerifyOptions {
     pub algorithms: Option<Vec<String>>,
     /// Test hook replacing the DoH TXT lookup; receives the owner name without a trailing dot.
     pub lookup_txt: Option<LookupHook>,
+    /// Owner and operator ID. Only `Error::Network` permits a reserve operator.
+    pub lookup_provider: Option<ProviderHook>,
+    pub witness: WitnessPolicy,
     /// Opt into publisher contact with `Some(Box::new(sdpp::fetch_https_key))` or another callback.
     pub fetch_https_key: Option<FetchHook>,
 }
@@ -245,6 +258,8 @@ impl Default for VerifyOptions {
             tsa_roots: None,
             algorithms: None,
             lookup_txt: None,
+            lookup_provider: None,
+            witness: WitnessPolicy::default(),
             fetch_https_key: None,
         }
     }
@@ -259,6 +274,8 @@ impl std::fmt::Debug for VerifyOptions {
             .field("tsa_roots", &self.tsa_roots)
             .field("algorithms", &self.algorithms)
             .field("lookup_txt", &self.lookup_txt.is_some())
+            .field("lookup_provider", &self.lookup_provider.is_some())
+            .field("witnesses", &self.witness.ids)
             .field("fetch_https_key", &self.fetch_https_key.is_some())
             .finish()
     }
@@ -303,6 +320,7 @@ fn params(options: &SignOptions) -> SignParams<'_> {
         source: options.source.as_deref(),
         deterministic: options.deterministic,
         history_pointer: options.history_pointer.as_deref(),
+        witness_pointers: &options.witness_pointers,
     }
 }
 
@@ -604,10 +622,10 @@ pub fn verify(data: &[u8], options: &VerifyOptions) -> Result<Report> {
     let validate = |token: &[u8], target: &[u8]| -> Result<timestamps::ValidatedTimestamp> {
         timestamps::validate_precise(tsa.as_ref().expect("roots"), token, target)
     };
-    let mut resolve = |name: &str| match &options.lookup_txt {
-        Some(hook) => hook(name),
-        None => doh::lookup(name, &resolver),
-    };
+    options.witness.validate()?;
+    if options.lookup_txt.is_some() && options.lookup_provider.is_some() {
+        return invalid("Choose a single DNS hook");
+    }
     match signed_target(data, options.sidecar.as_deref(), options.filename.as_deref()) {
         Ok((binding, content, payload)) => {
             let mut report = crate::core::verify_records(
@@ -616,11 +634,10 @@ pub fn verify(data: &[u8], options: &VerifyOptions) -> Result<Report> {
                 &binding,
                 policy.as_deref(),
                 tsa.as_ref().map(|_| &validate as crate::core::Validator),
-                &mut resolve,
-                options.fetch_https_key.as_ref(),
+                options,
             );
             if report.key_lookups > 0 {
-                if options.lookup_txt.is_some() {
+                if options.lookup_txt.is_some() || options.lookup_provider.is_some() {
                     report.dnssec_validation = Some("caller");
                 } else {
                     report.dnssec_validation = Some("resolver");

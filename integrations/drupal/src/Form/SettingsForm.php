@@ -197,10 +197,22 @@ final class SettingsForm extends ConfigFormBase {
       '#value' => '',
       '#attributes' => ['id' => 'sdpp-dns-hint', 'class' => ['description']],
     ];
+    $form['dns_check']['check_box']['check_witnesses'] = [
+      '#type' => 'checkbox',
+      '#title' => $this->t('Check the public record after three resolvers agree on unsigned DNS. Internet Archive and Arquivo.pt see your IP address and key URL.'),
+      '#default_value' => TRUE,
+      '#attributes' => ['id' => 'sdpp-check-witnesses'],
+    ];
+    $form['dns_check']['check_box']['check_site'] = [
+      '#type' => 'checkbox',
+      '#title' => $this->t('Also fetch the optional .txt and .pub files from your website.'),
+      '#default_value' => FALSE,
+      '#attributes' => ['id' => 'sdpp-check-site'],
+    ];
     $form['dns_check']['check_box']['wiz_check'] = [
       '#type' => 'html_tag',
       '#tag' => 'button',
-      '#value' => $this->t('Check DNS & HTTPS live now'),
+      '#value' => $this->t('Check domain setup'),
       '#attributes' => [
         'type' => 'button',
         'id' => 'sdpp-wiz-check',

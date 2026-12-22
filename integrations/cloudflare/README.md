@@ -9,6 +9,8 @@ Because Cloudflare controls both DNS and edge routing, this package sets up:
 
 No private keys are ever uploaded to Cloudflare. Keep your `.pem` private key offline or in your signing environment.
 
+For [key record witnesses](https://sdpp.net/publishers.html#witnesses), check that the exact HTTPS `<selector>.txt` URL returns the DNS line without redirects. Request captures separately after publishing or changing the key. The Worker does not submit URLs or authorize keys. Its CORS header lets a browser inspect the live file; archive replay depends on the archive's own headers.
+
 ---
 
 ## Prerequisite: Proxied (Orange-Cloud) Hostname

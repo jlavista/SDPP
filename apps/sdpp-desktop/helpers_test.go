@@ -2,9 +2,11 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -24,13 +26,16 @@ func TestMain(m *testing.M) {
 		return nil, &tsaError{msg: "cannot connect: " + errOffline.Error(), retry: true, unreachable: true}
 	}
 	tsaSleep = func(time.Duration) {}
-	verifyLookupTXT = func(string) (sdpp.Answer, error) { return sdpp.Answer{}, errOffline }
+	verifyLookupProvider = func(string, string) (sdpp.Answer, error) { return sdpp.Answer{}, errOffline }
 	verifyFetchHTTPSKey = func(string, string) ([]byte, error) { return nil, errOffline }
 	checkLookup = func(string, string, string) (sdpp.Answer, error) { return sdpp.Answer{}, errOffline }
 	checkGet = func(string, string, int) (*getResponse, error) { return nil, errOffline }
+	witnessGet = func(context.Context, string, int, int64) ([]byte, error) { return nil, errOffline }
 	fetchHistory = func(string) ([]byte, error) { return nil, errOffline }
 	fetchHistoryFile = func(string, string) ([]byte, error) { return nil, errOffline }
 	fetchURL = func(string, int, string) ([]byte, error) { return nil, errOffline }
+	publishClient.Transport = roundTrip(func(*http.Request) (*http.Response, error) { return nil, errOffline })
+	archivePoll = 0
 	os.Exit(m.Run())
 }
 
@@ -145,10 +150,14 @@ func newZone(state string) *zone { return &zone{state: state, records: map[strin
 func fakeDNS(t *testing.T, state string) *zone {
 	t.Helper()
 	z := newZone(state)
-	oldTXT, oldHTTPS := verifyLookupTXT, verifyFetchHTTPSKey
-	t.Cleanup(func() { verifyLookupTXT, verifyFetchHTTPSKey = oldTXT, oldHTTPS })
-	verifyLookupTXT, verifyFetchHTTPSKey = z.lookupTXT, z.fetchHTTPSKey
+	oldTXT, oldHTTPS := verifyLookupProvider, verifyFetchHTTPSKey
+	t.Cleanup(func() { verifyLookupProvider, verifyFetchHTTPSKey = oldTXT, oldHTTPS })
+	verifyLookupProvider, verifyFetchHTTPSKey = z.lookupProvider, z.fetchHTTPSKey
 	return z
+}
+
+func (z *zone) lookupProvider(name, _ string) (sdpp.Answer, error) {
+	return z.lookupTXT(name)
 }
 
 func (z *zone) publish(t *testing.T, domain, selector, line string) {

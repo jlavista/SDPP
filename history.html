@@ -83,11 +83,13 @@
             <dd>Digital files can be copied identically without disturbing paper or clay, so mathematics took over: a private key signs the exact bytes of a file, and anyone holding the public key detects even a one-bit edit.</dd>
             <dt>Domain-anchored keys: DKIM and SDPP (2000s-present)</dt>
             <dd>Email authentication (<a href="https://www.rfc-editor.org/rfc/rfc6376">DKIM</a>) showed that organizations do not need a new central registry to connect a public key to an identity; they can publish the key under their own domain name in DNS. <strong>SDPP</strong> brings that model to files: an unchanged document accompanied by a small <code>.sdpp</code> signature file whose public key is authorized directly by the publisher's domain. Its signatures use ML-DSA, the post-quantum algorithm NIST standardized in 2024, so that a seal made today should still resist forgery after large quantum computers arrive.</dd>
+            <dt>Key record witnesses (2026 proposal)</dt>
+            <dd>Public web archives can show when they saw the same key record. The <a href="./specifications.html#witness">witness proposal</a> keeps DNS in charge of authorization and revocation.</dd>
           </dl>
         </section>
       </article>
     </div>
   </main>
-  <!-- site-footer: SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-00); it is not an adopted IETF standard. Artifact photograph courtesy of The Metropolitan Museum of Art Open Access program (CC0). -->
+  <!-- site-footer: SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-01); it is not an adopted IETF standard. Artifact photograph courtesy of The Metropolitan Museum of Art Open Access program (CC0). -->
 </body>
 </html>

@@ -50,6 +50,71 @@ import static org.junit.jupiter.api.DynamicTest.dynamicTest;
 
 /** The shared fixtures, run as libraries/API.md "Conformance" describes. */
 class ConformanceTest {
+    @Test
+    void keyRecordWitnesses() {
+        var f = read("sdpp-witness-cases-00.json");
+        for (var test : f.get("cases")) {
+            var rows = new ArrayList<Witness>();
+            for (var name : strings(test.get("captures"))) {
+                var c = f.get("captures").get(name);
+                if (!c.get("url").equals(f.get("url")) || c.get("status").asInt() != 200) continue;
+                var line = text(c, "body").replaceFirst("\\n\\z", "");
+                try { Core.keyRecord(List.of(line)); }
+                catch (SdppDiscoveryException e) { continue; }
+                var obs = new Witness.Observation(c.get("at").asLong(), line.equals(text(f, "record")), text(c, "url"));
+                rows.add(new Witness(text(c, "id"), List.of(obs), List.of(), ""));
+            }
+            var policy = new Witness.Policy(List.of("ia", "arquivo"), test.get("minWitnesses").asInt(),
+                    f.get("threshold").asLong(), null);
+            var result = Witness.assess(rows, f.get("now").asLong(), policy);
+            assertEquals(test.get("onRecordSince").isNull() ? null : test.get("onRecordSince").longValue(),
+                    result.onRecordSince(), text(test, "id"));
+            assertEquals(text(test, "expected").equals(Sdpp.UNABLE_TO_VERIFY), result.conflict() != null);
+            if (test.has("firstSeen")) assertEquals(test.get("firstSeen").asLong(), result.firstSeen());
+        }
+        for (var test : f.get("pointers")) {
+            var tail = "; wit=" + String.join("; wit=", strings(test.get("values")));
+            if (test.get("valid").asBoolean()) assertEquals(4, Sdpp.parseRecord(RECORD + tail).evidence().size());
+            else assertThrows(SdppFormatException.class, () -> Sdpp.parseRecord(RECORD + tail));
+        }
+        for (var test : f.get("dns")) {
+            var called = new java.util.concurrent.atomic.AtomicBoolean();
+            var options = VerifyOptions.builder().sidecar(SIDECAR).lookupProvider((owner, id) -> {
+                var state = test.get("answers").get(List.copyOf(Sdpp.RESOLVERS.keySet()).indexOf(id)).asText();
+                return switch (state) {
+                    case "timeout" -> null;
+                    case "revoked" -> new Answer(List.of("v=SDPP1; a=mldsa87; ph="), "insecure");
+                    case "changed" -> new Answer(List.of(text(f, "record")), "insecure");
+                    case "secure", "indeterminate" -> new Answer(List.of(DNS_TXT), state);
+                    default -> new Answer(List.of(DNS_TXT), "insecure");
+                };
+            }).witness(new Witness.Policy(List.of("ia"), 1, 0, (url, limit, at) -> {
+                called.set(true);
+                throw new java.io.IOException("offline");
+            })).build();
+            var report = Sdpp.verify(CONTENT, options);
+            assertStatuses(List.of(text(test, "expected")), report, null);
+            assertEquals(test.get("witness").asBoolean(), called.get());
+            assertEquals(0, report.httpsLookups());
+        }
+        var sidecar = Sdpp.signDetached(CONTENT, DOMAIN, SELECTOR, KEY, SignOptions.builder()
+                .witnessPointers(List.of("perma:AB12-CD34")).build());
+        var policy = new Witness.Policy(Witness.Policy.defaults().ids(), 2, 0, (url, limit, at) -> {
+            if (at != null) {
+                assertTrue(url.endsWith("id_/" + text(f, "url")));
+                return ascii(DNS_TXT + "\n");
+            }
+            var indexes = f.get("indexes");
+            String index = url.startsWith("https://arquivo.pt/") ? text(indexes, "arquivo") : indexes.get("ia").toString();
+            return utf8(index.replace("2026", "2016"));
+        });
+        var report = Sdpp.verify(CONTENT, VerifyOptions.builder().sidecar(sidecar).witness(policy)
+                .lookupProvider((owner, id) -> new Answer(List.of(DNS_TXT), "insecure")).fetchHttpsKey(Fixtures::noNetwork).build());
+        assertStatuses(List.of(Sdpp.VERIFIED_PUBLIC_RECORD), report, null);
+        assertTrue(Sdpp.isVerified(report));
+        assertEquals(List.of("https://perma.cc/AB12-CD34"), report.records().getFirst().witnesses().getLast().links());
+    }
+
     private static List<JsonNode> list(JsonNode array) {
         List<JsonNode> out = new ArrayList<>();
         array.forEach(out::add);

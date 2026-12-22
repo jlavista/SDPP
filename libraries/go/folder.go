@@ -298,7 +298,7 @@ func SignFolder(folder, domain, selector string, key *PrivateKey, opts *SignFold
 			fallback = name + ".sdpp holds other signers' signatures, which embedding would invalidate by changing the file"
 		}
 		if embed && found != nil {
-			line, err := signLine(digest, key, domain, selector, now, "", found.Format, opts.Deterministic, opts.HistoryPointer)
+			line, err := signLine(digest, key, domain, selector, now, "", found.Format, opts.Deterministic, opts.HistoryPointer, opts.WitnessPointers...)
 			if err != nil {
 				return written, err
 			}
@@ -326,7 +326,7 @@ func SignFolder(folder, domain, selector string, key *PrivateKey, opts *SignFold
 		if embed && fallback != "" {
 			warn(fmt.Sprintf("%s: %s; signing in %s.sdpp instead", path, fallback, name))
 		}
-		line, err := signLine(whole[:], key, domain, selector, now, "", detachedBinding, opts.Deterministic, opts.HistoryPointer)
+		line, err := signLine(whole[:], key, domain, selector, now, "", detachedBinding, opts.Deterministic, opts.HistoryPointer, opts.WitnessPointers...)
 		if err != nil {
 			return written, err
 		}

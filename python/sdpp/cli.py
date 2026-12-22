@@ -23,7 +23,7 @@ from urllib.parse import urlsplit
 
 import idna
 
-from . import api, core, doh, embed as embedding, keyhistory, rdap, sigsum, tsa
+from . import api, core, doh, embed as embedding, keyhistory, rdap, sigsum, tsa, witness, witness_publish
 from .core import ALGORITHM_INFO, DiscoveryError, FormatError
 from .keyhistory import HistoryError, HistoryFinding, HistoryReport
 from .timestamps import TimestampProof
@@ -50,7 +50,9 @@ Commands:
   keygen             Create an ML-DSA signing key and the records to publish for it
   sign               Sign one file (a .sdpp file, or inside the file with --embed) and timestamp it
   sign-folder        Sign every file in a folder that lacks a current signature
-  verify             Verify a file's signatures (DNS-over-HTTPS, DNSSEC, HTTPS key line, timestamps)
+  verify             Verify a file's signatures (DNS, key record witnesses, timestamps)
+  witness            Save or inspect public key records (save, status)
+  evidence           Add stored or supplied witness pointers (add-witness)
   inspect            Show a file's format and signature records without network access
   strip              Write the exact signed original without its embedded signature
   timestamp          Add a trusted RFC 3161 timestamp to a signature (request, fetch, validate, attach)
@@ -78,7 +80,7 @@ Creates a new ML-DSA signing key for DOMAIN and writes three new files (it never
   NAME.txt  the key record line: v=SDPP1; a=ALG; ph=<Base64 SHA-512 of the public key>
   NAME.pub  the public key in Base64 (an optional discovery file)
 Then prints what to publish: the DNS TXT record at NAME._sdpp.DOMAIN (the NAME.txt line), and the URLs for
-NAME.txt (https://DOMAIN/.well-known/sdpp/NAME.txt, needed when the zone is not DNSSEC-signed) and NAME.pub
+NAME.txt (https://DOMAIN/.well-known/sdpp/NAME.txt, for key record witnesses and optional HTTPS) and NAME.pub
 (https://DOMAIN/.well-known/sdpp/NAME.pub, recommended). Keep the .pem file private.
 
 With --root it creates a root key for the domain's key history instead (see "sdpp help history-add"): it writes
@@ -150,15 +152,31 @@ Options:
   --tsa URL               use only this RFC 3161 authority (no fallback)
   --tsa-ca PATH           validate timestamps against the CA certificates in this PEM file instead
   --json                  print {"folder", "files": [{"path", "timestamp"}], "warnings"} instead""",
+    "witness": """\
+Usage: sdpp witness save|status --domain DOMAIN --selector NAME [--witness ia,arquivo,perma]
+                   [--min-witnesses 1|2] [--pointer perma:AB12-CD34] [--confirm] [--json]
+
+Save checks the published .txt against DNS. Use --confirm to submit to configured accounts.
+Use --pointer to store a manually checked Perma.cc link on this device.
+Set IA_ACCESS_KEY and IA_SECRET_KEY for Wayback, PERMA_API_KEY for Perma.cc. Without
+credentials, use the manual links. Arquivo.pt requires ArchivePageNow. Submitted is not
+confirmed. Status reads the indexes, never the publisher. Perma.cc is link only.""",
+    "evidence": """\
+Usage: sdpp evidence add-witness FILE [--pointer perma:AB12-CD34] [--out PATH]
+
+Append unsigned pointers to a sidecar or embedded records without re-signing.
+By default use saved pointers for each record and update the signature file atomically.""",
     "verify": """\
-Usage: sdpp verify FILE [--sidecar FILE.sdpp] [--resolver cloudflare|google|quad9] [--tsa-ca PATH] [--no-tsa]
+Usage: sdpp verify FILE [--sidecar FILE.sdpp] [--resolver cloudflare|google|quad9|dnssb] [--tsa-ca PATH] [--no-tsa]
                    [--algorithms mldsa87,mldsa65] [--expected-domain DOMAIN] [--any-expected]
+                   [--no-witness | --witness ia,arquivo,perma] [--min-witnesses 1|2]
                    [--local-dnssec] [--confirm-publisher] [--history] [--registration] [--json]
 
 Verifies FILE's signatures: those in --sidecar, else in FILE.sdpp when it exists, else the one embedded in
 FILE. Each signing key must match the domain's DNS TXT record at NAME._sdpp.DOMAIN (DNS-over-HTTPS with
-DNSSEC); when the zone is not DNSSEC-signed, the identical line must also be served at
-https://DOMAIN/.well-known/sdpp/NAME.txt. Use --confirm-publisher to allow that request.
+DNSSEC); proven unsigned delegations require three agreeing resolvers. By default independent
+archives see the key URL and your IP address, not your file. --no-witness disables these lookups.
+--confirm-publisher permits a direct request only when public corroboration is absent.
 Timestamps are checked against the built-in public TSA roots.
 
 Shows, per signature: the result, the signing domain and key, the algorithm, how the key was authorized, the
@@ -174,7 +192,10 @@ Options:
   --expected-domain DOMAIN  require every signature to verify for this exact domain
   --any-expected          accept at least one verified record for --expected-domain; still show all records
   --local-dnssec          verify live DNSSEC proofs locally instead of trusting the resolver
-  --confirm-publisher     allow publisher HTTPS for unsigned DNS (reveals your IP address and time)
+  --no-witness            disable key record witness lookups and links
+  --witness LIST          select ia,arquivo,perma (Perma.cc is link only)
+  --min-witnesses N       require 1 (default) or 2 witnesses at least 30 days ago for the stronger label
+  --confirm-publisher     try publisher HTTPS only if uncorroborated (reveals your IP and time)
   --history               also fetch each signing domain's key history (https://DOMAIN/.well-known/sdpp/history/
                           entries.txt; this contacts the publisher), show when the key was added and which key
                           endorsed it, and check the Sigsum proofs served beside it (submitter.pub, N.proof) to
@@ -639,10 +660,11 @@ def _keygen(args: argparse.Namespace) -> int:
     print("1. Publish this DNS TXT record:")
     print(f"     Name   {owner}")
     print(f"     Value  {line}")
-    print(f"2. If the zone is not DNSSEC-signed, also serve {txt_path.name}, unchanged, at")
+    print(f"2. For key record witnesses, serve {txt_path.name}, unchanged and without redirects, at")
     print(f"     {https_url}")
     print(f"3. Recommended: serve {pub_path.name} at")
     print(f"     {pub_url}")
+    print(f"4. Optional: once the files are live, run sdpp witness save --domain {args.domain} --selector {args.selector}")
     return 0
 
 
@@ -705,7 +727,7 @@ def _embed(data: bytes, filename: str, key: Any, args: argparse.Namespace,
         raise embedding.UnsupportedContainer("not a format that can carry an embedded signature")
     lines = _current_lines(found.payload, found.content, f"{filename}'s embedded signature", found.format)
     line = core.sign_line(hashlib.sha512(found.content).digest(), key, args.domain, args.selector, _now(),
-                          args.source, found.format, history_pointer=pointer)
+                          args.source, found.format, history_pointer=pointer, witness_pointers=args.witness_pointers)
     payload = b"".join(x + b"\n" for x in [*lines, line])
     if len(lines) >= core.MAX_RECORDS:
         raise embedding.UnsupportedContainer(f"embedded SDPP block already holds {core.MAX_RECORDS} records")
@@ -738,6 +760,7 @@ def _sign(args: argparse.Namespace) -> int:
         warnings.append(message)
 
     pointer = _history_pointer(history, args.history, args.selector, key, warn)
+    args.witness_pointers = witness_publish.stored(args.domain, args.selector)
     mode, binding, output = "detached", None, b""
     target = Path(args.out) if args.out else sidecar_path
     if args.embed:
@@ -752,7 +775,7 @@ def _sign(args: argparse.Namespace) -> int:
         existing = _read_head(sidecar_path, core.MAX_SDPP + 1) if sidecar_path.is_file() else None
         lines = _current_lines(existing, data, str(sidecar_path), api.DETACHED)
         line = core.sign_line(hashlib.sha512(data).digest(), key, args.domain, args.selector, _now(),
-                              args.source, history_pointer=pointer)
+                              args.source, history_pointer=pointer, witness_pointers=args.witness_pointers)
         output = b"".join(x + b"\n" for x in [*lines, line])
         core.split_sidecar(output)
         stamp_name = target.name if target.name.lower().endswith(".sdpp") else f"{target.name}.sdpp"
@@ -809,7 +832,7 @@ def _sign_folder(args: argparse.Namespace) -> int:
 
     pointer = _history_pointer(history, args.history, args.selector, key, warn)
     written = api.sign_folder(folder, args.domain, args.selector, key, embed=args.embed, time=_now(), warn=warn,
-                              history_pointer=pointer)
+                              history_pointer=pointer, witness_pointers=witness_publish.stored(args.domain, args.selector))
     stamps: dict[Path, tuple[str, TimestampProof]] = {}
     if roots is not None and written:
         client = _tsa_client(tsa_url)
@@ -847,6 +870,10 @@ def _verify_parser() -> _Parser:
     p.add_argument("--expected-domain")
     p.add_argument("--any-expected", action="store_true")
     p.add_argument("--confirm-publisher", action="store_true")
+    group = p.add_mutually_exclusive_group()
+    group.add_argument("--no-witness", action="store_true")
+    group.add_argument("--witness")
+    p.add_argument("--min-witnesses", type=int, choices=(1, 2), default=1)
     p.add_argument("--local-dnssec", action="store_true")
     p.add_argument("--registration", action="store_true")
     p.add_argument("--json", action="store_true")
@@ -889,6 +916,8 @@ def _authorization(result: core.Result) -> str | None:
     owner = api.dns_name(result.domain, result.selector)
     if result.status == api.VERIFIED_DNSSEC:
         return f"DNSSEC-signed key record at {owner}"
+    if result.status in (api.VERIFIED_DNS, api.VERIFIED_PUBLIC_RECORD):
+        return f"key record at {owner} ({', '.join(result.resolvers)})"
     if result.status == api.VERIFIED_DNS_HTTPS:
         return (f"key record at {owner} (zone not DNSSEC-signed) and the identical line at "
                 f"{api.https_key_url(result.domain, result.selector)}")
@@ -936,6 +965,7 @@ def _verify(args: argparse.Namespace) -> int:
     roots = None if args.no_tsa else _tsa_roots(args.tsa_ca)
     report = api.verify(data, sidecar=sidecar, filename=path.name, resolver=args.resolver, tsa_roots=roots,
                         algorithms=algorithms, local_dnssec=args.local_dnssec,
+                        witnesses=() if args.no_witness else _witness_ids(args.witness), min_witnesses=args.min_witnesses,
                         fetch_https_key=api.fetch_https_key if args.confirm_publisher else None)
     summary = report.summary(args.expected_domain)
     matches = args.expected_domain is None or all(r.domain == args.expected_domain for r in report.records)
@@ -948,7 +978,7 @@ def _verify(args: argparse.Namespace) -> int:
     if args.history or args.registration:
         records = _signed_records(data, sidecar, path.name, len(report.records))
         for index, row in enumerate(report.records):
-            if row.status not in (api.VERIFIED_DNSSEC, api.VERIFIED_DNS_HTTPS, api.REVOKED):
+            if row.status not in (*core.VERIFIED_STATUSES, api.REVOKED):
                 records[index] = None
     if args.history:
         histories = _fetch_histories(records)
@@ -1000,13 +1030,15 @@ def _verify(args: argparse.Namespace) -> int:
         if summary["states"][i - 1] != "Verified":
             rows.insert(0, ("Summary", summary["states"][i - 1]))
         if result.domain is not None:
-            label = "Signed by" if result.status in (api.VERIFIED_DNSSEC, api.VERIFIED_DNS_HTTPS) else "Claimed domain"
+            label = "Signed by" if result.status in core.VERIFIED_STATUSES else "Claimed domain"
             rows.append((label, f'{_display_domain(result.domain)} (selector "{result.selector}")'))
         if result.algorithm is not None:
             rows.append(("Algorithm", _algorithm(result.algorithm)))
         authorization = _authorization(result)
         if authorization:
             rows.append(("Authorized", authorization))
+        if result.witnesses:
+            rows.extend(_witness_rows(result))
         if result.time is not None:
             rows.append(("Signed at", f"{_when(result.time)} (stated by the signer)"))
         rows.extend(_time_lines(result.time_evidence))
@@ -1658,11 +1690,13 @@ def _history_change(event: str, args: argparse.Namespace) -> int:
     if event == "add" and root:
         steps.append(f"Keep {args.key} offline: a root key has no key record and never signs files")
     elif event == "add":
-        steps.append(f"Then publish the key record of {args.selector} (and its HTTPS copy, if the zone is not "
-                     f"DNSSEC-signed):\n     {owner} TXT \"{record}\"")
+        steps.append(f"Then publish the key record of {args.selector} (and its HTTPS copy for witnesses):\n"
+                     f"     {owner} TXT \"{record}\"")
     elif event == "retire" and record is not None:
         steps.append(f"Give the key record the same cutoff (and its HTTPS copy, if served):\n"
                      f"     {owner} TXT \"{record}\"")
+    if record is not None:
+        steps.append(f"Once live, run: sdpp witness save --domain {args.domain} --selector {args.selector}")
     print("Next:")
     for i, step in enumerate(steps, 1):
         print(f"{i}. {step}")
@@ -1851,9 +1885,101 @@ def _history_log(args: argparse.Namespace) -> int:
     return 0
 
 
+def _witness_ids(option):
+    return witness.policy(None if option is None else [i.strip() for i in option.split(",")])
+
+
+def _witness_rows(result):
+    since = result.on_record_since
+    summary = f"on record since {_when(since)}" if since is not None else (
+        f"key first seen {_when(result.first_seen)}" if result.first_seen is not None else "not corroborated")
+    if result.conflict is not None:
+        summary = f"newest capture differs from DNS at {_when(result.conflict)}"
+    yield "Public record", f"{summary} (minimum {result.min_witnesses}, {result.threshold} seconds)"
+    for w in result.witnesses:
+        if w.note:
+            yield w.id, w.note
+        for link in w.links:
+            yield w.id, link
+        for o in w.observations:
+            yield w.id, f"{_when(o.at)}: {'matches' if o.match else 'differs'} {o.url}"
+
+
+def _witness_parser():
+    p = _parser("witness")
+    p.add_argument("action", choices=("save", "status"))
+    p.add_argument("--confirm", action="store_true")
+    p.add_argument("--pointer")
+    p.add_argument("--domain", required=True)
+    p.add_argument("--selector", required=True)
+    p.add_argument("--witness")
+    p.add_argument("--min-witnesses", type=int, choices=(1, 2), default=1)
+    p.add_argument("--json", action="store_true")
+    return p
+
+
+def _witness(args):
+    if args.action != "save" and (args.confirm or args.pointer is not None):
+        raise CliError("--confirm and --pointer are only for witness save")
+    domain, selector = core.input_domain(args.domain), args.selector
+    ids = _witness_ids(args.witness)
+    answer = doh.agreement(core.owner(domain, selector))
+    if answer.problem or answer.state == "indeterminate":
+        raise CliError(answer.problem or "DNSSEC status indeterminate")
+    _, ph, line, _ = core.key_record(answer.txt)
+    if args.action == "save":
+        rows = witness_publish.save(domain, selector, line, ids, confirm=args.confirm, pointer=args.pointer)
+        if args.json:
+            _json(rows)
+        else:
+            for row in rows:
+                print(row["id"], row["status"], row.get("error") or row.get("link"), row.get("job", ""), row["url"])
+        return int(any(r["status"] in ("manual", "error", "unconfirmed") for r in rows))
+    result = witness.check(domain, selector, line, witness_publish.stored(domain, selector), ids=ids,
+                           minimum=args.min_witnesses)
+    if args.json:
+        _json({"dns": line, "revoked": ph is None, "resolvers": answer.resolvers, **asdict(result)})
+    else:
+        print("DNS:", line, "(revoked)" if ph is None else "")
+        for label, value in _witness_rows(result):
+            print(LABEL.format(label, value))
+    return int(result.conflict is not None)
+
+
+def _evidence_parser():
+    p = _parser("evidence")
+    p.add_argument("action", choices=("add-witness",))
+    p.add_argument("file")
+    p.add_argument("--pointer", action="append")
+    p.add_argument("--out")
+    return p
+
+
+def _evidence(args):
+    path = Path(args.file)
+    if path.suffix.lower() != ".sdpp":
+        path = _sidecar_for(path) or path
+    data = path.read_bytes()
+    if path.suffix.lower() == ".sdpp":
+        updated = witness_publish.add(data, args.pointer)
+    else:
+        found = embedding.extract(data, path.name)
+        if not found or not found.payload:
+            raise CliError("No signature found")
+        updated = embedding.rewrite(data, path.name, found, witness_publish.add(found.payload, args.pointer))
+    if args.out:
+        _write_new(args.out, updated)
+    else:
+        api._replace(path, updated)
+    print(args.out or path)
+    return 0
+
+
 # --- dispatch -------------------------------------------------------------------------------------------------
 
 COMMANDS = {
+    "witness": (_witness_parser, _witness),
+    "evidence": (_evidence_parser, _evidence),
     "keygen": (_keygen_parser, _keygen),
     "sign": (lambda: _sign_parser("sign"), _sign),
     "sign-folder": (lambda: _sign_parser("sign-folder"), _sign_folder),

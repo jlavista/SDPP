@@ -13,6 +13,7 @@ type testVectorsFile struct {
 	Vectors          []vector   `json:"vectors"`
 	KeyFiles         []keyFile  `json:"key_files"`
 	VersionEnvelopes []envelope `json:"version_envelopes"`
+	WitnessTails     []string   `json:"witness_tails"`
 }
 
 type vector struct {
@@ -238,5 +239,9 @@ func buildTestVectors() *testVectorsFile {
 		},
 		KeyFiles:         buildKeyFiles(k87),
 		VersionEnvelopes: buildVersionEnvelopes(),
+		WitnessTails: []string{
+			"; wit=perma:AB12-CD34",
+			"; wit=ia:20261222025507; wit=arquivo:20260101120000; wit=future:v1.2_3; wit=perma:AB12-CD34",
+		},
 	}
 }

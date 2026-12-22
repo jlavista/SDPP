@@ -1,12 +1,14 @@
-// Offline conformance checks over the five fixture files (libraries/API.md, "Conformance"), run in the browser by
+// Offline conformance checks over the shared fixtures (libraries/API.md, "Conformance"), run in the browser by
 // developers.html#implementers. Every DNS and HTTPS answer is simulated; nothing leaves the page.
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 import {
-  archivalImprintInput, base64, digest, DiscoveryError, fingerprint, from64, httpsKeyUrl, keyRecordLine, octets, owner, parse,
+  archivalImprintInput, base64, digest, DiscoveryError, fingerprint, FormatError, from64, httpsKeyUrl, keyRecordLine, octets, owner, parse,
   parseKeyRecord, publicKeyUrl, redirectAllowed, signingInput, splitLines, utf8, verify, verifySignature,
   type Algorithm, type Confirm, type DnssecState, type Resolver, type TimeEvidence,
 } from './core';
-import { readPacket, readTxt } from './doh';
+import { liveResolver, readPacket, readTxt } from './doh';
+import { assess, type Witness } from './witness';
+import witnessCases from '../fixtures/sdpp-witness-cases-00.json';
 import { detect, extract } from './embed';
 import { ownerName, referenceVector, testVectors, timestampExample, type TimeEvidenceJson } from './fixtures';
 import { loadPrivateKey, publicKeyOf, type PrivateKey } from './keyfile';
@@ -224,7 +226,8 @@ export async function runChecks(): Promise<Check[]> {
     });
   }
   for (const c of assurance?.cases ?? []) {
-    const resolve: Resolver = async () => (c.dns_state === 'error' ? failDns() : { state: c.dns_state as DnssecState, txt: c.dns_txt });
+    const resolve = liveResolver('Cloudflare', false, async () =>
+      c.dns_state === 'error' ? failDns() : { state: c.dns_state as DnssecState, txt: c.dns_txt });
     const confirm: Confirm = async () => {
       if (c.https_body === null) throw new Error('Simulated HTTPS failure');
       return utf8.encode(c.https_body);
@@ -234,7 +237,7 @@ export async function runChecks(): Promise<Check[]> {
     expected.push(`${c.expect_key_lookups} key and ${c.expect_https_lookups} HTTPS lookup(s)`);
     await attempt(`${c.id}: ${c.description}`, expected.join('; '), async () => {
       const content = c.content_hex === undefined ? refContent : hexToBytes(c.content_hex);
-      const report = await verify(content, refSidecar, { resolve, confirm });
+      const report = await verify(content, refSidecar, { resolve, confirm, witness: false });
       const r = report.records[0];
       const actual: string[] = [r.status];
       if (c.expect_reason_contains !== undefined) {
@@ -245,6 +248,47 @@ export async function runChecks(): Promise<Check[]> {
       return actual.join('; ');
     });
   }
+  group = 'Key record witnesses';
+  for (const tail of testVectors.witness_tails ?? []) {
+    await attempt(`Unsigned tail ${tail}`, tail, () =>
+      parse(ref.record + tail).evidence.map(f => `; ${f.name}=${f.value}`).join(''));
+  }
+  for (const c of witnessCases.pointers) {
+    const tail = `; wit=${c.values.join('; wit=')}`;
+    await attempt(`Pointer ${tail}`, c.valid, () => {
+      try { parse(ref.record + tail); return true; }
+      catch (e) { if (e instanceof FormatError) return false; throw e; }
+    });
+  }
+  const captures = new Map(Object.entries(witnessCases.captures));
+  for (const c of witnessCases.cases) {
+    const rows: Witness[] = [];
+    for (const name of c.captures) {
+      const { id, url, status, body, at } = captures.get(name)!;
+      const line = body.endsWith('\n') ? body.slice(0, -1) : body;
+      if ((id === 'ia' || id === 'arquivo' || id === 'perma') && url === witnessCases.url && status === 200 && parseKeyRecord(line)) {
+        rows.push({ id, observations: [{ at, match: line === witnessCases.record, url }], links: [], note: '' });
+      }
+    }
+    const report = assess(rows, witnessCases.now, c.minWitnesses, witnessCases.threshold);
+    add(c.id, `${c.expected} / ${c.onRecordSince}`, `${report.conflict !== null ? 'Unable to verify'
+      : report.onRecordSince !== null ? 'Verified (DNS + public record)' : 'Verified (DNS, 3 resolvers)'} / ${report.onRecordSince}`);
+  }
+  for (const c of witnessCases.dns) {
+    await attempt(c.answers.join(', '), `${c.expected} / ${c.witness}`, async () => {
+      let contacted = false;
+      const resolve = liveResolver('Cloudflare', false, async (_, id) => {
+        const type = c.answers[['Cloudflare', 'Google', 'Quad9', 'DNSSB'].indexOf(id)];
+        if (type === 'timeout') return null;
+        return { state: type === 'secure' || type === 'indeterminate' ? type : 'insecure',
+          txt: [type === 'changed' ? witnessCases.record : type === 'revoked' ? 'v=SDPP1; a=mldsa87; ph=' : ref.dns_txt] };
+      });
+      const report = await verify(refContent, refSidecar, { resolve,
+        witness: { witnesses: ['arquivo'], get: async () => { contacted = true; return new Uint8Array(); } } });
+      return `${statuses(report.records)} / ${contacted}`;
+    });
+  }
+
   group = 'HTTPS redirects';
   for (const r of assurance?.redirect_cases ?? []) {
     add(`${r.domain}/${r.selector}: HTTP ${r.status} to ${r.location}`, r.expect,

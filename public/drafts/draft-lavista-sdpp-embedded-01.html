@@ -1,0 +1,1897 @@
+<!DOCTYPE html>
+<html lang="en" class="Internet-Draft">
+<head>
+<meta charset="utf-8">
+<meta content="Common,Latin" name="scripts">
+<meta content="initial-scale=1.0" name="viewport">
+<title>Simple Domain Provenance Protocol (SDPP): Experimental Embedded Signature Bindings</title>
+<meta content="Juan Lavista Ferres" name="author">
+<meta content="
+       An SDPP signature can travel in a file rather than beside it. This document proposes reversible storage in fifteen file formats and the common rules also used by the separate PDF binding. All sixteen embedded formats are experimental. They authenticate the original file bytes, not a rendering, linked resources or the safety of opening the file.
+    " name="description">
+<meta content="xml2rfc 3.35.0" name="generator">
+<meta content="draft-lavista-sdpp-embedded-01" name="ietf.draft">
+<!-- Generator version information:
+  xml2rfc 3.35.0
+    Python 3.12.10
+    ConfigArgParse 1.10.2
+    google-i18n-address 3.1.1
+    intervaltree 3.2.1
+    Jinja2 3.1.6
+    lxml 6.1.3
+    natsort 8.4.0
+    platformdirs 4.14.8
+    pycountry 26.2.16
+    pypdf 7.1.1
+    PyYAML 6.0.4
+    requests 2.34.2
+    wcwidth 0.9.5
+-->
+<link href="draft-lavista-sdpp-embedded-01.xml" rel="alternate" type="application/rfc+xml">
+<link href="#copyright" rel="license">
+<style type="text/css">/*
+
+  NOTE: Changes at the bottom of this file overrides some earlier settings.
+
+  Once the style has stabilized and has been adopted as an official RFC style,
+  this can be consolidated so that style settings occur only in one place, but
+  for now the contents of this file consists first of the initial CSS work as
+  provided to the RFC Formatter (xml2rfc) work, followed by itemized and
+  commented changes found necessary during the development of the v3
+  formatters.
+
+*/
+
+/* fonts */
+@import url('https://static.ietf.org/fonts/noto-sans/import.css'); /* Sans-serif */
+@import url('https://static.ietf.org/fonts/noto-serif/import.css'); /* Serif (print) */
+@import url('https://static.ietf.org/fonts/roboto-mono/import.css'); /* Monospace */
+
+:root {
+  --font-sans: 'Noto Sans', Arial, Helvetica, sans-serif;
+  --font-serif: 'Noto Serif', 'Times', 'Times New Roman', serif;
+  --font-mono: 'Roboto Mono', Courier, 'Courier New', monospace;
+}
+
+@viewport {
+  zoom: 1.0;
+}
+@-ms-viewport {
+  width: extend-to-zoom;
+  zoom: 1.0;
+}
+/* general and mobile first */
+html {
+}
+body {
+  max-width: 90%;
+  margin: 1.5em auto;
+  color: #222;
+  background-color: #fff;
+  font-size: 14px;
+  font-family: var(--font-sans);
+  line-height: 1.6;
+  scroll-behavior: smooth;
+  overflow-wrap: break-word;
+}
+.ears {
+  display: none;
+}
+
+/* headings */
+#title, h1, h2, h3, h4, h5, h6 {
+  margin: 1em 0 0.5em;
+  font-weight: bold;
+  line-height: 1.3;
+}
+#title {
+  clear: both;
+  border-bottom: 1px solid #ddd;
+  margin: 0 0 0.5em 0;
+  padding: 1em 0 0.5em;
+}
+.author {
+  padding-bottom: 4px;
+}
+h1 {
+  font-size: 26px;
+  margin: 1em 0;
+}
+h2 {
+  font-size: 22px;
+  margin-top: -20px;  /* provide offset for in-page anchors */
+  padding-top: 33px;
+}
+h3 {
+  font-size: 18px;
+  margin-top: -36px;  /* provide offset for in-page anchors */
+  padding-top: 42px;
+}
+h4 {
+  font-size: 16px;
+  margin-top: -36px;  /* provide offset for in-page anchors */
+  padding-top: 42px;
+}
+h5, h6 {
+  font-size: 14px;
+}
+#n-copyright-notice {
+  border-bottom: 1px solid #ddd;
+  padding-bottom: 1em;
+  margin-bottom: 1em;
+}
+/* general structure */
+p {
+  padding: 0;
+  margin: 0 0 1em 0;
+  text-align: left;
+}
+div, span {
+  position: relative;
+}
+div {
+  margin: 0;
+}
+.alignRight.art-text {
+  background-color: #f9f9f9;
+  border: 1px solid #eee;
+  border-radius: 3px;
+  padding: 1em 1em 0;
+  margin-bottom: 1.5em;
+}
+.alignRight.art-text pre {
+  padding: 0;
+}
+.alignRight {
+  margin: 1em 0;
+}
+.alignRight > *:first-child {
+  border: none;
+  margin: 0;
+  float: right;
+  clear: both;
+}
+.alignRight > *:nth-child(2) {
+  clear: both;
+  display: block;
+  border: none;
+}
+svg {
+  display: block;
+}
+@media print {
+  svg {
+    max-height: 850px;
+    max-width: 660px;
+  }
+}
+svg[font-family~="serif" i], svg [font-family~="serif" i] {
+  font-family: var(--font-serif);
+}
+svg[font-family~="sans-serif" i], svg [font-family~="sans-serif" i] {
+  font-family: var(--font-sans);
+}
+svg[font-family~="monospace" i], svg [font-family~="monospace" i] {
+  font-family: var(--font-mono);
+}
+.alignCenter.art-text {
+  background-color: #f9f9f9;
+  border: 1px solid #eee;
+  border-radius: 3px;
+  padding: 1em 1em 0;
+  margin-bottom: 1.5em;
+}
+.alignCenter.art-text pre {
+  padding: 0;
+}
+.alignCenter {
+  margin: 1em 0;
+}
+.alignCenter > *:first-child {
+  display: table;
+  border: none;
+  margin: 0 auto;
+}
+
+/* lists */
+ol, ul {
+  padding: 0;
+  margin: 0 0 1em 2em;
+}
+ol ol, ul ul, ol ul, ul ol {
+  margin-left: 1em;
+}
+li {
+  margin: 0 0 0.25em 0;
+}
+.ulCompact li {
+  margin: 0;
+}
+ul.empty, .ulEmpty {
+  list-style-type: none;
+}
+ul.empty li, .ulEmpty li {
+  margin-top: 0.5em;
+}
+ul.ulBare, li.ulBare {
+  margin-left: 0em !important;
+}
+ul.compact, .ulCompact,
+ol.compact, .olCompact {
+  line-height: 100%;
+  margin: 0 0 0 2em;
+}
+
+/* definition lists */
+dl {
+}
+dl > dt {
+  float: left;
+  margin-right: 1em;
+}
+/*
+dl.nohang > dt {
+  float: none;
+}
+*/
+dl > dd {
+  margin-bottom: .8em;
+  min-height: 1.3em;
+}
+dl.compact > dd, .dlCompact > dd {
+  margin-bottom: 0em;
+}
+dl > dd > dl {
+  margin-top: 0.5em;
+  margin-bottom: 0em;
+}
+
+/* links */
+a {
+  text-decoration: none;
+}
+a[href] {
+  color: #22e; /* Arlen: WCAG 2019 */
+}
+a[href]:hover {
+  background-color: #f2f2f2;
+}
+figcaption a[href],
+a[href].selfRef {
+  color: #222;
+}
+/* XXX probably not this:
+a.selfRef:hover {
+  background-color: transparent;
+  cursor: default;
+} */
+
+/* Figures */
+tt, code, pre {
+  background-color: #f9f9f9;
+  font-family: var(--font-mono);
+}
+pre {
+  border: 1px solid #eee;
+  margin: 0;
+  padding: 1em;
+}
+img {
+  max-width: 100%;
+}
+figure {
+  margin: 0;
+}
+figure blockquote {
+  margin: 0.8em 0.4em 0.4em;
+}
+figcaption {
+  font-style: italic;
+  margin: 0 0 1em 0;
+}
+@media screen {
+  pre {
+    overflow-x: auto;
+    max-width: 100%;
+    max-width: calc(100% - 22px);
+  }
+}
+
+/* aside, blockquote */
+aside, blockquote {
+  margin-left: 0;
+  padding: 1.2em 2em;
+}
+blockquote {
+  background-color: #f9f9f9;
+  color: #111; /* Arlen: WCAG 2019 */
+  border: 1px solid #ddd;
+  border-radius: 3px;
+  margin: 1em 0;
+}
+blockquote > *:last-child {
+  margin-bottom: 0;
+}
+cite {
+  display: block;
+  text-align: right;
+  font-style: italic;
+}
+.xref {
+  overflow-wrap: normal;
+}
+
+/* tables */
+table {
+  width: 100%;
+  margin: 0 0 1em;
+  border-collapse: collapse;
+  border: 1px solid #eee;
+}
+th, td {
+  text-align: left;
+  vertical-align: top;
+  padding: 0.5em 0.75em;
+}
+th {
+  text-align: left;
+  background-color: #e9e9e9;
+}
+tr:nth-child(2n+1) > td {
+  background-color: #f5f5f5;
+}
+table caption {
+  font-style: italic;
+  margin: 0;
+  padding: 0;
+  text-align: left;
+}
+table p {
+  /* XXX to avoid bottom margin on table row signifiers. If paragraphs should
+     be allowed within tables more generally, it would be far better to select on a class. */
+  margin: 0;
+}
+sub,
+sup {
+ white-space: nowrap;
+}
+
+/* pilcrow */
+a.pilcrow {
+  color: #666; /* Arlen: AHDJ 2019 */
+  text-decoration: none;
+  visibility: hidden;
+  user-select: none;
+  -ms-user-select: none;
+  -o-user-select:none;
+  -moz-user-select: none;
+  -khtml-user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+@media screen {
+  aside:hover > a.pilcrow,
+  p:hover > a.pilcrow,
+  blockquote:hover > a.pilcrow,
+  div:hover > a.pilcrow,
+  li:hover > a.pilcrow,
+  pre:hover > a.pilcrow {
+    visibility: visible;
+  }
+  a.pilcrow:hover {
+    background-color: transparent;
+  }
+}
+
+/* misc */
+hr {
+  border: 0;
+  border-top: 1px solid #eee;
+}
+.bcp14 {
+  font-variant: small-caps;
+}
+
+.role {
+  font-variant: all-small-caps;
+}
+
+/* info block */
+#identifiers {
+  margin: 0;
+  font-size: 0.9em;
+}
+#identifiers dt {
+  width: 3em;
+  clear: left;
+}
+#identifiers dd {
+  float: left;
+  margin-bottom: 0;
+}
+/* Fix PDF info block run off issue */
+@media print {
+  #identifiers dd {
+    max-width: 100%;
+  }
+}
+#identifiers .authors .author {
+  display: inline-block;
+  margin-right: 1.5em;
+}
+#identifiers .authors .org {
+  font-style: italic;
+}
+
+/* The prepared/rendered info at the very bottom of the page */
+.docInfo {
+  color: #666; /* Arlen: WCAG 2019 */
+  font-size: 0.9em;
+  font-style: italic;
+  margin-top: 2em;
+}
+.docInfo .prepared {
+  float: left;
+}
+.docInfo .prepared {
+  float: right;
+}
+
+/* table of contents */
+#toc  {
+  padding: 0.75em 0 2em 0;
+  margin-bottom: 1em;
+}
+nav.toc ul {
+  margin: 0 0.5em 0 0;
+  padding: 0;
+  list-style: none;
+}
+nav.toc li {
+  line-height: 1.3em;
+  margin: 0.75em 0;
+  padding-left: 1.2em;
+  text-indent: -1.2em;
+}
+/* references */
+.references dt {
+  text-align: right;
+  font-weight: bold;
+  min-width: 7em;
+}
+.references dd {
+  margin-left: 8em;
+  overflow: auto;
+}
+
+.refInstance {
+  margin-bottom: 1.25em;
+}
+
+.refSubseries {
+  margin-bottom: 1.25em;
+}
+
+.references .ascii {
+  margin-bottom: 0.25em;
+}
+
+/* index */
+.index ul {
+  margin: 0 0 0 1em;
+  padding: 0;
+  list-style: none;
+}
+.index ul ul {
+  margin: 0;
+}
+.index li {
+  margin: 0;
+  text-indent: -2em;
+  padding-left: 2em;
+  padding-bottom: 5px;
+}
+.indexIndex {
+  margin: 0.5em 0 1em;
+}
+.index a {
+  font-weight: 700;
+}
+/* make the index two-column on all but the smallest screens */
+@media (min-width: 600px) {
+  .index ul {
+    -moz-column-count: 2;
+    -moz-column-gap: 20px;
+  }
+  .index ul ul {
+    -moz-column-count: 1;
+    -moz-column-gap: 0;
+  }
+}
+
+/* authors */
+address.vcard {
+  font-style: normal;
+  margin: 1em 0;
+}
+
+address.vcard .nameRole {
+  font-weight: 700;
+  margin-left: 0;
+}
+address.vcard .label {
+  font-family: var(--font-sans);
+  margin: 0.5em 0;
+}
+address.vcard .type {
+  display: none;
+}
+.alternative-contact {
+  margin: 1.5em 0 1em;
+}
+hr.addr {
+  border-top: 1px dashed;
+  margin: 0;
+  color: #ddd;
+  max-width: calc(100% - 16px);
+}
+
+/* temporary notes */
+.rfcEditorRemove::before {
+  position: absolute;
+  top: 0.2em;
+  right: 0.2em;
+  padding: 0.2em;
+  content: "The RFC Editor will remove this note";
+  color: #9e2a00; /* Arlen: WCAG 2019 */
+  background-color: #ffd; /* Arlen: WCAG 2019 */
+}
+.rfcEditorRemove {
+  position: relative;
+  padding-top: 1.8em;
+  background-color: #ffd; /* Arlen: WCAG 2019 */
+  border-radius: 3px;
+}
+.cref {
+  background-color: #ffd; /* Arlen: WCAG 2019 */
+  padding: 2px 4px;
+}
+.crefSource {
+  font-style: italic;
+}
+/* alternative layout for smaller screens */
+@media screen and (max-width: 1023px) {
+  body {
+    padding-top: 2em;
+  }
+  #title {
+    padding: 1em 0;
+  }
+  h1 {
+    font-size: 24px;
+  }
+  h2 {
+    font-size: 20px;
+    margin-top: -18px;  /* provide offset for in-page anchors */
+    padding-top: 38px;
+  }
+  #identifiers dd {
+    max-width: 60%;
+  }
+  #toc {
+    position: fixed;
+    z-index: 2;
+    top: 0;
+    right: 0;
+    padding: 0;
+    margin: 0;
+    background-color: inherit;
+    border-bottom: 1px solid #ccc;
+  }
+  #toc h2 {
+    margin: -1px 0 0 0;
+    padding: 4px 0 4px 6px;
+    padding-right: 1em;
+    min-width: 190px;
+    font-size: 1.1em;
+    text-align: right;
+    background-color: #444;
+    color: white;
+    cursor: pointer;
+  }
+  #toc h2::before { /* css hamburger */
+    float: right;
+    position: relative;
+    width: 1em;
+    height: 1px;
+    left: -164px;
+    margin: 6px 0 0 0;
+    background: white none repeat scroll 0 0;
+    box-shadow: 0 4px 0 0 white, 0 8px 0 0 white;
+    content: "";
+  }
+  #toc nav {
+    display: none;
+    padding: 0.5em 1em 1em;
+    overflow: auto;
+    height: calc(100vh - 48px);
+    border-left: 1px solid #ddd;
+  }
+}
+
+/* alternative layout for wide screens */
+@media screen and (min-width: 1024px) {
+  body {
+    max-width: 724px;
+    margin: 42px auto;
+    padding-left: 1.5em;
+    padding-right: 29em;
+  }
+  #toc {
+    position: fixed;
+    top: 42px;
+    right: 42px;
+    width: 25%;
+    margin: 0;
+    padding: 0 1em;
+    z-index: 1;
+  }
+  #toc h2 {
+    border-top: none;
+    border-bottom: 1px solid #ddd;
+    font-size: 1em;
+    font-weight: normal;
+    margin: 0;
+    padding: 0.25em 1em 1em 0;
+  }
+  #toc nav {
+    display: block;
+    height: calc(90vh - 84px);
+    bottom: 0;
+    padding: 0.5em 0 0;
+    overflow: auto;
+  }
+  img { /* future proofing */
+    max-width: 100%;
+    height: auto;
+  }
+}
+
+/* pagination */
+@media print {
+  body {
+    width: 100%;
+  }
+  p {
+    orphans: 3;
+    widows: 3;
+  }
+  #n-copyright-notice {
+    border-bottom: none;
+  }
+  #toc, #n-introduction {
+    page-break-before: always;
+  }
+  #toc {
+    border-top: none;
+    padding-top: 0;
+  }
+  figure, pre {
+    page-break-inside: avoid;
+  }
+  figure {
+    overflow: scroll;
+  }
+  .breakable pre {
+    break-inside: auto;
+  }
+  h1, h2, h3, h4, h5, h6 {
+    page-break-after: avoid;
+  }
+  h2+*, h3+*, h4+*, h5+*, h6+* {
+    page-break-before: avoid;
+  }
+  pre {
+    white-space: pre-wrap;
+    word-wrap: break-word;
+    font-size: 10pt;
+  }
+  table {
+    border: 1px solid #ddd;
+  }
+  td {
+    border-top: 1px solid #ddd;
+  }
+}
+
+/* This is commented out here, as the string-set: doesn't
+   pass W3C validation currently */
+/*
+.ears thead .left {
+  string-set: ears-top-left content();
+}
+
+.ears thead .center {
+  string-set: ears-top-center content();
+}
+
+.ears thead .right {
+  string-set: ears-top-right content();
+}
+
+.ears tfoot .left {
+  string-set: ears-bottom-left content();
+}
+
+.ears tfoot .center {
+  string-set: ears-bottom-center content();
+}
+
+.ears tfoot .right {
+  string-set: ears-bottom-right content();
+}
+*/
+
+@page :first {
+  padding-top: 0;
+  @top-left {
+    content: normal;
+    border: none;
+  }
+  @top-center {
+    content: normal;
+    border: none;
+  }
+  @top-right {
+    content: normal;
+    border: none;
+  }
+}
+
+@page {
+  size: A4;
+  margin-bottom: 45mm;
+  padding-top: 20px;
+  /* The following is commented out here, but set appropriately by in code, as
+     the content depends on the document */
+  /*
+  @top-left {
+    content: 'Internet-Draft';
+    vertical-align: bottom;
+    border-bottom: solid 1px #ccc;
+  }
+  @top-left {
+    content: string(ears-top-left);
+    vertical-align: bottom;
+    border-bottom: solid 1px #ccc;
+  }
+  @top-center {
+    content: string(ears-top-center);
+    vertical-align: bottom;
+    border-bottom: solid 1px #ccc;
+  }
+  @top-right {
+    content: string(ears-top-right);
+    vertical-align: bottom;
+    border-bottom: solid 1px #ccc;
+  }
+  @bottom-left {
+    content: string(ears-bottom-left);
+    vertical-align: top;
+    border-top: solid 1px #ccc;
+  }
+  @bottom-center {
+    content: string(ears-bottom-center);
+    vertical-align: top;
+    border-top: solid 1px #ccc;
+  }
+  @bottom-right {
+      content: '[Page ' counter(page) ']';
+      vertical-align: top;
+      border-top: solid 1px #ccc;
+  }
+  */
+
+}
+
+/* Changes introduced to fix issues found during implementation */
+/* Make sure links are clickable even if overlapped by following H* */
+a {
+  z-index: 2;
+}
+/* Separate body from document info even without intervening H1 */
+section {
+  clear: both;
+}
+
+
+/* Top align author divs, to avoid names without organization dropping level with org names */
+.author {
+  vertical-align: top;
+}
+
+/* Leave room in document info to show Internet-Draft on one line */
+#identifiers dt {
+  width: 8em;
+}
+
+/* Don't waste quite as much whitespace between label and value in doc info */
+#identifiers dd {
+  margin-left: 1em;
+}
+
+/* Give floating toc a background color (needed when it's a div inside section */
+#toc {
+  background-color: white;
+}
+
+/* Make the collapsed ToC header render white on gray also when it's a link */
+@media screen and (max-width: 1023px) {
+  #toc h2 a,
+  #toc h2 a:link,
+  #toc h2 a:focus,
+  #toc h2 a:hover,
+  #toc a.toplink,
+  #toc a.toplink:hover {
+    color: white;
+    background-color: #444;
+    text-decoration: none;
+  }
+}
+
+/* Give the bottom of the ToC some whitespace */
+@media screen and (min-width: 1024px) {
+  #toc {
+    padding: 0 0 1em 1em;
+  }
+}
+
+/* Style section numbers with more space between number and title */
+.section-number {
+  padding-right: 0.5em;
+}
+
+/* prevent monospace from becoming overly large */
+tt, code, pre {
+  font-size: 95%;
+}
+
+/* Fix the height/width aspect for ascii art*/
+.sourcecode pre,
+.art-text pre {
+  line-height: 1.12;
+}
+
+
+/* Add styling for a link in the ToC that points to the top of the document */
+a.toplink {
+  float: right;
+  margin-right: 0.5em;
+}
+
+/* Fix the dl styling to match the RFC 7992 attributes */
+dl > dt,
+dl.dlParallel > dt {
+  float: left;
+  margin-right: 1em;
+}
+dl.dlNewline > dt {
+  float: none;
+}
+
+/* Provide styling for table cell text alignment */
+table td.text-left,
+table th.text-left {
+  text-align: left;
+}
+table td.text-center,
+table th.text-center {
+  text-align: center;
+}
+table td.text-right,
+table th.text-right {
+  text-align: right;
+}
+
+/* Make the alternative author contact information look less like just another
+   author, and group it closer with the primary author contact information */
+.alternative-contact {
+  margin: 0.5em 0 0.25em 0;
+}
+address .non-ascii {
+  margin: 0 0 0 2em;
+}
+
+/* With it being possible to set tables with alignment
+  left, center, and right, { width: 100%; } does not make sense */
+table {
+  width: auto;
+}
+
+/* Avoid reference text that sits in a block with very wide left margin,
+   because of a long floating dt label.*/
+.references dd {
+  overflow: visible;
+}
+
+/* Control caption placement */
+caption {
+  caption-side: bottom;
+}
+
+/* Limit the width of the author address vcard, so names in right-to-left
+   script don't end up on the other side of the page. */
+
+address.vcard {
+  max-width: 30em;
+  margin-right: auto;
+}
+
+/* For address alignment dependent on LTR or RTL scripts */
+address div.left {
+  text-align: left;
+}
+address div.right {
+  text-align: right;
+}
+
+/* Provide table alignment support.  We can't use the alignX classes above
+   since they do unwanted things with caption and other styling. */
+table.right {
+ margin-left: auto;
+ margin-right: 0;
+}
+table.center {
+ margin-left: auto;
+ margin-right: auto;
+}
+table.left {
+ margin-left: 0;
+ margin-right: auto;
+}
+
+/* Give the table caption label the same styling as the figcaption */
+caption a[href] {
+  color: #222;
+}
+
+@media print {
+  .toplink {
+    display: none;
+  }
+
+  /* avoid overwriting the top border line with the ToC header */
+  #toc {
+    padding-top: 1px;
+  }
+
+  /* Avoid page breaks inside dl and author address entries */
+  .vcard {
+    page-break-inside: avoid;
+  }
+
+}
+/* Tweak the bcp14 keyword presentation */
+.bcp14 {
+  font-variant: small-caps;
+  font-weight: bold;
+  font-size: 0.9em;
+}
+/* Tweak the invisible space above H* in order not to overlay links in text above */
+ h2 {
+  margin-top: -18px;  /* provide offset for in-page anchors */
+  padding-top: 31px;
+ }
+ h3 {
+  margin-top: -18px;  /* provide offset for in-page anchors */
+  padding-top: 24px;
+ }
+ h4 {
+  margin-top: -18px;  /* provide offset for in-page anchors */
+  padding-top: 24px;
+ }
+/* Float artwork pilcrow to the right */
+@media screen {
+  .artwork a.pilcrow {
+    display: block;
+    line-height: 0.7;
+    margin-top: 0.15em;
+  }
+}
+/* Make pilcrows on dd visible */
+@media screen {
+  dd:hover > a.pilcrow {
+    visibility: visible;
+  }
+}
+/* Make the placement of figcaption match that of a table's caption
+   by removing the figure's added bottom margin */
+.alignLeft.art-text,
+.alignCenter.art-text,
+.alignRight.art-text {
+   margin-bottom: 0;
+}
+.alignLeft,
+.alignCenter,
+.alignRight {
+  margin: 1em 0 0 0;
+}
+/* In print, the pilcrow won't show on hover, so prevent it from taking up space,
+   possibly even requiring a new line */
+@media print {
+  a.pilcrow {
+    display: none;
+  }
+}
+/* Styling for the external metadata */
+div#external-metadata {
+  background-color: #eee;
+  padding: 0.5em;
+  margin-bottom: 0.5em;
+  display: none;
+}
+div#internal-metadata {
+  padding: 0.5em;                       /* to match the external-metadata padding */
+}
+/* Styling for title RFC Number */
+h1#rfcnum {
+  clear: both;
+  margin: 0 0 -1em;
+  padding: 1em 0 0 0;
+}
+/* Make .olPercent look the same as <ol><li> */
+dl.olPercent > dd {
+  margin-bottom: 0.25em;
+  min-height: initial;
+}
+/* Give aside some styling to set it apart */
+aside {
+  border-left: 1px solid #ddd;
+  margin: 1em 0 1em 2em;
+  padding: 0.2em 2em;
+}
+aside > dl,
+aside > ol,
+aside > ul,
+aside > table,
+aside > p {
+  margin-bottom: 0.5em;
+}
+/* Additional page break settings */
+@media print {
+  figcaption, table caption {
+    page-break-before: avoid;
+  }
+  table {
+    page-break-inside: avoid;
+  }
+}
+/* Font size adjustments for print */
+@media print {
+  body  { font-size: 10pt;      line-height: normal; max-width: 96%; }
+  h1    { font-size: 1.72em;    padding-top: 1.5em; } /* 1*1.2*1.2*1.2 */
+  h2    { font-size: 1.44em;    padding-top: 1.5em; } /* 1*1.2*1.2 */
+  h3    { font-size: 1.2em;     padding-top: 1.5em; } /* 1*1.2 */
+  h4    { font-size: 1em;       padding-top: 1.5em; }
+  h5, h6 { font-size: 1em;      margin: initial; padding: 0.5em 0 0.3em; }
+}
+/* Sourcecode margin in print, when there's no pilcrow */
+@media print {
+  .artwork,
+  .artwork > pre,
+  .sourcecode {
+    margin-bottom: 1em;
+  }
+}
+/* Avoid narrow tables forcing too narrow table captions, which may render badly */
+table {
+  min-width: 20em;
+}
+/* ol type a */
+ol.type-a { list-style-type: lower-alpha; }
+ol.type-A { list-style-type: upper-alpha; }
+ol.type-i { list-style-type: lower-roman; }
+ol.type-I { list-style-type: upper-roman; }
+/* Apply the print table and row borders in general, on request from the RPC,
+and increase the contrast between border and odd row background slightly */
+table {
+  border: 1px solid #ddd;
+}
+td {
+  border-top: 1px solid #ddd;
+}
+tr {
+  break-inside: avoid;
+}
+tr:nth-child(2n+1) > td {
+  background-color: #f8f8f8;
+}
+/* Use style rules to govern display of the TOC. */
+@media screen and (max-width: 1023px) {
+  #toc nav { display: none; }
+  #toc.active nav { display: block; }
+}
+/* Add support for keepWithNext */
+.keepWithNext {
+  break-after: avoid-page;
+  break-after: avoid-page;
+}
+/* Add support for keepWithPrevious */
+.keepWithPrevious {
+  break-before: avoid-page;
+}
+/* Change the approach to avoiding breaks inside artwork etc. */
+figure, pre, table, .artwork, .sourcecode  {
+  break-before: auto;
+  break-after: auto;
+}
+/* Avoid breaks between <dt> and <dd> */
+dl {
+  break-before: auto;
+  break-inside: auto;
+}
+dt {
+  break-before: auto;
+  break-after: avoid-page;
+}
+dd {
+  break-before: avoid-page;
+  break-after: auto;
+  orphans: 3;
+  widows: 3
+}
+span.break, dd.break {
+  margin-bottom: 0;
+  min-height: 0;
+  break-before: auto;
+  break-inside: auto;
+  break-after: auto;
+}
+/* Undo break-before ToC */
+@media print {
+  #toc {
+    break-before: auto;
+  }
+}
+/* Text in compact lists should not get extra bottom margin space,
+   since that would makes the list not compact */
+ul.compact p, .ulCompact p,
+ol.compact p, .olCompact p {
+ margin: 0;
+}
+/* But the list as a whole needs the extra space at the end */
+section ul.compact,
+section .ulCompact,
+section ol.compact,
+section .olCompact {
+  margin-bottom: 1em;                    /* same as p not within ul.compact etc. */
+}
+/* The tt and code background above interferes with for instance table cell
+   backgrounds.  Changed to something a bit more selective. */
+tt, code {
+  background-color: transparent;
+}
+p tt, p code, li tt, li code, dt tt, dt code {
+  background-color: #f8f8f8;
+}
+/* Tweak the pre margin -- 0px doesn't come out well */
+pre {
+   margin-top: 0.5px;
+}
+/* Tweak the compact list text */
+ul.compact, .ulCompact,
+ol.compact, .olCompact,
+dl.compact, .dlCompact {
+  line-height: normal;
+}
+/* Don't add top margin for nested lists */
+li > ul, li > ol, li > dl,
+dd > ul, dd > ol, dd > dl,
+dl > dd > dl {
+  margin-top: initial;
+}
+/* Elements that should not be rendered on the same line as a <dt> */
+/* This should match the element list in writer.text.TextWriter.render_dl() */
+dd > div.artwork:first-child,
+dd > aside:first-child,
+dd > blockquote:first-child,
+dd > figure:first-child,
+dd > ol:first-child,
+dd > div.sourcecode:first-child,
+dd > table:first-child,
+dd > ul:first-child {
+  clear: left;
+}
+/* fix for weird browser behaviour when <dd/> is empty */
+dt+dd:empty::before{
+  content: "\00a0";
+}
+/* Make paragraph spacing inside <li> smaller than in body text, to fit better within the list */
+li > p {
+  margin-bottom: 0.5em
+}
+/* Don't let p margin spill out from inside list items */
+li > p:last-of-type:only-child {
+  margin-bottom: 0;
+}
+</style>
+</head>
+<body class="xml2rfc">
+<table class="ears">
+<thead><tr>
+<td class="left">Internet-Draft</td>
+<td class="center">SDPP-EMB</td>
+<td class="right">December 2026</td>
+</tr></thead>
+<tfoot><tr>
+<td class="left">Lavista Ferres</td>
+<td class="center">Expires 25 June 2027</td>
+<td class="right">[Page]</td>
+</tr></tfoot>
+</table>
+<div id="external-metadata" class="document-information"></div>
+<div id="internal-metadata" class="document-information">
+<dl id="identifiers">
+<dt class="label-workgroup">Workgroup:</dt>
+<dd class="workgroup">Individual Submission</dd>
+<dt class="label-internet-draft">Internet-Draft:</dt>
+<dd class="internet-draft">draft-lavista-sdpp-embedded-01</dd>
+<dt class="label-published">Published:</dt>
+<dd class="published">
+<time datetime="2026-12-22" class="published">22 December 2026</time>
+    </dd>
+<dt class="label-intended-status">Intended Status:</dt>
+<dd class="intended-status">Experimental</dd>
+<dt class="label-expires">Expires:</dt>
+<dd class="expires"><time datetime="2027-06-25">25 June 2027</time></dd>
+<dt class="label-authors">Author:</dt>
+<dd class="authors">
+<div class="author">
+      <div class="author-name">J. Lavista Ferres</div>
+</div>
+</dd>
+</dl>
+</div>
+<h1 id="title">Simple Domain Provenance Protocol (SDPP): Experimental Embedded Signature Bindings</h1>
+<section id="section-abstract">
+      <h2 id="abstract"><a href="#abstract" class="selfRef">Abstract</a></h2>
+<p id="section-abstract-1">An SDPP signature can travel in a file rather than beside it. This document proposes reversible storage in fifteen file formats and the common rules also used by the separate PDF binding. All sixteen embedded formats are experimental. They authenticate the original file bytes, not a rendering, linked resources or the safety of opening the file.<a href="#section-abstract-1" class="pilcrow">¶</a></p>
+</section>
+<div id="status-of-memo">
+<section id="section-boilerplate.1">
+        <h2 id="name-status-of-this-memo">
+<a href="#name-status-of-this-memo" class="section-name selfRef">Status of This Memo</a>
+        </h2>
+<p id="section-boilerplate.1-1">
+        This Internet-Draft is submitted in full conformance with the
+        provisions of BCP 78 and BCP 79.<a href="#section-boilerplate.1-1" class="pilcrow">¶</a></p>
+<p id="section-boilerplate.1-2">
+        Internet-Drafts are working documents of the Internet Engineering Task
+        Force (IETF). Note that other groups may also distribute working
+        documents as Internet-Drafts. The list of current Internet-Drafts is
+        at <span><a href="https://datatracker.ietf.org/drafts/current/">https://datatracker.ietf.org/drafts/current/</a></span>.<a href="#section-boilerplate.1-2" class="pilcrow">¶</a></p>
+<p id="section-boilerplate.1-3">
+        Internet-Drafts are draft documents valid for a maximum of six months
+        and may be updated, replaced, or obsoleted by other documents at any
+        time. It is inappropriate to use Internet-Drafts as reference
+        material or to cite them other than as "work in progress."<a href="#section-boilerplate.1-3" class="pilcrow">¶</a></p>
+<p id="section-boilerplate.1-4">
+        This Internet-Draft will expire on 25 June 2027.<a href="#section-boilerplate.1-4" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="copyright">
+<section id="section-boilerplate.2">
+        <h2 id="name-copyright-notice">
+<a href="#name-copyright-notice" class="section-name selfRef">Copyright Notice</a>
+        </h2>
+<p id="section-boilerplate.2-1">
+            Copyright (c) 2026 IETF Trust and the persons identified as the
+            document authors. All rights reserved.<a href="#section-boilerplate.2-1" class="pilcrow">¶</a></p>
+<p id="section-boilerplate.2-2">
+            This document is subject to BCP 78 and the IETF Trust's Legal
+            Provisions Relating to IETF Documents
+            (<span><a href="https://trustee.ietf.org/license-info">https://trustee.ietf.org/license-info</a></span>) in effect on the date of
+            publication of this document. Please review these documents
+            carefully, as they describe your rights and restrictions with
+            respect to this document. Code Components extracted from this
+            document must include Revised BSD License text as described in
+            Section 4.e of the Trust Legal Provisions and are provided without
+            warranty as described in the Revised BSD License.<a href="#section-boilerplate.2-2" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="toc">
+<section id="section-toc.1">
+        <a href="#" onclick="scroll(0,0)" class="toplink">▲</a><h2 id="name-table-of-contents">
+<a href="#name-table-of-contents" class="section-name selfRef">Table of Contents</a>
+        </h2>
+<nav class="toc"><ul class="compact toc ulBare ulEmpty">
+<li class="compact toc ulBare ulEmpty" id="section-toc.1-1.1">
+            <p id="section-toc.1-1.1.1" class="keepWithNext"><a href="#section-1" class="auto internal xref">1</a>.  <a href="#name-introduction" class="internal xref">Introduction</a></p>
+</li>
+          <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.2">
+            <p id="section-toc.1-1.2.1" class="keepWithNext"><a href="#section-2" class="auto internal xref">2</a>.  <a href="#name-requirements-language" class="internal xref">Requirements Language</a></p>
+</li>
+          <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.3">
+            <p id="section-toc.1-1.3.1" class="keepWithNext"><a href="#section-3" class="auto internal xref">3</a>.  <a href="#name-scope-and-conformance" class="internal xref">Scope and Conformance</a></p>
+</li>
+          <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.4">
+            <p id="section-toc.1-1.4.1"><a href="#section-4" class="auto internal xref">4</a>.  <a href="#name-common-rules-for-embedded-b" class="internal xref">Common Rules for Embedded Bindings</a></p>
+<ul class="compact toc ulBare ulEmpty">
+<li class="compact toc ulBare ulEmpty" id="section-toc.1-1.4.2.1">
+                <p id="section-toc.1-1.4.2.1.1"><a href="#section-4.1" class="auto internal xref">4.1</a>.  <a href="#name-payload-and-protected-bytes" class="internal xref">Payload and protected bytes</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.4.2.2">
+                <p id="section-toc.1-1.4.2.2.1"><a href="#section-4.2" class="auto internal xref">4.2</a>.  <a href="#name-choosing-the-binding" class="internal xref">Choosing the binding</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.4.2.3">
+                <p id="section-toc.1-1.4.2.3.1"><a href="#section-4.3" class="auto internal xref">4.3</a>.  <a href="#name-limits-signing-and-co-signi" class="internal xref">Limits, signing and co-signing</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.4.2.4">
+                <p id="section-toc.1-1.4.2.4.1"><a href="#section-4.4" class="auto internal xref">4.4</a>.  <a href="#name-outcome-mapping" class="internal xref">Outcome mapping</a></p>
+</li>
+            </ul>
+</li>
+          <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.5">
+            <p id="section-toc.1-1.5.1"><a href="#section-5" class="auto internal xref">5</a>.  <a href="#name-still-images" class="internal xref">Still Images</a></p>
+<ul class="compact toc ulBare ulEmpty">
+<li class="compact toc ulBare ulEmpty" id="section-toc.1-1.5.2.1">
+                <p id="section-toc.1-1.5.2.1.1"><a href="#section-5.1" class="auto internal xref">5.1</a>.  <a href="#name-png" class="internal xref">PNG</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.5.2.2">
+                <p id="section-toc.1-1.5.2.2.1"><a href="#section-5.2" class="auto internal xref">5.2</a>.  <a href="#name-jpeg" class="internal xref">JPEG</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.5.2.3">
+                <p id="section-toc.1-1.5.2.3.1"><a href="#section-5.3" class="auto internal xref">5.3</a>.  <a href="#name-webp" class="internal xref">WebP</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.5.2.4">
+                <p id="section-toc.1-1.5.2.4.1"><a href="#section-5.4" class="auto internal xref">5.4</a>.  <a href="#name-gif" class="internal xref">GIF</a></p>
+</li>
+            </ul>
+</li>
+          <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.6">
+            <p id="section-toc.1-1.6.1"><a href="#section-6" class="auto internal xref">6</a>.  <a href="#name-video-and-audio" class="internal xref">Video and Audio</a></p>
+<ul class="compact toc ulBare ulEmpty">
+<li class="compact toc ulBare ulEmpty" id="section-toc.1-1.6.2.1">
+                <p id="section-toc.1-1.6.2.1.1"><a href="#section-6.1" class="auto internal xref">6.1</a>.  <a href="#name-iso-media-framing" class="internal xref">ISO media framing</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.6.2.2">
+                <p id="section-toc.1-1.6.2.2.1"><a href="#section-6.2" class="auto internal xref">6.2</a>.  <a href="#name-mp4" class="internal xref">MP4</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.6.2.3">
+                <p id="section-toc.1-1.6.2.3.1"><a href="#section-6.3" class="auto internal xref">6.3</a>.  <a href="#name-mov" class="internal xref">MOV</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.6.2.4">
+                <p id="section-toc.1-1.6.2.4.1"><a href="#section-6.4" class="auto internal xref">6.4</a>.  <a href="#name-webm" class="internal xref">WebM</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.6.2.5">
+                <p id="section-toc.1-1.6.2.5.1"><a href="#section-6.5" class="auto internal xref">6.5</a>.  <a href="#name-mp3" class="internal xref">MP3</a></p>
+</li>
+            </ul>
+</li>
+          <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.7">
+            <p id="section-toc.1-1.7.1"><a href="#section-7" class="auto internal xref">7</a>.  <a href="#name-office-documents" class="internal xref">Office Documents</a></p>
+<ul class="compact toc ulBare ulEmpty">
+<li class="compact toc ulBare ulEmpty" id="section-toc.1-1.7.2.1">
+                <p id="section-toc.1-1.7.2.1.1"><a href="#section-7.1" class="auto internal xref">7.1</a>.  <a href="#name-zip-and-package-profile" class="internal xref">ZIP and package profile</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.7.2.2">
+                <p id="section-toc.1-1.7.2.2.1"><a href="#section-7.2" class="auto internal xref">7.2</a>.  <a href="#name-docx" class="internal xref">DOCX</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.7.2.3">
+                <p id="section-toc.1-1.7.2.3.1"><a href="#section-7.3" class="auto internal xref">7.3</a>.  <a href="#name-xlsx" class="internal xref">XLSX</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.7.2.4">
+                <p id="section-toc.1-1.7.2.4.1"><a href="#section-7.4" class="auto internal xref">7.4</a>.  <a href="#name-pptx" class="internal xref">PPTX</a></p>
+</li>
+            </ul>
+</li>
+          <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.8">
+            <p id="section-toc.1-1.8.1"><a href="#section-8" class="auto internal xref">8</a>.  <a href="#name-text-formats" class="internal xref">Text Formats</a></p>
+<ul class="compact toc ulBare ulEmpty">
+<li class="compact toc ulBare ulEmpty" id="section-toc.1-1.8.2.1">
+                <p id="section-toc.1-1.8.2.1.1"><a href="#section-8.1" class="auto internal xref">8.1</a>.  <a href="#name-html" class="internal xref">HTML</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.8.2.2">
+                <p id="section-toc.1-1.8.2.2.1"><a href="#section-8.2" class="auto internal xref">8.2</a>.  <a href="#name-javascript" class="internal xref">JavaScript</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.8.2.3">
+                <p id="section-toc.1-1.8.2.3.1"><a href="#section-8.3" class="auto internal xref">8.3</a>.  <a href="#name-css" class="internal xref">CSS</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.8.2.4">
+                <p id="section-toc.1-1.8.2.4.1"><a href="#section-8.4" class="auto internal xref">8.4</a>.  <a href="#name-json" class="internal xref">JSON</a></p>
+</li>
+            </ul>
+</li>
+          <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.9">
+            <p id="section-toc.1-1.9.1"><a href="#section-9" class="auto internal xref">9</a>.  <a href="#name-security-considerations" class="internal xref">Security Considerations</a></p>
+</li>
+          <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.10">
+            <p id="section-toc.1-1.10.1"><a href="#section-10" class="auto internal xref">10</a>. <a href="#name-compatibility-and-measureme" class="internal xref">Compatibility and Measurement Plan</a></p>
+</li>
+          <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.11">
+            <p id="section-toc.1-1.11.1"><a href="#section-11" class="auto internal xref">11</a>. <a href="#name-iana-considerations" class="internal xref">IANA Considerations</a></p>
+</li>
+          <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.12">
+            <p id="section-toc.1-1.12.1"><a href="#section-12" class="auto internal xref">12</a>. <a href="#name-references" class="internal xref">References</a></p>
+<ul class="compact toc ulBare ulEmpty">
+<li class="compact toc ulBare ulEmpty" id="section-toc.1-1.12.2.1">
+                <p id="section-toc.1-1.12.2.1.1"><a href="#section-12.1" class="auto internal xref">12.1</a>.  <a href="#name-normative-references" class="internal xref">Normative References</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.12.2.2">
+                <p id="section-toc.1-1.12.2.2.1"><a href="#section-12.2" class="auto internal xref">12.2</a>.  <a href="#name-informative-references" class="internal xref">Informative References</a></p>
+</li>
+            </ul>
+</li>
+          <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.13">
+            <p id="section-toc.1-1.13.1"><a href="#appendix-A" class="auto internal xref">Appendix A</a>.  <a href="#name-constants" class="internal xref">Constants</a></p>
+</li>
+          <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.14">
+            <p id="section-toc.1-1.14.1"><a href="#appendix-B" class="auto internal xref">Appendix B</a>.  <a href="#name-test-vectors" class="internal xref">Test Vectors</a></p>
+</li>
+          <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.15">
+            <p id="section-toc.1-1.15.1"><a href="#appendix-C" class="auto internal xref"></a><a href="#name-authors-address" class="internal xref">Author's Address</a></p>
+</li>
+        </ul>
+</nav>
+</section>
+</div>
+<div id="introduction">
+<section id="section-1">
+      <h2 id="name-introduction">
+<a href="#section-1" class="section-number selfRef">1. </a><a href="#name-introduction" class="section-name selfRef">Introduction</a>
+      </h2>
+<p id="section-1-1">An embedded signature avoids distributing a sidecar, at the cost of understanding the container and proving that signature storage cannot change the interpretation of the protected content. The detached binding in <span>[<a href="#SDPPCORE" class="cite xref">SDPPCORE</a>]</span> needs no format parser. Prefer it when a profile does not apply, a tool rewrites the file, or the consuming application might interpret the signature as content.<a href="#section-1-1" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="requirements-language">
+<section id="section-2">
+      <h2 id="name-requirements-language">
+<a href="#section-2" class="section-number selfRef">2. </a><a href="#name-requirements-language" class="section-name selfRef">Requirements Language</a>
+      </h2>
+<p id="section-2-1">The key words "<span class="bcp14">MUST</span>", "<span class="bcp14">MUST NOT</span>", "<span class="bcp14">REQUIRED</span>", "<span class="bcp14">SHALL</span>", "<span class="bcp14">SHALL NOT</span>", "<span class="bcp14">SHOULD</span>", "<span class="bcp14">SHOULD NOT</span>", "<span class="bcp14">RECOMMENDED</span>", "<span class="bcp14">NOT RECOMMENDED</span>",
+"<span class="bcp14">MAY</span>", and "<span class="bcp14">OPTIONAL</span>" in this document are to be interpreted as
+described in BCP 14 <span>[<a href="#RFC2119" class="cite xref">RFC2119</a>]</span> <span>[<a href="#RFC8174" class="cite xref">RFC8174</a>]</span> when, and only when, they
+appear in all capitals, as shown here.<a href="#section-2-1" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="scope-and-conformance">
+<section id="section-3">
+      <h2 id="name-scope-and-conformance">
+<a href="#section-3" class="section-number selfRef">3. </a><a href="#name-scope-and-conformance" class="section-name selfRef">Scope and Conformance</a>
+      </h2>
+<p id="section-3-1">An implementation claiming an embedded binding <span class="bcp14">MUST</span> implement <span>[<a href="#SDPPCORE" class="cite xref">SDPPCORE</a>]</span>, the common rules below and that binding's complete profile. Implementations <span class="bcp14">MAY</span> support a subset and <span class="bcp14">MUST</span> identify which. The separate PDF specification <span>[<a href="#SDPPPDF" class="cite xref">SDPPPDF</a>]</span> supplies the sixteenth placement. No embedded binding is required for core conformance. A successful experiment is not evidence of interoperability with every reader.<a href="#section-3-1" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="common">
+<section id="section-4">
+      <h2 id="name-common-rules-for-embedded-b">
+<a href="#section-4" class="section-number selfRef">4. </a><a href="#name-common-rules-for-embedded-b" class="section-name selfRef">Common Rules for Embedded Bindings</a>
+      </h2>
+<div id="payload-and-protected-bytes">
+<section id="section-4.1">
+        <h3 id="name-payload-and-protected-bytes">
+<a href="#section-4.1" class="section-number selfRef">4.1. </a><a href="#name-payload-and-protected-bytes" class="section-name selfRef">Payload and protected bytes</a>
+        </h3>
+<p id="section-4.1-1">Let <code>P</code> be exactly the octets of a correctly framed core sidecar: one to sixteen printable ASCII record lines, each ending in LF, including the last. The payload is stored in a single logical block. The record semantics are evaluated individually by the core. A malformed or unsupported record is not grounds to drop its correctly framed neighbors.<a href="#section-4.1-1" class="pilcrow">¶</a></p>
+<p id="section-4.1-2">For each supported format, <code>insert(C,P)</code> adds the prescribed framing to the original protected bytes <code>C</code>; <code>split(file)</code> recovers <code>C</code> and <code>P</code>, or indicates absence. Parse the container at its structural boundaries; never extract a block by a substring search. Markers in arbitrary binary data are not placements. After extraction require the supported profile and <code>insert(C,P) == file</code> byte for byte, including every size, separator, prefix and pad. Unless explicitly stated, split removes exactly the described structure and returns its payload, and insert changes no other octets. Do not render, normalize, re-encode, recompress or repair <code>C</code>.<a href="#section-4.1-2" class="pilcrow">¶</a></p>
+<p id="section-4.1-3">Use the specified lowercase identifier <code>F</code> in the core signing input <code>I</code>, not a filename or detected MIME type. A record moved to another format or to a sidecar cannot authenticate under that other identifier. All integer fields are unsigned. Hexadecimal octets are written in pairs; quoted text is literal ASCII. In framing descriptions <code>LF</code> means the single octet <code>0A</code>, <code>NUL</code> means <code>00</code>, <code>N</code> is the length of <code>P</code> in octets and concatenation adds no implicit separators.<a href="#section-4.1-3" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="choosing-the-binding">
+<section id="section-4.2">
+        <h3 id="name-choosing-the-binding">
+<a href="#section-4.2" class="section-number selfRef">4.2. </a><a href="#name-choosing-the-binding" class="section-name selfRef">Choosing the binding</a>
+        </h3>
+<p id="section-4.2-1">For automatic selection apply these tests in order. Detection selects a parser, not an authorization result. A known binary prefix takes precedence over a misleading filename. Never try a different binding to rescue a failed check.<a href="#section-4.2-1" class="pilcrow">¶</a></p>
+<ol start="1" type="1" class="normal type-1" id="section-4.2-2">
+<li id="section-4.2-2.1">
+            <p id="section-4.2-2.1.1">Select a ZIP package by its first local file header and classify it using the Office profile. Otherwise test PNG, JPEG, WebP, GIF, <code>%PDF-</code>, MOV, MP4, WebM and MP3 by their leading bytes and structural tests, in that order. Headerless MP3 also requires a <code>.mp3</code> filename. Refuse ambiguous packages.<a href="#section-4.2-2.1.1" class="pilcrow">¶</a></p>
+</li>
+          <li id="section-4.2-2.2">
+            <p id="section-4.2-2.2.1">Recognize signed text without a filename: the HTML prefix at octet zero, a terminating JavaScript or CSS block with its opening marker, or a JSON object with the final reserved member, in that order. A signed file's framing takes precedence over its suffix.<a href="#section-4.2-2.2.1" class="pilcrow">¶</a></p>
+</li>
+          <li id="section-4.2-2.3">
+            <p id="section-4.2-2.3.1">Select the corresponding text parser by case-insensitive final extension. Check for malformed or misplaced reserved markers even when no extension matches. In the absence of a filename a complete HTML document or JSON object can also select its parser.<a href="#section-4.2-2.3.1" class="pilcrow">¶</a></p>
+</li>
+          <li id="section-4.2-2.4">
+            <p id="section-4.2-2.4.1">Otherwise the embedded type is unsupported. Do not guess from a generic text fragment or an arbitrary frame sync word.<a href="#section-4.2-2.4.1" class="pilcrow">¶</a></p>
+</li>
+        </ol>
+<p id="section-4.2-3">The filename is advisory for selection only and is not signed. An explicitly supplied detached sidecar selects the core detached binding over the entire supplied content file, not an embedded reconstruction.<a href="#section-4.2-3" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="limits-signing-and-co-signing">
+<section id="section-4.3">
+        <h3 id="name-limits-signing-and-co-signi">
+<a href="#section-4.3" class="section-number selfRef">4.3. </a><a href="#name-limits-signing-and-co-signi" class="section-name selfRef">Limits, signing and co-signing</a>
+        </h3>
+<p id="section-4.3-1">Enforce the core limits before allocating or decoding, including the signed portion, record line, evidence count, number of records and total SDPP data. In particular, <strong>all framing counts</strong>: both <code>N</code> and the increase in file length <span class="bcp14">MUST</span> fit the core per-file limit. Capacity below includes only the additional constraints of the binding. Check lengths for overflow and against the actual remaining input.<a href="#section-4.3-1" class="pilcrow">¶</a></p>
+<p id="section-4.3-2">Sign the exact <code>C</code> under <code>F</code>. A co-signer extracts the existing block and appends a line to <code>P</code> in the same block without changing <code>C</code> or discarding any earlier record, including an unsupported one. If preservation is not possible, decline the rewrite. Verify the round trip before returning the signed file. Never modify the original on failure, including insufficient capacity. A signer <span class="bcp14">MAY</span> instead create a new detached signature over the complete unchanged file with <code>F</code> set to <code>detached</code>. A strip operation returns exactly <code>C</code>; stripping alone is not verification.<a href="#section-4.3-2" class="pilcrow">¶</a></p>
+<p id="section-4.3-3">Unsigned evidence, including <code>tst</code>, <code>dns</code>, <code>kh</code> and <code>wit</code>, travels after <code>b</code> in the same line. A joint archival imprint under <span>[<a href="#SDPPEVIDENCE" class="cite xref">SDPPEVIDENCE</a>]</span> uses <code>I</code> with this binding's <code>F</code>. Adding or renewing evidence rewrites the block, not the content.<a href="#section-4.3-3" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="outcomes">
+<section id="section-4.4">
+        <h3 id="name-outcome-mapping">
+<a href="#section-4.4" class="section-number selfRef">4.4. </a><a href="#name-outcome-mapping" class="section-name selfRef">Outcome mapping</a>
+        </h3>
+<table class="center" id="table-1">
+          <caption><a href="#table-1" class="selfRef">Table 1</a></caption>
+<thead>
+            <tr>
+              <th class="text-left" rowspan="1" colspan="1">Condition</th>
+              <th class="text-left" rowspan="1" colspan="1">Result</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td class="text-left" rowspan="1" colspan="1">Supported structure, no block</td>
+              <td class="text-left" rowspan="1" colspan="1">Unsigned</td>
+            </tr>
+            <tr>
+              <td class="text-left" rowspan="1" colspan="1">One canonical block, supported structure, exact reconstruction</td>
+              <td class="text-left" rowspan="1" colspan="1">Apply core verification to each record</td>
+            </tr>
+            <tr>
+              <td class="text-left" rowspan="1" colspan="1">Duplicate, misplaced, malformed, oversized, noncanonical or padded block, or failed reconstruction</td>
+              <td class="text-left" rowspan="1" colspan="1">Invalid</td>
+            </tr>
+            <tr>
+              <td class="text-left" rowspan="1" colspan="1">Recognizable signature framing, but corruption of the surrounding structure prevents safe extraction or violates a required body check</td>
+              <td class="text-left" rowspan="1" colspan="1">Invalid</td>
+            </tr>
+            <tr>
+              <td class="text-left" rowspan="1" colspan="1">Unsupported profile or unavailable parser, without a demonstrated framing violation</td>
+              <td class="text-left" rowspan="1" colspan="1">Unable to verify</td>
+            </tr>
+          </tbody>
+        </table>
+<p id="section-4.4-2">An unsupported feature (for example, encryption in a PDF) is not proof of tampering. A signature header followed by an invalid HTML body is a demonstrated violation, not an absent signature. Do not perform key discovery for a rejected structure.<a href="#section-4.4-2" class="pilcrow">¶</a></p>
+</section>
+</div>
+</section>
+</div>
+<div id="still-images">
+<section id="section-5">
+      <h2 id="name-still-images">
+<a href="#section-5" class="section-number selfRef">5. </a><a href="#name-still-images" class="section-name selfRef">Still Images</a>
+      </h2>
+<div id="png">
+<section id="section-5.1">
+        <h3 id="name-png">
+<a href="#section-5.1" class="section-number selfRef">5.1. </a><a href="#name-png" class="section-name selfRef">PNG</a>
+        </h3>
+<p id="section-5.1-1"><strong>Identifier and detection:</strong> <code>png</code>; signature <code>89 50 4E 47 0D 0A 1A 0A</code>.<a href="#section-5.1-1" class="pilcrow">¶</a></p>
+<p id="section-5.1-2"><strong>Profile:</strong> Walk bounded chunks with a big-endian 32-bit length no greater than <code>7FFFFFFF</code>, four ASCII letters and CRC-32 over type and data. Require <code>IHDR</code> first, valid CRCs throughout and <code>IEND</code> last with no trailing bytes. Animated PNG uses the same placement; all animation chunks remain protected.<a href="#section-5.1-2" class="pilcrow">¶</a></p>
+<p id="section-5.1-3"><strong>Placement and reconstruction:</strong> Immediately before <code>IEND</code>, insert a chunk of type <code>sdPP</code>, length <code>N</code>, data <code>P</code> and big-endian CRC-32. Split removes this complete chunk. The lowercase first two letters mark it ancillary and private, the uppercase third respects the reserved bit, and the uppercase final letter marks it unsafe to copy after critical edits.<a href="#section-5.1-3" class="pilcrow">¶</a></p>
+<p id="section-5.1-4"><strong>Capacity and handling:</strong> <code>N + 12</code> octets. Readers can skip the ancillary chunk; editing or animation optimization may discard it. Do not mistake marker bytes inside image data for a chunk.<a href="#section-5.1-4" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="jpeg">
+<section id="section-5.2">
+        <h3 id="name-jpeg">
+<a href="#section-5.2" class="section-number selfRef">5.2. </a><a href="#name-jpeg" class="section-name selfRef">JPEG</a>
+        </h3>
+<p id="section-5.2-1"><strong>Identifier and detection:</strong> <code>jpeg</code>; <code>FF D8 FF</code>.<a href="#section-5.2-1" class="pilcrow">¶</a></p>
+<p id="section-5.2-2"><strong>Profile:</strong> After SOI (<code>FF D8</code>), parse the length-delimited markers through the first SOS (<code>FF DA</code>). Require a valid marker and an in-bounds big-endian length of at least two including the length field. Exclude stuffed bytes, fill, restart, TEM and nested SOI or EOI before SOS. The leading APP run is the maximal sequence of APP0 through APP15 (<code>FF E0</code> through <code>FF EF</code>) immediately after SOI, possibly empty. Progressive scans remain protected. This is not a multi-picture offset repair scheme: use detached signatures where insertion would invalidate offsets to other images.<a href="#section-5.2-2" class="pilcrow">¶</a></p>
+<p id="section-5.2-3"><strong>Placement and reconstruction:</strong> Insert adjacent APP15 segments at the end of that run in <code>C</code>, before the first non-APP marker. Each is <code>FF EF</code>, a two-octet big-endian length <code>9 + chunk length</code>, <code>SDPP</code>, NUL, one-octet sequence number, one-octet total segment count, then a chunk of <code>P</code>. Number consecutively from one, with the same total in each. Every non-final chunk contains exactly 65526 octets; the last contains 1 to 65526. Split concatenates the chunks in physical order and removes the entire sequence. No sorting, gaps, repeated numbers or other SDPP APP15 segments are allowed.<a href="#section-5.2-3" class="pilcrow">¶</a></p>
+<p id="section-5.2-4"><strong>Capacity and handling:</strong> At most <strong>16 segments</strong>, not 17. Each costs 11 framing octets. For <code>k = ceil(N / 65526)</code>, require <code>N + 11*k &lt;= 1048576</code>, hence at most 1048400 payload octets. Decoders typically skip APP15; metadata tools may reorder or remove it. The scan data is never searched for delimiters.<a href="#section-5.2-4" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="webp">
+<section id="section-5.3">
+        <h3 id="name-webp">
+<a href="#section-5.3" class="section-number selfRef">5.3. </a><a href="#name-webp" class="section-name selfRef">WebP</a>
+        </h3>
+<p id="section-5.3-1"><strong>Identifier and detection:</strong> <code>webp</code>; <code>RIFF</code> at zero and <code>WEBP</code> at offset eight.<a href="#section-5.3-1" class="pilcrow">¶</a></p>
+<p id="section-5.3-2"><strong>Profile:</strong> The little-endian 32-bit size at offset four must equal file length minus eight. Walk the complete chunk list including odd-length pads. Require <code>VP8 </code> (final space), <code>VP8L</code> or <code>VP8X</code> first, with no trailing data.<a href="#section-5.3-2" class="pilcrow">¶</a></p>
+<p id="section-5.3-3"><strong>Placement and reconstruction:</strong> Append <code>SDPP</code>, little-endian 32-bit <code>N</code>, <code>P</code> and exactly one zero pad if <code>N</code> is odd. Set the RIFF size to the new length minus eight. Split removes the final chunk including its pad and restores the RIFF size from the remaining length. No extended-format flags change.<a href="#section-5.3-3" class="pilcrow">¶</a></p>
+<p id="section-5.3-4"><strong>Capacity and handling:</strong> <code>8 + N + (N mod 2)</code> octets, with no RIFF size overflow. Readers can skip unknown chunks; transcoders may remove them. A different padding byte is not another encoding of the block.<a href="#section-5.3-4" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="gif">
+<section id="section-5.4">
+        <h3 id="name-gif">
+<a href="#section-5.4" class="section-number selfRef">5.4. </a><a href="#name-gif" class="section-name selfRef">GIF</a>
+        </h3>
+<p id="section-5.4-1"><strong>Identifier and detection:</strong> <code>gif</code>; <code>GIF87a</code> or <code>GIF89a</code>.<a href="#section-5.4-1" class="pilcrow">¶</a></p>
+<p id="section-5.4-2"><strong>Profile:</strong> Walk the logical screen descriptor, color tables, image descriptors and extension and image sub-blocks through a final trailer <code>3B</code>. Require at least one image, complete sub-blocks and no bytes after the trailer. Animations retain every frame and control extension.<a href="#section-5.4-2" class="pilcrow">¶</a></p>
+<p id="section-5.4-3"><strong>Placement and reconstruction:</strong> Immediately before the trailer insert <code>21 FF 0B</code>, <code>SDPP</code>, four spaces, <code>1.0</code>, and <code>P</code> in sub-blocks followed by one zero terminator. Each sub-block begins with a one-octet count; use 255 data octets in each except the last, which carries 1 to 255. Split joins those data octets and removes the entire Application Extension.<a href="#section-5.4-3" class="pilcrow">¶</a></p>
+<p id="section-5.4-4"><strong>Capacity and handling:</strong> <code>15 + N + ceil(N / 255)</code> octets. Readers may skip unknown application extensions and animation tools may remove them. A different partition of the same payload is invalid.<a href="#section-5.4-4" class="pilcrow">¶</a></p>
+</section>
+</div>
+</section>
+</div>
+<div id="video-and-audio">
+<section id="section-6">
+      <h2 id="name-video-and-audio">
+<a href="#section-6" class="section-number selfRef">6. </a><a href="#name-video-and-audio" class="section-name selfRef">Video and Audio</a>
+      </h2>
+<div id="iso">
+<section id="section-6.1">
+        <h3 id="name-iso-media-framing">
+<a href="#section-6.1" class="section-number selfRef">6.1. </a><a href="#name-iso-media-framing" class="section-name selfRef">ISO media framing</a>
+        </h3>
+<p id="section-6.1-1">Walk contiguous top-level boxes (atoms) to EOF. Each starts with a big-endian 32-bit total size and four type octets. Size one introduces a big-endian 64-bit total size after the type. Reject size zero (extends to EOF), truncated headers, sizes below the header and overflow. Use a normal eight-octet header for the initial <code>ftyp</code> in this profile. Fragmentation is acceptable when every top-level box is bounded; do not change media offsets.<a href="#section-6.1-1" class="pilcrow">¶</a></p>
+<p id="section-6.1-2">Append one final top-level <code>uuid</code> box with a normal 32-bit size <code>24 + N</code>, type <code>uuid</code>, the binding's 16 UUID octets in displayed order without hyphens, and <code>P</code>. Split removes this exact box. No large-size alternative is allowed for the block. Readers can skip unknown user types; remuxing may discard them. A UUID inside media bytes is not a box.<a href="#section-6.1-2" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="mp4">
+<section id="section-6.2">
+        <h3 id="name-mp4">
+<a href="#section-6.2" class="section-number selfRef">6.2. </a><a href="#name-mp4" class="section-name selfRef">MP4</a>
+        </h3>
+<p id="section-6.2-1"><strong>Identifier and detection:</strong> <code>mp4</code>; first box <code>ftyp</code> with a four-octet major brand other than <code>qt  </code> (two spaces). Compatible brands do not override the major brand.<a href="#section-6.2-1" class="pilcrow">¶</a></p>
+<p id="section-6.2-2"><strong>Profile, placement and capacity:</strong> Apply <a href="#iso" class="auto internal xref">Section 6.1</a> with UUID <code>79ea1f05-46b7-5b3d-bf65-6fa42ebc3daf</code>. A non-QuickTime brand selects this container profile, not a claim that any particular codec or track is supported. A fragmented stream without a complete bounded file is unsuitable.<a href="#section-6.2-2" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="mov">
+<section id="section-6.3">
+        <h3 id="name-mov">
+<a href="#section-6.3" class="section-number selfRef">6.3. </a><a href="#name-mov" class="section-name selfRef">MOV</a>
+        </h3>
+<p id="section-6.3-1"><strong>Identifier and detection:</strong> <code>mov</code>; a first <code>ftyp</code> whose major brand is <code>qt</code> followed by two spaces. Alternatively, a legacy QuickTime file begins with <code>wide</code>, <code>moov</code>, <code>mdat</code>, <code>free</code>, <code>skip</code> or <code>pnot</code> and contains a top-level <code>moov</code>.<a href="#section-6.3-1" class="pilcrow">¶</a></p>
+<p id="section-6.3-2"><strong>Profile, placement and capacity:</strong> Apply <a href="#iso" class="auto internal xref">Section 6.1</a> with UUID <code>7948f0df-1b76-5449-8c0e-fcd2c295a890</code>. Do not infer QuickTime from an arbitrary leading <code>free</code> atom or a filename. Legacy software that rewrites the atom list may invalidate the signature.<a href="#section-6.3-2" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="webm">
+<section id="section-6.4">
+        <h3 id="name-webm">
+<a href="#section-6.4" class="section-number selfRef">6.4. </a><a href="#name-webm" class="section-name selfRef">WebM</a>
+        </h3>
+<p id="section-6.4-1"><strong>Identifier and detection:</strong> <code>webm</code>; EBML header <code>1A 45 DF A3</code> with DocType <code>webm</code>, not another Matroska type.<a href="#section-6.4-1" class="pilcrow">¶</a></p>
+<p id="section-6.4-2"><strong>Profile:</strong> Require a Segment (<code>18 53 80 67</code>). Walk bounded EBML headers, Segments and Void elements. Refuse truncated or overflowing element boundaries. An unknown-size Segment must have individually bounded direct children and consume the remaining file.<a href="#section-6.4-2" class="pilcrow">¶</a></p>
+<p id="section-6.4-3"><strong>Placement and reconstruction:</strong> Append one Void (<code>EC</code>) containing <code>SDPP</code>, NUL and <code>P</code>. With a finite Segment this is a top-level element after the Segment, never inside it. With an unknown-size Segment it is the last direct child. Split removes the entire final Void without changing any existing size. Encode <code>N + 5</code> as the shortest finite EBML size: choose the smallest <code>w</code> from 1 through 8 with <code>N + 5 &lt; 2^(7*w) - 1</code>, set the bit at position <code>7*w</code> and write the result in <code>w</code> big-endian octets.<a href="#section-6.4-3" class="pilcrow">¶</a></p>
+<p id="section-6.4-4"><strong>Capacity and handling:</strong> <code>N + 6 + w</code> octets. Players skip Void; optimizers may discard it. Never accept an all-ones unknown size for the Void.<a href="#section-6.4-4" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="mp3">
+<section id="section-6.5">
+        <h3 id="name-mp3">
+<a href="#section-6.5" class="section-number selfRef">6.5. </a><a href="#name-mp3" class="section-name selfRef">MP3</a>
+        </h3>
+<p id="section-6.5-1"><strong>Identifier and detection:</strong> <code>mp3</code>; a leading ID3v2 tag, or a <code>.mp3</code> filename and raw MPEG Layer III frames at octet zero. A filename or a sync pattern alone is insufficient.<a href="#section-6.5-1" class="pilcrow">¶</a></p>
+<p id="section-6.5-2"><strong>Profile:</strong> Parse consecutive leading ID3v2.2, 2.3 or 2.4 tags (revision zero, defined flags only), including any declared 2.4 footer. Count at most sixteen tags including the SDPP tag. For automatic signing require at least two complete consecutive Layer III frames immediately after the tags, matching MPEG version and sample rate. Check the eleven sync bits, defined version (1, 2 or 2.5), Layer III, bitrate index 1 through 14, sample-rate index 0 through 2 and non-reserved emphasis. Calculate the next offset, do not scan: frame length is <code>floor(K * bitrate / sample_rate) + padding</code>, with bitrate in bits per second, rate in Hz, padding bit zero or one and <code>K</code> equal to 144 for MPEG-1 or 72 otherwise. Bitrate and padding may differ between frames. Refuse truncated frames, AAC and isolated plausible headers.<a href="#section-6.5-2" class="pilcrow">¶</a></p>
+<p id="section-6.5-3"><strong>Placement and reconstruction:</strong> After the existing leading tags insert a complete ID3v2.4 tag: <code>ID3</code>, <code>04 00 00</code>, synchsafe frame length, then exactly one frame. The frame is <code>PRIV</code>, synchsafe body length, <code>00 00</code>, then <code>https://sdpp.net</code>, NUL and <code>P</code>. Each synchsafe length uses four big-endian groups of seven bits, high bit zero in each octet. The tag size excludes its ten-octet header; the frame size excludes its ten-octet header. No padding, footer, extended header or unsynchronization is allowed in this tag. Split removes this final leading tag, leaving earlier tags and audio unchanged.<a href="#section-6.5-3" class="pilcrow">¶</a></p>
+<p id="section-6.5-4"><strong>Capacity and handling:</strong> <code>N + 37</code> octets. The ASCII data, fixed bytes and synchsafe lengths contain no <code>FF</code> that might mimic an audio frame. Players may read only the first tag and tag editors may drop the private one.<a href="#section-6.5-4" class="pilcrow">¶</a></p>
+</section>
+</div>
+</section>
+</div>
+<div id="office-documents">
+<section id="section-7">
+      <h2 id="name-office-documents">
+<a href="#section-7" class="section-number selfRef">7. </a><a href="#name-office-documents" class="section-name selfRef">Office Documents</a>
+      </h2>
+<div id="office">
+<section id="section-7.1">
+        <h3 id="name-zip-and-package-profile">
+<a href="#section-7.1" class="section-number selfRef">7.1. </a><a href="#name-zip-and-package-profile" class="section-name selfRef">ZIP and package profile</a>
+        </h3>
+<p id="section-7.1-1">Detect a candidate by a local ZIP header (<code>50 4B 03 04</code>) at octet zero. Use this strict subset for all three Office formats:<a href="#section-7.1-1" class="pilcrow">¶</a></p>
+<ol start="1" type="1" class="normal type-1" id="section-7.1-2">
+<li id="section-7.1-2.1">
+            <p id="section-7.1-2.1.1">Require a single-disk, nonempty, unencrypted classic ZIP archive. No ZIP64, Unicode path aliases, self-extracting prefix, gaps, overlaps or trailing data. Require a unique end of central directory (EOCD) followed by exactly its stated comment. Refuse a second EOCD in the comment. The central directory must end at the EOCD and account for every entry.<a href="#section-7.1-2.1.1" class="pilcrow">¶</a></p>
+</li>
+          <li id="section-7.1-2.2">
+            <p id="section-7.1-2.2.1">Walk local headers in offset order through the exact start of the directory. Match names, flags, method, CRC and sizes against the directory. Permit stored or raw DEFLATE data only. For the data descriptor flag, allow zero placeholders or matching values in the header and require the exact CRC and sizes in the following 32-bit descriptor, with or without its signature. Reject unknown interpretations or conflicting offsets.<a href="#section-7.1-2.2.1" class="pilcrow">¶</a></p>
+</li>
+          <li id="section-7.1-2.3">
+            <p id="section-7.1-2.3.1">Except for <code>[Content_Types].xml</code>, require ASCII paths made of letters, digits, period, underscore, tilde, hyphen and <code>/</code> between nonempty components. A component cannot end in a period. Reject absolute paths, backslashes, dot segments, percent escapes, alternate names and duplicates including ASCII case variants. Never extract to a filesystem.<a href="#section-7.1-2.3.1" class="pilcrow">¶</a></p>
+</li>
+          <li id="section-7.1-2.4">
+            <p id="section-7.1-2.4.1">Require exactly one <code>[Content_Types].xml</code> with compressed and expanded lengths each at most 1048576 octets. Bound inflation, consume the complete stream and verify length and CRC-32. Parse UTF-8 XML without DTDs or external entities. Require a <code>Types</code> root in <code>http://schemas.openxmlformats.org/package/2006/content-types</code>, containing only empty <code>Default</code> or <code>Override</code> entries in that namespace with <code>ContentType</code> and respectively <code>Extension</code> or <code>PartName</code>. Require nonempty values, unique names ignoring ASCII case, no slash in an extension and one leading slash followed by a canonical path for each override.<a href="#section-7.1-2.4.1" class="pilcrow">¶</a></p>
+</li>
+          <li id="section-7.1-2.5">
+            <p id="section-7.1-2.5.1">Require exactly one of the three case-sensitive main part paths below and exactly its matching main override. Compare MIME types ignoring ASCII case. Reject conflicting main types, macro-enabled variants (including DOCM, XLSM and PPTM), VBA parts such as <code>vbaProject.bin</code> or <code>vbaData.xml</code>, XML-signed packages including <code>_xmlsignatures</code>, and content types denoting macros, VBA or digital signatures. A renamed file or a matching path alone is insufficient.<a href="#section-7.1-2.5.1" class="pilcrow">¶</a></p>
+</li>
+        </ol>
+<p id="section-7.1-3"><strong>Placement and reconstruction:</strong> Append <code>SDPP-BEGIN</code>, LF, <code>P</code>, <code>SDPP-END</code>, LF to the existing EOCD comment. Preserve the earlier comment exactly and set the little-endian two-octet comment length to the new total. No delimiter line may occur in the earlier comment or payload. Split removes the suffix and restores the earlier comment length. No ZIP entry or offset changes.<a href="#section-7.1-3" class="pilcrow">¶</a></p>
+<p id="section-7.1-4"><strong>Capacity and handling:</strong> Earlier comment length plus <code>20 + N</code> must not exceed 65535 octets. Office readers generally ignore the comment; editors and repackagers may discard it. An over-capacity package requires a sidecar or a signing failure, never truncated evidence.<a href="#section-7.1-4" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="docx">
+<section id="section-7.2">
+        <h3 id="name-docx">
+<a href="#section-7.2" class="section-number selfRef">7.2. </a><a href="#name-docx" class="section-name selfRef">DOCX</a>
+        </h3>
+<p id="section-7.2-1">Use <code>docx</code> under <a href="#office" class="auto internal xref">Section 7.1</a> only for <code>word/document.xml</code>. Its required MIME type is the prefix <code>application/vnd.openxmlformats-officedocument.</code> followed by <code>wordprocessingml.document.main+xml</code>. Templates and macro-enabled documents are not this profile.<a href="#section-7.2-1" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="xlsx">
+<section id="section-7.3">
+        <h3 id="name-xlsx">
+<a href="#section-7.3" class="section-number selfRef">7.3. </a><a href="#name-xlsx" class="section-name selfRef">XLSX</a>
+        </h3>
+<p id="section-7.3-1">Use <code>xlsx</code> under <a href="#office" class="auto internal xref">Section 7.1</a> only for <code>xl/workbook.xml</code>. Append <code>spreadsheetml.sheet.main+xml</code> to the same MIME prefix. A binary workbook is not this profile. The signature does not authenticate recalculation results.<a href="#section-7.3-1" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="pptx">
+<section id="section-7.4">
+        <h3 id="name-pptx">
+<a href="#section-7.4" class="section-number selfRef">7.4. </a><a href="#name-pptx" class="section-name selfRef">PPTX</a>
+        </h3>
+<p id="section-7.4-1">Use <code>pptx</code> under <a href="#office" class="auto internal xref">Section 7.1</a> only for <code>ppt/presentation.xml</code>. Append <code>presentationml.presentation.main+xml</code> to the same MIME prefix. Slide shows with another main content type are not this profile. Linked media is not authenticated.<a href="#section-7.4-1" class="pilcrow">¶</a></p>
+</section>
+</div>
+</section>
+</div>
+<div id="text-formats">
+<section id="section-8">
+      <h2 id="name-text-formats">
+<a href="#section-8" class="section-number selfRef">8. </a><a href="#name-text-formats" class="section-name selfRef">Text Formats</a>
+      </h2>
+<p id="section-8-1">Require UTF-8 and reject NUL. Do not change original line endings or whitespace. Prefer detached signatures for JavaScript, CSS and JSON; embedding in those three formats <span class="bcp14">SHOULD</span> require an explicit choice. Lexical checks below are not general syntax validators or permission to execute the content.<a href="#section-8-1" class="pilcrow">¶</a></p>
+<div id="html-binding">
+<section id="section-8.1">
+        <h3 id="name-html">
+<a href="#section-8.1" class="section-number selfRef">8.1. </a><a href="#name-html" class="section-name selfRef">HTML</a>
+        </h3>
+<p id="section-8.1-1">Signers <span class="bcp14">MUST</span> use a sidecar if UTF-8 decoding of the original document is uncertain, if a declaration would conflict with the new BOM, or if the application depends on reading the original source. As a conservative signing check for input without a BOM, the reference tools check the first 1024 octets for ASCII case-insensitive <code>charset</code> assignments. They decline embedding on a value other than <code>utf-8</code> or <code>utf8</code>, or on non-ASCII input without such an assignment. This is a rejection heuristic, not a test of the HTML parser state or server-supplied encoding. Publishers must also check the actual delivery settings.<a href="#section-8.1-1" class="pilcrow">¶</a></p>
+<p id="section-8.1-2"><strong>Identifier and detection:</strong> <code>html</code>; <code>.html</code> or <code>.htm</code>, or the prefix below.<a href="#section-8.1-2" class="pilcrow">¶</a></p>
+<p id="section-8.1-3"><strong>Profile:</strong> <code>C</code> is the original complete document. Let <code>BOM</code> be <code>EF BB BF</code>. Remove one initial BOM if present to obtain <code>body</code>; use ASCII flag <code>1</code> if removed, otherwise <code>0</code>. Refuse a second initial BOM or a body containing the literal <code>&lt;!--SDPP-HTML1:</code>. Ignoring leading and trailing HTML whitespace (<code>09</code>, <code>0A</code>, <code>0C</code>, <code>0D</code>, <code>20</code>) for this check only, require a body beginning with <code>&lt;!doctype html</code> or <code>&lt;html</code> and ending with <code>&lt;/html&gt;</code> (ASCII case-insensitive). This is not an HTML validator.<a href="#section-8.1-3" class="pilcrow">¶</a></p>
+<p id="section-8.1-4"><strong>Placement and reconstruction:</strong> Insert exactly this header at octet zero:<a href="#section-8.1-4" class="pilcrow">¶</a></p>
+<div class="alignLeft art-text artwork" id="section-8.1-5">
+<pre>
+BOM || ASCII("&lt;!--SDPP-HTML1:") || flag || ASCII(":") ||
+ASCII(Base64(P)) || ASCII("--&gt;") || body
+</pre><a href="#section-8.1-5" class="pilcrow">¶</a>
+</div>
+<p id="section-8.1-6">Use canonical padded standard Base64 <span>[<a href="#RFC4648" class="cite xref">RFC4648</a>]</span> without whitespace. Split restores <code>BOM</code> before the body only for flag <code>1</code>. A missing BOM, misplaced or repeated marker, unknown flag, empty payload, extra whitespace, alternate Base64, nonzero pad bits or failed body check after a recognized header is Invalid. A changed flag changes <code>C</code> and fails the digest check. A trailing signature comment is not a block.<a href="#section-8.1-6" class="pilcrow">¶</a></p>
+<p id="section-8.1-7"><strong>Capacity and handling:</strong> Count all header octets including the Base64 expansion, less the original BOM if present. The mandatory signed-file BOM forces UTF-8 in HTML browsers even when a <code>meta</code> declaration says otherwise. This can change rendering; use detached signatures for conflicting declarations. Because Base64 contains no hyphen the payload cannot close the comment. The prefix precedes the doctype; scripts can still observe it.<a href="#section-8.1-7" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="js">
+<section id="section-8.2">
+        <h3 id="name-javascript">
+<a href="#section-8.2" class="section-number selfRef">8.2. </a><a href="#name-javascript" class="section-name selfRef">JavaScript</a>
+        </h3>
+<p id="section-8.2-1"><strong>Identifier and detection:</strong> <code>js</code>; <code>.js</code>, <code>.mjs</code> or <code>.cjs</code>, or the terminal block below.<a href="#section-8.2-1" class="pilcrow">¶</a></p>
+<p id="section-8.2-2"><strong>Profile:</strong> Nonempty UTF-8, optional initial BOM and hashbang preserved. Apply the same lexical boundary check to scripts and modules. Skip whitespace, line comments through the next CR, LF, U+2028 or U+2029, and closed block comments. Track quoted strings, backslash escapes including continued lines, templates and nested template expressions with balanced interpolation braces. Reject an unterminated quote, escape, template, interpolation, regular expression or block comment.<a href="#section-8.2-2" class="pilcrow">¶</a></p>
+<p id="section-8.2-3">Recognize comments before considering a slash as an operator. Start in expression-start state. Set that state after division, an opening delimiter, a closing brace, a separator or operator in <code>,;:=!?&amp;|^~+-*%&lt;&gt;</code>, a control parenthesis closing <code>if</code>, <code>while</code>, <code>for</code> or <code>with</code>, or any of <code>return</code>, <code>case</code>, <code>throw</code>, <code>in</code>, <code>of</code>, <code>typeof</code>, <code>void</code>, <code>delete</code>, <code>new</code>, <code>yield</code>, <code>await</code>, <code>else</code>, <code>do</code>, <code>export</code>, <code>default</code>. Keep the previous state across whitespace, comments, <code>++</code> and <code>--</code>. Other words, literals, closing brackets and ordinary closing parentheses end an expression. At expression start, scan a slash as a regular expression through its unescaped closing slash outside character classes, without line breaks, then its flags. Otherwise consume division or division-assignment. If a safe comment boundary cannot be established, decline embedding.<a href="#section-8.2-3" class="pilcrow">¶</a></p>
+<p id="section-8.2-4"><strong>Placement and reconstruction:</strong> Append LF, <code>//SDPP-BEGIN</code>, LF, then <code>//SDPP </code> (one final space) and each original record line including LF, followed by <code>//SDPP-END</code> and LF. Split removes this complete suffix including its first LF, undoing the per-line prefixes. Reserve the begin marker at line start.<a href="#section-8.2-4" class="pilcrow">¶</a></p>
+<p id="section-8.2-5"><strong>Capacity and handling:</strong> Count the entire suffix including seven prefix octets per line. JavaScript engines ignore line comments at a safe boundary, but source-map directives, source-sensitive code and minifiers may not preserve behavior or bytes.<a href="#section-8.2-5" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="css">
+<section id="section-8.3">
+        <h3 id="name-css">
+<a href="#section-8.3" class="section-number selfRef">8.3. </a><a href="#name-css" class="section-name selfRef">CSS</a>
+        </h3>
+<p id="section-8.3-1"><strong>Identifier and detection:</strong> <code>css</code>; <code>.css</code> or the terminal comment below.<a href="#section-8.3-1" class="pilcrow">¶</a></p>
+<p id="section-8.3-2"><strong>Profile:</strong> Nonempty UTF-8 with optional leading BOM. Preserve any initial <code>@charset</code> declaration; use a sidecar when the consuming decoder is not UTF-8. Skip closed <code>/*</code> to <code>*/</code> comments and single- or double-quoted strings. Skip the next character on backslash (CRLF together in a string); reject dangling escapes and unescaped line breaks in strings. Outside those constructs count braces and parentheses separately, never negative, both zero at EOF. Refuse unterminated strings and comments.<a href="#section-8.3-2" class="pilcrow">¶</a></p>
+<p id="section-8.3-3"><strong>Placement and reconstruction:</strong> Append LF, <code>/*SDPP-BEGIN</code>, LF, <code>P</code>, <code>SDPP-END*/</code>, LF. Split removes this entire suffix including its leading LF. Refuse an existing begin marker or either comment delimiter within <code>P</code>.<a href="#section-8.3-3" class="pilcrow">¶</a></p>
+<p id="section-8.3-4"><strong>Capacity and handling:</strong> Count all bytes of the added comment and separating LFs. CSS parsers normally ignore comments but optimizers strip them. An early closing delimiter would expose unauthenticated styles.<a href="#section-8.3-4" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="json">
+<section id="section-8.4">
+        <h3 id="name-json">
+<a href="#section-8.4" class="section-number selfRef">8.4. </a><a href="#name-json" class="section-name selfRef">JSON</a>
+        </h3>
+<p id="section-8.4-1"><strong>Identifier and detection:</strong> <code>json</code>; <code>.json</code> or an object with the reserved top-level member <code>$sdpp</code>.<a href="#section-8.4-1" class="pilcrow">¶</a></p>
+<p id="section-8.4-2"><strong>Profile:</strong> Require one UTF-8 <span>[<a href="#RFC8259" class="cite xref">RFC8259</a>]</span> object, no BOM, comments, trailing commas, duplicate member names at any depth after string decoding, or unpaired surrogates. Bound nesting to 256 levels. <code>C</code> cannot already contain a top-level <code>$sdpp</code>.<a href="#section-8.4-2" class="pilcrow">¶</a></p>
+<p id="section-8.4-3"><strong>Placement and reconstruction:</strong> For a nonempty object, insert a comma immediately after its last value, before any trailing whitespace, followed by <code>"$sdpp":[</code> and the record strings separated by single commas, then <code>]</code>. For an empty object insert immediately before the closing brace with no leading comma. Each string is the line without LF surrounded by double quotes. No added whitespace, escapes, double quote or backslash within a record is allowed. Split requires the member last and its array nonempty, restores LF after each record and removes only the inserted bytes, including the comma when used.<a href="#section-8.4-3" class="pilcrow">¶</a></p>
+<p id="section-8.4-4"><strong>Capacity and handling:</strong> Count the entire added member and any comma. The unsigned member is visible to consumers and can break strict schemas. Use only where consumers reserve and ignore it or process verified <code>C</code>. Reformatting or sorting object keys can invalidate the signature.<a href="#section-8.4-4" class="pilcrow">¶</a></p>
+</section>
+</div>
+</section>
+</div>
+<div id="security-considerations">
+<section id="section-9">
+      <h2 id="name-security-considerations">
+<a href="#section-9" class="section-number selfRef">9. </a><a href="#name-security-considerations" class="section-name selfRef">Security Considerations</a>
+      </h2>
+<p id="section-9-1">Authenticate the file bytes only, not external resources, script output or a rendered view. Use a sidecar when a page depends on its first DOM node or reads its own source. A signature does not make code, links, macros or active documents safe. Do not render or execute untrusted content while parsing. Bound time, recursion, integer arithmetic, memory and decompression. A successful round trip is necessary but not sufficient: a parser that overlooks an alternative interpretation can reproduce the same unsafe file. Avoid ambiguous containers and use the detached binding when in doubt.<a href="#section-9-1" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="compatibility-and-measurement-plan">
+<section id="section-10">
+      <h2 id="name-compatibility-and-measureme">
+<a href="#section-10" class="section-number selfRef">10. </a><a href="#name-compatibility-and-measureme" class="section-name selfRef">Compatibility and Measurement Plan</a>
+      </h2>
+<p id="section-10-1">HTML files with the retired trailing-comment scheme (software 0.5.1 and earlier) have no recognized prefix and are Unsigned under this binding; sign the reviewed original again or use a sidecar. Do not run an old scanner as fallback.<a href="#section-10-1" class="pilcrow">¶</a></p>
+<p id="section-10-2">Measure acceptance, exact reconstruction, playback and rendering across independent readers, editors and operating systems. Include empty, partial and oversized blocks, misplaced markers, altered lengths, mismatched identifiers, old HTML comments, Office path and manifest ambiguities, isolated audio sync words and ambiguous files. Compare independent implementations against shared vectors; verify that reinsertion reproduces the distributed bytes or fails cleanly. These profiles remain experimental pending broader interoperability and security review.<a href="#section-10-2" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="iana-considerations">
+<section id="section-11">
+      <h2 id="name-iana-considerations">
+<a href="#section-11" class="section-number selfRef">11. </a><a href="#name-iana-considerations" class="section-name selfRef">IANA Considerations</a>
+      </h2>
+<p id="section-11-1"><span>[<a href="#SDPPCORE" class="cite xref">SDPPCORE</a>]</span> requests the binding identifier registry and its initial allocations. This document requests no separate registry.<a href="#section-11-1" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="sec-combined-references">
+<section id="section-12">
+      <h2 id="name-references">
+<a href="#section-12" class="section-number selfRef">12. </a><a href="#name-references" class="section-name selfRef">References</a>
+      </h2>
+<div id="sec-normative-references">
+<section id="section-12.1">
+        <h3 id="name-normative-references">
+<a href="#section-12.1" class="section-number selfRef">12.1. </a><a href="#name-normative-references" class="section-name selfRef">Normative References</a>
+        </h3>
+<dl class="references">
+<dt id="RFC2119">[RFC2119]</dt>
+        <dd>
+<span class="refAuthor">Bradner, S.</span>, <span class="refTitle">"Key words for use in RFCs to Indicate Requirement Levels"</span>, <span class="seriesInfo">BCP 14</span>, <span class="seriesInfo">RFC 2119</span>, <span class="seriesInfo">DOI 10.17487/RFC2119</span>, <time datetime="1997-03" class="refDate">March 1997</time>, <span>&lt;<a href="https://www.rfc-editor.org/info/rfc2119">https://www.rfc-editor.org/info/rfc2119</a>&gt;</span>. </dd>
+<dd class="break"></dd>
+<dt id="RFC4648">[RFC4648]</dt>
+        <dd>
+<span class="refAuthor">Josefsson, S.</span>, <span class="refTitle">"The Base16, Base32, and Base64 Data Encodings"</span>, <span class="seriesInfo">RFC 4648</span>, <span class="seriesInfo">DOI 10.17487/RFC4648</span>, <time datetime="2006-10" class="refDate">October 2006</time>, <span>&lt;<a href="https://www.rfc-editor.org/info/rfc4648">https://www.rfc-editor.org/info/rfc4648</a>&gt;</span>. </dd>
+<dd class="break"></dd>
+<dt id="RFC8174">[RFC8174]</dt>
+        <dd>
+<span class="refAuthor">Leiba, B.</span>, <span class="refTitle">"Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words"</span>, <span class="seriesInfo">BCP 14</span>, <span class="seriesInfo">RFC 8174</span>, <span class="seriesInfo">DOI 10.17487/RFC8174</span>, <time datetime="2017-05" class="refDate">May 2017</time>, <span>&lt;<a href="https://www.rfc-editor.org/info/rfc8174">https://www.rfc-editor.org/info/rfc8174</a>&gt;</span>. </dd>
+<dd class="break"></dd>
+<dt id="RFC8259">[RFC8259]</dt>
+        <dd>
+<span class="refAuthor">Bray, T., Ed.</span>, <span class="refTitle">"The JavaScript Object Notation (JSON) Data Interchange Format"</span>, <span class="seriesInfo">STD 90</span>, <span class="seriesInfo">RFC 8259</span>, <span class="seriesInfo">DOI 10.17487/RFC8259</span>, <time datetime="2017-12" class="refDate">December 2017</time>, <span>&lt;<a href="https://www.rfc-editor.org/info/rfc8259">https://www.rfc-editor.org/info/rfc8259</a>&gt;</span>. </dd>
+<dd class="break"></dd>
+<dt id="SDPPCORE">[SDPPCORE]</dt>
+      <dd>
+<span class="refAuthor">Ferres, J. L.</span>, <span class="refTitle">"Simple Domain Provenance Protocol (SDPP): Domain-Based Content Authentication"</span>, <span class="refContent">Work in Progress</span>, <span class="seriesInfo">Internet-Draft, draft-lavista-sdpp-01</span>, <span>n.d.</span>, <span>&lt;<a href="https://datatracker.ietf.org/doc/html/draft-lavista-sdpp-01">https://datatracker.ietf.org/doc/html/draft-lavista-sdpp-01</a>&gt;</span>. </dd>
+<dd class="break"></dd>
+</dl>
+</section>
+</div>
+<div id="sec-informative-references">
+<section id="section-12.2">
+        <h3 id="name-informative-references">
+<a href="#section-12.2" class="section-number selfRef">12.2. </a><a href="#name-informative-references" class="section-name selfRef">Informative References</a>
+        </h3>
+<dl class="references">
+<dt id="SDPPEVIDENCE">[SDPPEVIDENCE]</dt>
+        <dd>
+<span class="refAuthor">Ferres, J. L.</span>, <span class="refTitle">"Simple Domain Provenance Protocol (SDPP): Optional Time and Archived DNSSEC Evidence"</span>, <span class="refContent">Work in Progress</span>, <span class="seriesInfo">Internet-Draft, draft-lavista-sdpp-evidence-01</span>, <span>n.d.</span>, <span>&lt;<a href="https://datatracker.ietf.org/doc/html/draft-lavista-sdpp-evidence-01">https://datatracker.ietf.org/doc/html/draft-lavista-sdpp-evidence-01</a>&gt;</span>. </dd>
+<dd class="break"></dd>
+<dt id="SDPPPDF">[SDPPPDF]</dt>
+        <dd>
+<span class="refAuthor">Ferres, J. L.</span>, <span class="refTitle">"Simple Domain Provenance Protocol (SDPP): Experimental PDF Signature Binding"</span>, <span class="refContent">Work in Progress</span>, <span class="seriesInfo">Internet-Draft, draft-lavista-sdpp-pdf-01</span>, <span>n.d.</span>, <span>&lt;<a href="https://datatracker.ietf.org/doc/html/draft-lavista-sdpp-pdf-01">https://datatracker.ietf.org/doc/html/draft-lavista-sdpp-pdf-01</a>&gt;</span>. </dd>
+<dd class="break"></dd>
+<dt id="SDPPVECTORS">[SDPPVECTORS]</dt>
+      <dd>
+<span class="refAuthor">Ferres, J. L.</span>, <span class="refTitle">"SDPP test vectors"</span>, <span>n.d.</span>, <span>&lt;<a href="https://sdpp.net/specifications.html">https://sdpp.net/specifications.html</a>&gt;</span>. </dd>
+<dd class="break"></dd>
+</dl>
+</section>
+</div>
+</section>
+</div>
+<div id="constants">
+<section id="appendix-A">
+      <h2 id="name-constants">
+<a href="#appendix-A" class="section-number selfRef">Appendix A. </a><a href="#name-constants" class="section-name selfRef">Constants</a>
+      </h2>
+<p id="appendix-A-1">The MOV and MP4 UUIDs are version 5 UUIDs in the URL namespace for <code>https://sdpp.net/bindings/mov</code> and <code>https://sdpp.net/bindings/mp4</code>, respectively. These names and the MP3 owner are identifiers, not retrieval instructions. The binding sections specify the exact bytes, including case, spaces and NUL terminators.<a href="#appendix-A-1" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="test-vectors">
+<section id="appendix-B">
+      <h2 id="name-test-vectors">
+<a href="#appendix-B" class="section-number selfRef">Appendix B. </a><a href="#name-test-vectors" class="section-name selfRef">Test Vectors</a>
+      </h2>
+<p id="appendix-B-1">See <code>sdpp-embedded-vectors-00.json</code> <span>[<a href="#SDPPVECTORS" class="cite xref">SDPPVECTORS</a>]</span>. For each positive case check <code>C</code> against the unsigned sample, <code>P</code> against the records, exact reconstruction and verification with the indicated binding and simulated key answer. For negatives compare the outcome under <a href="#outcomes" class="auto internal xref">Section 4.4</a> before treating any records as authorized.<a href="#appendix-B-1" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="authors-addresses">
+<section id="appendix-C">
+      <h2 id="name-authors-address">
+<a href="#name-authors-address" class="section-name selfRef">Author's Address</a>
+      </h2>
+<address class="vcard">
+        <div dir="auto" class="left"><span class="fn nameRole">Juan Lavista Ferres</span></div>
+</address>
+</section>
+</div>
+<script>const toc = document.getElementById("toc");
+toc.querySelector("h2").addEventListener("click", e => {
+  toc.classList.toggle("active");
+});
+toc.querySelector("nav").addEventListener("click", e => {
+  toc.classList.remove("active");
+});
+</script>
+</body>
+</html>

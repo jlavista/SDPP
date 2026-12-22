@@ -6,14 +6,16 @@ import {
   revocationLine, utf8, type Algorithm,
 } from '../../web/core';
 import {
-  checkPublicKeyFile, pubFinding, suggestedDnsHost, suggestNextSelector, verdict as domainVerdict,
+  checkPublicKeyFile, checkPublicRecord, pubFinding, publicRecordFinding, suggestedDnsHost, suggestNextSelector,
+  verdict as domainVerdict, witnessFileWarning,
 } from '../../web/domain-helpers';
-import { classifyDnsRecord, diagnoseDns, type Provider } from '../../web/doh';
+import { diagnoseAgreement, type Provider } from '../../web/doh';
 import {
   exportPrivateKey, generateKey, isEncryptedKey, loadPrivateKey, PassphraseError, publicKeyOf, type PrivateKey,
 } from '../../web/keyfile';
 import { inspectPublicKeyFile, inspectPublisherHttps } from '../../web/network';
 import { signFile, signedName, type SignOptions, type SignResult } from '../../web/sign-core';
+import type { Assessment } from '../../web/witness';
 
 export {
   base64, checkPublicKeyFile, DEFAULT_ALGORITHM, exportPrivateKey, generateKey, httpsKeyUrl, isEncryptedKey,
@@ -73,142 +75,85 @@ export interface LiveCheckResult {
   ok: boolean;
   verdict:
     | 'ready-dnssec'
-    | 'ready-dns-https'
+    | 'ready-dns'
+    | 'ready-public-record'
+    | 'witness-conflict'
     | 'revoked'
-    | 'revocation-unconfirmed'
     | 'dns-missing'
     | 'dns-mismatch'
-    | 'dns-indeterminate'
-    | 'https-missing'
-    | 'https-mismatch'
-    | 'error';
+    | 'dns-invalid'
+    | 'dns-indeterminate';
   badge: string;
   summary: string;
   dnsState: string;
   dnsFound?: string;
+  resolvers: readonly string[];
+  publicRecord?: Assessment;
   httpsMatched: boolean;
   pubPresent: boolean;
   warnings: string[];
 }
 
-/**
- * Runs a live DNS-over-HTTPS + HTTPS well-known check straight from the admin browser,
- * sharing the exact draft-lavista-sdpp-00 verdict and .pub validation logic with sdpp.net/check-domain.html.
- */
+/** The optional website diagnostic checks publication, not authorization. It never requests a capture. */
 export async function checkDomainLive(
   domain: string,
   selector: string,
   expectedTxt?: string,
   provider: Provider = 'Cloudflare',
+  options: { witnesses?: boolean; website?: boolean } = {},
 ): Promise<LiveCheckResult> {
   const cleanDomain = domain.trim().toLowerCase().replace(/\.+$/, '');
   const cleanSelector = selector.trim().toLowerCase();
   const ownerName = owner(cleanDomain, cleanSelector);
   const warnings: string[] = [];
 
-  const diag = await diagnoseDns(ownerName, provider);
-  const dns = classifyDnsRecord(diag);
-  const classified = dns.diag.state !== 'indeterminate' && !!dns.key;
-
-  // Per draft-lavista-sdpp-00, never contact the publisher while DNSSEC state is indeterminate,
-  // and only check the HTTPS key/revocation line when the delegation is confirmed unsigned.
-  const [httpsTxt, httpsPub] = await Promise.all([
-    classified && dns.diag.state === 'insecure' ? inspectPublisherHttps(cleanDomain, cleanSelector) : undefined,
-    classified && !dns.key!.revoked ? inspectPublicKeyFile(cleanDomain, cleanSelector) : undefined,
-  ]);
-
-  const pub = pubFinding(dns, httpsPub);
-  const v = domainVerdict(dns, httpsTxt, pub, cleanDomain, cleanSelector, ownerName);
-  const dnsFound = dns.key?.line;
-  const httpsMatched = !!httpsTxt?.ok && !!httpsTxt.body && !!dnsFound && httpsLineMatches(httpsTxt.body, dnsFound);
-  const pubPresent = pub.kind === 'verified';
-
-  if (httpsTxt?.ok && httpsTxt.contentType && !/^text\/plain\b/i.test(httpsTxt.contentType)) {
-    warnings.push(`/.well-known/sdpp/${cleanSelector}.txt returned Content-Type "${httpsTxt.contentType}" instead of text/plain.`);
-  }
-  if (pub.kind === 'warn') {
-    warnings.push(pub.summary);
-  }
-
-  if (dns.diag.state === 'indeterminate') {
-    return {
-      ok: false,
-      verdict: 'dns-indeterminate',
-      badge: v.badge,
-      summary: v.summary,
-      dnsState: diag.state,
-      dnsFound,
-      httpsMatched: false,
-      pubPresent: false,
-      warnings,
-    };
-  }
-
-  if (!dns.key) {
-    return {
-      ok: false,
-      verdict: 'dns-missing',
-      badge: v.badge,
-      summary: v.summary,
-      dnsState: diag.state,
-      httpsMatched: false,
-      pubPresent: false,
-      warnings,
-    };
-  }
-
-  if (dns.key.revoked) {
-    const confirmed = v.badge.startsWith('Revoked');
-    return {
-      ok: false,
-      verdict: confirmed ? 'revoked' : 'revocation-unconfirmed',
-      badge: v.badge,
-      summary: v.summary,
-      dnsState: diag.state,
-      dnsFound,
-      httpsMatched,
-      pubPresent: false,
-      warnings,
-    };
-  }
-
-  if (expectedTxt && dnsFound !== expectedTxt.trim()) {
-    return {
-      ok: false,
-      verdict: 'dns-mismatch',
-      badge: 'Not ready',
-      summary: `DNS TXT record at ${ownerName} does not match this selector's configured key record.`,
-      dnsState: diag.state,
-      dnsFound,
-      httpsMatched,
-      pubPresent,
-      warnings,
-    };
-  }
-
-  if (v.kind === 'verified') {
-    return {
-      ok: true,
-      verdict: diag.state === 'secure' ? 'ready-dnssec' : 'ready-dns-https',
-      badge: v.badge,
-      summary: v.summary,
-      dnsState: diag.state,
-      dnsFound,
-      httpsMatched,
-      pubPresent,
-      warnings,
-    };
-  }
-
-  return {
-    ok: false,
-    verdict: httpsTxt?.ok ? 'https-mismatch' : 'https-missing',
-    badge: v.badge,
-    summary: v.summary,
-    dnsState: diag.state,
-    dnsFound,
-    httpsMatched: false,
-    pubPresent,
-    warnings,
+  const dns = await diagnoseAgreement(ownerName, provider);
+  const { diag, key } = dns;
+  const v = domainVerdict(dns, undefined, pubFinding(dns, undefined), cleanDomain, cleanSelector, ownerName);
+  const result: LiveCheckResult = {
+    ok: false, verdict: 'dns-invalid', badge: v.badge, summary: v.summary,
+    dnsState: diag.state, dnsFound: key?.line, resolvers: diag.resolvers ?? [provider],
+    httpsMatched: false, pubPresent: false, warnings,
   };
+  if (diag.state === 'indeterminate') return { ...result, verdict: 'dns-indeterminate' };
+  if (!key) return { ...result, verdict: 'dns-missing' };
+  if (dns.revoked) return { ...result, verdict: 'revoked' };
+  if (v.kind !== 'verified') return result;
+  if (expectedTxt && key.line !== expectedTxt.trim()) {
+    return { ...result, verdict: 'dns-mismatch', badge: 'Not ready',
+      summary: `DNS TXT record at ${ownerName} does not match this selector's configured key record.` };
+  }
+
+  result.ok = true;
+  result.verdict = diag.state === 'secure' ? 'ready-dnssec' : 'ready-dns';
+  const [record, txt, pub] = await Promise.all([
+    diag.state === 'insecure' && options.witnesses !== false
+      ? checkPublicRecord(cleanDomain, cleanSelector, key.line) : undefined,
+    options.website ? inspectPublisherHttps(cleanDomain, cleanSelector) : undefined,
+    options.website ? inspectPublicKeyFile(cleanDomain, cleanSelector) : undefined,
+  ]);
+  if (record) {
+    const finding = publicRecordFinding(record);
+    result.publicRecord = record;
+    result.badge = finding.badge;
+    result.summary += ` ${finding.summary} ${finding.details.join(' ')}`;
+    if (record.conflict != null) {
+      result.ok = false;
+      result.verdict = 'witness-conflict';
+    } else if (record.onRecordSince != null) {
+      result.verdict = 'ready-public-record';
+    }
+  }
+  if (txt && pub) {
+    result.httpsMatched = txt.ok && !!txt.body && httpsLineMatches(txt.body, key.line);
+    const warning = witnessFileWarning(txt);
+    if (!txt.ok) warnings.push(txt.reason);
+    else if (!result.httpsMatched) warnings.push('The website .txt does not match DNS.');
+    else if (warning) warnings.push(warning);
+    else result.summary += ' The website .txt matches DNS.';
+    const file = pubFinding(dns, pub);
+    result.pubPresent = file.kind === 'verified';
+    if (file.kind === 'warn') warnings.push(file.summary);
+  }
+  return result;
 }

@@ -389,7 +389,9 @@ def test_verify_output_json_and_exit_codes(env):
     result = json.loads(out)
     assert code == 0 and list(result) == ["file", "binding", "records", "key_lookups", "https_lookups", "summary", "verified"]
     (record,) = result["records"]
-    assert list(record) == ["status", "reason", "domain", "selector", "algorithm", "time", "time_evidence"]
+    assert list(record) == ["status", "reason", "domain", "selector", "algorithm", "time", "time_evidence",
+                            "path", "resolvers", "witnesses", "first_seen", "on_record_since", "threshold", "min_witnesses", "conflict"]
+    assert record["path"] == "dnssec" and record["witnesses"] == []
     assert record["time_evidence"] == {
         "proofs": [{"token": 1, "renewal": False, "time": GEN_TIME, "authority": SIGNER,
                     "anchor_sha256": env.anchor, "trust_source": "user-supplied", "trust_version": None}],
@@ -464,8 +466,10 @@ def test_verify_embedded_and_https_confirmed(env, monkeypatch):
     env.sign(photo, "--embed", "--no-timestamp")
     line = TXT["key1._sdpp.example.org"]
     monkeypatch.setattr(doh, "lookup", lambda name, resolver: sdpp.Answer((line,), "insecure"))
+    monkeypatch.setattr(cli.witness, "_read", lambda *args: ((), "unavailable"))
     code, out, _ = env.run("verify", env.tmp / "photo-signed.png", "--json")
-    assert code == 1 and json.loads(out)["https_lookups"] == 0
+    assert code == 0 and json.loads(out)["https_lookups"] == 0
+    assert json.loads(out)["records"][0]["status"] == "Verified (DNS, 3 resolvers)"
     monkeypatch.setattr(doh, "fetch_https_key", lambda domain, selector: (line + "\n").encode())
     code, out, _ = env.run("verify", env.tmp / "photo-signed.png", "--confirm-publisher")
     assert code == 0
@@ -696,8 +700,9 @@ def test_history_add_retire_and_revoke_write_entries_and_print_the_next_steps(en
     code, out, err = env.run("history-add", *common, "--selector", "key2", "--key", key2_pem, "--unendorsed")
     assert code == 0 and err == "warning: entry #2 is an unendorsed change: verifiers and monitors flag it\n"
     assert "  Entry        #2  2026-11-21 18:00:00 UTC  add key2, UNENDORSED\n" in out
-    assert out.endswith("3. Then publish the key record of key2 (and its HTTPS copy, if the zone is not "
-                        f"DNSSEC-signed):\n     key2._sdpp.example.org TXT \"{TXT['key2._sdpp.example.org']}\"\n")
+    assert out.endswith("3. Then publish the key record of key2 (and its HTTPS copy for witnesses):\n"
+                        f"     key2._sdpp.example.org TXT \"{TXT['key2._sdpp.example.org']}\"\n"
+                        "4. Once live, run: sdpp witness save --domain example.org --selector key2\n")
 
     assert env.run("history-retire", *common, "--selector", "key1", *endorsed)[0] == 2  # --not-after is required
     code, out, err = env.run("history-retire", *common, "--selector", "key1", "--not-after", TIME + 86400,
@@ -706,7 +711,8 @@ def test_history_add_retire_and_revoke_write_entries_and_print_the_next_steps(en
     assert ("  Entry        #3  2026-11-21 18:00:00 UTC  retire key1 from 2026-11-22 18:00:00 UTC, endorsed by "
             "root\n") in out
     assert out.endswith("3. Give the key record the same cutoff (and its HTTPS copy, if served):\n"
-                        f"     key1._sdpp.example.org TXT \"{TXT['key1._sdpp.example.org']}; na={TIME + 86400}\"\n")
+                        f"     key1._sdpp.example.org TXT \"{TXT['key1._sdpp.example.org']}; na={TIME + 86400}\"\n"
+                        "4. Once live, run: sdpp witness save --domain example.org --selector key1\n")
 
     code, out, _ = env.run("history-revoke", *common, "--selector", "key2", *endorsed)
     assert code == 0 and "  Entry        #4  2026-11-21 18:00:00 UTC  revoke key2, endorsed by root\n" in out

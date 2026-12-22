@@ -256,19 +256,15 @@ func findingLine(level, text string) string {
 	return text
 }
 
-// expectedRecord is the key record a change calls for, or nil for a root key (which has none).
-func expectedRecord(e *sdpp.HistoryEntry, root bool) *string {
-	if root {
-		return nil
-	}
-	line := "v=SDPP1; a=" + e.Algorithm + "; ph="
-	if e.Event != sdpp.HistoryEventRevoke {
-		line += base64.StdEncoding.EncodeToString(e.KeyFingerprint)
-		if e.NotAfter != nil {
-			line += "; na=" + strconv.FormatInt(*e.NotAfter, 10)
+func expectedRecord(algorithm string, fingerprint []byte, notAfter *int64, revoked bool) string {
+	line := "v=SDPP1; a=" + algorithm + "; ph="
+	if !revoked {
+		line += base64.StdEncoding.EncodeToString(fingerprint)
+		if notAfter != nil {
+			line += "; na=" + strconv.FormatInt(*notAfter, 10)
 		}
 	}
-	return &line
+	return line
 }
 
 // shellQuote writes a path or value for a printed command line, in double quotes unless it is plain.
@@ -380,9 +376,7 @@ func signedRecords(data, sidecar []byte, name string, results []sdpp.Result) []*
 		return records
 	}
 	for i, line := range lines {
-		switch results[i].Status {
-		case sdpp.StatusVerifiedDNSSEC, sdpp.StatusVerifiedDNSHTTPS, sdpp.StatusRevoked:
-		default:
+		if !sdpp.VerifiedStatus(results[i].Status) && results[i].Status != sdpp.StatusRevoked {
 			continue
 		}
 		if r, err := sdpp.ParseRecord(line); err == nil {
@@ -784,7 +778,10 @@ func (c *cli) historyChange(event string, args []string) (int, error) {
 		k := report.Key(selector.v)
 		root = k != nil && k.Root
 	}
-	record := expectedRecord(entry, root)
+	var record *string
+	if !root {
+		record = strPtr(expectedRecord(entry.Algorithm, entry.KeyFingerprint, entry.NotAfter, entry.Event == sdpp.HistoryEventRevoke))
+	}
 	u, _ := sdpp.HistoryURL(domain.v)
 	unendorsedChange := index > 0 && opts.Endorser == nil
 	if unendorsedChange {
@@ -811,11 +808,13 @@ func (c *cli) historyChange(event string, args []string) (int, error) {
 	case event == sdpp.HistoryEventAdd && root:
 		steps = append(steps, fmt.Sprintf("Keep %s offline: a root key has no key record and never signs files", key.v))
 	case event == sdpp.HistoryEventAdd:
-		steps = append(steps, fmt.Sprintf("Then publish the key record of %s (and its HTTPS copy, if the zone is not "+
-			"DNSSEC-signed):\n     %s TXT \"%s\"", selector.v, owner, *record))
+		steps = append(steps, fmt.Sprintf("Then publish the key record of %s (and its HTTPS copy for witnesses):\n     %s TXT \"%s\"", selector.v, owner, *record))
 	case event == sdpp.HistoryEventRetire && record != nil:
 		steps = append(steps, fmt.Sprintf("Give the key record the same cutoff (and its HTTPS copy, if served):\n"+
 			"     %s TXT \"%s\"", owner, *record))
+	}
+	if record != nil && !root {
+		steps = append(steps, fmt.Sprintf("Once live, run: sdpp witness save --domain %s --selector %s", domain.v, selector.v))
 	}
 	fmt.Fprintln(c.stdout, "Next:")
 	for i, step := range steps {

@@ -76,7 +76,8 @@ func TestCheckDomain(t *testing.T) {
 	ready := "example.org (selector \"key1\") is ready: files signed with this ML-DSA-87 key verify as "
 	pubMissing := "Not available (optional): Server returned HTTP 404 (expected HTTP 200). Verifiers do not need it; " +
 		"publishing the Base64 public key here helps tools that audit your setup."
-	noHTTPS := "Not ready: example.org has no DNSSEC, so the same line must also be served at " + txtURL + ". "
+	agreed := "Ready (DNS, 3 resolvers)"
+	const captureWarning = " For witnesses, avoid redirects and use only an optional final LF."
 
 	type expect struct {
 		verdict  string
@@ -114,17 +115,17 @@ func TestCheckDomain(t *testing.T) {
 			pubLevel: "ok",
 		}},
 		{"line with CRLF", "insecure", []string{line}, map[string]*getResponse{"example.org " + txtPath: served(line + "\r\n")}, expect{
-			verdict:  "Ready (DNS + HTTPS)",
-			https:    "HTTP 200, text/plain, CORS-readable. The line is byte-identical to the DNS key record.",
+			verdict:  agreed,
+			https:    "HTTP 200, text/plain, CORS-readable. The line is byte-identical to the DNS key record." + captureWarning,
 			pub:      pubMissing,
 			requests: []string{"example.org " + txtPath, "example.org " + pubPath},
 		}},
 		{"line missing", "insecure", []string{line}, nil, expect{
-			verdict: noHTTPS + "Server returned HTTP 404 (expected HTTP 200).",
+			verdict: agreed,
 			https:   "Server returned HTTP 404 (expected HTTP 200).",
 		}},
 		{"line differs", "insecure", []string{line}, map[string]*getResponse{"example.org " + txtPath: served(keyLine(t, other87))}, expect{
-			verdict: noHTTPS + "The served line differs from the DNS record.",
+			verdict: agreed,
 			https:   "HTTP 200, text/plain, CORS-readable. But the body is not the DNS line byte for byte (optionally followed by one LF or CRLF, at most 256 octets).",
 		}},
 		{"line too long", "insecure", []string{line}, map[string]*getResponse{"example.org " + txtPath: served(line + strings.Repeat(" ", 300))}, expect{
@@ -143,9 +144,9 @@ func TestCheckDomain(t *testing.T) {
 			"www.example.org " + txtPath: served(line + "\n"),
 			"example.org " + pubPath:     redirect(pubPath, "*"),
 		}, expect{
-			verdict: "Ready (DNS + HTTPS)",
+			verdict: agreed,
 			https: "HTTP 200, text/plain, CORS-readable. The line is byte-identical to the DNS key record (after an allowed redirect to " +
-				"https://www.example.org" + txtPath + ").",
+				"https://www.example.org" + txtPath + ")." + captureWarning,
 			pub:      "Not available (optional): Redirected to " + pubURL + "; only one redirect to the same path on www.example.org is allowed. Verifiers do not need it; publishing the Base64 public key here helps tools that audit your setup.",
 			requests: []string{"example.org " + txtPath, "www.example.org " + txtPath, "example.org " + pubPath},
 		}},
@@ -179,9 +180,8 @@ func TestCheckDomain(t *testing.T) {
 			verdict:  "Revoked",
 			requests: []string{"example.org " + txtPath},
 		}},
-		{"revocation not confirmed", "insecure", []string{revocation}, nil, expect{
-			verdict: "Not ready: DNS revokes selector \"key1\", but example.org has no DNSSEC and " + txtURL + " does not serve the same " +
-				"revocation line. Verifiers report Unable to verify (revocation not confirmed) until both channels agree.",
+		{"revocation without HTTPS", "insecure", []string{revocation}, nil, expect{
+			verdict: "Revoked",
 		}},
 		{"no record", "secure", []string{"v=spf1 -all"}, nil, expect{
 			verdict:  "Not ready: No SDPP key record at " + owner + ".",
@@ -189,7 +189,7 @@ func TestCheckDomain(t *testing.T) {
 			requests: []string{},
 		}},
 		{"no record, unsigned zone", "insecure", nil, nil, expect{
-			verdict:  "Not ready: No SDPP key record at " + owner + ".",
+			verdict:  "Not ready: The DNS lookup of " + owner + " failed: No SDPP key record.",
 			https:    "Not checked: there is no usable DNS key record to confirm.",
 			requests: []string{},
 		}},
@@ -216,7 +216,7 @@ func TestCheckDomain(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			g := &recordingGet{responses: c.responses}
 			lookup := func(domain, selector, resolver string) (sdpp.Answer, error) {
-				if domain != "example.org" || selector != "key1" || resolver != "cloudflare" {
+				if domain != "example.org" || selector != "key1" || !slices.Contains(sdpp.ResolverNames[:3], resolver) {
 					t.Errorf("lookup %s %s %s", domain, selector, resolver)
 				}
 				txt := c.txt
@@ -225,7 +225,7 @@ func TestCheckDomain(t *testing.T) {
 				}
 				return sdpp.Answer{TXT: txt, State: c.state}, nil
 			}
-			r, err := checkDomain("example.org", "key1", "", lookup, g.get, signalFetch{})
+			r, err := checkDomain("example.org", "key1", "", domainCheckOptions{}, lookup, g.get, signalFetch{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -293,15 +293,15 @@ func TestCheckDomain(t *testing.T) {
 
 	z.state = "insecure"
 	code, out, _ = runCLI(t, "", "check-domain", "example.org", "key1")
-	if code != 1 || !strings.Contains(out, "  Verdict      "+noHTTPS+"Server returned HTTP 404 (expected HTTP 200).\n  DNS record   ") ||
+	if code != 0 || !strings.Contains(out, "  Verdict      "+agreed) || !strings.Contains(out, "No usable capture") ||
 		!strings.Contains(out, rows("HTTPS line", txtURL, "", "Server returned HTTP 404 (expected HTTP 200).", "",
 			"Publish the key record line at "+txtPath+".", "Public key", pubURL)) {
 		t.Errorf("not ready: exit %d\n%s", code, out)
 	}
 	fakeCheck(t, z, publisher{txtPath: line + "\n", pubPath: pub})
 	code, out, _ = runCLI(t, "", "check-domain", "example.org", "key1")
-	if code != 0 || !strings.Contains(out, rows("Verdict", "Ready (DNS + HTTPS)", "", ready+"Verified (DNS + HTTPS). The HTTPS line matches "+
-		"the DNS record byte for byte.")) || !strings.Contains(out, rows("To revoke", "replace the DNS key record and the HTTPS line with: "+revocation)) {
+	if code != 0 || !strings.Contains(out, rows("Verdict", agreed, "", "Three resolvers agree on the key. The optional HTTPS line matches DNS.")) ||
+		!strings.Contains(out, rows("To revoke", "replace the DNS key record and any published HTTPS line with: "+revocation)) {
 		t.Errorf("ready with HTTPS: exit %d\n%s", code, out)
 	}
 	z.publish(t, "example.org", "key1", revocation)
@@ -361,7 +361,7 @@ func TestPublicIPAndOptionalPubWarning(t *testing.T) {
 	lookup := func(domain, selector, resolver string) (sdpp.Answer, error) {
 		return sdpp.Answer{TXT: []string{line}, State: "secure"}, nil
 	}
-	r, err := checkDomain("example.org", "key1", "", lookup, g.get, signalFetch{})
+	r, err := checkDomain("example.org", "key1", "", domainCheckOptions{}, lookup, g.get, signalFetch{})
 	if err != nil {
 		t.Fatal(err)
 	}

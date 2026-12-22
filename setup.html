@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://cloudflare-dns.com/dns-query https://dns.google/dns-query https://dns.quad9.net/dns-query https://*:443/.well-known/sdpp/; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://cloudflare-dns.com/dns-query https://dns.google/dns-query https://dns.quad9.net/dns-query https://doh.dns.sb/dns-query https://archive.org/wayback/available https://arquivo.pt/wayback/cdx https://arquivo.pt/noFrame/replay/ https://*:443/.well-known/sdpp/; base-uri 'none'; form-action 'none'; object-src 'none'">
   <meta name="referrer" content="no-referrer">
-  <meta name="description" content="Set up SDPP for your domain in four steps: create your signing key, update your DNS, check DNS live, and place your public files on your website.">
+  <meta name="description" content="Set up SDPP for your domain: create your signing key, publish and check DNS, and optionally save your key record with public archives.">
   <title>Domain Setup Wizard | Simple Domain Provenance Protocol</title>
   <link rel="icon" href="/favicon.ico" sizes="32x32">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -20,10 +20,10 @@
       <div>
         <p class="kicker">Guided publisher setup</p>
         <h1>Set up your domain in 4 steps.</h1>
-        <p class="lede">Create your signing key, add one DNS record, check that DNS is live, and (if your domain does not use DNSSEC) place your public key file on your website, checked automatically in Step 3. Your private key is created in your browser and never uploaded.</p>
+        <p class="lede">Create your signing key, publish one DNS record, check it, and optionally save the record with independent web archives. Your private key is created in your browser and never uploaded.</p>
         <p class="hint">Prefer an offline desktop app or command-line tool? Use <a href="./desktop.html">SDPP Desktop</a> (which includes this same wizard) or the offline <a href="./sign.html">Key &amp; DNS workbench</a>.</p>
       </div>
-      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-00</code></a></p>
+      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-01</code></a></p>
     </header>
     <noscript><p>This setup wizard needs JavaScript to generate your key locally and check your domain's live DNS and HTTPS settings. You can still follow the <a href="./publishers.html">publisher guide</a>.</p></noscript>
 
@@ -202,7 +202,7 @@
               <option>Google</option>
               <option>Quad9</option>
             </select>
-            <p class="hint">Try a different resolver if your DNS change was saved moments ago.</p>
+            <p class="hint">Start with this resolver. For unsigned DNS, three independent operators must agree. They see your domain and selector.</p>
           </div>
         </details>
 
@@ -214,8 +214,9 @@
 
       <!-- Step 4: Website files & final check -->
       <section class="verify-card wizard-panel" id="wizard-step-4" aria-labelledby="w4-title" hidden>
-        <h2 id="w4-title" tabindex="-1">4. Put your files on your website</h2>
-        <p class="description" id="w4-intro">Create a folder named <code>.well-known/sdpp/</code> at the root of your website and place these two public files inside it. Using WordPress, Cloudflare, Drupal, or OJS? <a href="./integrations.html">Install a ready-made platform integration</a> instead.</p>
+        <h2 id="w4-title" tabindex="-1">4. Check your setup and optional website files</h2>
+        <p class="description" id="w4-intro"></p>
+        <p class="hint">Using WordPress, Cloudflare, Drupal, or OJS? <a href="./integrations.html">Use a platform integration</a> to serve the public files.</p>
 
         <div id="w4-dnssec-note" class="wizard-info-banner" hidden>
           <strong>Good news: your domain uses DNSSEC.</strong>
@@ -232,7 +233,7 @@
             <div class="wizard-file-head">
               <div>
                 <strong id="w4-txt-name">press1.txt</strong>
-                <span class="wizard-pill" id="w4-txt-badge">Required</span>
+                <span class="wizard-pill" id="w4-txt-badge">For witnesses</span>
               </div>
               <div class="actions">
                 <a id="w-dl-txt" class="button primary" href="#top" download>Download .txt</a>
@@ -246,7 +247,7 @@
             <div class="wizard-file-head">
               <div>
                 <strong id="w4-pub-name">press1.pub</strong>
-                <span class="wizard-pill wizard-pill-muted">Recommended</span>
+                <span class="wizard-pill wizard-pill-muted">Optional audit file</span>
               </div>
               <div class="actions">
                 <a id="w-dl-pub" class="button" href="#top" download>Download .pub</a>
@@ -268,6 +269,7 @@
             <option value="caddy">Caddy</option>
           </select>
           <p class="hint" id="w4-host-note"></p>
+          <p class="hint">The CORS header lets browser tools read your live files directly. Crawlers do not need it, and only an archive can enable browser access to its copies.</p>
           <div class="code-box" id="w4-host-code-wrap" hidden>
             <div class="code-head"><strong id="w4-host-code-title">Config</strong><button type="button" class="copy-btn" id="w4-copy-host-code">Copy</button></div>
             <pre id="w4-host-code"></pre>
@@ -275,8 +277,12 @@
         </div>
 
         <div class="wizard-final-box">
+          <h3>Save your key to the public record</h3>
+          <p>Serve the exact DNS line as <code>text/plain</code> at the .txt URL with HTTP 200, no redirects and at most one final LF. Use the preview CLI or <a href="./publishers.html#witnesses">save it manually</a>. Allow 30 days from a matching capture for the stronger result. This wizard never submits a URL.</p>
+          <pre><code id="w4-witness-command"></code></pre>
           <h3>Verify your live setup</h3>
-          <p class="hint">Once your files are uploaded, click below to verify DNS, HTTPS, and your public key file together.</p>
+          <p class="hint">The final setup check contacts your website to inspect the optional files. Readers do not make this request by default.</p>
+          <label class="check-row"><input type="checkbox" id="w4-witnesses" checked autocomplete="off"><span>Check the public record if three resolvers agree on my unsigned DNS record. Internet Archive and Arquivo.pt see my IP address and key URL.</span></label>
           <div class="actions">
             <button id="w4-verify" class="primary" type="button">Check my setup live</button>
           </div>
@@ -294,7 +300,7 @@
           <details class="wizard-disclosure">
             <summary>Save for emergencies: how to revoke this key</summary>
             <div class="wizard-disclosure-body">
-              <p class="hint">If your private key is ever lost or exposed, replace both your DNS TXT record and <code id="w4-rev-url"></code> with this one line:</p>
+              <p class="hint">If your private key is ever lost or exposed, revoke in DNS immediately. Then update any copy at <code id="w4-rev-url"></code> with this one line and request fresh captures:</p>
               <div class="code-box">
                 <div class="code-head"><strong>Revocation record</strong><button type="button" class="copy-btn" id="w4-copy-rev">Copy</button></div>
                 <pre id="w4-rev-line"></pre>

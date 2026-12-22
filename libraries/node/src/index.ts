@@ -13,7 +13,8 @@ import * as core from '../../../web/core';
 import * as embed from '../../../web/embed';
 import * as keyfile from '../../../web/keyfile';
 import * as keyhistory from '../../../web/keyhistory';
-import { liveResolver, type Provider } from '../../../web/doh';
+import { liveResolver, singleResolver, type Provider } from '../../../web/doh';
+import { policy as witnessPolicy } from '../../../web/witness';
 import { summarize as summarizeRecords, inputDomain as mapDomain } from '../../../web/results';
 import { archivalImprintInput as rawArchivalImprintInput, DEFAULT_ROOT_ANCHORS as DEFAULT_ARCHIVE_ROOT_ANCHORS } from '../../../web/dnssec-archive';
 import { PUBLIC_TSA_ROOTS_PEM as PUBLIC_ROOTS, PUBLIC_TSA_ROOTS_VERSION as ROOTS_VERSION } from '../../../web/public-tsa-roots';
@@ -28,9 +29,17 @@ import { fetchHistory as fetchHistoryBytes, publisherGet } from './node-network'
 export type Algorithm = 'mldsa87' | 'mldsa65';
 /** An ML-DSA private key: the algorithm and the 32-byte FIPS 204 seed ξ. */
 export interface PrivateKey { readonly algorithm: Algorithm; readonly seed: Uint8Array }
-export type Status = 'Verified (DNSSEC)' | 'Verified (DNS + HTTPS)' | 'Invalid' | 'Revoked' | 'Unable to verify' | 'Unsigned';
-export type AuthorizationPath = 'dnssec' | 'dns+https';
-export type ResolverName = 'cloudflare' | 'google' | 'quad9';
+export type Status = 'Verified (DNSSEC)' | 'Verified (DNS + HTTPS)' | 'Verified (DNS, 3 resolvers)' |
+  'Verified (DNS + public record)' | 'Invalid' | 'Revoked' | 'Unable to verify' | 'Unsigned';
+export type AuthorizationPath = 'dnssec' | 'dns+https' | 'dns' | 'dns+public-record';
+export type ResolverName = 'cloudflare' | 'google' | 'quad9' | 'dnssb';
+export type WitnessId = 'ia' | 'arquivo' | 'perma';
+export interface Witness {
+  id: WitnessId;
+  observations: { at: number; match: boolean; url: string }[];
+  links: string[];
+  note: string;
+}
 export type DnssecState = 'secure' | 'insecure' | 'indeterminate';
 
 export interface Answer { txt: readonly string[]; state: DnssecState }
@@ -106,6 +115,13 @@ export interface TimeProof extends TimestampTrust {
   notAfter: number;
 }
 export interface Result {
+  resolvers?: readonly string[];
+  witnesses?: Witness[];
+  threshold?: number;
+  minWitnesses?: number;
+  conflict?: number | null;
+  firstSeen?: number | null;
+  onRecordSince?: number | null;
   publisherConsentRequired?: boolean;
   status: Status; reason: string; domain: string | null; selector: string | null; algorithm: string | null;
   time: number | null; timeEvidence: TimeEvidence | null; archiveEvidence?: ArchiveEvidence | null;
@@ -197,6 +213,7 @@ export interface SignOptions {
   deterministic?: boolean;
   /** `historyPointer(lines)` of the publisher's key history: appended after `b=` as the unsigned evidence field `kh=`. */
   historyPointer?: string | null;
+  witnessPointers?: readonly string[];
 }
 export interface SignDetachedOptions extends SignOptions { existingSidecar?: Uint8Array | null }
 export interface SignEmbeddedOptions extends SignOptions { filename?: string | null }
@@ -207,6 +224,7 @@ export interface SignFolderOptions {
   deterministic?: boolean;
   /** Adds `kh=` to every new record (see SignOptions.historyPointer). */
   historyPointer?: string | null;
+  witnessPointers?: readonly string[];
   /** Receives warnings such as a sidecar fallback (default: `warning: …` on stderr). */
   warn?: (message: string) => void;
 }
@@ -234,6 +252,12 @@ export interface VerifyOptions extends FileOptions {
   archiveMinRsaBits?: number;
   /** Testing hook replacing DNS: receives the owner name without a trailing dot. */
   lookupTxt?: (name: string) => Answer | Promise<Answer>;
+  /** Independent classified answers. Return null only for an unavailable transport. */
+  lookupProvider?: (name: string, provider: ResolverName) => Answer | null | Promise<Answer | null>;
+  witnesses?: readonly WitnessId[];
+  threshold?: number;
+  minWitnesses?: number;
+  witnessGet?: (url: string, limit: number, signal: AbortSignal, at?: number) => Promise<Uint8Array>;
   /** Explicitly authorize publisher contact. Pass fetchHttpsKey or a callback returning the key body. */
   fetchHttpsKey?: (domain: string, selector: string) => Uint8Array | string | Promise<Uint8Array | string>;
 }
@@ -261,6 +285,7 @@ export const RESOLVERS: Readonly<Record<ResolverName, string>> = Object.freeze({
   cloudflare: 'https://cloudflare-dns.com/dns-query',
   google: 'https://dns.google/dns-query',
   quad9: 'https://dns.quad9.net/dns-query',
+  dnssb: 'https://doh.dns.sb/dns-query',
 });
 /** Tool default authorities, tried in this order (the protocol names no TSA). */
 export const DEFAULT_TSA_URLS: readonly string[] = Object.freeze(['http://timestamp.digicert.com', 'https://timestamp.sectigo.com']);
@@ -269,12 +294,14 @@ export const PUBLIC_TSA_ROOTS_VERSION: string = ROOTS_VERSION;
 
 export const VERIFIED_DNSSEC = 'Verified (DNSSEC)';
 export const VERIFIED_DNS_HTTPS = 'Verified (DNS + HTTPS)';
+export const VERIFIED_DNS = 'Verified (DNS, 3 resolvers)';
+export const VERIFIED_PUBLIC_RECORD = 'Verified (DNS + public record)';
 export const INVALID = 'Invalid';
 export const REVOKED = 'Revoked';
 export const UNABLE_TO_VERIFY = 'Unable to verify';
 export const UNSIGNED = 'Unsigned';
 export const STATUSES: readonly Status[] = Object.freeze([
-  VERIFIED_DNSSEC, VERIFIED_DNS_HTTPS, INVALID, REVOKED, UNABLE_TO_VERIFY, UNSIGNED,
+  VERIFIED_DNSSEC, VERIFIED_DNS_HTTPS, VERIFIED_DNS, VERIFIED_PUBLIC_RECORD, INVALID, REVOKED, UNABLE_TO_VERIFY, UNSIGNED,
 ] as const);
 
 /** Malformed record, sidecar, file structure or signing input (verification result `Invalid`). */
@@ -311,7 +338,7 @@ for (const [name, error] of Object.entries({
 
 const SHA512_OID = '2.16.840.1.101.3.4.2.3';
 const HTTPS_DEADLINE_MS = 8000;
-const PROVIDERS: Readonly<Record<ResolverName, Provider>> = { cloudflare: 'Cloudflare', google: 'Google', quad9: 'Quad9' };
+const PROVIDERS: Readonly<Record<ResolverName, Provider>> = { cloudflare: 'Cloudflare', google: 'Google', quad9: 'Quad9', dnssb: 'DNSSB' };
 
 const latin1 = (bytes: Uint8Array) => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('latin1');
 const fromLatin1 = (text: string) => new Uint8Array(Buffer.from(text, 'latin1'));
@@ -464,7 +491,7 @@ function signLine(content: Uint8Array, key: PrivateKey, domain: string, selector
   if (options.source != null && typeof options.source !== 'string') throw new TypeError('source must be a string');
   return signRecord(content, checkKey(key), domain, selector, {
     binding, source: options.source ?? undefined, time: when(options.time), deterministic: options.deterministic === true,
-    historyPointer: options.historyPointer ?? null,
+    historyPointer: options.historyPointer ?? null, witnessPointers: options.witnessPointers,
   });
 }
 
@@ -517,7 +544,7 @@ export async function signFile(data: Uint8Array, domain: string, selector: strin
     }
   }
   const sidecar = await signDetached(input, domain, selector, key, { source: signing.source, time: signing.time,
-    deterministic: signing.deterministic, historyPointer: signing.historyPointer });
+    deterministic: signing.deterministic, historyPointer: signing.historyPointer, witnessPointers: signing.witnessPointers });
   return { mode: 'detached', format: null, file: plain(input), sidecar };
 }
 
@@ -608,7 +635,7 @@ export async function signFolder(folder: string, domain: string, selector: strin
   const pub = keyfile.publicKeyOf(checkKey(key));
   const warn = options.warn ?? ((message: string) => { process.stderr.write(`warning: ${message}\n`); });
   const signing: SignOptions = { time: when(options.time), deterministic: options.deterministic,
-    historyPointer: options.historyPointer };
+    historyPointer: options.historyPointer, witnessPointers: options.witnessPointers };
   const isMine = (r: core.SdppRecord) => r.domain === domain && r.selector === selector && core.equalBytes(r.publicKey, pub);
   const written: string[] = [];
   for (const path of await folderFiles(folder)) {
@@ -806,6 +833,9 @@ function archiveEvidenceCopy(value: core.ArchiveEvidence | null | undefined): Ar
 
 function report(value: core.Report): Report {
   const records = value.records.map((r): Result => ({
+    ...(r.resolvers ? { resolvers: r.resolvers.map(p => p.toLowerCase()) } : {}),
+    ...(r.witnesses ? { witnesses: r.witnesses, threshold: r.threshold, minWitnesses: r.minWitnesses,
+      firstSeen: r.firstSeen, onRecordSince: r.onRecordSince, conflict: r.conflict } : {}),
     ...(r.publisherConsentRequired ? { publisherConsentRequired: true } : {}),
     status: r.status, reason: r.reason, domain: r.domain, selector: r.selector, algorithm: r.algorithm, time: r.time,
     timeEvidence: evidence(r.timeEvidence),
@@ -823,12 +853,18 @@ export async function verify(data: Uint8Array, options: VerifyOptions = {}): Pro
   const accepted = policy(options.algorithms);
   const anchors = options.tsaRoots != null ? roots(options.tsaRoots) : undefined;
   const lookupTxt = options.lookupTxt, fetchKey = options.fetchHttpsKey;
+  const lookupProvider = options.lookupProvider;
+  if (lookupProvider && (lookupTxt || options.localDnssec)) throw new Error('lookupProvider requires independent classified answers');
+  const witness = { browser: false, witnesses: options.witnesses, minWitnesses: options.minWitnesses,
+    threshold: options.threshold, get: options.witnessGet };
+  const { ids } = witnessPolicy(witness);
   if (lookupTxt && options.localDnssec) throw new Error('localDnssec cannot use a preclassified lookupTxt callback');
   const resolve: core.Resolver | undefined = options.offlineArchiveOnly
     ? undefined
     : lookupTxt
       ? async name => { const answer = await lookupTxt(name); return { txt: [...answer.txt], state: answer.state }; }
-      : liveResolver(PROVIDERS[provider], options.localDnssec);
+      : liveResolver(PROVIDERS[provider], options.localDnssec, lookupProvider ?
+        async (name, p) => lookupProvider(name, resolverName(p.toLowerCase())) : undefined);
   const confirm: core.Confirm | undefined = options.offlineArchiveOnly
     ? undefined
     : fetchKey
@@ -839,7 +875,7 @@ export async function verify(data: Uint8Array, options: VerifyOptions = {}): Pro
       : undefined;
   const result = report(await verifyInput(input, {
     sidecar: options.sidecar != null ? bytesArg(options.sidecar, 'sidecar') : undefined, filename: options.filename ?? undefined,
-    resolve, confirm, algorithms: accepted,
+    resolve, confirm, algorithms: accepted, witness: ids.length ? witness : false,
     offlineArchiveOnly: options.offlineArchiveOnly,
     archiveRootAnchors: options.archiveRootAnchors,
     distrustedRootDigests: options.distrustedRootDigests,
@@ -849,8 +885,8 @@ export async function verify(data: Uint8Array, options: VerifyOptions = {}): Pro
     validateTimestamp: anchors && ((token, target, opts) => anchors.validate(token, target, opts)),
   }));
   if (result.keyLookups) {
-    result.dnssecValidation = lookupTxt ? 'caller' : options.localDnssec ? 'local' : 'resolver';
-    if (!lookupTxt) result.resolver = provider;
+    result.dnssecValidation = lookupTxt || lookupProvider ? 'caller' : options.localDnssec ? 'local' : 'resolver';
+    if (!lookupTxt && !lookupProvider) result.resolver = provider;
   }
   return result;
 }
@@ -858,7 +894,7 @@ export async function verify(data: Uint8Array, options: VerifyOptions = {}): Pro
 /** DNS-over-HTTPS (RFC 8484, DO bit) TXT lookup at dnsName(domain, selector) with its DNSSEC state. */
 export async function lookupKey(domain: string, selector: string, options: { resolver?: ResolverName } = {}): Promise<Answer> {
   const provider = resolverName(options.resolver);
-  const answer = await liveResolver(PROVIDERS[provider])(core.owner(domain, selector));
+  const answer = await singleResolver(PROVIDERS[provider])(core.owner(domain, selector));
   return { txt: [...answer.txt], state: answer.state };
 }
 
@@ -871,9 +907,10 @@ export function redirectAllowed(domain: string, selector: string, status: number
   return core.redirectAllowed(domain, selector, status, location);
 }
 
-/** True when the report has at least one record and every record is Verified (DNSSEC or DNS + HTTPS). */
+/** True when the report has at least one record and every record is Verified. */
 export function isVerified(value: Report): boolean {
-  return value.records.length > 0 && value.records.every(r => r.status === VERIFIED_DNSSEC || r.status === VERIFIED_DNS_HTTPS);
+  return value.records.length > 0 && value.records.every(r => [VERIFIED_DNSSEC, VERIFIED_DNS_HTTPS,
+    VERIFIED_DNS, VERIFIED_PUBLIC_RECORD].includes(r.status));
 }
 
 /**

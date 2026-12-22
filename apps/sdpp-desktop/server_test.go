@@ -731,6 +731,29 @@ func TestCheckDomainAPI(t *testing.T) {
 	}
 }
 
+func TestSetupDNSOnly(t *testing.T) {
+	s, _ := testServer(t)
+	line := keyLine(t, newKey(t, sdpp.AlgorithmMLDSA87))
+	z := newZone("insecure")
+	z.publish(t, "example.org", "key1", line)
+	g := &recordingGet{}
+	s.lookupKey, s.get = z.lookupKey, g.get
+	s.fetchHistory = func(string) ([]byte, error) {
+		t.Error("DNS check requested history")
+		return nil, errOffline
+	}
+	s.fetchURL = func(string, int, string) ([]byte, error) {
+		t.Error("DNS check requested registration")
+		return nil, errOffline
+	}
+	req := map[string]any{"domain": "example.org", "selector": "key1", "dnsOnly": true}
+	var out checkDomainResult
+	if code := s.postJSON(t, "/api/check-domain", req, &out); code != 200 || deref(out.DNS.Record) != line ||
+		len(g.requests) != 0 || out.WitnessReport != nil || out.HTTPS != nil || out.Ready {
+		t.Fatalf("DNS-only check: %d %+v, requests: %v", code, out, g.requests)
+	}
+}
+
 func TestIdle(t *testing.T) {
 	s, _ := testServer(t)
 	now := s.lastPing
@@ -946,6 +969,91 @@ func TestVerifyHistoryAPI(t *testing.T) {
 	if doc, raw := verify(map[string]any{"file": unsigned.ID, "history": true}); doc.Records[0].Status != sdpp.StatusUnsigned ||
 		bytes.Contains(raw, []byte(`"history`)) || fetched != nil {
 		t.Errorf("unsigned file: %s, fetched %v", raw, fetched)
+	}
+}
+
+func TestHistoryPublishKeyFilesAPI(t *testing.T) {
+	lines, _ := publishFixture(t, 4)
+	site := publishKeys(t, lines)
+	s, _ := testServer(t)
+	s.get = func(host, path string, limit int) (*getResponse, error) {
+		if host != histDomain {
+			t.Fatalf("unexpected key host %s", host)
+		}
+		switch path {
+		case keyFolder + "key1.pub":
+			return &getResponse{Status: 302, Location: "https://other.example.org/key1.pub"}, nil
+		case keyFolder + "key2.txt":
+			return &getResponse{Status: 503}, nil
+		}
+		res, err := site.get(host, path, limit)
+		res.CORS = ""
+		return res, err
+	}
+	var result publishResult
+	req := map[string]string{"domain": histDomain, "archive": "manual"}
+	if code := s.postJSON(t, "/api/history-publish", req, &result); code != 200 || len(result.KeyArchives) != 4 {
+		t.Fatalf("manual links: %d %+v", code, result)
+	}
+	// The live key1 record lacks the retirement cutoff; neither it, an unsafe
+	// redirect nor a transient error should produce a save link or a silent skip.
+	for i, reason := range []string{"signed history", "redirect", "503"} {
+		file := result.KeyArchives[i]
+		if file.Status != "not_submitted" || !strings.Contains(file.Error, reason) || file.SaveURL != "" {
+			t.Errorf("expected %q for %s: %+v", reason, file.URL, file)
+		}
+	}
+	if file := result.KeyArchives[3]; file.Status != "manual" || file.SaveURL != wayback+"/save/https://example.org"+keyFolder+"key2.pub" {
+		t.Errorf("valid public key: %+v", file)
+	}
+}
+
+func TestHistoryPublishAPI(t *testing.T) {
+	lines, path := publishFixture(t, 1)
+	s, _ := testServer(t)
+	const endpoint = "/api/history-publish"
+	var manual publishResult
+	if code := s.postJSON(t, endpoint, map[string]any{"domain": histDomain, "archive": "manual"}, &manual); code != 200 ||
+		manual.Archive.Status != "manual" || manual.Archive.SnapshotURL != "" || manual.Sigsum != nil {
+		t.Fatalf("manual capture: %d %+v", code, manual)
+	}
+	req := map[string]any{"domain": histDomain, "archive": "auto", "access": "ui-access", "secret": "ui-secret",
+		"history": s.upload(t, "entries.txt", mustRead(t, path)).ID, "sigsum": true}
+	var failure apiError
+	if code := s.postJSON(t, endpoint, req, &failure); code != 400 || !strings.Contains(failure.Error, "onfirm") {
+		t.Fatalf("missing consent: %d %s", code, failure.Error)
+	}
+	req["confirm"] = true
+	req["submitter"] = s.upload(t, "submitter", submitterFile(t, "submitter")).ID
+	calls := serveSubmission(t, lines[0], false)
+	logTransport := publishClient.Transport
+	publishClient.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "web.archive.org" {
+			if r.Header.Get("Authorization") != "LOW ui-access:ui-secret" || r.URL.Path != "/save" {
+				t.Fatal("wrong credentials or destination")
+			}
+			return publishResponse(503, "ui-secret")
+		}
+		return logTransport.RoundTrip(r)
+	})
+	var res struct {
+		publishResult
+		Saved []savedFile `json:"saved"`
+	}
+	code := s.postJSON(t, endpoint, req, &res)
+	if code != 200 || res.Archive.Error == "" || res.Archive.SnapshotURL != "" || *calls != 3 ||
+		res.Sigsum.Added != 1 || len(res.Saved) != 2 || res.Sigsum.Folder != filepath.Join(s.saveDir, "sdpp-history-"+histDomain) {
+		t.Fatalf("independent results: %d %+v %+v files: %d", code, res.Archive, res.Sigsum, len(res.Saved))
+	}
+	data, _ := json.Marshal(res)
+	if bytes.Contains(data, []byte("ui-secret")) || bytes.Contains(data, []byte("ui-access")) || bytes.Contains(data, []byte("PRIVATE KEY")) {
+		t.Fatal("credential in API response")
+	}
+	for i, name := range []string{"submitter.pub", "0.proof"} {
+		file := res.Saved[i]
+		if file.Name != name || !bytes.Equal(s.download(t, file.ID), mustRead(t, filepath.Join(res.Sigsum.Folder, name))) {
+			t.Fatalf("wrong output for %s", name)
+		}
 	}
 }
 

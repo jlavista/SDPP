@@ -8,7 +8,7 @@ import { describe, test } from 'node:test';
 import * as sdpp from '../dist/index.js';
 import {
   answers, b64, DNS, EMBEDDED, hex, KEY65, KEY87, NEGATIVE, noNetwork, PENDING, REF, same, SAMPLES, STAMP, str, T, text, toB64,
-  unsignedPart, V,
+  unsignedPart, V, WITNESS,
 } from './helpers.mjs';
 
 const sha512 = data => createHash('sha512').update(data).digest();
@@ -16,6 +16,37 @@ const utf8 = value => new TextEncoder().encode(value);
 const CONTENT = text('hello, post-quantum world\n');
 const D = 'example.org', S = 'key1';
 const LINE87 = sdpp.dnsTxtRecord(KEY87);
+
+test('witness pointer grammar, three independent answers, failure isolation and byte replay', async () => {
+  for (const c of WITNESS.pointers) {
+    const sign = () => sdpp.signDetached(CONTENT, D, S, KEY87, { witnessPointers: c.values });
+    if (!c.valid) await assert.rejects(sign());
+    else assert.deepEqual(sdpp.parseRecord(str(await sign()).trimEnd()).evidence.map(([, v]) => v), c.values);
+  }
+  const sidecar = await sdpp.signDetached(CONTENT, D, S, KEY87);
+  for (const c of WITNESS.dns) {
+    const calls = [];
+    const result = await sdpp.verify(CONTENT, { sidecar, lookupProvider: (name, id) => {
+      const r = c.answers[Object.keys(sdpp.RESOLVERS).indexOf(id)];
+      if (r === 'timeout') return null;
+      return { state: ['secure', 'indeterminate'].includes(r) ? r : 'insecure',
+        txt: [r === 'revoked' ? sdpp.revocationTxtRecord() : r === 'changed' ? WITNESS.record : LINE87] };
+    }, witnessGet: async url => { calls.push(url); throw new TypeError('offline'); } });
+    assert.equal(result.records[0].status, c.expected);
+    assert.equal(!!calls.length, c.witness);
+    assert.equal(result.httpsLookups, 0);
+  }
+  const report = await sdpp.verify(CONTENT, { sidecar, threshold: 0, minWitnesses: 2,
+    lookupProvider: () => ({ state: 'insecure', txt: [LINE87] }),
+    witnessGet: async url => {
+      if (url.includes('cdx?')) return utf8(url.includes('arquivo.pt') ? WITNESS.indexes.arquivo : JSON.stringify(WITNESS.indexes.ia));
+      assert.ok(url.endsWith('id_/' + WITNESS.url));
+      return utf8(LINE87 + '\n');
+    } });
+  assert.equal(report.records[0].status, sdpp.VERIFIED_PUBLIC_RECORD);
+  assert.equal(report.records[0].onRecordSince, WITNESS.captures.old.at);
+  assert.ok(sdpp.isVerified(report));
+});
 const LINE65 = sdpp.dnsTxtRecord(KEY65);
 const secure87 = answers({ [`${S}._sdpp.${D}`]: [LINE87] });
 // Offsets of one byte of C per format (as in python/tests/test_embedded.py).
@@ -40,9 +71,11 @@ describe('constants', () => {
       ['png', 'jpeg', 'webp', 'gif', 'pdf', 'mov', 'mp4', 'webm', 'mp3', 'docx', 'xlsx', 'pptx', 'html', 'js', 'css', 'json']);
     assert.deepEqual({ ...sdpp.RESOLVERS }, {
       cloudflare: 'https://cloudflare-dns.com/dns-query', google: 'https://dns.google/dns-query', quad9: 'https://dns.quad9.net/dns-query',
+      dnssb: 'https://doh.dns.sb/dns-query',
     });
     assert.deepEqual([...sdpp.DEFAULT_TSA_URLS], ['http://timestamp.digicert.com', 'https://timestamp.sectigo.com']);
-    assert.deepEqual([...sdpp.STATUSES], ['Verified (DNSSEC)', 'Verified (DNS + HTTPS)', 'Invalid', 'Revoked', 'Unable to verify', 'Unsigned']);
+    assert.deepEqual([...sdpp.STATUSES], ['Verified (DNSSEC)', 'Verified (DNS + HTTPS)', 'Verified (DNS, 3 resolvers)',
+      'Verified (DNS + public record)', 'Invalid', 'Revoked', 'Unable to verify', 'Unsigned']);
     assert.ok(sdpp.loadTsaRoots(sdpp.PUBLIC_TSA_ROOTS_PEM).count >= 2);
     assert.throws(() => sdpp.loadTsaRoots(''), sdpp.EvidenceError);
     assert.equal(new sdpp.FormatError('x').name, 'FormatError');
@@ -204,9 +237,9 @@ describe('signing and verification', () => {
       ['insecure', [LINE87], null, 'Unable to verify', 1],
       ['secure', [revoked], null, 'Revoked', 0],
       ['secure', [sdpp.revocationTxtRecord('mldsa65')], null, 'Revoked', 0],
-      ['insecure', [revoked], `${revoked}\n`, 'Revoked', 1],
-      ['insecure', [revoked], `${LINE87}\n`, 'Unable to verify', 1, 'revocation not confirmed'],
-      ['insecure', [revoked], null, 'Unable to verify', 1, 'revocation not confirmed'],
+      ['insecure', [revoked], `${revoked}\n`, 'Revoked', 0],
+      ['insecure', [revoked], `${LINE87}\n`, 'Revoked', 0],
+      ['insecure', [revoked], null, 'Revoked', 0],
       ['secure', [otherAlgorithm], null, 'Unable to verify', 0],
       ['secure', [otherKey], null, 'Unable to verify', 0],
       ['insecure', [otherKey], `${otherKey}\n`, 'Unable to verify', 0],
@@ -221,7 +254,8 @@ describe('signing and verification', () => {
       let https = 0;
       const report = await sdpp.verify(CONTENT, {
         sidecar,
-        lookupTxt: name => {
+        witnesses: [],
+        lookupProvider: name => {
           assert.equal(name, owner);
           if (state === 'error') throw new Error('resolver down');
           return { txt, state };
@@ -253,7 +287,8 @@ describe('signing and verification', () => {
     const all = text([...lines, flipped].map(line => `${line}\n`).join(''));
     const report = await sdpp.verify(CONTENT, {
       sidecar: all,
-      lookupTxt: name => name === 'k65._sdpp.example.com' ? { txt: [LINE65], state: 'insecure' } : { txt: [LINE87], state: 'secure' },
+      witnesses: [],
+      lookupProvider: name => name === 'k65._sdpp.example.com' ? { txt: [LINE65], state: 'insecure' } : { txt: [LINE87], state: 'secure' },
       fetchHttpsKey: () => `${LINE65}\n`,
     });
     assert.deepEqual(report.records.map(r => [r.status, r.algorithm]), [
@@ -652,7 +687,8 @@ describe('conformance 3: DNS and HTTPS assurance', { skip: PENDING.dns }, () => 
     for (const c of DNS.cases) {
       const report = await sdpp.verify(c.content_hex === undefined ? hex(vector.content_hex) : hex(c.content_hex), {
         sidecar: text(`${vector.record}\n`),
-        lookupTxt: name => {
+        witnesses: [],
+        lookupProvider: name => {
           assert.equal(name, owner);
           if (c.dns_state === 'error') throw new Error('Simulated DNS failure');
           return { state: c.dns_state, txt: c.dns_txt };

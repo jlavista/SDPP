@@ -4,8 +4,7 @@
 //
 // It expects -bin to hold <goos>-<goarch>/sdpp[.exe] for every target, checks that each binary
 // has the right executable format (PE, Mach-O or ELF) and architecture, writes one .zip (Windows)
-// or .tar.gz (macOS, Linux) per target with the binary, README.txt, LICENSE and NOTICES.txt (the notices of the
-// data files built into the binary), and a SHA256SUMS file.
+// or .tar.gz (macOS, Linux) per target with the binary, README.txt, LICENSE and NOTICES.txt, and a SHA256SUMS file.
 // -flavor cli packages the command-line-only build (go build -tags cli) as sdpp-cli-* archives.
 // For macOS desktop targets, a signed `SDPP Desktop.app` bundle in <goos>-<goarch>/ (built on a Mac by
 // build.sh) is packaged instead of the bare binary.
@@ -27,6 +26,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -223,8 +223,7 @@ func main() {
 
 const appBundle = "SDPP Desktop.app"
 
-// bundledNotices is NOTICES.txt: the notices of the unmodified data files that rdap.go and sigsum.go build into sdpp,
-// taken from the files themselves (the same notices as the web tools' dependency notices).
+// Read the notices from the data files and the modules selected by go.mod.
 func bundledNotices(dir string) (string, error) {
 	psl, err := os.ReadFile(filepath.Join(dir, "public_suffix_list.dat"))
 	if err != nil {
@@ -238,11 +237,9 @@ func bundledNotices(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return strings.Join([]string{
-		"Bundled data",
-		"============",
-		"",
-		"sdpp has these data files built in, unmodified:",
+	parts := []string{
+		"Bundled data and software",
+		"=========================",
 		"",
 		"Public Suffix List " + string(m[1]) + " (MPL-2.0)",
 		"",
@@ -252,14 +249,29 @@ func bundledNotices(dir string) (string, error) {
 		"file, You can obtain one at https://mozilla.org/MPL/2.0/. Its source is",
 		"apps/sdpp-desktop/public_suffix_list.dat in the SDPP source repository (https://github.com/jlavista/SDPP).",
 		"",
-		"Sigsum trust policies - sigsum-go (BSD-2-Clause)",
+		"Sigsum trust policies and submission client - sigsum-go (BSD-2-Clause)",
 		"",
-		"The built-in Sigsum trust policies of sigsum-go (https://git.glasklar.is/sigsum/core/sigsum-go),",
-		"used to check the Sigsum proofs of key history entries.",
+		"sigsum-go (https://git.glasklar.is/sigsum/core/sigsum-go), used to submit signed key history",
+		"hashes and check proofs under the built-in Sigsum trust policies.",
 		"",
 		strings.TrimSpace(strings.ReplaceAll(string(license), "\r\n", "\n")),
 		"",
-	}, "\n"), nil
+	}
+	for _, module := range []string{"filippo.io/edwards25519", "golang.org/x/crypto"} {
+		root, err := exec.Command("go", "list", "-mod=readonly", "-m", "-f", "{{.Dir}}", module).Output()
+		if err != nil {
+			return "", fmt.Errorf("locate %s for NOTICES.txt: %w", module, err)
+		}
+		if len(bytes.TrimSpace(root)) == 0 {
+			return "", fmt.Errorf("no module directory for %s", module)
+		}
+		license, err := os.ReadFile(filepath.Join(strings.TrimSpace(string(root)), "LICENSE"))
+		if err != nil {
+			return "", err
+		}
+		parts = append(parts, module+" (BSD-3-Clause)", "", strings.TrimSpace(strings.ReplaceAll(string(license), "\r\n", "\n")), "")
+	}
+	return strings.Join(parts, "\n"), nil
 }
 
 // readBundle reads every file of a macOS .app bundle, keeping Contents/MacOS executables at 0755.

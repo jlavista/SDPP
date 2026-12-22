@@ -1,15 +1,17 @@
 # sdpp — Simple Domain Provenance Protocol for Node.js
 
+**Source preview:** Build from this checkout for key record witnesses and three-resolver agreement. The published 0.3.0 package predates both changes.
+
 Sign files with your domain's post-quantum ML-DSA key (FIPS 204: ML-DSA-87 by default, ML-DSA-65 also supported)
-and verify signed files through DNS (DNSSEC, or DNS plus the publisher's HTTPS line), with optional RFC 3161 trusted
+and verify signed files through DNS (DNSSEC, or three agreeing operators with optional witnesses), with optional RFC 3161 trusted
 timestamps. Every hash is SHA-512. This package implements the common SDPP library API (`libraries/API.md`, version
-0.3.0, for draft-lavista-sdpp-00). It has the same functions and behavior as the Go reference and the Python, Rust, C#
+0.3.0, for draft-lavista-sdpp-01). It has the same functions and behavior as the Go reference and the Python, Rust, C#
 and Java libraries, with names in camelCase.
 
 - ESM only, Node.js 24 or later, no runtime dependencies. The protocol code is the site's browser verifier in
   `web/*.ts` with `@noble/post-quantum` (ML-DSA), `@noble/hashes`, `pkijs` and `asn1js`, bundled into `dist/`: one
   code path for the browser and Node.js, including deterministic signing for the test vectors.
-- Signing never touches the network. Verifying looks up DNS over HTTPS (Cloudflare, Google or Quad9). Use
+- Signing never touches the network. Verifying looks up DNS over HTTPS (Cloudflare, Google, Quad9 or DNS.SB). Use
   `localDnssec: true` to validate on this device instead of relying on the trusted resolver. Both modes
   disclose the query to the resolver. Only pass `fetchHttpsKey: sdpp.fetchHttpsKey` with permission to
   disclose the reader's IP address, selector and request time to the publisher. `verify` never
@@ -27,12 +29,17 @@ and Java libraries, with names in camelCase.
 npm install ./sdpp-0.3.0.tgz
 ```
 
-To build the tarball from a checkout of the repository, run this inside `libraries/node`. It builds `dist/` with
-rolldown and TypeScript, resolving them from the repository's `node_modules`:
+The published tarball above does not include the witness preview. To build the preview, start at
+the root of the extracted `sdpp-node-witness-preview-src.tar` or full checkout. The shared
+`web/` sources and the bundler resolve dependencies from the root `node_modules`:
 
 ```sh
-npm pack
+npm ci
+cd libraries/node
+npm run build
 ```
+
+Use `dist/index.js` and `dist/index.d.ts` for the preview. Use the full checkout for tests.
 
 ## Quick start
 
@@ -45,7 +52,7 @@ const key = sdpp.generateKey();
 await writeFile('key1.pem', await sdpp.exportPrivateKey(key, process.env.SDPP_PASSPHRASE), { mode: 0o600 });
 console.log(`${sdpp.dnsName('example.com', 'key1')}. TXT "${sdpp.dnsTxtRecord(key)}"`);
 // → key1._sdpp.example.com. TXT "v=SDPP1; a=mldsa87; ph=<Base64 SHA-512 of the public key>"
-// Without DNSSEC, also serve the identical line at sdpp.httpsKeyUrl('example.com', 'key1'):
+// For key record witnesses, serve the identical line at sdpp.httpsKeyUrl('example.com', 'key1'):
 await writeFile('key1.txt', sdpp.httpsKeyFile(key));
 // Optional discovery file (verifiers never need it), served at sdpp.publicKeyUrl('example.com', 'key1'):
 await writeFile('key1.pub', sdpp.publicKeyFile(key));
@@ -66,7 +73,7 @@ const report = await sdpp.verify(stamped, { filename: 'photo-signed.png', tsaRoo
 for (const r of report.records) {
   console.log(r.status, r.algorithm, r.domain, r.selector, r.reason, r.timeEvidence?.trustedTime);
 }
-console.log(sdpp.isVerified(report)); // true when every record is Verified (DNSSEC) or Verified (DNS + HTTPS)
+console.log(sdpp.isVerified(report)); // true when every record has a Verified status
 ```
 
 Bytes are `Uint8Array` (a `Buffer` works too). Key loading and export, signing, container parsing, timestamps and
@@ -84,11 +91,11 @@ verify the same way.
 | `ALGORITHMS` | `['mldsa87', 'mldsa65']` |
 | `DEFAULT_ALGORITHM` | `'mldsa87'` |
 | `SUPPORTED_FORMATS` | `['png', 'jpeg', 'webp', 'gif', 'pdf', 'mov', 'mp4', 'webm', 'mp3', 'docx', 'xlsx', 'pptx', 'html', 'js', 'css', 'json']` |
-| `RESOLVERS` | `{ cloudflare, google, quad9 }`: the DNS-over-HTTPS endpoint URLs |
+| `RESOLVERS` | `{ cloudflare, google, quad9, dnssb }`: the DNS-over-HTTPS endpoint URLs |
 | `DEFAULT_TSA_URLS` | `['http://timestamp.digicert.com', 'https://timestamp.sectigo.com']`: tool defaults, tried in this order (the protocol names no authority) |
 | `PUBLIC_TSA_ROOTS_PEM` | The built-in public RFC 3161 TSA roots, as used by `verify-file.html` |
-| `VERIFIED_DNSSEC`, `VERIFIED_DNS_HTTPS`, `INVALID`, `REVOKED`, `UNABLE_TO_VERIFY`, `UNSIGNED` | `'Verified (DNSSEC)'`, `'Verified (DNS + HTTPS)'`, `'Invalid'`, `'Revoked'`, `'Unable to verify'`, `'Unsigned'` |
-| `STATUSES` | All six status strings, in that order |
+| `VERIFIED_DNSSEC`, `VERIFIED_DNS_HTTPS`, `VERIFIED_DNS`, `VERIFIED_PUBLIC_RECORD`, `INVALID`, `REVOKED`, `UNABLE_TO_VERIFY`, `UNSIGNED` | `'Verified (DNSSEC)'`, `'Verified (DNS + HTTPS)'`, `'Verified (DNS, 3 resolvers)'`, `'Verified (DNS + public record)'`, `'Invalid'`, `'Revoked'`, `'Unable to verify'`, `'Unsigned'` |
+| `STATUSES` | All eight status strings |
 
 Error classes:
 
@@ -121,7 +128,7 @@ public key also accept the raw public key bytes.
 | `keyFingerprint(key \| publicKey): string` | `Base64(SHA-512(public key))`, the 88-character `ph` value. |
 | `dnsName(domain, selector): string` | `<selector>._sdpp.<domain>`, after strict validation (lowercase A-labels; a `FormatError` otherwise). |
 | `dnsTxtRecord(key \| publicKey, notAfter?): string` | `v=SDPP1; a=<algorithm>; ph=<fingerprint>[; na=<notAfter>]`: the TXT record to publish. `notAfter` (Unix seconds, 0 to 253402300799; a `FormatError` otherwise) is the key's retirement cutoff: a record it signs then verifies only with a trusted RFC 3161 time no later than the cutoff. |
-| `revocationTxtRecord(algorithm = 'mldsa87'): string` | `v=SDPP1; a=mldsa87; ph=`, which revokes a selector. Publish it in DNS and, for a zone without DNSSEC, also at `httpsKeyUrl`: a revocation seen on only one channel is reported as `Unable to verify` (revocation not confirmed). |
+| `revocationTxtRecord(algorithm = 'mldsa87'): string` | `v=SDPP1; a=mldsa87; ph=`. Publish in DNS immediately; refresh any website copy and captures. |
 | `httpsKeyUrl(domain, selector): string` | `https://<domain>/.well-known/sdpp/<selector>.txt` |
 | `httpsKeyFile(key \| publicKey, notAfter?): string` | `dnsTxtRecord(key, notAfter)` plus LF: the body to serve at `httpsKeyUrl`. |
 | `publicKeyUrl(domain, selector): string` | `https://<domain>/.well-known/sdpp/<selector>.pub` |
@@ -141,10 +148,10 @@ evidence it is not signed and never changes a verification result.
 
 | Signature | Description |
 |---|---|
-| `signDetached(content, domain, selector, key, { source?, time?, deterministic?, historyPointer?, existingSidecar? }): Promise<Uint8Array>` | A sidecar of one record plus LF over SHA-512 of the content. With `existingSidecar`, its lines are kept and the new record is appended (co-signing); an error beyond 16 records or 1 MiB. |
-| `signEmbedded(data, domain, selector, key, { source?, time?, deterministic?, historyPointer?, filename? }): Promise<Uint8Array>` | A copy of the file with the record embedded in its format's one allowed position; records already embedded are kept. Throws if the format is unsupported, outside its profile, or the payload does not fit. The input is never modified. |
-| `signFile(data, domain, selector, key, { embed?, source?, time?, deterministic?, historyPointer?, filename? }): Promise<SignResult>` | Embeds when enabled for the format and possible, otherwise falls back to a detached sidecar. Returns `{ mode, format, file, sidecar }`. |
-| `signFolder(folder, domain, selector, key, { embed?, time?, deterministic?, historyPointer?, warn? }): Promise<string[]>` | Like `sdpp sign-folder`: signs, recursively and in path order, every file that lacks a current record for this domain and selector (skipping dot-paths and `.sdpp` files). Keep each sidecar and embedded record that independently verifies against the current content and binding. Eligible formats are embedded in place and a redundant sidecar is deleted; a malformed or out-of-profile block, a payload that does not fit, disabled embedding, or another signer's current record in the sidecar (embedding would invalidate it) means a co-signature in `<file>.sdpp` instead. When embedding was requested, `warn` says why a supported file got a sidecar, only when one is written, so a second run is silent. Returns the written paths. |
+| `signDetached(content, domain, selector, key, { source?, time?, deterministic?, historyPointer?, witnessPointers?, existingSidecar? }): Promise<Uint8Array>` | A sidecar of one record plus LF over SHA-512 of the content. With `existingSidecar`, its lines are kept and the new record is appended (co-signing); an error beyond 16 records or 1 MiB. |
+| `signEmbedded(data, domain, selector, key, { source?, time?, deterministic?, historyPointer?, witnessPointers?, filename? }): Promise<Uint8Array>` | A copy of the file with the record embedded in its format's one allowed position; records already embedded are kept. Throws if the format is unsupported, outside its profile, or the payload does not fit. The input is never modified. |
+| `signFile(data, domain, selector, key, { embed?, source?, time?, deterministic?, historyPointer?, witnessPointers?, filename? }): Promise<SignResult>` | Embeds when enabled for the format and possible, otherwise falls back to a detached sidecar. Returns `{ mode, format, file, sidecar }`. |
+| `signFolder(folder, domain, selector, key, { embed?, time?, deterministic?, historyPointer?, witnessPointers?, warn? }): Promise<string[]>` | Like `sdpp sign-folder`: signs, recursively and in path order, every file that lacks a current record for this domain and selector (skipping dot-paths and `.sdpp` files). Keep each sidecar and embedded record that independently verifies against the current content and binding. Eligible formats are embedded in place and a redundant sidecar is deleted; a malformed or out-of-profile block, a payload that does not fit, disabled embedding, or another signer's current record in the sidecar (embedding would invalidate it) means a co-signature in `<file>.sdpp` instead. When embedding was requested, `warn` says why a supported file got a sidecar, only when one is written, so a second run is silent. Returns the written paths. |
 
 By default `signFile` and `signFolder` try to embed except for JavaScript, CSS and JSON. Use `embed: true`
 to include those formats or `embed: false` for sidecars only.
@@ -156,29 +163,41 @@ to include those formats or `embed: false` for sidecars only.
 | `detectFormat(data, filename?): string \| null` | The embedded binding identifier, or `null`. |
 | `extractEmbedded(data, filename?): Promise<Extracted \| null>` | `{ format, content, payload }`, where `content` is C (the exact signed bytes) and `payload` the record lines (or `null` when unsigned). Returns `null` for unsupported files and throws for a malformed or misplaced block. |
 | `stripEmbedded(data, filename?): Promise<Uint8Array>` | C, the file without its SDPP block. Throws if the file has no embedded signature. |
-| `parseRecord(line: string \| Uint8Array): SdppRecord` | Parses with the strict grammar and limits. Returns `{ algorithm, domain, selector, publicKey, time, digest, signature, source, timestampTokens, dnsArchive, unsigned, evidence }`, where `evidence` lists every unsigned evidence field after `b=` as `[name, value]` pairs in wire order (`tst`, `dns`, `kh` and unknown names; at most eight). A future version or an unknown algorithm throws `Unsupported`. |
+| `parseRecord(line: string \| Uint8Array): SdppRecord` | Parses with the strict grammar and limits. Returns `{ algorithm, domain, selector, publicKey, time, digest, signature, source, timestampTokens, dnsArchive, unsigned, evidence }`, where `evidence` lists every unsigned evidence field after `b=` as `[name, value]` pairs in wire order (`tst`, `dns`, `kh`, `wit` and unknown names; at most eight). A future version or an unknown algorithm throws `Unsupported`. |
 | `parseSidecar(data): string[]` | The record lines of a detached sidecar, with strict framing. |
 
 ### 4. Verifying
 
 `report.dnssecValidation` identifies `local`, `resolver` or `caller` when discovery ran. Do not combine
-`localDnssec` with `lookupTxt`. Without `fetchHttpsKey`, a proven unsigned delegation yields `Unable to verify`
-even for a revocation. `sdpp.summarize(report, expectedDomain)` checks the exact identity without hiding other results.
+`localDnssec` with `lookupTxt` or `lookupProvider`. A single unsigned answer is insufficient.
+`sdpp.summarize(report, expectedDomain)` checks the exact identity without hiding other results.
+
+For unsigned DNS, three independent operators must return the same key record. Key record witnesses
+are then checked by default; they see the key URL, address and time, not the file or signature.
+A matching capture at least 30 days old in the latest matching run earns `Verified (DNS + public record)`.
+Otherwise the result remains `Verified (DNS, 3 resolvers)` unless a requested HTTPS check is made.
+The newest conflicting capture gives `Unable to verify`; live DNS revocation always wins. DNSSEC
+skips witnesses. Internet Archive and Arquivo.pt supply raw copies; Perma.cc is link-only.
+
+`witnesses: []` disables lookups. Set `minWitnesses: 2` to require both archives for the stronger label. Use `lookupProvider` for per-operator tests, `witnessGet` for recorded replies and `witnessPointers` for signing. Results expose `witnesses`, `onRecordSince`, `firstSeen`, `threshold`, `minWitnesses` and `conflict`.
+Up to four unsigned `wit=id:locator` fields fit within the eight-field evidence limit.
+Unknown IDs are preserved but not contacted. The observation dates are not proof of signing time.
+The synthetic `sdpp-witness-cases-00.json` fixture exercises this policy offline.
 
 | Signature | Description |
 |---|---|
 | `verifyOffline(data, { sidecar?, filename? }): Promise<OfflineResult[]>` | Checks digests and ML-DSA signatures with the enclosed keys, offline. Says nothing about domain authorization. |
-| `verify(data, { sidecar?, filename?, resolver = 'cloudflare', localDnssec?, tsaRoots?, algorithms?, lookupTxt?, fetchHttpsKey? }): Promise<Report>` | The draft's full procedure: the sidecar if given, otherwise the embedded signature, otherwise `Unsigned`. `tsaRoots` is `'public'`, a PEM bundle or `loadTsaRoots` output (absent or `null` skips timestamps). `algorithms` is the local policy (default both). `lookupTxt(name) → Answer` replaces DNS discovery; `fetchHttpsKey(domain, selector) → bytes or text` opts into publisher confirmation. |
+| `verify(data, { sidecar?, filename?, resolver = 'cloudflare', localDnssec?, tsaRoots?, algorithms?, lookupTxt?, lookupProvider?, witnesses?, minWitnesses?, threshold?, witnessGet?, fetchHttpsKey? }): Promise<Report>` | The draft's full procedure: the sidecar if given, otherwise the embedded signature, otherwise `Unsigned`. `tsaRoots` is `'public'`, a PEM bundle or `loadTsaRoots` output (absent or `null` skips timestamps). `algorithms` is the local policy (default both). `lookupTxt(name) → Answer` replaces DNS discovery; `fetchHttpsKey(domain, selector) → bytes or text` opts into publisher confirmation. |
 | `lookupKey(domain, selector, { resolver? }): Promise<Answer>` | DNS-over-HTTPS TXT lookup with its DNSSEC state (`secure`, `insecure` or `indeterminate`). |
 | `fetchHttpsKey(domain, selector): Promise<Uint8Array>` | The body at `httpsKeyUrl`: HTTPS only, public destinations only, at most 256 octets, HTTP 200 and `text/plain`, at most one redirect allowed by `redirectAllowed`. |
 | `redirectAllowed(domain, selector, status, location): boolean` | Whether a redirect may be followed: 301, 302, 307 or 308 to the same path on the alternate host (`www.<domain>`, or the domain without its leading `www.`), HTTPS on the default port, no userinfo, query or fragment. |
-| `isVerified(report): boolean` | True when the report has at least one record and every record is `Verified (DNSSEC)` or `Verified (DNS + HTTPS)`. |
+| `isVerified(report): boolean` | True when the report has at least one record and every record has one of the four `Verified` statuses. |
 
 How a record's key is authorized: exactly one TXT record at `dnsName(d, s)` must begin with `v=SDPP1` and match
 `v=SDPP1; a=<the record's algorithm>; ph=<SHA-512 of the record's key>`. With a DNSSEC-secure answer the record is
-`Verified (DNSSEC)`. With an insecure answer the line served at `httpsKeyUrl` must be byte-identical (one optional
-trailing LF or CRLF) for `Verified (DNS + HTTPS)`. An empty `ph=` is `Revoked` when DNSSEC-secure, or when the HTTPS
-line is the same revocation; otherwise it is `Unable to verify` (revocation not confirmed). A record whose algorithm
+`Verified (DNSSEC)`. A consented HTTPS check after three matching answers must return identical
+bytes with at most one LF or CRLF for `Verified (DNS + HTTPS)`. An empty `ph=` in classified DNS
+is `Revoked` without any website request. A record whose algorithm
 is unknown or refused by `algorithms` is `Unable to verify` without any lookup. At most 16 distinct owner names are
 looked up per file.
 

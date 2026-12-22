@@ -1,13 +1,13 @@
-# SDPP Provenance Module for Drupal 10 / 11 (v0.3.0)
+# SDPP Provenance Module for Drupal 10 / 11 (0.4.0-preview.1)
 
 Publish post-quantum SDPP domain keys directly from Drupal at `/.well-known/sdpp/<selector>.{txt,pub}` (with exact `text/plain` and CORS headers) and automatically sign uploaded PDFs, images, and documents with ML-DSA.
 
 ## Installation
 
-1. Download `sdpp-drupal-0.3.0.tar.gz` from [sdpp.net/integrations.html](https://sdpp.net/integrations.html).
+1. Build the preview with `npm run build` at the source root. Use `dist/downloads/sdpp-drupal-0.4.0-preview.1.tar.gz`. The published 0.3.0 module predates witnesses.
 2. Extract it into your site's `modules/contrib/sdpp` (or `modules/custom/sdpp`) folder:
    ```bash
-   tar -xzf sdpp-drupal-0.3.0.tar.gz -C web/modules/contrib/
+   tar -xzf sdpp-drupal-0.4.0-preview.1.tar.gz -C web/modules/contrib/
    ```
 3. Enable the module via Drupal Admin (**Extend → SDPP Provenance**) or Drush:
    ```bash
@@ -16,7 +16,9 @@ Publish post-quantum SDPP domain keys directly from Drupal at `/.well-known/sdpp
 4. Open **Configuration → Web services → SDPP Provenance** (`/admin/config/services/sdpp`):
    - Generate an ML-DSA-87 key right in your browser (private `.pem` stays offline on your machine; only public `.txt` and `.pub` are saved to Drupal).
    - Click **Save configuration** — Drupal immediately serves `/.well-known/sdpp/<selector>.txt` and `.pub`.
-   - Add the single DNS TXT record at `<selector>._sdpp.<domain>` and click **Check DNS & HTTPS live now**.
+   - Add the single DNS TXT record at `<selector>._sdpp.<domain>` and click **Check domain setup**.
+
+The browser checks DNSSEC or, only for a proven unsigned delegation, agreement by three independent resolvers. After agreement the optional public-record check shows Wayback dates and compares Arquivo.pt captures. Both services see your address and the key URL. A newest conflict stops the check; an outage does not. You can switch off archive lookups or separately check the website files. Request [captures](https://sdpp.net/publishers.html#witnesses) separately.
 
 ## Optional Automatic Upload Signing
 

@@ -27,9 +27,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.BiFunction;
 import java.util.function.Consumer;
-import java.util.function.Function;
 
 /**
  * The SDPP (Simple Domain Provenance Protocol) library API, version 0.3.0 (post-quantum: pure ML-DSA, SHA-512).
@@ -64,6 +62,8 @@ public final class Sdpp {
     public static final String PUBLIC_TSA_ROOTS_VERSION = "2026-12-19";
 
     public static final String VERIFIED_DNSSEC = "Verified (DNSSEC)";
+    public static final String VERIFIED_DNS = "Verified (DNS, 3 resolvers)";
+    public static final String VERIFIED_PUBLIC_RECORD = "Verified (DNS + public record)";
     public static final String VERIFIED_DNS_HTTPS = "Verified (DNS + HTTPS)";
     public static final String INVALID = "Invalid";
     public static final String REVOKED = "Revoked";
@@ -71,7 +71,8 @@ public final class Sdpp {
     public static final String UNSIGNED = "Unsigned";
 
     /** All status strings, in order. */
-    public static final List<String> STATUSES = List.of(VERIFIED_DNSSEC, VERIFIED_DNS_HTTPS, INVALID, REVOKED,
+    public static final List<String> STATUSES = List.of(VERIFIED_DNSSEC, VERIFIED_PUBLIC_RECORD, VERIFIED_DNS,
+            VERIFIED_DNS_HTTPS, INVALID, REVOKED,
             UNABLE_TO_VERIFY, UNSIGNED);
 
     /** PBKDF2 iteration count used by {@link #exportPrivateKey(SigningKey, String)}. */
@@ -238,7 +239,7 @@ public final class Sdpp {
         byte[] existing = options.existingSidecar();
         List<byte[]> lines = existing != null ? Core.splitSidecar(existing) : List.of();
         byte[] record = Core.sign(Core.sha512(content), key, domain, selector, options.timeOrNow(), options.source(),
-                options.deterministic(), options.historyPointer());
+                options.deterministic(), options.historyPointer(), options.witnessPointers());
         Bytes.Builder out = new Bytes.Builder();
         for (byte[] line : lines) {
             out.add(line).add('\n');
@@ -260,7 +261,7 @@ public final class Sdpp {
     public static byte[] signEmbedded(byte[] data, String domain, String selector, SigningKey key,
                                       SignOptions options) {
         return Embed.signEmbedded(data, key, domain, selector, options.timeOrNow(), options.source(),
-                options.filename(), options.deterministic(), options.historyPointer());
+                options.filename(), options.deterministic(), options.historyPointer(), options.witnessPointers());
     }
 
     /** Embeds when possible, otherwise produces a detached sidecar (default options). */
@@ -279,14 +280,15 @@ public final class Sdpp {
         if (binding != null && options.embedFor(binding)) {
             try {
                 byte[] signed = Embed.signEmbedded(data, key, domain, selector, when, options.source(),
-                        options.filename(), options.deterministic(), options.historyPointer());
+                        options.filename(), options.deterministic(), options.historyPointer(), options.witnessPointers());
                 return new SignResult("embedded", binding, signed, null);
             } catch (SdppContainerException | SdppProfileException e) {
                 // fall back to a detached sidecar
             }
         }
         byte[] sidecar = signDetached(data, domain, selector, key, SignOptions.builder().source(options.source())
-                .time(when).deterministic(options.deterministic()).historyPointer(options.historyPointer()).build());
+                .time(when).deterministic(options.deterministic()).historyPointer(options.historyPointer())
+                .witnessPointers(options.witnessPointers()).build());
         return new SignResult("detached", null, data.clone(), sidecar);
     }
 
@@ -440,9 +442,6 @@ public final class Sdpp {
         String resolver = resolverName(options.resolver());
         Set<String> allowed = policy(options.algorithms());
         Core.Validator validate = options.tsaRoots() == null ? null : Timestamps.validator(options.tsaRoots(), options.publicTsaRoots);
-        Function<String, Answer> resolve = options.lookupTxt() != null ? options.lookupTxt()
-                : name -> Doh.lookup(name, resolver);
-        BiFunction<String, String, byte[]> confirm = options.fetchHttpsKey();
         Target t;
         try {
             t = signedTarget(data, options.sidecar(), options.filename());
@@ -451,9 +450,9 @@ public final class Sdpp {
             return new Report(failureBinding(data, options), List.of(new Result(status, e.getMessage(), null, null,
                     null, null, null)), 0, 0);
         }
-        Report report = Core.verify(Core.sha512(t.content()), t.payload(), resolve, confirm, validate, t.binding(), allowed);
+        Report report = Core.verify(Core.sha512(t.content()), t.payload(), options, validate, t.binding(), allowed);
         if (report.keyLookups() == 0) return report;
-        boolean builtin = options.lookupTxt() == null;
+        boolean builtin = options.lookupTxt() == null && options.lookupProvider() == null;
         return new Report(report.binding(), report.records(), report.keyLookups(), report.httpsLookups(),
                 builtin ? "resolver" : "caller", builtin ? resolver : null);
     }
@@ -503,7 +502,7 @@ public final class Sdpp {
     /** True when the report has at least one record and every record is a Verified status. */
     public static boolean isVerified(Report report) {
         return report != null && !report.records().isEmpty() && report.records().stream()
-                .allMatch(r -> r.status().equals(VERIFIED_DNSSEC) || r.status().equals(VERIFIED_DNS_HTTPS));
+                .allMatch(r -> r.path() != null);
     }
 
     private static String resolverName(String name) {
@@ -1092,7 +1091,7 @@ public final class Sdpp {
                 }
                 if (embed && found != null) {
                     byte[] line = Core.signLine(digest, key, domain, selector, now, null, found.binding(),
-                            deterministic, historyPointer);
+                            deterministic, historyPointer, options.witnessPointers());
                     byte[] signed = null;
                     try {
                         signed = Embed.rewrite(data, name, found, lines(embedded, line));
@@ -1118,7 +1117,7 @@ public final class Sdpp {
                     sink.accept(path + ": " + fallback + "; signing in " + sidecar.getFileName() + " instead");
                 }
                 byte[] out = lines(detached, Core.signLine(whole, key, domain, selector, now, null, "detached",
-                        deterministic, historyPointer));
+                        deterministic, historyPointer, options.witnessPointers()));
                 try {
                     Core.splitSidecar(out);
                 } catch (SdppFormatException e) {

@@ -1,6 +1,6 @@
 {
   "name": "sdpp-cloudflare",
-  "version": "0.3.0",
+  "version": "0.4.0-preview.1",
   "private": true,
   "description": "Cloudflare Worker and one-command setup for SDPP DNS TXT and /.well-known/sdpp/ edge hosting.",
   "license": "BSD-3-Clause",

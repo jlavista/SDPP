@@ -178,7 +178,10 @@ def test_dns_assurance(case):
     hooks = Hooks({ASSURANCE["dns_owner"]: {"state": case["dns_state"], "txt": case["dns_txt"]}},
                   {key: case["https_body"]})
     content = bytes.fromhex(case.get("content_hex") or REFERENCE["content_hex"])
-    report = hooks.verify(content, sidecar=REFERENCE["record"].encode("ascii") + b"\n")
+    report = sdpp.verify(content, sidecar=REFERENCE["record"].encode("ascii") + b"\n", witnesses=(),
+                         lookup_provider=lambda name, provider: hooks.lookup_txt(name),
+                         fetch_https_key=hooks.fetch_https_key)
+    assert (len(set(hooks.names)), len(hooks.fetches)) == (report.key_lookups, report.https_lookups)
     assert statuses(report) == [case["expect"]]
     assert (report.key_lookups, report.https_lookups) == (case["expect_key_lookups"], case["expect_https_lookups"])
     if case.get("expect_reason_contains"):

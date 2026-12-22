@@ -1,5 +1,5 @@
-"""Simple Domain Provenance Protocol (draft-lavista-sdpp-00): sign files for a domain with ML-DSA (FIPS 204) and
-verify them against the domain's DNS key record. The public API is `libraries/API.md` 0.3.0 in Python naming."""
+"""Simple Domain Provenance Protocol (draft-lavista-sdpp-01): sign files for a domain with ML-DSA (FIPS 204) and
+verify them against DNS with optional key record witnesses. See `libraries/API.md` for the preview API."""
 
 from .api import *  # noqa: F401,F403
 from .api import __all__ as _api_all

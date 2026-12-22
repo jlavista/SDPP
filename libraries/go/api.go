@@ -23,7 +23,7 @@ const PublicRoots = "public"
 const LastRecord = "last"
 
 // Statuses lists every verification status string in documented order.
-var Statuses = []string{StatusVerifiedDNSSEC, StatusVerifiedDNSHTTPS, StatusInvalid, StatusRevoked, StatusUnableToVerify, StatusUnsigned}
+var Statuses = []string{StatusVerifiedDNSSEC, StatusVerifiedDNSHTTPS, StatusVerifiedDNS, StatusVerifiedPublicRecord, StatusInvalid, StatusRevoked, StatusUnableToVerify, StatusUnsigned}
 
 // DefaultTSAURLs are the tool-default RFC 3161 TSAs, in order of preference. The protocol names no TSA.
 var DefaultTSAURLs = []string{"http://timestamp.digicert.com", "https://timestamp.sectigo.com"}
@@ -100,7 +100,8 @@ type SignOptions struct {
 	EmbedText bool
 	// HistoryPointer, when not "", is appended to the new record as the unsigned evidence field
 	// "; kh=<value>" (see HistoryPointer); it must be canonical padded Base64 of 64 octets.
-	HistoryPointer string
+	HistoryPointer  string
+	WitnessPointers []string
 }
 
 // SignFolderOptions are the optional arguments of SignFolder.
@@ -117,7 +118,8 @@ type SignFolderOptions struct {
 	Warn func(message string)
 	// HistoryPointer, when not "", is appended to every new record as "; kh=<value>" (see
 	// SignOptions.HistoryPointer).
-	HistoryPointer string
+	HistoryPointer  string
+	WitnessPointers []string
 }
 
 // VerifyOptions are the optional arguments of Verify.
@@ -136,7 +138,9 @@ type VerifyOptions struct {
 	// refused record is Unable to verify, with a reason containing "policy", and causes no lookup.
 	Algorithms []string
 	// LookupTXT replaces the DNS-over-HTTPS lookup (for tests). name has no trailing dot.
-	LookupTXT func(name string) (Answer, error)
+	LookupTXT      func(name string) (Answer, error)
+	LookupProvider ProviderLookup
+	Witness        WitnessOptions
 	// Publisher HTTPS is off by default. Pass sdpp.FetchHTTPSKey or an explicit confirmation callback to opt in.
 	FetchHTTPSKey func(domain, selector string) ([]byte, error)
 }
@@ -178,7 +182,7 @@ func SignDetached(content []byte, domain, selector string, key *PrivateKey, opts
 		}
 	}
 	digest := sha512.Sum512(content)
-	line, err := signLine(digest[:], key, domain, selector, when(opts.Time), opts.Source, detachedBinding, opts.Deterministic, opts.HistoryPointer)
+	line, err := signLine(digest[:], key, domain, selector, when(opts.Time), opts.Source, detachedBinding, opts.Deterministic, opts.HistoryPointer, opts.WitnessPointers...)
 	if err != nil {
 		return nil, err
 	}
@@ -195,7 +199,7 @@ func SignEmbedded(data []byte, domain, selector string, key *PrivateKey, opts *S
 	if opts == nil {
 		opts = &SignOptions{}
 	}
-	return signEmbedded(data, key, domain, selector, when(opts.Time), opts.Source, opts.Filename, opts.Deterministic, opts.HistoryPointer)
+	return signEmbedded(data, key, domain, selector, when(opts.Time), opts.Source, opts.Filename, opts.Deterministic, opts.HistoryPointer, opts.WitnessPointers...)
 }
 
 // SignFile embeds a signature when possible (default) and otherwise produces a detached sidecar:
@@ -216,7 +220,7 @@ func SignFile(data []byte, domain, selector string, key *PrivateKey, opts *SignO
 			return nil, err
 		}
 	}
-	sidecar, err := SignDetached(data, domain, selector, key, &SignOptions{Source: o.Source, Time: &t, Deterministic: o.Deterministic, HistoryPointer: o.HistoryPointer})
+	sidecar, err := SignDetached(data, domain, selector, key, &SignOptions{Source: o.Source, Time: &t, Deterministic: o.Deterministic, HistoryPointer: o.HistoryPointer, WitnessPointers: o.WitnessPointers})
 	if err != nil {
 		return nil, err
 	}
@@ -369,7 +373,14 @@ func Verify(data []byte, opts *VerifyOptions) (*Report, error) {
 	if err != nil {
 		return nil, err
 	}
-	v := &verifier{resolve: opts.LookupTXT, confirm: opts.FetchHTTPSKey, allowed: allowed}
+	witness, err := opts.Witness.policy()
+	if err != nil {
+		return nil, err
+	}
+	if opts.LookupProvider != nil && (opts.LookupTXT != nil || opts.LocalDNSSEC) {
+		return nil, fmt.Errorf("LookupProvider cannot be combined with LookupTXT or LocalDNSSEC")
+	}
+	v := &verifier{resolve: opts.LookupTXT, confirm: opts.FetchHTTPSKey, allowed: allowed, primary: resolver, pool: opts.LookupProvider, witness: witness}
 	if opts.TSARoots != nil {
 		roots, err := rootsFrom(opts.TSARoots)
 		if err != nil {
@@ -377,8 +388,8 @@ func Verify(data []byte, opts *VerifyOptions) (*Report, error) {
 		}
 		v.validate = validatorForRoots(roots, string(opts.TSARoots) == PublicRoots)
 	}
-	if v.resolve == nil {
-		v.resolve = func(name string) (Answer, error) { return lookupMode(name, resolver, opts.LocalDNSSEC) }
+	if v.resolve == nil && v.pool == nil {
+		v.pool = func(name, provider string) (Answer, error) { return lookupMode(name, provider, opts.LocalDNSSEC) }
 	} else if opts.LocalDNSSEC {
 		return nil, fmt.Errorf("LocalDNSSEC cannot be combined with a classified LookupTXT hook")
 	}
@@ -401,7 +412,7 @@ func Verify(data []byte, opts *VerifyOptions) (*Report, error) {
 		if opts.LocalDNSSEC {
 			report.DNSSECValidation = "local"
 		}
-		if opts.LookupTXT != nil {
+		if opts.LookupTXT != nil || opts.LookupProvider != nil {
 			report.Resolver, report.DNSSECValidation = "", "caller"
 		}
 	}
@@ -429,12 +440,16 @@ func FetchHTTPSKey(domain, selector string) ([]byte, error) {
 }
 
 // IsVerified reports whether every record (at least one) is Verified (DNSSEC) or Verified (DNS + HTTPS).
+func VerifiedStatus(status string) bool {
+	return status == StatusVerifiedDNSSEC || status == StatusVerifiedDNSHTTPS || status == StatusVerifiedDNS || status == StatusVerifiedPublicRecord
+}
+
 func IsVerified(report *Report) bool {
 	if report == nil || len(report.Records) == 0 {
 		return false
 	}
 	for _, r := range report.Records {
-		if r.Status != StatusVerifiedDNSSEC && r.Status != StatusVerifiedDNSHTTPS {
+		if !VerifiedStatus(r.Status) {
 			return false
 		}
 	}

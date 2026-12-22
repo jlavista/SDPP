@@ -150,7 +150,7 @@ class KeyHistoryTest {
         }
     }
 
-    /** The fixture runs the cutoff on the DNSSEC path; it applies after the HTTPS line matches DNS as well. */
+    /** Check the cutoff before contacting the publisher, even when confirmation was requested. */
     @Test
     void retirementCutoffAppliesOnTheDnsAndHttpsPath() {
         JsonNode section = Fixtures.read("sdpp-keyhistory-vectors-00.json").get("key_record_cutoff");
@@ -181,7 +181,7 @@ class KeyHistoryTest {
             }
             Result result = Sdpp.verify(content, net.options(b)).records().get(0);
             assertEquals(List.of(c.status(), c.reason()), List.of(result.status(), result.reason()));
-            assertEquals(1, net.httpsCalls);
+            assertEquals(c.status().equals(Sdpp.VERIFIED_DNS_HTTPS) ? 1 : 0, net.httpsCalls);
         }
     }
 

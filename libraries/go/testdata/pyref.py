@@ -23,12 +23,6 @@ def no_network(*_):
     raise AssertionError("unexpected HTTPS key fetch")
 
 
-def evidence(ev):
-    if ev is None:
-        return None
-    return asdict(ev)
-
-
 def run(req):
     op = req["op"]
     if op == "load_key":
@@ -44,16 +38,26 @@ def run(req):
         return {"mode": result.mode, "format": result.format, "file": e(result.file), "sidecar": e(result.sidecar)}
     if op == "verify":
         dns = req.get("dns") or {}
+        if "witness_indexes" in req:
+            def replay(identifier, url, *_):
+                if "cdx?" in url:
+                    index = req["witness_indexes"][identifier]
+                    return (json.dumps(index) if identifier == "ia" else index).encode()
+                if not url.endswith("id_/" + req["witness_url"]):
+                    raise AssertionError(f"unexpected replay: {url}")
+                return (req["witness_line"] + "\n").encode()
+
+            options = dict(lookup_provider=lambda name, _: sdpp.Answer(tuple(dns[name]), "insecure"),
+                           witness_get=replay, min_witnesses=2, threshold=0)
+        else:
+            options = dict(lookup_txt=lambda name: sdpp.Answer(tuple(dns.get(name, [])), "secure"),
+                           witness_get=no_network)
         report = sdpp.verify(b(req["data"]), sidecar=b(req.get("sidecar")), filename=req.get("filename"),
-                             tsa_roots=req.get("tsa_roots"),
-                             lookup_txt=lambda name: sdpp.Answer(tuple(dns.get(name, [])), "secure"),
-                             fetch_https_key=no_network)
-        return {"binding": report.binding,
-                "dnssec_validation": report.dnssec_validation, "resolver": report.resolver,
-                "records": [{"status": r.status, "reason": r.reason, "domain": r.domain, "selector": r.selector,
-                             "algorithm": r.algorithm, "time": r.time, "time_evidence": evidence(r.time_evidence)}
-                            for r in report.records],
-                "key_lookups": report.key_lookups, "https_lookups": report.https_lookups}
+                             tsa_roots=req.get("tsa_roots"), fetch_https_key=no_network, **options)
+        doc = asdict(report)
+        # Absent fields must not instantiate Go's optional embedded WitnessReport.
+        doc["records"] = [{k: v for k, v in row.items() if v is not None and v != ()} for row in doc["records"]]
+        return doc
     if op == "tsa":
         from tsa_helper import GEN_TIME, issue_chain
         root, reply = issue_chain(eku_critical=req.get("eku_critical", True))

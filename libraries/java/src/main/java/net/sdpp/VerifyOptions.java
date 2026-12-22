@@ -17,6 +17,8 @@ public final class VerifyOptions {
     final boolean publicTsaRoots;
     private final Set<String> algorithms;
     private final Function<String, Answer> lookupTxt;
+    private final BiFunction<String, String, Answer> lookupProvider;
+    private final Witness.Policy witness;
     private final BiFunction<String, String, byte[]> fetchHttpsKey;
 
     private VerifyOptions(Builder b) {
@@ -27,6 +29,9 @@ public final class VerifyOptions {
         this.publicTsaRoots = b.publicTsaRoots;
         this.algorithms = b.algorithms == null ? null : Set.copyOf(b.algorithms);
         this.lookupTxt = b.lookupTxt;
+        if (b.lookupProvider != null && b.lookupTxt != null) throw new IllegalArgumentException("Choose a single DNS hook");
+        this.lookupProvider = b.lookupProvider;
+        this.witness = b.witness;
         this.fetchHttpsKey = b.fetchHttpsKey;
     }
 
@@ -70,7 +75,23 @@ public final class VerifyOptions {
         return fetchHttpsKey;
     }
 
+    public BiFunction<String, String, Answer> lookupProvider() { return lookupProvider; }
+    public Witness.Policy witness() { return witness; }
+
     public static final class Builder {
+        private BiFunction<String, String, Answer> lookupProvider;
+        private Witness.Policy witness = Witness.Policy.defaults();
+
+        /** The owner and operator ID; return null only if the transport is unavailable. */
+        public Builder lookupProvider(BiFunction<String, String, Answer> hook) {
+            this.lookupProvider = hook;
+            return this;
+        }
+
+        public Builder witness(Witness.Policy policy) {
+            this.witness = java.util.Objects.requireNonNull(policy);
+            return this;
+        }
         private byte[] sidecar;
         private String filename;
         private String resolver = "cloudflare";

@@ -23,8 +23,10 @@ $(function() {
 				<input type="password" id="sdpp_pass" minlength="8" autocomplete="new-password" placeholder="At least 8 characters" style="width:100%;max-width:340px;" />
 				<p style="margin-top:8px;">
 					<button type="button" class="pkp_button" id="sdpp-ojs-gen-btn">Generate ML-DSA-87 Key Pair</button>
-					<button type="button" class="pkp_button" id="sdpp-ojs-check-btn">Check DNS &amp; HTTPS Live</button>
 				</p>
+				<p><label><input type="checkbox" id="sdpp-check-witnesses" checked /> Check the public record after three resolvers agree on unsigned DNS. Internet Archive and Arquivo.pt see your IP address and key URL.</label></p>
+				<p><label><input type="checkbox" id="sdpp-check-site" /> Also fetch the optional .txt and .pub files from your website.</label></p>
+				<button type="button" class="pkp_button" id="sdpp-ojs-check-btn">Check domain setup</button>
 				<div id="sdpp-ojs-msg" style="margin-top:6px;"></div>
 				<div id="sdpp-ojs-dns" style="display:none;margin-top:8px;padding:8px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:4px;">
 					<div><strong>Add this DNS TXT record:</strong></div>

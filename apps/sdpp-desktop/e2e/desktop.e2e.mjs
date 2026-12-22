@@ -117,9 +117,28 @@ try {
     assert.equal(`${results.txt}\n`, line, 'the website line is the DNS record');
     await page.screenshot({ path: join(shots, '1a-wizard-dns.png'), fullPage: true });
 
-    // Step 4: export .well-known/sdpp/ directly into a scratch website folder
-    await page.locator('#wiz-nav-4').click();
+    const checks = [];
+    await page.route('**/api/check-domain', async route => {
+      const req = route.request().postDataJSON();
+      checks.push(req);
+      const dns = { name: 'press1._sdpp.example.com', state: 'insecure', level: 'ok', record: results.txt };
+      const file = { url: 'https://example.com/.well-known/sdpp/press1.txt', level: 'warning', summary: 'Optional' };
+      await route.fulfill({ json: req.dnsOnly ? { dns } : { dns, ready: true, https: file, pub: file, summary: 'Three resolvers agree.' } });
+    });
+    await page.locator('#wiz-2-next').click();
+    await assertText(page.locator('#wiz-dns-result'), 'Three resolvers agree');
+    assert.equal(checks[0].dnsOnly, true);
+    await page.locator('#wiz-3-next').click();
     await page.locator('#wiz-step-4').waitFor();
+    assert.ok(await page.locator('#wiz-witnesses').isChecked());
+    await page.locator('#wiz-witnesses').uncheck();
+    await page.locator('#wiz-verify-btn').click();
+    await assertText(page.locator('#wiz-verify-result'), 'Three resolvers agree');
+    assert.equal(checks[1].noWitness, true);
+    await page.locator('#wiz-witnesses').check();
+    await page.unroute('**/api/check-domain');
+
+    // Export .well-known/sdpp/ directly into a scratch website folder.
     const siteRoot = join(work, 'site-root');
     rmSync(siteRoot, { recursive: true, force: true });
     mkdirSync(siteRoot, { recursive: true });
@@ -147,6 +166,73 @@ try {
     }
     await page.locator('#keys-mode-wizard').check();
     await page.locator('#wiz-nav-1').click();
+  });
+
+  await step('publish history: per-file links, consent and independent results (mocked)', async () => {
+    const base = 'https://example.org/.well-known/sdpp/';
+    const target = `${base}history/entries.txt`;
+    const wayback = 'https://web.archive.org';
+    const calls = [];
+    await page.route('**/api/history-publish', async route => {
+      const req = route.request().postDataJSON();
+      calls.push(req);
+      const file = url => ({ url, status: 'manual', save_url: `${wayback}/save/${url}`, snapshots_url: `${wayback}/web/*/${url}` });
+      const archive = file(target);
+      const keys = ['key1.txt', 'key1.pub', 'key2.txt', 'key2.pub'].map(name => file(base + name));
+      keys[1].status = 'not_served';
+      delete keys[1].save_url;
+      const result = { url: target, entries: 5, warnings: [], archive, key_archives: keys };
+      if (req.archive === 'auto') {
+        for (const a of [archive, keys[2], keys[3]]) {
+          a.status = 'archived';
+          a.snapshot_url = `${wayback}/web/20261201123456/${a.url}`;
+        }
+        Object.assign(keys[0], { status: 'unconfirmed', job_id: 'job-key1', error: 'Snapshot does not match the checked file' });
+        result.sigsum = { added: 1, existing: 3, policy: 'sigsum-generic-2025-1', folder: downloads, error: 'No confirmed 4.proof' };
+      }
+      await route.fulfill({ json: result });
+    });
+    await page.locator('#keys-mode-publish').check();
+    await page.locator('#publish-domain').fill('example.org');
+    const btn = page.locator('#publish-btn');
+    const result = page.locator('#publish-result');
+    await btn.click();
+    await assertText(result, 'No capture requested yet');
+    const saveLinks = result.getByRole('link', { name: /^Save Page Now/ });
+    assert.deepEqual(await saveLinks.evaluateAll(links => links.map(a => a.href)),
+      [target, `${base}key1.txt`, `${base}key2.txt`, `${base}key2.pub`].map(url => `${wayback}/save/${url}`));
+    await assertText(result.getByRole('listitem').filter({ hasText: 'key1.pub' }), 'Not served (skipped)');
+    assert.equal(calls[0].confirm, false);
+    assert.equal(calls[0].sigsum, false);
+    await page.locator('#publish-archive').selectOption('auto');
+    await page.locator('#publish-access').fill('example-access');
+    await page.locator('#publish-secret').fill('example-secret');
+    await page.locator('#publish-confirm').check();
+    await page.locator('#publish-sigsum').check();
+    assert.equal(await page.locator('#publish-confirm').isChecked(), false);
+    assert.ok(await btn.isDisabled());
+    await page.locator('#publish-history-input').setInputFiles(join(root, 'examples', 'key-history', 'entries.txt'));
+    await page.locator('#publish-history-name.set').waitFor();
+    assert.equal(calls.length, 1);
+    await page.locator('#publish-confirm').check();
+    await btn.click();
+    await assertText(result, 'Archive.org: 3 verified, 1 skipped, 1 failed');
+    const failed = result.getByRole('listitem').filter({ hasText: 'key1.txt' });
+    await assertText(failed, 'Snapshot does not match the checked file');
+    await assertText(failed, 'Archive job: job-key1');
+    assert.equal(await failed.getByRole('link', { name: /verified snapshot/ }).count(), 0);
+    assert.equal(await result.getByRole('link', { name: 'View verified snapshot for key2.pub' }).getAttribute('href'),
+      `${wayback}/web/20261201123456/${base}key2.pub`);
+    assert.equal(await saveLinks.count(), 0);
+    await assertText(result, 'No confirmed 4.proof');
+    assert.equal(calls.length, 2);
+    assert.ok(calls[1].confirm && calls[1].sigsum && calls[1].history);
+    assert.equal(calls[1].secret, 'example-secret');
+    assert.equal(await page.locator('#publish-secret').inputValue(), '');
+    assert.ok(await btn.isDisabled(), 'another submission needs new consent');
+    assert.doesNotMatch(await result.innerText(), /example-secret/);
+    await page.screenshot({ path: join(shots, '1d-publish-history.png'), fullPage: true });
+    await page.locator('#keys-mode-wizard').check();
   });
 
   await step('sign a PDF (embedded, 1 file)', async () => {
@@ -284,6 +370,37 @@ try {
     await card.waitFor({ timeout: 30000 });
     await assertText(card, 'Do not trust this signature');
     await page.locator('#verify-sidecar-clear').click();
+  });
+
+  await step('show the public record and turn off both automatic lookups', async () => {
+    const url = 'https://example.com/.well-known/sdpp/press1.txt';
+    await page.route('**/api/verify', async route => {
+      const body = route.request().postDataJSON();
+      assert.equal(body.confirmPublisher, false);
+      const enabled = body.witnessIds.includes('ia');
+      const status = enabled ? 'Verified (DNS + public record)' : 'Verified (DNS, 3 resolvers)';
+      await route.fulfill({ json: {
+        name: 'brochure-signed.pdf', signature: 'embedded', bindingLabel: 'PDF', summary: { states: ['Verified'] },
+        records: [{ status, kind: 'verified', domain: 'example.com', displayDomain: 'example.com', selector: 'press1',
+          reason: enabled ? 'Three resolvers agree and dated captures corroborate the key.' : 'Three independent resolvers agree on the key record.',
+          timeStatus: 'absent', timeWarnings: [],
+          threshold: 2592000, min_witnesses: 1, on_record_since: enabled ? 1795219200 : null,
+          witnesses: enabled ? [{ id: 'ia', observations: [{ at: 1795219200, match: true, url: `https://web.archive.org/web/20261121000000id_/${url}` }] }] : [] }],
+      } });
+    });
+    await page.locator('#verify-file-input').setInputFiles(results.pdf);
+    await assertText(page.locator('#verify-drop'), 'signature inside');
+    await page.locator('#verify-btn').click();
+    await assertText(page.locator('#verify-result'), 'On record since 2026-11-21');
+    await assertText(page.locator('#verify-result'), 'Internet Archive');
+    await page.screenshot({ path: join(shots, 'verify-public-record.png'), fullPage: true });
+    await page.locator('input[name=witness]').first().evaluate(el => { el.closest('details').open = true; });
+    for (const input of await page.locator('input[name=witness]').all()) await input.uncheck();
+    await page.locator('#verify-btn').click();
+    await assertText(page.locator('#verify-result'), 'Verified (DNS, 3 resolvers)');
+    assert.doesNotMatch(await page.locator('#verify-result').innerText(), /On record since/);
+    for (const input of await page.locator('input[name=witness]').all()) await input.check();
+    await page.unroute('**/api/verify');
   });
 
   await step('verify the live sample (sdpp.net dispatch.txt, key pq1; network; soft)', async () => {

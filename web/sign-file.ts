@@ -72,6 +72,7 @@ export function wireSimpleSigner() {
   const embedInput = el<HTMLInputElement>('sign-embed');
   const sourceInput = el<HTMLInputElement>('sign-source');
   const historyInput = el<HTMLInputElement>('sign-history');
+  const witnessInput = el<HTMLInputElement>('sign-witness');
   const result = el('simple-sign-result');
   const dropzone = el('sign-dropzone');
   const chip = el('sign-content-chip');
@@ -153,7 +154,7 @@ export function wireSimpleSigner() {
 
   contentInput.addEventListener('change', () => { explicitMode = false; clear(); void describeFile(); });
   keyInput.addEventListener('change', () => { clear(); void describeKey(); });
-  for (const input of [passInput, domainInput, selectorInput, embedInput, sourceInput]) {
+  for (const input of [passInput, domainInput, selectorInput, embedInput, sourceInput, witnessInput]) {
     input.addEventListener('input', clear);
   }
   historyInput.addEventListener('change', clear);
@@ -224,7 +225,7 @@ export function wireSimpleSigner() {
     details.append(summary, pre);
     const caveat = para('verdict-caveat', 'Verifiers will only show "Verified" once ', code(`${selector}._sdpp.${domain}`),
       ' publishes the key record ', code(keyRecordLine(key.algorithm, publicKey)),
-      ' (without DNSSEC, the same line must also be served at ', code(`https://${domain}/.well-known/sdpp/${selector}.txt`), '). ',
+      ' (for key record witnesses, also serve the same line at ', code(`https://${domain}/.well-known/sdpp/${selector}.txt`), '). ',
       linkTo(`./check-domain.html?domain=${encodeURIComponent(domain)}&selector=${encodeURIComponent(selector)}`, 'Check your domain setup'), '.');
     const stamp = para('hint', 'Trusted time is optional. Browsers cannot request RFC 3161 timestamps (the DigiCert and Sectigo ',
       'timestamp servers send no CORS headers), so add one with the command-line tool: ', code(`sdpp timestamp ${res.mode === 'embedded' ? res.fileName : res.sidecarName} --in-place`), '.');
@@ -271,6 +272,7 @@ export function wireSimpleSigner() {
         res = await signFile(data, file.name, key, domain, selector, {
           embed: explicitMode ? embedInput.checked : undefined, source: sourceInput.value,
           historyPointer: history ? signingHistoryPointer(history) : undefined,
+          witnessPointers: witnessInput.value.trim() ? witnessInput.value.trim().split(/\s*,\s*/) : [],
         });
       } finally {
         key.seed.fill(0);

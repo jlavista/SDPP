@@ -1,16 +1,18 @@
-# SDPP Provenance for WordPress (v0.3.0)
+# SDPP Provenance for WordPress (0.4.0-preview.1)
 
 Publish post-quantum SDPP domain keys at `/.well-known/sdpp/` and sign uploaded WordPress PDFs, images, and documents — with zero FTP uploads and no private keys ever stored in your WordPress database.
 
 ## Installation (2 minutes)
 
-1. Download `sdpp-wordpress-0.3.0.zip` from [sdpp.net/integrations.html](https://sdpp.net/integrations.html).
+1. Build the preview with `npm run build` at the source root. Use `dist/downloads/sdpp-wordpress-0.4.0-preview.1.zip`. The published 0.3.0 plugin predates witnesses.
 2. In WordPress Admin, go to **Plugins → Add New → Upload Plugin**, choose the ZIP, and click **Install Now → Activate**.
 3. Open **Settings → SDPP Provenance** and follow the 4-step wizard:
    - **Step 1:** Generate an ML-DSA-87 signing key in your browser (your `.pem` downloads to your computer; WordPress stores only the public `.txt` and `.pub` records).
    - **Step 2:** Copy-paste the single DNS TXT record into your DNS provider.
-   - **Step 3:** Click **Check DNS & HTTPS now** to verify `Ready (DNS + HTTPS)` or `Ready (DNSSEC)`.
+   - **Step 3:** Click **Check domain setup**. Look for `Ready (DNSSEC)`, `Ready (DNS, 3 resolvers)` or `Ready (DNS + public record)`.
    - **Step 4:** Sign Media Library files right in your browser — or optionally enable automatic server-side signing with the standalone `sdpp` CLI.
+
+For a proven unsigned delegation, three independent resolvers must agree. By default, the browser then asks Internet Archive for dates and Arquivo.pt for copies of the exact `.txt` URL. Both see your address and the URL. A matching run at least 30 days old adds the public-record label; a newest conflict stops the check. You can disable archive lookups or separately check the hosted files. Request [captures](https://sdpp.net/publishers.html#witnesses) separately; no archive credentials belong in WordPress.
 
 ## Optional Automatic Background Signing (CLI)
 

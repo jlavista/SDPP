@@ -55,9 +55,10 @@ type server struct {
 	host   string
 	native bool
 	// window is set when the UI runs in the app's own window: no idle exit, Save As uses a native dialog.
-	window  atomic.Bool
-	saveDir string
-	keysDir string
+	window     atomic.Bool
+	publishing atomic.Bool
+	saveDir    string
+	keysDir    string
 
 	// Test hooks; nil uses the network: the TXT lookup and HTTPS key fetch of verify, the key
 	// lookup and publisher file fetch of check-domain, and the key history fetch, the fetch of its
@@ -66,7 +67,7 @@ type server struct {
 	lookupTXT        func(name string) (sdpp.Answer, error)
 	fetchHTTPSKey    func(domain, selector string) ([]byte, error)
 	lookupKey        func(domain, selector, resolver string) (sdpp.Answer, error)
-	get              func(host, path string, limit int) (*getResponse, error)
+	get              publisherGetter
 	fetchHistory     func(domain string) ([]byte, error)
 	fetchHistoryFile func(domain, name string) ([]byte, error)
 	fetchURL         func(url string, limit int, accept string) ([]byte, error)
@@ -143,6 +144,9 @@ func newServer(host string) *server {
 	s.mux.HandleFunc("POST /api/load-key", s.handleLoadKey)
 	s.mux.HandleFunc("POST /api/export-web-files", s.handleExportWebFiles)
 	s.mux.HandleFunc("POST /api/check-domain", s.handleCheckDomain)
+	s.mux.HandleFunc("POST /api/history-publish", s.handleHistoryPublish)
+	s.mux.HandleFunc("POST /api/witness", s.handleWitness)
+	s.mux.HandleFunc("POST /api/add-witness", s.handleAddWitness)
 	s.mux.HandleFunc("POST /api/reveal", s.handleReveal)
 	s.mux.HandleFunc("POST /api/save-as", s.handleSaveAs)
 	return s
@@ -997,8 +1001,13 @@ func (s *server) handleSignFolder(w http.ResponseWriter, r *http.Request) {
 		fail(w, "history", err)
 		return
 	}
+	pointers, err := storedPointers(domain, selector)
+	if err != nil {
+		fail(w, "", err)
+		return
+	}
 	written, err := sdpp.SignFolder(folder, domain, selector, key, &sdpp.SignFolderOptions{Detached: !req.Embed, Warn: warn,
-		HistoryPointer: pointer})
+		HistoryPointer: pointer, WitnessPointers: pointers})
 	if written == nil {
 		written = []string{}
 	}
@@ -1051,6 +1060,8 @@ type detailRow struct {
 }
 
 type verifyRecord struct {
+	*sdpp.WitnessReport
+	Resolvers        []string                 `json:"resolvers,omitempty"`
 	DisplayDomain    string                   `json:"displayDomain"`
 	AccuracyMs       *float64                 `json:"accuracyMs"`
 	Status           string                   `json:"status"`
@@ -1104,7 +1115,7 @@ type verifyResponse struct {
 
 func statusKind(status string) string {
 	switch status {
-	case sdpp.StatusVerifiedDNSSEC, sdpp.StatusVerifiedDNSHTTPS:
+	case sdpp.StatusVerifiedDNSSEC, sdpp.StatusVerifiedDNSHTTPS, sdpp.StatusVerifiedDNS, sdpp.StatusVerifiedPublicRecord:
 		return "verified"
 	case sdpp.StatusInvalid, sdpp.StatusRevoked:
 		return "invalid"
@@ -1126,7 +1137,7 @@ func detailRows(r sdpp.Result) []detailRow {
 }
 
 func newVerifyRecord(rec sdpp.Result) verifyRecord {
-	vr := verifyRecord{Status: rec.Status, Kind: statusKind(rec.Status), Reason: rec.Reason, Domain: rec.Domain, DisplayDomain: sdpp.DisplayDomain(rec.Domain),
+	vr := verifyRecord{WitnessReport: rec.WitnessReport, Resolvers: rec.Resolvers, Status: rec.Status, Kind: statusKind(rec.Status), Reason: rec.Reason, Domain: rec.Domain, DisplayDomain: sdpp.DisplayDomain(rec.Domain),
 		Selector: rec.Selector, Algorithm: rec.Algorithm, Authorization: authorization(rec), Time: rec.Time,
 		TimeWarnings: []string{}, Details: detailRows(rec)}
 	if rec.Algorithm != "" {
@@ -1157,13 +1168,15 @@ func newVerifyRecord(rec sdpp.Result) verifyRecord {
 
 func (s *server) handleVerify(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ExpectedDomain   string `json:"expectedDomain"`
-		ConfirmPublisher bool   `json:"confirmPublisher"`
-		LocalDNSSEC      bool   `json:"localDnssec"`
-		File             string `json:"file"`
-		Sidecar          string `json:"sidecar"`
-		Resolver         string `json:"resolver"`
-		TSARoots         string `json:"tsaRoots"`
+		ExpectedDomain   string   `json:"expectedDomain"`
+		ConfirmPublisher bool     `json:"confirmPublisher"`
+		WitnessIDs       []string `json:"witnessIds"`
+		MinWitnesses     int      `json:"minWitnesses"`
+		LocalDNSSEC      bool     `json:"localDnssec"`
+		File             string   `json:"file"`
+		Sidecar          string   `json:"sidecar"`
+		Resolver         string   `json:"resolver"`
+		TSARoots         string   `json:"tsaRoots"`
 		// History asks for the signing domains' key histories (off by default): it contacts the
 		// publishers' websites and never changes the results.
 		History bool `json:"history"`
@@ -1228,6 +1241,7 @@ func (s *server) handleVerify(w http.ResponseWriter, r *http.Request) {
 	}
 	report, err := sdpp.Verify(data, &sdpp.VerifyOptions{Sidecar: sidecar, Filename: fe.name, Resolver: resolver,
 		TSARoots: roots, LocalDNSSEC: req.LocalDNSSEC, LookupTXT: s.lookupTXT,
+		Witness:       sdpp.WitnessOptions{IDs: req.WitnessIDs, MinWitnesses: req.MinWitnesses, Get: witnessGet},
 		FetchHTTPSKey: publisherConfirmation(req.ConfirmPublisher, s.fetchHTTPSKey)})
 	if err != nil {
 		fail(w, "", err)
@@ -1519,6 +1533,7 @@ type checkResponse struct {
 
 func (s *server) handleCheckDomain(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		domainCheckOptions
 		Domain   string `json:"domain"`
 		Selector string `json:"selector"`
 		Resolver string `json:"resolver"`
@@ -1536,9 +1551,13 @@ func (s *server) handleCheckDomain(w http.ResponseWriter, r *http.Request) {
 	if !slices.Contains(sdpp.ResolverNames, resolver) {
 		resolver = sdpp.ResolverNames[0]
 	}
-	res, err := checkDomain(domain, selector, resolver, s.lookupKey, s.get, s.signalFetch())
+	res, err := checkDomain(domain, selector, resolver, req.domainCheckOptions, s.lookupKey, s.get, s.signalFetch())
 	if err != nil {
 		fail(w, "domain", err)
+		return
+	}
+	if req.DNSOnly {
+		writeJSON(w, http.StatusOK, map[string]any{"dns": res.DNS, "resolver": res.Resolver})
 		return
 	}
 	kind := "other"
@@ -1550,6 +1569,116 @@ func (s *server) handleCheckDomain(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, checkResponse{checkDomainResult: res, Kind: kind, HistoryRows: res.signals(),
 		HistoryNote: res.note()})
+}
+
+func (s *server) handleWitness(w http.ResponseWriter, r *http.Request) {
+	var req witnessRequest
+	if err := decodeJSON(r, &req); err != nil {
+		fail(w, "", err)
+		return
+	}
+	if req.Action == "save" {
+		if !s.publishing.CompareAndSwap(false, true) {
+			fail(w, "", errors.New("Another publication is in progress"))
+			return
+		}
+		defer s.publishing.Store(false)
+	}
+	res, err := runWitness(r.Context(), req, s.lookupKey, s.get)
+	if err != nil {
+		fail(w, "", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *server) handleAddWitness(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		File string `json:"file"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		fail(w, "", err)
+		return
+	}
+	e, err := s.entry(req.File)
+	if err != nil {
+		fail(w, "file", err)
+		return
+	}
+	data, err := e.read(maxUpload)
+	if err != nil {
+		fail(w, "file", err)
+		return
+	}
+	updated, err := sdpp.AddWitnesses(data, e.name, storedPointers)
+	if err != nil {
+		fail(w, "file", err)
+		return
+	}
+	id := s.addOutput(&output{name: e.name, data: updated})
+	writeJSON(w, http.StatusOK, map[string]string{"id": id, "name": e.name})
+}
+
+func (s *server) handleHistoryPublish(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Domain    string `json:"domain"`
+		History   string `json:"history"`
+		Archive   string `json:"archive"`
+		Access    string `json:"access"`
+		Secret    string `json:"secret"`
+		Sigsum    bool   `json:"sigsum"`
+		Submitter string `json:"submitter"`
+		Confirm   bool   `json:"confirm"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		fail(w, "", err)
+		return
+	}
+	if !s.publishing.CompareAndSwap(false, true) {
+		fail(w, "", errors.New("Another history publication is in progress"))
+		return
+	}
+	defer s.publishing.Store(false)
+	opts := publishOptions{domain: req.Domain, archive: req.Archive, access: req.Access, secret: req.Secret,
+		sigsum: req.Sigsum, confirm: req.Confirm, saveDir: s.saveDir, get: s.get}
+	if req.History != "" {
+		e, err := s.entry(req.History)
+		if err == nil {
+			opts.history, err = e.read(sdpp.MaxHistorySize)
+		}
+		if err != nil {
+			fail(w, "history", err)
+			return
+		}
+		if e.path != "" {
+			opts.folder = filepath.Dir(e.path)
+		}
+	}
+	if req.Sigsum && req.Submitter != "" {
+		e, err := s.entry(req.Submitter)
+		if err == nil {
+			opts.submitter, err = e.read(maxKeyFile)
+		}
+		if err != nil {
+			fail(w, "submitter", err)
+			return
+		}
+	}
+	res, err := publishHistory(r.Context(), opts, s.signalFetch())
+	if err != nil {
+		fail(w, "", err)
+		return
+	}
+	var files []savedFile
+	if res.Sigsum != nil {
+		for _, name := range res.Sigsum.Files {
+			files = append(files, s.saved(filepath.Join(res.Sigsum.Folder, name), "history"))
+		}
+	}
+	writeJSON(w, http.StatusOK, struct {
+		*publishResult
+		Saved []savedFile `json:"saved,omitempty"`
+	}{res, files})
 }
 
 // --- run ---

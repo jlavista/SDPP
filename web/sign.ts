@@ -117,6 +117,7 @@ export function wireSigner() {
   const sourceUrlInput = el<HTMLInputElement>('source-url');
   const existingSidecarInput = el<HTMLInputElement>('existing-sidecar');
   const historyInput = el<HTMLInputElement>('sign-history-file');
+  const witnessInput = el<HTMLInputElement>('sign-witness');
   const embedInput = el<HTMLInputElement>('embed-mode');
   const syncEmbedMode = () => { el('existing-sidecar-wrap').hidden = embedInput.checked; };
   embedInput.addEventListener('change', syncEmbedMode);
@@ -254,7 +255,7 @@ export function wireSigner() {
     keyDownloads.hidden = false;
     const note = document.createElement('p');
     note.append(`Download ${sel}.pem now and keep it offline, outside your website and any synced folder: the key exists only in this tab. `,
-      'Publish the DNS record on the right, and serve the same line over HTTPS if your zone has no DNSSEC.');
+      'Publish the DNS record on the right. For key record witnesses, also serve the same line over HTTPS.');
     keyStatus.replaceChildren(element('strong', `${algorithmLabel(key.algorithm)} key pair ready in memory`), keySummary(key), note);
     updateConfig();
     updateSignerAvailability();
@@ -336,7 +337,7 @@ export function wireSigner() {
     });
   }
 
-  for (const input of [signFileInput, sourceUrlInput, existingSidecarInput, historyInput, embedInput, domainInput, selectorInput]) {
+  for (const input of [signFileInput, sourceUrlInput, existingSidecarInput, historyInput, witnessInput, embedInput, domainInput, selectorInput]) {
     input.addEventListener('input', () => signResult.replaceChildren());
     input.addEventListener('change', () => signResult.replaceChildren());
   }
@@ -367,6 +368,7 @@ export function wireSigner() {
         source: sourceUrlInput.value,
         existingSidecar: existingFile ? new Uint8Array(await existingFile.arrayBuffer()) : undefined,
         historyPointer: history ? signingHistoryPointer(history) : undefined,
+        witnessPointers: witnessInput.value.trim() ? witnessInput.value.trim().split(/\s*,\s*/) : [],
       });
       const appended = res.records.trimEnd().includes('\n');
       generatedRecordText = res.records;

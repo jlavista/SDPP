@@ -2,6 +2,7 @@ package sdpp
 
 import (
 	"bytes"
+	"context"
 	"crypto/mldsa"
 	"crypto/sha512"
 	"encoding/base64"
@@ -57,23 +58,25 @@ var Algorithms = []string{AlgorithmMLDSA87, AlgorithmMLDSA65}
 
 // Verification status strings (exact text).
 const (
-	StatusVerifiedDNSSEC    = "Verified (DNSSEC)"
-	StatusVerifiedDNSHTTPS  = "Verified (DNS + HTTPS)"
-	StatusInvalid           = "Invalid"
-	StatusRevoked           = "Revoked"
-	StatusUnableToVerify    = "Unable to verify"
-	StatusUnsigned          = "Unsigned"
-	maxTimestamp            = 253402300799
-	identityEncodingFirst   = 0x01
-	detachedBinding         = "detached"
-	answerSecure            = "secure"
-	answerInsecure          = "insecure"
-	answerIndeterminate     = "indeterminate"
-	evidenceAbsent          = "absent"
-	evidenceNotChecked      = "not checked"
-	evidenceUntrusted       = "untrusted"
-	evidenceTrusted         = "trusted"
-	defaultResolverProvider = "cloudflare"
+	StatusVerifiedDNSSEC       = "Verified (DNSSEC)"
+	StatusVerifiedDNSHTTPS     = "Verified (DNS + HTTPS)"
+	StatusVerifiedDNS          = "Verified (DNS, 3 resolvers)"
+	StatusVerifiedPublicRecord = "Verified (DNS + public record)"
+	StatusInvalid              = "Invalid"
+	StatusRevoked              = "Revoked"
+	StatusUnableToVerify       = "Unable to verify"
+	StatusUnsigned             = "Unsigned"
+	maxTimestamp               = 253402300799
+	identityEncodingFirst      = 0x01
+	detachedBinding            = "detached"
+	answerSecure               = "secure"
+	answerInsecure             = "insecure"
+	answerIndeterminate        = "indeterminate"
+	evidenceAbsent             = "absent"
+	evidenceNotChecked         = "not checked"
+	evidenceUntrusted          = "untrusted"
+	evidenceTrusted            = "trusted"
+	defaultResolverProvider    = "cloudflare"
 )
 
 // algorithm describes one supported signature algorithm.
@@ -461,7 +464,7 @@ func evidenceTail(line string) ([]string, []EvidenceField, error) {
 	if len(fields) > maxEvidence {
 		return nil, nil, formatErr(fmt.Sprintf("More than %d evidence fields", maxEvidence))
 	}
-	tst, dnsFields := 0, 0
+	tst, dnsFields, wit := 0, 0, 0
 	for _, f := range fields {
 		found := evidenceRe.FindStringSubmatch(f)
 		if found == nil || signedNames[found[1]] {
@@ -473,6 +476,14 @@ func evidenceTail(line string) ([]string, []EvidenceField, error) {
 			tst++
 		case "dns":
 			dnsFields++
+		case "wit":
+			wit++
+			if wit > 4 {
+				return nil, nil, formatErr("More than four wit fields")
+			}
+			if err := CheckWitnessPointer(found[2]); err != nil {
+				return nil, nil, err
+			}
 		}
 	}
 	if tst > MaxTimestamps {
@@ -607,7 +618,7 @@ func checkHistoryPointerValue(value string) error {
 
 // signLine returns one canonical record line (without LF) for a SHA-512 content digest, followed by
 // "; kh=<historyPointer>" when historyPointer is not "" (unsigned evidence).
-func signLine(digest []byte, key *PrivateKey, domain, selector string, timestamp int64, source, binding string, deterministic bool, historyPointer string) ([]byte, error) {
+func signLine(digest []byte, key *PrivateKey, domain, selector string, timestamp int64, source, binding string, deterministic bool, historyPointer string, witnessPointers ...string) ([]byte, error) {
 	if historyPointer != "" {
 		if err := checkHistoryPointerValue(historyPointer); err != nil {
 			return nil, err
@@ -647,6 +658,10 @@ func signLine(digest []byte, key *PrivateKey, domain, selector string, timestamp
 	line := unsigned + b64(sig)
 	if historyPointer != "" {
 		line += "; kh=" + historyPointer
+	}
+	line, err = appendWitnesses(line, witnessPointers)
+	if err != nil {
+		return nil, err
 	}
 	r, err := ParseRecord(line)
 	if err != nil {
@@ -806,10 +821,13 @@ type TimeEvidence struct {
 
 // Result is the verification outcome for one record.
 type Result struct {
-	Status   string `json:"status"`
-	Reason   string `json:"reason"`
-	Domain   string `json:"domain,omitempty"`
-	Selector string `json:"selector,omitempty"`
+	*WitnessReport
+	Resolvers []string `json:"resolvers,omitempty"`
+	Path      string   `json:"path,omitempty"`
+	Status    string   `json:"status"`
+	Reason    string   `json:"reason"`
+	Domain    string   `json:"domain,omitempty"`
+	Selector  string   `json:"selector,omitempty"`
 	// Algorithm is the record's a= value, or "" when the record could not be parsed.
 	Algorithm string `json:"algorithm,omitempty"`
 	// Time is the publisher-declared t, or nil when the record could not be parsed.
@@ -868,7 +886,7 @@ func (r *Report) Summary(expected string) VerificationSummary {
 		}
 		state := "Could not check"
 		switch row.Status {
-		case StatusVerifiedDNSSEC, StatusVerifiedDNSHTTPS:
+		case StatusVerifiedDNSSEC, StatusVerifiedDNSHTTPS, StatusVerifiedDNS, StatusVerifiedPublicRecord:
 			state = "Verified"
 			if expected != "" && row.Domain == expected {
 				*out.ExpectedDomainVerified = true
@@ -895,7 +913,7 @@ func (r *Report) Summary(expected string) VerificationSummary {
 		rank := 3
 		for _, i := range group.Records {
 			switch r.Records[i].Status {
-			case StatusVerifiedDNSSEC, StatusVerifiedDNSHTTPS:
+			case StatusVerifiedDNSSEC, StatusVerifiedDNSHTTPS, StatusVerifiedDNS, StatusVerifiedPublicRecord:
 				return 0
 			case StatusRevoked:
 				rank = 1
@@ -1016,6 +1034,9 @@ type resolveFunc func(name string) (Answer, error)
 type confirmFunc func(domain, selector string) ([]byte, error)
 
 type verifier struct {
+	primary  string
+	pool     ProviderLookup
+	witness  WitnessOptions
 	resolve  resolveFunc
 	confirm  confirmFunc
 	validate timestampValidator
@@ -1024,11 +1045,12 @@ type verifier struct {
 
 // lookup caches the DNS answer and the publisher HTTPS body of one owner name.
 type lookup struct {
-	answer   Answer
-	err      error
-	fetched  bool
-	body     []byte
-	fetchErr error
+	providers []string
+	answer    Answer
+	err       error
+	fetched   bool
+	body      []byte
+	fetchErr  error
 }
 
 // verifyCore verifies a framed payload over content with the given SHA-512 digest. payload == nil
@@ -1092,9 +1114,24 @@ func (v *verifier) record(line string, digest []byte, binding string, lookups ma
 		lk = &lookup{}
 		lookups[name] = lk
 		report.KeyLookups++
-		lk.answer, lk.err = v.resolve(name)
+		if v.pool != nil {
+			lk.answer, lk.providers, lk.err = agreement(name, v.primary, v.pool)
+		} else {
+			lk.answer, lk.err = v.resolve(name)
+		}
 	}
-	status, reason, notAfter := v.authorize(record, lk, report)
+	res.Resolvers = lk.providers
+	status, reason, notAfter := v.authorize(record, lk, report, &res)
+	switch status {
+	case StatusVerifiedDNSSEC:
+		res.Path = "dnssec"
+	case StatusVerifiedDNS:
+		res.Path = "dns"
+	case StatusVerifiedPublicRecord:
+		res.Path = "dns+public-record"
+	case StatusVerifiedDNSHTTPS:
+		res.Path = "dns+https"
+	}
 	res.KeyNotAfter = notAfter
 	return done(status, reason, evidence)
 }
@@ -1119,7 +1156,7 @@ func (v *verifier) retired(record *Record, notAfter *int64, binding string) stri
 // authorize applies the key-record outcomes of draft section "Discovery failures and fallback" and
 // the key record's na= retirement cutoff. It also returns that cutoff once the key record is known
 // to name the record's key.
-func (v *verifier) authorize(record *Record, lk *lookup, report *Report) (string, string, *int64) {
+func (v *verifier) authorize(record *Record, lk *lookup, report *Report, result *Result) (string, string, *int64) {
 	if lk.err != nil {
 		return StatusUnableToVerify, "DNS lookup failed: " + lk.err.Error(), nil
 	}
@@ -1143,13 +1180,7 @@ func (v *verifier) authorize(record *Record, lk *lookup, report *Report) (string
 		if secure {
 			return StatusRevoked, "DNSSEC-authenticated key record revokes this selector (empty ph=)", nil
 		}
-		if v.confirm == nil {
-			return StatusUnableToVerify, "Revocation not confirmed. Publisher HTTPS is off.", nil
-		}
-		if body, err := fetch(); err == nil && httpsLineMatches(body, key.line) {
-			return StatusRevoked, "DNS key record and publisher HTTPS revoke this selector (empty ph=)", nil
-		}
-		return StatusUnableToVerify, "DNS key record revokes this selector, but publisher HTTPS does not confirm it (revocation not confirmed)", nil
+		return StatusRevoked, "A resolver reports a revoked selector (empty ph=)", nil
 	}
 	if key.algorithm != record.Algorithm {
 		return StatusUnableToVerify, "DNS key record algorithm " + key.algorithm + " differs from the record's " + record.Algorithm, nil
@@ -1158,14 +1189,36 @@ func (v *verifier) authorize(record *Record, lk *lookup, report *Report) (string
 		return StatusUnableToVerify, "DNS key fingerprint does not match the enclosed key", nil
 	}
 	notAfter := key.notAfter
+	if !secure && len(lk.providers) < 3 {
+		return StatusUnableToVerify, "Fewer than three independent DNS answers; no publisher lookup", notAfter
+	}
+	if problem := v.retired(record, notAfter, report.Binding); problem != "" {
+		return StatusUnableToVerify, problem, notAfter
+	}
 	if secure {
-		if problem := v.retired(record, notAfter, report.Binding); problem != "" {
-			return StatusUnableToVerify, problem, notAfter
-		}
 		return StatusVerifiedDNSSEC, "Enclosed key matches the DNSSEC-authenticated key record", notAfter
 	}
+	if len(v.witness.IDs) > 0 {
+		var pointers []string
+		for _, f := range record.Evidence {
+			if f.Name == "wit" {
+				pointers = append(pointers, f.Value)
+			}
+		}
+		public, err := CheckWitnesses(context.Background(), record.Domain, record.Selector, key.line, pointers, v.witness)
+		if err != nil {
+			return StatusUnableToVerify, err.Error(), notAfter
+		}
+		result.WitnessReport = public
+		if public.Conflict != nil {
+			return StatusUnableToVerify, "Newest public key record differs from DNS at " + time.Unix(*public.Conflict, 0).UTC().Format(time.RFC3339), notAfter
+		}
+		if public.OnRecordSince != nil {
+			return StatusVerifiedPublicRecord, "Three resolvers agree and dated captures corroborate the key", notAfter
+		}
+	}
 	if v.confirm == nil {
-		return StatusUnableToVerify, "Signature valid; domain not confirmed. Publisher HTTPS is off.", notAfter
+		return StatusVerifiedDNS, "Three independent resolvers agree on the key record", notAfter
 	}
 	body, err := fetch()
 	if err != nil {
@@ -1173,9 +1226,6 @@ func (v *verifier) authorize(record *Record, lk *lookup, report *Report) (string
 	}
 	if !httpsLineMatches(body, key.line) {
 		return StatusUnableToVerify, "Publisher HTTPS line differs from the DNS key record", notAfter
-	}
-	if problem := v.retired(record, notAfter, report.Binding); problem != "" {
-		return StatusUnableToVerify, problem, notAfter
 	}
 	return StatusVerifiedDNSHTTPS, "Enclosed key matches the DNS key record and the identical publisher HTTPS line", notAfter
 }

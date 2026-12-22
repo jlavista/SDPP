@@ -68,6 +68,7 @@ final class Doh {
         r.put("cloudflare", "https://cloudflare-dns.com/dns-query");
         r.put("google", "https://dns.google/dns-query");
         r.put("quad9", "https://dns.quad9.net/dns-query");
+        r.put("dnssb", "https://doh.dns.sb/dns-query");
         RESOLVERS = java.util.Collections.unmodifiableMap(r);
     }
 
@@ -138,7 +139,7 @@ final class Doh {
         Message query(Name qname, int qtype) throws IOException {
             long remaining = deadline - System.nanoTime();
             if (remaining <= 0) {
-                throw new SdppDiscoveryException("DNS lookup deadline exceeded");
+                throw new Unavailable("DNS lookup deadline exceeded");
             }
             Message q = buildQuery(qname, qtype);
             String encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(q.toWire());
@@ -149,6 +150,8 @@ final class Doh {
             HttpResponse<InputStream> res;
             try {
                 res = http.send(req, HttpResponse.BodyHandlers.ofInputStream());
+            } catch (IOException e) {
+                throw new Unavailable("DoH transport unavailable: " + e.getMessage());
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new IOException("interrupted", e);
@@ -157,6 +160,7 @@ final class Doh {
             String encoding = res.headers().firstValue("content-encoding").orElse("identity");
             byte[] body;
             try (InputStream in = res.body()) {
+                if (res.statusCode() != 200) throw new Unavailable("DoH HTTP " + res.statusCode());
                 checkResponse(res.statusCode(), type, encoding, "application/dns-message");
                 body = readLimited(in, 65535, deadline);
             }
@@ -426,6 +430,52 @@ final class Doh {
             zone = parent;
         }
         return false;
+    }
+
+    private static final class Unavailable extends SdppDiscoveryException {
+        private static final long serialVersionUID = 1L;
+        Unavailable(String message) { super(message); }
+    }
+
+    record Agreement(Answer answer, java.util.List<String> resolvers) {}
+
+    static Agreement agreement(String name, String primary, VerifyOptions options) {
+        if (options.lookupTxt() != null) return new Agreement(options.lookupTxt().apply(name), java.util.List.of());
+        var pool = java.util.stream.Stream.of(primary, "google", "cloudflare", "quad9", "dnssb").distinct().toList();
+        Answer[] answers = new Answer[pool.size()];
+        java.util.function.IntConsumer ask = i -> {
+            try {
+                answers[i] = options.lookupProvider() == null ? lookup(name, pool.get(i))
+                        : options.lookupProvider().apply(name, pool.get(i));
+            } catch (Unavailable e) {
+                answers[i] = null;
+            } catch (SdppDiscoveryException e) {
+                answers[i] = new Answer(java.util.List.of(), "indeterminate");
+            }
+        };
+        ask.accept(0);
+        if (answers[0] != null && !answers[0].state().equals("insecure")) {
+            return new Agreement(answers[0], java.util.List.of(primary));
+        }
+        java.util.stream.IntStream.range(1, 3).parallel().forEach(ask);
+        if (java.util.stream.IntStream.range(0, 3).filter(i -> answers[i] == null).count() == 1) ask.accept(3);
+        var ids = java.util.stream.IntStream.range(0, pool.size()).filter(i -> answers[i] != null).mapToObj(pool::get).toList();
+        String line = null;
+        boolean conflict = false;
+        for (var answer : answers) {
+            if (answer == null) continue;
+            if (answer.state().equals("indeterminate")) { conflict = true; continue; }
+            try {
+                var key = Core.keyRecord(answer.txt());
+                if (key.ph() == null) return new Agreement(answer, ids);
+                if (!answer.state().equals("insecure") || (line != null && !line.equals(key.line()))) conflict = true;
+                line = key.line();
+            } catch (SdppDiscoveryException e) {
+                conflict = true;
+            }
+        }
+        if (conflict || ids.size() < 3) return new Agreement(null, ids);
+        return new Agreement(new Answer(java.util.List.of(line), "insecure"), ids);
     }
 
     static Answer lookup(String name, String resolver) {

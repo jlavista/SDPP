@@ -1,12 +1,14 @@
 # sdpp (Rust)
 
+**Source preview:** Build from this checkout for key record witnesses and three-resolver agreement. The published 0.3.0 package predates both changes.
+
 This is the Rust implementation of the **Simple Domain Provenance Protocol** (SDPP) library API, version 0.3.0
-(`libraries/API.md`). It implements the protocol defined in `draft-lavista-sdpp-00` (`public/drafts/`).
+(`libraries/API.md`). It implements the protocol defined in `draft-lavista-sdpp-01` (`public/drafts/`).
 
 You sign files offline with a post-quantum **ML-DSA** key (FIPS 204). The default algorithm is `mldsa87`; `mldsa65`
 is also supported. Every hash is SHA-512. Verifiers check each signature against the key record published at
-`<selector>._sdpp.<domain>`. With DNSSEC, DNS alone is enough. Without it, the verifier needs permission to
-fetch the byte-identical line from the publisher's HTTPS site. Otherwise it reports `Unable to verify`.
+`<selector>._sdpp.<domain>`. DNSSEC authenticates a key directly. For a proven unsigned delegation
+three independent DNS operators must agree; the default verifier then checks key record witnesses.
 
 Signatures can be embedded in 16 formats: png, jpeg, webp, gif, pdf, mov, mp4, webm, mp3, docx, xlsx, pptx,
 html, js, css and json. Any other file gets a detached `.sdpp` sidecar.
@@ -55,7 +57,7 @@ fn main() -> sdpp::Result<()> {
     std::fs::write("sdpp-key.pem", sdpp::export_private_key(&key, Some("passphrase"))?)?;
     let public = sdpp::public_key(&key);
     println!("{} TXT \"{}\"", sdpp::dns_name("example.com", "s1")?, sdpp::dns_txt_record(&public, None)?);
-    // For a zone without DNSSEC, also serve this body (the same line plus LF) as text/plain at this URL.
+    // For optional key record witnesses, serve this body (the same line plus LF) as text/plain at this URL.
     print!("{}\n{}", sdpp::https_key_url("example.com", "s1")?, sdpp::https_key_file(&public, None)?);
 
     // Load the key and sign a file. The signature is embedded when the format supports it.
@@ -82,8 +84,7 @@ The DNS key record looks like `v=SDPP1; a=mldsa87; ph=<Base64 SHA-512 of the pub
 so it fits in one TXT string. The full public key is carried in every signature record (`p=`).
 
 To revoke a selector, publish `sdpp::revocation_txt_record(Some("mldsa87"))?`, which gives `v=SDPP1; a=mldsa87; ph=`.
-For an unsigned zone, also serve that line at the HTTPS URL: verifiers report `Revoked` only when both channels
-agree.
+DNS revokes immediately on a classified answer. Refresh any website copy and request new captures.
 
 To retire a key without revoking it, republish its record with a cutoff:
 `sdpp::dns_txt_record(&public, Some(not_after))?` appends `; na=<not_after>` (Unix seconds). After that, a signature
@@ -105,15 +106,15 @@ Every fallible function returns `sdpp::Result<T>` (`Result<T, sdpp::Error>`). Na
 | `ALGORITHMS: [&str; 2]` | `["mldsa87", "mldsa65"]`, default first. |
 | `DEFAULT_ALGORITHM: &str` | `"mldsa87"`. |
 | `SUPPORTED_FORMATS: [&str; 16]` | Embedded binding identifiers, in routing order. |
-| `RESOLVERS: [(&str, &str); 3]` | Built-in DoH resolvers as (name, URL): `cloudflare`, `google`, `quad9`. |
+| `RESOLVERS: [(&str, &str); 4]` | Built-in DoH resolvers as (name, URL): `cloudflare`, `google`, `quad9`, `dnssb`. |
 | `DEFAULT_TSA_URLS: [&str; 2]` | `http://timestamp.digicert.com`, then `https://timestamp.sectigo.com`. This is a tool default; the protocol names no TSA. |
 | `PUBLIC_TSA_ROOTS_PEM: &str` | Built-in public RFC 3161 TSA roots: 16 certificates, including DigiCert Trusted Root G4 and USERTrust RSA. |
 | `MAX_SIGNED_PART`, `MAX_RECORD_LINE`, `MAX_TIMESTAMPS`, `MAX_RECORDS`, `MAX_SDPP_DATA`, `MAX_SOURCE_URI`, `MAX_LOOKUPS`, `MAX_HTTPS_KEY_FILE` | The draft's limits, as `usize`: 65,536, 131,072, 4, 16, 1,048,576, 2,048, 16 and 256. |
-| `MAX_EVIDENCE_FIELDS: usize` | 8: the most unsigned evidence fields after `b` in one record (`tst`, `dns`, `kh` and unknown names together). |
+| `MAX_EVIDENCE_FIELDS: usize` | 8: the most unsigned evidence fields after `b` in one record (`tst`, `dns`, `kh`, `wit` and unknown names together). |
 | `HISTORY_ENTRY_VERSION`, `HISTORY_DIRECTORY`, `MAX_HISTORY_ENTRIES`, `MAX_HISTORY_OCTETS` | Key history: `"SDPPKH1"`, `"/.well-known/sdpp/history/"`, 2,048 entries and 16,777,216 octets. |
 | `PBKDF2_ITERATIONS: u32` | 600,000. These are the PBKDF2-HMAC-SHA256 iterations used by `export_private_key`. |
-| `VERIFIED_DNSSEC`, `VERIFIED_DNS_HTTPS`, `INVALID`, `REVOKED`, `UNABLE_TO_VERIFY`, `UNSIGNED` | The exact status strings. |
-| `STATUSES: [&str; 6]` | All six status strings, in the order listed above. |
+| `VERIFIED_DNSSEC`, `VERIFIED_DNS`, `VERIFIED_PUBLIC_RECORD`, `VERIFIED_DNS_HTTPS`, `INVALID`, `REVOKED`, `UNABLE_TO_VERIFY`, `UNSIGNED` | The exact status strings. |
+| `STATUSES: [&str; 8]` | All eight status strings. |
 
 ### Keys and publication
 
@@ -225,7 +226,7 @@ Signing never uses the network.
 - `timestamp_tokens`: Base64 `tst` values.
 - `unsigned`: the record through `; b=`.
 - `evidence: Vec<(String, String)>`: every unsigned evidence field after `b`, as `(name, value)` in wire order. This
-  includes `tst`, `dns`, `kh` and unknown names. The tail holds at most 8 fields, with at most 4 `tst` and one `dns`,
+  includes `tst`, `dns`, `kh`, `wit` and unknown names. The tail holds at most 8 fields, with at most 4 `tst` and one `dns`,
   and no field may use the name of a signed field.
 
 ### Verifying
@@ -243,7 +244,7 @@ Signing never uses the network.
 follows at most one redirect, and only one that `redirect_allowed` permits. `verify` then requires the body to equal
 the DNS line byte for byte, plus at most one LF or CRLF.
 
-A key record with a retirement cutoff (`na`) is checked on both paths, DNSSEC and DNS plus HTTPS. The record verifies
+A key record with a retirement cutoff (`na`) is checked on every path. The record verifies
 only if a direct timestamp token passes and its time plus accuracy is at or before `na`. This needs `tsa_roots`.
 Otherwise the record is `Unable to verify`, with a reason like
 `Key record retired at 2026-01-01T00:00:00Z (na=1767225600); trusted timestamp exceeds retirement cutoff`.
@@ -260,6 +261,18 @@ Otherwise the record is `Unable to verify`, with a reason like
   owner name without a trailing dot. If it returns `Err`, discovery fails.
 - `fetch_https_key`: off by default. Set `Some(Box::new(sdpp::fetch_https_key))` only with permission to share
   the reader's IP address, selector and time with the publisher, or supply a custom callback. An error fails discovery.
+
+For unsigned DNS, three independent operators must return the same key record. Key record witnesses
+are then checked by default; they see the key URL, address and time, not the file or signature.
+A matching capture at least 30 days old in the latest matching run earns `Verified (DNS + public record)`.
+Otherwise the result remains `Verified (DNS, 3 resolvers)` unless a requested HTTPS check is made.
+The newest conflicting capture gives `Unable to verify`; live DNS revocation always wins. DNSSEC
+skips witnesses. Internet Archive and Arquivo.pt supply raw copies; Perma.cc is link-only.
+
+Use `VerifyOptions.witness` (`WitnessPolicy`) to choose `ids`, `threshold` and `min_witnesses` (1 or 2). Clear `ids` to disable all services. Use `lookup_provider` for independent test answers and `get` for recorded replies. Read `RecordResult.public_record`; use `witness_pointers` when signing.
+Up to four unsigned `wit=id:locator` fields fit within the eight-field evidence limit.
+Unknown IDs are preserved but not contacted. The observation dates are not proof of signing time.
+The synthetic `sdpp-witness-cases-00.json` fixture exercises this policy offline.
 
 A file looks up at most 16 distinct owner names. Duplicate names are looked up once.
 

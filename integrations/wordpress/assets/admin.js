@@ -249,7 +249,7 @@
   $('sdpp-goto-3')?.addEventListener('click', () => showStep(3));
   $('sdpp-goto-4')?.addEventListener('click', () => showStep(4));
 
-  // Step 3: Live DNS + HTTPS check
+  // Step 3: Live domain check
   $('sdpp-btn-check')?.addEventListener('click', async () => {
     const status = $('sdpp-check-status');
     if (!state.domain || !state.selector) {
@@ -257,11 +257,14 @@
       return;
     }
     try {
-      setStatus(status, 'info', `Checking DNS and HTTPS for ${state.domain} (${state.selector})...`);
+      setStatus(status, 'info', `Checking ${state.domain} (${state.selector})...`);
       const sdpp = await loadSdpp();
-      const result = await sdpp.checkDomainLive(state.domain, state.selector, state.txt || undefined);
+      const result = await sdpp.checkDomainLive(state.domain, state.selector, state.txt || undefined, undefined, {
+        witnesses: $('sdpp-check-witnesses').checked,
+        website: $('sdpp-check-site').checked,
+      });
       const extra = result.warnings.length ? ` Note: ${result.warnings.join(' ')}` : '';
-      setStatus(status, result.ok ? 'ok' : 'error', result.summary + extra);
+      setStatus(status, result.ok ? 'ok' : 'error', `${result.badge}: ${result.summary}${extra}`);
     } catch (err) {
       setStatus(status, 'error', err?.message || String(err));
     }

@@ -5,6 +5,7 @@ import { suffixList } from './domain-age';
 import { registrableDomain } from './rdap';
 import type { ClassifiedDns } from './doh';
 import type { HttpsCheck } from './network';
+import { checkWitnesses, type Assessment } from './witness';
 
 export type Kind = 'verified' | 'invalid' | 'other' | 'warn';
 export interface Finding { kind: Kind; summary: string; extras?: HTMLElement[] }
@@ -95,6 +96,11 @@ export function pubFinding(dns: ClassifiedDns, pub: HttpsCheck | undefined): Fin
   return checkPublicKeyFile(pub.body, dns.key);
 }
 
+export function witnessFileWarning(file: HttpsCheck) {
+  return file.redirectedTo || file.body?.at(-2) === 13
+    ? 'For witnesses, avoid redirects and use only an optional final LF.' : '';
+}
+
 export function verdict(
   dns: ClassifiedDns,
   https: HttpsCheck | undefined,
@@ -106,6 +112,7 @@ export function verdict(
   const { diag, key, dnsError } = dns;
   const httpsUrl = httpsKeyUrl(domain, selector);
   const notReady = (summary: string): Verdict => ({ badge: 'Not ready', kind: 'invalid', summary });
+  if (diag.problem) return notReady(`${diag.problem}. Three independent operators must agree before checking witnesses.`);
   if (diag.state === 'indeterminate') {
     return notReady(`The DNSSEC state of ${ownerName} could not be established. Verifiers stop here and report Unable to verify, without contacting your server (not even for a revocation). Fix DNSSEC validation first.`);
   }
@@ -115,12 +122,9 @@ export function verdict(
     if (diag.state === 'secure') {
       return { badge: 'Revoked (DNSSEC)', kind: 'invalid', summary: `Selector "${selector}" is revoked, authenticated by DNSSEC. Every signature under it is reported as Revoked.` };
     }
-    if (httpsMatches) {
-      return { badge: 'Revoked (DNS + HTTPS)', kind: 'invalid', summary: `Selector "${selector}" is revoked and the revocation is confirmed on both channels. Every signature under it is reported as Revoked.` };
-    }
     return {
-      badge: 'Revocation not confirmed', kind: 'warn',
-      summary: `DNS revokes selector "${selector}", but ${domain} has no DNSSEC and ${httpsUrl} does not serve the same revocation line. Verifiers report Unable to verify (revocation not confirmed) until both channels agree.`,
+      badge: 'Revoked (DNS)', kind: 'invalid',
+      summary: `DNS revokes selector "${selector}". ${httpsMatches ? 'The website copy agrees.' : `Update any copy at ${httpsUrl}.`} Captures cannot undo revocation.`,
     };
   }
   if (!algorithmSpec(key.algorithm)) return notReady(`The key record names an unregistered algorithm (a=${key.algorithm}).`);
@@ -133,8 +137,32 @@ export function verdict(
   if (diag.state === 'secure') {
     return { badge: 'Ready (DNSSEC)', kind: 'verified', summary: `${domain} (selector "${selector}") is ready: files signed with this ${algorithmLabel(key.algorithm)} key verify as Verified (DNSSEC). No HTTPS file is required.${retiredNote}${pubWarning}` };
   }
-  if (httpsMatches) {
-    return { badge: 'Ready (DNS + HTTPS)', kind: 'verified', summary: `${domain} (selector "${selector}") is ready: files signed with this ${algorithmLabel(key.algorithm)} key verify as Verified (DNS + HTTPS). The HTTPS line matches the DNS record byte for byte.${retiredNote}${pubWarning}` };
+  if (new Set(diag.resolvers).size < 3) return notReady('Fewer than three independent DNS answers.');
+  const copy = !https ? '' : httpsMatches ? ` ${witnessFileWarning(https) || 'The optional HTTPS copy matches DNS.'}` :
+    ` For witnesses, serve the same line at ${httpsUrl} without redirects.`;
+  return { badge: 'Ready (DNS, 3 resolvers)', kind: 'verified',
+    summary: `${diag.resolvers!.join(', ')} agree on the key record for ${domain}.${copy}${retiredNote}${pubWarning}` };
+}
+
+export function checkPublicRecord(domain: string, selector: string, line: string) {
+  return checkWitnesses(domain, selector, line, [], { browser: true, witnesses: ['ia', 'arquivo'] });
+}
+
+/** Apply only to a ready, unsigned domain. For DNSSEC these details are informational. */
+export function publicRecordFinding(result: Assessment) {
+  const date = (at: number) => new Date(at * 1000).toISOString();
+  const details = result.witnesses.map(w => {
+    const dates = w.observations.map(o => `${date(o.at)} ${o.match ? 'matches' : 'differs'}`);
+    return `${w.id}: ${[...dates, w.note].filter(Boolean).join('; ')}`;
+  });
+  if (result.conflict != null) {
+    return { details, badge: 'Not ready', summary: `Newest capture differs at ${date(result.conflict)}. Check publication and save again.` };
   }
-  return notReady(`${domain} has no DNSSEC, so the same line must also be served at ${httpsUrl}. ${https?.ok ? 'The served line differs from the DNS record.' : https?.reason ?? ''}`.trim());
+  if (result.onRecordSince != null) {
+    return { details, badge: 'Ready (DNS + public record)', summary: `On record since ${date(result.onRecordSince)}.` };
+  }
+  const summary = result.firstSeen != null
+    ? `Key first seen ${date(result.firstSeen)}. The default threshold is 30 days.`
+    : 'No usable capture. Archive availability does not affect DNS agreement.';
+  return { details, badge: 'Ready (DNS, 3 resolvers)', summary };
 }

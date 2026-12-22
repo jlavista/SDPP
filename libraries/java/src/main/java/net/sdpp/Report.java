@@ -29,7 +29,7 @@ public record Report(String binding, List<Result> records, int keyLookups, int h
 
     private int priority(List<Integer> indices) {
         return indices.stream().mapToInt(i -> switch (records.get(i).status()) {
-            case Sdpp.VERIFIED_DNSSEC, Sdpp.VERIFIED_DNS_HTTPS -> 0;
+            case Sdpp.VERIFIED_DNSSEC, Sdpp.VERIFIED_DNS_HTTPS, Sdpp.VERIFIED_DNS, Sdpp.VERIFIED_PUBLIC_RECORD -> 0;
             case Sdpp.REVOKED -> 1;
             case Sdpp.INVALID -> 2;
             default -> 3;
@@ -45,7 +45,7 @@ public record Report(String binding, List<Result> records, int keyLookups, int h
         for (Result r : records) {
             groups.computeIfAbsent(r.domain(), ignored -> new ArrayList<>()).add(states.size());
             String state = switch (r.status()) {
-                case Sdpp.VERIFIED_DNSSEC, Sdpp.VERIFIED_DNS_HTTPS -> "Verified";
+                case Sdpp.VERIFIED_DNSSEC, Sdpp.VERIFIED_DNS_HTTPS, Sdpp.VERIFIED_DNS, Sdpp.VERIFIED_PUBLIC_RECORD -> "Verified";
                 case Sdpp.REVOKED, Sdpp.INVALID -> "Not verified";
                 case Sdpp.UNSIGNED -> "No signature";
                 default -> "Could not check";

@@ -9,10 +9,11 @@ use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
 /// Built-in DoH resolvers (name, URL).
-pub const RESOLVERS: [(&str, &str); 3] = [
+pub const RESOLVERS: [(&str, &str); 4] = [
     ("cloudflare", "https://cloudflare-dns.com/dns-query"),
     ("google", "https://dns.google/dns-query"),
     ("quad9", "https://dns.quad9.net/dns-query"),
+    ("dnssb", "https://doh.dns.sb/dns-query"),
 ];
 
 const TXT: u16 = 16;
@@ -580,21 +581,6 @@ fn agent(timeout: Duration) -> ureq::AgentBuilder {
     ureq::AgentBuilder::new().redirects(0).timeout(timeout).try_proxy_from_env(false)
 }
 
-/// Reads a 200 response of the expected media type within the size and time limits.
-fn response_bytes(
-    result: std::result::Result<ureq::Response, ureq::Error>,
-    media_type: &str,
-    limit: usize,
-    deadline: Instant,
-) -> Result<std::result::Result<Vec<u8>, ureq::Transport>> {
-    let response = match result {
-        Ok(r) => r,
-        Err(ureq::Error::Status(_, r)) => r,
-        Err(ureq::Error::Transport(t)) => return Ok(Err(t)),
-    };
-    read_body(response, media_type, limit, deadline).map(Ok)
-}
-
 /// Reads a 200 response body of the expected media type within the size and time limits.
 fn read_body(response: ureq::Response, media_type: &str, limit: usize, deadline: Instant) -> Result<Vec<u8>> {
     let status = response.status();
@@ -626,13 +612,20 @@ pub fn resolver_url(resolver: &str) -> Option<&'static str> {
 
 /// DoH TXT lookup of `name` returning the TXT strings and DNSSEC state.
 pub fn lookup(name: &str, resolver: &str) -> Result<Answer> {
+    lookup_provider(name, resolver).map_err(|err| match err {
+        Error::Network(e) => Error::Discovery(e),
+        e => e,
+    })
+}
+
+fn lookup_provider(name: &str, resolver: &str) -> Result<Answer> {
     let url = resolver_url(resolver).ok_or_else(|| Error::InvalidArgument(format!("Unknown resolver {resolver}")))?;
     let deadline = Instant::now() + Duration::from_secs(10);
     let client = agent(Duration::from_secs(5)).build();
     let mut query = |qname: &Name, qtype: u16| -> Result<Message> {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
-            return disc("DNS lookup deadline exceeded");
+            return Err(Error::Network("DNS lookup deadline exceeded".into()));
         }
         use base64::Engine;
         let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(build_query(qname, qtype));
@@ -643,8 +636,11 @@ pub fn lookup(name: &str, resolver: &str) -> Result<Answer> {
             .set("Accept", "application/dns-message")
             .set("Accept-Encoding", "identity")
             .call();
-        let wire = response_bytes(result, "application/dns-message", 65535, deadline)?
-            .map_err(|t| Error::Discovery(format!("DoH lookup failed: {t}")))?;
+        let response = result.map_err(|e| Error::Network(format!("DoH lookup failed: {e}")))?;
+        if response.status() != 200 {
+            return Err(Error::Network(format!("DoH HTTP {}", response.status())));
+        }
+        let wire = read_body(response, "application/dns-message", 65535, deadline)?;
         read_response(qname, qtype, &wire)
     };
     let qname = Name::from_text(name);
@@ -656,6 +652,64 @@ pub fn lookup(name: &str, resolver: &str) -> Result<Answer> {
         return Ok(Answer { txt: answer.txt, state: DnsState::Insecure });
     }
     Ok(answer)
+}
+
+#[derive(Clone)]
+pub(crate) struct Agreement {
+    pub answer: Result<Answer>,
+    pub resolvers: Vec<String>,
+}
+
+pub(crate) fn agreement(name: &str, options: &crate::VerifyOptions) -> Agreement {
+    if let Some(single) = &options.lookup_txt {
+        return Agreement { answer: single(name), resolvers: Vec::new() };
+    }
+    let mut pool = vec![options.resolver.as_str()];
+    for (id, _) in RESOLVERS {
+        if id != options.resolver {
+            pool.push(id);
+        }
+    }
+    let hook = options.lookup_provider.as_ref();
+    let ask = |id: &str| match hook {
+        Some(f) => f(name, id),
+        None => lookup_provider(name, id),
+    };
+    let first = ask(pool[0]);
+    if !matches!(first, Err(Error::Network(_)) | Ok(Answer { state: DnsState::Insecure, .. })) {
+        return Agreement { answer: first, resolvers: vec![pool[0].into()] };
+    }
+    let mut answers = std::thread::scope(|scope| {
+        let second = scope.spawn(|| ask(pool[1]));
+        let third = ask(pool[2]);
+        vec![first, second.join().expect("resolver thread panicked"), third]
+    });
+    if answers.iter().filter(|a| matches!(a, Err(Error::Network(_)))).count() == 1 {
+        answers.push(ask(pool[3]));
+    }
+    let resolvers = pool.into_iter().zip(&answers).filter(|(_, a)| !matches!(a, Err(Error::Network(_))))
+        .map(|(id, _)| id.to_string()).collect();
+    let mut lines = Vec::new();
+    let mut conflict = false;
+    for answer in answers {
+        let answer = match answer {
+            Err(Error::Network(_)) => continue,
+            Ok(a) if a.state != DnsState::Indeterminate => a,
+            _ => { conflict = true; continue; }
+        };
+        match crate::core::key_record(&answer.txt) {
+            Ok(key) if key.fingerprint.is_none() => return Agreement { answer: Ok(answer), resolvers },
+            Ok(key) if answer.state == DnsState::Insecure => lines.push(key.line),
+            _ => conflict = true,
+        }
+    }
+    let answer = if conflict || lines.len() != 3 || lines.windows(2).any(|p| p[0] != p[1]) {
+        Err(Error::Discovery("Fewer than three agreeing unsigned DNS answers".into()))
+    } else {
+        lines.truncate(1);
+        Ok(Answer { txt: lines, state: DnsState::Insecure })
+    };
+    Agreement { answer, resolvers }
 }
 
 /// Python `ipaddress` `is_global and not is_multicast and not is_reserved`.

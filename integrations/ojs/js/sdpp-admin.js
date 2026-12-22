@@ -92,15 +92,18 @@
   if (checkBtn) {
     checkBtn.addEventListener('click', async () => {
       checkBtn.disabled = true;
-      setMsg('Checking DNS and HTTPS...', true);
+      setMsg('Checking domain setup...', true);
       try {
         const mod = await loadMod();
         const domain = ((domainEl && domainEl.value) || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/\.$/, '');
         const selector = ((selectorEl && selectorEl.value) || '').trim().toLowerCase();
         const expectedTxt = (txtEl && txtEl.value ? txtEl.value.trim() : '') || undefined;
-        const res = await mod.checkDomainLive(domain, selector, expectedTxt);
+        const res = await mod.checkDomainLive(domain, selector, expectedTxt, undefined, {
+          witnesses: document.getElementById('sdpp-check-witnesses').checked,
+          website: document.getElementById('sdpp-check-site').checked,
+        });
         const extra = res.warnings && res.warnings.length ? ' Note: ' + res.warnings.join(' ') : '';
-        setMsg(res.summary + extra, res.ok);
+        setMsg(res.badge + ': ' + res.summary + extra, res.ok);
       } catch (err) {
         setMsg(err && err.message ? err.message : String(err), false);
       } finally {

@@ -22,6 +22,7 @@ use std::rc::Rc;
 const TEST_VECTORS: &str = "sdpp-test-vectors-00.json";
 const NEGATIVE: &str = "sdpp-negative-vectors-00.json";
 const DNS_CASES: &str = "sdpp-dns-assurance-cases-00.json";
+const WITNESSES: &str = "sdpp-witness-cases-00.json";
 const TIMESTAMP: &str = "sdpp-timestamp-example-00.json";
 const EMBEDDED: &str = "sdpp-embedded-vectors-00.json";
 /// The reference vector the other fixtures build on.
@@ -96,6 +97,117 @@ fn vector<'a>(tv: &'a Value, id: &str) -> &'a Value {
 fn vector_key(v: &Value) -> PrivateKey {
     let seed: [u8; 32] = hex(s(v, "seed_hex")).try_into().expect("32-octet seed");
     PrivateKey::from_seed(s(v, "algorithm"), &seed).unwrap()
+}
+
+#[test]
+fn witness_timelines_and_pointers() {
+    let f = fixture(WITNESSES).unwrap();
+    let vectors = fixture(TEST_VECTORS).unwrap();
+    let record = s(vector(&vectors, REFERENCE), "record");
+    for test in f["pointers"].as_array().unwrap() {
+        let mut line = record.to_owned();
+        for value in test["values"].as_array().unwrap() {
+            line.push_str("; wit=");
+            line.push_str(value.as_str().unwrap());
+        }
+        assert_eq!(parse_record(&line).is_ok(), test["valid"], "{test}");
+    }
+    for test in f["cases"].as_array().unwrap() {
+        let mut rows = vec![];
+        for name in test["captures"].as_array().unwrap() {
+            let c = &f["captures"][name.as_str().unwrap()];
+            if c["url"] != f["url"] || c["status"] != 200 || !s(c, "body").starts_with("v=SDPP1;") {
+                continue;
+            }
+            let body = s(c, "body");
+            rows.push(Witness {
+                id: s(c, "id").into(), links: vec![], note: String::new(),
+                observations: vec![Observation {
+                    at: c["at"].as_u64().unwrap(), url: s(c, "url").into(),
+                    matches: body.strip_suffix('\n').unwrap_or(body) == s(&f, "record"),
+                }],
+            });
+        }
+        let policy = WitnessPolicy { min_witnesses: test["minWitnesses"].as_u64().unwrap() as usize, ..Default::default() };
+        let report = WitnessReport::assess(rows, f["now"].as_u64().unwrap(), &policy).unwrap();
+        assert_eq!(report.on_record_since, test["onRecordSince"].as_u64(), "{test}");
+        assert_eq!(report.conflict.is_some(), test["expected"] == UNABLE_TO_VERIFY, "{test}");
+        if test.get("firstSeen").is_some() {
+            assert_eq!(report.first_seen, test["firstSeen"].as_u64());
+        }
+    }
+}
+
+#[test]
+fn witness_discovery_and_replay() {
+    use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+    let f = fixture(WITNESSES).unwrap();
+    let vectors = fixture(TEST_VECTORS).unwrap();
+    let v = vector(&vectors, REFERENCE);
+    let content = hex(s(v, "content_hex"));
+    let sidecar = sign_detached(&content, s(v, "domain"), s(v, "selector"), &vector_key(v),
+        &SignOptions { witness_pointers: vec!["perma:AB12-CD34".into()], ..Default::default() }).unwrap();
+    for test in f["dns"].as_array().unwrap() {
+        let states = test["answers"].clone();
+        let txt = s(v, "dns_txt").to_string();
+        let changed = s(&f, "record").to_string();
+        let called = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&called);
+        let options = VerifyOptions {
+            sidecar: Some(sidecar.clone()),
+            lookup_provider: Some(Box::new(move |_, id| {
+                let state = states[RESOLVERS.iter().position(|r| r.0 == id).unwrap()].as_str().unwrap();
+                let line = match state {
+                    "timeout" => return Err(Error::Network("timeout".into())),
+                    "revoked" => "v=SDPP1; a=mldsa87; ph=",
+                    "changed" => &changed,
+                    _ => &txt,
+                };
+                let state = match state {
+                    "secure" => DnsState::Secure, "indeterminate" => DnsState::Indeterminate, _ => DnsState::Insecure,
+                };
+                Ok(Answer { txt: vec![line.to_string()], state })
+            })),
+            witness: WitnessPolicy { get: Some(Box::new(move |_, _, _| {
+                flag.store(true, Ordering::SeqCst);
+                Err(Error::Network("offline".into()))
+            })), ..Default::default() },
+            ..Default::default()
+        };
+        let report = verify(&content, &options).unwrap();
+        assert_eq!(statuses(&report), [s(test, "expected")], "{}", describe(&report));
+        assert_eq!(called.load(Ordering::SeqCst), test["witness"]);
+        assert_eq!(report.https_lookups, 0);
+    }
+    let txt = s(v, "dns_txt").to_string();
+    let body = format!("{txt}\n").into_bytes();
+    let options = VerifyOptions {
+        sidecar: Some(sidecar),
+        lookup_provider: Some(Box::new(move |_, _| Ok(Answer { txt: vec![txt.clone()], state: DnsState::Insecure }))),
+        fetch_https_key: Some(no_https()),
+        witness: WitnessPolicy {
+            min_witnesses: 2,
+            get: Some(Box::new(move |url, _, at| {
+                if at.is_some() {
+                    assert!(url.ends_with(&format!("id_/{}", s(&f, "url"))));
+                    return Ok(body.clone());
+                }
+                let index = if url.starts_with("https://arquivo.pt/") {
+                    s(&f["indexes"], "arquivo").to_string()
+                } else {
+                    f["indexes"]["ia"].to_string()
+                };
+                Ok(index.replace("2026", "2016").into_bytes())
+            })),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let report = verify(&content, &options).unwrap();
+    assert_eq!(statuses(&report), [VERIFIED_PUBLIC_RECORD], "{}", describe(&report));
+    assert!(is_verified(&report));
+    let evidence = report.records[0].public_record.as_ref().unwrap();
+    assert_eq!(evidence.witnesses[2].links, ["https://perma.cc/AB12-CD34"]);
 }
 
 /// The vector keys, plus the generator's third key (seed 0x40..0x5f) in case a fixture uses it.
@@ -262,10 +374,11 @@ fn check_vector(v: &Value) {
 
     let fetched = calls();
     let https = json!({ format!("{domain}/{selector}"): s(v, "https_body") });
-    let insecure = json!({ s(v, "dns_owner"): { "state": "insecure", "txt": [s(v, "dns_txt")] } });
+    let txt = s(v, "dns_txt").to_owned();
     let options = VerifyOptions {
         sidecar: Some(sidecar_of(line)),
-        lookup_txt: Some(fixture_dns(&insecure, &calls())),
+        lookup_provider: Some(Box::new(move |_, _| Ok(Answer { txt: vec![txt.clone()], state: DnsState::Insecure }))),
+        witness: WitnessPolicy { ids: vec![], ..Default::default() },
         fetch_https_key: Some(fixture_https(&https, &fetched)),
         ..Default::default()
     };
@@ -386,22 +499,20 @@ fn dns_assurance_cases() {
     for c in cases {
         let id = s(c, "id");
         let content = c["content_hex"].as_str().map_or_else(|| hex(s(v, "content_hex")), hex);
-        let (names, fetched) = (calls(), calls());
+        let fetched = calls();
+        let expected_owner = owner.to_owned();
         let (state, txt) = (s(c, "dns_state").to_string(), c["dns_txt"].clone());
-        let lookup: Lookup = {
-            let names = Rc::clone(&names);
-            Box::new(move |name: &str| {
-                names.borrow_mut().push(name.to_string());
-                answer(&state, &txt)
-            })
-        };
         let https = match c["https_body"].as_str() {
             Some(body) => json!({ format!("{domain}/{selector}"): body }),
             None => json!({}),
         };
         let options = VerifyOptions {
             sidecar: Some(sidecar_of(s(v, "record"))),
-            lookup_txt: Some(lookup),
+            lookup_provider: Some(Box::new(move |name, _| {
+                assert_eq!(name, expected_owner);
+                answer(&state, &txt)
+            })),
+            witness: WitnessPolicy { ids: vec![], ..Default::default() },
             fetch_https_key: Some(fixture_https(&https, &fetched)),
             ..Default::default()
         };
@@ -411,7 +522,6 @@ fn dns_assurance_cases() {
             let reason = &report.records[0].reason;
             assert!(reason.contains(part), "{id}: reason {reason:?} lacks {part:?}");
         }
-        assert!(names.borrow().iter().all(|n| n == owner), "{id}: {:?}", names.borrow());
         if let Some(n) = c["expect_key_lookups"].as_u64() {
             assert_eq!(u64::from(report.key_lookups), n, "{id}: key lookups");
         }

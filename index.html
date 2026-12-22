@@ -40,7 +40,7 @@
             <p>Your browser does not support inline video. <a href="./media/sdpp-explainer.mp4" download>Download the explainer video (MP4)</a>.</p>
           </video>
         </div>
-        <p class="hint video-meta">Narrated with on-screen captions (12.6 MB MP4). <a href="./media/sdpp-explainer.mp4" download>Download video</a><span aria-hidden="true"> &middot; </span><a href="./media/sdpp-explainer.vtt" download>Captions (VTT)</a></p>
+        <p class="hint video-meta">Narrated with on-screen captions (1:57, 14.5 MB MP4). <a href="./media/sdpp-explainer.mp4" download>Download video</a><span aria-hidden="true"> &middot; </span><a href="./media/sdpp-explainer.vtt" download>Captions (VTT)</a></p>
       </div>
     </section>
 
@@ -75,7 +75,7 @@
         <li>
           <span class="step-number" aria-hidden="true">01</span>
           <h3>The website lists its key publicly</h3>
-          <p>First, the website adds a short fingerprint of its public key to its domain's settings in DNS, the Internet's directory that already tells your browser where the site lives. If those settings aren't protected by DNSSEC, it also posts the same line on its own HTTPS website.</p>
+          <p>First, the website adds a short fingerprint of its public key to its domain's settings in DNS, the Internet's directory that already tells your browser where the site lives.</p>
         </li>
         <li>
           <span class="step-number" aria-hidden="true">02</span>
@@ -85,7 +85,7 @@
         <li>
           <span class="step-number" aria-hidden="true">03</span>
           <h3>Anyone can check a copy</h3>
-          <p>A checker compares the file with its signature, then looks up the key in the domain's public settings. If even one character changed, or the key doesn't belong to that domain, the check fails. Verification runs on your own device and never uploads the file.</p>
+          <p>A checker compares the file with its signature, then looks up the key in DNS. DNS says which key the domain authorizes. For unsigned DNS, three resolvers must agree. <a href="./basics.html#witnesses">Public archives</a> can show how far back they saw that same record. If even one character changed, or the key doesn't belong to that domain, the check fails. Verification runs on your own device and never uploads the file.</p>
         </li>
       </ol>
     </section>
@@ -122,7 +122,7 @@
         <p>Email already uses this idea. A standard called <a href="https://www.rfc-editor.org/rfc/rfc6376">DKIM</a> lets a mail server prove which domain sent a message, using a key published in DNS. SDPP applies the same approach to files.</p>
         <ul>
           <li><strong>For readers:</strong> no account and no central authority. A web page or a small command-line tool can do the check.</li>
-          <li><strong>For websites:</strong> one DNS entry per key. A website whose DNS isn't protected by DNSSEC also posts one small text file.</li>
+          <li><strong>For websites:</strong> one DNS entry per key. To build a public record, make one small text file available to archives.</li>
           <li><strong>Built to last:</strong> signatures use ML-DSA, the post-quantum algorithm standardized by NIST in 2024, designed to resist forgery even by future quantum computers.</li>
           <li><strong>For everyone:</strong> an open protocol written as an individual Internet-Draft (it is a proposal and has not been adopted as an IETF standard), with open reference code.</li>
         </ul>

@@ -204,7 +204,8 @@ def test_key_record_candidates_and_https_confirmation():
         return lambda name: sdpp.Answer(tuple(txt), state)
 
     def run(txt, body, state="insecure"):
-        result = sdpp.verify(CONTENT, sidecar=sidecar, lookup_txt=answer(txt, state),
+        result = sdpp.verify(CONTENT, sidecar=sidecar, witnesses=(),
+                             lookup_provider=lambda name, provider: answer(txt, state)(name),
                              fetch_https_key=lambda d, s: body)
         return result.records[0].status, result.https_lookups
 
@@ -219,22 +220,25 @@ def test_key_record_candidates_and_https_confirmation():
                 [line.replace("a=mldsa87", "a=mldsa65")], [sdpp.dns_txt_record(KEY65)]):
         assert run(txt, None, "secure")[0] == "Unable to verify", txt
     assert run([line], None, "indeterminate") == ("Unable to verify", 0)
+    single = sdpp.verify(CONTENT, sidecar=sidecar, lookup_txt=answer([line]), fetch_https_key=lambda d, s: line)
+    assert (single.records[0].status, single.https_lookups) == ("Unable to verify", 0)
 
 
-def test_revocation_needs_dnssec_or_both_channels():
+def test_classified_revocation_never_needs_https():
     sidecar = detached()
     revoke = sdpp.revocation_txt_record()
 
     def run(state, body):
         result = sdpp.verify(CONTENT, sidecar=sidecar, lookup_txt=lambda n: sdpp.Answer((revoke,), state),
                              fetch_https_key=lambda d, s: body)
+        assert not result.https_lookups
         return result.records[0]
 
     assert run("secure", None).status == "Revoked"
     assert run("insecure", (revoke + "\n").encode()).status == "Revoked"
     for body in (None, (TXT["key1._sdpp.example.org"] + "\n").encode()):
-        result = run("insecure", body)
-        assert result.status == "Unable to verify" and "revocation not confirmed" in result.reason
+        assert run("insecure", body).status == "Revoked"
+    assert run("indeterminate", None).status == "Unable to verify"
 
 
 def test_verify_offline():

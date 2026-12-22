@@ -3,7 +3,7 @@
 #   sdpp-desktop-*  the app + command-line tool (default build)
 #   sdpp-cli-*      the command-line-only tool (go build -tags cli; smaller, no app window)
 #
-#   ./build.sh [VERSION] [OUT]        (defaults: 0.6.0, ./dist)
+#   ./build.sh [VERSION] [OUT]        (defaults: 0.7.0-preview.1, ./dist)
 #
 # Windows and Linux builds are pure Go (CGO_ENABLED=0) and cross-compile from any OS with Go.
 # On a Mac (Xcode command-line tools), the macOS desktop builds use cgo for the WebKit app
@@ -11,7 +11,7 @@
 # desktop build is a pure-Go binary that opens the app in a browser window instead.
 set -eu
 cd "$(dirname "$0")"
-VERSION="${1:-0.6.0}"
+VERSION="${1:-0.7.0-preview.1}"
 OUT="${2:-dist}"
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
@@ -50,7 +50,8 @@ build_mac_app() {
   CGO_ENABLED=1 GOOS=darwin GOARCH="$1" CC="clang -arch $arch" CXX="clang++ -arch $arch" \
     MACOSX_DEPLOYMENT_TARGET=11.0 \
     go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o "$app/Contents/MacOS/sdpp" .
-  sed "s/{{VERSION}}/$VERSION/g" tools/macos/Info.plist > "$app/Contents/Info.plist"
+  # Bundle versions are numeric; the executable and archive retain the preview label.
+  sed "s/{{VERSION}}/${VERSION%%-*}/g" tools/macos/Info.plist > "$app/Contents/Info.plist"
   cp "$OUT/.sdpp.icns" "$app/Contents/Resources/sdpp.icns"
   codesign --force --deep --sign - "$app"
 }

@@ -1,7 +1,7 @@
 // Browser network access: DoH transport for web/doh.ts, the publisher HTTPS files under /.well-known/sdpp/ and the
 // public RDAP lookups of the domain age. The Node.js library swaps this module for libraries/node/src/node-network.ts
 // (DoH only).
-import { alternateHost, DiscoveryError, httpsKeyUrl, MAX_HTTPS_LINE, publicKeyUrl, type Confirm } from './core';
+import { alternateHost, DiscoveryError, TransportUnavailable, httpsKeyUrl, MAX_HTTPS_LINE, publicKeyUrl, type Confirm } from './core';
 import { historyProofUrl, historySubmitterUrl, historyUrl, MAX_ENTRIES, MAX_HISTORY } from './keyhistory';
 
 /** Upper bound for a `.pub` file read by the configuration checker (ML-DSA-87: 3,456 Base64 characters). */
@@ -73,13 +73,18 @@ export async function fetchBytes(url: URL, mediaType: string | null, limit: numb
     }
     if (res.status !== 200 || (mediaType !== null && mediaTypeOf(res) !== mediaType) || !res.body) {
       const expected = mediaType === null ? '' : `; expected ${mediaType}`;
-      throw new DiscoveryError(`Unexpected response from ${url.hostname} (HTTP ${res.status}${expected})`);
+      const ErrorType = mediaType === 'application/dns-message' && res.status !== 200 ? TransportUnavailable : DiscoveryError;
+      throw new ErrorType(`Unexpected response from ${url.hostname} (HTTP ${res.status}${expected})`);
     }
     const { bytes, truncated } = await readBounded(res.body, limit);
     if (truncated) throw new DiscoveryError('Response exceeds size limit');
     return bytes;
   } catch (error) {
-    if (error instanceof TypeError || error instanceof DOMException) throw new DiscoveryError(`Request to ${url.hostname} failed or timed out; no fallback`);
+    if (error instanceof TypeError || error instanceof DOMException) {
+      const message = `Request to ${url.hostname} failed or timed out`;
+      if (mediaType === 'application/dns-message') throw new TransportUnavailable(message);
+      throw new DiscoveryError(`${message}; no fallback`);
+    }
     throw error;
   }
 }

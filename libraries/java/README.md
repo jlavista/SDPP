@@ -1,10 +1,12 @@
 # SDPP for Java
 
+**Source preview:** Build from this checkout for key record witnesses and three-resolver agreement. The published 0.3.0 package predates both changes.
+
 Java implementation of the Simple Domain Provenance Protocol (SDPP), library version 0.3.0
-([`draft-lavista-sdpp-00`](../../public/drafts/draft-lavista-sdpp-00.md)). A domain signs files with a post-quantum
+([`draft-lavista-sdpp-01`](../../public/drafts/draft-lavista-sdpp-01.md)). A domain signs files with a post-quantum
 ML-DSA key (FIPS 204: `mldsa87`, the default, or `mldsa65`) and authorizes the key with a DNS TXT record. Verifiers
-check that record over DNSSEC-validated DNS-over-HTTPS or, for zones without DNSSEC, DNS plus the identical line served
-over HTTPS. Every hash is SHA-512. Records live in a `.sdpp` sidecar or are embedded in one of 16 file formats, and can
+check that record with DNSSEC or, for proven unsigned delegations, three agreeing DNS resolvers and
+optional key record witnesses. Every hash is SHA-512. Records live in a `.sdpp` sidecar or are embedded in one of 16 file formats, and can
 carry RFC 3161 timestamps.
 
 The library implements the cross-language contract in [`../API.md`](../API.md). With the `deterministic` option its
@@ -57,7 +59,7 @@ import java.nio.file.*;
 SigningKey key = Sdpp.generateKey();
 Files.writeString(Path.of("news.key"), Sdpp.exportPrivateKey(key, "correct horse battery staple"));
 
-// Authorize it with a TXT record. For a zone without DNSSEC, also serve the same line over HTTPS.
+// Authorize it with a TXT record. For optional witnesses, serve the same line over HTTPS.
 byte[] publicKey = Sdpp.publicKey(key);
 System.out.println(Sdpp.dnsName("example.com", "news"));     // news._sdpp.example.com
 System.out.println(Sdpp.dnsTxtRecord(publicKey));            // v=SDPP1; a=mldsa87; ph=<Base64 SHA-512 of the key>
@@ -117,11 +119,11 @@ arguments are overloads or an options builder (`SignOptions`, `VerifyOptions`, `
 | `List<String> ALGORITHMS` | `mldsa87`, `mldsa65` (default first) |
 | `String DEFAULT_ALGORITHM` | `mldsa87` |
 | `List<String> SUPPORTED_FORMATS` | The 16 embedded bindings: png, jpeg, webp, gif, pdf, mov, mp4, webm, mp3, docx, xlsx, pptx, html, js, css, json |
-| `Map<String,String> RESOLVERS` | DoH resolvers `cloudflare` (default), `google` and `quad9`, mapped to their URLs |
+| `Map<String,String> RESOLVERS` | DoH resolvers `cloudflare` (default), `google`, `quad9` and `dnssb`, mapped to their URLs |
 | `List<String> DEFAULT_TSA_URLS` | `http://timestamp.digicert.com`, then `https://timestamp.sectigo.com` |
 | `String PUBLIC_TSA_ROOTS_PEM` | The bundled public RFC 3161 TSA roots, including DigiCert Trusted Root G4 and USERTrust RSA |
-| `VERIFIED_DNSSEC`, `VERIFIED_DNS_HTTPS`, `INVALID`, `REVOKED`, `UNABLE_TO_VERIFY`, `UNSIGNED` | `Verified (DNSSEC)`, `Verified (DNS + HTTPS)`, `Invalid`, `Revoked`, `Unable to verify`, `Unsigned` |
-| `List<String> STATUSES` | All six status strings |
+| `VERIFIED_DNSSEC`, `VERIFIED_PUBLIC_RECORD`, `VERIFIED_DNS`, `VERIFIED_DNS_HTTPS`, `INVALID`, `REVOKED`, `UNABLE_TO_VERIFY`, `UNSIGNED` | `Verified (DNSSEC)`, `Verified (DNS + public record)`, `Verified (DNS, 3 resolvers)`, `Verified (DNS + HTTPS)`, `Invalid`, `Revoked`, `Unable to verify`, `Unsigned` |
+| `List<String> STATUSES` | All eight status strings |
 | `int PBKDF2_ITERATIONS` | 600000, for encrypted key export |
 
 | Algorithm | Parameter set | Public key | Signature |
@@ -191,7 +193,7 @@ signed and never changes a verification result. A value that is not canonical pa
 | Signature | Description |
 |---|---|
 | `List<OfflineResult> verifyOffline(byte[] data[, VerifyOptions o])` | Checks each record's digest and signature against the key it encloses, without network access. Throws `SdppFormatException` for malformed framing. |
-| `Report verify(byte[] data[, VerifyOptions o])` | Runs the draft's full procedure: parse, policy, digest, signature, timestamps and key record (DNSSEC, or DNS + HTTPS), including revocation. |
+| `Report verify(byte[] data[, VerifyOptions o])` | Runs the draft's full procedure: parse, policy, digest, signature, timestamps and key record (DNSSEC or three resolvers with optional witnesses), including revocation. |
 | `Answer lookupKey(String domain, String selector[, String resolver])` | Looks up the TXT record over DoH (RFC 8484, DO bit set). `state` is `secure`, `insecure` (proven unsigned delegation) or `indeterminate`. |
 | `byte[] fetchHttpsKey(String domain, String selector)` | Fetches the HTTPS key file: HTTPS only, at most 256 octets, `text/plain`, at most one allowed redirect. |
 | `boolean redirectAllowed(String domain, String selector, int status, String location)` | True only for a 301, 302, 307 or 308 redirect between `<domain>` and `www.<domain>` for the same key file. |
@@ -203,11 +205,23 @@ signed and never changes a verification result. A value that is not canonical pa
 a reason containing `policy`), `.lookupTxt(Function<String,Answer>)`, `.fetchHttpsKey(BiFunction<String,String,byte[]>)`
 and `.build()`. The lookup uses a trusted validating resolver unless the caller supplies `lookupTxt`.
 Publisher contact is off by default. Use `.fetchHttpsKey(Sdpp::fetchHttpsKey)` only with permission to share the
-reader's IP address, selector and time. Without a callback, unsigned DNS cannot establish authorization or revocation.
+reader's IP address, selector and time. A direct confirmation cannot replace the three-resolver check or override a conflict.
+
+For unsigned DNS, three independent operators must return the same key record. Key record witnesses
+are then checked by default; they see the key URL, address and time, not the file or signature.
+A matching capture at least 30 days old in the latest matching run earns `Verified (DNS + public record)`.
+Otherwise the result remains `Verified (DNS, 3 resolvers)` unless a requested HTTPS check is made.
+The newest conflicting capture gives `Unable to verify`; live DNS revocation always wins. DNSSEC
+skips witnesses. Internet Archive and Arquivo.pt supply raw copies; Perma.cc is link-only.
+
+Use `VerifyOptions.builder().witness(new Witness.Policy(List.of(), 1, 2592000, null))` to disable lookups. The default IDs are `ia`, `arquivo`, `perma`. Set the minimum to 2 for both readable archives. Use `lookupProvider` for independent test answers and the policy `Get` for recorded replies. Check `Result.publicRecord()`; sign with `SignOptions.Builder.witnessPointers`.
+Up to four unsigned `wit=id:locator` fields fit within the eight-field evidence limit.
+Unknown IDs are preserved but not contacted. The observation dates are not proof of signing time.
+The synthetic `sdpp-witness-cases-00.json` fixture exercises this policy offline.
 
 A key record with a retirement cutoff `na` authorizes a record only when a direct RFC 3161 token over its signature
 passes with the configured `tsaRoots` and the token's upper bound (genTime plus accuracy) is at or before `na`. This
-applies on both paths: DNSSEC, and DNS + HTTPS once the HTTPS line matches. Otherwise the result is `Unable to verify`
+applies on every live authorization path. Otherwise the result is `Unable to verify`
 with the reason `Key record retired at <YYYY-MM-DDTHH:MM:SSZ> (na=<na>); <why>`. `<why>` is one of:
 
 - `trusted timestamp exceeds retirement cutoff`;
@@ -294,7 +308,7 @@ System.out.println(Sdpp.historyKeySummary(history, "key2", Sdpp.publicKey(key2))
 - `OfflineResult(domain, selector, time, algorithm, valid, reason)`
 - `Record(algorithm, domain, selector, publicKey, time, digest, signature, source, timestampTokens, unsigned,
   evidence)`: `evidence` lists every unsigned evidence field after `b=` as name/value pairs in wire order, including
-  `tst`, `dns`, `kh` and unknown names.
+  `tst`, `dns`, `kh`, `wit` and unknown names.
 - `Extracted(format, content, payload)`
 - `SignResult(mode, format, file, sidecar)`
 - `Answer(txt, state)`

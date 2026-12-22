@@ -17,7 +17,7 @@ from asn1crypto import x509 as _asn1_x509
 from cryptography import x509 as _crypto_x509
 from cryptography.hazmat.primitives.serialization import Encoding as _Encoding
 
-from . import core, doh, embed as embedding, keys, timestamps, tsa
+from . import core, doh, embed as embedding, keys, timestamps, tsa, witness
 from .core import (
     input_domain,
     ALGORITHMS,
@@ -28,6 +28,8 @@ from .core import (
     UNABLE_TO_VERIFY,
     UNSIGNED,
     VERIFIED_DNS_HTTPS,
+    VERIFIED_DNS,
+    VERIFIED_PUBLIC_RECORD,
     VERIFIED_DNSSEC,
     Answer,
     DiscoveryError,
@@ -76,7 +78,8 @@ from .tsa import DEFAULT_TSA_URLS
 __all__ = [
     "VERSION", "ALGORITHMS", "DEFAULT_ALGORITHM", "SUPPORTED_FORMATS", "RESOLVERS", "DEFAULT_TSA_URLS",
     "PUBLIC_TSA_ROOTS_PEM", "PUBLIC_TSA_ROOTS_VERSION",
-    "VERIFIED_DNSSEC", "VERIFIED_DNS_HTTPS", "INVALID", "REVOKED", "UNABLE_TO_VERIFY", "UNSIGNED", "STATUSES",
+    "VERIFIED_DNSSEC", "VERIFIED_DNS_HTTPS", "VERIFIED_DNS", "VERIFIED_PUBLIC_RECORD",
+    "INVALID", "REVOKED", "UNABLE_TO_VERIFY", "UNSIGNED", "STATUSES",
     "FormatError", "Unsupported", "DiscoveryError", "Revoked", "EvidenceError",
     "EmbedError", "UnsupportedContainer", "UnsupportedProfile",
     "Answer", "TimeEvidence", "Result", "Report", "Record", "Extracted", "SignResult", "OfflineResult",
@@ -186,13 +189,14 @@ def _lines(lines: Iterable[bytes]) -> bytes:
 
 def sign_detached(content: bytes, domain: str, selector: str, key: Any, *, source: str | None = None,
                   time: int | None = None, deterministic: bool = False,
-                  existing_sidecar: bytes | None = None, history_pointer: str | None = None) -> bytes:
+                  existing_sidecar: bytes | None = None, history_pointer: str | None = None,
+                  witness_pointers: tuple[str, ...] = ()) -> bytes:
     """One record line + LF over SHA-512 of `content` (binding `detached`). `existing_sidecar` keeps its lines and
     appends the new record; an error if the result would exceed 16 records or 1048576 octets. `history_pointer`
     (see `history_pointer()`) adds the unsigned `kh` evidence field."""
     lines = core.split_sidecar(bytes(existing_sidecar)) if existing_sidecar is not None else []
     line = core.sign_line(hashlib.sha512(content).digest(), key, domain, selector, _when(time), source, DETACHED,
-                          deterministic, history_pointer)
+                          deterministic, history_pointer, witness_pointers)
     out = _lines([*lines, line])
     core.split_sidecar(out)
     return out
@@ -200,16 +204,16 @@ def sign_detached(content: bytes, domain: str, selector: str, key: Any, *, sourc
 
 def sign_embedded(data: bytes, domain: str, selector: str, key: Any, *, source: str | None = None,
                   time: int | None = None, deterministic: bool = False, filename: str | None = None,
-                  history_pointer: str | None = None) -> bytes:
+                  history_pointer: str | None = None, witness_pointers: tuple[str, ...] = ()) -> bytes:
     """A copy of `data` with a new record embedded (appended to any existing embedded payload). The input is never
     modified."""
     return embedding.sign_embedded(bytes(data), key, domain, selector, _when(time), source, filename, deterministic,
-                                   history_pointer)
+                                   history_pointer, witness_pointers)
 
 
 def sign_file(data: bytes, domain: str, selector: str, key: Any, *, embed: bool | None = None, source: str | None = None,
               time: int | None = None, deterministic: bool = False, filename: str | None = None,
-              history_pointer: str | None = None) -> SignResult:
+              history_pointer: str | None = None, witness_pointers: tuple[str, ...] = ()) -> SignResult:
     """Embed when possible, except JS/CSS/JSON which require explicit `embed=True`. Fall back to a sidecar
     for unsupported formats, content outside a profile or payloads that do not fit."""
     data = bytes(data)
@@ -218,12 +222,13 @@ def sign_file(data: bytes, domain: str, selector: str, key: Any, *, embed: bool 
     if binding and (embed or binding not in ("js", "css", "json")):
         try:
             signed = sign_embedded(data, domain, selector, key, source=source, time=when,
-                                   deterministic=deterministic, filename=filename, history_pointer=history_pointer)
+                                   deterministic=deterministic, filename=filename, history_pointer=history_pointer,
+                                   witness_pointers=witness_pointers)
             return SignResult("embedded", binding, signed, None)
         except (embedding.UnsupportedContainer, embedding.UnsupportedProfile):
             pass
     sidecar = sign_detached(data, domain, selector, key, source=source, time=when, deterministic=deterministic,
-                            history_pointer=history_pointer)
+                            history_pointer=history_pointer, witness_pointers=witness_pointers)
     return SignResult("detached", None, data, sidecar)
 
 
@@ -301,7 +306,8 @@ def _folder_files(folder: Path) -> list[Path]:
 
 def sign_folder(folder: str | os.PathLike[str], domain: str, selector: str, key: Any, *, embed: bool | None = None,
                 time: int | None = None, deterministic: bool = False,
-                warn: Callable[[str], None] | None = None, history_pointer: str | None = None) -> list[Path]:
+                warn: Callable[[str], None] | None = None, history_pointer: str | None = None,
+                witness_pointers: tuple[str, ...] = ()) -> list[Path]:
     """Sign every file in `folder` (recursively) that lacks a current record from `domain`/`selector`, and return the
     written paths (the signed file when embedded in place, otherwise its `.sdpp` sidecar).
 
@@ -363,7 +369,7 @@ def sign_folder(folder: str | os.PathLike[str], domain: str, selector: str, key:
                         f"changing the file")
         if want_embed and found is not None:
             line = core.sign_line(digest, key, domain, selector, now, None, found.format, deterministic,
-                                  history_pointer)
+                                  history_pointer, witness_pointers)
             try:
                 signed = embedding.rewrite(data, path.name, found, _lines([*(ln for ln, _ in embedded), line]))
             except FormatError as exc:
@@ -379,7 +385,7 @@ def sign_folder(folder: str | os.PathLike[str], domain: str, selector: str, key:
         if want_embed and fallback is not None:
             warn(f"{path}: {fallback}; signing in {sidecar.name} instead")
         out = _lines([*(ln for ln, _ in detached), core.sign_line(whole, key, domain, selector, now, None, DETACHED,
-                                                                   deterministic, history_pointer)])
+                                                                   deterministic, history_pointer, witness_pointers)])
         try:
             core.split_sidecar(out)
         except FormatError as exc:
@@ -500,6 +506,9 @@ def _resolver(name: str | None) -> str:
 def verify(data: bytes, *, sidecar: bytes | None = None, filename: str | None = None, resolver: str = "cloudflare",
            tsa_roots: Any = None, algorithms: Iterable[str] | None = None,
            lookup_txt: Callable[[str], Any] | None = None,
+           lookup_provider: Callable[[str, str], Any] | None = None,
+           witnesses: Iterable[str] | None = None, min_witnesses: int = 1, threshold: int = witness.THRESHOLD,
+           witness_get: Callable[..., bytes] | None = None,
            fetch_https_key: Callable[[str, str], bytes] | None = None, local_dnssec: bool = False) -> Report:
     """The draft's full verification procedure: `sidecar` if given, otherwise the embedded signature, otherwise
     `Unsigned`. `tsa_roots`: `public`, PEM, certificates, or None to skip timestamps. `algorithms`: the accepted
@@ -511,13 +520,21 @@ def verify(data: bytes, *, sidecar: bytes | None = None, filename: str | None = 
     resolver = _resolver(resolver)
     accepted = core.policy(algorithms or None)
     roots = None if tsa_roots is None else _roots(tsa_roots)
+    selected = witness.policy(witnesses, min_witnesses, threshold)
+    if lookup_provider and (lookup_txt or local_dnssec):
+        raise ValueError("lookup_provider cannot be combined with lookup_txt or local_dnssec")
     if local_dnssec and lookup_txt is not None:
         raise ValueError("local_dnssec cannot use a preclassified lookup_txt callback")
-    if local_dnssec:
-        def resolve(name):
-            return doh.lookup(name, resolver, local_dnssec=True)
-    else:
-        resolve = lookup_txt or (lambda name: doh.lookup(name, resolver))
+    def resolve(name):
+        if lookup_txt is not None:
+            answer = core.to_answer(lookup_txt(name))
+            return Answer(answer.txt, answer.state)
+        return doh.agreement(name, resolver, local_dnssec=local_dnssec, query=lookup_provider)
+
+    def public_record(record, line):
+        pointers = tuple(v for k, v in record.evidence if k == "wit")
+        return witness.check(record.domain, record.selector, line, pointers, ids=selected,
+                             minimum=min_witnesses, threshold=threshold, get=witness_get)
     confirm = fetch_https_key
     check_time = None if roots is None else (lambda record: timestamps.evaluate(record, roots, binding))
     check_cutoff = None if roots is None else (lambda record, na: timestamps.cutoff_problem(record, roots, na, binding))
@@ -526,12 +543,13 @@ def verify(data: bytes, *, sidecar: bytes | None = None, filename: str | None = 
     except FormatError as exc:
         status = UNABLE_TO_VERIFY if isinstance(exc, UnsupportedProfile) else INVALID
         return Report(detect_format(data, filename) or DETACHED, [Result(status, str(exc))], 0, 0)
-    report = core.verify(content, payload, binding, resolve, confirm, check_time, accepted, check_cutoff)
+    report = core.verify(content, payload, binding, resolve, confirm, check_time, accepted, check_cutoff,
+                         public_record if selected else None)
     if not report.key_lookups:
         return report
-    mode = "caller" if lookup_txt is not None else "local" if local_dnssec else "resolver"
+    mode = "caller" if lookup_txt or lookup_provider else "local" if local_dnssec else "resolver"
     return Report(report.binding, report.records, report.key_lookups, report.https_lookups,
-                  mode, resolver if lookup_txt is None else None)
+                  mode, resolver if mode != "caller" else None)
 
 
 def lookup_key(domain: str, selector: str, *, resolver: str = "cloudflare") -> Answer:
@@ -545,8 +563,8 @@ def fetch_https_key(domain: str, selector: str) -> bytes:
 
 
 def is_verified(report: Report) -> bool:
-    """True when the report has at least one record and every record is Verified (DNSSEC or DNS + HTTPS)."""
-    return bool(report.records) and all(r.status in (VERIFIED_DNSSEC, VERIFIED_DNS_HTTPS) for r in report.records)
+    """True for a nonempty report with every record verified."""
+    return bool(report.records) and all(r.status in core.VERIFIED_STATUSES for r in report.records)
 
 
 # --- 5. RFC 3161 timestamps -----------------------------------------------------------------------------------

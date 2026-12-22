@@ -220,9 +220,9 @@ def accurate(**accuracy):
 
 
 def cutoff_result(sidecar, txt, roots=ROOT, https=None):
-    def lookup(name):
+    def lookup(name, provider):
         return sdpp.Answer((txt,) if name == "key1._sdpp.example.org" else (), "insecure" if https else "secure")
-    (result,) = sdpp.verify(CONTENT, sidecar=sidecar, tsa_roots=roots, lookup_txt=lookup,
+    (result,) = sdpp.verify(CONTENT, sidecar=sidecar, tsa_roots=roots, lookup_provider=lookup, witnesses=(),
                             fetch_https_key=(lambda d, s: https) if https else no_https).records
     return result.status, result.reason
 

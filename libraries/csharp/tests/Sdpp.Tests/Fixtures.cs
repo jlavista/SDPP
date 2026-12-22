@@ -156,7 +156,8 @@ internal sealed class Net
 
     public Report Verify(byte[] data, byte[]? sidecar = null, string? filename = null, TsaRoots? roots = null,
         IEnumerable<string>? algorithms = null) =>
-        Sdpp.Verify(data, sidecar, filename, tsaRoots: roots, algorithms: algorithms, lookupTxt: Lookup, fetchHttpsKey: Fetch);
+        Sdpp.Verify(data, sidecar, filename, tsaRoots: roots, algorithms: algorithms, fetchHttpsKey: Fetch,
+            lookupProvider: (name, provider) => provider == "cloudflare" ? Lookup(name) : Dns(name), witness: new(Ids: []));
 
     /// <summary>Hooks from a negative-vector case: <c>dns</c> (name → {state, txt}; state <c>error</c> fails) and
     /// <c>https</c> (<c>domain/selector</c> → body; a missing entry fails).</summary>

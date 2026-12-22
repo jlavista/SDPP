@@ -241,11 +241,7 @@ pub fn time(t: &Tlv) -> Result<(i64, u32)> {
         }
         _ => return Err(err()),
     };
-    let month = digits(&rest[0..2])?;
-    let day = digits(&rest[2..4])?;
-    let hour = digits(&rest[4..6])?;
-    let minute = digits(&rest[6..8])?;
-    let second = digits(&rest[8..10])?;
+    let seconds = utc_seconds(year, &rest[..10])?;
     let mut nanos = 0u32;
     let tail = &rest[10..rest.len() - 1];
     if !tail.is_empty() {
@@ -260,10 +256,22 @@ pub fn time(t: &Tlv) -> Result<(i64, u32)> {
         }
         nanos = padded.parse().map_err(|_| err())?;
     }
+    Ok((seconds, nanos))
+}
+
+pub(crate) fn utc_seconds(year: i64, rest: &str) -> Result<i64> {
+    if rest.len() != 10 || !rest.is_ascii() {
+        return Err(err());
+    }
+    let month = digits(&rest[0..2])?;
+    let day = digits(&rest[2..4])?;
+    let hour = digits(&rest[4..6])?;
+    let minute = digits(&rest[6..8])?;
+    let second = digits(&rest[8..10])?;
     if !(1..=12).contains(&month) || day < 1 || day > days_in_month(year, month) || hour > 23 || minute > 59 || second > 59 {
         return Err(err());
     }
-    Ok((days_from_civil(year, month, day) * 86400 + hour * 3600 + minute * 60 + second, nanos))
+    Ok(days_from_civil(year, month, day) * 86400 + hour * 3600 + minute * 60 + second)
 }
 
 fn digits(s: &str) -> Result<i64> {

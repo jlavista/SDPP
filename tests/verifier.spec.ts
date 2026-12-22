@@ -204,7 +204,8 @@ test('the DoH wire protocol: authenticated TXT, or a proven unsigned delegation 
       return route.fulfill({ status: 200, contentType: 'text/plain', headers: ACAO, body: sample.body });
     }
     const query = dohQuery(url);
-    if (!query || url.origin + url.pathname !== 'https://dns.google/dns-query' || [...url.searchParams.keys()].join() !== 'dns') {
+    if (!query || !['dns.google', 'cloudflare-dns.com', 'dns.quad9.net', 'doh.dns.sb'].includes(url.hostname) ||
+        url.pathname !== '/dns-query' || [...url.searchParams.keys()].join() !== 'dns') {
       problems.push(`${mode}: unexpected request ${url.href}`);
       return route.abort();
     }
@@ -265,11 +266,12 @@ test('the DoH wire protocol: authenticated TXT, or a proven unsigned delegation 
   await page.goto('./verify-file.html');
   await openAdvanced(page);
   await page.getByLabel('Trusted DNS-over-HTTPS resolver').selectOption('Google');
+  await page.locator('#witness-check').uncheck();
   await selectFiles(page, Buffer.from(sample.content, 'base64'), `v=2; ignored\n${sample.record}\n${sample.record}\n`);
   expect(requests).toEqual([]);
   mode = 'unsigned';
   await clickVerify(page);
-  await expect(outcome(page)).toContainText('Signature valid; domain not confirmed');
+  await expect(outcome(page)).toContainText('Verified (DNS, 3 resolvers)');
   expect(requests).not.toContain('publisher');
   await page.getByRole('button', { name: 'Confirm with example.org' }).click();
   await expect(outcome(page)).toContainText('Verified (DNS + HTTPS)');
@@ -294,8 +296,8 @@ test('the DoH wire protocol: authenticated TXT, or a proven unsigned delegation 
     ['unrelated', 'Unable to verify', 0],
     ['dns-mismatch', 'Unable to verify', 0],
     ['dns-error', 'Unable to verify', 0],
-    ['revoked', 'Unable to verify', 1],
-    ['revoked-confirmed', 'Revoked', 1],
+    ['revoked', 'Revoked', 0],
+    ['revoked-confirmed', 'Revoked', 0],
     ['secure-revoked', 'Revoked', 0],
     ['missing-https', 'Unable to verify', 1],
     ['wrong-key', 'Unable to verify', 1],
@@ -322,10 +324,10 @@ test('the DoH wire protocol: authenticated TXT, or a proven unsigned delegation 
       await expect(result, mode).toContainText('Claimed domain: example.org (not verified).');
       await expect(result, mode).not.toContainText('Signed by');
     }
-    if (mode === 'revoked') await expect(result, mode).toContainText('revocation not confirmed');
     if (mode === 'redirect-other') await expect(result, mode).toContainText('Redirect from example.org to https://other.example/');
     await expect(result, mode).toContainText(`1 DNS key lookup(s); ${publisher} publisher HTTPS lookup(s).`);
-    expect(requests.filter(r => r.startsWith('TXT ')), mode).toEqual(['TXT key1._sdpp.example.org']);
+    const single = mode.startsWith('secure') || ['bogus', 'unknown', 'unrelated', 'stale', 'optout-bad-signature', 'optout-no-ad'].includes(mode);
+    expect(requests.filter(r => r.startsWith('TXT ')), mode).toEqual(Array(single ? 1 : 3).fill('TXT key1._sdpp.example.org'));
     expect(requests.filter(r => r === 'publisher'), mode).toHaveLength(publisher);
     if (mode.startsWith('secure')) expect(requests, mode).toEqual(['TXT key1._sdpp.example.org']);
     if (publisher) {

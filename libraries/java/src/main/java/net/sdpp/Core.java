@@ -16,7 +16,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BiFunction;
-import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -456,7 +455,7 @@ final class Core {
 
     /**
      * The evidence fields of the tail after {@code b} (without its leading {@code "; "}; null for none): up to eight
-     * {@code name=value} fields with at most four {@code tst} and one {@code dns}; other names, including {@code kh},
+     * {@code name=value} fields with at most four each of {@code tst} and {@code wit}, and one {@code dns}; other names, including {@code kh},
      * are kept but not interpreted here.
      */
     private static List<Map.Entry<String, String>> evidenceTail(String tail) {
@@ -470,6 +469,7 @@ final class Core {
         List<Map.Entry<String, String>> evidence = new ArrayList<>(fields.length);
         int tst = 0;
         int dns = 0;
+        int wit = 0;
         for (String field : fields) {
             Matcher f = EVIDENCE_FIELD.matcher(field);
             if (!f.matches() || SIGNED_NAMES.contains(f.group(1))) {
@@ -477,6 +477,10 @@ final class Core {
             }
             tst += f.group(1).equals("tst") ? 1 : 0;
             dns += f.group(1).equals("dns") ? 1 : 0;
+            if (f.group(1).equals("wit")) {
+                if (++wit > 4) throw new SdppFormatException("More than four wit fields");
+                Witness.pointer(f.group(2));
+            }
             evidence.add(Map.entry(f.group(1), f.group(2)));
         }
         if (tst > MAX_TST) {
@@ -527,8 +531,10 @@ final class Core {
      * when a key history pointer is given.
      */
     static byte[] signLine(byte[] digest, SigningKey key, String domain, String selector, long timestamp,
-                           String source, String binding, boolean deterministic, String historyPointer) {
+                           String source, String binding, boolean deterministic, String historyPointer,
+                           List<String> witnessPointers) {
         checkHistoryPointer(historyPointer);
+        if (witnessPointers.size() > 4) throw new SdppFormatException("More than four wit fields");
         if (key == null) {
             throw new IllegalArgumentException("Expected an ML-DSA private key");
         }
@@ -549,6 +555,7 @@ final class Core {
                 + b64(key.publicKey()) + "; t=" + timestamp + url + "; bh=" + b64(digest) + "; b=";
         String line = unsigned + b64(key.sign(message(unsigned, binding), deterministic))
                 + (historyPointer == null ? "" : "; kh=" + historyPointer);
+        for (String value : witnessPointers) line += "; wit=" + Witness.pointer(value);
         if (!signatureValid(parse(line), binding)) {
             throw new IllegalStateException("The new signature does not verify");
         }
@@ -570,9 +577,9 @@ final class Core {
 
     /** A detached record line + LF. */
     static byte[] sign(byte[] digest, SigningKey key, String domain, String selector, long timestamp, String source,
-                       boolean deterministic, String historyPointer) {
+                       boolean deterministic, String historyPointer, List<String> witnessPointers) {
         return Bytes.concat(signLine(digest, key, domain, selector, timestamp, source, "detached", deterministic,
-                historyPointer), new byte[]{'\n'});
+                historyPointer, witnessPointers), new byte[]{'\n'});
     }
 
     // ---- key records ----
@@ -798,6 +805,8 @@ final class Core {
     /** Cached DNS answer and publisher HTTPS body of one owner name. */
     private static final class Lookup {
         Answer answer;
+        List<String> resolvers = List.of();
+        Witness.Assessment publicRecord;
         String error;
         boolean fetched;
         byte[] body;
@@ -822,8 +831,7 @@ final class Core {
      *
      * @param allowed accepted algorithm names (local policy), or null for every supported algorithm
      */
-    static Report verify(byte[] digest, byte[] payload, Function<String, Answer> resolve,
-                         BiFunction<String, String, byte[]> confirm, Validator validate, String binding,
+    static Report verify(byte[] digest, byte[] payload, VerifyOptions options, Validator validate, String binding,
                          Set<String> allowed) {
         if (payload == null) {
             return new Report(binding, List.of(new Result("Unsigned", binding.equals("detached")
@@ -840,14 +848,13 @@ final class Core {
         Map<String, Lookup> lookups = new HashMap<>();
         Counters counters = new Counters();
         for (byte[] line : lines) {
-            records.add(verifyRecord(new String(line, StandardCharsets.US_ASCII), digest, binding, resolve, confirm,
+            records.add(verifyRecord(new String(line, StandardCharsets.US_ASCII), digest, binding, options,
                     validate, allowed, lookups, counters));
         }
         return new Report(binding, records, counters.keyLookups, counters.httpsLookups);
     }
 
-    private static Result verifyRecord(String line, byte[] digest, String binding, Function<String, Answer> resolve,
-                                       BiFunction<String, String, byte[]> confirm, Validator validate,
+    private static Result verifyRecord(String line, byte[] digest, String binding, VerifyOptions options, Validator validate,
                                        Set<String> allowed, Map<String, Lookup> lookups, Counters counters) {
         Record record;
         try {
@@ -880,16 +887,20 @@ final class Core {
             lookups.put(name, lk);
             counters.keyLookups++;
             try {
-                lk.answer = resolve.apply(name);
+                var agreement = Doh.agreement(name, options.resolver(), options);
+                lk.answer = agreement.answer();
+                lk.resolvers = agreement.resolvers();
                 if (lk.answer == null) {
-                    lk.error = "no answer";
+                    lk.error = lk.resolvers.isEmpty() ? "no answer" : "Fewer than three agreeing unsigned DNS answers";
                 }
             } catch (RuntimeException e) {
                 lk.error = describe(e);
             }
         }
-        String[] outcome = authorize(record, binding, lk, confirm, validate, counters);
-        return result(outcome[0], outcome[1], record, evidence);
+        lk.publicRecord = null;
+        String[] outcome = authorize(record, binding, lk, options, validate, counters);
+        return new Result(outcome[0], outcome[1], record.domain(), record.selector(), record.algorithm(), record.time(),
+                evidence, lk.resolvers, lk.publicRecord);
     }
 
     static final String NO_TIMESTAMP_BEFORE_CUTOFF = "verification requires a trusted RFC 3161 timestamp before cutoff";
@@ -945,8 +956,9 @@ final class Core {
     }
 
     /** The key-record outcomes of the draft's "Discovery failures and fallback" table. */
-    private static String[] authorize(Record record, String binding, Lookup lk, BiFunction<String, String, byte[]> confirm,
+    private static String[] authorize(Record record, String binding, Lookup lk, VerifyOptions options,
                                       Validator validate, Counters counters) {
+        var confirm = options.fetchHttpsKey();
         if (lk.error != null) {
             return new String[]{"Unable to verify", "DNS lookup failed: " + lk.error};
         }
@@ -964,14 +976,7 @@ final class Core {
             if (secure) {
                 return new String[]{"Revoked", "DNSSEC-authenticated key record revokes this selector (empty ph=)"};
             }
-            if (confirm == null) {
-                return new String[]{"Unable to verify", "Revocation not confirmed. Publisher HTTPS is off."};
-            }
-            if (fetch(record, lk, confirm, counters) && httpsLineMatches(lk.body, key.line())) {
-                return new String[]{"Revoked", "DNS key record and publisher HTTPS revoke this selector (empty ph=)"};
-            }
-            return new String[]{"Unable to verify", "DNS key record revokes this selector, but publisher HTTPS does not "
-                    + "confirm it (revocation not confirmed)"};
+            return new String[]{Sdpp.REVOKED, "DNS revokes this selector (empty ph=)"};
         }
         if (!key.algorithm().equals(record.algorithm())) {
             return new String[]{"Unable to verify", "DNS key record algorithm " + key.algorithm()
@@ -980,25 +985,25 @@ final class Core {
         if (!MessageDigest.isEqual(key.ph(), sha512(record.publicKey()))) {
             return new String[]{"Unable to verify", "DNS key fingerprint does not match the enclosed key"};
         }
-        if (secure) {
-            String retired = retired(record, binding, key, validate);
-            if (retired != null) {
-                return new String[]{"Unable to verify", retired};
-            }
-            return new String[]{"Verified (DNSSEC)", "Enclosed key matches the DNSSEC-authenticated key record"};
+        if (!secure && lk.resolvers.size() < 3) {
+            return new String[]{Sdpp.UNABLE_TO_VERIFY, "Fewer than three independent DNS answers; no publisher lookup"};
         }
-        if (confirm == null) {
-            return new String[]{"Unable to verify", "Signature valid; domain not confirmed. Publisher HTTPS is off."};
+        String retired = retired(record, binding, key, validate);
+        if (retired != null) return new String[]{Sdpp.UNABLE_TO_VERIFY, retired};
+        if (secure) return new String[]{Sdpp.VERIFIED_DNSSEC, "Enclosed key matches the DNSSEC-authenticated key record"};
+        if (!options.witness().ids().isEmpty()) {
+            var result = lk.publicRecord = Witness.check(record, key.line(), options.witness());
+            if (result.conflict() != null) return new String[]{Sdpp.UNABLE_TO_VERIFY,
+                    "Newest public record differs from DNS at " + java.time.Instant.ofEpochSecond(result.conflict())};
+            if (result.onRecordSince() != null) return new String[]{Sdpp.VERIFIED_PUBLIC_RECORD,
+                    "Three resolvers agree and dated captures corroborate the key"};
         }
+        if (confirm == null) return new String[]{Sdpp.VERIFIED_DNS, "Three independent resolvers agree on the key record"};
         if (!fetch(record, lk, confirm, counters)) {
             return new String[]{"Unable to verify", "Publisher HTTPS key file unavailable: " + lk.fetchError};
         }
         if (!httpsLineMatches(lk.body, key.line())) {
             return new String[]{"Unable to verify", "Publisher HTTPS line differs from the DNS key record"};
-        }
-        String retired = retired(record, binding, key, validate);
-        if (retired != null) {
-            return new String[]{"Unable to verify", retired};
         }
         return new String[]{"Verified (DNS + HTTPS)",
             "Enclosed key matches the DNS key record and the identical publisher HTTPS line"};

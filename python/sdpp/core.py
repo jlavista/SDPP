@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
 import re
-from typing import Any, Literal
+from typing import Any, Literal, TYPE_CHECKING
 import unicodedata
 from urllib.parse import urlsplit
 
@@ -21,6 +21,9 @@ from cryptography.hazmat.primitives.asymmetric import mldsa
 from rfc3986_validator import validate_rfc3986
 
 from ._idna_data import BOUNDARIES
+
+if TYPE_CHECKING:
+    from .witness import Assessment, Witness
 
 MAX_SIGNED = 65536
 MAX_LINE = 131072
@@ -36,11 +39,14 @@ MAX_TIME = 253402300799
 
 VERIFIED_DNSSEC = "Verified (DNSSEC)"
 VERIFIED_DNS_HTTPS = "Verified (DNS + HTTPS)"
+VERIFIED_DNS = "Verified (DNS, 3 resolvers)"
+VERIFIED_PUBLIC_RECORD = "Verified (DNS + public record)"
 INVALID = "Invalid"
 REVOKED = "Revoked"
 UNABLE_TO_VERIFY = "Unable to verify"
 UNSIGNED = "Unsigned"
-STATUSES = (VERIFIED_DNSSEC, VERIFIED_DNS_HTTPS, INVALID, REVOKED, UNABLE_TO_VERIFY, UNSIGNED)
+VERIFIED_STATUSES = (VERIFIED_DNSSEC, VERIFIED_DNS_HTTPS, VERIFIED_DNS, VERIFIED_PUBLIC_RECORD)
+STATUSES = (*VERIFIED_STATUSES, INVALID, REVOKED, UNABLE_TO_VERIFY, UNSIGNED)
 
 
 @dataclass(frozen=True)
@@ -240,9 +246,26 @@ class Record:
     unknown names."""
 
 
+def check_witness_pointer(value: str) -> str:
+    match = re.fullmatch(r"([a-z0-9-]{1,16}):([A-Za-z0-9._-]{1,128})", value)
+    if not match:
+        raise FormatError("Malformed witness pointer")
+    identifier, locator = match.groups()
+    if identifier == "perma" and not re.fullmatch(r"[A-Z0-9]{4}-[A-Z0-9]{4}", locator):
+        raise FormatError("Malformed Perma.cc identifier")
+    if identifier in ("ia", "arquivo"):
+        if not re.fullmatch(r"[0-9]{14}", locator):
+            raise FormatError("Expected a 14-digit UTC witness timestamp")
+        try:
+            datetime.strptime(locator, "%Y%m%d%H%M%S")
+        except ValueError as exc:
+            raise FormatError("Invalid UTC witness timestamp") from exc
+    return value
+
+
 def _evidence_tail(line: str) -> tuple[re.Match[str], list[tuple[str, str]]]:
     """(match of the signed part through the `b` value, evidence fields): the tail after `b` is up to eight
-    `; name=value` fields, at most four `tst` and one `dns`; other names, including `kh`, are kept but not
+    `; name=value` fields, at most four `tst`, four `wit` and one `dns`; other names, including `kh`, are kept but not
     interpreted here."""
     marker = line.find("; b=")
     tail = -1 if marker < 0 else line.find("; ", marker + 4)
@@ -260,12 +283,16 @@ def _evidence_tail(line: str) -> tuple[re.Match[str], list[tuple[str, str]]]:
         found = EVIDENCE_FIELD.fullmatch(field)
         if not found or found[1] in SIGNED_NAMES:
             raise FormatError("Malformed evidence field")
+        if found[1] == "wit":
+            check_witness_pointer(found[2])
         evidence.append((found[1], found[2]))
     names = [name for name, _ in evidence]
     if names.count("tst") > MAX_TOKENS:
         raise FormatError(f"More than {MAX_TOKENS} tst fields")
     if names.count("dns") > MAX_DNS_EVIDENCE:
         raise FormatError("More than one dns field")
+    if names.count("wit") > 4:
+        raise FormatError("More than four wit fields")
     return match, evidence
 
 
@@ -344,7 +371,8 @@ def check_history_pointer_value(value: str) -> str:
 
 
 def sign_line(digest: bytes, key: Any, domain: str, selector: str, timestamp: int, source: str | None = None,
-              binding: str = "detached", deterministic: bool = False, history_pointer: str | None = None) -> bytes:
+              binding: str = "detached", deterministic: bool = False, history_pointer: str | None = None,
+              witness_pointers: tuple[str, ...] = ()) -> bytes:
     """One canonical record line (without LF) for the SHA-512 content digest `digest`, followed by `; kh=` and
     `history_pointer` when one is given (unsigned evidence, see `keyhistory.history_pointer`)."""
     if history_pointer is not None:
@@ -364,6 +392,7 @@ def sign_line(digest: bytes, key: Any, domain: str, selector: str, timestamp: in
                 f"bh={b64(digest)}; b=")
     signature = key.sign(signing_input(unsigned, binding))
     line = unsigned + b64(signature) + ("" if history_pointer is None else f"; kh={history_pointer}")
+    line += "".join(f"; wit={check_witness_pointer(value)}" for value in witness_pointers)
     record = parse(line)
     if not check_signature(record, binding):
         raise ValueError("The new signature does not verify")
@@ -428,11 +457,13 @@ class Answer:
     """A TXT RRset (each value the concatenation of one record's strings) with its DNSSEC state."""
     txt: tuple[str, ...]
     state: Literal["secure", "insecure", "indeterminate"]
+    resolvers: tuple[str, ...] = ()
+    problem: str | None = None
 
 
 def to_answer(value: Any) -> Answer:
     if isinstance(value, Answer):
-        txt, state = value.txt, value.state
+        return value
     elif isinstance(value, dict):
         txt, state = value["txt"], value["state"]
     else:
@@ -476,6 +507,14 @@ class Result:
     algorithm: str | None = None
     time: int | None = None
     time_evidence: TimeEvidence | None = None
+    path: str | None = None
+    resolvers: tuple[str, ...] = ()
+    witnesses: tuple[Witness, ...] = ()
+    first_seen: int | None = None
+    on_record_since: int | None = None
+    threshold: int | None = None
+    min_witnesses: int | None = None
+    conflict: int | None = None
 
 
 @dataclass(frozen=True)
@@ -490,14 +529,14 @@ class Report:
     def summary(self, expected_domain: str | None = None) -> dict:
         """Group by exact claimed name without suppressing or reordering any result."""
         expected = input_domain(expected_domain) if expected_domain is not None else None
-        labels = {VERIFIED_DNSSEC: "Verified", VERIFIED_DNS_HTTPS: "Verified", INVALID: "Not verified",
+        labels = {**dict.fromkeys(VERIFIED_STATUSES, "Verified"), INVALID: "Not verified",
                   REVOKED: "Not verified", UNABLE_TO_VERIFY: "Could not check", UNSIGNED: "No signature"}
         groups: dict[str | None, list[int]] = {}
         states = []
         for i, row in enumerate(self.records):
             states.append(labels[row.status])
             groups.setdefault(row.domain, []).append(i)
-        priority = {VERIFIED_DNSSEC: 0, VERIFIED_DNS_HTTPS: 0, REVOKED: 1, INVALID: 2}
+        priority = {**dict.fromkeys(VERIFIED_STATUSES, 0), REVOKED: 1, INVALID: 2}
         ordered = sorted(groups, key=lambda d: min(priority.get(self.records[i].status, 3) for i in groups[d]))
         return {"states": states, "domains": [{"domain": d, "records": groups[d]} for d in ordered],
                 "mixed_results": len({row.status for row in self.records}) > 1,
@@ -533,7 +572,8 @@ def _iso(seconds: int) -> str:
 def verify(content: bytes, payload: bytes | None, binding: str, resolve: Callable[[str], Any],
            confirm: Callable[[str, str], bytes | None] | None, check_time: Callable[[Record], TimeEvidence] | None = None,
            algorithms: Iterable[str] | None = None,
-           check_cutoff: Callable[[Record, int], str | None] | None = None) -> Report:
+           check_cutoff: Callable[[Record, int], str | None] | None = None,
+           public_record: Callable[[Record, str], Assessment] | None = None) -> Report:
     """The draft's verification procedure for the records in `payload` over protected bytes `content`.
     `check_cutoff(record, na)` returns None when a trusted timestamp establishes T_high <= na for a key record's `na`
     retirement cutoff, otherwise why not; without it, every key record with `na` fails closed."""
@@ -558,10 +598,10 @@ def verify(content: bytes, payload: bytes | None, binding: str, resolve: Callabl
         if problem is not None:
             raise DiscoveryError(f"Key record retired at {_iso(not_after)} (na={not_after}); {problem}")
 
-    def https(record: Record, name: str, *, revoked: bool = False) -> bytes | None:
+    def https(record: Record, name: str) -> bytes | None:
         nonlocal https_lookups
         if confirm is None:
-            raise DiscoveryError("Revocation not confirmed. Publisher HTTPS is off." if revoked else "Signature valid; domain not confirmed. Publisher HTTPS is off.")
+            raise DiscoveryError("Publisher HTTPS is off.")
         if name not in bodies:
             https_lookups += 1
             try:
@@ -609,19 +649,20 @@ def verify(content: bytes, payload: bytes | None, binding: str, resolve: Callabl
             except Exception as exc:  # noqa: BLE001 - any hook or network failure is a failed lookup
                 answers[name] = exc if isinstance(exc, DiscoveryError) else DiscoveryError(f"DNS lookup failed: {exc}")
         answer = answers[name]
+        details = {}
         try:
             if isinstance(answer, DiscoveryError):
                 raise answer
+            details["resolvers"] = answer.resolvers
+            if answer.problem:
+                raise DiscoveryError(answer.problem)
             if answer.state not in ("secure", "insecure"):
                 raise DiscoveryError("DNSSEC status not established; the publisher was not contacted")
             algorithm, ph, key_line, not_after = key_record(answer.txt)
             if ph is None:
                 if answer.state == "secure":
                     raise Revoked("The DNSSEC-authenticated key record revokes this selector (empty ph=)")
-                body = https(record, name, revoked=True)
-                if body is not None and https_line_matches(body, key_line):
-                    raise Revoked("DNS and the publisher's HTTPS line both revoke this selector (empty ph=)")
-                raise DiscoveryError("DNS revokes this selector but HTTPS does not (revocation not confirmed)")
+                raise Revoked("A resolver reports a revoked selector (empty ph=)")
             if algorithm != record.algorithm:
                 raise DiscoveryError(f"The key record names {algorithm}, not the record's {record.algorithm}")
             if ph != fingerprint(record.public_key):
@@ -629,19 +670,36 @@ def verify(content: bytes, payload: bytes | None, binding: str, resolve: Callabl
             if answer.state == "secure":
                 retired(record, not_after)
                 results.append(Result(VERIFIED_DNSSEC, "Enclosed key matches the DNSSEC-authenticated key record",
-                                      *meta, evidence))
+                                      *meta, evidence, path="dnssec", **details))
+                continue
+            if len(set(answer.resolvers)) < 3:
+                raise DiscoveryError("Fewer than three independent DNS answers; no publisher lookup")
+            retired(record, not_after)
+            if public_record is not None:
+                assessment = public_record(record, key_line)
+                details.update(witnesses=assessment.witnesses, first_seen=assessment.first_seen,
+                               on_record_since=assessment.on_record_since, threshold=assessment.threshold,
+                               min_witnesses=assessment.min_witnesses, conflict=assessment.conflict)
+                if assessment.conflict is not None:
+                    raise DiscoveryError(f"Newest public key record differs from DNS at {_iso(assessment.conflict)}")
+                if assessment.on_record_since is not None:
+                    results.append(Result(VERIFIED_PUBLIC_RECORD, "Three resolvers agree; dated captures corroborate the key",
+                                          *meta, evidence, path="dns+public-record", **details))
+                    continue
+            if confirm is None:
+                results.append(Result(VERIFIED_DNS, "Three independent resolvers agree on the key record",
+                                      *meta, evidence, path="dns", **details))
                 continue
             body = https(record, name)
             if body is None:
                 raise DiscoveryError("Publisher HTTPS key line unavailable")
             if not https_line_matches(body, key_line):
                 raise DiscoveryError("Publisher HTTPS key line differs from the DNS key record")
-            retired(record, not_after)
             results.append(Result(VERIFIED_DNS_HTTPS,
                                   "Enclosed key matches the DNS key record and the identical publisher HTTPS line",
-                                  *meta, evidence))
+                                  *meta, evidence, path="dns+https", **details))
         except Revoked as exc:
-            results.append(Result(REVOKED, str(exc), *meta, evidence))
+            results.append(Result(REVOKED, str(exc), *meta, evidence, **details))
         except DiscoveryError as exc:
-            results.append(Result(UNABLE_TO_VERIFY, str(exc), *meta, evidence))
+            results.append(Result(UNABLE_TO_VERIFY, str(exc), *meta, evidence, **details))
     return Report(binding, results, key_lookups, https_lookups)

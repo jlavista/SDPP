@@ -260,8 +260,9 @@ internal static class Doh
         ["cloudflare"] = "https://cloudflare-dns.com/dns-query",
         ["google"] = "https://dns.google/dns-query",
         ["quad9"] = "https://dns.quad9.net/dns-query",
+        ["dnssb"] = "https://doh.dns.sb/dns-query",
     };
-    public static readonly string[] ResolverNames = { "cloudflare", "google", "quad9" };
+    public static readonly string[] ResolverNames = { "cloudflare", "google", "quad9", "dnssb" };
 
     private const int EdeOption = 15;
     private const int EdeSynthesized = 29;
@@ -514,11 +515,11 @@ internal static class Doh
         Timeout = Timeout.InfiniteTimeSpan,
     };
 
-    private static byte[] ResponseBytes(HttpResponseMessage response, string mediaType, int limit, DateTime deadline, CancellationToken ct)
+    internal static byte[] ResponseBytes(HttpResponseMessage response, string? mediaType, int limit, DateTime deadline, CancellationToken ct)
     {
         var type = response.Content.Headers.ContentType?.MediaType?.Trim().ToLowerInvariant() ?? "";
         var encoding = response.Content.Headers.ContentEncoding.Count == 0 ? "identity" : string.Join(", ", response.Content.Headers.ContentEncoding);
-        if ((int)response.StatusCode != 200 || type != mediaType || encoding != "identity")
+        if ((int)response.StatusCode != 200 || (mediaType != null && type != mediaType) || encoding != "identity")
             throw new SdppDiscoveryException($"Unexpected response (HTTP {(int)response.StatusCode}; expected {mediaType})");
         using var stream = response.Content.ReadAsStream(ct);
         // Every read ends at the deadline: a server that stops sending would otherwise hold a synchronous read forever.
@@ -543,6 +544,40 @@ internal static class Doh
         _ => ex.Message,
     };
 
+    internal static Answer Agreement(string name, string primary, Func<string, string, Answer?>? provider)
+    {
+        var pool = new[] { primary, "google", "cloudflare", "quad9", "dnssb" }.Distinct().ToArray();
+        var answers = new Answer?[pool.Length];
+        void Ask(int i)
+        {
+            try { answers[i] = provider == null ? Lookup(name, pool[i]) : provider(name, pool[i]); }
+            catch (Exception ex) when (ex is TimeoutException or HttpRequestException or OperationCanceledException ||
+                ex is SdppDiscoveryException { InnerException: HttpRequestException or OperationCanceledException or TimeoutException })
+            { answers[i] = null; }
+            catch (SdppDiscoveryException) { answers[i] = new Answer([], "indeterminate"); }
+        }
+        Ask(0);
+        if (answers[0] is { State: not "insecure" } first) return first with { Resolvers = [primary] };
+        Parallel.Invoke(() => Ask(1), () => Ask(2));
+        if (answers.Take(3).Count(a => a == null) == 1) Ask(3);
+        var ids = pool.Where((_, i) => answers[i] != null).ToArray();
+        var lines = new List<string>();
+        var conflict = false;
+        foreach (var answer in answers.OfType<Answer>())
+        {
+            if (answer.State is not ("secure" or "insecure")) { conflict = true; continue; }
+            KeyRecord key;
+            try { key = Core.ParseKeyRecord(answer.Txt); }
+            catch (SdppDiscoveryException) { conflict = true; continue; }
+            if (key.Ph == null) return answer with { Resolvers = ids };
+            if (answer.State != "insecure") conflict = true;
+            lines.Add(key.Line);
+        }
+        if (conflict || lines.Count < 3 || lines.Distinct().Count() != 1)
+            throw new SdppDiscoveryException("Fewer than three agreeing unsigned DNS answers");
+        return new Answer([lines[0]], "insecure") { Resolvers = ids };
+    }
+
     public static Answer Lookup(string name, string resolver)
     {
         var deadline = DateTime.UtcNow.AddSeconds(10);
@@ -551,6 +586,7 @@ internal static class Doh
             using var handler = new SocketsHttpHandler
             {
                 AllowAutoRedirect = false,
+                UseCookies = false,
                 AutomaticDecompression = DecompressionMethods.None,
                 UseProxy = true,
             };
@@ -558,7 +594,7 @@ internal static class Doh
             DnsMessage Query(DnsWireName qname, int qtype)
             {
                 var remaining = deadline - DateTime.UtcNow;
-                if (remaining <= TimeSpan.Zero) throw new SdppDiscoveryException("DNS lookup deadline exceeded");
+                if (remaining <= TimeSpan.Zero) throw new SdppDiscoveryException("DNS lookup deadline exceeded", new TimeoutException());
                 var q = DnsMessage.Query(qname, qtype);
                 var encoded = Core.UrlB64NoPad(q);
                 using var cts = new CancellationTokenSource(remaining < TimeSpan.FromSeconds(5) ? remaining : TimeSpan.FromSeconds(5));
@@ -571,6 +607,7 @@ internal static class Doh
                 req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/dns-message"));
                 req.Headers.AcceptEncoding.Add(new StringWithQualityHeaderValue("identity"));
                 using var res = client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token).GetAwaiter().GetResult();
+                if (res.StatusCode != HttpStatusCode.OK) throw new HttpRequestException($"DoH HTTP {(int)res.StatusCode}");
                 return ReadResponse(q, qname, qtype, ResponseBytes(res, "application/dns-message", 65535, deadline, cts.Token));
             }
             var qn = DnsWireName.FromText(name);

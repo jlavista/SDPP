@@ -1,0 +1,138 @@
+import json
+from pathlib import Path
+
+import pytest
+
+import sdpp
+from sdpp import cli, core, doh, witness, witness_publish
+from support import DOMAIN, KEY87, TXT, pq_fixture, samples
+
+F = pq_fixture("sdpp-witness-cases-00.json")
+LINE = TXT["key1._sdpp.example.org"]
+
+
+@pytest.mark.parametrize("case", F["cases"], ids=lambda c: c["id"])
+def test_timeline(case):
+    groups = {}
+    for name in case["captures"]:
+        c = F["captures"][name]
+        obs = witness.observation(F["url"], F["record"], c["url"], c["status"], c["at"],
+                                  c["body"].encode(), "", F["now"])
+        if obs:
+            groups.setdefault(c["id"], []).append(obs)
+    result = witness.assess(tuple(witness.Witness(i, tuple(rows)) for i, rows in groups.items()),
+                            F["now"], case["minWitnesses"])
+    assert result.on_record_since == case["onRecordSince"]
+    assert (result.conflict is not None) == (case["expected"] == "Unable to verify")
+    if "firstSeen" in case:
+        assert case["firstSeen"] == result.first_seen
+
+
+@pytest.mark.parametrize("case", F["pointers"])
+def test_pointers(case):
+    def sign():
+        return sdpp.sign_detached(b"news", DOMAIN, "key1", KEY87, witness_pointers=case["values"])
+    if not case["valid"]:
+        with pytest.raises(core.FormatError):
+            sign()
+    else:
+        sidecar = sign()
+        assert sdpp.verify_offline(b"news", sidecar=sidecar)[0].valid
+        assert list(core.parse(sidecar.decode().rstrip()).evidence) == [("wit", p) for p in case["values"]]
+
+
+@pytest.mark.parametrize("case", F["dns"])
+def test_discovery(case):
+    replies = dict(zip(doh.RESOLVERS, case["answers"]))
+    calls = []
+
+    def lookup(owner, provider):
+        r = replies[provider]
+        if r == "timeout":
+            raise TimeoutError
+        line = {"revoked": "v=SDPP1; a=mldsa87; ph=", "changed": F["record"]}.get(r, LINE)
+        return core.Answer((line,), r if r in ("secure", "indeterminate") else "insecure")
+
+    def get(i, url, *args):
+        calls.append(url)
+        raise core.DiscoveryError("offline test")
+
+    report = sdpp.verify(b"news", sidecar=sdpp.sign_detached(b"news", DOMAIN, "key1", KEY87),
+                         lookup_provider=lookup, witness_get=get)
+    assert report.records[0].status == case["expected"]
+    assert bool(calls) == case["witness"] and report.https_lookups == 0
+    assert sdpp.is_verified(report) == case["expected"].startswith("Verified")
+
+
+def test_profiles_and_conflict(monkeypatch):
+    monkeypatch.setattr(witness.time, "time", lambda: F["now"])
+    sidecar = sdpp.sign_detached(b"news", DOMAIN, "key1", KEY87, witness_pointers=("perma:AB12-CD34",))
+
+    def get(i, url, *args):
+        assert url.startswith(("https://web.archive.org/", "https://arquivo.pt/"))
+        if "cdx?" in url:
+            return (json.dumps(F["indexes"]["ia"]) if i == "ia" else F["indexes"][i]).encode()
+        assert url.endswith("id_/" + F["url"])
+        return (replay[i] + "\n").encode()
+
+    def verify(**kwargs):
+        return sdpp.verify(b"news", sidecar=sidecar, lookup_provider=lambda n, r: core.Answer((LINE,), "insecure"),
+                           witness_get=get, fetch_https_key=lambda *args: pytest.fail("publisher"), **kwargs)
+    replay = {"ia": LINE, "arquivo": LINE}
+    row = verify(min_witnesses=2).records[0]
+    assert row.status == sdpp.VERIFIED_PUBLIC_RECORD and row.on_record_since == 1795219200
+    assert row.witnesses[-1].links == ("https://perma.cc/AB12-CD34",)
+    replay["arquivo"] = F["record"]
+    assert verify().records[0].status == sdpp.UNABLE_TO_VERIFY
+
+
+def test_save_and_append(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setenv("PERMA_API_KEY", "fixture-only")
+    monkeypatch.setattr(doh, "fetch_https_key", lambda d, s, *, exact_url: LINE.encode())
+    monkeypatch.setattr(witness_publish, "_request", lambda *a, **kw: {"guid": "AB12-CD34", "url": kw["json"]["url"]})
+    assert witness_publish.save(DOMAIN, "key1", LINE, ("perma",))[0]["status"] == "manual"
+    result = witness_publish.save(DOMAIN, "key1", LINE, ("perma", "arquivo"), confirm=True)
+    assert [r["status"] for r in result] == ["submitted", "manual"]
+    assert "fixture-only" not in json.dumps(result)
+    for name, data in [("news.sdpp", sdpp.sign_detached(b"news", DOMAIN, "key1", KEY87)),
+                       ("image.png", sdpp.sign_embedded(samples()["png"], DOMAIN, "key1", KEY87))]:
+        path = tmp_path / name
+        path.write_bytes(data)
+        assert cli.main(["evidence", "add-witness", str(path)]) == 0
+        payload = path.read_bytes()
+        if name.endswith(".png"):
+            payload = sdpp.extract_embedded(payload).payload
+        rec = core.parse(payload.decode().rstrip())
+        assert rec.evidence == (("wit", "perma:AB12-CD34"),)
+        assert core.check_signature(rec, "png" if name.endswith(".png") else "detached")
+
+
+def test_wayback_checks_job_and_bytes(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setenv("IA_ACCESS_KEY", "fixture")
+    monkeypatch.setenv("IA_SECRET_KEY", "fixture")
+    monkeypatch.setattr(doh, "fetch_https_key", lambda d, s, *, exact_url: LINE.encode())
+    monkeypatch.setattr(witness_publish.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(witness_publish, "_request", lambda method, *a, **kw: {"job_id": "123"} if method == "POST"
+                        else {"status": "success", "job_id": "123", "timestamp": "20261121000000", "original_url": F["url"]})
+    monkeypatch.setattr(witness, "_get", lambda *args: b"old")
+    assert witness_publish.save(DOMAIN, "key1", LINE, ("ia",), confirm=True)[0]["status"] == "error"
+    assert not witness_publish.stored(DOMAIN, "key1")
+    monkeypatch.setattr(witness, "_get", lambda *args: LINE.encode())
+    assert witness_publish.save(DOMAIN, "key1", LINE, ("ia",), confirm=True)[0]["status"] == "archived"
+    assert witness_publish.stored(DOMAIN, "key1") == ("ia:20261121000000",)
+
+
+def test_pending_wayback_job_is_not_success(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setenv("IA_ACCESS_KEY", "fixture")
+    monkeypatch.setenv("IA_SECRET_KEY", "fixture")
+    monkeypatch.setattr(doh, "agreement", lambda name: core.Answer((LINE,), "secure"))
+    monkeypatch.setattr(doh, "fetch_https_key", lambda d, s, *, exact_url: LINE.encode())
+    monkeypatch.setattr(witness_publish.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(witness_publish, "_request", lambda *args, **kw: {"job_id": "123", "status": "pending"})
+    args = ["witness", "save", "--domain", DOMAIN, "--selector", "key1", "--witness", "ia", "--confirm", "--json"]
+    assert cli.main(args) == 1
+    assert json.loads(capsys.readouterr().out)[0]["status"] == "unconfirmed"
+    assert not witness_publish.stored(DOMAIN, "key1")

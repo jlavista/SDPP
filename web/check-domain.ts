@@ -2,9 +2,9 @@ import {
   algorithmLabel, algorithmSpec, FormatError, httpsKeyUrl, httpsLineMatches, isKeyCandidate, octets, owner,
   publicKeyUrl, revocationLine,
 } from './core';
-import { checkPublicKeyFile, pubFinding, verdict, type Finding } from './domain-helpers';
+import { checkPublicKeyFile, checkPublicRecord, pubFinding, publicRecordFinding, verdict, type Finding } from './domain-helpers';
 import { el, element } from './dom';
-import { classifyDnsRecord, diagnoseDns, endpoints, type ClassifiedDns } from './doh';
+import { diagnoseAgreement, endpoints, type ClassifiedDns } from './doh';
 import {
   findingRow, firstLogged, logTexts, lookupHistory, registrationTexts, requestFailed, summaryText,
   unavailableRegistration, type HistoryLookup,
@@ -86,13 +86,14 @@ function httpsFinding(dns: ClassifiedDns, https: HttpsCheck | undefined): Findin
 }
 
 function render(target: HTMLElement, domain: string, selector: string, ownerName: string, resolverUrl: string,
-  dns: ClassifiedDns, https: HttpsCheck | undefined, pubCheck: HttpsCheck | undefined): { history: HTMLElement; age: HTMLElement } {
+  dns: ClassifiedDns, https: HttpsCheck | undefined, pubCheck: HttpsCheck | undefined) {
   const pub = pubFinding(dns, pubCheck);
   const v = verdict(dns, https, pub, domain, selector, ownerName);
   const head = document.createElement('section');
   const badge = element('strong', v.badge);
   badge.dataset.kind = v.kind;
-  head.append(badge, element('p', v.summary));
+  const summary = element('p', v.summary);
+  head.append(badge, summary);
   const where = document.createElement('p');
   where.className = 'domain-meta';
   where.append('DNS record: ', code(ownerName), document.createElement('br'),
@@ -118,8 +119,8 @@ function render(target: HTMLElement, domain: string, selector: string, ownerName
     section('3. Public key file (.pub, optional)', pub),
     history,
     age,
-    element('p', `Resolver: ${resolverUrl}.`));
-  return { history, age };
+    element('p', `Resolver: ${dns.diag.resolvers?.join(', ') || resolverUrl}.`));
+  return { history, age, badge, summary };
 }
 
 /**
@@ -244,14 +245,37 @@ export function wireDomainChecker() {
     const registration = import('./domain-age').then(m => m.checkRegistrations([domain], now))
       .then(found => found.get(domain)!)
       .catch((error: unknown) => unavailableRegistration(domain, error instanceof Error ? error.message || error.name : String(error)));
-    const dns = classifyDnsRecord(await diagnoseDns(ownerName, activeProvider));
+    const dns = await diagnoseAgreement(ownerName, activeProvider);
     const classified = dns.diag.state !== 'indeterminate' && !!dns.key;
-    // The HTTPS line is part of the setup only for a confirmed unsigned delegation (for a key or a revocation).
+    // This publisher diagnostic checks the optional website copy, not reader consent.
     const [https, pub] = await Promise.all([
       classified && dns.diag.state === 'insecure' ? inspectPublisherHttps(domain, selector) : undefined,
       classified && !dns.key!.revoked ? inspectPublicKeyFile(domain, selector) : undefined,
     ]);
     const blocks = render(resultEl, domain, selector, ownerName, endpoints[activeProvider], dns, https, pub);
+    if (classified && !dns.key!.revoked && algorithmSpec(dns.key!.algorithm)) {
+      const block = element('section', '');
+      const button = element('button', 'Check public record');
+      button.type = 'button';
+      block.append(element('strong', 'Key record witnesses'), element('p',
+        'Compare this DNS line with Arquivo.pt and check Wayback dates. Both services see the key URL and your address. This diagnostic does not authorize a key.'), button);
+      blocks.history.before(block);
+      button.addEventListener('click', async () => {
+        button.disabled = true;
+        const result = await checkPublicRecord(domain, selector, dns.key!.line);
+        const finding = publicRecordFinding(result);
+        button.remove();
+        for (const detail of finding.details) block.append(element('p', detail));
+        block.append(element('p', finding.summary));
+        if (dns.diag.state === 'insecure') {
+          blocks.badge.textContent = finding.badge;
+          if (result.conflict != null) {
+            blocks.badge.dataset.kind = 'invalid';
+            blocks.summary.textContent = finding.summary;
+          }
+        }
+      }, { once: true });
+    }
     void history.then(checked => showHistory(blocks.history, checked, selector, comparableTxt(dns), now));
     void Promise.all([registration, history]).then(([found, checked]) => showAge(blocks.age, found, checked, domain, selector, now));
   });

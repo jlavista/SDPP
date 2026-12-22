@@ -5,19 +5,37 @@ SDPP Desktop signs and verifies files with the Simple Domain Provenance
 Protocol (https://sdpp.net). It is one program that works two ways:
 
   * Double-click it (or run "sdpp" with no arguments) to open the app in
-    its own window. The app runs only on this computer; your files never
-    leave it. Only lookups (DNS, the publisher's key files and key history,
-    and the domain's registration date over RDAP) and trusted-timestamp
-    requests, which carry only a hash of the signature, go out.
+    its own window. Documents and private keys stay on this computer.
+    Verification uses DNS. Website and registration checks are opt-in.
+    The publisher's domain setup diagnostic also checks website files
+    and registration dates; the wizard's DNS-only step does not.
+    Timestamp requests carry only a hash of the signature and a nonce.
   * Run "sdpp help" in a terminal for the command-line tool (keygen, sign,
     sign-folder, verify, inspect, check-domain, strip, timestamp, ...).
 
 Close the window or click "Quit" in the app to stop it. Run "sdpp app
 --browser" to use the app in your web browser instead.
 
+DNSSEC verification skips archives. For unsigned DNS, three independent
+resolvers must agree before the public record check. Archives see the
+key URL and your address, not your document.
+Use Verify > Options to choose services, set the minimum or skip them.
+Publisher confirmation requires separate permission. Keys > Key record
+witnesses checks captures, offers manual save links, and can request
+public submissions with confirmation. Perma.cc links do not count.
+
+Keys > Publish key history checks your published entries.txt. Get Save
+Page Now links for the history and each signing key's matching .txt and
+.pub files, or use your Archive.org API keys for automatic captures.
+Archive.org can keep the complete files. You can also log signed entry
+hashes in Sigsum. Confirmed submissions can be permanent.
+Deploy only submitter.pub and the numbered .proof files beside
+entries.txt. Back up the separate, unencrypted Sigsum private key;
+never publish it. See "sdpp help history-publish".
+
 {{FIRST_RUN}}
 
 Contents: {{CONTENTS}}, README.txt (this file), LICENSE, NOTICES.txt
-(the notices of the data built into the program).
+(notices for bundled data and software).
 Documentation: https://sdpp.net and apps/sdpp-desktop/README.md in the
 SDPP source repository.

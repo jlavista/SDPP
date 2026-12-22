@@ -28,7 +28,7 @@
           <a href="./specifications.html#key-history-optional-key-history">Key history in the draft</a>
         </div>
       </div>
-      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#key-history-optional-key-history"><code>draft-lavista-sdpp-key-history-00</code></a></p>
+      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#key-history-optional-key-history"><code>draft-lavista-sdpp-key-history-01</code></a></p>
     </header>
     <noscript><p>The key history checker needs JavaScript. You can still read this guide, or check a key history with <a href="./cli.html#history-verify"><code>sdpp history-verify</code></a>.</p></noscript>
     <div class="primer">
@@ -75,7 +75,7 @@
         <section>
           <h2 id="post-quantum" tabindex="-1">Post-quantum security</h2>
           <ul>
-            <li>The transparency log only ever sees hashes of the entries, never the entries or the keys.</li>
+            <li>The transparency log receives entry hashes, a separate submitter public key and signatures, never the entries or the SDPP keys.</li>
             <li>All of the history's authority comes from ML-DSA signatures and the SHA-512 chain, which are designed to stay secure against quantum computers.</li>
             <li>Sigsum signs its own checkpoints with classical Ed25519 signatures, which protect only the log. If Ed25519 were ever broken, an attacker could fake log proofs, but not entries, endorsements or the chain, and the unchanged entries could be logged again in a post-quantum log.</li>
           </ul>
@@ -91,9 +91,11 @@ sdpp history-add --history entries.txt --domain acme.example.org --selector root
             <li><strong>Add each signing key, endorsed by the root key.</strong>
               <pre><code>sdpp keygen --domain acme.example.org --selector press1
 sdpp history-add --history entries.txt --domain acme.example.org --selector press1 --key press1.pem --endorser root --endorser-key root.pem</code></pre></li>
-            <li><strong>Log each new entry.</strong> <code>sdpp history-log</code> writes the SHA-256 of each entry, without contacting the log, and prints the <code>sigsum-submit</code> command, from Sigsum's own tools, that logs them and saves each proof as <code>&lt;n&gt;.proof</code>.
-              <pre><code>sdpp history-log entries.txt --out log-messages</code></pre></li>
-            <li><strong>Publish the files</strong> at <code>https://acme.example.org/.well-known/sdpp/history/</code>: <code>entries.txt</code>, each <code>&lt;n&gt;.proof</code>, and <code>submitter.pub</code>, the public key of your Sigsum submitter key (never an SDPP key). Serve <code>entries.txt</code> unchanged, as <code>text/plain</code> with <code>Access-Control-Allow-Origin: *</code>, and keep its LF line endings: any changed byte breaks the chain.</li>
+            <li><strong>Serve the signed history</strong> at <code>https://acme.example.org/.well-known/sdpp/history/entries.txt</code> unchanged, as <code>text/plain</code> with <code>Access-Control-Allow-Origin: *</code>. Keep its LF line endings.</li>
+            <li><strong>Log the entries and optionally archive the history and public keys.</strong> In the <a href="./downloads.html#preview">Desktop and CLI preview</a>, use <a href="./cli.html#history-publish"><code>sdpp history-publish</code></a> or <strong>Keys &gt; Publish key history</strong> in Desktop. This example logs missing hashes in Sigsum and gives you Archive.org save links for <code>entries.txt</code> and the matching <code>.txt</code> and <code>.pub</code> files already on your site. Run it again after publishing a new key record to include that file:
+              <pre><code>sdpp history-publish entries.txt --domain acme.example.org --sigsum --archive-link --confirm</code></pre>
+              To prepare hashes offline instead, run <code>sdpp history-log entries.txt --out log-messages</code> and follow its <code>sigsum-submit</code> instructions. Either way, serve each numbered <code>.proof</code> and the submitter's public key, <code>submitter.pub</code>, beside <code>entries.txt</code>. Never publish a private key.</li>
+              <li><strong>Keep a separate archive copy.</strong> You can also save the <code>entries.txt</code> URL manually with the <a href="./publishers.html#witnesses">same archive services</a>. A history copy is not a key record observation. Only <code>&lt;selector&gt;.txt</code> counts for file verification. Sigsum log witnesses instead cosign log checkpoints; the two checks are independent.</li>
             <li><strong>Keep the order of the draft's <a href="./specifications.html#key-history-publisher-procedure">publisher procedure</a>.</strong> Add a new key to the history, and log it, before you publish its key record. Give a retirement the same <code>na</code> as the key record. Revoke a key record first, then record the revocation. The <a href="./rotate.html#key-history">rotation guide</a> has the commands.</li>
             <li><strong>Point signatures at the history (optional).</strong> <code>sdpp sign --history entries.txt</code>, or the key history option of the <a href="./sign-file.html">web signer</a>, checks the signing key against your copy and adds <code>kh=</code>, the SHA-512 of its newest entry, to the signature. It is an unsigned pointer, not a proof.</li>
           </ol>
@@ -134,7 +136,7 @@ sdpp history-add --history entries.txt --domain acme.example.org --selector pres
           </div>
           <div id="kh-log" hidden>
             <h3>Check the public log</h3>
-            <p class="hint" id="kh-log-hint">Fetches the Sigsum proof of each entry (<code>&lt;n&gt;.proof</code>) and <code>submitter.pub</code> from beside <code>entries.txt</code>, then checks each proof in your browser against the Sigsum trust policy that <code>submitter.pub</code> names (by default <code>sigsum-generic-2025-1</code>): the submitter's signature of the entry's hash, the log's signature, the witnesses' cosignatures and the inclusion of the entry. The log itself is not contacted. For a local file, use <code>sdpp history-verify entries.txt --domain &lt;domain&gt; --log</code>.</p>
+            <p class="hint" id="kh-log-hint">Fetches the Sigsum proof of each entry (<code>&lt;n&gt;.proof</code>) and <code>submitter.pub</code> from beside <code>entries.txt</code>, then checks each proof in your browser against the Sigsum trust policy that <code>submitter.pub</code> names (by default <code>sigsum-generic-2025-1</code>): the submitter's signature of the entry's hash, the log's signature, the log witnesses' cosignatures and the inclusion of the entry. The log itself is not contacted. For a local file, use <code>sdpp history-verify entries.txt --domain &lt;domain&gt; --log</code>.</p>
             <form id="kh-log-form">
               <fieldset><legend class="sr">Check the Sigsum proofs of the key history</legend>
                 <div class="actions"><button id="kh-log-check" type="submit" aria-describedby="kh-log-hint">Check the public log</button></div>

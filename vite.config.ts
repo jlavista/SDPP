@@ -6,14 +6,15 @@ import { defineConfig, type Plugin } from 'vite';
 const SITE = 'https://sdpp.net';
 
 const DRAFTS = new Map([
-  ['SDPPCORE', { prefix: 'core', docname: 'draft-lavista-sdpp-00' }],
-  ['SDPPEVIDENCE', { prefix: 'evidence', docname: 'draft-lavista-sdpp-evidence-00' }],
-  ['SDPPHISTORY', { prefix: 'key-history', docname: 'draft-lavista-sdpp-key-history-00' }],
-  ['SDPPEMB', { prefix: 'embedded', docname: 'draft-lavista-sdpp-embedded-00' }],
-  ['SDPPPDF', { prefix: 'pdf', docname: 'draft-lavista-sdpp-pdf-00' }],
+  ['SDPPCORE', { prefix: 'core', docname: 'draft-lavista-sdpp-01' }],
+  ['SDPPEVIDENCE', { prefix: 'evidence', docname: 'draft-lavista-sdpp-evidence-01' }],
+  ['SDPPHISTORY', { prefix: 'key-history', docname: 'draft-lavista-sdpp-key-history-01' }],
+  ['SDPPWITNESS', { prefix: 'witness', docname: 'draft-lavista-sdpp-witness-00' }],
+  ['SDPPEMB', { prefix: 'embedded', docname: 'draft-lavista-sdpp-embedded-01' }],
+  ['SDPPPDF', { prefix: 'pdf', docname: 'draft-lavista-sdpp-pdf-01' }],
 ]);
 
-const DEFAULT_FOOTER_NOTE = 'SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-00) without IETF standard status. Reference code is BSD-3-Clause.';
+const DEFAULT_FOOTER_NOTE = 'SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-01) without IETF standard status. Reference code is BSD-3-Clause.';
 
 const NAV_ITEMS: ReadonlyArray<{ href: string; page: string; label: string }> = [
   { href: './basics.html', page: 'basics.html', label: 'How it works' },
@@ -49,6 +50,7 @@ const FOOTER_GROUPS: ReadonlyArray<{ heading: string; links: ReadonlyArray<{ hre
       { href: './check-domain.html', label: 'Check domain' },
       { href: './rotate.html', label: 'Key rotation' },
       { href: './key-history.html', label: 'Key history' },
+      { href: './specifications.html#witness', label: 'Key record witnesses' },
       { href: './cli.html', label: 'Command-line tool' },
       { href: './desktop.html', label: 'Desktop app' },
       { href: './users.html', label: 'Reader guide' },

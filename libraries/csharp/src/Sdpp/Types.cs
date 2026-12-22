@@ -6,7 +6,10 @@ using System.Text;
 namespace Sdpp;
 
 /// <summary>A DNS TXT answer: the TXT strings and the DNSSEC <c>State</c> (<c>secure</c>, <c>insecure</c> or <c>indeterminate</c>).</summary>
-public sealed record Answer(IReadOnlyList<string> Txt, string State);
+public sealed record Answer(IReadOnlyList<string> Txt, string State)
+{
+    internal string[] Resolvers { get; init; } = [];
+}
 
 /// <summary>An accepted timestamp with its one-based token number and SHA-256 of the trust anchor DER.</summary>
 public sealed record TimestampEvidence(int Token, bool Renewal, long Time, string Authority, string AnchorSha256,
@@ -63,6 +66,18 @@ public sealed record Result(string Status, string Reason, string? Domain = null,
 {
     /// <summary>The <c>na</c> retirement cutoff (Unix seconds) of the live key record, when one parsed and has <c>na</c>.</summary>
     public long? KeyNotAfter { get; init; }
+    public IReadOnlyList<string> Resolvers { get; init; } = [];
+    public WitnessReport? PublicRecord { get; init; }
+    public IReadOnlyList<Witness> Witnesses => PublicRecord?.Witnesses ?? [];
+    public long? FirstSeen => PublicRecord?.FirstSeen;
+    public long? OnRecordSince => PublicRecord?.OnRecordSince;
+    public long? Threshold => PublicRecord?.Threshold;
+    public int? MinWitnesses => PublicRecord?.MinWitnesses;
+    public string? Path => Status switch
+    {
+        Sdpp.VerifiedDnssec => "dnssec", Sdpp.VerifiedDns => "dns", Sdpp.VerifiedPublicRecord => "dns+public-record",
+        Sdpp.VerifiedDnsHttps => "dns+https", _ => null
+    };
 }
 
 /// <summary>
@@ -80,7 +95,7 @@ public sealed record Report(string Binding, IReadOnlyList<Result> Records, int K
         if (expectedDomain is not null) Sdpp.DnsName(expectedDomain, "a");
         var states = Records.Select(r => r.Status switch
         {
-            Sdpp.VerifiedDnssec or Sdpp.VerifiedDnsHttps => "Verified",
+            Sdpp.VerifiedDnssec or Sdpp.VerifiedDnsHttps or Sdpp.VerifiedDns or Sdpp.VerifiedPublicRecord => "Verified",
             Sdpp.Invalid or Sdpp.Revoked => "Not verified",
             Sdpp.Unsigned => "No signature",
             _ => "Could not check"
@@ -89,7 +104,7 @@ public sealed record Report(string Binding, IReadOnlyList<Result> Records, int K
             .Select(g => new DomainGroup(g.Key, g.Select(row => row.Index).ToArray()))
             .OrderBy(g => g.Records.Min(i => Records[i].Status switch
             {
-                Sdpp.VerifiedDnssec or Sdpp.VerifiedDnsHttps => 0,
+                Sdpp.VerifiedDnssec or Sdpp.VerifiedDnsHttps or Sdpp.VerifiedDns or Sdpp.VerifiedPublicRecord => 0,
                 Sdpp.Revoked => 1,
                 Sdpp.Invalid => 2,
                 _ => 3

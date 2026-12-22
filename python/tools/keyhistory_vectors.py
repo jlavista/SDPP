@@ -868,6 +868,9 @@ def evidence_tail_section() -> dict:
     k8 = digest(LINES["rotation"][8])
     parse = [
         ("none", "No evidence.", "", []),
+        ("wit", "A Perma.cc pointer.", "; wit=perma:AB12-CD34", [("wit", "perma:AB12-CD34")]),
+        ("wit-unknown", "A future witness.", "; wit=other:v1_2", [("wit", "other:v1_2")]),
+        ("wit-four", "Four witness pointers.", "; wit=ia:20261121120000" * 4, [("wit", "ia:20261121120000")] * 4),
         ("kh", "A kh pointer.", f"; kh={k8}", [("kh", k8)]),
         ("kh-and-unknown", "kh, then an unknown field.", f"; kh={k8}; zz=1", [("kh", k8), ("zz", "1")]),
         ("unknown-first", "An unknown field, then kh.", f"; zz=1; kh={k8}", [("zz", "1"), ("kh", k8)]),
@@ -894,6 +897,8 @@ def evidence_tail_section() -> dict:
         ("double-space", "Two spaces after the separator.", ";  kh=x"),
         ("five-tst", "Five tst fields.", "; tst=AAAA" * 5),
         ("two-dns", "Two dns fields.", "; dns=AAAA; dns=AAAA"),
+        ("wit-five", "Five witness pointers.", "; wit=perma:AB12-CD34" * 5),
+        ("wit-bad", "Malformed locator.", "; wit=perma:abc"),
     ]
     cases = []
     for cid, description, tail, evidence in parse:

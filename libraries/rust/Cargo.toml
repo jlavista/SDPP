@@ -6,7 +6,7 @@ rust-version = "1.87"
 # MSRV-aware dependency resolution: `cargo update` keeps Cargo.lock buildable with `rust-version`.
 resolver = "3"
 license = "BSD-3-Clause"
-description = "Simple Domain Provenance Protocol (SDPP): sign files offline with post-quantum ML-DSA keys and verify them against key records published in DNS (DNSSEC) or DNS plus HTTPS"
+description = "Simple Domain Provenance Protocol (SDPP): sign files offline with ML-DSA keys and verify them using DNSSEC or independent DNS resolvers and public key record witnesses"
 repository = "https://github.com/jlavista/SDPP"
 homepage = "https://sdpp.net/"
 readme = "README.md"
@@ -24,6 +24,7 @@ ecdsa = { version = "0.16", features = ["verifying"] }
 ed25519-dalek = { version = "2", features = ["rand_core"] }
 flate2 = "1"
 getrandom = { version = "0.4", features = ["sys_rng"] }
+httpdate = "1"
 idna = "1"
 indexmap = "2"
 ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc", "getrandom", "zeroize"] }
@@ -34,14 +35,13 @@ pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 regex = "1"
 roxmltree = "0.21"
 rsa = { version = "0.9", default-features = false, features = ["std", "sha2"] }
+serde_json = "1"
 sha1 = { version = "0.10", features = ["oid"] }
 sha2 = "0.10"
 tempfile = "3"
 ureq = { version = "2", default-features = false, features = ["tls"] }
+url = "2"
 zeroize = "1"
-
-[dev-dependencies]
-serde_json = "1"
 
 # Test builds only (ignored when the crate is a dependency): ML-DSA, PBKDF2 and RSA are slow without optimization.
 [profile.dev.package."*"]

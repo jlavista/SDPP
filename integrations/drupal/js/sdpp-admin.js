@@ -118,11 +118,14 @@
             return;
           }
           try {
-            setStatus(status, 'info', `Checking DNS and HTTPS for ${domain} (${selector})...`);
+            setStatus(status, 'info', `Checking ${domain} (${selector})...`);
             const sdpp = await loadSdpp();
-            const res = await sdpp.checkDomainLive(domain, selector, txt || undefined);
+            const res = await sdpp.checkDomainLive(domain, selector, txt || undefined, undefined, {
+              witnesses: document.getElementById('sdpp-check-witnesses').checked,
+              website: document.getElementById('sdpp-check-site').checked,
+            });
             const warn = res.warnings.length ? ` Note: ${res.warnings.join(' ')}` : '';
-            setStatus(status, res.ok ? 'ok' : 'error', res.summary + warn);
+            setStatus(status, res.ok ? 'ok' : 'error', `${res.badge}: ${res.summary}${warn}`);
           } catch (err) {
             setStatus(status, 'error', err?.message || String(err));
           }

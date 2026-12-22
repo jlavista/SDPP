@@ -6,6 +6,7 @@ import {
 import { detect, embedPayload, preferSidecar, prepareForSigning, UnsupportedContainer, UnsupportedProfile } from './embed';
 import type { PrivateKey } from './keyfile';
 import { checkHistoryPointerValue } from './keyhistory';
+import { checkPointer } from './witness';
 
 export interface RecordOptions {
   /** Binding identifier F (default `detached`). */
@@ -18,6 +19,7 @@ export interface RecordOptions {
   deterministic?: boolean;
   /** Key history pointer (`historyPointer`), appended after `b=` as the unsigned evidence field `kh=`. */
   historyPointer?: string | null;
+  witnessPointers?: readonly string[];
 }
 
 export interface SignOptions extends Omit<RecordOptions, 'binding'> {
@@ -66,7 +68,8 @@ export async function signRecord(content: Uint8Array, key: PrivateKey, domain: s
     `bh=${base64(await digest(content))}; b=`;
   const message = signingInput(unsigned, options.binding ?? 'detached');
   const signature = options.deterministic ? spec.dsa.sign(message, secretKey, { extraEntropy: false }) : spec.dsa.sign(message, secretKey);
-  const line = unsigned + base64(signature) + (pointer === null ? '' : `; kh=${pointer}`);
+  const line = unsigned + base64(signature) + (pointer === null ? '' : `; kh=${pointer}`) +
+    (options.witnessPointers ?? []).map(p => `; wit=${checkPointer(p)}`).join('');
   parse(line);
   return line;
 }

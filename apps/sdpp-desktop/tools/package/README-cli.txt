@@ -12,7 +12,9 @@ self-contained program: no installer, no runtime, nothing else to download.
   sdpp sign notes.txt --no-timestamp --domain example.org --selector press1 --key press1.pem
   sdpp sign-folder ./press --embed --domain example.org --selector press1 --key press1.pem
   sdpp verify report-signed.pdf
+  sdpp witness status --domain example.org --selector press1
   sdpp check-domain example.org press1
+  sdpp history-publish --domain example.org --archive-link
 
 keygen creates an ML-DSA-87 key (--alg mldsa65 for smaller signatures) and
 writes three files: press1.pem (the private key, encrypted with your
@@ -24,9 +26,28 @@ fully offline. Verifying looks up the publisher's key with DNS-over-HTTPS.
 "verify" exits with 0 when every signature is verified, 1 otherwise, and 2
 on errors.
 
+DNSSEC verification skips archives. For unsigned DNS, three independent
+resolvers must agree. Public archives then see the key record URL and
+your address, not your document. Disable them with --no-witness.
+Publisher HTTPS confirmation requires --confirm-publisher.
+"witness status" checks DNS and archives without visiting the publisher.
+"check-domain" visits the publisher even with --no-witness.
+See "sdpp help witness" for saving and "sdpp help evidence" for adding
+links to signed files. A Perma.cc link is for inspection only.
+
+After deploying your signed entries.txt, history-publish --archive-link
+gives you a Wayback Machine link for the history and each signing key's
+matching .txt and .pub files on your site. Use --archive with IA_ACCESS_KEY
+and IA_SECRET_KEY for automatic captures, or --sigsum with a local copy
+of entries.txt to log signed entry hashes, or both. These submissions
+require --confirm and may be permanent.
+Deploy only submitter.pub and the numbered .proof files beside
+entries.txt. Back up the separate, unencrypted Sigsum private key;
+never publish it. Run "sdpp help history-publish" for details.
+
 {{FIRST_RUN}}
 
 Contents: {{BINARY}} (the program), README.txt (this file), LICENSE, NOTICES.txt
-(the notices of the data built into the program).
+(notices for bundled data and software).
 Full command reference: https://sdpp.net/cli.html
 Want an app window too? Download SDPP Desktop: https://sdpp.net/downloads.html

@@ -31,6 +31,9 @@ func fetchFailed(format string, args ...any) error {
 	return &fetchError{fmt.Sprintf(format, args...)}
 }
 
+// Only a definite 404 is evidence that a publisher has not served a proof yet.
+var errHTTPNotFound = fetchFailed("Unexpected response (HTTP 404)")
+
 // connectError is a TCP connect or TLS handshake failure, after which the next address is tried.
 type connectError struct{ err error }
 
@@ -177,6 +180,9 @@ func pinnedGet(host, path string, limit int, deadline time.Time, accept, what st
 
 // readBody is the body of an HTTP 200 response without content coding, of at most limit octets before deadline.
 func readBody(res *http.Response, limit int, deadline time.Time) ([]byte, error) {
+	if res.StatusCode == http.StatusNotFound {
+		return nil, errHTTPNotFound
+	}
 	coding := "identity"
 	if values := res.Header.Values("Content-Encoding"); values != nil {
 		coding = strings.Join(values, ", ")

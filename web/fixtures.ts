@@ -3,7 +3,8 @@
 import { hexToBytes } from '@noble/hashes/utils.js';
 import vectorsJson from '../fixtures/sdpp-test-vectors-00.json';
 import timeJson from '../fixtures/sdpp-timestamp-example-00.json';
-import { DiscoveryError, httpsKeyUrl, utf8, type Confirm, type Resolver } from './core';
+import { DiscoveryError, utf8, type Resolver } from './core';
+import type { WitnessOptions } from './witness';
 
 export interface Vector {
   id: string;
@@ -35,6 +36,7 @@ export interface TestVectors {
   key_files?: { id: string; description: string; pem: string; passphrase: string | null; expect: 'load' | 'reject';
     algorithm?: string; seed_hex?: string }[];
   version_envelopes?: { record: string; expect: string }[];
+  witness_tails?: string[];
 }
 
 export interface TimeEvidenceJson {
@@ -87,9 +89,8 @@ export interface DemoFixture {
   /** The reference record with a direct timestamp and a renewal (test-only TSA). */
   stampedSidecar: Uint8Array | undefined;
   testTsaRoot: string | undefined;
-  /** Answers like an unsigned zone, so the sample also exercises the publisher HTTPS line. */
   resolve: Resolver;
-  confirm: Confirm;
+  witness: WitnessOptions;
 }
 
 export function demoFixture(): DemoFixture {
@@ -102,11 +103,12 @@ export function demoFixture(): DemoFixture {
     testTsaRoot: stamped ? timestampExample.tsa_root_pem : undefined,
     resolve: async name => {
       if (name !== ownerName(v.dns_owner)) throw new DiscoveryError('No matching fixture key record');
-      return { txt: [v.dns_txt], state: 'insecure' };
+      return { txt: [v.dns_txt], state: 'insecure', resolvers: ['Example A', 'Example B', 'Example C'] };
     },
-    confirm: async (domain, selector) => {
-      if (httpsKeyUrl(domain, selector) !== v.https_url) throw new DiscoveryError('No matching fixture HTTPS line');
-      return utf8.encode(v.https_body);
+    witness: {
+      witnesses: ['arquivo'],
+      get: async (_url, _limit, _signal, at) => utf8.encode(at === undefined
+        ? JSON.stringify({ timestamp: '20200101000000', url: v.https_url, status: '200' }) : v.https_body),
     },
   };
 }

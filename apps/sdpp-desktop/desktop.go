@@ -174,11 +174,12 @@ func nativeDialogsAvailable() bool {
 }
 
 var pickTitles = map[string]string{
-	"file":    "Choose a file",
-	"key":     "Choose your private key file",
-	"sidecar": "Choose the .sdpp signature file",
-	"history": "Choose the key history file (entries.txt)",
-	"folder":  "Choose a folder to sign",
+	"file":      "Choose a file",
+	"key":       "Choose your private key file",
+	"sidecar":   "Choose the .sdpp signature file",
+	"history":   "Choose the key history file (entries.txt)",
+	"submitter": "Choose the dedicated private Sigsum submitter key",
+	"folder":    "Choose a folder to sign",
 }
 
 func psQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }

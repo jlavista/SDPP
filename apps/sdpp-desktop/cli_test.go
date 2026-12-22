@@ -126,7 +126,7 @@ func TestUsageErrors(t *testing.T) {
 		{argv("sign", file, "extra.txt", s), "unrecognized arguments: extra.txt"},
 		{argv("sign", file, "--domain", "example.org", "--selector", "k1", "--key"), "argument --key: expected one argument"},
 		{argv("sign-folder", dir, s, "--tsa-roots", "public"), "unrecognized arguments: --tsa-roots"},
-		{argv("verify", file, "--resolver", "opendns"), "argument --resolver: invalid choice: 'opendns' (choose from 'cloudflare', 'google', 'quad9')"},
+		{argv("verify", file, "--resolver", "opendns"), "argument --resolver: invalid choice: 'opendns' (choose from 'cloudflare', 'google', 'quad9', 'dnssb')"},
 		{argv("verify", file, "--no-tsa", "--tsa-ca", "roots.pem"), "--no-tsa cannot be combined with --tsa-ca"},
 		{argv("verify", file, "--no-tsa", "--tsa-roots", "none"), "--tsa-roots cannot be combined with --tsa-ca or --no-tsa"},
 		{argv("verify", file, "--algorithms", "ed25519"), "--algorithms takes a comma-separated list of mldsa87, mldsa65"},
@@ -195,10 +195,11 @@ func TestKeygen(t *testing.T) {
 		"1. Publish this DNS TXT record:\n" +
 		"     Name   news._sdpp.example.org\n" +
 		"     Value  " + line + "\n" +
-		"2. If the zone is not DNSSEC-signed, also serve news.txt, unchanged, at\n" +
+		"2. For key record witnesses, serve news.txt, unchanged and without redirects, at\n" +
 		"     https://example.org/.well-known/sdpp/news.txt\n" +
 		"3. Recommended: serve news.pub at\n" +
-		"     https://example.org/.well-known/sdpp/news.pub\n"
+		"     https://example.org/.well-known/sdpp/news.pub\n" +
+		"4. Optional: once the files are live, run sdpp witness save --domain example.org --selector news\n"
 	if out != want {
 		t.Errorf("keygen output:\n%s\nwant:\n%s", out, want)
 	}
@@ -513,7 +514,7 @@ func TestVerifyResults(t *testing.T) {
 	if len(records) != 1 {
 		t.Fatalf("records: %s", top["records"])
 	}
-	checkKeys(t, "record", records[0], "status", "reason", "domain", "selector", "algorithm", "time", "time_evidence")
+	checkKeys(t, "record", records[0], "path", "status", "reason", "domain", "selector", "algorithm", "time", "time_evidence", "resolvers")
 	var rec map[string]json.RawMessage
 	json.Unmarshal(records[0], &rec)
 	checkKeys(t, "time_evidence", rec["time_evidence"], "status", "tokens", "trusted_time", "authority", "renewed_time",
@@ -542,16 +543,16 @@ func TestVerifyResults(t *testing.T) {
 		"  Algorithm    ML-DSA-87 (post-quantum signature)\n"+
 		"  Authorized   DNSSEC-signed key record at key1._sdpp.example.org\n"+
 		"  Signed at    ") ||
-		!strings.HasSuffix(out, " (stated by the signer)\n  Timestamp    none (the signing time is only the signer's claim)\n") ||
+		!strings.HasSuffix(out, " (stated by the signer)\n  Resolvers    cloudflare\n  Timestamp    none (the signing time is only the signer's claim)\n") ||
 		strings.Contains(strings.ToLower(out), "post-quantum verified") {
 		t.Errorf("verify: exit %d:\n%s", code, out)
 	}
 
-	// Not DNSSEC-signed: the publisher's HTTPS line must match.
+	// The publisher is contacted only after opt-in, never to obtain missing votes.
 	z.state = "insecure"
 	code, _ = runJSON(t, &res, "verify", file, "--json")
-	if code != 1 || res.HTTPSLookups != 0 || res.Verified {
-		t.Fatal("publisher contact requires consent")
+	if code != 0 || res.HTTPSLookups != 0 || !res.Verified || res.Records[0].Status != sdpp.StatusVerifiedDNS {
+		t.Fatal("three matching answers should verify without publisher contact")
 	}
 	code, out, _ = runCLI(t, "", "verify", file, "--confirm-publisher")
 	if code != 0 || !strings.Contains(out, "  Result       Verified (DNS + HTTPS)\n") || !strings.Contains(out, "  Authorized   key record at "+
@@ -593,11 +594,11 @@ func TestVerifyResults(t *testing.T) {
 		t.Errorf("another key published: exit %d, %s: %s", code, status, reason)
 	}
 	a.publish(t, z)
-	verifyLookupTXT = func(string) (sdpp.Answer, error) { return sdpp.Answer{}, errors.New("resolver unreachable") }
+	verifyLookupProvider = func(string, string) (sdpp.Answer, error) { return sdpp.Answer{}, errors.New("resolver unreachable") }
 	if code, status, reason := statuses(file); code != 1 || status != sdpp.StatusUnableToVerify || !strings.Contains(reason, "DNS lookup failed") {
 		t.Errorf("lookup failure: exit %d, %s: %s", code, status, reason)
 	}
-	verifyLookupTXT = z.lookupTXT
+	verifyLookupProvider = z.lookupProvider
 	os.WriteFile(file, []byte("tampered text\n"), 0o644)
 	if code, status, reason := statuses(file); code != 1 || status != sdpp.StatusInvalid || reason != "Content digest mismatch" {
 		t.Errorf("tampered: exit %d, %s: %s", code, status, reason)

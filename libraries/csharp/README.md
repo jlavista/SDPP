@@ -1,13 +1,15 @@
 # Sdpp for .NET
 
+**Source preview:** Build from this checkout for key record witnesses and three-resolver agreement. The published 0.3.0 package predates both changes.
+
 C# (.NET 10) implementation of the **Simple Domain Provenance Protocol (SDPP) version 1**
-([`draft-lavista-sdpp-00`](../../public/drafts/draft-lavista-sdpp-00.md)) and of the cross-language library API 0.3.0
+([`draft-lavista-sdpp-01`](../../public/drafts/draft-lavista-sdpp-01.md)) and of the cross-language library API 0.3.0
 ([`libraries/API.md`](../API.md)). A domain signs files offline with post-quantum **ML-DSA** (FIPS 204): `mldsa87`
 (ML-DSA-87, the default) or `mldsa65`. The record goes in a detached `.sdpp` sidecar or is embedded in one of 16 file
 formats. A verifier checks the SHA-512 content digest and the signature. It then authorizes the key through the DNS
 TXT record `v=SDPP1; a=<algorithm>; ph=<Base64 SHA-512 of the public key>` at `<selector>._sdpp.<domain>`. That
-record must be authenticated by DNSSEC or, for a proven-unsigned zone, confirmed by the byte-identical line at
-`https://<domain>/.well-known/sdpp/<selector>.txt`. Optional RFC 3161 timestamps (SHA-512 imprints, with renewals)
+record must be authenticated by DNSSEC or, for proven unsigned DNS, confirmed by three independent
+resolvers. Optional RFC 3161 timestamps (SHA-512 imprints, with renewals)
 show when a signature existed. A key record can carry a retirement cutoff `na`, after which only records with a trusted
 timestamp from before the cutoff verify. A domain may also publish an optional key history of its keys (*Key
 history* below), which is informational and never changes a verification result.
@@ -71,7 +73,7 @@ PrivateKey key = GenerateKey("mldsa87");
 File.WriteAllText("sdpp.key", ExportPrivateKey(key, "passphrase"));
 byte[] publicKey = PublicKey(key);
 Console.WriteLine($"{DnsName("example.com", "key1")}  TXT  \"{DnsTxtRecord(publicKey)}\"");
-// Without DNSSEC, also serve HttpsKeyFile(publicKey), the same line plus LF, at HttpsKeyUrl("example.com", "key1").
+// For key record witnesses, serve HttpsKeyFile(publicKey), the same line plus LF, at HttpsKeyUrl("example.com", "key1").
 
 // Sign inside a file (PNG, JPEG, PDF, MP4, DOCX, HTML, ...); other files fall back to a detached sidecar.
 key = LoadPrivateKey(File.ReadAllText("sdpp.key"), "passphrase");
@@ -87,7 +89,7 @@ Console.WriteLine(IsVerified(report) ? "OK" : "NOT VERIFIED");
 ```
 
 Pass `fetchHttpsKey: FetchHttpsKey` only with permission to disclose the reader's IP address, selector and
-request time to the publisher. Without a callback, unsigned DNS cannot establish authorization or revocation.
+request time to the publisher. A direct confirmation cannot replace the three-resolver check or override a conflict.
 
 When `SignFile` returns a sidecar, verify with `Verify(content, sidecar)`. Detached signatures, co-signatures,
 algorithm policy and revocation:
@@ -100,7 +102,7 @@ Report both = Verify(content, sidecar);
 // Local policy: only ML-DSA-87 records can verify; others are "Unable to verify" and the reason names the policy.
 Report strict = Verify(content, sidecar, algorithms: new[] { "mldsa87" });
 
-// Revoke a selector: publish this line in DNS instead of the key record (and at HttpsKeyUrl for unsigned zones).
+// Revoke a selector: publish this line in DNS instead of the key record (then update any web copy).
 string revocation = RevocationTxtRecord("mldsa87");   // "v=SDPP1; a=mldsa87; ph="
 ```
 
@@ -135,14 +137,14 @@ arguments are optional parameters, so name them (`filename: "a.png"`).
 | `IReadOnlyList<string> Algorithms` | `mldsa87`, `mldsa65` (default first) |
 | `const string DefaultAlgorithm` | `"mldsa87"` |
 | `IReadOnlyList<string> SupportedFormats` | `png, jpeg, webp, gif, pdf, mov, mp4, webm, mp3, docx, xlsx, pptx, html, js, css, json` (routing order) |
-| `IReadOnlyDictionary<string,string> Resolvers` | DoH endpoints: `cloudflare` (`https://cloudflare-dns.com/dns-query`), `google` (`https://dns.google/dns-query`), `quad9` (`https://dns.quad9.net/dns-query`) |
+| `IReadOnlyDictionary<string,string> Resolvers` | DoH endpoints: `cloudflare` (`https://cloudflare-dns.com/dns-query`), `google` (`https://dns.google/dns-query`), `quad9` (`https://dns.quad9.net/dns-query`), `dnssb` (`https://doh.dns.sb/dns-query`) |
 | `const string DefaultResolver` | `"cloudflare"` |
 | `IReadOnlyList<string> DefaultTsaUrls` | `http://timestamp.digicert.com`, then `https://timestamp.sectigo.com` (tool default; the protocol names no TSA) |
 | `const string PublicTsaRootsPem` | The built-in public RFC 3161 TSA roots (PEM), including DigiCert Trusted Root G4 and USERTrust RSA Certification Authority |
 | `const string PublicRoots` | `"public"`: selects `PublicTsaRootsPem` wherever TSA roots are expected |
 | `const string LastRecord` | `"last"`: selects the last record in `TimestampRequest` and `TimestampAttach` |
-| `const string VerifiedDnssec`, `VerifiedDnsHttps`, `Invalid`, `Revoked`, `UnableToVerify`, `Unsigned` | The exact status strings `"Verified (DNSSEC)"`, `"Verified (DNS + HTTPS)"`, `"Invalid"`, `"Revoked"`, `"Unable to verify"` and `"Unsigned"` |
-| `IReadOnlyList<string> Statuses` | All six status strings |
+| `const string VerifiedDnssec`, `VerifiedDnsHttps`, `VerifiedDns`, `VerifiedPublicRecord`, `Invalid`, `Revoked`, `UnableToVerify`, `Unsigned` | The exact status strings `"Verified (DNSSEC)"`, `"Verified (DNS + HTTPS)"`, `"Verified (DNS, 3 resolvers)"`, `"Verified (DNS + public record)"`, `"Invalid"`, `"Revoked"`, `"Unable to verify"` and `"Unsigned"` |
+| `IReadOnlyList<string> Statuses` | All eight status strings |
 | `const int Pbkdf2Iterations` | 600000, the PBKDF2 iteration count of encrypted key export |
 
 | Algorithm | Parameter set | Public key | Signature | PKCS#8 OID |
@@ -196,7 +198,7 @@ formats (`.js/.mjs/.cjs`, `.css`, `.json`). `deterministic: true` throws `SdppUn
 `historyPointer` is the value of `HistoryPointer(lines)` for the domain's key history (see *Key history*). Each record
 the call creates gets the unsigned evidence field `; kh=<value>` after `b=`; existing records are left unchanged. The
 value must be canonical padded Base64 of 64 octets, otherwise `SdppException` before anything is signed or written.
-Like all evidence it is not signed and never changes a verification result.
+The `kh` pointer is unsigned and never changes the verification result.
 
 ### Inspecting
 
@@ -214,7 +216,7 @@ and is not a signed field name, and the value is one or more printable ASCII cha
 (`IReadOnlyList<KeyValuePair<string,string>>`) lists every field in wire order: `tst` (an RFC 3161 token, also
 decoded into `TimestampTokens`), `dns` (DNS evidence), `kh` (a key history pointer) and unknown names, which are kept
 and otherwise ignored. Evidence is not covered by the signature. Beyond the limits below, only `tst` affects
-verification (as time evidence and, when trusted, for the `na` cutoff); `Verify` ignores `dns`, `kh` and unknown
+verification (as time evidence and, when trusted, for the `na` cutoff); `Verify` ignores `dns`, `kh`, `wit` and unknown
 fields.
 
 Limits (exceeding one is `Invalid`): the signed part is at most 65,536 octets; a record line, including evidence
@@ -226,11 +228,11 @@ fields, at most 131,072; at most 8 evidence fields per record, of which at most 
 | Signature | Description |
 |---|---|
 | `IReadOnlyList<OfflineResult> VerifyOffline(byte[] data, byte[]? sidecar = null, string? filename = null)` | Checks the SHA-512 digest and the ML-DSA signature with the enclosed key, without the network. Says nothing about domain authorization. Returns `OfflineResult(Domain, Selector, Time, Algorithm, Valid, Reason)`. |
-| `Report Verify(byte[] data, byte[]? sidecar = null, string? filename = null, string resolver = "cloudflare", TsaRoots? tsaRoots = null, IEnumerable<string>? algorithms = null, Func<string,Answer>? lookupTxt = null, Func<string,string,byte[]>? fetchHttpsKey = null)` | The draft's full procedure: the sidecar if given, otherwise the embedded signature, otherwise `Unsigned`. Timestamp tokens are checked only when `tsaRoots` is given. `algorithms` is the local policy (default: both); a refused record is `Unable to verify` and its reason contains `policy`. `lookupTxt` and `fetchHttpsKey` replace DNS and HTTPS, for tests or custom transports; they report failure by throwing or by returning `null`. |
+| `Report Verify(byte[] data, byte[]? sidecar = null, string? filename = null, string resolver = "cloudflare", TsaRoots? tsaRoots = null, IEnumerable<string>? algorithms = null, Func<string,Answer>? lookupTxt = null, Func<string,string,byte[]>? fetchHttpsKey = null, WitnessOptions? witness = null, Func<string,string,Answer?>? lookupProvider = null)` | The draft's full procedure: the sidecar if given, otherwise the embedded signature, otherwise `Unsigned`. Timestamp tokens are checked only when `tsaRoots` is given. `algorithms` is the local policy (default: both); a refused record is `Unable to verify` and its reason contains `policy`. `lookupTxt` and `fetchHttpsKey` replace DNS and HTTPS, for tests or custom transports; they report failure by throwing or by returning `null`. |
 | `Answer LookupKey(string domain, string selector, string resolver = "cloudflare")` | DoH TXT lookup (RFC 8484, DO bit set). Returns `Answer(Txt, State)`. `State` is `secure` (AD bit), `insecure` (only for a proven unsigned delegation, including authenticated NSEC3 opt-out) or `indeterminate`. Throws `SdppDiscoveryException` on failure. |
 | `byte[] FetchHttpsKey(string domain, string selector)` | GETs `HttpsKeyUrl`: HTTPS only (TLS 1.2 or 1.3), public DNS hostnames and public addresses only (the connection is pinned to a checked address; each resolved address is tried in turn when a connection fails), no credentials, query or referrer. Requires HTTP 200 and `text/plain`, and reads at most 256 octets within 8 seconds. Follows at most one redirect, and only one that `RedirectAllowed` accepts. |
 | `bool RedirectAllowed(string domain, string selector, int status, string? location)` | True only for 301, 302, 307 or 308 to `https://<alternate>/.well-known/sdpp/<selector>.txt`. The alternate is `www.<domain>`, or `<domain>` without its leading `www.` when at least two labels remain. Only the default port is allowed, with no userinfo, query or fragment. |
-| `bool IsVerified(Report report)` | True when there is at least one record and every record is `Verified (DNSSEC)` or `Verified (DNS + HTTPS)`. |
+| `bool IsVerified(Report report)` | True when there is at least one record and every record has one of the four `Verified` statuses. |
 
 Verify returns statuses, not exceptions. It throws only for invalid options (an unknown resolver or policy name) or
 when ML-DSA is unavailable. For each record, in order:
@@ -241,17 +243,29 @@ when ML-DSA is unavailable. For each record, in order:
    - It must be the only TXT value at `DnsName` that starts with `v=SDPP1`.
    - It must match: same `a`, and `ph` = SHA-512 of the record's key.
    - With DNSSEC (`secure`), a match is `Verified (DNSSEC)`.
-   - In a proven-unsigned zone, a match is `Verified (DNS + HTTPS)` only if `HttpsKeyUrl` serves the identical line,
-     plus at most one LF or CRLF.
-   - A revocation (`ph=` empty) is `Revoked`. In an unsigned zone it needs the identical revoked line over HTTPS;
-     otherwise the reason contains `revocation not confirmed`.
+   - For proven unsigned DNS, require three independent matching answers. If witnesses cannot corroborate
+     them, explicit consent allows an additional HTTPS check. An identical line (optional LF or CRLF)
+     gives `Verified (DNS + HTTPS)`. A requested check that fails gives `Unable to verify`.
+   - A revocation (`ph=` empty) in classified DNS is `Revoked` without checking the website.
    - A matching key record with a retirement cutoff `na` authorizes the record only if one of its direct `tst` tokens
      is trusted (this needs `tsaRoots`) and its time plus accuracy is at most `na`. Otherwise the record is
      `Unable to verify` with the reason `Key record retired at <yyyy-MM-ddTHH:mm:ssZ> (na=<na>); <problem>`, where the
      problem is `trusted timestamp exceeds retirement cutoff`, `the RFC 3161 timestamp omits accuracy (unknown
-     uncertainty)` or `verification requires a trusted RFC 3161 timestamp before cutoff`. This applies on both paths,
-     and the HTTPS line must repeat the same `na`.
+     uncertainty)` or `verification requires a trusted RFC 3161 timestamp before cutoff`. This applies on every path,
+     and any requested HTTPS line must repeat the same `na`.
    - Everything else is `Unable to verify`.
+
+For unsigned DNS, three independent operators must return the same key record. Key record witnesses
+are then checked by default; they see the key URL, address and time, not the file or signature.
+A matching capture at least 30 days old in the latest matching run earns `Verified (DNS + public record)`.
+Otherwise the result remains `Verified (DNS, 3 resolvers)` unless a requested HTTPS check is made.
+The newest conflicting capture gives `Unable to verify`; live DNS revocation always wins. DNSSEC
+skips witnesses. Internet Archive and Arquivo.pt supply raw copies; Perma.cc is link-only.
+
+Pass `witness: new WitnessOptions(Ids: [])` to disable lookups or `witness: new WitnessOptions(MinWitnesses: 2)` to require both services for the stronger label. Use `lookupProvider` for independent test answers. Read `Result.PublicRecord`; sign with `witnessPointers`.
+Up to four unsigned `wit=id:locator` fields fit within the eight-field evidence limit.
+Unknown IDs are preserved but not contacted. The observation dates are not proof of signing time.
+The synthetic `sdpp-witness-cases-00.json` fixture exercises this policy offline.
 
 A file looks up at most 16 distinct owner names.
 
@@ -381,7 +395,7 @@ dotnet test
 
 The default run is offline. It has two parts:
 
-- `ConformanceTests` and `KeyHistoryConformance` run the six fixtures in `../../fixtures` exactly as listed in the
+- `ConformanceTests` and `KeyHistoryConformance` run the shared fixtures in `../../fixtures` exactly as listed in the
   *Conformance* section of `libraries/API.md`. `KeyHistoryConformance` is conformance item 6, the key history vectors
   (`sdpp-keyhistory-vectors-00.json`): one test per section of the vectors, as
   `python/tests/test_conformance_keyhistory.py` does. Signing is hedged, so the tests reproduce each reference record
@@ -413,7 +427,7 @@ Opt-in tests, skipped by default:
 $env:SDPP_PYTHON = "C:\path\to\python.exe"; dotnet test --filter "FullyQualifiedName~InteropTests"
 
 # Live checks (API.md conformance item 8): https://sdpp.net/examples/dispatch.txt verifies as
-# "Verified (DNS + HTTPS)" for sdpp.net / pq1, and DigiCert and Sectigo timestamps validate with the built-in roots.
+# "Verified (DNSSEC)" for sdpp.net / pq1, and DigiCert and Sectigo timestamps validate with the built-in roots.
 $env:SDPP_LIVE = "1"; dotnet test --filter "FullyQualifiedName~LiveTests"
 ```
 

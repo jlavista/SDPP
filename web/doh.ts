@@ -1,5 +1,5 @@
 import { AUTHENTIC_DATA, decode, DNSSEC_OK, encode, RECURSION_DESIRED, type Packet } from '@leichtgewicht/dns-packet';
-import { base64, DiscoveryError, isKeyCandidate, keyCandidate, octets, type Answer, type KeyRecord, type Resolver } from './core';
+import { base64, DiscoveryError, TransportUnavailable, isKeyCandidate, keyCandidate, octets, type Answer, type KeyRecord, type Resolver } from './core';
 import { fetchBytes } from './network';
 import { authenticatedOptOut } from './optout';
 import { validateLive, type Query } from './dnssec-live';
@@ -8,6 +8,7 @@ export const endpoints = {
   Cloudflare: 'https://cloudflare-dns.com/dns-query',
   Google: 'https://dns.google/dns-query',
   Quad9: 'https://dns.quad9.net/dns-query',
+  DNSSB: 'https://doh.dns.sb/dns-query',
 } as const;
 export type Provider = keyof typeof endpoints;
 const maxBytes = 65535;
@@ -105,7 +106,7 @@ function makeQuery(provider: Provider, signal: AbortSignal) {
   };
 }
 
-export function liveResolver(provider: Provider, local = false): Resolver {
+export function singleResolver(provider: Provider, local = false): Resolver {
   const fileBudget = { used: 0, limit: 128 };
   return async owner => {
     const fetchMsg = makeQuery(provider, AbortSignal.timeout(10000));
@@ -120,12 +121,57 @@ export function liveResolver(provider: Provider, local = false): Resolver {
   };
 }
 
+export function liveResolver(provider: Provider, local = false,
+  lookup?: (name: string, provider: Provider) => Promise<Answer | null>): Resolver {
+  const pool = [...new Set<Provider>([provider, 'Google', 'Cloudflare', 'Quad9', 'DNSSB'])];
+  const clients = pool.map(p => singleResolver(p, local));
+  return async name => {
+    const ask = async (i: number): Promise<Answer | null> => {
+      try { return await (lookup ? lookup(name, pool[i]) : clients[i](name)); }
+      catch (error) {
+        if (error instanceof TransportUnavailable) return null;
+        if (error instanceof DiscoveryError) return { txt: [], state: 'indeterminate', problem: error.message };
+        throw error;
+      }
+    };
+    const first = await ask(0);
+    if (first && first.state !== 'insecure') return { ...first, resolvers: [pool[0]] };
+    const answers = [first, ...await Promise.all([ask(1), ask(2)])];
+    if (answers.filter(a => a === null).length === 1) answers.push(await ask(3));
+    const resolvers = answers.flatMap((a, i) => a ? [pool[i]] : []);
+    const lines: string[] = [];
+    let problem = '';
+    for (const answer of answers) {
+      if (!answer) continue;
+      if (answer.state !== 'insecure' && answer.state !== 'secure') {
+        problem = answer.problem ?? 'DNSSEC status indeterminate';
+        continue;
+      }
+      try {
+        const key = keyCandidate(answer.txt);
+        if (key.revoked) return { ...answer, resolvers };
+        if (answer.state !== 'insecure') problem = 'Resolvers disagree about DNSSEC status';
+        lines.push(key.line);
+      } catch (error) {
+        if (!(error instanceof DiscoveryError)) throw error;
+        problem = error.message;
+      }
+    }
+    if (lines.length < 3) problem ||= 'Fewer than three resolver answers';
+    if (new Set(lines).size > 1) problem ||= 'Resolvers disagree on the key record';
+    return problem ? { state: 'indeterminate', txt: [], problem, resolvers }
+      : { state: 'insecure', txt: [lines[0]], resolvers };
+  };
+}
+
 export interface DnsDiagnosis {
   owner: string;
   rcode: string;
   txt: readonly string[];
   state: 'secure' | 'insecure' | 'indeterminate';
   aliasError?: string;
+  resolvers?: readonly string[];
+  problem?: string;
 }
 
 export interface ClassifiedDns {
@@ -183,4 +229,18 @@ export async function diagnoseDns(owner: string, provider: Provider): Promise<Dn
     state = 'insecure';
   }
   return { owner, rcode: 'NOERROR', txt, state, aliasError };
+}
+
+/** Preserve diagnostic detail for a missing record while applying the live agreement rule to active keys. */
+export async function diagnoseAgreement(owner: string, provider: Provider): Promise<ClassifiedDns> {
+  let first: DnsDiagnosis | undefined;
+  try {
+    first = await diagnoseDns(owner, provider);
+    if (first.state !== 'insecure' || !first.txt.some(isKeyCandidate)) return classifyDnsRecord(first);
+  } catch (error) {
+    if (!(error instanceof TransportUnavailable)) throw error;
+  }
+  const answer = await liveResolver(provider, false, async (name, id) =>
+    id === provider ? first ?? null : singleResolver(id)(name))(owner);
+  return classifyDnsRecord({ ...answer, owner, rcode: 'NOERROR' });
 }

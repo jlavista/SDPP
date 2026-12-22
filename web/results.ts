@@ -47,7 +47,8 @@ export function resembles(a: string, b: string) {
 
 export function humanState(status: Status) {
   switch (status) {
-    case 'Verified (DNSSEC)': case 'Verified (DNS + HTTPS)': return 'Verified';
+    case 'Verified (DNSSEC)': case 'Verified (DNS + HTTPS)':
+    case 'Verified (DNS, 3 resolvers)': case 'Verified (DNS + public record)': return 'Verified';
     case 'Revoked': case 'Invalid': return 'Not verified';
     case 'Unable to verify': return 'Could not check';
     case 'Unsigned': return 'No signature';

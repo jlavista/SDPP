@@ -22,7 +22,7 @@
         <h1>Frequently asked questions</h1>
         <p class="lede">What a SDPP signature tells you, how to check a file, and how to sign one for your domain.</p>
       </div>
-      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-00</code></a></p>
+      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-01</code></a></p>
     </header>
     <div class="catalog-head">
       <h2>Browse by topic</h2>
@@ -34,6 +34,7 @@
         <a href="#post-quantum"><span>05</span> Post-quantum</a>
         <a href="#compared"><span>06</span> Compared with others</a>
         <a href="#key-history"><span>07</span> Key history</a>
+        <a href="#witnesses"><span>08</span> Key record witnesses</a>
       </nav>
     </div>
 
@@ -42,7 +43,7 @@
       <div>
         <details open>
           <summary>What does a verified SDPP signature tell me?</summary>
-          <p>These exact bytes match an ML-DSA signature under the key enclosed in the record. The domain's DNS record names the same algorithm and carries the SHA-512 fingerprint of that key, and either DNSSEC authenticated that record or, for a domain without DNSSEC, the signing domain serves the identical line over HTTPS. Look at the exact domain: a signature for <code>news.example.org</code> is not one for <code>example.org</code>, even if the file carries the same logo.</p>
+          <p>These exact bytes match an ML-DSA signature under the key enclosed in the record. The domain's DNS record names the same algorithm and carries the SHA-512 fingerprint of that key, and either DNSSEC authenticated that record or, for a proven unsigned delegation, three independent resolvers agreed on it. Look at the exact domain: a signature for <code>news.example.org</code> is not one for <code>example.org</code>, even if the file carries the same logo.</p>
         </details>
         <details>
           <summary>Can I tell who wrote the file, whether it is true, or whether AI was used?</summary>
@@ -72,18 +73,18 @@
         </details>
         <details>
           <summary>What leaves my browser when I click Verify?</summary>
-          <p>The file, its hash and signature stay in your browser. Live verification asks your chosen resolver for the domain's TXT key record over <a href="https://www.rfc-editor.org/rfc/rfc8484">DNS over HTTPS</a> and may check delegation records. Local DNSSEC validation does not hide the query. Only with your permission and proof of an unsigned delegation does it also fetch the same line from the publisher, revealing your IP address, the selector and time. Timestamps are checked locally. The file cannot choose the resolver or supply an arbitrary URL to fetch. See <a href="./privacy.html">privacy</a> for optional key history, registration and saved-domain checks.</p>
+          <p>Your file, hash and signature stay on your device. Live DNS resolvers see the domain, selector, time and your IP address, even with local DNSSEC validation. For unsigned DNS the browser also checks Internet Archive and Arquivo.pt by default. See <a href="#witnesses">key record witnesses</a> and the <a href="./privacy.html">network disclosures</a>, including optional publisher, history and registration checks.</p>
         </details>
         <details>
-          <summary>Why are there two kinds of verified result?</summary>
-          <p><strong>Verified (DNSSEC)</strong> means the enclosed key matches the DNSSEC-authenticated TXT record. The publisher is not contacted. <strong>Verified (DNS + HTTPS)</strong> means the delegation is confirmed unsigned, the enclosed key matches the TXT record, and the signing domain serves the identical line at a fixed HTTPS address. On both paths, DNS over HTTPS protects the connection to the resolver; it does not turn an unsigned TXT record into a DNSSEC-authenticated one.</p>
+          <summary>What do the different Verified labels mean?</summary>
+          <p><strong>DNSSEC</strong> means an authenticated DNS record. For proven unsigned DNS, <strong>DNS, 3 resolvers</strong> means three independent answers agreed. <strong>DNS + public record</strong> adds matching dated archive evidence. <strong>DNS + HTTPS</strong> means you opted to confirm the same line with the publisher when public evidence was insufficient. All require a valid signature and a matching DNS key.</p>
         </details>
         <details>
           <summary>What should I do if the result is not Verified?</summary>
           <p><strong>Unsigned:</strong> no <code>.sdpp</code> sidecar was supplied and no embedded signature was found in the file. Ask for the sidecar if you expected a signature. Its absence is not evidence that the file is false.</p>
           <p><strong>Invalid:</strong> a check failed. An empty sidecar, a malformed record, changed file bytes, or a bad signature can cause this. Check that you have the original file and its matching sidecar.</p>
-          <p><strong>Revoked:</strong> the domain withdrew this key by publishing its record with an empty fingerprint (<code>ph=</code>), in DNS and, for a domain without DNSSEC, on its website too. Do not rely on this signature, even if it carries an earlier trusted timestamp.</p>
-          <p><strong>Unable to verify:</strong> the domain's key record might be missing, or name a different key or algorithm than the signature. For unsigned DNS, the HTTPS file might be unreachable, differ from the DNS record, or block cross-origin reads; a revocation that appears in only one of the two gives <em>revocation not confirmed</em>. A resolver error or unclear DNSSEC status stops verification without a website lookup. An unsupported signature version or algorithm, or one your verifier's policy refuses, also gives this result; it is not proof of tampering or revocation. See the <a href="./verify-file.html#guide">result guide</a>.</p>
+          <p><strong>Revoked:</strong> the domain withdrew this key by publishing its record with an empty fingerprint (<code>ph=</code>) in DNS. An old capture cannot restore the key. Do not rely on this signature, even if it carries an earlier trusted timestamp.</p>
+          <p><strong>Unable to verify:</strong> the domain's key record might be missing, or name a different key or algorithm than the signature. For unsigned DNS, there may be too few matching answers, a conflict in the newest usable capture, or a failed publisher check you requested. A resolver error or unclear DNSSEC status stops verification without a website lookup. An unsupported signature version or algorithm, or one your verifier's policy refuses, also gives this result; it is not proof of tampering or revocation. See the <a href="./verify-file.html#guide">result guide</a>.</p>
         </details>
         <details id="lookalike">
           <summary>Can a lookalike domain get a Verified result?</summary>
@@ -94,7 +95,7 @@
         </details>
         <details>
           <summary>Does the offline example verify a real domain?</summary>
-          <p>No. The offline example checks a real signature, but both the DNS TXT answer and the publisher's HTTPS line are simulated. That shows the example matches the test key; it does not mean <code>example.org</code> authorized it. The live verifier never substitutes bundled keys for a failed lookup.</p>
+          <p>No. The offline example checks a real signature, but the DNS answers and dated public record are simulated. That shows the example matches the test key; it does not mean <code>example.org</code> authorized it. The live verifier never substitutes bundled keys for a failed lookup.</p>
         </details>
       </div>
     </section>
@@ -105,7 +106,7 @@
         <details>
           <summary>How do I authorize a signing key for my domain?</summary>
           <p>Run <code>sdpp keygen</code>, or use the <a href="./sign.html">key &amp; DNS setup page</a>, to create a dedicated ML-DSA key pair and choose a selector, a name for that key. For selector <code>press1</code> it writes three files: the passphrase-encrypted private key <code>press1.pem</code>, the public key <code>press1.pub</code>, and <code>press1.txt</code>, a single line such as <code>v=SDPP1; a=mldsa87; ph=...</code> that names the algorithm and carries the SHA-512 fingerprint of the public key. For domain <code>example.org</code>, publish that line as the only SDPP TXT record at <code>press1._sdpp.example.org</code>. Keep the private key separate from the website. Do not reuse a TLS or DKIM key.</p>
-          <p>DNS TXT is mandatory. With DNSSEC-authenticated TXT, there is nothing else to host. For an unsigned delegation, also serve <code>press1.txt</code>, the very same line, as plain text at <code>https://example.org/.well-known/sdpp/press1.txt</code>. Use HTTPS (at most one redirect, between <code>example.org</code> and <code>www.example.org</code>) and allow cross-origin reads (<code>Access-Control-Allow-Origin: *</code>). Serving <code>press1.pub</code> next to it is recommended so tools can audit your setup; verifiers never need it. These are static public files; your server runs no signing service.</p>
+          <p>DNS TXT is mandatory. A website is not. For <a href="./publishers.html#witnesses">optional archive captures</a>, serve <code>press1.txt</code>, the very same line, as plain text at <code>https://example.org/.well-known/sdpp/press1.txt</code> without redirects. Use <code>Access-Control-Allow-Origin: *</code> to allow direct browser checks of this public file. That header is not needed for capture and cannot enable browser access to an archive. The optional <code>press1.pub</code> helps tools audit your setup; verifiers never need it. These are static public files; your server runs no signing service.</p>
         </details>
         <details>
           <summary>Can a static site or a CDN distribute signed downloads?</summary>
@@ -113,13 +114,13 @@
         </details>
         <details>
           <summary>Can a signed file remain verifiable decades later if DNS records are gone?</summary>
-          <p>For DNSSEC-signed domains, yes, using an optional archived DNSSEC chain (<code>dns=</code>) bound to the signature by a joint <a href="https://www.rfc-editor.org/rfc/rfc3161">RFC 3161</a> timestamp. The archive packages the DNSSEC chain from the DNS root zone (pinned to IANA's RFC 9718 root trust anchors) down to the domain's <code>TXT</code> key record, and the joint timestamp proves that chain and the signature existed together within every RRSIG validity window. Because DNSSEC does not bind unsigned domains, archived proof is available only for DNSSEC-signed domains and is unavailable for DNS + HTTPS.</p>
+          <p>For DNSSEC-signed domains, yes, using an optional archived DNSSEC chain (<code>dns=</code>) bound to the signature by a joint <a href="https://www.rfc-editor.org/rfc/rfc3161">RFC 3161</a> timestamp. The archive packages the DNSSEC chain from the DNS root zone (pinned to IANA's RFC 9718 root trust anchors) down to the domain's <code>TXT</code> key record, and the joint timestamp proves that chain and the signature existed together within every RRSIG validity window. Because DNSSEC does not bind unsigned domains, archived proof is available only for DNSSEC-signed domains and is unavailable for all unsigned-DNS paths. A witness capture cannot replace it.</p>
           <p>In live mode, verifiers still check live DNS first and report archived DNSSEC proof separately as <strong>Archived DNSSEC evidence verified</strong>. Live <strong>Revoked</strong> always wins, and a failed live DNS lookup is never silently upgraded into live <strong>Verified</strong>. Verifiers can also offer an explicit opt-in offline archive-only mode that makes zero network requests and warns that live revocation was not checked.</p>
         </details>
         <details>
           <summary>How do I rotate, retire, or revoke a key?</summary>
-          <p>For a planned rotation, publish the key record (and, for unsigned DNS, the HTTPS line) of a new selector before switching signers. Moving to another algorithm, for example from ML-DSA-65 to ML-DSA-87, is also a rotation to a new selector. To retire an uncompromised old key without invalidating older timestamped documents, append a cutoff timestamp such as <code>; na=1800000000</code> to its key record (on both DNS and HTTPS for unsigned zones): a trusted RFC 3161 timestamp must establish that the latest possible time, including uncertainty, is at or before the cutoff. If accuracy is unknown and no trusted bound is configured, or the signature has no qualifying timestamp, the result is <strong>Unable to verify</strong>.</p>
-          <p>To revoke a compromised key, replace its line with an empty fingerprint, for example <code>v=SDPP1; a=mldsa87; ph=</code>, in DNS and, for unsigned DNS, in the HTTPS file too: without DNSSEC, readers see <strong>Revoked</strong> only when both agree. Never reactivate that selector or reuse it for another key. DNS caches can delay revocation; once observed, even a legitimate old signature or archived DNSSEC proof under that selector is <strong>Revoked</strong>. The <a href="./rotate.html">key rotation &amp; revocation guide</a> walks through rotation, retirement, and revocation, and shows how to record each change if you keep a <a href="#key-history">key history</a>.</p>
+          <p>For a planned rotation, publish the key record (and, for witnesses, the HTTPS line) of a new selector before switching signers. Moving to another algorithm, for example from ML-DSA-65 to ML-DSA-87, is also a rotation to a new selector. To retire an uncompromised old key without invalidating older timestamped documents, append a cutoff timestamp such as <code>; na=1800000000</code> to its key record (in DNS and any HTTPS copy, then request new captures): a trusted RFC 3161 timestamp must establish that the latest possible time, including uncertainty, is at or before the cutoff. If accuracy is unknown and no trusted bound is configured, or the signature has no qualifying timestamp, the result is <strong>Unable to verify</strong>.</p>
+          <p>To revoke a compromised key, replace its line with an empty fingerprint, for example <code>v=SDPP1; a=mldsa87; ph=</code>, in DNS immediately. Update any website copy and request fresh captures. Neither is required for <strong>Revoked</strong>. Never reactivate that selector or reuse it for another key. DNS caches can delay revocation; once observed, even a legitimate old signature or archived DNSSEC proof under that selector is <strong>Revoked</strong>. The <a href="./rotate.html">key rotation &amp; revocation guide</a> walks through rotation, retirement, and revocation, and shows how to record each change if you keep a <a href="#key-history">key history</a>.</p>
         </details>
         <details>
           <summary>Does the signed date prove when a file existed?</summary>
@@ -224,7 +225,7 @@
         </details>
         <details>
           <summary>What is sent to the Sigsum log, and why only hashes?</summary>
-          <p>Only the SHA-256 hash of each line, 32 bytes, signed with a submitter key that the domain keeps for this purpose alone and never uses to sign files. The lines themselves, with their keys and signatures, stay on the domain's server. A hash is all the log needs: anyone with a copy of the history can hash each line and check it against the proof that the domain serves next to it (<code>0.proof</code>, <code>1.proof</code> and so on). If the domain later changed or removed a line, the hash it logged earlier would stay in the log, matching no line of the new history, for monitors to find. Sigsum logs only such 32-byte hashes by design. <code>sdpp history-log</code> computes them without contacting any log, and Sigsum's own <code>sigsum-submit</code> tool sends them.</p>
+          <p>Sigsum receives each line's SHA-256 hash (32 bytes), a dedicated submitter public key and a signature, not the line itself. Anyone with the history can hash each line and check the proof served beside it (<code>0.proof</code>, <code>1.proof</code> and so on). If the domain changes or removes a line, the earlier commitment remains in the log for monitors to find. <code>sdpp history-log</code> prepares hashes offline for <code>sigsum-submit</code>. The Go <a href="./cli.html#history-publish"><code>history-publish</code> command</a> can submit them directly. Separately, the Wayback Machine can preserve the full public history and each signing key's published <code>.txt</code> and <code>.pub</code> files, not just hashes.</p>
         </details>
         <details>
           <summary>Sigsum uses classical signatures; is that a post-quantum problem?</summary>
@@ -232,7 +233,7 @@
         </details>
         <details>
           <summary>What does "on public record since" mean?</summary>
-          <p>It is the time at which enough of the independent witnesses that the Sigsum trust policy requires had cosigned a state of the log that includes the entry's hash. Verifiers show it for the history's first entry and for the entry that added the signing key. They check the proof that the domain serves beside the entry on your computer, against the policy that the domain's <code>submitter.pub</code> names (by default <code>sigsum-generic-2025-1</code>), and do not contact the log. The entry may have existed earlier, but nothing shows that it was public before then, and the domain cannot backdate it without the log and the witnesses. Under a policy that requires no witnesses there is no such time, and verifiers say that the entry was logged without a time.</p>
+          <p>It is the time at which enough of the independent log witnesses that the Sigsum trust policy requires had cosigned a state of the log that includes the entry's hash. Verifiers show it for the history's first entry and for the entry that added the signing key. They check the proof that the domain serves beside the entry on your computer, against the policy that the domain's <code>submitter.pub</code> names (by default <code>sigsum-generic-2025-1</code>), and do not contact the log. The entry may have existed earlier, but nothing shows that it was public before then, and the domain cannot backdate it without the log and the witnesses. Under a policy that requires no witnesses there is no such time, and verifiers say that the entry was logged without a time.</p>
           <p>The time says since when the entry has been public, not who controlled the domain then. A long record is a good sign for a domain you already know, not proof that a domain is the one you expect: see <a href="#lookalike">lookalike domains</a>.</p>
         </details>
         <details>
@@ -250,6 +251,39 @@
         <details>
           <summary>Can I delete or fix an entry?</summary>
           <p>No. Entries are only ever appended. Each line carries the hash of the one before it, and its own hash is in the transparency log, so changing or removing a line breaks the chain for everyone who kept a copy and shows up as a rewrite. Correct a mistake with a later entry instead: for example, revoke a key that was added by mistake, then add the right key under a new selector, since a selector is never reused.</p>
+        </details>
+      </div>
+    </section>
+    <section class="faq-topic" id="witnesses" aria-labelledby="witnesses-title" tabindex="-1">
+      <header><p class="kicker">Topic 08</p><h2 id="witnesses-title">Key record witnesses</h2></header>
+      <div>
+        <details>
+          <summary>What is a key record witness?</summary>
+          <p>A public archive that fetched the exact HTTPS URL of a domain's <code>&lt;selector&gt;.txt</code> key record. A verifier compares the archived bytes with live DNS. The archive does not authorize keys, sign documents or act as a Sigsum log witness.</p>
+        </details>
+        <details>
+          <summary>Why three?</summary>
+          <p>There are three supported archive services, but they are not a voting system. For unsigned DNS, three independently operated DNS resolvers must agree. One qualifying archive is enough by default for the stronger label. The CLI and Desktop can require two. Neither rule is a substitute for DNSSEC.</p>
+        </details>
+        <details>
+          <summary>Does the publisher see me?</summary>
+          <p>The file verifier does not visit the publisher by default. Resolvers and selected archives see your network address, domain, selector and time. Authoritative DNS operators may see queries. Clear <strong>Check the public record for unsigned DNS</strong> or use <code>--no-witness</code> to skip archives. A direct confirmation or key history check contacts the publisher.</p>
+        </details>
+        <details>
+          <summary>What does "on record since" prove?</summary>
+          <p>It is the oldest matching observation after the last differing one among the copies checked. It is not proof of continuous publication, first use, signing time or historical DNS authorization. If the newest usable copy differs, even at a tied date, the result is <strong>Unable to verify</strong>, not <strong>Revoked</strong>.</p>
+        </details>
+        <details>
+          <summary>What if a witness is down?</summary>
+          <p>A failed lookup supplies no observation. With three agreeing DNS answers the file can still verify. You can explicitly ask the publisher for its copy if no qualifying run exists. Neither HTTPS nor a witness resolves conflicting DNS.</p>
+        </details>
+        <details>
+          <summary>Why can the browser show a Wayback date but not verify the copy?</summary>
+          <p>Internet Archive allows browsers to read availability data, not the raw replay across origins. Desktop and CLI can read those bytes. The browser can compare Arquivo.pt copies. A Perma.cc link is for manual inspection only; it never changes a result.</p>
+        </details>
+        <details>
+          <summary>Why is a new key not getting the public record result?</summary>
+          <p>The default policy requires a matching observation at least 30 days old within the newest matching run. A new capture may only show <strong>Key first seen</strong>. <a href="./publishers.html#witnesses">Save the record</a> before first use, then re-save after changes.</p>
         </details>
       </div>
     </section>

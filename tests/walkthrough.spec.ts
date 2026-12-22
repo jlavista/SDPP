@@ -24,19 +24,20 @@ assert base64.b64encode(pub).decode('ascii') + '\\n' == x['pub'], 'demo1.pub dif
 line = x['txt'].removesuffix('\\n')
 assert sdpp.dns_txt_record(pub) == line, 'demo1.txt differs from the key record'
 lookups = []
-def lookup(name):
-    lookups.append(name.rstrip('.'))
+def lookup(name, provider):
+    assert name.rstrip('.') == 'demo1._sdpp.publisher.example', name
+    lookups.append(provider)
     return {'txt': [line], 'state': 'insecure'}
 def fetch(domain, selector):
     assert (domain, selector) == ('publisher.example', 'demo1'), (domain, selector)
     return (line + '\\n').encode('ascii')
-report = sdpp.verify(base64.b64decode(x['content']), sidecar=base64.b64decode(x['sidecar']), lookup_txt=lookup,
-                     fetch_https_key=fetch)
+report = sdpp.verify(base64.b64decode(x['content']), sidecar=base64.b64decode(x['sidecar']), lookup_provider=lookup,
+                     witnesses=(), fetch_https_key=fetch)
 assert len(report.records) == 1, report
 r = report.records[0]
 assert r.status == sdpp.VERIFIED_DNS_HTTPS, (r.status, r.reason)
 assert (r.domain, r.selector, r.algorithm) == ('publisher.example', 'demo1', 'mldsa87'), r
-assert lookups == ['demo1._sdpp.publisher.example'], lookups
+assert len(set(lookups)) == 3, lookups
 `;
 
 test('unsigned workshop signs exact text, checks edits offline, and exports an interoperable pair', async ({ page, context }) => {
@@ -44,7 +45,7 @@ test('unsigned workshop signs exact text, checks edits offline, and exports an i
   await page.goto('./', { waitUntil: 'domcontentloaded' });
   await page.locator('main').getByRole('link', { name: 'Try the guided demo' }).click();
   const makeKeys = page.getByRole('button', { name: 'Create demo keys' });
-  await expect(page.getByText('Only domain authorization is simulated.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Domain authorization and the public record are simulated.', { exact: true })).toBeVisible();
   await expect(makeKeys).toBeVisible();
   const requests: string[] = [];
   page.on('request', r => { if (/^https?:/.test(r.url())) requests.push(r.url()); });
@@ -83,8 +84,9 @@ test('unsigned workshop signs exact text, checks edits offline, and exports an i
   const check = page.getByRole('button', { name: 'Authenticate this text' }), result = page.locator('#check-result');
   await check.click();
   await expect(result.locator('strong')).toHaveText('Signature verified');
-  await expect(result).toContainText('Domain authorization (simulated): Verified (DNS + HTTPS) for publisher.example.');
-  await expect(result).toContainText('Simulated lookups: DNS TXT 1; publisher HTTPS 1. No network requests.');
+  await expect(result).toContainText('Domain authorization (simulated): Verified (DNS + public record) for publisher.example.');
+  await expect(result).toContainText('On record since');
+  await expect(result).toContainText('Simulated lookups: DNS TXT 1; publisher HTTPS 0. No network requests.');
   const sidecar = await downloadFile(page, 'document.txt.sdpp');
   expect(sidecar.toString('ascii')).toMatch(/^v=1; a=mldsa87; d=publisher\.example; s=demo1; /);
   await editor.fill(text.replace('12.4', '19.4'));
@@ -134,7 +136,7 @@ test('DNSSEC needs only TXT; switching paths requires republishing, not re-signi
   await page.getByRole('button', { name: 'Return to authentication' }).click();
   await expect(result).toBeEmpty();
   await check.click();
-  await expect(result).toContainText('Domain authorization (simulated): Verified (DNS + HTTPS)');
+  await expect(result).toContainText('Domain authorization (simulated): Verified (DNS + public record)');
   expect((await downloadFile(page, 'document.txt.sdpp')).equals(sidecar)).toBe(true);
   await page.getByRole('link', { name: 'Start a fresh demo' }).click();
   await expect(page.getByRole('button', { name: '04 Check' })).toBeDisabled();

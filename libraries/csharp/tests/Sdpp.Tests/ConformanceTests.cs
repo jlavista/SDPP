@@ -7,6 +7,75 @@ namespace Sdpp.Tests;
 /// <summary>API.md "Conformance" 1: <c>sdpp-test-vectors-00.json</c> (vectors, key files, version envelopes).</summary>
 public class VectorConformance
 {
+    [Fact]
+    public void KeyRecordWitnesses()
+    {
+        var f = Fx.Load("sdpp-witness-cases-00.json");
+        foreach (var test in f.GetProperty("cases").EnumerateArray())
+        {
+            var rows = new List<Witness>();
+            foreach (var capture in test.GetProperty("captures").EnumerateArray())
+            {
+                var c = f.GetProperty("captures").GetProperty(capture.GetString()!);
+                if (c.S("url") != f.S("url") || c.GetProperty("status").GetInt32() != 200) continue;
+                var body = c.S("body");
+                var line = body.EndsWith('\n') ? body[..^1] : body;
+                try { Core.ParseKeyRecord([line]); }
+                catch (SdppDiscoveryException) { continue; }
+                rows.Add(new(c.S("id"), [new(c.GetProperty("at").GetInt64(), line == f.S("record"), c.S("url"))], [], ""));
+            }
+            var result = KeyWitness.Assess(rows.ToArray(), f.GetProperty("now").GetInt64(),
+                new(MinWitnesses: test.GetProperty("minWitnesses").GetInt32()));
+            Assert.Equal(test.GetProperty("onRecordSince").Deserialize<long?>(), result.OnRecordSince);
+            Assert.Equal(test.S("expected") == Sdpp.UnableToVerify, result.Conflict != null);
+            if (test.TryGetProperty("firstSeen", out var first)) Assert.Equal(first.GetInt64(), result.FirstSeen);
+        }
+        foreach (var test in f.GetProperty("pointers").EnumerateArray())
+        {
+            var tail = string.Concat(test.GetProperty("values").EnumerateArray().Select(v => "; wit=" + v.GetString()));
+            var line = Fx.Ref.S("record") + tail;
+            if (test.GetProperty("valid").GetBoolean()) Assert.Equal(4, Sdpp.ParseRecord(line).Evidence.Count);
+            else Assert.Throws<SdppFormatException>(() => Sdpp.ParseRecord(line));
+        }
+        foreach (var test in f.GetProperty("dns").EnumerateArray())
+        {
+            int calls = 0;
+            Answer? Ask(string owner, string id)
+            {
+                var state = test.GetProperty("answers")[Array.IndexOf(Doh.ResolverNames, id)].GetString();
+                return state switch
+                {
+                    "timeout" => null, "revoked" => new(["v=SDPP1; a=mldsa87; ph="], "insecure"),
+                    "changed" => new([f.S("record")], "insecure"),
+                    _ => new(Fx.Secure.Txt, state is "secure" or "indeterminate" ? state : "insecure")
+                };
+            }
+            var report = Sdpp.Verify(Fx.Content, Fx.Sidecar, lookupProvider: Ask,
+                witness: new(Get: (_, _, _) => { Interlocked.Increment(ref calls); throw new IOException("offline"); }));
+            Assert.Equal(test.S("expected"), report.Records.Single().Status);
+            Assert.Equal(test.GetProperty("witness").GetBoolean(), calls > 0);
+            Assert.Equal(0, report.HttpsLookups);
+        }
+        var options = new WitnessOptions(MinWitnesses: 2, Threshold: 0, Get: (url, _, at) =>
+        {
+            if (at != null)
+            {
+                Assert.EndsWith("id_/" + f.S("url"), url);
+                return Encoding.ASCII.GetBytes(Fx.Ref.S("dns_txt") + "\n");
+            }
+            var indexes = f.GetProperty("indexes");
+            var index = url.StartsWith("https://arquivo.pt/") ? indexes.S("arquivo") : indexes.GetProperty("ia").GetRawText();
+            return Encoding.UTF8.GetBytes(index.Replace("2026", "2016"));
+        });
+        var sidecar = Sdpp.SignDetached(Fx.Content, "example.org", "key1", Fx.KeyOf("mldsa87-detached"),
+            witnessPointers: ["perma:AB12-CD34"]);
+        var verified = Sdpp.Verify(Fx.Content, sidecar, lookupProvider: (_, _) => new(Fx.Secure.Txt, "insecure"),
+            witness: options, fetchHttpsKey: (_, _) => throw new InvalidOperationException("publisher"));
+        Assert.Equal(Sdpp.VerifiedPublicRecord, verified.Records.Single().Status);
+        Assert.True(verified.Summary().AllRecordsVerified);
+        Assert.Equal("https://perma.cc/AB12-CD34", verified.Records.Single().Witnesses.Last().Links.Single());
+    }
+
     [Theory]
     [InlineData("xn--ll-0ea", true)]
     [InlineData("xn--ab-0ea", false)]

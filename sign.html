@@ -23,7 +23,7 @@
         <h1>Create your key &amp; publish it.</h1>
         <p class="lede">Generate a post-quantum ML-DSA key pair, get the exact DNS TXT record and HTTPS file for your domain, and sign files locally. This page blocks all network requests (<code>connect-src 'none'</code>), so your key and files never leave it. You are still trusting the code this page loaded: for a long-lived or high-value key, run <code>sdpp keygen</code> from the <a href="./cli.html">command-line tool</a> on an offline machine.</p>
       </div>
-      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-00</code></a></p>
+      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-01</code></a></p>
     </header>
     <noscript><p>This workbench needs JavaScript to generate keys and sign files locally in your browser. Nothing is ever uploaded. You can still follow the <a href="./publishers.html">publisher guide</a>.</p></noscript>
 
@@ -87,6 +87,9 @@
             </div>
             <details class="tsa-details field-gap" id="sign-advanced">
               <summary>Options</summary>
+              <label for="sign-witness" class="field-gap">Key record witness pointers <span>(optional, comma-separated)</span></label>
+              <input id="sign-witness" placeholder="perma:AB12-CD34" autocomplete="off" spellcheck="false">
+              <p class="hint">Unsigned hints travel with the signature. Paste a Perma.cc capture ID as shown, not a URL. Indexed archives need no hint.</p>
               <label for="sign-history-file" class="field-gap">Key history (entries.txt) <span>(optional)</span></label>
               <input id="sign-history-file" type="file" accept=".txt,text/plain" aria-describedby="sign-history-hint">
               <p class="hint" id="sign-history-hint">If you keep a <a href="./key-history.html">key history</a>, choose your copy of <code>entries.txt</code>. It is checked like <code>sdpp sign --history</code>, and the signature then points to its newest entry (<code>kh=</code>). The file stays in your browser.</p>
@@ -120,13 +123,13 @@
             </div>
             <p>The TXT value is the key's algorithm and its SHA-512 fingerprint (<code>ph</code>); the public key itself travels in every signature.</p>
 
-            <p class="domain-meta field-gap">Without DNSSEC (most zones), also serve the <strong>same line</strong> at:<br><code id="https-path-url"></code></p>
+            <p class="domain-meta field-gap">For key record witnesses or optional HTTPS confirmation, serve the <strong>same line</strong> at:<br><code id="https-path-url"></code></p>
             <div class="code-box">
               <div class="code-head"><strong>HTTPS key file contents</strong><button id="copy-https-key" type="button" class="copy-btn">Copy</button></div>
               <pre id="https-key-body"></pre>
             </div>
             <p class="downloads"><a id="download-https-key" download>Download key file</a></p>
-            <p>Verifiers then report <strong>Verified (DNS + HTTPS)</strong>; with a DNSSEC-signed zone they report <strong>Verified (DNSSEC)</strong> and never fetch the file.</p>
+            <p>To build a public record, serve this exact line without redirects and <a href="./publishers.html#witnesses">request captures</a>. Without DNSSEC, three resolvers must agree. Readers check archives by default, not this website. DNSSEC verification needs no archive.</p>
 
             <p class="domain-meta field-gap">Optional: the public key itself, for people and tools that want to fetch it, at:<br><code id="pub-path-url"></code></p>
             <p class="downloads"><a id="download-pub-key" download>Download public key</a></p>
@@ -145,7 +148,7 @@
               <pre id="server-snippet"></pre>
             </div>
 
-            <p class="field-gap">To revoke this key later, replace the TXT value (and the HTTPS file) with <code id="dns-revocation-value"></code>.</p>
+            <p class="field-gap">To revoke this key, immediately publish <code id="dns-revocation-value"></code> in DNS. Update any HTTPS copy and request fresh captures.</p>
 
             <div class="tool-strip">
               <a id="check-setup-link" href="./check-domain.html">Check live domain setup</a>
@@ -156,7 +159,7 @@
       </aside>
     </section>
   </main>
-  <!-- site-footer: This page runs offline with zero network connections allowed (connect-src 'none'). SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-00). -->
+  <!-- site-footer: This page runs offline with zero network connections allowed (connect-src 'none'). SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-01). -->
   <script type="module" src="./web/sign.ts"></script>
 </body>
 </html>

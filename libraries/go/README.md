@@ -1,14 +1,16 @@
 # SDPP for Go
 
+**Source preview:** Build from this checkout for key record witnesses and three-resolver agreement. The published 0.3.0 package predates both changes.
+
 Go implementation of the **Simple Domain Provenance Protocol**
-([`draft-lavista-sdpp-00`](../../public/drafts/draft-lavista-sdpp-00.md)) library API
+([`draft-lavista-sdpp-01`](../../public/drafts/draft-lavista-sdpp-01.md)) library API
 ([`libraries/API.md`](../API.md), version 0.3.0). Version 0.3.0 is post-quantum: records are signed with pure ML-DSA
 (FIPS 204), ML-DSA-87 (`mldsa87`) by default or ML-DSA-65 (`mldsa65`), and every SDPP hash is SHA-512. SDPP keys and
 records have no Ed25519 support.
 
 The package covers the whole API.md contract: keys, detached and embedded signing for all 16 embedded formats, folder
 signing, offline and full verification (DNS-over-HTTPS with DNSSEC, proven unsigned delegations including NSEC3
-opt-out, the publisher HTTPS line), RFC 3161 timestamps, including ML-DSA-signed tokens (RFC 9882), the key record's
+opt-out, resolver agreement and public records), RFC 3161 timestamps, including ML-DSA-signed tokens (RFC 9882), the key record's
 optional `na=` retirement cutoff, and the optional key history (section 6: entries, chain checks, summaries, DNS
 comparison, `kh` pointers and the history fetch). Its generator writes the shared conformance fixtures in
 [`fixtures/`](../../fixtures) (`go run ./cmd/sdpp-vectors`). The Python reference is
@@ -36,8 +38,8 @@ ML-DSA, SHA-512, PBES2 and the CMS/X.509 checks use only the standard library. D
 key, err := sdpp.GenerateKey("")
 pemText, err := sdpp.ExportPrivateKey(key, []byte("passphrase"))
 
-// Publish the key: this TXT record at key1._sdpp.example.org (sdpp.DNSName) and, for a zone without
-// DNSSEC, the identical line at https://example.org/.well-known/sdpp/key1.txt (sdpp.HTTPSKeyURL).
+// Publish the key: this TXT record at key1._sdpp.example.org (sdpp.DNSName) and, for
+// optional witness captures, the identical line at https://example.org/.well-known/sdpp/key1.txt (sdpp.HTTPSKeyURL).
 txt, err := sdpp.DNSTXTRecord(key.PublicKey())  // v=SDPP1; a=mldsa87; ph=<Base64 SHA-512 of the key>
 body, err := sdpp.HTTPSKeyFile(key.PublicKey()) // the same line + LF
 
@@ -107,11 +109,11 @@ Optional arguments are passed in an options struct; a nil pointer means all defa
 | `DefaultAlgorithm` | `AlgorithmMLDSA87` |
 | `Algorithms []string` | `mldsa87, mldsa65` (default first) |
 | `SupportedFormats []string` | `png, jpeg, webp, gif, pdf, mov, mp4, webm, mp3, docx, xlsx, pptx, html, js, css, json` |
-| `Resolvers map[string]string`, `ResolverNames []string` | `cloudflare` (`https://cloudflare-dns.com/dns-query`), `google` (`https://dns.google/dns-query`), `quad9` (`https://dns.quad9.net/dns-query`) |
+| `Resolvers map[string]string`, `ResolverNames []string` | `cloudflare` (`https://cloudflare-dns.com/dns-query`), `google` (`https://dns.google/dns-query`), `quad9` (`https://dns.quad9.net/dns-query`), `dnssb` (`https://doh.dns.sb/dns-query`) |
 | `DefaultTSAURLs []string` | `http://timestamp.digicert.com`, then `https://timestamp.sectigo.com` (tool default; the protocol names no TSA) |
 | `PublicTSARootsPEM` | Built-in public RFC 3161 TSA roots, copied from `web/public-tsa-roots.ts`: 16 RSA and ECDSA roots (USERTrust, DigiCert, GlobalSign, Certum, SSL.com, QuoVadis) |
 | `PublicRoots` | `"public"`: `[]byte(PublicRoots)` as `VerifyOptions.TSARoots` selects `PublicTSARootsPEM` |
-| `StatusVerifiedDNSSEC`, `StatusVerifiedDNSHTTPS`, `StatusInvalid`, `StatusRevoked`, `StatusUnableToVerify`, `StatusUnsigned`; `Statuses []string` | `Verified (DNSSEC)`, `Verified (DNS + HTTPS)`, `Invalid`, `Revoked`, `Unable to verify`, `Unsigned` |
+| `StatusVerifiedDNSSEC`, `StatusVerifiedDNSHTTPS`, `StatusVerifiedDNS`, `StatusVerifiedPublicRecord`, `StatusInvalid`, `StatusRevoked`, `StatusUnableToVerify`, `StatusUnsigned`; `Statuses []string` | `Verified (DNSSEC)`, `Verified (DNS + HTTPS)`, `Verified (DNS, 3 resolvers)`, `Verified (DNS + public record)`, `Invalid`, `Revoked`, `Unable to verify`, `Unsigned` |
 | `MaxSignedPart`, `MaxRecordLine`, `MaxTimestamps`, `MaxRecords`, `MaxSDPPData`, `MaxSourceURI` | 65536 (signed part, `v=` through the end of `b`), 131072 (record line including `tst` fields), 4 (`tst` per record), 16 (records per file), 1048576 (SDPP data per file: lines, line ends and framing), 2048 (decoded `u`). Exceeding one is `Invalid`. |
 | `MaxLookups`, `MaxHTTPSKeyFile` | 16 (distinct DNS owner names looked up per file), 256 (octets of the publisher HTTPS key file) |
 | `PBKDF2Iterations` | 600000 (`ExportPrivateKey`) |
@@ -174,7 +176,7 @@ is nil in embedded mode.
 Containers: a JPEG payload larger than one APP15 segment is split across adjacent segments, each but the last
 carrying exactly 65,526 payload octets (API.md "JPEG segmentation"). DOCX, XLSX and PPTX carry the payload in the ZIP
 comment, which holds at most 65,535 octets. PDF carries a `%SDPP-BEGIN` ... `%SDPP-END` comment block with one
-`%SDPP <record>` line per record ([`draft-lavista-sdpp-pdf-00`](../../public/drafts/draft-lavista-sdpp-pdf-00.md)).
+`%SDPP <record>` line per record ([`draft-lavista-sdpp-pdf-01`](../../public/drafts/draft-lavista-sdpp-pdf-01.md)).
 
 `SignFolderOptions{Detached bool; EmbedText bool; Time *int64; Deterministic bool; Warn func(message string); HistoryPointer string}`:
 `Detached` writes sidecars instead of embedding; `Warn` receives warnings (nil writes `warning: ...` lines to standard
@@ -220,15 +222,27 @@ with future evidence still verify. `Unsigned` is `R`, the record text through `"
 
 ### 4. Verifying
 
-`VerifyOptions{Sidecar []byte; Filename, Resolver string; LocalDNSSEC bool; TSARoots []byte; Algorithms []string; LookupTXT func(name string) (Answer, error); FetchHTTPSKey func(domain, selector string) ([]byte, error)}`:
+`VerifyOptions{Sidecar []byte; Filename, Resolver string; LocalDNSSEC bool; TSARoots []byte; Algorithms []string; LookupProvider ProviderLookup; Witness WitnessOptions; LookupTXT func(name string) (Answer, error); FetchHTTPSKey func(domain, selector string) ([]byte, error)}`:
 `Sidecar` selects detached verification (nil: the embedded signature); `Resolver` defaults to `cloudflare`;
 `TSARoots` is a PEM bundle, `[]byte(sdpp.PublicRoots)`, or nil to skip timestamp validation; `Algorithms` is the local
 policy (nil or empty accepts both; an unknown name is an error; a refused record is `Unable to verify` with a reason
-containing `policy`, and causes no lookup); the two hooks replace the network in tests (`LookupTXT` receives the
+containing `policy`, and causes no lookup); hooks replace network calls in tests (`LookupTXT` receives the
 owner name without a trailing dot). Set `LocalDNSSEC: true` for local validation instead of trusting the resolver
 or providing `LookupTXT`. `report.DNSSECValidation` identifies `local`, `resolver` or `caller` when discovery ran.
 Only set `FetchHTTPSKey: sdpp.FetchHTTPSKey` with consent to reveal the reader's IP address, selector and time to
-the publisher. Without a callback, unsigned DNS cannot establish authorization or revocation.
+the publisher. A direct confirmation cannot replace the three-resolver check or override a conflict.
+
+For unsigned DNS, three independent operators must return the same key record. Key record witnesses
+are then checked by default; they see the key URL, address and time, not the file or signature.
+A matching capture at least 30 days old in the latest matching run earns `Verified (DNS + public record)`.
+Otherwise the result remains `Verified (DNS, 3 resolvers)` unless a requested HTTPS check is made.
+The newest conflicting capture gives `Unable to verify`; live DNS revocation always wins. DNSSEC
+skips witnesses. Internet Archive and Arquivo.pt supply raw copies; Perma.cc is link-only.
+
+`VerifyOptions.Witness` accepts `WitnessOptions{IDs: []string{}}` to disable lookups or `WitnessOptions{MinWitnesses: 2}` to require both archives for the stronger label. Use `LookupProvider` for independent test answers and `WitnessOptions.Get` for recorded replies. Check `Result.WitnessReport`; sign with `WitnessPointers`.
+Up to four unsigned `wit=id:locator` fields fit within the eight-field evidence limit.
+Unknown IDs are preserved but not contacted. The observation dates are not proof of signing time.
+The synthetic `sdpp-witness-cases-00.json` fixture exercises this policy offline.
 
 | Signature | Description |
 |---|---|
@@ -237,14 +251,14 @@ the publisher. Without a callback, unsigned DNS cannot establish authorization o
 | `func LookupKey(domain, selector, resolver string) (Answer, error)` | The DNS-over-HTTPS TXT lookup at `DNSName(domain, selector)` with its DNSSEC state: `secure`, `insecure` (only for a proven unsigned delegation) or `indeterminate`. `""` means `cloudflare`. |
 | `func FetchHTTPSKey(domain, selector string) ([]byte, error)` | GETs `HTTPSKeyURL` and returns the body, the key-record line: HTTPS only, no credentials, query or referrer, HTTP 200 `text/plain` of at most 256 octets, following at most one redirect and only one that `RedirectAllowed` accepts. |
 | `func RedirectAllowed(domain, selector string, status int, location string) bool` | True only for status 301, 302, 307 or 308 to `https://<alternate>/.well-known/sdpp/<selector>.txt` on the default port (absent or `:443`), without userinfo, query or fragment, where the alternate is `www.<domain>`, or `<domain>` without its leading `www.` label when the rest still has at least two labels. A relative `Location` is resolved against the request URL first. |
-| `func IsVerified(report *Report) bool` | True when the report has at least one record and every record is `Verified (DNSSEC)` or `Verified (DNS + HTTPS)`. |
+| `func IsVerified(report *Report) bool` | True when the report has at least one record and every record has one of the four `Verified` statuses. |
 
 `Report{Binding string; Records []Result; KeyLookups, HTTPSLookups int}`: `Binding` is `detached` when a sidecar is
 given or `DetectFormat` finds no supported format, and otherwise the detected format, also when the file is unsigned,
 its block is malformed, or it is a signed file outside the profile. `KeyLookups` counts the DNS owner names looked up
 (deduplicated, at most 16 per file) and `HTTPSLookups` the publisher HTTPS fetches (at most one per owner name).
 
-`Result{Status, Reason, Domain, Selector, Algorithm string; Time *int64; TimeEvidence *TimeEvidence; KeyNotAfter *int64}`:
+`Result{Status, Reason, Domain, Selector, Algorithm string; Time *int64; TimeEvidence *TimeEvidence; KeyNotAfter *int64; Resolvers []string; Path string; *WitnessReport}`:
 `Time` is the publisher's `t`; `Algorithm` is `""` and `Time` nil when the record could not be parsed; `KeyNotAfter`
 is the `na=` retirement cutoff of the key record that names the record's key (JSON `key_not_after`, omitted when
 nil), set once the fingerprint matches, whatever the status. A file-level failure is one
@@ -269,19 +283,19 @@ matches and the signature verifies with the enclosed key).
 
 Per record, `Verify` follows the draft's order: parse (a future version, an unknown algorithm or a policy refusal is
 `Unable to verify` with no lookup; any other defect is `Invalid`) → SHA-512 digest (`Invalid`, no lookup) → ML-DSA
-signature (`Invalid`, no lookup) → timestamps (they fill `TimeEvidence` and never change the status) → key record:
+signature (`Invalid`, no lookup) → timestamps (checked against any retirement cutoff) → key record:
 
-| DNS | Key record | HTTPS | Result |
+| DNS | Key record | Corroboration or optional check | Result |
 |---|---|---|---|
-| `secure` | matches (`a` equal and `ph` = SHA-512(`p`)) | not contacted | `Verified (DNSSEC)` |
-| `insecure` | matches | the same line, optionally followed by one LF or CRLF (at most 256 octets) | `Verified (DNS + HTTPS)` |
-| `insecure` | matches | different, missing or failed | `Unable to verify` |
-| `secure` | revoked (`ph=` empty; its `a` is not compared) | not contacted | `Revoked` |
-| `insecure` | revoked | identical revoked line | `Revoked` |
-| `insecure` | revoked | anything else | `Unable to verify` (reason contains `revocation not confirmed`) |
-| any | `a` differs or `ph` differs | not contacted | `Unable to verify` |
-| any | none, malformed, or several candidates | not contacted | `Unable to verify` |
-| `indeterminate` or lookup error | any | not contacted | `Unable to verify` |
+| `secure` | matching | none needed | `Verified (DNSSEC)` |
+| `insecure` | three matching answers | matching public record meets policy | `Verified (DNS + public record)` |
+| `insecure` | three matching answers | missing, young, disabled or unavailable; no publisher request | `Verified (DNS, 3 resolvers)` |
+| `insecure` | three matching answers | insufficient archive evidence, consent and identical HTTPS line (optional LF or CRLF) | `Verified (DNS + HTTPS)` |
+| `insecure` | three matching answers | newest usable indexed copy differs, or requested HTTPS check fails | `Unable to verify` |
+| `secure` or `insecure` | revoked (`ph=` empty) | never wait for a copy | `Revoked` |
+| `insecure` | disagreement or fewer than three independent answers without a revocation | no fallback | `Unable to verify` |
+| any | missing, ambiguous, malformed, or algorithm or fingerprint mismatch | no fallback | `Unable to verify` |
+| indeterminate or failed validation | any | no fallback | `Unable to verify` |
 
 A candidate is a TXT value that starts with `v=SDPP1` followed by `;` or the end of the value; other values (an
 unrelated TXT record, `v=SDPP10...`) are ignored, and exactly one candidate must remain.
@@ -305,7 +319,7 @@ Network behavior:
   algorithm 1, at most 50 iterations) covering the zone whose RRSIG this package verifies with `miekg/dns` against
   the parent's authenticated DNSKEY set within its validity period, plus an unauthenticated SOA answer confirming the
   zone cut. Everything else is `indeterminate`.
-- Publisher HTTPS (only for `insecure` answers): hosts ending in `.localhost`, `.local`, `.internal` or `.home.arpa`,
+- Publisher HTTPS (only after consent and uncorroborated resolver agreement): hosts ending in `.localhost`, `.local`, `.internal` or `.home.arpa`,
   and `home.arpa` itself, are refused; the host is resolved with the system resolver and every address must be
   public; the request goes only to those addresses on port 443 (no proxy, TLS 1.2 or later with SNI, 3 s per address,
   8 s in total).
@@ -421,7 +435,7 @@ four deterministic fixtures (all but the timestamp example) regenerate byte for 
 The interoperability tests run `testdata/pyref.py` (key files, files signed by each library in every format,
 unsigned and malformed files, timestamp requests and tokens, NSEC3 opt-out proofs) and are skipped unless
 `SDPP_PYTHON` names an interpreter with the dependencies of `python/sdpp` and `python/sdpp/__init__.py` declares
-`__version__ = "0.3.0"`. The live test runs only with `SDPP_LIVE=1`, expects `Verified (DNS + HTTPS)` for
+`__version__ = "0.3.0"`. The live test runs only with `SDPP_LIVE=1`, expects `Verified (DNSSEC)` for
 `sdpp.net` / `pq1`, and is skipped until `https://sdpp.net/examples/dispatch.txt.sdpp` holds a post-quantum record.
 
 ## Notes

@@ -1,4 +1,78 @@
 import { expect, test } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+import { resolve } from 'node:path';
+import { ACAO, AUTHENTIC_DATA, answerDns, dnsResponse, dohQuery, other, ref, REVOKED_TXT, routeHttps, soa } from './helpers';
+
+const version = '0.4.0-preview.1';
+
+test('bundled CMS checker requires DNS agreement before optional archives and separate site diagnostics', async ({ page }) => {
+  const bundle = execFileSync('tar', ['-xOf', resolve('dist', 'downloads', `sdpp-drupal-${version}.tar.gz`), 'sdpp/js/sdpp-browser.js']);
+  await page.route('**/cms.html', route => route.fulfill({ contentType: 'text/html', body: '<title>CMS</title>' }));
+  await page.route('**/sdpp-browser.js', route => route.fulfill({ contentType: 'text/javascript', body: bundle }));
+  await page.goto('./cms.html');
+  await page.clock.setFixedTime(new Date('2026-12-22T00:00:00Z'));
+  const hosts = new Set<string>();
+  let mode: string;
+  await routeHttps(page, route => {
+    const url = new URL(route.request().url());
+    hosts.add(url.hostname);
+    const query = dohQuery(url);
+    if (query) {
+      const reply = dnsResponse(query);
+      const { name, type } = query.questions![0];
+      if (type === 'TXT') {
+        if (mode === 'secure') reply.flags! |= AUTHENTIC_DATA;
+        const line = url.hostname !== 'dns.google' ? ref.dns_txt :
+          mode === 'disagree' ? other.dns_txt : mode === 'revoked' ? REVOKED_TXT : ref.dns_txt;
+        reply.answers = [{ name, type, class: 'IN', data: [line] }];
+      } else if (type === 'DS') {
+        if (mode !== 'indeterminate') { reply.flags! |= AUTHENTIC_DATA; reply.authorities = [soa('org')]; }
+      } else if (name === 'example.org') reply.answers = [soa(name)];
+      else reply.authorities = [soa('example.org')];
+      return answerDns(route, reply);
+    }
+    const target = `https://example.org/.well-known/sdpp/${mode}.txt`;
+    if (url.hostname === 'archive.org') return route.fulfill({ headers: ACAO, body: '{}' });
+    if (url.hostname === 'arquivo.pt' && url.pathname === '/wayback/cdx' && url.searchParams.get('url') === target) {
+      return route.fulfill({ headers: ACAO, body: mode === 'absent' ? '' : JSON.stringify({
+        timestamp: '20261122000000', url: target, status: '200',
+      }) });
+    }
+    if (url.href === `https://arquivo.pt/noFrame/replay/20261122000000id_/${target}`) {
+      return route.fulfill({ headers: ACAO, body: (mode === 'conflict' ? REVOKED_TXT : ref.dns_txt) + '\n' });
+    }
+    if (url.hostname === 'example.org') {
+      const body = url.href === target ? ref.https_body : ref.public_key_base64;
+      return route.fulfill({ headers: ACAO, contentType: 'text/plain', body });
+    }
+    return route.abort();
+  });
+  const check = (selector: string, options: { website?: boolean; witnesses?: boolean } = {}) => {
+    hosts.clear();
+    mode = selector;
+    return page.evaluate(async ({ path, selector, txt, options }) => {
+      const cms: typeof import('../integrations/shared/sdpp-browser') = await import(path);
+      return cms.checkDomainLive('example.org', selector, txt, undefined, options);
+    }, { path: './sdpp-browser.js', selector, txt: selector === 'wrong' ? other.dns_txt : ref.dns_txt, options });
+  };
+  const dns = ['cloudflare-dns.com', 'dns.google', 'dns.quad9.net'];
+  expect(await check('secure')).toMatchObject({ ok: true, verdict: 'ready-dnssec' });
+  expect([...hosts]).toEqual([dns[0]]);
+  for (const [selector, verdict] of [['disagree', 'dns-indeterminate'], ['indeterminate', 'dns-indeterminate'],
+    ['revoked', 'revoked'], ['wrong', 'dns-mismatch']]) {
+    expect(await check(selector, { website: true })).toMatchObject({ ok: false, verdict });
+    expect([...hosts].sort()).toEqual(selector === 'indeterminate' ? [dns[0]] : dns);
+  }
+  expect(await check('match')).toMatchObject({ ok: true, badge: 'Ready (DNS + public record)',
+    publicRecord: { onRecordSince: 1795305600 } });
+  expect([...hosts].sort()).toEqual(['archive.org', 'arquivo.pt', ...dns]);
+  expect(await check('absent')).toMatchObject({ ok: true, verdict: 'ready-dns' });
+  expect(await check('conflict', { website: true })).toMatchObject({
+    ok: false, verdict: 'witness-conflict', httpsMatched: true, pubPresent: true,
+  });
+  expect(await check('match', { witnesses: false })).toMatchObject({ ok: true, verdict: 'ready-dns' });
+  expect([...hosts].sort()).toEqual(dns);
+});
 
 test.describe('Platform Integrations page (integrations.html)', () => {
   test('generates ML-DSA-87 key and ready-to-deploy Cloudflare Worker locally with custom selector', async ({ page }) => {
@@ -70,14 +144,14 @@ test.describe('Platform Integrations page (integrations.html)', () => {
     );
   });
 
-  test('serves all packaged 0.3.0 integration downloads and SHA256SUMS cleanly', async ({ request }) => {
+  test('serves all preview integration downloads and SHA256SUMS cleanly', async ({ request }) => {
     const files = [
-      './downloads/sdpp-wordpress-0.3.0.zip',
-      './downloads/sdpp-cloudflare-0.3.0.zip',
+      `./downloads/sdpp-wordpress-${version}.zip`,
+      `./downloads/sdpp-cloudflare-${version}.zip`,
       './downloads/sdpp-cloudflare-worker.js',
-      './downloads/sdpp-drupal-0.3.0.tar.gz',
-      './downloads/sdpp-ojs-0.3.0.tar.gz',
-      './downloads/sdpp-integrations-0.3.0-SHA256SUMS.txt',
+      `./downloads/sdpp-drupal-${version}.tar.gz`,
+      `./downloads/sdpp-ojs-${version}.tar.gz`,
+      `./downloads/sdpp-integrations-${version}-SHA256SUMS.txt`,
     ];
     for (const file of files) {
       const res = await request.get(file);

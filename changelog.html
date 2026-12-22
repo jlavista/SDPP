@@ -15,6 +15,9 @@
   <main class="wrap" id="top" tabindex="-1">
     <article class="primer-copy">
       <h1>Changelog</h1>
+      <h2>22 December 2026 · Key record witnesses preview</h2>
+      <p>The web verifier and preview builds use DNSSEC or, for a proven unsigned delegation, three matching resolver answers. The verifier checks public archives by default on the unsigned path. Direct publisher confirmation is optional. DNS revocation no longer waits for a website copy.</p>
+      <p>New: <a href="./specifications.html#witness">witness draft and policy</a>, unsigned <code>wit</code> pointers, a <strong>Public record</strong> result, <a href="./cli.html#witness">publisher commands</a> and Desktop controls. Download <a href="./downloads.html#preview">Desktop and CLI 0.7.0-preview.1</a>, <a href="./downloads.html#platforms">integrations 0.4.0-preview.1</a> or the <a href="./downloads.html#libraries">library source previews</a>. These do not replace the stable packages below.</p>
       <h2>20 December 2026 · Desktop and CLI 0.6.0 · Libraries and integrations 0.3.0</h2>
       <p><strong>Verification default changed:</strong> verifying a file no longer contacts the publisher for HTTPS confirmation without permission. For an unsigned DNS delegation, authorization and revocation remain unconfirmed unless you opt in. The CLI uses <code>--confirm-publisher</code>. Use <code>--local-dnssec</code> to validate the DNSSEC chain on your device instead of trusting the resolver's assertion.</p>
       <p>The verifier shows the exact signer, flags mixed results and identifies the source of timestamp trust. The libraries share a Unicode 15.0 domain profile. File and folder signing now use sidecars for JavaScript, CSS and JSON unless you explicitly request embedding.</p>

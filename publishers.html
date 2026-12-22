@@ -48,6 +48,7 @@
           <li><a href="#install">Install the signer</a></li>
           <li><a href="#key">Generate a dedicated key</a></li>
           <li><a href="#publish-key">Publish the key record</a></li>
+          <li><a href="#witnesses">Save your key to the public record</a></li>
           <li><a href="#sign">Sign and distribute the file</a></li>
           <li><a href="#timestamp">The trusted timestamp</a></li>
           <li><a href="#github-actions">Sign automatically with GitHub Actions</a></li>
@@ -58,7 +59,7 @@
       <article class="primer-copy" aria-label="Publisher instructions">
         <section>
           <h2 id="install" tabindex="-1">Install the signer</h2>
-          <p>You need permission to edit your domain's DNS and, if its delegation is unsigned, control of a path on its HTTPS site. You do not need a particular registrar or web host.</p>
+          <p>You need permission to edit your domain's DNS. For optional public archives and direct HTTPS confirmation, you also need control of a path on the signing domain's website. You do not need a particular registrar or web host.</p>
           <p><a href="./downloads.html#cli">Download the <code>sdpp</code> program</a> for Windows, macOS or Linux, or <a href="./desktop.html">SDPP Desktop</a>, which includes it. It is a single file with nothing else to install. Check that it runs:</p>
           <pre><code>sdpp help</code></pre>
           <p>Python users can install the reference implementation instead; see the <a href="./cli.html#install">command-line reference</a>, which also describes every command and option.</p>
@@ -75,9 +76,19 @@
           <p><strong>Always publish the TXT record.</strong> For this example the full record name is <code>press1._sdpp.acme.example.org</code>. If your DNS form appends <code>example.org</code>, enter <code>press1._sdpp.acme</code> as the name. For the value, copy the line in <code>press1.txt</code>, which <code>keygen</code> also prints. It starts with <code>v=SDPP1; a=mldsa87; ph=</code>, followed by a SHA-512 fingerprint of the public key, and fits in one DNS string. Publish one SDPP TXT record for this selector.</p>
           <dl>
             <dt>DNSSEC-authenticated TXT</dt><dd>The fingerprint in the authenticated TXT record must match the key in each signature. No publisher HTTPS file is needed.</dd>
-            <dt>Confirmed unsigned delegation</dt><dd>Also serve <code>press1.txt</code> at <code>https://acme.example.org/.well-known/sdpp/press1.txt</code>. It contains the same line as the TXT record. Return HTTP 200 with <code>Content-Type: text/plain</code>, and allow browser reads (for example, <code>Access-Control-Allow-Origin: *</code>). Serve it from the exact signing domain; the only redirect allowed is a single one between <code>acme.example.org</code> and <code>www.acme.example.org</code>. Readers then need DNS and HTTPS to agree.</dd>
+            <dt>Confirmed unsigned delegation</dt><dd>Three independent resolvers must return the same line. The verifier then checks public archives by default. A failed or uncertain DNSSEC check cannot use this path.</dd>
           </dl>
           <p>It is also recommended to serve <code>press1.pub</code> at <code>/.well-known/sdpp/press1.pub</code> so tools can find your public key; verification does not need it. A broken DNSSEC chain is not an unsigned delegation. Fix a validation failure directly; an HTTPS file will never override broken DNSSEC. Once your records are live, test them with <code>sdpp check-domain acme.example.org press1</code> or the <a href="./check-domain.html">Domain Setup Checker</a>.</p>
+        </section>
+        <section>
+          <h2 id="witnesses" tabindex="-1">Save your key to the public record</h2>
+          <p>This step is optional. Publish <code>press1.txt</code> at <code>https://acme.example.org/.well-known/sdpp/press1.txt</code>. Serve the exact DNS line, optionally followed by one LF, as <code>text/plain</code> with HTTP 200 and no redirects. Allow crawlers. Never upload a private key.</p>
+          <p>To let browser tools check your public file directly, send <code>Access-Control-Allow-Origin: *</code> on that file. Archives do not need this header to save it. The archive must allow cross-origin reads for a browser to compare a saved copy.</p>
+          <p>In Desktop choose <strong>Keys &gt; Key record witnesses</strong>, enter the domain and selector and choose <strong>Save key record</strong>. Or run the <a href="./cli.html#witness">CLI</a>:</p>
+          <pre><code>sdpp witness save --domain acme.example.org --selector press1
+        sdpp witness status --domain acme.example.org --selector press1</code></pre>
+          <p>Save checks the live line and gives you links. To do it manually, paste the public <code>.txt</code> URL into <a href="https://web.archive.org/save/" rel="noreferrer">Wayback Save Page Now</a>, <a href="https://arquivo.pt/services/archivepagenow?l=en" rel="noreferrer">Arquivo.pt ArchivePageNow</a> or <a href="https://perma.cc/" rel="noreferrer">Perma.cc</a>. Confirm the exact URL, date and contents. A request is not a capture. Perma.cc links are for readers to inspect; they do not count toward the result.</p>
+          <p>For the stronger result from first use, allow at least 30 days from the first matching capture. Save periodically and after every change, including retirement or revocation. A conflicting newest copy can stop verification. Never wait for an archive to revoke a key.</p>
         </section>
         <section>
           <h2 id="sign" tabindex="-1">Sign and distribute the file</h2>
@@ -121,7 +132,7 @@
           <h2 id="verify" tabindex="-1">Check what readers will see</h2>
           <p>On a connected device, first <a href="./check-domain.html">check your domain's live DNS and HTTPS setup</a>, then download both published files and <a href="./verify-file.html">open the browser verifier</a>, or run:</p>
           <pre><code>sdpp verify press-release.pdf --sidecar press-release.pdf.sdpp</code></pre>
-          <p>Look for your exact domain and selector with <strong>Verified (DNSSEC)</strong> or <strong>Verified (DNS + HTTPS)</strong>, the algorithm (ML-DSA-87 or ML-DSA-65), and a trusted timestamp. An offline example cannot confirm that your publication works. Share the <a href="./users.html">reader's guide</a> with recipients. When it's time to change keys, open the <a href="./rotate.html">key rotation &amp; revocation helper</a> or read the <a href="./faq.html#publishing">rotation and revocation FAQ</a>.</p>
+          <p>Look for your exact domain and selector with a <a href="./verify-file.html#guide">Verified result</a>, the algorithm (ML-DSA-87 or ML-DSA-65), and a trusted timestamp. An offline example cannot confirm that your publication works. Share the <a href="./users.html">reader's guide</a> with recipients. When it's time to change keys, open the <a href="./rotate.html">key rotation &amp; revocation helper</a> or read the <a href="./faq.html#publishing">rotation and revocation FAQ</a>.</p>
         </section>
         <section>
           <h2 id="key-history" tabindex="-1">Keep a key history (optional)</h2>
@@ -136,7 +147,10 @@ sdpp history-add --history entries.txt --domain acme.example.org --selector root
             <li><strong>Serve the files</strong> at <code>https://acme.example.org/.well-known/sdpp/history/</code>: <code>entries.txt</code>, each proof (<code>0.proof</code>, <code>1.proof</code> and so on) and <code>submitter.pub</code>. Serve <code>entries.txt</code> unchanged, byte for byte, with HTTP 200, <code>Content-Type: text/plain</code> and <code>Access-Control-Allow-Origin: *</code>, so that browser checkers can read it. Its lines end with LF only, and any changed byte breaks the chain, so if the files are in a Git repository, add this line to its <code>.gitattributes</code>:
               <pre><code>.well-known/sdpp/history/** -text</code></pre>
               The <a href="./integrations.html#key-history">platform integrations</a> leave these files to your web server.</li>
-            <li><strong>Record each entry in the Sigsum transparency log.</strong> The log receives only the SHA-256 of each line, never the entries or your keys. <code>sdpp history-log</code> writes these hashes, without contacting the log, and prints the <code>sigsum-submit</code> command, from Sigsum's own tools, that logs them and saves each proof as <code>N.proof</code> next to <code>entries.txt</code>:
+            <li><strong>Log each new entry and optionally archive the history and key files.</strong> In the <a href="./downloads.html#preview">Desktop and CLI preview</a>, choose <strong>Keys &gt; Publish key history</strong> in Desktop or use <a href="./cli.html#history-publish"><code>sdpp history-publish</code></a>. With your Archive.org API keys in the environment, one command requests Wayback Machine captures and logs the missing hashes:
+              <pre><code>sdpp history-publish entries.txt --domain acme.example.org --archive --sigsum --confirm</code></pre>
+              Archive.org can retain the entire history and the matching <code>.txt</code> and <code>.pub</code> files for every signing key it lists. Run again after deploying a new key record to capture it. For manual save links instead, replace <code>--archive</code> with <code>--archive-link</code>. Sigsum receives each line's SHA-256 hash, a separate submitter signature and public key. Back up the private submitter key and deploy only <code>submitter.pub</code> and the numbered proofs beside the history.
+              <p>Alternatively, <code>sdpp history-log</code> prepares the hashes without contacting the log and prints the <code>sigsum-submit</code> command to log them:</p>
               <pre><code>sdpp history-log entries.txt --out log-messages</code></pre>
               Submitting needs a Sigsum submitter key, made with <code>sigsum-key generate</code>. It is a dedicated key that only submits hashes: never use an SDPP signing key or root key for it. Publish its public key as <code>submitter.pub</code>. The default policy, <code>sigsum-generic-2025-1</code>, uses Sigsum's production logs; <code>sigsum-test-2025-3</code> is for trials. If you log with another policy, name it at the start of the line in <code>submitter.pub</code>, as in <code>sigsum-policy="sigsum-test-2025-3" ssh-ed25519 AAAA…</code>, so that verifiers check your proofs against it. With the proofs published, readers who check your history see since when it, and the key that signed a file, have been on public record: a record that a lookalike domain registered last week cannot have. Sigsum's signatures are classical, but they protect only the log's own records and proofs: your entries rest on ML-DSA and SHA-512 alone (<a href="./faq.html#key-history">see the FAQ</a>).</li>
             <li><strong>Point new signatures at the history</strong> (optional). With <code>--history</code>, <code>sdpp sign</code> and <code>sdpp sign-folder</code> check that the signing key is a current key in your copy of the history, and add <code>kh=</code>, the SHA-512 of its newest entry, to each new signature. It is an unsigned pointer, not proof: verifiers that check the history show how many entries it had when the signer says the file was signed.

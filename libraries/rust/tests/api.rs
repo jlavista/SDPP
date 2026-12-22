@@ -5,9 +5,7 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine;
 use sdpp::*;
 use sha2::{Digest, Sha256, Sha512};
-use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 const T: u64 = 1_767_225_600;
@@ -45,6 +43,18 @@ fn no_https() -> Fetch {
 fn verify_sidecar(content: &[u8], sidecar: &[u8], lookup_txt: Lookup, fetch_https_key: Fetch) -> Report {
     let options = VerifyOptions { sidecar: Some(sidecar.to_vec()), lookup_txt, fetch_https_key, ..Default::default() };
     verify(content, &options).unwrap()
+}
+
+fn verify_answers(sidecar: &[u8], state: DnsState, values: &[&str], fetch_https_key: Fetch) -> Report {
+    let txt: Vec<String> = values.iter().map(|s| s.to_string()).collect();
+    let options = VerifyOptions {
+        sidecar: Some(sidecar.to_vec()),
+        lookup_provider: Some(Box::new(move |_, _| Ok(Answer { txt: txt.clone(), state }))),
+        witness: WitnessPolicy { ids: vec![], ..Default::default() },
+        fetch_https_key,
+        ..Default::default()
+    };
+    verify(CONTENT, &options).unwrap()
 }
 
 fn statuses(report: &Report) -> Vec<Status> {
@@ -248,9 +258,7 @@ fn key_record_outcomes() {
         ("https missing", Insecure, vec![txt], Some(None), UnableToVerify, "HTTPS"),
         ("revoked dnssec", Secure, vec![revoked], None, Revoked, ""),
         ("revoked dnssec, a not compared", Secure, vec![revoked65], None, Revoked, ""),
-        ("revoked confirmed", Insecure, vec![revoked], body(revoked, "\n"), Revoked, ""),
-        ("revoked unconfirmed", Insecure, vec![revoked], Some(None), UnableToVerify, "revocation not confirmed"),
-        ("revoked https differs", Insecure, vec![revoked], body(txt, "\n"), UnableToVerify, "revocation not confirmed"),
+        ("classified revocation", Insecure, vec![revoked], None, Revoked, ""),
         ("a differs", Secure, vec![wrong_alg.as_str()], None, UnableToVerify, "algorithm"),
         ("a differs, insecure", Insecure, vec![wrong_alg.as_str()], None, UnableToVerify, "algorithm"),
         ("ph differs", Secure, vec![other], None, UnableToVerify, "ph"),
@@ -270,7 +278,7 @@ fn key_record_outcomes() {
             None => no_https(),
             Some(b) => https(b),
         };
-        let report = verify_sidecar(CONTENT, &sidecar, dns(state, &values), fetch);
+        let report = verify_answers(&sidecar, state, &values, fetch);
         let r = &report.records[0];
         assert_eq!(r.status, expected, "{name}: {}", r.reason);
         assert!(r.reason.contains(reason), "{name}: {}", r.reason);
@@ -417,20 +425,28 @@ fn cosignatures_share_lookups_and_respect_limits() {
     let sidecar = sidecar.unwrap();
     assert_eq!(parse_sidecar(&sidecar).unwrap().len(), 4);
     let (txt_k, txt_other) = (dns_txt_record(&public_key(&k), None).unwrap(), dns_txt_record(&public_key(&other), None).unwrap());
-    let seen = Rc::new(RefCell::new(vec![]));
+    let seen = Arc::new(Mutex::new(vec![]));
     let (log, a, b) = (seen.clone(), txt_k.clone(), txt_other.clone());
-    let lookup: Lookup = Some(Box::new(move |name: &str| {
-        log.borrow_mut().push(name.to_string());
+    let lookup = move |name: &str, provider: &str| {
+        log.lock().unwrap().push((name.to_string(), provider.to_string()));
         let txt = if name == "key1._sdpp.example.org" { a.clone() } else { b.clone() };
         Ok(Answer { txt: vec![txt], state: DnsState::Insecure })
-    }));
+    };
     let fetch: Fetch = Some(Box::new(move |domain, _| {
         Ok(format!("{}\n", if domain == "example.org" { &txt_k } else { &txt_other }).into_bytes())
     }));
-    let report = verify_sidecar(CONTENT, &sidecar, lookup, fetch);
+    let report = verify(CONTENT, &VerifyOptions {
+        sidecar: Some(sidecar.clone()),
+        lookup_provider: Some(Box::new(lookup)),
+        witness: WitnessPolicy { ids: vec![], ..Default::default() },
+        fetch_https_key: fetch,
+        ..Default::default()
+    }).unwrap();
     assert_eq!(statuses(&report), [Status::VerifiedDnsHttps; 4]);
     assert_eq!((report.key_lookups, report.https_lookups), (2, 2));
-    assert_eq!(*seen.borrow(), ["key1._sdpp.example.org", "k2._sdpp.example.net"]);
+    let calls = seen.lock().unwrap();
+    assert_eq!(calls.len(), 6);
+    assert_eq!(calls.iter().collect::<std::collections::HashSet<_>>().len(), 6);
 
     let mut full = sidecar;
     while parse_sidecar(&full).unwrap().len() < MAX_RECORDS {
@@ -716,12 +732,12 @@ fn https_key_file_rejects_bare_cr() {
 
     // LF and CRLF are accepted per draft ABNF `key-record [ [ CR ] LF ]`.
     for good_body in [txt.as_bytes().to_vec(), format!("{txt}\n").into_bytes(), format!("{txt}\r\n").into_bytes()] {
-        let rep = verify_sidecar(CONTENT, &sidecar, dns(DnsState::Insecure, &[&txt]), https(Some(good_body)));
+        let rep = verify_answers(&sidecar, DnsState::Insecure, &[&txt], https(Some(good_body)));
         assert_eq!(statuses(&rep), [Status::VerifiedDnsHttps], "{rep:?}");
     }
     // Bare CR is rejected.
     let bad_body = format!("{txt}\r").into_bytes();
-    let rep = verify_sidecar(CONTENT, &sidecar, dns(DnsState::Insecure, &[&txt]), https(Some(bad_body)));
+    let rep = verify_answers(&sidecar, DnsState::Insecure, &[&txt], https(Some(bad_body)));
     assert_eq!(statuses(&rep), [Status::UnableToVerify], "{rep:?}");
 }
 
@@ -993,14 +1009,15 @@ fn key_records_with_a_retirement_cutoff() {
         "Key record retired at 2026-01-01T00:01:00Z (na={na}); \
          verification requires a trusted RFC 3161 timestamp before cutoff"
     );
-    let paths = [(dns(DnsState::Secure, &[&txt]), no_https()), (dns(DnsState::Insecure, &[&txt]), https(Some(body)))];
-    for (lookup, fetch) in paths {
-        let report = verify_sidecar(CONTENT, &sidecar, lookup, fetch);
+    for state in [DnsState::Secure, DnsState::Insecure] {
+        let report = verify_answers(&sidecar, state, &[&txt], no_https());
         let result = &report.records[0];
         assert_eq!((result.status, result.reason.as_str()), (Status::UnableToVerify, reason.as_str()));
         assert_eq!(result.key_not_after, Some(na));
     }
     let plain_body = format!("{plain}\n").into_bytes();
-    let report = verify_sidecar(CONTENT, &sidecar, dns(DnsState::Insecure, &[&plain]), https(Some(plain_body)));
+    let report = verify_answers(&sidecar, DnsState::Insecure, &[&plain], https(Some(plain_body)));
     assert_eq!((report.records[0].status, report.records[0].key_not_after), (Status::VerifiedDnsHttps, None));
+    let single = verify_sidecar(CONTENT, &sidecar, dns(DnsState::Insecure, &[&txt]), https(Some(body)));
+    assert_eq!((single.records[0].status, single.https_lookups), (Status::UnableToVerify, 0));
 }

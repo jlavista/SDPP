@@ -89,10 +89,12 @@ func TestDNSAssuranceFixture(t *testing.T) {
 			path := writeFile(t, filepath.Join(dir, c.ID+".bin"), content)
 			writeFile(t, path+".sdpp", []byte(v.Record+"\n"))
 			keyCalls, httpsCalls := 0, 0
-			oldTXT, oldHTTPS := verifyLookupTXT, verifyFetchHTTPSKey
-			defer func() { verifyLookupTXT, verifyFetchHTTPSKey = oldTXT, oldHTTPS }()
-			verifyLookupTXT = func(name string) (sdpp.Answer, error) {
-				keyCalls++
+			oldTXT, oldHTTPS := verifyLookupProvider, verifyFetchHTTPSKey
+			defer func() { verifyLookupProvider, verifyFetchHTTPSKey = oldTXT, oldHTTPS }()
+			verifyLookupProvider = func(name, provider string) (sdpp.Answer, error) {
+				if provider == "cloudflare" {
+					keyCalls++
+				}
 				if name != v.DNSOwner {
 					t.Errorf("lookup of %s", name)
 				}
@@ -112,7 +114,7 @@ func TestDNSAssuranceFixture(t *testing.T) {
 				return []byte(*c.HTTPSBody), nil
 			}
 			var res verifyJSON
-			code, errs := runJSON(t, &res, "verify", path, "--confirm-publisher", "--json")
+			code, errs := runJSON(t, &res, "verify", path, "--no-witness", "--confirm-publisher", "--json")
 			want := 1
 			if strings.HasPrefix(c.Expect, "Verified") {
 				want = 0
@@ -194,10 +196,12 @@ func TestNegativeVectorsFixture(t *testing.T) {
 				args = append(args, "--algorithms", strings.Join(c.Algorithms, ","))
 			}
 			keyCalls := 0
-			oldTXT, oldHTTPS := verifyLookupTXT, verifyFetchHTTPSKey
-			defer func() { verifyLookupTXT, verifyFetchHTTPSKey = oldTXT, oldHTTPS }()
-			verifyLookupTXT = func(name string) (sdpp.Answer, error) {
-				keyCalls++
+			oldTXT, oldHTTPS := verifyLookupProvider, verifyFetchHTTPSKey
+			defer func() { verifyLookupProvider, verifyFetchHTTPSKey = oldTXT, oldHTTPS }()
+			verifyLookupProvider = func(name, provider string) (sdpp.Answer, error) {
+				if provider == "cloudflare" {
+					keyCalls++
+				}
 				a, ok := c.DNS[name]
 				switch {
 				case !ok:

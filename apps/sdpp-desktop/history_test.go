@@ -317,8 +317,8 @@ func TestHistoryAddRetireRevoke(t *testing.T) {
 	code, out, errs = runCLI(t, "", argv("history-add", common, "--selector", "key2", "--key", key2PEM, "--unendorsed")...)
 	if code != 0 || errs != "warning: entry #2 is an unendorsed change: verifiers and monitors flag it\n" ||
 		!strings.Contains(out, "  Entry        #2  2026-11-21 18:00:00 UTC  add key2, UNENDORSED\n") ||
-		!strings.HasSuffix(out, "3. Then publish the key record of key2 (and its HTTPS copy, if the zone is not DNSSEC-signed):\n"+
-			"     key2._sdpp.example.org TXT \""+keyLine(t, key2)+"\"\n") {
+		!strings.HasSuffix(out, "3. Then publish the key record of key2 (and its HTTPS copy for witnesses):\n"+
+			"     key2._sdpp.example.org TXT \""+keyLine(t, key2)+"\"\n4. Once live, run: sdpp witness save --domain example.org --selector key2\n") {
 		t.Errorf("unendorsed add: exit %d, %q\n%s", code, errs, out)
 	}
 
@@ -331,7 +331,7 @@ func TestHistoryAddRetireRevoke(t *testing.T) {
 	if code != 0 || errs != "" ||
 		!strings.Contains(out, "  Entry        #3  2026-11-21 18:00:00 UTC  retire key1 from 2026-11-22 18:00:00 UTC, endorsed by root\n") ||
 		!strings.HasSuffix(out, "3. Give the key record the same cutoff (and its HTTPS copy, if served):\n"+
-			"     key1._sdpp.example.org TXT \""+keyLine(t, key1)+"; na="+cutoff+"\"\n") {
+			"     key1._sdpp.example.org TXT \""+keyLine(t, key1)+"; na="+cutoff+"\"\n4. Once live, run: sdpp witness save --domain example.org --selector key1\n") {
 		t.Errorf("retire: exit %d, %q\n%s", code, errs, out)
 	}
 
@@ -997,7 +997,7 @@ func TestHistoryUsageErrors(t *testing.T) {
 			"unrecognized arguments: --not-after"},
 		{argv("history-verify", "--domain", "example.org", "--selector", "k3"), "--selector is used with --dns"},
 		{argv("history-verify", "--domain", "example.org", "--dns", "--resolver", "opendns"),
-			"argument --resolver: invalid choice: 'opendns' (choose from 'cloudflare', 'google', 'quad9')"},
+			"argument --resolver: invalid choice: 'opendns' (choose from 'cloudflare', 'google', 'quad9', 'dnssb')"},
 		{argv("history-verify", h), "the following arguments are required: --domain"},
 		{argv("history-log", h), "the following arguments are required: --out"},
 		{argv("history-log", h, "--out", dir, "--policy", ""), "--policy needs a Sigsum policy name"},

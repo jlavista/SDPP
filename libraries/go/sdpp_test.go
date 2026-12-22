@@ -156,8 +156,9 @@ type fixtureVector struct {
 
 type testVectorsFixture struct {
 	fixtureHeader
-	Vectors  []fixtureVector `json:"vectors"`
-	KeyFiles []struct {
+	WitnessTails []string        `json:"witness_tails"`
+	Vectors      []fixtureVector `json:"vectors"`
+	KeyFiles     []struct {
 		ID          string  `json:"id"`
 		Description string  `json:"description"`
 		PEM         string  `json:"pem"`
@@ -474,7 +475,16 @@ func TestFixtureDNSAssurance(t *testing.T) {
 					return []byte(*c.HTTPSBody), nil
 				},
 			}
-			report, err := Verify(content, n.options(VerifyOptions{Sidecar: []byte(v.Record + "\n")}))
+			opts := n.options(VerifyOptions{Sidecar: []byte(v.Record + "\n")})
+			opts.LookupTXT = nil
+			opts.LookupProvider = func(name, provider string) (Answer, error) {
+				if provider == "cloudflare" {
+					n.keyCalls++
+				}
+				return n.dns(name)
+			}
+			opts.Witness.IDs = []string{}
+			report, err := Verify(content, opts)
 			checkReport(t, report, err, []string{c.Expect}, c.ExpectReasonContains)
 			if report.KeyLookups != c.ExpectKeyLookups || report.HTTPSLookups != c.ExpectHTTPSLookups ||
 				n.keyCalls != c.ExpectKeyLookups || n.httpsCalls != c.ExpectHTTPSLookups {

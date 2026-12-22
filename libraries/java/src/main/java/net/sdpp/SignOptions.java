@@ -1,6 +1,7 @@
 package net.sdpp;
 
 import java.util.function.Consumer;
+import java.util.List;
 
 /**
  * Options for the signing functions. Build with {@link #builder()}; {@link #defaults()} uses the current time.
@@ -14,6 +15,7 @@ public final class SignOptions {
     private final boolean deterministic;
     private final Consumer<String> warn;
     private final String historyPointer;
+    private final List<String> witnessPointers;
 
     private SignOptions(Builder b) {
         this.source = b.source;
@@ -24,6 +26,7 @@ public final class SignOptions {
         this.deterministic = b.deterministic;
         this.warn = b.warn;
         this.historyPointer = b.historyPointer;
+        this.witnessPointers = List.copyOf(b.witnessPointers);
     }
 
     public static SignOptions defaults() {
@@ -93,7 +96,15 @@ public final class SignOptions {
         return time != null ? time : System.currentTimeMillis() / 1000L;
     }
 
+    public List<String> witnessPointers() { return witnessPointers; }
+
     public static final class Builder {
+        private List<String> witnessPointers = List.of();
+
+        public Builder witnessPointers(List<String> values) {
+            this.witnessPointers = List.copyOf(values);
+            return this;
+        }
         private String source;
         private Long time;
         private String filename;

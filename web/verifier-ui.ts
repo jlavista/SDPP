@@ -62,7 +62,8 @@ function formatBytes(n: number): string {
 
 /** The authorization path as shown to people; never a blanket "post-quantum" claim (draft, Security Considerations). */
 export function pathLabel(path: Result['path']): string {
-  return path === 'dnssec' ? 'DNSSEC' : path === 'dns+https' ? 'DNS + HTTPS (classical)' : 'Not established';
+  return path === 'dnssec' ? 'DNSSEC' : path === 'dns+https' ? 'DNS + HTTPS (classical)'
+    : path === 'dns' ? 'DNS, 3 resolvers' : path === 'dns+public-record' ? 'DNS + public record' : 'Not established';
 }
 
 function statusIcon(kind: 'verified' | 'fixture' | 'invalid' | 'other'): SVGSVGElement {
@@ -250,6 +251,24 @@ function detailsPanel(row: Result, lookupNote: string): HTMLDetailsElement {
     for (const w of archive.warnings) warnings.append(element('li', w));
     details.append(element('p', 'Archived DNSSEC warnings:'), warnings);
   }
+  if (row.resolvers?.length) add('DNS answers', row.resolvers.join(', '));
+  if (row.witnesses?.length) {
+    add('Public record policy', `${row.minWitnesses} witness(es) at least ${row.threshold! / 86400} days ago`);
+    for (const w of row.witnesses) {
+      const name = { ia: 'Internet Archive', arquivo: 'Arquivo.pt', perma: 'Perma.cc' }[w.id];
+      const section = element('p', `${name}: ${w.note}`);
+      const link = (url: string, label: string) => {
+        const a = element('a', label);
+        a.href = url;
+        a.rel = 'noopener noreferrer';
+        a.target = '_blank';
+        section.append(document.createElement('br'), a);
+      };
+      for (const o of w.observations) link(o.url, `${at(o.at)} - ${o.match ? 'matches' : 'differs'}`);
+      for (const url of w.links) link(url, w.id === 'perma' ? `Unverified link: ${url}` : 'View on Wayback Machine');
+      details.append(section);
+    }
+  }
   details.append(element('p', lookupNote));
   return details;
 }
@@ -351,7 +370,8 @@ export function show(
 
     if (row.domain) {
       const authText = success && !fixture
-        ? (row.path === 'dnssec' ? `${row.domain} · Authenticated via DNSSEC` : `${row.domain} · Confirmed via DNS TXT + HTTPS`)
+        ? (row.path === 'dnssec' ? `${row.domain} · Authenticated via DNSSEC` : row.path === 'dns+https'
+          ? `${row.domain} · Confirmed via DNS TXT + HTTPS` : `${row.domain} · Three DNS resolvers agree`)
         : fixture && success
           ? `${row.domain} · Simulated test key (not live)`
           : row.status === 'Revoked'
@@ -371,6 +391,12 @@ export function show(
       facts.append(factRow('Key retirement', `Retired at ${formatUtc(row.keyNotAfter).iso} (na=${row.keyNotAfter}); requires a trusted timestamp before cutoff.`));
     }
     if (scope) facts.append(factRow('Signature', scope));
+    if (row.witnesses?.length) {
+      const since = row.onRecordSince, first = row.firstSeen;
+      facts.append(factRow('Public record', row.conflict != null ? `Conflicting capture at ${formatUtc(row.conflict).iso}`
+        : since != null ? `On record since ${formatUtc(since).iso}` : first != null
+          ? `Key first seen ${formatUtc(first).iso}; policy not met` : 'No usable capture. See Details for availability.'));
+    }
     for (const { label, rows } of signals?.[index] ?? []) {
       facts.append(factRow(label, element('span', rows[0]), ...rows.slice(1).map(sub)));
     }
@@ -427,6 +453,7 @@ export function wireFileVerifier(onChange?: () => void) {
   const modeLabel = document.getElementById('mode-label');
   const historyInput = document.getElementById('history-opt-in') as HTMLInputElement | null;
   const publisher = el<HTMLInputElement>('publisher-opt-in');
+  const witness = el<HTMLInputElement>('witness-check');
   const expected = el<HTMLInputElement>('expected-domain');
   const remember = el<HTMLInputElement>('remember-domains');
   const savedPanel = el('saved-domains');
@@ -478,6 +505,7 @@ export function wireFileVerifier(onChange?: () => void) {
 
   function syncLabels() {
     publisher.disabled = isOfflineArchiveOnly();
+    witness.disabled = isOfflineArchiveOnly();
     if (tsaClear) tsaClear.hidden = !tsaInput.files?.[0];
     if (sidecarClear) sidecarClear.hidden = !sigInput.files?.[0];
     if (tsaLabel) {
@@ -557,6 +585,7 @@ export function wireFileVerifier(onChange?: () => void) {
 
   contentInput.addEventListener('change', () => { publisher.checked = false; clearResult(); });
   publisher.addEventListener('change', clearResult);
+  witness.addEventListener('change', clearResult);
   expected.addEventListener('input', clearResult);
   remember.addEventListener('change', () => {
     savedPanel.hidden = !remember.checked;
@@ -700,9 +729,13 @@ export function wireFileVerifier(onChange?: () => void) {
       effectiveSource = 'off';
     }
     const offlineArchiveOnly = isOfflineArchiveOnly();
-    const options = offlineArchiveOnly
+    const options: import('./core').VerifyOptions = offlineArchiveOnly
       ? { offlineArchiveOnly: true, validateTimestamp: tsa }
       : { resolve: liveResolver(context.resolver, context.local), confirmDomain,
+        witness: witness.checked ? { browser: true } : false,
+        onAgreement: (domain, selector) => {
+          fileResult.textContent = `Three DNS resolvers agree on ${domain} (${selector}). Checking the public record...`;
+        },
         confirm: publisher.checked || confirmDomain ? publisherLine : undefined, validateTimestamp: tsa };
     let found, embedError: FormatError | undefined;
     try { found = await extract(bytes, file.name); } catch (error) {

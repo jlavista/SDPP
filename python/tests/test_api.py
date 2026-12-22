@@ -26,9 +26,10 @@ def test_version_and_exports():
     assert sdpp.ALGORITHMS == ("mldsa87", "mldsa65") and sdpp.DEFAULT_ALGORITHM == "mldsa87"
     assert sdpp.SUPPORTED_FORMATS == ("png", "jpeg", "webp", "gif", "pdf", "mov", "mp4", "webm", "mp3", "docx",
                                       "xlsx", "pptx", "html", "js", "css", "json")
-    assert list(sdpp.RESOLVERS) == ["cloudflare", "google", "quad9"]
+    assert list(sdpp.RESOLVERS) == ["cloudflare", "google", "quad9", "dnssb"]
     assert sdpp.DEFAULT_TSA_URLS == ("http://timestamp.digicert.com", "https://timestamp.sectigo.com")
-    assert sdpp.STATUSES == ("Verified (DNSSEC)", "Verified (DNS + HTTPS)", "Invalid", "Revoked", "Unable to verify",
+    assert sdpp.STATUSES == ("Verified (DNSSEC)", "Verified (DNS + HTTPS)", "Verified (DNS, 3 resolvers)",
+                             "Verified (DNS + public record)", "Invalid", "Revoked", "Unable to verify",
                              "Unsigned")
     # SDPP signs only with ML-DSA. Sigsum's logs, witnesses and submitters sign with Ed25519 by its design, so only
     # sigsum.py, which checks their proofs as public-record evidence beside a key history, may name it.

@@ -22,7 +22,7 @@
         <h1>How SDPP works</h1>
         <p class="lede">A colleague forwards you a company press release. It looks official, but how can you tell whether the company signed this copy?</p>
       </div>
-      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-00</code></a></p>
+      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-01</code></a></p>
     </header>
 
     <div class="primer">
@@ -32,6 +32,7 @@
           <li><a href="#what-is-sdpp">What is SDPP?</a></li>
           <li><a href="#why-sign">Why sign a file?</a></li>
           <li><a href="#how-it-works">How does SDPP work?</a></li>
+          <li><a href="#witnesses">Public record (witnesses)</a></li>
           <li><a href="#reading-a-result">What does a result tell me?</a></li>
           <li><a href="#try-it">Try it yourself</a></li>
           <li><a href="#further-reading">Background &amp; deeper reading</a></li>
@@ -62,17 +63,30 @@
             <li><strong>The company publishes a key.</strong> In this example, <code>acme.example.org</code> creates a dedicated ML-DSA-87 key pair. The private key stays with the signer. A short DNS TXT record at <code>press1._sdpp.acme.example.org</code> names the algorithm and carries a SHA-512 <em>fingerprint</em> of the public key; the key itself, 2,592 bytes, travels inside each signature. Here <code>press1</code> is the <em>selector</em>, naming that signing key so it can be reused across announcements.</li>
             <li><strong>The company signs the final press release.</strong> The signer computes a SHA-512 <em>hash</em> of <code>press-release.pdf</code>. It signs a record that includes the algorithm, public key, hash, domain, selector, and claimed signing time, then publishes <code>press-release.pdf.sdpp</code> alongside the document. By default the signing tool also asks an independent timestamp authority to vouch that the signature existed at that moment.</li>
             <li><strong>Your browser checks the bytes first.</strong> When you select both files and click Verify, it computes the hash of your copy. If the hash differs from the one in the record, the result for that signature is <strong>Invalid</strong>. There is no reason to look up a key, so no DNS query is made for that record.</li>
-            <li><strong>Your browser checks who authorized the key.</strong> Only after the signature checks out locally does the browser request the TXT record over <a href="https://www.rfc-editor.org/rfc/rfc8484">DNS over HTTPS</a>. You can validate DNSSEC on your device or trust the selected resolver to do it. The record must match the algorithm and fingerprint of the enclosed key. If the delegation is confirmed unsigned, the browser needs your permission to check for the same line at <code>https://acme.example.org/.well-known/sdpp/press1.txt</code>. Without that check, the domain remains unconfirmed.</li>
+            <li><strong>Your browser checks who authorized the key.</strong> Only after the signature checks out locally does the browser request the TXT record over <a href="https://www.rfc-editor.org/rfc/rfc8484">DNS over HTTPS</a>. You can validate DNSSEC on your device or trust the selected resolver to do it. The record must match the algorithm and fingerprint of the enclosed key. If the domain is proven to be unsigned, three independently operated resolvers must return the same key record.</li>
           </ol>
+        </section>
+        <section>
+          <h2 id="witnesses" tabindex="-1">Public record (witnesses)</h2>
+          <p>A key record witness is a public archive that saved the domain's fingerprint file, such as <code>press1.txt</code>. The signature already contains the public key. Readers can compare it with DNS and the archived record without visiting the publisher's website.</p>
+          <figure>
+            <p><strong>File and signature</strong> &rarr; Check the bytes on your device<br>
+            <strong>DNSSEC</strong> &rarr; Check the authenticated fingerprint<br>
+            <strong>Unsigned DNS</strong> &rarr; Match three DNS answers &rarr; Compare public copies</p>
+            <figcaption>DNS authorizes the key today. A matching copy shows what an archive saw on a particular date.</figcaption>
+          </figure>
+          <p>For example, suppose an archive saw the same record in April and June, but a different one in May. Only June counts toward the current run. If the newest copy differs from DNS, verification stops. A missing archive is different: the DNS result still stands.</p>
         </section>
         <section>
           <h2 id="reading-a-result" tabindex="-1">What does a result tell me?</h2>
           <p>Read the signing domain first. If you expect <code>acme.example.org</code>, a valid signature for a lookalike domain is not a signature from the company. If you ask it to, the verifier also shows when the signing domain was registered and since when its keys have been on public record; lookalikes are usually registered shortly before they are used (see <a href="./faq.html#lookalike">lookalike domains</a>). Next, look at how the verifier obtained the key:</p>
           <dl>
-            <dt>Verified (DNSSEC)</dt><dd>The signature matches, and the trusted resolver authenticated the domain's public-key record using DNS Security Extensions (DNSSEC).</dd>
-            <dt>Verified (DNS + HTTPS)</dt><dd>The delegation is unsigned. The key in the signed record matches the TXT record, and the exact signing domain serves the identical record line over certificate-validated HTTPS. This is a separate connection from DNS over HTTPS. The publisher can see the key request; the press release and its hash never leave your browser.</dd>
+            <dt>Verified (DNSSEC)</dt><dd>The signature matches, and your device or a trusted resolver authenticated the domain's public-key record using DNS Security Extensions (DNSSEC).</dd>
+            <dt>Verified (DNS + public record)</dt><dd>Three resolvers agree. At least one archive also saw the record 30 days ago or earlier, with no later conflict among the copies checked.</dd>
+            <dt>Verified (DNS, 3 resolvers)</dt><dd>Three resolvers agree, but there is not enough public history, or you turned the archive check off.</dd>
+            <dt>Verified (DNS + HTTPS)</dt><dd>After three resolvers agreed and public evidence fell short, you allowed a direct check. The publisher served the same line.</dd>
           </dl>
-          <p>An unsigned delegation is not a DNSSEC failure. If DNSSEC fails or its status is unclear, the verifier reports <strong>Unable to verify</strong>, without trying the website. A missing or conflicting key also prevents verification. An explicitly withdrawn key gives <strong>Revoked</strong>. If neither a <code>.sdpp</code> sidecar nor an embedded signature is present, the result is <strong>Unsigned</strong>; absence of a signature does not indicate tampering. See the full <a href="./verify-file.html#guide">result guide</a> for all six outcomes.</p>
+          <p>An unsigned delegation is not a DNSSEC failure. If DNSSEC fails or its status is unclear, the verifier reports <strong>Unable to verify</strong>, without trying the website. A missing or conflicting key also prevents verification. An explicitly withdrawn key gives <strong>Revoked</strong>. If neither a <code>.sdpp</code> sidecar nor an embedded signature is present, the result is <strong>Unsigned</strong>; absence of a signature does not indicate tampering. See the full <a href="./verify-file.html#guide">result guide</a> for all outcomes.</p>
           <p>Even a valid signature does not promise that the $12.4M figure is accurate. The company supplies its own signing date. The same signature file usually also carries a receipt from an independent timestamp authority. If you trust that authority and its receipt checks out, you know the signature already existed by that time. You still do not know exactly when the company signed or published the press release.</p>
           <p>The verifier also shows <em>which algorithm</em> signed the file and <em>how</em> the key was authorized. The ML-DSA signature resists quantum computers, but DNSSEC, HTTPS certificates and most timestamp authorities still use classical cryptography today. That is why no result is labelled "post-quantum" as a whole; the <a href="./faq.html#post-quantum">FAQ</a> explains what this means for you.</p>
         </section>

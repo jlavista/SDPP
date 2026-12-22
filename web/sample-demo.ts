@@ -63,10 +63,10 @@ export function wireSampleDemo(): () => void {
     const sample = mode.value;
     const isOfficial = sample === 'official';
     el('sample-note').textContent = isOfficial
-      ? 'Live example: checks the sdpp.net key record using DNSSEC. If DNS is insecure, verification also requires the identical line over HTTPS.'
+      ? 'Live example: checks the sdpp.net key record using DNSSEC. For proven unsigned DNS, three resolvers must agree before the public record is checked.'
       : sample === 'stamped'
         ? 'Real RFC 3161 tokens (an original timestamp and a renewal), checked offline against a test-only TSA root. Domain authorization is simulated.'
-        : 'Test data only: the DNS key record and the publisher HTTPS line are simulated. No live authorization for example.org.';
+        : 'Test data only: three DNS answers and a dated public record are simulated. No live authorization for example.org.';
     let content: Uint8Array, signature: Uint8Array;
     if (isOfficial) {
       if (!official) throw new Error('The official signed sample is not installed');
@@ -115,7 +115,7 @@ export function wireSampleDemo(): () => void {
       const f = (await import('./fixtures')).demoFixture();
       const validateTimestamp = mode.value === 'stamped' && f.testTsaRoot
         ? (await import('./timestamps')).timestampValidator(f.testTsaRoot) : undefined;
-      show(demoResult, await verify(current(), sidecar, { resolve: f.resolve, confirm: f.confirm, validateTimestamp }), true);
+      show(demoResult, await verify(current(), sidecar, { resolve: f.resolve, witness: f.witness, validateTimestamp }), true);
       return;
     }
     const verification = el<HTMLSelectElement>('verify-mode').value;
@@ -129,6 +129,7 @@ export function wireSampleDemo(): () => void {
     const resolver = provider();
     show(demoResult, await verify(current(), sidecar, {
       resolve: liveResolver(resolver, local), validateTimestamp: publicTsaValidator(),
+      witness: el<HTMLInputElement>('witness-check').checked ? { browser: true } : false,
       confirmDomain, confirm: confirmDomain ? publisherLine : undefined,
     }), false, undefined, 'public', undefined, { local, resolver, confirm: domain => { void checkSample(domain); } });
   });

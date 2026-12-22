@@ -15,6 +15,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -591,6 +592,7 @@ type dohReply struct {
 // fakeDoH answers RFC 8484 GET requests from a table keyed by "<fqdn> <TYPE>" (SERVFAIL otherwise) and
 // checks every query the client sends.
 type fakeDoH struct {
+	mu      sync.Mutex
 	t       *testing.T
 	zone    map[string]dohReply
 	queries []string
@@ -610,6 +612,8 @@ func installDoH(t *testing.T, zone map[string]dohReply) *fakeDoH {
 }
 
 func (f *fakeDoH) serve(r *http.Request) (*http.Response, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	t := f.t
 	f.hosts = append(f.hosts, r.URL.Host)
 	params := r.URL.Query()
@@ -808,13 +812,13 @@ func TestVerifyDefaultNetwork(t *testing.T) {
 		}
 		calls := stubPublisher(t, replies)
 		if c.https != 0 {
-			report, err := Verify(content, &VerifyOptions{Sidecar: sidecar})
-			checkReport(t, report, err, []string{StatusUnableToVerify}, "")
+			report, err := Verify(content, &VerifyOptions{Sidecar: sidecar, Witness: WitnessOptions{IDs: []string{}}})
+			checkReport(t, report, err, []string{StatusVerifiedDNS}, "")
 			if report.HTTPSLookups != 0 || len(*calls) != 0 {
 				t.Fatal("publisher was contacted before opt-in")
 			}
 		}
-		report, err := Verify(content, &VerifyOptions{Sidecar: sidecar, FetchHTTPSKey: FetchHTTPSKey})
+		report, err := Verify(content, &VerifyOptions{Sidecar: sidecar, FetchHTTPSKey: FetchHTTPSKey, Witness: WitnessOptions{IDs: []string{}}})
 		checkReport(t, report, err, []string{c.status}, "")
 		if report.KeyLookups != c.lookups || report.HTTPSLookups != c.https || len(*calls) != c.https {
 			t.Errorf("%s: %d key lookups, %d HTTPS lookups, requests %q", c.zone, report.KeyLookups, report.HTTPSLookups, *calls)

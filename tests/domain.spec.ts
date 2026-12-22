@@ -1,5 +1,4 @@
-// The domain setup checker (check-domain.html): the DNS key record and its DNSSEC state, the identical HTTPS line
-// for unsigned zones, the optional .pub file, revocation on both channels and the specific setup problems.
+// Publisher diagnostics: DNS authorization, optional website copies and setup problems.
 import { expect, test } from '@playwright/test';
 import {
   ACAO, answerDns, AUTHENTIC_DATA, dnsResponse, dohQuery, noOverflow, other, ref, REVOKED_TXT, routeHttps, sdppNetInsecure, soa,
@@ -12,7 +11,7 @@ const wrongPub = (() => {
   return key.toString('base64');
 })();
 
-test('the domain checker reports DNSSEC, DNS + HTTPS, revocation and each specific setup problem', async ({ page, browserName }) => {
+test('the domain checker reports DNSSEC, resolver agreement, revocation and optional file problems', async ({ page, browserName }) => {
   test.setTimeout(120_000);
   const requests: string[] = [];
   const problems: string[] = [];
@@ -27,7 +26,7 @@ test('the domain checker reports DNSSEC, DNS + HTTPS, revocation and each specif
         const host = mode === 'redirect-www' ? 'www.example.org' : 'other.example';
         return route.fulfill({ status: 302, headers: { ...ACAO, Location: `https://${host}/.well-known/sdpp/key1.txt` } });
       }
-      const body = mode === 'wrong-key' ? other.https_body : mode === 'oversize' ? ref.https_body + 'x'.repeat(300)
+      const body = mode === 'crlf' ? ref.dns_txt + '\r\n' : mode === 'wrong-key' ? other.https_body : mode === 'oversize' ? ref.https_body + 'x'.repeat(300)
         : mode === 'revoked-confirmed' ? REVOKED_TXT + '\n' : ref.https_body;
       return route.fulfill({ status: mode === 'missing-https' ? 404 : 200,
         contentType: mode === 'wrong-type' ? 'text/html' : 'text/plain', headers: ACAO, body });
@@ -63,7 +62,8 @@ test('the domain checker reports DNSSEC, DNS + HTTPS, revocation and each specif
         response.authorities = [soa('example.org')];
       } else {
         if (mode.startsWith('secure')) response.flags! |= AUTHENTIC_DATA;
-        response.answers = [{ name, type, class: 'IN', data: [/revoked/.test(mode) ? REVOKED_TXT : ref.dns_txt] }];
+        response.answers = [{ name, type, class: 'IN', data: [/revoked/.test(mode) ? REVOKED_TXT :
+          mode === 'disagree' && url.hostname === 'dns.quad9.net' ? other.dns_txt : ref.dns_txt] }];
       }
     } else if (type === 'SOA' && name === ref.dns_owner) {
       if (mode === 'nxdomain') response.flags! |= 3;
@@ -131,14 +131,17 @@ test('the domain checker reports DNSSEC, DNS + HTTPS, revocation and each specif
     'Optional .pub key file has 1952 octets; ML-DSA-87 public keys have 2592. Verifiers never use .pub.');
   await expect(result).not.toContainText('Verifiers cannot confirm');
   expect(requests).toEqual(['TXT key1._sdpp.example.org', 'pub']);
-  await run('unsigned', 'wrong', 'Ready (DNS + HTTPS)',
+  await run('disagree', 'ok', 'Not ready', 'Resolvers disagree on the key record');
+  expect(requests.filter(r => r === 'publisher' || r === 'pub')).toEqual([]);
+  await run('unsigned', 'wrong', 'Ready (DNS, 3 resolvers)',
     'Optional .pub key file does not match ph in the DNS record (its SHA-512 differs): it is a different key. Verifiers never use .pub.');
   await expect(result).not.toContainText('Verifiers cannot confirm');
 
-  await run('unsigned', 'ok', 'Ready (DNS + HTTPS)', 'Confirmed unsigned delegation (no DNSSEC).',
+  await run('unsigned', 'ok', 'Ready (DNS, 3 resolvers)', 'Confirmed unsigned delegation (no DNSSEC).',
     'HTTP 200, text/plain, CORS-readable. The line is byte-identical to the DNS key record.',
     'Present; its SHA-512 equals ph (ML-DSA-87 public key).');
   expect(requests.filter(r => r === 'publisher' || r === 'pub').sort()).toEqual(['pub', 'publisher']);
+  await run('crlf', 'ok', 'Ready (DNS, 3 resolvers)', 'For witnesses, avoid redirects and use only an optional final LF.');
   const failures: [string, string][] = [
     ['missing-https', 'Server returned HTTP 404 (expected HTTP 200).'],
     ['wrong-type', 'Content-Type was text/html (expected text/plain).'],
@@ -147,17 +150,17 @@ test('the domain checker reports DNSSEC, DNS + HTTPS, revocation and each specif
     ['https-error', 'Browser request to example.org failed or was blocked.'],
   ];
   for (const [mode, reason] of failures) {
-    await run(mode, 'ok', 'Not ready', 'example.org has no DNSSEC, so the same line must also be served at ' +
-      'https://example.org/.well-known/sdpp/key1.txt.', reason);
+    await run(mode, 'ok', 'Ready (DNS, 3 resolvers)', 'For witnesses, serve the same line at ' +
+      'https://example.org/.well-known/sdpp/key1.txt without redirects.', reason);
   }
 
   await run('nxdomain', 'ok', 'Not ready', 'No DNS TXT record exists at key1._sdpp.example.org.',
     'No record exists at key1._sdpp.example.org (NXDOMAIN).');
   expect(requests.filter(r => r === 'publisher' || r === 'pub')).toEqual([]);
-  await run('revoked', 'ok', 'Revocation not confirmed', 'The key record revokes the selector (empty ph=).',
-    'Verifiers report Unable to verify (revocation not confirmed)');
+  await run('revoked', 'ok', 'Revoked (DNS)', 'The key record revokes the selector (empty ph=).',
+    'Captures cannot undo revocation.');
   expect(requests.filter(r => r === 'publisher' || r === 'pub')).toEqual(['publisher']);
-  await run('revoked-confirmed', 'ok', 'Revoked (DNS + HTTPS)', 'the revocation is confirmed on both channels');
+  await run('revoked-confirmed', 'ok', 'Revoked (DNS)', 'The website copy agrees.');
   await run('secure-revoked', 'ok', 'Revoked (DNSSEC)', 'is revoked, authenticated by DNSSEC');
   expect(requests).toEqual(['TXT key1._sdpp.example.org']);
   for (const mode of ['indeterminate', 'indeterminate-revoked']) {
@@ -169,10 +172,11 @@ test('the domain checker reports DNSSEC, DNS + HTTPS, revocation and each specif
 
   // Only Chromium (through routeHttps) can also intercept the request that follows a redirect.
   if (browserName === 'chromium') {
-    await run('redirect-www', 'ok', 'Ready (DNS + HTTPS)',
+    await run('redirect-www', 'ok', 'Ready (DNS, 3 resolvers)',
+      'For witnesses, avoid redirects and use only an optional final LF.',
       'after an allowed redirect to https://www.example.org/.well-known/sdpp/key1.txt');
     expect(requests).toContain('redirected www.example.org');
-    await run('redirect-other', 'ok', 'Not ready', 'Redirected to https://other.example/.well-known/sdpp/key1.txt; ' +
+    await run('redirect-other', 'ok', 'Ready (DNS, 3 resolvers)', 'Redirected to https://other.example/.well-known/sdpp/key1.txt; ' +
       'only one redirect to the same path on www.example.org is allowed.');
   }
   expect(problems).toEqual([]);
@@ -188,7 +192,7 @@ test('the domain checker reports DNSSEC, DNS + HTTPS, revocation and each specif
   await page.getByRole('button', { name: 'Try sdpp.net (pq1)' }).click();
   await expect(page.getByLabel('Signing domain')).toHaveValue('sdpp.net');
   await expect(page.getByLabel('Key selector')).toHaveValue('pq1');
-  await expect(badge).toHaveText('Ready (DNS + HTTPS)');
+  await expect(badge).toHaveText('Ready (DNS, 3 resolvers)');
   await expect(result).toContainText('Present; its SHA-512 equals ph (ML-DSA-87 public key).');
   expect(unexpected).toEqual([]);
 

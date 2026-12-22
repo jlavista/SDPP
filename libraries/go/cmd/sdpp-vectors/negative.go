@@ -226,6 +226,12 @@ func buildNegativeVectors(g *gen) any {
 		[]string{r87.signed(k87, "pdf")}, invalid, 0)
 
 	// --- Timestamp fields (verify runs with tsaRoots null) ---
+	n.lines("wit-url", "A witness locator is not a URL.",
+		[]string{line87 + "; wit=perma:https://example.org/"}, invalid, 0)
+	n.lines("wit-bad-time", "The UTC locator is not a real date.",
+		[]string{line87 + "; wit=ia:20260229120000"}, invalid, 0)
+	n.lines("wit-five", "More than four witness pointers.",
+		[]string{line87 + strings.Repeat("; wit=perma:AB12-CD34", 5)}, invalid, 0)
 	n.lines("tst-garbage-not-checked",
 		"The reference record with tst=AAAA. Timestamps are not checked, so the record verifies.",
 		[]string{line87 + "; tst=AAAA"}, ok, 1)

@@ -32,7 +32,7 @@
     <section class="panel" role="tabpanel" id="panel-verify" aria-labelledby="tab-verify">
       <header class="intro">
         <h1>Check who published a file.</h1>
-        <p class="lede">Choose a signed file. SDPP checks its signature and asks the publisher's domain, through DNS, whether the key is really theirs.</p>
+        <p class="lede">Your file stays here. SDPP checks the signature and DNS. For unsigned DNS, three resolvers must agree before SDPP checks public archives. These services see your IP address, time, domain and selector. Choose services in Options.</p>
       </header>
       <form class="card" id="verify-form" novalidate>
         <div class="dropzone" id="verify-drop" data-purpose="file">
@@ -69,12 +69,22 @@
                 <option value="cloudflare">Cloudflare</option>
                 <option value="google">Google</option>
                 <option value="quad9">Quad9</option>
+                <option value="dnssb">DNS.SB</option>
               </select>
             </div>
             <label for="verify-expected">Expected signing domain (optional, exact match)</label>
             <input id="verify-expected" type="text" placeholder="example.org" autocapitalize="none" spellcheck="false">
             <label class="check-row"><input type="checkbox" id="verify-local-dnssec"><span>Validate DNSSEC on this device instead of trusting the resolver</span></label>
-            <label class="check-row"><input type="checkbox" id="verify-publisher" autocomplete="off"><span>Confirm unsigned DNS with publisher HTTPS (shares your IP address, selector and time with each publisher)</span></label>
+            <fieldset>
+              <legend>Key record witnesses (uncheck all to turn off)</legend>
+              <label class="check-row"><input type="checkbox" name="witness" value="ia" checked>Internet Archive</label>
+              <label class="check-row"><input type="checkbox" name="witness" value="arquivo" checked>Arquivo.pt</label>
+              <label class="check-row"><input type="checkbox" name="witness" value="perma" checked>Show Perma.cc links only (not contacted)</label>
+              <label for="verify-minimum">Matching services with captures at least 30 days old</label>
+              <select id="verify-minimum"><option value="1">At least one</option><option value="2">Both</option></select>
+              <p class="hint">This minimum applies to the stronger public record label, not to DNS verification.</p>
+            </fieldset>
+            <label class="check-row"><input type="checkbox" id="verify-publisher" autocomplete="off"><span>Try publisher HTTPS only if public records are insufficient (shares your IP address, selector and time with each publisher). Never overrides a conflict.</span></label>
             <label class="check-row"><input type="checkbox" id="verify-tsa" checked><span>Check trusted timestamps against the built-in public timestamp authorities</span></label>
             <label class="check-row"><input type="checkbox" id="verify-history" aria-describedby="verify-history-hint"><span>Also check the publisher's key history</span></label>
             <p class="hint indent" id="verify-history-hint">This contacts the publisher's website to fetch its key history (<code>entries.txt</code>) and the Sigsum proofs beside it, which show since when the history has been on public record. The key history is informational: it never changes the result.</p>
@@ -189,12 +199,14 @@
     <section class="panel" role="tabpanel" id="panel-keys" aria-labelledby="tab-keys" hidden>
       <header class="intro">
         <h1>Set up your domain.</h1>
-        <p class="lede">Follow 4 simple steps: create your signing key, add one DNS record, check DNS live, and place your public files on your website.</p>
+        <p class="lede">Create a signing key, check your domain, save a public key record or publish key history.</p>
       </header>
 
       <div class="segmented mode-switch" role="radiogroup" aria-label="Keys mode">
         <label><input type="radio" name="keys-mode" id="keys-mode-wizard" value="wizard" checked><span>Set up a domain (wizard)</span></label>
         <label><input type="radio" name="keys-mode" id="keys-mode-check" value="check"><span>Check an existing domain</span></label>
+        <label><input type="radio" name="keys-mode" id="keys-mode-publish" value="publish"><span>Publish key history</span></label>
+        <label><input type="radio" name="keys-mode" id="keys-mode-witness" value="witness"><span>Key record witnesses</span></label>
       </div>
 
       <div id="keys-wizard-area">
@@ -203,7 +215,7 @@
             <li><button type="button" class="wiz-step-btn" id="wiz-nav-1" data-step="1" aria-current="step"><span class="wiz-num" aria-hidden="true">1</span><span>Create key</span></button></li>
             <li><button type="button" class="wiz-step-btn" id="wiz-nav-2" data-step="2" disabled><span class="wiz-num" aria-hidden="true">2</span><span>Update DNS</span></button></li>
             <li><button type="button" class="wiz-step-btn" id="wiz-nav-3" data-step="3" disabled><span class="wiz-num" aria-hidden="true">3</span><span>Check DNS</span></button></li>
-            <li><button type="button" class="wiz-step-btn" id="wiz-nav-4" data-step="4" disabled><span class="wiz-num" aria-hidden="true">4</span><span>Website files</span></button></li>
+            <li><button type="button" class="wiz-step-btn" id="wiz-nav-4" data-step="4" disabled><span class="wiz-num" aria-hidden="true">4</span><span>Finish setup</span></button></li>
           </ol>
         </nav>
 
@@ -315,8 +327,9 @@
 
         <!-- Step 4: Website files & verify -->
         <div class="card wiz-panel" id="wiz-step-4" hidden>
-          <h2 id="wiz-h4" tabindex="-1">4. Put your files on your website</h2>
-          <p class="hint" id="wiz-4-intro">Create a folder named <code>.well-known/sdpp/</code> at the root of your website and put these two public files inside it.</p>
+          <h2 id="wiz-h4" tabindex="-1">4. Finish setup and optionally publish website files</h2>
+          <p class="hint" id="wiz-4-intro"></p>
+          <p class="hint">For witnesses, serve the exact DNS line as <code>text/plain</code> with HTTP 200, no redirect and at most one final LF. Browser checks of your site also need <code>Access-Control-Allow-Origin: *</code>. That header is not needed for an archive to capture the file.</p>
 
           <div class="note wiz-dnssec-note" id="wiz-4-dnssec" hidden>
             <strong>Good news: your domain uses DNSSEC.</strong> Verifiers already trust your DNS record directly, so website files are optional. You can still publish <code id="wiz-4-dnssec-pub"></code> below if you want audit tools to find your public key.
@@ -359,7 +372,8 @@
 
           <div class="wiz-final">
             <h3>Verify your live setup</h3>
-            <p class="hint">Once your site is deployed, click below to check DNS, HTTPS, and your public key file together.</p>
+            <p class="hint">This publisher diagnostic checks DNS, your website files, key history and domain registration. It never requests a capture.</p>
+            <label class="check-row"><input type="checkbox" id="wiz-witnesses" checked><span>After three resolvers agree on unsigned DNS, check Internet Archive and Arquivo.pt. They see your address and the key URL.</span></label>
             <div class="actions">
               <button type="button" class="primary" id="wiz-verify-btn">Check my setup live</button>
             </div>
@@ -368,7 +382,7 @@
 
           <details class="details" id="wiz-rev-details">
             <summary>Save for emergencies: how to revoke this key</summary>
-            <p class="hint">If this private key is ever lost or exposed, replace your DNS TXT record (and, without DNSSEC, <code id="wiz-rev-url"></code>) with this line:</p>
+            <p class="hint">If this private key is ever lost or exposed, replace your DNS TXT record (and, if served, <code id="wiz-rev-url"></code>) with this line. Request fresh captures immediately afterward:</p>
             <pre id="wiz-rev-line"></pre>
           </details>
 
@@ -382,21 +396,113 @@
       <div id="keys-check-area" hidden>
         <form class="card" id="check-form" novalidate>
           <h2>Check an existing domain</h2>
-          <p class="hint">Looks up your key record live (DNS-over-HTTPS) and the key files on your website (the <code>.txt</code> line is needed only when your domain is not DNSSEC-signed; the <code>.pub</code> file is optional), and tells you whether verifiers will confirm your signatures.</p>
+          <p class="hint">This publisher diagnostic contacts DNS, your website and domain registry. The <code>.txt</code> file supports witnesses and optional HTTPS confirmation. The <code>.pub</code> file is optional.</p>
           <div class="pair">
             <div class="field"><label for="ck-domain">Domain</label><input id="ck-domain" type="text" placeholder="example.org" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
             <div class="field"><label for="ck-selector">Key selector</label><input id="ck-selector" type="text" placeholder="press1" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
           </div>
+          <label class="check-row"><input type="checkbox" id="ck-witnesses" checked><span>After three resolvers agree on unsigned DNS, check Internet Archive and Arquivo.pt. They see your address and the key URL.</span></label>
           <button class="primary cta" type="submit" id="check-btn">Check my domain</button>
         </form>
         <div class="result" id="check-result" aria-live="polite"></div>
+      </div>
+      <div id="keys-witness-area" hidden>
+        <form class="card" id="witness-form" autocomplete="off">
+          <h2>Save a key to the public record</h2>
+          <p class="hint">Status compares DNS to dated captures of the selector's .txt file without visiting your site. Save checks that live file first. Use Save again after retirement, revocation or rotation. Never submit your private key.</p>
+          <fieldset id="witness-fields">
+            <legend class="sr">Key and services</legend>
+            <div class="pair">
+              <div class="field"><label for="witness-domain">Domain</label><input id="witness-domain" type="text" placeholder="example.org" required></div>
+              <div class="field"><label for="witness-selector">Key selector</label><input id="witness-selector" type="text" placeholder="key1" required></div>
+            </div>
+            <label class="check-row"><input type="checkbox" name="service" value="ia" checked>Internet Archive</label>
+            <label class="check-row"><input type="checkbox" name="service" value="arquivo" checked>Arquivo.pt (manual save)</label>
+            <label class="check-row"><input type="checkbox" name="service" value="perma" checked>Perma.cc (link only)</label>
+            <label for="witness-pointer">Existing Perma.cc ID for this key (optional)</label>
+            <input id="witness-pointer" type="text" placeholder="AB12-CD34" pattern="[A-Z0-9]{4}-[A-Z0-9]{4}">
+            <p class="hint">Check the public link yourself first. Save remembers its ID on this device for future signatures instead of creating another link.</p>
+            <label class="check-row"><input type="checkbox" id="witness-confirm">Submit to configured accounts. Captures can be permanent and may use paid credits.</label>
+            <p class="hint">Without permission you get manual links. Automatic submission uses IA_ACCESS_KEY and IA_SECRET_KEY or PERMA_API_KEY from the environment. A request is not proof of capture.</p>
+            <div class="input-row">
+              <button type="submit" value="status">Check status</button>
+              <button type="submit" value="save" class="primary">Save key record</button>
+            </div>
+          </fieldset>
+        </form>
+        <div id="witness-result" class="result" aria-live="polite"></div>
+        <form class="card" id="add-witness-form">
+          <h2>Add stored pointers to a signed file</h2>
+          <p class="hint">Select the .sdpp sidecar or a file with an embedded signature. Save a copy with the matching local pointers, without changing the signature.</p>
+          <label for="witness-file">Signed file or sidecar</label>
+          <input id="witness-file" type="file" required>
+          <button type="submit">Add pointers</button>
+          <div class="result" id="add-witness-result" aria-live="polite"></div>
+        </form>
+      </div>
+      <div id="keys-publish-area" hidden>
+        <form class="card" id="publish-form" autocomplete="off">
+          <h2>Publish key history</h2>
+          <p class="hint">First serve your signed <code>/.well-known/sdpp/history/entries.txt</code> on your website. SDPP checks the live history before publishing. These records do not authorize a key or change DNS.</p>
+          <fieldset id="publish-fields">
+            <legend class="sr">Key history and destinations</legend>
+            <div class="pair">
+              <div class="field"><label for="publish-domain">Publisher domain</label><input id="publish-domain" type="text" placeholder="example.org" autocapitalize="none" spellcheck="false" required></div>
+              <div class="field">
+                <label for="publish-archive">Internet Archive (Wayback Machine)</label>
+                <select id="publish-archive">
+                  <option value="manual">Get Save Page Now links</option>
+                  <option value="auto">Archive automatically with my API keys</option>
+                  <option value="">Do not archive</option>
+                </select>
+              </div>
+            </div>
+            <p class="hint" id="publish-archive-hint">Archive.org can fetch and keep all of <code>entries.txt</code> and each signing key's <code>.txt</code> record and optional <code>.pub</code> file. SDPP checks these files against the history first. Getting links alone does not contact Archive.org.</p>
+            <div id="publish-credentials" hidden>
+              <p class="hint">Enter your <a href="https://archive.org/account/s3.php" target="_blank" rel="noopener noreferrer">Archive.org API keys</a> for this run only, or leave both blank to use IA_ACCESS_KEY and IA_SECRET_KEY from your environment.</p>
+              <div class="pair">
+                <div class="field"><label for="publish-access">Access key</label><input id="publish-access" type="password" autocomplete="off"></div>
+                <div class="field"><label for="publish-secret">Secret key</label><input id="publish-secret" type="password" autocomplete="off"></div>
+              </div>
+            </div>
+            <div class="subpick">
+              <div class="subpick-text">
+                <span class="field-title">Your copy of entries.txt</span>
+                <span class="subpick-value" id="publish-history-name">Required for Sigsum. If selected, it must match the live file byte for byte.</span>
+              </div>
+              <div class="subpick-actions">
+                <button type="button" class="small" id="publish-history-btn" aria-describedby="publish-history-name">Choose entries.txt&hellip;</button>
+                <button type="button" class="small" id="publish-history-clear" hidden>Remove</button>
+                <input type="file" class="sr" id="publish-history-input" accept=".txt" tabindex="-1" aria-label="Key history to publish">
+              </div>
+            </div>
+            <label class="check-row"><input type="checkbox" id="publish-sigsum"><span><strong>Log missing entries in Sigsum</strong> &mdash; send each entry's SHA-256 hash with a separate submitter signature and public key. Never sends your SDPP keys or documents.</span></label>
+            <div id="publish-log-options" hidden>
+              <div class="subpick">
+                <div class="subpick-text">
+                  <span class="field-title">Sigsum submitter key</span>
+                  <span class="subpick-value" id="publish-submitter-name">Create or reuse a dedicated unencrypted key in your private sdpp-keys folder.</span>
+                </div>
+                <div class="subpick-actions">
+                  <button type="button" class="small" id="publish-submitter-btn" aria-describedby="publish-submitter-name">Use existing key&hellip;</button>
+                  <button type="button" class="small" id="publish-submitter-clear" hidden>Remove</button>
+                  <input type="file" class="sr" id="publish-submitter-input" tabindex="-1" aria-label="Private Sigsum submitter key">
+                </div>
+              </div>
+              <p class="hint">If you have logged entries before, use the same submitter key. Keep it outside your website. SDPP saves verified proofs beside entries.txt or, for a browser upload, in a separate downloads folder. You still need to deploy the public files.</p>
+            </div>
+            <label class="check-row" id="publish-consent" hidden><input type="checkbox" id="publish-confirm"><span><strong>I authorize the selected public submissions.</strong> These records may be permanent.</span></label>
+            <button class="primary cta" type="submit" id="publish-btn">Check history and get archive links</button>
+          </fieldset>
+        </form>
+        <div class="result" id="publish-result" aria-live="polite"></div>
       </div>
     </section>
   </main>
 
   <footer class="foot wrap">
     <p><span>SDPP Desktop <span id="app-version">{{VERSION}}</span></span> · <a href="https://sdpp.net" target="_blank" rel="noopener noreferrer">sdpp.net</a></p>
-    <p>Everything runs on this computer; your files never leave it. Only lookups (DNS; the publisher's key files, key history and its Sigsum proofs; and the domain's registration date through IANA and the domain's registry) and timestamp requests, which carry a hash of the signature, go out.</p>
+    <p>Documents and private keys stay on this computer. File verification skips the publisher unless you opt in. Timestamps send a signature hash to a time authority. Publishing can request public captures or log entry hashes in Sigsum.</p>
   </footer>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script type="module" src="/assets/app.js?t={{TOKEN}}"></script>

@@ -384,7 +384,7 @@ fn split_evidence(line: &str) -> (&str, Vec<&str>) {
 }
 
 /// The evidence tail (`core._evidence_tail`): up to eight `name=value` fields, no name of a signed field, at most four
-/// `tst` and one `dns`. Other names, including `kh`, are kept but not interpreted here.
+/// each of `tst` and `wit`, and one `dns`. Other names, including `kh`, are kept but not interpreted here.
 fn evidence_fields(fields: &[&str]) -> Result<Vec<(String, String)>> {
     static FIELD: OnceLock<Regex> = OnceLock::new();
     if fields.len() > MAX_EVIDENCE {
@@ -404,6 +404,12 @@ fn evidence_fields(fields: &[&str]) -> Result<Vec<(String, String)>> {
     }
     if count("dns") > MAX_DNS_EVIDENCE {
         return Err(malformed("More than one dns field"));
+    }
+    if count("wit") > 4 {
+        return Err(malformed("More than four wit fields"));
+    }
+    for (_, value) in evidence.iter().filter(|(name, _)| name == "wit") {
+        crate::witness::pointer(value)?;
     }
     Ok(evidence)
 }
@@ -518,6 +524,7 @@ pub(crate) struct SignParams<'a> {
     pub deterministic: bool,
     /// The unsigned `kh` evidence appended after `b` (see [`check_history_pointer_value`]).
     pub history_pointer: Option<&'a str>,
+    pub witness_pointers: &'a [String],
 }
 
 /// A `kh` value: canonical padded Base64 of a 64-octet SHA-512 entry hash (`core.check_history_pointer_value`).
@@ -564,6 +571,14 @@ pub(crate) fn sign_line(
     let mut line = format!("{unsigned}{}", b64(&signature));
     if let Some(pointer) = params.history_pointer {
         line.push_str("; kh=");
+        line.push_str(pointer);
+    }
+    if params.witness_pointers.len() > 4 {
+        return Err(malformed("More than four wit fields"));
+    }
+    for pointer in params.witness_pointers {
+        crate::witness::pointer(pointer)?;
+        line.push_str("; wit=");
         line.push_str(pointer);
     }
     parse(&line)?;
@@ -735,6 +750,8 @@ impl TimeEvidence {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Status {
     VerifiedDnssec,
+    VerifiedDns,
+    VerifiedPublicRecord,
     VerifiedDnsHttps,
     Invalid,
     Revoked,
@@ -747,6 +764,8 @@ impl Status {
     pub fn as_str(&self) -> &'static str {
         match self {
             Status::VerifiedDnssec => "Verified (DNSSEC)",
+            Status::VerifiedDns => crate::VERIFIED_DNS,
+            Status::VerifiedPublicRecord => crate::VERIFIED_PUBLIC_RECORD,
             Status::VerifiedDnsHttps => "Verified (DNS + HTTPS)",
             Status::Invalid => "Invalid",
             Status::Revoked => "Revoked",
@@ -756,7 +775,17 @@ impl Status {
     }
 
     pub fn is_verified(&self) -> bool {
-        matches!(self, Status::VerifiedDnssec | Status::VerifiedDnsHttps)
+        self.path().is_some()
+    }
+
+    pub fn path(&self) -> Option<&'static str> {
+        match self {
+            Status::VerifiedDnssec => Some("dnssec"),
+            Status::VerifiedDns => Some("dns"),
+            Status::VerifiedPublicRecord => Some("dns+public-record"),
+            Status::VerifiedDnsHttps => Some("dns+https"),
+            _ => None,
+        }
     }
 }
 
@@ -781,6 +810,8 @@ pub struct RecordResult {
     /// The key record's `na` retirement cutoff in Unix seconds, when the lookup found a well-formed key record that has
     /// one.
     pub key_not_after: Option<u64>,
+    pub resolvers: Vec<String>,
+    pub public_record: Option<crate::WitnessReport>,
 }
 
 impl RecordResult {
@@ -794,6 +825,8 @@ impl RecordResult {
             time: None,
             time_evidence: None,
             key_not_after: None,
+            resolvers: vec![],
+            public_record: None,
         }
     }
 }
@@ -839,7 +872,7 @@ impl Report {
         let mut states = Vec::new();
         for (i, r) in self.records.iter().enumerate() {
             states.push(match r.status {
-                Status::VerifiedDnssec | Status::VerifiedDnsHttps => "Verified",
+                Status::VerifiedDnssec | Status::VerifiedDnsHttps | Status::VerifiedDns | Status::VerifiedPublicRecord => "Verified",
                 Status::Invalid | Status::Revoked => "Not verified",
                 Status::Unsigned => "No signature",
                 Status::UnableToVerify => "Could not check",
@@ -853,7 +886,7 @@ impl Report {
         }
         domains.sort_by_key(|g| {
             g.records.iter().map(|&i| match self.records[i].status {
-                Status::VerifiedDnssec | Status::VerifiedDnsHttps => 0,
+                status if status.is_verified() => 0,
                 Status::Revoked => 1,
                 Status::Invalid => 2,
                 _ => 3,
@@ -1068,30 +1101,31 @@ fn discovery(err: Error) -> Error {
 
 /// Deduplicated DNS and publisher HTTPS lookups for one file.
 struct Lookups<'a> {
-    resolve: &'a mut dyn FnMut(&str) -> Result<Answer>,
-    confirm: Option<&'a crate::FetchHook>,
-    answers: HashMap<String, Result<Answer>>,
+    options: &'a crate::VerifyOptions,
+    answers: HashMap<String, crate::doh::Agreement>,
     confirmations: HashMap<String, Result<Vec<u8>>>,
     key_lookups: u32,
     https_lookups: u32,
 }
 
 impl Lookups<'_> {
-    fn answer(&mut self, name: &str) -> Result<Answer> {
+    fn answer(&mut self, name: &str, result: &mut RecordResult) -> Result<Answer> {
         if !self.answers.contains_key(name) {
             if self.answers.len() >= MAX_LOOKUPS {
                 return Err(Error::Discovery("A verifier looks up at most 16 distinct owner names per file".into()));
             }
             self.key_lookups += 1;
-            let answer = (self.resolve)(name).map_err(discovery);
+            let answer = crate::doh::agreement(name, self.options);
             self.answers.insert(name.to_string(), answer);
         }
-        self.answers[name].clone()
+        let agreement = &self.answers[name];
+        result.resolvers.clone_from(&agreement.resolvers);
+        agreement.answer.clone().map_err(discovery)
     }
 
     fn https(&mut self, name: &str, domain: &str, selector: &str) -> Result<Vec<u8>> {
         if !self.confirmations.contains_key(name) {
-            let confirm = self.confirm.ok_or_else(|| Error::Discovery("Signature valid; domain not confirmed. Publisher HTTPS is off.".into()))?;
+            let confirm = self.options.fetch_https_key.as_ref().ok_or_else(|| Error::Discovery("Signature valid; domain not confirmed. Publisher HTTPS is off.".into()))?;
             self.https_lookups += 1;
             let body = confirm(domain, selector).map_err(discovery);
             self.confirmations.insert(name.to_string(), body);
@@ -1099,40 +1133,27 @@ impl Lookups<'_> {
         self.confirmations[name].clone()
     }
 
-    /// The key-record outcome of a record whose digest and signature verified. `not_after` receives the `na` of a
-    /// well-formed key record.
+    /// The key-record outcome of a record whose digest and signature verified.
     fn authorize(
         &mut self,
         record: &Record,
         validate: Option<Validator>,
-        not_after: &mut Option<u64>,
+        result: &mut RecordResult,
         binding: &str,
     ) -> Result<(Status, String)> {
         let name = owner(&record.domain, &record.selector)?;
-        let answer = self.answer(&name)?;
+        let answer = self.answer(&name, result)?;
         if answer.state == DnsState::Indeterminate {
             return Err(Error::Discovery("DNSSEC status of the key record is indeterminate; no publisher lookup".into()));
         }
         let secure = answer.state == DnsState::Secure;
         let key = key_record(&answer.txt)?;
-        *not_after = key.not_after;
+        result.key_not_after = key.not_after;
         let Some(fingerprint) = &key.fingerprint else {
             if secure {
                 return Ok((Status::Revoked, "The DNSSEC-authenticated key record revokes this selector".into()));
             }
-            if self.confirm.is_none() {
-                return Err(Error::Discovery("Revocation not confirmed. Publisher HTTPS is off.".into()));
-            }
-            let confirmed = self
-                .https(&name, &record.domain, &record.selector)
-                .is_ok_and(|body| https_line_matches(&body, &key.line));
-            if confirmed {
-                return Ok((Status::Revoked, "The DNS key record and the identical publisher HTTPS line revoke this selector".into()));
-            }
-            return Err(Error::Discovery(
-                "The DNS key record revokes this selector, but revocation not confirmed: the publisher HTTPS line is missing or differs"
-                    .into(),
-            ));
+            return Ok((Status::Revoked, "DNS revokes this selector (empty ph=)".into()));
         };
         if key.algorithm != record.algorithm {
             return Err(Error::Discovery(format!(
@@ -1143,9 +1164,24 @@ impl Lookups<'_> {
         if fingerprint.as_slice() != Sha512::digest(&record.public_key).as_slice() {
             return Err(Error::Discovery("Key record fingerprint (ph) does not match the enclosed key".into()));
         }
+        if !secure && result.resolvers.len() < 3 {
+            return Err(Error::Discovery("Fewer than three independent DNS answers; no publisher lookup".into()));
+        }
+        retired(record, binding, key.not_after, validate)?;
         if secure {
-            retired(record, binding, key.not_after, validate)?;
             return Ok((Status::VerifiedDnssec, "Enclosed key matches the DNSSEC-authenticated key record".into()));
+        }
+        if !self.options.witness.ids.is_empty() {
+            let report = result.public_record.insert(crate::witness::check(record, &key.line, &self.options.witness)?);
+            if let Some(at) = report.conflict {
+                return Err(Error::Discovery(format!("Newest public record differs from DNS at {}", iso(at))));
+            }
+            if report.on_record_since.is_some() {
+                return Ok((Status::VerifiedPublicRecord, "Three resolvers agree and dated captures corroborate the key".into()));
+            }
+        }
+        if self.options.fetch_https_key.is_none() {
+            return Ok((Status::VerifiedDns, "Three independent resolvers agree on the key record".into()));
         }
         let body = self
             .https(&name, &record.domain, &record.selector)
@@ -1153,7 +1189,6 @@ impl Lookups<'_> {
         if !https_line_matches(&body, &key.line) {
             return Err(Error::Discovery("The publisher HTTPS line is not identical to the DNS key record".into()));
         }
-        retired(record, binding, key.not_after, validate)?;
         Ok((Status::VerifiedDnsHttps, "Enclosed key matches the DNS key record and the identical publisher HTTPS line".into()))
     }
 }
@@ -1165,8 +1200,7 @@ pub(crate) fn verify_records(
     binding: &str,
     policy: Option<&[Algorithm]>,
     validate: Option<Validator>,
-    resolve: &mut dyn FnMut(&str) -> Result<Answer>,
-    confirm: Option<&crate::FetchHook>,
+    options: &crate::VerifyOptions,
 ) -> Report {
     let mut report = Report {
         binding: binding.to_string(), records: vec![], key_lookups: 0, https_lookups: 0,
@@ -1185,8 +1219,7 @@ pub(crate) fn verify_records(
         }
     };
     let mut lookups = Lookups {
-        resolve,
-        confirm,
+        options,
         answers: HashMap::new(),
         confirmations: HashMap::new(),
         key_lookups: 0,
@@ -1211,6 +1244,8 @@ pub(crate) fn verify_records(
             time: Some(record.time),
             time_evidence: evidence,
             key_not_after: None,
+            resolvers: vec![],
+            public_record: None,
         };
         let Some(algorithm) = parsed.known else {
             report.records.push(meta(Status::UnableToVerify, unsupported_algorithm(&record.algorithm).to_string(), None));
@@ -1237,15 +1272,15 @@ pub(crate) fn verify_records(
             }
         }
         let evidence = check_time(record, binding, validate);
-        let mut key_not_after = None;
-        let (status, reason) = match lookups.authorize(record, validate, &mut key_not_after, binding) {
+        let mut result = meta(Status::UnableToVerify, String::new(), Some(evidence));
+        (result.status, result.reason) = match lookups.authorize(record, validate, &mut result, binding) {
             Ok(outcome) => outcome,
             Err(e) => {
                 let status = if matches!(e, Error::Revoked(_)) { Status::Revoked } else { Status::UnableToVerify };
                 (status, e.message().to_string())
             }
         };
-        report.records.push(RecordResult { key_not_after, ..meta(status, reason, Some(evidence)) });
+        report.records.push(result);
     }
     report.key_lookups = lookups.key_lookups;
     report.https_lookups = lookups.https_lookups;

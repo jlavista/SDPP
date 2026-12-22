@@ -160,6 +160,12 @@ export async function sdppNetInsecure(page: Page, lines: Record<string, string>,
   pubs: Record<string, string> = {}, history?: string) {
   await page.route(/^https:\/\//, async route => {
     const url = new URL(route.request().url());
+    if (url.origin === 'https://archive.org' && url.pathname === '/wayback/available') {
+      return route.fulfill({ contentType: 'application/json', headers: ACAO, body: '{}' });
+    }
+    if (url.origin === 'https://arquivo.pt' && url.pathname === '/wayback/cdx') {
+      return route.fulfill({ headers: ACAO, body: '' });
+    }
     // check-domain.html also looks up the domain age, starting at IANA's RDAP bootstrap registry (tests/signals.spec.ts).
     if (url.href === 'https://data.iana.org/rdap/dns.json') {
       return route.fulfill({ status: 404, contentType: 'text/plain', headers: ACAO, body: 'Not found' });

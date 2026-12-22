@@ -75,6 +75,9 @@
             <p class="hint">Embedding is experimental. Use a sidecar for scripts, styles, schema-validated JSON, or HTML with uncertain encoding or scripts that read their own source. Embedding changes the distributed bytes and adds a property to JSON.</p>
             <label for="sign-source" class="field-gap">Source URL <span>(optional, where the file is published)</span></label>
             <input id="sign-source" type="text" placeholder="https://example.org/report.pdf" autocomplete="off" spellcheck="false">
+            <label for="sign-witness" class="field-gap">Key record witness pointers <span>(optional, comma-separated)</span></label>
+            <input id="sign-witness" placeholder="perma:AB12-CD34" autocomplete="off" spellcheck="false">
+            <p class="hint">Use the ID of your public key capture, not a URL. These unsigned hints travel with the signature. Wayback and Arquivo.pt need no hint.</p>
             <label for="sign-history" class="field-gap">Key history (entries.txt) <span>(optional)</span></label>
             <input id="sign-history" type="file" accept=".txt,text/plain" aria-describedby="sign-history-hint">
             <p class="hint" id="sign-history-hint">If you keep a <a href="./key-history.html">key history</a>, choose your copy of <code>entries.txt</code>. It is checked like <code>sdpp sign --history</code>, and the signature then points to its newest entry (<code>kh=</code>). The file stays in your browser.</p>
@@ -89,7 +92,7 @@
       <div id="simple-sign-result" class="result" aria-live="polite"></div>
     </section>
   </main>
-  <!-- site-footer: This page runs offline with zero network connections allowed (connect-src 'none'). SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-00). -->
+  <!-- site-footer: This page runs offline with zero network connections allowed (connect-src 'none'). SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-01). -->
   <script type="module" src="./web/sign-file.ts"></script>
 </body>
 </html>

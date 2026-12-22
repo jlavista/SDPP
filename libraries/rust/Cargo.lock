@@ -484,6 +484,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "httpdate"
+version = "1.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "62d75c6c4b2ce8385bdbe2bd2355b3df6a50f75d42b18d460d05c6e094c025b3"
+
+[[package]]
 name = "hybrid-array"
 version = "0.4.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1099,6 +1105,7 @@ dependencies = [
  "ed25519-dalek",
  "flate2",
  "getrandom 0.4.3",
+ "httpdate",
  "idna",
  "indexmap",
  "ml-dsa",
@@ -1114,6 +1121,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "ureq",
+ "url",
  "zeroize",
 ]
 

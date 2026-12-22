@@ -63,7 +63,8 @@ final class Fixtures {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
-        assertEquals(PROTOCOL, node.path("protocol").asText(), name + ": protocol");
+        assertEquals(name.equals("sdpp-witness-cases-00.json") ? "draft-lavista-sdpp-witness-00" : PROTOCOL,
+                node.path("protocol").asText(), name + ": protocol");
         assertFalse(node.path("description").asText().isEmpty(), name + ": description");
         assertTrue(node.path("caveat").asText().contains("TEST"), name + ": caveat");
         return node;
@@ -167,8 +168,8 @@ final class Fixtures {
         }
 
         VerifyOptions.Builder hooks(VerifyOptions.Builder b) {
-            return b.lookupTxt(name -> {
-                keyCalls++;
+            return b.witness(new Witness.Policy(List.of(), 1, 2592000, null)).lookupProvider((name, provider) -> {
+                if (provider.equals("cloudflare")) keyCalls++;
                 if (name.endsWith(".")) {
                     throw new AssertionError("lookup name " + name + " has a trailing dot");
                 }

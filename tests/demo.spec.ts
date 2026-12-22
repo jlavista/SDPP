@@ -130,6 +130,7 @@ test('the offline sample, tampering, downloads and conformance checks make no ne
   await page.getByRole('button', { name: 'Verify example' }).click();
   await expect(result.locator('strong')).toHaveText(['Signature matches the test key']);
   await expect(result).toContainText('Test fixture domain: example.org (simulated, not live).');
+  await expect(result).toContainText('On record since 2020-01-01');
   await expect(result).toContainText('ML-DSA-87 (post-quantum)');
   await expect(result).not.toContainText('Signed by');
   await expect(result).not.toContainText('Verified (DNS');
@@ -157,6 +158,7 @@ test('the offline sample, tampering, downloads and conformance checks make no ne
   expect(await vectors.locator('li[data-pass="false"]').allTextContents()).toEqual([]);
   await expect(vectors.locator('strong')).toHaveText(/^(\d+)\/\1 offline checks passed$/);
   for (const [group, count] of [['Negative vectors', 1], ['DNS and HTTPS assurance', 47], ['HTTPS redirects', 26],
+    ['Key record witnesses', 26],
     ['Timestamps', 1], ['Embedded signatures', 1], ['Key files', 1]] as const) {
     const items = vectors.locator('li', { hasText: `· ${group} ·` });
     if (count === 1) expect(await items.count(), group).toBeGreaterThan(0);
@@ -199,6 +201,8 @@ test('the official samples verify through DNS + HTTPS and fail after a one-byte 
   await expect(page.locator('#sample-state')).toHaveText('Original bytes');
   const demo = page.locator('#demo-result');
   await page.getByRole('button', { name: 'Verify example' }).click();
+  await expect(demo.locator('strong')).toHaveText(['Verified (DNS, 3 resolvers)']);
+  await expect(demo).toContainText('0 publisher HTTPS lookup(s)');
   await demo.getByRole('button', { name: 'Confirm with sdpp.net' }).click();
   await expect(demo.locator('strong')).toHaveText(['Verified (DNS + HTTPS)']);
   await expect(demo).toContainText('Signed by sdpp.net.');
@@ -224,9 +228,8 @@ test('the official samples verify through DNS + HTTPS and fail after a one-byte 
   await expect(outcome(page)).toContainText('ML-DSA-65 (post-quantum)');
   await selectFiles(page, readFileSync('examples/revoked.txt'), sidecars.revoked, 'revoked.txt');
   await clickVerify(page);
-  await expect(outcome(page)).toContainText('Revocation not confirmed');
-  await outcome(page).getByRole('button', { name: 'Confirm with sdpp.net' }).click();
   await expect(outcome(page).locator('strong')).toHaveText(['Revoked']);
+  await expect(outcome(page).getByRole('button', { name: 'Confirm with sdpp.net' })).toHaveCount(0);
   await expect(outcome(page)).toContainText('Revoked key for sdpp.net.');
   expect(unexpected).toEqual([]);
 });
@@ -297,7 +300,6 @@ test('verify-file.html lists the signed example documents with working download 
   }
 
   await section.getByRole('button', { name: 'Verify now: revoked.txt with revoked.txt.sdpp' }).click();
-  await outcome(page).getByRole('button', { name: 'Confirm with sdpp.net' }).click();
   await expect(outcome(page).locator('strong')).toHaveText(['Revoked']);
   await expect(outcome(page)).toContainText('Revoked key for sdpp.net.');
   expect(unexpected).toEqual([]);
@@ -481,6 +483,7 @@ test.describe('Reading guides without JavaScript', () => {
       ['Cryptographic test vectors (JSON)', 'sdpp-test-vectors-00.json'],
       ['Negative vectors (JSON)', 'sdpp-negative-vectors-00.json'],
       ['DNS and HTTPS assurance cases (JSON)', 'sdpp-dns-assurance-cases-00.json'],
+      ['Key record witness cases (JSON)', 'sdpp-witness-cases-00.json'],
       ['RFC 3161 timestamp example (JSON)', 'sdpp-timestamp-example-00.json'],
       ['Embedded signature test vectors (JSON)', 'sdpp-embedded-vectors-00.json'],
       ['Sigsum proof test vectors (JSON)', 'sdpp-sigsum-vectors-00.json'],
@@ -492,14 +495,16 @@ test.describe('Reading guides without JavaScript', () => {
     await expect(page.getByRole('heading', { name: 'Signing Input and Protected Content' })).toBeInViewport();
     await expect(page.getByRole('heading', { name: 'Reference Test Vector' })).toBeVisible();
     expect(await noOverflow(page)).toBe(true);
-    await checkDownload('Download the core draft (IETF Markdown)', 'public/drafts/draft-lavista-sdpp-00.md');
-    await checkDownload('Download the PDF-binding draft (IETF Markdown)', 'public/drafts/draft-lavista-sdpp-pdf-00.md');
+    await checkDownload('Download the core draft (IETF Markdown)', 'public/drafts/draft-lavista-sdpp-01.md');
+    await checkDownload('Download the PDF-binding draft (IETF Markdown)', 'public/drafts/draft-lavista-sdpp-pdf-01.md');
+    await checkDownload('Download the witness draft (IETF Markdown)', 'public/drafts/draft-lavista-sdpp-witness-00.md');
+    await checkDownload('Witness policy (JSON)', 'trust/witness-policy-2026-12-22.json');
     for (const [label, part, anchor] of [
       ['evidence', 'evidence', 'trust-policy-and-reporting'],
       ['key-history', 'key-history', 'transparency-logging'],
       ['embedded-bindings', 'embedded', 'html'],
     ]) {
-      await checkDownload(`Download the ${label} draft (IETF Markdown)`, `public/drafts/draft-lavista-sdpp-${part}-00.md`);
+      await checkDownload(`Download the ${label} draft (IETF Markdown)`, `public/drafts/draft-lavista-sdpp-${part}-01.md`);
       const id = `${part}-${anchor}`;
       await page.locator(`a[href="#${id}"]`).first().click();
       await expect(page.locator(`#${id}`)).toBeInViewport();
@@ -517,13 +522,14 @@ test.describe('Reading guides without JavaScript', () => {
     await expect(snippets).toHaveText([/^Python/, /^Node\.js/, /^Go/]);
   });
 
-  test('the rotation guide explains rotation and two-channel revocation', async ({ page }) => {
+  test('the rotation guide separates DNS revocation from refreshing archive copies', async ({ page }) => {
     await page.goto('./rotate.html');
     await expect(page.getByRole('heading', { name: 'Rotate or revoke a signing key.', level: 1 })).toBeVisible();
     await page.getByRole('navigation', { name: 'On this page' }).getByRole('link', { name: 'Revoke a compromised key' }).click();
     await expect(page.getByRole('heading', { name: 'Revoke a compromised key' })).toBeInViewport();
     await expect(page.locator('main code', { hasText: /^v=SDPP1; a=mldsa87; ph=$/ })).toBeVisible();
-    await expect(page.locator('main')).toContainText('revocation not confirmed');
+    await expect(page.locator('main')).toContainText('DNS revocation takes effect without a website check');
+    await expect(page.locator('main')).toContainText('sdpp witness save --domain acme.example.org --selector press2');
     await expect(page.locator('main')).not.toContainText(/ed25519/i);
     expect(await noOverflow(page)).toBe(true);
   });

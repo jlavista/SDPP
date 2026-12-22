@@ -506,7 +506,7 @@ func serveLog(t *testing.T, files map[string][]byte) *[]string {
 		*fetched = append(*fetched, domain+" "+name)
 		data, ok := files[name]
 		if !ok {
-			return nil, errors.New("Unexpected response (HTTP 404)")
+			return nil, errHTTPNotFound
 		}
 		return data, nil
 	}

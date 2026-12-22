@@ -13,7 +13,9 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/miekg/dns"
@@ -24,10 +26,14 @@ var Resolvers = map[string]string{
 	"cloudflare": "https://cloudflare-dns.com/dns-query",
 	"google":     "https://dns.google/dns-query",
 	"quad9":      "https://dns.quad9.net/dns-query",
+	"dnssb":      "https://doh.dns.sb/dns-query",
 }
 
 // ResolverNames lists the keys of Resolvers in documented order.
-var ResolverNames = []string{"cloudflare", "google", "quad9"}
+var ResolverNames = []string{"cloudflare", "google", "quad9", "dnssb"}
+
+// ErrResolverUnavailable permits a reserve operator only for a missing transport response.
+var ErrResolverUnavailable = errors.New("resolver unavailable")
 
 const edeSynthesized = 29
 
@@ -363,7 +369,7 @@ func lookupMode(name, resolver string, local bool) (Answer, error) {
 	query := func(qname string, qtype uint16) (*dns.Msg, error) {
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
-			return nil, discoveryErr("DNS lookup deadline exceeded")
+			return nil, fmt.Errorf("%w: %w", ErrResolverUnavailable, discoveryErr("DNS lookup deadline exceeded"))
 		}
 		if remaining > 5*time.Second {
 			remaining = 5 * time.Second
@@ -389,9 +395,12 @@ func lookupMode(name, resolver string, local bool) (Answer, error) {
 		req.Header.Set("Accept-Encoding", "identity")
 		res, err := dohClient.Do(req)
 		if err != nil {
-			return nil, discoveryErr("DoH lookup failed: " + err.Error())
+			return nil, fmt.Errorf("%w: %w", ErrResolverUnavailable, discoveryErr("DoH lookup failed: "+err.Error()))
 		}
 		defer res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("%w: %w", ErrResolverUnavailable, discoveryErr(fmt.Sprintf("DoH HTTP %d", res.StatusCode)))
+		}
 		body, err := responseBytes(res, "application/dns-message", 65535, deadline)
 		if err != nil {
 			if errors.Is(err, ErrDiscovery) {
@@ -433,6 +442,102 @@ func lookupMode(name, resolver string, local bool) (Answer, error) {
 		}
 	}
 	return answer, nil
+}
+
+type ProviderLookup func(name, provider string) (Answer, error)
+
+func agreement(name, primary string, ask ProviderLookup) (Answer, []string, error) {
+	pool := []string{primary}
+	for _, id := range []string{"google", "cloudflare", "quad9", "dnssb"} {
+		if !slices.Contains(pool, id) {
+			pool = append(pool, id)
+		}
+	}
+	var answers [4]Answer
+	var problems [4]error
+	query := func(i int) { answers[i], problems[i] = ask(name, pool[i]) }
+	unavailable := func(i int) bool {
+		return errors.Is(problems[i], ErrResolverUnavailable) || errors.Is(problems[i], context.DeadlineExceeded)
+	}
+	query(0)
+	if !unavailable(0) && (problems[0] != nil || answers[0].State != answerInsecure) {
+		return answers[0], pool[:1], problems[0]
+	}
+	var wg sync.WaitGroup
+	wg.Go(func() { query(1) })
+	wg.Go(func() { query(2) })
+	wg.Wait()
+	n, missing := 3, 0
+	for i := range n {
+		if unavailable(i) {
+			missing++
+		}
+	}
+	if missing == 1 {
+		query(3)
+		n++
+	}
+	var providers []string
+	var problem error
+	var line string
+	var revoked *Answer
+	for i := range n {
+		if unavailable(i) {
+			continue
+		}
+		providers = append(providers, pool[i])
+		if problems[i] != nil {
+			problem = problems[i]
+			continue
+		}
+		a := answers[i]
+		if a.State != answerInsecure && a.State != answerSecure {
+			problem = discoveryErr("DNSSEC status indeterminate")
+			continue
+		}
+		key, err := keyRecordFromTXT(a.TXT)
+		if err != nil {
+			problem = err
+			continue
+		}
+		if key.ph == nil {
+			revoked = &a
+			continue
+		}
+		if a.State != answerInsecure || (line != "" && key.line != line) {
+			problem = discoveryErr("Resolvers disagree on the key record or DNSSEC status")
+		}
+		line = key.line
+	}
+	if revoked != nil {
+		return *revoked, providers, nil
+	}
+	if problem != nil {
+		return Answer{}, providers, problem
+	}
+	if len(providers) < 3 {
+		return Answer{}, providers, discoveryErr("Fewer than three resolver answers")
+	}
+	return Answer{[]string{line}, answerInsecure}, providers, nil
+}
+
+// LookupAgreement returns the DNS answer and operators used by a publisher status check.
+// A nil lookup uses the built-in providers.
+func LookupAgreement(domain, selector, resolver string, lookup func(string, string, string) (Answer, error)) (Answer, []string, error) {
+	name, err := owner(domain, selector)
+	if err != nil {
+		return Answer{}, nil, err
+	}
+	primary, err := checkResolver(resolver)
+	if err != nil {
+		return Answer{}, nil, err
+	}
+	if lookup == nil {
+		return agreement(name, primary, dohLookup)
+	}
+	return agreement(name, primary, func(_ string, id string) (Answer, error) {
+		return lookup(domain, selector, id)
+	})
 }
 
 // --- publisher HTTPS key ---

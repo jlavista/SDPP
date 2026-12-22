@@ -19,8 +19,9 @@ import dns.rcode
 import dns.rdataclass
 import dns.rdatatype
 import httpx
+from concurrent.futures import ThreadPoolExecutor
 
-from .core import CANDIDATE, MAX_HTTPS_KEY, Answer, DiscoveryError, FormatError, owner
+from .core import CANDIDATE, MAX_HTTPS_KEY, Answer, DiscoveryError, FormatError, key_record, owner, to_answer
 from .keyhistory import MAX_ENTRIES
 from .live_dnssec import validate_live
 
@@ -28,6 +29,7 @@ RESOLVERS = {
     "cloudflare": "https://cloudflare-dns.com/dns-query",
     "google": "https://dns.google/dns-query",
     "quad9": "https://dns.quad9.net/dns-query",
+    "dnssb": "https://doh.dns.sb/dns-query",
 }
 # Extended DNS Error code 29 (Synthesized, in the RFC 8914 registry) only reports that a validated answer came from the
 # resolver's cache. Every other extended DNS error, such as stale, forged, filtered or bogus data, still fails closed.
@@ -157,6 +159,10 @@ def response_bytes(response, media_type, limit, deadline):
     return bytes(body)
 
 
+class Unavailable(DiscoveryError):
+    """A resolver transport failure, not a negative answer or validation failure."""
+
+
 def lookup(name: str, resolver: str = "cloudflare", *, local_dnssec: bool = False) -> Answer:
     """TXT RRset at `name` from a validating DoH resolver: `secure` (AD set), `insecure` (only for a proven unsigned
     delegation, including authenticated NSEC3 opt-out) or `indeterminate`."""
@@ -168,13 +174,15 @@ def lookup(name: str, resolver: str = "cloudflare", *, local_dnssec: bool = Fals
             def query(qname, qtype):
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    raise DiscoveryError("DNS lookup deadline exceeded")
+                    raise Unavailable("DNS lookup deadline exceeded")
                 q = dns.message.make_query(qname, qtype, id=0, want_dnssec=True,
                                            options=[dns.edns.ECSOption("0.0.0.0", 0, 0)])
                 q.flags |= dns.flags.AD
                 encoded = base64.urlsafe_b64encode(q.to_wire()).rstrip(b"=").decode()
                 with client.stream("GET", RESOLVERS[resolver], params={"dns": encoded}, timeout=min(remaining, 5),
                                    headers={"Accept": "application/dns-message", "Accept-Encoding": "identity"}) as res:
+                    if res.status_code != 200:
+                        raise Unavailable(f"DoH HTTP {res.status_code}")
                     return read_response(q, response_bytes(res, "application/dns-message", 65535, deadline))
             qname = dns.name.from_text(name)
             response = query(qname, "TXT")
@@ -185,8 +193,57 @@ def lookup(name: str, resolver: str = "cloudflare", *, local_dnssec: bool = Fals
                     and unsigned_delegation(qname, query)):
                 return Answer(answer.txt, "insecure")
             return answer
+    except httpx.TransportError as exc:
+        raise Unavailable(f"DoH transport failed: {exc}") from exc
     except (httpx.HTTPError, dns.exception.DNSException) as exc:
         raise DiscoveryError(f"DoH lookup failed: {exc}") from exc
+
+
+def agreement(name: str, resolver: str = "cloudflare", *, local_dnssec=False, query=None) -> Answer:
+    """Classify once before disclosing an unsigned owner to additional independent operators."""
+    pool = list(dict.fromkeys((resolver, "google", "cloudflare", "quad9", "dnssb")))
+
+    def ask(provider):
+        try:
+            if query is not None:
+                return to_answer(query(name, provider))
+            return lookup(name, provider, local_dnssec=True) if local_dnssec else lookup(name, provider)
+        except (Unavailable, TimeoutError):
+            return None
+        except DiscoveryError as exc:
+            return Answer((), "indeterminate", problem=str(exc))
+
+    first = ask(pool[0])
+    if first is not None and first.state != "insecure":
+        return Answer(first.txt, first.state, (pool[0],), first.problem)
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        answers = [first, *workers.map(ask, pool[1:3])]
+    if answers.count(None) == 1:
+        answers.append(ask(pool[3]))
+    providers = tuple(p for p, a in zip(pool, answers) if a is not None)
+    lines = []
+    problem = None
+    for answer in answers:
+        if answer is None:
+            continue
+        if answer.state not in ("secure", "insecure"):
+            problem = answer.problem or "DNSSEC status indeterminate"
+            continue
+        try:
+            _, ph, line, _ = key_record(answer.txt)
+        except DiscoveryError as exc:
+            problem = str(exc)
+            continue
+        if ph is None:
+            return Answer((line,), answer.state, providers)
+        if answer.state != "insecure":
+            problem = "Resolvers disagree about DNSSEC status"
+        lines.append(line)
+    if not problem and (len(lines) < 3 or len(set(lines)) != 1):
+        problem = "Fewer than three resolver answers" if len(lines) < 3 else "Resolvers disagree on the key record"
+    if problem:
+        return Answer((), "indeterminate", providers, problem)
+    return Answer((lines[0],), "insecure", providers)
 
 
 def lookup_key(domain: str, selector: str, *, resolver: str = "cloudflare") -> Answer:
@@ -315,7 +372,7 @@ def _get(client: httpx.Client, host: str, path: str, limit: int, deadline: float
 
 
 def _fetch(domain: str, path: str, limit: int, seconds: float, what: str,
-           media_type: str | None = "text/plain") -> bytes:
+           media_type: str | None = "text/plain", *, exact_url: bool = False) -> bytes:
     """GET `https://<domain><path>` under the publisher HTTPS rules, following at most one allowed redirect."""
     deadline = time.monotonic() + seconds
     try:
@@ -323,7 +380,7 @@ def _fetch(domain: str, path: str, limit: int, seconds: float, what: str,
             status, location, body = _get(client, domain, path, limit, deadline, media_type)
             if body is None:
                 alternate = alternate_host(domain)
-                if alternate is None or not _redirect_ok(domain, path, status, location):
+                if exact_url or alternate is None or not _redirect_ok(domain, path, status, location):
                     raise DiscoveryError(f"Publisher HTTPS redirect is not allowed (HTTP {status})")
                 status, location, body = _get(client, alternate, path, limit, deadline, media_type)
                 if body is None:
@@ -333,11 +390,11 @@ def _fetch(domain: str, path: str, limit: int, seconds: float, what: str,
         raise DiscoveryError(f"{what} unavailable: {exc}") from exc
 
 
-def fetch_https_key(domain: str, selector: str) -> bytes:
+def fetch_https_key(domain: str, selector: str, *, exact_url: bool = False) -> bytes:
     """GET `https://<domain>/.well-known/sdpp/<selector>.txt`: HTTPS only, no credentials, query or referrer, at most
     256 octets, HTTP 200 and `text/plain`, at most one redirect allowed by `redirect_allowed`. Returns the body."""
     owner(domain, selector)
-    return _fetch(domain, f"/.well-known/sdpp/{selector}.txt", MAX_HTTPS_KEY, 8, "Publisher HTTPS key line")
+    return _fetch(domain, f"/.well-known/sdpp/{selector}.txt", MAX_HTTPS_KEY, 8, "Publisher HTTPS key line", exact_url=exact_url)
 
 
 def fetch_history(domain: str) -> bytes:

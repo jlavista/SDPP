@@ -5,7 +5,7 @@ import { promises as dnsPromises } from 'node:dns';
 import { connect, constants } from 'node:http2';
 import { request as httpsRequest } from 'node:https';
 import { BlockList, isIP } from 'node:net';
-import { alternateHost, DiscoveryError, redirectAllowedTo } from '../../../web/core';
+import { alternateHost, DiscoveryError, TransportUnavailable, redirectAllowedTo } from '../../../web/core';
 import { HISTORY_DIRECTORY, historyUrl, MAX_HISTORY } from '../../../web/keyhistory';
 
 const { HTTP2_HEADER_STATUS, HTTP2_HEADER_CONTENT_TYPE, HTTP2_HEADER_CONTENT_ENCODING } = constants;
@@ -21,10 +21,10 @@ export async function fetchBytes(url: URL, mediaType: string, limit: number, sig
       signal.removeEventListener('abort', onAbort);
       session.close();
       session.destroy();
-      if (error) reject(error instanceof DiscoveryError ? error : new DiscoveryError(`Request to ${url.hostname} failed or timed out; no fallback`));
+      if (error) reject(error instanceof DiscoveryError ? error : new TransportUnavailable(`Request to ${url.hostname} failed or timed out; no fallback`));
       else resolve(value!);
     };
-    const onAbort = () => finish(new DiscoveryError(`Request to ${url.hostname} failed or timed out; no fallback`));
+    const onAbort = () => finish(new TransportUnavailable(`Request to ${url.hostname} failed or timed out; no fallback`));
     if (signal.aborted) return onAbort();
     signal.addEventListener('abort', onAbort, { once: true });
     session.on('error', error => finish(error));
@@ -35,7 +35,8 @@ export async function fetchBytes(url: URL, mediaType: string, limit: number, sig
       const type = String(headers[HTTP2_HEADER_CONTENT_TYPE] ?? '').split(';')[0].trim().toLowerCase();
       const encoding = String(headers[HTTP2_HEADER_CONTENT_ENCODING] ?? 'identity');
       if (status !== 200 || type !== mediaType || encoding !== 'identity') {
-        finish(new DiscoveryError(`Unexpected response from ${url.hostname} (HTTP ${status}; expected ${mediaType})`));
+        const ErrorType = status !== 200 ? TransportUnavailable : DiscoveryError;
+        finish(new ErrorType(`Unexpected response from ${url.hostname} (HTTP ${status}; expected ${mediaType})`));
         return;
       }
       const chunks: Buffer[] = [];

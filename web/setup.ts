@@ -2,15 +2,18 @@ import {
   algorithmLabel, base64, DEFAULT_ALGORITHM, FormatError, from64, httpsKeyUrl, httpsLineMatches, keyRecordLine, owner,
   publicKeyUrl, revocationLine, utf8, type Algorithm,
 } from './core';
-import { checkPublicKeyFile, dnsZones, pubFinding, suggestedDnsHost, verdict } from './domain-helpers';
+import {
+  checkPublicKeyFile, checkPublicRecord, dnsZones, pubFinding, publicRecordFinding, suggestedDnsHost, verdict, witnessFileWarning,
+} from './domain-helpers';
 import { wireCopyButton } from './clipboard';
 import { download, el, element } from './dom';
-import { classifyDnsRecord, diagnoseDns, endpoints, type ClassifiedDns } from './doh';
+import { diagnoseAgreement, endpoints, type ClassifiedDns } from './doh';
 import {
   exportPrivateKey, generateKey, isEncryptedKey, loadPrivateKey, PassphraseError, publicKeyOf, selectorFromKeyName,
 } from './keyfile';
 import { inspectPublicKeyFile, inspectPublisherHttps, type HttpsCheck } from './network';
 import { provider } from './verifier-ui';
+import type { Assessment } from './witness';
 
 type Step = 1 | 2 | 3 | 4;
 
@@ -43,17 +46,17 @@ function hostGuide(host: string, domain: string, selector: string): { note: stri
   switch (host) {
     case 'static':
       return {
-        note: `Put ${txtPath} and ${pubPath} in your published site folder. On GitHub Pages, make sure an empty .nojekyll file sits at your site root (otherwise Jekyll skips folders starting with a dot).`,
+        note: `For witnesses, put ${txtPath} in your published site folder. ${pubPath} is optional. On GitHub Pages, make sure an empty .nojekyll file sits at your site root (otherwise Jekyll skips folders starting with a dot).`,
       };
     case 'cf-netlify':
       return {
-        note: `Place both files in your site's output folder under .well-known/sdpp/, and add a _headers file at the site root so browsers can read them:`,
+        note: `Place the files you choose to publish under .well-known/sdpp/ in your site's output folder. To allow direct browser checks, add a _headers file at the site root:`,
         title: '_headers (site root)',
         snippet: `/.well-known/sdpp/*.txt\n  Content-Type: text/plain; charset=utf-8\n  Access-Control-Allow-Origin: *\n\n/.well-known/sdpp/*.pub\n  Content-Type: text/plain; charset=utf-8\n  Access-Control-Allow-Origin: *`,
       };
     case 'azure':
       return {
-        note: `Place both files in your app output folder under .well-known/sdpp/, and add this route to staticwebapp.config.json:`,
+        note: `Place the files you choose to publish under .well-known/sdpp/ in your app output folder, and add this route to staticwebapp.config.json:`,
         title: 'staticwebapp.config.json',
         snippet: JSON.stringify({
           routes: [{
@@ -64,24 +67,24 @@ function hostGuide(host: string, domain: string, selector: string): { note: stri
       };
     case 'nginx':
       return {
-        note: `Place both files in your web root under .well-known/sdpp/ and add this block to your ${domain} server config:`,
+        note: `Publish under .well-known/sdpp/ in your web root and add this block to your ${domain} server config:`,
         title: 'nginx',
         snippet: `location ^~ /.well-known/sdpp/ {\n  default_type text/plain;\n  add_header Access-Control-Allow-Origin "*" always;\n}`,
       };
     case 'apache':
       return {
-        note: `Upload both files to .well-known/sdpp/ in your public_html / document root, and add a .htaccess file inside .well-known/sdpp/:`,
+        note: `Publish under .well-known/sdpp/ in your document root, and add a .htaccess file inside .well-known/sdpp/:`,
         title: '.well-known/sdpp/.htaccess',
         snippet: `ForceType text/plain\nHeader set Access-Control-Allow-Origin "*"`,
       };
     case 'caddy':
       return {
-        note: `Place both files in your site root under .well-known/sdpp/ and add this matcher to your ${domain} block:`,
+        note: `Publish under .well-known/sdpp/ in your site root and add this matcher to your ${domain} block:`,
         title: 'Caddyfile',
         snippet: `handle /.well-known/sdpp/* {\n  header Content-Type "text/plain; charset=utf-8"\n  header Access-Control-Allow-Origin "*"\n  file_server\n}`,
       };
     default:
-      return { note: `Place ${txtPath} and ${pubPath} in your website root.` };
+      return { note: `For witnesses, serve ${txtPath} from your website root. ${pubPath} is optional.` };
   }
 }
 
@@ -136,6 +139,7 @@ export function wireSetupWizard() {
   const w3Recheck = el<HTMLButtonElement>('w3-recheck');
   const w3Next = el<HTMLButtonElement>('w3-next');
   const w4Host = el<HTMLSelectElement>('w4-host');
+  const w4Witnesses = el<HTMLInputElement>('w4-witnesses');
   const w4Verify = el<HTMLButtonElement>('w4-verify');
   const w4VerifyResult = el('w4-verify-result');
   const w4Done = el('w4-done');
@@ -251,23 +255,24 @@ export function wireSetupWizard() {
       );
     } else {
       intro.replaceChildren(
-        'Create a folder named ',
+        'To let key record witnesses save your record, create a folder named ',
         code('.well-known/sdpp/'),
-        ' at the root of your website and place these two public files inside it:',
+        ' at the root of your website. Upload the .txt file there. The .pub file is optional:',
       );
     }
 
-    const txtNote = dnssecActive ? 'optional (DNSSEC is active)' : 'required (matches your DNS record)';
+    const txtNote = dnssecActive ? 'optional (DNSSEC is active)' : 'optional, for key record witnesses';
     el('w4-tree').textContent =
       `your-website-root/\n` +
       `└── .well-known/\n` +
       `    └── sdpp/\n` +
       `        ├── ${selector}.txt   (${txtNote})\n` +
-      `        └── ${selector}.pub   (recommended public key)`;
+      `        └── ${selector}.pub   (optional, for audits)`;
 
     el('w4-txt-name').textContent = `${selector}.txt`;
     const txtBadge = el('w4-txt-badge');
-    txtBadge.textContent = dnssecActive ? 'Optional (DNSSEC)' : 'Required';
+    txtBadge.textContent = dnssecActive ? 'Optional (DNSSEC)' : 'For witnesses';
+    el('w4-witness-command').textContent = `sdpp witness save --domain ${domain} --selector ${selector}`;
     txtBadge.classList.toggle('wizard-pill-muted', dnssecActive);
     el('w4-txt-url').textContent = httpsKeyUrl(domain, selector);
     el('w-dl-txt').textContent = `Download ${selector}.txt`;
@@ -499,7 +504,7 @@ export function wireSetupWizard() {
         return;
       }
       const activeProvider = provider();
-      const dns = classifyDnsRecord(await diagnoseDns(current.ownerName, activeProvider));
+      const dns = await diagnoseAgreement(current.ownerName, activeProvider);
       if (state !== current) return;
       renderDnsCheck(current, dns, endpoints[activeProvider]);
     } catch (error) {
@@ -518,6 +523,12 @@ export function wireSetupWizard() {
     current.dnsState = diag.state;
     current.dnsMatched = false;
 
+    if (diag.problem) {
+      w3Result.replaceChildren(makeCard('invalid', 'Could not establish three matching DNS answers', diag.problem));
+      w3Next.textContent = 'Continue to website files anyway \u2192';
+      updateStepper();
+      return;
+    }
     if (diag.rcode === 'NXDOMAIN' || !key) {
       const detail = diag.rcode === 'NXDOMAIN'
         ? `No TXT record was found at ${current.ownerName} yet. New DNS records usually take 1\u20135 minutes to appear.`
@@ -565,9 +576,9 @@ export function wireSetupWizard() {
       w3Result.replaceChildren(makeCard(
         'verified',
         'DNS record found and matches your key!',
-        `${current.domain} does not use DNSSEC (most domains don\u2019t). One last step: upload 2 tiny public files to your website so verifiers confirm both DNS and HTTPS.`,
+        `Three independent resolvers agree on the record for ${current.domain}. For a dated public record, publish the same line on your website and ask witnesses to save it.`,
       ));
-      w3Next.textContent = 'Next: Put files on your website \u2192';
+      w3Next.textContent = 'Next: Finish & optional files \u2192';
     }
     populateStepOutputs();
     updateStepper();
@@ -587,30 +598,38 @@ export function wireSetupWizard() {
   wireCopyButton(el<HTMLButtonElement>('w4-copy-rev'), () => state?.revLine ?? '', el('w4-rev-line'));
 
   w4Host.addEventListener('change', refreshHostGuide);
+  w4Witnesses.addEventListener('change', () => {
+    w4VerifyResult.replaceChildren();
+    w4Done.hidden = true;
+  });
 
   w4Verify.addEventListener('click', () => {
     if (!state) return;
     const current = state;
     void (async () => {
-      w4Verify.disabled = true;
+      w4Verify.disabled = w4Witnesses.disabled = true;
       w4Done.hidden = true;
       w4VerifyResult.replaceChildren(element('p', `Checking DNS and HTTPS for ${current.domain}\u2026`));
       try {
         const activeProvider = provider();
-        const dns = classifyDnsRecord(await diagnoseDns(current.ownerName, activeProvider));
+        const dns = await diagnoseAgreement(current.ownerName, activeProvider);
         const classified = dns.diag.state !== 'indeterminate' && !!dns.key;
-        const [https, pubCheck] = await Promise.all([
+        if (state !== current) return;
+        const checkRecord = w4Witnesses.checked && dns.diag.state === 'insecure' && dns.key?.line === current.keyLine;
+        if (checkRecord) w4VerifyResult.textContent = 'Three resolvers agree. Checking the public record and optional website files...';
+        const [https, pubCheck, record] = await Promise.all([
           classified && dns.diag.state === 'insecure' ? inspectPublisherHttps(current.domain, current.selector) : undefined,
           classified && !dns.key!.revoked ? inspectPublicKeyFile(current.domain, current.selector) : undefined,
+          checkRecord ? checkPublicRecord(current.domain, current.selector, current.keyLine) : undefined,
         ]);
         if (state !== current) return;
-        renderFinalCheck(current, dns, https, pubCheck);
+        renderFinalCheck(current, dns, https, pubCheck, record);
       } catch (error) {
         if (state !== current) return;
         const msg = error instanceof Error ? error.message : String(error);
         w4VerifyResult.replaceChildren(makeCard('warn', 'Could not complete check', msg));
       } finally {
-        w4Verify.disabled = false;
+        w4Verify.disabled = w4Witnesses.disabled = false;
       }
     })();
   });
@@ -620,6 +639,7 @@ export function wireSetupWizard() {
     dns: ClassifiedDns,
     https: HttpsCheck | undefined,
     pubCheck: HttpsCheck | undefined,
+    record: Assessment | undefined,
   ) {
     const pub = pubFinding(dns, pubCheck);
     const v = verdict(dns, https, pub, current.domain, current.selector, current.ownerName);
@@ -636,7 +656,7 @@ export function wireSetupWizard() {
 
     // 1. DNS row
     if (dns.diag.state === 'indeterminate') {
-      addRow('fail', 'DNS record', 'DNSSEC validation failed on this domain.');
+      addRow('fail', 'DNS record', dns.diag.problem ?? 'DNSSEC validation failed on this domain.');
     } else if (!dns.key) {
       addRow('fail', 'DNS record', `Not found at ${current.ownerName}. Check Step 2.`);
     } else if (!matchesOurKey) {
@@ -651,12 +671,13 @@ export function wireSetupWizard() {
     } else if (!dns.key) {
       addRow('warn', `Website ${current.selector}.txt`, 'Waiting for DNS record first.');
     } else if (https?.ok && https.body && httpsLineMatches(https.body, current.keyLine)) {
-      addRow('ok', `Website ${current.selector}.txt`, 'Live and matches DNS byte for byte.');
+      const warning = witnessFileWarning(https);
+      addRow(warning ? 'warn' : 'ok', `Website ${current.selector}.txt`, warning || 'Live and matches DNS byte for byte.');
     } else {
       const why = https?.ok
         ? 'File was found, but its contents do not match your key record.'
         : (https?.reason ?? 'Not reachable yet.') + (https?.hint ? ` ${https.hint}` : '');
-      addRow('fail', `Website ${current.selector}.txt`, why);
+      addRow('warn', `Website ${current.selector}.txt`, `Optional for DNS verification. ${why}`);
     }
 
     // 3. Optional .pub row
@@ -670,8 +691,16 @@ export function wireSetupWizard() {
       addRow('warn', `Public key ${current.selector}.pub`, 'Optional.');
     }
 
-    if (v.kind === 'verified' && matchesOurKey) {
-      w4VerifyResult.replaceChildren(makeCard('verified', v.badge, v.summary, list));
+    const finding = record && publicRecordFinding(record);
+    if (record && finding) {
+      addRow(record.conflict != null ? 'fail' : record.onRecordSince != null ? 'ok' : 'warn',
+        'Public record', [finding.summary, ...finding.details].join(' '));
+    }
+    if (record?.conflict != null) {
+      w4VerifyResult.replaceChildren(makeCard('invalid', 'Not ready', list));
+      w4Done.hidden = true;
+    } else if (v.kind === 'verified' && matchesOurKey) {
+      w4VerifyResult.replaceChildren(makeCard('verified', finding?.badge ?? v.badge, v.summary, list));
       w4Done.hidden = false;
     } else {
       const title = v.kind === 'verified' && !matchesOurKey ? 'Different key is live' : v.badge;

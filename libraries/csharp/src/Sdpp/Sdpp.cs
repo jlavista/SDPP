@@ -54,6 +54,8 @@ public static class Sdpp
     public const string VerifiedDnssec = Core.VerifiedDnssec;
     /// <summary>Status: the DNS key record was confirmed by the identical line over HTTPS on the signing domain.</summary>
     public const string VerifiedDnsHttps = Core.VerifiedDnsHttps;
+    public const string VerifiedDns = "Verified (DNS, 3 resolvers)";
+    public const string VerifiedPublicRecord = "Verified (DNS + public record)";
     /// <summary>Status: the signature, record or file is invalid.</summary>
     public const string Invalid = Core.Invalid;
     /// <summary>Status: the domain explicitly revokes the selector.</summary>
@@ -64,7 +66,7 @@ public static class Sdpp
     public const string Unsigned = Core.Unsigned;
     /// <summary>All status strings, in documented order.</summary>
     public static readonly IReadOnlyList<string> Statuses =
-        Array.AsReadOnly(new[] { VerifiedDnssec, VerifiedDnsHttps, Invalid, Revoked, UnableToVerify, Unsigned });
+        Array.AsReadOnly(new[] { VerifiedDnssec, VerifiedDnsHttps, VerifiedDns, VerifiedPublicRecord, Invalid, Revoked, UnableToVerify, Unsigned });
 
     /// <summary>PBKDF2 iterations used by <see cref="ExportPrivateKey(PrivateKey, string?)"/>.</summary>
     public const int Pbkdf2Iterations = Keys.Pbkdf2Iterations;
@@ -190,13 +192,14 @@ public static class Sdpp
     /// <c>; kh=&lt;value&gt;</c> to the new record; it must be canonical Base64 of 64 octets.
     /// </summary>
     public static byte[] SignDetached(byte[] content, string domain, string selector, PrivateKey key, string? source = null,
-        long? time = null, bool deterministic = false, byte[]? existingSidecar = null, string? historyPointer = null)
+        long? time = null, bool deterministic = false, byte[]? existingSidecar = null, string? historyPointer = null,
+        IReadOnlyList<string>? witnessPointers = null)
     {
         ArgumentNullException.ThrowIfNull(content);
         CheckSigning(key, deterministic, historyPointer);
         var lines = existingSidecar is not null ? Core.SplitSidecar(existingSidecar) : new List<byte[]>();
         var record = Core.Sign(SHA512.HashData(content), key, domain, selector, When(time), source, Core.Detached, deterministic,
-            historyPointer);
+            historyPointer, witnessPointers);
         var sidecar = B.Cat(Core.JoinLines(lines), record);
         Core.SplitSidecar(sidecar);
         return sidecar;
@@ -208,11 +211,12 @@ public static class Sdpp
     /// <paramref name="historyPointer"/> appends <c>; kh=&lt;value&gt;</c> to the new record.
     /// </summary>
     public static byte[] SignEmbedded(byte[] data, string domain, string selector, PrivateKey key, string? source = null,
-        long? time = null, bool deterministic = false, string? filename = null, string? historyPointer = null)
+        long? time = null, bool deterministic = false, string? filename = null, string? historyPointer = null,
+        IReadOnlyList<string>? witnessPointers = null)
     {
         ArgumentNullException.ThrowIfNull(data);
         CheckSigning(key, deterministic, historyPointer);
-        return Embed.SignEmbedded(data, key, domain, selector, When(time), source, filename, deterministic, historyPointer);
+        return Embed.SignEmbedded(data, key, domain, selector, When(time), source, filename, deterministic, historyPointer, witnessPointers);
     }
 
     /// <summary>
@@ -221,7 +225,8 @@ public static class Sdpp
     /// the new record.
     /// </summary>
     public static SignResult SignFile(byte[] data, string domain, string selector, PrivateKey key, bool? embed = null,
-        string? source = null, long? time = null, bool deterministic = false, string? filename = null, string? historyPointer = null)
+        string? source = null, long? time = null, bool deterministic = false, string? filename = null, string? historyPointer = null,
+        IReadOnlyList<string>? witnessPointers = null)
     {
         ArgumentNullException.ThrowIfNull(data);
         CheckSigning(key, deterministic, historyPointer);
@@ -230,13 +235,13 @@ public static class Sdpp
         {
             try
             {
-                var signed = Embed.SignEmbedded(data, key, domain, selector, when, source, filename, deterministic, historyPointer);
+                var signed = Embed.SignEmbedded(data, key, domain, selector, when, source, filename, deterministic, historyPointer, witnessPointers);
                 return new SignResult("embedded", DetectFormat(data, filename), signed, null);
             }
             catch (SdppUnsupportedContainerException) { }
             catch (SdppUnsupportedProfileException) { }
         }
-        var sidecar = SignDetached(data, domain, selector, key, source, when, deterministic, historyPointer: historyPointer);
+        var sidecar = SignDetached(data, domain, selector, key, source, when, deterministic, historyPointer: historyPointer, witnessPointers: witnessPointers);
         return new SignResult("detached", null, (byte[])data.Clone(), sidecar);
     }
 
@@ -253,10 +258,11 @@ public static class Sdpp
     /// <c>; kh=&lt;value&gt;</c> to every new record.
     /// </summary>
     public static IReadOnlyList<string> SignFolder(string folder, string domain, string selector, PrivateKey key, bool? embed = null,
-        long? time = null, bool deterministic = false, Action<string>? warn = null, string? historyPointer = null)
+        long? time = null, bool deterministic = false, Action<string>? warn = null, string? historyPointer = null,
+        IReadOnlyList<string>? witnessPointers = null)
     {
         CheckSigning(key, deterministic, historyPointer);
-        return Folder.Sign(folder, key, domain, selector, embed, When(time), deterministic, warn, historyPointer);
+        return Folder.Sign(folder, key, domain, selector, embed, When(time), deterministic, warn, historyPointer, witnessPointers);
     }
 
     // --- 3. Inspecting ---------------------------------------------------------------------------------------
@@ -388,13 +394,17 @@ public static class Sdpp
     /// </summary>
     public static Report Verify(byte[] data, byte[]? sidecar = null, string? filename = null, string resolver = DefaultResolver,
         TsaRoots? tsaRoots = null, IEnumerable<string>? algorithms = null, Func<string, Answer>? lookupTxt = null,
-        Func<string, string, byte[]>? fetchHttpsKey = null)
+        Func<string, string, byte[]>? fetchHttpsKey = null, WitnessOptions? witness = null, Func<string, string, Answer?>? lookupProvider = null)
     {
         ArgumentNullException.ThrowIfNull(data);
         resolver = CheckResolver(resolver);
+        if (lookupProvider != null && lookupTxt != null) throw new SdppException("Choose a single DNS hook");
+        witness ??= new WitnessOptions();
+        witness.Selection();
         var verifier = new Core.Verifier
         {
-            Resolve = lookupTxt ?? (name => Doh.Lookup(name, resolver)),
+            Resolve = lookupTxt ?? (name => Doh.Agreement(name, resolver, lookupProvider)),
+            Witness = witness,
             Confirm = fetchHttpsKey,
             Validate = tsaRoots is null ? null : Timestamps.Validator(tsaRoots),
             CheckCutoff = tsaRoots is null ? null : (record, binding, notAfter) => Timestamps.CutoffProblem(record, binding, tsaRoots.Certificates, notAfter),
@@ -412,8 +422,8 @@ public static class Sdpp
         var report = verifier.Run(SHA512.HashData(content), payload, binding);
         return report.KeyLookups == 0 ? report : report with
         {
-            DnssecValidation = lookupTxt is null ? "resolver" : "caller",
-            Resolver = lookupTxt is null ? resolver : null
+            DnssecValidation = lookupTxt is null && lookupProvider is null ? "resolver" : "caller",
+            Resolver = lookupTxt is null && lookupProvider is null ? resolver : null
         };
     }
 
@@ -448,7 +458,7 @@ public static class Sdpp
 
     /// <summary>True when every record (at least one) is Verified (DNSSEC) or Verified (DNS + HTTPS).</summary>
     public static bool IsVerified(Report report) =>
-        report is not null && report.Records.Count > 0 && report.Records.All(r => r.Status is VerifiedDnssec or VerifiedDnsHttps);
+        report is not null && report.Records.Count > 0 && report.Records.All(r => r.Status is VerifiedDnssec or VerifiedDnsHttps or VerifiedDns or VerifiedPublicRecord);
 
     // --- 5. RFC 3161 timestamps ------------------------------------------------------------------------------
 

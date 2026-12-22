@@ -64,7 +64,9 @@ Commands:
   keygen             Create an ML-DSA signing key and the records to publish for it
   sign               Sign one file (a .sdpp file, or inside the file with --embed) and timestamp it
   sign-folder        Sign every file in a folder that lacks a current signature
-  verify             Verify a file's signatures (DNS-over-HTTPS, DNSSEC, HTTPS key line, timestamps)
+  verify             Verify a file's signatures (DNS, key record witnesses, timestamps)
+  witness            Save or inspect a public key record (save, status)
+  evidence           Add witness pointers to existing signatures (add-witness)
   inspect            Show a file's format and signature records without network access
   check-domain       Check a domain's published key: DNS TXT record, HTTPS line and .pub file
   strip              Write the exact signed original without its embedded signature
@@ -76,6 +78,7 @@ Commands:
   history-revoke     Record a key's revocation in the key history
   history-verify     Check a key history and, with --dns, compare it with the live key records
   history-log        Prepare key history entries for the Sigsum transparency log (never submits)
+  history-publish    Archive a live history and public keys, log history entries in Sigsum, or both
   version            Print the version
   help               Show help for a command: sdpp help <command>
 
@@ -107,7 +110,7 @@ Creates a new ML-DSA signing key for DOMAIN and writes three new files (it never
   NAME.txt  the key record line: v=SDPP1; a=ALG; ph=<Base64 SHA-512 of the public key>
   NAME.pub  the public key in Base64 (an optional discovery file)
 Then prints what to publish: the DNS TXT record at NAME._sdpp.DOMAIN (the NAME.txt line), and the URLs for
-NAME.txt (https://DOMAIN/.well-known/sdpp/NAME.txt, needed when the zone is not DNSSEC-signed) and NAME.pub
+NAME.txt (https://DOMAIN/.well-known/sdpp/NAME.txt, for key record witnesses and optional HTTPS) and NAME.pub
 (https://DOMAIN/.well-known/sdpp/NAME.pub, recommended). Keep the .pem file private.
 
 With --root it creates a root key for the domain's key history instead (see "sdpp help history-add"): it writes
@@ -177,14 +180,27 @@ Options:
 ` + tsaHelp + `
   --tsa-ca PATH           validate timestamps against the CA certificates in this PEM file instead
   --json                  print {"folder", "files": [{"path", "timestamp"}], "warnings"} instead`,
-	"verify": `Usage: sdpp verify FILE [--sidecar FILE.sdpp] [--resolver cloudflare|google|quad9] [--tsa-ca PATH] [--no-tsa]
+	"witness": `Usage: sdpp witness save|status --domain DOMAIN --selector NAME [--witness ia,arquivo,perma]
+                   [--min-witnesses 1|2] [--pointer perma:AB12-CD34] [--confirm] [--json]
+
+Status compares public captures with DNS without visiting the publisher. Save checks the live
+key file against DNS and prints manual links. With --confirm it also submits to accounts set
+in IA_ACCESS_KEY and IA_SECRET_KEY or PERMA_API_KEY. Arquivo.pt is manual. Submitted is not
+confirmed. Only public pointers are kept in ~/.sdpp/witnesses for subsequent signatures.
+Use save --pointer to remember an existing Perma.cc link after inspecting it yourself.`,
+	"evidence": `Usage: sdpp evidence add-witness FILE [--pointer perma:AB12-CD34] [--out PATH]
+
+Append stored or supplied unsigned pointers to a sidecar or embedded records without
+re-signing. Repeat --pointer to add more. Without --out the signature file is updated in place.`,
+	"verify": `Usage: sdpp verify FILE [--sidecar FILE.sdpp] [--resolver cloudflare|google|quad9|dnssb] [--tsa-ca PATH] [--no-tsa]
                    [--algorithms mldsa87,mldsa65] [--expected-domain DOMAIN] [--any-expected]
+                   [--no-witness | --witness ia,arquivo,perma] [--min-witnesses 1|2]
                    [--local-dnssec] [--confirm-publisher] [--history] [--registration] [--json]
 
 Verifies FILE's signatures: those in --sidecar, else in FILE.sdpp when it exists, else the one embedded in
 FILE. Each signing key must match the domain's DNS TXT record at NAME._sdpp.DOMAIN (DNS-over-HTTPS with
-DNSSEC); when the zone is not DNSSEC-signed, the identical line must also be served at
-https://DOMAIN/.well-known/sdpp/NAME.txt. Use --confirm-publisher to allow that request.
+DNSSEC). Without DNSSEC, three independent resolvers must agree. Public archives are then
+checked by default; they see the key record URL, time and your IP, never the file.
 Timestamps are checked against the built-in public TSA roots.
 
 Shows, per signature: the result, the signing domain and key, the algorithm, how the key was authorized, the
@@ -193,7 +209,7 @@ the expected domain if supplied, 1 otherwise (including Unsigned). --any-expecte
 
 Options:
   --sidecar FILE.sdpp     detached signature file to check
-  --resolver NAME         DNS-over-HTTPS resolver: cloudflare (default), google or quad9
+  --resolver NAME         first DNS-over-HTTPS resolver: cloudflare (default), google, quad9 or dnssb
   --tsa-ca PATH           trust the TSA CA certificates in this PEM file instead of the built-in roots
   --no-tsa                do not check timestamps (time evidence "not checked")
   --tsa-roots WHICH       older spelling: public (the default), none (= --no-tsa) or PATH (= --tsa-ca PATH)
@@ -201,7 +217,10 @@ Options:
   --expected-domain DOMAIN  require every signature to verify for this exact domain
   --any-expected          accept at least one verified record for --expected-domain; still show all records
   --local-dnssec          verify live DNSSEC proofs locally instead of trusting the resolver
-  --confirm-publisher     allow publisher HTTPS for unsigned DNS (reveals your IP address and time)
+  --no-witness            disable key record witness lookups and links
+  --witness LIST          select ia,arquivo,perma (Perma.cc is link only)
+  --min-witnesses N       minimum distinct witnesses at least 30 days old: 1 (default) or 2
+  --confirm-publisher     try publisher HTTPS only if uncorroborated (reveals your IP and time)
   --history               also fetch each signing domain's key history (https://DOMAIN/.well-known/sdpp/history/
                           entries.txt; this contacts the publisher), show when the key was added and which key
                           endorsed it, and check the Sigsum proofs served beside it (submitter.pub, N.proof) to
@@ -217,17 +236,19 @@ Options:
 Shows FILE's format and each signature record (algorithm, domain, key name, claimed time, source, number of
 timestamps) with an offline check of each signature against its enclosed key. Makes no network requests, so
 it does not show whether the domain authorized the key: "sdpp verify" does.`,
-	"check-domain": `Usage: sdpp check-domain DOMAIN SELECTOR [--resolver cloudflare|google|quad9] [--json]
+	"check-domain": `Usage: sdpp check-domain DOMAIN SELECTOR [--resolver cloudflare|google|quad9|dnssb] [--no-witness] [--json]
 
 Checks that DOMAIN publishes the key SELECTOR so that verifiers report Verified, like the domain checker on
 sdpp.net: the DNS TXT record at SELECTOR._sdpp.DOMAIN and its DNSSEC state (exactly one v=SDPP1 line with a
-registered algorithm, active or revoked); when the zone is not DNSSEC-signed, the HTTPS line at
+registered algorithm, active or revoked); when the zone is not DNSSEC-signed, the optional HTTPS line at
 https://DOMAIN/.well-known/sdpp/SELECTOR.txt (HTTP 200, text/plain, at most 256 bytes, the same line byte for
 byte, Access-Control-Allow-Origin: *, at most one redirect to the same path on the www or non-www host); and
 the optional https://DOMAIN/.well-known/sdpp/SELECTOR.pub (its SHA-512 must equal ph; missing is a warning).
 
-Prints the verdict: Ready (DNSSEC), Ready (DNS + HTTPS), Revoked, or Not ready with the reason. Exit code 0
-only when the domain is ready, 1 otherwise.
+Unsigned zones require agreement by three resolvers. By default Internet Archive and Arquivo.pt
+then see your address and the key URL. A conflicting latest capture blocks readiness. To allow
+captures serve the key record directly, with at most one final LF. Exit code 0 only when ready,
+1 otherwise.
 
 Also fetches the domain's key history (https://DOMAIN/.well-known/sdpp/history/entries.txt), when it publishes
 one, and shows when SELECTOR was added, which key endorsed it and whether the key record agrees with it; checks
@@ -237,7 +258,8 @@ data.iana.org and the registry), with a warning for a domain registered less tha
 domains are usually new. Informational: none of these changes the verdict or the exit code.
 
 Options:
-  --resolver NAME         DNS-over-HTTPS resolver: cloudflare (default), google or quad9
+  --resolver NAME         DNS-over-HTTPS resolver: cloudflare (default), google, quad9 or dnssb
+  --no-witness            skip the public record; this diagnostic still contacts the publisher
   --json                  print the report as JSON`,
 	"strip": `Usage: sdpp strip FILE --out FILE
 
@@ -339,7 +361,7 @@ Options:
   --time UNIX                     time of the change in Unix seconds (default: now)
   --endorser-passphrase-env NAME  read the passphrase of --endorser-key from environment variable NAME
   --json                          print the result as JSON`,
-	"history-verify": `Usage: sdpp history-verify [FILE] --domain DOMAIN [--dns] [--selector NAME]... [--resolver cloudflare|google|quad9]
+	"history-verify": `Usage: sdpp history-verify [FILE] --domain DOMAIN [--dns] [--selector NAME]... [--resolver cloudflare|google|quad9|dnssb]
                            [--pinned FILE] [--log] [--json]
 
 Checks a key history: FILE, or else the one served at https://DOMAIN/.well-known/sdpp/history/entries.txt.
@@ -358,7 +380,7 @@ Options:
   --domain DOMAIN         the domain whose key history it is
   --dns                   compare the history with the live key records (DNS-over-HTTPS)
   --selector NAME         with --dns, also compare this selector, e.g. one seen in signed files (repeatable)
-  --resolver NAME         DNS-over-HTTPS resolver: cloudflare (default), google or quad9
+  --resolver NAME         DNS-over-HTTPS resolver: cloudflare (default), google, quad9 or dnssb
   --pinned FILE           a copy of the history seen before; warn unless the history extends it
   --log                   check the Sigsum proof of every entry and show since when it has been on public record
   --json                  print the report as JSON`,
@@ -377,6 +399,32 @@ Options:
   --submitter-key KEY     the Sigsum submitter's private key file for the printed command (created with
                           sigsum-key; never an SDPP key)
   --json                  print the result as JSON`,
+	"history-publish": `Usage: sdpp history-publish [FILE] --domain DOMAIN [--archive | --archive-link]
+                            [--sigsum [--submitter-key KEY]] [--confirm] [--json]
+
+After deploying entries.txt, choose at least one destination. Checks the signed history served by DOMAIN.
+If FILE is given it must match the live history byte for byte. Nothing changes DNS or deploys website files.
+Both archive modes include entries.txt and check each signing selector's .txt record and optional .pub
+under /.well-known/sdpp/. Missing files are listed as skipped. Only files matching the history are offered.
+
+  sdpp history-publish --domain example.org --archive-link
+  sdpp history-publish entries.txt --domain example.org --archive --sigsum --confirm
+
+  --domain DOMAIN         publisher serving https://DOMAIN/.well-known/sdpp/history/entries.txt
+  --archive-link          show Save Page Now and past captures for each file; no Archive.org requests
+  --archive               request a public capture per file using IA_ACCESS_KEY and IA_SECRET_KEY from
+                          the environment; only report Archived after checking each snapshot byte for byte
+  --sigsum                log each missing entry hash with a submitter signature and public key (requires FILE)
+  --submitter-key KEY     use an existing dedicated private key from sigsum-key generate -o KEY; otherwise
+                          create or reuse ~/sdpp-keys/sigsum-DOMAIN (unencrypted; keep outside your site)
+  --confirm               authorize public, potentially permanent submissions (required for --archive or --sigsum)
+  --json                  print the result as JSON
+
+Sigsum uses the built-in sigsum-generic-2025-1 policy. Never use your SDPP signing or root key. For rate limits
+set SIGSUM_TOKEN_DOMAIN and SIGSUM_TOKEN_KEY_FILE (a separate key). Deploy only submitter.pub and N.proof
+beside entries.txt. Existing proofs are checked locally or recovered from your site, never overwritten.
+Results are per file (JSON: archive for entries.txt, key_archives for key files) and separate from Sigsum.
+A failed or unconfirmed operation exits 2; a public submission may persist.`,
 	"version": `Usage: sdpp version
 
 Prints the version.`,
@@ -431,6 +479,9 @@ var commands = map[string]func(c *cli, args []string) (int, error){
 	"history-revoke":    func(c *cli, args []string) (int, error) { return c.historyChange("revoke", args) },
 	"history-verify":    (*cli).historyVerify,
 	"history-log":       (*cli).historyLog,
+	"history-publish":   (*cli).historyPublish,
+	"witness":           (*cli).witness,
+	"evidence":          (*cli).evidence,
 }
 
 func isHelpFlag(a string) bool { return a == "-h" || a == "--help" }
@@ -885,10 +936,11 @@ func (c *cli) keygen(args []string) (int, error) {
 	fmt.Fprintln(out, "1. Publish this DNS TXT record:")
 	fmt.Fprintf(out, "     Name   %s\n", k.DNSName)
 	fmt.Fprintf(out, "     Value  %s\n", k.DNSTXT)
-	fmt.Fprintf(out, "2. If the zone is not DNSSEC-signed, also serve %s, unchanged, at\n", filepath.Base(txtPath))
+	fmt.Fprintf(out, "2. For key record witnesses, serve %s, unchanged and without redirects, at\n", filepath.Base(txtPath))
 	fmt.Fprintf(out, "     %s\n", k.HTTPSURL)
 	fmt.Fprintf(out, "3. Recommended: serve %s at\n", filepath.Base(pubPath))
 	fmt.Fprintf(out, "     %s\n", k.PubURL)
+	fmt.Fprintf(out, "4. Optional: once the files are live, run sdpp witness save --domain %s --selector %s\n", domain.v, selector.v)
 	return 0, nil
 }
 
@@ -936,8 +988,12 @@ func embedSign(data []byte, name string, key *sdpp.PrivateKey, domain, selector,
 		warn(fmt.Sprintf("%s's embedded signature holds stale or unreadable signatures; replacing them", name))
 		input = found.Content
 	}
+	pointers, err := storedPointers(domain, selector)
+	if err != nil {
+		return nil, "", err
+	}
 	out, err := sdpp.SignEmbedded(input, domain, selector, key, &sdpp.SignOptions{Source: source, Filename: name,
-		HistoryPointer: pointer})
+		HistoryPointer: pointer, WitnessPointers: pointers})
 	if err != nil {
 		return nil, "", err
 	}
@@ -952,8 +1008,12 @@ func detachedSign(data, existing []byte, where string, key *sdpp.PrivateKey, dom
 	if existing != nil && lines == nil {
 		warn(fmt.Sprintf("%s holds stale or unreadable signatures; replacing them", where))
 	}
+	pointers, err := storedPointers(domain, selector)
+	if err != nil {
+		return nil, err
+	}
 	return sdpp.SignDetached(data, domain, selector, key, &sdpp.SignOptions{Source: source, ExistingSidecar: joinRecords(lines),
-		HistoryPointer: pointer})
+		HistoryPointer: pointer, WitnessPointers: pointers})
 }
 
 func fileExists(path string) bool {
@@ -1212,8 +1272,12 @@ func (c *cli) signFolder(args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
+	pointers, err := storedPointers(domain.v, selector.v)
+	if err != nil {
+		return 2, err
+	}
 	written, err := sdpp.SignFolder(folder, domain.v, selector.v, k, &sdpp.SignFolderOptions{Detached: !*embed, EmbedText: *embed, Warn: warn,
-		HistoryPointer: pointer})
+		HistoryPointer: pointer, WitnessPointers: pointers})
 	if err != nil {
 		return 2, err
 	}
@@ -1239,8 +1303,8 @@ func (c *cli) signFolder(args []string) (int, error) {
 // Hooks replaced by tests: the DNS TXT lookup and the publisher HTTPS fetch used by verify (nil
 // means the network).
 var (
-	verifyLookupTXT     func(name string) (sdpp.Answer, error)
-	verifyFetchHTTPSKey func(domain, selector string) ([]byte, error)
+	verifyLookupProvider sdpp.ProviderLookup
+	verifyFetchHTTPSKey  func(domain, selector string) ([]byte, error)
 )
 
 type timeEvidenceJSON struct {
@@ -1257,6 +1321,9 @@ type timeEvidenceJSON struct {
 }
 
 type verifyRecordJSON struct {
+	*sdpp.WitnessReport
+	Resolvers    []string          `json:"resolvers,omitempty"`
+	Path         string            `json:"path,omitempty"`
 	Status       string            `json:"status"`
 	Reason       string            `json:"reason"`
 	Domain       *string           `json:"domain"`
@@ -1284,7 +1351,8 @@ type verifyJSON struct {
 }
 
 func recordJSON(r sdpp.Result) verifyRecordJSON {
-	out := verifyRecordJSON{Status: r.Status, Reason: r.Reason, Domain: strPtr(r.Domain), Selector: strPtr(r.Selector),
+	out := verifyRecordJSON{WitnessReport: r.WitnessReport, Resolvers: r.Resolvers, Path: r.Path,
+		Status: r.Status, Reason: r.Reason, Domain: strPtr(r.Domain), Selector: strPtr(r.Selector),
 		Algorithm: strPtr(r.Algorithm), Time: r.Time}
 	if e := r.TimeEvidence; e != nil {
 		warnings := e.Warnings
@@ -1319,6 +1387,8 @@ func authorization(r sdpp.Result) string {
 	switch r.Status {
 	case sdpp.StatusVerifiedDNSSEC:
 		return "DNSSEC-signed key record at " + owner
+	case sdpp.StatusVerifiedDNS, sdpp.StatusVerifiedPublicRecord:
+		return "Three independent resolvers agree on " + owner
 	case sdpp.StatusVerifiedDNSHTTPS:
 		u, _ := sdpp.HTTPSKeyURL(r.Domain, r.Selector)
 		return fmt.Sprintf("key record at %s (zone not DNSSEC-signed) and the identical line at %s", owner, u)
@@ -1378,7 +1448,7 @@ func resultRows(r sdpp.Result) [][2]string {
 	rows := [][2]string{{"Result", r.Status}}
 	if r.Domain != "" {
 		label := "Claimed domain"
-		if r.Status == sdpp.StatusVerifiedDNSSEC || r.Status == sdpp.StatusVerifiedDNSHTTPS {
+		if sdpp.VerifiedStatus(r.Status) {
 			label = "Signed by"
 		}
 		rows = append(rows, [2]string{label, fmt.Sprintf(`%s (selector "%s")`, sdpp.DisplayDomain(r.Domain), r.Selector)})
@@ -1393,6 +1463,10 @@ func resultRows(r sdpp.Result) [][2]string {
 	if r.Time != nil {
 		rows = append(rows, [2]string{"Signed at", when(r.Time) + " (stated by the signer)"})
 	}
+	if len(r.Resolvers) > 0 {
+		rows = append(rows, [2]string{"Resolvers", strings.Join(r.Resolvers, ", ")})
+	}
+	rows = append(rows, witnessRows(r.WitnessReport)...)
 	rows = append(rows, timeRows(r.TimeEvidence)...)
 	if auth == "" && r.Reason != "" {
 		rows = append(rows, [2]string{"Details", r.Reason})
@@ -1497,6 +1571,10 @@ func (c *cli) verify(args []string) (int, error) {
 	fs.Var(&expectedDomain, "expected-domain", "")
 	anyExpected := fs.Bool("any-expected", false, "")
 	confirmPublisher := fs.Bool("confirm-publisher", false, "")
+	noWitness := fs.Bool("no-witness", false, "")
+	var ids strOpt
+	fs.Var(&ids, "witness", "")
+	minimum := fs.Int("min-witnesses", 1, "")
 	localDNSSEC := fs.Bool("local-dnssec", false, "")
 	withRegistration := fs.Bool("registration", false, "")
 	asJSON := fs.Bool("json", false, "")
@@ -1526,6 +1604,10 @@ func (c *cli) verify(args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
+	policy, err := witnessPolicy(ids, *noWitness, *minimum)
+	if err != nil {
+		return 2, err
+	}
 	path := pos[0]
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -1540,7 +1622,7 @@ func (c *cli) verify(args []string) (int, error) {
 		return 2, err
 	}
 	report, err := sdpp.Verify(data, &sdpp.VerifyOptions{Sidecar: sidecarData, Filename: filepath.Base(path), Resolver: resolver.v,
-		LocalDNSSEC: *localDNSSEC, TSARoots: roots, Algorithms: algs, LookupTXT: verifyLookupTXT,
+		LocalDNSSEC: *localDNSSEC, TSARoots: roots, Algorithms: algs, LookupProvider: verifyLookupProvider, Witness: policy,
 		FetchHTTPSKey: publisherConfirmation(*confirmPublisher, verifyFetchHTTPSKey)})
 	if err != nil {
 		return 2, err
@@ -1759,6 +1841,7 @@ func (c *cli) checkDomain(args []string) (int, error) {
 	fs := c.flags("check-domain")
 	resolver := strOpt{v: sdpp.ResolverNames[0]}
 	fs.Var(&resolver, "resolver", "")
+	noWitness := fs.Bool("no-witness", false, "")
 	asJSON := fs.Bool("json", false, "")
 	pos, err := c.parse(fs, args, []string{"DOMAIN", "SELECTOR"})
 	if err != nil {
@@ -1767,7 +1850,8 @@ func (c *cli) checkDomain(args []string) (int, error) {
 	if err := choice("resolver", resolver.v, sdpp.ResolverNames); err != nil {
 		return 2, err
 	}
-	r, err := checkDomain(normalizeDomain(pos[0]), strings.ToLower(strings.TrimSpace(pos[1])), resolver.v, nil, nil, signalFetch{})
+	opts := domainCheckOptions{NoWitness: *noWitness}
+	r, err := checkDomain(normalizeDomain(pos[0]), strings.ToLower(strings.TrimSpace(pos[1])), resolver.v, opts, nil, nil, signalFetch{})
 	if err != nil {
 		return 2, err
 	}

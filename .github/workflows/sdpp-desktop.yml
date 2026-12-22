@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Release version (for example 0.6.0)
+        description: Build version (never reuse a published version)
         required: true
-        default: 0.6.0
+        default: 0.7.0-preview.1
   push:
     branches: [main]
     paths:

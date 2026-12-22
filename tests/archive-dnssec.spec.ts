@@ -16,6 +16,7 @@ import { expect, test } from '@playwright/test';
 import { answer, decode, type Answer as RR, type Packet } from '@leichtgewicht/dns-packet';
 import live from '../fixtures/sdpp-live-dnssec-00.json' with { type: 'json' };
 import { validateLive, type Query } from '../web/dnssec-live';
+import { liveResolver } from '../web/doh';
 import {
   archivalImprintInput, base64, keyRecordLine, parse, sha512, signingInput, utf8, verify,
   type DnssecState, type RootTrustAnchor,
@@ -815,7 +816,7 @@ test.describe('archived DNSSEC chains, na= retirement, and RFC 4998 §5.3 renewa
     expect(retiredTxt).toContain(`; na=${cutoff}`);
 
     const dnssecRetired = async () => ({ txt: [retiredTxt], state: 'secure' as DnssecState });
-    const dnsHttpsRetired = async () => ({ txt: [retiredTxt], state: 'insecure' as DnssecState });
+    const dnsHttpsRetired = liveResolver('Cloudflare', false, async () => ({ txt: [retiredTxt], state: 'insecure' }));
     const httpsRetired = async () => utf8.encode(`${retiredTxt}\n`);
 
     // 1. Untimestamped record -> fails closed as Unable to verify with keyNotAfter populated
@@ -852,7 +853,7 @@ test.describe('archived DNSSEC chains, na= retirement, and RFC 4998 §5.3 renewa
 
     // 5. DNS + HTTPS unsigned zone with identical na= line + valid pre-cutoff timestamp -> Verified (DNS + HTTPS)
     const httpsRes = (await verify(sample.data, utf8.encode(`${sample.baseRecord}; tst=${base64(exactOkTok)}\n`), {
-      resolve: dnsHttpsRetired, confirm: httpsRetired, validateTimestamp: timestampValidator(tsa.pem),
+      resolve: dnsHttpsRetired, witness: false, confirm: httpsRetired, validateTimestamp: timestampValidator(tsa.pem),
     })).records[0];
     expect(httpsRes.status).toBe('Verified (DNS + HTTPS)');
     expect(httpsRes.keyNotAfter).toBe(cutoff);

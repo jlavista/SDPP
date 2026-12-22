@@ -6,11 +6,13 @@ Cryptographically sign published academic PDFs with **Simple Document Provenance
 
 ## Install (2 minutes)
 
-1. Download **`sdpp-ojs-0.3.0.tar.gz`** from https://sdpp.net/integrations.html.
-2. In OJS, go to **Website Settings → Plugins → Upload A New Plugin** and upload `sdpp-ojs-0.3.0.tar.gz`.
+1. Build the preview with `npm run build` at the source root. Use `dist/downloads/sdpp-ojs-0.4.0-preview.1.tar.gz` (OJS numeric version `0.4.0.0`). The published 0.3.0 plugin predates witnesses.
+2. In OJS, go to **Website Settings → Plugins → Upload A New Plugin** and upload the preview archive.
 3. Enable **SDPP Provenance** under **Generic Plugins**, then click **Settings**.
 4. Click **Generate ML-DSA-87 Key Pair** (private `.pem` downloads straight to your computer — never saved in OJS), add the displayed DNS TXT record, and click **Save**.
-5. Click **Check DNS & HTTPS Live** to confirm `Ready`.
+5. Click **Check domain setup**. The browser requires DNSSEC or, for a proven unsigned delegation, agreement by three independent resolvers.
+
+After agreement, an optional public-record check shows Wayback dates and compares Arquivo.pt copies. Both services see your address and key URL, not the article. A newest conflict stops the check; an outage does not. You can switch off archive lookups or separately check the hosted files. Request [captures](https://sdpp.net/publishers.html#witnesses) separately.
 
 ## Automatic PDF Galley Signing on Publication (optional)
 

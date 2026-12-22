@@ -462,7 +462,7 @@ func extract(data []byte, filename string) (*Extracted, error) {
 	return &Extracted{b.name, content, payload}, nil
 }
 
-func signEmbedded(data []byte, key *PrivateKey, domain, selector string, timestamp int64, source, filename string, deterministic bool, historyPointer string) ([]byte, error) {
+func signEmbedded(data []byte, key *PrivateKey, domain, selector string, timestamp int64, source, filename string, deterministic bool, historyPointer string, witnessPointers ...string) ([]byte, error) {
 	if historyPointer != "" {
 		if err := checkHistoryPointerValue(historyPointer); err != nil {
 			return nil, err
@@ -476,7 +476,7 @@ func signEmbedded(data []byte, key *PrivateKey, domain, selector string, timesta
 		return nil, containerErr("Embedding supports " + supportedFormatsText + " files")
 	}
 	digest := sha512.Sum512(found.Content)
-	line, err := signLine(digest[:], key, domain, selector, timestamp, source, found.Format, deterministic, historyPointer)
+	line, err := signLine(digest[:], key, domain, selector, timestamp, source, found.Format, deterministic, historyPointer, witnessPointers...)
 	if err != nil {
 		return nil, err
 	}
