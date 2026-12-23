@@ -1,0 +1,6 @@
+698dd5b06da08e4fa6c4feb51f116d7e25309a3918dcdbbf95bd2e8b6d018968  sdpp-desktop-0.7.0-preview.2-windows-amd64.zip
+01e75aaa1438b195fbf148ea73a2e47b38f59c6fa395efe9ec9fc8d0eabd9bff  sdpp-desktop-0.7.0-preview.2-windows-arm64.zip
+aaa26e0eae6282824e1eee4dbaa5f98c40c5a17e71ab9b31ecaed5e0e5d4660b  sdpp-desktop-0.7.0-preview.2-macos-arm64.tar.gz
+662e6897006d7c5d84d941e8fd688f8f09524e8d90a2f1a753cdc0d5b7b6e4d0  sdpp-desktop-0.7.0-preview.2-macos-amd64.tar.gz
+546100dc903e205f5505c7184217651825851e7d952533bbce53d6f4328d3562  sdpp-desktop-0.7.0-preview.2-linux-amd64.tar.gz
+e8b5b94f662b096396804261f3dc36be5429c05127a92e59535b9e7925259d5e  sdpp-desktop-0.7.0-preview.2-linux-arm64.tar.gz

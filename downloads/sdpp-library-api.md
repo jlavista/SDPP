@@ -1,7 +1,7 @@
-# SDPP library API (development sources)
+# SDPP library API (0.4.0-preview.2)
 
-Key record witnesses and three-resolver verification are changes since 0.3.0, not features of the
-previously published 0.3.0 binaries. In Python, use `witness_pointers` when signing, `witnesses=()`
+This preview supports key record witnesses and three-resolver verification.
+In Python, use `witness_pointers` when signing, `witnesses=()`
 to opt out of archive checks or `min_witnesses=2` for two qualifying services. `lookup_provider`
 and `witness_get` supply test answers; dates are `first_seen` and `on_record_since`.
 
@@ -242,14 +242,11 @@ trusted time (reason: unsupported token algorithm) until they add support.
 ## 6. Key history (optional; informational)
 
 The draft's "Optional Key History": a domain may serve `https://<domain>/.well-known/sdpp/history/entries.txt`, an
-append-only list of entries (one per key addition, retirement or revocation), each signed with ML-DSA and linked to the
-previous entry by SHA-512, and record SHA-256 of each entry in a public transparency log (Sigsum). Nothing in this
-section changes a verification result: `verify` never retrieves a history and ignores `kh`, and only `fetchHistory`
-uses the network. Tools show history information beside, never instead of, the SDPP status. Checking the Sigsum
-proofs (since when a history has been on public record) and looking up when a domain was registered (RDAP), the
-draft's "Lookalike Domains" signals, are not library functions: the Python package, the browser tools and the Go
-`sdpp` program implement them. `fixtures/sdpp-sigsum-vectors-00.json` tests their proof checks; it is not a
-conformance file.
+append-only list of key additions, retirements and revocations linked by SHA-512. A new key signs its addition;
+an active key can endorse changes. The dates are publisher assertions. Nothing in this section changes a
+verification result: `verify` never retrieves a history and ignores `kh`. Only `fetchHistory` uses the network,
+so file verifiers should call it only on request. Show history findings separately from the SDPP status.
+Registration dates (RDAP) are an independent tool feature, not a library function.
 
 **Entry** (one line; fields in this order, `[...]` optional; `entries.txt` is every entry followed by LF):
 
@@ -294,8 +291,6 @@ finding, or null).
 | Canonical name | Inputs → output | Behavior |
 |---|---|---|
 | `historyUrl` | domain → text | `https://<domain>/.well-known/sdpp/history/entries.txt` (the domain validates like `dnsName`). |
-| `historySubmitterUrl` | domain → text | `https://<domain>/.well-known/sdpp/history/submitter.pub`: the log submitter's public key, one OpenSSH `ssh-ed25519` line, optionally preceded by `sigsum-policy="<name>"`. |
-| `historyProofUrl` | domain, index → text | `https://<domain>/.well-known/sdpp/history/<index>.proof`, the log proof of entry `index`; an error unless the index is an integer from 0 to 2047. |
 | `fetchHistory` | domain → bytes | GET `historyUrl` under the rules of `fetchHttpsKey` (HTTPS only; no credentials, query or referrer; HTTP 200 and `text/plain`; at most one redirect, to the same path on the alternate host that `redirectAllowed` accepts), at most 16,777,216 octets. A failure is a *discovery* error. It contacts the publisher even on the DNSSEC path, so file verifiers call it only after the user opts in. |
 | `splitHistory` | bytes → list of lines | The `entries.txt` framing: empty input has no entries; otherwise at most 16,777,216 octets ending in LF, at most 2,048 lines, each non-empty printable ASCII of at most 131,072 octets (so CRLF is refused). An error is `HistoryError` `malformed` with null index. |
 | `parseHistoryEntry` | line → `HistoryEntry` | One entry on its own: grammar, the entry rules and `pb`. Every failure is `HistoryError` `malformed`. |
@@ -305,7 +300,6 @@ finding, or null).
 | `compareHistoryDns` | report, map of selector → key record TXT (or null) → findings | For monitors: warnings from comparing a valid history with live key records (rules below). Empty for an invalid history. |
 | `findHistoryForks` | lines → groups of lines | Parses each line (a `malformed` error otherwise) and groups different entries for the same domain with the same `prev` (rival first entries have none): the groups with more than one distinct line, in order of first occurrence, each sorted in ASCII order without duplicates. An honest publisher never produces one. |
 | `historyDivergence` | pinned lines, current lines → index or null | Null when `current` keeps every pinned entry (it may append); otherwise the first index that was rewritten or removed. |
-| `historyLogMessage` | line → 32 bytes | SHA-256 of the entry line without its LF: the message logged in Sigsum. An invalid-argument error for an empty line, a line over 131,072 octets or an octet outside printable ASCII; the entry is not otherwise parsed. |
 | `historySigningInput` | role (`pop` or `endorse`), `U` → bytes | `KI(role)`, for external signers such as an offline root key; another role is an invalid-argument error. |
 | `historyPointer` | lines → text | The `kh` value for records signed now: Base64 SHA-512 of the last line. An error for an empty history. |
 | `checkHistoryPointer` | report, `Record` → findings | Where the record's `kh` places its signing in a valid history of the record's domain. Empty when the record has no `kh`, the history is invalid or the domains differ. More than one `kh`: one `pointer-ambiguous` warning; not canonical Base64 of 64 octets: `pointer-malformed`; no entry has that digest: `pointer-not-found` (all with null index). Otherwise a `pointer-found` note at the matching index `j`, then the warnings `pointer-before-added` when the record's selector was added after `j` and `pointer-after-revoked` when it was revoked at or before `j` (index `j`). |
@@ -400,7 +394,7 @@ callback only for consented cases. No conformance test requires live archives.
    (six test keys by id; a key's id is also its selector), `histories` (valid histories with every accepted entry, key
    and finding), `invalid` (50 histories that each break one rule: error index and code, accepted entries, findings and
    summary), `framing`, `summaries` (exact text), `dns`, `pointers` (with the `verify` status, which `kh` never
-   changes), `divergence`, `forks`, `builders`, `urls`, `signing_inputs`, `log_message_rejects`, `evidence_tail` and
+   changes), `divergence`, `forks`, `builders`, `urls`, `signing_inputs`, `evidence_tail` and
    `key_record_cutoff`. Entry signatures are hedged, so built entries compare only up to `; pb=` or `; ob=`; findings
    compare by `index` (or `selector`), `level` and `code`, never by `text`.
 7. **`fixtures/sdpp-witness-cases-00.json`**: exercise the resolver matrix, raw indexes, timeline
