@@ -48,15 +48,14 @@
           <ol>
             <li><strong>Create the new key under a new selector.</strong> Use the <code>sdpp</code> tool or the <a href="./sign.html">Key &amp; DNS setup</a> page. It writes <code>press2.pem</code> (the private key, keep it private), <code>press2.txt</code> (the key record line) and <code>press2.pub</code> (the public key). Moving to another algorithm, for example from ML-DSA-87 to ML-DSA-65, is also a rotation to a new selector.
               <pre><code>sdpp keygen --domain acme.example.org --selector press2</code></pre></li>
-            <li><strong>Publish the new key record.</strong> Add a TXT record at <code>press2._sdpp.acme.example.org</code> with the line from <code>press2.txt</code>. For key record witnesses, also serve <code>press2.txt</code> at <code>https://acme.example.org/.well-known/sdpp/press2.txt</code>: the same line, byte for byte. You may also serve <code>press2.pub</code> next to it.</li>
+            <li><strong>Publish the new key record.</strong> For unsigned DNS, first add the key to your <a href="#key-history">signed history</a> and publish the updated history. Add a TXT record at <code>press2._sdpp.acme.example.org</code> with the line from <code>press2.txt</code>. With unsigned DNS, serve the identical line at <code>https://acme.example.org/.well-known/sdpp/press2.txt</code>. The <code>.pub</code> file is optional.</li>
             <li><strong>Check the new selector</strong> with the <a href="./check-domain.html">Domain Setup Checker</a> or <code>sdpp check-domain acme.example.org press2</code>. Look for DNSSEC or three matching answers.</li>
-            <li><strong>Save before switching.</strong> For the public record result, run <code>sdpp witness save --domain acme.example.org --selector press2</code>, complete the saves and allow 30 days from a matching capture. Check with <code>sdpp witness status --domain acme.example.org --selector press2</code>.</li>
+            <li><strong>Save before switching.</strong> With unsigned DNS, run <code>sdpp witness save --domain acme.example.org --selector press2</code>, complete the save and confirm a matching capture with <code>sdpp witness status --domain acme.example.org --selector press2</code>. Allow 30 days for the stronger public record result. With DNSSEC, witnesses and history are optional.</li>
             <li><strong>Switch your signers</strong> (scripts, the GitHub Action secret, the desktop app) to <code>press2.pem</code> and <code>--selector press2</code>.</li>
-            <li>After the switch, <a href="./publishers.html#witnesses">refresh the public copies</a> of both records. A different newest copy can block verification. Keep saving on a schedule.</li>
+            <li>With unsigned DNS, <a href="./publishers.html#witnesses">refresh the public copies</a> of both records after the switch. A different newest copy can block verification. Keep saving on a schedule.</li>
             <li><strong>Keep the old records published.</strong> Leave the <code>press1</code> TXT record and any HTTPS copy in place for as long as files signed with <code>press1</code> should verify. They keep verifying against the old key; nothing needs to be re-signed.</li>
             <li><strong>Destroy the retired private key</strong> (<code>press1.pem</code> and its backups) once nothing signs with it any more.</li>
           </ol>
-          <p>If your domain keeps a key history, <a href="#key-history">add the new key to it</a> before step 2.</p>
         </section>
         <section>
           <h2 id="retire" tabindex="-1">Retire an old selector</h2>
@@ -85,7 +84,7 @@
         </section>
         <section>
           <h2 id="key-history" tabindex="-1">Record the change in your key history</h2>
-          <p>A <a href="./key-history.html">key history</a> is an optional, append-only file at <code>https://acme.example.org/.well-known/sdpp/history/entries.txt</code>. A new key signs its addition, your offline root can endorse changes, and SHA-512 links each entry to its predecessor. A monitor can compare this chain with a saved copy and DNS. Only DNS authorizes keys. If you <a href="./publishers.html#key-history">keep a history</a>, run these commands on the computer holding <code>root.pem</code> and <code>entries.txt</code>.</p>
+          <p>A <a href="./key-history.html">key history</a> is an append-only file at <code>https://acme.example.org/.well-known/sdpp/history/entries.txt</code>. Unsigned DNS publishers must record every addition, retirement and revocation. A new key signs its addition, your offline root can endorse changes, and SHA-512 links each entry to its predecessor. A monitor can compare this chain with a saved copy and DNS. Only DNS authorizes keys. Run these commands on the computer holding <code>root.pem</code> and <code>entries.txt</code>.</p>
           <h3>A new key: the history first, then the key record</h3>
           <ol>
             <li><strong>Append the new key, endorsed by the root key</strong>, once you have created <code>press2.pem</code> (step 1 above):
@@ -97,9 +96,12 @@
 
 Next:
 1. Publish entries.txt, unchanged, at https://acme.example.org/.well-known/sdpp/history/entries.txt
-2. Then publish the key record of press2 (and its HTTPS copy for witnesses):
+2. Then publish the DNS key record:
      press2._sdpp.acme.example.org TXT "v=SDPP1; a=mldsa87; ph=BU2qxHmEi5Jn6kO+s72+HAz0SEIxtTjO7gH9N5huYEZ/WiHWBgAsKfeY/mYnWR7/bawEb2NHl0HlRX5j5lUrtQ=="
-3. Once live, run: sdpp witness save --domain acme.example.org --selector press2</code></pre></li>
+3. For unsigned DNS, serve the exact TXT value at https://acme.example.org/.well-known/sdpp/press2.txt
+   Request a capture and confirm a matching replay before signing:
+     sdpp witness save --domain acme.example.org --selector press2
+     sdpp witness status --domain acme.example.org --selector press2</code></pre></li>
             <li><strong>Publish <code>entries.txt</code> unchanged.</strong> Preserve its LF line endings and check the served copy with <code>sdpp history-verify --domain acme.example.org</code>.</li>
             <li><strong>Only then publish the key record of <code>press2</code></strong> (step 2 above), so that monitors never find a key in DNS that the history lacks.</li>
           </ol>

@@ -1,4 +1,4 @@
-//! The optional key history of draft-lavista-sdpp-00 ("Optional Key History"; `keyhistory.py`): an append-only record
+//! Key history (draft-lavista-sdpp-key-history-01; `keyhistory.py`): an append-only record
 //! of a domain's key changes.
 //!
 //! Each entry adds, retires or revokes one selector's key. It is signed with ML-DSA (the added key proves possession,

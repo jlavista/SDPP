@@ -1,10 +1,12 @@
 import { ALGORITHM_SPECS, algorithmLabel, base64, DiscoveryError, keyRecordLine, utf8, verify, type Answer } from './core';
 import { download, el, element } from './dom';
 import { exportPrivateKey, generateKey, publicKeyOf, type PrivateKey } from './keyfile';
+import { historyAdd, historyUrl } from './keyhistory';
 import { signRecord } from './sign-core';
 
 const domain = 'publisher.example', selector = 'demo1', filename = 'document.txt';
 const owner = `${selector}._sdpp.${domain}`, endpoint = `https://${domain}/.well-known/sdpp/${selector}.txt`;
+const simulatedTime = Math.floor(Date.now() / 1000) - 31 * 86400;
 const steps = ['keys', 'publish', 'sign', 'check'] as const;
 type Step = typeof steps[number];
 const button = (id: string) => el<HTMLButtonElement>(id);
@@ -12,11 +14,12 @@ const secure = el<HTMLInputElement>('secure-path'), unsigned = el<HTMLInputEleme
 const editor = el<HTMLTextAreaElement>('document-text'), result = el('check-result');
 let step: Step = 'keys', documentStarted = false;
 let keys: { key: PrivateKey; publicKey: Uint8Array; line: string } | undefined;
+let historyPublished = false;
 let dns: Answer | undefined, httpsFile: Uint8Array | undefined;
 let signed: { original: string; sidecar: Uint8Array } | undefined;
 
 function published() {
-  return dns !== undefined && (dns.state === 'secure' || httpsFile !== undefined);
+  return dns?.state === 'secure' || (dns?.state === 'insecure' && historyPublished && !!httpsFile);
 }
 function unlocked(next: Step) {
   return next === 'keys' || (next === 'publish' ? !!keys : published() && (next === 'sign' || !!signed));
@@ -40,17 +43,21 @@ function render() {
   el('document-panel').hidden = step !== 'sign' && step !== 'check';
   button('generate').hidden = !!keys;
   el('key-files').hidden = !keys;
-  el('website-target').hidden = secure.checked;
-  button('install-txt').disabled = !!dns;
+  el('history-target').hidden = el('website-target').hidden = secure.checked;
+  el('history-download').hidden = !historyPublished;
+  button('install-history').disabled = historyPublished;
+  button('install-history').textContent = historyPublished ? 'Signed history published' : 'Publish signed history';
+  button('install-txt').disabled = !!dns || (unsigned.checked && !historyPublished);
   button('install-txt').textContent = dns ? 'TXT installed' : 'Install DNS TXT';
   button('install-https').disabled = !dns || !!httpsFile;
   button('install-https').textContent = httpsFile ? 'HTTPS line installed' : 'Install HTTPS line';
   el('publication-hint').textContent = secure.checked
     ? (dns ? 'The simulated resolver marks this TXT record as DNSSEC-authenticated. No publisher HTTPS lookup is needed.'
-      : 'This path models a DNSSEC-authenticated answer. Install the key record in DNS only.')
-    : (httpsFile ? 'A simulated key record witness saved this line 31 days ago. Readers can compare it without contacting the website.'
+      : 'DNSSEC authenticates the TXT record. No website file, key history or witness is required.')
+    : (httpsFile ? 'Three independent resolvers agree. A witness saved the same line 31 days ago. Readers can compare it without visiting the website.'
       : dns ? 'TXT installed. Now serve the same line on the simulated website.'
-      : 'This path models a confirmed unsigned delegation. Install the TXT record first, then the identical HTTPS line.');
+      : historyPublished ? 'The signed history now lists your key. Install the matching DNS TXT record.'
+      : 'An unsigned answer can be spoofed. Start the signed key history before publishing the DNS record.');
   button('create-document').hidden = !published();
   button('create-document').textContent = signed ? 'Return to authentication' : documentStarted ? 'Return to your document' : 'Create a document';
 
@@ -100,13 +107,23 @@ action('generate', async () => {
 });
 action('choose-path', () => go('publish'));
 for (const radio of [unsigned, secure]) radio.addEventListener('change', () => {
+  historyPublished = false;
   dns = undefined;
   httpsFile = undefined;
   result.replaceChildren();
   render();
 });
+action('install-history', () => {
+  if (!keys || !unsigned.checked) throw new Error('Choose unsigned DNS with a demo key first.');
+  const entry = historyAdd([], domain, selector, keys.key, { time: simulatedTime });
+  download('history-file', 'entries.txt', utf8.encode(entry + '\n'));
+  historyPublished = true;
+  render();
+  button('install-txt').focus();
+});
 action('install-txt', () => {
   if (!keys) throw new Error('Create a key pair first.');
+  if (unsigned.checked && !historyPublished) throw new Error('Publish the signed key history first.');
   dns = { txt: [keys.line], state: secure.checked ? 'secure' : 'insecure' };
   render();
   button(secure.checked ? 'create-document' : 'install-https').focus();
@@ -152,7 +169,7 @@ action('authenticate', async () => {
       witnesses: ['arquivo'],
       get: async url => {
         if (!httpsFile) throw new DiscoveryError('No simulated key record capture');
-        const timestamp = new Date(Date.now() - 31 * 86400000).toISOString().replace(/\D/g, '').slice(0, 14);
+        const timestamp = new Date(simulatedTime * 1000).toISOString().replace(/\D/g, '').slice(0, 14);
         return url.includes('/cdx?') ? utf8.encode(JSON.stringify({ timestamp, url: endpoint, status: '200' })) : httpsFile;
       },
     },
@@ -173,8 +190,9 @@ action('authenticate', async () => {
 });
 
 el('dns-owner').textContent = owner;
+el('history-url').textContent = historyUrl(domain);
 el('https-url').textContent = endpoint;
-unsigned.checked = true;
+secure.checked = true;
 editor.value = editor.defaultValue;
 render();
 el('workshop').hidden = false;

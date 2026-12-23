@@ -1,4 +1,4 @@
-"""SDPP library API 0.4.0-preview.2 (`libraries/API.md`): the same functions as the Go, Node.js, Rust, C# and Java libraries,
+"""SDPP library API 0.4.0-preview.3 (`libraries/API.md`): the same functions as the Go, Node.js, Rust, C# and Java libraries,
 in Python naming. Signatures are pure ML-DSA (FIPS 204) and every hash is SHA-512."""
 
 from __future__ import annotations
@@ -95,7 +95,7 @@ __all__ = [
     "history_signing_input", "history_add", "history_retire", "history_revoke",
 ]
 
-VERSION = "0.4.0-preview.2"
+VERSION = "0.4.0-preview.3"
 SUPPORTED_FORMATS: tuple[str, ...] = tuple(b.name for b in embedding.BINDINGS)
 DETACHED = "detached"
 PUBLIC_ROOTS = "public"

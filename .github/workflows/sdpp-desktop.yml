@@ -10,7 +10,7 @@ on:
       version:
         description: Build version (never reuse a published version)
         required: true
-        default: 0.7.0-preview.2
+        default: 0.7.0-preview.3
   push:
     branches: [main]
     paths:

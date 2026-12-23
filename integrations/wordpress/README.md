@@ -1,18 +1,18 @@
-# SDPP Provenance for WordPress (0.4.0-preview.2)
+# SDPP Provenance for WordPress (0.4.0-preview.3)
 
-Publish post-quantum SDPP domain keys at `/.well-known/sdpp/` and sign uploaded WordPress PDFs, images, and documents — with zero FTP uploads and no private keys ever stored in your WordPress database.
+Publish SDPP key records at `/.well-known/sdpp/` and sign uploaded WordPress documents and images without storing private keys in the WordPress database.
 
 ## Installation (2 minutes)
 
-1. Build the preview with `npm run build` at the source root. Use `dist/downloads/sdpp-wordpress-0.4.0-preview.2.zip`. The published 0.3.0 plugin predates witnesses.
+1. Build the preview with `npm run build` at the source root. Use `dist/downloads/sdpp-wordpress-0.4.0-preview.3.zip`. The published 0.3.0 plugin predates witnesses.
 2. In WordPress Admin, go to **Plugins → Add New → Upload Plugin**, choose the ZIP, and click **Install Now → Activate**.
 3. Open **Settings → SDPP Provenance** and follow the 4-step wizard:
    - **Step 1:** Generate an ML-DSA-87 signing key in your browser (your `.pem` downloads to your computer; WordPress stores only the public `.txt` and `.pub` records).
-   - **Step 2:** Copy-paste the single DNS TXT record into your DNS provider.
-   - **Step 3:** Click **Check domain setup**. Look for `Ready (DNSSEC)`, `Ready (DNS, 3 resolvers)` or `Ready (DNS + public record)`.
+   - **Step 2:** Use DNSSEC if available. For unsigned DNS, publish your [signed key history](#key-history) first. Then add the DNS TXT record at your DNS provider.
+   - **Step 3:** For unsigned DNS, [request a capture](https://sdpp.net/publishers.html#witnesses) and select both the public record and website checks. Click **Check domain setup**. Look for `Ready (DNSSEC)`, `Ready (DNS + witness)` or `Ready (DNS + public record)`.
    - **Step 4:** Sign Media Library files right in your browser — or optionally enable automatic server-side signing with the standalone `sdpp` CLI.
 
-For a proven unsigned delegation, three independent resolvers must agree. By default, the browser then asks Internet Archive for dates and Arquivo.pt for copies of the exact `.txt` URL. Both see your address and the URL. A matching run at least 30 days old adds the public-record label; a newest conflict stops the check. You can disable archive lookups or separately check the hosted files. Request [captures](https://sdpp.net/publishers.html#witnesses) separately; no archive credentials belong in WordPress.
+DNSSEC needs only the authenticated record. For unsigned DNS, three resolvers, the `.txt` file, signed history and a dated witness replay must agree. The browser asks Internet Archive for dates and compares Arquivo.pt copies. Both see your address and the URL. A matching replay suffices for setup; the public-record label normally requires 30 days. To check Wayback replay bytes, use `sdpp check-domain DOMAIN SELECTOR`. Never store archive credentials in WordPress.
 
 ## Optional Automatic Background Signing (CLI)
 
@@ -33,9 +33,9 @@ Then enable **Auto-sign new uploads** under **Settings → SDPP Provenance → S
 - `[sdpp_badge id="123"]` — displays a signed-by badge and link to `https://sdpp.net/verify-file.html` (plus `.sdpp` download link if detached).
 - `[sdpp_download id="123" label="Download signed PDF"]` — renders a download link with provenance badge.
 
-## Key history (optional)
+## Key history
 
-An SDPP [key history](https://sdpp.net/key-history.html) is an optional, append-only record of your domain's key changes. It never changes a verification result. You make it offline with the `sdpp` CLI (`sdpp history-add`, `history-retire` and `history-revoke`; see the [publisher guide](https://sdpp.net/publishers.html#key-history)) and upload `entries.txt`, unchanged, to `/.well-known/sdpp/history/` in your site's document root (usually the WordPress folder).
+The [signed history](https://sdpp.net/key-history.html) is required for unsigned DNS publishers and optional with DNSSEC. Readers need not fetch it. Maintain it offline with the `sdpp` CLI (`history-add`, `history-retire` and `history-revoke`; see the [publisher guide](https://sdpp.net/publishers.html#key-history)) and upload `entries.txt`, unchanged, to `/.well-known/sdpp/history/` in your site's document root (usually the WordPress folder).
 
 The plugin does not store, create or intercept this file. WordPress's standard rewrite rules (the Apache `.htaccess` rules and the usual nginx `try_files $uri $uri/ /index.php?$args`) let the web server serve any file that exists before WordPress runs, and the plugin only answers `<selector>.txt` and `<selector>.pub` requests that reach WordPress. A history request that reaches WordPress, because the file is missing, gets a 404, which verifiers read as "no key history".
 

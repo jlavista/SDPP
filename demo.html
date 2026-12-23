@@ -22,7 +22,7 @@
         <p class="kicker">Hands-on SDPP demo</p>
         <h1>Sign a document. Then change it.</h1>
         <p class="lede">Your browser generates a real key pair, hashes your text with SHA-512, and signs it with ML-DSA-87, a post-quantum signature algorithm. When you check a copy, it verifies the signature with the public key in your <code>.sdpp</code> file.</p>
-        <p class="lede"><strong>Domain authorization and the public record are simulated.</strong> Try DNSSEC, or see what happens when three resolvers agree and an archive saved the same key record 31 days ago. The signature is real. This demo never contacts a live resolver, witness or publisher.</p>
+        <p class="lede"><strong>Domain authorization and the public record are simulated.</strong> Try <a href="./basics.html#dnssec-and-dns">DNSSEC (recommended)</a> or see how a signed key history, three resolvers and an archive help with unsigned DNS. The signatures are real. This demo never contacts a live resolver, witness or publisher.</p>
       </div>
     </header>
     <noscript><p>This interactive demo needs JavaScript. You can still <a href="./basics.html#how-it-works">walk through the signing and verification steps</a> without it.</p></noscript>
@@ -67,10 +67,17 @@
           <fieldset class="path-picker">
             <legend>Which DNS path do you want to try?</legend>
             <div class="path-options">
-              <label><input id="unsigned-path" type="radio" name="path" checked><span><strong>DNS (unsigned)</strong>Three resolvers and a public record</span></label>
-              <label><input id="secure-path" type="radio" name="path"><span><strong>DNSSEC</strong>Authenticated TXT only</span></label>
+              <label><input id="secure-path" type="radio" name="path" checked><span><strong>DNSSEC (recommended)</strong>Authenticated TXT only</span></label>
+              <label><input id="unsigned-path" type="radio" name="path"><span><strong>DNS (unsigned)</strong>Signed history and a witness copy</span></label>
             </div>
           </fieldset>
+          <div class="install-target" id="history-target" hidden>
+            <p class="kicker">Simulated publisher website &middot; Key history</p>
+            <code id="history-url"></code>
+            <p class="hint">Start a signed list of key changes. The demo key signs its own addition. A monitor can keep this copy and compare it with later versions.</p>
+            <button type="button" id="install-history">Publish signed history</button>
+            <p class="downloads" id="history-download" hidden>Download the demo history: <a id="history-file" download="entries.txt">entries.txt</a></p>
+          </div>
           <div class="install-target">
             <p class="kicker">Simulated DNS &middot; TXT record</p>
             <code id="dns-owner"></code>
@@ -82,7 +89,7 @@
             <code id="https-url"></code>
             <details><summary>See the HTTPS line</summary><code id="https-value"></code></details>
             <button type="button" id="install-https" disabled>Install HTTPS line</button>
-            <p class="hint">In this simulation, a witness saves the file and 31 days pass. The reader checks that copy, not the publisher.</p>
+            <p class="hint">The publisher confirms that a witness saved the same line. We simulate 31 days passing so you can see the stronger public-record result. The reader checks the archive, not the publisher.</p>
           </div>
           <p class="hint" id="publication-hint" role="status"></p>
           <button type="button" class="primary" id="create-document" hidden>Create a document</button>

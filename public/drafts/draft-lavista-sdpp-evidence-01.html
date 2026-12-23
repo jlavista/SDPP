@@ -1627,7 +1627,7 @@ SHA-512( ASCII("SDPP-DNSSEC1") || 0x00 ||
             <p id="section-4.5-2.4.1"><strong>Explicit offline archive-only mode:</strong> A verifier <span class="bcp14">MAY</span> offer an explicit opt-in offline archive-only mode for air-gapped or historical inspection. In that mode, the verifier performs <strong>zero</strong> DNS or publisher HTTPS lookups, verifies the core signature, RFC 3161 timestamps, and <code>dns</code> chain locally, and <span class="bcp14">MUST</span> display a clear warning that live revocation was not checked.<a href="#section-4.5-2.4.1" class="pilcrow">¶</a></p>
 </li>
         </ul>
-<p id="section-4.5-3">An unsigned <code>wit</code> pointer names a public key record capture. It is neither archived DNSSEC evidence (<code>dns</code>) nor a timestamp (<code>tst</code>). It cannot establish historical authorization, satisfy <code>na</code>, or be used for live authorization in offline mode.<a href="#section-4.5-3" class="pilcrow">¶</a></p>
+<p id="section-4.5-3">With the protected file, its signature record, the jointly timestamped DNSSEC evidence and the necessary trust material, historical verification requires neither a publisher-maintained key history nor a reachable website. The offline verifier <span class="bcp14">MUST NOT</span> contact a witness or retrieve key history. For unsigned DNS the signature can still be checked against its enclosed key offline, but neither a signed history nor a witnessed HTTPS copy provides the authenticated DNSSEC chain. A <code>wit</code> pointer names a capture; it cannot establish historical authorization, satisfy <code>na</code> or replace <code>dns</code> and <code>tst</code>.<a href="#section-4.5-3" class="pilcrow">¶</a></p>
 </section>
 </div>
 </section>

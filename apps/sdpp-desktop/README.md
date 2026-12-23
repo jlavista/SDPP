@@ -1,6 +1,6 @@
 # SDPP Desktop
 
-**Preview 0.7.0-preview.2:** includes key record witnesses, three-resolver agreement and Archive.org publication of signed key histories and public key files.
+**Preview 0.7.0-preview.3:** includes key record witnesses, three-resolver agreement and Archive.org publication of signed key histories and public key files.
 
 SDPP Desktop signs and verifies files with the
 [Simple Domain Provenance Protocol](https://sdpp.net), using post-quantum ML-DSA signatures
@@ -10,7 +10,7 @@ Windows), that works two ways:
 - **As an app.** Double-click it, or run `sdpp` with no arguments. The app opens in its own
   window with three screens: **Verify**, **Sign** and **Keys** (which includes a 4-step Domain
   Setup Wizard that creates your key, shows exact DNS values, checks DNS live, and can save
-  optional `.well-known/sdpp/` files directly into your website folder).
+  `.well-known/sdpp/` key files directly into your website folder).
 - **As a command-line tool.** Run `sdpp help`. The commands follow the same contract as the
   Python `sdpp` CLI, and one reference page, [sdpp.net/cli.html](https://sdpp.net/cli.html),
   documents both: `keygen`, `sign`, `sign-folder`, `verify`, `inspect`, `strip`, `timestamp`,
@@ -64,22 +64,22 @@ hidden when you double-click `sdpp.exe`; when started from a terminal it stays t
 
 | Platform | File |
 |---|---|
-| Windows (Intel/AMD) | `sdpp-desktop-0.7.0-preview.2-windows-amd64.zip` |
-| Windows (ARM) | `sdpp-desktop-0.7.0-preview.2-windows-arm64.zip` |
-| macOS (Apple silicon) | `sdpp-desktop-0.7.0-preview.2-macos-arm64.tar.gz` |
-| macOS (Intel) | `sdpp-desktop-0.7.0-preview.2-macos-amd64.tar.gz` |
-| Linux (x86-64) | `sdpp-desktop-0.7.0-preview.2-linux-amd64.tar.gz` |
-| Linux (ARM64) | `sdpp-desktop-0.7.0-preview.2-linux-arm64.tar.gz` |
+| Windows (Intel/AMD) | `sdpp-desktop-0.7.0-preview.3-windows-amd64.zip` |
+| Windows (ARM) | `sdpp-desktop-0.7.0-preview.3-windows-arm64.zip` |
+| macOS (Apple silicon) | `sdpp-desktop-0.7.0-preview.3-macos-arm64.tar.gz` |
+| macOS (Intel) | `sdpp-desktop-0.7.0-preview.3-macos-amd64.tar.gz` |
+| Linux (x86-64) | `sdpp-desktop-0.7.0-preview.3-linux-amd64.tar.gz` |
+| Linux (ARM64) | `sdpp-desktop-0.7.0-preview.3-linux-arm64.tar.gz` |
 
 Each archive contains `README.txt`, `LICENSE`, `NOTICES.txt` (see
 [Third-party data](#third-party-data)) and the program: `sdpp` (`sdpp.exe` on Windows),
 or, for native macOS builds, `SDPP Desktop.app` (the command-line tool is
 `SDPP Desktop.app/Contents/MacOS/sdpp`). Cross-built macOS previews contain `sdpp`
 and open a browser window. Check your download against
-`sdpp-desktop-0.7.0-preview.2-SHA256SUMS.txt`: use `Get-FileHash` on Windows or `shasum -a 256` on macOS
-and Linux. The smaller command-line-only tool comes as `sdpp-cli-0.7.0-preview.2-<platform>.zip` (Windows)
-or `sdpp-cli-0.7.0-preview.2-<platform>.tar.gz` (macOS and Linux), with the plain `sdpp` program on every
-platform, checked against `sdpp-cli-0.7.0-preview.2-SHA256SUMS.txt`.
+`sdpp-desktop-0.7.0-preview.3-SHA256SUMS.txt`: use `Get-FileHash` on Windows or `shasum -a 256` on macOS
+and Linux. The smaller command-line-only tool comes as `sdpp-cli-0.7.0-preview.3-<platform>.zip` (Windows)
+or `sdpp-cli-0.7.0-preview.3-<platform>.tar.gz` (macOS and Linux), with the plain `sdpp` program on every
+platform, checked against `sdpp-cli-0.7.0-preview.3-SHA256SUMS.txt`.
 
 ## First run
 
@@ -169,19 +169,20 @@ To put the CLI on your PATH, copy the binary into a PATH folder, e.g. `/usr/loca
   itself stays the same. The result shows:
   - the DNS TXT record to publish, with copy buttons: its name, `SELECTOR._sdpp.DOMAIN`, and
     its value, `v=SDPP1; a=mldsa87; ph=…` (also in zone-file form);
-  - the same line, to serve at `https://DOMAIN/.well-known/sdpp/SELECTOR.txt` for optional
-    witness captures, and the public key, recommended at
+  - the same line, to serve at `https://DOMAIN/.well-known/sdpp/SELECTOR.txt` for
+    witness captures on unsigned DNS, and the optional public key at
     `https://DOMAIN/.well-known/sdpp/SELECTOR.pub`;
   - the revocation record to publish if the key is ever lost or stolen;
   - **Use this key to sign** and **Check domain**.
 
   **Check my domain** looks up a published key live and gives the verdict
-  **Ready (DNSSEC)**, **Ready (DNS + public record)**, **Ready (DNS, 3 resolvers)**, **Revoked** or **Not ready** with the reason,
-  with one line each for DNS, witnesses where applicable, the HTTPS line and the public key file. Like
+  **Ready (DNSSEC)**, **Ready (DNS + public record)**, **Ready (DNS + witness)**, **Revoked** or **Not ready**.
+  It shows DNS, witnesses where applicable, the HTTPS line and the public key file. Like
   `check-domain`, it also fetches the domain's key history and adds a **Key history** row: when
   the key was added and which key endorsed it, whether the DNS record agrees with the history,
   or why the history is unavailable. **Domain age** shows when the domain was registered
-  (over RDAP) and warns if that was less than 30 days ago. These rows do not change the verdict.
+  (over RDAP) and warns if that was less than 30 days ago. Age is informational; a matching
+  history is required for unsigned DNS setup.
 
   **Publish key history** checks your served history and lets you archive it and the public
   key files at Archive.org. It is separate from creating a key or checking a domain.
@@ -190,7 +191,12 @@ To put the CLI on your PATH, copy the binary into a PATH folder, e.g. `/usr/loca
 
 ## Key record witnesses
 
-For unsigned DNS, three independent operators must return the same key record. Key record witnesses
+**Publishers:** Use DNSSEC if possible. An authenticated TXT record needs no website file,
+signed history or archive. For unsigned DNS, add the new key to the [signed history](#publishing-a-key-history)
+and publish it before the DNS record. Serve the same line as `SELECTOR.txt` and confirm a matching
+dated capture before signing. A fresh match is enough for setup.
+
+**Readers:** For unsigned DNS, three independent operators must return the same key record. Key record witnesses
 are then checked by default; they see the key URL, address and time, not the file or signature.
 A matching capture at least 30 days old in the latest matching run earns `Verified (DNS + public record)`.
 Otherwise the result remains `Verified (DNS, 3 resolvers)` unless a requested HTTPS check is made.
@@ -211,7 +217,8 @@ sdpp evidence add-witness report.pdf.sdpp --out updated.sdpp
 
 Save visits the exact public `press1.txt` URL and checks DNS. It returns manual links unless you
 confirm account submission (`--confirm`, using `IA_ACCESS_KEY` and `IA_SECRET_KEY` or `PERMA_API_KEY`).
-Arquivo.pt saves are manual. Confirm that a capture really exists. Keep credentials out of commands.
+Arquivo.pt saves are manual. Look for a matching replay (`first_seen`) in `witness status`, not just
+a submission or a link. Keep credentials out of commands.
 Use `--pointer perma:AB12-CD34` with `save` to remember an existing link you checked yourself.
 Public locators under `~/.sdpp/witnesses` are scoped to the key URL and added automatically when
 signing. **Add pointers** uses stored hints for a signed file or sidecar. The CLI can also
@@ -311,9 +318,9 @@ sdpp help [COMMAND]
   - `NAME.pub`, the public key in Base64 (an optional discovery file).
 
   It then prints what to publish: the DNS TXT record at `NAME._sdpp.DOMAIN` (the `NAME.txt`
-  line), and the URLs for `NAME.txt` (`https://DOMAIN/.well-known/sdpp/NAME.txt`, for optional
-  key record witnesses) and `NAME.pub` (`https://DOMAIN/.well-known/sdpp/NAME.pub`,
-  recommended). `--out-dir` chooses the folder (default: the current one). With `--root` it
+  line), and the URLs for `NAME.txt` (`https://DOMAIN/.well-known/sdpp/NAME.txt`, required for
+  unsigned DNS) and `NAME.pub` (`https://DOMAIN/.well-known/sdpp/NAME.pub`, optional).
+  `--out-dir` chooses the folder (default: the current one). With `--root` it
   creates an offline root key for the key history instead: it writes only `NAME.pem`, there is
   nothing to publish, and it prints the `history-add` command that starts the history.
 - **sign** signs offline with the key's algorithm. Without `--embed` the signature goes into
@@ -376,32 +383,26 @@ sdpp help [COMMAND]
   source, number of timestamps), and checks each signature offline against its enclosed key.
   It makes no network requests, so it does *not* show whether the domain authorized the key;
   `verify` does.
-- **check-domain** checks that a domain publishes a key so that verifiers report Verified:
+- **check-domain** checks publisher readiness, not a particular file:
   - the DNS TXT record at `SELECTOR._sdpp.DOMAIN` and its DNSSEC state: exactly one `v=SDPP1`
     line with a registered algorithm, active or revoked;
-  - for a proven unsigned delegation, check three-resolver agreement, witnesses and the optional HTTPS line at
-    `https://DOMAIN/.well-known/sdpp/SELECTOR.txt`: HTTP 200, `text/plain`, at most 256 bytes.
-    For capture, serve the exact line without redirects, optionally followed by one LF.
-    Direct confirmation also accepts CRLF and one redirect to the same path on the alternate
-    `www` or non-`www` host. `Access-Control-Allow-Origin: *` on the live file enables direct
+  - for a proven unsigned delegation, three independent resolvers must agree, the signed history
+    and a dated witness replay must match, and `https://DOMAIN/.well-known/sdpp/SELECTOR.txt`
+    must return HTTP 200, `text/plain`, at most 256 bytes, with the exact DNS line, no redirect
+    and at most one final LF. `Access-Control-Allow-Origin: *` on the live file enables direct
     browser diagnostics, not archive replay;
   - the optional `https://DOMAIN/.well-known/sdpp/SELECTOR.pub`, whose SHA-512 must equal
     `ph` (a missing file is only a warning).
 
-  Use `--no-witness` to skip Internet Archive and Arquivo.pt. This publisher diagnostic still
-  contacts the website and registry. For a read-only check that skips the website, use
+  Use `--no-witness` to skip Internet Archive and Arquivo.pt. That leaves unsigned DNS setup
+  unconfirmed. This diagnostic still contacts the website and registry. To skip the website, use
   `witness status`. In the setup wizard Step 3 checks DNS only. Step 4 and **Check an existing
   domain** each have a separate switch for public-record lookups.
 
-  It prints the verdict, Ready (DNSSEC), Ready (DNS, 3 resolvers), Ready (DNS + public record), Revoked, or Not ready with the
-  reason, and, for a ready key, the record that would revoke it. It then fetches the domain's
-  key history and shows when SELECTOR was added, which key endorsed it, and whether the key
-  record agrees with the history (or why the history is unavailable). It also
-  shows when the domain was registered, over RDAP, with a warning when that was less than 30
-  days ago. This is informational: it never changes the verdict or the exit code. `--json` adds
-  two last keys, `history` and `registration`.
-- **Key history.** A key history is an optional, append-only file of a domain's key changes,
-  `entries.txt`, served at `https://DOMAIN/.well-known/sdpp/history/entries.txt`. Each entry
+  It prints the same verdict as **Check my domain** and, for a ready key, the record that
+  would revoke it. `--json` includes `history` and `registration`.
+- **Key history.** Required for unsigned DNS and optional with DNSSEC, `entries.txt` is an
+  append-only file served at `https://DOMAIN/.well-known/sdpp/history/entries.txt`. Each entry
   adds, retires or revokes one key. An entry that adds a key is signed by that key; each later
   change can be endorsed by an active key of the domain (normally an offline root key made with
   `keygen --root`); and each entry is chained to the previous one by SHA-512. DNS stays
@@ -513,15 +514,15 @@ pure-Go binary that opens a browser app window instead.
 
 ```powershell
 # Windows
-.\build.ps1 -Version 0.7.0-preview.2 -Out dist
+.\build.ps1 -Version 0.7.0-preview.3 -Out dist
 ```
 
 ```sh
 # macOS / Linux
-./build.sh 0.7.0-preview.2 dist
+./build.sh 0.7.0-preview.3 dist
 ```
 
-Both scripts default to `0.7.0-preview.2` and the `dist` folder. Use the full source
+Both scripts default to `0.7.0-preview.3` and the `dist` folder. Use the full source
 checkout for packaging and tests. Never replace the published `0.6.0` archives. The scripts:
 
 1. run `go vet` and `go test`, for both the default build and `-tags cli`;

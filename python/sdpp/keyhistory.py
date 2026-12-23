@@ -1,4 +1,4 @@
-"""SDPP key history (draft-lavista-sdpp-00, "Optional Key History"): an append-only record of a domain's key changes.
+"""SDPP key history (draft-lavista-sdpp-key-history-01): an append-only record of a domain's key changes.
 
 Each entry adds, retires or revokes one selector's key. It is signed with ML-DSA (the added key proves possession,
 `pb`; an active key of the domain endorses the change, `ob`) and linked to the previous entry by SHA-512. Domains

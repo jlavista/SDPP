@@ -22,7 +22,7 @@
     <abstract>
       <?line 39?>
 
-<t>A key record witness is a public service that retrieves a publisher's key record and makes a dated copy available. This optional extension to the Simple Domain Provenance Protocol defines constrained capture pointers, lookup profiles and a public-record result. A capture is neither current authorization nor proof of continuous publication.</t>
+<t>A key record witness is an independent public service that retrieves a publisher's key record and makes a dated copy available. This document defines the witness requirement for SDPP publishers using unsigned DNS, constrained capture pointers, lookup profiles and a public-record result. A capture is neither current authorization nor proof of continuous publication.</t>
     </abstract>
   </front>
   <middle>
@@ -30,7 +30,7 @@
 
 <section anchor="introduction">
       <name>Introduction</name>
-      <t>An SDPP file carries the public key. A reader can check its fingerprint against live DNS without telling the publisher which selector the reader is checking over HTTPS. For a proven unsigned delegation, a verifier can additionally ask independent web archives how far back the same key record was observed. Neither this check nor a witness is required to publish SDPP. A capture of a key history is not an observation of the individual key record.</t>
+      <t>An SDPP file carries the public key. A reader can check its fingerprint against live DNS without requesting the key from the publisher's website. DNSSEC is recommended and needs no witness. Publishers with a proven unsigned delegation must arrange for independent captures and maintain a signed public key history under <xref target="SDPPCORE"/>. A verifier can ask archives how far back they observed the same record. A capture of the history is not an observation of an individual key record.</t>
       <t>The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as described in BCP 14 <xref target="RFC2119"/> <xref target="RFC8174"/> when, and only when, they appear in all capitals, as shown here.</t>
     </section>
     <section anchor="pointers">
@@ -65,7 +65,7 @@ locator    = 1*128( ALPHA / DIGIT / "-" / "_" / "." )
           <t>A timeout, inaccessible service, missing capture, invalid response or rate limit supplies no observation; it is not a mismatch. Report which witnesses were consulted, their availability, usable dates and match flags, policy parameters and results. Display "on record since" as the oldest matching observation in the examined run, not the first publication date. Missing dates are unknown, not zero.</t>
         </li>
       </ol>
-      <t>The reference policy <xref target="POLICY"/> uses 2592000 seconds (30 days) and one witness. These are local choices, not protocol constants. An implementation MAY disable the extension, select registered services or raise the minimum. Query all selected indexes, not just the first that agrees. Cache observations, not authorization, for at most one day; compare again with current DNS. Back off on throttling and obey service limits. Never substitute a different service for a disabled one.</t>
+      <t>The reference policy <xref target="POLICY"/> uses 2592000 seconds (30 days) and one witness. These are local choices, not protocol constants. Verifiers supporting this procedure SHOULD run it by default for proven unsigned delegations after the DNS checks. Readers may disable lookups, select services or raise the minimum. A resolver-only result does not certify publisher compliance. Query all selected indexes, not just the first that agrees. Cache observations, not authorization, for at most one day; compare again with current DNS. Back off on throttling and obey service limits. Never substitute a different service for a disabled one.</t>
     </section>
     <section anchor="iana-considerations">
       <name>IANA Considerations</name>
@@ -123,11 +123,12 @@ locator    = 1*128( ALPHA / DIGIT / "-" / "_" / "." )
     </section>
     <section anchor="publisher-guidance">
       <name>Publisher guidance</name>
-      <t>Serve plain text at the key record URL with HTTP 200, without a redirect or crawler exclusion. Keep it identical to DNS. Request preservation through Save Page Now, Arquivo.pt ArchivePageNow or an authorized Perma.cc account. A request or queued job is not a confirmed capture. Inspect the results. Include returned pointer identifiers when signing or add them later. Save before first use (allow the policy interval), periodically and after any change, including retirement or revocation. Never delay an emergency revocation for archival. Preserve signed history separately; it is not a key record.</t>
+      <t>Serve the DNS line as <tt>text/plain</tt> at the exact key record URL with HTTP 200, at most one final LF, no redirect and no crawler exclusion. Request preservation through Save Page Now or Arquivo.pt ArchivePageNow. Before using a new key, an unsigned DNS publisher MUST confirm at least one independent matching observation by checking the original URL, date, status and replay bytes as in the verification procedure. A request, queued job, index listing or link-only Perma.cc citation is insufficient. A fresh match meets this publication requirement; the separate age policy determines when readers can report <strong>Verified (DNS + public record)</strong>.</t>
+      <t>Pointers are optional. Refresh captures periodically and request new ones after changes including retirement and revocation. Never delay an emergency DNS revocation for archival. Keep the signed history separately. A DNSSEC publisher MAY use the same services for audit purposes.</t>
     </section>
     <section anchor="security-and-privacy-considerations">
       <name>Security and privacy considerations</name>
-      <t>The archives are independent observers, not authorities. Archives may accept submissions from anyone, omit or remove captures, show different views, or report wrong dates. This specification makes no assumption that a crawler validated the publisher's TLS certificate at capture time. Gaps, bounded sampling, stale caches and delayed indexing can hide changes or cause false alarms. A compromised service can block an unsigned-domain result or invent apparent age, but cannot supply missing DNS authorization. A common authoritative DNS compromise can fool multiple resolvers. Use DNSSEC when required. A capture is not an RFC 3161 timestamp <xref target="RFC3161"/>, proof of possession, proof of historical DNSSEC authorization or proof of who published a file.</t>
+      <t>The archives are independent observers, not authorities. Archives may accept submissions from anyone, omit or remove captures, show different views, or report wrong dates. This specification makes no assumption that a crawler validated the publisher's TLS certificate at capture time. Gaps, bounded sampling, stale caches and delayed indexing can hide changes or cause false alarms. A compromised service can block an unsigned-domain result or invent apparent age, but cannot supply missing DNS authorization. A common authoritative DNS compromise can fool multiple resolvers. Prefer DNSSEC. A capture is not an RFC 3161 timestamp <xref target="RFC3161"/>, proof of possession, proof of historical DNSSEC authorization or proof of who published a file.</t>
       <t>Each lookup can reveal the client's address, time, domain and selector to a resolver or witness. Explain these disclosures before checking and offer an off switch. Use authenticated HTTPS, no credentials, cookies or referrer, no redirects, and respect configured proxies. Do not send document bytes, signature, digest or source URL. Use shared selectors, not per-reader identifiers. A pointer or unusual selector can be a tracking token. Do not automatically visit arbitrary links, fetch the publisher or relay requests through a verifier website.</t>
     </section>
   </middle>
@@ -256,7 +257,7 @@ locator    = 1*128( ALPHA / DIGIT / "-" / "_" / "." )
         </reference>
       </references>
     </references>
-    <?line 110?>
+    <?line 112?>
 
 <section anchor="example-timeline">
       <name>Example timeline</name>
@@ -264,117 +265,121 @@ locator    = 1*128( ALPHA / DIGIT / "-" / "_" / "." )
     </section>
   </back>
   <!-- ##markdown-source:
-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
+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
 
 -->
 

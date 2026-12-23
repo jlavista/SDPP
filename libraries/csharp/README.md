@@ -3,7 +3,7 @@
 **Preview:** This version supports key record witnesses and three-resolver agreement.
 
 C# (.NET 10) implementation of the **Simple Domain Provenance Protocol (SDPP) version 1**
-([`draft-lavista-sdpp-01`](../../public/drafts/draft-lavista-sdpp-01.md)) and of the cross-language library API 0.4.0-preview.2
+([`draft-lavista-sdpp-01`](../../public/drafts/draft-lavista-sdpp-01.md)) and of the cross-language library API 0.4.0-preview.3
 ([`libraries/API.md`](../API.md)). A domain signs files offline with post-quantum **ML-DSA** (FIPS 204): `mldsa87`
 (ML-DSA-87, the default) or `mldsa65`. The record goes in a detached `.sdpp` sidecar or is embedded in one of 16 file
 formats. A verifier checks the SHA-512 content digest and the signature. It then authorizes the key through the DNS
@@ -11,12 +11,12 @@ TXT record `v=SDPP1; a=<algorithm>; ph=<Base64 SHA-512 of the public key>` at `<
 record must be authenticated by DNSSEC or, for proven unsigned DNS, confirmed by three independent
 resolvers. Optional RFC 3161 timestamps (SHA-512 imprints, with renewals)
 show when a signature existed. A key record can carry a retirement cutoff `na`, after which only records with a trusted
-timestamp from before the cutoff verify. A domain may also publish an optional key history of its keys (*Key
-history* below), which is informational and never changes a verification result.
+timestamp from before the cutoff verify. Publishers using unsigned DNS must maintain a signed key history
+and confirm a matching witness capture before using each key. DNSSEC is recommended and needs neither.
 
-Version 0.4.0-preview.2 is post-quantum only. It does not read 0.1.0 (Ed25519) records, keys or DNS records.
+Version 0.4.0-preview.3 is post-quantum only. It does not read 0.1.0 (Ed25519) records, keys or DNS records.
 
-- Package id: `Sdpp` 0.4.0-preview.2 · Target: `net10.0` · License: BSD-3-Clause
+- Package id: `Sdpp` 0.4.0-preview.3 · Target: `net10.0` · License: BSD-3-Clause
 - ML-DSA comes from `System.Security.Cryptography.MLDsa` in .NET 10; there is no third-party cryptography.
 - Dependency: `System.Security.Cryptography.Pkcs` 10.0.x (CMS for RFC 3161 tokens).
 - PKCS#8 and PBES2 key files, the DNS wire format and DNSSEC proof checking are implemented in the package.
@@ -47,10 +47,10 @@ platform:
 
 ## Install
 
-From a downloaded `.nupkg` (for example `Sdpp.0.4.0-preview.2.nupkg` saved in `C:\packages`):
+From a downloaded `.nupkg` (for example `Sdpp.0.4.0-preview.3.nupkg` saved in `C:\packages`):
 
 ```
-dotnet add package Sdpp --version 0.4.0-preview.2 --source C:\packages
+dotnet add package Sdpp --version 0.4.0-preview.3 --source C:\packages
 ```
 
 Or reference the source project:
@@ -73,7 +73,8 @@ PrivateKey key = GenerateKey("mldsa87");
 File.WriteAllText("sdpp.key", ExportPrivateKey(key, "passphrase"));
 byte[] publicKey = PublicKey(key);
 Console.WriteLine($"{DnsName("example.com", "key1")}  TXT  \"{DnsTxtRecord(publicKey)}\"");
-// For key record witnesses, serve HttpsKeyFile(publicKey), the same line plus LF, at HttpsKeyUrl("example.com", "key1").
+// For unsigned DNS, publish the signed history first. Serve HttpsKeyFile(publicKey), the same line plus LF,
+// at HttpsKeyUrl("example.com", "key1") and confirm a matching witness capture before signing.
 
 // Sign inside a file (PNG, JPEG, PDF, MP4, DOCX, HTML, ...); other files fall back to a detached sidecar.
 key = LoadPrivateKey(File.ReadAllText("sdpp.key"), "passphrase");
@@ -133,7 +134,7 @@ arguments are optional parameters, so name them (`filename: "a.png"`).
 
 | Member | Value |
 |---|---|
-| `const string Version` | `"0.4.0-preview.2"` |
+| `const string Version` | `"0.4.0-preview.3"` |
 | `IReadOnlyList<string> Algorithms` | `mldsa87`, `mldsa65` (default first) |
 | `const string DefaultAlgorithm` | `"mldsa87"` |
 | `IReadOnlyList<string> SupportedFormats` | `png, jpeg, webp, gif, pdf, mov, mp4, webm, mp3, docx, xlsx, pptx, html, js, css, json` (routing order) |
@@ -308,8 +309,8 @@ and `Certificates`.
 
 ### Key history
 
-Optional and informational (API.md section 6). A domain may publish an append-only, hash-chained list of its key
-events (`add`, `retire`, `revoke`) at `HistoryUrl(domain)`.
+Publishers must maintain a signed history with unsigned DNS. With DNSSEC it is optional.
+Serve the append-only, hash-chained list of key events (`add`, `retire`, `revoke`) at `HistoryUrl(domain)`.
 Nothing here changes a verification result: `Verify` never retrieves a history and ignores
 `kh`. Show history information beside, never instead of, the SDPP status. Only `FetchHistory` uses the network, and it
 contacts the publisher even on the DNSSEC path, so call it only after the user opts in.
@@ -419,7 +420,7 @@ Opt-in tests, skipped by default:
 ```powershell
 # Python interop (API.md conformance item 7): both directions, both algorithms, all 16 formats and sidecars,
 # key files (including OpenSSL reading the encrypted export) and timestamps from the Python test TSA.
-# Needs a Python 3.11+ with the dependencies of python/pyproject.toml; runs once python/sdpp is version 0.4.0-preview.2.
+# Needs a Python 3.11+ with the dependencies of python/pyproject.toml; runs once python/sdpp is version 0.4.0-preview.3.
 $env:SDPP_PYTHON = "C:\path\to\python.exe"; dotnet test --filter "FullyQualifiedName~InteropTests"
 
 # Live checks (API.md conformance item 8): https://sdpp.net/examples/dispatch.txt verifies as

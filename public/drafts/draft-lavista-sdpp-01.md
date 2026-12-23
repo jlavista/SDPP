@@ -56,6 +56,18 @@ normative:
       - org: National Institute of Standards and Technology
     date: 2015-08
     target: https://doi.org/10.6028/NIST.FIPS.180-4
+  SDPPWITNESS:
+    title: "Simple Domain Provenance Protocol (SDPP): Key Record Witnesses"
+    author:
+      - name: Juan Lavista Ferres
+    seriesinfo:
+      Internet-Draft: draft-lavista-sdpp-witness-00
+  SDPPHISTORY:
+    title: "Simple Domain Provenance Protocol (SDPP): Public Key History"
+    author:
+      - name: Juan Lavista Ferres
+    seriesinfo:
+      Internet-Draft: draft-lavista-sdpp-key-history-01
 informative:
   RFC5958:
   RFC7480:
@@ -97,30 +109,23 @@ informative:
       - name: Juan Lavista Ferres
     seriesinfo:
       Internet-Draft: draft-lavista-sdpp-evidence-01
-  SDPPWITNESS:
-    title: "Simple Domain Provenance Protocol (SDPP): Key Record Witnesses"
+  DNSSURVEY:
+    title: "State of Domain Security 2026"
+    author:
+      - name: Chris Morris
+    date: 2026-06-27
+    target: https://domainintel.app/research/state-of-domain-security-2026
+  SDPPSOURCE:
+    title: SDPP open-source reference implementations
     author:
       - name: Juan Lavista Ferres
-    seriesinfo:
-      Internet-Draft: draft-lavista-sdpp-witness-00
-  SDPPHISTORY:
-    title: "Simple Domain Provenance Protocol (SDPP): Optional Key History"
-    author:
-      - name: Juan Lavista Ferres
-    seriesinfo:
-      Internet-Draft: draft-lavista-sdpp-key-history-01
+    target: https://github.com/jlavista/SDPP
   SDPPEMB:
-    title: "Simple Domain Provenance Protocol (SDPP): Experimental Embedded Signature Bindings"
+    title: "Simple Domain Provenance Protocol (SDPP): Embedded Signature Bindings"
     author:
       - name: Juan Lavista Ferres
     seriesinfo:
       Internet-Draft: draft-lavista-sdpp-embedded-01
-  SDPPPDF:
-    title: "Simple Domain Provenance Protocol (SDPP): Experimental PDF Signature Binding"
-    author:
-      - name: Juan Lavista Ferres
-    seriesinfo:
-      Internet-Draft: draft-lavista-sdpp-pdf-01
   SDPPVECTORS:
     title: "SDPP test vectors"
     author:
@@ -133,7 +138,7 @@ informative:
     target: https://wicg.github.io/webpackage/draft-yasskin-http-origin-signed-responses.html
 --- abstract
 
-SDPP authenticates exact file bytes using a post-quantum signature and a key authorized by a signing domain. A selector-specific DNS TXT record commits to the public key. For an authenticated unsigned delegation, three independent resolvers must agree. Optional key record witnesses can corroborate the public record without a direct request to the publisher. This document defines records, signing input, discovery, outcomes, key lifecycle, registries and the detached binding. Optional evidence, key history and experimental embedded formats are specified separately. A signature does not establish truth, original authorship or safety.
+SDPP authenticates exact file bytes using a post-quantum signature and a key authorized by a signing domain. A selector-specific DNS TXT record commits to the public key. DNSSEC is the recommended way to authenticate that record. For a proven unsigned delegation, publishers maintain a witnessed record and signed public key history, and verifiers require agreement among three independent resolvers. This document defines records, signing input, discovery, outcomes, key lifecycle, registries and the detached binding. Companion documents specify witnesses, history, time and archival evidence, and embedded file formats. A signature does not establish truth, original authorship or safety.
 
 --- middle
 
@@ -160,7 +165,7 @@ The protocol is governed by four principles:
 3. **Reuse first:** Whenever DKIM has solved a problem SDPP needs to solve, reuse its approach unless there is a compelling reason not to.
 4. **Infrastructure absorbs complexity:** Complexity belongs in infrastructure, not publisher or recipient workflows.
 
-Every publisher publishes one DNS TXT record per selector; publishers supporting key record witnesses or direct confirmation also serve the same line as a static HTTPS file. Recipients need neither an account nor an upload service. Neither the file's own key nor control of a website alone authorizes a key. The SDPP signing key is not the TLS certificate key.
+Every publisher publishes one DNS TXT record per selector. The publication requirements depend on whether DNSSEC authenticates it ({{publication}}). Recipients need neither an account nor an upload service. Neither the file's own key nor control of a website alone authorizes a key. The SDPP signing key is not the TLS certificate key.
 
 SDPP intentionally excludes proof of original authorship, content truthfulness, identity of an individual author, AI-generated content labels, transformation histories, perceptual matching, watermarking, mandatory trusted timestamps, centralized trust lists, and a domain signing policy. A missing signature is not proof of falsity. The initial protocol does not define authentication of dynamic browser-rendered pages or their external dependencies.
 
@@ -176,11 +181,13 @@ SDPP intentionally excludes proof of original authorship, content truthfulness, 
 
 **Signature record**: a canonical signed statement containing the algorithm, domain, selector, public key, claimed time and content hash, followed by its signature and optional bounded unsigned evidence fields (such as RFC 3161 timestamps and an archived DNSSEC chain).
 
-**Key record**: the line `v=SDPP1; a=...; ph=...` (with an optional `; na=...` retirement cutoff on non-revoked keys) published in DNS, and optionally over HTTPS, that names the algorithm and commits to the authorized public key.
+**Key record**: the line `v=SDPP1; a=...; ph=...` (with an optional `; na=...` retirement cutoff on non-revoked keys) published in DNS and, for unsigned DNS, also over HTTPS. It names the algorithm and commits to the authorized public key.
 
 **Archived DNSSEC evidence**: an optional self-contained uncompressed DNSSEC validation chain (`dns`) carried in the unsigned evidence tail and bound to the signature record by a joint RFC 3161 timestamp. It offers historical corroboration and is reported separately from live verification.
 
-**Key history**: an optional append-only sequence of signed, hash-chained entries in which a signing domain records the addition, retirement, and revocation of its keys (see {{SDPPHISTORY}}). It is informational and never changes a verification result.
+**Key record witness**: an independent service that makes a dated copy of an individual selector's HTTPS key record available to readers ({{SDPPWITNESS}}).
+
+**Key history**: an append-only, signed and hash-chained account of a domain's key additions, retirements and revocations ({{SDPPHISTORY}}). It supports monitoring, not key authorization.
 
 **Registrable domain**: the public suffix of a domain name in the ICANN section of the Public Suffix List {{PSL}}, plus the label to its left; for `www.example.co.uk`, it is `example.co.uk` (see {{lookalike}}).
 
@@ -280,7 +287,7 @@ A binding first identifies bounded printable ASCII lines, at most 131072 octets 
 
 # Signing Input and Protected Content {#signing-input}
 
-Each file-format binding specifies an exact protected byte sequence `C` and an ASCII binding identifier `F`. Binding identifiers consist of 1 to 32 lowercase ASCII letters, digits, and hyphens and MUST begin with a letter. The core binding identifier is `detached`; {{SDPPEMB}} defines common embedded rules and fifteen experimental formats, and {{SDPPPDF}} uses `pdf`. New bindings require a specification defining their byte extraction and signature framing; they MUST NOT change the core cryptography or key-discovery rules.
+Each file-format binding specifies an exact protected byte sequence `C` and an ASCII binding identifier `F`. Binding identifiers consist of 1 to 32 lowercase ASCII letters, digits, and hyphens and MUST begin with a letter. The core binding identifier is `detached`; {{SDPPEMB}} defines common rules and sixteen embedded bindings for images, media, documents and text. New bindings require a specification defining their byte extraction and signature framing; they MUST NOT change the core cryptography or key-discovery rules.
 
 Define:
 
@@ -326,11 +333,20 @@ The key record contains three required ordered tags (`v`, `a`, and `ph`) and one
 
 A key record **matches** a signature record when its `a` equals the record's `a` and its decoded `ph` equals SHA-512 of the decoded `p`. When a matching key record includes `na`, the signature is accepted on either authorization path **only if** a valid trusted RFC 3161 timestamp establishes `T_high <= na` (using full unrounded `genTime + accuracy` per {{SDPPEVIDENCE}}; never using the publisher's `t`). If no qualifying timestamp exists, or if `accuracy` is omitted without a configured local policy bound, or if `T_high > na`, the verifier MUST report **Unable to verify**. A key-record `na` cutoff is for planned retirement and NEVER overrides an explicit revocation (`ph=`). Publishing a fingerprint instead of the raw key keeps the DNS answer small enough for UDP without truncation; the signature record supplies the key, and the signature covers it.
 
-A publisher generates a dedicated signing key, publishes its DNS key record, and signs approved content. A publisher supporting key record witnesses or direct confirmation also serves the identical line over HTTPS as defined below. For witnesses use the exact URL with no redirect and at most one final LF. Neither authorization path requires a website or signing with a TLS private key.
+A publisher generates a dedicated signing key, publishes its DNS key record under the applicable profile below, and signs approved content. Neither profile uses a TLS private key to sign content.
 
 The SDPP key MUST be generated independently of TLS and DKIM keys. Signing implementations SHOULD protect the private SDPP key separately from credentials that permit editing public website content. In particular, the mere ability to upload or change a publicly served file MUST NOT be sufficient to authorize creation of a SDPP signature or replacement of the DNS-authorized signing key. This last separation depends on actual deployment privileges and is not guaranteed merely by selecting DNS discovery.
 
 Selectors SHOULD identify keys instead of documents, recipients, or users. No document, unrelated website, or HTTPS endpoint can substitute for the required DNS TXT record.
+
+## Publication profiles {#publication}
+
+DNSSEC authenticates DNS data, not just the connection to a resolver. Deployment is uneven. A June 2026 survey {{DNSSURVEY}} found DNSKEY records for 10.9% of the Tranco top 1,000 domains and 12.2% of the top 10,000. This measures key publication in those samples, not validation of the chain of trust, Internet-wide deployment or the fraction of users behind validating resolvers.
+
+* **DNSSEC (RECOMMENDED):** Publish the TXT record under a validated chain of trust. No HTTPS copy, key record witness or public key history is required. A publisher MAY provide them for monitoring.
+* **Unsigned DNS:** Only a proven unsigned delegation is eligible. The publisher MUST maintain a signed public key history under {{SDPPHISTORY}} and MUST serve each selector's exact DNS line at `https://<d>/.well-known/sdpp/<s>.txt` as `text/plain` with HTTP 200, no redirect and at most one final LF. Before using a new signing key, the publisher MUST confirm a matching dated capture by at least one independent key record witness under {{SDPPWITNESS}}. A save request or index listing is not a capture. Readers require the three-operator check below because unsigned answers can be spoofed.
+
+These are requirements on publication, not permission to contact the publisher when verifying a file. A publisher can satisfy the capture requirement before a copy is old enough for a reader's public-record policy. A resolver-only result reports less evidence; it does not establish that the publisher met the unsigned profile. No history, witness or HTTPS response can repair a DNSSEC failure.
 
 ## DNS trust model
 
@@ -341,7 +357,7 @@ The verifier MUST distinguish **signature validity** from **assurance of the dom
 * **Verified (DNS + public record):** The preceding check succeeds and dated observations satisfy the local key record witness policy {{SDPPWITNESS}}. This indicates more evidence than resolver agreement alone and less assurance than DNSSEC.
 * **Verified (DNS + HTTPS):** The three-resolver check succeeds and the consented fallback below returns a byte-identical line.
 
-Publishers need not enable DNSSEC. Distinguish secure, insecure because of authenticated unsigned delegation, bogus, and indeterminate results {{RFC4033}} {{RFC4035}} {{RFC9499}}. Choose the validation mode from trusted configuration before lookup:
+Distinguish secure, insecure because of authenticated unsigned delegation, bogus, and indeterminate results {{RFC4033}} {{RFC4035}} {{RFC9499}}. Choose the validation mode from trusted configuration before lookup:
 
 * **Local validation** (RECOMMENDED): the resolver transports records. Validate the chain to an independently configured root trust anchor, checking DS and DNSKEY links, RRset signatures, validity periods, relevant aliases and negative proofs. Neither the resolver's AD bit nor transport security substitutes for validation. Bound attempts, work and response sizes. Missing proofs, unsupported algorithms and failed validation MUST NOT trigger delegation of validation to a resolver.
 * **Trusted-resolver validation**: rely only on an explicitly trusted validating resolver over an authenticated channel. Its secure assertion (for example, AD with the semantics of {{RFC4035}} and {{RFC6840}}) must cover the entire relevant answer. A verifier checking a single signature on a proof using keys vouched for by the resolver is still relying on that resolver, not validating locally from the root.
@@ -354,7 +370,7 @@ Verifiers MUST report the actual mode (local or trusted resolver), resolver or t
 
 For a proven unsigned delegation, obtain one well-formed candidate from each of three independent operators over authenticated channels. Compare the exact candidate lines including retirement. Use an independently configured bounded pool, never names supplied by the document. A reserve operator MAY replace only an unavailable transport, not a negative, malformed, bogus, indeterminate or conflicting answer. A classified empty `ph=` from any consulted operator yields Revoked. Otherwise fewer than three usable responses or any disagreement MUST yield Unable to verify. Name the operators used. Do not count retries or multiple addresses of one operator separately.
 
-After agreement, matching the enclosed key and checking retirement, verifiers implementing {{SDPPWITNESS}} SHOULD consult configured key record witnesses unless disabled. A newest conflicting observation gives Unable to verify, not Revoked. Unavailable services do not undo agreement. A core-only verifier may omit these lookups. A DNSSEC result does not require them. Do not silently promote resolver agreement to HTTPS, public record or DNSSEC, or use a historical result to repair a live failure.
+After agreement, matching the enclosed key and checking retirement, verifiers implementing {{SDPPWITNESS}} SHOULD consult configured key record witnesses by default unless disabled. A newest conflicting observation gives Unable to verify, not Revoked. An unavailable or too recent observation does not undo agreement. A core-only verifier may omit these lookups. A DNSSEC result does not require them. Do not silently promote resolver agreement to HTTPS, public record or DNSSEC, or use a historical result to repair a live failure.
 
 ## Publisher HTTPS confirmation
 
@@ -476,7 +492,13 @@ An embedded binding MAY be supported by a format-specific implementation. Embedd
 
 A publisher or someone who obtains the private key can backdate `t`. Current (or cached) domain authorization does not prove historical authorization, even when a TSA independently establishes that the signature already existed; only verified archived DNSSEC evidence ({{SDPPEVIDENCE}}) attests to historical DNSSEC authorization at the timestamped moment `T`. DNS caching and stale data can delay observation of revocation {{RFC8767}}. Cached or offline key verification MUST NOT be described as a fresh domain-key lookup.
 
-A domain MAY also record each addition, retirement, and revocation of its keys in the optional key history ({{SDPPHISTORY}}), so that monitors can detect unexpected key changes. The key history never replaces the key record; DNS remains authoritative.
+Under the unsigned DNS profile, publishers MUST record each addition, retirement and revocation in the history and request a fresh witness capture after a record changes. Revoke in DNS immediately; never wait for an archive or a history update. Neither the history nor a witness replaces DNS.
+
+## Historical verification and non-repudiation
+
+To preserve evidence of domain authorization independently of the publisher, retain the protected content, signature, DNSSEC chain (`dns`) and a trusted joint RFC 3161 timestamp (`tst`) as defined in {{SDPPEVIDENCE}}. With the applicable trust anchors and policies, an offline verifier can check the historical binding even if the website disappears or the domain expires. It needs no publisher-maintained history. A live DNSSEC lookup or a timestamp over the signature alone does not preserve that evidence. Offline results MUST say that live revocation was not checked.
+
+For unsigned DNS, a witness lets a reader compare a dated copy without contacting the publisher's website. An independently retained history lets a monitor detect later rewrites or truncation of that copy. Neither establishes historical DNS authorization or enables an offline domain check. In both profiles the file signature can be checked locally against the enclosed key. Retaining evidence supports accountability; it does not identify the person using the key or guarantee legal non-repudiation.
 
 # Deployment and Privacy
 
@@ -486,7 +508,7 @@ The signing integration SHOULD make eligible publication scopes easy to configur
 
 Tools that store private keys SHOULD use the PKCS#8 {{RFC5958}} seed form defined for ML-DSA in {{RFC9881}}, encrypted with a passphrase (for example PBES2 with PBKDF2 and AES-256-CBC {{RFC8018}}), so that keys can move between implementations. The seed form is 32 octets; the expanded private key can be derived from it.
 
-The verifier MUST process content locally. Neither resolver nor publisher receives the file, digest, or signature. DNS reveals the domain and selector to the resolver. For unsigned delegations each resolver and enabled key record witness can see the selector, client network address and time. Offer a switch to suppress witness queries. Only separate publisher requests disclose these details directly to the publisher. DNS discovery MUST follow a user action or prior explicit opt-in. Publisher confirmation needs its own explicit permission. Never automatically fetch `u` or allow a document to select a resolver. A TSA sees a hash of the signature (or of an earlier token) and the request time; it never sees the file. Retrieving the optional key history ({{SDPPHISTORY}}) contacts the publisher even on the DNSSEC path, so file verifiers do so only after opt-in. Looking up when the signing domain was registered ({{lookalike}}) reveals the domain to its registry, so file verifiers also do so only after opt-in.
+The verifier MUST process content locally. Neither resolver nor publisher receives the file, digest, or signature. DNS reveals the domain and selector to the resolver. For unsigned delegations each resolver and enabled key record witness can see the selector, client network address and time. Offer a switch to suppress witness queries. Avoiding a direct request to the publisher's website does not make these lookups anonymous. DNS discovery MUST follow a user action or prior explicit opt-in. Publisher confirmation needs its own explicit permission. Never automatically fetch `u` or allow a document to select a resolver. A TSA sees a hash of the signature (or of an earlier token) and the request time; it never sees the file. Retrieving the key history ({{SDPPHISTORY}}) contacts the publisher even on the DNSSEC path, so file verifiers do so only after opt-in. Looking up when the signing domain was registered ({{lookalike}}) reveals the domain to its registry, so file verifiers also do so only after opt-in.
 
 Publishers SHOULD share selectors across documents, not identify users or documents in selectors. Verifiers SHOULD deduplicate lookups and bound cache lifetimes by DNS TTL, HTTPS freshness and local policy. They MUST bound lookup count, aliases, bytes and time and avoid contacting private-network services on behalf of untrusted records. Both the DoH service and any cross-origin publisher confirmation must permit browser access.
 
@@ -496,17 +518,17 @@ Useful nonnormative deployment targets include one-time activation, one TXT reco
 
 ## Unsigned DNS and the trusted resolver
 
-DoH protects the channel to a trusted resolver, not the origin of unsigned DNS data. Three independently operated resolvers reduce exposure to a single erroneous answer. They cannot protect against common authoritative DNS compromise, shared infrastructure or a compromised delegation. One operator can deny service by reporting a revocation. A key record witness can also omit or misdate a capture. Unlike direct publisher confirmation this default path requires no additional control over a certificate or website.
+DoH protects the channel to a trusted resolver, not the origin of unsigned DNS data. Three independently operated resolvers reduce exposure to a single erroneous or spoofed answer. They cannot protect against common authoritative DNS compromise, shared infrastructure or a compromised delegation. One operator can deny service by reporting a revocation. A witness can expose a discrepancy with an earlier observation but can also omit or misdate a capture.
 
 The channels are also not fully independent because Web PKI domain validation itself relies on DNS. An attacker able to control the unsigned DNS answers seen by a certification authority could obtain a certificate for the signing domain and then serve a forged HTTPS line. Multi-perspective issuance corroboration {{CABFBR}} makes such attacks harder but does not remove them. DNSSEC removes this dependency.
 
-DNSSEC authenticates DNS records under its chain of trust but does not protect against compromise of the domain's authoritative DNS administration, registrar, DNSSEC signing keys, or SDPP signing private key. DNSSEC validation failures MUST result in inability to verify, not insecure retry. For high-stakes publication, DNSSEC deployment and a verifier policy requiring DNSSEC are RECOMMENDED, but are not baseline adoption requirements.
+DNSSEC authenticates DNS records under its chain of trust but does not protect against compromise of the domain's authoritative DNS administration, registrar, DNSSEC signing keys, or SDPP signing private key. DNSSEC validation failures MUST result in inability to verify, not insecure retry. A verifier policy requiring DNSSEC is RECOMMENDED for high-stakes decisions.
 
 ## Post-quantum considerations {#pq-security}
 
 ML-DSA is designed to resist attacks by quantum computers, and SHA-512 is used for every hash. An attacker who records signed files today and later obtains a cryptographically relevant quantum computer cannot use it to forge a valid SDPP signature for a key it does not hold.
 
-The rest of the chain is weaker today. DNSSEC, the Web PKI and the TSAs commonly used for RFC 3161 tokens rely on classical algorithms such as RSA and ECDSA. An attacker with such a computer could forge DNSSEC answers, TLS certificates, or classical timestamp tokens at the time of verification, and so make a key of its choosing appear authorized or a signature appear older ("harvest now, forge later" applied to authorization and time evidence instead of the signature itself). SDPP limits this exposure in three ways: the signature algorithm is post-quantum from the start; the key record commits to the exact key with SHA-512, so post-quantum DNSSEC or Web PKI can later be adopted without changing SDPP; and timestamp renewal allows evidence to move to a post-quantum TSA. Verifiers therefore report the signature algorithm, the authorization path, and the time evidence (authority and validity) separately, and do not label a result as post-quantum as a whole. The optional key history ({{SDPPHISTORY}}) follows the same approach: its entries are signed with ML-DSA and chained with SHA-512. This conveys continuity between endorsed keys, not independent evidence of publication time.
+The rest of the chain is weaker today. DNSSEC, the Web PKI and the TSAs commonly used for RFC 3161 tokens rely on classical algorithms such as RSA and ECDSA. An attacker with such a computer could forge DNSSEC answers, TLS certificates, or classical timestamp tokens at the time of verification, and so make a key of its choosing appear authorized or a signature appear older ("harvest now, forge later" applied to authorization and time evidence instead of the signature itself). SDPP limits this exposure in three ways: the signature algorithm is post-quantum from the start; the key record commits to the exact key with SHA-512, so post-quantum DNSSEC or Web PKI can later be adopted without changing SDPP; and timestamp renewal allows evidence to move to a post-quantum TSA. Verifiers therefore report the signature algorithm, the authorization path, and the time evidence (authority and validity) separately, and do not label a result as post-quantum as a whole. The public key history ({{SDPPHISTORY}}) follows the same approach: its entries are signed with ML-DSA and chained with SHA-512. This conveys continuity between endorsed keys, not independent evidence of publication time.
 
 ML-DSA signing uses fresh randomness by default (hedged signing), which reduces exposure to fault and side-channel attacks on the signer. The deterministic variant is suitable for test vectors. ML-DSA signatures are strongly unforgeable; no additional checks of key or signature encodings are needed beyond the length checks above and ML-DSA verification itself.
 
@@ -530,11 +552,13 @@ An optional lookup reveals the client's network address and time to the service.
 
 ## Hostile files and resource limits
 
-Malicious files can exploit ambiguous parsers, unsigned interpretation-changing bytes, memory exhaustion, or network request amplification. Post-quantum records are larger than classical ones, so verifiers MUST enforce the size limits in this document before decoding or verifying. File bindings MUST define exactly which bytes are protected and MUST fail closed where excluded signature storage could alter rendered meaning. The core does not make files safe to render. PDF-specific parser, revision, and visual interpretation risks are addressed in a separate experimental PDF binding {{SDPPPDF}}. Verification cannot protect against a legitimate signer acting maliciously.
+Malicious files can exploit ambiguous parsers, unsigned interpretation-changing bytes, memory exhaustion, or network request amplification. Post-quantum records are larger than classical ones, so verifiers MUST enforce the size limits in this document before decoding or verifying. File bindings MUST define exactly which bytes are protected and MUST fail closed where excluded signature storage could alter rendered meaning. The core does not make files safe to render. For container-specific parsing, revision and interpretation limits see {{SDPPEMB}}. Verification cannot protect against a legitimate signer acting maliciously.
 
 # Conformance and Extensibility
 
-A **SDPP core signer** MUST implement the record format including signed `a` and `p`, at least one registered algorithm, applicable key publication rules, signing input, and at least one binding. A **SDPP core verifier** MUST implement version dispatch, both `mldsa65` and `mldsa87`, bounded parsing of the extensible unsigned evidence tail and size limits, mandatory DNS TXT (including `na` retirement cutoffs), both authorization paths, revocation, failure semantics, and the detached binding. Implementing key record witness lookups is optional. Obtaining and validating trusted timestamps (bare and joint imprints) and validating archived DNSSEC evidence (`dns`) are optional. Publishing and checking a key history ({{SDPPHISTORY}}), and showing the lookalike-domain signals ({{lookalike}}), are also optional; a verifier that does not implement the key history ignores `kh` as an unknown evidence field. Verifiers MUST implement the domain, consent, transport and reporting requirements, including {{results}}. A core-only verifier without qualifying trusted time MUST return Unable to verify for an otherwise matching key with `na`, not ignore the cutoff. A **format-specific verifier** also implements the named file binding.
+A **publisher** MUST meet the applicable requirements of {{publication}}. A **core signer** MUST implement the record format including signed `a` and `p`, at least one registered algorithm, signing input, and at least one binding. Publication can be managed separately from signing; an offline signer need not access the network.
+
+A **core verifier** MUST implement version dispatch, both `mldsa65` and `mldsa87`, bounded parsing of the extensible unsigned evidence tail and size limits, mandatory DNS TXT (including `na` retirement cutoffs), both authorization paths, revocation, failure semantics, and the detached binding. Verifiers MAY implement witness lookups, history checks, lookalike-domain signals ({{lookalike}}), trusted timestamps and archived DNSSEC evidence. A verifier without history support ignores `kh` as an unknown evidence field. Verifiers MUST implement the domain, consent, transport and reporting requirements, including {{results}}. A core-only verifier without qualifying trusted time MUST return Unable to verify for an otherwise matching key with `na`, not ignore the cutoff. A **format-specific verifier** also implements the named file binding.
 
 New signature algorithms are added through the registry in {{iana}}. An algorithm specification MUST define the `a` value, public key and signature encodings and lengths, and the signing and verification operations over the signing input `I`; it MUST NOT change the record syntax, key record, or binding rules. Future file bindings MUST define an unambiguous `F`, the precise protected bytes, record extraction/framing, maximum resources, and safeguards against unsigned interpretation-changing data. They MUST NOT add alternate identity mechanisms or DNS discovery methods as implicit dependencies. Incompatible core behavior requires a future version.
 
@@ -542,7 +566,7 @@ New signature algorithms are added through the registry in {{iana}}. An algorith
 
 The `wit` evidence name is defined by {{SDPPWITNESS}}, which separately requests a registry of key record witness identifiers. This document does not request an evidence-name registry.
 
-IANA is requested to register `_sdpp` for `TXT` in the **Underscored and Globally Scoped DNS Node Names** registry {{RFC8552}}, and `sdpp` in the **Well-Known URIs** registry {{RFC8615}} (URI suffix: `sdpp`; change controller: IETF; reference: this document; related information: selector-specific key record confirmation, public key files, and the optional key history under `history/`). No new RR type or media type is requested.
+IANA is requested to register `_sdpp` for `TXT` in the **Underscored and Globally Scoped DNS Node Names** registry {{RFC8552}}, and `sdpp` in the **Well-Known URIs** registry {{RFC8615}} (URI suffix: `sdpp`; change controller: IETF; reference: this document; related information: selector-specific key record confirmation, public key files, and the public key history under `history/`). No new RR type or media type is requested.
 
 IANA is requested to create a new registry, **SDPP Signature Algorithms**, with the registration policy Specification Required {{RFC8126}}. Each entry has the fields: Name (the `a` value, matching `alg-name`), Description, Public key length, Signature length, and Reference. The designated expert checks that the specification meets the requirements in the section on conformance and extensibility. The initial contents are:
 
@@ -553,27 +577,27 @@ IANA is requested to create a new registry, **SDPP Signature Algorithms**, with 
 
 ## SDPP Binding Identifiers
 
-IANA is requested to create the **SDPP Binding Identifiers** registry under Specification Required {{RFC8126}}. Each entry records one unique `F` (syntax in {{signing-input}}), description, status and specification. The expert checks extraction, framing, resource limits, unambiguous identity and the safety requirements above. Registration does not establish production readiness. Initial entries:
+IANA is requested to create the **SDPP Binding Identifiers** registry under Specification Required {{RFC8126}}. Each entry records one unique `F` (syntax in {{signing-input}}), description, placement and specification. The expert checks extraction, framing, resource limits, unambiguous identity and the safety requirements above. Registration does not establish production readiness. Initial entries:
 
-| F | Description | Status | Reference |
+| F | Description | Placement | Reference |
 |---|---|---|---|
-| `detached` | Sidecar | Core | This document |
-| `png` | PNG | Experimental | {{SDPPEMB}} |
-| `jpeg` | JPEG | Experimental | {{SDPPEMB}} |
-| `webp` | WebP | Experimental | {{SDPPEMB}} |
-| `gif` | GIF | Experimental | {{SDPPEMB}} |
-| `mp4` | MP4 | Experimental | {{SDPPEMB}} |
-| `mov` | QuickTime | Experimental | {{SDPPEMB}} |
-| `webm` | WebM | Experimental | {{SDPPEMB}} |
-| `mp3` | MP3 | Experimental | {{SDPPEMB}} |
-| `docx` | Word | Experimental | {{SDPPEMB}} |
-| `xlsx` | Excel | Experimental | {{SDPPEMB}} |
-| `pptx` | PowerPoint | Experimental | {{SDPPEMB}} |
-| `html` | HTML | Experimental | {{SDPPEMB}} |
-| `js` | JavaScript | Experimental | {{SDPPEMB}} |
-| `css` | CSS | Experimental | {{SDPPEMB}} |
-| `json` | JSON | Experimental | {{SDPPEMB}} |
-| `pdf` | PDF | Experimental | {{SDPPPDF}} |
+| `detached` | Any file | Sidecar | This document |
+| `png` | PNG | Embedded | {{SDPPEMB}} |
+| `jpeg` | JPEG | Embedded | {{SDPPEMB}} |
+| `webp` | WebP | Embedded | {{SDPPEMB}} |
+| `gif` | GIF | Embedded | {{SDPPEMB}} |
+| `mp4` | MP4 | Embedded | {{SDPPEMB}} |
+| `mov` | QuickTime | Embedded | {{SDPPEMB}} |
+| `webm` | WebM | Embedded | {{SDPPEMB}} |
+| `mp3` | MP3 | Embedded | {{SDPPEMB}} |
+| `pdf` | PDF | Embedded | {{SDPPEMB}} |
+| `docx` | Word | Embedded | {{SDPPEMB}} |
+| `xlsx` | Excel | Embedded | {{SDPPEMB}} |
+| `pptx` | PowerPoint | Embedded | {{SDPPEMB}} |
+| `html` | HTML | Embedded | {{SDPPEMB}} |
+| `js` | JavaScript | Embedded | {{SDPPEMB}} |
+| `css` | CSS | Embedded | {{SDPPEMB}} |
+| `json` | JSON | Embedded | {{SDPPEMB}} |
 
 # Relationship to Other Standards
 
@@ -581,19 +605,19 @@ SDPP inherits domain identity, selector-based DNS key discovery, and DKIM-style 
 
 HTTP Message Signatures {{RFC9421}} and HTTP Digest Fields {{RFC9530}} can authenticate messages and representations. Signed HTTP Exchanges {{SignedExchanges}} can make HTTP responses portable. SDPP targets a signature carried with a standalone file without reconstructing the original HTTP exchange. Whether a profile of those standards could meet the same deployment targets with less total complexity merits review.
 
-C2PA {{C2PA}} provides signed content credentials with broader optional provenance capabilities. SDPP deliberately limits its problem to domain authorization and exact-byte integrity. SDPP does not assert that C2PA requires a server for every use, that C2PA detects AI authorship, or that SDPP provides stronger factual assurance. ISO PDF digital signatures and their trust models must be compared in the PDF binding, not replicated in the core. DNS-based key discovery is also used elsewhere, e.g. {{RFC7929}}. New DKIM work, including post-quantum algorithms for DKIM, should be tracked for possible reuse without a dependency on unfinished proposals.
+C2PA {{C2PA}} provides signed content credentials with broader optional provenance capabilities. SDPP deliberately limits its problem to domain authorization and exact-byte integrity. SDPP does not assert that C2PA requires a server for every use, that C2PA detects AI authorship, or that SDPP provides stronger factual assurance. Embedded bindings do not replace native signature schemes such as ISO PDF digital signatures. DNS-based key discovery is also used elsewhere, e.g. {{RFC7929}}. New DKIM work, including post-quantum algorithms for DKIM, should be tracked for possible reuse without a dependency on unfinished proposals.
 
 # Implementation Status
 
 This section records the status of known implementations at the time of writing and will be removed before publication.
 
-Open-source implementations exist in Go, Python, Rust, C#, Java and TypeScript. Machine-readable core vectors include `sdpp-test-vectors-00.json`, `sdpp-negative-vectors-00.json`, `sdpp-witness-cases-00.json` and `sdpp-dns-assurance-cases-00.json` {{SDPPVECTORS}}. Code and examples are not evidence of complete conformance or an independent security review.
+The open-source SDPP repository {{SDPPSOURCE}} provides BSD-3-Clause reference implementations in Go, Python, Rust, C#, Java and TypeScript. Machine-readable core vectors include `sdpp-test-vectors-00.json`, `sdpp-negative-vectors-00.json`, `sdpp-witness-cases-00.json` and `sdpp-dns-assurance-cases-00.json` {{SDPPVECTORS}}. Code and examples are not evidence of complete conformance or an independent security review.
 
 Interoperability evaluation should include independent implementations, DNSSEC classification (including Opt-Out and indeterminate replies), publisher HTTPS, redirect and CORS behavior, setup cost, review of supported bindings, and comparison with existing standards.
 
 # Changes since -00
 
-Adds three-resolver agreement for proven unsigned delegations, optional key record witnesses and `wit`, and the two corresponding outcomes. Publisher confirmation becomes a consented last resort. Neither signing input nor binding changes.
+Recommends DNSSEC and requires publishers with proven unsigned delegations to maintain a signed public key history and confirm witness captures. Adds three-resolver agreement, optional `wit` pointers and two verification outcomes. Direct publisher confirmation requires separate consent. All sixteen embedded bindings, including PDF, are specified together. Neither the signing input nor the binding identifiers change.
 
 --- back
 

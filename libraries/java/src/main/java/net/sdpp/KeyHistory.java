@@ -14,7 +14,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * The optional key history (draft "Optional Key History", API.md section 6): an append-only list of entries, one per
+ * Key history (draft-lavista-sdpp-key-history-01, API.md section 6): an append-only list of entries, one per
  * key addition, retirement or revocation, each signed with ML-DSA and linked to the previous entry by SHA-512. Nothing
  * here changes an SDPP verification result; only {@link Doh#fetchHistory} uses the network.
  */

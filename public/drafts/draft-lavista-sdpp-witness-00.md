@@ -38,13 +38,13 @@ informative:
     target: https://api.perma.cc/
 --- abstract
 
-A key record witness is a public service that retrieves a publisher's key record and makes a dated copy available. This optional extension to the Simple Domain Provenance Protocol defines constrained capture pointers, lookup profiles and a public-record result. A capture is neither current authorization nor proof of continuous publication.
+A key record witness is an independent public service that retrieves a publisher's key record and makes a dated copy available. This document defines the witness requirement for SDPP publishers using unsigned DNS, constrained capture pointers, lookup profiles and a public-record result. A capture is neither current authorization nor proof of continuous publication.
 
 --- middle
 
 # Introduction
 
-An SDPP file carries the public key. A reader can check its fingerprint against live DNS without telling the publisher which selector the reader is checking over HTTPS. For a proven unsigned delegation, a verifier can additionally ask independent web archives how far back the same key record was observed. Neither this check nor a witness is required to publish SDPP. A capture of a key history is not an observation of the individual key record.
+An SDPP file carries the public key. A reader can check its fingerprint against live DNS without requesting the key from the publisher's website. DNSSEC is recommended and needs no witness. Publishers with a proven unsigned delegation must arrange for independent captures and maintain a signed public key history under {{SDPPCORE}}. A verifier can ask archives how far back they observed the same record. A capture of the history is not an observation of an individual key record.
 
 The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as described in BCP 14 {{RFC2119}} {{RFC8174}} when, and only when, they appear in all capitals, as shown here.
 
@@ -71,7 +71,7 @@ Apply the additional registered restrictions below. Malformed fields are Invalid
 5. The earliest matching time in the run is `firstSeen`. Count distinct witnesses with a match in that run at or before the verification time minus `threshold` seconds. If at least `minWitnesses` qualify, return **Verified (DNS + public record)** and `onRecordSince` equal to `firstSeen`. Otherwise retain **Verified (DNS, 3 resolvers)** and, if known, show when the key was first seen. With separate prior consent only, an uncorroborated result MAY undergo direct publisher confirmation as specified by the core. An explicit confirmation that fails is not silently ignored.
 6. A timeout, inaccessible service, missing capture, invalid response or rate limit supplies no observation; it is not a mismatch. Report which witnesses were consulted, their availability, usable dates and match flags, policy parameters and results. Display "on record since" as the oldest matching observation in the examined run, not the first publication date. Missing dates are unknown, not zero.
 
-The reference policy {{POLICY}} uses 2592000 seconds (30 days) and one witness. These are local choices, not protocol constants. An implementation MAY disable the extension, select registered services or raise the minimum. Query all selected indexes, not just the first that agrees. Cache observations, not authorization, for at most one day; compare again with current DNS. Back off on throttling and obey service limits. Never substitute a different service for a disabled one.
+The reference policy {{POLICY}} uses 2592000 seconds (30 days) and one witness. These are local choices, not protocol constants. Verifiers supporting this procedure SHOULD run it by default for proven unsigned delegations after the DNS checks. Readers may disable lookups, select services or raise the minimum. A resolver-only result does not certify publisher compliance. Query all selected indexes, not just the first that agrees. Cache observations, not authorization, for at most one day; compare again with current DNS. Back off on throttling and obey service limits. Never substitute a different service for a disabled one.
 
 # IANA Considerations
 
@@ -99,11 +99,13 @@ Construct `https://perma.cc/<GUID>` for an explicit human visit. This profile is
 
 # Publisher guidance
 
-Serve plain text at the key record URL with HTTP 200, without a redirect or crawler exclusion. Keep it identical to DNS. Request preservation through Save Page Now, Arquivo.pt ArchivePageNow or an authorized Perma.cc account. A request or queued job is not a confirmed capture. Inspect the results. Include returned pointer identifiers when signing or add them later. Save before first use (allow the policy interval), periodically and after any change, including retirement or revocation. Never delay an emergency revocation for archival. Preserve signed history separately; it is not a key record.
+Serve the DNS line as `text/plain` at the exact key record URL with HTTP 200, at most one final LF, no redirect and no crawler exclusion. Request preservation through Save Page Now or Arquivo.pt ArchivePageNow. Before using a new key, an unsigned DNS publisher MUST confirm at least one independent matching observation by checking the original URL, date, status and replay bytes as in the verification procedure. A request, queued job, index listing or link-only Perma.cc citation is insufficient. A fresh match meets this publication requirement; the separate age policy determines when readers can report **Verified (DNS + public record)**.
+
+Pointers are optional. Refresh captures periodically and request new ones after changes including retirement and revocation. Never delay an emergency DNS revocation for archival. Keep the signed history separately. A DNSSEC publisher MAY use the same services for audit purposes.
 
 # Security and privacy considerations
 
-The archives are independent observers, not authorities. Archives may accept submissions from anyone, omit or remove captures, show different views, or report wrong dates. This specification makes no assumption that a crawler validated the publisher's TLS certificate at capture time. Gaps, bounded sampling, stale caches and delayed indexing can hide changes or cause false alarms. A compromised service can block an unsigned-domain result or invent apparent age, but cannot supply missing DNS authorization. A common authoritative DNS compromise can fool multiple resolvers. Use DNSSEC when required. A capture is not an RFC 3161 timestamp {{RFC3161}}, proof of possession, proof of historical DNSSEC authorization or proof of who published a file.
+The archives are independent observers, not authorities. Archives may accept submissions from anyone, omit or remove captures, show different views, or report wrong dates. This specification makes no assumption that a crawler validated the publisher's TLS certificate at capture time. Gaps, bounded sampling, stale caches and delayed indexing can hide changes or cause false alarms. A compromised service can block an unsigned-domain result or invent apparent age, but cannot supply missing DNS authorization. A common authoritative DNS compromise can fool multiple resolvers. Prefer DNSSEC. A capture is not an RFC 3161 timestamp {{RFC3161}}, proof of possession, proof of historical DNSSEC authorization or proof of who published a file.
 
 Each lookup can reveal the client's address, time, domain and selector to a resolver or witness. Explain these disclosures before checking and offer an off switch. Use authenticated HTTPS, no credentials, cookies or referrer, no redirects, and respect configured proxies. Do not send document bytes, signature, digest or source URL. Use shared selectors, not per-reader identifiers. A pointer or unusual selector can be a tracking token. Do not automatically visit arbitrary links, fetch the publisher or relay requests through a verifier website.
 

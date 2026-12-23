@@ -4,14 +4,14 @@
 
 Go implementation of the **Simple Domain Provenance Protocol**
 ([`draft-lavista-sdpp-01`](../../public/drafts/draft-lavista-sdpp-01.md)) library API
-([`libraries/API.md`](../API.md), version 0.4.0-preview.2). Version 0.4.0-preview.2 is post-quantum: records are signed with pure ML-DSA
+([`libraries/API.md`](../API.md), version 0.4.0-preview.3). Version 0.4.0-preview.3 is post-quantum: records are signed with pure ML-DSA
 (FIPS 204), ML-DSA-87 (`mldsa87`) by default or ML-DSA-65 (`mldsa65`), and every SDPP hash is SHA-512. SDPP keys and
 records have no Ed25519 support.
 
 The package covers the whole API.md contract: keys, detached and embedded signing for all 16 embedded formats, folder
 signing, offline and full verification (DNS-over-HTTPS with DNSSEC, proven unsigned delegations including NSEC3
 opt-out, resolver agreement and public records), RFC 3161 timestamps, including ML-DSA-signed tokens (RFC 9882), the key record's
-optional `na=` retirement cutoff, and the optional key history (section 6: entries, chain checks, summaries, DNS
+optional `na=` retirement cutoff, and the signed key history (section 6: entries, chain checks, summaries, DNS
 comparison, `kh` pointers and the history fetch). Its generator writes the shared conformance fixtures in
 [`fixtures/`](../../fixtures) (`go run ./cmd/sdpp-vectors`). The Python reference is
 [`python/sdpp`](../../python/sdpp).
@@ -38,8 +38,9 @@ ML-DSA, SHA-512, PBES2 and the CMS/X.509 checks use only the standard library. D
 key, err := sdpp.GenerateKey("")
 pemText, err := sdpp.ExportPrivateKey(key, []byte("passphrase"))
 
-// Publish the key: this TXT record at key1._sdpp.example.org (sdpp.DNSName) and, for
-// optional witness captures, the identical line at https://example.org/.well-known/sdpp/key1.txt (sdpp.HTTPSKeyURL).
+// Publish this TXT record at key1._sdpp.example.org (sdpp.DNSName), preferably with DNSSEC.
+// For unsigned DNS, publish the signed history first. Serve the same line at sdpp.HTTPSKeyURL
+// and confirm a matching witness capture before signing.
 txt, err := sdpp.DNSTXTRecord(key.PublicKey())  // v=SDPP1; a=mldsa87; ph=<Base64 SHA-512 of the key>
 body, err := sdpp.HTTPSKeyFile(key.PublicKey()) // the same line + LF
 
@@ -104,7 +105,7 @@ Optional arguments are passed in an options struct; a nil pointer means all defa
 
 | Name | Value |
 |---|---|
-| `Version` | `"0.4.0-preview.2"` |
+| `Version` | `"0.4.0-preview.3"` |
 | `AlgorithmMLDSA87`, `AlgorithmMLDSA65` | `"mldsa87"` (ML-DSA-87: 2592-octet public key, 4627-octet signature), `"mldsa65"` (ML-DSA-65: 1952, 3309) |
 | `DefaultAlgorithm` | `AlgorithmMLDSA87` |
 | `Algorithms []string` | `mldsa87, mldsa65` (default first) |
@@ -176,7 +177,8 @@ is nil in embedded mode.
 Containers: a JPEG payload larger than one APP15 segment is split across adjacent segments, each but the last
 carrying exactly 65,526 payload octets (API.md "JPEG segmentation"). DOCX, XLSX and PPTX carry the payload in the ZIP
 comment, which holds at most 65,535 octets. PDF carries a `%SDPP-BEGIN` ... `%SDPP-END` comment block with one
-`%SDPP <record>` line per record ([`draft-lavista-sdpp-pdf-01`](../../public/drafts/draft-lavista-sdpp-pdf-01.md)).
+`%SDPP <record>` line per record. See the [embedded bindings](../../public/drafts/draft-lavista-sdpp-embedded-01.md)
+for all 16 formats.
 
 `SignFolderOptions{Detached bool; EmbedText bool; Time *int64; Deterministic bool; Warn func(message string); HistoryPointer string}`:
 `Detached` writes sidecars instead of embedding; `Warn` receives warnings (nil writes `warning: ...` lines to standard
@@ -355,9 +357,10 @@ DER of the signed attributes). SHA-1 signer digests and signatures, RSA keys und
 and MD5 or SHA-1 certificate signatures below the root are refused. `PublicTSARootsPEM` holds only RSA and ECDSA
 roots.
 
-### 6. Key history (optional)
+### 6. Key history
 
-A domain may publish an append-only key history at `https://<domain>/.well-known/sdpp/history/entries.txt`: one
+Publishers must maintain a signed history with unsigned DNS. With DNSSEC it is optional.
+Serve the append-only history at `https://<domain>/.well-known/sdpp/history/entries.txt`: one
 `v=SDPPKH1` entry per line that adds, retires or revokes one selector's key, chained by `prev` (SHA-512 of the
 previous line), signed by the added key (`pb`, proof of possession) and endorsed by an active key of the domain (`ob`,
 naming it in `es`). A later change without an endorsement raises a warning. The history is informational:
@@ -434,7 +437,7 @@ four deterministic fixtures (all but the timestamp example) regenerate byte for 
 The interoperability tests run `testdata/pyref.py` (key files, files signed by each library in every format,
 unsigned and malformed files, timestamp requests and tokens, NSEC3 opt-out proofs) and are skipped unless
 `SDPP_PYTHON` names an interpreter with the dependencies of `python/sdpp` and `python/sdpp/__init__.py` declares
-`__version__ = "0.4.0-preview.2"`. The live test runs only with `SDPP_LIVE=1`, expects `Verified (DNSSEC)` for
+`__version__ = "0.4.0-preview.3"`. The live test runs only with `SDPP_LIVE=1`, expects `Verified (DNSSEC)` for
 `sdpp.net` / `pq1`, and is skipped until `https://sdpp.net/examples/dispatch.txt.sdpp` holds a post-quantum record.
 
 ## Notes

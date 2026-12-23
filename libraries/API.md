@@ -1,4 +1,4 @@
-# SDPP library API (0.4.0-preview.2)
+# SDPP library API (0.4.0-preview.3)
 
 This preview supports key record witnesses and three-resolver verification.
 In Python, use `witness_pointers` when signing, `witnesses=()`
@@ -103,7 +103,10 @@ For both `signFile` and `signFolder`, opt into embedding JavaScript, CSS and JSO
 `embed: true` (Node.js and C#), `.embed(true)` (Java), `EmbedText: true` (Go) or `embed_text: true` (Rust).
 Disabling embedding altogether takes precedence. The CLI uses sidecars for **all** formats unless you pass `--embed`.
 
-**HTML (experimental).** For binding `html`, write `EF BB BF` (UTF-8 BOM), then the ASCII comment
+The [embedded bindings](../public/drafts/draft-lavista-sdpp-embedded-01.md) define the byte extraction
+and signature placement rules for all 16 formats, including PDF under documents.
+
+**HTML.** For binding `html`, write `EF BB BF` (UTF-8 BOM), then the ASCII comment
 `<!--SDPP-HTML1:0:BASE64-->`, immediately followed by the exact original bytes without their optional leading
 BOM. The flag is `1` instead of `0` if the original had a BOM. `BASE64` is canonical padded RFC 4648 Base64 of
 the entire LF-terminated payload, without line breaks. Restore the original BOM according to the flag before
@@ -144,6 +147,12 @@ segments, the segments are not adjacent or not at that position, or a non-final 
 | `isVerified` | bool | True when the report has at least one record and every record has one of the four `Verified` statuses. |
 
 **Domains.** Use lowercase ASCII on the wire. Apply nontransitional UTS #46 only to human input, never to a received record. The packages share the Unicode 15.0 IDNA2008 repertoire, independently of newer host tables. Regenerate it from the repository root with `python libraries/csharp/generate_idna.py --all` (Python 3.12, `idna==3.20`). Context, normalization, round-trip and domain-wide bidi checks are also required. A runtime missing properties for an in-profile character cannot authorize the record.
+
+**Publishing a key.** Prefer DNSSEC. Authenticated DNS requires no website copy, signed history or
+witness. With unsigned DNS, publish a [signed history](#6-key-history) before the new DNS record,
+serve the exact DNS line at `httpsKeyUrl` (HTTP 200, `text/plain`, no redirects, at most one final LF)
+and confirm a matching dated witness replay before using the key. This does not require waiting for
+the reader's age threshold. A successful DNS-only verification does not establish publisher readiness.
 
 **Privacy and trust.** Live verification contacts DNS resolvers, not the publisher by default.
 DNSSEC validation succeeds without witness lookups. Prove an unsigned delegation before requiring
@@ -239,10 +248,11 @@ trusted time (reason: unsupported token algorithm) until they add support.
 | `verifyTimestamp` | token, `target`, TSA roots → `TimestampProof` | Validates one token whose imprint must be SHA-512 of `target` (the decoded signature for a direct token, the decoded preceding token for a renewal) against TSA roots: imprint, ESS signing-certificate v1/v2, critical exclusive timeStamping EKU, path valid at `genTime`, acceptable algorithms. `TimestampProof` = `time`, `authority`, `anchorSha256`, `trustSource`, `trustVersion`, `notAfter` (earliest `notAfter` in the path). Go offers `VerifyPublicTimestamp` for the built-in list. |
 | `loadTsaRoots` | PEM → roots | Parses a PEM bundle; error if empty. |
 
-## 6. Key history (optional; informational)
+## 6. Key history
 
-The draft's "Optional Key History": a domain may serve `https://<domain>/.well-known/sdpp/history/entries.txt`, an
-append-only list of key additions, retirements and revocations linked by SHA-512. A new key signs its addition;
+The [key history](../public/drafts/draft-lavista-sdpp-key-history-01.md) is required for unsigned DNS publishers
+and optional with DNSSEC. Serve `https://<domain>/.well-known/sdpp/history/entries.txt`, an append-only
+list of key additions, retirements and revocations linked by SHA-512. A new key signs its addition;
 an active key can endorse changes. The dates are publisher assertions. Nothing in this section changes a
 verification result: `verify` never retrieves a history and ignores `kh`. Only `fetchHistory` uses the network,
 so file verifiers should call it only on request. Show history findings separately from the SDPP status.

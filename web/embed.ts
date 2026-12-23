@@ -1,4 +1,4 @@
-// Experimental embedded SDPP bindings for 16 common file formats.
+// Embedded SDPP bindings for 16 common file formats.
 // Supported: PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3,
 // DOCX, XLSX, PPTX, HTML, JavaScript, CSS and JSON.
 // Mirrors python/sdpp/embed.py; the shared test vectors keep both in step.

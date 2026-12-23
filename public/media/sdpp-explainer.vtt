@@ -6,7 +6,7 @@ When you download a file, your browser's padlock checks the website connection.
 
 2
 00:00:04.376 --> 00:00:09.614
-Once that file is emailed, reposted, or saved elsewhere, the padlock is gone.
+But once that file is emailed, reposted, or saved elsewhere, the padlock is gone.
 
 3
 00:00:09.614 --> 00:00:14.475
@@ -22,96 +22,96 @@ It lets any website sign the exact files it publishes,
 
 6
 00:00:21.370 --> 00:00:26.600
-so anyone with a copy can check which domain signed it, and if one byte changed.
+so anyone with a copy can check which domain signed it, and whether even one byte has changed.
 
 7
-00:00:26.600 --> 00:00:28.680
+00:00:26.600 --> 00:00:28.269
 It works in three steps.
 
 8
-00:00:28.680 --> 00:00:32.525
-1. The publisher puts a key fingerprint in DNS.
+00:00:28.269 --> 00:00:33.031
+First, the website installs its key fingerprint on its domain: in DNS,
 
 9
-00:00:32.525 --> 00:00:36.240
-It can ask public web archives to save a copy of that record.
+00:00:33.031 --> 00:00:37.448
+and over HTTPS if DNS isn't protected by DNSSEC.
 
 10
-00:00:36.240 --> 00:00:38.780
-2. It signs the file.
+00:00:37.448 --> 00:00:39.424
+Second, it signs the file.
 
 11
-00:00:38.780 --> 00:00:43.695
-For common formats like PDFs and photos, the signature goes inside.
+00:00:39.424 --> 00:00:44.829
+For common formats like PDFs, images, audio, video, and Office documents,
 
 12
-00:00:43.695 --> 00:00:47.620
-Other files get a small .sdpp file alongside.
+00:00:44.829 --> 00:00:47.257
+the signature goes inside the file itself.
 
 13
-00:00:47.620 --> 00:00:50.865
-3. Your device checks the signature locally.
+00:00:47.257 --> 00:00:51.031
+Other files get a small .sdpp signature file alongside.
 
 14
-00:00:50.865 --> 00:00:54.805
-With DNSSEC, it checks the authenticated record.
+00:00:51.031 --> 00:00:53.626
+Third, your device checks the file locally,
 
 15
-00:00:54.805 --> 00:00:58.770
-Without it, three independent DNS resolvers must agree.
+00:00:53.626 --> 00:00:55.698
+then confirms the key with that domain.
 
 16
-00:00:58.770 --> 00:01:01.770
-Archives can then show when they saw the same record.
+00:00:55.698 --> 00:00:58.514
+No account needed, and nothing is uploaded.
 
 17
-00:01:01.770 --> 00:01:05.350
-In this example, the copy is over 30 days old.
-
-18
-00:01:05.350 --> 00:01:10.295
-No visit to the publisher's website, and your file stays on your device.
-
-19
-00:01:10.295 --> 00:01:11.964
+00:00:58.514 --> 00:01:00.183
 Where is SDPP useful?
 
-20
-00:01:11.964 --> 00:01:15.964
+18
+00:01:00.183 --> 00:01:04.183
 Company press releases and investor updates trusted even when forwarded.
 
-21
-00:01:15.964 --> 00:01:20.416
+19
+00:01:04.183 --> 00:01:08.635
 Financial reports, contracts, and invoices that catch silent edits.
 
-22
-00:01:20.416 --> 00:01:25.333
+20
+00:01:08.635 --> 00:01:13.552
 Software downloads, research papers, and datasets tied to their publisher's domain.
 
-23
-00:01:25.333 --> 00:01:29.313
+21
+00:01:13.552 --> 00:01:17.532
 Even optional timestamps showing when a signature already existed.
 
-24
-00:01:29.313 --> 00:01:33.637
+22
+00:01:17.532 --> 00:01:21.856
 If you already run a website, there are no extra certificates or per-file fees.
 
-25
-00:01:33.637 --> 00:01:37.375
+23
+00:01:21.856 --> 00:01:25.594
 You publish one record in DNS, much like DKIM for email.
 
-26
-00:01:37.375 --> 00:01:45.077
-SDPP confirms which domain signed those exact bytes. It does not claim the content is true or safe.
+24
+00:01:25.594 --> 00:01:30.427
+Remember what SDPP proves: it confirms which domain signed those exact bytes.
 
-27
-00:01:45.077 --> 00:01:47.521
+25
+00:01:30.427 --> 00:01:33.296
+It does not claim the content is true or safe.
+
+26
+00:01:33.296 --> 00:01:35.740
 Always check the exact domain name.
 
-28
-00:01:47.521 --> 00:01:50.095
+27
+00:01:35.740 --> 00:01:38.314
 Try it yourself at sdpp.net.
 
+28
+00:01:38.314 --> 00:01:42.254
+Check our live signed sample, change one character to see it catch the edit,
+
 29
-00:01:50.095 --> 00:01:57.300
-Verify the live sample, catch a 1-character edit, or sign your own file in seconds.
+00:01:42.254 --> 00:01:45.533
+or sign your own file in seconds.

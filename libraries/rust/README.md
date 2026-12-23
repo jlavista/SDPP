@@ -2,7 +2,7 @@
 
 **Preview:** This version supports key record witnesses and three-resolver agreement.
 
-This is the Rust implementation of the **Simple Domain Provenance Protocol** (SDPP) library API, version 0.4.0-preview.2
+This is the Rust implementation of the **Simple Domain Provenance Protocol** (SDPP) library API, version 0.4.0-preview.3
 (`libraries/API.md`). It implements the protocol defined in `draft-lavista-sdpp-01` (`public/drafts/`).
 
 You sign files offline with a post-quantum **ML-DSA** key (FIPS 204). The default algorithm is `mldsa87`; `mldsa65`
@@ -57,7 +57,8 @@ fn main() -> sdpp::Result<()> {
     std::fs::write("sdpp-key.pem", sdpp::export_private_key(&key, Some("passphrase"))?)?;
     let public = sdpp::public_key(&key);
     println!("{} TXT \"{}\"", sdpp::dns_name("example.com", "s1")?, sdpp::dns_txt_record(&public, None)?);
-    // For optional key record witnesses, serve this body (the same line plus LF) as text/plain at this URL.
+    // Prefer DNSSEC. For unsigned DNS, publish the signed history before adding the DNS record.
+    // Serve this line as text/plain at this URL and confirm a matching witness capture before signing.
     print!("{}\n{}", sdpp::https_key_url("example.com", "s1")?, sdpp::https_key_file(&public, None)?);
 
     // Load the key and sign a file. The signature is embedded when the format supports it.
@@ -102,7 +103,7 @@ Every fallible function returns `sdpp::Result<T>` (`Result<T, sdpp::Error>`). Na
 
 | Name | Description |
 |---|---|
-| `VERSION: &str` | Library API version (`"0.4.0-preview.2"`). |
+| `VERSION: &str` | Library API version (`"0.4.0-preview.3"`). |
 | `ALGORITHMS: [&str; 2]` | `["mldsa87", "mldsa65"]`, default first. |
 | `DEFAULT_ALGORITHM: &str` | `"mldsa87"`. |
 | `SUPPORTED_FORMATS: [&str; 16]` | Embedded binding identifiers, in routing order. |
@@ -352,11 +353,11 @@ at 1, and the default is 1. `renew` (default `false`) timestamps the record's la
 
 ### Key history
 
-This is the draft's optional key history (`src/keyhistory.rs`).
+Publishers must maintain a signed history with unsigned DNS. With DNSSEC it is optional.
 
-- A domain can serve an append-only list of entries at `https://<domain>/.well-known/sdpp/history/entries.txt`, one
+- Serve an append-only list of entries at `https://<domain>/.well-known/sdpp/history/entries.txt`, one
   entry per key addition, retirement or revocation.
-- Each entry is signed with ML-DSA and linked to the previous entry by SHA-512.
+- Each new key signs its addition with ML-DSA. SHA-512 links successive entries.
 
 The history is informational. `verify` never retrieves one and ignores `kh`, and only `fetch_history` uses the network.
 Tools show history information beside the SDPP status, never instead of it.

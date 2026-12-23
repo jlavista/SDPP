@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta content="Common,Latin" name="scripts">
 <meta content="initial-scale=1.0" name="viewport">
-<title>Simple Domain Provenance Protocol (SDPP): Optional Key History</title>
+<title>Simple Domain Provenance Protocol (SDPP): Public Key History</title>
 <meta content="Juan Lavista Ferres" name="author">
 <meta content="
-       This optional extension to SDPP defines a signed, hash-chained history of domain key changes, an unsigned record pointer, and procedures for publication and monitoring. A history does not authorize a key or change file verification.
+       This document defines a signed, hash-chained history of SDPP domain key changes, an unsigned record pointer, and procedures for publication and monitoring. Publishing history is required for unsigned DNS and optional for DNSSEC. A history does not authorize a key or change file verification.
     " name="description">
 <meta content="xml2rfc 3.35.0" name="generator">
 <meta content="draft-lavista-sdpp-key-history-01" name="ietf.draft">
@@ -1252,10 +1252,10 @@ li > p:last-of-type:only-child {
 </dd>
 </dl>
 </div>
-<h1 id="title">Simple Domain Provenance Protocol (SDPP): Optional Key History</h1>
+<h1 id="title">Simple Domain Provenance Protocol (SDPP): Public Key History</h1>
 <section id="section-abstract">
       <h2 id="abstract"><a href="#abstract" class="selfRef">Abstract</a></h2>
-<p id="section-abstract-1">This optional extension to SDPP defines a signed, hash-chained history of domain key changes, an unsigned record pointer, and procedures for publication and monitoring. A history does not authorize a key or change file verification.<a href="#section-abstract-1" class="pilcrow">¶</a></p>
+<p id="section-abstract-1">This document defines a signed, hash-chained history of SDPP domain key changes, an unsigned record pointer, and procedures for publication and monitoring. Publishing history is required for unsigned DNS and optional for DNSSEC. A history does not authorize a key or change file verification.<a href="#section-abstract-1" class="pilcrow">¶</a></p>
 </section>
 <div id="status-of-memo">
 <section id="section-boilerplate.1">
@@ -1309,7 +1309,7 @@ li > p:last-of-type:only-child {
             <p id="section-toc.1-1.1.1" class="keepWithNext"><a href="#section-1" class="auto internal xref">1</a>.  <a href="#name-requirements-language" class="internal xref">Requirements Language</a></p>
 </li>
           <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.2">
-            <p id="section-toc.1-1.2.1"><a href="#section-2" class="auto internal xref">2</a>.  <a href="#name-optional-key-history" class="internal xref">Optional Key History</a></p>
+            <p id="section-toc.1-1.2.1"><a href="#section-2" class="auto internal xref">2</a>.  <a href="#name-public-key-history" class="internal xref">Public Key History</a></p>
 <ul class="compact toc ulBare ulEmpty">
 <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.2.2.1">
                 <p id="section-toc.1-1.2.2.1.1" class="keepWithNext"><a href="#section-2.1" class="auto internal xref">2.1</a>.  <a href="#name-entry-format" class="internal xref">Entry format</a></p>
@@ -1391,11 +1391,12 @@ appear in all capitals, as shown here.<a href="#section-1-1" class="pilcrow">¶<
 </div>
 <div id="key-history">
 <section id="section-2">
-      <h2 id="name-optional-key-history">
-<a href="#section-2" class="section-number selfRef">2. </a><a href="#name-optional-key-history" class="section-name selfRef">Optional Key History</a>
+      <h2 id="name-public-key-history">
+<a href="#section-2" class="section-number selfRef">2. </a><a href="#name-public-key-history" class="section-name selfRef">Public Key History</a>
       </h2>
-<p id="section-2-1">DNS shows which key a domain authorizes now. It does not show which earlier key approved a change or whether a key record was briefly replaced and then restored. A signing domain <span class="bcp14">MAY</span> publish a <strong>key history</strong>: an append-only sequence of entries, one per key change, signed with ML-DSA and linked by SHA-512. Readers can inspect the endorsements. A monitor can compare the sequence with a previously saved copy and with the key records it observes in DNS.<a href="#section-2-1" class="pilcrow">¶</a></p>
-<p id="section-2-2">The key history is <strong>informational</strong>. It <span class="bcp14">MUST NOT</span> change any verification result defined in <span>[<a href="#SDPPCORE" class="cite xref">SDPPCORE</a>]</span>: a history entry never authorizes a key, a <code>revoke</code> entry never yields Revoked, and a missing, unavailable, or invalid history never yields Invalid or Unable to verify. Only core discovery can authorize a key. Participating verifiers <span class="bcp14">MUST</span> report history information separately from the SDPP result.<a href="#section-2-2" class="pilcrow">¶</a></p>
+<p id="section-2-1">DNS shows which key a domain authorizes now. It does not show which earlier key approved a change or whether a key record was briefly replaced and then restored. A <strong>key history</strong> is an append-only sequence of entries, one per key change, signed with ML-DSA and linked by SHA-512. Readers can inspect the endorsements. A monitor can compare the sequence with a previously saved copy and with the key records it observes in DNS.<a href="#section-2-1" class="pilcrow">¶</a></p>
+<p id="section-2-2">Under <span>[<a href="#SDPPCORE" class="cite xref">SDPPCORE</a>]</span>, an unsigned DNS publisher <span class="bcp14">MUST</span> maintain this history in addition to obtaining independent witness captures of individual key records. DNSSEC publishers <span class="bcp14">MAY</span> maintain a history for monitoring but do not need one for either live DNSSEC validation or verification of archived DNSSEC evidence. Neither a history nor a witness establishes historical DNS authorization.<a href="#section-2-2" class="pilcrow">¶</a></p>
+<p id="section-2-3">The key history is <strong>informational</strong>. It <span class="bcp14">MUST NOT</span> change any verification result defined in <span>[<a href="#SDPPCORE" class="cite xref">SDPPCORE</a>]</span>: a history entry never authorizes a key, a <code>revoke</code> entry never yields Revoked, and a missing, unavailable, or invalid history never yields Invalid or Unable to verify. Only core discovery can authorize a key. Participating verifiers <span class="bcp14">MUST</span> report history information separately from the SDPP result.<a href="#section-2-3" class="pilcrow">¶</a></p>
 <div id="kh-format">
 <section id="section-2.1">
         <h3 id="name-entry-format">
@@ -1762,8 +1763,8 @@ https://&lt;d&gt;/.well-known/sdpp/history/entries.txt
       <h2 id="name-conformance">
 <a href="#section-3" class="section-number selfRef">3. </a><a href="#name-conformance" class="section-name selfRef">Conformance</a>
       </h2>
-<p id="section-3-1">This extension is optional. A conforming history publisher <span class="bcp14">MUST</span> apply the entry, signing, chain, publication and resource rules above. A conforming history verifier <span class="bcp14">MUST</span> validate the complete bounded chain and distinguish warnings from failures. Monitoring also requires the comparisons in <a href="#kh-monitoring" class="auto internal xref">Section 2.7</a>.<a href="#section-3-1" class="pilcrow">¶</a></p>
-<p id="section-3-2">Publishers <span class="bcp14">MAY</span> request archive captures of <code>entries.txt</code> and individual selector files after publication. Only observations of the exact selector <code>.txt</code> file can corroborate its live key record under the key record witness rules of <span>[<a href="#SDPPCORE" class="cite xref">SDPPCORE</a>]</span>. A capture of the history or of a <code>.pub</code> file does not count. A <code>wit</code> pointer locates an observation of a key record, not a history entry; it cannot replace <code>kh</code>.<a href="#section-3-2" class="pilcrow">¶</a></p>
+<p id="section-3-1">A conforming history publisher <span class="bcp14">MUST</span> apply the entry, signing, chain, publication and resource rules above. Checking a history is optional for file verifiers. A conforming history verifier <span class="bcp14">MUST</span> validate the complete bounded chain and distinguish warnings from failures. Monitoring also requires the comparisons in <a href="#kh-monitoring" class="auto internal xref">Section 2.7</a>.<a href="#section-3-1" class="pilcrow">¶</a></p>
+<p id="section-3-2">Publishers <span class="bcp14">MAY</span> additionally archive <code>entries.txt</code> and public key files. Only observations of the exact selector <code>.txt</code> file can corroborate its live key record under the key record witness rules of <span>[<a href="#SDPPCORE" class="cite xref">SDPPCORE</a>]</span>. A capture of the history or of a <code>.pub</code> file does not count. A <code>wit</code> pointer locates an observation of a key record, not a history entry; it cannot replace <code>kh</code>.<a href="#section-3-2" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="security-considerations">

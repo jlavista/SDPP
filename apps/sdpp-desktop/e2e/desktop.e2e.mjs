@@ -122,20 +122,29 @@ try {
       const req = route.request().postDataJSON();
       checks.push(req);
       const dns = { name: 'press1._sdpp.example.com', state: 'insecure', level: 'ok', record: results.txt };
-      const file = { url: 'https://example.com/.well-known/sdpp/press1.txt', level: 'warning', summary: 'Optional' };
-      await route.fulfill({ json: req.dnsOnly ? { dns } : { dns, ready: true, https: file, pub: file, summary: 'Three resolvers agree.' } });
+      const file = { url: 'https://example.com/.well-known/sdpp/press1.txt', level: 'ok', summary: 'Matches DNS' };
+      await route.fulfill({ json: req.dnsOnly ? { dns } : {
+        domain: req.domain, selector: req.selector, dns, ready: !req.noWitness, https: file, pub: file,
+        kind: req.noWitness ? 'other' : 'verified', historyRows: [],
+        summary: req.noWitness ? 'Witness check skipped.' : 'Matching signed history and capture.',
+      } });
     });
     await page.locator('#wiz-2-next').click();
     await assertText(page.locator('#wiz-dns-result'), 'Three resolvers agree');
     assert.equal(checks[0].dnsOnly, true);
     await page.locator('#wiz-3-next').click();
     await page.locator('#wiz-step-4').waitFor();
+    await assertText(page.locator('#wiz-4-unsigned'), 'confirm a matching replay');
     assert.ok(await page.locator('#wiz-witnesses').isChecked());
     await page.locator('#wiz-witnesses').uncheck();
     await page.locator('#wiz-verify-btn').click();
-    await assertText(page.locator('#wiz-verify-result'), 'Three resolvers agree');
+    await assertText(page.locator('#wiz-verify-result'), 'Witness check skipped.');
+    assert.equal(await page.locator('#wiz-verify-result [data-kind=verified]').count(), 0);
     assert.equal(checks[1].noWitness, true);
     await page.locator('#wiz-witnesses').check();
+    await page.locator('#wiz-verify-btn').click();
+    await assertText(page.locator('#wiz-verify-result'), 'All set! example.com is ready.');
+    assert.equal(checks[2].noWitness, false);
     await page.unroute('**/api/check-domain');
 
     // Export .well-known/sdpp/ directly into a scratch website folder.
@@ -159,7 +168,7 @@ try {
     await card.first().waitFor({ timeout: 60000 });
     const text = await card.first().innerText();
     if (/Not ready/.test(text)) {
-      assert.match(text, /Verifiers cannot confirm example\.com yet/);
+      assert.match(text, /Setup is incomplete for example\.com/);
       await page.screenshot({ path: join(shots, '1b-check-domain.png'), fullPage: true });
     } else {
       console.log(`(network unavailable? got "${text.split('\n')[0]}") `);

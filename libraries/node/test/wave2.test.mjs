@@ -586,13 +586,16 @@ test('web/check-domain.ts reports optional .pub errors as warnings and preserves
   assert.equal(dnssecReady.badge, 'Ready (DNSSEC)');
   assert.ok(!/Verifiers cannot confirm/i.test(dnssecReady.summary));
 
-  // The optional files do not supply the missing DNS votes.
+  // Website files do not supply missing DNS votes, history or a capture.
   const httpsOk = { ok: true, body: new TextEncoder().encode(line + '\n'), reason: 'HTTP 200', contentType: 'text/plain' };
   assert.equal(verdict(dnsInsecure, httpsOk, wrong, 'example.org', 'key1', 'key1._sdpp.example.org').kind, 'invalid');
   dnsInsecure.diag.resolvers = ['Cloudflare', 'Google', 'Quad9'];
-  const httpsReady = verdict(dnsInsecure, httpsOk, wrong, 'example.org', 'key1', 'key1._sdpp.example.org');
+  const incomplete = verdict(dnsInsecure, httpsOk, wrong, 'example.org', 'key1', 'key1._sdpp.example.org');
+  assert.equal(incomplete.badge, 'Setup incomplete');
+  const httpsReady = verdict(dnsInsecure, httpsOk, wrong, 'example.org', 'key1', 'key1._sdpp.example.org',
+    { kind: 'verified' }, { firstSeen: FIXED_TIME });
   assert.equal(httpsReady.kind, 'verified');
-  assert.equal(httpsReady.badge, 'Ready (DNS, 3 resolvers)');
+  assert.equal(httpsReady.badge, 'Ready (DNS + witness)');
   assert.ok(!/Verifiers cannot confirm/i.test(httpsReady.summary));
 });
 

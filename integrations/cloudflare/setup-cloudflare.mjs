@@ -5,7 +5,7 @@
  * Automates both steps on Cloudflare:
  *   1. Creates or updates the DNS TXT record <selector>._sdpp.<domain>
  *   2. Deploys the SDPP /.well-known/sdpp/* Worker with your public .txt and .pub files
- *      (an optional key history in /.well-known/sdpp/history/ stays on your origin;
+ *      (key history in /.well-known/sdpp/history/ stays on your origin;
  *      the Worker passes it through)
  *   3. Attaches the route <domain>/.well-known/sdpp/*
  *
@@ -371,6 +371,9 @@ async function main() {
       '  --token     Cloudflare API token (defaults to CLOUDFLARE_API_TOKEN)',
       '  --script    Worker name (default: sdpp-<domain-slug>)',
       '  --dry-run   Validate inputs and print planned changes without calling Cloudflare',
+      '',
+      'Use DNSSEC if available. For unsigned DNS, publish the signed history on your origin first,',
+      'then confirm a matching witness capture of the deployed .txt before signing.',
     ].join('\n'));
     return;
   }
@@ -418,7 +421,8 @@ async function main() {
   console.log(`  Route     (${result.routeAction}): ${result.routePattern}`);
   console.log(`  HTTPS     .txt: ${result.httpsTxtUrl}`);
   if (result.httpsPubUrl) console.log(`  HTTPS     .pub: ${result.httpsPubUrl}`);
-  console.log(`  History   (optional, from your origin): https://${cleanDomain}/.well-known/sdpp/history/entries.txt`);
+  console.log(`  History   (required for unsigned DNS, from your origin): https://${cleanDomain}/.well-known/sdpp/history/entries.txt`);
+  console.log('  For unsigned DNS, confirm a matching witness capture of the .txt before signing.');
   for (const w of result.warnings || []) {
     console.warn(`  Warning:  ${w}`);
   }

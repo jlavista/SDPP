@@ -1,5 +1,5 @@
 admin_wizard:
-  version: 0.4.0-preview.2
+  version: 0.4.0-preview.3
   css:
     theme:
       css/sdpp-admin.css: {}

@@ -106,9 +106,9 @@ def test_help_and_version(env):
     assert code == 2 and out == "" and "Usage:" in err
     for args in (["help"], ["--help"], ["-h"]):
         code, out, _ = env.run(*args)
-        assert code == 0 and out.startswith("sdpp 0.4.0-preview.2 - Simple Domain Provenance Protocol")
+        assert code == 0 and out.startswith("sdpp 0.4.0-preview.3 - Simple Domain Provenance Protocol")
     for args in (["version"], ["--version"]):
-        assert env.run(*args) == (0, "sdpp 0.4.0-preview.2 (Python)\n", "")
+        assert env.run(*args) == (0, "sdpp 0.4.0-preview.3 (Python)\n", "")
     for command, text in cli.HELP.items():
         assert env.run("help", command) == (0, text + "\n", "")
         assert env.run(command, "--help") == (0, text + "\n", "")
@@ -144,6 +144,8 @@ def test_keygen_writes_an_encrypted_key_and_the_files_to_publish(env, monkeypatc
     assert (out_dir / "k9.txt").read_bytes() == (line + "\n").encode()
     assert (out_dir / "k9.pub").read_text() == sdpp.public_key_file(sdpp.public_key(key))
     for text in ("ML-DSA-87", "k9._sdpp.example.org", f"Value  {line}\n",
+                 "Use DNSSEC", "publish your signed key history first", "confirm a matching replay before signing",
+                 "sdpp witness status --domain example.org --selector k9",
                  "https://example.org/.well-known/sdpp/k9.txt", "https://example.org/.well-known/sdpp/k9.pub"):
         assert text in out
 
@@ -691,9 +693,11 @@ def test_history_add_retire_and_revoke_write_entries_and_print_the_next_steps(en
     code, out, err = env.run("history-add", *common, "--selector", "key2", "--key", key2_pem, "--unendorsed")
     assert code == 0 and err == "warning: entry #2 is an unendorsed change: verifiers and monitors flag it\n"
     assert "  Entry        #2  2026-11-21 18:00:00 UTC  add key2, UNENDORSED\n" in out
-    assert out.endswith("2. Then publish the key record of key2 (and its HTTPS copy for witnesses):\n"
-                        f"     key2._sdpp.example.org TXT \"{TXT['key2._sdpp.example.org']}\"\n"
-                        "3. Once live, run: sdpp witness save --domain example.org --selector key2\n")
+    assert (f"key2._sdpp.example.org TXT \"{TXT['key2._sdpp.example.org']}\"\n"
+            "3. For unsigned DNS, serve the exact TXT value at https://example.org/.well-known/sdpp/key2.txt") in out
+    assert ("confirm a matching replay before signing:\n"
+            "     sdpp witness save --domain example.org --selector key2\n"
+            "     sdpp witness status --domain example.org --selector key2") in out
 
     assert env.run("history-retire", *common, "--selector", "key1", *endorsed)[0] == 2  # --not-after is required
     code, out, err = env.run("history-retire", *common, "--selector", "key1", "--not-after", TIME + 86400,
@@ -701,14 +705,14 @@ def test_history_add_retire_and_revoke_write_entries_and_print_the_next_steps(en
     assert (code, err) == (0, "")
     assert ("  Entry        #3  2026-11-21 18:00:00 UTC  retire key1 from 2026-11-22 18:00:00 UTC, endorsed by "
             "root\n") in out
-    assert out.endswith("2. Give the key record the same cutoff (and its HTTPS copy, if served):\n"
-                        f"     key1._sdpp.example.org TXT \"{TXT['key1._sdpp.example.org']}; na={TIME + 86400}\"\n"
-                        "3. Once live, run: sdpp witness save --domain example.org --selector key1\n")
+    assert (f"key1._sdpp.example.org TXT \"{TXT['key1._sdpp.example.org']}; na={TIME + 86400}\"\n"
+            "3. For unsigned DNS, serve the exact TXT value at https://example.org/.well-known/sdpp/key1.txt") in out
+    assert "Request a fresh capture" in out and "sdpp witness status --domain example.org --selector key1" in out
 
     code, out, _ = env.run("history-revoke", *common, "--selector", "key2", *endorsed)
     assert code == 0 and "  Entry        #4  2026-11-21 18:00:00 UTC  revoke key2, endorsed by root\n" in out
     assert out.split("Next:\n")[1].startswith(
-        "1. If not done yet, revoke the key record now (and its HTTPS copy, if served):\n"
+        "1. Revoke in DNS immediately, without waiting for an archive:\n"
         "     key2._sdpp.example.org TXT \"v=SDPP1; a=mldsa65; ph=\"\n2. Publish entries.txt")
     code, _, err = env.run("history-revoke", *common, "--selector", "key2", *endorsed)
     assert code == 2 and "key2 is not an active key" in err

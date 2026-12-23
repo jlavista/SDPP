@@ -307,8 +307,10 @@ func TestHistoryAddRetireRevoke(t *testing.T) {
 	code, out, errs = runCLI(t, "", argv("history-add", common, "--selector", "key2", "--key", key2PEM, "--unendorsed")...)
 	if code != 0 || errs != "warning: entry #2 is an unendorsed change: verifiers and monitors flag it\n" ||
 		!strings.Contains(out, "  Entry        #2  2026-11-21 18:00:00 UTC  add key2, UNENDORSED\n") ||
-		!strings.HasSuffix(out, "2. Then publish the key record of key2 (and its HTTPS copy for witnesses):\n"+
-			"     key2._sdpp.example.org TXT \""+keyLine(t, key2)+"\"\n3. Once live, run: sdpp witness save --domain example.org --selector key2\n") {
+		!strings.Contains(out, "key2._sdpp.example.org TXT \""+keyLine(t, key2)+"\"\n"+
+			"3. For unsigned DNS, serve the exact TXT value at https://example.org/.well-known/sdpp/key2.txt") ||
+		!strings.Contains(out, "confirm a matching replay before signing:\n"+
+			"     sdpp witness save --domain example.org --selector key2\n     sdpp witness status --domain example.org --selector key2") {
 		t.Errorf("unendorsed add: exit %d, %q\n%s", code, errs, out)
 	}
 
@@ -320,15 +322,16 @@ func TestHistoryAddRetireRevoke(t *testing.T) {
 	code, out, errs = runCLI(t, "", argv("history-retire", common, "--selector", "key1", "--not-after", cutoff, endorsed)...)
 	if code != 0 || errs != "" ||
 		!strings.Contains(out, "  Entry        #3  2026-11-21 18:00:00 UTC  retire key1 from 2026-11-22 18:00:00 UTC, endorsed by root\n") ||
-		!strings.HasSuffix(out, "2. Give the key record the same cutoff (and its HTTPS copy, if served):\n"+
-			"     key1._sdpp.example.org TXT \""+keyLine(t, key1)+"; na="+cutoff+"\"\n3. Once live, run: sdpp witness save --domain example.org --selector key1\n") {
+		!strings.Contains(out, "key1._sdpp.example.org TXT \""+keyLine(t, key1)+"; na="+cutoff+"\"\n"+
+			"3. For unsigned DNS, serve the exact TXT value at https://example.org/.well-known/sdpp/key1.txt") ||
+		!strings.Contains(out, "Request a fresh capture") || !strings.Contains(out, "sdpp witness status --domain example.org --selector key1") {
 		t.Errorf("retire: exit %d, %q\n%s", code, errs, out)
 	}
 
 	code, out, _ = runCLI(t, "", argv("history-revoke", common, "--selector", "key2", endorsed)...)
 	_, next, _ := strings.Cut(out, "Next:\n")
 	if code != 0 || !strings.Contains(out, "  Entry        #4  2026-11-21 18:00:00 UTC  revoke key2, endorsed by root\n") ||
-		!strings.HasPrefix(next, "1. If not done yet, revoke the key record now (and its HTTPS copy, if served):\n"+
+		!strings.HasPrefix(next, "1. Revoke in DNS immediately, without waiting for an archive:\n"+
 			"     key2._sdpp.example.org TXT \"v=SDPP1; a=mldsa65; ph=\"\n2. Publish entries.txt") {
 		t.Errorf("revoke: exit %d\n%s", code, out)
 	}

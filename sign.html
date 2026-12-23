@@ -92,7 +92,7 @@
               <p class="hint">Unsigned hints travel with the signature. Paste a Perma.cc capture ID as shown, not a URL. Indexed archives need no hint.</p>
               <label for="sign-history-file" class="field-gap">Key history (entries.txt) <span>(optional)</span></label>
               <input id="sign-history-file" type="file" accept=".txt,text/plain" aria-describedby="sign-history-hint">
-              <p class="hint" id="sign-history-hint">If you keep a <a href="./key-history.html">key history</a>, choose your copy of <code>entries.txt</code>. It is checked like <code>sdpp sign --history</code>, and the signature then points to its newest entry (<code>kh=</code>). The file stays in your browser.</p>
+              <p class="hint" id="sign-history-hint">Choose your copy of <a href="./key-history.html"><code>entries.txt</code></a> to check it locally and add an optional pointer (<code>kh=</code>) to its newest entry. This does not publish the history.</p>
             </details>
             <p class="hint">Browsers cannot request RFC 3161 timestamps: the DigiCert and Sectigo timestamp servers send no CORS headers. To add trusted time, run <code>sdpp timestamp &lt;signed file or .sdpp&gt; --in-place</code> with the <a href="./cli.html">sdpp command-line tool</a>.</p>
             <div class="actions"><button id="sign-btn" class="primary" type="submit" disabled>Sign file</button></div>
@@ -123,13 +123,13 @@
             </div>
             <p>The TXT value is the key's algorithm and its SHA-512 fingerprint (<code>ph</code>); the public key itself travels in every signature.</p>
 
-            <p class="domain-meta field-gap">For key record witnesses or optional HTTPS confirmation, serve the <strong>same line</strong> at:<br><code id="https-path-url"></code></p>
+            <p class="domain-meta field-gap">With unsigned DNS, serve the <strong>same line</strong> at:<br><code id="https-path-url"></code></p>
             <div class="code-box">
               <div class="code-head"><strong>HTTPS key file contents</strong><button id="copy-https-key" type="button" class="copy-btn">Copy</button></div>
               <pre id="https-key-body"></pre>
             </div>
             <p class="downloads"><a id="download-https-key" download>Download key file</a></p>
-            <p>To build a public record, serve this exact line without redirects and <a href="./publishers.html#witnesses">request captures</a>. Without DNSSEC, three resolvers must agree. Readers check archives by default, not this website. DNSSEC verification needs no archive.</p>
+            <p><a href="./basics.html#dnssec-and-dns">DNSSEC is recommended</a> and needs no website copy, history or witness. For unsigned DNS, first <a href="./publishers.html#key-history">publish a signed history</a>. Serve this line without redirects and <a href="./publishers.html#witnesses">confirm a witness capture</a> before using the key. Readers check three resolvers and, by default, archives rather than your website.</p>
 
             <p class="domain-meta field-gap">Optional: the public key itself, for people and tools that want to fetch it, at:<br><code id="pub-path-url"></code></p>
             <p class="downloads"><a id="download-pub-key" download>Download public key</a></p>

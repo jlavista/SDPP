@@ -1,11 +1,14 @@
 import { expect, test } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
+import { loadPrivateKey } from '../web/keyfile';
+import { historyAdd } from '../web/keyhistory';
 import { ACAO, AUTHENTIC_DATA, answerDns, dnsResponse, dohQuery, other, ref, REVOKED_TXT, routeHttps, soa } from './helpers';
 
-const version = '0.4.0-preview.2';
+const version = '0.4.0-preview.3';
 
-test('bundled CMS checker requires DNS agreement before optional archives and separate site diagnostics', async ({ page }) => {
+test('bundled CMS checker respects network choices and requires history and a capture for unsigned DNS', async ({ page }) => {
+  const key = await loadPrivateKey(Buffer.from(ref.private_key_pem));
   const bundle = execFileSync('tar', ['-xOf', resolve('dist', 'downloads', `sdpp-drupal-${version}.tar.gz`), 'sdpp/js/sdpp-browser.js']);
   await page.route('**/cms.html', route => route.fulfill({ contentType: 'text/html', body: '<title>CMS</title>' }));
   await page.route('**/sdpp-browser.js', route => route.fulfill({ contentType: 'text/javascript', body: bundle }));
@@ -42,6 +45,10 @@ test('bundled CMS checker requires DNS agreement before optional archives and se
       return route.fulfill({ headers: ACAO, body: (mode === 'conflict' ? REVOKED_TXT : ref.dns_txt) + '\n' });
     }
     if (url.hostname === 'example.org') {
+      if (url.pathname === '/.well-known/sdpp/history/entries.txt') {
+        const line = historyAdd([], 'example.org', mode === 'unlisted' ? 'other' : mode, key);
+        return route.fulfill({ headers: ACAO, contentType: 'text/plain', body: line + '\n' });
+      }
       const body = url.href === target ? ref.https_body : ref.public_key_base64;
       return route.fulfill({ headers: ACAO, contentType: 'text/plain', body });
     }
@@ -63,15 +70,22 @@ test('bundled CMS checker requires DNS agreement before optional archives and se
     expect(await check(selector, { website: true })).toMatchObject({ ok: false, verdict });
     expect([...hosts].sort()).toEqual(selector === 'indeterminate' ? [dns[0]] : dns);
   }
-  expect(await check('match')).toMatchObject({ ok: true, badge: 'Ready (DNS + public record)',
+  expect(await check('match')).toMatchObject({ ok: false, verdict: 'publication-incomplete',
     publicRecord: { onRecordSince: 1795305600 } });
   expect([...hosts].sort()).toEqual(['archive.org', 'arquivo.pt', ...dns]);
-  expect(await check('absent')).toMatchObject({ ok: true, verdict: 'ready-dns' });
+  expect(await check('match', { website: true })).toMatchObject({ ok: true, badge: 'Ready (DNS + public record)' });
+  for (const selector of ['absent', 'unlisted']) {
+    expect(await check(selector, { website: true })).toMatchObject({ ok: false, verdict: 'publication-incomplete' });
+  }
   expect(await check('conflict', { website: true })).toMatchObject({
     ok: false, verdict: 'witness-conflict', httpsMatched: true, pubPresent: true,
   });
-  expect(await check('match', { witnesses: false })).toMatchObject({ ok: true, verdict: 'ready-dns' });
+  expect(await check('match', { witnesses: false })).toMatchObject({ ok: false, verdict: 'publication-incomplete' });
   expect([...hosts].sort()).toEqual(dns);
+  expect(await check('match', { website: true, witnesses: false })).toMatchObject({
+    ok: false, verdict: 'publication-incomplete', httpsMatched: true,
+  });
+  expect([...hosts].sort()).toEqual([...dns, 'example.org']);
 });
 
 test.describe('Platform Integrations page (integrations.html)', () => {

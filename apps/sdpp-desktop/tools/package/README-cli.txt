@@ -26,6 +26,13 @@ fully offline. Verifying looks up the publisher's key with DNS-over-HTTPS.
 "verify" exits with 0 when every signature is verified, 1 otherwise, and 2
 on errors.
 
+Before signing, publish the key record. DNSSEC is recommended: an
+authenticated TXT record is enough. With unsigned DNS, first publish
+your signed history ("sdpp help history-add"). Serve the same line in
+DNS and at https://example.org/.well-known/sdpp/press1.txt. Check that
+three independent resolvers agree, then use "sdpp witness save" and
+"sdpp witness status" to request and confirm a matching capture.
+
 DNSSEC verification skips archives. For unsigned DNS, three independent
 resolvers must agree. Public archives then see the key record URL and
 your address, not your document. Disable them with --no-witness.

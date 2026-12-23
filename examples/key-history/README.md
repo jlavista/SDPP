@@ -70,10 +70,16 @@ Later changes work the same way:
 
 ## Publishing and monitoring
 
-This is a local example, not a key history published by `example.org`. A real domain serves `entries.txt` at
+This is a local example, not a key history published by `example.org`. Publishers using unsigned DNS must keep
+this history of their own keys. With DNSSEC it is optional. Serve `entries.txt` at
 `https://<domain>/.well-known/sdpp/history/entries.txt` as `text/plain`, and
 `Access-Control-Allow-Origin: *` lets browser checkers read it. Keep its LF line endings: a Git repository that holds
 the history needs `.well-known/sdpp/history/** -text` in its `.gitattributes`.
+
+For unsigned DNS, publish the updated history before adding a new signing key to DNS. Check that three
+independent resolvers agree, serve the same TXT line at `https://<domain>/.well-known/sdpp/<selector>.txt`
+and [confirm a matching witness capture](https://sdpp.net/publishers.html#witnesses) before signing.
+Archiving `entries.txt` does not replace a capture of the individual key record.
 
 Save a checked copy outside the website. On subsequent checks, use
 `sdpp history-verify --domain DOMAIN --dns --pinned saved/entries.txt` to compare the served copy with

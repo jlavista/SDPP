@@ -104,9 +104,14 @@
       <header><p class="kicker">Topic 03</p><h2 id="publishing-title">Publishing</h2></header>
       <div>
         <details>
+          <summary>Why recommend DNSSEC but also support unsigned DNS?</summary>
+          <p>SDPP recommends DNSSEC because it authenticates the DNS record that identifies the signing key. In a <a href="./basics.html#dnssec-and-dns">survey of the top 1,000 domains in the Tranco ranking</a>, about one in ten published DNSSEC keys. The survey did not test whether the chain of trust validated. SDPP also supports domains proven to have unsigned DNS. It never treats broken or uncertain DNSSEC as unsigned.</p>
+          <p>Unsigned answers can be spoofed. Three independent resolvers must agree, and the publisher must maintain a signed <a href="#key-history">public key history</a> and obtain a matching <a href="#witnesses">witness capture</a> for each key. A dated copy can expose a change without a reader visiting the publisher. A monitor can compare a retained history with a new one. Neither prevents all three resolvers from receiving the same false answer from a compromised source.</p>
+        </details>
+        <details>
           <summary>How do I authorize a signing key for my domain?</summary>
           <p>Run <code>sdpp keygen</code>, or use the <a href="./sign.html">key &amp; DNS setup page</a>, to create a dedicated ML-DSA key pair and choose a selector, a name for that key. For selector <code>press1</code> it writes three files: the passphrase-encrypted private key <code>press1.pem</code>, the public key <code>press1.pub</code>, and <code>press1.txt</code>, a single line such as <code>v=SDPP1; a=mldsa87; ph=...</code> that names the algorithm and carries the SHA-512 fingerprint of the public key. For domain <code>example.org</code>, publish that line as the only SDPP TXT record at <code>press1._sdpp.example.org</code>. Keep the private key separate from the website. Do not reuse a TLS or DKIM key.</p>
-          <p>DNS TXT is mandatory. A website is not. For <a href="./publishers.html#witnesses">optional archive captures</a>, serve <code>press1.txt</code>, the very same line, as plain text at <code>https://example.org/.well-known/sdpp/press1.txt</code> without redirects. Use <code>Access-Control-Allow-Origin: *</code> to allow direct browser checks of this public file. That header is not needed for capture and cannot enable browser access to an archive. The optional <code>press1.pub</code> helps tools audit your setup; verifiers never need it. These are static public files; your server runs no signing service.</p>
+          <p>DNS TXT is mandatory. With DNSSEC, no website copy is needed. With unsigned DNS, publish the history and serve the exact line as plain text at <code>https://example.org/.well-known/sdpp/press1.txt</code> without redirects. <a href="./publishers.html#witnesses">Confirm an archive capture</a> before using the key. Use <code>Access-Control-Allow-Origin: *</code> to allow direct browser checks of public files. That header is not needed for capture and cannot enable browser access to an archive. The optional <code>press1.pub</code> helps tools audit your setup; verifiers never need it.</p>
         </details>
         <details>
           <summary>Can a static site or a CDN distribute signed downloads?</summary>
@@ -114,13 +119,14 @@
         </details>
         <details>
           <summary>Can a signed file remain verifiable decades later if DNS records are gone?</summary>
-          <p>For DNSSEC-signed domains, yes, using an optional archived DNSSEC chain (<code>dns=</code>) bound to the signature by a joint <a href="https://www.rfc-editor.org/rfc/rfc3161">RFC 3161</a> timestamp. The archive packages the DNSSEC chain from the DNS root zone (pinned to IANA's RFC 9718 root trust anchors) down to the domain's <code>TXT</code> key record, and the joint timestamp proves that chain and the signature existed together within every RRSIG validity window. Because DNSSEC does not bind unsigned domains, archived proof is available only for DNSSEC-signed domains and is unavailable for all unsigned-DNS paths. A witness capture cannot replace it.</p>
+          <p>Yes, for historical authorization if the file and its signature preserve a valid DNSSEC chain (<code>dns=</code>) and a trusted joint <a href="https://www.rfc-editor.org/rfc/rfc3161">RFC 3161</a> timestamp (<code>tst=</code>) over both the signature and that chain. You also need the applicable trust anchors. No website or publisher-maintained history is needed, even after the domain expires. A timestamp over just the signature, a witness capture or an unsigned domain's key history cannot supply that proof. This evidence supports accountability, not a legal guarantee of non-repudiation.</p>
           <p>In live mode, verifiers still check live DNS first and report archived DNSSEC proof separately as <strong>Archived DNSSEC evidence verified</strong>. Live <strong>Revoked</strong> always wins, and a failed live DNS lookup is never silently upgraded into live <strong>Verified</strong>. Verifiers can also offer an explicit opt-in offline archive-only mode that makes zero network requests and warns that live revocation was not checked.</p>
         </details>
         <details>
           <summary>How do I rotate, retire, or revoke a key?</summary>
-          <p>For a planned rotation, publish the key record (and, for witnesses, the HTTPS line) of a new selector before switching signers. Moving to another algorithm, for example from ML-DSA-65 to ML-DSA-87, is also a rotation to a new selector. To retire an uncompromised old key without invalidating older timestamped documents, append a cutoff timestamp such as <code>; na=1800000000</code> to its key record (in DNS and any HTTPS copy, then request new captures): a trusted RFC 3161 timestamp must establish that the latest possible time, including uncertainty, is at or before the cutoff. If accuracy is unknown and no trusted bound is configured, or the signature has no qualifying timestamp, the result is <strong>Unable to verify</strong>.</p>
-          <p>To revoke a compromised key, replace its line with an empty fingerprint, for example <code>v=SDPP1; a=mldsa87; ph=</code>, in DNS immediately. Update any website copy and request fresh captures. Neither is required for <strong>Revoked</strong>. Never reactivate that selector or reuse it for another key. DNS caches can delay revocation; once observed, even a legitimate old signature or archived DNSSEC proof under that selector is <strong>Revoked</strong>. The <a href="./rotate.html">key rotation &amp; revocation guide</a> walks through rotation, retirement, and revocation, and shows how to record each change if you keep a <a href="#key-history">key history</a>.</p>
+          <p><strong>Rotate:</strong> choose a new selector, including when you change algorithms. With DNSSEC, publish and check the new TXT record before switching signers. With unsigned DNS, first add the key to the signed <a href="#key-history">history</a>, publish the matching DNS and HTTPS records, then confirm a matching witness capture before switching.</p>
+          <p><strong>Retire:</strong> add a cutoff such as <code>; na=1800000000</code> to the old key record. Use the same cutoff in the history and any HTTPS copy, and refresh the captures. Older signatures need a trusted RFC 3161 timestamp whose latest possible time, including uncertainty, is at or before the cutoff. Without a qualifying timestamp the result is <strong>Unable to verify</strong>.</p>
+          <p><strong>Revoke:</strong> if a key is compromised, replace its DNS record immediately with an empty fingerprint, for example <code>v=SDPP1; a=mldsa87; ph=</code>. Never wait for history, website or archive updates. With unsigned DNS, follow up with all three. Once DNS caches refresh, <strong>Revoked</strong> applies even to older signatures with timestamps or archived evidence. Never reuse the selector. See the <a href="./rotate.html">key rotation &amp; revocation guide</a>.</p>
         </details>
         <details>
           <summary>Does the signed date prove when a file existed?</summary>
@@ -142,7 +148,7 @@
         </details>
         <details>
           <summary>Can the signature travel inside the file instead of a separate .sdpp file?</summary>
-          <p>Yes, experimentally, for 16 common formats: PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3, DOCX, XLSX, PPTX, HTML, JavaScript, CSS and JSON. The signer adds one small block that viewers, browsers and Office apps ignore, and the signature covers every other byte of the file. Use the <a href="./sign.html">browser signer</a> with "Embed the signature", or <code>sdpp sign --embed</code>; the <a href="./verify-file.html">verifier</a> finds the signature automatically. See the <a href="./developers.html#embedded">exact placement rules</a>.</p>
+          <p>Yes. All <a href="./specifications.html#embedded">16 embedded formats</a> use the same rule: the verifier removes the signature block and reconstructs the exact original bytes. Use the <a href="./sign.html">browser signer</a> with "Embed the signature", or <code>sdpp sign --embed</code>. The <a href="./verify-file.html">verifier</a> finds the signature automatically. See the <a href="./developers.html#embedded">format-specific limits</a> before signing.</p>
           <p>Embedded signatures don't survive tools that rewrite the file. Social networks re-encode uploaded photos and video, and document-management systems (for example, tools that apply sensitivity labels) re-save PDFs or Office documents. The result is then <strong>Unsigned</strong> or <strong>Invalid</strong>, never a false success. Office documents also have a size limit: the signature lives in the ZIP comment, which holds at most 65,535 bytes, enough for about three timestamped ML-DSA-87 signatures. If a signature or timestamp does not fit, the signer leaves the file unchanged and says so. A detached <code>.sdpp</code> file works for any file type.</p>
         </details>
         <details>
@@ -194,7 +200,7 @@
         </details>
         <details>
           <summary>How does SDPP relate to Sigstore?</summary>
-          <p>Sigstore is built for software supply chains. Signers get short-lived certificates tied to an account identity, such as a GitHub workflow or an email address, and every signature is recorded in a public transparency log. That gives strong auditing, but depends on Sigstore's certificate authority and log. SDPP needs no account, certificate authority or log: a domain's DNS is the only directory. In exchange, SDPP has no transparency log to reveal misuse of a key. The optional <a href="#key-history">key history</a> logs a domain's key changes, not its signatures.</p>
+          <p>Sigstore's public service uses short-lived certificates tied to identities such as a GitHub workflow or an email address, and a transparency log for signatures. SDPP uses a domain's DNS to authorize a key, without a public log of individual signatures. For unsigned DNS, witnesses preserve key records and the <a href="#key-history">key history</a> records key changes, not which documents were signed.</p>
         </details>
         <details>
           <summary>How does SDPP relate to C2PA Content Credentials?</summary>
@@ -202,7 +208,7 @@
         </details>
         <details>
           <summary>What about certificate-based PDF signatures?</summary>
-          <p>PDF readers can verify signatures made with X.509 document-signing certificates, usually bought from a certificate authority that checks an organization's legal name. Readers then see that legal entity name instead of the domain they recognize, and the publisher pays for and renews the certificate. SDPP needs only control of a domain, and shows that domain in the result.</p>
+          <p>Native PDF signatures can identify a certificate holder through X.509. The <a href="./specifications.html#embedded-pdf">SDPP PDF profile</a> identifies the signing domain and uses the same verification rules as the other embedded formats. It is not a native PDF signature. Use a sidecar for a PDF that already has a native signature, is linearized or encrypted, or cannot be parsed without repair.</p>
         </details>
       </div>
     </section>
@@ -212,12 +218,12 @@
       <div>
         <details>
           <summary>What is the key history?</summary>
-          <p>An optional, public record of key changes at <code>https://example.org/.well-known/sdpp/history/entries.txt</code>. Each line adds, retires or revokes a key and, after the first, includes the SHA-512 hash of the previous line. A new key signs its addition with ML-DSA. An existing key, ideally an offline root, can endorse a change. A later change without an endorsement raises a warning.</p>
+          <p>A public record of key changes at <code>https://example.org/.well-known/sdpp/history/entries.txt</code>. Each line adds, retires or revokes a key and, after the first, includes the SHA-512 hash of the previous line. A new key signs its addition with ML-DSA. An existing key, ideally an offline root, can endorse a change. A later change without an endorsement raises a warning.</p>
           <p>Readers can inspect endorsements and the dates the publisher reports. Monitors can compare successive copies and look for differences from DNS. <a href="./key-history.html">Check a domain's key history</a> or try the <a href="./examples/key-history/entries.txt">example file</a>.</p>
         </details>
         <details>
           <summary>Is it required?</summary>
-          <p>No. Publishers can keep one or not, and verifiers need not check it: signatures verify exactly the same way with or without a history, because the key record in DNS is the only authority. You can start one at any time; the <a href="./publishers.html#key-history">publisher guide</a> shows how, with the <code>sdpp</code> command-line tool.</p>
+          <p><strong>For publishers:</strong> yes with unsigned DNS, no with DNSSEC. The <a href="./publishers.html#key-history">publisher guide</a> shows how to create and maintain it. <strong>For readers:</strong> checking it is always optional. The file verifier does not fetch the history by default because that would contact the publisher. Only DNS authorizes a key.</p>
         </details>
         <details>
           <summary>Does it change verification results?</summary>
@@ -278,7 +284,7 @@
         </details>
         <details>
           <summary>Why is a new key not getting the public record result?</summary>
-          <p>The default policy requires a matching observation at least 30 days old within the newest matching run. A new capture may only show <strong>Key first seen</strong>. <a href="./publishers.html#witnesses">Save the record</a> before first use, then re-save after changes.</p>
+          <p>A fresh matching capture meets the unsigned DNS publisher requirement. For readers to see <strong>Verified (DNS + public record)</strong>, the default policy requires a matching observation at least 30 days old within the newest matching run. Until then, a new capture may only show <strong>Key first seen</strong>. <a href="./publishers.html#witnesses">Save the record</a> before first use, then re-save after changes.</p>
         </details>
       </div>
     </section>

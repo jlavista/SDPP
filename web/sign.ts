@@ -255,7 +255,7 @@ export function wireSigner() {
     keyDownloads.hidden = false;
     const note = document.createElement('p');
     note.append(`Download ${sel}.pem now and keep it offline, outside your website and any synced folder: the key exists only in this tab. `,
-      'Publish the DNS record on the right. For key record witnesses, also serve the same line over HTTPS.');
+      'Use DNSSEC if possible. For unsigned DNS, publish a signed key history, serve the same line over HTTPS and confirm a witness capture before signing.');
     keyStatus.replaceChildren(element('strong', `${algorithmLabel(key.algorithm)} key pair ready in memory`), keySummary(key), note);
     updateConfig();
     updateSignerAvailability();

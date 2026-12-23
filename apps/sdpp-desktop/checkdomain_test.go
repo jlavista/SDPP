@@ -76,7 +76,7 @@ func TestCheckDomain(t *testing.T) {
 	ready := "example.org (selector \"key1\") is ready: files signed with this ML-DSA-87 key verify as "
 	pubMissing := "Not available (optional): Server returned HTTP 404 (expected HTTP 200). Verifiers do not need it; " +
 		"publishing the Base64 public key here helps tools that audit your setup."
-	agreed := "Ready (DNS, 3 resolvers)"
+	const needLine = "Not ready: Serve the exact DNS line at " + txtURL + " as text/plain with no redirect and at most one final LF."
 	const captureWarning = " For witnesses, avoid redirects and use only an optional final LF."
 
 	type expect struct {
@@ -115,17 +115,17 @@ func TestCheckDomain(t *testing.T) {
 			pubLevel: "ok",
 		}},
 		{"line with CRLF", "insecure", []string{line}, map[string]*getResponse{"example.org " + txtPath: served(line + "\r\n")}, expect{
-			verdict:  agreed,
+			verdict:  needLine,
 			https:    "HTTP 200, text/plain, CORS-readable. The line is byte-identical to the DNS key record." + captureWarning,
 			pub:      pubMissing,
 			requests: []string{"example.org " + txtPath, "example.org " + pubPath},
 		}},
 		{"line missing", "insecure", []string{line}, nil, expect{
-			verdict: agreed,
+			verdict: needLine,
 			https:   "Server returned HTTP 404 (expected HTTP 200).",
 		}},
 		{"line differs", "insecure", []string{line}, map[string]*getResponse{"example.org " + txtPath: served(keyLine(t, other87))}, expect{
-			verdict: agreed,
+			verdict: needLine,
 			https:   "HTTP 200, text/plain, CORS-readable. But the body is not the DNS line byte for byte (optionally followed by one LF or CRLF, at most 256 octets).",
 		}},
 		{"line too long", "insecure", []string{line}, map[string]*getResponse{"example.org " + txtPath: served(line + strings.Repeat(" ", 300))}, expect{
@@ -137,14 +137,14 @@ func TestCheckDomain(t *testing.T) {
 		}},
 		{"line without CORS", "insecure", []string{line}, map[string]*getResponse{
 			"example.org " + txtPath: {Status: 200, ContentType: "text/plain", Body: []byte(line)}}, expect{
-			https: "The response lacks the header Access-Control-Allow-Origin: *, so browser verifiers cannot read it.",
+			https: "HTTP 200, text/plain. Browser checks need Access-Control-Allow-Origin: *. The line is byte-identical to the DNS key record.",
 		}},
 		{"allowed redirect", "insecure", []string{line}, map[string]*getResponse{
 			"example.org " + txtPath:     redirect("https://www.example.org"+txtPath, "*"),
 			"www.example.org " + txtPath: served(line + "\n"),
 			"example.org " + pubPath:     redirect(pubPath, "*"),
 		}, expect{
-			verdict: agreed,
+			verdict: needLine,
 			https: "HTTP 200, text/plain, CORS-readable. The line is byte-identical to the DNS key record (after an allowed redirect to " +
 				"https://www.example.org" + txtPath + ")." + captureWarning,
 			pub:      "Not available (optional): Redirected to " + pubURL + "; only one redirect to the same path on www.example.org is allowed. Verifiers do not need it; publishing the Base64 public key here helps tools that audit your setup.",
@@ -293,16 +293,16 @@ func TestCheckDomain(t *testing.T) {
 
 	z.state = "insecure"
 	code, out, _ = runCLI(t, "", "check-domain", "example.org", "key1")
-	if code != 0 || !strings.Contains(out, "  Verdict      "+agreed) || !strings.Contains(out, "No usable capture") ||
+	if code != 1 || !strings.Contains(out, "  Verdict      "+needLine) || !strings.Contains(out, "No usable capture") ||
 		!strings.Contains(out, rows("HTTPS line", txtURL, "", "Server returned HTTP 404 (expected HTTP 200).", "",
 			"Publish the key record line at "+txtPath+".", "Public key", pubURL)) {
 		t.Errorf("not ready: exit %d\n%s", code, out)
 	}
 	fakeCheck(t, z, publisher{txtPath: line + "\n", pubPath: pub})
 	code, out, _ = runCLI(t, "", "check-domain", "example.org", "key1")
-	if code != 0 || !strings.Contains(out, rows("Verdict", agreed, "", "Three resolvers agree on the key. The optional HTTPS line matches DNS.")) ||
+	if code != 1 || !strings.Contains(out, "Not ready: Unsigned DNS requires a valid signed key history") ||
 		!strings.Contains(out, rows("To revoke", "replace the DNS key record and any published HTTPS line with: "+revocation)) {
-		t.Errorf("ready with HTTPS: exit %d\n%s", code, out)
+		t.Errorf("missing history: exit %d\n%s", code, out)
 	}
 	z.publish(t, "example.org", "key1", revocation)
 	fakeCheck(t, z, publisher{txtPath: revocation + "\n"})

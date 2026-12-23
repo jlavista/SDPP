@@ -2,18 +2,18 @@
 
 **Preview:** This version supports key record witnesses and three-resolver agreement.
 
-Java implementation of the Simple Domain Provenance Protocol (SDPP), library version 0.4.0-preview.2
+Java implementation of the Simple Domain Provenance Protocol (SDPP), library version 0.4.0-preview.3
 ([`draft-lavista-sdpp-01`](../../public/drafts/draft-lavista-sdpp-01.md)). A domain signs files with a post-quantum
 ML-DSA key (FIPS 204: `mldsa87`, the default, or `mldsa65`) and authorizes the key with a DNS TXT record. Verifiers
-check that record with DNSSEC or, for proven unsigned delegations, three agreeing DNS resolvers and
-optional key record witnesses. Every hash is SHA-512. Records live in a `.sdpp` sidecar or are embedded in one of 16 file formats, and can
+check that record with DNSSEC or, for proven unsigned delegations, three agreeing DNS resolvers
+followed by witness lookups by default. Every hash is SHA-512. Records live in a `.sdpp` sidecar or are embedded in one of 16 file formats, and can
 carry RFC 3161 timestamps.
 
 The library implements the cross-language contract in [`../API.md`](../API.md). With the `deterministic` option its
 records are byte-identical to the Go reference library, which generates the shared conformance fixtures in
 [`fixtures/`](../../fixtures).
 
-- Coordinates: `net.sdpp:sdpp:0.4.0-preview.2`
+- Coordinates: `net.sdpp:sdpp:0.4.0-preview.3`
 - License: BSD-3-Clause
 - Runtime: Java 25 or newer. ML-DSA comes from the JDK itself (JEP 497, provider `SUN`). The library always uses the
   JDK's implementation, even when another ML-DSA provider such as Bouncy Castle is registered ahead of it.
@@ -28,7 +28,7 @@ records are byte-identical to the Go reference library, which generates the shar
 <dependency>
   <groupId>net.sdpp</groupId>
   <artifactId>sdpp</artifactId>
-  <version>0.4.0-preview.2</version>
+  <version>0.4.0-preview.3</version>
 </dependency>
 ```
 
@@ -36,10 +36,10 @@ To build and install it into your local repository from this directory, run `mvn
 
 ### Downloaded jar
 
-Put `sdpp-0.4.0-preview.2.jar` on the classpath together with its runtime dependencies:
+Put `sdpp-0.4.0-preview.3.jar` on the classpath together with its runtime dependencies:
 
 ```
-sdpp-0.4.0-preview.2.jar
+sdpp-0.4.0-preview.3.jar
 bcprov-jdk18on-1.79.jar
 bcpkix-jdk18on-1.79.jar
 bcutil-jdk18on-1.79.jar
@@ -59,7 +59,8 @@ import java.nio.file.*;
 SigningKey key = Sdpp.generateKey();
 Files.writeString(Path.of("news.key"), Sdpp.exportPrivateKey(key, "correct horse battery staple"));
 
-// Authorize it with a TXT record. For optional witnesses, serve the same line over HTTPS.
+// Publish the TXT record, preferably with DNSSEC. For unsigned DNS, publish the signed history
+// first, serve the same line over HTTPS and confirm a matching witness capture before signing.
 byte[] publicKey = Sdpp.publicKey(key);
 System.out.println(Sdpp.dnsName("example.com", "news"));     // news._sdpp.example.com
 System.out.println(Sdpp.dnsTxtRecord(publicKey));            // v=SDPP1; a=mldsa87; ph=<Base64 SHA-512 of the key>
@@ -115,7 +116,7 @@ arguments are overloads or an options builder (`SignOptions`, `VerifyOptions`, `
 
 | Name | Value |
 |---|---|
-| `String VERSION` | `"0.4.0-preview.2"` |
+| `String VERSION` | `"0.4.0-preview.3"` |
 | `List<String> ALGORITHMS` | `mldsa87`, `mldsa65` (default first) |
 | `String DEFAULT_ALGORITHM` | `mldsa87` |
 | `List<String> SUPPORTED_FORMATS` | The 16 embedded bindings: png, jpeg, webp, gif, pdf, mov, mp4, webm, mp3, docx, xlsx, pptx, html, js, css, json |
@@ -193,7 +194,7 @@ signed and never changes a verification result. A value that is not canonical pa
 | Signature | Description |
 |---|---|
 | `List<OfflineResult> verifyOffline(byte[] data[, VerifyOptions o])` | Checks each record's digest and signature against the key it encloses, without network access. Throws `SdppFormatException` for malformed framing. |
-| `Report verify(byte[] data[, VerifyOptions o])` | Runs the draft's full procedure: parse, policy, digest, signature, timestamps and key record (DNSSEC or three resolvers with optional witnesses), including revocation. |
+| `Report verify(byte[] data[, VerifyOptions o])` | Runs the draft's full procedure: parse, policy, digest, signature, timestamps and key record (DNSSEC or three resolvers with witnesses enabled by default), including revocation. |
 | `Answer lookupKey(String domain, String selector[, String resolver])` | Looks up the TXT record over DoH (RFC 8484, DO bit set). `state` is `secure`, `insecure` (proven unsigned delegation) or `indeterminate`. |
 | `byte[] fetchHttpsKey(String domain, String selector)` | Fetches the HTTPS key file: HTTPS only, at most 256 octets, `text/plain`, at most one allowed redirect. |
 | `boolean redirectAllowed(String domain, String selector, int status, String location)` | True only for a 301, 302, 307 or 308 redirect between `<domain>` and `www.<domain>` for the same key file. |
@@ -243,10 +244,11 @@ An `na` with a leading zero, after 9999-12-31T23:59:59Z, or on a revocation make
 `TimestampOptions.builder()` has `.record(int)`, `.record(String)` (a number or `last`), `.last()`, `.filename(String)`,
 `.renew(boolean)` and `.build()`.
 
-### Key history (optional; informational)
+### Key history
 
-A domain may publish an append-only key history at `https://<domain>/.well-known/sdpp/history/entries.txt`. It has one
-entry per key addition, retirement or revocation, each signed with ML-DSA and linked to the previous entry by SHA-512.
+Publishers must maintain a signed history with unsigned DNS. With DNSSEC it is optional.
+Serve the append-only history at `https://<domain>/.well-known/sdpp/history/entries.txt`. It has one
+entry per key addition, retirement or revocation. Each new key signs its addition; SHA-512 links successive entries.
 Nothing here changes a verification result: `verify` never retrieves a
 history and ignores `kh`, and only `fetchHistory` uses the network. Show history information beside the SDPP status,
 never instead of it. Section 6 of [`API.md`](../API.md) has the entry grammar, the chain rules and the exact summary
@@ -339,14 +341,14 @@ selector, and unknown option values. I/O failures throw `UncheckedIOException`.
 
 ```
 mvn test                                                      # conformance, edge cases, timestamp attach
-mvn test -Dtest=PythonInteropTest -Dsdpp.python=<python.exe>  # + interop with the Python 0.4.0-preview.2 library
+mvn test -Dtest=PythonInteropTest -Dsdpp.python=<python.exe>  # + interop with the Python 0.4.0-preview.3 library
 mvn test -Dtest=LiveTest -Dsdpp.live=true                     # + live DNS/HTTPS check against sdpp.net
 mvn test -Dsdpp.fixtures=<path to fixtures>                   # if fixtures/ isn't found by walking up
 ```
 
 The default run uses no network. `LiveTest` and `PythonInteropTest` are reported as skipped unless enabled:
 
-- `PythonInteropTest` also needs `python/sdpp/__init__.py` at version 0.4.0-preview.2 and an interpreter with that library's
+- `PythonInteropTest` also needs `python/sdpp/__init__.py` at version 0.4.0-preview.3 and an interpreter with that library's
   dependencies.
 - `LiveTest` verifies `https://sdpp.net/examples/dispatch.txt` (selector `pq1`) and needs the published sdpp.net
   records.

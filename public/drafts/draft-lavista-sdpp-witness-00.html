@@ -7,7 +7,7 @@
 <title>Simple Domain Provenance Protocol (SDPP): Key Record Witnesses</title>
 <meta content="Juan Lavista Ferres" name="author">
 <meta content="
-       A key record witness is a public service that retrieves a publisher's key record and makes a dated copy available. This optional extension to the Simple Domain Provenance Protocol defines constrained capture pointers, lookup profiles and a public-record result. A capture is neither current authorization nor proof of continuous publication.
+       A key record witness is an independent public service that retrieves a publisher's key record and makes a dated copy available. This document defines the witness requirement for SDPP publishers using unsigned DNS, constrained capture pointers, lookup profiles and a public-record result. A capture is neither current authorization nor proof of continuous publication.
     " name="description">
 <meta content="xml2rfc 3.35.0" name="generator">
 <meta content="draft-lavista-sdpp-witness-00" name="ietf.draft">
@@ -1255,7 +1255,7 @@ li > p:last-of-type:only-child {
 <h1 id="title">Simple Domain Provenance Protocol (SDPP): Key Record Witnesses</h1>
 <section id="section-abstract">
       <h2 id="abstract"><a href="#abstract" class="selfRef">Abstract</a></h2>
-<p id="section-abstract-1">A key record witness is a public service that retrieves a publisher's key record and makes a dated copy available. This optional extension to the Simple Domain Provenance Protocol defines constrained capture pointers, lookup profiles and a public-record result. A capture is neither current authorization nor proof of continuous publication.<a href="#section-abstract-1" class="pilcrow">¶</a></p>
+<p id="section-abstract-1">A key record witness is an independent public service that retrieves a publisher's key record and makes a dated copy available. This document defines the witness requirement for SDPP publishers using unsigned DNS, constrained capture pointers, lookup profiles and a public-record result. A capture is neither current authorization nor proof of continuous publication.<a href="#section-abstract-1" class="pilcrow">¶</a></p>
 </section>
 <div id="status-of-memo">
 <section id="section-boilerplate.1">
@@ -1360,7 +1360,7 @@ li > p:last-of-type:only-child {
       <h2 id="name-introduction">
 <a href="#section-1" class="section-number selfRef">1. </a><a href="#name-introduction" class="section-name selfRef">Introduction</a>
       </h2>
-<p id="section-1-1">An SDPP file carries the public key. A reader can check its fingerprint against live DNS without telling the publisher which selector the reader is checking over HTTPS. For a proven unsigned delegation, a verifier can additionally ask independent web archives how far back the same key record was observed. Neither this check nor a witness is required to publish SDPP. A capture of a key history is not an observation of the individual key record.<a href="#section-1-1" class="pilcrow">¶</a></p>
+<p id="section-1-1">An SDPP file carries the public key. A reader can check its fingerprint against live DNS without requesting the key from the publisher's website. DNSSEC is recommended and needs no witness. Publishers with a proven unsigned delegation must arrange for independent captures and maintain a signed public key history under <span>[<a href="#SDPPCORE" class="cite xref">SDPPCORE</a>]</span>. A verifier can ask archives how far back they observed the same record. A capture of the history is not an observation of an individual key record.<a href="#section-1-1" class="pilcrow">¶</a></p>
 <p id="section-1-2">The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as described in BCP 14 <span>[<a href="#RFC2119" class="cite xref">RFC2119</a>]</span> <span>[<a href="#RFC8174" class="cite xref">RFC8174</a>]</span> when, and only when, they appear in all capitals, as shown here.<a href="#section-1-2" class="pilcrow">¶</a></p>
 </section>
 </div>
@@ -1406,7 +1406,7 @@ locator    = 1*128( ALPHA / DIGIT / "-" / "_" / "." )
           <p id="section-3-1.6.1">A timeout, inaccessible service, missing capture, invalid response or rate limit supplies no observation; it is not a mismatch. Report which witnesses were consulted, their availability, usable dates and match flags, policy parameters and results. Display "on record since" as the oldest matching observation in the examined run, not the first publication date. Missing dates are unknown, not zero.<a href="#section-3-1.6.1" class="pilcrow">¶</a></p>
 </li>
       </ol>
-<p id="section-3-2">The reference policy <span>[<a href="#POLICY" class="cite xref">POLICY</a>]</span> uses 2592000 seconds (30 days) and one witness. These are local choices, not protocol constants. An implementation MAY disable the extension, select registered services or raise the minimum. Query all selected indexes, not just the first that agrees. Cache observations, not authorization, for at most one day; compare again with current DNS. Back off on throttling and obey service limits. Never substitute a different service for a disabled one.<a href="#section-3-2" class="pilcrow">¶</a></p>
+<p id="section-3-2">The reference policy <span>[<a href="#POLICY" class="cite xref">POLICY</a>]</span> uses 2592000 seconds (30 days) and one witness. These are local choices, not protocol constants. Verifiers supporting this procedure SHOULD run it by default for proven unsigned delegations after the DNS checks. Readers may disable lookups, select services or raise the minimum. A resolver-only result does not certify publisher compliance. Query all selected indexes, not just the first that agrees. Cache observations, not authorization, for at most one day; compare again with current DNS. Back off on throttling and obey service limits. Never substitute a different service for a disabled one.<a href="#section-3-2" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="iana-considerations">
@@ -1488,7 +1488,8 @@ locator    = 1*128( ALPHA / DIGIT / "-" / "_" / "." )
       <h2 id="name-publisher-guidance">
 <a href="#section-5" class="section-number selfRef">5. </a><a href="#name-publisher-guidance" class="section-name selfRef">Publisher guidance</a>
       </h2>
-<p id="section-5-1">Serve plain text at the key record URL with HTTP 200, without a redirect or crawler exclusion. Keep it identical to DNS. Request preservation through Save Page Now, Arquivo.pt ArchivePageNow or an authorized Perma.cc account. A request or queued job is not a confirmed capture. Inspect the results. Include returned pointer identifiers when signing or add them later. Save before first use (allow the policy interval), periodically and after any change, including retirement or revocation. Never delay an emergency revocation for archival. Preserve signed history separately; it is not a key record.<a href="#section-5-1" class="pilcrow">¶</a></p>
+<p id="section-5-1">Serve the DNS line as <code>text/plain</code> at the exact key record URL with HTTP 200, at most one final LF, no redirect and no crawler exclusion. Request preservation through Save Page Now or Arquivo.pt ArchivePageNow. Before using a new key, an unsigned DNS publisher MUST confirm at least one independent matching observation by checking the original URL, date, status and replay bytes as in the verification procedure. A request, queued job, index listing or link-only Perma.cc citation is insufficient. A fresh match meets this publication requirement; the separate age policy determines when readers can report <strong>Verified (DNS + public record)</strong>.<a href="#section-5-1" class="pilcrow">¶</a></p>
+<p id="section-5-2">Pointers are optional. Refresh captures periodically and request new ones after changes including retirement and revocation. Never delay an emergency DNS revocation for archival. Keep the signed history separately. A DNSSEC publisher MAY use the same services for audit purposes.<a href="#section-5-2" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="security-and-privacy-considerations">
@@ -1496,7 +1497,7 @@ locator    = 1*128( ALPHA / DIGIT / "-" / "_" / "." )
       <h2 id="name-security-and-privacy-consid">
 <a href="#section-6" class="section-number selfRef">6. </a><a href="#name-security-and-privacy-consid" class="section-name selfRef">Security and privacy considerations</a>
       </h2>
-<p id="section-6-1">The archives are independent observers, not authorities. Archives may accept submissions from anyone, omit or remove captures, show different views, or report wrong dates. This specification makes no assumption that a crawler validated the publisher's TLS certificate at capture time. Gaps, bounded sampling, stale caches and delayed indexing can hide changes or cause false alarms. A compromised service can block an unsigned-domain result or invent apparent age, but cannot supply missing DNS authorization. A common authoritative DNS compromise can fool multiple resolvers. Use DNSSEC when required. A capture is not an RFC 3161 timestamp <span>[<a href="#RFC3161" class="cite xref">RFC3161</a>]</span>, proof of possession, proof of historical DNSSEC authorization or proof of who published a file.<a href="#section-6-1" class="pilcrow">¶</a></p>
+<p id="section-6-1">The archives are independent observers, not authorities. Archives may accept submissions from anyone, omit or remove captures, show different views, or report wrong dates. This specification makes no assumption that a crawler validated the publisher's TLS certificate at capture time. Gaps, bounded sampling, stale caches and delayed indexing can hide changes or cause false alarms. A compromised service can block an unsigned-domain result or invent apparent age, but cannot supply missing DNS authorization. A common authoritative DNS compromise can fool multiple resolvers. Prefer DNSSEC. A capture is not an RFC 3161 timestamp <span>[<a href="#RFC3161" class="cite xref">RFC3161</a>]</span>, proof of possession, proof of historical DNSSEC authorization or proof of who published a file.<a href="#section-6-1" class="pilcrow">¶</a></p>
 <p id="section-6-2">Each lookup can reveal the client's address, time, domain and selector to a resolver or witness. Explain these disclosures before checking and offer an off switch. Use authenticated HTTPS, no credentials, cookies or referrer, no redirects, and respect configured proxies. Do not send document bytes, signature, digest or source URL. Use shared selectors, not per-reader identifiers. A pointer or unusual selector can be a tracking token. Do not automatically visit arbitrary links, fetch the publisher or relay requests through a verifier website.<a href="#section-6-2" class="pilcrow">¶</a></p>
 </section>
 </div>

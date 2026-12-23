@@ -143,6 +143,8 @@ type WitnessOptions struct {
 	IDs          []string
 	MinWitnesses int
 	Threshold    *int64
+	// Refresh bypasses cached observations when a publisher rechecks a new capture.
+	Refresh bool
 	// Get replaces the bounded HTTP 200 transport. No automatic redirects.
 	Get func(ctx context.Context, address string, limit int, at int64) ([]byte, error)
 }
@@ -358,7 +360,7 @@ func readWitness(ctx context.Context, id, target string, now int64, opts Witness
 
 func cachedWitness(ctx context.Context, id, target string, now int64, opts WitnessOptions) witnessEntry {
 	key := id + ":" + target
-	if opts.Get == nil {
+	if opts.Get == nil && !opts.Refresh {
 		witnessCache.Lock()
 		hit, ok := witnessCache.entries[key]
 		witnessCache.Unlock()

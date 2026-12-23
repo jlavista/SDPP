@@ -16,6 +16,12 @@ Protocol (https://sdpp.net). It is one program that works two ways:
 Close the window or click "Quit" in the app to stop it. Run "sdpp app
 --browser" to use the app in your web browser instead.
 
+For publishers, DNSSEC is recommended: an authenticated TXT record is
+enough. With unsigned DNS, publish your signed key history first. Serve
+the same key record in DNS and on your website, check that three
+independent resolvers agree, and confirm a matching archive capture
+before signing. See https://sdpp.net/publishers.html for the steps.
+
 DNSSEC verification skips archives. For unsigned DNS, three independent
 resolvers must agree before the public record check. Archives see the
 key URL and your address, not your document.

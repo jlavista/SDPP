@@ -37,7 +37,7 @@
                 <path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
               </svg>
               <label for="sign-content" class="dropzone-title">Choose or drop a file</label>
-              <p class="dropzone-sub" id="sign-content-sub">PDF, Office (DOCX/XLSX/PPTX), images (PNG/JPEG/WebP/GIF), video and audio (MP4/MOV/WebM/MP3) and web files (HTML/JS/CSS/JSON) get the signature inside the file. Any other file gets a small companion <code>.sdpp</code> file. Max 32 MiB.</p>
+              <p class="dropzone-sub" id="sign-content-sub">Eligible documents (PDF/DOCX/XLSX/PPTX), images (PNG/JPEG/WebP/GIF), video and audio (MP4/MOV/WebM/MP3) and HTML can carry the signature inside. JavaScript, CSS and JSON use a companion <code>.sdpp</code> file by default, as do unsupported formats. Max 32 MiB.</p>
               <input id="sign-content" class="dropzone-input" type="file" aria-describedby="sign-content-sub">
             </div>
             <div class="file-chip" id="sign-content-chip" hidden>
@@ -67,12 +67,12 @@
             <div><label for="sign-selector">Key selector</label><input id="sign-selector" type="text" placeholder="press1" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
           </div>
           <p class="hint" id="domain-preview" aria-live="polite" hidden></p>
-          <p class="hint">The selector is the name of your key in DNS (<code>&lt;selector&gt;._sdpp.&lt;domain&gt;</code>). It is filled in from the key file name when possible.</p>
+          <p class="hint">The selector names your key in DNS (<code>&lt;selector&gt;._sdpp.&lt;domain&gt;</code>). Before signing, <a href="./publishers.html#publish-key">publish the key</a> with DNSSEC if possible. Unsigned DNS requires a signed history and a confirmed witness capture. This offline signer does not check publication.</p>
 
           <details class="tsa-details field-gap" id="sign-options">
             <summary>Options</summary>
             <label class="check-row"><input id="sign-embed" type="checkbox" checked><span>Put the signature inside the file when the format supports it (otherwise a <code>.sdpp</code> file is created).</span></label>
-            <p class="hint">Embedding is experimental. Use a sidecar for scripts, styles, schema-validated JSON, or HTML with uncertain encoding or scripts that read their own source. Embedding changes the distributed bytes and adds a property to JSON.</p>
+            <p class="hint">Use a sidecar for scripts, styles, schema-validated JSON, or HTML with uncertain encoding or scripts that read their own source. Embedding changes the distributed bytes and adds a property to JSON. See the <a href="./developers.html#embedded">16 supported formats</a>.</p>
             <label for="sign-source" class="field-gap">Source URL <span>(optional, where the file is published)</span></label>
             <input id="sign-source" type="text" placeholder="https://example.org/report.pdf" autocomplete="off" spellcheck="false">
             <label for="sign-witness" class="field-gap">Key record witness pointers <span>(optional, comma-separated)</span></label>
@@ -80,7 +80,7 @@
             <p class="hint">Use the ID of your public key capture, not a URL. These unsigned hints travel with the signature. Wayback and Arquivo.pt need no hint.</p>
             <label for="sign-history" class="field-gap">Key history (entries.txt) <span>(optional)</span></label>
             <input id="sign-history" type="file" accept=".txt,text/plain" aria-describedby="sign-history-hint">
-            <p class="hint" id="sign-history-hint">If you keep a <a href="./key-history.html">key history</a>, choose your copy of <code>entries.txt</code>. It is checked like <code>sdpp sign --history</code>, and the signature then points to its newest entry (<code>kh=</code>). The file stays in your browser.</p>
+            <p class="hint" id="sign-history-hint">Choose your copy of <a href="./key-history.html"><code>entries.txt</code></a> to check it locally and add an optional pointer (<code>kh=</code>) to its newest entry. This does not publish the history.</p>
           </details>
 
           <div class="verify-actions">

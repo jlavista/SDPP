@@ -16,14 +16,15 @@ Abstract
 
    SDPP authenticates exact file bytes using a post-quantum signature
    and a key authorized by a signing domain.  A selector-specific DNS
-   TXT record commits to the public key.  For an authenticated unsigned
-   delegation, three independent resolvers must agree.  Optional key
-   record witnesses can corroborate the public record without a direct
-   request to the publisher.  This document defines records, signing
-   input, discovery, outcomes, key lifecycle, registries and the
-   detached binding.  Optional evidence, key history and experimental
-   embedded formats are specified separately.  A signature does not
-   establish truth, original authorship or safety.
+   TXT record commits to the public key.  DNSSEC is the recommended way
+   to authenticate that record.  For a proven unsigned delegation,
+   publishers maintain a witnessed record and signed public key history,
+   and verifiers require agreement among three independent resolvers.
+   This document defines records, signing input, discovery, outcomes,
+   key lifecycle, registries and the detached binding.  Companion
+   documents specify witnesses, history, time and archival evidence, and
+   embedded file formats.  A signature does not establish truth,
+   original authorship or safety.
 
 Status of This Memo
 
@@ -47,9 +48,8 @@ Copyright Notice
    Copyright (c) 2026 IETF Trust and the persons identified as the
    document authors.  All rights reserved.
 
-   This document is subject to BCP 78 and the IETF Trust's Legal
-   Provisions Relating to IETF Documents (https://trustee.ietf.org/
-   license-info) in effect on the date of publication of this document.
+
+
 
 
 
@@ -58,6 +58,9 @@ Lavista Ferres            Expires 25 June 2027                  [Page 1]
 Internet-Draft                  SDPP Core                  December 2026
 
 
+   This document is subject to BCP 78 and the IETF Trust's Legal
+   Provisions Relating to IETF Documents (https://trustee.ietf.org/
+   license-info) in effect on the date of publication of this document.
    Please review these documents carefully, as they describe your rights
    and restrictions with respect to this document.  Code Components
    extracted from this document must include Revised BSD License text as
@@ -70,7 +73,7 @@ Table of Contents
    2.  Requirements Language . . . . . . . . . . . . . . . . . . . .   3
    3.  Design Principles and Non-Goals . . . . . . . . . . . . . . .   3
    4.  Model and Terminology . . . . . . . . . . . . . . . . . . . .   4
-   5.  Signature Algorithms  . . . . . . . . . . . . . . . . . . . .   5
+   5.  Signature Algorithms  . . . . . . . . . . . . . . . . . . . .   6
    6.  Signature Record  . . . . . . . . . . . . . . . . . . . . . .   7
      6.1.  Domain names and input conversion . . . . . . . . . . . .   9
      6.2.  Size limits . . . . . . . . . . . . . . . . . . . . . . .  10
@@ -78,34 +81,31 @@ Table of Contents
    7.  Signing Input and Protected Content . . . . . . . . . . . . .  11
    8.  Public Key Discovery  . . . . . . . . . . . . . . . . . . . .  11
      8.1.  Key record  . . . . . . . . . . . . . . . . . . . . . . .  11
-     8.2.  DNS trust model . . . . . . . . . . . . . . . . . . . . .  13
-     8.3.  Three-resolver agreement and key record witnesses . . . .  14
-     8.4.  Publisher HTTPS confirmation  . . . . . . . . . . . . . .  15
-     8.5.  Public key file . . . . . . . . . . . . . . . . . . . . .  16
-     8.6.  DNS transport for browser verifiers . . . . . . . . . . .  16
-     8.7.  Discovery failures and fallback . . . . . . . . . . . . .  17
-   9.  Signing and Verification  . . . . . . . . . . . . . . . . . .  19
-     9.1.  Publisher signing procedure . . . . . . . . . . . . . . .  19
-     9.2.  Verification procedure  . . . . . . . . . . . . . . . . .  19
-     9.3.  Results for people and software . . . . . . . . . . . . .  22
-   10. Detached Binding  . . . . . . . . . . . . . . . . . . . . . .  23
-   11. Key Lifecycle . . . . . . . . . . . . . . . . . . . . . . . .  24
-   12. Deployment and Privacy  . . . . . . . . . . . . . . . . . . .  25
-   13. Security Considerations . . . . . . . . . . . . . . . . . . .  26
-     13.1.  Unsigned DNS and the trusted resolver  . . . . . . . . .  26
-     13.2.  Post-quantum considerations  . . . . . . . . . . . . . .  26
-     13.3.  Authority separation and compromised hosting . . . . . .  27
-     13.4.  Revocation and historical limitations  . . . . . . . . .  28
-     13.5.  Lookalike Domains  . . . . . . . . . . . . . . . . . . .  28
-     13.6.  Hostile files and resource limits  . . . . . . . . . . .  29
-   14. Conformance and Extensibility . . . . . . . . . . . . . . . .  29
-   15. IANA Considerations . . . . . . . . . . . . . . . . . . . . .  30
-     15.1.  SDPP Binding Identifiers . . . . . . . . . . . . . . . .  30
-   16. Relationship to Other Standards . . . . . . . . . . . . . . .  31
-   17. Implementation Status . . . . . . . . . . . . . . . . . . . .  32
-   18. Changes since -00 . . . . . . . . . . . . . . . . . . . . . .  32
-   19. References  . . . . . . . . . . . . . . . . . . . . . . . . .  32
-     19.1.  Normative References . . . . . . . . . . . . . . . . . .  33
+     8.2.  Publication profiles  . . . . . . . . . . . . . . . . . .  13
+     8.3.  DNS trust model . . . . . . . . . . . . . . . . . . . . .  14
+     8.4.  Three-resolver agreement and key record witnesses . . . .  15
+     8.5.  Publisher HTTPS confirmation  . . . . . . . . . . . . . .  16
+     8.6.  Public key file . . . . . . . . . . . . . . . . . . . . .  17
+     8.7.  DNS transport for browser verifiers . . . . . . . . . . .  17
+     8.8.  Discovery failures and fallback . . . . . . . . . . . . .  18
+   9.  Signing and Verification  . . . . . . . . . . . . . . . . . .  20
+     9.1.  Publisher signing procedure . . . . . . . . . . . . . . .  20
+     9.2.  Verification procedure  . . . . . . . . . . . . . . . . .  20
+     9.3.  Results for people and software . . . . . . . . . . . . .  23
+   10. Detached Binding  . . . . . . . . . . . . . . . . . . . . . .  24
+   11. Key Lifecycle . . . . . . . . . . . . . . . . . . . . . . . .  25
+     11.1.  Historical verification and non-repudiation  . . . . . .  26
+   12. Deployment and Privacy  . . . . . . . . . . . . . . . . . . .  26
+   13. Security Considerations . . . . . . . . . . . . . . . . . . .  27
+     13.1.  Unsigned DNS and the trusted resolver  . . . . . . . . .  27
+     13.2.  Post-quantum considerations  . . . . . . . . . . . . . .  28
+     13.3.  Authority separation and compromised hosting . . . . . .  29
+     13.4.  Revocation and historical limitations  . . . . . . . . .  29
+     13.5.  Lookalike Domains  . . . . . . . . . . . . . . . . . . .  29
+     13.6.  Hostile files and resource limits  . . . . . . . . . . .  30
+   14. Conformance and Extensibility . . . . . . . . . . . . . . . .  30
+   15. IANA Considerations . . . . . . . . . . . . . . . . . . . . .  31
+     15.1.  SDPP Binding Identifiers . . . . . . . . . . . . . . . .  32
 
 
 
@@ -114,11 +114,16 @@ Lavista Ferres            Expires 25 June 2027                  [Page 2]
 Internet-Draft                  SDPP Core                  December 2026
 
 
-     19.2.  Informative References . . . . . . . . . . . . . . . . .  35
-   Appendix A.  ABNF and Canonical Encodings . . . . . . . . . . . .  38
-   Appendix B.  Reference Test Vector  . . . . . . . . . . . . . . .  40
-   Appendix C.  Acknowledgments  . . . . . . . . . . . . . . . . . .  44
-   Author's Address  . . . . . . . . . . . . . . . . . . . . . . . .  44
+   16. Relationship to Other Standards . . . . . . . . . . . . . . .  33
+   17. Implementation Status . . . . . . . . . . . . . . . . . . . .  34
+   18. Changes since -00 . . . . . . . . . . . . . . . . . . . . . .  34
+   19. References  . . . . . . . . . . . . . . . . . . . . . . . . .  35
+     19.1.  Normative References . . . . . . . . . . . . . . . . . .  35
+     19.2.  Informative References . . . . . . . . . . . . . . . . .  38
+   Appendix A.  ABNF and Canonical Encodings . . . . . . . . . . . .  40
+   Appendix B.  Reference Test Vector  . . . . . . . . . . . . . . .  42
+   Appendix C.  Acknowledgments  . . . . . . . . . . . . . . . . . .  46
+   Author's Address  . . . . . . . . . . . . . . . . . . . . . . . .  46
 
 1.  Introduction
 
@@ -157,11 +162,6 @@ Internet-Draft                  SDPP Core                  December 2026
 
    The protocol is governed by four principles:
 
-   1.  *DKIM for web content:* SDPP should be to web content what DKIM
-       is to email.
-
-
-
 
 
 
@@ -169,6 +169,9 @@ Lavista Ferres            Expires 25 June 2027                  [Page 3]
 
 Internet-Draft                  SDPP Core                  December 2026
 
+
+   1.  *DKIM for web content:* SDPP should be to web content what DKIM
+       is to email.
 
    2.  *Adoption first:* Success is measured by how little effort it
        takes for millions of websites to authenticate their content, not
@@ -181,12 +184,12 @@ Internet-Draft                  SDPP Core                  December 2026
    4.  *Infrastructure absorbs complexity:* Complexity belongs in
        infrastructure, not publisher or recipient workflows.
 
-   Every publisher publishes one DNS TXT record per selector; publishers
-   supporting key record witnesses or direct confirmation also serve the
-   same line as a static HTTPS file.  Recipients need neither an account
-   nor an upload service.  Neither the file's own key nor control of a
-   website alone authorizes a key.  The SDPP signing key is not the TLS
-   certificate key.
+   Every publisher publishes one DNS TXT record per selector.  The
+   publication requirements depend on whether DNSSEC authenticates it
+   (Section 8.2).  Recipients need neither an account nor an upload
+   service.  Neither the file's own key nor control of a website alone
+   authorizes a key.  The SDPP signing key is not the TLS certificate
+   key.
 
    SDPP intentionally excludes proof of original authorship, content
    truthfulness, identity of an individual author, AI-generated content
@@ -211,11 +214,8 @@ Internet-Draft                  SDPP Core                  December 2026
    *Binding identifier* (F): an ASCII label identifying the rules used
    to obtain C and extract the SDPP records.
 
-   *Signature record*: a canonical signed statement containing the
-   algorithm, domain, selector, public key, claimed time and content
-   hash, followed by its signature and optional bounded unsigned
-   evidence fields (such as RFC 3161 timestamps and an archived DNSSEC
-   chain).
+
+
 
 
 
@@ -226,10 +226,16 @@ Lavista Ferres            Expires 25 June 2027                  [Page 4]
 Internet-Draft                  SDPP Core                  December 2026
 
 
+   *Signature record*: a canonical signed statement containing the
+   algorithm, domain, selector, public key, claimed time and content
+   hash, followed by its signature and optional bounded unsigned
+   evidence fields (such as RFC 3161 timestamps and an archived DNSSEC
+   chain).
+
    *Key record*: the line v=SDPP1; a=...; ph=... (with an optional ;
-   na=... retirement cutoff on non-revoked keys) published in DNS, and
-   optionally over HTTPS, that names the algorithm and commits to the
-   authorized public key.
+   na=... retirement cutoff on non-revoked keys) published in DNS and,
+   for unsigned DNS, also over HTTPS.  It names the algorithm and
+   commits to the authorized public key.
 
    *Archived DNSSEC evidence*: an optional self-contained uncompressed
    DNSSEC validation chain (dns) carried in the unsigned evidence tail
@@ -237,10 +243,13 @@ Internet-Draft                  SDPP Core                  December 2026
    offers historical corroboration and is reported separately from live
    verification.
 
-   *Key history*: an optional append-only sequence of signed, hash-
-   chained entries in which a signing domain records the addition,
-   retirement, and revocation of its keys (see [SDPPHISTORY]).  It is
-   informational and never changes a verification result.
+   *Key record witness*: an independent service that makes a dated copy
+   of an individual selector's HTTPS key record available to readers
+   ([SDPPWITNESS]).
+
+   *Key history*: an append-only, signed and hash-chained account of a
+   domain's key additions, retirements and revocations ([SDPPHISTORY]).
+   It supports monitoring, not key authorization.
 
    *Registrable domain*: the public suffix of a domain name in the ICANN
    section of the Public Suffix List [PSL], plus the label to its left;
@@ -263,6 +272,16 @@ Internet-Draft                  SDPP Core                  December 2026
    contents.  For a browser-hosted verifier, its identity and the
    client-to-resolver connection are authenticated using DoH over HTTPS.
 
+
+
+
+
+
+Lavista Ferres            Expires 25 June 2027                  [Page 5]
+
+Internet-Draft                  SDPP Core                  December 2026
+
+
    A successful SDPP result is associated with the specific value of d.
    A verifier MUST NOT infer a different publisher from the delivery
    URL, filename, document appearance, or a parent/sibling domain.
@@ -273,14 +292,6 @@ Internet-Draft                  SDPP Core                  December 2026
    algorithm in the a tag.  This document defines two algorithms, both
    pure ML-DSA as specified in [FIPS204], and creates a registry for
    future ones (see Section 15):
-
-
-
-
-Lavista Ferres            Expires 25 June 2027                  [Page 5]
-
-Internet-Draft                  SDPP Core                  December 2026
-
 
         +=========+==================+=============+=============+
         | Name    | Algorithm        | Public key  | Signature   |
@@ -320,23 +331,19 @@ Internet-Draft                  SDPP Core                  December 2026
    Invalid, so that new algorithms can be registered without making
    existing verifiers report forgeries.
 
-   Binary fields are encoded using canonical, padded Base64 with the
-   standard alphabet [RFC4648].  Whitespace, nonzero unused pad bits,
-   incorrect padding, and alternate Base64 alphabets MUST be rejected.
-
-   All SDPP-defined hashes in this version (content digests, key
-   fingerprints, and timestamp imprint inputs) are SHA-512 [FIPS180-4].
-
-
-
-
-
 
 
 Lavista Ferres            Expires 25 June 2027                  [Page 6]
 
 Internet-Draft                  SDPP Core                  December 2026
 
+
+   Binary fields are encoded using canonical, padded Base64 with the
+   standard alphabet [RFC4648].  Whitespace, nonzero unused pad bits,
+   incorrect padding, and alternate Base64 alphabets MUST be rejected.
+
+   All SDPP-defined hashes in this version (content digests, key
+   fingerprints, and timestamp imprint inputs) are SHA-512 [FIPS180-4].
 
 6.  Signature Record
 
@@ -363,13 +370,6 @@ Internet-Draft                  SDPP Core                  December 2026
    evidence, including unrecognized witness identifiers.  Evidence is
    never part of R or I; an unusable but correctly framed value supplies
    no evidence and does not by itself invalidate the signature.
-
-
-
-
-
-
-
 
 
 
@@ -568,8 +568,8 @@ Internet-Draft                  SDPP Core                  December 2026
    and an ASCII binding identifier F.  Binding identifiers consist of 1
    to 32 lowercase ASCII letters, digits, and hyphens and MUST begin
    with a letter.  The core binding identifier is detached; [SDPPEMB]
-   defines common embedded rules and fifteen experimental formats, and
-   [SDPPPDF] uses pdf.  New bindings require a specification defining
+   defines common rules and sixteen embedded bindings for images, media,
+   documents and text.  New bindings require a specification defining
    their byte extraction and signature framing; they MUST NOT change the
    core cryptography or key-discovery rules.
 
@@ -675,11 +675,8 @@ Internet-Draft                  SDPP Core                  December 2026
 
 
    A publisher generates a dedicated signing key, publishes its DNS key
-   record, and signs approved content.  A publisher supporting key
-   record witnesses or direct confirmation also serves the identical
-   line over HTTPS as defined below.  For witnesses use the exact URL
-   with no redirect and at most one final LF.  Neither authorization
-   path requires a website or signing with a TLS private key.
+   record under the applicable profile below, and signs approved
+   content.  Neither profile uses a TLS private key to sign content.
 
    The SDPP key MUST be generated independently of TLS and DKIM keys.
    Signing implementations SHOULD protect the private SDPP key
@@ -694,7 +691,46 @@ Internet-Draft                  SDPP Core                  December 2026
    users.  No document, unrelated website, or HTTPS endpoint can
    substitute for the required DNS TXT record.
 
-8.2.  DNS trust model
+8.2.  Publication profiles
+
+   DNSSEC authenticates DNS data, not just the connection to a resolver.
+   Deployment is uneven.  A June 2026 survey [DNSSURVEY] found DNSKEY
+   records for 10.9% of the Tranco top 1,000 domains and 12.2% of the
+   top 10,000.  This measures key publication in those samples, not
+   validation of the chain of trust, Internet-wide deployment or the
+   fraction of users behind validating resolvers.
+
+   *  *DNSSEC (RECOMMENDED):* Publish the TXT record under a validated
+      chain of trust.  No HTTPS copy, key record witness or public key
+      history is required.  A publisher MAY provide them for monitoring.
+
+   *  *Unsigned DNS:* Only a proven unsigned delegation is eligible.
+      The publisher MUST maintain a signed public key history under
+      [SDPPHISTORY] and MUST serve each selector's exact DNS line at
+      https://<d>/.well-known/sdpp/<s>.txt as text/plain with HTTP 200,
+      no redirect and at most one final LF.  Before using a new signing
+      key, the publisher MUST confirm a matching dated capture by at
+      least one independent key record witness under [SDPPWITNESS].  A
+      save request or index listing is not a capture.  Readers require
+      the three-operator check below because unsigned answers can be
+      spoofed.
+
+   These are requirements on publication, not permission to contact the
+   publisher when verifying a file.  A publisher can satisfy the capture
+   requirement before a copy is old enough for a reader's public-record
+   policy.  A resolver-only result reports less evidence; it does not
+   establish that the publisher met the unsigned profile.  No history,
+   witness or HTTPS response can repair a DNSSEC failure.
+
+
+
+
+Lavista Ferres            Expires 25 June 2027                 [Page 13]
+
+Internet-Draft                  SDPP Core                  December 2026
+
+
+8.3.  DNS trust model
 
    The verifier MUST distinguish *signature validity* from *assurance of
    the domain-to-key binding*. Version 1 permits four successful
@@ -718,17 +754,10 @@ Internet-Draft                  SDPP Core                  December 2026
    *  *Verified (DNS + HTTPS):* The three-resolver check succeeds and
       the consented fallback below returns a byte-identical line.
 
-   Publishers need not enable DNSSEC.  Distinguish secure, insecure
-   because of authenticated unsigned delegation, bogus, and
-   indeterminate results [RFC4033] [RFC4035] [RFC9499].  Choose the
-   validation mode from trusted configuration before lookup:
-
-
-
-Lavista Ferres            Expires 25 June 2027                 [Page 13]
-
-Internet-Draft                  SDPP Core                  December 2026
-
+   Distinguish secure, insecure because of authenticated unsigned
+   delegation, bogus, and indeterminate results [RFC4033] [RFC4035]
+   [RFC9499].  Choose the validation mode from trusted configuration
+   before lookup:
 
    *  *Local validation* (RECOMMENDED): the resolver transports records.
       Validate the chain to an independently configured root trust
@@ -746,6 +775,16 @@ Internet-Draft                  SDPP Core                  December 2026
       checking a single signature on a proof using keys vouched for by
       the resolver is still relying on that resolver, not validating
       locally from the root.
+
+
+
+
+
+
+Lavista Ferres            Expires 25 June 2027                 [Page 14]
+
+Internet-Draft                  SDPP Core                  December 2026
+
 
    For either mode an unsigned delegation requires authenticated denial
    of DS at an actual zone cut by a secure parent.  Use an explicit,
@@ -766,7 +805,7 @@ Internet-Draft                  SDPP Core                  December 2026
    verify*; never downgrade, retry with weaker checks or invoke
    publisher HTTPS for these results.
 
-8.3.  Three-resolver agreement and key record witnesses
+8.4.  Three-resolver agreement and key record witnesses
 
    For a proven unsigned delegation, obtain one well-formed candidate
    from each of three independent operators over authenticated channels.
@@ -778,26 +817,32 @@ Internet-Draft                  SDPP Core                  December 2026
    operator yields Revoked.  Otherwise fewer than three usable responses
    or any disagreement MUST yield Unable to verify.  Name the operators
    used.  Do not count retries or multiple addresses of one operator
-
-
-
-Lavista Ferres            Expires 25 June 2027                 [Page 14]
-
-Internet-Draft                  SDPP Core                  December 2026
-
-
    separately.
 
    After agreement, matching the enclosed key and checking retirement,
    verifiers implementing [SDPPWITNESS] SHOULD consult configured key
-   record witnesses unless disabled.  A newest conflicting observation
-   gives Unable to verify, not Revoked.  Unavailable services do not
-   undo agreement.  A core-only verifier may omit these lookups.  A
-   DNSSEC result does not require them.  Do not silently promote
-   resolver agreement to HTTPS, public record or DNSSEC, or use a
-   historical result to repair a live failure.
+   record witnesses by default unless disabled.  A newest conflicting
+   observation gives Unable to verify, not Revoked.  An unavailable or
+   too recent observation does not undo agreement.  A core-only verifier
+   may omit these lookups.  A DNSSEC result does not require them.  Do
+   not silently promote resolver agreement to HTTPS, public record or
+   DNSSEC, or use a historical result to repair a live failure.
 
-8.4.  Publisher HTTPS confirmation
+
+
+
+
+
+
+
+
+
+Lavista Ferres            Expires 25 June 2027                 [Page 15]
+
+Internet-Draft                  SDPP Core                  December 2026
+
+
+8.5.  Publisher HTTPS confirmation
 
    Verifiers MUST NOT contact the publisher for confirmation without
    separate, explicit user consent or prior explicit caller
@@ -834,21 +879,26 @@ Internet-Draft                  SDPP Core                  December 2026
    total.  No BOM, labels, extra whitespace, HTML, or certificate is
    allowed.  The line MUST be byte-for-byte identical to the DNS key
    record.  A browser must be able to read a cross-origin response;
-
-
-
-Lavista Ferres            Expires 25 June 2027                 [Page 15]
-
-Internet-Draft                  SDPP Core                  December 2026
-
-
    Access-Control-Allow-Origin: * is suitable for this public,
    credential-free resource.  On missing or invalid content, a different
    line, TLS, HTTP or CORS failure, return *Unable to verify*. Neither
    an HTTPS line without DNS nor an embedded key alone authorizes a
    domain.
 
-8.5.  Public key file
+
+
+
+
+
+
+
+
+Lavista Ferres            Expires 25 June 2027                 [Page 16]
+
+Internet-Draft                  SDPP Core                  December 2026
+
+
+8.6.  Public key file
 
    A publisher SHOULD also serve the full public key at
    https://<d>/.well-known/sdpp/<s>.pub: the canonical padded Base64 of
@@ -858,7 +908,7 @@ Internet-Draft                  SDPP Core                  December 2026
    public key it encodes equals the decoded ph.  Verifiers MUST NOT
    require it and MUST NOT use it to authorize a key.
 
-8.6.  DNS transport for browser verifiers
+8.7.  DNS transport for browser verifiers
 
    Browser-hosted network verifiers MUST use authenticated DNS-over-
    HTTPS (DoH) [RFC8484] to a configured endpoint, never one selected by
@@ -885,19 +935,6 @@ Internet-Draft                  SDPP Core                  December 2026
    queries.  Do not switch to plaintext DNS or publisher files on
    transport failure.
 
-
-
-
-
-
-
-
-
-Lavista Ferres            Expires 25 June 2027                 [Page 16]
-
-Internet-Draft                  SDPP Core                  December 2026
-
-
    Retry only a transport failure, within the original deadline and
    trust policy.  Never retry to replace a contradictory answer, denial,
    expiration or failed validation.  A configured privacy relay or proxy
@@ -909,12 +946,20 @@ Internet-Draft                  SDPP Core                  December 2026
    cache.  If caching across operations, label cached evidence and limit
    reuse to the shortest remaining lifetime across the relevant DNS
    TTLs, signature expirations, HTTP freshness and local policy.  An
+
+
+
+Lavista Ferres            Expires 25 June 2027                 [Page 17]
+
+Internet-Draft                  SDPP Core                  December 2026
+
+
    expired or stale answer is not proof of current authorization.  Even
    inside those limits an older validly signed answer can be replayed
    until it expires.  Distribute root trust anchor changes through an
    authenticated update process independent of the resolver.
 
-8.7.  Discovery failures and fallback
+8.8.  Discovery failures and fallback
 
    The following behavior is REQUIRED:
 
@@ -949,7 +994,18 @@ Internet-Draft                  SDPP Core                  December 2026
 
 
 
-Lavista Ferres            Expires 25 June 2027                 [Page 17]
+
+
+
+
+
+
+
+
+
+
+
+Lavista Ferres            Expires 25 June 2027                 [Page 18]
 
 Internet-Draft                  SDPP Core                  December 2026
 
@@ -1005,7 +1061,7 @@ Internet-Draft                  SDPP Core                  December 2026
 
 
 
-Lavista Ferres            Expires 25 June 2027                 [Page 18]
+Lavista Ferres            Expires 25 June 2027                 [Page 19]
 
 Internet-Draft                  SDPP Core                  December 2026
 
@@ -1061,7 +1117,7 @@ Internet-Draft                  SDPP Core                  December 2026
 
 
 
-Lavista Ferres            Expires 25 June 2027                 [Page 19]
+Lavista Ferres            Expires 25 June 2027                 [Page 20]
 
 Internet-Draft                  SDPP Core                  December 2026
 
@@ -1117,7 +1173,7 @@ Internet-Draft                  SDPP Core                  December 2026
 
 
 
-Lavista Ferres            Expires 25 June 2027                 [Page 20]
+Lavista Ferres            Expires 25 June 2027                 [Page 21]
 
 Internet-Draft                  SDPP Core                  December 2026
 
@@ -1173,7 +1229,7 @@ Internet-Draft                  SDPP Core                  December 2026
 
 
 
-Lavista Ferres            Expires 25 June 2027                 [Page 21]
+Lavista Ferres            Expires 25 June 2027                 [Page 22]
 
 Internet-Draft                  SDPP Core                  December 2026
 
@@ -1229,7 +1285,7 @@ Internet-Draft                  SDPP Core                  December 2026
 
 
 
-Lavista Ferres            Expires 25 June 2027                 [Page 22]
+Lavista Ferres            Expires 25 June 2027                 [Page 23]
 
 Internet-Draft                  SDPP Core                  December 2026
 
@@ -1285,7 +1341,7 @@ Internet-Draft                  SDPP Core                  December 2026
 
 
 
-Lavista Ferres            Expires 25 June 2027                 [Page 23]
+Lavista Ferres            Expires 25 June 2027                 [Page 24]
 
 Internet-Draft                  SDPP Core                  December 2026
 
@@ -1329,10 +1385,11 @@ Internet-Draft                  SDPP Core                  December 2026
    observation of revocation [RFC8767].  Cached or offline key
    verification MUST NOT be described as a fresh domain-key lookup.
 
-   A domain MAY also record each addition, retirement, and revocation of
-   its keys in the optional key history ([SDPPHISTORY]), so that
-   monitors can detect unexpected key changes.  The key history never
-   replaces the key record; DNS remains authoritative.
+   Under the unsigned DNS profile, publishers MUST record each addition,
+   retirement and revocation in the history and request a fresh witness
+   capture after a record changes.  Revoke in DNS immediately; never
+   wait for an archive or a history update.  Neither the history nor a
+   witness replaces DNS.
 
 
 
@@ -1340,11 +1397,31 @@ Internet-Draft                  SDPP Core                  December 2026
 
 
 
-
-Lavista Ferres            Expires 25 June 2027                 [Page 24]
+Lavista Ferres            Expires 25 June 2027                 [Page 25]
 
 Internet-Draft                  SDPP Core                  December 2026
 
+
+11.1.  Historical verification and non-repudiation
+
+   To preserve evidence of domain authorization independently of the
+   publisher, retain the protected content, signature, DNSSEC chain
+   (dns) and a trusted joint RFC 3161 timestamp (tst) as defined in
+   [SDPPEVIDENCE].  With the applicable trust anchors and policies, an
+   offline verifier can check the historical binding even if the website
+   disappears or the domain expires.  It needs no publisher-maintained
+   history.  A live DNSSEC lookup or a timestamp over the signature
+   alone does not preserve that evidence.  Offline results MUST say that
+   live revocation was not checked.
+
+   For unsigned DNS, a witness lets a reader compare a dated copy
+   without contacting the publisher's website.  An independently
+   retained history lets a monitor detect later rewrites or truncation
+   of that copy.  Neither establishes historical DNS authorization or
+   enables an offline domain check.  In both profiles the file signature
+   can be checked locally against the enclosed key.  Retaining evidence
+   supports accountability; it does not identify the person using the
+   key or guarantee legal non-repudiation.
 
 12.  Deployment and Privacy
 
@@ -1373,18 +1450,26 @@ Internet-Draft                  SDPP Core                  December 2026
    keys can move between implementations.  The seed form is 32 octets;
    the expanded private key can be derived from it.
 
+
+
+
+Lavista Ferres            Expires 25 June 2027                 [Page 26]
+
+Internet-Draft                  SDPP Core                  December 2026
+
+
    The verifier MUST process content locally.  Neither resolver nor
    publisher receives the file, digest, or signature.  DNS reveals the
    domain and selector to the resolver.  For unsigned delegations each
    resolver and enabled key record witness can see the selector, client
    network address and time.  Offer a switch to suppress witness
-   queries.  Only separate publisher requests disclose these details
-   directly to the publisher.  DNS discovery MUST follow a user action
-   or prior explicit opt-in.  Publisher confirmation needs its own
-   explicit permission.  Never automatically fetch u or allow a document
-   to select a resolver.  A TSA sees a hash of the signature (or of an
-   earlier token) and the request time; it never sees the file.
-   Retrieving the optional key history ([SDPPHISTORY]) contacts the
+   queries.  Avoiding a direct request to the publisher's website does
+   not make these lookups anonymous.  DNS discovery MUST follow a user
+   action or prior explicit opt-in.  Publisher confirmation needs its
+   own explicit permission.  Never automatically fetch u or allow a
+   document to select a resolver.  A TSA sees a hash of the signature
+   (or of an earlier token) and the request time; it never sees the
+   file.  Retrieving the key history ([SDPPHISTORY]) contacts the
    publisher even on the DNSSEC path, so file verifiers do so only after
    opt-in.  Looking up when the signing domain was registered
    (Section 13.5) reveals the domain to its registry, so file verifiers
@@ -1394,14 +1479,6 @@ Internet-Draft                  SDPP Core                  December 2026
    users or documents in selectors.  Verifiers SHOULD deduplicate
    lookups and bound cache lifetimes by DNS TTL, HTTPS freshness and
    local policy.  They MUST bound lookup count, aliases, bytes and time
-
-
-
-Lavista Ferres            Expires 25 June 2027                 [Page 25]
-
-Internet-Draft                  SDPP Core                  December 2026
-
-
    and avoid contacting private-network services on behalf of untrusted
    records.  Both the DoH service and any cross-origin publisher
    confirmation must permit browser access.
@@ -1419,16 +1496,24 @@ Internet-Draft                  SDPP Core                  December 2026
 
    DoH protects the channel to a trusted resolver, not the origin of
    unsigned DNS data.  Three independently operated resolvers reduce
-   exposure to a single erroneous answer.  They cannot protect against
-   common authoritative DNS compromise, shared infrastructure or a
-   compromised delegation.  One operator can deny service by reporting a
-   revocation.  A key record witness can also omit or misdate a capture.
-   Unlike direct publisher confirmation this default path requires no
-   additional control over a certificate or website.
+   exposure to a single erroneous or spoofed answer.  They cannot
+   protect against common authoritative DNS compromise, shared
+   infrastructure or a compromised delegation.  One operator can deny
+   service by reporting a revocation.  A witness can expose a
+   discrepancy with an earlier observation but can also omit or misdate
+   a capture.
 
    The channels are also not fully independent because Web PKI domain
    validation itself relies on DNS.  An attacker able to control the
    unsigned DNS answers seen by a certification authority could obtain a
+
+
+
+Lavista Ferres            Expires 25 June 2027                 [Page 27]
+
+Internet-Draft                  SDPP Core                  December 2026
+
+
    certificate for the signing domain and then serve a forged HTTPS
    line.  Multi-perspective issuance corroboration [CABFBR] makes such
    attacks harder but does not remove them.  DNSSEC removes this
@@ -1438,9 +1523,8 @@ Internet-Draft                  SDPP Core                  December 2026
    not protect against compromise of the domain's authoritative DNS
    administration, registrar, DNSSEC signing keys, or SDPP signing
    private key.  DNSSEC validation failures MUST result in inability to
-   verify, not insecure retry.  For high-stakes publication, DNSSEC
-   deployment and a verifier policy requiring DNSSEC are RECOMMENDED,
-   but are not baseline adoption requirements.
+   verify, not insecure retry.  A verifier policy requiring DNSSEC is
+   RECOMMENDED for high-stakes decisions.
 
 13.2.  Post-quantum considerations
 
@@ -1449,14 +1533,6 @@ Internet-Draft                  SDPP Core                  December 2026
    today and later obtains a cryptographically relevant quantum computer
    cannot use it to forge a valid SDPP signature for a key it does not
    hold.
-
-
-
-
-Lavista Ferres            Expires 25 June 2027                 [Page 26]
-
-Internet-Draft                  SDPP Core                  December 2026
-
 
    The rest of the chain is weaker today.  DNSSEC, the Web PKI and the
    TSAs commonly used for RFC 3161 tokens rely on classical algorithms
@@ -1472,7 +1548,7 @@ Internet-Draft                  SDPP Core                  December 2026
    evidence to move to a post-quantum TSA.  Verifiers therefore report
    the signature algorithm, the authorization path, and the time
    evidence (authority and validity) separately, and do not label a
-   result as post-quantum as a whole.  The optional key history
+   result as post-quantum as a whole.  The public key history
    ([SDPPHISTORY]) follows the same approach: its entries are signed
    with ML-DSA and chained with SHA-512.  This conveys continuity
    between endorsed keys, not independent evidence of publication time.
@@ -1483,6 +1559,16 @@ Internet-Draft                  SDPP Core                  December 2026
    DSA signatures are strongly unforgeable; no additional checks of key
    or signature encodings are needed beyond the length checks above and
    ML-DSA verification itself.
+
+
+
+
+
+
+Lavista Ferres            Expires 25 June 2027                 [Page 28]
+
+Internet-Draft                  SDPP Core                  December 2026
+
 
 13.3.  Authority separation and compromised hosting
 
@@ -1504,15 +1590,6 @@ Internet-Draft                  SDPP Core                  December 2026
    source URL without an independent policy.  Verifiers MAY also show
    informational signals that help expose lookalike domains
    (Section 13.5).
-
-
-
-
-
-Lavista Ferres            Expires 25 June 2027                 [Page 27]
-
-Internet-Draft                  SDPP Core                  December 2026
-
 
 13.4.  Revocation and historical limitations
 
@@ -1540,6 +1617,15 @@ Internet-Draft                  SDPP Core                  December 2026
    private or shared devices.  A saved name is not evidence of a
    previous verification.
 
+
+
+
+
+Lavista Ferres            Expires 25 June 2027                 [Page 29]
+
+Internet-Draft                  SDPP Core                  December 2026
+
+
    Optional context includes endorsements and changes relative to a
    saved key history ([SDPPHISTORY]) and the registration date of the
    registrable domain.  An RDAP client can find the service using the
@@ -1556,20 +1642,6 @@ Internet-Draft                  SDPP Core                  December 2026
    Deployment and Privacy.  No notice, history or registration date
    changes a verification outcome.
 
-
-
-
-
-
-
-
-
-
-Lavista Ferres            Expires 25 June 2027                 [Page 28]
-
-Internet-Draft                  SDPP Core                  December 2026
-
-
 13.6.  Hostile files and resource limits
 
    Malicious files can exploit ambiguous parsers, unsigned
@@ -1579,28 +1651,46 @@ Internet-Draft                  SDPP Core                  December 2026
    decoding or verifying.  File bindings MUST define exactly which bytes
    are protected and MUST fail closed where excluded signature storage
    could alter rendered meaning.  The core does not make files safe to
-   render.  PDF-specific parser, revision, and visual interpretation
-   risks are addressed in a separate experimental PDF binding [SDPPPDF].
-   Verification cannot protect against a legitimate signer acting
-   maliciously.
+   render.  For container-specific parsing, revision and interpretation
+   limits see [SDPPEMB].  Verification cannot protect against a
+   legitimate signer acting maliciously.
 
 14.  Conformance and Extensibility
 
-   A *SDPP core signer* MUST implement the record format including
-   signed a and p, at least one registered algorithm, applicable key
-   publication rules, signing input, and at least one binding.  A *SDPP
-   core verifier* MUST implement version dispatch, both mldsa65 and
+   A *publisher* MUST meet the applicable requirements of Section 8.2.
+   A *core signer* MUST implement the record format including signed a
+   and p, at least one registered algorithm, signing input, and at least
+   one binding.  Publication can be managed separately from signing; an
+   offline signer need not access the network.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Lavista Ferres            Expires 25 June 2027                 [Page 30]
+
+Internet-Draft                  SDPP Core                  December 2026
+
+
+   A *core verifier* MUST implement version dispatch, both mldsa65 and
    mldsa87, bounded parsing of the extensible unsigned evidence tail and
    size limits, mandatory DNS TXT (including na retirement cutoffs),
    both authorization paths, revocation, failure semantics, and the
-   detached binding.  Implementing key record witness lookups is
-   optional.  Obtaining and validating trusted timestamps (bare and
-   joint imprints) and validating archived DNSSEC evidence (dns) are
-   optional.  Publishing and checking a key history ([SDPPHISTORY]), and
-   showing the lookalike-domain signals (Section 13.5), are also
-   optional; a verifier that does not implement the key history ignores
-   kh as an unknown evidence field.  Verifiers MUST implement the
-   domain, consent, transport and reporting requirements, including
+   detached binding.  Verifiers MAY implement witness lookups, history
+   checks, lookalike-domain signals (Section 13.5), trusted timestamps
+   and archived DNSSEC evidence.  A verifier without history support
+   ignores kh as an unknown evidence field.  Verifiers MUST implement
+   the domain, consent, transport and reporting requirements, including
    Section 9.3.  A core-only verifier without qualifying trusted time
    MUST return Unable to verify for an otherwise matching key with na,
    not ignore the cutoff.  A *format-specific verifier* also implements
@@ -1617,15 +1707,6 @@ Internet-Draft                  SDPP Core                  December 2026
    identity mechanisms or DNS discovery methods as implicit
    dependencies.  Incompatible core behavior requires a future version.
 
-
-
-
-
-Lavista Ferres            Expires 25 June 2027                 [Page 29]
-
-Internet-Draft                  SDPP Core                  December 2026
-
-
 15.  IANA Considerations
 
    The wit evidence name is defined by [SDPPWITNESS], which separately
@@ -1637,8 +1718,8 @@ Internet-Draft                  SDPP Core                  December 2026
    *Well-Known URIs* registry [RFC8615] (URI suffix: sdpp; change
    controller: IETF; reference: this document; related information:
    selector-specific key record confirmation, public key files, and the
-   optional key history under history/).  No new RR type or media type
-   is requested.
+   public key history under history/).  No new RR type or media type is
+   requested.
 
    IANA is requested to create a new registry, *SDPP Signature
    Algorithms*, with the registration policy Specification Required
@@ -1647,6 +1728,15 @@ Internet-Draft                  SDPP Core                  December 2026
    Reference.  The designated expert checks that the specification meets
    the requirements in the section on conformance and extensibility.
    The initial contents are:
+
+
+
+
+
+Lavista Ferres            Expires 25 June 2027                 [Page 31]
+
+Internet-Draft                  SDPP Core                  December 2026
+
 
    +=========+========================+========+===========+===========+
    | Name    | Description            | Public | Signature | Reference |
@@ -1667,7 +1757,7 @@ Internet-Draft                  SDPP Core                  December 2026
 
    IANA is requested to create the *SDPP Binding Identifiers* registry
    under Specification Required [RFC8126].  Each entry records one
-   unique F (syntax in Section 7), description, status and
+   unique F (syntax in Section 7), description, placement and
    specification.  The expert checks extraction, framing, resource
    limits, unambiguous identity and the safety requirements above.
    Registration does not establish production readiness.  Initial
@@ -1677,50 +1767,72 @@ Internet-Draft                  SDPP Core                  December 2026
 
 
 
-Lavista Ferres            Expires 25 June 2027                 [Page 30]
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Lavista Ferres            Expires 25 June 2027                 [Page 32]
 
 Internet-Draft                  SDPP Core                  December 2026
 
 
-         +==========+=============+==============+===============+
-         | F        | Description | Status       | Reference     |
-         +==========+=============+==============+===============+
-         | detached | Sidecar     | Core         | This document |
-         +----------+-------------+--------------+---------------+
-         | png      | PNG         | Experimental | [SDPPEMB]     |
-         +----------+-------------+--------------+---------------+
-         | jpeg     | JPEG        | Experimental | [SDPPEMB]     |
-         +----------+-------------+--------------+---------------+
-         | webp     | WebP        | Experimental | [SDPPEMB]     |
-         +----------+-------------+--------------+---------------+
-         | gif      | GIF         | Experimental | [SDPPEMB]     |
-         +----------+-------------+--------------+---------------+
-         | mp4      | MP4         | Experimental | [SDPPEMB]     |
-         +----------+-------------+--------------+---------------+
-         | mov      | QuickTime   | Experimental | [SDPPEMB]     |
-         +----------+-------------+--------------+---------------+
-         | webm     | WebM        | Experimental | [SDPPEMB]     |
-         +----------+-------------+--------------+---------------+
-         | mp3      | MP3         | Experimental | [SDPPEMB]     |
-         +----------+-------------+--------------+---------------+
-         | docx     | Word        | Experimental | [SDPPEMB]     |
-         +----------+-------------+--------------+---------------+
-         | xlsx     | Excel       | Experimental | [SDPPEMB]     |
-         +----------+-------------+--------------+---------------+
-         | pptx     | PowerPoint  | Experimental | [SDPPEMB]     |
-         +----------+-------------+--------------+---------------+
-         | html     | HTML        | Experimental | [SDPPEMB]     |
-         +----------+-------------+--------------+---------------+
-         | js       | JavaScript  | Experimental | [SDPPEMB]     |
-         +----------+-------------+--------------+---------------+
-         | css      | CSS         | Experimental | [SDPPEMB]     |
-         +----------+-------------+--------------+---------------+
-         | json     | JSON        | Experimental | [SDPPEMB]     |
-         +----------+-------------+--------------+---------------+
-         | pdf      | PDF         | Experimental | [SDPPPDF]     |
-         +----------+-------------+--------------+---------------+
+          +==========+=============+===========+===============+
+          | F        | Description | Placement | Reference     |
+          +==========+=============+===========+===============+
+          | detached | Any file    | Sidecar   | This document |
+          +----------+-------------+-----------+---------------+
+          | png      | PNG         | Embedded  | [SDPPEMB]     |
+          +----------+-------------+-----------+---------------+
+          | jpeg     | JPEG        | Embedded  | [SDPPEMB]     |
+          +----------+-------------+-----------+---------------+
+          | webp     | WebP        | Embedded  | [SDPPEMB]     |
+          +----------+-------------+-----------+---------------+
+          | gif      | GIF         | Embedded  | [SDPPEMB]     |
+          +----------+-------------+-----------+---------------+
+          | mp4      | MP4         | Embedded  | [SDPPEMB]     |
+          +----------+-------------+-----------+---------------+
+          | mov      | QuickTime   | Embedded  | [SDPPEMB]     |
+          +----------+-------------+-----------+---------------+
+          | webm     | WebM        | Embedded  | [SDPPEMB]     |
+          +----------+-------------+-----------+---------------+
+          | mp3      | MP3         | Embedded  | [SDPPEMB]     |
+          +----------+-------------+-----------+---------------+
+          | pdf      | PDF         | Embedded  | [SDPPEMB]     |
+          +----------+-------------+-----------+---------------+
+          | docx     | Word        | Embedded  | [SDPPEMB]     |
+          +----------+-------------+-----------+---------------+
+          | xlsx     | Excel       | Embedded  | [SDPPEMB]     |
+          +----------+-------------+-----------+---------------+
+          | pptx     | PowerPoint  | Embedded  | [SDPPEMB]     |
+          +----------+-------------+-----------+---------------+
+          | html     | HTML        | Embedded  | [SDPPEMB]     |
+          +----------+-------------+-----------+---------------+
+          | js       | JavaScript  | Embedded  | [SDPPEMB]     |
+          +----------+-------------+-----------+---------------+
+          | css      | CSS         | Embedded  | [SDPPEMB]     |
+          +----------+-------------+-----------+---------------+
+          | json     | JSON        | Embedded  | [SDPPEMB]     |
+          +----------+-------------+-----------+---------------+
 
-                                  Table 8
+                                 Table 8
 
 16.  Relationship to Other Standards
 
@@ -1733,7 +1845,7 @@ Internet-Draft                  SDPP Core                  December 2026
 
 
 
-Lavista Ferres            Expires 25 June 2027                 [Page 31]
+Lavista Ferres            Expires 25 June 2027                 [Page 33]
 
 Internet-Draft                  SDPP Core                  December 2026
 
@@ -1752,19 +1864,20 @@ Internet-Draft                  SDPP Core                  December 2026
    provenance capabilities.  SDPP deliberately limits its problem to
    domain authorization and exact-byte integrity.  SDPP does not assert
    that C2PA requires a server for every use, that C2PA detects AI
-   authorship, or that SDPP provides stronger factual assurance.  ISO
-   PDF digital signatures and their trust models must be compared in the
-   PDF binding, not replicated in the core.  DNS-based key discovery is
-   also used elsewhere, e.g. [RFC7929].  New DKIM work, including post-
-   quantum algorithms for DKIM, should be tracked for possible reuse
-   without a dependency on unfinished proposals.
+   authorship, or that SDPP provides stronger factual assurance.
+   Embedded bindings do not replace native signature schemes such as ISO
+   PDF digital signatures.  DNS-based key discovery is also used
+   elsewhere, e.g. [RFC7929].  New DKIM work, including post-quantum
+   algorithms for DKIM, should be tracked for possible reuse without a
+   dependency on unfinished proposals.
 
 17.  Implementation Status
 
    This section records the status of known implementations at the time
    of writing and will be removed before publication.
 
-   Open-source implementations exist in Go, Python, Rust, C#, Java and
+   The open-source SDPP repository [SDPPSOURCE] provides BSD-3-Clause
+   reference implementations in Go, Python, Rust, C#, Java and
    TypeScript.  Machine-readable core vectors include sdpp-test-vectors-
    00.json, sdpp-negative-vectors-00.json, sdpp-witness-cases-00.json
    and sdpp-dns-assurance-cases-00.json [SDPPVECTORS].  Code and
@@ -1779,20 +1892,23 @@ Internet-Draft                  SDPP Core                  December 2026
 
 18.  Changes since -00
 
-   Adds three-resolver agreement for proven unsigned delegations,
-   optional key record witnesses and wit, and the two corresponding
-   outcomes.  Publisher confirmation becomes a consented last resort.
-   Neither signing input nor binding changes.
-
-19.  References
-
-
+   Recommends DNSSEC and requires publishers with proven unsigned
+   delegations to maintain a signed public key history and confirm
+   witness captures.  Adds three-resolver agreement, optional wit
+   pointers and two verification outcomes.  Direct publisher
+   confirmation requires separate consent.  All sixteen embedded
+   bindings, including PDF, are specified together.  Neither the signing
 
 
-Lavista Ferres            Expires 25 June 2027                 [Page 32]
+
+Lavista Ferres            Expires 25 June 2027                 [Page 34]
 
 Internet-Draft                  SDPP Core                  December 2026
 
+
+   input nor the binding identifiers change.
+
+19.  References
 
 19.1.  Normative References
 
@@ -1838,17 +1954,17 @@ Internet-Draft                  SDPP Core                  December 2026
               Extensions", RFC 4035, DOI 10.17487/RFC4035, March 2005,
               <https://www.rfc-editor.org/info/rfc4035>.
 
-   [RFC4648]  Josefsson, S., "The Base16, Base32, and Base64 Data
-              Encodings", RFC 4648, DOI 10.17487/RFC4648, October 2006,
-              <https://www.rfc-editor.org/info/rfc4648>.
 
 
 
-
-Lavista Ferres            Expires 25 June 2027                 [Page 33]
+Lavista Ferres            Expires 25 June 2027                 [Page 35]
 
 Internet-Draft                  SDPP Core                  December 2026
 
+
+   [RFC4648]  Josefsson, S., "The Base16, Base32, and Base64 Data
+              Encodings", RFC 4648, DOI 10.17487/RFC4648, October 2006,
+              <https://www.rfc-editor.org/info/rfc4648>.
 
    [RFC5155]  Laurie, B., Sisson, G., Arends, R., and D. Blacka, "DNS
               Security (DNSSEC) Hashed Authenticated Denial of
@@ -1894,17 +2010,18 @@ Internet-Draft                  SDPP Core                  December 2026
               STD 68, RFC 7405, DOI 10.17487/RFC7405, December 2014,
               <https://www.rfc-editor.org/info/rfc7405>.
 
+
+
+
+Lavista Ferres            Expires 25 June 2027                 [Page 36]
+
+Internet-Draft                  SDPP Core                  December 2026
+
+
    [RFC7871]  Contavalli, C., van der Gaast, W., Lawrence, D., and W.
               Kumari, "Client Subnet in DNS Queries", RFC 7871,
               DOI 10.17487/RFC7871, May 2016,
               <https://www.rfc-editor.org/info/rfc7871>.
-
-
-
-Lavista Ferres            Expires 25 June 2027                 [Page 34]
-
-Internet-Draft                  SDPP Core                  December 2026
-
 
    [RFC8126]  Cotton, M., Leiba, B., and T. Narten, "Guidelines for
               Writing an IANA Considerations Section in RFCs", BCP 26,
@@ -1941,6 +2058,29 @@ Internet-Draft                  SDPP Core                  December 2026
               RFC 9525, DOI 10.17487/RFC9525, November 2023,
               <https://www.rfc-editor.org/info/rfc9525>.
 
+   [SDPPHISTORY]
+              Ferres, J. L., "Simple Domain Provenance Protocol (SDPP):
+              Public Key History", Work in Progress, Internet-Draft,
+              draft-lavista-sdpp-key-history-01, n.d.,
+              <https://datatracker.ietf.org/doc/html/draft-lavista-sdpp-
+              key-history-01>.
+
+
+
+
+
+Lavista Ferres            Expires 25 June 2027                 [Page 37]
+
+Internet-Draft                  SDPP Core                  December 2026
+
+
+   [SDPPWITNESS]
+              Ferres, J. L., "Simple Domain Provenance Protocol (SDPP):
+              Key Record Witnesses", Work in Progress, Internet-Draft,
+              draft-lavista-sdpp-witness-00, n.d.,
+              <https://datatracker.ietf.org/doc/html/draft-lavista-sdpp-
+              witness-00>.
+
    [UTS46]    Unicode Consortium, "Unicode IDNA Compatibility
               Processing", September 2025,
               <https://www.unicode.org/reports/tr46/tr46-35.html>.
@@ -1955,17 +2095,15 @@ Internet-Draft                  SDPP Core                  December 2026
               Certificates", n.d., <https://cabforum.org/working-
               groups/server/baseline-requirements/requirements/>.
 
-
-
-Lavista Ferres            Expires 25 June 2027                 [Page 35]
-
-Internet-Draft                  SDPP Core                  December 2026
-
-
    [CNSA2]    National Security Agency, "Announcing the Commercial
               National Security Algorithm Suite 2.0", September 2022,
               <https://media.defense.gov/2025/May/30/2003728741/-1/-1/0/
               CSA_CNSA_2.0_ALGORITHMS.PDF>.
+
+   [DNSSURVEY]
+              Morris, C., "State of Domain Security 2026", 27 June 2026,
+              <https://domainintel.app/research/state-of-domain-
+              security-2026>.
 
    [PSL]      Mozilla Foundation, "Public Suffix List", n.d.,
               <https://publicsuffix.org/>.
@@ -1983,6 +2121,14 @@ Internet-Draft                  SDPP Core                  December 2026
               (DANE) Bindings for OpenPGP", RFC 7929,
               DOI 10.17487/RFC7929, August 2016,
               <https://www.rfc-editor.org/info/rfc7929>.
+
+
+
+
+Lavista Ferres            Expires 25 June 2027                 [Page 38]
+
+Internet-Draft                  SDPP Core                  December 2026
+
 
    [RFC8018]  Moriarty, K., Ed., Kaliski, B., and A. Rusch, "PKCS #5:
               Password-Based Cryptography Specification Version 2.1",
@@ -2009,15 +2155,6 @@ Internet-Draft                  SDPP Core                  December 2026
               DOI 10.17487/RFC9082, June 2021,
               <https://www.rfc-editor.org/info/rfc9082>.
 
-
-
-
-
-Lavista Ferres            Expires 25 June 2027                 [Page 36]
-
-Internet-Draft                  SDPP Core                  December 2026
-
-
    [RFC9083]  Hollenbeck, S. and A. Newton, "JSON Responses for the
               Registration Data Access Protocol (RDAP)", STD 95,
               RFC 9083, DOI 10.17487/RFC9083, June 2021,
@@ -2036,6 +2173,19 @@ Internet-Draft                  SDPP Core                  December 2026
               DOI 10.17487/RFC9530, February 2024,
               <https://www.rfc-editor.org/info/rfc9530>.
 
+
+
+
+
+
+
+
+
+Lavista Ferres            Expires 25 June 2027                 [Page 39]
+
+Internet-Draft                  SDPP Core                  December 2026
+
+
    [RFC9881]  Massimo, J., Kampanakis, P., Turner, S., and B. E.
               Westerbaan, "Internet X.509 Public Key Infrastructure --
               Algorithm Identifiers for the Module-Lattice-Based Digital
@@ -2044,10 +2194,10 @@ Internet-Draft                  SDPP Core                  December 2026
               <https://www.rfc-editor.org/info/rfc9881>.
 
    [SDPPEMB]  Ferres, J. L., "Simple Domain Provenance Protocol (SDPP):
-              Experimental Embedded Signature Bindings", Work in
-              Progress, Internet-Draft, draft-lavista-sdpp-embedded-01,
-              n.d., <https://datatracker.ietf.org/doc/html/draft-
-              lavista-sdpp-embedded-01>.
+              Embedded Signature Bindings", Work in Progress, Internet-
+              Draft, draft-lavista-sdpp-embedded-01, n.d.,
+              <https://datatracker.ietf.org/doc/html/draft-lavista-sdpp-
+              embedded-01>.
 
    [SDPPEVIDENCE]
               Ferres, J. L., "Simple Domain Provenance Protocol (SDPP):
@@ -2056,40 +2206,14 @@ Internet-Draft                  SDPP Core                  December 2026
               n.d., <https://datatracker.ietf.org/doc/html/draft-
               lavista-sdpp-evidence-01>.
 
-   [SDPPHISTORY]
-              Ferres, J. L., "Simple Domain Provenance Protocol (SDPP):
-              Optional Key History", Work in Progress, Internet-Draft,
-              draft-lavista-sdpp-key-history-01, n.d.,
-              <https://datatracker.ietf.org/doc/html/draft-lavista-sdpp-
-              key-history-01>.
-
-
-
-
-
-
-
-Lavista Ferres            Expires 25 June 2027                 [Page 37]
-
-Internet-Draft                  SDPP Core                  December 2026
-
-
-   [SDPPPDF]  Ferres, J. L., "Simple Domain Provenance Protocol (SDPP):
-              Experimental PDF Signature Binding", Work in Progress,
-              Internet-Draft, draft-lavista-sdpp-pdf-01, n.d.,
-              <https://datatracker.ietf.org/doc/html/draft-lavista-sdpp-
-              pdf-01>.
+   [SDPPSOURCE]
+              Ferres, J. L., "SDPP open-source reference
+              implementations", n.d.,
+              <https://github.com/jlavista/SDPP>.
 
    [SDPPVECTORS]
               Ferres, J. L., "SDPP test vectors", n.d.,
               <https://sdpp.net/specifications.html>.
-
-   [SDPPWITNESS]
-              Ferres, J. L., "Simple Domain Provenance Protocol (SDPP):
-              Key Record Witnesses", Work in Progress, Internet-Draft,
-              draft-lavista-sdpp-witness-00, n.d.,
-              <https://datatracker.ietf.org/doc/html/draft-lavista-sdpp-
-              witness-00>.
 
    [SignedExchanges]
               Yasskin, J., "Signed HTTP Exchanges", n.d.,
@@ -2113,19 +2237,7 @@ Appendix A.  ABNF and Canonical Encodings
 
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-Lavista Ferres            Expires 25 June 2027                 [Page 38]
+Lavista Ferres            Expires 25 June 2027                 [Page 40]
 
 Internet-Draft                  SDPP Core                  December 2026
 
@@ -2181,7 +2293,7 @@ Internet-Draft                  SDPP Core                  December 2026
 
 
 
-Lavista Ferres            Expires 25 June 2027                 [Page 39]
+Lavista Ferres            Expires 25 June 2027                 [Page 41]
 
 Internet-Draft                  SDPP Core                  December 2026
 
@@ -2237,7 +2349,7 @@ Appendix B.  Reference Test Vector
 
 
 
-Lavista Ferres            Expires 25 June 2027                 [Page 40]
+Lavista Ferres            Expires 25 June 2027                 [Page 42]
 
 Internet-Draft                  SDPP Core                  December 2026
 
@@ -2293,7 +2405,7 @@ Internet-Draft                  SDPP Core                  December 2026
 
 
 
-Lavista Ferres            Expires 25 June 2027                 [Page 41]
+Lavista Ferres            Expires 25 June 2027                 [Page 43]
 
 Internet-Draft                  SDPP Core                  December 2026
 
@@ -2349,7 +2461,7 @@ Internet-Draft                  SDPP Core                  December 2026
 
 
 
-Lavista Ferres            Expires 25 June 2027                 [Page 42]
+Lavista Ferres            Expires 25 June 2027                 [Page 44]
 
 Internet-Draft                  SDPP Core                  December 2026
 
@@ -2405,7 +2517,7 @@ Internet-Draft                  SDPP Core                  December 2026
 
 
 
-Lavista Ferres            Expires 25 June 2027                 [Page 43]
+Lavista Ferres            Expires 25 June 2027                 [Page 45]
 
 Internet-Draft                  SDPP Core                  December 2026
 
@@ -2461,4 +2573,4 @@ Author's Address
 
 
 
-Lavista Ferres            Expires 25 June 2027                 [Page 44]
+Lavista Ferres            Expires 25 June 2027                 [Page 46]

@@ -199,7 +199,7 @@
     <section class="panel" role="tabpanel" id="panel-keys" aria-labelledby="tab-keys" hidden>
       <header class="intro">
         <h1>Set up your domain.</h1>
-        <p class="lede">Create a signing key, check your domain, save a public key record or publish key history.</p>
+        <p class="lede">Use DNSSEC if available. Unsigned DNS requires a signed key history and a confirmed witness copy of each key record.</p>
       </header>
 
       <div class="segmented mode-switch" role="radiogroup" aria-label="Keys mode">
@@ -277,6 +277,7 @@
         <!-- Step 2: Update DNS -->
         <div class="card wiz-panel" id="wiz-step-2" hidden>
           <h2 id="wiz-h2" tabindex="-1">2. Add one TXT record to your DNS</h2>
+          <p class="hint">Before publishing on unsigned DNS, use <code>sdpp history-add</code> to add this key to your signed history and serve the updated <code>/.well-known/sdpp/history/entries.txt</code>. Extend any existing history. With DNSSEC this is optional.</p>
           <p class="hint">Sign in where you manage DNS for <strong id="wiz-domain-label">your domain</strong> (GoDaddy, Cloudflare, Namecheap, etc.) and add this <strong>TXT</strong> record:</p>
           <div class="code-box" id="dns-record">
             <div class="code-row"><span>Type</span><code>TXT</code><span></span></div>
@@ -327,7 +328,7 @@
 
         <!-- Step 4: Website files & verify -->
         <div class="card wiz-panel" id="wiz-step-4" hidden>
-          <h2 id="wiz-h4" tabindex="-1">4. Finish setup and optionally publish website files</h2>
+          <h2 id="wiz-h4" tabindex="-1">4. Finish publishing and check your setup</h2>
           <p class="hint" id="wiz-4-intro"></p>
           <p class="hint">For witnesses, serve the exact DNS line as <code>text/plain</code> with HTTP 200, no redirect and at most one final LF. Browser checks of your site also need <code>Access-Control-Allow-Origin: *</code>. That header is not needed for an archive to capture the file.</p>
 
@@ -341,8 +342,8 @@
           </div>
 
           <div class="wiz-export-box">
-            <h3>Save both files directly into your website folder</h3>
-            <p class="hint">Pick your website&rsquo;s root folder and SDPP Desktop will create <code>.well-known/sdpp/</code> and save both files inside it for you.</p>
+            <h3>Save the .txt and .pub files into your website folder</h3>
+            <p class="hint">Pick your website&rsquo;s root folder to save the two public files under <code>.well-known/sdpp/</code>. This does not create or update your signed history.</p>
             <div class="folder-pick" id="wiz-export-row">
               <button type="button" class="primary" id="wiz-export-pick">Choose website folder &amp; save files&hellip;</button>
               <input id="wiz-export-folder" type="text" placeholder="Or type/paste your website root folder path" autocomplete="off" spellcheck="false">
@@ -372,6 +373,10 @@
 
           <div class="wiz-final">
             <h3>Verify your live setup</h3>
+            <div id="wiz-4-unsigned">
+              <p class="hint">After the website record and history are live, request a capture and confirm a matching replay before signing. A fresh match is enough for setup. The stronger public-record result for readers normally takes 30 days.</p>
+              <button type="button" id="wiz-4-witness">Open key record witnesses</button>
+            </div>
             <p class="hint">This publisher diagnostic checks DNS, your website files, key history and domain registration. It never requests a capture.</p>
             <label class="check-row"><input type="checkbox" id="wiz-witnesses" checked><span>After three resolvers agree on unsigned DNS, check Internet Archive and Arquivo.pt. They see your address and the key URL.</span></label>
             <div class="actions">
@@ -382,7 +387,7 @@
 
           <details class="details" id="wiz-rev-details">
             <summary>Save for emergencies: how to revoke this key</summary>
-            <p class="hint">If this private key is ever lost or exposed, replace your DNS TXT record (and, if served, <code id="wiz-rev-url"></code>) with this line. Request fresh captures immediately afterward:</p>
+            <p class="hint">If this private key is ever lost or exposed, replace your DNS TXT record immediately. For unsigned DNS, then log the revocation, update <code id="wiz-rev-url"></code> and request fresh captures:</p>
             <pre id="wiz-rev-line"></pre>
           </details>
 
@@ -396,7 +401,7 @@
       <div id="keys-check-area" hidden>
         <form class="card" id="check-form" novalidate>
           <h2>Check an existing domain</h2>
-          <p class="hint">This publisher diagnostic contacts DNS, your website and domain registry. The <code>.txt</code> file supports witnesses and optional HTTPS confirmation. The <code>.pub</code> file is optional.</p>
+          <p class="hint">This publisher diagnostic contacts DNS, your website and domain registry. Unsigned DNS setup requires three matching DNS answers, the same <code>.txt</code> line, a matching signed history and a confirmed archive capture. The <code>.pub</code> file is optional.</p>
           <div class="pair">
             <div class="field"><label for="ck-domain">Domain</label><input id="ck-domain" type="text" placeholder="example.org" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
             <div class="field"><label for="ck-selector">Key selector</label><input id="ck-selector" type="text" placeholder="press1" autocomplete="off" autocapitalize="none" spellcheck="false"></div>

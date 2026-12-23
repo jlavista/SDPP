@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	sdpp "github.com/jlavista/SDPP/libraries/go"
 )
@@ -63,9 +64,12 @@ func statusKindForTest(rec sdpp.Result) string { return resultRows(rec)[1][0] }
 
 func TestCheckDomainNoWitness(t *testing.T) {
 	z := newZone("insecure")
-	line := keyLine(t, newKey(t, "mldsa87"))
+	key := newKey(t, "mldsa87")
+	line := keyLine(t, key)
 	z.publish(t, "example.org", "key1", line)
 	fakeCheck(t, z, publisher{txtPath: line})
+	h := newKeyHistory(t, key, newKey(t, "mldsa65"))
+	stubHistory(t, func(string) ([]byte, error) { return []byte(historyText(h.lines)), nil })
 	old := witnessGet
 	t.Cleanup(func() { witnessGet = old })
 	witnessGet = func(context.Context, string, int, int64) ([]byte, error) {
@@ -74,9 +78,60 @@ func TestCheckDomainNoWitness(t *testing.T) {
 	}
 	var result checkDomainResult
 	code, errs := runJSON(t, &result, "check-domain", "example.org", "key1", "--no-witness", "--json")
-	if code != 0 || errs != "" || result.Verdict != "Ready (DNS, 3 resolvers)" || !result.HTTPS.OK || result.WitnessReport != nil {
+	if code != 1 || errs != "" || result.Ready || !strings.Contains(result.Verdict, "Witness check skipped") || !result.HTTPS.OK || result.WitnessReport != nil {
 		t.Fatalf("check without witnesses: %d %s %+v", code, errs, result)
 	}
+}
+
+func TestCheckDomainUnsignedPublication(t *testing.T) {
+	key := newKey(t, "mldsa87")
+	line := keyLine(t, key)
+	z := newZone("insecure")
+	z.publish(t, histDomain, "key1", line)
+	site := publisher{txtPath: line + "\n"}
+	fakeCheck(t, z, site)
+	h := newKeyHistory(t, key, newKey(t, "mldsa65"))
+	served := h.lines
+	stubHistory(t, func(string) ([]byte, error) { return []byte(historyText(served)), nil })
+	old := witnessGet
+	t.Cleanup(func() { witnessGet = old })
+	stamp, capture := "", line
+	witnessGet = func(_ context.Context, address string, _ int, _ int64) ([]byte, error) {
+		switch {
+		case strings.HasPrefix(address, "https://web.archive.org/cdx/"):
+			if stamp == "" {
+				return []byte("[]"), nil
+			}
+			return []byte(`[["timestamp","original","statuscode","digest"],["` + stamp + `","` + txtURL + `","200","-"]]`), nil
+		case address == "https://web.archive.org/web/"+stamp+"id_/"+txtURL:
+			return []byte(capture + "\n"), nil
+		default:
+			return nil, errOffline
+		}
+	}
+	check := func(code int, want string) {
+		t.Helper()
+		var result checkDomainResult
+		got, errs := runJSON(t, &result, "check-domain", histDomain, "key1", "--json")
+		if got != code || errs != "" || result.Ready != (code == 0) || !strings.Contains(result.Verdict, want) {
+			t.Fatalf("want %d %s, got %d %s %s", code, want, got, result.Verdict, errs)
+		}
+	}
+	check(1, "Confirm a matching witness capture")
+	stamp = time.Now().UTC().Add(-time.Hour).Format("20060102150405")
+	check(0, "Ready (DNS + witness)")
+	stamp = time.Now().UTC().Add(-31 * 24 * time.Hour).Format("20060102150405")
+	check(0, "Ready (DNS + public record)")
+	capture = keyLine(t, h.key2)
+	check(1, "Newest public key record differs")
+	capture = line
+	site[txtPath] = line + "\r\n"
+	check(1, "Serve the exact DNS line")
+	site[txtPath] = line
+	served = []string{h.lines[0], h.lines[2]}
+	check(1, "valid signed key history")
+	served = newKeyHistory(t, h.key2, key).lines
+	check(1, "valid signed key history")
 }
 
 func TestWitnessRejectsUnexpectedTarget(t *testing.T) {

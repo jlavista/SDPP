@@ -1,4 +1,4 @@
-// The optional key history (the draft's "Optional Key History"): key-history.html, the check-domain history block, the
+// Key history (draft-lavista-sdpp-key-history-01): key-history.html, the check-domain history block, the
 // file verifier opt-in and the signers' kh pointer. Every HTTPS request is mocked; nothing reaches a real domain.
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Locator, type Page } from '@playwright/test';

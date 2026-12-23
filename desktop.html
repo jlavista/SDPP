@@ -38,22 +38,22 @@
       <article class="primer-copy" aria-label="SDPP Desktop">
         <section>
           <h2 id="download" tabindex="-1">Download</h2>
-          <p>Download <a href="./downloads.html#preview">Desktop 0.7.0-preview.2</a> or <a href="#build">build from source</a>. This preview includes key record witnesses, three-resolver agreement and a four-step setup wizard.</p>
+          <p>Download <a href="./downloads.html#preview">Desktop 0.7.0-preview.3</a> or <a href="#build">build from source</a>. This preview includes key record witnesses, three-resolver agreement and a four-step setup wizard.</p>
           <p>Each archive contains <code>sdpp</code> (<code>sdpp.exe</code> on Windows), <code>README.txt</code>, the BSD-3-Clause licence and <code>NOTICES.txt</code> for the Public Suffix List.</p>
           <div class="table-scroll">
             <table class="lib-table">
               <thead><tr><th scope="col">System</th><th scope="col">Download</th></tr></thead>
               <tbody>
-                <tr><th scope="row">Windows (Intel/AMD, most PCs)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.2-windows-amd64.zip" download>sdpp-desktop-0.7.0-preview.2-windows-amd64.zip</a></td></tr>
-                <tr><th scope="row">Windows (ARM)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.2-windows-arm64.zip" download>sdpp-desktop-0.7.0-preview.2-windows-arm64.zip</a></td></tr>
-                <tr><th scope="row">macOS (Apple silicon, M1 and later)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.2-macos-arm64.tar.gz" download>sdpp-desktop-0.7.0-preview.2-macos-arm64.tar.gz</a></td></tr>
-                <tr><th scope="row">macOS (Intel)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.2-macos-amd64.tar.gz" download>sdpp-desktop-0.7.0-preview.2-macos-amd64.tar.gz</a></td></tr>
-                <tr><th scope="row">Linux (x86-64)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.2-linux-amd64.tar.gz" download>sdpp-desktop-0.7.0-preview.2-linux-amd64.tar.gz</a></td></tr>
-                <tr><th scope="row">Linux (ARM64)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.2-linux-arm64.tar.gz" download>sdpp-desktop-0.7.0-preview.2-linux-arm64.tar.gz</a></td></tr>
+                <tr><th scope="row">Windows (Intel/AMD, most PCs)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.3-windows-amd64.zip" download>sdpp-desktop-0.7.0-preview.3-windows-amd64.zip</a></td></tr>
+                <tr><th scope="row">Windows (ARM)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.3-windows-arm64.zip" download>sdpp-desktop-0.7.0-preview.3-windows-arm64.zip</a></td></tr>
+                <tr><th scope="row">macOS (Apple silicon, M1 and later)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.3-macos-arm64.tar.gz" download>sdpp-desktop-0.7.0-preview.3-macos-arm64.tar.gz</a></td></tr>
+                <tr><th scope="row">macOS (Intel)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.3-macos-amd64.tar.gz" download>sdpp-desktop-0.7.0-preview.3-macos-amd64.tar.gz</a></td></tr>
+                <tr><th scope="row">Linux (x86-64)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.3-linux-amd64.tar.gz" download>sdpp-desktop-0.7.0-preview.3-linux-amd64.tar.gz</a></td></tr>
+                <tr><th scope="row">Linux (ARM64)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.3-linux-arm64.tar.gz" download>sdpp-desktop-0.7.0-preview.3-linux-arm64.tar.gz</a></td></tr>
               </tbody>
             </table>
           </div>
-          <p>Check your download against <a href="./downloads/sdpp-desktop-0.7.0-preview.2-SHA256SUMS.txt" download>SHA256SUMS</a> with <code>Get-FileHash</code> (Windows) or <code>shasum -a 256</code> (macOS, Linux).</p>
+          <p>Check your download against <a href="./downloads/sdpp-desktop-0.7.0-preview.3-SHA256SUMS.txt" download>SHA256SUMS</a> with <code>Get-FileHash</code> (Windows) or <code>shasum -a 256</code> (macOS, Linux).</p>
         </section>
 
         <section>
@@ -71,9 +71,10 @@
           <p>The app opens in its own window, using the web view built into your system: Microsoft Edge WebView2 on Windows and WebKit on macOS. Nothing else to install, and no browser tab. Prefer your browser? Run <code>sdpp app --browser</code>. It has three screens:</p>
           <ul>
             <li><strong>Verify:</strong> choose a file (and its <code>.sdpp</code> file if the signature is separate; one next to the file is found automatically). The result shows the signing domain, or flags it as changed, unsigned, revoked or unconfirmed. <strong>Details</strong> shows the signature algorithm (ML-DSA-87 or ML-DSA-65), how the domain was checked, and whether a trusted timestamp proves the signature existed no later than a given time. Under <strong>Options</strong> you can also check the publisher's <a href="./key-history.html">key history</a> and when the signing domain was registered, which helps you notice a <a href="./faq.html#lookalike">lookalike domain</a> registered just before it was used. Both are off by default because they contact the publisher's website or the domain's registry, and the lines they add never change the result.</li>
-            <li><strong>Sign:</strong> choose a file or a whole folder and your key. Eligible PDF, image, audio, video, Office and HTML files can carry an experimental embedded signature. JavaScript, CSS and JSON use a separate <code>.sdpp</code> file by default; you can opt into embedding when signing one file. A trusted RFC&nbsp;3161 timestamp is requested automatically; you can turn it off.</li>
-            <li><strong>Keys:</strong> the wizard creates your post-quantum key (ML-DSA-87, or ML-DSA-65 for smaller signatures), gives you DNS values to copy, checks DNS and prepares optional website files. The final check and <strong>Check an existing domain</strong> contact the website and registry. You can turn off archive lookups separately. Key history and domain registration are informational and never change the verdict.</li>
+            <li><strong>Sign:</strong> choose a file or a whole folder and your key. Eligible documents (PDF, DOCX, XLSX and PPTX), images, media and HTML can carry an <a href="./developers.html#embedded">embedded signature</a>. JavaScript, CSS and JSON use a separate <code>.sdpp</code> file by default; you can opt into embedding when signing one file. A trusted RFC&nbsp;3161 timestamp is requested automatically; you can turn it off.</li>
+            <li><strong>Keys:</strong> the wizard creates your post-quantum key (ML-DSA-87, or ML-DSA-65 for smaller signatures), gives you DNS values to copy, checks DNS and prepares website files. The final check and <strong>Check an existing domain</strong> contact the website and registry. You can turn off archive lookups separately.</li>
           </ul>
+          <p><strong>DNSSEC is recommended.</strong> It needs no witness or key history. With unsigned DNS, three matching answers alone are not a complete setup: publish a <a href="./publishers.html#key-history">signed key history</a>, serve the matching <code>.txt</code> file and confirm a <a href="./publishers.html#witnesses">witness capture</a> before using the key. History and registration checks never change a file verification result.</p>
           <p>After deploying <code>entries.txt</code>, choose <strong>Keys &gt; Publish key history</strong>. Enter the domain to get Save Page Now links for the history and each signing key's matching <code>.txt</code> and <code>.pub</code> files. A local copy of <code>entries.txt</code> is optional and must match the live file. To request captures and check them automatically, provide your Archive.org API keys and confirm publication. See <a href="./cli.html#history-publish">history-publish</a> for details.</p>
           <p>In the preview, <strong>Verify &gt; Options</strong> lets you select key record witnesses or uncheck all three. For unsigned DNS, three resolvers must agree before any archive lookup. The <strong>Public record</strong> row shows dated copies, differences and links. Require one or both readable services to have seen the record at least 30 days ago. DNSSEC skips these lookups. Direct publisher confirmation is a separate opt-in.</p>
           <p>To publish, open <strong>Keys &gt; Key record witnesses</strong>. Choose <strong>Check status</strong> or <strong>Save key record</strong>. Without submission permission, save returns manual links. Arquivo.pt saves are manual. Enter an existing Perma.cc ID to carry its link in future signatures, or add stored pointers to a signed file or sidecar without signing again. See <a href="./cli.html#witness">account setup and commands</a>.</p>

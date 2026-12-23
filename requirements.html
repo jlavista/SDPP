@@ -73,7 +73,7 @@
           <div class="req-item">
             <h3 id="r6" tabindex="-1">6. Free and universal verification</h3>
             <p>Anyone should be able to verify a signed document without payment, registration, prior interaction with the signer, or permission from a third party.</p>
-            <p>Key record witnesses are optional. Readers need no archive account and publishers need no paid capture service. DNSSEC or, for unsigned DNS, three agreeing resolvers can establish authorization without a witness.</p>
+            <p>Readers need no archive account. <a href="./basics.html#dnssec-and-dns">DNSSEC is recommended</a> and needs no witness or public key history. Unsigned DNS publishers must arrange independent captures and keep a signed key history. To reduce spoofing risk, three independent resolvers must agree. Agreement does not authenticate the source of unsigned DNS data.</p>
           </div>
 
           <div class="req-item">
@@ -84,6 +84,7 @@
           <div class="req-item">
             <h3 id="r8" tabindex="-1">8. Privacy</h3>
             <p>Verification should be possible without uploading the document, disclosing its contents, or requiring the recipient to reveal their identity. The protocol should minimize the information disclosed to external services.</p>
+            <p>A witness lets readers compare a saved record without visiting the publisher's site. Resolvers and witnesses still see lookup metadata. <a href="./privacy.html">Direct confirmation and history retrieval</a> require separate permission.</p>
           </div>
         </section>
 
@@ -126,11 +127,13 @@
           <div class="req-item">
             <h3 id="r15" tabindex="-1">15. Non-repudiation</h3>
             <p>Once an entity has signed a document, it should be unable to unilaterally erase the independently preserved evidence of that signing event. A recipient who retains the signed document and its supporting evidence should be able to demonstrate its historical authenticity.</p>
+            <p>This is an evidence goal, not a legal guarantee. Witnesses provide dated observations. A monitor can detect changes to a saved history. Neither proves past DNS authorization or which person used a key.</p>
           </div>
 
           <div class="req-item">
             <h3 id="r16" tabindex="-1">16. Long-term verifiability</h3>
             <p>A properly archived signature should remain verifiable even if the signing entity ceases to exist, changes its name, transfers its digital identity, changes its infrastructure, or replaces its signing credentials.</p>
+            <p>SDPP supports <a href="./basics.html#offline">offline historical verification</a> with the signature, its DNSSEC chain and a trusted joint RFC 3161 timestamp. A plain signature timestamp is not sufficient. Offline checks cannot detect later revocation.</p>
             <p>A subsequent owner of a digital identity should be unable to rewrite its signing history or retroactively attribute new signatures to a previous owner.</p>
           </div>
         </section>

@@ -9,7 +9,7 @@ using System.Text.RegularExpressions;
 namespace Sdpp;
 
 /// <summary>
-/// The SDPP (Simple Domain Provenance Protocol) library API, version 0.4.0-preview.2 (see <c>libraries/API.md</c>): pure ML-DSA
+/// The SDPP (Simple Domain Provenance Protocol) library API, version 0.4.0-preview.3 (see <c>libraries/API.md</c>): pure ML-DSA
 /// (FIPS 204) signatures and SHA-512. Outside the <c>Sdpp</c> namespace, call it as <c>Sdpp.Sdpp.SignFile(...)</c> or add
 /// <c>using static Sdpp.Sdpp;</c>. ML-DSA needs .NET 10 on Windows (CNG) or Linux with OpenSSL 3.5 or later; macOS is not
 /// supported (<see cref="SdppPlatformException"/>).
@@ -17,7 +17,7 @@ namespace Sdpp;
 public static class Sdpp
 {
     /// <summary>Library API version.</summary>
-    public const string Version = "0.4.0-preview.2";
+    public const string Version = "0.4.0-preview.3";
 
     /// <summary>Signature algorithm registry names, default first (<c>mldsa87</c>, <c>mldsa65</c>).</summary>
     public static readonly IReadOnlyList<string> Algorithms = Array.AsReadOnly(Alg.Names.ToArray());
@@ -633,7 +633,7 @@ public static class Sdpp
         return TsaRoots.FromPem(pem);
     }
 
-    // --- 6. Key history (optional; informational) ------------------------------------------------------------
+    // --- 6. Key history -------------------------------------------------------------------------------------
     // Nothing here changes a verification result: Verify never retrieves a history and ignores kh, and only
     // FetchHistory uses the network. Show history information beside, never instead of, the SDPP status.
 

@@ -108,9 +108,10 @@ Creates a new ML-DSA signing key for DOMAIN and writes three new files (it never
   NAME.pem  the private key (PKCS#8, encrypted with a passphrase that is asked for twice)
   NAME.txt  the key record line: v=SDPP1; a=ALG; ph=<Base64 SHA-512 of the public key>
   NAME.pub  the public key in Base64 (an optional discovery file)
-Then prints what to publish: the DNS TXT record at NAME._sdpp.DOMAIN (the NAME.txt line), and the URLs for
-NAME.txt (https://DOMAIN/.well-known/sdpp/NAME.txt, for key record witnesses and optional HTTPS) and NAME.pub
-(https://DOMAIN/.well-known/sdpp/NAME.pub, recommended). Keep the .pem file private.
+Publish the NAME.txt line at NAME._sdpp.DOMAIN in DNS. DNSSEC is recommended and needs no website files.
+For unsigned DNS, publish a signed key history first (sdpp help history-add), serve the same NAME.txt at
+https://DOMAIN/.well-known/sdpp/NAME.txt and confirm a matching witness capture before signing.
+NAME.pub is optional. Keep the .pem file private.
 
 With --root it creates a root key for the domain's key history instead (see "sdpp help history-add"): it writes
 only NAME.pem and there is nothing to publish. Keep a root key offline; it endorses key changes and never signs
@@ -235,27 +236,22 @@ timestamps) with an offline check of each signature against its enclosed key. Ma
 it does not show whether the domain authorized the key: "sdpp verify" does.`,
 	"check-domain": `Usage: sdpp check-domain DOMAIN SELECTOR [--resolver cloudflare|google|quad9|dnssb] [--no-witness] [--json]
 
-Checks that DOMAIN publishes the key SELECTOR so that verifiers report Verified, like the domain checker on
-sdpp.net: the DNS TXT record at SELECTOR._sdpp.DOMAIN and its DNSSEC state (exactly one v=SDPP1 line with a
-registered algorithm, active or revoked); when the zone is not DNSSEC-signed, the optional HTTPS line at
-https://DOMAIN/.well-known/sdpp/SELECTOR.txt (HTTP 200, text/plain, at most 256 bytes, the same line byte for
-byte, Access-Control-Allow-Origin: *, at most one redirect to the same path on the www or non-www host); and
-the optional https://DOMAIN/.well-known/sdpp/SELECTOR.pub (its SHA-512 must equal ph; missing is a warning).
+Checks publication at SELECTOR._sdpp.DOMAIN. DNSSEC (recommended) authenticates a single active key
+record without a website file, history or witness. An uncertain or failed DNSSEC check cannot fall back.
 
-Unsigned zones require agreement by three resolvers. By default Internet Archive and Arquivo.pt
-then see your address and the key URL. A conflicting latest capture blocks readiness. To allow
-captures serve the key record directly, with at most one final LF. Exit code 0 only when ready,
-1 otherwise.
+Unsigned DNS requires three independent matching answers, a matching signed history and a matching capture
+of https://DOMAIN/.well-known/sdpp/SELECTOR.txt (HTTP 200, text/plain, exact line, optional final LF, no
+redirect). Internet Archive and Arquivo.pt see your address and the key URL. A new match suffices for setup;
+the public-record label normally takes 30 days. A conflicting latest capture blocks readiness.
 
-Also fetches the domain's key history (https://DOMAIN/.well-known/sdpp/history/entries.txt), when it publishes
-one, and shows when SELECTOR was added, which key endorsed it and whether the key record agrees with it.
-Also shows when the domain was registered, as its registry reports over RDAP (this contacts
-data.iana.org and the registry), with a warning for a domain registered less than 30 days ago, as lookalike
-domains are usually new. Informational: none of these changes the verdict or the exit code.
+This diagnostic contacts your website for the history (/.well-known/sdpp/history/entries.txt) and public
+files, including the optional SELECTOR.pub. Access-Control-Allow-Origin: * enables browser checks.
+Domain age from data.iana.org and the registry (RDAP) is informational. Exit code 0 only when ready,
+1 otherwise. File verification does not need to retrieve the history.
 
 Options:
   --resolver NAME         DNS-over-HTTPS resolver: cloudflare (default), google, quad9 or dnssb
-  --no-witness            skip the public record; this diagnostic still contacts the publisher
+  --no-witness            skip archives; still contacts the publisher and cannot confirm unsigned setup
   --json                  print the report as JSON`,
 	"strip": `Usage: sdpp strip FILE --out FILE
 
@@ -291,7 +287,7 @@ record: 1; a renewal request is recognized) and writes the result to --out (neve
                         [--passphrase-env NAME] [--endorser-passphrase-env NAME] [--json]
 
 Appends an "add" entry for the key in KEY, under selector NAME, to the key history FILE (created when missing).
-A key history is an optional, append-only record of a domain's key changes, served at
+This append-only record of a domain's key changes is required for unsigned DNS and optional with DNSSEC. Serve it at
 https://DOMAIN/.well-known/sdpp/history/entries.txt. Entries are linked by SHA-512. An added key signs its own
 entry; a current key (normally an offline root) can endorse changes. A monitor with a saved copy can detect
 changes to that prefix. History does not establish a publication date or override DNS.
@@ -300,7 +296,8 @@ Start with a root key (sdpp keygen --root), then add each signing key endorsed b
   sdpp history-add --history entries.txt --domain example.org --selector root --key root.pem --root
   sdpp history-add --history entries.txt --domain example.org --selector key1 --key key1.pem
                    --endorser root --endorser-key root.pem
-Publish entries.txt before publishing the new key record. Correct mistakes by appending entries.
+Publish entries.txt before publishing the new key record. For unsigned DNS, also serve the matching
+NAME.txt and confirm a witness capture before signing. Correct mistakes by appending entries.
 
 Options:
   --history FILE                  the key history file (entries.txt)
@@ -324,6 +321,7 @@ Options:
 Appends a "retire" entry to the key history FILE that sets the retirement cutoff of the key NAME. UNIX must
 equal the na= value published in the key's record. A retired key can still endorse changes until it is revoked,
 and a key may endorse its own retirement (--endorser NAME with its own key file).
+Publish the updated history and DNS record. For unsigned DNS, update NAME.txt to match and request a fresh capture.
 
 Options:
   --history FILE                  the key history file (entries.txt)
@@ -342,7 +340,8 @@ Options:
 
 Appends a "revoke" entry for the key NAME to the key history FILE. Revoke its key record first (the TXT record
 at NAME._sdpp.DOMAIN becomes v=SDPP1; a=ALG; ph=): revocation is urgent and only DNS makes it effective. The
-entry records it. A key may endorse its own revocation.
+entry records it. A key may endorse its own revocation. Then publish the updated history, update any website
+copy and request a fresh capture. Never wait for an archive before revoking in DNS.
 
 Options:
   --history FILE                  the key history file (entries.txt)
@@ -899,14 +898,17 @@ func (c *cli) keygen(args []string) (int, error) {
 	fmt.Fprintf(out, "  %s  key record\n", txtPath)
 	fmt.Fprintf(out, "  %s  public key\n", pubPath)
 	fmt.Fprintln(out)
+	fmt.Fprintln(out, "Use DNSSEC if possible. With unsigned DNS, publish your signed key history first (sdpp help history-add).")
 	fmt.Fprintln(out, "1. Publish this DNS TXT record:")
 	fmt.Fprintf(out, "     Name   %s\n", k.DNSName)
 	fmt.Fprintf(out, "     Value  %s\n", k.DNSTXT)
-	fmt.Fprintf(out, "2. For key record witnesses, serve %s, unchanged and without redirects, at\n", filepath.Base(txtPath))
+	fmt.Fprintf(out, "2. For unsigned DNS, serve %s, unchanged and without redirects, at\n", filepath.Base(txtPath))
 	fmt.Fprintf(out, "     %s\n", k.HTTPSURL)
 	fmt.Fprintf(out, "3. Recommended: serve %s at\n", filepath.Base(pubPath))
 	fmt.Fprintf(out, "     %s\n", k.PubURL)
-	fmt.Fprintf(out, "4. Optional: once the files are live, run sdpp witness save --domain %s --selector %s\n", domain.v, selector.v)
+	fmt.Fprintln(out, "4. For unsigned DNS, request a capture and confirm a matching replay before signing:")
+	fmt.Fprintf(out, "     sdpp witness save --domain %s --selector %s\n", domain.v, selector.v)
+	fmt.Fprintf(out, "     sdpp witness status --domain %s --selector %s\n", domain.v, selector.v)
 	return 0, nil
 }
 

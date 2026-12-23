@@ -75,9 +75,10 @@ Creates a new ML-DSA signing key for DOMAIN and writes three new files (it never
   NAME.pem  the private key (PKCS#8, encrypted with a passphrase that is asked for twice)
   NAME.txt  the key record line: v=SDPP1; a=ALG; ph=<Base64 SHA-512 of the public key>
   NAME.pub  the public key in Base64 (an optional discovery file)
-Then prints what to publish: the DNS TXT record at NAME._sdpp.DOMAIN (the NAME.txt line), and the URLs for
-NAME.txt (https://DOMAIN/.well-known/sdpp/NAME.txt, for key record witnesses and optional HTTPS) and NAME.pub
-(https://DOMAIN/.well-known/sdpp/NAME.pub, recommended). Keep the .pem file private.
+Publish the NAME.txt line at NAME._sdpp.DOMAIN in DNS. DNSSEC is recommended and needs no website files.
+For unsigned DNS, publish a signed key history first (sdpp help history-add), serve the same NAME.txt at
+https://DOMAIN/.well-known/sdpp/NAME.txt and confirm a matching witness capture before signing.
+NAME.pub is optional. Keep the .pem file private.
 
 With --root it creates a root key for the domain's key history instead (see "sdpp help history-add"): it writes
 only NAME.pem and there is nothing to publish. Keep a root key offline; it endorses key changes and never signs
@@ -245,7 +246,7 @@ Usage: sdpp history-add --history FILE --domain DOMAIN --selector NAME --key KEY
                         [--passphrase-env NAME] [--endorser-passphrase-env NAME] [--json]
 
 Appends an "add" entry for the key in KEY, under selector NAME, to the key history FILE (created when missing).
-A key history is an optional, append-only record of a domain's key changes, served at
+This append-only record of a domain's key changes is required for unsigned DNS and optional with DNSSEC. Serve it at
 https://DOMAIN/.well-known/sdpp/history/entries.txt. Entries are linked by SHA-512. An added key signs its own
 entry; a current key (normally an offline root) can endorse changes. A monitor with a saved copy can detect
 changes to that prefix. History does not establish a publication date or override DNS.
@@ -254,7 +255,8 @@ Start with a root key (sdpp keygen --root), then add each signing key endorsed b
   sdpp history-add --history entries.txt --domain example.org --selector root --key root.pem --root
   sdpp history-add --history entries.txt --domain example.org --selector key1 --key key1.pem
                    --endorser root --endorser-key root.pem
-Publish entries.txt before publishing the new key record. Correct mistakes by appending entries.
+Publish entries.txt before publishing the new key record. For unsigned DNS, also serve the matching
+NAME.txt and confirm a witness capture before signing. Correct mistakes by appending entries.
 
 Options:
   --history FILE                  the key history file (entries.txt)
@@ -279,6 +281,7 @@ Usage: sdpp history-retire --history FILE --domain DOMAIN --selector NAME --not-
 Appends a "retire" entry to the key history FILE that sets the retirement cutoff of the key NAME. UNIX must
 equal the na= value published in the key's record. A retired key can still endorse changes until it is revoked,
 and a key may endorse its own retirement (--endorser NAME with its own key file).
+Publish the updated history and DNS record. For unsigned DNS, update NAME.txt to match and request a fresh capture.
 
 Options:
   --history FILE                  the key history file (entries.txt)
@@ -298,7 +301,8 @@ Usage: sdpp history-revoke --history FILE --domain DOMAIN --selector NAME
 
 Appends a "revoke" entry for the key NAME to the key history FILE. Revoke its key record first (the TXT record
 at NAME._sdpp.DOMAIN becomes v=SDPP1; a=ALG; ph=): revocation is urgent and only DNS makes it effective. The
-entry records it. A key may endorse its own revocation.
+entry records it. A key may endorse its own revocation. Then publish the updated history, update any website
+copy and request a fresh capture. Never wait for an archive before revoking in DNS.
 
 Options:
   --history FILE                  the key history file (entries.txt)
@@ -627,14 +631,17 @@ def _keygen(args: argparse.Namespace) -> int:
     print(f"  {txt_path}  key record")
     print(f"  {pub_path}  public key")
     print()
+    print("Use DNSSEC if possible. With unsigned DNS, publish your signed key history first (sdpp help history-add).")
     print("1. Publish this DNS TXT record:")
     print(f"     Name   {owner}")
     print(f"     Value  {line}")
-    print(f"2. For key record witnesses, serve {txt_path.name}, unchanged and without redirects, at")
+    print(f"2. For unsigned DNS, serve {txt_path.name}, unchanged and without redirects, at")
     print(f"     {https_url}")
     print(f"3. Recommended: serve {pub_path.name} at")
     print(f"     {pub_url}")
-    print(f"4. Optional: once the files are live, run sdpp witness save --domain {args.domain} --selector {args.selector}")
+    print("4. For unsigned DNS, request a capture and confirm a matching replay before signing:")
+    print(f"     sdpp witness save --domain {args.domain} --selector {args.selector}")
+    print(f"     sdpp witness status --domain {args.domain} --selector {args.selector}")
     return 0
 
 
@@ -1521,19 +1528,22 @@ def _history_change(event: str, args: argparse.Namespace) -> int:
     print()
     steps = []
     if event == "revoke" and record is not None:
-        steps.append(f"If not done yet, revoke the key record now (and its HTTPS copy, if served):\n"
+        steps.append(f"Revoke in DNS immediately, without waiting for an archive:\n"
                      f"     {owner} TXT \"{record}\"")
     steps.append(f"Publish {path.name}, unchanged, at {url}")
     if event == "add" and root:
         steps.append(f"Keep {args.key} offline: a root key has no key record and never signs files")
     elif event == "add":
-        steps.append(f"Then publish the key record of {args.selector} (and its HTTPS copy for witnesses):\n"
-                     f"     {owner} TXT \"{record}\"")
+        steps.append(f"Then publish the DNS key record:\n     {owner} TXT \"{record}\"")
     elif event == "retire" and record is not None:
-        steps.append(f"Give the key record the same cutoff (and its HTTPS copy, if served):\n"
-                     f"     {owner} TXT \"{record}\"")
+        steps.append(f"Give the DNS key record the same cutoff:\n     {owner} TXT \"{record}\"")
     if record is not None:
-        steps.append(f"Once live, run: sdpp witness save --domain {args.domain} --selector {args.selector}")
+        key_url = api.https_key_url(args.domain, args.selector)
+        action = ("Request a capture and confirm a matching replay before signing" if event == "add"
+                  else "Request a fresh capture and check for a matching replay")
+        target = f"--domain {args.domain} --selector {args.selector}"
+        steps.append(f"For unsigned DNS, serve the exact TXT value at {key_url}\n   {action}:\n"
+                     f"     sdpp witness save {target}\n     sdpp witness status {target}")
     print("Next:")
     for i, step in enumerate(steps, 1):
         print(f"{i}. {step}")

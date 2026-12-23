@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 namespace Sdpp;
 
 /// <summary>
-/// The optional key history of draft-lavista-sdpp-00 ("Optional Key History"; API.md section 6): an append-only record of a
+/// Key history (draft-lavista-sdpp-key-history-01; API.md section 6): an append-only record of a
 /// domain's key changes. Each entry adds, retires or revokes one selector's key; it is signed with ML-DSA (the added key
 /// proves possession, <c>pb</c>; an active key of the domain endorses the change, <c>ob</c>) and linked to the previous entry
 /// by SHA-512. The history is informational: nothing here changes an SDPP verification result.

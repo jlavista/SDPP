@@ -22,9 +22,8 @@ import (
 	sdpp "github.com/jlavista/SDPP/libraries/go"
 )
 
-// check-domain: is DOMAIN/SELECTOR set up so that verifiers report Verified? The checks and the
-// wording are those of the website's domain checker: the DNS TXT key record and its DNSSEC state,
-// the HTTPS line (zones without DNSSEC) and the optional .pub file.
+// Publisher readiness is distinct from a reader's live DNS result. Unsigned DNS also needs
+// a matching website record, signed key history and independent witness capture.
 
 const (
 	maxPubFile    = 16384
@@ -254,7 +253,7 @@ const (
 	witnessCapture
 )
 
-// Only live browser diagnostics require CORS. A witness must fetch the exact URL.
+// A witness must fetch the exact URL. CORS affects browser access, not capture.
 func fetchPublisherFile(get publisherGetter, domain, selector, ext string, mode publisherFileMode) *fileFinding {
 	if get == nil {
 		get = checkGet
@@ -312,7 +311,7 @@ func fetchPublisherFile(get publisherGetter, domain, selector, ext string, mode 
 		}
 		return fail(fmt.Sprintf("Server returned HTTP %d (expected HTTP 200).", res.Status), hint)
 	}
-	if mode == browserDiagnostic && res.CORS != "*" {
+	if mode == browserDiagnostic && ext != ".txt" && res.CORS != "*" {
 		return fail("The response lacks the header Access-Control-Allow-Origin: *, so browser verifiers cannot read it.", corsHint)
 	}
 	if mode != historyArchive && ext == ".txt" && res.ContentType != "text/plain" {
@@ -324,7 +323,12 @@ func fetchPublisherFile(get publisherGetter, domain, selector, ext string, mode 
 	}
 	f.OK, f.body = true, res.Body
 	if mode == browserDiagnostic {
-		f.reason = fmt.Sprintf("HTTP 200, %s, CORS-readable.", orNone(res.ContentType))
+		if res.CORS == "*" {
+			f.reason = fmt.Sprintf("HTTP 200, %s, CORS-readable.", orNone(res.ContentType))
+		} else {
+			f.reason = "HTTP 200, text/plain. Browser checks need Access-Control-Allow-Origin: *."
+			f.Hint = &corsHint
+		}
 	}
 	return f
 }
@@ -388,8 +392,7 @@ type checkDomainResult struct {
 	Pub      *fileFinding `json:"pub"`
 	// RevocationRecord is the TXT value that would revoke the selector (for an active key).
 	RevocationRecord *string `json:"revocation_record"`
-	// History is the domain's key history as served: informational, it never
-	// changes the verdict.
+	// History must match the selected record for unsigned DNS publication.
 	History *domainHistoryJSON `json:"history"`
 	// Registration is when the registrable domain was registered (RDAP), against lookalike domains:
 	// informational, it never changes the verdict.
@@ -475,7 +478,6 @@ func checkDomain(domain, selector, resolver string, opts domainCheckOptions, loo
 	}
 
 	classified := lookupErr == nil && rec != nil && state != "indeterminate"
-	// This explicit publisher diagnostic checks the optional website even if DNS alone suffices.
 	httpsMatches := false
 	switch {
 	case classified && state == "insecure":
@@ -490,6 +492,9 @@ func checkDomain(domain, selector, resolver string, opts domainCheckOptions, loo
 				after = " (after an allowed redirect to " + *r.HTTPS.RedirectedTo + ")"
 			}
 			r.HTTPS.finding = finding{"ok", r.HTTPS.reason + " The line is byte-identical to the DNS key record" + after + "."}
+			if r.HTTPS.Hint != nil {
+				r.HTTPS.Level = "warning"
+			}
 			if r.HTTPS.RedirectedTo != nil || bytes.HasSuffix(r.HTTPS.body, []byte("\r\n")) {
 				r.HTTPS.Level = "warning"
 				r.HTTPS.Summary += " For witnesses, avoid redirects and use only an optional final LF."
@@ -525,11 +530,12 @@ func checkDomain(domain, selector, resolver string, opts domainCheckOptions, loo
 		if err != nil {
 			return nil, err
 		}
-		r.WitnessReport, err = sdpp.CheckWitnesses(context.Background(), domain, selector, rec.Line, pointers, sdpp.WitnessOptions{Get: witnessGet})
+		r.WitnessReport, err = sdpp.CheckWitnesses(context.Background(), domain, selector, rec.Line, pointers, sdpp.WitnessOptions{Get: witnessGet, Refresh: true})
 		if err != nil {
 			return nil, err
 		}
 	}
+	r.History = checkDomainHistory(domain, selector, fetch, lookupErr == nil && state != "indeterminate", answer.TXT)
 	switch {
 	case lookupErr != nil:
 		notReady(fmt.Sprintf("The DNS lookup of %s failed: %s.", owner, strings.TrimSuffix(lookupErr.Error(), ".")))
@@ -555,40 +561,44 @@ func checkDomain(domain, selector, resolver string, opts domainCheckOptions, loo
 			domain, selector, algorithmName(rec.Algorithm))
 	case r.WitnessReport != nil && r.Conflict != nil:
 		notReady("Newest public key record differs from DNS at " + when(r.Conflict) + ". Check DNS and request fresh captures.")
-	case r.WitnessReport != nil && r.OnRecordSince != nil:
+	case !httpsMatches || r.HTTPS.RedirectedTo != nil || bytes.HasSuffix(r.HTTPS.body, []byte("\r\n")):
+		notReady("Serve the exact DNS line at " + httpsURL + " as text/plain with no redirect and at most one final LF.")
+	case opts.NoWitness:
+		notReady("Witness check skipped. Unsigned DNS setup requires a confirmed matching capture.")
+	case r.History.Status != "valid" || len(r.History.Findings) != 0:
+		notReady("Unsigned DNS requires a valid signed key history matching this record at " + r.History.URL + ".")
+	case r.WitnessReport == nil || r.FirstSeen == nil:
+		notReady("Confirm a matching witness capture before using this unsigned DNS key.")
+	case r.OnRecordSince != nil:
 		r.Verdict, r.Ready = "Ready (DNS + public record)", true
-		r.Summary = "Three resolvers agree. On record since " + when(r.OnRecordSince) + "."
+		r.Summary = "Three resolvers, the website record and signed key history agree. On record since " + when(r.OnRecordSince) + "."
 	default:
-		r.Verdict, r.Ready = "Ready (DNS, 3 resolvers)", true
-		r.Summary = "Three resolvers agree on the key. "
-		if httpsMatches {
-			r.Summary += "The optional HTTPS line matches DNS."
-		} else {
-			r.Summary += "To use witnesses, serve the exact DNS line at " + httpsURL + "."
-		}
+		r.Verdict, r.Ready = "Ready (DNS + witness)", true
+		r.Summary = "Three resolvers, the website record and signed key history agree. Matching capture from " +
+			when(r.FirstSeen) + ". The public-record label for readers normally requires 30 days."
 	}
 	if r.Ready && pubWrong != "" {
 		r.Summary += " Warning: the optional .pub file is present but wrong (" + pubWrong + "); verifiers do not use .pub."
 	}
-	if r.Ready {
+	if classified && registered && !rec.Revoked {
 		if line, err := sdpp.RevocationTXTRecord(rec.Algorithm); err == nil {
 			r.RevocationRecord = &line
 		}
 	}
 	now := signalClock().Unix()
-	// The history is compared with the key record only when the lookup gave a usable answer.
-	r.History = checkDomainHistory(domain, selector, fetch, lookupErr == nil && state != "indeterminate", answer.TXT)
 	r.Registration = newRegistrationJSON(checkRegistration(domain, fetch.rdap(), now, nil), now)
 	return r, nil
 }
 
-// signals are the informational rows of check-domain: the key history and the domain age.
+// signals are the key history and domain age rows of check-domain.
 func (r *checkDomainResult) signals() []historyRow {
 	return append(r.History.view(), r.Registration.rows()...)
 }
 
-// note ends the check-domain output after the informational rows.
 func (r *checkDomainResult) note() string {
+	if deref(r.DNS.State) == "insecure" && !r.Revoked {
+		return "Unsigned DNS setup requires a matching signed key history. Domain age is informational. Neither changes file verification."
+	}
 	return signalNote(r.History != nil, r.Registration != nil, "the verdict above")
 }
 

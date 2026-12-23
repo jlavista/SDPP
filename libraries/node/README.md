@@ -3,9 +3,9 @@
 **Preview:** This version supports key record witnesses and three-resolver agreement.
 
 Sign files with your domain's post-quantum ML-DSA key (FIPS 204: ML-DSA-87 by default, ML-DSA-65 also supported)
-and verify signed files through DNS (DNSSEC, or three agreeing operators with optional witnesses), with optional RFC 3161 trusted
+and verify signed files through DNS (DNSSEC, or three agreeing operators with witnesses enabled by default), with optional RFC 3161 trusted
 timestamps. Every hash is SHA-512. This package implements the common SDPP library API (`libraries/API.md`, version
-0.4.0-preview.2, for draft-lavista-sdpp-01). It has the same functions and behavior as the Go reference and the Python, Rust, C#
+0.4.0-preview.3, for draft-lavista-sdpp-01). It has the same functions and behavior as the Go reference and the Python, Rust, C#
 and Java libraries, with names in camelCase.
 
 - ESM only, Node.js 24 or later, no runtime dependencies. The protocol code is the site's browser verifier in
@@ -26,7 +26,7 @@ and Java libraries, with names in camelCase.
 ## Install
 
 ```sh
-npm install ./sdpp-0.4.0-preview.2.tgz
+npm install ./sdpp-0.4.0-preview.3.tgz
 ```
 
 The published tarball above does not include the witness preview. To build the preview, start at
@@ -52,7 +52,8 @@ const key = sdpp.generateKey();
 await writeFile('key1.pem', await sdpp.exportPrivateKey(key, process.env.SDPP_PASSPHRASE), { mode: 0o600 });
 console.log(`${sdpp.dnsName('example.com', 'key1')}. TXT "${sdpp.dnsTxtRecord(key)}"`);
 // → key1._sdpp.example.com. TXT "v=SDPP1; a=mldsa87; ph=<Base64 SHA-512 of the public key>"
-// For key record witnesses, serve the identical line at sdpp.httpsKeyUrl('example.com', 'key1'):
+// Prefer DNSSEC. For unsigned DNS, publish the signed history before adding the DNS record.
+// Serve the same line at sdpp.httpsKeyUrl('example.com', 'key1') and confirm a witness copy before signing:
 await writeFile('key1.txt', sdpp.httpsKeyFile(key));
 // Optional discovery file (verifiers never need it), served at sdpp.publicKeyUrl('example.com', 'key1'):
 await writeFile('key1.pub', sdpp.publicKeyFile(key));
@@ -87,7 +88,7 @@ verify the same way.
 
 | Name | Value |
 |---|---|
-| `VERSION` | `'0.4.0-preview.2'` |
+| `VERSION` | `'0.4.0-preview.3'` |
 | `ALGORITHMS` | `['mldsa87', 'mldsa65']` |
 | `DEFAULT_ALGORITHM` | `'mldsa87'` |
 | `SUPPORTED_FORMATS` | `['png', 'jpeg', 'webp', 'gif', 'pdf', 'mov', 'mp4', 'webm', 'mp3', 'docx', 'xlsx', 'pptx', 'html', 'js', 'css', 'json']` |
@@ -233,12 +234,12 @@ A direct token covers SHA-512 of the decoded signature; a renewal covers SHA-512
 Browsers cannot fetch timestamps (the public authorities send no CORS headers); use this library or the CLI
 (`sdpp timestamp <file>`).
 
-### 6. Key history (optional; informational)
+### 6. Key history
 
-The draft's "Optional Key History": a domain may serve `https://<domain>/.well-known/sdpp/history/entries.txt`, an
-append-only list of entries, one per key addition, retirement or revocation. Each entry is signed with ML-DSA by the
-key it adds (`pb`, proof of possession) and, when endorsed, by an active key such as an offline root key (`ob`), and
-is linked to the previous entry by SHA-512. A saved copy lets you detect changes to the prefix you saw.
+Publishers must maintain a signed history with unsigned DNS. With DNSSEC it is optional.
+Serve `https://<domain>/.well-known/sdpp/history/entries.txt`, an append-only list of additions, retirements
+and revocations linked by SHA-512. Each new key signs its addition (`pb`, proof of possession). An active key
+such as an offline root can endorse a change (`ob`). A saved copy lets you detect changes to the prefix you saw.
 Nothing here changes a verification result: `verify` never retrieves a history and ignores `kh`. Show history
 information beside, never instead of, the SDPP status.
 
@@ -298,7 +299,7 @@ These commands run in `libraries/node`:
 
 ```sh
 npm run build
-SDPP_PYTHON=/path/to/python npm test   # the Python interop tests need python/sdpp 0.4.0-preview.2 with its dependencies
+SDPP_PYTHON=/path/to/python npm test   # the Python interop tests need python/sdpp 0.4.0-preview.3 with its dependencies
 SDPP_LIVE=1 npm test                   # also verify the live example on sdpp.net (selector pq1)
 ```
 

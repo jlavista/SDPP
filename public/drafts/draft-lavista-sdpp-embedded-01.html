@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta content="Common,Latin" name="scripts">
 <meta content="initial-scale=1.0" name="viewport">
-<title>Simple Domain Provenance Protocol (SDPP): Experimental Embedded Signature Bindings</title>
+<title>Simple Domain Provenance Protocol (SDPP): Embedded Signature Bindings</title>
 <meta content="Juan Lavista Ferres" name="author">
 <meta content="
-       An SDPP signature can travel in a file rather than beside it. This document proposes reversible storage in fifteen file formats and the common rules also used by the separate PDF binding. All sixteen embedded formats are experimental. They authenticate the original file bytes, not a rendering, linked resources or the safety of opening the file.
+       An SDPP signature can travel in a file rather than beside it. This document defines common rules and sixteen reversible placements for images, video, audio, documents and text. They authenticate the original file bytes, not a rendering, linked resources or the safety of opening the file.
     " name="description">
 <meta content="xml2rfc 3.35.0" name="generator">
 <meta content="draft-lavista-sdpp-embedded-01" name="ietf.draft">
@@ -1241,7 +1241,7 @@ li > p:last-of-type:only-child {
 <time datetime="2026-12-22" class="published">22 December 2026</time>
     </dd>
 <dt class="label-intended-status">Intended Status:</dt>
-<dd class="intended-status">Experimental</dd>
+<dd class="intended-status">Informational</dd>
 <dt class="label-expires">Expires:</dt>
 <dd class="expires"><time datetime="2027-06-25">25 June 2027</time></dd>
 <dt class="label-authors">Author:</dt>
@@ -1252,10 +1252,10 @@ li > p:last-of-type:only-child {
 </dd>
 </dl>
 </div>
-<h1 id="title">Simple Domain Provenance Protocol (SDPP): Experimental Embedded Signature Bindings</h1>
+<h1 id="title">Simple Domain Provenance Protocol (SDPP): Embedded Signature Bindings</h1>
 <section id="section-abstract">
       <h2 id="abstract"><a href="#abstract" class="selfRef">Abstract</a></h2>
-<p id="section-abstract-1">An SDPP signature can travel in a file rather than beside it. This document proposes reversible storage in fifteen file formats and the common rules also used by the separate PDF binding. All sixteen embedded formats are experimental. They authenticate the original file bytes, not a rendering, linked resources or the safety of opening the file.<a href="#section-abstract-1" class="pilcrow">¶</a></p>
+<p id="section-abstract-1">An SDPP signature can travel in a file rather than beside it. This document defines common rules and sixteen reversible placements for images, video, audio, documents and text. They authenticate the original file bytes, not a rendering, linked resources or the safety of opening the file.<a href="#section-abstract-1" class="pilcrow">¶</a></p>
 </section>
 <div id="status-of-memo">
 <section id="section-boilerplate.1">
@@ -1369,19 +1369,22 @@ li > p:last-of-type:only-child {
             </ul>
 </li>
           <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.7">
-            <p id="section-toc.1-1.7.1"><a href="#section-7" class="auto internal xref">7</a>.  <a href="#name-office-documents" class="internal xref">Office Documents</a></p>
+            <p id="section-toc.1-1.7.1"><a href="#section-7" class="auto internal xref">7</a>.  <a href="#name-documents" class="internal xref">Documents</a></p>
 <ul class="compact toc ulBare ulEmpty">
 <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.7.2.1">
-                <p id="section-toc.1-1.7.2.1.1"><a href="#section-7.1" class="auto internal xref">7.1</a>.  <a href="#name-zip-and-package-profile" class="internal xref">ZIP and package profile</a></p>
+                <p id="section-toc.1-1.7.2.1.1"><a href="#section-7.1" class="auto internal xref">7.1</a>.  <a href="#name-pdf" class="internal xref">PDF</a></p>
 </li>
               <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.7.2.2">
-                <p id="section-toc.1-1.7.2.2.1"><a href="#section-7.2" class="auto internal xref">7.2</a>.  <a href="#name-docx" class="internal xref">DOCX</a></p>
+                <p id="section-toc.1-1.7.2.2.1"><a href="#section-7.2" class="auto internal xref">7.2</a>.  <a href="#name-zip-and-package-profile" class="internal xref">ZIP and package profile</a></p>
 </li>
               <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.7.2.3">
-                <p id="section-toc.1-1.7.2.3.1"><a href="#section-7.3" class="auto internal xref">7.3</a>.  <a href="#name-xlsx" class="internal xref">XLSX</a></p>
+                <p id="section-toc.1-1.7.2.3.1"><a href="#section-7.3" class="auto internal xref">7.3</a>.  <a href="#name-docx" class="internal xref">DOCX</a></p>
 </li>
               <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.7.2.4">
-                <p id="section-toc.1-1.7.2.4.1"><a href="#section-7.4" class="auto internal xref">7.4</a>.  <a href="#name-pptx" class="internal xref">PPTX</a></p>
+                <p id="section-toc.1-1.7.2.4.1"><a href="#section-7.4" class="auto internal xref">7.4</a>.  <a href="#name-xlsx" class="internal xref">XLSX</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.7.2.5">
+                <p id="section-toc.1-1.7.2.5.1"><a href="#section-7.5" class="auto internal xref">7.5</a>.  <a href="#name-pptx" class="internal xref">PPTX</a></p>
 </li>
             </ul>
 </li>
@@ -1459,7 +1462,7 @@ appear in all capitals, as shown here.<a href="#section-2-1" class="pilcrow">¶<
       <h2 id="name-scope-and-conformance">
 <a href="#section-3" class="section-number selfRef">3. </a><a href="#name-scope-and-conformance" class="section-name selfRef">Scope and Conformance</a>
       </h2>
-<p id="section-3-1">An implementation claiming an embedded binding <span class="bcp14">MUST</span> implement <span>[<a href="#SDPPCORE" class="cite xref">SDPPCORE</a>]</span>, the common rules below and that binding's complete profile. Implementations <span class="bcp14">MAY</span> support a subset and <span class="bcp14">MUST</span> identify which. The separate PDF specification <span>[<a href="#SDPPPDF" class="cite xref">SDPPPDF</a>]</span> supplies the sixteenth placement. No embedded binding is required for core conformance. A successful experiment is not evidence of interoperability with every reader.<a href="#section-3-1" class="pilcrow">¶</a></p>
+<p id="section-3-1">An implementation claiming an embedded binding <span class="bcp14">MUST</span> implement <span>[<a href="#SDPPCORE" class="cite xref">SDPPCORE</a>]</span>, the common rules below and that binding's complete profile. Implementations <span class="bcp14">MAY</span> support a subset and <span class="bcp14">MUST</span> identify which. No embedded binding is required for core conformance. The choice of container does not change the signing algorithm, domain identity, key discovery or authorization rules.<a href="#section-3-1" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="common">
@@ -1658,60 +1661,96 @@ appear in all capitals, as shown here.<a href="#section-2-1" class="pilcrow">¶<
 </div>
 </section>
 </div>
-<div id="office-documents">
+<div id="documents">
 <section id="section-7">
-      <h2 id="name-office-documents">
-<a href="#section-7" class="section-number selfRef">7. </a><a href="#name-office-documents" class="section-name selfRef">Office Documents</a>
+      <h2 id="name-documents">
+<a href="#section-7" class="section-number selfRef">7. </a><a href="#name-documents" class="section-name selfRef">Documents</a>
       </h2>
-<div id="office">
+<div id="pdf">
 <section id="section-7.1">
-        <h3 id="name-zip-and-package-profile">
-<a href="#section-7.1" class="section-number selfRef">7.1. </a><a href="#name-zip-and-package-profile" class="section-name selfRef">ZIP and package profile</a>
+        <h3 id="name-pdf">
+<a href="#section-7.1" class="section-number selfRef">7.1. </a><a href="#name-pdf" class="section-name selfRef">PDF</a>
         </h3>
-<p id="section-7.1-1">Detect a candidate by a local ZIP header (<code>50 4B 03 04</code>) at octet zero. Use this strict subset for all three Office formats:<a href="#section-7.1-1" class="pilcrow">¶</a></p>
-<ol start="1" type="1" class="normal type-1" id="section-7.1-2">
-<li id="section-7.1-2.1">
-            <p id="section-7.1-2.1.1">Require a single-disk, nonempty, unencrypted classic ZIP archive. No ZIP64, Unicode path aliases, self-extracting prefix, gaps, overlaps or trailing data. Require a unique end of central directory (EOCD) followed by exactly its stated comment. Refuse a second EOCD in the comment. The central directory must end at the EOCD and account for every entry.<a href="#section-7.1-2.1.1" class="pilcrow">¶</a></p>
+<p id="section-7.1-1"><strong>Identifier and detection:</strong> <code>pdf</code>; <code>%PDF-</code> at octet zero.<a href="#section-7.1-1" class="pilcrow">¶</a></p>
+<p id="section-7.1-2"><strong>Profile:</strong> The header must begin with <code>%PDF-1.</code> or <code>%PDF-2.</code> followed by a decimal digit. Require an unambiguous parse under the structural rules of <span>[<a href="#PDF17" class="cite xref">PDF17</a>]</span> or <span>[<a href="#PDF20" class="cite xref">PDF20</a>]</span> without repair. Earlier PDF versions are eligible if they meet this profile. Exclude linearized or encrypted files and files with native PDF digital signatures. Use a detached signature for unsupported files. This placement is not a native PDF signature dictionary.<a href="#section-7.1-2" class="pilcrow">¶</a></p>
+<p id="section-7.1-3">Before insertion and on both the received and reconstructed files, implementations <span class="bcp14">MUST</span> establish all of the following:<a href="#section-7.1-3" class="pilcrow">¶</a></p>
+<ol start="1" type="1" class="normal type-1" id="section-7.1-4">
+<li id="section-7.1-4.1">
+            <p id="section-7.1-4.1.1">The final <code>startxref</code> is on its own line outside all objects, streams and cross-reference structures. The final footer consists of that keyword, a valid decimal cross-reference offset and <code>%%EOF</code> on successive lines, with at most a final LF or CRLF and no other trailing bytes.<a href="#section-7.1-4.1.1" class="pilcrow">¶</a></p>
 </li>
-          <li id="section-7.1-2.2">
-            <p id="section-7.1-2.2.1">Walk local headers in offset order through the exact start of the directory. Match names, flags, method, CRC and sizes against the directory. Permit stored or raw DEFLATE data only. For the data descriptor flag, allow zero placeholders or matching values in the header and require the exact CRC and sizes in the following 32-bit descriptor, with or without its signature. Reject unknown interpretations or conflicting offsets.<a href="#section-7.1-2.2.1" class="pilcrow">¶</a></p>
+          <li id="section-7.1-4.2">
+            <p id="section-7.1-4.2.1">The active cross-reference chain is valid. Follow <code>/Prev</code> through earlier revisions, rejecting cycles, hybrid references and out-of-bounds offsets. For tables and supported cross-reference streams, check that each ordinary in-use object offset identifies the matching number and generation and the object parses to <code>endobj</code>. Check compressed references against their object streams.<a href="#section-7.1-4.2.1" class="pilcrow">¶</a></p>
 </li>
-          <li id="section-7.1-2.3">
-            <p id="section-7.1-2.3.1">Except for <code>[Content_Types].xml</code>, require ASCII paths made of letters, digits, period, underscore, tilde, hyphen and <code>/</code> between nonempty components. A component cannot end in a period. Reject absolute paths, backslashes, dot segments, percent escapes, alternate names and duplicates including ASCII case variants. Never extract to a filesystem.<a href="#section-7.1-2.3.1" class="pilcrow">¶</a></p>
+          <li id="section-7.1-4.3">
+            <p id="section-7.1-4.3.1">No objects overlap or are hidden. Outside the recognized structures allow only whitespace, comments and valid earlier revision footers. No interpretation may depend on recovery heuristics.<a href="#section-7.1-4.3.1" class="pilcrow">¶</a></p>
 </li>
-          <li id="section-7.1-2.4">
-            <p id="section-7.1-2.4.1">Require exactly one <code>[Content_Types].xml</code> with compressed and expanded lengths each at most 1048576 octets. Bound inflation, consume the complete stream and verify length and CRC-32. Parse UTF-8 XML without DTDs or external entities. Require a <code>Types</code> root in <code>http://schemas.openxmlformats.org/package/2006/content-types</code>, containing only empty <code>Default</code> or <code>Override</code> entries in that namespace with <code>ContentType</code> and respectively <code>Extension</code> or <code>PartName</code>. Require nonempty values, unique names ignoring ASCII case, no slash in an extension and one leading slash followed by a canonical path for each override.<a href="#section-7.1-2.4.1" class="pilcrow">¶</a></p>
-</li>
-          <li id="section-7.1-2.5">
-            <p id="section-7.1-2.5.1">Require exactly one of the three case-sensitive main part paths below and exactly its matching main override. Compare MIME types ignoring ASCII case. Reject conflicting main types, macro-enabled variants (including DOCM, XLSM and PPTM), VBA parts such as <code>vbaProject.bin</code> or <code>vbaData.xml</code>, XML-signed packages including <code>_xmlsignatures</code>, and content types denoting macros, VBA or digital signatures. A renamed file or a matching path alone is insufficient.<a href="#section-7.1-2.5.1" class="pilcrow">¶</a></p>
+          <li id="section-7.1-4.4">
+            <p id="section-7.1-4.4.1">Insertion or removal of the block cannot change the effective object graph, active cross-reference entries, rendering instructions or interpreted content.<a href="#section-7.1-4.4.1" class="pilcrow">¶</a></p>
 </li>
         </ol>
-<p id="section-7.1-3"><strong>Placement and reconstruction:</strong> Append <code>SDPP-BEGIN</code>, LF, <code>P</code>, <code>SDPP-END</code>, LF to the existing EOCD comment. Preserve the earlier comment exactly and set the little-endian two-octet comment length to the new total. No delimiter line may occur in the earlier comment or payload. Split removes the suffix and restores the earlier comment length. No ZIP entry or offset changes.<a href="#section-7.1-3" class="pilcrow">¶</a></p>
-<p id="section-7.1-4"><strong>Capacity and handling:</strong> Earlier comment length plus <code>20 + N</code> must not exceed 65535 octets. Office readers generally ignore the comment; editors and repackagers may discard it. An over-capacity package requires a sidecar or a signing failure, never truncated evidence.<a href="#section-7.1-4" class="pilcrow">¶</a></p>
+<p id="section-7.1-5"><strong>Placement and reconstruction:</strong> Insert one comment block immediately before the validated final <code>startxref</code> line. Prefix each line of <code>P</code> with <code>%SDPP </code> (one final space), retaining its LF. The block grammar uses ABNF <span>[<a href="#RFC5234" class="cite xref">RFC5234</a>]</span> and case-sensitive literals <span>[<a href="#RFC7405" class="cite xref">RFC7405</a>]</span>:<a href="#section-7.1-5" class="pilcrow">¶</a></p>
+<div class="alignLeft art-text artwork" id="section-7.1-6">
+<pre>
+pdf-block   = %s"%SDPP-BEGIN" LF
+              1*( %s"%SDPP " record-line LF )
+              %s"%SDPP-END" LF
+record-line = 1*( %x20-7E )
+</pre><a href="#section-7.1-6" class="pilcrow">¶</a>
+</div>
+<p id="section-7.1-7">No extra lines or whitespace are permitted. Every whitespace-delimited token in the block <span class="bcp14">MUST</span> begin with <code>%</code> or contain <code>=</code> so no token can be a standalone PDF keyword such as <code>obj</code>, <code>xref</code>, <code>trailer</code> or <code>stream</code>. Reject any block that violates this constraint. Split removes the entire adjacent block including its final LF and removes only the prefix from each record to recover <code>P</code>. Do not rewrite offsets, cross-references, earlier revisions or existing line endings.<a href="#section-7.1-7" class="pilcrow">¶</a></p>
+<p id="section-7.1-8"><strong>Capacity and handling:</strong> Count <code>N</code>, both delimiter lines and six prefix octets per record against the common limit. Check viewer support for long comment lines. Publishers <span class="bcp14">MUST</span> sign after the last content-changing save or optimization. A later incremental update leaves an earlier block misplaced; it cannot authenticate the new revision. Locate the block from the parsed footer, never by searching streams or matching a suffix alone.<a href="#section-7.1-8" class="pilcrow">¶</a></p>
+<p id="section-7.1-9">Implementations <span class="bcp14">MUST</span> fail closed under <a href="#outcomes" class="auto internal xref">Section 4.4</a> if safe placement cannot be established. Bound object traversal and decompression. Parsers <span class="bcp14">MUST NOT</span> execute scripts, remote actions or other active content. Parser differences can expose unsigned revisions <span>[<a href="#PDFATTACKS" class="cite xref">PDFATTACKS</a>]</span>. Offer the authenticated reconstructed original rather than assuming all viewers interpret the distributed file identically.<a href="#section-7.1-9" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="office">
+<section id="section-7.2">
+        <h3 id="name-zip-and-package-profile">
+<a href="#section-7.2" class="section-number selfRef">7.2. </a><a href="#name-zip-and-package-profile" class="section-name selfRef">ZIP and package profile</a>
+        </h3>
+<p id="section-7.2-1">Detect a candidate by a local ZIP header (<code>50 4B 03 04</code>) at octet zero. Use this strict subset for the three Office formats DOCX, XLSX and PPTX:<a href="#section-7.2-1" class="pilcrow">¶</a></p>
+<ol start="1" type="1" class="normal type-1" id="section-7.2-2">
+<li id="section-7.2-2.1">
+            <p id="section-7.2-2.1.1">Require a single-disk, nonempty, unencrypted classic ZIP archive. No ZIP64, Unicode path aliases, self-extracting prefix, gaps, overlaps or trailing data. Require a unique end of central directory (EOCD) followed by exactly its stated comment. Refuse a second EOCD in the comment. The central directory must end at the EOCD and account for every entry.<a href="#section-7.2-2.1.1" class="pilcrow">¶</a></p>
+</li>
+          <li id="section-7.2-2.2">
+            <p id="section-7.2-2.2.1">Walk local headers in offset order through the exact start of the directory. Match names, flags, method, CRC and sizes against the directory. Permit stored or raw DEFLATE data only. For the data descriptor flag, allow zero placeholders or matching values in the header and require the exact CRC and sizes in the following 32-bit descriptor, with or without its signature. Reject unknown interpretations or conflicting offsets.<a href="#section-7.2-2.2.1" class="pilcrow">¶</a></p>
+</li>
+          <li id="section-7.2-2.3">
+            <p id="section-7.2-2.3.1">Except for <code>[Content_Types].xml</code>, require ASCII paths made of letters, digits, period, underscore, tilde, hyphen and <code>/</code> between nonempty components. A component cannot end in a period. Reject absolute paths, backslashes, dot segments, percent escapes, alternate names and duplicates including ASCII case variants. Never extract to a filesystem.<a href="#section-7.2-2.3.1" class="pilcrow">¶</a></p>
+</li>
+          <li id="section-7.2-2.4">
+            <p id="section-7.2-2.4.1">Require exactly one <code>[Content_Types].xml</code> with compressed and expanded lengths each at most 1048576 octets. Bound inflation, consume the complete stream and verify length and CRC-32. Parse UTF-8 XML without DTDs or external entities. Require a <code>Types</code> root in <code>http://schemas.openxmlformats.org/package/2006/content-types</code>, containing only empty <code>Default</code> or <code>Override</code> entries in that namespace with <code>ContentType</code> and respectively <code>Extension</code> or <code>PartName</code>. Require nonempty values, unique names ignoring ASCII case, no slash in an extension and one leading slash followed by a canonical path for each override.<a href="#section-7.2-2.4.1" class="pilcrow">¶</a></p>
+</li>
+          <li id="section-7.2-2.5">
+            <p id="section-7.2-2.5.1">Require exactly one of the three case-sensitive main part paths below and exactly its matching main override. Compare MIME types ignoring ASCII case. Reject conflicting main types, macro-enabled variants (including DOCM, XLSM and PPTM), VBA parts such as <code>vbaProject.bin</code> or <code>vbaData.xml</code>, XML-signed packages including <code>_xmlsignatures</code>, and content types denoting macros, VBA or digital signatures. A renamed file or a matching path alone is insufficient.<a href="#section-7.2-2.5.1" class="pilcrow">¶</a></p>
+</li>
+        </ol>
+<p id="section-7.2-3"><strong>Placement and reconstruction:</strong> Append <code>SDPP-BEGIN</code>, LF, <code>P</code>, <code>SDPP-END</code>, LF to the existing EOCD comment. Preserve the earlier comment exactly and set the little-endian two-octet comment length to the new total. No delimiter line may occur in the earlier comment or payload. Split removes the suffix and restores the earlier comment length. No ZIP entry or offset changes.<a href="#section-7.2-3" class="pilcrow">¶</a></p>
+<p id="section-7.2-4"><strong>Capacity and handling:</strong> Earlier comment length plus <code>20 + N</code> must not exceed 65535 octets. Office readers generally ignore the comment; editors and repackagers may discard it. An over-capacity package requires a sidecar or a signing failure, never truncated evidence.<a href="#section-7.2-4" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="docx">
-<section id="section-7.2">
+<section id="section-7.3">
         <h3 id="name-docx">
-<a href="#section-7.2" class="section-number selfRef">7.2. </a><a href="#name-docx" class="section-name selfRef">DOCX</a>
+<a href="#section-7.3" class="section-number selfRef">7.3. </a><a href="#name-docx" class="section-name selfRef">DOCX</a>
         </h3>
-<p id="section-7.2-1">Use <code>docx</code> under <a href="#office" class="auto internal xref">Section 7.1</a> only for <code>word/document.xml</code>. Its required MIME type is the prefix <code>application/vnd.openxmlformats-officedocument.</code> followed by <code>wordprocessingml.document.main+xml</code>. Templates and macro-enabled documents are not this profile.<a href="#section-7.2-1" class="pilcrow">¶</a></p>
+<p id="section-7.3-1">Use <code>docx</code> under <a href="#office" class="auto internal xref">Section 7.2</a> only for <code>word/document.xml</code>. Its required MIME type is the prefix <code>application/vnd.openxmlformats-officedocument.</code> followed by <code>wordprocessingml.document.main+xml</code>. Templates and macro-enabled documents are not this profile.<a href="#section-7.3-1" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="xlsx">
-<section id="section-7.3">
+<section id="section-7.4">
         <h3 id="name-xlsx">
-<a href="#section-7.3" class="section-number selfRef">7.3. </a><a href="#name-xlsx" class="section-name selfRef">XLSX</a>
+<a href="#section-7.4" class="section-number selfRef">7.4. </a><a href="#name-xlsx" class="section-name selfRef">XLSX</a>
         </h3>
-<p id="section-7.3-1">Use <code>xlsx</code> under <a href="#office" class="auto internal xref">Section 7.1</a> only for <code>xl/workbook.xml</code>. Append <code>spreadsheetml.sheet.main+xml</code> to the same MIME prefix. A binary workbook is not this profile. The signature does not authenticate recalculation results.<a href="#section-7.3-1" class="pilcrow">¶</a></p>
+<p id="section-7.4-1">Use <code>xlsx</code> under <a href="#office" class="auto internal xref">Section 7.2</a> only for <code>xl/workbook.xml</code>. Append <code>spreadsheetml.sheet.main+xml</code> to the same MIME prefix. A binary workbook is not this profile. The signature does not authenticate recalculation results.<a href="#section-7.4-1" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="pptx">
-<section id="section-7.4">
+<section id="section-7.5">
         <h3 id="name-pptx">
-<a href="#section-7.4" class="section-number selfRef">7.4. </a><a href="#name-pptx" class="section-name selfRef">PPTX</a>
+<a href="#section-7.5" class="section-number selfRef">7.5. </a><a href="#name-pptx" class="section-name selfRef">PPTX</a>
         </h3>
-<p id="section-7.4-1">Use <code>pptx</code> under <a href="#office" class="auto internal xref">Section 7.1</a> only for <code>ppt/presentation.xml</code>. Append <code>presentationml.presentation.main+xml</code> to the same MIME prefix. Slide shows with another main content type are not this profile. Linked media is not authenticated.<a href="#section-7.4-1" class="pilcrow">¶</a></p>
+<p id="section-7.5-1">Use <code>pptx</code> under <a href="#office" class="auto internal xref">Section 7.2</a> only for <code>ppt/presentation.xml</code>. Append <code>presentationml.presentation.main+xml</code> to the same MIME prefix. Slide shows with another main content type are not this profile. Linked media is not authenticated.<a href="#section-7.5-1" class="pilcrow">¶</a></p>
 </section>
 </div>
 </section>
@@ -1759,9 +1798,16 @@ ASCII(Base64(P)) || ASCII("--&gt;") || body
 <a href="#section-8.3" class="section-number selfRef">8.3. </a><a href="#name-css" class="section-name selfRef">CSS</a>
         </h3>
 <p id="section-8.3-1"><strong>Identifier and detection:</strong> <code>css</code>; <code>.css</code> or the terminal comment below.<a href="#section-8.3-1" class="pilcrow">¶</a></p>
-<p id="section-8.3-2"><strong>Profile:</strong> Nonempty UTF-8 with optional leading BOM. Preserve any initial <code>@charset</code> declaration; use a sidecar when the consuming decoder is not UTF-8. Skip closed <code>/*</code> to <code>*/</code> comments and single- or double-quoted strings. Skip the next character on backslash (CRLF together in a string); reject dangling escapes and unescaped line breaks in strings. Outside those constructs count braces and parentheses separately, never negative, both zero at EOF. Refuse unterminated strings and comments.<a href="#section-8.3-2" class="pilcrow">¶</a></p>
-<p id="section-8.3-3"><strong>Placement and reconstruction:</strong> Append LF, <code>/*SDPP-BEGIN</code>, LF, <code>P</code>, <code>SDPP-END*/</code>, LF. Split removes this entire suffix including its leading LF. Refuse an existing begin marker or either comment delimiter within <code>P</code>.<a href="#section-8.3-3" class="pilcrow">¶</a></p>
-<p id="section-8.3-4"><strong>Capacity and handling:</strong> Count all bytes of the added comment and separating LFs. CSS parsers normally ignore comments but optimizers strip them. An early closing delimiter would expose unauthenticated styles.<a href="#section-8.3-4" class="pilcrow">¶</a></p>
+<p id="section-8.3-2"><strong>Profile:</strong> Nonempty UTF-8 with optional leading BOM. Preserve any initial <code>@charset</code> declaration; use a sidecar when the consuming decoder is not UTF-8. Skip closed CSS comments and single- or double-quoted strings. Skip the next character on backslash (CRLF together in a string); reject dangling escapes and unescaped line breaks in strings. Outside those constructs count braces and parentheses separately, never negative, both zero at EOF. Refuse unterminated strings and comments.<a href="#section-8.3-2" class="pilcrow">¶</a></p>
+<p id="section-8.3-3"><strong>Placement and reconstruction:</strong> Append this suffix:<a href="#section-8.3-3" class="pilcrow">¶</a></p>
+<div class="sourcecode" id="section-8.3-4">
+<pre>&lt;CODE BEGINS&gt;
+LF || ASCII("/*SDPP-BEGIN") || LF || P || ASCII("SDPP-END*/") || LF
+
+&lt;CODE ENDS&gt;</pre><a href="#section-8.3-4" class="pilcrow">¶</a>
+</div>
+<p id="section-8.3-5">Split removes the entire suffix including its leading LF. Refuse an existing begin marker or either comment delimiter within <code>P</code>.<a href="#section-8.3-5" class="pilcrow">¶</a></p>
+<p id="section-8.3-6"><strong>Capacity and handling:</strong> Count all bytes of the added comment and separating LFs. CSS parsers normally ignore comments but optimizers strip them. An early closing delimiter would expose unauthenticated styles.<a href="#section-8.3-6" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="json">
@@ -1791,7 +1837,7 @@ ASCII(Base64(P)) || ASCII("--&gt;") || body
 <a href="#section-10" class="section-number selfRef">10. </a><a href="#name-compatibility-and-measureme" class="section-name selfRef">Compatibility and Measurement Plan</a>
       </h2>
 <p id="section-10-1">HTML files with the retired trailing-comment scheme (software 0.5.1 and earlier) have no recognized prefix and are Unsigned under this binding; sign the reviewed original again or use a sidecar. Do not run an old scanner as fallback.<a href="#section-10-1" class="pilcrow">¶</a></p>
-<p id="section-10-2">Measure acceptance, exact reconstruction, playback and rendering across independent readers, editors and operating systems. Include empty, partial and oversized blocks, misplaced markers, altered lengths, mismatched identifiers, old HTML comments, Office path and manifest ambiguities, isolated audio sync words and ambiguous files. Compare independent implementations against shared vectors; verify that reinsertion reproduces the distributed bytes or fails cleanly. These profiles remain experimental pending broader interoperability and security review.<a href="#section-10-2" class="pilcrow">¶</a></p>
+<p id="section-10-2">Measure acceptance, exact reconstruction, playback and rendering across independent readers, editors and operating systems. Include empty, partial and oversized blocks, misplaced markers, altered lengths, mismatched identifiers, old HTML comments, Office path and manifest ambiguities, isolated audio sync words and ambiguous files. For PDF include cross-reference tables and streams, object streams, incremental revisions, false markers within streams, long comment lines and excluded features. Compare independent implementations against shared vectors; verify that reinsertion reproduces the distributed bytes or fails cleanly.<a href="#section-10-2" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="iana-considerations">
@@ -1813,6 +1859,14 @@ ASCII(Base64(P)) || ASCII("--&gt;") || body
 <a href="#section-12.1" class="section-number selfRef">12.1. </a><a href="#name-normative-references" class="section-name selfRef">Normative References</a>
         </h3>
 <dl class="references">
+<dt id="PDF17">[PDF17]</dt>
+        <dd>
+<span class="refAuthor">International Organization for Standardization</span>, <span class="refTitle">"Document management -- Portable document format -- Part 1: PDF 1.7"</span>, <span class="seriesInfo">ISO 32000-1:2008</span>, <time datetime="2008" class="refDate">2008</time>, <span>&lt;<a href="https://pdfa.org/resource/pdf-specification-archive/">https://pdfa.org/resource/pdf-specification-archive/</a>&gt;</span>. </dd>
+<dd class="break"></dd>
+<dt id="PDF20">[PDF20]</dt>
+        <dd>
+<span class="refAuthor">International Organization for Standardization</span>, <span class="refTitle">"Document management -- Portable document format -- Part 2: PDF 2.0"</span>, <span class="seriesInfo">ISO 32000-2:2020</span>, <time datetime="2020" class="refDate">2020</time>, <span>&lt;<a href="https://www.iso.org/standard/75839.html">https://www.iso.org/standard/75839.html</a>&gt;</span>. </dd>
+<dd class="break"></dd>
 <dt id="RFC2119">[RFC2119]</dt>
         <dd>
 <span class="refAuthor">Bradner, S.</span>, <span class="refTitle">"Key words for use in RFCs to Indicate Requirement Levels"</span>, <span class="seriesInfo">BCP 14</span>, <span class="seriesInfo">RFC 2119</span>, <span class="seriesInfo">DOI 10.17487/RFC2119</span>, <time datetime="1997-03" class="refDate">March 1997</time>, <span>&lt;<a href="https://www.rfc-editor.org/info/rfc2119">https://www.rfc-editor.org/info/rfc2119</a>&gt;</span>. </dd>
@@ -1820,6 +1874,14 @@ ASCII(Base64(P)) || ASCII("--&gt;") || body
 <dt id="RFC4648">[RFC4648]</dt>
         <dd>
 <span class="refAuthor">Josefsson, S.</span>, <span class="refTitle">"The Base16, Base32, and Base64 Data Encodings"</span>, <span class="seriesInfo">RFC 4648</span>, <span class="seriesInfo">DOI 10.17487/RFC4648</span>, <time datetime="2006-10" class="refDate">October 2006</time>, <span>&lt;<a href="https://www.rfc-editor.org/info/rfc4648">https://www.rfc-editor.org/info/rfc4648</a>&gt;</span>. </dd>
+<dd class="break"></dd>
+<dt id="RFC5234">[RFC5234]</dt>
+        <dd>
+<span class="refAuthor">Crocker, D., Ed.</span> and <span class="refAuthor">P. Overell</span>, <span class="refTitle">"Augmented BNF for Syntax Specifications: ABNF"</span>, <span class="seriesInfo">STD 68</span>, <span class="seriesInfo">RFC 5234</span>, <span class="seriesInfo">DOI 10.17487/RFC5234</span>, <time datetime="2008-01" class="refDate">January 2008</time>, <span>&lt;<a href="https://www.rfc-editor.org/info/rfc5234">https://www.rfc-editor.org/info/rfc5234</a>&gt;</span>. </dd>
+<dd class="break"></dd>
+<dt id="RFC7405">[RFC7405]</dt>
+        <dd>
+<span class="refAuthor">Kyzivat, P.</span>, <span class="refTitle">"Case-Sensitive String Support in ABNF"</span>, <span class="seriesInfo">STD 68</span>, <span class="seriesInfo">RFC 7405</span>, <span class="seriesInfo">DOI 10.17487/RFC7405</span>, <time datetime="2014-12" class="refDate">December 2014</time>, <span>&lt;<a href="https://www.rfc-editor.org/info/rfc7405">https://www.rfc-editor.org/info/rfc7405</a>&gt;</span>. </dd>
 <dd class="break"></dd>
 <dt id="RFC8174">[RFC8174]</dt>
         <dd>
@@ -1842,13 +1904,13 @@ ASCII(Base64(P)) || ASCII("--&gt;") || body
 <a href="#section-12.2" class="section-number selfRef">12.2. </a><a href="#name-informative-references" class="section-name selfRef">Informative References</a>
         </h3>
 <dl class="references">
+<dt id="PDFATTACKS">[PDFATTACKS]</dt>
+        <dd>
+<span class="refAuthor">Mladenov, V.</span>, <span class="refAuthor">Mainka, C.</span>, <span class="refAuthor">Meyer zu Selhausen, K.</span>, <span class="refAuthor">Grothe, M.</span>, and <span class="refAuthor">J. Somorovsky</span>, <span class="refTitle">"1 Trillion Dollar Refund: How To Spoof PDF Signatures"</span>, <time datetime="2019" class="refDate">2019</time>, <span>&lt;<a href="https://www.ndss-symposium.org/ndss-paper/1-trillion-dollar-refund-how-to-spoof-pdf-signatures/">https://www.ndss-symposium.org/ndss-paper/1-trillion-dollar-refund-how-to-spoof-pdf-signatures/</a>&gt;</span>. </dd>
+<dd class="break"></dd>
 <dt id="SDPPEVIDENCE">[SDPPEVIDENCE]</dt>
         <dd>
 <span class="refAuthor">Ferres, J. L.</span>, <span class="refTitle">"Simple Domain Provenance Protocol (SDPP): Optional Time and Archived DNSSEC Evidence"</span>, <span class="refContent">Work in Progress</span>, <span class="seriesInfo">Internet-Draft, draft-lavista-sdpp-evidence-01</span>, <span>n.d.</span>, <span>&lt;<a href="https://datatracker.ietf.org/doc/html/draft-lavista-sdpp-evidence-01">https://datatracker.ietf.org/doc/html/draft-lavista-sdpp-evidence-01</a>&gt;</span>. </dd>
-<dd class="break"></dd>
-<dt id="SDPPPDF">[SDPPPDF]</dt>
-        <dd>
-<span class="refAuthor">Ferres, J. L.</span>, <span class="refTitle">"Simple Domain Provenance Protocol (SDPP): Experimental PDF Signature Binding"</span>, <span class="refContent">Work in Progress</span>, <span class="seriesInfo">Internet-Draft, draft-lavista-sdpp-pdf-01</span>, <span>n.d.</span>, <span>&lt;<a href="https://datatracker.ietf.org/doc/html/draft-lavista-sdpp-pdf-01">https://datatracker.ietf.org/doc/html/draft-lavista-sdpp-pdf-01</a>&gt;</span>. </dd>
 <dd class="break"></dd>
 <dt id="SDPPVECTORS">[SDPPVECTORS]</dt>
       <dd>
@@ -1872,7 +1934,7 @@ ASCII(Base64(P)) || ASCII("--&gt;") || body
       <h2 id="name-test-vectors">
 <a href="#appendix-B" class="section-number selfRef">Appendix B. </a><a href="#name-test-vectors" class="section-name selfRef">Test Vectors</a>
       </h2>
-<p id="appendix-B-1">See <code>sdpp-embedded-vectors-00.json</code> <span>[<a href="#SDPPVECTORS" class="cite xref">SDPPVECTORS</a>]</span>. For each positive case check <code>C</code> against the unsigned sample, <code>P</code> against the records, exact reconstruction and verification with the indicated binding and simulated key answer. For negatives compare the outcome under <a href="#outcomes" class="auto internal xref">Section 4.4</a> before treating any records as authorized.<a href="#appendix-B-1" class="pilcrow">¶</a></p>
+<p id="appendix-B-1">See <code>sdpp-embedded-vectors-00.json</code> <span>[<a href="#SDPPVECTORS" class="cite xref">SDPPVECTORS</a>]</span> for all sixteen bindings. The <code>pdf</code> cases are also available as <code>sdpp-pdf-vectors-00.json</code>. For each positive case check <code>C</code> against the unsigned sample, <code>P</code> against the records, exact reconstruction and verification with the indicated binding and simulated key answer. For negatives compare the outcome under <a href="#outcomes" class="auto internal xref">Section 4.4</a> before treating any records as authorized.<a href="#appendix-B-1" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="authors-addresses">

@@ -192,14 +192,17 @@ func TestKeygen(t *testing.T) {
 		"  " + keyPath + "  private key (encrypted): keep it private and backed up, never publish it\n" +
 		"  " + txtPath + "  key record\n" +
 		"  " + pubPath + "  public key\n\n" +
+		"Use DNSSEC if possible. With unsigned DNS, publish your signed key history first (sdpp help history-add).\n" +
 		"1. Publish this DNS TXT record:\n" +
 		"     Name   news._sdpp.example.org\n" +
 		"     Value  " + line + "\n" +
-		"2. For key record witnesses, serve news.txt, unchanged and without redirects, at\n" +
+		"2. For unsigned DNS, serve news.txt, unchanged and without redirects, at\n" +
 		"     https://example.org/.well-known/sdpp/news.txt\n" +
 		"3. Recommended: serve news.pub at\n" +
 		"     https://example.org/.well-known/sdpp/news.pub\n" +
-		"4. Optional: once the files are live, run sdpp witness save --domain example.org --selector news\n"
+		"4. For unsigned DNS, request a capture and confirm a matching replay before signing:\n" +
+		"     sdpp witness save --domain example.org --selector news\n" +
+		"     sdpp witness status --domain example.org --selector news\n"
 	if out != want {
 		t.Errorf("keygen output:\n%s\nwant:\n%s", out, want)
 	}

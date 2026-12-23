@@ -1,5 +1,7 @@
-// Publisher diagnostics: DNS authorization, optional website copies and setup problems.
+// Publisher diagnostics: DNS authorization and the publication requirements for each path.
 import { expect, test } from '@playwright/test';
+import { loadPrivateKey } from '../web/keyfile';
+import { historyAdd } from '../web/keyhistory';
 import {
   ACAO, answerDns, AUTHENTIC_DATA, dnsResponse, dohQuery, noOverflow, other, ref, REVOKED_TXT, routeHttps, sdppNetInsecure, soa,
 } from './helpers';
@@ -15,7 +17,7 @@ test('the domain checker reports DNSSEC, resolver agreement, revocation and opti
   test.setTimeout(120_000);
   const requests: string[] = [];
   const problems: string[] = [];
-  const state = { mode: 'secure', pub: 'missing' };
+  const state = { mode: 'secure', pub: 'missing', history: '' };
   const stopRouting = await routeHttps(page, async route => {
     const url = new URL(route.request().url());
     const { mode } = state;
@@ -42,11 +44,18 @@ test('the domain checker reports DNSSEC, resolver agreement, revocation and opti
       requests.push(`redirected ${url.hostname}`);
       return route.fulfill({ status: 200, contentType: 'text/plain', headers: ACAO, body: ref.https_body });
     }
-    // The checker also reads the optional key history, which example.org does not have (tests/keyhistory.spec.ts),
-    // and looks up the domain age, starting at IANA's RDAP bootstrap registry (tests/signals.spec.ts).
-    if (url.href === 'https://example.org/.well-known/sdpp/history/entries.txt' ||
-      url.href === 'https://data.iana.org/rdap/dns.json') {
+    if (url.href === 'https://example.org/.well-known/sdpp/history/entries.txt') {
+      return route.fulfill({ status: state.history ? 200 : 404, contentType: 'text/plain', headers: ACAO, body: state.history });
+    }
+    if (url.href === 'https://data.iana.org/rdap/dns.json') {
       return route.fulfill({ status: 404, contentType: 'text/plain', headers: ACAO, body: 'Not found' });
+    }
+    if (url.hostname === 'archive.org') return route.fulfill({ headers: ACAO, body: '{}' });
+    if (url.hostname === 'arquivo.pt' && url.pathname === '/wayback/cdx') {
+      return route.fulfill({ headers: ACAO, body: JSON.stringify({ timestamp: '20250101000000', url: ref.https_url, status: '200' }) });
+    }
+    if (url.href === `https://arquivo.pt/noFrame/replay/20250101000000id_/${ref.https_url}`) {
+      return route.fulfill({ headers: ACAO, body: ref.https_body });
     }
     const query = dohQuery(url);
     if (!query) {
@@ -133,15 +142,31 @@ test('the domain checker reports DNSSEC, resolver agreement, revocation and opti
   expect(requests).toEqual(['TXT key1._sdpp.example.org', 'pub']);
   await run('disagree', 'ok', 'Not ready', 'Resolvers disagree on the key record');
   expect(requests.filter(r => r === 'publisher' || r === 'pub')).toEqual([]);
-  await run('unsigned', 'wrong', 'Ready (DNS, 3 resolvers)',
+  await run('unsigned', 'wrong', 'Setup incomplete',
     'Optional .pub key file does not match ph in the DNS record (its SHA-512 differs): it is a different key. Verifiers never use .pub.');
   await expect(result).not.toContainText('Verifiers cannot confirm');
 
-  await run('unsigned', 'ok', 'Ready (DNS, 3 resolvers)', 'Confirmed unsigned delegation (no DNSSEC).',
+  await run('unsigned', 'ok', 'Setup incomplete', 'Confirmed unsigned delegation (no DNSSEC).',
     'HTTP 200, text/plain, CORS-readable. The line is byte-identical to the DNS key record.',
-    'Present; its SHA-512 equals ph (ML-DSA-87 public key).');
+    'Present; its SHA-512 equals ph (ML-DSA-87 public key).', 'Publish a valid signed key history');
   expect(requests.filter(r => r === 'publisher' || r === 'pub').sort()).toEqual(['pub', 'publisher']);
-  await run('crlf', 'ok', 'Ready (DNS, 3 resolvers)', 'For witnesses, avoid redirects and use only an optional final LF.');
+  const checkRecord = async (expected: string) => {
+    await result.getByRole('button', { name: 'Check public record' }).click();
+    await expect(result).toContainText('On record since 2025-01-01');
+    await expect(badge).toHaveText(expected);
+  };
+  await checkRecord('Setup incomplete');
+  state.history = 'broken history\n';
+  await run('unsigned', 'ok', 'Setup incomplete', 'INVALID');
+  await checkRecord('Setup incomplete');
+  state.history = historyAdd([], 'example.org', 'key1', await loadPrivateKey(Buffer.from(other.private_key_pem))) + '\n';
+  await run('unsigned', 'ok', 'Setup incomplete', 'DNS publishes a different key for key1');
+  await checkRecord('Setup incomplete');
+  state.history = historyAdd([], 'example.org', 'key1', await loadPrivateKey(Buffer.from(ref.private_key_pem))) + '\n';
+  await run('unsigned', 'missing', 'Setup incomplete', 'Confirm a matching witness capture.');
+  await checkRecord('Ready (DNS + public record)');
+  await run('crlf', 'ok', 'Setup incomplete', 'For witnesses, avoid redirects and use only an optional final LF.');
+  await checkRecord('Setup incomplete');
   const failures: [string, string][] = [
     ['missing-https', 'Server returned HTTP 404 (expected HTTP 200).'],
     ['wrong-type', 'Content-Type was text/html (expected text/plain).'],
@@ -150,7 +175,7 @@ test('the domain checker reports DNSSEC, resolver agreement, revocation and opti
     ['https-error', 'Browser request to example.org failed or was blocked.'],
   ];
   for (const [mode, reason] of failures) {
-    await run(mode, 'ok', 'Ready (DNS, 3 resolvers)', 'For witnesses, serve the same line at ' +
+    await run(mode, 'ok', 'Setup incomplete', 'For witnesses, serve the same line at ' +
       'https://example.org/.well-known/sdpp/key1.txt without redirects.', reason);
   }
 
@@ -172,11 +197,12 @@ test('the domain checker reports DNSSEC, resolver agreement, revocation and opti
 
   // Only Chromium (through routeHttps) can also intercept the request that follows a redirect.
   if (browserName === 'chromium') {
-    await run('redirect-www', 'ok', 'Ready (DNS, 3 resolvers)',
+    await run('redirect-www', 'ok', 'Setup incomplete',
       'For witnesses, avoid redirects and use only an optional final LF.',
       'after an allowed redirect to https://www.example.org/.well-known/sdpp/key1.txt');
     expect(requests).toContain('redirected www.example.org');
-    await run('redirect-other', 'ok', 'Ready (DNS, 3 resolvers)', 'Redirected to https://other.example/.well-known/sdpp/key1.txt; ' +
+    await checkRecord('Setup incomplete');
+    await run('redirect-other', 'ok', 'Setup incomplete', 'Redirected to https://other.example/.well-known/sdpp/key1.txt; ' +
       'only one redirect to the same path on www.example.org is allowed.');
   }
   expect(problems).toEqual([]);
@@ -192,7 +218,7 @@ test('the domain checker reports DNSSEC, resolver agreement, revocation and opti
   await page.getByRole('button', { name: 'Try sdpp.net (pq1)' }).click();
   await expect(page.getByLabel('Signing domain')).toHaveValue('sdpp.net');
   await expect(page.getByLabel('Key selector')).toHaveValue('pq1');
-  await expect(badge).toHaveText('Ready (DNS, 3 resolvers)');
+  await expect(badge).toHaveText('Setup incomplete');
   await expect(result).toContainText('Present; its SHA-512 equals ph (ML-DSA-87 public key).');
   expect(unexpected).toEqual([]);
 

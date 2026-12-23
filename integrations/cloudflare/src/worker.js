@@ -1,12 +1,12 @@
 /**
- * SDPP .well-known/sdpp/ Cloudflare Worker (v0.4.0-preview.2, BSD-3-Clause)
+ * SDPP .well-known/sdpp/ Cloudflare Worker (v0.4.0-preview.3, BSD-3-Clause)
  *
  * Serves /.well-known/sdpp/<selector>.txt and /.well-known/sdpp/<selector>.pub
  * at the Cloudflare edge with exact SDPP headers (text/plain + CORS), while
  * passing every other request straight through to your origin site (Wix,
  * Squarespace, Webflow, Shopify, Ghost, WordPress, or any custom host).
  *
- * An optional key history stays on your origin: GET and HEAD requests for
+ * Key history (required for unsigned DNS) stays on your origin: GET and HEAD requests for
  * /.well-known/sdpp/history/entries.txt pass through unchanged, with
  * Access-Control-Allow-Origin: * added. Every other
  * path under /.well-known/sdpp/ is 404.

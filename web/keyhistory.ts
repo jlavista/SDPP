@@ -1,4 +1,4 @@
-// SDPP key history (draft-lavista-sdpp-00, "Optional Key History"; libraries/API.md section 6): an append-only record
+// SDPP key history (draft-lavista-sdpp-key-history-01; libraries/API.md section 6): an append-only record
 // of a domain's key changes, served at https://<d>/.well-known/sdpp/history/entries.txt. Each entry is signed with
 // ML-DSA (the added key proves possession, `pb`; an active key endorses the change, `ob`) and linked to the previous
 // entry by SHA-512. The history is informational: nothing here changes an SDPP verification result.

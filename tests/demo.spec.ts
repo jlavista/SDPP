@@ -360,6 +360,7 @@ test.describe('Reading guides without JavaScript', () => {
     }
     await expect(page.locator('#overarching-principle').getByRole('link', { name: /fundamental requirements for digital provenance/i })).toHaveAttribute('href', './requirements.html');
     await expect(page.locator('#overview-video video')).toBeVisible();
+    await expect(page.getByRole('link', { name: 'SDPP repository on GitHub' })).toHaveAttribute('href', 'https://github.com/jlavista/SDPP');
     for (const asset of ['media/sdpp-explainer.mp4', 'media/sdpp-explainer-poster.jpg', 'media/sdpp-explainer.vtt']) {
       const response = await page.request.head(new URL(asset, page.url()).href);
       expect(response.ok(), asset).toBe(true);
@@ -495,7 +496,6 @@ test.describe('Reading guides without JavaScript', () => {
     await expect(page.getByRole('heading', { name: 'Reference Test Vector' })).toBeVisible();
     expect(await noOverflow(page)).toBe(true);
     await checkDownload('Download the core draft (IETF Markdown)', 'public/drafts/draft-lavista-sdpp-01.md');
-    await checkDownload('Download the PDF-binding draft (IETF Markdown)', 'public/drafts/draft-lavista-sdpp-pdf-01.md');
     await checkDownload('Download the witness draft (IETF Markdown)', 'public/drafts/draft-lavista-sdpp-witness-00.md');
     await checkDownload('Witness policy (JSON)', 'trust/witness-policy-2026-12-22.json');
     for (const [label, part, anchor] of [
@@ -509,8 +509,9 @@ test.describe('Reading guides without JavaScript', () => {
       await expect(page.locator(`#${id}`)).toBeInViewport();
       expect(await noOverflow(page)).toBe(true);
     }
-    await page.getByText('Read the full experimental PDF proposal', { exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'PDF Comment Block Grammar' })).toBeVisible();
+    await page.locator('a[href="#embedded-pdf"]').first().click();
+    await expect(page.locator('#embedded-pdf')).toBeInViewport();
+    await expect(page.locator('#embedded-pdf').locator('xpath=ancestor::details')).toContainText('%SDPP-BEGIN');
   });
 
   test('the developers page shows Python, Node.js and Go signing snippets', async ({ page }) => {

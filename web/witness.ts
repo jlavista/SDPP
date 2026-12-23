@@ -19,6 +19,8 @@ export interface WitnessOptions {
   minWitnesses?: number;
   threshold?: number;
   browser?: boolean;
+  /** Explicit publisher checks need to see captures made since the last check. */
+  refresh?: boolean;
   get?: (url: string, limit: number, signal: AbortSignal, at?: number) => Promise<Uint8Array>;
 }
 
@@ -169,7 +171,7 @@ export async function checkWitnesses(domain: string, selector: string, key: stri
       return { id, links, note: 'Link only; no anonymous raw replay.', observations: [] };
     }
     const name = `${id}:${options.browser !== false}:${target}`;
-    let entry = options.get ? undefined : cache.get(name);
+    let entry = options.get || options.refresh ? undefined : cache.get(name);
     if (!entry || entry.expires <= Date.now()) {
       const fresh = { result: collect(id, target, now, options), expires: Date.now() + 86400000 };
       if (!options.get) {

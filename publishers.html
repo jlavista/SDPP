@@ -53,13 +53,13 @@
           <li><a href="#timestamp">The trusted timestamp</a></li>
           <li><a href="#github-actions">Sign automatically with GitHub Actions</a></li>
           <li><a href="#verify">Check what readers will see</a></li>
-          <li><a href="#key-history">Keep a key history (optional)</a></li>
+          <li><a href="#key-history">Keep a public key history</a></li>
         </ol>
       </nav>
       <article class="primer-copy" aria-label="Publisher instructions">
         <section>
           <h2 id="install" tabindex="-1">Install the signer</h2>
-          <p>You need permission to edit your domain's DNS. For optional public archives and direct HTTPS confirmation, you also need control of a path on the signing domain's website. You do not need a particular registrar or web host.</p>
+          <p>You need permission to edit your domain's DNS. <a href="./basics.html#dnssec-and-dns">Use DNSSEC if you can.</a> If your domain uses unsigned DNS, you also need to serve public files under <code>/.well-known/sdpp/</code> on its website. You do not need a particular registrar or web host.</p>
           <p><a href="./downloads.html#cli">Download the <code>sdpp</code> program</a> for Windows, macOS or Linux, or <a href="./desktop.html">SDPP Desktop</a>, which includes it. It is a single file with nothing else to install. Check that it runs:</p>
           <pre><code>sdpp help</code></pre>
           <p>Python users can install the reference implementation instead; see the <a href="./cli.html#install">command-line reference</a>, which also describes every command and option.</p>
@@ -73,34 +73,36 @@
         </section>
         <section>
           <h2 id="publish-key" tabindex="-1">Publish the key record</h2>
-          <p><strong>Always publish the TXT record.</strong> For this example the full record name is <code>press1._sdpp.acme.example.org</code>. If your DNS form appends <code>example.org</code>, enter <code>press1._sdpp.acme</code> as the name. For the value, copy the line in <code>press1.txt</code>, which <code>keygen</code> also prints. It starts with <code>v=SDPP1; a=mldsa87; ph=</code>, followed by a SHA-512 fingerprint of the public key, and fits in one DNS string. Publish one SDPP TXT record for this selector.</p>
           <dl>
-            <dt>DNSSEC-authenticated TXT</dt><dd>The fingerprint in the authenticated TXT record must match the key in each signature. No publisher HTTPS file is needed.</dd>
-            <dt>Confirmed unsigned delegation</dt><dd>Three independent resolvers must return the same line. The verifier then checks public archives by default. A failed or uncertain DNSSEC check cannot use this path.</dd>
+            <dt>DNSSEC (recommended)</dt><dd>DNSSEC authenticates your TXT record. No website copy, witness or key history is required. Once DNS checks out, you can <a href="#sign">sign the file</a>.</dd>
+            <dt>Unsigned DNS</dt><dd>First <a href="#key-history">create or update your signed key history</a>. Publish the TXT record and a matching website copy, then <a href="#witnesses">confirm a witness capture</a> before using the key. Unsigned DNS can be spoofed, so three independent resolvers must agree. A broken or uncertain DNSSEC chain is not an unsigned delegation.</dd>
           </dl>
+          <p><strong>Always publish the TXT record.</strong> For this example the full record name is <code>press1._sdpp.acme.example.org</code>. If your DNS form appends <code>example.org</code>, enter <code>press1._sdpp.acme</code> as the name. For the value, copy the line in <code>press1.txt</code>, which <code>keygen</code> also prints. It starts with <code>v=SDPP1; a=mldsa87; ph=</code>, followed by a SHA-512 fingerprint of the public key, and fits in one DNS string. Publish one SDPP TXT record for this selector.</p>
           <p>It is also recommended to serve <code>press1.pub</code> at <code>/.well-known/sdpp/press1.pub</code> so tools can find your public key; verification does not need it. A broken DNSSEC chain is not an unsigned delegation. Fix a validation failure directly; an HTTPS file will never override broken DNSSEC. Once your records are live, test them with <code>sdpp check-domain acme.example.org press1</code> or the <a href="./check-domain.html">Domain Setup Checker</a>.</p>
         </section>
         <section>
           <h2 id="witnesses" tabindex="-1">Save your key to the public record</h2>
-          <p>This step is optional. Publish <code>press1.txt</code> at <code>https://acme.example.org/.well-known/sdpp/press1.txt</code>. Serve the exact DNS line, optionally followed by one LF, as <code>text/plain</code> with HTTP 200 and no redirects. Allow crawlers. Never upload a private key.</p>
+          <p><strong>Required for unsigned DNS; optional with DNSSEC.</strong> Publish <code>press1.txt</code> at <code>https://acme.example.org/.well-known/sdpp/press1.txt</code>. Serve the exact DNS line, optionally followed by one LF, as <code>text/plain</code> with HTTP 200 and no redirects. Allow crawlers. Never upload a private key.</p>
           <p>To let browser tools check your public file directly, send <code>Access-Control-Allow-Origin: *</code> on that file. Archives do not need this header to save it. The archive must allow cross-origin reads for a browser to compare a saved copy.</p>
           <p>In Desktop choose <strong>Keys &gt; Key record witnesses</strong>, enter the domain and selector and choose <strong>Save key record</strong>. Or run the <a href="./cli.html#witness">CLI</a>:</p>
           <pre><code>sdpp witness save --domain acme.example.org --selector press1
         sdpp witness status --domain acme.example.org --selector press1</code></pre>
           <p>Save checks the live line and gives you links. To do it manually, paste the public <code>.txt</code> URL into <a href="https://web.archive.org/save/" rel="noreferrer">Wayback Save Page Now</a>, <a href="https://arquivo.pt/services/archivepagenow?l=en" rel="noreferrer">Arquivo.pt ArchivePageNow</a> or <a href="https://perma.cc/" rel="noreferrer">Perma.cc</a>. Confirm the exact URL, date and contents. A request is not a capture. Perma.cc links are for readers to inspect; they do not count toward the result.</p>
-          <p>For the stronger result from first use, allow at least 30 days from the first matching capture. Save periodically and after every change, including retirement or revocation. A conflicting newest copy can stop verification. Never wait for an archive to revoke a key.</p>
+          <p><strong>Confirm at least one matching replay</strong> from an independent archive. A fresh match meets the publication requirement. For readers to see <strong>Verified (DNS + public record)</strong> from first use, allow at least 30 days. Save periodically and after every change, including retirement or revocation. A conflicting newest copy can stop verification. Never wait for an archive to revoke a key.</p>
+          <p>Readers can compare the saved copy without contacting your website. They can also skip archive checks, or separately opt into a direct comparison or a history lookup. Three matching DNS answers alone do not show that you completed these publication steps.</p>
         </section>
         <section>
           <h2 id="sign" tabindex="-1">Sign and distribute the file</h2>
           <p>Place the final, reviewed <code>press-release.pdf</code> in the signing directory. After the last edit or export, sign those exact bytes:</p>
           <pre><code>sdpp sign press-release.pdf --domain acme.example.org --selector press1 --key press1.pem</code></pre>
           <p>The signer leaves the press release unchanged and writes <code>press-release.pdf.sdpp</code>, its detached signature, with a <a href="#timestamp">trusted timestamp</a> inside. Distribute those two files together. Do not copy the private key to the download server. If you publish a new edition, sign the new bytes and replace the old sidecar.</p>
-          <p>For 16 common formats (PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3, DOCX, XLSX, PPTX, HTML, JavaScript, CSS, and JSON), you can instead carry the signature inside the file so there is only one file to distribute. This is experimental, and the signature is lost if a tool later rewrites the file (see the <a href="./developers.html#embedded">placement rules</a>):</p>
+          <p>For <a href="./developers.html#embedded">16 supported formats</a> you can instead embed the signature in a copy, so there is only one file to distribute. A tool that later rewrites it may remove or invalidate the signature. Use a sidecar if the file falls outside its profile, for instance a PDF with a native digital signature.</p>
           <pre><code>sdpp sign press-release.pdf --embed --domain acme.example.org --selector press1 --key press1.pem</code></pre>
           <p>This writes <code>press-release-signed.pdf</code>, with the signature and timestamp inside, and leaves the original untouched.</p>
         </section>
         <section>
           <h2 id="timestamp" tabindex="-1">The trusted timestamp</h2>
+          <p>For <a href="./basics.html#offline">offline historical verification</a> of a DNSSEC domain, preserve the signature with the DNSSEC chain and a joint timestamp covering both. The ordinary signature timestamp below proves existence, not past domain authorization. It does not automatically archive DNSSEC evidence.</p>
           <p>Right after signing, <code>sdpp</code> asks DigiCert's RFC 3161 timestamp authority (TSA), falling back to Sectigo if DigiCert does not answer, to timestamp the new signature. This gives readers independent evidence that the signature already existed at that time. Only a SHA-512 hash of the signature and a random number are sent, never the document or the key, and <code>sdpp</code> validates the answer before adding it. The token is stored inside the signature record, so no third file is created.</p>
           <p>If no authority answers, the file is still signed and <code>sdpp</code> prints a warning. Add the timestamp later; no key is needed:</p>
           <pre><code>sdpp timestamp press-release.pdf.sdpp --in-place</code></pre>
@@ -122,7 +124,7 @@
           </ol>
           <p>From then on, each push that touches the folder downloads a fixed version of the <code>sdpp</code> command-line tool, checks it against its SHA-256 checksum, and runs <code>sdpp sign-folder</code> with the signing key, deleting the temporary key file afterwards. Each newly signed file gets an RFC 3161 timestamp from DigiCert (or Sectigo), which receives only a hash of the signature and a random number, never your document or key. With <code>SDPP_EMBED: 'true'</code> (the default), PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3, DOCX, XLSX, PPTX, HTML, JavaScript, CSS and JSON files carry the signature and timestamp inside the file itself, while other formats (or files outside a binding's strict profile, such as JSON arrays or encrypted PDFs) get a <code>.sdpp</code> sidecar. Already-signed files and other domains' signatures stay untouched, and the bot's commit doesn't trigger the workflow again. Every action is pinned to a commit and the tool to a checksum, so a later change elsewhere can't alter what runs next to your key.</p>
           <p>If <code>main</code> has branch protection that blocks pushes, allow the GitHub Actions bot to push, or change the last step to open a pull request. If the key is ever exposed, follow <a href="./rotate.html#revocation">Revoke a compromised key</a>, then store the new key in the two secrets.</p>
-          <p>If you keep a <a href="#key-history">key history</a>, download <a href="./downloads/key-history-monitor.yml" download><code>key-history-monitor.yml</code></a> and set your domain and selectors. It checks your served history daily against the chain rules, DNS and its last accepted copy. The first run establishes a baseline; review it independently. To flag even valid additions until approved, keep a separate <code>approved/entries.txt</code> in the monitoring repository. The monitor needs no signing key.</p>
+          <p>To monitor your <a href="#key-history">key history</a>, download <a href="./downloads/key-history-monitor.yml" download><code>key-history-monitor.yml</code></a> and set your domain and selectors. It checks your served history daily against the chain rules, DNS and its last accepted copy. The first run establishes a baseline; review it independently. To flag even valid additions until approved, keep a separate <code>approved/entries.txt</code> in the monitoring repository. The monitor needs no signing key.</p>
         </section>
         <section>
           <h2 id="verify" tabindex="-1">Check what readers will see</h2>
@@ -131,7 +133,8 @@
           <p>Look for your exact domain and selector with a <a href="./verify-file.html#guide">Verified result</a>, the algorithm (ML-DSA-87 or ML-DSA-65), and a trusted timestamp. An offline example cannot confirm that your publication works. Share the <a href="./users.html">reader's guide</a> with recipients. When it's time to change keys, open the <a href="./rotate.html">key rotation &amp; revocation helper</a> or read the <a href="./faq.html#publishing">rotation and revocation FAQ</a>.</p>
         </section>
         <section>
-          <h2 id="key-history" tabindex="-1">Keep a key history (optional)</h2>
+          <h2 id="key-history" tabindex="-1">Keep a public key history</h2>
+          <p><strong>Required for unsigned DNS; optional with DNSSEC.</strong> Start the history before publishing your first key record. If you already have a history, extend it rather than starting over.</p>
           <p>A <a href="./key-history.html">key history</a> is an append-only record of key additions, retirements and revocations. New keys sign their own additions, an active key can endorse changes with ML-DSA, and each entry after the first links to its predecessor with SHA-512. Readers can inspect endorsements. Monitors can compare a saved copy and the live DNS records. Only DNS authorizes a key, and history never changes a verification result. See the <a href="./examples/key-history/entries.txt">example history</a> for <code>example.org</code>.</p>
           <ol>
             <li><strong>Create an offline root key.</strong> It endorses your key changes, never signs files, and has no key record. Keep it on an offline device, with a backup, and start the history with it:
@@ -143,7 +146,7 @@ sdpp history-add --history entries.txt --domain acme.example.org --selector root
             <li><strong>Serve the history</strong> at <code>https://acme.example.org/.well-known/sdpp/history/entries.txt</code> unchanged, with HTTP 200, <code>Content-Type: text/plain</code> and <code>Access-Control-Allow-Origin: *</code>. To keep the LF line endings in Git, add this line to <code>.gitattributes</code>:
               <pre><code>.well-known/sdpp/history/** -text</code></pre>
               The <a href="./integrations.html#key-history">platform integrations</a> leave this file to your web server.</li>
-            <li><strong>Archive the history and key files (optional).</strong> Once the files are live, choose <strong>Keys &gt; Publish key history</strong> in Desktop or use <a href="./cli.html#history-publish"><code>sdpp history-publish</code></a>. With your Archive.org API keys in the environment, request Wayback Machine captures:
+            <li><strong>Optionally archive the whole history.</strong> This is separate from <a href="#witnesses">witnessing each key record</a>. Once the files are live, choose <strong>Keys &gt; Publish key history</strong> in Desktop or use <a href="./cli.html#history-publish"><code>sdpp history-publish</code></a>. With your Archive.org API keys in the environment, request Wayback Machine captures:
               <pre><code>sdpp history-publish entries.txt --domain acme.example.org --archive --confirm</code></pre>
               Archive.org can permanently retain the entire history and the matching <code>.txt</code> and <code>.pub</code> files of every signing key it lists. To get manual save links instead, replace <code>--archive --confirm</code> with <code>--archive-link</code>. Only the selector's <code>.txt</code> can count as a key record observation.</li>
             <li><strong>Point new signatures at the history</strong> (optional). With <code>--history</code>, <code>sdpp sign</code> and <code>sdpp sign-folder</code> check that the signing key is a current key in your copy of the history, and add <code>kh=</code>, the SHA-512 of its newest entry, to each new signature. It is an unsigned pointer, not proof: verifiers that check the history show how many entries it had when the signer says the file was signed.

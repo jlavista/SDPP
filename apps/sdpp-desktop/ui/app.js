@@ -847,7 +847,7 @@ function wizHostGuide(host, domain, selector) {
       return {
         note: 'Place any public files under .well-known/sdpp/ in your output folder, and add a _headers file at the site root:',
         title: '_headers (site root)',
-        snippet: '/.well-known/sdpp/*.txt\n  Content-Type: text/plain; charset=utf-8\n  Access-Control-Allow-Origin: *\n\n/.well-known/sdpp/*.pub\n  Content-Type: text/plain; charset=utf-8\n  Access-Control-Allow-Origin: *',
+        snippet: '/.well-known/sdpp/*\n  Content-Type: text/plain; charset=utf-8\n  Access-Control-Allow-Origin: *',
       };
     case 'azure':
       return {
@@ -937,23 +937,25 @@ function wizPopulateOutputs() {
   $('wiz-dns-owner').textContent = r.dnsName;
 
   // Step 4: Website files
-  const dnssec = wizState.dnsState === 'secure';
+  const dnssec = wizState.dnsState === 'secure' && wizState.dnsMatched;
   $('wiz-4-dnssec').hidden = !dnssec;
+  $('wiz-4-unsigned').hidden = dnssec;
   $('wiz-4-dnssec-pub').textContent = `${r.selector}.pub`;
   const intro = $('wiz-4-intro');
   if (dnssec) {
     intro.replaceChildren('Your DNS is protected by DNSSEC. If you also want audit tools to find your public key, place ',
       h('code', { text: `${r.selector}.pub` }), ' inside ', h('code', { text: '.well-known/sdpp/' }), ':');
   } else {
-    intro.replaceChildren('Website files are optional. For key record witnesses and direct HTTPS checks, publish ',
+    intro.replaceChildren('For unsigned DNS, publish your signed history and ',
       h('code', { text: `${r.selector}.txt` }), ' in ', h('code', { text: '.well-known/sdpp/' }),
-      ' at the root of your website. Then choose Key record witnesses to request captures.');
+      ' at the root of your website. The .pub file is optional.');
   }
-  const txtNote = dnssec ? 'optional (DNSSEC is active)' : 'for key record witnesses and optional HTTPS';
+  const txtNote = dnssec ? 'optional (DNSSEC is active)' : 'required for unsigned DNS';
   $('wiz-4-tree').textContent =
     `your-website-root/\n` +
     `└── .well-known/\n` +
     `    └── sdpp/\n` +
+    (dnssec ? '' : `        ├── history/entries.txt   (signed key history)\n`) +
     `        ├── ${r.selector}.txt   (${txtNote})\n` +
     `        └── ${r.selector}.pub   (optional public key)`;
 
@@ -988,6 +990,9 @@ async function wizRunDnsCheck() {
   const out = $('wiz-dns-result');
   const nextBtn = $('wiz-3-next');
   btn.disabled = true;
+  current.dnsState = 'unknown';
+  current.dnsMatched = false;
+  $('wiz-verify-result').replaceChildren();
   out.replaceChildren(busyCard(`Checking DNS for ${current.r.dnsName}…`));
   try {
     const chk = await api('/api/check-domain', {
@@ -1001,7 +1006,7 @@ async function wizRunDnsCheck() {
     if (!chk.dns.state) {
       out.replaceChildren(card('invalid', 'Could not establish DNS agreement',
         h('p', { class: 'verdict-reason', text: chk.dns.summary })));
-      nextBtn.textContent = 'Continue to optional files →';
+      nextBtn.textContent = 'Continue to website files →';
     } else if (!chk.dns.record) {
       out.replaceChildren(card('other', 'Not visible in DNS yet',
         h('p', { class: 'verdict-reason', text: `No TXT record was found at ${current.r.dnsName} yet. New DNS records usually take 1–5 minutes to appear.` }),
@@ -1026,7 +1031,7 @@ async function wizRunDnsCheck() {
     } else {
       current.dnsMatched = true;
       out.replaceChildren(card('verified', 'DNS record found and matches your key!',
-        h('p', { class: 'verdict-reason', text: `Three resolvers agree for ${current.r.domain}. To build a public record, publish the matching .txt, then choose Key record witnesses. The .pub file is optional.` })));
+        h('p', { class: 'verdict-reason', text: `Three resolvers agree for ${current.r.domain}. To finish unsigned DNS setup, publish the matching .txt and signed history, then confirm a witness capture.` })));
       nextBtn.textContent = 'Next: Finish setup →';
     }
     wizPopulateOutputs();
@@ -1055,6 +1060,9 @@ async function wizRunFinalVerify() {
     });
     if (wizState !== current) return;
     const matches = chk.dns.record === current.r.txt;
+    current.dnsState = chk.dns.state || 'unknown';
+    current.dnsMatched = matches && ['secure', 'insecure'].includes(current.dnsState);
+    wizPopulateOutputs();
     if (chk.ready && matches) {
       out.replaceChildren(card('verified', `All set! ${current.r.domain} is ready.`,
         h('p', { class: 'verdict-headline' }, 'Signatures from ', h('span', { class: 'verdict-domain', text: current.r.domain }), ' will verify'),
@@ -1068,9 +1076,9 @@ async function wizRunFinalVerify() {
         h('div', { class: 'actions' },
           h('button', { type: 'button', onclick: () => openWitnessMode(current.r) }, 'Save key record'),
           h('button', { type: 'button', class: 'primary', onclick: () => useKeyForSigning(current.r) }, 'Sign a file with this key →'))));
-    } else if (chk.ready && !matches) {
+    } else if (chk.dns.level === 'ok' && !matches) {
       out.replaceChildren(card('invalid', 'Different key is live',
-        h('p', { class: 'verdict-reason', text: 'Your domain has a working SDPP setup, but it points to a different key than the one in Step 1.' }),
+        h('p', { class: 'verdict-reason', text: 'The published DNS record points to a different key than the one in Step 1.' }),
         renderCheck(chk)));
     } else {
       out.replaceChildren(renderCheck(chk));
@@ -1095,7 +1103,7 @@ async function wizExportToFolder(folder) {
       folder, selector: r.selector, txtId: httpsFile.id, pubId: pubFile.id,
     });
     out.replaceChildren(card('verified', 'Website files saved',
-      h('p', { class: 'verdict-reason', text: `Saved in ${res.dir}. Publish or deploy your site, then click "Check my setup live" below.` }),
+      h('p', { class: 'verdict-reason', text: `Saved in ${res.dir}. For unsigned DNS, also publish your signed history and confirm a witness capture before signing.` }),
       savedList(res.files)));
   } catch (err) {
     out.replaceChildren(errorCard('Could not save website files', err));
@@ -1243,6 +1251,7 @@ function wireKeys() {
   });
   $('wiz-4-host').addEventListener('change', wizRefreshHostGuide);
   $('wiz-4-copy-host').addEventListener('click', () => wizHostSnippet && copyText(wizHostSnippet, 'Host config'));
+  $('wiz-4-witness').addEventListener('click', () => openWitnessMode(wizState.r));
   $('wiz-verify-btn').addEventListener('click', () => void wizRunFinalVerify());
   $('wiz-witnesses').addEventListener('change', () => $('wiz-verify-result').replaceChildren());
   $('wiz-4-back').addEventListener('click', () => wizGo(3));
@@ -1275,11 +1284,11 @@ function publicRecord(rec) {
   const date = t => new Date(t * 1000).toISOString().slice(0, 10);
   const summary = rec.conflict != null ? `Latest capture differs from DNS (${date(rec.conflict)})`
     : rec.on_record_since != null ? `On record since ${date(rec.on_record_since)}`
-    : rec.first_seen != null ? `Key first seen ${date(rec.first_seen)}; minimum not met` : 'No usable capture';
+    : rec.first_seen != null ? `Key first seen ${date(rec.first_seen)}; reader threshold not met` : 'No usable capture';
   const link = (href, text) => h('a', { href, text, target: '_blank', rel: 'noopener noreferrer' });
   const names = { ia: 'Internet Archive', arquivo: 'Arquivo.pt', perma: 'Perma.cc' };
   const minimum = rec.min_witnesses === 1 ? 'one witness' : `${rec.min_witnesses} witnesses`;
-  return fact('Public record', summary, h('small', { text: `Requires ${minimum} at least ${rec.threshold / 86400} days ago. Not proof of signing time.` }),
+  return fact('Public record', summary, h('small', { text: `The reader label requires ${minimum} at least ${rec.threshold / 86400} days ago. Not proof of signing time.` }),
     rec.witnesses.map(w => h('small', {}, `${names[w.id] || w.id}: ${w.note || ''}`,
       w.observations.map(o => link(o.url, ` ${date(o.at)} ${o.match ? 'matches' : 'differs'} `)),
       (w.links || []).map(url => link(url, ` ${url}`)))));
@@ -1440,7 +1449,7 @@ function publishedFile(id, url, file, ...extra) {
 function renderStep1Created(r) {
   return card('verified', 'Key created',
     h('p', { class: 'verdict-headline' }, `New ${r.algorithmName} key `, h('span', { class: 'verdict-domain', text: r.selector }), ' for ', h('span', { class: 'verdict-domain', text: r.domain })),
-    h('p', { class: 'verdict-reason', text: 'Keep the private key (.pem) secret and backed up — never upload it to your website. Publish the DNS record next. The two website files are optional.' }),
+    h('p', { class: 'verdict-reason', text: 'Back up your private key (.pem) offline. Never upload it to your website. Use DNSSEC if possible. For unsigned DNS, add the key to your signed history before publishing the DNS record.' }),
     h('p', { class: 'hint', text: `Saved in ${r.folder}:` }),
     savedList(r.files),
     facts(fact('Algorithm', r.algorithmLabel)),
@@ -1460,7 +1469,7 @@ function renderCheck(r) {
   let title, headline;
   if (r.ready) { title = r.verdict; headline = ['Signatures from ', domain, ' will verify']; }
   else if (r.revoked) { title = 'Revoked'; headline = [`Key "${r.selector}" of `, domain, ' is revoked']; }
-  else { title = 'Not ready'; headline = ['Verifiers cannot confirm ', domain, ' yet']; }
+  else { title = 'Not ready'; headline = ['Setup is incomplete for ', domain]; }
   const fileFact = (label, f) => fact(label, levelBadge(f.level), h('code', { text: f.url }),
     h('small', { text: f.summary }), f.hint ? h('small', { text: f.hint }) : null);
   const record = r.dns.record || (r.dns.txt.length ? r.dns.txt.join('\n') : '');

@@ -84,7 +84,7 @@
                 <option value="local">Live DNS + archived evidence (validate DNSSEC on this device)</option>
                 <option value="offline-archive">Offline archive-only (0 network lookups; live revocation NOT checked)</option>
               </select>
-              <p class="hint">In live mode, archived DNSSEC evidence (<code>dns=</code>) is always reported separately and never overrides live <code>Revoked</code> or promotes a failed live lookup into <code>Verified</code>. Use offline archive-only mode only when you explicitly want zero network lookups and accept that current revocation cannot be checked.</p>
+              <p class="hint">Offline archive-only checks past authorization with a saved DNSSEC chain (<code>dns=</code>) and a trusted joint timestamp (<code>tst=</code>). It makes no network requests and cannot check current revocation. A witness or key history cannot replace this evidence. In live mode, the archive result is separate: it never overrides <code>Revoked</code> or turns a failed lookup into <code>Verified</code>.</p>
             </div>
             <div class="field-gap">
               <label for="expected-domain">Expected signing domain (optional, exact match)</label>
@@ -106,7 +106,7 @@
             </div>
             <div class="field-gap">
               <label class="check-row"><input id="history-opt-in" type="checkbox" aria-describedby="history-opt-in-hint"><span>Also check the publisher's key history</span></label>
-              <p class="hint" id="history-opt-in-hint">Contacts the publisher's website for its optional <a href="./key-history.html">key history</a> (<code>https://&lt;domain&gt;/.well-known/sdpp/history/entries.txt</code>). Informational: it never changes the result.</p>
+              <p class="hint" id="history-opt-in-hint">This optional check contacts the publisher's website for its <a href="./key-history.html">key history</a> (<code>https://&lt;domain&gt;/.well-known/sdpp/history/entries.txt</code>). It never changes the file verification result.</p>
             </div>
             <div class="field-gap">
               <label class="check-row"><input id="registration-opt-in" type="checkbox" aria-describedby="registration-opt-in-hint"><span>Also check when the domain was registered</span></label>
@@ -308,7 +308,7 @@
           <div class="ref-drawer-body">
             <ol class="ref-steps">
               <li><strong>Local check first:</strong> hashes the file (SHA-512) and checks the ML-DSA signature in your browser. Tampered files stop immediately with zero network lookups.</li>
-              <li><strong>Domain key lookup:</strong> DNSSEC authenticates the key or, for a proven unsigned delegation, three independent resolvers must agree. Only then does the optional public record check run. Witness outages alone do not block verification. Publisher HTTPS is a separate, opt-in check if public evidence is insufficient.</li>
+              <li><strong>Domain key lookup:</strong> <a href="./basics.html#dnssec-and-dns">DNSSEC is recommended</a> because it authenticates the record. Unsigned answers can be spoofed. Only for a proven unsigned delegation, three independent resolvers must agree and the verifier checks witnesses by default. Publishers must keep a signed history and obtain a matching capture, but a witness outage alone does not block a reader's DNS-only result. Direct confirmation and history checks are separate opt-ins.</li>
               <li><strong>Local timestamp check:</strong> if an RFC 3161 timestamp token is attached, validates its signature and certificate chain offline against the selected TSA roots, including chained renewals.</li>
             </ol>
             <pre><code>sdpp verify dispatch.txt --sidecar dispatch.txt.sdpp

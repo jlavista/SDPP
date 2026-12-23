@@ -7,7 +7,7 @@
 <title>Simple Domain Provenance Protocol (SDPP): Domain-Based Content Authentication</title>
 <meta content="Juan Lavista Ferres" name="author">
 <meta content="
-       SDPP authenticates exact file bytes using a post-quantum signature and a key authorized by a signing domain. A selector-specific DNS TXT record commits to the public key. For an authenticated unsigned delegation, three independent resolvers must agree. Optional key record witnesses can corroborate the public record without a direct request to the publisher. This document defines records, signing input, discovery, outcomes, key lifecycle, registries and the detached binding. Optional evidence, key history and experimental embedded formats are specified separately. A signature does not establish truth, original authorship or safety.
+       SDPP authenticates exact file bytes using a post-quantum signature and a key authorized by a signing domain. A selector-specific DNS TXT record commits to the public key. DNSSEC is the recommended way to authenticate that record. For a proven unsigned delegation, publishers maintain a witnessed record and signed public key history, and verifiers require agreement among three independent resolvers. This document defines records, signing input, discovery, outcomes, key lifecycle, registries and the detached binding. Companion documents specify witnesses, history, time and archival evidence, and embedded file formats. A signature does not establish truth, original authorship or safety.
     " name="description">
 <meta content="xml2rfc 3.35.0" name="generator">
 <meta content="draft-lavista-sdpp-01" name="ietf.draft">
@@ -1255,7 +1255,7 @@ li > p:last-of-type:only-child {
 <h1 id="title">Simple Domain Provenance Protocol (SDPP): Domain-Based Content Authentication</h1>
 <section id="section-abstract">
       <h2 id="abstract"><a href="#abstract" class="selfRef">Abstract</a></h2>
-<p id="section-abstract-1">SDPP authenticates exact file bytes using a post-quantum signature and a key authorized by a signing domain. A selector-specific DNS TXT record commits to the public key. For an authenticated unsigned delegation, three independent resolvers must agree. Optional key record witnesses can corroborate the public record without a direct request to the publisher. This document defines records, signing input, discovery, outcomes, key lifecycle, registries and the detached binding. Optional evidence, key history and experimental embedded formats are specified separately. A signature does not establish truth, original authorship or safety.<a href="#section-abstract-1" class="pilcrow">¶</a></p>
+<p id="section-abstract-1">SDPP authenticates exact file bytes using a post-quantum signature and a key authorized by a signing domain. A selector-specific DNS TXT record commits to the public key. DNSSEC is the recommended way to authenticate that record. For a proven unsigned delegation, publishers maintain a witnessed record and signed public key history, and verifiers require agreement among three independent resolvers. This document defines records, signing input, discovery, outcomes, key lifecycle, registries and the detached binding. Companion documents specify witnesses, history, time and archival evidence, and embedded file formats. A signature does not establish truth, original authorship or safety.<a href="#section-abstract-1" class="pilcrow">¶</a></p>
 </section>
 <div id="status-of-memo">
 <section id="section-boilerplate.1">
@@ -1344,22 +1344,25 @@ li > p:last-of-type:only-child {
                 <p id="section-toc.1-1.8.2.1.1"><a href="#section-8.1" class="auto internal xref">8.1</a>.  <a href="#name-key-record" class="internal xref">Key record</a></p>
 </li>
               <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.8.2.2">
-                <p id="section-toc.1-1.8.2.2.1"><a href="#section-8.2" class="auto internal xref">8.2</a>.  <a href="#name-dns-trust-model" class="internal xref">DNS trust model</a></p>
+                <p id="section-toc.1-1.8.2.2.1"><a href="#section-8.2" class="auto internal xref">8.2</a>.  <a href="#name-publication-profiles" class="internal xref">Publication profiles</a></p>
 </li>
               <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.8.2.3">
-                <p id="section-toc.1-1.8.2.3.1"><a href="#section-8.3" class="auto internal xref">8.3</a>.  <a href="#name-three-resolver-agreement-an" class="internal xref">Three-resolver agreement and key record witnesses</a></p>
+                <p id="section-toc.1-1.8.2.3.1"><a href="#section-8.3" class="auto internal xref">8.3</a>.  <a href="#name-dns-trust-model" class="internal xref">DNS trust model</a></p>
 </li>
               <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.8.2.4">
-                <p id="section-toc.1-1.8.2.4.1"><a href="#section-8.4" class="auto internal xref">8.4</a>.  <a href="#name-publisher-https-confirmatio" class="internal xref">Publisher HTTPS confirmation</a></p>
+                <p id="section-toc.1-1.8.2.4.1"><a href="#section-8.4" class="auto internal xref">8.4</a>.  <a href="#name-three-resolver-agreement-an" class="internal xref">Three-resolver agreement and key record witnesses</a></p>
 </li>
               <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.8.2.5">
-                <p id="section-toc.1-1.8.2.5.1"><a href="#section-8.5" class="auto internal xref">8.5</a>.  <a href="#name-public-key-file" class="internal xref">Public key file</a></p>
+                <p id="section-toc.1-1.8.2.5.1"><a href="#section-8.5" class="auto internal xref">8.5</a>.  <a href="#name-publisher-https-confirmatio" class="internal xref">Publisher HTTPS confirmation</a></p>
 </li>
               <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.8.2.6">
-                <p id="section-toc.1-1.8.2.6.1"><a href="#section-8.6" class="auto internal xref">8.6</a>.  <a href="#name-dns-transport-for-browser-v" class="internal xref">DNS transport for browser verifiers</a></p>
+                <p id="section-toc.1-1.8.2.6.1"><a href="#section-8.6" class="auto internal xref">8.6</a>.  <a href="#name-public-key-file" class="internal xref">Public key file</a></p>
 </li>
               <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.8.2.7">
-                <p id="section-toc.1-1.8.2.7.1"><a href="#section-8.7" class="auto internal xref">8.7</a>.  <a href="#name-discovery-failures-and-fall" class="internal xref">Discovery failures and fallback</a></p>
+                <p id="section-toc.1-1.8.2.7.1"><a href="#section-8.7" class="auto internal xref">8.7</a>.  <a href="#name-dns-transport-for-browser-v" class="internal xref">DNS transport for browser verifiers</a></p>
+</li>
+              <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.8.2.8">
+                <p id="section-toc.1-1.8.2.8.1"><a href="#section-8.8" class="auto internal xref">8.8</a>.  <a href="#name-discovery-failures-and-fall" class="internal xref">Discovery failures and fallback</a></p>
 </li>
             </ul>
 </li>
@@ -1382,6 +1385,11 @@ li > p:last-of-type:only-child {
 </li>
           <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.11">
             <p id="section-toc.1-1.11.1"><a href="#section-11" class="auto internal xref">11</a>. <a href="#name-key-lifecycle" class="internal xref">Key Lifecycle</a></p>
+<ul class="compact toc ulBare ulEmpty">
+<li class="compact toc ulBare ulEmpty" id="section-toc.1-1.11.2.1">
+                <p id="section-toc.1-1.11.2.1.1"><a href="#section-11.1" class="auto internal xref">11.1</a>.  <a href="#name-historical-verification-and" class="internal xref">Historical verification and non-repudiation</a></p>
+</li>
+            </ul>
 </li>
           <li class="compact toc ulBare ulEmpty" id="section-toc.1-1.12">
             <p id="section-toc.1-1.12.1"><a href="#section-12" class="auto internal xref">12</a>. <a href="#name-deployment-and-privacy" class="internal xref">Deployment and Privacy</a></p>
@@ -1498,7 +1506,7 @@ appear in all capitals, as shown here.<a href="#section-2-1" class="pilcrow">¶<
           <p id="section-3-2.4.1"><strong>Infrastructure absorbs complexity:</strong> Complexity belongs in infrastructure, not publisher or recipient workflows.<a href="#section-3-2.4.1" class="pilcrow">¶</a></p>
 </li>
       </ol>
-<p id="section-3-3">Every publisher publishes one DNS TXT record per selector; publishers supporting key record witnesses or direct confirmation also serve the same line as a static HTTPS file. Recipients need neither an account nor an upload service. Neither the file's own key nor control of a website alone authorizes a key. The SDPP signing key is not the TLS certificate key.<a href="#section-3-3" class="pilcrow">¶</a></p>
+<p id="section-3-3">Every publisher publishes one DNS TXT record per selector. The publication requirements depend on whether DNSSEC authenticates it (<a href="#publication" class="auto internal xref">Section 8.2</a>). Recipients need neither an account nor an upload service. Neither the file's own key nor control of a website alone authorizes a key. The SDPP signing key is not the TLS certificate key.<a href="#section-3-3" class="pilcrow">¶</a></p>
 <p id="section-3-4">SDPP intentionally excludes proof of original authorship, content truthfulness, identity of an individual author, AI-generated content labels, transformation histories, perceptual matching, watermarking, mandatory trusted timestamps, centralized trust lists, and a domain signing policy. A missing signature is not proof of falsity. The initial protocol does not define authentication of dynamic browser-rendered pages or their external dependencies.<a href="#section-3-4" class="pilcrow">¶</a></p>
 </section>
 </div>
@@ -1512,15 +1520,16 @@ appear in all capitals, as shown here.<a href="#section-2-1" class="pilcrow">¶<
 <p id="section-4-3"><strong>Protected bytes</strong> (<code>C</code>): the exact sequence of octets defined by a file-format binding as the content to authenticate.<a href="#section-4-3" class="pilcrow">¶</a></p>
 <p id="section-4-4"><strong>Binding identifier</strong> (<code>F</code>): an ASCII label identifying the rules used to obtain <code>C</code> and extract the SDPP records.<a href="#section-4-4" class="pilcrow">¶</a></p>
 <p id="section-4-5"><strong>Signature record</strong>: a canonical signed statement containing the algorithm, domain, selector, public key, claimed time and content hash, followed by its signature and optional bounded unsigned evidence fields (such as RFC 3161 timestamps and an archived DNSSEC chain).<a href="#section-4-5" class="pilcrow">¶</a></p>
-<p id="section-4-6"><strong>Key record</strong>: the line <code>v=SDPP1; a=...; ph=...</code> (with an optional <code>; na=...</code> retirement cutoff on non-revoked keys) published in DNS, and optionally over HTTPS, that names the algorithm and commits to the authorized public key.<a href="#section-4-6" class="pilcrow">¶</a></p>
+<p id="section-4-6"><strong>Key record</strong>: the line <code>v=SDPP1; a=...; ph=...</code> (with an optional <code>; na=...</code> retirement cutoff on non-revoked keys) published in DNS and, for unsigned DNS, also over HTTPS. It names the algorithm and commits to the authorized public key.<a href="#section-4-6" class="pilcrow">¶</a></p>
 <p id="section-4-7"><strong>Archived DNSSEC evidence</strong>: an optional self-contained uncompressed DNSSEC validation chain (<code>dns</code>) carried in the unsigned evidence tail and bound to the signature record by a joint RFC 3161 timestamp. It offers historical corroboration and is reported separately from live verification.<a href="#section-4-7" class="pilcrow">¶</a></p>
-<p id="section-4-8"><strong>Key history</strong>: an optional append-only sequence of signed, hash-chained entries in which a signing domain records the addition, retirement, and revocation of its keys (see <span>[<a href="#SDPPHISTORY" class="cite xref">SDPPHISTORY</a>]</span>). It is informational and never changes a verification result.<a href="#section-4-8" class="pilcrow">¶</a></p>
-<p id="section-4-9"><strong>Registrable domain</strong>: the public suffix of a domain name in the ICANN section of the Public Suffix List <span>[<a href="#PSL" class="cite xref">PSL</a>]</span>, plus the label to its left; for <code>www.example.co.uk</code>, it is <code>example.co.uk</code> (see <a href="#lookalike" class="auto internal xref">Section 13.5</a>).<a href="#section-4-9" class="pilcrow">¶</a></p>
-<p id="section-4-10"><strong>Publisher</strong>: an entity authorized by the signing domain to sign content. A CDN or publishing pipeline can be its signing agent.<a href="#section-4-10" class="pilcrow">¶</a></p>
-<p id="section-4-11"><strong>Verifier</strong>: an implementation that checks the content hash and signature locally using the enclosed public key, then checks whether the signing domain authorizes that key.<a href="#section-4-11" class="pilcrow">¶</a></p>
-<p id="section-4-12"><strong>Key-authorization path</strong>: either an authenticated DNSSEC answer, or agreement by three independent resolvers for a proven unsigned delegation. A public record or a consented HTTPS fetch can corroborate, but never replace, this latter path.<a href="#section-4-12" class="pilcrow">¶</a></p>
-<p id="section-4-13"><strong>Trusted resolver</strong>: a DNSSEC-validating recursive resolver selected by the verifier's application or local configuration, not by document contents. For a browser-hosted verifier, its identity and the client-to-resolver connection are authenticated using DoH over HTTPS.<a href="#section-4-13" class="pilcrow">¶</a></p>
-<p id="section-4-14">A successful SDPP result is associated with the specific value of <code>d</code>. A verifier <span class="bcp14">MUST NOT</span> infer a different publisher from the delivery URL, filename, document appearance, or a parent/sibling domain.<a href="#section-4-14" class="pilcrow">¶</a></p>
+<p id="section-4-8"><strong>Key record witness</strong>: an independent service that makes a dated copy of an individual selector's HTTPS key record available to readers (<span>[<a href="#SDPPWITNESS" class="cite xref">SDPPWITNESS</a>]</span>).<a href="#section-4-8" class="pilcrow">¶</a></p>
+<p id="section-4-9"><strong>Key history</strong>: an append-only, signed and hash-chained account of a domain's key additions, retirements and revocations (<span>[<a href="#SDPPHISTORY" class="cite xref">SDPPHISTORY</a>]</span>). It supports monitoring, not key authorization.<a href="#section-4-9" class="pilcrow">¶</a></p>
+<p id="section-4-10"><strong>Registrable domain</strong>: the public suffix of a domain name in the ICANN section of the Public Suffix List <span>[<a href="#PSL" class="cite xref">PSL</a>]</span>, plus the label to its left; for <code>www.example.co.uk</code>, it is <code>example.co.uk</code> (see <a href="#lookalike" class="auto internal xref">Section 13.5</a>).<a href="#section-4-10" class="pilcrow">¶</a></p>
+<p id="section-4-11"><strong>Publisher</strong>: an entity authorized by the signing domain to sign content. A CDN or publishing pipeline can be its signing agent.<a href="#section-4-11" class="pilcrow">¶</a></p>
+<p id="section-4-12"><strong>Verifier</strong>: an implementation that checks the content hash and signature locally using the enclosed public key, then checks whether the signing domain authorizes that key.<a href="#section-4-12" class="pilcrow">¶</a></p>
+<p id="section-4-13"><strong>Key-authorization path</strong>: either an authenticated DNSSEC answer, or agreement by three independent resolvers for a proven unsigned delegation. A public record or a consented HTTPS fetch can corroborate, but never replace, this latter path.<a href="#section-4-13" class="pilcrow">¶</a></p>
+<p id="section-4-14"><strong>Trusted resolver</strong>: a DNSSEC-validating recursive resolver selected by the verifier's application or local configuration, not by document contents. For a browser-hosted verifier, its identity and the client-to-resolver connection are authenticated using DoH over HTTPS.<a href="#section-4-14" class="pilcrow">¶</a></p>
+<p id="section-4-15">A successful SDPP result is associated with the specific value of <code>d</code>. A verifier <span class="bcp14">MUST NOT</span> infer a different publisher from the delivery URL, filename, document appearance, or a parent/sibling domain.<a href="#section-4-15" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="signature-algorithms">
@@ -1737,7 +1746,7 @@ v=1; a=mldsa87; d=example.org; s=key1; p=BASE64_PUBLIC_KEY;
       <h2 id="name-signing-input-and-protected">
 <a href="#section-7" class="section-number selfRef">7. </a><a href="#name-signing-input-and-protected" class="section-name selfRef">Signing Input and Protected Content</a>
       </h2>
-<p id="section-7-1">Each file-format binding specifies an exact protected byte sequence <code>C</code> and an ASCII binding identifier <code>F</code>. Binding identifiers consist of 1 to 32 lowercase ASCII letters, digits, and hyphens and <span class="bcp14">MUST</span> begin with a letter. The core binding identifier is <code>detached</code>; <span>[<a href="#SDPPEMB" class="cite xref">SDPPEMB</a>]</span> defines common embedded rules and fifteen experimental formats, and <span>[<a href="#SDPPPDF" class="cite xref">SDPPPDF</a>]</span> uses <code>pdf</code>. New bindings require a specification defining their byte extraction and signature framing; they <span class="bcp14">MUST NOT</span> change the core cryptography or key-discovery rules.<a href="#section-7-1" class="pilcrow">¶</a></p>
+<p id="section-7-1">Each file-format binding specifies an exact protected byte sequence <code>C</code> and an ASCII binding identifier <code>F</code>. Binding identifiers consist of 1 to 32 lowercase ASCII letters, digits, and hyphens and <span class="bcp14">MUST</span> begin with a letter. The core binding identifier is <code>detached</code>; <span>[<a href="#SDPPEMB" class="cite xref">SDPPEMB</a>]</span> defines common rules and sixteen embedded bindings for images, media, documents and text. New bindings require a specification defining their byte extraction and signature framing; they <span class="bcp14">MUST NOT</span> change the core cryptography or key-discovery rules.<a href="#section-7-1" class="pilcrow">¶</a></p>
 <p id="section-7-2">Define:<a href="#section-7-2" class="pilcrow">¶</a></p>
 <div class="alignLeft art-text artwork" id="section-7-3">
 <pre>
@@ -1785,90 +1794,107 @@ key1._sdpp.example.org. IN TXT (
 </div>
 <p id="section-8.1-7">The key record contains three required ordered tags (<code>v</code>, <code>a</code>, and <code>ph</code>) and one optional ordered tag (<code>na</code>), separated by <code>; </code> (semicolon and ASCII SP). Without <code>na</code>, it is about 112 octets long (about 128 octets with <code>na</code>), so it fits in one DNS character-string. <code>ph</code> is the canonical padded Base64 of 64 octets; the empty value <code>ph=</code> marks the selector as revoked. The optional <code>na</code> ("not after") tag is an unpadded Unix UTC timestamp (<code>0</code> through <code>253402300799</code>) specifying the key's planned retirement cutoff; <code>na</code> <span class="bcp14">MUST NOT</span> appear on a revoked (<code>ph=</code>) record. Unknown tags or out-of-order tags <span class="bcp14">MUST</span> be rejected as malformed (fail-closed) so verifiers cannot ignore a key-record constraint they do not understand. Multiple DNS character-strings in <strong>one</strong> TXT resource record are concatenated in order without adding separators. Different TXT resource records <span class="bcp14">MUST NOT</span> be concatenated. A candidate is a TXT resource record whose concatenated value begins with <code>v=SDPP1</code> followed by <code>;</code> or the end of the value; exactly one candidate <span class="bcp14">MUST</span> exist for a selector, and it <span class="bcp14">MUST</span> match <code>key-record</code> in <a href="#abnf" class="auto internal xref">Appendix A</a>. Missing, malformed, or ambiguous records <span class="bcp14">MUST NOT</span> authenticate content; unrelated TXT records <span class="bcp14">MAY</span> be ignored. CNAME aliases <span class="bcp14">MAY</span> be followed only with DNSSEC authentication of the alias chain and the final answer, subject to bounded processing, with <code>d</code> remaining the signing identity and not becoming the CNAME target.<a href="#section-8.1-7" class="pilcrow">¶</a></p>
 <p id="section-8.1-8">A key record <strong>matches</strong> a signature record when its <code>a</code> equals the record's <code>a</code> and its decoded <code>ph</code> equals SHA-512 of the decoded <code>p</code>. When a matching key record includes <code>na</code>, the signature is accepted on either authorization path <strong>only if</strong> a valid trusted RFC 3161 timestamp establishes <code>T_high &lt;= na</code> (using full unrounded <code>genTime + accuracy</code> per <span>[<a href="#SDPPEVIDENCE" class="cite xref">SDPPEVIDENCE</a>]</span>; never using the publisher's <code>t</code>). If no qualifying timestamp exists, or if <code>accuracy</code> is omitted without a configured local policy bound, or if <code>T_high &gt; na</code>, the verifier <span class="bcp14">MUST</span> report <strong>Unable to verify</strong>. A key-record <code>na</code> cutoff is for planned retirement and NEVER overrides an explicit revocation (<code>ph=</code>). Publishing a fingerprint instead of the raw key keeps the DNS answer small enough for UDP without truncation; the signature record supplies the key, and the signature covers it.<a href="#section-8.1-8" class="pilcrow">¶</a></p>
-<p id="section-8.1-9">A publisher generates a dedicated signing key, publishes its DNS key record, and signs approved content. A publisher supporting key record witnesses or direct confirmation also serves the identical line over HTTPS as defined below. For witnesses use the exact URL with no redirect and at most one final LF. Neither authorization path requires a website or signing with a TLS private key.<a href="#section-8.1-9" class="pilcrow">¶</a></p>
+<p id="section-8.1-9">A publisher generates a dedicated signing key, publishes its DNS key record under the applicable profile below, and signs approved content. Neither profile uses a TLS private key to sign content.<a href="#section-8.1-9" class="pilcrow">¶</a></p>
 <p id="section-8.1-10">The SDPP key <span class="bcp14">MUST</span> be generated independently of TLS and DKIM keys. Signing implementations <span class="bcp14">SHOULD</span> protect the private SDPP key separately from credentials that permit editing public website content. In particular, the mere ability to upload or change a publicly served file <span class="bcp14">MUST NOT</span> be sufficient to authorize creation of a SDPP signature or replacement of the DNS-authorized signing key. This last separation depends on actual deployment privileges and is not guaranteed merely by selecting DNS discovery.<a href="#section-8.1-10" class="pilcrow">¶</a></p>
 <p id="section-8.1-11">Selectors <span class="bcp14">SHOULD</span> identify keys instead of documents, recipients, or users. No document, unrelated website, or HTTPS endpoint can substitute for the required DNS TXT record.<a href="#section-8.1-11" class="pilcrow">¶</a></p>
 </section>
 </div>
-<div id="dns-trust-model">
+<div id="publication">
 <section id="section-8.2">
-        <h3 id="name-dns-trust-model">
-<a href="#section-8.2" class="section-number selfRef">8.2. </a><a href="#name-dns-trust-model" class="section-name selfRef">DNS trust model</a>
+        <h3 id="name-publication-profiles">
+<a href="#section-8.2" class="section-number selfRef">8.2. </a><a href="#name-publication-profiles" class="section-name selfRef">Publication profiles</a>
         </h3>
-<p id="section-8.2-1">The verifier <span class="bcp14">MUST</span> distinguish <strong>signature validity</strong> from <strong>assurance of the domain-to-key binding</strong>. Version 1 permits four successful results:<a href="#section-8.2-1" class="pilcrow">¶</a></p>
+<p id="section-8.2-1">DNSSEC authenticates DNS data, not just the connection to a resolver. Deployment is uneven. A June 2026 survey <span>[<a href="#DNSSURVEY" class="cite xref">DNSSURVEY</a>]</span> found DNSKEY records for 10.9% of the Tranco top 1,000 domains and 12.2% of the top 10,000. This measures key publication in those samples, not validation of the chain of trust, Internet-wide deployment or the fraction of users behind validating resolvers.<a href="#section-8.2-1" class="pilcrow">¶</a></p>
 <ul class="normal">
 <li class="normal" id="section-8.2-2.1">
-            <p id="section-8.2-2.1.1"><strong>Verified (DNSSEC):</strong> The key RRset and any relevant alias chain are authenticated through DNSSEC, locally or by a trusted validating resolver over an authenticated channel, and the key record matches the signature record. The verifier <span class="bcp14">MUST NOT</span> contact the publisher's HTTPS endpoint on this path.<a href="#section-8.2-2.1.1" class="pilcrow">¶</a></p>
+            <p id="section-8.2-2.1.1"><strong>DNSSEC (<span class="bcp14">RECOMMENDED</span>):</strong> Publish the TXT record under a validated chain of trust. No HTTPS copy, key record witness or public key history is required. A publisher <span class="bcp14">MAY</span> provide them for monitoring.<a href="#section-8.2-2.1.1" class="pilcrow">¶</a></p>
 </li>
           <li class="normal" id="section-8.2-2.2">
-            <p id="section-8.2-2.2.1"><strong>Verified (DNS, 3 resolvers):</strong> Three distinct, independently operated resolvers agree on the matching key under a proven unsigned delegation.<a href="#section-8.2-2.2.1" class="pilcrow">¶</a></p>
-</li>
-          <li class="normal" id="section-8.2-2.3">
-            <p id="section-8.2-2.3.1"><strong>Verified (DNS + public record):</strong> The preceding check succeeds and dated observations satisfy the local key record witness policy <span>[<a href="#SDPPWITNESS" class="cite xref">SDPPWITNESS</a>]</span>. This indicates more evidence than resolver agreement alone and less assurance than DNSSEC.<a href="#section-8.2-2.3.1" class="pilcrow">¶</a></p>
-</li>
-          <li class="normal" id="section-8.2-2.4">
-            <p id="section-8.2-2.4.1"><strong>Verified (DNS + HTTPS):</strong> The three-resolver check succeeds and the consented fallback below returns a byte-identical line.<a href="#section-8.2-2.4.1" class="pilcrow">¶</a></p>
+            <p id="section-8.2-2.2.1"><strong>Unsigned DNS:</strong> Only a proven unsigned delegation is eligible. The publisher <span class="bcp14">MUST</span> maintain a signed public key history under <span>[<a href="#SDPPHISTORY" class="cite xref">SDPPHISTORY</a>]</span> and <span class="bcp14">MUST</span> serve each selector's exact DNS line at <code>https://&lt;d&gt;/.well-known/sdpp/&lt;s&gt;.txt</code> as <code>text/plain</code> with HTTP 200, no redirect and at most one final LF. Before using a new signing key, the publisher <span class="bcp14">MUST</span> confirm a matching dated capture by at least one independent key record witness under <span>[<a href="#SDPPWITNESS" class="cite xref">SDPPWITNESS</a>]</span>. A save request or index listing is not a capture. Readers require the three-operator check below because unsigned answers can be spoofed.<a href="#section-8.2-2.2.1" class="pilcrow">¶</a></p>
 </li>
         </ul>
-<p id="section-8.2-3">Publishers need not enable DNSSEC. Distinguish secure, insecure because of authenticated unsigned delegation, bogus, and indeterminate results <span>[<a href="#RFC4033" class="cite xref">RFC4033</a>]</span> <span>[<a href="#RFC4035" class="cite xref">RFC4035</a>]</span> <span>[<a href="#RFC9499" class="cite xref">RFC9499</a>]</span>. Choose the validation mode from trusted configuration before lookup:<a href="#section-8.2-3" class="pilcrow">¶</a></p>
+<p id="section-8.2-3">These are requirements on publication, not permission to contact the publisher when verifying a file. A publisher can satisfy the capture requirement before a copy is old enough for a reader's public-record policy. A resolver-only result reports less evidence; it does not establish that the publisher met the unsigned profile. No history, witness or HTTPS response can repair a DNSSEC failure.<a href="#section-8.2-3" class="pilcrow">¶</a></p>
+</section>
+</div>
+<div id="dns-trust-model">
+<section id="section-8.3">
+        <h3 id="name-dns-trust-model">
+<a href="#section-8.3" class="section-number selfRef">8.3. </a><a href="#name-dns-trust-model" class="section-name selfRef">DNS trust model</a>
+        </h3>
+<p id="section-8.3-1">The verifier <span class="bcp14">MUST</span> distinguish <strong>signature validity</strong> from <strong>assurance of the domain-to-key binding</strong>. Version 1 permits four successful results:<a href="#section-8.3-1" class="pilcrow">¶</a></p>
 <ul class="normal">
-<li class="normal" id="section-8.2-4.1">
-            <p id="section-8.2-4.1.1"><strong>Local validation</strong> (<span class="bcp14">RECOMMENDED</span>): the resolver transports records. Validate the chain to an independently configured root trust anchor, checking DS and DNSKEY links, RRset signatures, validity periods, relevant aliases and negative proofs. Neither the resolver's AD bit nor transport security substitutes for validation. Bound attempts, work and response sizes. Missing proofs, unsupported algorithms and failed validation <span class="bcp14">MUST NOT</span> trigger delegation of validation to a resolver.<a href="#section-8.2-4.1.1" class="pilcrow">¶</a></p>
+<li class="normal" id="section-8.3-2.1">
+            <p id="section-8.3-2.1.1"><strong>Verified (DNSSEC):</strong> The key RRset and any relevant alias chain are authenticated through DNSSEC, locally or by a trusted validating resolver over an authenticated channel, and the key record matches the signature record. The verifier <span class="bcp14">MUST NOT</span> contact the publisher's HTTPS endpoint on this path.<a href="#section-8.3-2.1.1" class="pilcrow">¶</a></p>
 </li>
-          <li class="normal" id="section-8.2-4.2">
-            <p id="section-8.2-4.2.1"><strong>Trusted-resolver validation</strong>: rely only on an explicitly trusted validating resolver over an authenticated channel. Its secure assertion (for example, AD with the semantics of <span>[<a href="#RFC4035" class="cite xref">RFC4035</a>]</span> and <span>[<a href="#RFC6840" class="cite xref">RFC6840</a>]</span>) must cover the entire relevant answer. A verifier checking a single signature on a proof using keys vouched for by the resolver is still relying on that resolver, not validating locally from the root.<a href="#section-8.2-4.2.1" class="pilcrow">¶</a></p>
+          <li class="normal" id="section-8.3-2.2">
+            <p id="section-8.3-2.2.1"><strong>Verified (DNS, 3 resolvers):</strong> Three distinct, independently operated resolvers agree on the matching key under a proven unsigned delegation.<a href="#section-8.3-2.2.1" class="pilcrow">¶</a></p>
+</li>
+          <li class="normal" id="section-8.3-2.3">
+            <p id="section-8.3-2.3.1"><strong>Verified (DNS + public record):</strong> The preceding check succeeds and dated observations satisfy the local key record witness policy <span>[<a href="#SDPPWITNESS" class="cite xref">SDPPWITNESS</a>]</span>. This indicates more evidence than resolver agreement alone and less assurance than DNSSEC.<a href="#section-8.3-2.3.1" class="pilcrow">¶</a></p>
+</li>
+          <li class="normal" id="section-8.3-2.4">
+            <p id="section-8.3-2.4.1"><strong>Verified (DNS + HTTPS):</strong> The three-resolver check succeeds and the consented fallback below returns a byte-identical line.<a href="#section-8.3-2.4.1" class="pilcrow">¶</a></p>
 </li>
         </ul>
-<p id="section-8.2-5">For either mode an unsigned delegation requires authenticated denial of DS at an actual zone cut by a secure parent. Use an explicit, authenticated validator determination with these semantics or verify the parent-side NSEC or NSEC3 denial, including the relevant delegation and coverage checks <span>[<a href="#RFC4034" class="cite xref">RFC4034</a>]</span> <span>[<a href="#RFC5155" class="cite xref">RFC5155</a>]</span>. NSEC3 Opt-Out may clear AD; a covering RRSIG must itself validate under an authenticated parent key. NOERROR/NODATA without proof of the cut, AD clear, missing signatures, a timeout or agreement among resolvers proves nothing. Resolver agreement <span class="bcp14">MUST NOT</span> be used to infer an unsigned delegation.<a href="#section-8.2-5" class="pilcrow">¶</a></p>
-<p id="section-8.2-6">Verifiers <span class="bcp14">MUST</span> report the actual mode (local or trusted resolver), resolver or trust policy used, DNSSEC status and authorization path in details and machine-readable results. An application <span class="bcp14">MAY</span> require DNSSEC. Except for the revocation precedence below, bogus, indeterminate, missing or ambiguous DNS answers yield <strong>Unable to verify</strong>; never downgrade, retry with weaker checks or invoke publisher HTTPS for these results.<a href="#section-8.2-6" class="pilcrow">¶</a></p>
+<p id="section-8.3-3">Distinguish secure, insecure because of authenticated unsigned delegation, bogus, and indeterminate results <span>[<a href="#RFC4033" class="cite xref">RFC4033</a>]</span> <span>[<a href="#RFC4035" class="cite xref">RFC4035</a>]</span> <span>[<a href="#RFC9499" class="cite xref">RFC9499</a>]</span>. Choose the validation mode from trusted configuration before lookup:<a href="#section-8.3-3" class="pilcrow">¶</a></p>
+<ul class="normal">
+<li class="normal" id="section-8.3-4.1">
+            <p id="section-8.3-4.1.1"><strong>Local validation</strong> (<span class="bcp14">RECOMMENDED</span>): the resolver transports records. Validate the chain to an independently configured root trust anchor, checking DS and DNSKEY links, RRset signatures, validity periods, relevant aliases and negative proofs. Neither the resolver's AD bit nor transport security substitutes for validation. Bound attempts, work and response sizes. Missing proofs, unsupported algorithms and failed validation <span class="bcp14">MUST NOT</span> trigger delegation of validation to a resolver.<a href="#section-8.3-4.1.1" class="pilcrow">¶</a></p>
+</li>
+          <li class="normal" id="section-8.3-4.2">
+            <p id="section-8.3-4.2.1"><strong>Trusted-resolver validation</strong>: rely only on an explicitly trusted validating resolver over an authenticated channel. Its secure assertion (for example, AD with the semantics of <span>[<a href="#RFC4035" class="cite xref">RFC4035</a>]</span> and <span>[<a href="#RFC6840" class="cite xref">RFC6840</a>]</span>) must cover the entire relevant answer. A verifier checking a single signature on a proof using keys vouched for by the resolver is still relying on that resolver, not validating locally from the root.<a href="#section-8.3-4.2.1" class="pilcrow">¶</a></p>
+</li>
+        </ul>
+<p id="section-8.3-5">For either mode an unsigned delegation requires authenticated denial of DS at an actual zone cut by a secure parent. Use an explicit, authenticated validator determination with these semantics or verify the parent-side NSEC or NSEC3 denial, including the relevant delegation and coverage checks <span>[<a href="#RFC4034" class="cite xref">RFC4034</a>]</span> <span>[<a href="#RFC5155" class="cite xref">RFC5155</a>]</span>. NSEC3 Opt-Out may clear AD; a covering RRSIG must itself validate under an authenticated parent key. NOERROR/NODATA without proof of the cut, AD clear, missing signatures, a timeout or agreement among resolvers proves nothing. Resolver agreement <span class="bcp14">MUST NOT</span> be used to infer an unsigned delegation.<a href="#section-8.3-5" class="pilcrow">¶</a></p>
+<p id="section-8.3-6">Verifiers <span class="bcp14">MUST</span> report the actual mode (local or trusted resolver), resolver or trust policy used, DNSSEC status and authorization path in details and machine-readable results. An application <span class="bcp14">MAY</span> require DNSSEC. Except for the revocation precedence below, bogus, indeterminate, missing or ambiguous DNS answers yield <strong>Unable to verify</strong>; never downgrade, retry with weaker checks or invoke publisher HTTPS for these results.<a href="#section-8.3-6" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="three-resolver-agreement-and-key-record-witnesses">
-<section id="section-8.3">
+<section id="section-8.4">
         <h3 id="name-three-resolver-agreement-an">
-<a href="#section-8.3" class="section-number selfRef">8.3. </a><a href="#name-three-resolver-agreement-an" class="section-name selfRef">Three-resolver agreement and key record witnesses</a>
+<a href="#section-8.4" class="section-number selfRef">8.4. </a><a href="#name-three-resolver-agreement-an" class="section-name selfRef">Three-resolver agreement and key record witnesses</a>
         </h3>
-<p id="section-8.3-1">For a proven unsigned delegation, obtain one well-formed candidate from each of three independent operators over authenticated channels. Compare the exact candidate lines including retirement. Use an independently configured bounded pool, never names supplied by the document. A reserve operator <span class="bcp14">MAY</span> replace only an unavailable transport, not a negative, malformed, bogus, indeterminate or conflicting answer. A classified empty <code>ph=</code> from any consulted operator yields Revoked. Otherwise fewer than three usable responses or any disagreement <span class="bcp14">MUST</span> yield Unable to verify. Name the operators used. Do not count retries or multiple addresses of one operator separately.<a href="#section-8.3-1" class="pilcrow">¶</a></p>
-<p id="section-8.3-2">After agreement, matching the enclosed key and checking retirement, verifiers implementing <span>[<a href="#SDPPWITNESS" class="cite xref">SDPPWITNESS</a>]</span> <span class="bcp14">SHOULD</span> consult configured key record witnesses unless disabled. A newest conflicting observation gives Unable to verify, not Revoked. Unavailable services do not undo agreement. A core-only verifier may omit these lookups. A DNSSEC result does not require them. Do not silently promote resolver agreement to HTTPS, public record or DNSSEC, or use a historical result to repair a live failure.<a href="#section-8.3-2" class="pilcrow">¶</a></p>
+<p id="section-8.4-1">For a proven unsigned delegation, obtain one well-formed candidate from each of three independent operators over authenticated channels. Compare the exact candidate lines including retirement. Use an independently configured bounded pool, never names supplied by the document. A reserve operator <span class="bcp14">MAY</span> replace only an unavailable transport, not a negative, malformed, bogus, indeterminate or conflicting answer. A classified empty <code>ph=</code> from any consulted operator yields Revoked. Otherwise fewer than three usable responses or any disagreement <span class="bcp14">MUST</span> yield Unable to verify. Name the operators used. Do not count retries or multiple addresses of one operator separately.<a href="#section-8.4-1" class="pilcrow">¶</a></p>
+<p id="section-8.4-2">After agreement, matching the enclosed key and checking retirement, verifiers implementing <span>[<a href="#SDPPWITNESS" class="cite xref">SDPPWITNESS</a>]</span> <span class="bcp14">SHOULD</span> consult configured key record witnesses by default unless disabled. A newest conflicting observation gives Unable to verify, not Revoked. An unavailable or too recent observation does not undo agreement. A core-only verifier may omit these lookups. A DNSSEC result does not require them. Do not silently promote resolver agreement to HTTPS, public record or DNSSEC, or use a historical result to repair a live failure.<a href="#section-8.4-2" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="publisher-https-confirmation">
-<section id="section-8.4">
+<section id="section-8.5">
         <h3 id="name-publisher-https-confirmatio">
-<a href="#section-8.4" class="section-number selfRef">8.4. </a><a href="#name-publisher-https-confirmatio" class="section-name selfRef">Publisher HTTPS confirmation</a>
+<a href="#section-8.5" class="section-number selfRef">8.5. </a><a href="#name-publisher-https-confirmatio" class="section-name selfRef">Publisher HTTPS confirmation</a>
         </h3>
-<p id="section-8.4-1">Verifiers <span class="bcp14">MUST NOT</span> contact the publisher for confirmation without separate, explicit user consent or prior explicit caller configuration for this purpose. Permission to query DNS is not consent to contact the publisher. Disclose that the publisher can learn the client's network address, time and selector. Without consent, make no request. Offer this check only after agreement if witnesses have not corroborated the record and no conflict was found.<a href="#section-8.4-1" class="pilcrow">¶</a></p>
-<p id="section-8.4-2">Only with that permission and after three resolvers agree on a matching non-revoked key for a confirmed unsigned delegation, fetch <code>https://&lt;d&gt;/.well-known/sdpp/&lt;s&gt;.txt</code> (<span>[<a href="#RFC8615" class="cite xref">RFC8615</a>]</span>). Use the exact validated signing domain and selector, default port 443, GET, normal HTTPS server certificate and hostname validation <span>[<a href="#RFC9525" class="cite xref">RFC9525</a>]</span>, and no credentials, query, fragment, or referrer. Never use <code>u</code>, the download host, a CNAME target, or a URL supplied by a document. The signer <span class="bcp14">MUST NOT</span> reuse a TLS private key. The publisher <span class="bcp14">MUST</span> reserve this location for authorized key publication, not user uploads.<a href="#section-8.4-2" class="pilcrow">¶</a></p>
-<p id="section-8.4-3">At most one redirect is followed, and only if its status is 301, 302, 307 or 308 <span>[<a href="#RFC9110" class="cite xref">RFC9110</a>]</span> and its target is the same path on the alternate host: <code>www.&lt;d&gt;</code> when <code>d</code> does not begin with <code>www.</code>, or <code>d</code> without its leading <code>www.</code> label when it does (and the remainder still has at least two labels). The target <span class="bcp14">MUST</span> use <code>https</code>, the default port, and no query or fragment. Any other redirect is a failure. A browser-hosted verifier that cannot observe individual redirects <span class="bcp14">MUST</span> at least require the final response URL to be the original or the alternate URL. Such verifiers also need CORS headers on the redirect response.<a href="#section-8.4-3" class="pilcrow">¶</a></p>
-<p id="section-8.4-4">A successful response <span class="bcp14">MUST</span> be HTTP 200, media type <code>text/plain</code> (parameters permitted), containing exactly the key record line, optionally followed by one LF or CRLF, and at most 256 octets in total. No BOM, labels, extra whitespace, HTML, or certificate is allowed. The line <span class="bcp14">MUST</span> be byte-for-byte identical to the DNS key record. A browser must be able to read a cross-origin response; <code>Access-Control-Allow-Origin: *</code> is suitable for this public, credential-free resource. On missing or invalid content, a different line, TLS, HTTP or CORS failure, return <strong>Unable to verify</strong>. Neither an HTTPS line without DNS nor an embedded key alone authorizes a domain.<a href="#section-8.4-4" class="pilcrow">¶</a></p>
+<p id="section-8.5-1">Verifiers <span class="bcp14">MUST NOT</span> contact the publisher for confirmation without separate, explicit user consent or prior explicit caller configuration for this purpose. Permission to query DNS is not consent to contact the publisher. Disclose that the publisher can learn the client's network address, time and selector. Without consent, make no request. Offer this check only after agreement if witnesses have not corroborated the record and no conflict was found.<a href="#section-8.5-1" class="pilcrow">¶</a></p>
+<p id="section-8.5-2">Only with that permission and after three resolvers agree on a matching non-revoked key for a confirmed unsigned delegation, fetch <code>https://&lt;d&gt;/.well-known/sdpp/&lt;s&gt;.txt</code> (<span>[<a href="#RFC8615" class="cite xref">RFC8615</a>]</span>). Use the exact validated signing domain and selector, default port 443, GET, normal HTTPS server certificate and hostname validation <span>[<a href="#RFC9525" class="cite xref">RFC9525</a>]</span>, and no credentials, query, fragment, or referrer. Never use <code>u</code>, the download host, a CNAME target, or a URL supplied by a document. The signer <span class="bcp14">MUST NOT</span> reuse a TLS private key. The publisher <span class="bcp14">MUST</span> reserve this location for authorized key publication, not user uploads.<a href="#section-8.5-2" class="pilcrow">¶</a></p>
+<p id="section-8.5-3">At most one redirect is followed, and only if its status is 301, 302, 307 or 308 <span>[<a href="#RFC9110" class="cite xref">RFC9110</a>]</span> and its target is the same path on the alternate host: <code>www.&lt;d&gt;</code> when <code>d</code> does not begin with <code>www.</code>, or <code>d</code> without its leading <code>www.</code> label when it does (and the remainder still has at least two labels). The target <span class="bcp14">MUST</span> use <code>https</code>, the default port, and no query or fragment. Any other redirect is a failure. A browser-hosted verifier that cannot observe individual redirects <span class="bcp14">MUST</span> at least require the final response URL to be the original or the alternate URL. Such verifiers also need CORS headers on the redirect response.<a href="#section-8.5-3" class="pilcrow">¶</a></p>
+<p id="section-8.5-4">A successful response <span class="bcp14">MUST</span> be HTTP 200, media type <code>text/plain</code> (parameters permitted), containing exactly the key record line, optionally followed by one LF or CRLF, and at most 256 octets in total. No BOM, labels, extra whitespace, HTML, or certificate is allowed. The line <span class="bcp14">MUST</span> be byte-for-byte identical to the DNS key record. A browser must be able to read a cross-origin response; <code>Access-Control-Allow-Origin: *</code> is suitable for this public, credential-free resource. On missing or invalid content, a different line, TLS, HTTP or CORS failure, return <strong>Unable to verify</strong>. Neither an HTTPS line without DNS nor an embedded key alone authorizes a domain.<a href="#section-8.5-4" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="public-key-file">
-<section id="section-8.5">
+<section id="section-8.6">
         <h3 id="name-public-key-file">
-<a href="#section-8.5" class="section-number selfRef">8.5. </a><a href="#name-public-key-file" class="section-name selfRef">Public key file</a>
+<a href="#section-8.6" class="section-number selfRef">8.6. </a><a href="#name-public-key-file" class="section-name selfRef">Public key file</a>
         </h3>
-<p id="section-8.5-1">A publisher <span class="bcp14">SHOULD</span> also serve the full public key at <code>https://&lt;d&gt;/.well-known/sdpp/&lt;s&gt;.pub</code>: the canonical padded Base64 of the raw public key (the same text as <code>p</code>), optionally followed by one LF. This file supports discovery and auditing, for example by tools that check a publisher's configuration. The SHA-512 digest of the public key it encodes equals the decoded <code>ph</code>. Verifiers <span class="bcp14">MUST NOT</span> require it and <span class="bcp14">MUST NOT</span> use it to authorize a key.<a href="#section-8.5-1" class="pilcrow">¶</a></p>
+<p id="section-8.6-1">A publisher <span class="bcp14">SHOULD</span> also serve the full public key at <code>https://&lt;d&gt;/.well-known/sdpp/&lt;s&gt;.pub</code>: the canonical padded Base64 of the raw public key (the same text as <code>p</code>), optionally followed by one LF. This file supports discovery and auditing, for example by tools that check a publisher's configuration. The SHA-512 digest of the public key it encodes equals the decoded <code>ph</code>. Verifiers <span class="bcp14">MUST NOT</span> require it and <span class="bcp14">MUST NOT</span> use it to authorize a key.<a href="#section-8.6-1" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="dns-transport-for-browser-verifiers">
-<section id="section-8.6">
+<section id="section-8.7">
         <h3 id="name-dns-transport-for-browser-v">
-<a href="#section-8.6" class="section-number selfRef">8.6. </a><a href="#name-dns-transport-for-browser-v" class="section-name selfRef">DNS transport for browser verifiers</a>
+<a href="#section-8.7" class="section-number selfRef">8.7. </a><a href="#name-dns-transport-for-browser-v" class="section-name selfRef">DNS transport for browser verifiers</a>
         </h3>
-<p id="section-8.6-1">Browser-hosted network verifiers <span class="bcp14">MUST</span> use authenticated DNS-over-HTTPS (DoH) <span>[<a href="#RFC8484" class="cite xref">RFC8484</a>]</span> to a configured endpoint, never one selected by a file, signature, <code>u</code> or unverified response. Use DNS wire messages (<code>application/dns-message</code>) or an interface providing equivalent assurance. Authenticate the endpoint, omit credentials and referrers and minimize metadata. DoH protects transport, not the origin of unsigned data <span>[<a href="#RFC8932" class="cite xref">RFC8932</a>]</span>. Native applications <span class="bcp14">MAY</span> use another authenticated or locally trusted validating interface subject to the same mode and failure rules.<a href="#section-8.6-1" class="pilcrow">¶</a></p>
-<p id="section-8.6-2">Begin with <code>s._sdpp.d.</code>, TXT (16), IN (1). Request DNSSEC data (DO) for local validation; signal DO or AD when relying on authenticated resolver status. For each wire query, including delegation checks, the client <span class="bcp14">MUST</span> request zero-prefix EDNS Client Subnet (ECS) <span>[<a href="#RFC7871" class="cite xref">RFC7871</a>]</span>: option 8, family 1, source and scope prefix lengths zero, no address octets. Never supply a client subnet or retry with a nonzero prefix. Where a validating interface constructs queries, require equivalent suppression of client subnet disclosure. The resolver still sees the client's address; this request cannot guarantee its behavior.<a href="#section-8.6-2" class="pilcrow">¶</a></p>
-<p id="section-8.6-3">Bound time, aliases, answer sizes, delegation checks and total queries. Do not switch to plaintext DNS or publisher files on transport failure.<a href="#section-8.6-3" class="pilcrow">¶</a></p>
-<p id="section-8.6-4">Retry only a transport failure, within the original deadline and trust policy. Never retry to replace a contradictory answer, denial, expiration or failed validation. A configured privacy relay or proxy <span class="bcp14">MUST NOT</span> be bypassed by a direct request if it fails. Separate relay and resolver operators can reduce correlation of network addresses and queries; they cannot guarantee anonymity.<a href="#section-8.6-4" class="pilcrow">¶</a></p>
-<p id="section-8.6-5">Reuse within a verification operation does not require a persistent cache. If caching across operations, label cached evidence and limit reuse to the shortest remaining lifetime across the relevant DNS TTLs, signature expirations, HTTP freshness and local policy. An expired or stale answer is not proof of current authorization. Even inside those limits an older validly signed answer can be replayed until it expires. Distribute root trust anchor changes through an authenticated update process independent of the resolver.<a href="#section-8.6-5" class="pilcrow">¶</a></p>
+<p id="section-8.7-1">Browser-hosted network verifiers <span class="bcp14">MUST</span> use authenticated DNS-over-HTTPS (DoH) <span>[<a href="#RFC8484" class="cite xref">RFC8484</a>]</span> to a configured endpoint, never one selected by a file, signature, <code>u</code> or unverified response. Use DNS wire messages (<code>application/dns-message</code>) or an interface providing equivalent assurance. Authenticate the endpoint, omit credentials and referrers and minimize metadata. DoH protects transport, not the origin of unsigned data <span>[<a href="#RFC8932" class="cite xref">RFC8932</a>]</span>. Native applications <span class="bcp14">MAY</span> use another authenticated or locally trusted validating interface subject to the same mode and failure rules.<a href="#section-8.7-1" class="pilcrow">¶</a></p>
+<p id="section-8.7-2">Begin with <code>s._sdpp.d.</code>, TXT (16), IN (1). Request DNSSEC data (DO) for local validation; signal DO or AD when relying on authenticated resolver status. For each wire query, including delegation checks, the client <span class="bcp14">MUST</span> request zero-prefix EDNS Client Subnet (ECS) <span>[<a href="#RFC7871" class="cite xref">RFC7871</a>]</span>: option 8, family 1, source and scope prefix lengths zero, no address octets. Never supply a client subnet or retry with a nonzero prefix. Where a validating interface constructs queries, require equivalent suppression of client subnet disclosure. The resolver still sees the client's address; this request cannot guarantee its behavior.<a href="#section-8.7-2" class="pilcrow">¶</a></p>
+<p id="section-8.7-3">Bound time, aliases, answer sizes, delegation checks and total queries. Do not switch to plaintext DNS or publisher files on transport failure.<a href="#section-8.7-3" class="pilcrow">¶</a></p>
+<p id="section-8.7-4">Retry only a transport failure, within the original deadline and trust policy. Never retry to replace a contradictory answer, denial, expiration or failed validation. A configured privacy relay or proxy <span class="bcp14">MUST NOT</span> be bypassed by a direct request if it fails. Separate relay and resolver operators can reduce correlation of network addresses and queries; they cannot guarantee anonymity.<a href="#section-8.7-4" class="pilcrow">¶</a></p>
+<p id="section-8.7-5">Reuse within a verification operation does not require a persistent cache. If caching across operations, label cached evidence and limit reuse to the shortest remaining lifetime across the relevant DNS TTLs, signature expirations, HTTP freshness and local policy. An expired or stale answer is not proof of current authorization. Even inside those limits an older validly signed answer can be replayed until it expires. Distribute root trust anchor changes through an authenticated update process independent of the resolver.<a href="#section-8.7-5" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="discovery-failures-and-fallback">
-<section id="section-8.7">
+<section id="section-8.8">
         <h3 id="name-discovery-failures-and-fall">
-<a href="#section-8.7" class="section-number selfRef">8.7. </a><a href="#name-discovery-failures-and-fall" class="section-name selfRef">Discovery failures and fallback</a>
+<a href="#section-8.8" class="section-number selfRef">8.8. </a><a href="#name-discovery-failures-and-fall" class="section-name selfRef">Discovery failures and fallback</a>
         </h3>
-<p id="section-8.7-1">The following behavior is <span class="bcp14">REQUIRED</span>:<a href="#section-8.7-1" class="pilcrow">¶</a></p>
+<p id="section-8.8-1">The following behavior is <span class="bcp14">REQUIRED</span>:<a href="#section-8.8-1" class="pilcrow">¶</a></p>
 <table class="center" id="table-4">
           <caption><a href="#table-4" class="selfRef">Table 4</a></caption>
 <thead>
@@ -1922,7 +1948,7 @@ key1._sdpp.example.org. IN TXT (
             </tr>
           </tbody>
         </table>
-<p id="section-8.7-3">HTTPS confirmation is an optional last resort for an uncorroborated agreement, not recovery from a DNS failure. The <code>a</code> value of a revoked key record is not compared with the signature record.<a href="#section-8.7-3" class="pilcrow">¶</a></p>
+<p id="section-8.8-3">HTTPS confirmation is an optional last resort for an uncorroborated agreement, not recovery from a DNS failure. The <code>a</code> value of a revoked key record is not compared with the signature record.<a href="#section-8.8-3" class="pilcrow">¶</a></p>
 </section>
 </div>
 </section>
@@ -2090,7 +2116,16 @@ key1._sdpp.example.org. IN TXT (
 <p id="section-11-1"><strong>Rotation and planned retirement</strong> are not emergency revocation. Provision the new key under a new selector before switching signers. Retain the key record and, if served, the matching HTTPS line for the old, uncompromised selector while earlier documents should verify. Retired private keys <span class="bcp14">SHOULD</span> be securely destroyed. To enforce a planned signing cutoff on a retired key without invalidating previously stamped documents, a publisher <span class="bcp14">MAY</span> append <code>; na=&lt;unix&gt;</code> to the non-revoked key record (in DNS and, if served, identically at the HTTPS location); signatures under that selector then verify only when an RFC 3161 timestamp establishes <code>T_high &lt;= na</code>. A missing key record is <strong>Unable to verify</strong>, not proof of revocation. Moving to another algorithm is a rotation to a new selector. For long-lived archival documents on DNSSEC-signed domains, a publisher or archive <span class="bcp14">MAY</span> also embed archived DNSSEC evidence (<code>dns</code> + joint <code>tst</code>) per <span>[<a href="#SDPPEVIDENCE" class="cite xref">SDPPEVIDENCE</a>]</span> before the key record is removed.<a href="#section-11-1" class="pilcrow">¶</a></p>
 <p id="section-11-2"><strong>Revocation</strong> is an explicit, one-way withdrawal: replace the selector's key record with the same line and an empty <code>ph=</code> without <code>na</code> (for example <code>v=SDPP1; a=mldsa87; ph=</code>), in DNS and, if served, at the HTTPS location. Once observed through secure DNS, or through a classified DNS answer for a confirmed unsigned delegation, this yields <strong>Revoked</strong> for every signature under that selector. A past <code>t</code>, an earlier trusted timestamp, an earlier <code>na</code> cutoff, or archived DNSSEC evidence cannot override live revocation. Emergency revocation has no timestamp exception. Never reuse or reactivate a revoked selector. Bogus or indeterminate DNS does not establish revocation.<a href="#section-11-2" class="pilcrow">¶</a></p>
 <p id="section-11-3">A publisher or someone who obtains the private key can backdate <code>t</code>. Current (or cached) domain authorization does not prove historical authorization, even when a TSA independently establishes that the signature already existed; only verified archived DNSSEC evidence (<span>[<a href="#SDPPEVIDENCE" class="cite xref">SDPPEVIDENCE</a>]</span>) attests to historical DNSSEC authorization at the timestamped moment <code>T</code>. DNS caching and stale data can delay observation of revocation <span>[<a href="#RFC8767" class="cite xref">RFC8767</a>]</span>. Cached or offline key verification <span class="bcp14">MUST NOT</span> be described as a fresh domain-key lookup.<a href="#section-11-3" class="pilcrow">¶</a></p>
-<p id="section-11-4">A domain <span class="bcp14">MAY</span> also record each addition, retirement, and revocation of its keys in the optional key history (<span>[<a href="#SDPPHISTORY" class="cite xref">SDPPHISTORY</a>]</span>), so that monitors can detect unexpected key changes. The key history never replaces the key record; DNS remains authoritative.<a href="#section-11-4" class="pilcrow">¶</a></p>
+<p id="section-11-4">Under the unsigned DNS profile, publishers <span class="bcp14">MUST</span> record each addition, retirement and revocation in the history and request a fresh witness capture after a record changes. Revoke in DNS immediately; never wait for an archive or a history update. Neither the history nor a witness replaces DNS.<a href="#section-11-4" class="pilcrow">¶</a></p>
+<div id="historical-verification-and-non-repudiation">
+<section id="section-11.1">
+        <h3 id="name-historical-verification-and">
+<a href="#section-11.1" class="section-number selfRef">11.1. </a><a href="#name-historical-verification-and" class="section-name selfRef">Historical verification and non-repudiation</a>
+        </h3>
+<p id="section-11.1-1">To preserve evidence of domain authorization independently of the publisher, retain the protected content, signature, DNSSEC chain (<code>dns</code>) and a trusted joint RFC 3161 timestamp (<code>tst</code>) as defined in <span>[<a href="#SDPPEVIDENCE" class="cite xref">SDPPEVIDENCE</a>]</span>. With the applicable trust anchors and policies, an offline verifier can check the historical binding even if the website disappears or the domain expires. It needs no publisher-maintained history. A live DNSSEC lookup or a timestamp over the signature alone does not preserve that evidence. Offline results <span class="bcp14">MUST</span> say that live revocation was not checked.<a href="#section-11.1-1" class="pilcrow">¶</a></p>
+<p id="section-11.1-2">For unsigned DNS, a witness lets a reader compare a dated copy without contacting the publisher's website. An independently retained history lets a monitor detect later rewrites or truncation of that copy. Neither establishes historical DNS authorization or enables an offline domain check. In both profiles the file signature can be checked locally against the enclosed key. Retaining evidence supports accountability; it does not identify the person using the key or guarantee legal non-repudiation.<a href="#section-11.1-2" class="pilcrow">¶</a></p>
+</section>
+</div>
 </section>
 </div>
 <div id="deployment-and-privacy">
@@ -2101,7 +2136,7 @@ key1._sdpp.example.org. IN TXT (
 <p id="section-12-1">Publishers <span class="bcp14">SHOULD</span> sign each unchanged resource version once, preferably after the last content-changing processing stage instead of once per request. Different resource variants with different protected bytes require separate signatures. For HTTP distribution <span>[<a href="#RFC9110" class="cite xref">RFC9110</a>]</span>, SDPP protects the complete file after undoing applicable transport content codings, excluding HTTP headers, individual range fragments, and framing. A verifier processing range responses needs the complete reconstructed artifact. Signature insertion may require updating <code>Content-Length</code> and strong ETags. The <code>t</code> value is a signing-time assertion and does not serve as a delivery or download receipt.<a href="#section-12-1" class="pilcrow">¶</a></p>
 <p id="section-12-2">The signing integration <span class="bcp14">SHOULD</span> make eligible publication scopes easy to configure. It <span class="bcp14">MUST NOT</span> indiscriminately authenticate user uploads, reflected responses, or unreviewed third-party documents as official publisher content. Restricting signing authority is an <strong>operational</strong> requirement; the DNS record alone cannot prevent misuse when an attacker obtains signing-key access or compromises the authorized signing pipeline.<a href="#section-12-2" class="pilcrow">¶</a></p>
 <p id="section-12-3">Tools that store private keys <span class="bcp14">SHOULD</span> use the PKCS#8 <span>[<a href="#RFC5958" class="cite xref">RFC5958</a>]</span> seed form defined for ML-DSA in <span>[<a href="#RFC9881" class="cite xref">RFC9881</a>]</span>, encrypted with a passphrase (for example PBES2 with PBKDF2 and AES-256-CBC <span>[<a href="#RFC8018" class="cite xref">RFC8018</a>]</span>), so that keys can move between implementations. The seed form is 32 octets; the expanded private key can be derived from it.<a href="#section-12-3" class="pilcrow">¶</a></p>
-<p id="section-12-4">The verifier <span class="bcp14">MUST</span> process content locally. Neither resolver nor publisher receives the file, digest, or signature. DNS reveals the domain and selector to the resolver. For unsigned delegations each resolver and enabled key record witness can see the selector, client network address and time. Offer a switch to suppress witness queries. Only separate publisher requests disclose these details directly to the publisher. DNS discovery <span class="bcp14">MUST</span> follow a user action or prior explicit opt-in. Publisher confirmation needs its own explicit permission. Never automatically fetch <code>u</code> or allow a document to select a resolver. A TSA sees a hash of the signature (or of an earlier token) and the request time; it never sees the file. Retrieving the optional key history (<span>[<a href="#SDPPHISTORY" class="cite xref">SDPPHISTORY</a>]</span>) contacts the publisher even on the DNSSEC path, so file verifiers do so only after opt-in. Looking up when the signing domain was registered (<a href="#lookalike" class="auto internal xref">Section 13.5</a>) reveals the domain to its registry, so file verifiers also do so only after opt-in.<a href="#section-12-4" class="pilcrow">¶</a></p>
+<p id="section-12-4">The verifier <span class="bcp14">MUST</span> process content locally. Neither resolver nor publisher receives the file, digest, or signature. DNS reveals the domain and selector to the resolver. For unsigned delegations each resolver and enabled key record witness can see the selector, client network address and time. Offer a switch to suppress witness queries. Avoiding a direct request to the publisher's website does not make these lookups anonymous. DNS discovery <span class="bcp14">MUST</span> follow a user action or prior explicit opt-in. Publisher confirmation needs its own explicit permission. Never automatically fetch <code>u</code> or allow a document to select a resolver. A TSA sees a hash of the signature (or of an earlier token) and the request time; it never sees the file. Retrieving the key history (<span>[<a href="#SDPPHISTORY" class="cite xref">SDPPHISTORY</a>]</span>) contacts the publisher even on the DNSSEC path, so file verifiers do so only after opt-in. Looking up when the signing domain was registered (<a href="#lookalike" class="auto internal xref">Section 13.5</a>) reveals the domain to its registry, so file verifiers also do so only after opt-in.<a href="#section-12-4" class="pilcrow">¶</a></p>
 <p id="section-12-5">Publishers <span class="bcp14">SHOULD</span> share selectors across documents, not identify users or documents in selectors. Verifiers <span class="bcp14">SHOULD</span> deduplicate lookups and bound cache lifetimes by DNS TTL, HTTPS freshness and local policy. They <span class="bcp14">MUST</span> bound lookup count, aliases, bytes and time and avoid contacting private-network services on behalf of untrusted records. Both the DoH service and any cross-origin publisher confirmation must permit browser access.<a href="#section-12-5" class="pilcrow">¶</a></p>
 <p id="section-12-6">Useful nonnormative deployment targets include one-time activation, one TXT record per signing key, zero document-by-document publisher actions, zero extra files for embedded bindings, no document-upload requirement, and one or fewer explicit verification actions after file selection. Such claims require measurement instead of presumption.<a href="#section-12-6" class="pilcrow">¶</a></p>
 </section>
@@ -2116,9 +2151,9 @@ key1._sdpp.example.org. IN TXT (
         <h3 id="name-unsigned-dns-and-the-truste">
 <a href="#section-13.1" class="section-number selfRef">13.1. </a><a href="#name-unsigned-dns-and-the-truste" class="section-name selfRef">Unsigned DNS and the trusted resolver</a>
         </h3>
-<p id="section-13.1-1">DoH protects the channel to a trusted resolver, not the origin of unsigned DNS data. Three independently operated resolvers reduce exposure to a single erroneous answer. They cannot protect against common authoritative DNS compromise, shared infrastructure or a compromised delegation. One operator can deny service by reporting a revocation. A key record witness can also omit or misdate a capture. Unlike direct publisher confirmation this default path requires no additional control over a certificate or website.<a href="#section-13.1-1" class="pilcrow">¶</a></p>
+<p id="section-13.1-1">DoH protects the channel to a trusted resolver, not the origin of unsigned DNS data. Three independently operated resolvers reduce exposure to a single erroneous or spoofed answer. They cannot protect against common authoritative DNS compromise, shared infrastructure or a compromised delegation. One operator can deny service by reporting a revocation. A witness can expose a discrepancy with an earlier observation but can also omit or misdate a capture.<a href="#section-13.1-1" class="pilcrow">¶</a></p>
 <p id="section-13.1-2">The channels are also not fully independent because Web PKI domain validation itself relies on DNS. An attacker able to control the unsigned DNS answers seen by a certification authority could obtain a certificate for the signing domain and then serve a forged HTTPS line. Multi-perspective issuance corroboration <span>[<a href="#CABFBR" class="cite xref">CABFBR</a>]</span> makes such attacks harder but does not remove them. DNSSEC removes this dependency.<a href="#section-13.1-2" class="pilcrow">¶</a></p>
-<p id="section-13.1-3">DNSSEC authenticates DNS records under its chain of trust but does not protect against compromise of the domain's authoritative DNS administration, registrar, DNSSEC signing keys, or SDPP signing private key. DNSSEC validation failures <span class="bcp14">MUST</span> result in inability to verify, not insecure retry. For high-stakes publication, DNSSEC deployment and a verifier policy requiring DNSSEC are <span class="bcp14">RECOMMENDED</span>, but are not baseline adoption requirements.<a href="#section-13.1-3" class="pilcrow">¶</a></p>
+<p id="section-13.1-3">DNSSEC authenticates DNS records under its chain of trust but does not protect against compromise of the domain's authoritative DNS administration, registrar, DNSSEC signing keys, or SDPP signing private key. DNSSEC validation failures <span class="bcp14">MUST</span> result in inability to verify, not insecure retry. A verifier policy requiring DNSSEC is <span class="bcp14">RECOMMENDED</span> for high-stakes decisions.<a href="#section-13.1-3" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="pq-security">
@@ -2127,7 +2162,7 @@ key1._sdpp.example.org. IN TXT (
 <a href="#section-13.2" class="section-number selfRef">13.2. </a><a href="#name-post-quantum-considerations" class="section-name selfRef">Post-quantum considerations</a>
         </h3>
 <p id="section-13.2-1">ML-DSA is designed to resist attacks by quantum computers, and SHA-512 is used for every hash. An attacker who records signed files today and later obtains a cryptographically relevant quantum computer cannot use it to forge a valid SDPP signature for a key it does not hold.<a href="#section-13.2-1" class="pilcrow">¶</a></p>
-<p id="section-13.2-2">The rest of the chain is weaker today. DNSSEC, the Web PKI and the TSAs commonly used for RFC 3161 tokens rely on classical algorithms such as RSA and ECDSA. An attacker with such a computer could forge DNSSEC answers, TLS certificates, or classical timestamp tokens at the time of verification, and so make a key of its choosing appear authorized or a signature appear older ("harvest now, forge later" applied to authorization and time evidence instead of the signature itself). SDPP limits this exposure in three ways: the signature algorithm is post-quantum from the start; the key record commits to the exact key with SHA-512, so post-quantum DNSSEC or Web PKI can later be adopted without changing SDPP; and timestamp renewal allows evidence to move to a post-quantum TSA. Verifiers therefore report the signature algorithm, the authorization path, and the time evidence (authority and validity) separately, and do not label a result as post-quantum as a whole. The optional key history (<span>[<a href="#SDPPHISTORY" class="cite xref">SDPPHISTORY</a>]</span>) follows the same approach: its entries are signed with ML-DSA and chained with SHA-512. This conveys continuity between endorsed keys, not independent evidence of publication time.<a href="#section-13.2-2" class="pilcrow">¶</a></p>
+<p id="section-13.2-2">The rest of the chain is weaker today. DNSSEC, the Web PKI and the TSAs commonly used for RFC 3161 tokens rely on classical algorithms such as RSA and ECDSA. An attacker with such a computer could forge DNSSEC answers, TLS certificates, or classical timestamp tokens at the time of verification, and so make a key of its choosing appear authorized or a signature appear older ("harvest now, forge later" applied to authorization and time evidence instead of the signature itself). SDPP limits this exposure in three ways: the signature algorithm is post-quantum from the start; the key record commits to the exact key with SHA-512, so post-quantum DNSSEC or Web PKI can later be adopted without changing SDPP; and timestamp renewal allows evidence to move to a post-quantum TSA. Verifiers therefore report the signature algorithm, the authorization path, and the time evidence (authority and validity) separately, and do not label a result as post-quantum as a whole. The public key history (<span>[<a href="#SDPPHISTORY" class="cite xref">SDPPHISTORY</a>]</span>) follows the same approach: its entries are signed with ML-DSA and chained with SHA-512. This conveys continuity between endorsed keys, not independent evidence of publication time.<a href="#section-13.2-2" class="pilcrow">¶</a></p>
 <p id="section-13.2-3">ML-DSA signing uses fresh randomness by default (hedged signing), which reduces exposure to fault and side-channel attacks on the signer. The deterministic variant is suitable for test vectors. ML-DSA signatures are strongly unforgeable; no additional checks of key or signature encodings are needed beyond the length checks above and ML-DSA verification itself.<a href="#section-13.2-3" class="pilcrow">¶</a></p>
 </section>
 </div>
@@ -2163,7 +2198,7 @@ key1._sdpp.example.org. IN TXT (
         <h3 id="name-hostile-files-and-resource-">
 <a href="#section-13.6" class="section-number selfRef">13.6. </a><a href="#name-hostile-files-and-resource-" class="section-name selfRef">Hostile files and resource limits</a>
         </h3>
-<p id="section-13.6-1">Malicious files can exploit ambiguous parsers, unsigned interpretation-changing bytes, memory exhaustion, or network request amplification. Post-quantum records are larger than classical ones, so verifiers <span class="bcp14">MUST</span> enforce the size limits in this document before decoding or verifying. File bindings <span class="bcp14">MUST</span> define exactly which bytes are protected and <span class="bcp14">MUST</span> fail closed where excluded signature storage could alter rendered meaning. The core does not make files safe to render. PDF-specific parser, revision, and visual interpretation risks are addressed in a separate experimental PDF binding <span>[<a href="#SDPPPDF" class="cite xref">SDPPPDF</a>]</span>. Verification cannot protect against a legitimate signer acting maliciously.<a href="#section-13.6-1" class="pilcrow">¶</a></p>
+<p id="section-13.6-1">Malicious files can exploit ambiguous parsers, unsigned interpretation-changing bytes, memory exhaustion, or network request amplification. Post-quantum records are larger than classical ones, so verifiers <span class="bcp14">MUST</span> enforce the size limits in this document before decoding or verifying. File bindings <span class="bcp14">MUST</span> define exactly which bytes are protected and <span class="bcp14">MUST</span> fail closed where excluded signature storage could alter rendered meaning. The core does not make files safe to render. For container-specific parsing, revision and interpretation limits see <span>[<a href="#SDPPEMB" class="cite xref">SDPPEMB</a>]</span>. Verification cannot protect against a legitimate signer acting maliciously.<a href="#section-13.6-1" class="pilcrow">¶</a></p>
 </section>
 </div>
 </section>
@@ -2173,8 +2208,9 @@ key1._sdpp.example.org. IN TXT (
       <h2 id="name-conformance-and-extensibili">
 <a href="#section-14" class="section-number selfRef">14. </a><a href="#name-conformance-and-extensibili" class="section-name selfRef">Conformance and Extensibility</a>
       </h2>
-<p id="section-14-1">A <strong>SDPP core signer</strong> <span class="bcp14">MUST</span> implement the record format including signed <code>a</code> and <code>p</code>, at least one registered algorithm, applicable key publication rules, signing input, and at least one binding. A <strong>SDPP core verifier</strong> <span class="bcp14">MUST</span> implement version dispatch, both <code>mldsa65</code> and <code>mldsa87</code>, bounded parsing of the extensible unsigned evidence tail and size limits, mandatory DNS TXT (including <code>na</code> retirement cutoffs), both authorization paths, revocation, failure semantics, and the detached binding. Implementing key record witness lookups is optional. Obtaining and validating trusted timestamps (bare and joint imprints) and validating archived DNSSEC evidence (<code>dns</code>) are optional. Publishing and checking a key history (<span>[<a href="#SDPPHISTORY" class="cite xref">SDPPHISTORY</a>]</span>), and showing the lookalike-domain signals (<a href="#lookalike" class="auto internal xref">Section 13.5</a>), are also optional; a verifier that does not implement the key history ignores <code>kh</code> as an unknown evidence field. Verifiers <span class="bcp14">MUST</span> implement the domain, consent, transport and reporting requirements, including <a href="#results" class="auto internal xref">Section 9.3</a>. A core-only verifier without qualifying trusted time <span class="bcp14">MUST</span> return Unable to verify for an otherwise matching key with <code>na</code>, not ignore the cutoff. A <strong>format-specific verifier</strong> also implements the named file binding.<a href="#section-14-1" class="pilcrow">¶</a></p>
-<p id="section-14-2">New signature algorithms are added through the registry in <a href="#iana" class="auto internal xref">Section 15</a>. An algorithm specification <span class="bcp14">MUST</span> define the <code>a</code> value, public key and signature encodings and lengths, and the signing and verification operations over the signing input <code>I</code>; it <span class="bcp14">MUST NOT</span> change the record syntax, key record, or binding rules. Future file bindings <span class="bcp14">MUST</span> define an unambiguous <code>F</code>, the precise protected bytes, record extraction/framing, maximum resources, and safeguards against unsigned interpretation-changing data. They <span class="bcp14">MUST NOT</span> add alternate identity mechanisms or DNS discovery methods as implicit dependencies. Incompatible core behavior requires a future version.<a href="#section-14-2" class="pilcrow">¶</a></p>
+<p id="section-14-1">A <strong>publisher</strong> <span class="bcp14">MUST</span> meet the applicable requirements of <a href="#publication" class="auto internal xref">Section 8.2</a>. A <strong>core signer</strong> <span class="bcp14">MUST</span> implement the record format including signed <code>a</code> and <code>p</code>, at least one registered algorithm, signing input, and at least one binding. Publication can be managed separately from signing; an offline signer need not access the network.<a href="#section-14-1" class="pilcrow">¶</a></p>
+<p id="section-14-2">A <strong>core verifier</strong> <span class="bcp14">MUST</span> implement version dispatch, both <code>mldsa65</code> and <code>mldsa87</code>, bounded parsing of the extensible unsigned evidence tail and size limits, mandatory DNS TXT (including <code>na</code> retirement cutoffs), both authorization paths, revocation, failure semantics, and the detached binding. Verifiers <span class="bcp14">MAY</span> implement witness lookups, history checks, lookalike-domain signals (<a href="#lookalike" class="auto internal xref">Section 13.5</a>), trusted timestamps and archived DNSSEC evidence. A verifier without history support ignores <code>kh</code> as an unknown evidence field. Verifiers <span class="bcp14">MUST</span> implement the domain, consent, transport and reporting requirements, including <a href="#results" class="auto internal xref">Section 9.3</a>. A core-only verifier without qualifying trusted time <span class="bcp14">MUST</span> return Unable to verify for an otherwise matching key with <code>na</code>, not ignore the cutoff. A <strong>format-specific verifier</strong> also implements the named file binding.<a href="#section-14-2" class="pilcrow">¶</a></p>
+<p id="section-14-3">New signature algorithms are added through the registry in <a href="#iana" class="auto internal xref">Section 15</a>. An algorithm specification <span class="bcp14">MUST</span> define the <code>a</code> value, public key and signature encodings and lengths, and the signing and verification operations over the signing input <code>I</code>; it <span class="bcp14">MUST NOT</span> change the record syntax, key record, or binding rules. Future file bindings <span class="bcp14">MUST</span> define an unambiguous <code>F</code>, the precise protected bytes, record extraction/framing, maximum resources, and safeguards against unsigned interpretation-changing data. They <span class="bcp14">MUST NOT</span> add alternate identity mechanisms or DNS discovery methods as implicit dependencies. Incompatible core behavior requires a future version.<a href="#section-14-3" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="iana">
@@ -2183,7 +2219,7 @@ key1._sdpp.example.org. IN TXT (
 <a href="#section-15" class="section-number selfRef">15. </a><a href="#name-iana-considerations" class="section-name selfRef">IANA Considerations</a>
       </h2>
 <p id="section-15-1">The <code>wit</code> evidence name is defined by <span>[<a href="#SDPPWITNESS" class="cite xref">SDPPWITNESS</a>]</span>, which separately requests a registry of key record witness identifiers. This document does not request an evidence-name registry.<a href="#section-15-1" class="pilcrow">¶</a></p>
-<p id="section-15-2">IANA is requested to register <code>_sdpp</code> for <code>TXT</code> in the <strong>Underscored and Globally Scoped DNS Node Names</strong> registry <span>[<a href="#RFC8552" class="cite xref">RFC8552</a>]</span>, and <code>sdpp</code> in the <strong>Well-Known URIs</strong> registry <span>[<a href="#RFC8615" class="cite xref">RFC8615</a>]</span> (URI suffix: <code>sdpp</code>; change controller: IETF; reference: this document; related information: selector-specific key record confirmation, public key files, and the optional key history under <code>history/</code>). No new RR type or media type is requested.<a href="#section-15-2" class="pilcrow">¶</a></p>
+<p id="section-15-2">IANA is requested to register <code>_sdpp</code> for <code>TXT</code> in the <strong>Underscored and Globally Scoped DNS Node Names</strong> registry <span>[<a href="#RFC8552" class="cite xref">RFC8552</a>]</span>, and <code>sdpp</code> in the <strong>Well-Known URIs</strong> registry <span>[<a href="#RFC8615" class="cite xref">RFC8615</a>]</span> (URI suffix: <code>sdpp</code>; change controller: IETF; reference: this document; related information: selector-specific key record confirmation, public key files, and the public key history under <code>history/</code>). No new RR type or media type is requested.<a href="#section-15-2" class="pilcrow">¶</a></p>
 <p id="section-15-3">IANA is requested to create a new registry, <strong>SDPP Signature Algorithms</strong>, with the registration policy Specification Required <span>[<a href="#RFC8126" class="cite xref">RFC8126</a>]</span>. Each entry has the fields: Name (the <code>a</code> value, matching <code>alg-name</code>), Description, Public key length, Signature length, and Reference. The designated expert checks that the specification meets the requirements in the section on conformance and extensibility. The initial contents are:<a href="#section-15-3" class="pilcrow">¶</a></p>
 <table class="center" id="table-7">
         <caption><a href="#table-7" class="selfRef">Table 7</a></caption>
@@ -2224,14 +2260,14 @@ key1._sdpp.example.org. IN TXT (
         <h3 id="name-sdpp-binding-identifiers">
 <a href="#section-15.1" class="section-number selfRef">15.1. </a><a href="#name-sdpp-binding-identifiers" class="section-name selfRef">SDPP Binding Identifiers</a>
         </h3>
-<p id="section-15.1-1">IANA is requested to create the <strong>SDPP Binding Identifiers</strong> registry under Specification Required <span>[<a href="#RFC8126" class="cite xref">RFC8126</a>]</span>. Each entry records one unique <code>F</code> (syntax in <a href="#signing-input" class="auto internal xref">Section 7</a>), description, status and specification. The expert checks extraction, framing, resource limits, unambiguous identity and the safety requirements above. Registration does not establish production readiness. Initial entries:<a href="#section-15.1-1" class="pilcrow">¶</a></p>
+<p id="section-15.1-1">IANA is requested to create the <strong>SDPP Binding Identifiers</strong> registry under Specification Required <span>[<a href="#RFC8126" class="cite xref">RFC8126</a>]</span>. Each entry records one unique <code>F</code> (syntax in <a href="#signing-input" class="auto internal xref">Section 7</a>), description, placement and specification. The expert checks extraction, framing, resource limits, unambiguous identity and the safety requirements above. Registration does not establish production readiness. Initial entries:<a href="#section-15.1-1" class="pilcrow">¶</a></p>
 <table class="center" id="table-8">
           <caption><a href="#table-8" class="selfRef">Table 8</a></caption>
 <thead>
             <tr>
               <th class="text-left" rowspan="1" colspan="1">F</th>
               <th class="text-left" rowspan="1" colspan="1">Description</th>
-              <th class="text-left" rowspan="1" colspan="1">Status</th>
+              <th class="text-left" rowspan="1" colspan="1">Placement</th>
               <th class="text-left" rowspan="1" colspan="1">Reference</th>
             </tr>
           </thead>
@@ -2240,8 +2276,8 @@ key1._sdpp.example.org. IN TXT (
               <td class="text-left" rowspan="1" colspan="1">
                 <code>detached</code>
 </td>
+              <td class="text-left" rowspan="1" colspan="1">Any file</td>
               <td class="text-left" rowspan="1" colspan="1">Sidecar</td>
-              <td class="text-left" rowspan="1" colspan="1">Core</td>
               <td class="text-left" rowspan="1" colspan="1">This document</td>
             </tr>
             <tr>
@@ -2249,7 +2285,7 @@ key1._sdpp.example.org. IN TXT (
                 <code>png</code>
 </td>
               <td class="text-left" rowspan="1" colspan="1">PNG</td>
-              <td class="text-left" rowspan="1" colspan="1">Experimental</td>
+              <td class="text-left" rowspan="1" colspan="1">Embedded</td>
               <td class="text-left" rowspan="1" colspan="1">
                 <span>[<a href="#SDPPEMB" class="cite xref">SDPPEMB</a>]</span>
 </td>
@@ -2259,7 +2295,7 @@ key1._sdpp.example.org. IN TXT (
                 <code>jpeg</code>
 </td>
               <td class="text-left" rowspan="1" colspan="1">JPEG</td>
-              <td class="text-left" rowspan="1" colspan="1">Experimental</td>
+              <td class="text-left" rowspan="1" colspan="1">Embedded</td>
               <td class="text-left" rowspan="1" colspan="1">
                 <span>[<a href="#SDPPEMB" class="cite xref">SDPPEMB</a>]</span>
 </td>
@@ -2269,7 +2305,7 @@ key1._sdpp.example.org. IN TXT (
                 <code>webp</code>
 </td>
               <td class="text-left" rowspan="1" colspan="1">WebP</td>
-              <td class="text-left" rowspan="1" colspan="1">Experimental</td>
+              <td class="text-left" rowspan="1" colspan="1">Embedded</td>
               <td class="text-left" rowspan="1" colspan="1">
                 <span>[<a href="#SDPPEMB" class="cite xref">SDPPEMB</a>]</span>
 </td>
@@ -2279,7 +2315,7 @@ key1._sdpp.example.org. IN TXT (
                 <code>gif</code>
 </td>
               <td class="text-left" rowspan="1" colspan="1">GIF</td>
-              <td class="text-left" rowspan="1" colspan="1">Experimental</td>
+              <td class="text-left" rowspan="1" colspan="1">Embedded</td>
               <td class="text-left" rowspan="1" colspan="1">
                 <span>[<a href="#SDPPEMB" class="cite xref">SDPPEMB</a>]</span>
 </td>
@@ -2289,7 +2325,7 @@ key1._sdpp.example.org. IN TXT (
                 <code>mp4</code>
 </td>
               <td class="text-left" rowspan="1" colspan="1">MP4</td>
-              <td class="text-left" rowspan="1" colspan="1">Experimental</td>
+              <td class="text-left" rowspan="1" colspan="1">Embedded</td>
               <td class="text-left" rowspan="1" colspan="1">
                 <span>[<a href="#SDPPEMB" class="cite xref">SDPPEMB</a>]</span>
 </td>
@@ -2299,7 +2335,7 @@ key1._sdpp.example.org. IN TXT (
                 <code>mov</code>
 </td>
               <td class="text-left" rowspan="1" colspan="1">QuickTime</td>
-              <td class="text-left" rowspan="1" colspan="1">Experimental</td>
+              <td class="text-left" rowspan="1" colspan="1">Embedded</td>
               <td class="text-left" rowspan="1" colspan="1">
                 <span>[<a href="#SDPPEMB" class="cite xref">SDPPEMB</a>]</span>
 </td>
@@ -2309,7 +2345,7 @@ key1._sdpp.example.org. IN TXT (
                 <code>webm</code>
 </td>
               <td class="text-left" rowspan="1" colspan="1">WebM</td>
-              <td class="text-left" rowspan="1" colspan="1">Experimental</td>
+              <td class="text-left" rowspan="1" colspan="1">Embedded</td>
               <td class="text-left" rowspan="1" colspan="1">
                 <span>[<a href="#SDPPEMB" class="cite xref">SDPPEMB</a>]</span>
 </td>
@@ -2319,77 +2355,7 @@ key1._sdpp.example.org. IN TXT (
                 <code>mp3</code>
 </td>
               <td class="text-left" rowspan="1" colspan="1">MP3</td>
-              <td class="text-left" rowspan="1" colspan="1">Experimental</td>
-              <td class="text-left" rowspan="1" colspan="1">
-                <span>[<a href="#SDPPEMB" class="cite xref">SDPPEMB</a>]</span>
-</td>
-            </tr>
-            <tr>
-              <td class="text-left" rowspan="1" colspan="1">
-                <code>docx</code>
-</td>
-              <td class="text-left" rowspan="1" colspan="1">Word</td>
-              <td class="text-left" rowspan="1" colspan="1">Experimental</td>
-              <td class="text-left" rowspan="1" colspan="1">
-                <span>[<a href="#SDPPEMB" class="cite xref">SDPPEMB</a>]</span>
-</td>
-            </tr>
-            <tr>
-              <td class="text-left" rowspan="1" colspan="1">
-                <code>xlsx</code>
-</td>
-              <td class="text-left" rowspan="1" colspan="1">Excel</td>
-              <td class="text-left" rowspan="1" colspan="1">Experimental</td>
-              <td class="text-left" rowspan="1" colspan="1">
-                <span>[<a href="#SDPPEMB" class="cite xref">SDPPEMB</a>]</span>
-</td>
-            </tr>
-            <tr>
-              <td class="text-left" rowspan="1" colspan="1">
-                <code>pptx</code>
-</td>
-              <td class="text-left" rowspan="1" colspan="1">PowerPoint</td>
-              <td class="text-left" rowspan="1" colspan="1">Experimental</td>
-              <td class="text-left" rowspan="1" colspan="1">
-                <span>[<a href="#SDPPEMB" class="cite xref">SDPPEMB</a>]</span>
-</td>
-            </tr>
-            <tr>
-              <td class="text-left" rowspan="1" colspan="1">
-                <code>html</code>
-</td>
-              <td class="text-left" rowspan="1" colspan="1">HTML</td>
-              <td class="text-left" rowspan="1" colspan="1">Experimental</td>
-              <td class="text-left" rowspan="1" colspan="1">
-                <span>[<a href="#SDPPEMB" class="cite xref">SDPPEMB</a>]</span>
-</td>
-            </tr>
-            <tr>
-              <td class="text-left" rowspan="1" colspan="1">
-                <code>js</code>
-</td>
-              <td class="text-left" rowspan="1" colspan="1">JavaScript</td>
-              <td class="text-left" rowspan="1" colspan="1">Experimental</td>
-              <td class="text-left" rowspan="1" colspan="1">
-                <span>[<a href="#SDPPEMB" class="cite xref">SDPPEMB</a>]</span>
-</td>
-            </tr>
-            <tr>
-              <td class="text-left" rowspan="1" colspan="1">
-                <code>css</code>
-</td>
-              <td class="text-left" rowspan="1" colspan="1">CSS</td>
-              <td class="text-left" rowspan="1" colspan="1">Experimental</td>
-              <td class="text-left" rowspan="1" colspan="1">
-                <span>[<a href="#SDPPEMB" class="cite xref">SDPPEMB</a>]</span>
-</td>
-            </tr>
-            <tr>
-              <td class="text-left" rowspan="1" colspan="1">
-                <code>json</code>
-</td>
-              <td class="text-left" rowspan="1" colspan="1">JSON</td>
-              <td class="text-left" rowspan="1" colspan="1">Experimental</td>
+              <td class="text-left" rowspan="1" colspan="1">Embedded</td>
               <td class="text-left" rowspan="1" colspan="1">
                 <span>[<a href="#SDPPEMB" class="cite xref">SDPPEMB</a>]</span>
 </td>
@@ -2399,9 +2365,79 @@ key1._sdpp.example.org. IN TXT (
                 <code>pdf</code>
 </td>
               <td class="text-left" rowspan="1" colspan="1">PDF</td>
-              <td class="text-left" rowspan="1" colspan="1">Experimental</td>
+              <td class="text-left" rowspan="1" colspan="1">Embedded</td>
               <td class="text-left" rowspan="1" colspan="1">
-                <span>[<a href="#SDPPPDF" class="cite xref">SDPPPDF</a>]</span>
+                <span>[<a href="#SDPPEMB" class="cite xref">SDPPEMB</a>]</span>
+</td>
+            </tr>
+            <tr>
+              <td class="text-left" rowspan="1" colspan="1">
+                <code>docx</code>
+</td>
+              <td class="text-left" rowspan="1" colspan="1">Word</td>
+              <td class="text-left" rowspan="1" colspan="1">Embedded</td>
+              <td class="text-left" rowspan="1" colspan="1">
+                <span>[<a href="#SDPPEMB" class="cite xref">SDPPEMB</a>]</span>
+</td>
+            </tr>
+            <tr>
+              <td class="text-left" rowspan="1" colspan="1">
+                <code>xlsx</code>
+</td>
+              <td class="text-left" rowspan="1" colspan="1">Excel</td>
+              <td class="text-left" rowspan="1" colspan="1">Embedded</td>
+              <td class="text-left" rowspan="1" colspan="1">
+                <span>[<a href="#SDPPEMB" class="cite xref">SDPPEMB</a>]</span>
+</td>
+            </tr>
+            <tr>
+              <td class="text-left" rowspan="1" colspan="1">
+                <code>pptx</code>
+</td>
+              <td class="text-left" rowspan="1" colspan="1">PowerPoint</td>
+              <td class="text-left" rowspan="1" colspan="1">Embedded</td>
+              <td class="text-left" rowspan="1" colspan="1">
+                <span>[<a href="#SDPPEMB" class="cite xref">SDPPEMB</a>]</span>
+</td>
+            </tr>
+            <tr>
+              <td class="text-left" rowspan="1" colspan="1">
+                <code>html</code>
+</td>
+              <td class="text-left" rowspan="1" colspan="1">HTML</td>
+              <td class="text-left" rowspan="1" colspan="1">Embedded</td>
+              <td class="text-left" rowspan="1" colspan="1">
+                <span>[<a href="#SDPPEMB" class="cite xref">SDPPEMB</a>]</span>
+</td>
+            </tr>
+            <tr>
+              <td class="text-left" rowspan="1" colspan="1">
+                <code>js</code>
+</td>
+              <td class="text-left" rowspan="1" colspan="1">JavaScript</td>
+              <td class="text-left" rowspan="1" colspan="1">Embedded</td>
+              <td class="text-left" rowspan="1" colspan="1">
+                <span>[<a href="#SDPPEMB" class="cite xref">SDPPEMB</a>]</span>
+</td>
+            </tr>
+            <tr>
+              <td class="text-left" rowspan="1" colspan="1">
+                <code>css</code>
+</td>
+              <td class="text-left" rowspan="1" colspan="1">CSS</td>
+              <td class="text-left" rowspan="1" colspan="1">Embedded</td>
+              <td class="text-left" rowspan="1" colspan="1">
+                <span>[<a href="#SDPPEMB" class="cite xref">SDPPEMB</a>]</span>
+</td>
+            </tr>
+            <tr>
+              <td class="text-left" rowspan="1" colspan="1">
+                <code>json</code>
+</td>
+              <td class="text-left" rowspan="1" colspan="1">JSON</td>
+              <td class="text-left" rowspan="1" colspan="1">Embedded</td>
+              <td class="text-left" rowspan="1" colspan="1">
+                <span>[<a href="#SDPPEMB" class="cite xref">SDPPEMB</a>]</span>
 </td>
             </tr>
           </tbody>
@@ -2417,7 +2453,7 @@ key1._sdpp.example.org. IN TXT (
       </h2>
 <p id="section-16-1">SDPP inherits domain identity, selector-based DNS key discovery, and DKIM-style fields from <span>[<a href="#RFC6376" class="cite xref">RFC6376</a>]</span>. A browser uses DoH <span>[<a href="#RFC8484" class="cite xref">RFC8484</a>]</span> to retrieve the TXT record. Unlike DKIM, SDPP publishes a fingerprint instead of a full key in DNS, signs the enclosed public key and binding identifier along with the exact protected-file digest, and uses three independent resolvers for an unsigned delegation. SDPP does not sign email headers or use email canonicalization.<a href="#section-16-1" class="pilcrow">¶</a></p>
 <p id="section-16-2">HTTP Message Signatures <span>[<a href="#RFC9421" class="cite xref">RFC9421</a>]</span> and HTTP Digest Fields <span>[<a href="#RFC9530" class="cite xref">RFC9530</a>]</span> can authenticate messages and representations. Signed HTTP Exchanges <span>[<a href="#SignedExchanges" class="cite xref">SignedExchanges</a>]</span> can make HTTP responses portable. SDPP targets a signature carried with a standalone file without reconstructing the original HTTP exchange. Whether a profile of those standards could meet the same deployment targets with less total complexity merits review.<a href="#section-16-2" class="pilcrow">¶</a></p>
-<p id="section-16-3">C2PA <span>[<a href="#C2PA" class="cite xref">C2PA</a>]</span> provides signed content credentials with broader optional provenance capabilities. SDPP deliberately limits its problem to domain authorization and exact-byte integrity. SDPP does not assert that C2PA requires a server for every use, that C2PA detects AI authorship, or that SDPP provides stronger factual assurance. ISO PDF digital signatures and their trust models must be compared in the PDF binding, not replicated in the core. DNS-based key discovery is also used elsewhere, e.g. <span>[<a href="#RFC7929" class="cite xref">RFC7929</a>]</span>. New DKIM work, including post-quantum algorithms for DKIM, should be tracked for possible reuse without a dependency on unfinished proposals.<a href="#section-16-3" class="pilcrow">¶</a></p>
+<p id="section-16-3">C2PA <span>[<a href="#C2PA" class="cite xref">C2PA</a>]</span> provides signed content credentials with broader optional provenance capabilities. SDPP deliberately limits its problem to domain authorization and exact-byte integrity. SDPP does not assert that C2PA requires a server for every use, that C2PA detects AI authorship, or that SDPP provides stronger factual assurance. Embedded bindings do not replace native signature schemes such as ISO PDF digital signatures. DNS-based key discovery is also used elsewhere, e.g. <span>[<a href="#RFC7929" class="cite xref">RFC7929</a>]</span>. New DKIM work, including post-quantum algorithms for DKIM, should be tracked for possible reuse without a dependency on unfinished proposals.<a href="#section-16-3" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="implementation-status">
@@ -2426,7 +2462,7 @@ key1._sdpp.example.org. IN TXT (
 <a href="#section-17" class="section-number selfRef">17. </a><a href="#name-implementation-status" class="section-name selfRef">Implementation Status</a>
       </h2>
 <p id="section-17-1">This section records the status of known implementations at the time of writing and will be removed before publication.<a href="#section-17-1" class="pilcrow">¶</a></p>
-<p id="section-17-2">Open-source implementations exist in Go, Python, Rust, C#, Java and TypeScript. Machine-readable core vectors include <code>sdpp-test-vectors-00.json</code>, <code>sdpp-negative-vectors-00.json</code>, <code>sdpp-witness-cases-00.json</code> and <code>sdpp-dns-assurance-cases-00.json</code> <span>[<a href="#SDPPVECTORS" class="cite xref">SDPPVECTORS</a>]</span>. Code and examples are not evidence of complete conformance or an independent security review.<a href="#section-17-2" class="pilcrow">¶</a></p>
+<p id="section-17-2">The open-source SDPP repository <span>[<a href="#SDPPSOURCE" class="cite xref">SDPPSOURCE</a>]</span> provides BSD-3-Clause reference implementations in Go, Python, Rust, C#, Java and TypeScript. Machine-readable core vectors include <code>sdpp-test-vectors-00.json</code>, <code>sdpp-negative-vectors-00.json</code>, <code>sdpp-witness-cases-00.json</code> and <code>sdpp-dns-assurance-cases-00.json</code> <span>[<a href="#SDPPVECTORS" class="cite xref">SDPPVECTORS</a>]</span>. Code and examples are not evidence of complete conformance or an independent security review.<a href="#section-17-2" class="pilcrow">¶</a></p>
 <p id="section-17-3">Interoperability evaluation should include independent implementations, DNSSEC classification (including Opt-Out and indeterminate replies), publisher HTTPS, redirect and CORS behavior, setup cost, review of supported bindings, and comparison with existing standards.<a href="#section-17-3" class="pilcrow">¶</a></p>
 </section>
 </div>
@@ -2435,7 +2471,7 @@ key1._sdpp.example.org. IN TXT (
       <h2 id="name-changes-since-00">
 <a href="#section-18" class="section-number selfRef">18. </a><a href="#name-changes-since-00" class="section-name selfRef">Changes since -00</a>
       </h2>
-<p id="section-18-1">Adds three-resolver agreement for proven unsigned delegations, optional key record witnesses and <code>wit</code>, and the two corresponding outcomes. Publisher confirmation becomes a consented last resort. Neither signing input nor binding changes.<a href="#section-18-1" class="pilcrow">¶</a></p>
+<p id="section-18-1">Recommends DNSSEC and requires publishers with proven unsigned delegations to maintain a signed public key history and confirm witness captures. Adds three-resolver agreement, optional <code>wit</code> pointers and two verification outcomes. Direct publisher confirmation requires separate consent. All sixteen embedded bindings, including PDF, are specified together. Neither the signing input nor the binding identifiers change.<a href="#section-18-1" class="pilcrow">¶</a></p>
 </section>
 </div>
 <div id="sec-combined-references">
@@ -2561,6 +2597,14 @@ key1._sdpp.example.org. IN TXT (
         <dd>
 <span class="refAuthor">Saint-Andre, P.</span> and <span class="refAuthor">R. Salz</span>, <span class="refTitle">"Service Identity in TLS"</span>, <span class="seriesInfo">RFC 9525</span>, <span class="seriesInfo">DOI 10.17487/RFC9525</span>, <time datetime="2023-11" class="refDate">November 2023</time>, <span>&lt;<a href="https://www.rfc-editor.org/info/rfc9525">https://www.rfc-editor.org/info/rfc9525</a>&gt;</span>. </dd>
 <dd class="break"></dd>
+<dt id="SDPPHISTORY">[SDPPHISTORY]</dt>
+        <dd>
+<span class="refAuthor">Ferres, J. L.</span>, <span class="refTitle">"Simple Domain Provenance Protocol (SDPP): Public Key History"</span>, <span class="refContent">Work in Progress</span>, <span class="seriesInfo">Internet-Draft, draft-lavista-sdpp-key-history-01</span>, <span>n.d.</span>, <span>&lt;<a href="https://datatracker.ietf.org/doc/html/draft-lavista-sdpp-key-history-01">https://datatracker.ietf.org/doc/html/draft-lavista-sdpp-key-history-01</a>&gt;</span>. </dd>
+<dd class="break"></dd>
+<dt id="SDPPWITNESS">[SDPPWITNESS]</dt>
+        <dd>
+<span class="refAuthor">Ferres, J. L.</span>, <span class="refTitle">"Simple Domain Provenance Protocol (SDPP): Key Record Witnesses"</span>, <span class="refContent">Work in Progress</span>, <span class="seriesInfo">Internet-Draft, draft-lavista-sdpp-witness-00</span>, <span>n.d.</span>, <span>&lt;<a href="https://datatracker.ietf.org/doc/html/draft-lavista-sdpp-witness-00">https://datatracker.ietf.org/doc/html/draft-lavista-sdpp-witness-00</a>&gt;</span>. </dd>
+<dd class="break"></dd>
 <dt id="UTS46">[UTS46]</dt>
       <dd>
 <span class="refAuthor">Unicode Consortium</span>, <span class="refTitle">"Unicode IDNA Compatibility Processing"</span>, <time datetime="2025-09" class="refDate">September 2025</time>, <span>&lt;<a href="https://www.unicode.org/reports/tr46/tr46-35.html">https://www.unicode.org/reports/tr46/tr46-35.html</a>&gt;</span>. </dd>
@@ -2585,6 +2629,10 @@ key1._sdpp.example.org. IN TXT (
 <dt id="CNSA2">[CNSA2]</dt>
         <dd>
 <span class="refAuthor">National Security Agency</span>, <span class="refTitle">"Announcing the Commercial National Security Algorithm Suite 2.0"</span>, <time datetime="2022-09" class="refDate">September 2022</time>, <span>&lt;<a href="https://media.defense.gov/2025/May/30/2003728741/-1/-1/0/CSA_CNSA_2.0_ALGORITHMS.PDF">https://media.defense.gov/2025/May/30/2003728741/-1/-1/0/CSA_CNSA_2.0_ALGORITHMS.PDF</a>&gt;</span>. </dd>
+<dd class="break"></dd>
+<dt id="DNSSURVEY">[DNSSURVEY]</dt>
+        <dd>
+<span class="refAuthor">Morris, C.</span>, <span class="refTitle">"State of Domain Security 2026"</span>, <time datetime="2026-06-27" class="refDate">27 June 2026</time>, <span>&lt;<a href="https://domainintel.app/research/state-of-domain-security-2026">https://domainintel.app/research/state-of-domain-security-2026</a>&gt;</span>. </dd>
 <dd class="break"></dd>
 <dt id="PSL">[PSL]</dt>
         <dd>
@@ -2644,27 +2692,19 @@ key1._sdpp.example.org. IN TXT (
 <dd class="break"></dd>
 <dt id="SDPPEMB">[SDPPEMB]</dt>
         <dd>
-<span class="refAuthor">Ferres, J. L.</span>, <span class="refTitle">"Simple Domain Provenance Protocol (SDPP): Experimental Embedded Signature Bindings"</span>, <span class="refContent">Work in Progress</span>, <span class="seriesInfo">Internet-Draft, draft-lavista-sdpp-embedded-01</span>, <span>n.d.</span>, <span>&lt;<a href="https://datatracker.ietf.org/doc/html/draft-lavista-sdpp-embedded-01">https://datatracker.ietf.org/doc/html/draft-lavista-sdpp-embedded-01</a>&gt;</span>. </dd>
+<span class="refAuthor">Ferres, J. L.</span>, <span class="refTitle">"Simple Domain Provenance Protocol (SDPP): Embedded Signature Bindings"</span>, <span class="refContent">Work in Progress</span>, <span class="seriesInfo">Internet-Draft, draft-lavista-sdpp-embedded-01</span>, <span>n.d.</span>, <span>&lt;<a href="https://datatracker.ietf.org/doc/html/draft-lavista-sdpp-embedded-01">https://datatracker.ietf.org/doc/html/draft-lavista-sdpp-embedded-01</a>&gt;</span>. </dd>
 <dd class="break"></dd>
 <dt id="SDPPEVIDENCE">[SDPPEVIDENCE]</dt>
         <dd>
 <span class="refAuthor">Ferres, J. L.</span>, <span class="refTitle">"Simple Domain Provenance Protocol (SDPP): Optional Time and Archived DNSSEC Evidence"</span>, <span class="refContent">Work in Progress</span>, <span class="seriesInfo">Internet-Draft, draft-lavista-sdpp-evidence-01</span>, <span>n.d.</span>, <span>&lt;<a href="https://datatracker.ietf.org/doc/html/draft-lavista-sdpp-evidence-01">https://datatracker.ietf.org/doc/html/draft-lavista-sdpp-evidence-01</a>&gt;</span>. </dd>
 <dd class="break"></dd>
-<dt id="SDPPHISTORY">[SDPPHISTORY]</dt>
+<dt id="SDPPSOURCE">[SDPPSOURCE]</dt>
         <dd>
-<span class="refAuthor">Ferres, J. L.</span>, <span class="refTitle">"Simple Domain Provenance Protocol (SDPP): Optional Key History"</span>, <span class="refContent">Work in Progress</span>, <span class="seriesInfo">Internet-Draft, draft-lavista-sdpp-key-history-01</span>, <span>n.d.</span>, <span>&lt;<a href="https://datatracker.ietf.org/doc/html/draft-lavista-sdpp-key-history-01">https://datatracker.ietf.org/doc/html/draft-lavista-sdpp-key-history-01</a>&gt;</span>. </dd>
-<dd class="break"></dd>
-<dt id="SDPPPDF">[SDPPPDF]</dt>
-        <dd>
-<span class="refAuthor">Ferres, J. L.</span>, <span class="refTitle">"Simple Domain Provenance Protocol (SDPP): Experimental PDF Signature Binding"</span>, <span class="refContent">Work in Progress</span>, <span class="seriesInfo">Internet-Draft, draft-lavista-sdpp-pdf-01</span>, <span>n.d.</span>, <span>&lt;<a href="https://datatracker.ietf.org/doc/html/draft-lavista-sdpp-pdf-01">https://datatracker.ietf.org/doc/html/draft-lavista-sdpp-pdf-01</a>&gt;</span>. </dd>
+<span class="refAuthor">Ferres, J. L.</span>, <span class="refTitle">"SDPP open-source reference implementations"</span>, <span>n.d.</span>, <span>&lt;<a href="https://github.com/jlavista/SDPP">https://github.com/jlavista/SDPP</a>&gt;</span>. </dd>
 <dd class="break"></dd>
 <dt id="SDPPVECTORS">[SDPPVECTORS]</dt>
         <dd>
 <span class="refAuthor">Ferres, J. L.</span>, <span class="refTitle">"SDPP test vectors"</span>, <span>n.d.</span>, <span>&lt;<a href="https://sdpp.net/specifications.html">https://sdpp.net/specifications.html</a>&gt;</span>. </dd>
-<dd class="break"></dd>
-<dt id="SDPPWITNESS">[SDPPWITNESS]</dt>
-        <dd>
-<span class="refAuthor">Ferres, J. L.</span>, <span class="refTitle">"Simple Domain Provenance Protocol (SDPP): Key Record Witnesses"</span>, <span class="refContent">Work in Progress</span>, <span class="seriesInfo">Internet-Draft, draft-lavista-sdpp-witness-00</span>, <span>n.d.</span>, <span>&lt;<a href="https://datatracker.ietf.org/doc/html/draft-lavista-sdpp-witness-00">https://datatracker.ietf.org/doc/html/draft-lavista-sdpp-witness-00</a>&gt;</span>. </dd>
 <dd class="break"></dd>
 <dt id="SignedExchanges">[SignedExchanges]</dt>
       <dd>

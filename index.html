@@ -40,7 +40,7 @@
             <p>Your browser does not support inline video. <a href="./media/sdpp-explainer.mp4" download>Download the explainer video (MP4)</a>.</p>
           </video>
         </div>
-        <p class="hint video-meta">Narrated with on-screen captions (1:57, 14.5 MB MP4). <a href="./media/sdpp-explainer.mp4" download>Download video</a><span aria-hidden="true"> &middot; </span><a href="./media/sdpp-explainer.vtt" download>Captions (VTT)</a></p>
+        <p class="hint video-meta">Narrated with on-screen captions (1:46, 12.8 MB MP4). <a href="./media/sdpp-explainer.mp4" download>Download video</a><span aria-hidden="true"> &middot; </span><a href="./media/sdpp-explainer.vtt" download>Captions (VTT)</a></p>
       </div>
     </section>
 
@@ -75,17 +75,17 @@
         <li>
           <span class="step-number" aria-hidden="true">01</span>
           <h3>The website lists its key publicly</h3>
-          <p>First, the website adds a short fingerprint of its public key to its domain's settings in DNS, the Internet's directory that already tells your browser where the site lives.</p>
+          <p>The publisher puts a fingerprint of its public key in DNS, the Internet's directory. <a href="./basics.html#dnssec-and-dns">DNSSEC is recommended</a>: it authenticates that record. Publishers using unsigned DNS must also have a public archive witness the record and keep a signed history of key changes.</p>
         </li>
         <li>
           <span class="step-number" aria-hidden="true">02</span>
           <h3>The website signs the file</h3>
-          <p>Before publishing, the website signs the file with its private key. For 16 common formats (PDF, Office DOCX/XLSX/PPTX, PNG/JPEG/WebP/GIF images, MP4/MOV/WebM/MP3 media, and HTML/JavaScript/CSS/JSON web files), the signature goes inside the file so there is only one file to share (<a href="./developers.html#embedded">details</a>). Any other file gets a small companion signature file ending in <code>.sdpp</code>, leaving the original untouched. Nothing is encrypted.</p>
+          <p>The publisher signs the final file with its private key. For <a href="./developers.html#embedded">16 formats</a>, including PDF, Office documents, images, media and web files, the signature can travel inside a signed copy. A separate <code>.sdpp</code> signature works for any file and leaves the original untouched.</p>
         </li>
         <li>
           <span class="step-number" aria-hidden="true">03</span>
           <h3>Anyone can check a copy</h3>
-          <p>A checker compares the file with its signature, then looks up the key in DNS. DNS says which key the domain authorizes. For unsigned DNS, three resolvers must agree. <a href="./basics.html#witnesses">Public archives</a> can show how far back they saw that same record. If even one character changed, or the key doesn't belong to that domain, the check fails. Verification runs on your own device and never uploads the file.</p>
+          <p>Your device checks the signature without uploading the file, then checks the key against DNS. Unsigned answers can be spoofed, so three independent DNS services must agree. By default, the verifier then compares <a href="./basics.html#witnesses">witness copies</a> without visiting the publisher's website.</p>
         </li>
       </ol>
     </section>
@@ -122,9 +122,9 @@
         <p>Email already uses this idea. A standard called <a href="https://www.rfc-editor.org/rfc/rfc6376">DKIM</a> lets a mail server prove which domain sent a message, using a key published in DNS. SDPP applies the same approach to files.</p>
         <ul>
           <li><strong>For readers:</strong> no account and no central authority. A web page or a small command-line tool can do the check.</li>
-          <li><strong>For websites:</strong> one DNS entry per key. To build a public record, make one small text file available to archives.</li>
+          <li><strong>For websites:</strong> one DNS entry per key. With DNSSEC, no witness or separate key history is needed. Preserve <a href="./basics.html#offline">timestamped DNSSEC evidence</a> to let readers check past authorization offline.</li>
           <li><strong>Built to last:</strong> signatures use ML-DSA, the post-quantum algorithm standardized by NIST in 2024, designed to resist forgery even by future quantum computers.</li>
-          <li><strong>For everyone:</strong> an open protocol written as an individual Internet-Draft (it is a proposal and has not been adopted as an IETF standard), with open reference code.</li>
+          <li><strong>SDPP is open source.</strong> The <a href="https://github.com/jlavista/SDPP">SDPP repository on GitHub</a> includes the drafts, apps, libraries and test vectors. The reference software uses the <a href="https://github.com/jlavista/SDPP/blob/main/LICENSE">BSD 3-Clause license</a>.</li>
         </ul>
       </div>
     </section>
@@ -148,10 +148,10 @@
         <li><a href="./setup.html"><strong>Set up your domain</strong><span>Step-by-step wizard: create your key, update DNS, check it live, and add your website files.</span></a></li>
         <li><a href="./integrations.html"><strong>Platform integrations</strong><span>Plug-and-play plugins for WordPress, Cloudflare Workers, Drupal 10/11, and OJS.</span></a></li>
         <li><a href="./publishers.html"><strong>Publish signed files</strong><span>Sign with the Desktop app, CLI, browser signer, or GitHub Actions.</span></a></li>
-        <li><a href="./key-history.html"><strong>Key history</strong><span>Optional: a signed, append-only record of a domain's key changes and endorsements.</span></a></li>
+        <li><a href="./key-history.html"><strong>Key history</strong><span>Track key changes and endorsements. Required for unsigned DNS publishers.</span></a></li>
         <li><a href="./developers.html"><strong>Build with SDPP</strong><span>Reference code, multi-language snippets, embedded bindings and conformance checks.</span></a></li>
         <li><a href="./downloads.html"><strong>Download SDPP</strong><span>Desktop app for Windows, macOS and Linux, the command-line tool, and libraries for six languages.</span></a></li>
-        <li><a href="./specifications.html"><strong>Read the specifications</strong><span>Core protocol, optional evidence and key history, and experimental embedded and PDF bindings.</span></a></li>
+        <li><a href="./specifications.html"><strong>Read the specifications</strong><span>Core protocol, time and DNSSEC evidence, witnesses, key history and 16 embedded formats.</span></a></li>
       </ul>
     </section>
   </main>

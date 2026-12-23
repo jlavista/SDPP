@@ -1,4 +1,4 @@
-"""The optional key history (draft section "Optional Key History"; API.md section 6): entries, chain rules, the
+"""Key history (draft-lavista-sdpp-key-history-01; API.md section 6): entries, chain rules, the
 verifier summary, monitoring helpers, the `kh` pointer and the builders. Signatures are hedged, so histories are built
 fresh; fixtures/sdpp-keyhistory-vectors-00.json pins fixed bytes."""
 

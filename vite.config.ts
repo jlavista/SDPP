@@ -11,7 +11,6 @@ const DRAFTS = new Map([
   ['SDPPHISTORY', { prefix: 'key-history', docname: 'draft-lavista-sdpp-key-history-01' }],
   ['SDPPWITNESS', { prefix: 'witness', docname: 'draft-lavista-sdpp-witness-00' }],
   ['SDPPEMB', { prefix: 'embedded', docname: 'draft-lavista-sdpp-embedded-01' }],
-  ['SDPPPDF', { prefix: 'pdf', docname: 'draft-lavista-sdpp-pdf-01' }],
 ]);
 
 const DEFAULT_FOOTER_NOTE = 'SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-01) without IETF standard status. Reference code is BSD-3-Clause.';
@@ -66,6 +65,7 @@ const FOOTER_GROUPS: ReadonlyArray<{ heading: string; links: ReadonlyArray<{ hre
       { href: './notices/dependencies.md', label: 'Library notices' },
       { href: './privacy.html', label: 'Privacy' },
       { href: './changelog.html', label: 'Changelog' },
+      { href: 'https://github.com/jlavista/SDPP', label: 'Open source on GitHub' },
       { href: 'https://github.com/jlavista/SDPP/issues', label: 'Report an issue' },
     ],
   },
@@ -89,7 +89,7 @@ ${nav}
       <a class="launch" href="./verify-file.html"${isVerify ? ' aria-current="page"' : ''}>Verify a file</a>
     </div>
   </header>
-  <p class="wrap draft-status">Individual Internet-Draft, not an IETF standard. Reference software has not had an independent security audit. All 16 embedded formats are experimental.</p>`;
+  <p class="wrap draft-status">Individual Internet-Draft, not an IETF standard. Reference software has not had an independent security audit.</p>`;
 }
 
 function renderFooter(note?: string): string {

@@ -7,7 +7,12 @@ Copy a workflow to `.github/workflows/` in your repository and edit the values u
 | [`sign-documents.yml`](sign-documents.yml) | Signs and timestamps every new or changed file under `documents/` and commits the signatures. | On push to `documents/` |
 | [`key-history-monitor.yml`](key-history-monitor.yml) | Checks a domain’s signed history against DNS and the previously pinned copy. Fails when a change needs attention. | Every day, or by hand |
 
-[Key history](https://sdpp.net/publishers.html#key-history) is optional and does not change file verification.
+Before enabling signing, publish the key record in DNS. DNSSEC is recommended and needs no website copy,
+history or witness. With unsigned DNS, publish the [signed history](https://sdpp.net/publishers.html#key-history)
+first, check that three independent resolvers agree, serve the same key record over HTTPS and
+[confirm a matching archive capture](https://sdpp.net/publishers.html#witnesses) before using the key.
+
+Monitoring the history is optional and does not change file verification.
 Create the entries offline using `sdpp history-add`, `history-retire` and `history-revoke`, then serve
 `entries.txt` from `/.well-known/sdpp/history/`. The monitor needs no signing key.
 

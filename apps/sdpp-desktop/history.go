@@ -497,8 +497,7 @@ func (h *domainHistories) MarshalJSON() ([]byte, error) {
 
 // --- check-domain -------------------------------------------------------------------------------
 
-// domainHistoryJSON is the "history" of check-domain:
-// informational, it never changes the verdict.
+// domainHistoryJSON is the "history" of check-domain, with findings for the selected key.
 type domainHistoryJSON struct {
 	URL      string            `json:"url"`
 	Status   string            `json:"status"`
@@ -771,7 +770,7 @@ func (c *cli) historyChange(event string, args []string) (int, error) {
 	fmt.Fprintln(c.stdout)
 	var steps []string
 	if event == sdpp.HistoryEventRevoke && record != nil {
-		steps = append(steps, fmt.Sprintf("If not done yet, revoke the key record now (and its HTTPS copy, if served):\n"+
+		steps = append(steps, fmt.Sprintf("Revoke in DNS immediately, without waiting for an archive:\n"+
 			"     %s TXT \"%s\"", owner, *record))
 	}
 	steps = append(steps, fmt.Sprintf("Publish %s, unchanged, at %s", filepath.Base(path), u))
@@ -779,13 +778,20 @@ func (c *cli) historyChange(event string, args []string) (int, error) {
 	case event == sdpp.HistoryEventAdd && root:
 		steps = append(steps, fmt.Sprintf("Keep %s offline: a root key has no key record and never signs files", key.v))
 	case event == sdpp.HistoryEventAdd:
-		steps = append(steps, fmt.Sprintf("Then publish the key record of %s (and its HTTPS copy for witnesses):\n     %s TXT \"%s\"", selector.v, owner, *record))
+		steps = append(steps, fmt.Sprintf("Then publish the DNS key record:\n     %s TXT \"%s\"", owner, *record))
 	case event == sdpp.HistoryEventRetire && record != nil:
-		steps = append(steps, fmt.Sprintf("Give the key record the same cutoff (and its HTTPS copy, if served):\n"+
+		steps = append(steps, fmt.Sprintf("Give the DNS key record the same cutoff:\n"+
 			"     %s TXT \"%s\"", owner, *record))
 	}
-	if record != nil && !root {
-		steps = append(steps, fmt.Sprintf("Once live, run: sdpp witness save --domain %s --selector %s", domain.v, selector.v))
+	if record != nil {
+		keyURL, _ := sdpp.HTTPSKeyURL(domain.v, selector.v)
+		action := "Request a fresh capture and check for a matching replay"
+		if event == sdpp.HistoryEventAdd {
+			action = "Request a capture and confirm a matching replay before signing"
+		}
+		target := "--domain " + domain.v + " --selector " + selector.v
+		steps = append(steps, fmt.Sprintf("For unsigned DNS, serve the exact TXT value at %s\n   %s:\n"+
+			"     sdpp witness save %s\n     sdpp witness status %s", keyURL, action, target, target))
 	}
 	fmt.Fprintln(c.stdout, "Next:")
 	for i, step := range steps {

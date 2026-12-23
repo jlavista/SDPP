@@ -225,7 +225,8 @@ export function wireSimpleSigner() {
     details.append(summary, pre);
     const caveat = para('verdict-caveat', 'Verifiers will only show "Verified" once ', code(`${selector}._sdpp.${domain}`),
       ' publishes the key record ', code(keyRecordLine(key.algorithm, publicKey)),
-      ' (for key record witnesses, also serve the same line at ', code(`https://${domain}/.well-known/sdpp/${selector}.txt`), '). ',
+      '. Use DNSSEC if possible. For unsigned DNS, maintain a signed key history and confirm a witness capture of the same line at ',
+      code(`https://${domain}/.well-known/sdpp/${selector}.txt`), '. ',
       linkTo(`./check-domain.html?domain=${encodeURIComponent(domain)}&selector=${encodeURIComponent(selector)}`, 'Check your domain setup'), '.');
     const stamp = para('hint', 'Trusted time is optional. Browsers cannot request RFC 3161 timestamps (the DigiCert and Sectigo ',
       'timestamp servers send no CORS headers), so add one with the command-line tool: ', code(`sdpp timestamp ${res.mode === 'embedded' ? res.fileName : res.sidecarName} --in-place`), '.');

@@ -4,6 +4,8 @@ import {
 import { suffixList } from './domain-age';
 import { registrableDomain } from './rdap';
 import type { ClassifiedDns } from './doh';
+import type { HistoryLookup } from './history-ui';
+import { compareHistoryDns } from './keyhistory';
 import type { HttpsCheck } from './network';
 import { checkWitnesses, type Assessment } from './witness';
 
@@ -101,6 +103,16 @@ export function witnessFileWarning(file: HttpsCheck) {
     ? 'For witnesses, avoid redirects and use only an optional final LF.' : '';
 }
 
+export function publicationHistory(lookup: HistoryLookup, selector: string, line: string): Finding {
+  const { report } = lookup;
+  if (!report) return { kind: 'warn', summary: `Key history unavailable: ${lookup.unavailable}` };
+  if (report.error) return { kind: 'invalid', summary: `Invalid key history: ${report.error.text}` };
+  const difference = compareHistoryDns(report, new Map([[selector, line]])).find(f => f.selector === selector);
+  if (difference) return { kind: 'invalid', summary: difference.text };
+  return { kind: 'verified', summary: `The signed key history matches DNS for ${selector}.` };
+}
+
+/** Publisher readiness is stricter than a reader's live DNS result. */
 export function verdict(
   dns: ClassifiedDns,
   https: HttpsCheck | undefined,
@@ -108,6 +120,8 @@ export function verdict(
   domain: string,
   selector: string,
   ownerName: string,
+  history?: Finding,
+  record?: Assessment,
 ): Verdict {
   const { diag, key, dnsError } = dns;
   const httpsUrl = httpsKeyUrl(domain, selector);
@@ -138,17 +152,29 @@ export function verdict(
     return { badge: 'Ready (DNSSEC)', kind: 'verified', summary: `${domain} (selector "${selector}") is ready: files signed with this ${algorithmLabel(key.algorithm)} key verify as Verified (DNSSEC). No HTTPS file is required.${retiredNote}${pubWarning}` };
   }
   if (new Set(diag.resolvers).size < 3) return notReady('Fewer than three independent DNS answers.');
-  const copy = !https ? '' : httpsMatches ? ` ${witnessFileWarning(https) || 'The optional HTTPS copy matches DNS.'}` :
-    ` For witnesses, serve the same line at ${httpsUrl} without redirects.`;
-  return { badge: 'Ready (DNS, 3 resolvers)', kind: 'verified',
-    summary: `${diag.resolvers!.join(', ')} agree on the key record for ${domain}.${copy}${retiredNote}${pubWarning}` };
+  if (record?.conflict != null) return notReady(publicRecordFinding(record).summary);
+  const agreement = `${diag.resolvers!.join(', ')} agree on the key record for ${domain}.`;
+  const pending: string[] = [];
+  if (!https) pending.push('Check the live website files.');
+  else if (!httpsMatches) pending.push(`For witnesses, serve the same line at ${httpsUrl} without redirects.`);
+  else {
+    const warning = witnessFileWarning(https);
+    if (warning) pending.push(warning);
+  }
+  if (!history) pending.push('Check the signed key history.');
+  else if (history.kind !== 'verified') pending.push('Publish a valid signed key history matching this record.');
+  if (record?.firstSeen == null) pending.push('Confirm a matching witness capture.');
+  if (pending.length) {
+    return { badge: 'Setup incomplete', kind: 'warn', summary: `${agreement} ${pending.join(' ')}${retiredNote}${pubWarning}` };
+  }
+  return { badge: record?.onRecordSince != null ? 'Ready (DNS + public record)' : 'Ready (DNS + witness)', kind: 'verified',
+    summary: `${agreement} The website record, signed key history and a witness capture match.${retiredNote}${pubWarning}` };
 }
 
 export function checkPublicRecord(domain: string, selector: string, line: string) {
-  return checkWitnesses(domain, selector, line, [], { browser: true, witnesses: ['ia', 'arquivo'] });
+  return checkWitnesses(domain, selector, line, [], { browser: true, witnesses: ['ia', 'arquivo'], refresh: true });
 }
 
-/** Apply only to a ready, unsigned domain. For DNSSEC these details are informational. */
 export function publicRecordFinding(result: Assessment) {
   const date = (at: number) => new Date(at * 1000).toISOString();
   const details = result.witnesses.map(w => {
@@ -156,13 +182,13 @@ export function publicRecordFinding(result: Assessment) {
     return `${w.id}: ${[...dates, w.note].filter(Boolean).join('; ')}`;
   });
   if (result.conflict != null) {
-    return { details, badge: 'Not ready', summary: `Newest capture differs at ${date(result.conflict)}. Check publication and save again.` };
+    return { details, summary: `Newest capture differs at ${date(result.conflict)}. Check publication and save again.` };
   }
   if (result.onRecordSince != null) {
-    return { details, badge: 'Ready (DNS + public record)', summary: `On record since ${date(result.onRecordSince)}.` };
+    return { details, summary: `On record since ${date(result.onRecordSince)}.` };
   }
   const summary = result.firstSeen != null
-    ? `Key first seen ${date(result.firstSeen)}. The default threshold is 30 days.`
-    : 'No usable capture. Archive availability does not affect DNS agreement.';
-  return { details, badge: 'Ready (DNS, 3 resolvers)', summary };
+    ? `Key first seen ${date(result.firstSeen)}. This meets the witness requirement for setup. The default reader threshold is 30 days.`
+    : 'No usable capture. This browser can compare Arquivo.pt replays, not Wayback dates alone. Try sdpp witness status for Wayback.';
+  return { details, summary };
 }

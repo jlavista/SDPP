@@ -186,9 +186,11 @@ final class SettingsForm extends ConfigFormBase {
     ];
     $form['dns_check']['check_box']['dns_note'] = [
       '#markup' => '<p>'
-        . $this->t('Publish a <code>TXT</code> record named <code id="sdpp-dns-owner">@owner</code> with the exact key record above, click <strong>Save configuration</strong>, then verify live:', [
+        . $this->t('Use DNSSEC if available. For unsigned DNS, publish your signed key history first. Click <strong>Save configuration</strong> and publish a <code>TXT</code> record named <code id="sdpp-dns-owner">@owner</code> with the exact key record above.', [
           '@owner' => $selector . '._sdpp.' . $domain,
         ])
+        . '</p><p>'
+        . $this->t('For unsigned DNS, request a witness capture and select both checks below. Three resolvers, the website record, signed history and a witness copy must agree before signing.')
         . '</p>',
     ];
     $form['dns_check']['check_box']['dns_hint'] = [
@@ -205,7 +207,7 @@ final class SettingsForm extends ConfigFormBase {
     ];
     $form['dns_check']['check_box']['check_site'] = [
       '#type' => 'checkbox',
-      '#title' => $this->t('Also fetch the optional .txt and .pub files from your website.'),
+      '#title' => $this->t('Fetch the website files (.txt and optional .pub) and, for unsigned DNS, the required signed key history.'),
       '#default_value' => FALSE,
       '#attributes' => ['id' => 'sdpp-check-site'],
     ];

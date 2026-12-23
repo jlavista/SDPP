@@ -295,6 +295,7 @@ func runWitness(ctx context.Context, req witnessRequest, lookup func(string, str
 		if err != nil {
 			return nil, err
 		}
+		policy.Refresh = true
 		out.WitnessReport, err = sdpp.CheckWitnesses(ctx, domain, req.Selector, key.Line, pointers, policy)
 		return out, err
 	}

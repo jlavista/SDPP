@@ -1,15 +1,15 @@
 # SDPP for Cloudflare (Worker + 1-Command Setup)
 
-Publish SDPP on **any website** fronted by Cloudflare — including **Wix, Squarespace, Webflow, Shopify, Ghost(Pro), Substack, WordPress, or custom servers** — without uploading files to your web host.
+Publish SDPP key records at the edge on a website fronted by Cloudflare. With unsigned DNS your origin must also serve a signed key history.
 
 Because Cloudflare controls both DNS and edge routing, this package sets up:
 1. Your DNS TXT record (`<selector>._sdpp.<domain>`)
 2. An edge Worker serving `https://<domain>/.well-known/sdpp/<selector>.txt` and `<selector>.pub` with exact `Content-Type: text/plain; charset=utf-8` and `Access-Control-Allow-Origin: *` headers
-3. Transparent passthrough for every other URL on your site, and for your optional [key history](#key-history-optional) in `/.well-known/sdpp/history/`
+3. Passthrough for your [key history](#key-history) at `/.well-known/sdpp/history/entries.txt` and for URLs outside `/.well-known/sdpp/`
 
 No private keys are ever uploaded to Cloudflare. Keep your `.pem` private key offline or in your signing environment.
 
-For [key record witnesses](https://sdpp.net/publishers.html#witnesses), check that the exact HTTPS `<selector>.txt` URL returns the DNS line without redirects. Request captures separately after publishing or changing the key. The Worker does not submit URLs or authorize keys. Its CORS header lets a browser inspect the live file; archive replay depends on the archive's own headers.
+**Prefer DNSSEC:** an authenticated TXT record is enough. **For unsigned DNS**, publish the signed history on the origin before adding a DNS record with either method below. Check that the exact HTTPS `<selector>.txt` URL returns the DNS line without redirects. Request a [witness capture](https://sdpp.net/publishers.html#witnesses) separately and confirm a matching replay before signing. Refresh it after changes. The Worker does not submit URLs or authorize keys. Its CORS header lets a browser inspect the live file; archive replay depends on the archive's own headers.
 
 ---
 
@@ -69,11 +69,11 @@ npx wrangler deploy
 
 `SDPP_KEYS` supports multiple selectors simultaneously. To rotate keys, add the new selector alongside the old one. To revoke a compromised selector, set its `txt` to the empty-fingerprint revocation record (`v=SDPP1; a=mldsa87; ph=`) and update the DNS TXT record to match.
 
-## Key history (optional)
+## Key history
 
-A [key history](https://sdpp.net/key-history.html) is an optional, append-only record of key changes, made with `sdpp history-add`, `history-retire` and `history-revoke` (see the [publisher guide](https://sdpp.net/publishers.html#key-history)). It never changes a verification result. Keep `/.well-known/sdpp/history/entries.txt` on your origin. For that exact history path the Worker passes `GET` and `HEAD` through to your origin with `fetch(request)` and sets `Access-Control-Allow-Origin: *` so browser checkers can read the response.
+Maintain the [signed history](https://sdpp.net/key-history.html) with `sdpp history-add`, `history-retire` and `history-revoke` (see the [publisher guide](https://sdpp.net/publishers.html#key-history)). Readers do not need to retrieve it. Keep `/.well-known/sdpp/history/entries.txt` on your origin. For that exact history path the Worker passes `GET` and `HEAD` through to your origin with `fetch(request)` and sets `Access-Control-Allow-Origin: *` so browser checkers can read the response.
 
-`OPTIONS` gets the same CORS answer as for key files, other methods get 405, and every other path under `/.well-known/sdpp/` stays 404, including other names in `history/` and encoded path tricks. Your origin must serve `entries.txt` as `text/plain` and keep its LF line endings byte for byte. Your origin's other headers, status codes and caching are not changed. If your origin is a hosted builder that cannot serve files at `/.well-known/sdpp/history/`, you can still publish keys with this Worker; the history is optional.
+`OPTIONS` gets the same CORS answer as for key files, other methods get 405, and every other path under `/.well-known/sdpp/` stays 404, including other names in `history/` and encoded path tricks. Your origin must serve `entries.txt` as `text/plain` and keep its LF line endings byte for byte. Your origin's other headers, status codes and caching are not changed. If the origin cannot serve the history, use DNSSEC or arrange separate hosting at the required path before using unsigned DNS.
 
 ## License
 

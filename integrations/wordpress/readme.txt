@@ -12,19 +12,19 @@ Publish post-quantum SDPP domain keys at /.well-known/sdpp/ and sign uploaded Wo
 
 == Description ==
 
-**Development preview 0.4.0-preview.2.** This unsigned ZIP is built locally, not distributed through the stable WordPress channel. The Stable tag remains 0.3.0, which does not include key record witnesses.
+**Development preview 0.4.0-preview.3.** This unsigned ZIP is built locally, not distributed through the stable WordPress channel. The Stable tag remains 0.3.0, which does not include key record witnesses.
 
-SDPP Provenance makes your WordPress site a verified Simple Domain Provenance Protocol (SDPP) publisher in minutes:
+SDPP Provenance helps you publish and sign files with the Simple Domain Provenance Protocol (SDPP):
 
 * **Built-in 4-step Setup Wizard** inside Settings -> SDPP Provenance.
-* **Automatic `/.well-known/sdpp/` hosting** with exact `Content-Type: text/plain; charset=utf-8` and `Access-Control-Allow-Origin: *` headers (no FTP or server edits needed).
+* **Automatic `.txt` and `.pub` key file hosting** with `Content-Type: text/plain; charset=utf-8` and `Access-Control-Allow-Origin: *` headers. Host the signed key history separately for unsigned DNS.
 * **Zero-install browser signing** using FIPS 204 ML-DSA-87 / ML-DSA-65 — works on every WordPress host, and your private key never leaves your browser.
 * **Optional background CLI auto-signing** for administrator uploads explicitly approved by your `sdpp_approved_for_signing` filter (default false), via the standalone `sdpp` binary (with RFC 3161 DigiCert/Sectigo timestamps) when `SDPP_KEY_PATH` and `SDPP_KEY_PASSPHRASE` are set in `wp-config.php`.
 * **Reader-friendly shortcodes**: `[sdpp_badge id="123"]` and `[sdpp_download id="123"]`.
 
 == Installation ==
 
-1. For the witness preview, build the source with `npm run build` and use `dist/downloads/sdpp-wordpress-0.4.0-preview.2.zip`. The stable plugin predates these checks.
+1. For the witness preview, build the source with `npm run build` and use `dist/downloads/sdpp-wordpress-0.4.0-preview.3.zip`. The stable plugin predates these checks.
 2. In WordPress Admin, go to **Plugins -> Add New -> Upload Plugin** and upload the ZIP file.
 3. Activate **SDPP Provenance**.
 4. Open **Settings -> SDPP Provenance** and follow the 4-step wizard.
@@ -33,13 +33,16 @@ SDPP Provenance makes your WordPress site a verified Simple Domain Provenance Pr
 
 = Does Check domain setup contact archives? =
 
-Only for proven unsigned DNS, after three independent resolvers agree and with the public record option selected. Internet Archive and Arquivo.pt see the administrator's address and key URL, not documents. A Wayback listing alone is not evidence. Website file checks are separate and off by default. No capture is submitted.
+Only for proven unsigned DNS, after three independent resolvers agree and with the public record option selected. Internet Archive and Arquivo.pt see the administrator's address and key URL, not documents. A Wayback listing alone is not evidence. Request a capture separately, then enable both the public record and website file checks to confirm unsigned DNS setup before signing.
 
-= Can I publish an SDPP key history? =
+= Do I need an SDPP key history? =
 
-Yes. A key history is optional and never changes a verification result. Make it offline with the `sdpp` CLI (see https://sdpp.net/publishers.html#key-history) and upload `entries.txt` unchanged in binary mode to `/.well-known/sdpp/history/` in your document root. Serve it as `text/plain` with `Access-Control-Allow-Origin: *`. The plugin does not intercept the file. Its README.md has Apache and nginx examples.
+DNSSEC is recommended and needs no history or witness. With unsigned DNS, publish the signed history before adding the DNS record. Make it offline with the `sdpp` CLI (see https://sdpp.net/publishers.html#key-history) and upload `entries.txt` unchanged in binary mode to `/.well-known/sdpp/history/` in your document root. Serve it as `text/plain` with `Access-Control-Allow-Origin: *`. The plugin does not intercept the file. Its README.md has Apache and nginx examples.
 
 == Changelog ==
+
+= 0.4.0-preview.3 =
+* Distinguish DNSSEC from unsigned DNS setup, which requires three matching DNS responses, a matching website record, signed history and a confirmed witness copy.
 
 = 0.4.0-preview.2 =
 * Check three-resolver agreement and optional public captures without requiring a website visit.

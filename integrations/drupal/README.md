@@ -1,13 +1,13 @@
-# SDPP Provenance Module for Drupal 10 / 11 (0.4.0-preview.2)
+# SDPP Provenance Module for Drupal 10 / 11 (0.4.0-preview.3)
 
 Publish post-quantum SDPP domain keys directly from Drupal at `/.well-known/sdpp/<selector>.{txt,pub}` (with exact `text/plain` and CORS headers) and automatically sign uploaded PDFs, images, and documents with ML-DSA.
 
 ## Installation
 
-1. Build the preview with `npm run build` at the source root. Use `dist/downloads/sdpp-drupal-0.4.0-preview.2.tar.gz`. The published 0.3.0 module predates witnesses.
+1. Build the preview with `npm run build` at the source root. Use `dist/downloads/sdpp-drupal-0.4.0-preview.3.tar.gz`. The published 0.3.0 module predates witnesses.
 2. Extract it into your site's `modules/contrib/sdpp` (or `modules/custom/sdpp`) folder:
    ```bash
-   tar -xzf sdpp-drupal-0.4.0-preview.2.tar.gz -C web/modules/contrib/
+   tar -xzf sdpp-drupal-0.4.0-preview.3.tar.gz -C web/modules/contrib/
    ```
 3. Enable the module via Drupal Admin (**Extend → SDPP Provenance**) or Drush:
    ```bash
@@ -16,9 +16,10 @@ Publish post-quantum SDPP domain keys directly from Drupal at `/.well-known/sdpp
 4. Open **Configuration → Web services → SDPP Provenance** (`/admin/config/services/sdpp`):
    - Generate an ML-DSA-87 key right in your browser (private `.pem` stays offline on your machine; only public `.txt` and `.pub` are saved to Drupal).
    - Click **Save configuration** — Drupal immediately serves `/.well-known/sdpp/<selector>.txt` and `.pub`.
-   - Add the single DNS TXT record at `<selector>._sdpp.<domain>` and click **Check domain setup**.
+   - Use DNSSEC if available. For unsigned DNS, publish the [signed key history](#key-history) first. Then add the DNS TXT record at `<selector>._sdpp.<domain>`.
+   - For unsigned DNS, [request a capture](https://sdpp.net/publishers.html#witnesses) and select both the public record and website checks. Click **Check domain setup** before signing.
 
-The browser checks DNSSEC or, only for a proven unsigned delegation, agreement by three independent resolvers. After agreement the optional public-record check shows Wayback dates and compares Arquivo.pt captures. Both services see your address and the key URL. A newest conflict stops the check; an outage does not. You can switch off archive lookups or separately check the website files. Request [captures](https://sdpp.net/publishers.html#witnesses) separately.
+DNSSEC needs only the authenticated record. For unsigned DNS, three resolvers, the website record, signed history and a dated witness replay must agree. The browser shows Wayback dates and compares Arquivo.pt captures. Both services see your address and the key URL. To check Wayback replay bytes, use `sdpp check-domain DOMAIN SELECTOR`.
 
 ## Optional Automatic Upload Signing
 
@@ -39,9 +40,9 @@ To configure signing via `hook_file_insert()`:
 
 Drupal's default `.htaccess` allows `/.well-known/` through to `index.php`. If you use a custom Nginx rule that blocks dotfiles, ensure `location ^~ /.well-known/sdpp/` passes to Drupal's `index.php`.
 
-## Key history (optional)
+## Key history
 
-An SDPP [key history](https://sdpp.net/key-history.html) is an optional, append-only record of your domain's key changes. It never changes a verification result. You make it offline with the `sdpp` CLI (`sdpp history-add`, `history-retire` and `history-revoke`; see the [publisher guide](https://sdpp.net/publishers.html#key-history)) and upload `entries.txt`, unchanged, to `/.well-known/sdpp/history/` in Drupal's document root (the folder with `index.php`, often `web/`).
+The [signed history](https://sdpp.net/key-history.html) is required for unsigned DNS publishers and optional with DNSSEC. Readers need not fetch it. Maintain it offline with the `sdpp` CLI (`history-add`, `history-retire` and `history-revoke`; see the [publisher guide](https://sdpp.net/publishers.html#key-history)) and upload `entries.txt`, unchanged, to `/.well-known/sdpp/history/` in Drupal's document root (the folder with `index.php`, often `web/`).
 
 The module does not store, create or intercept this file: its routes match only `/.well-known/sdpp/<selector>.txt` and `<selector>.pub`. Drupal's default `.htaccess` lets Apache serve any file that exists, and exempts `/.well-known/` from its block on dot-folders. A history request that reaches Drupal, because the file is missing, gets a 404, which verifiers read as "no key history".
 

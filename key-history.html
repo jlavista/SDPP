@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://cloudflare-dns.com/dns-query https://dns.google/dns-query https://dns.quad9.net/dns-query https://*:443/.well-known/sdpp/; base-uri 'none'; form-action 'none'; object-src 'none'">
   <meta name="referrer" content="no-referrer">
-  <meta name="description" content="Publish and check an optional SDPP key history: a domain's record of key changes, with ML-DSA endorsements and SHA-512 links.">
+  <meta name="description" content="Publish and check a signed SDPP key history. Required for publishers using unsigned DNS, optional with DNSSEC.">
   <title>Key History | Simple Domain Provenance Protocol</title>
   <link rel="icon" href="/favicon.ico" sizes="32x32">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -20,15 +20,15 @@
       <div>
         <p class="kicker">Key lifecycle</p>
         <h1>Key history</h1>
-        <p class="lede">A key history lists the keys a domain has added, retired or revoked. You can check which keys endorsed a change and compare the list with DNS. Keeping a history is optional.</p>
+        <p class="lede">A key history lists the keys a domain has added, retired or revoked. Publishers using unsigned DNS must keep one. With DNSSEC it is optional. Readers can check endorsements and compare the list with DNS.</p>
         <div class="tool-strip">
           <a href="#check">Check a key history</a>
           <a href="./rotate.html#key-history">Record a key change</a>
           <a href="./cli.html#history-verify">sdpp history-verify</a>
-          <a href="./specifications.html#key-history-optional-key-history">Key history in the draft</a>
+          <a href="./specifications.html#key-history-public-key-history">Key history in the draft</a>
         </div>
       </div>
-      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#key-history-optional-key-history"><code>draft-lavista-sdpp-key-history-01</code></a></p>
+      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#key-history-public-key-history"><code>draft-lavista-sdpp-key-history-01</code></a></p>
     </header>
     <noscript><p>The key history checker needs JavaScript. You can still read this guide, or check a key history with <a href="./cli.html#history-verify"><code>sdpp history-verify</code></a>.</p></noscript>
     <div class="primer">
@@ -66,7 +66,7 @@
         <section>
           <h2 id="not" tabindex="-1">What it is not</h2>
           <ul>
-            <li><strong>Not required.</strong> A key history is optional: signing and verification work without one.</li>
+            <li><strong>Not a witness.</strong> An unsigned DNS publisher also needs a <a href="./publishers.html#witnesses">dated archive copy of each key record</a>. A saved history cannot replace that copy or provide <a href="./basics.html#offline">archived DNSSEC evidence</a>.</li>
             <li><strong>Not an authority.</strong> It is informational and never changes a verification result. The key record in DNS stays the only authority for a key.</li>
             <li><strong>Not fetched without asking.</strong> Reading a key history contacts the publisher's website, so the <a href="./verify-file.html">file verifier</a> fetches it only when you choose <em>Also check the publisher's key history</em>. The <a href="./check-domain.html">domain checker</a>, which inspects the publisher's setup, always reads it.</li>
           </ul>
@@ -91,7 +91,7 @@ sdpp history-add --history entries.txt --domain acme.example.org --selector pres
             <li><strong>Check the history against a saved copy.</strong> After reviewing your first copy, keep it as <code>pinned/entries.txt</code>. Compare subsequent versions with that copy and DNS:
               <pre><code>sdpp history-verify --domain acme.example.org --dns --pinned pinned/entries.txt</code></pre>
               Review changes before updating the saved copy. See the <a href="./publishers.html#github-actions">daily monitor</a>.</li>
-            <li><strong>Archive public files (optional).</strong> Once the history and key records are live, use <strong>Keys &gt; Publish key history</strong> in Desktop or <a href="./cli.html#history-publish"><code>sdpp history-publish</code></a>. Get Archive.org save links without requesting captures:
+            <li><strong>Optionally archive the whole history.</strong> Once the history and key records are live, use <strong>Keys &gt; Publish key history</strong> in Desktop or <a href="./cli.html#history-publish"><code>sdpp history-publish</code></a>. Get Archive.org save links without requesting captures:
               <pre><code>sdpp history-publish entries.txt --domain acme.example.org --archive-link</code></pre>
               Archive.org can preserve the history, each signing key's matching <code>.txt</code> and its optional <code>.pub</code>. Only the exact selector <code>.txt</code> can corroborate the live key under the <a href="./publishers.html#witnesses">key record witness rules</a>.</li>
             <li><strong>Keep the order of the draft's <a href="./specifications.html#key-history-publisher-procedure">publisher procedure</a>.</strong> Add a new key to the history before you publish its key record. Give a retirement the same <code>na</code> as the key record. Revoke a key record first, then record the revocation. The <a href="./rotate.html#key-history">rotation guide</a> has the commands.</li>
@@ -136,7 +136,7 @@ sdpp history-add --history entries.txt --domain acme.example.org --selector pres
         <section>
           <h2 id="links" tabindex="-1">Further reading</h2>
           <ul>
-            <li>The draft's <a href="./specifications.html#key-history-optional-key-history">Optional Key History</a> section: the entry format, the chain rules and what verifiers do with a history.</li>
+            <li>The draft's <a href="./specifications.html#key-history-public-key-history">Public Key History</a> section: the entry format, the chain rules and what verifiers do with a history.</li>
             <li><a href="./rotate.html">Key rotation and revocation</a>, with the key history step for each change.</li>
             <li>The <a href="./cli.html#history-add">key history commands</a> of the <code>sdpp</code> tool.</li>
             <li>The <a href="https://github.com/jlavista/SDPP/tree/main/examples/key-history">example key history</a> in the repository, entry by entry.</li>

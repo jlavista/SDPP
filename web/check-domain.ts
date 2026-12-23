@@ -2,7 +2,10 @@ import {
   algorithmLabel, algorithmSpec, FormatError, httpsKeyUrl, httpsLineMatches, isKeyCandidate, octets, owner,
   publicKeyUrl, revocationLine,
 } from './core';
-import { checkPublicKeyFile, checkPublicRecord, pubFinding, publicRecordFinding, verdict, type Finding } from './domain-helpers';
+import {
+  checkPublicKeyFile, checkPublicRecord, pubFinding, publicationHistory, publicRecordFinding, verdict, witnessFileWarning,
+  type Finding,
+} from './domain-helpers';
 import { el, element } from './dom';
 import { diagnoseAgreement, endpoints, type ClassifiedDns } from './doh';
 import {
@@ -13,6 +16,7 @@ import { compareHistoryDns } from './keyhistory';
 import { inspectPublicKeyFile, inspectPublisherHttps, type HttpsCheck } from './network';
 import type { Registration } from './rdap';
 import { action, provider } from './verifier-ui';
+import type { Assessment } from './witness';
 
 export { checkPublicKeyFile, pubFinding, verdict };
 
@@ -74,7 +78,8 @@ function httpsFinding(dns: ClassifiedDns, https: HttpsCheck | undefined): Findin
   const extras: HTMLElement[] = https.hint ? [element('p', https.hint)] : [];
   if (!https.ok || !https.body || !key) return { kind: 'invalid', summary: https.reason, extras };
   if (httpsLineMatches(https.body, key.line)) {
-    return { kind: 'verified', summary: `${https.reason} The line is byte-identical to the DNS key record${https.redirectedTo ? ` (after an allowed redirect to ${https.redirectedTo})` : ''}.` };
+    const warning = witnessFileWarning(https);
+    return { kind: warning ? 'warn' : 'verified', summary: `${https.reason} The line is byte-identical to the DNS key record${https.redirectedTo ? ` (after an allowed redirect to ${https.redirectedTo})` : ''}.${warning ? ` ${warning}` : ''}` };
   }
   extras.push(lineDetails('Compare the two lines', [['DNS TXT', key.line], ['HTTPS body', quoted(https.body)]]));
   return {
@@ -99,7 +104,7 @@ function render(target: HTMLElement, domain: string, selector: string, ownerName
     'HTTPS line: ', code(httpsKeyUrl(domain, selector)), document.createElement('br'),
     'Public key file: ', code(publicKeyUrl(domain, selector)));
   head.append(where);
-  if (dns.key?.revoked === false && v.kind === 'verified') {
+  if (dns.key?.revoked === false && v.kind !== 'invalid') {
     const lifecycleLines: [string, string][] = [
       ['Retire without invalidating older timestamped files (replace <unix-time>)', `v=SDPP1; a=${dns.key.algorithm}; ph=${dns.key.fingerprint}; na=<unix-time>`],
       ['Revoke immediately (invalidates all files under this selector)', revocationLine(dns.key.algorithm)],
@@ -119,7 +124,13 @@ function render(target: HTMLElement, domain: string, selector: string, ownerName
     history,
     age,
     element('p', `Resolver: ${dns.diag.resolvers?.join(', ') || resolverUrl}.`));
-  return { history, age, badge, summary };
+  function update(historyCheck?: Finding, record?: Assessment) {
+    const result = verdict(dns, https, pub, domain, selector, ownerName, historyCheck, record);
+    badge.textContent = result.badge;
+    badge.dataset.kind = result.kind;
+    summary.textContent = result.summary;
+  }
+  return { history, age, update };
 }
 
 /**
@@ -133,8 +144,7 @@ function comparableTxt(dns: ClassifiedDns): string | null | undefined {
   return candidates.length > 1 ? undefined : candidates[0] ?? null;
 }
 
-/** Fills the key history block after the result; informational, it never changes the verdict. */
-function showHistory(block: HTMLElement, lookup: HistoryLookup, selector: string, txt: string | null | undefined) {
+function showHistory(block: HTMLElement, lookup: HistoryLookup, selector: string, txt: string | null | undefined, required: boolean) {
   if (!block.isConnected) return;
   const rows: HTMLElement[] = [];
   if (!lookup.report) {
@@ -153,7 +163,9 @@ function showHistory(block: HTMLElement, lookup: HistoryLookup, selector: string
       }
     }
   }
-  rows.push(element('p', 'Key history is informational: it never changes the verdict above.'));
+  rows.push(element('p', required
+    ? 'Unsigned DNS setup requires a matching signed history. It does not authorize keys or change file verification.'
+    : 'Key history is informational: it never changes the verdict above.'));
   block.replaceChildren(block.firstElementChild!, ...rows);
 }
 
@@ -209,19 +221,28 @@ export function wireDomainChecker() {
 
     const activeProvider = provider();
     const now = Math.floor(Date.now() / 1000);
-    // Neither informational lookup needs to wait for the other.
     const history = lookupHistory(domain);
     const registration = import('./domain-age').then(m => m.checkRegistrations([domain], now))
       .then(found => found.get(domain)!)
       .catch((error: unknown) => unavailableRegistration(domain, error instanceof Error ? error.message || error.name : String(error)));
     const dns = await diagnoseAgreement(ownerName, activeProvider);
     const classified = dns.diag.state !== 'indeterminate' && !!dns.key;
-    // This publisher diagnostic checks the optional website copy, not reader consent.
+    // This is an explicit publisher diagnostic, not a reader's verification request.
     const [https, pub] = await Promise.all([
       classified && dns.diag.state === 'insecure' ? inspectPublisherHttps(domain, selector) : undefined,
       classified && !dns.key!.revoked ? inspectPublicKeyFile(domain, selector) : undefined,
     ]);
     const blocks = render(resultEl, domain, selector, ownerName, endpoints[activeProvider], dns, https, pub);
+    const unsigned = dns.diag.state === 'insecure' && !!dns.key && !dns.key.revoked;
+    let historyCheck: Finding | undefined;
+    let record: Assessment | undefined;
+    void history.then(lookup => {
+      showHistory(blocks.history, lookup, selector, comparableTxt(dns), unsigned);
+      if (unsigned) {
+        historyCheck = publicationHistory(lookup, selector, dns.key!.line);
+        blocks.update(historyCheck, record);
+      }
+    });
     if (classified && !dns.key!.revoked && algorithmSpec(dns.key!.algorithm)) {
       const block = element('section', '');
       const button = element('button', 'Check public record');
@@ -231,21 +252,14 @@ export function wireDomainChecker() {
       blocks.history.before(block);
       button.addEventListener('click', async () => {
         button.disabled = true;
-        const result = await checkPublicRecord(domain, selector, dns.key!.line);
-        const finding = publicRecordFinding(result);
+        record = await checkPublicRecord(domain, selector, dns.key!.line);
+        const finding = publicRecordFinding(record);
         button.remove();
         for (const detail of finding.details) block.append(element('p', detail));
         block.append(element('p', finding.summary));
-        if (dns.diag.state === 'insecure') {
-          blocks.badge.textContent = finding.badge;
-          if (result.conflict != null) {
-            blocks.badge.dataset.kind = 'invalid';
-            blocks.summary.textContent = finding.summary;
-          }
-        }
+        if (unsigned) blocks.update(historyCheck, record);
       }, { once: true });
     }
-    void history.then(lookup => showHistory(blocks.history, lookup, selector, comparableTxt(dns)));
     void registration.then(found => showAge(blocks.age, found, domain, selector, now));
   });
 
