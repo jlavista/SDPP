@@ -11,6 +11,10 @@ on:
         description: Build version (never reuse a published version)
         required: true
         default: 0.7.0-preview.4
+      intel:
+        description: Use a hosted Intel Mac when Apple Silicon runners are unavailable
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -23,7 +27,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.intel && 'macos-26-intel' || 'macos-latest' }}
     env:
       VERSION: ${{ inputs.version || '0.0.0-dev' }}
     steps:
@@ -48,9 +52,12 @@ jobs:
           set -eu
           smoke="$RUNNER_TEMP/smoke"
           mkdir -p "$smoke"
-          tar -xzf "dist/sdpp-desktop-$VERSION-macos-arm64.tar.gz" -C "$smoke"
-          app="$smoke/sdpp-desktop-$VERSION-macos-arm64/SDPP Desktop.app"
-          codesign --verify --deep --strict "$app"
+          for arch in arm64 amd64; do
+            package="sdpp-desktop-$VERSION-macos-$arch"
+            tar -xzf "dist/$package.tar.gz" -C "$smoke"
+            codesign --verify --deep --strict "$smoke/$package/SDPP Desktop.app"
+          done
+          app="$smoke/sdpp-desktop-$VERSION-macos-$(go env GOHOSTARCH)/SDPP Desktop.app"
           "$app/Contents/MacOS/sdpp" version
           "$app/Contents/MacOS/sdpp" app > "$smoke/out.txt" 2>&1 &
           pid=$!
