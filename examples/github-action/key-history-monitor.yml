@@ -43,7 +43,7 @@ jobs:
       ACCEPTED_UNENDORSED: ''
       # The SDPP command-line tool, pinned by version and SHA-256 (from sdpp-cli-<version>-SHA256SUMS.txt).
       SDPP_CLI_VERSION: 0.7.0-preview.4
-      SDPP_CLI_SHA256: 654246277648e06fa73e1fce3673461511ea9abfd0dbd1bae9af7c910cb4d500
+      SDPP_CLI_SHA256: 10e787e3271cb856fadce910175ffda3469dc6ecfef3179dfd47b3bbc54c80f6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install the SDPP command-line tool (pinned version and SHA-256)
