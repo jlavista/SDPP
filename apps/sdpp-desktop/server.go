@@ -61,16 +61,13 @@ type server struct {
 	keysDir    string
 
 	// Test hooks; nil uses the network: the TXT lookup and HTTPS key fetch of verify, the key
-	// lookup and publisher file fetch of check-domain, and the key history fetch, the fetch of its
-	// log files and the RDAP fetch of check-domain and verify. Timestamp requests use the hooks in
-	// tsa.go.
-	lookupTXT        func(name string) (sdpp.Answer, error)
-	fetchHTTPSKey    func(domain, selector string) ([]byte, error)
-	lookupKey        func(domain, selector, resolver string) (sdpp.Answer, error)
-	get              publisherGetter
-	fetchHistory     func(domain string) ([]byte, error)
-	fetchHistoryFile func(domain, name string) ([]byte, error)
-	fetchURL         func(url string, limit int, accept string) ([]byte, error)
+	// lookup and publisher file fetch of check-domain, and history and RDAP fetches. Timestamp requests use the hooks in tsa.go.
+	lookupTXT     func(name string) (sdpp.Answer, error)
+	fetchHTTPSKey func(domain, selector string) ([]byte, error)
+	lookupKey     func(domain, selector, resolver string) (sdpp.Answer, error)
+	get           publisherGetter
+	fetchHistory  func(domain string) ([]byte, error)
+	fetchURL      func(url string, limit int, accept string) ([]byte, error)
 
 	mu       sync.Mutex
 	entries  map[string]*entry
@@ -1087,8 +1084,7 @@ type verifyRecord struct {
 	OfflineValid     bool                     `json:"offlineValid"`
 	OfflineReason    string                   `json:"offlineReason"`
 	Record           string                   `json:"record"`
-	// History holds the informational rows of the record (the key history, its public log and the
-	// domain age), when they were asked for and the record could be read.
+	// History holds the optional key history and domain age rows of a readable record.
 	History []historyRow `json:"history,omitempty"`
 }
 
@@ -1285,7 +1281,7 @@ func (s *server) handleVerify(w http.ResponseWriter, r *http.Request) {
 
 // signalFetch is the fetches of the informational lookups, with the server's test hooks.
 func (s *server) signalFetch() signalFetch {
-	return signalFetch{history: s.fetchHistory, file: s.fetchHistoryFile, url: s.fetchURL}
+	return signalFetch{history: s.fetchHistory, url: s.fetchURL}
 }
 
 // --- keys ---
@@ -1522,7 +1518,7 @@ func (s *server) handleExportWebFiles(w http.ResponseWriter, r *http.Request) {
 }
 
 // checkResponse is the check-domain report (the keys of "sdpp check-domain --json") plus the card
-// kind and the informational rows (key history, public log, domain age) and note of the command
+// kind and the informational rows (key history, domain age) and note of the command
 // line, for the app.
 type checkResponse struct {
 	*checkDomainResult
@@ -1621,14 +1617,12 @@ func (s *server) handleAddWitness(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) handleHistoryPublish(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Domain    string `json:"domain"`
-		History   string `json:"history"`
-		Archive   string `json:"archive"`
-		Access    string `json:"access"`
-		Secret    string `json:"secret"`
-		Sigsum    bool   `json:"sigsum"`
-		Submitter string `json:"submitter"`
-		Confirm   bool   `json:"confirm"`
+		Domain  string `json:"domain"`
+		History string `json:"history"`
+		Archive string `json:"archive"`
+		Access  string `json:"access"`
+		Secret  string `json:"secret"`
+		Confirm bool   `json:"confirm"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		fail(w, "", err)
@@ -1640,7 +1634,7 @@ func (s *server) handleHistoryPublish(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.publishing.Store(false)
 	opts := publishOptions{domain: req.Domain, archive: req.Archive, access: req.Access, secret: req.Secret,
-		sigsum: req.Sigsum, confirm: req.Confirm, saveDir: s.saveDir, get: s.get}
+		confirm: req.Confirm, get: s.get}
 	if req.History != "" {
 		e, err := s.entry(req.History)
 		if err == nil {
@@ -1650,35 +1644,13 @@ func (s *server) handleHistoryPublish(w http.ResponseWriter, r *http.Request) {
 			fail(w, "history", err)
 			return
 		}
-		if e.path != "" {
-			opts.folder = filepath.Dir(e.path)
-		}
-	}
-	if req.Sigsum && req.Submitter != "" {
-		e, err := s.entry(req.Submitter)
-		if err == nil {
-			opts.submitter, err = e.read(maxKeyFile)
-		}
-		if err != nil {
-			fail(w, "submitter", err)
-			return
-		}
 	}
 	res, err := publishHistory(r.Context(), opts, s.signalFetch())
 	if err != nil {
 		fail(w, "", err)
 		return
 	}
-	var files []savedFile
-	if res.Sigsum != nil {
-		for _, name := range res.Sigsum.Files {
-			files = append(files, s.saved(filepath.Join(res.Sigsum.Folder, name), "history"))
-		}
-	}
-	writeJSON(w, http.StatusOK, struct {
-		*publishResult
-		Saved []savedFile `json:"saved,omitempty"`
-	}{res, files})
+	writeJSON(w, http.StatusOK, res)
 }
 
 // --- run ---

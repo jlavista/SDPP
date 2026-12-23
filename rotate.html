@@ -56,7 +56,7 @@
             <li><strong>Keep the old records published.</strong> Leave the <code>press1</code> TXT record and any HTTPS copy in place for as long as files signed with <code>press1</code> should verify. They keep verifying against the old key; nothing needs to be re-signed.</li>
             <li><strong>Destroy the retired private key</strong> (<code>press1.pem</code> and its backups) once nothing signs with it any more.</li>
           </ol>
-          <p>If your domain keeps a key history, <a href="#key-history">add the new key to it</a>, and log the entry, before step 2.</p>
+          <p>If your domain keeps a key history, <a href="#key-history">add the new key to it</a> before step 2.</p>
         </section>
         <section>
           <h2 id="retire" tabindex="-1">Retire an old selector</h2>
@@ -85,7 +85,7 @@
         </section>
         <section>
           <h2 id="key-history" tabindex="-1">Record the change in your key history</h2>
-          <p>A <a href="./key-history.html">key history</a> is optional. It is an append-only file, served at <code>https://acme.example.org/.well-known/sdpp/history/entries.txt</code>, with one line per key change. Each line is endorsed, with an ML-DSA signature, by your offline root key (a line that adds a key is also signed by that key), chained to the previous line by SHA-512, and logged as a hash in the Sigsum transparency log, so that monitors notice a key change you did not make. It never changes what readers see: the key record stays the only authority. If you keep one (<a href="./publishers.html#key-history">how to start one</a>), record each change in it, in the order below. The commands run on the computer that holds your root key, <code>root.pem</code>, and your copy of <code>entries.txt</code>.</p>
+          <p>A <a href="./key-history.html">key history</a> is an optional, append-only file at <code>https://acme.example.org/.well-known/sdpp/history/entries.txt</code>. A new key signs its addition, your offline root can endorse changes, and SHA-512 links each entry to its predecessor. A monitor can compare this chain with a saved copy and DNS. Only DNS authorizes keys. If you <a href="./publishers.html#key-history">keep a history</a>, run these commands on the computer holding <code>root.pem</code> and <code>entries.txt</code>.</p>
           <h3>A new key: the history first, then the key record</h3>
           <ol>
             <li><strong>Append the new key, endorsed by the root key</strong>, once you have created <code>press2.pem</code> (step 1 above):
@@ -97,19 +97,18 @@
 
 Next:
 1. Publish entries.txt, unchanged, at https://acme.example.org/.well-known/sdpp/history/entries.txt
-2. Log the new entry in the Sigsum transparency log: sdpp history-log entries.txt --out log-messages
-3. Then publish the key record of press2 (and its HTTPS copy for witnesses):
-     press2._sdpp.acme.example.org TXT "v=SDPP1; a=mldsa87; ph=BU2qxHmEi5Jn6kO+s72+HAz0SEIxtTjO7gH9N5huYEZ/WiHWBgAsKfeY/mYnWR7/bawEb2NHl0HlRX5j5lUrtQ=="</code></pre></li>
-            <li><strong>Publish <code>entries.txt</code> unchanged, then log the new entry.</strong> <code>sdpp history-log</code> writes the SHA-256 of each entry, which is all that the log receives, and prints the <code>sigsum-submit</code> command that logs it. The <a href="https://github.com/jlavista/SDPP/blob/main/examples/github-action/key-history-log.yml">key-history-log.yml</a> workflow can do this step for you. Publish the proof it gets, <code>2.proof</code>, next to <code>entries.txt</code>.
-              <pre><code>sdpp history-log entries.txt --out log-messages</code></pre></li>
+2. Then publish the key record of press2 (and its HTTPS copy for witnesses):
+     press2._sdpp.acme.example.org TXT "v=SDPP1; a=mldsa87; ph=BU2qxHmEi5Jn6kO+s72+HAz0SEIxtTjO7gH9N5huYEZ/WiHWBgAsKfeY/mYnWR7/bawEb2NHl0HlRX5j5lUrtQ=="
+3. Once live, run: sdpp witness save --domain acme.example.org --selector press2</code></pre></li>
+            <li><strong>Publish <code>entries.txt</code> unchanged.</strong> Preserve its LF line endings and check the served copy with <code>sdpp history-verify --domain acme.example.org</code>.</li>
             <li><strong>Only then publish the key record of <code>press2</code></strong> (step 2 above), so that monitors never find a key in DNS that the history lacks.</li>
           </ol>
           <h3>A retirement: the same cutoff in the history and the key record</h3>
           <p>Record the cutoff that you give the key record: the entry's <code>na</code> must equal the record's <code>na</code>.</p>
           <pre><code>sdpp history-retire --history entries.txt --domain acme.example.org --selector press1 --not-after 1800000000 --endorser root --endorser-key root.pem</code></pre>
-          <p>Publish and log the entry as above, then end the key record of <code>press1</code>, and its HTTPS copy if you serve one, with <code>; na=1800000000</code>. The tool prints the exact line.</p>
+          <p>Publish the entry as above, then end the key record of <code>press1</code>, and its HTTPS copy if you serve one, with <code>; na=1800000000</code>. The tool prints the exact line.</p>
           <h3>A revocation: the key record first, then the history</h3>
-          <p>A revocation is urgent, and only the key record makes it effective. <a href="#revocation">Revoke the key record</a> first, then append the revocation to the history, publish it and log it:</p>
+          <p>A revocation is urgent, and only the key record makes it effective. <a href="#revocation">Revoke the key record</a> first, then append the revocation to the history and publish it:</p>
           <pre><code>sdpp history-revoke --history entries.txt --domain acme.example.org --selector press1 --endorser root --endorser-key root.pem</code></pre>
           <p>A key may also endorse its own retirement or revocation (<code>--endorser press1 --endorser-key press1.pem</code>) when the root key is out of reach.</p>
           <p>Entries are never edited or deleted: to correct a mistake, append another entry. If you lose every key that can endorse a change, or the domain changes hands, continue the same history with an unendorsed entry (<code>--unendorsed</code>). Verifiers and monitors flag it, but a new history would look like a rewrite.</p>

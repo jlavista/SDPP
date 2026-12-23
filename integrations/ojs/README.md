@@ -6,7 +6,7 @@ Cryptographically sign published academic PDFs with **Simple Document Provenance
 
 ## Install (2 minutes)
 
-1. Build the preview with `npm run build` at the source root. Use `dist/downloads/sdpp-ojs-0.4.0-preview.1.tar.gz` (OJS numeric version `0.4.0.0`). The published 0.3.0 plugin predates witnesses.
+1. Build the preview with `npm run build` at the source root. Use `dist/downloads/sdpp-ojs-0.4.0-preview.2.tar.gz` (OJS numeric version `0.4.0.0`). The published 0.3.0 plugin predates witnesses.
 2. In OJS, go to **Website Settings → Plugins → Upload A New Plugin** and upload the preview archive.
 3. Enable **SDPP Provenance** under **Generic Plugins**, then click **Settings**.
 4. Click **Generate ML-DSA-87 Key Pair** (private `.pem` downloads straight to your computer — never saved in OJS), add the displayed DNS TXT record, and click **Save**.
@@ -33,29 +33,25 @@ If your web server serves static files from a separate root before OJS handles r
 
 ## Key history (optional)
 
-An SDPP [key history](https://sdpp.net/key-history.html) is an optional, append-only record of your domain's key changes. It never changes a verification result. You make it offline with the `sdpp` CLI (`sdpp history-add`, `history-retire`, `history-revoke` and `history-log`; see the [publisher guide](https://sdpp.net/publishers.html#key-history)) and upload its files, unchanged, to `/.well-known/sdpp/history/` at the root of the domain (one history per domain, shared by all journals on it):
+An SDPP [key history](https://sdpp.net/key-history.html) is an optional, append-only record of your domain's key changes. It never changes a verification result. You make it offline with the `sdpp` CLI (`sdpp history-add`, `history-retire` and `history-revoke`; see the [publisher guide](https://sdpp.net/publishers.html#key-history)) and upload `entries.txt`, unchanged, to `/.well-known/sdpp/history/` at the root of the domain (one history per domain, shared by all journals on it).
 
-- `entries.txt`, the history itself
-- `0.proof`, `1.proof`, … the Sigsum transparency-log proof of each entry
-- `submitter.pub`, the public key that submits entries to the log
+The plugin does not store, create or intercept this file: its `LoadHandler` hook claims only `/.well-known/sdpp/<selector>.txt` and `<selector>.pub` requests that reach OJS, and leaves every other path to OJS and the web server. The usual OJS rewrite rules send a request to `index.php` only when no file exists, so the web server serves the history directly. If you use the SDPP Cloudflare Worker, it passes this path through to your server.
 
-The plugin does not store, create or intercept these files: its `LoadHandler` hook claims only `/.well-known/sdpp/<selector>.txt` and `<selector>.pub` requests that reach OJS, and leaves every other path to OJS and the web server. The usual OJS rewrite rules send a request to `index.php` only when no file exists, so the web server serves the history files directly. If you use the SDPP Cloudflare Worker, it passes these paths through to your server.
-
-Serve the files as `text/plain` with `Access-Control-Allow-Origin: *`, so that browser checkers can read them. On Apache, put this `.htaccess` file in the `history` folder (Apache's default type for `.pub` is not text):
+Serve the history as `text/plain` with `Access-Control-Allow-Origin: *`, so that browser checkers can read it. On Apache, put this `.htaccess` file in the `history` folder:
 
 ```apache
-AddType text/plain .txt .proof .pub
-AddCharset utf-8 .txt .proof .pub
+AddType text/plain .txt
+AddCharset utf-8 .txt
 <IfModule mod_headers.c>
   Header set Access-Control-Allow-Origin "*"
   Header set X-Content-Type-Options "nosniff"
 </IfModule>
 ```
 
-On Nginx, add this to the `server` block (`^~` makes it win over rules that block dot-folders):
+On Nginx, add this to the `server` block (an exact match wins over rules that block dot-folders):
 
 ```nginx
-location ^~ /.well-known/sdpp/history/ {
+location = /.well-known/sdpp/history/entries.txt {
     types { }
     default_type "text/plain; charset=utf-8";
     add_header Access-Control-Allow-Origin "*" always;

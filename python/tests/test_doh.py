@@ -257,27 +257,6 @@ def get(routes, call, addresses=None):
         return call(), seen
 
 
-def test_key_history_log_files_are_fetched_beside_entries_txt_in_any_media_type():
-    folder = doh.HISTORY_PATH.removesuffix("entries.txt")
-    proof = b"version=2\n" * 6553 + b"proof\n"
-    assert len(proof) == doh.MAX_HISTORY_FILE
-    routes = {("example.org", folder + "12.proof"): (200, {"Content-Type": "application/octet-stream"}, proof)}
-    assert get(routes, lambda: doh.fetch_history_file("example.org", "12.proof")) == (
-        proof, [("example.org", folder + "12.proof", "*/*")])
-    routes = {("example.org", folder + "submitter.pub"): (301, {"Location": "https://www.example.org" + folder
-                                                                            + "submitter.pub"}, b""),
-              ("www.example.org", folder + "submitter.pub"): (200, {}, b"keys\n")}
-    assert get(routes, lambda: doh.fetch_history_file("example.org", "submitter.pub"))[0] == b"keys\n"
-    for status, body, message in [(200, proof + b"x", "size or time"),
-                                  (404, b"", r"^Unexpected response \(HTTP 404\)$")]:
-        with pytest.raises(sdpp.DiscoveryError, match=message):
-            get({("example.org", folder + "0.proof"): (status, {}, body)},
-                lambda: doh.fetch_history_file("example.org", "0.proof"))
-    for name in ("entries.txt", "01.proof", "2048.proof", "-1.proof", "../key1.txt", "0.PROOF", "submitter.pub.txt"):
-        with pytest.raises(ValueError, match="Not a key history log file"):
-            doh.fetch_history_file("example.org", name)
-
-
 def test_urls_are_fetched_over_https_from_public_addresses_with_at_most_three_redirects():
     rdap_json = {"Content-Type": "application/rdap+json"}
     body = b'{"objectClassName": "domain"}'

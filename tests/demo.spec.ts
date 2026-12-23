@@ -486,7 +486,6 @@ test.describe('Reading guides without JavaScript', () => {
       ['Key record witness cases (JSON)', 'sdpp-witness-cases-00.json'],
       ['RFC 3161 timestamp example (JSON)', 'sdpp-timestamp-example-00.json'],
       ['Embedded signature test vectors (JSON)', 'sdpp-embedded-vectors-00.json'],
-      ['Sigsum proof test vectors (JSON)', 'sdpp-sigsum-vectors-00.json'],
     ]) await checkDownload(name, `fixtures/${file}`);
     await checkDownload('web/core.ts', 'web/core.ts');
     await expect(page.locator('main')).not.toContainText(/ed25519/i);
@@ -501,7 +500,7 @@ test.describe('Reading guides without JavaScript', () => {
     await checkDownload('Witness policy (JSON)', 'trust/witness-policy-2026-12-22.json');
     for (const [label, part, anchor] of [
       ['evidence', 'evidence', 'trust-policy-and-reporting'],
-      ['key-history', 'key-history', 'transparency-logging'],
+      ['key-history', 'key-history', 'monitoring'],
       ['embedded-bindings', 'embedded', 'html'],
     ]) {
       await checkDownload(`Download the ${label} draft (IETF Markdown)`, `public/drafts/draft-lavista-sdpp-${part}-01.md`);

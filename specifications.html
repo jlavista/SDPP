@@ -68,7 +68,7 @@
         <section>
           <h2 id="key-history" tabindex="-1">Optional key history</h2>
           <p><cite>Simple Domain Provenance Protocol (SDPP): Optional Key History</cite><br><code>draft-lavista-sdpp-key-history-01</code> &middot; Juan Lavista Ferres</p>
-          <p>A signed, hash-chained list of additions, retirements and revocations can help monitors notice unexpected changes. See the <a href="#key-history-publisher-procedure">publisher procedure</a>, <a href="#key-history-the-kh-evidence-field"><code>kh</code> pointer</a> and <a href="#key-history-transparency-logging">Sigsum proofs</a>, or <a href="./key-history.html">check a domain’s history</a>. History does not authorize a key or change a verification result.</p>
+          <p>A signed, hash-chained list of additions, retirements and revocations can help monitors notice unexpected changes. See the <a href="#key-history-publisher-procedure">publisher procedure</a>, <a href="#key-history-the-kh-evidence-field"><code>kh</code> pointer</a> and <a href="#key-history-monitoring">monitoring procedure</a>, or <a href="./key-history.html">check a domain’s history</a>. History does not authorize a key or change a verification result.</p>
           <p><a href="./drafts/draft-lavista-sdpp-key-history-01.md" download>Download the key-history draft (IETF Markdown)</a> &middot;
             <a href="./drafts/draft-lavista-sdpp-key-history-01.html" aria-label="Optional key history HTML">HTML</a> &middot;
             <a href="./drafts/draft-lavista-sdpp-key-history-01.txt" download aria-label="Optional key history plain text">Plain text</a> &middot;
@@ -132,7 +132,6 @@
             <li><a href="./downloads/sdpp-embedded-vectors-00.json" download><code>sdpp-embedded-vectors-00.json</code></a>: embedded signatures in 16 formats</li>
             <li><a href="./downloads/sdpp-pdf-vectors-00.json" download><code>sdpp-pdf-vectors-00.json</code></a>: the PDF subset of the embedded cases</li>
             <li><a href="./downloads/sdpp-keyhistory-vectors-00.json" download><code>sdpp-keyhistory-vectors-00.json</code></a>: the <a href="#key-history-optional-key-history">optional key history</a>, the evidence fields after <code>b=</code> and the retirement cutoff <code>na=</code></li>
-            <li><a href="./downloads/sdpp-sigsum-vectors-00.json" download><code>sdpp-sigsum-vectors-00.json</code></a>: Sigsum proofs of the example key history, <code>submitter.pub</code> files and trust policies, for showing since when a history has been on public record</li>
           </ul>
           <p>An <a href="./examples/key-history/entries.txt">example key history</a> for <code>example.org</code>, made with test keys that were then deleted, shows every kind of entry.</p>
         </section>

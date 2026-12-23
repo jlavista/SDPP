@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"crypto/sha512"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -22,9 +20,6 @@ import (
 
 // Key history (API.md section 6): the history-* commands, sign --history, verify --history and the
 // rows check-domain adds. The wording follows the Python sdpp (python/sdpp/cli.py).
-
-// sigsumPolicy is the default Sigsum policy of history-log.
-const sigsumPolicy = "sigsum-generic-2025-1"
 
 // fetchHistory fetches a domain's served key history, and historyClock is the time of new entries and of
 // the retirement check of sign --history; tests replace them.
@@ -387,12 +382,11 @@ func signedRecords(data, sidecar []byte, name string, results []sdpp.Result) []*
 }
 
 // domainHistories holds each signing domain's key history, or why it is unavailable, in the order the
-// domains were met, and the public log check of each valid one (checkLogs).
+// domains were met.
 type domainHistories struct {
 	domains []string
 	reports map[string]*sdpp.HistoryReport
 	reasons map[string]string
-	logs    map[string]*logCheck
 }
 
 func reasonText(err error) string {
@@ -483,7 +477,6 @@ type historyStatusJSON struct {
 	Entries *int              `json:"entries"`
 	Error   *historyErrorJSON `json:"error"`
 	Reason  *string           `json:"reason"`
-	Log     *logCheckJSON     `json:"log"`
 }
 
 // MarshalJSON writes the "histories" object of verify --history --json, with the domains in order.
@@ -494,7 +487,6 @@ func (h *domainHistories) MarshalJSON() ([]byte, error) {
 		if report := h.reports[domain]; report != nil {
 			n := len(report.Entries)
 			v.Status, v.Entries, v.Error = historyStatus(report), &n, historyError(report)
-			v.Log = newLogCheckJSON(h.logs[domain], report)
 		} else {
 			reason := h.reasons[domain]
 			v.Status, v.Reason = "unavailable", &reason
@@ -505,7 +497,7 @@ func (h *domainHistories) MarshalJSON() ([]byte, error) {
 
 // --- check-domain -------------------------------------------------------------------------------
 
-// domainHistoryJSON is the "history" of check-domain, with the public log check of a valid one:
+// domainHistoryJSON is the "history" of check-domain:
 // informational, it never changes the verdict.
 type domainHistoryJSON struct {
 	URL      string            `json:"url"`
@@ -515,26 +507,18 @@ type domainHistoryJSON struct {
 	Findings []findingJSON     `json:"findings"`
 	Error    *historyErrorJSON `json:"error"`
 	Reason   *string           `json:"reason"`
-	Log      *logCheckJSON     `json:"log"`
-
-	// The public log rows: the check, the history's key for the selector and the time of the run.
-	log      *logCheck
-	selector string
-	key      *sdpp.HistoryKey
-	now      int64
 }
 
 // checkDomainHistory fetches domain's key history for check-domain and summarizes what it records for
 // selector. With compare, the history is compared with txt, the TXT strings of the key record lookup;
-// the comparison is skipped when txt holds several v=SDPP1 strings. The public log of a valid history is
-// checked for its first entry and for the entry that added the selector's key.
-func checkDomainHistory(domain, selector string, fetch signalFetch, now int64, compare bool, txt []string) *domainHistoryJSON {
+// the comparison is skipped when txt holds several v=SDPP1 strings.
+func checkDomainHistory(domain, selector string, fetch signalFetch, compare bool, txt []string) *domainHistoryJSON {
 	get := fetch.history
 	if get == nil {
 		get = fetchHistory
 	}
 	u, _ := sdpp.HistoryURL(domain)
-	h := &domainHistoryJSON{URL: u, Findings: []findingJSON{}, selector: selector, now: now}
+	h := &domainHistoryJSON{URL: u, Findings: []findingJSON{}}
 	data, err := get(domain)
 	var report *sdpp.HistoryReport
 	if err == nil {
@@ -566,19 +550,10 @@ func checkDomainHistory(domain, selector string, fetch signalFetch, now int64, c
 		}
 		h.Findings = findingsJSON(found)
 	}
-	if report.Valid() {
-		h.key = report.Key(selector)
-		indexes := []int{0}
-		if h.key != nil {
-			indexes = append(indexes, h.key.Added)
-		}
-		h.log = historyLog(report, indexes, fetch.historyFile(domain))
-		h.Log = newLogCheckJSON(h.log, report)
-	}
 	return h
 }
 
-// view is the check-domain rows of the key history and its public log, with the level of each finding.
+// view is the check-domain rows of the key history, with the level of each finding.
 func (h *domainHistoryJSON) view() []historyRow {
 	if h == nil {
 		return nil
@@ -589,9 +564,6 @@ func (h *domainHistoryJSON) view() []historyRow {
 	rows := []historyRow{{Label: "Key history", Value: strings.TrimPrefix(*h.Summary, "Key history: ")}}
 	for _, f := range h.Findings {
 		rows = append(rows, historyRow{Value: findingLine(f.Level, f.Text), Level: f.Level})
-	}
-	if h.log != nil {
-		rows = append(rows, signalRows("Public log", logTexts(h.log, h.selector, h.key, h.now))...)
 	}
 	return rows
 }
@@ -802,8 +774,7 @@ func (c *cli) historyChange(event string, args []string) (int, error) {
 		steps = append(steps, fmt.Sprintf("If not done yet, revoke the key record now (and its HTTPS copy, if served):\n"+
 			"     %s TXT \"%s\"", owner, *record))
 	}
-	steps = append(steps, fmt.Sprintf("Publish %s, unchanged, at %s", filepath.Base(path), u),
-		fmt.Sprintf("Log the new entry in the Sigsum transparency log: sdpp history-log %s --out log-messages", shellQuote(path)))
+	steps = append(steps, fmt.Sprintf("Publish %s, unchanged, at %s", filepath.Base(path), u))
 	switch {
 	case event == sdpp.HistoryEventAdd && root:
 		steps = append(steps, fmt.Sprintf("Keep %s offline: a root key has no key record and never signs files", key.v))
@@ -857,11 +828,9 @@ type historyVerifyJSON struct {
 	Keys     []historyKeyJSON   `json:"keys"`
 	Findings []findingJSON      `json:"findings"`
 	DNS      map[string]*string `json:"dns"`
-	Log      *logCheckJSON      `json:"log"`
 }
 
-// historyVerify checks a key history file, or the served one, and optionally compares it with DNS and
-// checks its public log.
+// historyVerify checks a local or served key history and optionally compares it with DNS and a pinned copy.
 func (c *cli) historyVerify(args []string) (int, error) {
 	fs := c.flags("history-verify")
 	var domain, pinned strOpt
@@ -872,7 +841,6 @@ func (c *cli) historyVerify(args []string) (int, error) {
 	fs.Var(&selectors, "selector", "")
 	fs.Var(&resolver, "resolver", "")
 	fs.Var(&pinned, "pinned", "")
-	withLog := fs.Bool("log", false, "")
 	asJSON := fs.Bool("json", false, "")
 	pos, err := c.parse(fs, args, []string{"FILE?"}, "domain")
 	if err != nil {
@@ -944,20 +912,6 @@ func (c *cli) historyVerify(args []string) (int, error) {
 		}
 		findings = append(findings, sdpp.CompareHistoryDNS(report, dns)...)
 	}
-	var log *logCheck
-	if *withLog && report.Valid() {
-		fetch := signalFetch{}.historyFile(domain.v)
-		if len(pos) > 0 && pos[0] != "" {
-			folder := filepath.Dir(pos[0])
-			fetch = func(name string) ([]byte, error) { return localLogFile(folder, name) }
-		}
-		indexes := make([]int, len(report.Entries))
-		for i := range indexes {
-			indexes[i] = i
-		}
-		log = historyLog(report, indexes, fetch)
-		findings = append(findings, logFindings(log)...)
-	}
 	var warnings []sdpp.HistoryFinding
 	for _, f := range findings {
 		if f.Level == sdpp.HistoryLevelWarning {
@@ -970,7 +924,7 @@ func (c *cli) historyVerify(args []string) (int, error) {
 	}
 	if *asJSON {
 		doc := historyVerifyJSON{Domain: domain.v, Source: source, Valid: report.Valid(), Entries: []historyEntryJSON{},
-			Keys: []historyKeyJSON{}, Findings: findingsJSON(findings), DNS: dns, Log: newLogCheckJSON(log, report)}
+			Keys: []historyKeyJSON{}, Findings: findingsJSON(findings), DNS: dns}
 		for i, e := range report.Entries {
 			doc.Entries = append(doc.Entries, historyEntryJSON{Index: i, Event: e.Event, Selector: e.Selector,
 				Algorithm: e.Algorithm, Time: e.Time, NotAfter: e.NotAfter, Root: e.Root, Endorser: strPtr(e.Endorser),
@@ -1023,12 +977,6 @@ func (c *cli) historyVerify(args []string) (int, error) {
 	case *withDNS:
 		rows = append(rows, [2]string{"DNS", "not compared: the key history is invalid"})
 	}
-	switch {
-	case log != nil:
-		rows = append(rows, logStatusRows(log, signalClock().Unix())...)
-	case *withLog:
-		rows = append(rows, [2]string{"Public log", "not checked: the key history is invalid"})
-	}
 	for _, f := range warnings {
 		rows = append(rows, [2]string{"Warning", findingText(f)})
 	}
@@ -1037,190 +985,4 @@ func (c *cli) historyVerify(args []string) (int, error) {
 		c.row(r[0], r[1])
 	}
 	return code, nil
-}
-
-// --- history-log --------------------------------------------------------------------------------
-
-type logMessageJSON struct {
-	Index  int     `json:"index"`
-	Path   string  `json:"path"`
-	SHA256 string  `json:"sha256"`
-	Proof  *string `json:"proof"`
-}
-
-type historyLogJSON struct {
-	History       string           `json:"history"`
-	Domain        string           `json:"domain"`
-	Entries       int              `json:"entries"`
-	Policy        string           `json:"policy"`
-	Messages      []logMessageJSON `json:"messages"`
-	MissingProofs []int            `json:"missing_proofs"`
-	Submit        *string          `json:"submit"`
-	Verify        string           `json:"verify"`
-}
-
-func isRegularFile(path string) bool {
-	st, err := os.Stat(path)
-	return err == nil && st.Mode().IsRegular()
-}
-
-func indexList(indexes []int) string {
-	parts := make([]string, len(indexes))
-	for i, n := range indexes {
-		parts[i] = strconv.Itoa(n)
-	}
-	return "#" + strings.Join(parts, ", #")
-}
-
-// historyLog prepares the Sigsum log messages of a key history; it never contacts a log.
-func (c *cli) historyLog(args []string) (int, error) {
-	fs := c.flags("history-log")
-	var out, submitterKey strOpt
-	policy := strOpt{v: sigsumPolicy}
-	fs.Var(&out, "out", "")
-	fs.Var(&policy, "policy", "")
-	fs.Var(&submitterKey, "submitter-key", "")
-	asJSON := fs.Bool("json", false, "")
-	pos, err := c.parse(fs, args, []string{"FILE"}, "out")
-	if err != nil {
-		return 2, err
-	}
-	if policy.v == "" {
-		return 2, usageError{"--policy needs a Sigsum policy name"}
-	}
-	path := pos[0]
-	lines, err := readHistoryFile(path)
-	if err != nil {
-		return 2, err
-	}
-	if len(lines) == 0 {
-		return 2, fmt.Errorf("%s: the key history has no entries", path)
-	}
-	first, err := sdpp.ParseHistoryEntry(lines[0])
-	if err != nil {
-		code := "malformed"
-		var he *sdpp.HistoryError
-		if errors.As(err, &he) {
-			code = he.Code
-		}
-		return 2, fmt.Errorf("%s: the key history is invalid at entry #0 (%s): %s; nothing was prepared", path, code,
-			errorMessage(err))
-	}
-	domain := first.Domain
-	report, err := sdpp.VerifyHistory(lines, domain)
-	if err != nil {
-		return 2, err
-	}
-	if err := checkValid(path, report, "; nothing was prepared"); err != nil {
-		return 2, err
-	}
-	folder := filepath.Dir(path)
-	if err := os.MkdirAll(out.v, 0o777); err != nil {
-		return 2, err
-	}
-	type message struct {
-		index  int
-		target string
-		digest []byte
-		proof  string
-	}
-	var messages []message
-	added := 0
-	for i, line := range lines {
-		digest, err := sdpp.HistoryLogMessage(line)
-		if err != nil {
-			return 2, err
-		}
-		target := filepath.Join(out.v, strconv.Itoa(i))
-		if fileExists(target) {
-			same := isRegularFile(target)
-			if same {
-				head, err := readHead(target, int64(len(digest))+1)
-				if err != nil {
-					return 2, err
-				}
-				same = bytes.Equal(head, digest)
-			}
-			if !same {
-				return 2, fmt.Errorf("%s already exists with other content; refusing to overwrite it", target)
-			}
-		} else {
-			if err := writeNew(target, digest, 0o666); err != nil {
-				return 2, err
-			}
-			added++
-		}
-		proof := filepath.Join(folder, strconv.Itoa(i)+".proof")
-		if !isRegularFile(proof) {
-			proof = ""
-		}
-		messages = append(messages, message{i, target, digest, proof})
-	}
-	missing, have := []int{}, []int{}
-	for _, m := range messages {
-		if m.proof == "" {
-			missing = append(missing, m.index)
-		} else {
-			have = append(have, m.index)
-		}
-	}
-	var submit *string
-	if len(missing) > 0 {
-		k := submitterKey.v
-		if k == "" {
-			k = "SUBMITTER_KEY"
-		}
-		parts := []string{"sigsum-submit --raw-hash -k", shellQuote(k), "-P", shellQuote(policy.v), "-O", shellQuote(folder)}
-		for _, i := range missing {
-			parts = append(parts, shellQuote(filepath.Join(out.v, strconv.Itoa(i))))
-		}
-		s := strings.Join(parts, " ")
-		submit = &s
-	}
-	check := len(lines) - 1
-	if len(missing) > 0 {
-		check = missing[0]
-	}
-	verify := fmt.Sprintf("sigsum-verify --raw-hash -k %s -P %s %s < %s", shellQuote(filepath.Join(folder, "submitter.pub")),
-		shellQuote(policy.v), shellQuote(filepath.Join(folder, strconv.Itoa(check)+".proof")),
-		shellQuote(filepath.Join(out.v, strconv.Itoa(check))))
-	if *asJSON {
-		doc := historyLogJSON{History: path, Domain: domain, Entries: len(lines), Policy: policy.v, Messages: []logMessageJSON{},
-			MissingProofs: missing, Submit: submit, Verify: verify}
-		for _, m := range messages {
-			doc.Messages = append(doc.Messages, logMessageJSON{Index: m.index, Path: m.target, SHA256: hex.EncodeToString(m.digest),
-				Proof: strPtr(m.proof)})
-		}
-		return 0, c.printJSON(doc)
-	}
-	var proofs []string
-	if len(have) > 0 {
-		proofs = append(proofs, "present for "+indexList(have))
-	}
-	if len(missing) > 0 {
-		proofs = append(proofs, "missing for "+indexList(missing))
-	}
-	name := filepath.Base(path)
-	w := c.stdout
-	fmt.Fprintf(w, "%s: %s in the key history of %s\n", path, entriesText(len(lines)), domain)
-	c.row("Messages", fmt.Sprintf("%s: SHA-256 of each entry, 32 octets per file (%d new)", out.v, added))
-	c.row("Proofs", strings.Join(proofs, ", "))
-	fmt.Fprintln(w)
-	if submit != nil {
-		fmt.Fprintf(w, "Log the entries without a proof with Sigsum's tool, which writes N.proof next to %s:\n", name)
-		fmt.Fprintf(w, "  %s\n", *submit)
-		if submitterKey.v == "" {
-			fmt.Fprintln(w, "  SUBMITTER_KEY is the Sigsum submitter's private key (made with sigsum-key), never an SDPP key.")
-		}
-		fmt.Fprintln(w, "  Add -a TOKEN_KEY -d DOMAIN if the log asks for rate-limit tokens.")
-		fmt.Fprintln(w)
-	}
-	proofURL, _ := sdpp.HistoryProofURL(domain, check)
-	submitterURL, _ := sdpp.HistorySubmitterURL(domain)
-	fmt.Fprintln(w, "Check a proof:")
-	fmt.Fprintf(w, "  %s\n", verify)
-	fmt.Fprintln(w)
-	fmt.Fprintf(w, "Publish each N.proof next to %s, at %s and so on, and the submitter's public key at %s. Nothing was sent to a log.\n",
-		name, proofURL, submitterURL)
-	return 0, nil
 }

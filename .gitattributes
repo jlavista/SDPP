@@ -16,5 +16,4 @@ fixtures/*.json -text
 releases/* -text
 trust/* -text
 *.tar -text
-*.builtin-policy -text
 public_suffix_list.dat -text

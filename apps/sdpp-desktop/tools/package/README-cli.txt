@@ -38,12 +38,9 @@ links to signed files. A Perma.cc link is for inspection only.
 After deploying your signed entries.txt, history-publish --archive-link
 gives you a Wayback Machine link for the history and each signing key's
 matching .txt and .pub files on your site. Use --archive with IA_ACCESS_KEY
-and IA_SECRET_KEY for automatic captures, or --sigsum with a local copy
-of entries.txt to log signed entry hashes, or both. These submissions
-require --confirm and may be permanent.
-Deploy only submitter.pub and the numbered .proof files beside
-entries.txt. Back up the separate, unencrypted Sigsum private key;
-never publish it. Run "sdpp help history-publish" for details.
+and IA_SECRET_KEY for automatic captures. Automatic submissions require
+--confirm and may be permanent. If you supply your local entries.txt,
+it must match the live history. Run "sdpp help history-publish" for details.
 
 {{FIRST_RUN}}
 

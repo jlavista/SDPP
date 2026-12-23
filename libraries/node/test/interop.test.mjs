@@ -1,5 +1,5 @@
-// Conformance item 7: interoperability with the Python implementation (python/sdpp 0.3.0 and its CLI), both
-// directions. Skipped until python/sdpp declares version 0.3.0 (set SDPP_PYTHON to an interpreter with pyhanko).
+// Conformance item 7: interoperability with the Python implementation (python/sdpp 0.4.0-preview.2 and its CLI), both
+// directions. Skipped until python/sdpp declares version 0.4.0-preview.2 (set SDPP_PYTHON to an interpreter with pyhanko).
 import assert from 'node:assert/strict';
 import { X509Certificate } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';

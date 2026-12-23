@@ -63,15 +63,6 @@ internal static class KeyHistory
 
     public static string Url(string domain) => $"https://{CheckDomain(domain)}{HistoryPath}";
 
-    public static string SubmitterUrl(string domain) => $"https://{CheckDomain(domain)}{HistoryDirectory}submitter.pub";
-
-    public static string ProofUrl(string domain, int index)
-    {
-        CheckDomain(domain);
-        if (index is < 0 or >= MaxEntries) throw new SdppException("Entry index must be an integer from 0 to 2047");
-        return $"https://{domain}{HistoryDirectory}{N(index)}.proof";
-    }
-
     // --- Entries -----------------------------------------------------------------------------------------------------
 
     /// <summary>KI(role) = "SDPP1-KH" || 0x00 || role || 0x00 || U, for role <c>pop</c> (<c>pb</c>) or <c>endorse</c> (<c>ob</c>).</summary>
@@ -412,14 +403,6 @@ internal static class KeyHistory
         for (var i = 0; i < pinned.Count; i++)
             if (i >= current.Count || current[i] != pinned[i]) return i;
         return null;
-    }
-
-    /// <summary>The 32 octets recorded in a transparency log for an entry: SHA-256 of the line without its LF.</summary>
-    public static byte[] LogMessage(string line)
-    {
-        if (line is null || line.Length == 0 || line.Length > Core.MaxLine || line.Any(c => c is < ' ' or > '~'))
-            throw new SdppException("Expected a key history entry line");
-        return SHA256.HashData(Encoding.ASCII.GetBytes(line));
     }
 
     // --- The kh evidence field ---------------------------------------------------------------------------------------

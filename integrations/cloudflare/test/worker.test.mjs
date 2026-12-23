@@ -138,10 +138,10 @@ function stubGlobalFetch(t) {
   return origin;
 }
 
-test('Worker passes the key history files through to the origin, adding only CORS', async t => {
+test('Worker passes the key history through to the origin, adding only CORS', async t => {
   const origin = stubGlobalFetch(t);
   origin.respond = request => {
-    const missing = request.url.endsWith('/history/9.proof');
+    const missing = new URL(request.url).hostname === 'missing.example.org';
     return new Response(request.method === 'HEAD' ? null : `origin ${new URL(request.url).pathname}\n`, {
       status: missing ? 404 : 200,
       statusText: missing ? 'Not Found' : 'OK',
@@ -149,13 +149,13 @@ test('Worker passes the key history files through to the origin, adding only COR
     });
   };
 
-  const paths = ['entries.txt', '0.proof', '1.proof', '9.proof', '2047.proof', 'submitter.pub'];
+  const name = 'entries.txt';
   for (const method of ['GET', 'HEAD']) {
-    for (const name of paths) {
-      const url = `https://example.org/.well-known/sdpp/history/${name}`;
+    for (const host of ['example.org', 'missing.example.org']) {
+      const url = `https://${host}/.well-known/sdpp/history/${name}`;
       origin.calls.length = 0;
       const res = await handleSdppRequest(new Request(url, { method }), ENV);
-      const expected = name === '9.proof' ? [404, 'Not Found'] : [200, 'OK'];
+      const expected = host === 'missing.example.org' ? [404, 'Not Found'] : [200, 'OK'];
       assert.deepEqual(origin.calls, [{ url, method }], `${method} ${name} reaches the origin once`);
       assert.deepEqual([res.status, res.statusText], expected, `${method} ${name} keeps the origin status`);
       assert.deepEqual(
@@ -184,27 +184,16 @@ test('Worker keeps 404 for every other history path and never asks the origin', 
   for (const path of [
     'history',
     'history/',
-    'history/2048.proof',
-    'history/10000.proof',
-    'history/01.proof',
-    'history/00.proof',
-    'history/-1.proof',
-    'history/1.5.proof',
-    'history/.proof',
-    'history/1.proof.bak',
-    'history/proof',
     'history/other.txt',
     'history/ENTRIES.txt',
     'history/entries.txt/x',
     'history/entries.txt.sdpp',
     'history//entries.txt',
     'history/sub/entries.txt',
-    'history/submitter.pub.txt',
     'history/%65ntries.txt',
     'history/entries%2Etxt',
     'history%2Fentries.txt',
     'history/%2e%2e/entries.txt',
-    'history/%2e%2e/0.proof',
     'history/..%2Fentries.txt',
     'History/entries.txt',
   ]) {

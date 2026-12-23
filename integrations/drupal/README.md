@@ -1,13 +1,13 @@
-# SDPP Provenance Module for Drupal 10 / 11 (0.4.0-preview.1)
+# SDPP Provenance Module for Drupal 10 / 11 (0.4.0-preview.2)
 
 Publish post-quantum SDPP domain keys directly from Drupal at `/.well-known/sdpp/<selector>.{txt,pub}` (with exact `text/plain` and CORS headers) and automatically sign uploaded PDFs, images, and documents with ML-DSA.
 
 ## Installation
 
-1. Build the preview with `npm run build` at the source root. Use `dist/downloads/sdpp-drupal-0.4.0-preview.1.tar.gz`. The published 0.3.0 module predates witnesses.
+1. Build the preview with `npm run build` at the source root. Use `dist/downloads/sdpp-drupal-0.4.0-preview.2.tar.gz`. The published 0.3.0 module predates witnesses.
 2. Extract it into your site's `modules/contrib/sdpp` (or `modules/custom/sdpp`) folder:
    ```bash
-   tar -xzf sdpp-drupal-0.4.0-preview.1.tar.gz -C web/modules/contrib/
+   tar -xzf sdpp-drupal-0.4.0-preview.2.tar.gz -C web/modules/contrib/
    ```
 3. Enable the module via Drupal Admin (**Extend → SDPP Provenance**) or Drush:
    ```bash
@@ -41,19 +41,15 @@ Drupal's default `.htaccess` allows `/.well-known/` through to `index.php`. If y
 
 ## Key history (optional)
 
-An SDPP [key history](https://sdpp.net/key-history.html) is an optional, append-only record of your domain's key changes. It never changes a verification result. You make it offline with the `sdpp` CLI (`sdpp history-add`, `history-retire`, `history-revoke` and `history-log`; see the [publisher guide](https://sdpp.net/publishers.html#key-history)) and upload its files, unchanged, to `/.well-known/sdpp/history/` in Drupal's document root (the folder with `index.php`, often `web/`):
+An SDPP [key history](https://sdpp.net/key-history.html) is an optional, append-only record of your domain's key changes. It never changes a verification result. You make it offline with the `sdpp` CLI (`sdpp history-add`, `history-retire` and `history-revoke`; see the [publisher guide](https://sdpp.net/publishers.html#key-history)) and upload `entries.txt`, unchanged, to `/.well-known/sdpp/history/` in Drupal's document root (the folder with `index.php`, often `web/`).
 
-- `entries.txt`, the history itself
-- `0.proof`, `1.proof`, … the Sigsum transparency-log proof of each entry
-- `submitter.pub`, the public key that submits entries to the log
+The module does not store, create or intercept this file: its routes match only `/.well-known/sdpp/<selector>.txt` and `<selector>.pub`. Drupal's default `.htaccess` lets Apache serve any file that exists, and exempts `/.well-known/` from its block on dot-folders. A history request that reaches Drupal, because the file is missing, gets a 404, which verifiers read as "no key history".
 
-The module does not store, create or intercept these files: its routes match only `/.well-known/sdpp/<selector>.txt` and `<selector>.pub`. Drupal's default `.htaccess` lets Apache serve any file that exists, and exempts `/.well-known/` from its block on dot-folders. A history request that reaches Drupal, because the file is missing, gets a 404, which verifiers read as "no key history".
-
-Serve the files as `text/plain` with `Access-Control-Allow-Origin: *`, so that browser checkers can read them. On Apache, put this `.htaccess` file in the `history` folder (Apache's default type for `.pub` is not text):
+Serve the history as `text/plain` with `Access-Control-Allow-Origin: *`, so that browser checkers can read it. On Apache, put this `.htaccess` file in the `history` folder:
 
 ```apache
-AddType text/plain .txt .proof .pub
-AddCharset utf-8 .txt .proof .pub
+AddType text/plain .txt
+AddCharset utf-8 .txt
 <IfModule mod_headers.c>
   Header set Access-Control-Allow-Origin "*"
   Header set X-Content-Type-Options "nosniff"
@@ -62,10 +58,10 @@ AddCharset utf-8 .txt .proof .pub
 
 On Apache for Windows, also add `<Files "entries.txt">Require all granted</Files>` to that file. Drupal's `.htaccess` denies files named `Entries*` (old CVS metadata), and Apache on Windows applies that rule without regard to case, so it would also deny `entries.txt`.
 
-On Nginx, add this to the `server` block. Common Drupal recipes deny dot-folders and `*.txt` files; `^~` makes this block win over those rules:
+On Nginx, add this to the `server` block. Common Drupal recipes deny dot-folders and `*.txt` files; an exact match wins over those rules:
 
 ```nginx
-location ^~ /.well-known/sdpp/history/ {
+location = /.well-known/sdpp/history/entries.txt {
     types { }
     default_type "text/plain; charset=utf-8";
     add_header Access-Control-Allow-Origin "*" always;

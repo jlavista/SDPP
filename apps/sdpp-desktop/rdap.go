@@ -41,9 +41,7 @@ const (
 )
 
 var (
-	recentFinding  = fmt.Sprintf("registered less than %d days ago; make sure this is the domain you expect", recentDays)
-	earlierFinding = "the key history was on public record before this registration; it may belong to an earlier " +
-		"holder of the domain or have been prepared in advance"
+	recentFinding = fmt.Sprintf("registered less than %d days ago; make sure this is the domain you expect", recentDays)
 
 	rfc3339Re = regexp.MustCompile(`^([0-9]{4})-([0-9]{2})-([0-9]{2})[Tt]([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.[0-9]+)?` +
 		`(?:[Zz]|([+-])([0-9]{2}):([0-9]{2}))$`)
@@ -519,18 +517,13 @@ func ageText(seconds int64) string {
 	}
 }
 
-// registrationFindings are warnings about a found registration: it is recent, or the key history's first entry
-// was on public record (at logged) before it.
-func registrationFindings(r *registrationCheck, now int64, logged *int64) []string {
+func registrationFindings(r *registrationCheck, now int64) []string {
 	out := []string{}
 	if r.status != "found" || r.registered == nil {
 		return out
 	}
 	if now-*r.registered < recentDays*86400 {
 		out = append(out, recentFinding)
-	}
-	if logged != nil && *logged < *r.registered {
-		out = append(out, earlierFinding)
 	}
 	return out
 }

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sdpp"
-version = "0.3.0"
+version = "0.4.0-preview.2"
 description = "Simple Domain Provenance Protocol (SDPP): sign files for a domain with post-quantum ML-DSA signatures and verify them against DNS"
 requires-python = ">=3.11"
 license = "BSD-3-Clause"
@@ -26,4 +26,4 @@ sdpp = "sdpp.cli:main"
 packages = ["sdpp"]
 
 [tool.setuptools.package-data]
-sdpp = ["public_suffix_list.dat", "sigsum_policies/*.builtin-policy", "sigsum_policies/LICENSE"]
+sdpp = ["public_suffix_list.dat"]

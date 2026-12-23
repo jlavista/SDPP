@@ -71,11 +71,7 @@ npx wrangler deploy
 
 ## Key history (optional)
 
-A [key history](https://sdpp.net/key-history.html) is an optional, append-only record of your key changes, made with `sdpp history-add`, `history-retire` and `history-revoke` (see the [publisher guide](https://sdpp.net/publishers.html#key-history)). It never changes a verification result. Its files are not stored in the Worker: keep them on your origin site, at `/.well-known/sdpp/history/`. For exactly these paths, the Worker passes `GET` and `HEAD` requests through to your origin with `fetch(request)` and returns the origin's response unchanged, except that it sets `Access-Control-Allow-Origin: *` so browser checkers can read it:
-
-- `/.well-known/sdpp/history/entries.txt`, the history itself
-- `/.well-known/sdpp/history/<n>.proof`, the transparency-log proof of entry `n` (`0` to `2047`, no leading zeros)
-- `/.well-known/sdpp/history/submitter.pub`, the public key that submits entries to the log
+A [key history](https://sdpp.net/key-history.html) is an optional, append-only record of key changes, made with `sdpp history-add`, `history-retire` and `history-revoke` (see the [publisher guide](https://sdpp.net/publishers.html#key-history)). It never changes a verification result. Keep `/.well-known/sdpp/history/entries.txt` on your origin. For that exact history path the Worker passes `GET` and `HEAD` through to your origin with `fetch(request)` and sets `Access-Control-Allow-Origin: *` so browser checkers can read the response.
 
 `OPTIONS` gets the same CORS answer as for key files, other methods get 405, and every other path under `/.well-known/sdpp/` stays 404, including other names in `history/` and encoded path tricks. Your origin must serve `entries.txt` as `text/plain` and keep its LF line endings byte for byte. Your origin's other headers, status codes and caching are not changed. If your origin is a hosted builder that cannot serve files at `/.well-known/sdpp/history/`, you can still publish keys with this Worker; the history is optional.
 

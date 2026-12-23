@@ -188,7 +188,6 @@ try {
           a.snapshot_url = `${wayback}/web/20261201123456/${a.url}`;
         }
         Object.assign(keys[0], { status: 'unconfirmed', job_id: 'job-key1', error: 'Snapshot does not match the checked file' });
-        result.sigsum = { added: 1, existing: 3, policy: 'sigsum-generic-2025-1', folder: downloads, error: 'No confirmed 4.proof' };
       }
       await route.fulfill({ json: result });
     });
@@ -203,12 +202,12 @@ try {
       [target, `${base}key1.txt`, `${base}key2.txt`, `${base}key2.pub`].map(url => `${wayback}/save/${url}`));
     await assertText(result.getByRole('listitem').filter({ hasText: 'key1.pub' }), 'Not served (skipped)');
     assert.equal(calls[0].confirm, false);
-    assert.equal(calls[0].sigsum, false);
+    assert.equal(calls[0].archive, 'manual');
     await page.locator('#publish-archive').selectOption('auto');
     await page.locator('#publish-access').fill('example-access');
     await page.locator('#publish-secret').fill('example-secret');
     await page.locator('#publish-confirm').check();
-    await page.locator('#publish-sigsum').check();
+    await page.locator('#publish-domain').fill('example.org.');
     assert.equal(await page.locator('#publish-confirm').isChecked(), false);
     assert.ok(await btn.isDisabled());
     await page.locator('#publish-history-input').setInputFiles(join(root, 'examples', 'key-history', 'entries.txt'));
@@ -224,9 +223,8 @@ try {
     assert.equal(await result.getByRole('link', { name: 'View verified snapshot for key2.pub' }).getAttribute('href'),
       `${wayback}/web/20261201123456/${base}key2.pub`);
     assert.equal(await saveLinks.count(), 0);
-    await assertText(result, 'No confirmed 4.proof');
     assert.equal(calls.length, 2);
-    assert.ok(calls[1].confirm && calls[1].sigsum && calls[1].history);
+    assert.ok(calls[1].confirm && calls[1].archive === 'auto' && calls[1].history);
     assert.equal(calls[1].secret, 'example-secret');
     assert.equal(await page.locator('#publish-secret').inputValue(), '');
     assert.ok(await btn.isDisabled(), 'another submission needs new consent');

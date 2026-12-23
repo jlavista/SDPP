@@ -4,8 +4,10 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync,
 import { buildIntegrations } from './build-integrations.mjs';
 import { listName } from './check-tsa-roots.mjs';
 
-const LIBRARY_VERSION = '0.3.0';
-const APP_PREVIEW_VERSION = '0.7.0-preview.1';
+const LIBRARY_VERSION = '0.4.0-preview.2';
+const appVersion = JSON.parse(readFileSync('package.json', 'utf8')).version;
+const pinnedCLI = `libraries/packages/sdpp-cli-${appVersion}-linux-amd64.tar.gz`;
+const cliHash = existsSync(pinnedCLI) ? createHash('sha256').update(readFileSync(pinnedCLI)).digest('hex') : null;
 const out = 'public/downloads';
 // Release archives (libraries, desktop app and CLI) are built into libraries/packages.
 rmSync(out, { recursive: true, force: true });
@@ -14,7 +16,15 @@ execFileSync('tar', ['-cf', `${out}/sdpp-python.tar`, '--exclude=__pycache__', '
   'pyproject.toml', 'LICENSE', 'sdpp'], { stdio: 'inherit' });
 copyFileSync('web/core.ts', `${out}/core.ts.txt`);
 copyFileSync('web/witness.ts', `${out}/witness.ts.txt`);
-copyFileSync('examples/github-action/sign-documents.yml', `${out}/sign-documents.yml`);
+for (const name of ['sign-documents.yml', 'key-history-monitor.yml']) {
+  const source = `examples/github-action/${name}`;
+  const workflow = readFileSync(source, 'utf8');
+  if (workflow.match(/^\s*SDPP_CLI_VERSION: (\S+)$/m)?.[1] !== appVersion ||
+      (cliHash && workflow.match(/^\s*SDPP_CLI_SHA256: (\S+)$/m)?.[1] !== cliHash)) {
+    throw new Error(`${name} must pin the version and SHA-256 of ${pinnedCLI}`);
+  }
+  copyFileSync(source, `${out}/${name}`);
+}
 copyFileSync('web/timestamps.ts', `${out}/timestamps.ts.txt`);
 copyFileSync('web/dnssec-archive.ts', `${out}/dnssec-archive.ts.txt`);
 copyFileSync('web/dnssec-crypto.ts', `${out}/dnssec-crypto.ts.txt`);
@@ -27,7 +37,7 @@ for (const name of readdirSync('trust')) {
   }
 }
 
-// The witness sources are not the sources of the published LIBRARY_VERSION packages.
+// Build the source downloads from this checkout, not from the package cache.
 for (const lang of ['go', 'rust', 'csharp', 'java']) {
   if (!existsSync(`libraries/${lang}`)) continue;
   execFileSync('tar', ['-cf', `${out}/sdpp-${lang}-witness-preview-src.tar`, '--exclude=node_modules', '--exclude=target', '--exclude=bin', '--exclude=obj', '--exclude=dist',
@@ -45,32 +55,22 @@ if (existsSync('apps/sdpp-desktop') && existsSync('libraries/go')) {
     .filter(name => /^(?:go\.mod|go\.sum|LICENSE|rsrc_windows_\w+\.syso|.+\.go)$/.test(name) && !name.endsWith('_test.go'))
     .map(name => `${dir}/${name}`));
   execFileSync('tar', ['-cf', `${out}/sdpp-desktop-witness-preview-src.tar`, ...sources,
-    `${app}/ui`, `${app}/sigsum_policies`, `${app}/public_suffix_list.dat`], { stdio: 'inherit' });
+    `${app}/ui`, `${app}/public_suffix_list.dat`], { stdio: 'inherit' });
 }
 copyFileSync('libraries/API.md', `${out}/sdpp-library-api.md`);
 if (existsSync('libraries/packages')) {
-  const appVersion = JSON.parse(readFileSync('package.json', 'utf8')).version;
-  // Already-installed Actions pin this exact URL and hash. Never substitute a newer binary.
-  const pinned = new Map([
-    ['sdpp-cli-0.5.0-linux-amd64.tar.gz', 'cae44c751575d71f2d86b8193a4657b9fb57e10c242d45bda7cff4381a59162d'],
-    ['sdpp-cli-0.5.1-linux-amd64.tar.gz', 'b165207b593630c2e42347097f9455e031ca123904e107c261bfb5d4d27138c4'],
-    ['sdpp-cli-0.5.2-linux-amd64.tar.gz', 'bd2d5bb5b17523a954ac5d1c35f940571b8ec0e2d83035248a97f64b0a3c5c6d'],
-  ]);
+  // Only distribute the active packages; the build cache can contain older previews.
   for (const name of readdirSync('libraries/packages')) {
-    const versions = /^sdpp-(cli|desktop)-/.test(name) ? [appVersion, APP_PREVIEW_VERSION] : [LIBRARY_VERSION];
-    if (pinned.has(name)) {
-      const hash = createHash('sha256').update(readFileSync(`libraries/packages/${name}`)).digest('hex');
-      if (hash !== pinned.get(name)) throw new Error(`Changed pinned archive: ${name}`);
-    }
-    if (pinned.has(name) || versions.some(v => name.includes(`-${v}.`) || name.includes(`-${v}-`)) || name === `Sdpp.${LIBRARY_VERSION}.nupkg`) {
+    const isApp = ['cli', 'desktop'].some(kind => name.startsWith(`sdpp-${kind}-${appVersion}-`));
+    if (isApp || name.startsWith(`sdpp-${LIBRARY_VERSION}.`) || name === `sdpp-${LIBRARY_VERSION}-sources.jar` ||
+        name === `sdpp-go-${LIBRARY_VERSION}.zip` || name === `Sdpp.${LIBRARY_VERSION}.nupkg`) {
       copyFileSync(`libraries/packages/${name}`, `${out}/${name}`);
     }
   }
 }
 for (const name of ['sdpp-test-vectors-00.json', 'sdpp-negative-vectors-00.json', 'sdpp-dns-assurance-cases-00.json',
   'sdpp-timestamp-example-00.json', 'sdpp-timestamp-trust-00.json', 'sdpp-embedded-vectors-00.json', 'sdpp-keyhistory-vectors-00.json',
-  'sdpp-live-dnssec-00.json', 'sdpp-witness-cases-00.json',
-  'sdpp-sigsum-vectors-00.json']) {
+  'sdpp-live-dnssec-00.json', 'sdpp-witness-cases-00.json']) {
   copyFileSync(`fixtures/${name}`, `${out}/${name}`);
 }
 

@@ -388,7 +388,7 @@ type checkDomainResult struct {
 	Pub      *fileFinding `json:"pub"`
 	// RevocationRecord is the TXT value that would revoke the selector (for an active key).
 	RevocationRecord *string `json:"revocation_record"`
-	// History is the domain's key history as served, with its public log check: informational, it never
+	// History is the domain's key history as served: informational, it never
 	// changes the verdict.
 	History *domainHistoryJSON `json:"history"`
 	// Registration is when the registrable domain was registered (RDAP), against lookalike domains:
@@ -401,7 +401,7 @@ type domainCheckOptions struct {
 	NoWitness bool `json:"noWitness"`
 }
 
-// checkDomain runs the checks; lookup, get and the fields of fetch (the key history, its log files and
+// checkDomain runs the checks; lookup, get and the fields of fetch (the key history and
 // RDAP) default to the network.
 func checkDomain(domain, selector, resolver string, opts domainCheckOptions, lookup func(domain, selector, resolver string) (sdpp.Answer, error),
 	get publisherGetter, fetch signalFetch) (*checkDomainResult, error) {
@@ -577,12 +577,12 @@ func checkDomain(domain, selector, resolver string, opts domainCheckOptions, loo
 	}
 	now := signalClock().Unix()
 	// The history is compared with the key record only when the lookup gave a usable answer.
-	r.History = checkDomainHistory(domain, selector, fetch, now, lookupErr == nil && state != "indeterminate", answer.TXT)
-	r.Registration = newRegistrationJSON(checkRegistration(domain, fetch.rdap(), now, nil), logStart(r.History.log), now)
+	r.History = checkDomainHistory(domain, selector, fetch, lookupErr == nil && state != "indeterminate", answer.TXT)
+	r.Registration = newRegistrationJSON(checkRegistration(domain, fetch.rdap(), now, nil), now)
 	return r, nil
 }
 
-// signals are the informational rows of check-domain: the key history with its public log, and the domain age.
+// signals are the informational rows of check-domain: the key history and the domain age.
 func (r *checkDomainResult) signals() []historyRow {
 	return append(r.History.view(), r.Registration.rows()...)
 }

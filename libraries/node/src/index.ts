@@ -1,5 +1,5 @@
 /**
- * SDPP (Simple Domain Provenance Protocol) for Node.js — the public library API of libraries/API.md (version 0.3.0).
+ * SDPP (Simple Domain Provenance Protocol) for Node.js — the public library API of libraries/API.md (version 0.4.0-preview.2).
  *
  * Signatures are pure ML-DSA (FIPS 204, `@noble/post-quantum`) and every hash is SHA-512. The protocol logic is the
  * browser reference implementation in web/*.ts, bundled into this package at build time.
@@ -277,7 +277,7 @@ export interface TimestampAttachOptions extends TimestampTargetOptions {
 
 interface ErrorClass<T extends Error = Error> { new (message?: string): T; readonly prototype: T }
 
-export const VERSION = '0.3.0';
+export const VERSION = '0.4.0-preview.2';
 export const ALGORITHMS: readonly Algorithm[] = Object.freeze(['mldsa87', 'mldsa65'] as const);
 export const DEFAULT_ALGORITHM: Algorithm = 'mldsa87';
 export const SUPPORTED_FORMATS: readonly string[] = Object.freeze(embed.BINDINGS.map(b => b.name));
@@ -1155,16 +1155,6 @@ export function historyUrl(domain: string): string {
   return keyhistory.historyUrl(domain);
 }
 
-/** `https://<domain>/.well-known/sdpp/history/submitter.pub`: the log submitter's public key (OpenSSH ssh-ed25519). */
-export function historySubmitterUrl(domain: string): string {
-  return keyhistory.historySubmitterUrl(domain);
-}
-
-/** `https://<domain>/.well-known/sdpp/history/<index>.proof`: the log proof of entry `index` (0 to 2047). */
-export function historyProofUrl(domain: string, index: number): string {
-  return keyhistory.historyProofUrl(domain, index);
-}
-
 /**
  * GET historyUrl(domain) under the rules of fetchHttpsKey (HTTPS only; no credentials, query or referrer; public
  * destinations; HTTP 200 and `text/plain`; at most one redirect, to the same path on the alternate host), at most
@@ -1216,11 +1206,6 @@ export function findHistoryForks(lines: Iterable<string>): string[][] {
 /** Null when `current` keeps every entry of `pinned` (it may append); otherwise the first rewritten or removed index. */
 export function historyDivergence(pinned: readonly string[], current: readonly string[]): number | null {
   return keyhistory.historyDivergence([...pinned], [...current]);
-}
-
-/** SHA-256 of an entry line without its LF: the 32-octet message logged in Sigsum. */
-export function historyLogMessage(line: string): Uint8Array {
-  return keyhistory.historyLogMessage(line);
 }
 
 /** The signing input KI(role) of `U` for `pop` (the new key) or `endorse` (the endorser), for external signers. */

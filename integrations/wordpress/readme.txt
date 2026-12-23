@@ -12,7 +12,7 @@ Publish post-quantum SDPP domain keys at /.well-known/sdpp/ and sign uploaded Wo
 
 == Description ==
 
-**Development preview 0.4.0-preview.1.** This unsigned ZIP is built locally, not distributed through the stable WordPress channel. The Stable tag remains 0.3.0, which does not include key record witnesses.
+**Development preview 0.4.0-preview.2.** This unsigned ZIP is built locally, not distributed through the stable WordPress channel. The Stable tag remains 0.3.0, which does not include key record witnesses.
 
 SDPP Provenance makes your WordPress site a verified Simple Domain Provenance Protocol (SDPP) publisher in minutes:
 
@@ -24,7 +24,7 @@ SDPP Provenance makes your WordPress site a verified Simple Domain Provenance Pr
 
 == Installation ==
 
-1. For the witness preview, build the source with `npm run build` and use `dist/downloads/sdpp-wordpress-0.4.0-preview.1.zip`. The stable plugin predates these checks.
+1. For the witness preview, build the source with `npm run build` and use `dist/downloads/sdpp-wordpress-0.4.0-preview.2.zip`. The stable plugin predates these checks.
 2. In WordPress Admin, go to **Plugins -> Add New -> Upload Plugin** and upload the ZIP file.
 3. Activate **SDPP Provenance**.
 4. Open **Settings -> SDPP Provenance** and follow the 4-step wizard.
@@ -37,11 +37,11 @@ Only for proven unsigned DNS, after three independent resolvers agree and with t
 
 = Can I publish an SDPP key history? =
 
-Yes. A key history is optional and never changes a verification result. Make it offline with the `sdpp` CLI (see https://sdpp.net/publishers.html#key-history) and upload `entries.txt`, its `N.proof` files and `submitter.pub`, unchanged and in binary mode, to `/.well-known/sdpp/history/` in your document root. The plugin does not intercept these files: the web server serves files that exist before WordPress runs. Serve them as `text/plain` with `Access-Control-Allow-Origin: *`; the plugin's README.md has Apache and nginx examples.
+Yes. A key history is optional and never changes a verification result. Make it offline with the `sdpp` CLI (see https://sdpp.net/publishers.html#key-history) and upload `entries.txt` unchanged in binary mode to `/.well-known/sdpp/history/` in your document root. Serve it as `text/plain` with `Access-Control-Allow-Origin: *`. The plugin does not intercept the file. Its README.md has Apache and nginx examples.
 
 == Changelog ==
 
-= 0.4.0-preview.1 =
+= 0.4.0-preview.2 =
 * Check three-resolver agreement and optional public captures without requiring a website visit.
 
 = 0.3.0 =

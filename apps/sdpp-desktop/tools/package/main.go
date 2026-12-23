@@ -26,7 +26,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -128,7 +127,7 @@ func main() {
 	bin := flag.String("bin", "build", "folder with <goos>-<goarch>/sdpp[.exe]")
 	out := flag.String("out", "dist", "output folder")
 	license := flag.String("license", "LICENSE", "license file to include")
-	dataDir := flag.String("data", ".", "folder with the data files built into sdpp (public_suffix_list.dat, sigsum_policies)")
+	dataDir := flag.String("data", ".", "folder with the data files built into sdpp (public_suffix_list.dat)")
 	flavor := flag.String("flavor", "desktop", "desktop (app + CLI) or cli (command-line-only build)")
 	flag.Parse()
 	if *version == "" {
@@ -223,7 +222,7 @@ func main() {
 
 const appBundle = "SDPP Desktop.app"
 
-// Read the notices from the data files and the modules selected by go.mod.
+// Read the notices for the bundled data.
 func bundledNotices(dir string) (string, error) {
 	psl, err := os.ReadFile(filepath.Join(dir, "public_suffix_list.dat"))
 	if err != nil {
@@ -232,10 +231,6 @@ func bundledNotices(dir string) (string, error) {
 	m := regexp.MustCompile(`(?m)^// VERSION: (\S+)\r?$`).FindSubmatch(psl)
 	if m == nil {
 		return "", fmt.Errorf("public_suffix_list.dat has no VERSION line")
-	}
-	license, err := os.ReadFile(filepath.Join(dir, "sigsum_policies", "LICENSE"))
-	if err != nil {
-		return "", err
 	}
 	parts := []string{
 		"Bundled data and software",
@@ -249,27 +244,6 @@ func bundledNotices(dir string) (string, error) {
 		"file, You can obtain one at https://mozilla.org/MPL/2.0/. Its source is",
 		"apps/sdpp-desktop/public_suffix_list.dat in the SDPP source repository (https://github.com/jlavista/SDPP).",
 		"",
-		"Sigsum trust policies and submission client - sigsum-go (BSD-2-Clause)",
-		"",
-		"sigsum-go (https://git.glasklar.is/sigsum/core/sigsum-go), used to submit signed key history",
-		"hashes and check proofs under the built-in Sigsum trust policies.",
-		"",
-		strings.TrimSpace(strings.ReplaceAll(string(license), "\r\n", "\n")),
-		"",
-	}
-	for _, module := range []string{"filippo.io/edwards25519", "golang.org/x/crypto"} {
-		root, err := exec.Command("go", "list", "-mod=readonly", "-m", "-f", "{{.Dir}}", module).Output()
-		if err != nil {
-			return "", fmt.Errorf("locate %s for NOTICES.txt: %w", module, err)
-		}
-		if len(bytes.TrimSpace(root)) == 0 {
-			return "", fmt.Errorf("no module directory for %s", module)
-		}
-		license, err := os.ReadFile(filepath.Join(strings.TrimSpace(string(root)), "LICENSE"))
-		if err != nil {
-			return "", err
-		}
-		parts = append(parts, module+" (BSD-3-Clause)", "", strings.TrimSpace(strings.ReplaceAll(string(license), "\r\n", "\n")), "")
 	}
 	return strings.Join(parts, "\n"), nil
 }

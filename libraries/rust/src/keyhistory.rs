@@ -3,8 +3,8 @@
 //!
 //! Each entry adds, retires or revokes one selector's key. It is signed with ML-DSA (the added key proves possession,
 //! `pb`; an active key of the domain endorses the change, `ob`) and linked to the previous entry by SHA-512. Domains
-//! serve the entries at `https://<d>/.well-known/sdpp/history/entries.txt` and record SHA-256 of each entry in a
-//! public transparency log, so monitors can detect unexpected key changes and verifiers can show when a key was added
+//! serve the entries at `https://<d>/.well-known/sdpp/history/entries.txt`. Monitors can compare a saved prefix
+//! with the current history. Verifiers can show when the publisher says a key was added
 //! and which key endorsed it. The history is informational: nothing here changes an SDPP verification result, and
 //! only [`fetch_history`](crate::fetch_history) uses the network.
 
@@ -15,7 +15,7 @@ use std::sync::OnceLock;
 
 use indexmap::IndexMap;
 use regex::Regex;
-use sha2::{Digest, Sha256, Sha512};
+use sha2::{Digest, Sha512};
 
 use crate::core::{LATEST_TIME, MAX_LINE, Record, b64, decode64, iso, owner};
 use crate::error::{Error, Result};
@@ -308,25 +308,6 @@ fn check_domain(domain: &str) -> Result<()> {
 pub fn history_url(domain: &str) -> Result<String> {
     check_domain(domain)?;
     Ok(format!("https://{domain}{HISTORY_DIRECTORY}entries.txt"))
-}
-
-/// `https://<domain>/.well-known/sdpp/history/<index>.proof`: the transparency-log proof of entry `index`. An
-/// [`Error::InvalidArgument`] unless the index is from 0 to 2047.
-pub fn history_proof_url(domain: &str, index: i64) -> Result<String> {
-    check_domain(domain)?;
-    if !(0..MAX_HISTORY_ENTRIES as i64).contains(&index) {
-        return Err(Error::InvalidArgument(format!(
-            "Entry index must be an integer from 0 to {}",
-            MAX_HISTORY_ENTRIES - 1
-        )));
-    }
-    Ok(format!("https://{domain}{HISTORY_DIRECTORY}{index}.proof"))
-}
-
-/// `https://<domain>/.well-known/sdpp/history/submitter.pub`: the log submitter's public key.
-pub fn history_submitter_url(domain: &str) -> Result<String> {
-    check_domain(domain)?;
-    Ok(format!("https://{domain}{HISTORY_DIRECTORY}submitter.pub"))
 }
 
 // --- Entries ---------------------------------------------------------------------------------------------------------
@@ -724,18 +705,6 @@ pub fn find_history_forks<S: AsRef<str>>(lines: &[S]) -> Result<Vec<Vec<String>>
 /// index that was rewritten or removed.
 pub fn history_divergence<A: AsRef<str>, B: AsRef<str>>(pinned: &[A], current: &[B]) -> Option<usize> {
     pinned.iter().enumerate().position(|(i, line)| current.get(i).is_none_or(|c| c.as_ref() != line.as_ref()))
-}
-
-/// The 32 octets recorded in a transparency log for an entry: SHA-256 of the line without its LF. An
-/// [`Error::InvalidArgument`] for an empty line, a line over 131072 octets or an octet outside printable ASCII; the
-/// entry is not otherwise parsed.
-pub fn history_log_message(line: &str) -> Result<[u8; 32]> {
-    if !printable(line.as_bytes()) {
-        return Err(Error::InvalidArgument("Expected a key history entry line".into()));
-    }
-    let mut message = [0u8; 32];
-    message.copy_from_slice(&Sha256::digest(line.as_bytes()));
-    Ok(message)
 }
 
 // --- The kh evidence field -------------------------------------------------------------------------------------------

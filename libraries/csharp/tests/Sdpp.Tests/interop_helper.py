@@ -1,6 +1,6 @@
 """Interop helper for the C# tests: reads one JSON command on stdin and writes JSON on stdout (bytes as Base64).
 
-Uses the Python SDPP 0.3.0 API; PYTHONPATH must contain the repository's python/ and python/tests/ folders.
+Uses the Python SDPP 0.4.0-preview.2 API; PYTHONPATH must contain the repository's python/ and python/tests/ folders.
 """
 
 import base64

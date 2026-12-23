@@ -9,7 +9,7 @@ using System.Text.RegularExpressions;
 namespace Sdpp;
 
 /// <summary>
-/// The SDPP (Simple Domain Provenance Protocol) library API, version 0.3.0 (see <c>libraries/API.md</c>): pure ML-DSA
+/// The SDPP (Simple Domain Provenance Protocol) library API, version 0.4.0-preview.2 (see <c>libraries/API.md</c>): pure ML-DSA
 /// (FIPS 204) signatures and SHA-512. Outside the <c>Sdpp</c> namespace, call it as <c>Sdpp.Sdpp.SignFile(...)</c> or add
 /// <c>using static Sdpp.Sdpp;</c>. ML-DSA needs .NET 10 on Windows (CNG) or Linux with OpenSSL 3.5 or later; macOS is not
 /// supported (<see cref="SdppPlatformException"/>).
@@ -17,7 +17,7 @@ namespace Sdpp;
 public static class Sdpp
 {
     /// <summary>Library API version.</summary>
-    public const string Version = "0.3.0";
+    public const string Version = "0.4.0-preview.2";
 
     /// <summary>Signature algorithm registry names, default first (<c>mldsa87</c>, <c>mldsa65</c>).</summary>
     public static readonly IReadOnlyList<string> Algorithms = Array.AsReadOnly(Alg.Names.ToArray());
@@ -641,18 +641,6 @@ public static class Sdpp
     public static string HistoryUrl(string domain) => KeyHistory.Url(domain);
 
     /// <summary>
-    /// <c>https://&lt;domain&gt;/.well-known/sdpp/history/submitter.pub</c>: the transparency log submitter's public key, one
-    /// OpenSSH <c>ssh-ed25519</c> line, optionally preceded by <c>sigsum-policy="&lt;name&gt;"</c>.
-    /// </summary>
-    public static string HistorySubmitterUrl(string domain) => KeyHistory.SubmitterUrl(domain);
-
-    /// <summary>
-    /// <c>https://&lt;domain&gt;/.well-known/sdpp/history/&lt;index&gt;.proof</c>, the log proof of entry <paramref name="index"/>;
-    /// <see cref="SdppException"/> unless the index is from 0 to 2047.
-    /// </summary>
-    public static string HistoryProofUrl(string domain, int index) => KeyHistory.ProofUrl(domain, index);
-
-    /// <summary>
     /// GET <see cref="HistoryUrl"/> under the rules of <see cref="FetchHttpsKey"/> (HTTPS only; no credentials, query or
     /// referrer; HTTP 200 and <c>text/plain</c>; at most one redirect, to the same path on the alternate host that
     /// <see cref="RedirectAllowed"/> accepts), at most 16,777,216 octets within 60 seconds. A failure is
@@ -724,12 +712,6 @@ public static class Sdpp
     /// </summary>
     public static int? HistoryDivergence(IReadOnlyList<string> pinned, IReadOnlyList<string> current) =>
         KeyHistory.Divergence(pinned, current);
-
-    /// <summary>
-    /// SHA-256 of the entry line without its LF: the 32-octet message logged in Sigsum. <see cref="SdppException"/> for an
-    /// empty line, a line over 131,072 octets or a character outside printable ASCII; the entry is not otherwise parsed.
-    /// </summary>
-    public static byte[] HistoryLogMessage(string line) => KeyHistory.LogMessage(line);
 
     /// <summary>
     /// <c>KI(role) = "SDPP1-KH" || 0x00 || role || 0x00 || U</c> for <paramref name="role"/> <c>pop</c> (<c>pb</c>) or

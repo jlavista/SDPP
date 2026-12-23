@@ -15,8 +15,6 @@ export const FUTURE_SLACK = 86400;
 export const RECENT_DAYS = 30;
 
 export const RECENT_FINDING = `registered less than ${RECENT_DAYS} days ago; make sure this is the domain you expect`;
-export const EARLIER_FINDING = 'the key history was on public record before this registration; it may belong to an ' +
-  'earlier holder of the domain or have been prepared in advance';
 
 const RFC3339 = /^([0-9]{4})-([0-9]{2})-([0-9]{2})[Tt]([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.[0-9]+)?(?:[Zz]|([+-])([0-9]{2}):([0-9]{2}))$/;
 const MARKER = /^\/\/ ===(BEGIN|END) (ICANN|PRIVATE) DOMAINS===$/;
@@ -349,11 +347,9 @@ export function ageText(seconds: number): string | null {
   return `${Math.floor((days * 4) / 1461)} years ago`;
 }
 
-/** Warnings about a found registration: it is recent, or the key history was on public record (at `logged`) before it. */
-export function findings(registration: Registration, now: number, logged: number | null = null): string[] {
+export function findings(registration: Registration, now: number): string[] {
   if (registration.status !== 'found' || registration.registered === null) return [];
   const out: string[] = [];
   if (now - registration.registered < RECENT_DAYS * 86400) out.push(RECENT_FINDING);
-  if (logged !== null && logged < registration.registered) out.push(EARLIER_FINDING);
   return out;
 }

@@ -170,13 +170,9 @@ def test_age_text(seconds, text):
     assert rdap.age_text(seconds) == text
 
 
-def test_findings_warn_of_a_recent_registration_and_of_a_history_logged_before_it():
+def test_findings_warn_of_a_recent_registration():
     def found(registered: int) -> rdap.Registration:
         return rdap.Registration("example.org", "found", "example.org", registered, "https://rdap.example/")
     assert rdap.findings(found(TIME - 30 * DAY), TIME) == []
     assert rdap.findings(found(TIME - 30 * DAY + 1), TIME) == [rdap.RECENT_FINDING]
-    assert rdap.findings(found(TIME - 400 * DAY), TIME, logged=TIME - 400 * DAY) == []
-    assert rdap.findings(found(TIME - 400 * DAY), TIME, logged=TIME - 401 * DAY) == [rdap.EARLIER_FINDING]
-    assert rdap.findings(found(TIME - DAY), TIME, logged=TIME - 2 * DAY) == [rdap.RECENT_FINDING,
-                                                                           rdap.EARLIER_FINDING]
     assert rdap.findings(rdap.Registration("example.org", "unavailable", reason="timed out"), TIME) == []

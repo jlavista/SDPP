@@ -1,5 +1,5 @@
 /**
- * SDPP .well-known/sdpp/ Cloudflare Worker (v0.3.0, BSD-3-Clause)
+ * SDPP .well-known/sdpp/ Cloudflare Worker (v0.4.0-preview.2, BSD-3-Clause)
  *
  * Serves /.well-known/sdpp/<selector>.txt and /.well-known/sdpp/<selector>.pub
  * at the Cloudflare edge with exact SDPP headers (text/plain + CORS), while
@@ -7,9 +7,8 @@
  * Squarespace, Webflow, Shopify, Ghost, WordPress, or any custom host).
  *
  * An optional key history stays on your origin: GET and HEAD requests for
- * /.well-known/sdpp/history/entries.txt, /.well-known/sdpp/history/<n>.proof
- * (n from 0 to 2047) and /.well-known/sdpp/history/submitter.pub are passed
- * through unchanged, with Access-Control-Allow-Origin: * added. Every other
+ * /.well-known/sdpp/history/entries.txt pass through unchanged, with
+ * Access-Control-Allow-Origin: * added. Every other
  * path under /.well-known/sdpp/ is 404.
  *
  * Configure keys either via the SDPP_KEYS environment variable (JSON map) or
@@ -27,17 +26,13 @@ export const INLINE_KEYS = {
 const SELECTOR_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const PREFIX = '/.well-known/sdpp/';
 const MAX_CACHE_SECONDS = 300;
-const HISTORY_RE = /^history\/(?:entries\.txt|submitter\.pub|(0|[1-9][0-9]{0,3})\.proof)$/;
-const MAX_HISTORY_ENTRIES = 2048;
 
 export function isValidSelector(selector) {
   return typeof selector === 'string' && SELECTOR_RE.test(selector);
 }
 
-// True for exactly entries.txt, submitter.pub and <n>.proof (decimal, no leading zeros, n < 2048) under history/.
 export function isHistoryPath(tail) {
-  const match = typeof tail === 'string' ? HISTORY_RE.exec(tail) : null;
-  return match !== null && (match[1] === undefined || Number(match[1]) < MAX_HISTORY_ENTRIES);
+  return tail === 'history/entries.txt';
 }
 
 const MAX_UNIX_TIME = 253402300799;

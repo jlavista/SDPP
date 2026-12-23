@@ -2,10 +2,8 @@ package main
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,16 +27,9 @@ const (
 	histTime   = int64(1795284000) // 2026-11-21 18:00:00 UTC
 	historyURL = "https://example.org/.well-known/sdpp/history/entries.txt"
 	verdictEnd = "\nKey history and domain age are informational: they never change the verdict above.\n"
-	// offlineLogJSON is the "log" of a valid key history whose log files cannot be fetched (the TestMain stub).
-	offlineLogJSON = `{"status": "unavailable", "policy": null, "entries": [], "reason": "network disabled in tests"}`
 )
 
-// The rows check-domain adds after the key history rows when the log files and RDAP cannot be fetched (the
-// TestMain stubs): the public log of a valid history and the domain age.
-var (
-	offlineLog = rows("Public log", "not checked: submitter.pub is unavailable: network disabled in tests")
-	offlineAge = rows("Domain age", "unavailable (network disabled in tests)")
-)
+var offlineAge = rows("Domain age", "unavailable (network disabled in tests)")
 
 // must returns a function that fails the test on an error and else returns the value.
 func must(t *testing.T) func(string, error) string {
@@ -276,8 +267,7 @@ func TestHistoryAddRetireRevoke(t *testing.T) {
 		"",
 		"Next:",
 		"1. Publish entries.txt, unchanged, at " + historyURL,
-		"2. Log the new entry in the Sigsum transparency log: sdpp history-log " + shellQuote(history) + " --out log-messages",
-		"3. Keep " + rootPEM + " offline: a root key has no key record and never signs files",
+		"2. Keep " + rootPEM + " offline: a root key has no key record and never signs files",
 	}, "\n") + "\n"
 	if code != 0 || errs != "" || out != want {
 		t.Fatalf("history-add root: exit %d, %q\n%s\nwant\n%s", code, errs, out, want)
@@ -317,8 +307,8 @@ func TestHistoryAddRetireRevoke(t *testing.T) {
 	code, out, errs = runCLI(t, "", argv("history-add", common, "--selector", "key2", "--key", key2PEM, "--unendorsed")...)
 	if code != 0 || errs != "warning: entry #2 is an unendorsed change: verifiers and monitors flag it\n" ||
 		!strings.Contains(out, "  Entry        #2  2026-11-21 18:00:00 UTC  add key2, UNENDORSED\n") ||
-		!strings.HasSuffix(out, "3. Then publish the key record of key2 (and its HTTPS copy for witnesses):\n"+
-			"     key2._sdpp.example.org TXT \""+keyLine(t, key2)+"\"\n4. Once live, run: sdpp witness save --domain example.org --selector key2\n") {
+		!strings.HasSuffix(out, "2. Then publish the key record of key2 (and its HTTPS copy for witnesses):\n"+
+			"     key2._sdpp.example.org TXT \""+keyLine(t, key2)+"\"\n3. Once live, run: sdpp witness save --domain example.org --selector key2\n") {
 		t.Errorf("unendorsed add: exit %d, %q\n%s", code, errs, out)
 	}
 
@@ -330,8 +320,8 @@ func TestHistoryAddRetireRevoke(t *testing.T) {
 	code, out, errs = runCLI(t, "", argv("history-retire", common, "--selector", "key1", "--not-after", cutoff, endorsed)...)
 	if code != 0 || errs != "" ||
 		!strings.Contains(out, "  Entry        #3  2026-11-21 18:00:00 UTC  retire key1 from 2026-11-22 18:00:00 UTC, endorsed by root\n") ||
-		!strings.HasSuffix(out, "3. Give the key record the same cutoff (and its HTTPS copy, if served):\n"+
-			"     key1._sdpp.example.org TXT \""+keyLine(t, key1)+"; na="+cutoff+"\"\n4. Once live, run: sdpp witness save --domain example.org --selector key1\n") {
+		!strings.HasSuffix(out, "2. Give the key record the same cutoff (and its HTTPS copy, if served):\n"+
+			"     key1._sdpp.example.org TXT \""+keyLine(t, key1)+"; na="+cutoff+"\"\n3. Once live, run: sdpp witness save --domain example.org --selector key1\n") {
 		t.Errorf("retire: exit %d, %q\n%s", code, errs, out)
 	}
 
@@ -420,11 +410,10 @@ func TestHistoryVerify(t *testing.T) {
 		Keys     []json.RawMessage
 		Findings []findingJSON
 		DNS      json.RawMessage
-		Log      json.RawMessage
 	}
 	json.Unmarshal(raw, &result)
-	if code != 1 || !slices.Equal(orderedKeys(t, raw), []string{"domain", "source", "valid", "entries", "keys", "findings", "dns", "log"}) ||
-		result.Source != path || !result.Valid || len(result.Entries) != 3 || len(result.Keys) != 3 || string(result.Log) != "null" {
+	if code != 1 || !slices.Equal(orderedKeys(t, raw), []string{"domain", "source", "valid", "entries", "keys", "findings", "dns"}) ||
+		result.Source != path || !result.Valid || len(result.Entries) != 3 || len(result.Keys) != 3 {
 		t.Fatalf("history-verify --json: exit %d\n%s", code, raw)
 	}
 	var found []string
@@ -493,94 +482,6 @@ func TestHistoryVerify(t *testing.T) {
 	}
 }
 
-func TestHistoryLog(t *testing.T) {
-	dir := t.TempDir()
-	h := newKeyHistory(t, newKey(t, sdpp.AlgorithmMLDSA87), newKey(t, sdpp.AlgorithmMLDSA65))
-	path := writeHistory(t, filepath.Join(dir, "history", "entries.txt"), h.lines)
-	folder, messages := filepath.Dir(path), filepath.Join(dir, "messages")
-	message := func(i int) string { return filepath.Join(messages, strconv.Itoa(i)) }
-	stubHistory(t, func(string) ([]byte, error) {
-		t.Error("history-log fetched a key history")
-		return nil, errOffline
-	})
-
-	code, out, errs := runCLI(t, "", "history-log", path, "--out", messages)
-	if code != 0 || errs != "" || !slices.Equal(dirNames(t, messages), []string{"0", "1", "2"}) {
-		t.Fatalf("history-log: exit %d, %q\n%s", code, errs, out)
-	}
-	for i, line := range h.lines {
-		if sum := sha256.Sum256([]byte(line)); !bytes.Equal(mustRead(t, message(i)), sum[:]) {
-			t.Errorf("message %d is not the SHA-256 of entry #%d", i, i)
-		}
-	}
-	head := path + ": 3 entries in the key history of example.org\n" +
-		"  Messages     " + messages + ": SHA-256 of each entry, 32 octets per file (3 new)\n" +
-		"  Proofs       missing for #0, #1, #2\n\n"
-	submit := "sigsum-submit --raw-hash -k SUBMITTER_KEY -P sigsum-generic-2025-1 -O " + shellQuote(folder) + " " +
-		shellQuote(message(0)) + " " + shellQuote(message(1)) + " " + shellQuote(message(2))
-	check := "\n  sigsum-verify --raw-hash -k " + shellQuote(filepath.Join(folder, "submitter.pub")) + " -P sigsum-generic-2025-1 " +
-		shellQuote(filepath.Join(folder, "0.proof")) + " < " + shellQuote(message(0)) + "\n"
-	if !strings.HasPrefix(out, head) || !strings.Contains(out, "\n  "+submit+"\n  SUBMITTER_KEY is the Sigsum submitter's private key") ||
-		!strings.Contains(out, check) ||
-		!strings.HasSuffix(out, "https://example.org/.well-known/sdpp/history/submitter.pub. Nothing was sent to a log.\n") {
-		t.Errorf("history-log:\n%s", out)
-	}
-
-	writeFile(t, filepath.Join(folder, "0.proof"), []byte("version=2\n"))
-	code, out, _ = runCLI(t, "", "history-log", path, "--out", messages, "--policy", "sigsum-test-2025-3", "--submitter-key",
-		"submit.key")
-	if code != 0 || !strings.Contains(out, "(0 new)") || !strings.Contains(out, "  Proofs       present for #0, missing for #1, #2\n") ||
-		!strings.Contains(out, "\n  sigsum-submit --raw-hash -k submit.key -P sigsum-test-2025-3 -O "+shellQuote(folder)+" "+
-			shellQuote(message(1))+" "+shellQuote(message(2))+"\n  Add -a TOKEN_KEY") {
-		t.Errorf("history-log with a proof: exit %d\n%s", code, out)
-	}
-	for _, i := range []int{1, 2} {
-		writeFile(t, filepath.Join(folder, strconv.Itoa(i)+".proof"), []byte("version=2\n"))
-	}
-	var raw json.RawMessage
-	code, _ = runJSON(t, &raw, "history-log", path, "--out", messages, "--json")
-	var result struct {
-		Domain        string
-		Entries       int
-		Messages      []json.RawMessage
-		MissingProofs []int `json:"missing_proofs"`
-		Submit        *string
-		Verify        string
-	}
-	json.Unmarshal(raw, &result)
-	if code != 0 || !slices.Equal(orderedKeys(t, raw), []string{"history", "domain", "entries", "policy", "messages", "missing_proofs",
-		"submit", "verify"}) || result.Domain != histDomain || result.Entries != 3 || result.MissingProofs == nil ||
-		len(result.MissingProofs) != 0 || result.Submit != nil || len(result.Messages) != 3 {
-		t.Fatalf("history-log --json: exit %d\n%s", code, raw)
-	}
-	sum := sha256.Sum256([]byte(h.lines[2]))
-	sameJSON(t, "messages[2]", result.Messages[2], `{"index": 2, "path": `+js(message(2))+`, "sha256": `+
-		js(hex.EncodeToString(sum[:]))+`, "proof": `+js(filepath.Join(folder, "2.proof"))+`}`)
-	if !strings.HasSuffix(result.Verify, shellQuote(filepath.Join(folder, "2.proof"))+" < "+shellQuote(message(2))) {
-		t.Errorf("verify: %q", result.Verify)
-	}
-
-	writeFile(t, message(1), make([]byte, 32))
-	code, _, errs = runCLI(t, "", "history-log", path, "--out", messages)
-	if code != 2 || !strings.Contains(errs, "already exists with other content") || !bytes.Equal(mustRead(t, message(1)), make([]byte, 32)) {
-		t.Errorf("other content: exit %d, %q", code, errs)
-	}
-	none := filepath.Join(dir, "none")
-	if code, _, errs := runCLI(t, "", "history-log", writeFile(t, filepath.Join(dir, "empty.txt"), nil), "--out", none); code != 2 ||
-		!strings.Contains(errs, "has no entries") {
-		t.Errorf("empty history: exit %d, %q", code, errs)
-	}
-	code, _, errs = runCLI(t, "", "history-log", writeHistory(t, filepath.Join(dir, "broken.txt"), []string{h.lines[0], h.lines[2]}),
-		"--out", none)
-	if code != 2 || !strings.Contains(errs, "the key history is invalid at entry #1 (broken-chain)") ||
-		!strings.Contains(errs, "nothing was prepared") || fileExists(none) {
-		t.Errorf("broken history: exit %d, %q", code, errs)
-	}
-	if code, _, errs := runCLI(t, "", "history-log", path); code != 2 || !strings.Contains(errs, "the following arguments are required: --out") {
-		t.Errorf("no --out: exit %d, %q", code, errs)
-	}
-}
-
 // TestKeyHistoryExample checks the example history of the repository (examples/key-history) against its README.
 func TestKeyHistoryExample(t *testing.T) {
 	path := filepath.Join("..", "..", "examples", "key-history", "entries.txt")
@@ -597,22 +498,6 @@ func TestKeyHistoryExample(t *testing.T) {
 `
 	if code != 0 || errs != "" || out != want {
 		t.Fatalf("history-verify: exit %d, %q\n%s\nwant\n%s", code, errs, out, want)
-	}
-
-	messages := filepath.Join(t.TempDir(), "messages")
-	if code, out, errs := runCLI(t, "", "history-log", path, "--out", messages); code != 0 || errs != "" {
-		t.Fatalf("history-log: exit %d, %q\n%s", code, errs, out)
-	}
-	for i, sum := range []string{
-		"8237e30249b8f216f92f84296faffa629bc96e7a9541a3dc5383a1ea226f1df3",
-		"65a86354d5f6d25e59746746bd1bcfb78c78a9faee0444da8b1abb8fb932bced",
-		"6e2c452cf85e073abb8d5d8098722716872ff8e4de45259f2b499b04b1a543ef",
-		"46fc8227997a052f84db8b2b0207fd2921261536ff42e8e05ee30a64cabd0768",
-		"6e6635412e3a2efdc4db2b35119306c08901efdc00c0f2c2c2567d2f5491dc1a",
-	} {
-		if got := hex.EncodeToString(mustRead(t, filepath.Join(messages, strconv.Itoa(i)))); got != sum {
-			t.Errorf("message %d: %s, want %s", i, got, sum)
-		}
 	}
 
 	// check-domain with the key records of the README.
@@ -635,7 +520,7 @@ func TestKeyHistoryExample(t *testing.T) {
 	} {
 		z.publish(t, histDomain, tc.selector, tc.record)
 		if code, out, _ := runCLI(t, "", "check-domain", histDomain, tc.selector); code != tc.code ||
-			!strings.HasSuffix(out, "\n"+tc.rows+offlineLog+offlineAge+verdictEnd) {
+			!strings.HasSuffix(out, "\n"+tc.rows+offlineAge+verdictEnd) {
 			t.Errorf("check-domain %s with %q: exit %d\n%s\nwant the rows\n%s", tc.selector, tc.record, code, out, tc.rows)
 		}
 	}
@@ -783,7 +668,6 @@ func TestVerifyHistory(t *testing.T) {
 	code, out, errs := runCLI(t, "", "verify", notes, "--history")
 	want := plain + "  Key history  key1 added 2026-11-21, endorsed by root; revoked 2026-11-21; 4 entries\n" +
 		"               The record claims to have been signed when the history had 3 entries\n" +
-		"  Public log   not checked: submitter.pub is unavailable: network disabled in tests\n" +
 		"\nKey history is informational: it never changes the results above.\n"
 	if code != 0 || errs != "" || out != want || !slices.Equal(fetched, []string{histDomain}) {
 		t.Errorf("verify --history: exit %d, %q, fetched %v\n%s\nwant\n%s", code, errs, fetched, out, want)
@@ -807,8 +691,7 @@ func TestVerifyHistory(t *testing.T) {
 		`2026-11-21; 4 entries", "findings": [{"index": 2, "level": "note", "code": "pointer-found", "text": "The record claims to `+
 		`have been signed when the history had 3 entries", "selector": null}]}`)
 	sameJSON(t, "histories", raw[bytes.Index(raw, []byte(`"histories": `))+len(`"histories": `):len(bytes.TrimRight(raw, "\n"))-1],
-		`{"example.org": {"url": "`+historyURL+`", "status": "valid", "entries": 4, "error": null, "reason": null, "log": `+
-			offlineLogJSON+`}}`)
+		`{"example.org": {"url": "`+historyURL+`", "status": "valid", "entries": 4, "error": null, "reason": null}}`)
 
 	after := writeFile(t, filepath.Join(dir, "after.txt"), []byte("after\n"))
 	if code, _, _ := runCLI(t, "", argv("sign", after, s.opts(), "--no-timestamp", "--history",
@@ -829,12 +712,9 @@ func TestVerifyHistory(t *testing.T) {
 		t.Errorf("invalid history changed the result: exit %d\n%s", code, raw)
 	}
 	sameJSON(t, "invalid history", doc.Records[0].History, `{"summary": "Key history: INVALID at entry #1 (broken-chain)", "findings": []}`)
-	var status struct{ Error, Log json.RawMessage }
+	var status struct{ Error json.RawMessage }
 	json.Unmarshal(doc.Histories[histDomain], &status)
 	sameJSON(t, "invalid history error", status.Error, `{"index": 1, "code": "broken-chain", "text": "prev is not the SHA-512 of the previous entry"}`)
-	if string(status.Log) != "null" {
-		t.Errorf("the log of an invalid history was checked: %s", status.Log)
-	}
 
 	stubHistory(t, func(string) ([]byte, error) { return nil, errors.New("Key history unavailable: HTTP 404") })
 	code, out, _ = runCLI(t, "", "verify", notes, "--history")
@@ -848,7 +728,7 @@ func TestVerifyHistory(t *testing.T) {
 		t.Errorf("unavailable history: exit %d\n%s", code, raw)
 	}
 	sameJSON(t, "unavailable", doc.Histories[histDomain], `{"url": "`+historyURL+`", "status": "unavailable", "entries": null, `+
-		`"error": null, "reason": "Key history unavailable: HTTP 404", "log": null}`)
+		`"error": null, "reason": "Key history unavailable: HTTP 404"}`)
 }
 
 func TestCheckDomainHistory(t *testing.T) {
@@ -892,7 +772,7 @@ func TestCheckDomainHistory(t *testing.T) {
 		return tail
 	}
 
-	if got, want := check("key1"), rows("Key history", "key1 added 2026-11-21, endorsed by root; 3 entries")+offlineLog+offlineAge+
+	if got, want := check("key1"), rows("Key history", "key1 added 2026-11-21, endorsed by root; 3 entries")+offlineAge+
 		verdictEnd; got != want {
 		t.Errorf("matching key:\n%s\nwant\n%s", got, want)
 	}
@@ -908,22 +788,22 @@ func TestCheckDomainHistory(t *testing.T) {
 
 	z.publish(t, histDomain, "key1", line2)
 	changed := rows("Key history", "key1 added 2026-11-21, endorsed by root; 3 entries",
-		"", "WARNING: DNS publishes a different key for key1 than the history") + offlineLog + offlineAge + verdictEnd
+		"", "WARNING: DNS publishes a different key for key1 than the history") + offlineAge + verdictEnd
 	if got := check("key1"); got != changed {
 		t.Errorf("changed key:\n%s\nwant\n%s", got, changed)
 	}
 	z.publish(t, histDomain, "key3", line2)
 	if got, want := check("key3"), rows("Key history", "WARNING, key3 is not in the key history of example.org",
-		"", "WARNING: DNS publishes a key for key3, which the history lacks")+offlineLog+offlineAge+verdictEnd; got != want {
+		"", "WARNING: DNS publishes a key for key3, which the history lacks")+offlineAge+verdictEnd; got != want {
 		t.Errorf("key not in the history:\n%s\nwant\n%s", got, want)
 	}
 	if got, want := check("key2"), rows("Key history", "key2 added 2026-11-21, endorsed by root; 3 entries",
-		"", "WARNING: key2 is active in the history but has no key record")+offlineLog+offlineAge+verdictEnd; got != want {
+		"", "WARNING: key2 is active in the history but has no key record")+offlineAge+verdictEnd; got != want {
 		t.Errorf("no key record:\n%s\nwant\n%s", got, want)
 	}
 
 	// The comparison is skipped when the lookup failed, was indeterminate or found several key records.
-	unchanged := rows("Key history", "key1 added 2026-11-21, endorsed by root; 3 entries") + offlineLog + offlineAge + verdictEnd
+	unchanged := rows("Key history", "key1 added 2026-11-21, endorsed by root; 3 entries") + offlineAge + verdictEnd
 	z.state = "indeterminate"
 	if got := check("key1"); got != unchanged {
 		t.Errorf("indeterminate:\n%s", got)
@@ -962,8 +842,7 @@ func TestCheckDomainHistory(t *testing.T) {
 	served = h.lines
 	sameJSON(t, "valid", historyJSON(), `{"url": "`+historyURL+`", "status": "valid", "entries": 3, "summary": "Key history: key1 `+
 		`added 2026-11-21, endorsed by root; 3 entries", "findings": [{"index": null, "level": "warning", "code": "dns-key-changed", `+
-		`"text": "DNS publishes a different key for key1 than the history", "selector": "key1"}], "error": null, "reason": null, `+
-		`"log": `+offlineLogJSON+`}`)
+		`"text": "DNS publishes a different key for key1 than the history", "selector": "key1"}], "error": null, "reason": null}`)
 	served = broken
 	report, err := sdpp.VerifyHistory(broken, histDomain)
 	if err != nil {
@@ -971,10 +850,10 @@ func TestCheckDomainHistory(t *testing.T) {
 	}
 	sameJSON(t, "invalid", historyJSON(), fmt.Sprintf(`{"url": "`+historyURL+`", "status": "invalid", "entries": %d, "summary": `+
 		`"Key history: INVALID at entry #1 (broken-chain)", "findings": [], "error": {"index": 1, "code": "broken-chain", "text": `+
-		`"prev is not the SHA-512 of the previous entry"}, "reason": null, "log": null}`, len(report.Entries)))
+		`"prev is not the SHA-512 of the previous entry"}, "reason": null}`, len(report.Entries)))
 	served = nil
 	sameJSON(t, "unavailable", historyJSON(), `{"url": "`+historyURL+`", "status": "unavailable", "entries": null, "summary": null, `+
-		`"findings": [], "error": null, "reason": "Key history unavailable: HTTP 404", "log": null}`)
+		`"findings": [], "error": null, "reason": "Key history unavailable: HTTP 404"}`)
 }
 
 func TestHistoryUsageErrors(t *testing.T) {
@@ -999,8 +878,6 @@ func TestHistoryUsageErrors(t *testing.T) {
 		{argv("history-verify", "--domain", "example.org", "--dns", "--resolver", "opendns"),
 			"argument --resolver: invalid choice: 'opendns' (choose from 'cloudflare', 'google', 'quad9', 'dnssb')"},
 		{argv("history-verify", h), "the following arguments are required: --domain"},
-		{argv("history-log", h), "the following arguments are required: --out"},
-		{argv("history-log", h, "--out", dir, "--policy", ""), "--policy needs a Sigsum policy name"},
 	}
 	for _, tc := range cases {
 		code, out, errs := runCLI(t, "", tc.args...)

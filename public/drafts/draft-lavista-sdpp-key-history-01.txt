@@ -14,8 +14,8 @@ Expires: 25 June 2027
 Abstract
 
    This optional extension to SDPP defines a signed, hash-chained
-   history of domain key changes, a record pointer, publication and
-   monitoring procedures, and transparency logging.  It does not
+   history of domain key changes, an unsigned record pointer, and
+   procedures for publication and monitoring.  A history does not
    authorize a key or change file verification.
 
 Status of This Memo
@@ -66,22 +66,21 @@ Table of Contents
      2.2.  Entry signatures  . . . . . . . . . . . . . . . . . . . .   5
      2.3.  Chain rules . . . . . . . . . . . . . . . . . . . . . . .   5
      2.4.  Storage and retrieval . . . . . . . . . . . . . . . . . .   7
-     2.5.  Transparency logging  . . . . . . . . . . . . . . . . . .   7
-     2.6.  The kh evidence field . . . . . . . . . . . . . . . . . .   8
-     2.7.  Verifier behavior . . . . . . . . . . . . . . . . . . . .   9
-     2.8.  Monitoring  . . . . . . . . . . . . . . . . . . . . . . .   9
-     2.9.  Publisher procedure . . . . . . . . . . . . . . . . . . .  10
-     2.10. Limits  . . . . . . . . . . . . . . . . . . . . . . . . .  10
-   3.  Conformance . . . . . . . . . . . . . . . . . . . . . . . . .  11
-   4.  Security Considerations . . . . . . . . . . . . . . . . . . .  11
-     4.1.  Key history considerations  . . . . . . . . . . . . . . .  11
-   5.  IANA Considerations . . . . . . . . . . . . . . . . . . . . .  12
-   6.  References  . . . . . . . . . . . . . . . . . . . . . . . . .  12
-     6.1.  Normative References  . . . . . . . . . . . . . . . . . .  12
-     6.2.  Informative References  . . . . . . . . . . . . . . . . .  13
-   Appendix A.  Key History ABNF . . . . . . . . . . . . . . . . . .  13
-   Appendix B.  Test Vectors . . . . . . . . . . . . . . . . . . . .  14
-   Author's Address  . . . . . . . . . . . . . . . . . . . . . . . .  14
+     2.5.  The kh evidence field . . . . . . . . . . . . . . . . . .   7
+     2.6.  Verifier behavior . . . . . . . . . . . . . . . . . . . .   8
+     2.7.  Monitoring  . . . . . . . . . . . . . . . . . . . . . . .   8
+     2.8.  Publisher procedure . . . . . . . . . . . . . . . . . . .   9
+     2.9.  Limits  . . . . . . . . . . . . . . . . . . . . . . . . .   9
+   3.  Conformance . . . . . . . . . . . . . . . . . . . . . . . . .   9
+   4.  Security Considerations . . . . . . . . . . . . . . . . . . .  10
+     4.1.  Key history considerations  . . . . . . . . . . . . . . .  10
+   5.  IANA Considerations . . . . . . . . . . . . . . . . . . . . .  10
+   6.  References  . . . . . . . . . . . . . . . . . . . . . . . . .  11
+     6.1.  Normative References  . . . . . . . . . . . . . . . . . .  11
+     6.2.  Informative References  . . . . . . . . . . . . . . . . .  11
+   Appendix A.  Key History ABNF . . . . . . . . . . . . . . . . . .  11
+   Appendix B.  Test Vectors . . . . . . . . . . . . . . . . . . . .  12
+   Author's Address  . . . . . . . . . . . . . . . . . . . . . . . .  12
 
 1.  Requirements Language
 
@@ -93,19 +92,20 @@ Table of Contents
 
 2.  Optional Key History
 
-   DNS shows which key a domain authorizes now.  It does not show when a
-   selector appeared, which earlier key approved it, or whether a key
-   record was briefly replaced and then restored.  A signing domain MAY
-   publish a *key history*: an append-only sequence of entries, one per
-   key change, each signed with ML-DSA and linked to its predecessor by
-   SHA-512.  A hash of each entry is recorded in a public transparency
-   log, an approach adapted from Certificate Transparency [RFC9162], so
-   that monitors can detect unexpected key changes and verifiers can
-   show when a key was added and which key endorsed it.
+   DNS shows which key a domain authorizes now.  It does not show which
+   earlier key approved a change or whether a key record was briefly
+   replaced and then restored.  A signing domain MAY publish a *key
+   history*: an append-only sequence of entries, one per key change,
+   signed with ML-DSA and linked by SHA-512.  Readers can inspect the
+   endorsements.  A monitor can compare the sequence with a previously
+   saved copy and with the key records it observes in DNS.
 
-   The key history is *informational*. It MUST NOT change any
-   verification result defined in [SDPPCORE]: a history entry never
-   authorizes a key, a revoke entry never yields Revoked, and a missing,
+
+
+
+
+
+
 
 
 
@@ -114,6 +114,9 @@ Lavista Ferres            Expires 25 June 2027                  [Page 2]
 Internet-Draft              SDPP Key History               December 2026
 
 
+   The key history is *informational*. It MUST NOT change any
+   verification result defined in [SDPPCORE]: a history entry never
+   authorizes a key, a revoke entry never yields Revoked, and a missing,
    unavailable, or invalid history never yields Invalid or Unable to
    verify.  Only core discovery can authorize a key.  Participating
    verifiers MUST report history information separately from the SDPP
@@ -130,9 +133,6 @@ Internet-Draft              SDPP Key History               December 2026
     ph=BASE64_SHA512_OF_KEY; t=1798761600; prev=BASE64_SHA512_OF_PREV;
     es=root; p=BASE64_PUBLIC_KEY; pb=BASE64_SIGNATURE;
     ob=BASE64_SIGNATURE
-
-
-
 
 
 
@@ -348,77 +348,22 @@ Internet-Draft              SDPP Key History               December 2026
    A domain that publishes a key history serves:
 
    https://<d>/.well-known/sdpp/history/entries.txt
-   https://<d>/.well-known/sdpp/history/<n>.proof
-   https://<d>/.well-known/sdpp/history/submitter.pub
 
    entries.txt contains every entry in order, each followed by one LF,
-   with no blank lines or other content (kh-file in Appendix A).
-   <n>.proof is the transparency-log proof for the entry with 0-based
-   index n, written in decimal without leading zeros, and submitter.pub
-   holds the public key used to submit entries to the log (Section 2.5).
-   Entries are only ever appended: a published entry MUST NOT be changed
-   or removed, and a mistake is corrected by a later entry.  Appends
-   MUST be serialized so that two entries never extend the same
-   predecessor.
+   with no blank lines or other content (kh-file in Appendix A).  A
+   published entry MUST NOT be changed or removed.  Correct mistakes by
+   appending a new entry.  Appends MUST be serialized so that two
+   entries never extend the same predecessor.
 
    Retrieval follows the rules for publisher HTTPS confirmation: the
    exact validated d, default port 443, GET, no credentials, query,
    fragment, or referrer, and at most one redirect to the same path on
-   the alternate www host.  A successful response is HTTP 200, with
-   media type text/plain for entries.txt and any media type for the
-   other files; publishers SHOULD send Access-Control-Allow-Origin: *
-   for all of them.  Any other outcome means that the file is
-   unavailable, which does not affect the SDPP result.
+   the alternate www host.  A successful response is HTTP 200 with media
+   type text/plain.  Publishers SHOULD send Access-Control-Allow-Origin:
+   *. Any other outcome means the history is unavailable, which does not
+   affect the SDPP result.
 
-2.5.  Transparency logging
-
-   Publishers SHOULD record every entry in at least one public, append-
-   only transparency log.  With Sigsum [SIGSUM], the logged message is
-   SHA-256 of the entry line without its LF, submitted with a key
-   dedicated to this purpose.  The submitter key MUST NOT be an SDPP
-   signing key or root key.  Its public key is published as
-   submitter.pub, as one OpenSSH ssh-ed25519 line, optionally preceded
-   by a sigsum-policy="<name>" option naming the trust policy against
-   which proofs are checked; the proof for entry n, in the Sigsum proof
-   format, is published as <n>.proof.  The log receives only the hash:
-   entries, with their keys and signatures, stay on the domain's server.
-   Sigsum logs 32-octet messages, so SHA-256 is used here only; every
-   hash inside the key history is SHA-512.
-
-
-
-
-
-Lavista Ferres            Expires 25 June 2027                  [Page 7]
-
-Internet-Draft              SDPP Key History               December 2026
-
-
-   A proof is checked offline, without contacting the log, as Sigsum's
-   verifier checks it: the leaf is signed by a key in submitter.pub over
-   the entry's logged message; the tree head is signed by a log that the
-   trust policy lists, and cosigned by enough of the policy's witnesses
-   to meet its quorum; and the leaf is included in that tree head.  The
-   policy is the one that submitter.pub names, or else the verifier's
-   default policy.  A verifier uses only policies that it already has
-   and reports a name that it does not know instead of checking the
-   proofs, so that a publisher cannot introduce its own log or
-   witnesses.  A Sigsum tree head carries no time, but each witness
-   records when it cosigned.  An entry whose proof verifies has been *on
-   public record* since the earliest time at which the verified
-   cosignatures meet the quorum; under a policy that requires no
-   witnesses, a proof shows no time.
-
-   Publishers MAY also record entries in other transparency logs,
-   including post-quantum logs as they become available, and MAY publish
-   those receipts in the same directory under other names.  Verifiers
-   ignore receipts they do not recognize.  Because entries do not depend
-   on any log, existing entries can be recorded in a new log at any time
-   without changing them.  Some logs limit submissions per domain
-   through a DNS record such as _sigsum_v1.<d>; such records are
-   unrelated to SDPP authorization.
-
-2.6.  The kh evidence field
+2.5.  The kh evidence field
 
    A signer that maintains a key history MAY append ; kh=<value> to the
    unsigned evidence tail of a signature record, where the value is the
@@ -444,21 +389,20 @@ Internet-Draft              SDPP Key History               December 2026
 
 
 
-
-Lavista Ferres            Expires 25 June 2027                  [Page 8]
+Lavista Ferres            Expires 25 June 2027                  [Page 7]
 
 Internet-Draft              SDPP Key History               December 2026
 
 
-2.7.  Verifier behavior
+2.6.  Verifier behavior
 
    Retrieving a key history contacts the publisher, including on the
    DNSSEC path, which otherwise avoids such contact.  A verifier of
    files MUST NOT retrieve a history without user opt-in; tools that
    check a domain's configuration, and monitors, MAY retrieve it.  For
-   the signing selector, a verifier with a valid history reports when
-   the key was added; whether it was the first key, was endorsed (and by
-   which key), or was added without endorsement; whether its
+   the signing selector, a verifier with a valid history reports the
+   stated time of addition; whether it was the first key, was endorsed
+   (and by which key), or was added without endorsement; whether its
    endorsements trace back to a later unendorsed entry; any retirement
    cutoff or revocation recorded in the history; and the number of
    entries and of unendorsed changes.  A selector absent from the
@@ -467,25 +411,15 @@ Internet-Draft              SDPP Key History               December 2026
    newest entry it has seen for each domain and warn when a later copy
    of the history does not extend it.
 
-   A verifier that checks log proofs (Section 2.5) does so only for a
-   valid history.  A verifier of files checks at least the proofs of the
-   first entry and of the entry that added the signing selector, and
-   reports since when the history and the signing key have been on
-   public record.  Instead of a time, it reports that a proof is
-   unavailable, that submitter.pub is unavailable or malformed, or that
-   its policy is unknown; a proof that does not verify is reported as a
-   warning.  The opt-in that covers retrieving the history also covers
-   retrieving the proofs; checking them contacts no log.
+2.7.  Monitoring
 
-2.8.  Monitoring
+   A monitor periodically retrieves a domain's history, checks the chain
+   rules, compares it with a previously accepted copy, if any, and
+   checks the live key records of every selector in the history or seen
+   in signed content.  It SHOULD alert on:
 
-   A monitor periodically retrieves a domain's history and proofs,
-   checks the chain rules and each proof, and compares the history with
-   the live key records of every selector in the history or seen in
-   signed content.  It SHOULD alert on:
-
-   *  an invalid history, or a copy that does not extend the one
-      previously seen (a rewrite);
+   *  an invalid history, or a rewrite or truncation of a previously
+      accepted prefix;
 
    *  two entries for the same domain with the same prev, or two
       different first entries (a fork);
@@ -496,32 +430,34 @@ Internet-Draft              SDPP Key History               December 2026
       non-root key with no key record; a key record whose key or
       retirement cutoff differs from the history; a revocation in DNS
       not recorded in the history; a key revoked in the history but
-      still published; or a root key published in DNS;
+      still published; or a root key published in DNS.
+
+   A monitor SHOULD retain the last accepted history independently of
+   the publisher.  A later history must contain the same entries in the
+   same order as a prefix; an unchanged history passes this check.  Do
+   not replace the saved copy on a failed check.  An independently
+   approved copy allows the monitor to flag even a valid but unexpected
+   addition.  Without a saved or independently obtained copy, the first
+   observation establishes only a baseline.
 
 
 
 
-Lavista Ferres            Expires 25 June 2027                  [Page 9]
+
+
+Lavista Ferres            Expires 25 June 2027                  [Page 8]
 
 Internet-Draft              SDPP Key History               December 2026
 
 
-   *  a log entry made with the submitter key that matches no history
-      entry.
-
-   Monitors SHOULD retain the log checkpoints they verify.  Inclusion
-   and consistency proofs use only hashes, so a retained checkpoint
-   remains usable even if the log's signature algorithm is later broken
-   (Section 4.1).
-
-2.9.  Publisher procedure
+2.8.  Publisher procedure
 
    Publishers SHOULD start a history with a root key generated and kept
    offline (r=root), followed by the first signing key endorsed by it.
    Root keys MUST NOT be published in key records or used to sign
    content.  Then:
 
-   1.  *Add:* append the add entry, publish it, and record it in the log
+   1.  *Add:* append the add entry and publish the updated history
        before publishing the new key record.
 
    2.  *Retire:* append a retire entry whose na equals the na published
@@ -535,35 +471,21 @@ Internet-Draft              SDPP Key History               December 2026
        add, which verifiers and monitors flag.  Starting a new history
        instead appears as a rewrite.
 
-2.10.  Limits
+2.9.  Limits
 
-         +==============================+========================+
-         | Item                         | Limit                  |
-         +==============================+========================+
-         | Entries per history          | 2048                   |
-         +------------------------------+------------------------+
-         | entries.txt                  | 16777216 octets        |
-         +------------------------------+------------------------+
-         | Entry line, excluding its LF | 131072 octets          |
-         +------------------------------+------------------------+
-         | <n>.proof or submitter.pub   | 65536 octets           |
-         +------------------------------+------------------------+
-         | Cosignature time in a proof  | 253402300799           |
-         |                              | (9999-12-31T23:59:59Z) |
-         +------------------------------+------------------------+
+            +==============================+=================+
+            | Item                         | Limit           |
+            +==============================+=================+
+            | Entries per history          | 2048            |
+            +------------------------------+-----------------+
+            | entries.txt                  | 16777216 octets |
+            +------------------------------+-----------------+
+            | Entry line, excluding its LF | 131072 octets   |
+            +------------------------------+-----------------+
 
-                                  Table 3
+                                 Table 3
 
-
-
-
-Lavista Ferres            Expires 25 June 2027                 [Page 10]
-
-Internet-Draft              SDPP Key History               December 2026
-
-
-   A history exceeding a limit is malformed, and a proof or
-   submitter.pub exceeding one is not accepted.  Checking one entry
+   A history exceeding a limit is malformed.  Checking one entry
    requires at most two ML-DSA verifications.
 
 3.  Conformance
@@ -571,34 +493,35 @@ Internet-Draft              SDPP Key History               December 2026
    This extension is optional.  A conforming history publisher MUST
    apply the entry, signing, chain, publication and resource rules
    above.  A conforming history verifier MUST validate the complete
-   bounded chain and distinguish warnings from failures.  Log support is
-   separately optional; a verifier claiming Sigsum support MUST check
-   proofs offline against independently configured log and witness keys
-   and quorum, never trust a policy merely because the publisher names
-   it, and report the policy name and version or digest used.
-   Monitoring also requires the consistency checks in Section 2.8.
+   bounded chain and distinguish warnings from failures.  Monitoring
+   also requires the comparisons in Section 2.7.
 
-   Publishers MAY also ask key record witnesses to preserve entries.txt
-   and the individual selector files after each change.  Only the exact
-   selector .txt file can corroborate the live key.  These services are
-   not Sigsum log witnesses: log witnesses cosign checkpoints, not key
-   records.  A wit pointer does not name a history entry and cannot
-   replace a kh pointer or log proof.
+
+
+
+
+
+Lavista Ferres            Expires 25 June 2027                  [Page 9]
+
+Internet-Draft              SDPP Key History               December 2026
+
+
+   Publishers MAY request archive captures of entries.txt and individual
+   selector files after publication.  Only observations of the exact
+   selector .txt file can corroborate its live key record under the key
+   record witness rules of [SDPPCORE].  A capture of the history or of a
+   .pub file does not count.  A wit pointer locates an observation of a
+   key record, not a history entry; it cannot replace kh.
 
 4.  Security Considerations
 
 4.1.  Key history considerations
 
-   *  *Continuity, not ownership:* A key history shows that each change
-      was approved by an earlier key, back to an entry trusted on first
-      use.  It does not prove who controls the domain, or that a key was
-      authorized in DNS at any given time.  An attacker controlling the
-      web server can append an unendorsed entry, which is flagged, or
-      replace the history or serve different copies to different
-      clients, which monitors that retained earlier copies and the
-      transparency log expose.  A legitimate transfer of the domain
-      looks like a hijack, because the new holder cannot endorse its
-      keys.
+   *  *Continuity, not ownership:* Endorsements link key changes to
+      earlier keys, starting with a key trusted on first use or a later
+      unendorsed addition.  They do not prove who controls the domain or
+      that DNS authorized a particular key at any time.  A change of
+      ownership can look like a loss of keys.
 
    *  *Root keys and stolen keys:* While a root key is active, a stolen
       signing key cannot endorse another key, although it can still
@@ -611,47 +534,33 @@ Internet-Draft              SDPP Key History               December 2026
    *  *Unsigned pointer:* kh only indicates where a record claims to fit
       in a history; it proves nothing about when the record was signed.
 
+   *  *Different views:* A valid chain by itself cannot establish that
+      all readers saw the same history.  Comparing a retained copy can
+      expose a rewrite or truncation of that prefix.  Detecting
+      conflicting extensions requires observing both views.  A monitor
+      can miss a temporary change between checks.
 
-
-Lavista Ferres            Expires 25 June 2027                 [Page 11]
-
-Internet-Draft              SDPP Key History               December 2026
-
-
-   *  *Classical transparency logs:* Transparency logs available today
-      sign with classical algorithms; Sigsum uses Ed25519 for
-      submitters, logs, and witnesses.  The key history therefore keeps
-      everything that conveys authority post-quantum: entries are signed
-      with ML-DSA and chained with SHA-512, and a log receives only a
-      hash.  An attacker able to forge the classical signatures could
-      fabricate log proofs, for example to make an entry appear older or
-      to show different observers different log contents, but could not
-      forge an entry, an endorsement, or a link of the chain.  Inclusion
-      and consistency proofs use only hashes, so checkpoints that
-      monitors retained before such an attack still expose a rewrite.
-      Publishers SHOULD also record entries in a post-quantum log once
-      one is available; the entries do not change, only the receipts.
-      Verifiers MUST NOT describe log proofs as post-quantum unless the
-      log's signatures are.
-
-   *  *Time:* t is a publisher assertion.  A log proof shows only that
-      an entry existed no later than the time at which witnesses meeting
-      the policy's quorum had cosigned a tree head that includes it
-      (Section 2.5).  An entry can be much older than its proof, and a
-      quorum of colluding witnesses could misstate the time.
-
-   *  *Log availability:* A log can stop operating.  Published proofs
-      remain checkable offline, and the chain rules need no log.
+   *  *Time:* t is a publisher assertion, not independent evidence of
+      publication time.  A dated copy is evidence only of what its
+      observer reports seeing.  It cannot establish continuous
+      availability or when a key was first authorized.
 
    *  *Privacy and resources:* Retrieving a history reveals the client's
-      address and the time to the publisher (Section 2.7).  A history
+      address and the time to the publisher (Section 2.6).  A history
       can require up to 4096 ML-DSA verifications; verifiers enforce the
-      limits in Section 2.10 before verifying.
+      limits in Section 2.9 before verifying.
 
 5.  IANA Considerations
 
-   No new allocation is requested.  The storage locations and evidence
+   No new allocation is requested.  The storage location and evidence
    name use the reservations in [SDPPCORE].
+
+
+
+Lavista Ferres            Expires 25 June 2027                 [Page 10]
+
+Internet-Draft              SDPP Key History               December 2026
+
 
 6.  References
 
@@ -667,13 +576,6 @@ Internet-Draft              SDPP Key History               December 2026
               DOI 10.17487/RFC5234, January 2008,
               <https://www.rfc-editor.org/info/rfc5234>.
 
-
-
-Lavista Ferres            Expires 25 June 2027                 [Page 12]
-
-Internet-Draft              SDPP Key History               December 2026
-
-
    [RFC7405]  Kyzivat, P., "Case-Sensitive String Support in ABNF",
               STD 68, RFC 7405, DOI 10.17487/RFC7405, December 2014,
               <https://www.rfc-editor.org/info/rfc7405>.
@@ -688,14 +590,7 @@ Internet-Draft              SDPP Key History               December 2026
               <https://datatracker.ietf.org/doc/html/draft-lavista-sdpp-
               01>.
 
-   [SIGSUM]   Sigsum project, "Sigsum documentation", n.d.,
-              <https://www.sigsum.org/docs/>.
-
 6.2.  Informative References
-
-   [RFC9162]  Laurie, B., Messeri, E., and R. Stradling, "Certificate
-              Transparency Version 2.0", RFC 9162, DOI 10.17487/RFC9162,
-              December 2021, <https://www.rfc-editor.org/info/rfc9162>.
 
    [SDPPVECTORS]
               Ferres, J. L., "SDPP test vectors", n.d.,
@@ -706,6 +601,22 @@ Appendix A.  Key History ABNF
    This grammar uses [RFC5234] and [RFC7405].  The rules domain,
    selector, alg-name, hash512, timestamp and b64text and their semantic
    constraints come from [SDPPCORE].
+
+
+
+
+
+
+
+
+
+
+
+
+Lavista Ferres            Expires 25 June 2027                 [Page 11]
+
+Internet-Draft              SDPP Key History               December 2026
+
 
    kh-entry = %s"v=SDPPKH1; e=" kh-event %s"; d=" domain
               %s"; s=" selector %s"; a=" alg-name %s"; ph=" hash512
@@ -722,19 +633,10 @@ Appendix A.  Key History ABNF
    Section 2.1.  A kh field that fails kh-evidence is not a usable
    pointer.
 
-
-
-
-Lavista Ferres            Expires 25 June 2027                 [Page 13]
-
-Internet-Draft              SDPP Key History               December 2026
-
-
 Appendix B.  Test Vectors
 
-   See sdpp-keyhistory-vectors-00.json for entries, endorsements and
-   chain errors, and sdpp-sigsum-vectors-00.json for offline proof and
-   policy cases [SDPPVECTORS].
+   See sdpp-keyhistory-vectors-00.json for entries, endorsements, chain
+   errors, forks and comparisons with key records [SDPPVECTORS].
 
 Author's Address
 
@@ -767,18 +669,4 @@ Author's Address
 
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-Lavista Ferres            Expires 25 June 2027                 [Page 14]
+Lavista Ferres            Expires 25 June 2027                 [Page 12]

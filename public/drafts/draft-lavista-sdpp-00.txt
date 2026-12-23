@@ -92,7 +92,7 @@ Table of Contents
    13. Security Considerations . . . . . . . . . . . . . . . . . . .  24
      13.1.  Unsigned DNS and the trusted resolver  . . . . . . . . .  24
      13.2.  Post-quantum considerations  . . . . . . . . . . . . . .  25
-     13.3.  Authority separation and compromised hosting . . . . . .  25
+     13.3.  Authority separation and compromised hosting . . . . . .  26
      13.4.  Revocation and historical limitations  . . . . . . . . .  26
      13.5.  Lookalike Domains  . . . . . . . . . . . . . . . . . . .  26
      13.6.  Hostile files and resource limits  . . . . . . . . . . .  27
@@ -1296,8 +1296,7 @@ Internet-Draft                  SDPP Core                  December 2026
    publisher even on the DNSSEC path, so file verifiers do so only after
    opt-in.  Looking up when the signing domain was registered
    (Section 13.5) reveals the domain to its registry, so file verifiers
-   also do so only after opt-in.  Checking transparency-log proofs
-   contacts no log.
+   also do so only after opt-in.
 
    Publishers SHOULD share selectors across documents, not identify
    users or documents in selectors.  Verifiers SHOULD deduplicate
@@ -1334,10 +1333,11 @@ Internet-Draft                  SDPP Core                  December 2026
    attacks harder but does not remove them.  DNSSEC removes this
    dependency.
 
-   DNSSEC authenticates DNS records under its chain of trust but does
-   not protect against compromise of the domain's authoritative DNS
-   administration, registrar, DNSSEC signing keys, or SDPP signing
-   private key.  DNSSEC validation failures MUST result in inability to
+
+
+
+
+
 
 
 
@@ -1346,6 +1346,10 @@ Lavista Ferres            Expires 22 June 2027                 [Page 24]
 Internet-Draft                  SDPP Core                  December 2026
 
 
+   DNSSEC authenticates DNS records under its chain of trust but does
+   not protect against compromise of the domain's authoritative DNS
+   administration, registrar, DNSSEC signing keys, or SDPP signing
+   private key.  DNSSEC validation failures MUST result in inability to
    verify, not insecure retry.  For high-stakes publication, DNSSEC
    deployment and a verifier policy requiring DNSSEC are RECOMMENDED,
    but are not baseline adoption requirements.
@@ -1374,9 +1378,8 @@ Internet-Draft                  SDPP Core                  December 2026
    evidence (authority and validity) separately, and do not label a
    result as post-quantum as a whole.  The optional key history
    ([SDPPHISTORY]) follows the same approach: its entries are signed
-   with ML-DSA and chained with SHA-512, while the transparency logs
-   that record their hashes currently use classical signatures (see
-   [SDPPHISTORY]).
+   with ML-DSA and chained with SHA-512.  This conveys continuity
+   between endorsed keys, not independent evidence of publication time.
 
    ML-DSA signing uses fresh randomness by default (hedged signing),
    which reduces exposure to fault and side-channel attacks on the
@@ -1384,6 +1387,20 @@ Internet-Draft                  SDPP Core                  December 2026
    DSA signatures are strongly unforgeable; no additional checks of key
    or signature encodings are needed beyond the length checks above and
    ML-DSA verification itself.
+
+
+
+
+
+
+
+
+
+
+Lavista Ferres            Expires 22 June 2027                 [Page 25]
+
+Internet-Draft                  SDPP Core                  December 2026
+
 
 13.3.  Authority separation and compromised hosting
 
@@ -1394,14 +1411,6 @@ Internet-Draft                  SDPP Core                  December 2026
    independently secured.  This separation is *not automatic*: a
    publisher that stores its SDPP private key on a compromised web
    server, or signs all user uploads, can still produce authenticated
-
-
-
-Lavista Ferres            Expires 22 June 2027                 [Page 25]
-
-Internet-Draft                  SDPP Core                  December 2026
-
-
    malicious content.  Implementations SHOULD protect signing keys and
    apply restrictive publisher authorization scopes.  Do not interpret
    SDPP as proving an editorial approval process.
@@ -1441,15 +1450,6 @@ Internet-Draft                  SDPP Core                  December 2026
    private or shared devices.  A saved name is not evidence of a
    previous verification.
 
-   Optional context includes how long a history has been on public
-   record ([SDPPHISTORY]) and the registration date of the registrable
-   domain.  An RDAP client can find the service using the longest label-
-   wise match in IANA's bootstrap registry [RFC9224], query the domain
-   over HTTPS [RFC7480] [RFC9082], and check the returned domain name
-   and registration event [RFC9083].  Ignore public suffixes and tenants
-   under private suffixes [PSL]: a provider's date says nothing about
-   its tenant.  Recent registration can merit a warning, but dates may
-   be missing or misleading and older domains can change hands.
 
 
 
@@ -1457,6 +1457,17 @@ Lavista Ferres            Expires 22 June 2027                 [Page 26]
 
 Internet-Draft                  SDPP Core                  December 2026
 
+
+   Optional context includes endorsements and changes relative to a
+   saved key history ([SDPPHISTORY]) and the registration date of the
+   registrable domain.  An RDAP client can find the service using the
+   longest label-wise match in IANA's bootstrap registry [RFC9224],
+   query the domain over HTTPS [RFC7480] [RFC9082], and check the
+   returned domain name and registration event [RFC9083].  Ignore public
+   suffixes and tenants under private suffixes [PSL]: a provider's date
+   says nothing about its tenant.  Recent registration can merit a
+   warning, but dates may be missing or misleading and older domains can
+   change hands.
 
    An optional lookup reveals the client's network address and time to
    the service.  Consent and network limits apply as described under
@@ -1488,24 +1499,13 @@ Internet-Draft                  SDPP Core                  December 2026
    both authorization paths, revocation, failure semantics, and the
    detached binding.  Obtaining and validating trusted timestamps (bare
    and joint imprints) and validating archived DNSSEC evidence (dns) are
-   optional.  Publishing, logging, and checking a key history
-   ([SDPPHISTORY]), and showing the lookalike-domain signals
-   (Section 13.5), are also optional; a verifier that does not implement
-   the key history ignores kh as an unknown evidence field.  Verifiers
-   MUST implement the domain, consent, transport and reporting
-   requirements, including Section 9.3.  A core-only verifier without
-   qualifying trusted time MUST return Unable to verify for an otherwise
-   matching key with na, not ignore the cutoff.  A *format-specific
-   verifier* also implements the named file binding.
-
-
-
-
-
-
-
-
-
+   optional.  Publishing and checking a key history ([SDPPHISTORY]), and
+   showing the lookalike-domain signals (Section 13.5), are also
+   optional; a verifier that does not implement the key history ignores
+   kh as an unknown evidence field.  Verifiers MUST implement the
+   domain, consent, transport and reporting requirements, including
+   Section 9.3.  A core-only verifier without qualifying trusted time
+   MUST return Unable to verify for an otherwise matching key with na,
 
 
 
@@ -1513,6 +1513,9 @@ Lavista Ferres            Expires 22 June 2027                 [Page 27]
 
 Internet-Draft                  SDPP Core                  December 2026
 
+
+   not ignore the cutoff.  A *format-specific verifier* also implements
+   the named file binding.
 
    New signature algorithms are added through the registry in
    Section 15.  An algorithm specification MUST define the a value,
@@ -1557,9 +1560,6 @@ Internet-Draft                  SDPP Core                  December 2026
    +---------+------------------------+--------+-----------+-----------+
 
                                   Table 7
-
-
-
 
 
 

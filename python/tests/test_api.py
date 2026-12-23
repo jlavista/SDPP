@@ -1,4 +1,4 @@
-"""The package surface (API.md 0.3.0): exports and version, the signing conveniences, sign_folder and verify options."""
+"""The package surface (API.md 0.4.0-preview.2): exports and version, the signing conveniences, sign_folder and verify options."""
 
 import base64
 import os
@@ -18,10 +18,10 @@ VERIFIED = "Verified (DNSSEC)"
 
 
 def test_version_and_exports():
-    assert sdpp.__version__ == sdpp.VERSION == "0.3.0"
+    assert sdpp.__version__ == sdpp.VERSION == "0.4.0-preview.2"
     # Other libraries' interop tests read this exact line.
-    assert '__version__ = "0.3.0"' in (PACKAGE / "__init__.py").read_text().splitlines()
-    assert re.search(r'^version = "0\.3\.0"$', (PACKAGE.parent / "pyproject.toml").read_text(), re.M)
+    assert '__version__ = "0.4.0-preview.2"' in (PACKAGE / "__init__.py").read_text().splitlines()
+    assert re.search(r'^version = "0\.4\.0-preview\.2"$', (PACKAGE.parent / "pyproject.toml").read_text(), re.M)
     assert [name for name in sdpp.__all__ if not hasattr(sdpp, name)] == []
     assert sdpp.ALGORITHMS == ("mldsa87", "mldsa65") and sdpp.DEFAULT_ALGORITHM == "mldsa87"
     assert sdpp.SUPPORTED_FORMATS == ("png", "jpeg", "webp", "gif", "pdf", "mov", "mp4", "webm", "mp3", "docx",
@@ -31,10 +31,7 @@ def test_version_and_exports():
     assert sdpp.STATUSES == ("Verified (DNSSEC)", "Verified (DNS + HTTPS)", "Verified (DNS, 3 resolvers)",
                              "Verified (DNS + public record)", "Invalid", "Revoked", "Unable to verify",
                              "Unsigned")
-    # SDPP signs only with ML-DSA. Sigsum's logs, witnesses and submitters sign with Ed25519 by its design, so only
-    # sigsum.py, which checks their proofs as public-record evidence beside a key history, may name it.
-    source = "\n".join(p.read_text(encoding="utf-8") for p in [*PACKAGE.glob("*.py"), PACKAGE.parent / "pyproject.toml"]
-                       if p.name != "sigsum.py")
+    source = "\n".join(p.read_text(encoding="utf-8") for p in [*PACKAGE.glob("*.py"), PACKAGE.parent / "pyproject.toml"])
     assert not re.search(r"ed25519|nacl", source, re.I)
 
 

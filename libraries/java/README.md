@@ -1,8 +1,8 @@
 # SDPP for Java
 
-**Source preview:** Build from this checkout for key record witnesses and three-resolver agreement. The published 0.3.0 package predates both changes.
+**Preview:** This version supports key record witnesses and three-resolver agreement.
 
-Java implementation of the Simple Domain Provenance Protocol (SDPP), library version 0.3.0
+Java implementation of the Simple Domain Provenance Protocol (SDPP), library version 0.4.0-preview.2
 ([`draft-lavista-sdpp-01`](../../public/drafts/draft-lavista-sdpp-01.md)). A domain signs files with a post-quantum
 ML-DSA key (FIPS 204: `mldsa87`, the default, or `mldsa65`) and authorizes the key with a DNS TXT record. Verifiers
 check that record with DNSSEC or, for proven unsigned delegations, three agreeing DNS resolvers and
@@ -13,7 +13,7 @@ The library implements the cross-language contract in [`../API.md`](../API.md). 
 records are byte-identical to the Go reference library, which generates the shared conformance fixtures in
 [`fixtures/`](../../fixtures).
 
-- Coordinates: `net.sdpp:sdpp:0.3.0`
+- Coordinates: `net.sdpp:sdpp:0.4.0-preview.2`
 - License: BSD-3-Clause
 - Runtime: Java 25 or newer. ML-DSA comes from the JDK itself (JEP 497, provider `SUN`). The library always uses the
   JDK's implementation, even when another ML-DSA provider such as Bouncy Castle is registered ahead of it.
@@ -28,7 +28,7 @@ records are byte-identical to the Go reference library, which generates the shar
 <dependency>
   <groupId>net.sdpp</groupId>
   <artifactId>sdpp</artifactId>
-  <version>0.3.0</version>
+  <version>0.4.0-preview.2</version>
 </dependency>
 ```
 
@@ -36,10 +36,10 @@ To build and install it into your local repository from this directory, run `mvn
 
 ### Downloaded jar
 
-Put `sdpp-0.3.0.jar` on the classpath together with its runtime dependencies:
+Put `sdpp-0.4.0-preview.2.jar` on the classpath together with its runtime dependencies:
 
 ```
-sdpp-0.3.0.jar
+sdpp-0.4.0-preview.2.jar
 bcprov-jdk18on-1.79.jar
 bcpkix-jdk18on-1.79.jar
 bcutil-jdk18on-1.79.jar
@@ -115,7 +115,7 @@ arguments are overloads or an options builder (`SignOptions`, `VerifyOptions`, `
 
 | Name | Value |
 |---|---|
-| `String VERSION` | `"0.3.0"` |
+| `String VERSION` | `"0.4.0-preview.2"` |
 | `List<String> ALGORITHMS` | `mldsa87`, `mldsa65` (default first) |
 | `String DEFAULT_ALGORITHM` | `mldsa87` |
 | `List<String> SUPPORTED_FORMATS` | The 16 embedded bindings: png, jpeg, webp, gif, pdf, mov, mp4, webm, mp3, docx, xlsx, pptx, html, js, css, json |
@@ -247,7 +247,6 @@ An `na` with a leading zero, after 9999-12-31T23:59:59Z, or on a revocation make
 
 A domain may publish an append-only key history at `https://<domain>/.well-known/sdpp/history/entries.txt`. It has one
 entry per key addition, retirement or revocation, each signed with ML-DSA and linked to the previous entry by SHA-512.
-The SHA-256 of each entry can be logged in a public transparency log (Sigsum), which never sees the entry itself.
 Nothing here changes a verification result: `verify` never retrieves a
 history and ignores `kh`, and only `fetchHistory` uses the network. Show history information beside the SDPP status,
 never instead of it. Section 6 of [`API.md`](../API.md) has the entry grammar, the chain rules and the exact summary
@@ -255,7 +254,7 @@ texts.
 
 | Signature | Description |
 |---|---|
-| `String historyUrl(String domain)`, `historySubmitterUrl(String domain)`, `historyProofUrl(String domain, int index)` | Return the `entries.txt`, `submitter.pub` and `<index>.proof` (index 0–2047) URLs under `https://<domain>/.well-known/sdpp/history/`. |
+| `String historyUrl(String domain)` | Returns `https://<domain>/.well-known/sdpp/history/entries.txt`. |
 | `byte[] fetchHistory(String domain)` | GETs `historyUrl` under the rules of `fetchHttpsKey`, at most 16,777,216 octets. Throws `SdppDiscoveryException`. It contacts the publisher even on the DNSSEC path, so call it only after the user opts in. |
 | `List<String> splitHistory(byte[] \| String data)` | Splits `entries.txt` into entries under strict framing: at most 2,048 LF-terminated printable-ASCII lines. |
 | `HistoryEntry parseHistoryEntry(String line)` | Parses and checks one entry, including its proof of possession `pb`. |
@@ -268,7 +267,7 @@ texts.
 | `String historyAdd(List<String> lines, String domain, String selector, SigningKey key[, HistoryOptions o])` | The `add` entry (without LF) that appends `key` under `selector`. Pass an empty `lines` to start a history. |
 | `String historyRetire(List<String> lines, String domain, String selector, long notAfter[, HistoryOptions o])` | The `retire` entry that sets an active key's retirement cutoff, the key record's `na`. |
 | `String historyRevoke(List<String> lines, String domain, String selector[, HistoryOptions o])` | The `revoke` entry for an active key. Revoke its DNS key record first. |
-| `byte[] historyLogMessage(String line)`, `historySigningInput(String role, String unsigned)` | The SHA-256 message logged in Sigsum, and the signing input of `pb` (role `pop`) or `ob` (role `endorse`) for external signers such as an offline root key. |
+| `byte[] historySigningInput(String role, String unsigned)` | The signing input of `pb` (role `pop`) or `ob` (role `endorse`) for external signers such as an offline root key. |
 
 `HistoryOptions.builder()` has `.time(long)` (default now), `.endorser(String selector, SigningKey key)` (an active key
 that endorses the entry; without one, every entry after the first is an unendorsed change), `.root(boolean)` and
@@ -340,14 +339,14 @@ selector, and unknown option values. I/O failures throw `UncheckedIOException`.
 
 ```
 mvn test                                                      # conformance, edge cases, timestamp attach
-mvn test -Dtest=PythonInteropTest -Dsdpp.python=<python.exe>  # + interop with the Python 0.3.0 library
+mvn test -Dtest=PythonInteropTest -Dsdpp.python=<python.exe>  # + interop with the Python 0.4.0-preview.2 library
 mvn test -Dtest=LiveTest -Dsdpp.live=true                     # + live DNS/HTTPS check against sdpp.net
 mvn test -Dsdpp.fixtures=<path to fixtures>                   # if fixtures/ isn't found by walking up
 ```
 
 The default run uses no network. `LiveTest` and `PythonInteropTest` are reported as skipped unless enabled:
 
-- `PythonInteropTest` also needs `python/sdpp/__init__.py` at version 0.3.0 and an interpreter with that library's
+- `PythonInteropTest` also needs `python/sdpp/__init__.py` at version 0.4.0-preview.2 and an interpreter with that library's
   dependencies.
 - `LiveTest` verifies `https://sdpp.net/examples/dispatch.txt` (selector `pq1`) and needs the published sdpp.net
   records.
@@ -399,5 +398,3 @@ a fake transport, and the example history `examples/key-history/entries.txt` as 
 - dnsjava prints a harmless SLF4J "StaticLoggerBinder" warning unless an SLF4J binding is on the classpath.
 - String passphrases are encoded as UTF-8.
 - `Result` has no `keyNotAfter` field. It is optional in `API.md`; a retired key's `na` appears in the reason.
-- Key history: the library does not fetch or check transparency log proofs. `historyProofUrl` and
-  `historySubmitterUrl` only build URLs, and `historyLogMessage` returns the message a Sigsum verifier checks.

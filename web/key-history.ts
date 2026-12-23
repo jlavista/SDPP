@@ -1,14 +1,13 @@
 // key-history.html: checks a key history (a domain's published one, a local file or the example) against every chain
 // rule and lists its entries, keys and findings, as `sdpp history-verify` does. On request it compares a fetched
-// history with live DNS, as `sdpp history-verify --dns` does, and checks the Sigsum proofs of its entries, as
-// `sdpp history-verify --log` does. A key history is informational: nothing here changes a verification result.
+// history with live DNS, as `sdpp history-verify --dns` does. This never changes a verification result.
 import './copy';
 import { FormatError, isKeyCandidate, owner } from './core';
 import { diagnoseDns, endpoints, type Provider } from './doh';
 import { el, element } from './dom';
 import {
   entryEndorsement, entryEvent, findingWithCode, historyResult, historyWhen, keyAlgorithm, keyEndorsement,
-  logEntryText, logFindings, requestFailed,
+  requestFailed,
 } from './history-ui';
 import {
   compareHistoryDns, historyCount, historyDate, historyUrl, MAX_HISTORY, readHistory, type HistoryReport,
@@ -185,38 +184,6 @@ async function compareWithDns(target: HTMLElement, report: HistoryReport, resolv
     element('p', `Resolver: ${endpoints[resolver]}.`));
 }
 
-/**
- * Checks the Sigsum proof of every entry of a fetched valid history, fetched with submitter.pub from beside
- * entries.txt, as `sdpp history-verify --log` does.
- */
-async function checkPublicLog(target: HTMLElement, report: HistoryReport) {
-  const { checkHistoryLog } = await import('./public-log');
-  const check = await checkHistoryLog(report, report.entries.keys());
-  const now = Math.floor(Date.now() / 1000);
-  const head = document.createElement('section');
-  const parts: HTMLElement[] = [head];
-  if (check.status !== 'checked') {
-    const title = element('strong', 'Not checked');
-    title.dataset.kind = 'warn';
-    head.append(title);
-  } else {
-    const entries = [...check.entries.values()];
-    const verified = entries.filter(entry => entry.status === 'verified').length;
-    const title = element('strong', verified === entries.length ? `On public record: ${historyCount(verified)}`
-      : `On public record: ${verified} of ${historyCount(entries.length)}`);
-    title.dataset.kind = verified === entries.length ? 'verified' : 'warn';
-    head.append(title);
-    parts.push(table(`Sigsum proofs (policy ${check.policy})`, ['#', 'Selector', 'Public log'], entries.map(entry => [
-      `#${entry.index}`, report.entries[entry.index].selector, logEntryText(entry, check.policy, now),
-    ])));
-  }
-  const warnings = logFindings(check).map(findingWithCode);
-  if (warnings.length) parts.push(listBlock('Warnings', warnings));
-  parts.push(element('p', 'Key history is informational: it never changes a verification result.'),
-    element('p', `Source: ${new URL('.', historyUrl(report.domain)).href}`));
-  target.replaceChildren(...parts);
-}
-
 export function wireKeyHistory() {
   const fetchForm = el<HTMLFormElement>('kh-fetch-form');
   const domainInput = el<HTMLInputElement>('kh-domain');
@@ -228,22 +195,17 @@ export function wireKeyHistory() {
   const dnsForm = el<HTMLFormElement>('kh-dns-form');
   const providerSelect = el<HTMLSelectElement>('provider');
   const dnsResult = el('kh-dns-result');
-  const logBlock = el('kh-log');
-  const logForm = el<HTMLFormElement>('kh-log-form');
-  const logResult = el('kh-log-result');
 
   let fetched: HistoryReport | null = null;
-  // The DNS comparison and the public log check are offered for a fetched valid history.
-  const offerChecks = (report: HistoryReport | null) => {
+  // DNS comparison is offered only for a fetched valid history.
+  const offerDnsComparison = (report: HistoryReport | null) => {
     fetched = report;
     dnsBlock.hidden = report === null;
     dnsResult.replaceChildren();
-    logBlock.hidden = report === null;
-    logResult.replaceChildren();
   };
   const clear = () => {
     result.replaceChildren();
-    offerChecks(null);
+    offerDnsComparison(null);
   };
   for (const input of [domainInput, fileInput, fileDomainInput]) {
     input.addEventListener('input', clear);
@@ -256,7 +218,7 @@ export function wireKeyHistory() {
 
   fetchForm.addEventListener('submit', event => {
     event.preventDefault();
-    offerChecks(null);
+    offerDnsComparison(null);
     void action(result, async () => {
       const domain = domainOf(domainInput);
       let data: Uint8Array;
@@ -268,13 +230,13 @@ export function wireKeyHistory() {
       }
       const report = readHistory(data, domain);
       showReport(result, report, historyUrl(domain));
-      if (report.valid) offerChecks(report);
+      if (report.valid) offerDnsComparison(report);
     });
   });
 
   fileForm.addEventListener('submit', event => {
     event.preventDefault();
-    offerChecks(null);
+    offerDnsComparison(null);
     void action(result, async () => {
       const file = fileInput.files?.[0];
       if (!file) throw new Error('Choose a key history file (entries.txt) first');
@@ -285,7 +247,7 @@ export function wireKeyHistory() {
   });
 
   el('kh-example').addEventListener('click', () => {
-    offerChecks(null);
+    offerDnsComparison(null);
     void action(result, async () => {
       const response = await fetch(new URL(EXAMPLE_URL, document.baseURI));
       if (!response.ok) throw new Error(`The example is unavailable (HTTP ${response.status})`);
@@ -298,12 +260,6 @@ export function wireKeyHistory() {
     event.preventDefault();
     const report = fetched;
     if (report) void action(dnsResult, () => compareWithDns(dnsResult, report, provider()));
-  });
-
-  logForm.addEventListener('submit', event => {
-    event.preventDefault();
-    const report = fetched;
-    if (report) void action(logResult, () => checkPublicLog(logResult, report));
   });
 }
 

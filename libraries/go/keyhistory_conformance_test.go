@@ -8,7 +8,6 @@ import (
 	"crypto/mldsa"
 	"crypto/sha512"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,15 +26,14 @@ type khFinding struct {
 }
 
 type khEntry struct {
-	Event         string  `json:"event"`
-	Selector      string  `json:"selector"`
-	Algorithm     string  `json:"algorithm"`
-	Time          int64   `json:"time"`
-	NotAfter      *int64  `json:"not_after"`
-	Root          bool    `json:"root"`
-	Endorser      *string `json:"endorser"`
-	DigestBase64  string  `json:"digest_base64"`
-	LogMessageHex string  `json:"log_message_hex"`
+	Event        string  `json:"event"`
+	Selector     string  `json:"selector"`
+	Algorithm    string  `json:"algorithm"`
+	Time         int64   `json:"time"`
+	NotAfter     *int64  `json:"not_after"`
+	Root         bool    `json:"root"`
+	Endorser     *string `json:"endorser"`
+	DigestBase64 string  `json:"digest_base64"`
 }
 
 type khKey struct {
@@ -179,14 +177,8 @@ type khVectors struct {
 		ExpectFindings []khFinding `json:"expect_findings"`
 	} `json:"builders"`
 	URLs struct {
-		Domain       string `json:"domain"`
-		HistoryURL   string `json:"history_url"`
-		SubmitterURL string `json:"submitter_url"`
-		Proofs       []struct {
-			Index int    `json:"index"`
-			URL   string `json:"url"`
-		} `json:"proofs"`
-		InvalidProofIndexes []int `json:"invalid_proof_indexes"`
+		Domain     string `json:"domain"`
+		HistoryURL string `json:"history_url"`
 	} `json:"urls"`
 	SigningInputs struct {
 		History  string `json:"history"`
@@ -197,9 +189,7 @@ type khVectors struct {
 			Hex  string `json:"hex"`
 		} `json:"inputs"`
 	} `json:"signing_inputs"`
-	LogMessageRejects      []string `json:"log_message_rejects"`
-	LogMessageRejectLength int      `json:"log_message_reject_length"`
-	EvidenceTail           struct {
+	EvidenceTail struct {
 		BaseRecord string  `json:"base_record"`
 		ContentHex string  `json:"content_hex"`
 		DNS        []khDNS `json:"dns"`
@@ -259,17 +249,13 @@ func khReportOf(t *testing.T, r *HistoryReport) khReport {
 	t.Helper()
 	out := khReport{Valid: r.Valid(), Entries: []khEntry{}, Keys: []khKey{}, Findings: khFindings(r.Findings)}
 	for _, e := range r.Entries {
-		message, err := HistoryLogMessage(e.Line)
-		if err != nil {
-			t.Fatal(err)
-		}
 		digest := sha512.Sum512([]byte(e.Line))
 		if !bytes.Equal(e.Digest(), digest[:]) {
 			t.Fatalf("Digest of entry %q", e.Line)
 		}
 		out.Entries = append(out.Entries, khEntry{Event: e.Event, Selector: e.Selector, Algorithm: e.Algorithm,
 			Time: e.Time, NotAfter: e.NotAfter, Root: e.Root, Endorser: khOptional(e.Endorser),
-			DigestBase64: base64.StdEncoding.EncodeToString(digest[:]), LogMessageHex: hex.EncodeToString(message)})
+			DigestBase64: base64.StdEncoding.EncodeToString(digest[:])})
 	}
 	for _, k := range r.Keys {
 		out.Keys = append(out.Keys, khKey{Selector: k.Selector, Algorithm: k.Algorithm,
@@ -330,7 +316,7 @@ func khVerify(t *testing.T, line string, dns []khDNS, contentHex string, tsaRoot
 func TestFixtureKeyHistory(t *testing.T) {
 	var v khVectors
 	readFixture(t, "sdpp-keyhistory-vectors-00.json", &v)
-	if len(v.Sections) != 15 || len(v.Histories) == 0 || len(v.Invalid) == 0 || len(v.Builders) == 0 {
+	if len(v.Sections) != 14 || len(v.Histories) == 0 || len(v.Invalid) == 0 || len(v.Builders) == 0 {
 		t.Fatalf("unexpected key history vectors: %d sections", len(v.Sections))
 	}
 
@@ -676,19 +662,6 @@ func TestFixtureKeyHistory(t *testing.T) {
 		if got, err := HistoryURL(u.Domain); err != nil || got != u.HistoryURL {
 			t.Fatalf("HistoryURL %q, %v", got, err)
 		}
-		if got, err := HistorySubmitterURL(u.Domain); err != nil || got != u.SubmitterURL {
-			t.Fatalf("HistorySubmitterURL %q, %v", got, err)
-		}
-		for _, p := range u.Proofs {
-			if got, err := HistoryProofURL(u.Domain, p.Index); err != nil || got != p.URL {
-				t.Fatalf("HistoryProofURL(%d) %q, %v", p.Index, got, err)
-			}
-		}
-		for _, index := range u.InvalidProofIndexes {
-			if _, err := HistoryProofURL(u.Domain, index); err == nil {
-				t.Fatalf("HistoryProofURL accepted %d", index)
-			}
-		}
 	})
 
 	t.Run("signing-inputs", func(t *testing.T) {
@@ -716,14 +689,6 @@ func TestFixtureKeyHistory(t *testing.T) {
 		}
 		if _, err := HistorySigningInput("other", s.Unsigned); err == nil {
 			t.Fatal("HistorySigningInput accepted the role other")
-		}
-	})
-
-	t.Run("log-message-rejects", func(t *testing.T) {
-		for _, value := range append(v.LogMessageRejects, strings.Repeat("x", v.LogMessageRejectLength)) {
-			if _, err := HistoryLogMessage(value); err == nil {
-				t.Fatalf("HistoryLogMessage accepted %.20q", value)
-			}
 		}
 	})
 

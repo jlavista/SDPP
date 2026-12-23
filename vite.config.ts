@@ -162,12 +162,9 @@ function bundledDataNotices(): Plugin {
       if (!version) throw new Error('python/sdpp/public_suffix_list.dat has no VERSION line');
       const notices = [
         '# Bundled data',
-        'The web tools also bundle these data files, unmodified:',
+        'The web tools also bundle this data file, unmodified:',
         `## Public Suffix List - ${version} (MPL-2.0)`,
         'The Public Suffix List (https://publicsuffix.org/list/public_suffix_list.dat), used to find the registrable domain whose registration date is looked up. This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a copy of the MPL was not distributed with this file, You can obtain one at https://mozilla.org/MPL/2.0/.',
-        '## Sigsum trust policies - sigsum-go (BSD-2-Clause)',
-        'The built-in Sigsum trust policies of sigsum-go (https://git.glasklar.is/sigsum/core/sigsum-go), used to check the Sigsum proofs of key history entries.',
-        read('./python/sdpp/sigsum_policies/LICENSE').trim(),
       ];
       const file = join('dist', 'notices', 'dependencies.md');
       writeFileSync(file, `${readFileSync(file, 'utf8').trimEnd()}\n\n${notices.join('\n\n')}\n`);

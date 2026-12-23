@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -69,6 +70,9 @@ func TestRegistrableDomain(t *testing.T) {
 }
 
 func TestBundledPublicSuffixList(t *testing.T) {
+	if !slices.Equal(publicSuffixData, mustRead(t, filepath.Join("..", "..", "python", "sdpp", "public_suffix_list.dat"))) {
+		t.Error("the bundled Public Suffix List differs from the Python copy")
+	}
 	if v := publicSuffixList().version; v == nil || *v == "" {
 		t.Error("the bundled list has no version")
 	}
@@ -264,26 +268,36 @@ func TestAgeText(t *testing.T) {
 	}
 }
 
+// shown is *p, or nil when p is nil.
+func shown[T any](p *T) any {
+	if p == nil {
+		return nil
+	}
+	return *p
+}
+
+func freezeSignalClock(t *testing.T, now int64) {
+	t.Helper()
+	old := signalClock
+	t.Cleanup(func() { signalClock = old })
+	signalClock = func() time.Time { return time.Unix(now, 0) }
+}
+
 func TestRegistrationFindings(t *testing.T) {
 	found := func(registered int64) *registrationCheck {
 		return &registrationCheck{domain: "example.org", status: "found", registrable: "example.org",
 			registered: &registered, source: "https://rdap.example/"}
 	}
-	at := func(v int64) *int64 { return &v }
 	for _, c := range []struct {
-		r      *registrationCheck
-		logged *int64
-		want   []string
+		r    *registrationCheck
+		want []string
 	}{
-		{found(histTime - 30*day), nil, []string{}},
-		{found(histTime - 30*day + 1), nil, []string{recentFinding}},
-		{found(histTime - 400*day), at(histTime - 400*day), []string{}},
-		{found(histTime - 400*day), at(histTime - 401*day), []string{earlierFinding}},
-		{found(histTime - day), at(histTime - 2*day), []string{recentFinding, earlierFinding}},
-		{&registrationCheck{domain: "example.org", status: "unavailable", reason: "timed out"}, nil, []string{}},
+		{found(histTime - 30*day), []string{}},
+		{found(histTime - 30*day + 1), []string{recentFinding}},
+		{&registrationCheck{domain: "example.org", status: "unavailable", reason: "timed out"}, []string{}},
 	} {
-		if got := registrationFindings(c.r, histTime, c.logged); !slices.Equal(got, c.want) || got == nil {
-			t.Errorf("%+v, logged %v: %q", c.r, shown(c.logged), got)
+		if got := registrationFindings(c.r, histTime); !slices.Equal(got, c.want) || got == nil {
+			t.Errorf("%+v: %q", c.r, got)
 		}
 	}
 }

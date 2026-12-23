@@ -1,15 +1,16 @@
 # Checks a domain's SDPP key history every day and fails, so that GitHub notifies you, when
-# anything needs attention: an invalid or rewritten history, an unendorsed key change, a key record
-# in DNS that the history lacks or contradicts, or a missing or invalid Sigsum proof.
+# anything needs attention: an invalid or rewritten history, an unendorsed key change, or a
+# key record in DNS that the history lacks or contradicts.
 # The key history is optional and informational: https://sdpp.net/key-history.html
 #
 # Copy this file to .github/workflows/key-history-monitor.yml in any repository (it does not have to
 # hold your site), then edit the values under env:. Setup: https://sdpp.net/publishers.html#key-history
 #
-# After each clean run, the workflow commits the copy it checked as pinned/entries.txt, with its
-# proofs (which hold the log checkpoints) and submitter.pub, so that a later run detects a history
-# that no longer extends it. Also add this line to the repository's .gitattributes, so Git never
-# rewrites line endings:
+# After each clean run, the workflow pins entries.txt so the next run can detect a rewrite
+# or truncation. Review the first copy independently; a pin cannot reveal a different view
+# served to someone else. To require an exact match, maintain approved/entries.txt separately.
+# Add these lines to .gitattributes to preserve line endings:
+#   approved/** -text
 #   pinned/** -text
 #
 # GitHub notifies the person who last changed the schedule when a scheduled run fails. In public
@@ -36,19 +37,13 @@ jobs:
       # Selectors seen in signed content, separated by spaces. Their key records are compared with
       # the history, as are those of every selector the history names.
       SDPP_SELECTORS: 'press1 press2'
-      SDPP_RESOLVER: cloudflare         # DNS-over-HTTPS resolver: cloudflare, google or quad9
+      SDPP_RESOLVER: cloudflare         # DNS-over-HTTPS resolver: cloudflare, google, quad9 or dnssb
       # Entry numbers of unendorsed changes you have checked (for example your own recovery after
       # losing every key), separated by spaces. Otherwise each one fails every run.
       ACCEPTED_UNENDORSED: ''
-      # Also check every entry's Sigsum proof. Proofs are checked offline: nothing is sent to a log.
-      VERIFY_PROOFS: 'true'
-      # The publisher's Sigsum policy (sigsum-test-2025-3 for trials); empty uses the policy named
-      # in submitter.pub.
-      SIGSUM_POLICY: sigsum-generic-2025-1
-      SIGSUM_GO_VERSION: v1.0.0         # sigsum-go release that provides sigsum-verify
       # The SDPP command-line tool, pinned by version and SHA-256 (from sdpp-cli-<version>-SHA256SUMS.txt).
-      SDPP_CLI_VERSION: 0.6.0
-      SDPP_CLI_SHA256: aedbed2d731f6ce4d1f84c5a8ff3641bc27647dfa828ee7060d11423cca95348
+      SDPP_CLI_VERSION: 0.7.0-preview.2
+      SDPP_CLI_SHA256: 8883e0ca486efca06307c5af57dc3dd05d7fb6f6ed3151949796a8fa5b6d2329
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install the SDPP command-line tool (pinned version and SHA-256)
@@ -92,77 +87,29 @@ jobs:
           else
             echo "::notice::No pinned copy yet: this run pins the first one."
           fi
+          if [ -z "${ACCEPTED_UNENDORSED// /}" ]; then
+            exec sdpp history-verify "${args[@]}"
+          fi
+          # Use the same DNS observations for the verdict and any accepted warnings.
           status=0
-          sdpp history-verify "${args[@]}" || status=$?
-          if [ "$status" -eq 1 ] && [ -n "${ACCEPTED_UNENDORSED// /}" ]; then
-            # Exit 1 means an invalid history or a warning. Pass only if the history is valid and its
-            # only warnings are unendorsed changes listed in ACCEPTED_UNENDORSED.
-            sdpp history-verify "${args[@]}" --json > "$RUNNER_TEMP/history.json" || true
-            left=$(jq -r --arg ok " $ACCEPTED_UNENDORSED " '
-              if .valid != true then "the key history is invalid" else
-                .findings[]
-                | select(.level == "warning")
-                | .index as $i
-                | select(.code != "unendorsed" or ($ok | contains(" \($i) ") | not))
-                | "\(.text) (\(.code))"
-              end' "$RUNNER_TEMP/history.json")
-            if [ -z "$left" ]; then
-              echo "::notice::Only unendorsed changes you accepted: $ACCEPTED_UNENDORSED"
-              status=0
-            fi
+          sdpp history-verify "${args[@]}" --json > "$RUNNER_TEMP/history.json" || status=$?
+          cat "$RUNNER_TEMP/history.json"
+          if [ "$status" -eq 1 ] && jq -e --arg ok " $ACCEPTED_UNENDORSED " '
+            [.findings[] | select(.level == "warning")] as $warnings
+            | .valid == true and ($warnings | length > 0)
+              and all($warnings[]; .index as $i | .code == "unendorsed" and ($ok | contains(" \($i) ")))
+          ' "$RUNNER_TEMP/history.json" > /dev/null; then
+            echo "::notice::Only unendorsed changes you accepted: $ACCEPTED_UNENDORSED"
+            status=0
           fi
           exit "$status"
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        if: env.VERIFY_PROOFS == 'true'
-        with:
-          go-version: '1.27'
-          cache: false
-      - name: Check every entry's Sigsum proof (offline)
-        if: env.VERIFY_PROOFS == 'true'
-        run: |
-          GOBIN="$RUNNER_TEMP/sigsum" go install "sigsum.org/sigsum-go/cmd/sigsum-verify@$SIGSUM_GO_VERSION"
-          base="https://$SDPP_DOMAIN/.well-known/sdpp/history"
-          get() {
-            curl --proto '=https' --proto-redir '=https' --fail --silent --show-error \
-              --location --max-redirs 1 --max-filesize 1048576 --retry 3 -o "current/$1" "$base/$1"
-          }
-          get submitter.pub
-          if [ -f pinned/submitter.pub ] && ! cmp -s pinned/submitter.pub current/submitter.pub; then
-            echo "::error::submitter.pub has changed. If you changed the submitter key on purpose, commit the new key as pinned/submitter.pub."
-            exit 1
-          fi
-          policy=()
-          if [ -n "${SIGSUM_POLICY:-}" ]; then
-            policy=(-P "$SIGSUM_POLICY")
-          fi
-          # The logged message for entry N is the 32-byte SHA-256 of line N; history-log writes them.
-          messages="$RUNNER_TEMP/log-messages"
-          sdpp history-log current/entries.txt --out "$messages" > /dev/null
-          count=$(wc -l < current/entries.txt)
-          failed=0
-          for ((n = 0; n < count; n++)); do
-            if ! get "$n.proof"; then
-              echo "::error::Could not retrieve $base/$n.proof. Public logging of entry #$n is unknown."
-              failed=1
-            elif ! "$RUNNER_TEMP/sigsum/sigsum-verify" --raw-hash -k current/submitter.pub "${policy[@]}" \
-                "current/$n.proof" < "$messages/$n"; then
-              echo "::error::The Sigsum proof of entry #$n did not verify."
-              failed=1
-            else
-              echo "Entry #$n: Sigsum proof verified"
-            fi
-          done
-          exit "$failed"
       - name: Pin the checked copy
         run: |
           mkdir -p pinned
           cp current/entries.txt pinned/entries.txt
-          if [ "$VERIFY_PROOFS" = "true" ]; then
-            cp current/submitter.pub current/*.proof pinned/
-          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A -- pinned
+          git add -- pinned/entries.txt
           if git diff --cached --quiet; then
             echo "The key history has not changed since the pinned copy."
             exit 0

@@ -21,7 +21,7 @@
         <p class="kicker">Get SDPP</p>
         <h1>Downloads</h1>
         <p class="lede">Everything you need to sign and verify files with SDPP: a desktop app, a command-line tool, and libraries for six programming languages. All free and open source (BSD 3-Clause). Prefer not to install anything? <a href="./verify-file.html">Verify</a> or <a href="./sign-file.html">sign</a> a file right in your browser.</p>
-        <p><strong>Key record witnesses:</strong> try the <a href="./demo.html">simulated demo</a>, use the <a href="./verify-file.html">browser verifier</a> or download the <a href="#preview">Desktop and CLI preview</a>. The 0.6.0 applications and published 0.3.0 library packages below predate this feature.</p>
+        <p><strong>Key record witnesses:</strong> try the <a href="./demo.html">simulated demo</a>, use the <a href="./verify-file.html">browser verifier</a> or download the <a href="#preview">Desktop and CLI preview</a>.</p>
       </div>
     </header>
     <div class="primer">
@@ -42,63 +42,34 @@
         <p>Historical example only, not the current release: <a href="./downloads/sdpp-python-0.2.0.tar">Python 0.2.0</a> and its <a href="./downloads/sdpp-python-0.2.0.tar.sdpp">detached signature</a>. Verify the pair with an independently obtained verifier and check for <code>sdpp.net</code>.</p>
         <section>
           <h2 id="preview" tabindex="-1">Witness preview</h2>
-          <p><strong>0.7.0-preview.1</strong> adds key record witnesses and three-resolver verification. Desktop includes the CLI. These are preview builds, not replacements for 0.6.0. The apps lack Microsoft or Apple publisher signatures. Do not bypass operating-system warnings.</p>
+          <p><strong>0.7.0-preview.2</strong> supports key record witnesses, three-resolver verification and signed key history. Desktop includes the CLI. These previews lack Microsoft or Apple publisher signatures. Do not bypass operating-system warnings.</p>
           <div class="table-scroll">
             <table class="lib-table">
-              <caption>Desktop and CLI 0.7.0-preview.1</caption>
+              <caption>Desktop and CLI 0.7.0-preview.2</caption>
               <thead><tr><th scope="col">System</th><th scope="col">Desktop and CLI</th><th scope="col">CLI only</th></tr></thead>
               <tbody>
-                <tr><th scope="row">Windows (Intel/AMD)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.1-windows-amd64.zip" download>Windows x64 Desktop</a></td><td><a href="./downloads/sdpp-cli-0.7.0-preview.1-windows-amd64.zip" download>Windows x64 CLI</a></td></tr>
-                <tr><th scope="row">Windows (ARM)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.1-windows-arm64.zip" download>Windows ARM64 Desktop</a></td><td><a href="./downloads/sdpp-cli-0.7.0-preview.1-windows-arm64.zip" download>Windows ARM64 CLI</a></td></tr>
-                <tr><th scope="row">macOS (Apple silicon)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.1-macos-arm64.tar.gz" download>Apple silicon Desktop</a></td><td><a href="./downloads/sdpp-cli-0.7.0-preview.1-macos-arm64.tar.gz" download>Apple silicon CLI</a></td></tr>
-                <tr><th scope="row">macOS (Intel)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.1-macos-amd64.tar.gz" download>Intel Mac Desktop</a></td><td><a href="./downloads/sdpp-cli-0.7.0-preview.1-macos-amd64.tar.gz" download>Intel Mac CLI</a></td></tr>
-                <tr><th scope="row">Linux (x86-64)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.1-linux-amd64.tar.gz" download>Linux x64 Desktop</a></td><td><a href="./downloads/sdpp-cli-0.7.0-preview.1-linux-amd64.tar.gz" download>Linux x64 CLI</a></td></tr>
-                <tr><th scope="row">Linux (ARM64)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.1-linux-arm64.tar.gz" download>Linux ARM64 Desktop</a></td><td><a href="./downloads/sdpp-cli-0.7.0-preview.1-linux-arm64.tar.gz" download>Linux ARM64 CLI</a></td></tr>
+                <tr><th scope="row">Windows (Intel/AMD)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.2-windows-amd64.zip" download>Windows x64 Desktop</a></td><td><a href="./downloads/sdpp-cli-0.7.0-preview.2-windows-amd64.zip" download>Windows x64 CLI</a></td></tr>
+                <tr><th scope="row">Windows (ARM)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.2-windows-arm64.zip" download>Windows ARM64 Desktop</a></td><td><a href="./downloads/sdpp-cli-0.7.0-preview.2-windows-arm64.zip" download>Windows ARM64 CLI</a></td></tr>
+                <tr><th scope="row">macOS (Apple silicon)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.2-macos-arm64.tar.gz" download>Apple silicon Desktop</a></td><td><a href="./downloads/sdpp-cli-0.7.0-preview.2-macos-arm64.tar.gz" download>Apple silicon CLI</a></td></tr>
+                <tr><th scope="row">macOS (Intel)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.2-macos-amd64.tar.gz" download>Intel Mac Desktop</a></td><td><a href="./downloads/sdpp-cli-0.7.0-preview.2-macos-amd64.tar.gz" download>Intel Mac CLI</a></td></tr>
+                <tr><th scope="row">Linux (x86-64)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.2-linux-amd64.tar.gz" download>Linux x64 Desktop</a></td><td><a href="./downloads/sdpp-cli-0.7.0-preview.2-linux-amd64.tar.gz" download>Linux x64 CLI</a></td></tr>
+                <tr><th scope="row">Linux (ARM64)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.2-linux-arm64.tar.gz" download>Linux ARM64 Desktop</a></td><td><a href="./downloads/sdpp-cli-0.7.0-preview.2-linux-arm64.tar.gz" download>Linux ARM64 CLI</a></td></tr>
               </tbody>
             </table>
           </div>
-          <p>Preview checksums: <a href="./downloads/sdpp-desktop-0.7.0-preview.1-SHA256SUMS.txt" download>Desktop SHA256SUMS</a> and <a href="./downloads/sdpp-cli-0.7.0-preview.1-SHA256SUMS.txt" download>CLI SHA256SUMS</a>. See <a href="./desktop.html#first-run">first-run instructions</a>.</p>
+          <p>Preview checksums: <a href="./downloads/sdpp-desktop-0.7.0-preview.2-SHA256SUMS.txt" download>Desktop SHA256SUMS</a> and <a href="./downloads/sdpp-cli-0.7.0-preview.2-SHA256SUMS.txt" download>CLI SHA256SUMS</a>. See <a href="./desktop.html#first-run">first-run instructions</a>.</p>
           <p>To build locally, download the <a href="./downloads/sdpp-desktop-witness-preview-src.tar" download>Desktop and CLI source archive</a> and follow the <a href="./desktop.html#build">Go build instructions</a>, or install the <a href="./downloads/sdpp-python.tar" download>Python CLI source</a>. See the <a href="#libraries">six library previews</a> and <a href="#platforms">platform integrations</a> below.</p>
           <p>Run <code>sdpp witness status --domain sdpp.net --selector pq1</code> to compare live DNS with public captures without visiting the publisher or requesting a save. The archives see your address and the key URL. See <a href="./cli.html#witness">witness commands</a>.</p>
         </section>
         <section>
           <h2 id="desktop" tabindex="-1">Desktop app (Windows, macOS, Linux)</h2>
-          <p><strong>SDPP Desktop</strong> is one small program with nothing to install. Double-click it for a standalone app that verifies and signs files and walks you through setting up your domain with a 4-step wizard, in its own window (WebView2 on Windows, WebKit on macOS), or run it in a terminal as the <code>sdpp</code> command. Version 0.6.0.</p>
-          <div class="table-scroll">
-            <table class="lib-table">
-              <caption>SDPP Desktop 0.6.0</caption>
-              <thead><tr><th scope="col">System</th><th scope="col">Download</th><th scope="col">Size</th></tr></thead>
-              <tbody>
-                <tr><th scope="row">Windows (Intel/AMD, most PCs)</th><td><a href="./downloads/sdpp-desktop-0.6.0-windows-amd64.zip" download>sdpp-desktop-0.6.0-windows-amd64.zip</a></td><td>4.5 MiB</td></tr>
-                <tr><th scope="row">Windows (ARM)</th><td><a href="./downloads/sdpp-desktop-0.6.0-windows-arm64.zip" download>sdpp-desktop-0.6.0-windows-arm64.zip</a></td><td>4.1 MiB</td></tr>
-                <tr><th scope="row">macOS (Apple silicon, M1 and later)</th><td><a href="./downloads/sdpp-desktop-0.6.0-macos-arm64.tar.gz" download>sdpp-desktop-0.6.0-macos-arm64.tar.gz</a></td><td>4.0 MiB</td></tr>
-                <tr><th scope="row">macOS (Intel)</th><td><a href="./downloads/sdpp-desktop-0.6.0-macos-amd64.tar.gz" download>sdpp-desktop-0.6.0-macos-amd64.tar.gz</a></td><td>4.5 MiB</td></tr>
-                <tr><th scope="row">Linux (x86-64)</th><td><a href="./downloads/sdpp-desktop-0.6.0-linux-amd64.tar.gz" download>sdpp-desktop-0.6.0-linux-amd64.tar.gz</a></td><td>4.1 MiB</td></tr>
-                <tr><th scope="row">Linux (ARM64)</th><td><a href="./downloads/sdpp-desktop-0.6.0-linux-arm64.tar.gz" download>sdpp-desktop-0.6.0-linux-arm64.tar.gz</a></td><td>3.7 MiB</td></tr>
-              </tbody>
-            </table>
-          </div>
-          <p>Checksums: <a href="./downloads/sdpp-desktop-0.6.0-SHA256SUMS.txt" download>SHA256SUMS</a>. The macOS downloads contain <code>SDPP Desktop.app</code>. The app lacks a platform-verified publisher signature and is not notarized. Do not bypass OS warnings. Use the browser verifier or build from reviewed source instead. See <a href="./desktop.html">the desktop app guide</a> for first-run steps, screenshots and commands. Version 0.3.0 and later sign with ML-DSA and cannot read keys or signatures made by earlier versions.</p>
+          <p>Choose <strong>Desktop and CLI</strong> in the <a href="#preview">download table</a> to sign, verify or set up your domain in a window. The macOS preview runs in your browser. See the <a href="./desktop.html">Desktop guide</a> for first-run instructions, screenshots and commands.</p>
         </section>
 
         <section>
           <h2 id="cli" tabindex="-1">Command-line tool</h2>
-          <p>The standalone <code>sdpp</code> command for Windows, macOS and Linux: one self-contained program (written in Go) with no installer, no runtime and no app window. Unzip it, then run <code>sdpp help</code>. Version 0.6.0.</p>
-          <div class="table-scroll">
-            <table class="lib-table">
-              <caption>sdpp command-line tool 0.6.0</caption>
-              <thead><tr><th scope="col">System</th><th scope="col">Download</th><th scope="col">Size</th></tr></thead>
-              <tbody>
-                <tr><th scope="row">Windows (Intel/AMD, most PCs)</th><td><a href="./downloads/sdpp-cli-0.6.0-windows-amd64.zip" download>sdpp-cli-0.6.0-windows-amd64.zip</a></td><td>4.0 MiB</td></tr>
-                <tr><th scope="row">Windows (ARM)</th><td><a href="./downloads/sdpp-cli-0.6.0-windows-arm64.zip" download>sdpp-cli-0.6.0-windows-arm64.zip</a></td><td>3.6 MiB</td></tr>
-                <tr><th scope="row">macOS (Apple silicon, M1 and later)</th><td><a href="./downloads/sdpp-cli-0.6.0-macos-arm64.tar.gz" download>sdpp-cli-0.6.0-macos-arm64.tar.gz</a></td><td>3.5 MiB</td></tr>
-                <tr><th scope="row">macOS (Intel)</th><td><a href="./downloads/sdpp-cli-0.6.0-macos-amd64.tar.gz" download>sdpp-cli-0.6.0-macos-amd64.tar.gz</a></td><td>3.8 MiB</td></tr>
-                <tr><th scope="row">Linux (x86-64)</th><td><a href="./downloads/sdpp-cli-0.6.0-linux-amd64.tar.gz" download>sdpp-cli-0.6.0-linux-amd64.tar.gz</a></td><td>3.8 MiB</td></tr>
-                <tr><th scope="row">Linux (ARM64)</th><td><a href="./downloads/sdpp-cli-0.6.0-linux-arm64.tar.gz" download>sdpp-cli-0.6.0-linux-arm64.tar.gz</a></td><td>3.4 MiB</td></tr>
-              </tbody>
-            </table>
-          </div>
-          <p>Checksums: <a href="./downloads/sdpp-cli-0.6.0-SHA256SUMS.txt" download>SHA256SUMS</a>. Install it on your <code>PATH</code>:</p>
+          <p>Choose <strong>CLI only</strong> in the <a href="#preview">download table</a> for a self-contained program with no installer, runtime or app window. Unpack it and run <code>sdpp help</code>.</p>
+          <p>Checksums: <a href="./downloads/sdpp-cli-0.7.0-preview.2-SHA256SUMS.txt" download>SHA256SUMS</a>. Install it on your <code>PATH</code>:</p>
           <pre><code># macOS / Linux
 sudo install -m 755 ./sdpp /usr/local/bin/sdpp
 
@@ -108,7 +79,7 @@ sdpp.exe help</code></pre>
 sdpp sign report.pdf --embed --domain example.org --selector press1 --key press1.pem
 sdpp sign-folder ./press --embed --domain example.org --selector press1 --key press1.pem
 sdpp verify report-signed.pdf</code></pre>
-          <p>Signing requests a trusted timestamp from DigiCert (or Sectigo) unless you add <code>--no-timestamp</code>. <a href="#desktop">SDPP Desktop</a> includes the same commands. For the new witness commands, use the <a href="#preview">0.7.0 preview</a>. See the <a href="./cli.html">command-line reference</a> for installation and options.</p>
+          <p>Signing requests a trusted timestamp from DigiCert (or Sectigo) unless you add <code>--no-timestamp</code>. <a href="#desktop">SDPP Desktop</a> includes the same commands. See the <a href="./cli.html">command-line reference</a> for installation and options.</p>
         </section>
 
         <section>
@@ -116,18 +87,18 @@ sdpp verify report-signed.pdf</code></pre>
           <p>Development previews, not stable releases. Every CMS plugin includes a local browser ML-DSA key generator, DNS and public-record checks, and automatic <code>/.well-known/sdpp/</code> serving. See <a href="./integrations.html">Platform Integrations</a> for setup and the interactive Cloudflare Worker builder.</p>
           <div class="table-scroll">
             <table class="lib-table">
-              <caption>SDPP platform integrations 0.4.0-preview.1</caption>
+              <caption>SDPP platform integrations 0.4.0-preview.2</caption>
               <thead><tr><th scope="col">Platform</th><th scope="col">Download</th><th scope="col">Size</th></tr></thead>
               <tbody>
-                <tr><th scope="row">WordPress 6.0+ plugin</th><td><a href="./downloads/sdpp-wordpress-0.4.0-preview.1.zip" download>sdpp-wordpress-0.4.0-preview.1.zip</a></td><td>280 KiB</td></tr>
-                <tr><th scope="row">Cloudflare Worker + 1-command setup</th><td><a href="./downloads/sdpp-cloudflare-0.4.0-preview.1.zip" download>sdpp-cloudflare-0.4.0-preview.1.zip</a></td><td>12 KiB</td></tr>
+                <tr><th scope="row">WordPress 6.0+ plugin</th><td><a href="./downloads/sdpp-wordpress-0.4.0-preview.2.zip" download>sdpp-wordpress-0.4.0-preview.2.zip</a></td><td>280 KiB</td></tr>
+                <tr><th scope="row">Cloudflare Worker + 1-command setup</th><td><a href="./downloads/sdpp-cloudflare-0.4.0-preview.2.zip" download>sdpp-cloudflare-0.4.0-preview.2.zip</a></td><td>12 KiB</td></tr>
                 <tr><th scope="row">Cloudflare Worker (single file)</th><td><a href="./downloads/sdpp-cloudflare-worker.js" download>sdpp-cloudflare-worker.js</a></td><td>5 KiB</td></tr>
-                <tr><th scope="row">Drupal 10 / 11 module</th><td><a href="./downloads/sdpp-drupal-0.4.0-preview.1.tar.gz" download>sdpp-drupal-0.4.0-preview.1.tar.gz</a></td><td>266 KiB</td></tr>
-                <tr><th scope="row">Open Journal Systems (OJS 3.3 / 3.4, PHP 8+) plugin</th><td><a href="./downloads/sdpp-ojs-0.4.0-preview.1.tar.gz" download>sdpp-ojs-0.4.0-preview.1.tar.gz</a></td><td>266 KiB</td></tr>
+                <tr><th scope="row">Drupal 10 / 11 module</th><td><a href="./downloads/sdpp-drupal-0.4.0-preview.2.tar.gz" download>sdpp-drupal-0.4.0-preview.2.tar.gz</a></td><td>266 KiB</td></tr>
+                <tr><th scope="row">Open Journal Systems (OJS 3.3 / 3.4, PHP 8+) plugin</th><td><a href="./downloads/sdpp-ojs-0.4.0-preview.2.tar.gz" download>sdpp-ojs-0.4.0-preview.2.tar.gz</a></td><td>266 KiB</td></tr>
               </tbody>
             </table>
           </div>
-          <p>Checksums: <a href="./downloads/sdpp-integrations-0.4.0-preview.1-SHA256SUMS.txt" download>sdpp-integrations-0.4.0-preview.1-SHA256SUMS.txt</a>.</p>
+          <p>Checksums: <a href="./downloads/sdpp-integrations-0.4.0-preview.2-SHA256SUMS.txt" download>sdpp-integrations-0.4.0-preview.2-SHA256SUMS.txt</a>.</p>
         </section>
 
         <section>
@@ -135,25 +106,25 @@ sdpp verify report-signed.pdf</code></pre>
           <p>Add SDPP to your own software. Every library has the same functions and signs and verifies with ML-DSA-87 and ML-DSA-65; see the <a href="./developers.html#libraries">developer guide</a> for examples and the full function list.</p>
           <div class="table-scroll">
             <table class="lib-table">
-              <caption>Published packages and development sources</caption>
-              <thead><tr><th scope="col">Language</th><th scope="col">Previous version (0.3.0)</th><th scope="col">Witness preview (source)</th></tr></thead>
+              <caption>Library packages and sources (0.4.0-preview.2)</caption>
+              <thead><tr><th scope="col">Language</th><th scope="col">Preview package</th><th scope="col">Preview source</th></tr></thead>
               <tbody>
                 <tr><th scope="row">Python 3.11+</th><td>Source only</td><td><a href="./downloads/sdpp-python.tar" download>sdpp-python.tar</a></td></tr>
-                <tr><th scope="row">Node.js 24+</th><td><a href="./downloads/sdpp-0.3.0.tgz" download>sdpp-0.3.0.tgz</a></td><td><a href="./downloads/sdpp-node-witness-preview-src.tar" download>sdpp-node-witness-preview-src.tar</a></td></tr>
-                <tr><th scope="row">Go 1.27+</th><td><a href="./downloads/sdpp-go-0.3.0.zip" download>sdpp-go-0.3.0.zip</a></td><td><a href="./downloads/sdpp-go-witness-preview-src.tar" download>sdpp-go-witness-preview-src.tar</a></td></tr>
-                <tr><th scope="row">Rust 1.87+</th><td><a href="./downloads/sdpp-0.3.0.crate" download>sdpp-0.3.0.crate</a></td><td><a href="./downloads/sdpp-rust-witness-preview-src.tar" download>sdpp-rust-witness-preview-src.tar</a></td></tr>
-                <tr><th scope="row">C# (.NET 10+)</th><td><a href="./downloads/Sdpp.0.3.0.nupkg" download>Sdpp.0.3.0.nupkg</a></td><td><a href="./downloads/sdpp-csharp-witness-preview-src.tar" download>sdpp-csharp-witness-preview-src.tar</a></td></tr>
-                <tr><th scope="row">Java 25+</th><td><a href="./downloads/sdpp-0.3.0.jar" download>sdpp-0.3.0.jar</a></td><td><a href="./downloads/sdpp-java-witness-preview-src.tar" download>sdpp-java-witness-preview-src.tar</a></td></tr>
+                <tr><th scope="row">Node.js 24+</th><td><a href="./downloads/sdpp-0.4.0-preview.2.tgz" download>sdpp-0.4.0-preview.2.tgz</a></td><td><a href="./downloads/sdpp-node-witness-preview-src.tar" download>sdpp-node-witness-preview-src.tar</a></td></tr>
+                <tr><th scope="row">Go 1.27+</th><td><a href="./downloads/sdpp-go-0.4.0-preview.2.zip" download>sdpp-go-0.4.0-preview.2.zip</a></td><td><a href="./downloads/sdpp-go-witness-preview-src.tar" download>sdpp-go-witness-preview-src.tar</a></td></tr>
+                <tr><th scope="row">Rust 1.87+</th><td><a href="./downloads/sdpp-0.4.0-preview.2.crate" download>sdpp-0.4.0-preview.2.crate</a></td><td><a href="./downloads/sdpp-rust-witness-preview-src.tar" download>sdpp-rust-witness-preview-src.tar</a></td></tr>
+                <tr><th scope="row">C# (.NET 10+)</th><td><a href="./downloads/Sdpp.0.4.0-preview.2.nupkg" download>Sdpp.0.4.0-preview.2.nupkg</a></td><td><a href="./downloads/sdpp-csharp-witness-preview-src.tar" download>sdpp-csharp-witness-preview-src.tar</a></td></tr>
+                <tr><th scope="row">Java 25+</th><td><a href="./downloads/sdpp-0.4.0-preview.2.jar" download>sdpp-0.4.0-preview.2.jar</a></td><td><a href="./downloads/sdpp-java-witness-preview-src.tar" download>sdpp-java-witness-preview-src.tar</a></td></tr>
               </tbody>
             </table>
           </div>
-          <p>The <a href="./downloads/sdpp-library-api.md" download>library API (Markdown)</a> describes the development sources for <code>draft-lavista-sdpp-01</code>. These source previews retain the 0.3.0 API version while under review. Only the previews include key record witnesses and three-resolver agreement. All six libraries include the optional <a href="./key-history.html">key history</a>, key retirement cutoffs (<code>na=</code>) and <code>TSTInfo.accuracy</code> checks. Optional archived DNSSEC evidence (<code>dns=</code>) and RFC 4998 &sect;5.3 renewal are so far only in the browser verifier and the Node.js package.</p>
+          <p>The <a href="./downloads/sdpp-library-api.md" download>library API (Markdown)</a> describes the preview for <code>draft-lavista-sdpp-01</code>. All six libraries support key record witnesses, three-resolver agreement, optional <a href="./key-history.html">key history</a>, retirement cutoffs (<code>na=</code>) and <code>TSTInfo.accuracy</code> checks. Optional archived DNSSEC evidence (<code>dns=</code>) and RFC 4998 &sect;5.3 renewal are available in the browser verifier and the Node.js package.</p>
         </section>
 
         <section>
           <h2 id="automation" tabindex="-1">Automation</h2>
-          <p>Sign every file pushed to a GitHub repository, with a trusted timestamp, using the <a href="./downloads/sign-documents.yml" download>GitHub Actions workflow</a>. It downloads <code>sdpp</code> 0.6.0 from this page and checks its SHA-256 checksum before running it. Setup steps are in the <a href="./publishers.html#github-actions">publisher guide</a>.</p>
-          <p>If you keep a <a href="./key-history.html">key history</a>, two example workflows on GitHub help: <a href="https://github.com/jlavista/SDPP/blob/main/examples/github-action/key-history-log.yml"><code>key-history-log.yml</code></a> records each new entry in the Sigsum transparency log, and <a href="https://github.com/jlavista/SDPP/blob/main/examples/github-action/key-history-monitor.yml"><code>key-history-monitor.yml</code></a> checks your served history every day.</p>
+          <p>Sign every file pushed to a GitHub repository, with a trusted timestamp, using the <a href="./downloads/sign-documents.yml" download>GitHub Actions workflow</a>. It downloads <code>sdpp</code> 0.7.0-preview.2 from this page and checks its SHA-256 checksum before running it. Setup steps are in the <a href="./publishers.html#github-actions">publisher guide</a>.</p>
+          <p>For a <a href="./key-history.html">key history</a>, download <a href="./downloads/key-history-monitor.yml" download><code>key-history-monitor.yml</code></a>. It checks the served history daily against DNS and the previously saved copy. Both workflows pin the CLI version and SHA-256 checksum.</p>
         </section>
 
         <section>
@@ -170,7 +141,6 @@ sdpp verify report-signed.pdf</code></pre>
             <li><a href="./downloads/sdpp-witness-cases-00.json" download>Key record witness cases (JSON)</a></li>
             <li><a href="./downloads/witness-policy-2026-12-22.json" download>Witness policy, 22 December 2026 (JSON)</a></li>
             <li><a href="./downloads/sdpp-keyhistory-vectors-00.json" download>Key history test vectors (JSON)</a></li>
-            <li><a href="./downloads/sdpp-sigsum-vectors-00.json" download>Sigsum proof test vectors for the key history (JSON)</a></li>
             <li><a href="./examples/key-history/entries.txt">Example key history for example.org (entries.txt, test keys only)</a></li>
             <li><a href="./downloads/public-tsa-roots.pem" download>Public timestamp authority roots (PEM)</a></li>
           </ul>

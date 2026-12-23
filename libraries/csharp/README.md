@@ -1,9 +1,9 @@
 # Sdpp for .NET
 
-**Source preview:** Build from this checkout for key record witnesses and three-resolver agreement. The published 0.3.0 package predates both changes.
+**Preview:** This version supports key record witnesses and three-resolver agreement.
 
 C# (.NET 10) implementation of the **Simple Domain Provenance Protocol (SDPP) version 1**
-([`draft-lavista-sdpp-01`](../../public/drafts/draft-lavista-sdpp-01.md)) and of the cross-language library API 0.3.0
+([`draft-lavista-sdpp-01`](../../public/drafts/draft-lavista-sdpp-01.md)) and of the cross-language library API 0.4.0-preview.2
 ([`libraries/API.md`](../API.md)). A domain signs files offline with post-quantum **ML-DSA** (FIPS 204): `mldsa87`
 (ML-DSA-87, the default) or `mldsa65`. The record goes in a detached `.sdpp` sidecar or is embedded in one of 16 file
 formats. A verifier checks the SHA-512 content digest and the signature. It then authorizes the key through the DNS
@@ -14,9 +14,9 @@ show when a signature existed. A key record can carry a retirement cutoff `na`, 
 timestamp from before the cutoff verify. A domain may also publish an optional key history of its keys (*Key
 history* below), which is informational and never changes a verification result.
 
-Version 0.3.0 is post-quantum only. It does not read 0.1.0 (Ed25519) records, keys or DNS records.
+Version 0.4.0-preview.2 is post-quantum only. It does not read 0.1.0 (Ed25519) records, keys or DNS records.
 
-- Package id: `Sdpp` 0.3.0 · Target: `net10.0` · License: BSD-3-Clause
+- Package id: `Sdpp` 0.4.0-preview.2 · Target: `net10.0` · License: BSD-3-Clause
 - ML-DSA comes from `System.Security.Cryptography.MLDsa` in .NET 10; there is no third-party cryptography.
 - Dependency: `System.Security.Cryptography.Pkcs` 10.0.x (CMS for RFC 3161 tokens).
 - PKCS#8 and PBES2 key files, the DNS wire format and DNSSEC proof checking are implemented in the package.
@@ -47,10 +47,10 @@ platform:
 
 ## Install
 
-From a downloaded `.nupkg` (for example `Sdpp.0.3.0.nupkg` saved in `C:\packages`):
+From a downloaded `.nupkg` (for example `Sdpp.0.4.0-preview.2.nupkg` saved in `C:\packages`):
 
 ```
-dotnet add package Sdpp --version 0.3.0 --source C:\packages
+dotnet add package Sdpp --version 0.4.0-preview.2 --source C:\packages
 ```
 
 Or reference the source project:
@@ -133,7 +133,7 @@ arguments are optional parameters, so name them (`filename: "a.png"`).
 
 | Member | Value |
 |---|---|
-| `const string Version` | `"0.3.0"` |
+| `const string Version` | `"0.4.0-preview.2"` |
 | `IReadOnlyList<string> Algorithms` | `mldsa87`, `mldsa65` (default first) |
 | `const string DefaultAlgorithm` | `"mldsa87"` |
 | `IReadOnlyList<string> SupportedFormats` | `png, jpeg, webp, gif, pdf, mov, mp4, webm, mp3, docx, xlsx, pptx, html, js, css, json` (routing order) |
@@ -309,17 +309,14 @@ and `Certificates`.
 ### Key history
 
 Optional and informational (API.md section 6). A domain may publish an append-only, hash-chained list of its key
-events (`add`, `retire`, `revoke`) at `HistoryUrl(domain)` and log the SHA-256 of each line, never the line itself, in a
-transparency log (Sigsum). Nothing here changes a verification result: `Verify` never retrieves a history and ignores
+events (`add`, `retire`, `revoke`) at `HistoryUrl(domain)`.
+Nothing here changes a verification result: `Verify` never retrieves a history and ignores
 `kh`. Show history information beside, never instead of, the SDPP status. Only `FetchHistory` uses the network, and it
-contacts the publisher even on the DNSSEC path, so call it only after the user opts in. This library never contacts a
-transparency log.
+contacts the publisher even on the DNSSEC path, so call it only after the user opts in.
 
 | Signature | Description |
 |---|---|
 | `string HistoryUrl(string domain)` | `https://<domain>/.well-known/sdpp/history/entries.txt` |
-| `string HistorySubmitterUrl(string domain)` | `https://<domain>/.well-known/sdpp/history/submitter.pub`: the log submitter's OpenSSH `ssh-ed25519` line, optionally preceded by `sigsum-policy="<name>"`. |
-| `string HistoryProofUrl(string domain, int index)` | `https://<domain>/.well-known/sdpp/history/<index>.proof`, the log proof of entry `index` (0 to 2047, otherwise `SdppException`). |
 | `byte[] FetchHistory(string domain)` | GETs `HistoryUrl` under the `FetchHttpsKey` rules (the one allowed redirect goes to the same path on the alternate host), reading at most 16,777,216 octets within 60 seconds. A failure is `SdppDiscoveryException`. |
 | `IReadOnlyList<string> SplitHistory(byte[] data)` / `SplitHistory(string data)` | The `entries.txt` framing: empty input has no entries; otherwise at most 16,777,216 octets ending in LF and at most 2,048 lines, each non-empty printable ASCII of at most 131,072 octets (so CRLF is refused). An error is `SdppHistoryException` `malformed` with a null index. |
 | `HistoryEntry ParseHistoryEntry(string line)` | One entry on its own: grammar, entry rules and the proof of possession `pb`. Every failure is `SdppHistoryException` `malformed`. |
@@ -329,7 +326,6 @@ transparency log.
 | `IReadOnlyList<HistoryFinding> CompareHistoryDns(HistoryReport report, IReadOnlyDictionary<string,string?> dns)` | For monitors: warnings (with `Selector` set) from comparing a valid history with the live key records. `dns` maps each selector to its single SDPP key record, or `null` when there is none; active non-root keys missing from the map count as absent. Empty for an invalid history. |
 | `IReadOnlyList<IReadOnlyList<string>> FindHistoryForks(IEnumerable<string> lines)` | Groups of different entries for the same domain with the same `prev`, in order of first occurrence, each sorted without duplicates. An honest publisher never produces one. |
 | `int? HistoryDivergence(IReadOnlyList<string> pinned, IReadOnlyList<string> current)` | `null` when `current` keeps every entry of a previously seen copy (it may append); otherwise the first index that was rewritten or removed. |
-| `byte[] HistoryLogMessage(string line)` | SHA-256 of the entry line without its LF: the 32-octet message logged in Sigsum. |
 | `byte[] HistorySigningInput(string role, string unsigned)` | `"SDPP1-KH" \|\| 0x00 \|\| role \|\| 0x00 \|\| U` for the role `pop` (`pb`) or `endorse` (`ob`), for external signers such as an offline root key. |
 | `string HistoryPointer(IReadOnlyList<string> lines)` | The `kh` value for records signed now: canonical Base64 of SHA-512 of the last line. `SdppException` for an empty history. |
 | `IReadOnlyList<HistoryFinding> CheckHistoryPointer(HistoryReport report, Record record)` | Where the record's `kh` places its signing in a valid history of its domain: a `pointer-found` note, then `pointer-before-added` or `pointer-after-revoked` warnings; otherwise one `pointer-ambiguous`, `pointer-malformed` or `pointer-not-found` warning. Empty when the record has no `kh`, the history is invalid or the domains differ. |
@@ -423,7 +419,7 @@ Opt-in tests, skipped by default:
 ```powershell
 # Python interop (API.md conformance item 7): both directions, both algorithms, all 16 formats and sidecars,
 # key files (including OpenSSL reading the encrypted export) and timestamps from the Python test TSA.
-# Needs a Python 3.11+ with the dependencies of python/pyproject.toml; runs once python/sdpp is version 0.3.0.
+# Needs a Python 3.11+ with the dependencies of python/pyproject.toml; runs once python/sdpp is version 0.4.0-preview.2.
 $env:SDPP_PYTHON = "C:\path\to\python.exe"; dotnet test --filter "FullyQualifiedName~InteropTests"
 
 # Live checks (API.md conformance item 8): https://sdpp.net/examples/dispatch.txt verifies as

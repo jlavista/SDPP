@@ -149,7 +149,7 @@ function markInvalid(form, field) {
     sign: { file: 'sign-file-btn', key: 'sign-key-btn', passphrase: 'sign-pass', domain: 'sign-domain', selector: 'sign-selector', folder: 'sign-folder', source: 'sign-source', tsa: 'sign-tsa', history: 'sign-history-btn' },
     keygen: { domain: 'kg-domain', selector: 'kg-selector', passphrase: 'kg-pass', alg: 'kg-alg-87' },
     check: { domain: 'ck-domain', selector: 'ck-selector' },
-    publish: { domain: 'publish-domain', history: 'publish-history-btn', submitter: 'publish-submitter-btn' },
+    publish: { domain: 'publish-domain', history: 'publish-history-btn' },
     verify: { file: 'verify-file-btn', sidecar: 'verify-sidecar-btn', expectedDomain: 'verify-expected' },
   }[form.dataset.name] || {};
   const el = field && map[field] ? $(map[field]) : null;
@@ -162,7 +162,7 @@ function markInvalid(form, field) {
 }
 
 // The informational rows of the command line (verify --history/--registration, check-domain): groups
-// (Key history, Public log, Domain age), each a labelled summary row, then one unlabelled row per finding.
+// (Key history, Domain age), each a labelled summary row, then one unlabelled row per finding.
 // They never change a result.
 function historyFacts(rows) {
   if (!rows?.length) return null;
@@ -1335,27 +1335,20 @@ function wirePublish() {
   form.dataset.name = 'publish';
   const fields = $('publish-fields');
   const archive = $('publish-archive');
-  const sigsum = $('publish-sigsum');
   const confirm = $('publish-confirm');
   const btn = $('publish-btn');
   const out = $('publish-result');
   const access = $('publish-access');
   const secret = $('publish-secret');
   const history = subPicker('publish-history', 'history', changed);
-  const submitter = subPicker('publish-submitter', 'submitter', changed);
 
   function refresh() {
-    const sending = archive.value === 'auto' || sigsum.checked;
-    $('publish-archive-hint').hidden = !archive.value;
+    const sending = archive.value === 'auto';
     $('publish-credentials').hidden = archive.value !== 'auto';
     if (archive.value !== 'auto') access.value = secret.value = '';
-    $('publish-log-options').hidden = !sigsum.checked;
     $('publish-consent').hidden = !sending;
-    btn.textContent = !archive.value && !sigsum.checked ? 'Choose Archive.org or Sigsum' :
-      sigsum.checked && !history.id ? 'Choose entries.txt for Sigsum' :
-      sending ? 'Publish key history' : 'Check history and get archive links';
-    btn.disabled = history.busy || submitter.busy || (!archive.value && !sigsum.checked) ||
-      (sigsum.checked && !history.id) || (sending && !confirm.checked);
+    btn.textContent = sending ? 'Publish key history' : 'Check history and get archive links';
+    btn.disabled = history.busy || (sending && !confirm.checked);
   }
   function changed(e) {
     if (e?.target !== confirm) confirm.checked = false;
@@ -1368,8 +1361,7 @@ function wirePublish() {
     if (fields.disabled || btn.disabled) return;
     const body = {
       domain: $('publish-domain').value, archive: archive.value, history: history.id,
-      access: access.value, secret: secret.value, sigsum: sigsum.checked,
-      submitter: sigsum.checked ? submitter.id : '', confirm: confirm.checked,
+      access: access.value, secret: secret.value, confirm: confirm.checked,
     };
     fields.disabled = true;
     confirm.checked = false;
@@ -1434,15 +1426,6 @@ function renderPublication(r) {
     cards.push(card(failed ? 'invalid' : manual || skipped ? 'other' : 'verified', title,
       manual && h('p', { text: 'No capture requested yet. Open Save Page Now for each file you want to archive. If asked, paste that file’s URL.' }),
       h('ul', { class: 'saved-list' }, files.map(archiveRow))));
-  }
-  const s = r.sigsum;
-  if (s) {
-    cards.push(card(s.error ? 'invalid' : 'verified', s.error ? 'Sigsum submission incomplete' : 'Sigsum proofs verified',
-      s.error && h('p', { text: s.error }),
-      facts(fact('Proofs', `${s.added} new, ${s.existing} already verified`), fact('Policy', s.policy), fact('Folder', s.folder)),
-      s.created_key && h('p', { class: 'note', text: `Back up your private Sigsum key. Never publish it: ${s.created_key}` }),
-      s.added + s.existing > 0 && h('p', { class: 'hint', text: 'Deploy submitter.pub and the numbered .proof files beside entries.txt on your website.' }),
-      r.saved?.length && savedList(r.saved)));
   }
   return cards;
 }

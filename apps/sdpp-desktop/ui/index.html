@@ -87,7 +87,7 @@
             <label class="check-row"><input type="checkbox" id="verify-publisher" autocomplete="off"><span>Try publisher HTTPS only if public records are insufficient (shares your IP address, selector and time with each publisher). Never overrides a conflict.</span></label>
             <label class="check-row"><input type="checkbox" id="verify-tsa" checked><span>Check trusted timestamps against the built-in public timestamp authorities</span></label>
             <label class="check-row"><input type="checkbox" id="verify-history" aria-describedby="verify-history-hint"><span>Also check the publisher's key history</span></label>
-            <p class="hint indent" id="verify-history-hint">This contacts the publisher's website to fetch its key history (<code>entries.txt</code>) and the Sigsum proofs beside it, which show since when the history has been on public record. The key history is informational: it never changes the result.</p>
+            <p class="hint indent" id="verify-history-hint">This contacts the publisher's website to fetch its key history (<code>entries.txt</code>). The key history is informational: it never changes the result.</p>
             <label class="check-row"><input type="checkbox" id="verify-registration" aria-describedby="verify-registration-hint"><span>Also check when the domain was registered</span></label>
             <p class="hint indent" id="verify-registration-hint">A lookalike of a well-known domain is usually registered shortly before it is used. This looks up the registration date of the signing domain in its registry's public RDAP service, found through IANA (<code>data.iana.org</code>); the registry learns which domain you checked. The domain age is informational: it never changes the result.</p>
           </div>
@@ -445,7 +445,7 @@
           <h2>Publish key history</h2>
           <p class="hint">First serve your signed <code>/.well-known/sdpp/history/entries.txt</code> on your website. SDPP checks the live history before publishing. These records do not authorize a key or change DNS.</p>
           <fieldset id="publish-fields">
-            <legend class="sr">Key history and destinations</legend>
+            <legend class="sr">Key history and archive options</legend>
             <div class="pair">
               <div class="field"><label for="publish-domain">Publisher domain</label><input id="publish-domain" type="text" placeholder="example.org" autocapitalize="none" spellcheck="false" required></div>
               <div class="field">
@@ -453,11 +453,10 @@
                 <select id="publish-archive">
                   <option value="manual">Get Save Page Now links</option>
                   <option value="auto">Archive automatically with my API keys</option>
-                  <option value="">Do not archive</option>
                 </select>
               </div>
             </div>
-            <p class="hint" id="publish-archive-hint">Archive.org can fetch and keep all of <code>entries.txt</code> and each signing key's <code>.txt</code> record and optional <code>.pub</code> file. SDPP checks these files against the history first. Getting links alone does not contact Archive.org.</p>
+            <p class="hint">Archive.org can fetch and keep all of <code>entries.txt</code> and each signing key's <code>.txt</code> record and optional <code>.pub</code> file. SDPP checks these files against the history first. Getting links alone does not contact Archive.org.</p>
             <div id="publish-credentials" hidden>
               <p class="hint">Enter your <a href="https://archive.org/account/s3.php" target="_blank" rel="noopener noreferrer">Archive.org API keys</a> for this run only, or leave both blank to use IA_ACCESS_KEY and IA_SECRET_KEY from your environment.</p>
               <div class="pair">
@@ -468,7 +467,7 @@
             <div class="subpick">
               <div class="subpick-text">
                 <span class="field-title">Your copy of entries.txt</span>
-                <span class="subpick-value" id="publish-history-name">Required for Sigsum. If selected, it must match the live file byte for byte.</span>
+                <span class="subpick-value" id="publish-history-name">Optional. If selected, it must match the live file byte for byte.</span>
               </div>
               <div class="subpick-actions">
                 <button type="button" class="small" id="publish-history-btn" aria-describedby="publish-history-name">Choose entries.txt&hellip;</button>
@@ -476,22 +475,7 @@
                 <input type="file" class="sr" id="publish-history-input" accept=".txt" tabindex="-1" aria-label="Key history to publish">
               </div>
             </div>
-            <label class="check-row"><input type="checkbox" id="publish-sigsum"><span><strong>Log missing entries in Sigsum</strong> &mdash; send each entry's SHA-256 hash with a separate submitter signature and public key. Never sends your SDPP keys or documents.</span></label>
-            <div id="publish-log-options" hidden>
-              <div class="subpick">
-                <div class="subpick-text">
-                  <span class="field-title">Sigsum submitter key</span>
-                  <span class="subpick-value" id="publish-submitter-name">Create or reuse a dedicated unencrypted key in your private sdpp-keys folder.</span>
-                </div>
-                <div class="subpick-actions">
-                  <button type="button" class="small" id="publish-submitter-btn" aria-describedby="publish-submitter-name">Use existing key&hellip;</button>
-                  <button type="button" class="small" id="publish-submitter-clear" hidden>Remove</button>
-                  <input type="file" class="sr" id="publish-submitter-input" tabindex="-1" aria-label="Private Sigsum submitter key">
-                </div>
-              </div>
-              <p class="hint">If you have logged entries before, use the same submitter key. Keep it outside your website. SDPP saves verified proofs beside entries.txt or, for a browser upload, in a separate downloads folder. You still need to deploy the public files.</p>
-            </div>
-            <label class="check-row" id="publish-consent" hidden><input type="checkbox" id="publish-confirm"><span><strong>I authorize the selected public submissions.</strong> These records may be permanent.</span></label>
+            <label class="check-row" id="publish-consent" hidden><input type="checkbox" id="publish-confirm"><span><strong>I authorize Archive.org to capture the history and matching key files.</strong> These records may be permanent.</span></label>
             <button class="primary cta" type="submit" id="publish-btn">Check history and get archive links</button>
           </fieldset>
         </form>
@@ -502,7 +486,7 @@
 
   <footer class="foot wrap">
     <p><span>SDPP Desktop <span id="app-version">{{VERSION}}</span></span> · <a href="https://sdpp.net" target="_blank" rel="noopener noreferrer">sdpp.net</a></p>
-    <p>Documents and private keys stay on this computer. File verification skips the publisher unless you opt in. Timestamps send a signature hash to a time authority. Publishing can request public captures or log entry hashes in Sigsum.</p>
+    <p>Documents and private keys stay on this computer. File verification skips the publisher unless you opt in. Timestamps send a signature hash to a time authority. Publishing can request public captures at Archive.org.</p>
   </footer>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script type="module" src="/assets/app.js?t={{TOKEN}}"></script>

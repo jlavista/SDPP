@@ -56,7 +56,7 @@ def report_json(report: sdpp.HistoryReport) -> dict:
         "valid": report.valid,
         "entries": [{"event": e.event, "selector": e.selector, "algorithm": e.algorithm, "time": e.time,
                      "not_after": e.not_after, "root": e.root, "endorser": e.endorser,
-                     "digest_base64": core.b64(e.digest), "log_message_hex": sdpp.history_log_message(e.line).hex()}
+                     "digest_base64": core.b64(e.digest)}
                     for e in report.entries],
         "keys": [{"selector": k.selector, "algorithm": k.algorithm,
                   "key_fingerprint_base64": core.b64(k.key_fingerprint), "root": k.root, "added": k.added,
@@ -226,12 +226,6 @@ def test_builder(case):
 def test_urls():
     urls = VECTORS["urls"]
     assert sdpp.history_url(urls["domain"]) == urls["history_url"]
-    assert sdpp.history_submitter_url(urls["domain"]) == urls["submitter_url"]
-    for proof in urls["proofs"]:
-        assert sdpp.history_proof_url(urls["domain"], proof["index"]) == proof["url"]
-    for index in urls["invalid_proof_indexes"]:
-        with pytest.raises(ValueError):
-            sdpp.history_proof_url(urls["domain"], index)
 
 
 def test_signing_inputs():
@@ -245,12 +239,6 @@ def test_signing_inputs():
         data = bytes.fromhex(item["hex"])
         assert sdpp.history_signing_input(item["role"], section["unsigned"]) == data
         PRIVATE[signers[item["role"]]].public_key().verify(signatures[item["role"]], data)
-
-
-def test_log_message_rejects():
-    for value in [*VECTORS["log_message_rejects"], "x" * VECTORS["log_message_reject_length"]]:
-        with pytest.raises(ValueError):
-            sdpp.history_log_message(value)
 
 
 @cases(VECTORS["evidence_tail"]["cases"])

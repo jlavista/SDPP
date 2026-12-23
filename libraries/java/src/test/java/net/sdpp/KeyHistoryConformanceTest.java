@@ -165,7 +165,6 @@ class KeyHistoryConformanceTest {
             n.put("root", e.root());
             n.put("endorser", e.endorser());
             n.put("digest_base64", b64(e.digest()));
-            n.put("log_message_hex", hex(Sdpp.historyLogMessage(e.line())));
         }
         ArrayNode keys = out.putArray("keys");
         for (HistoryKey k : report.keys().values()) {
@@ -226,7 +225,7 @@ class KeyHistoryConformanceTest {
         Set<String> names = new TreeSet<>();
         KV.get("sections").fieldNames().forEachRemaining(names::add);
         assertEquals(new TreeSet<>(List.of("keys", "histories", "invalid", "framing", "summaries", "dns", "pointers",
-                "divergence", "forks", "builders", "urls", "signing_inputs", "log_message_rejects", "evidence_tail",
+                "divergence", "forks", "builders", "urls", "signing_inputs", "evidence_tail",
                 "key_record_cutoff")), names);
     }
 
@@ -442,13 +441,6 @@ class KeyHistoryConformanceTest {
         JsonNode urls = KV.get("urls");
         String domain = urls.get("domain").asText();
         assertEquals(urls.get("history_url").asText(), Sdpp.historyUrl(domain));
-        assertEquals(urls.get("submitter_url").asText(), Sdpp.historySubmitterUrl(domain));
-        for (JsonNode proof : list(urls.get("proofs"))) {
-            assertEquals(proof.get("url").asText(), Sdpp.historyProofUrl(domain, proof.get("index").asInt()));
-        }
-        for (JsonNode index : list(urls.get("invalid_proof_indexes"))) {
-            assertThrows(IllegalArgumentException.class, () -> Sdpp.historyProofUrl(domain, index.asInt()));
-        }
     }
 
     @Test
@@ -468,17 +460,6 @@ class KeyHistoryConformanceTest {
             SigningKey signer = PRIVATE.get(signers.get(role));
             assertTrue(MlDsa.verify(MlDsa.byName(signer.algorithm()), signer.publicKey(), data, signatures.get(role)),
                     role);
-        }
-    }
-
-    @Test
-    void logMessageRejects() {
-        List<String> rejects = strings(KV.get("log_message_rejects"));
-        assertFalse(rejects.isEmpty());
-        rejects.add("x".repeat(KV.get("log_message_reject_length").asInt()));
-        for (String value : rejects) {
-            assertThrows(IllegalArgumentException.class, () -> Sdpp.historyLogMessage(value),
-                    () -> "accepted a " + value.length() + "-character message");
         }
     }
 

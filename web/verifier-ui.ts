@@ -6,13 +6,12 @@ import { download, el, element } from './dom';
 import { endpoints, liveResolver, type Provider } from './doh';
 import { bindingLabel, detect, extract, SUPPORTED_FORMATS, UnsupportedProfile } from './embed';
 import {
-  checkLogs, fetchHistories, signalNote, signalRows, signedRecords, unavailableRegistration, type HistoryLookup,
+  fetchHistories, signalNote, signalRows, signedRecords, unavailableRegistration, type HistoryLookup,
   type Signal,
 } from './history-ui';
 import { publisherLine } from './network';
 import { displayDomain, humanState, inputDomain, resembles, summarize } from './results';
 import type { Registration } from './rdap';
-import type { LogCheck } from './sigsum';
 
 export type TsaSource = 'public' | 'custom' | 'off';
 
@@ -669,9 +668,7 @@ export function wireFileVerifier(onChange?: () => void) {
   syncLabels();
 
   /**
-   * The informational rows of each record when the reader opted in; nothing is fetched otherwise. The key history
-   * comes with the Sigsum proofs of its entries (the public log), the domain age from RDAP. Offline archive-only mode
-   * makes no network requests, so both are then unavailable.
+   * History and RDAP are opt-in. Offline archive-only mode makes no requests for either.
    */
   async function signalsFor(report: Report, payload: Uint8Array): Promise<Signal[][] | undefined> {
     const history = !!historyInput?.checked, registration = !!registrationInput?.checked;
@@ -694,10 +691,8 @@ export function wireFileVerifier(onChange?: () => void) {
     if (history) {
       histories = await fetchHistories(records, offline !== null ? async () => ({ unavailable: offline }) : undefined);
     }
-    // A log check that cannot run (its module failed to load) leaves out the public log rather than the result.
-    const logs = await checkLogs(records, histories).catch(() => new Map<string, LogCheck>());
     const registrations = await registrationsFound;
-    return records.map(record => signalRows(record, histories, logs, registrations, now));
+    return records.map(record => signalRows(record, histories, registrations, now));
   }
 
   const runVerify = (confirmDomain?: string) => action(fileResult, async () => {

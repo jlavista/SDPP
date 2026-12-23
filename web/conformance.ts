@@ -58,10 +58,9 @@ interface EmbeddedCase {
   expect?: string;
 }
 
-// The key history vectors (about 1 MB) are not run here: the Node and other library tests run them. The Sigsum
-// proof vectors are not library conformance vectors: tests/signals.spec.ts runs them against web/sigsum.ts.
+// The key history vectors (about 1 MB) are not run here: the Node and other library tests run them.
 const fixtureFiles = import.meta.glob<unknown>(
-  ['../fixtures/sdpp-*-00.json', '!../fixtures/sdpp-keyhistory-vectors-00.json', '!../fixtures/sdpp-sigsum-vectors-00.json'],
+  ['../fixtures/sdpp-*-00.json', '!../fixtures/sdpp-keyhistory-vectors-00.json'],
   { eager: true, import: 'default' },
 );
 function fixtureFile<T>(name: string): T | undefined {
@@ -112,7 +111,7 @@ export async function runChecks(): Promise<Check[]> {
   let ref;
   try { ref = referenceVector(); } catch (error) {
     group = 'Fixtures';
-    add('Fixtures regenerated for ML-DSA (library API 0.3.0)', 'yes', `no: ${message(error)}`);
+    add('Fixtures regenerated for ML-DSA', 'yes', `no: ${message(error)}`);
     return checks;
   }
   const refContent = hexToBytes(ref.content_hex);

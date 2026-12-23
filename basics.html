@@ -79,7 +79,7 @@
         </section>
         <section>
           <h2 id="reading-a-result" tabindex="-1">What does a result tell me?</h2>
-          <p>Read the signing domain first. If you expect <code>acme.example.org</code>, a valid signature for a lookalike domain is not a signature from the company. If you ask it to, the verifier also shows when the signing domain was registered and since when its keys have been on public record; lookalikes are usually registered shortly before they are used (see <a href="./faq.html#lookalike">lookalike domains</a>). Next, look at how the verifier obtained the key:</p>
+          <p>Read the signing domain first. If you expect <code>acme.example.org</code>, a valid signature for a lookalike domain is not a signature from the company. If you ask it to, the verifier also shows when the signing domain was registered and which keys endorsed the signing key; lookalikes are usually registered shortly before they are used (see <a href="./faq.html#lookalike">lookalike domains</a>). Next, look at how the verifier obtained the key:</p>
           <dl>
             <dt>Verified (DNSSEC)</dt><dd>The signature matches, and your device or a trusted resolver authenticated the domain's public-key record using DNS Security Extensions (DNSSEC).</dd>
             <dt>Verified (DNS + public record)</dt><dd>Three resolvers agree. At least one archive also saw the record 30 days ago or earlier, with no later conflict among the copies checked.</dd>

@@ -20,13 +20,13 @@
     <date year="2026" month="December" day="19"/>
     <workgroup>Individual Submission</workgroup>
     <abstract>
-      <?line 35?>
+      <?line 29?>
 
-<t>This optional extension to SDPP defines a signed, hash-chained history of domain key changes, a record pointer, publication and monitoring procedures, and transparency logging. It does not authorize a key or change file verification.</t>
+<t>This optional extension to SDPP defines a signed, hash-chained history of domain key changes, an unsigned record pointer, and procedures for publication and monitoring. A history does not authorize a key or change file verification.</t>
     </abstract>
   </front>
   <middle>
-    <?line 39?>
+    <?line 33?>
 
 <section anchor="requirements-language">
       <name>Requirements Language</name>
@@ -40,7 +40,7 @@ appear in all capitals, as shown here.</t>
 </section>
     <section anchor="key-history">
       <name>Optional Key History</name>
-      <t>DNS shows which key a domain authorizes now. It does not show when a selector appeared, which earlier key approved it, or whether a key record was briefly replaced and then restored. A signing domain <bcp14>MAY</bcp14> publish a <strong>key history</strong>: an append-only sequence of entries, one per key change, each signed with ML-DSA and linked to its predecessor by SHA-512. A hash of each entry is recorded in a public transparency log, an approach adapted from Certificate Transparency <xref target="RFC9162"/>, so that monitors can detect unexpected key changes and verifiers can show when a key was added and which key endorsed it.</t>
+      <t>DNS shows which key a domain authorizes now. It does not show which earlier key approved a change or whether a key record was briefly replaced and then restored. A signing domain <bcp14>MAY</bcp14> publish a <strong>key history</strong>: an append-only sequence of entries, one per key change, signed with ML-DSA and linked by SHA-512. Readers can inspect the endorsements. A monitor can compare the sequence with a previously saved copy and with the key records it observes in DNS.</t>
       <t>The key history is <strong>informational</strong>. It <bcp14>MUST NOT</bcp14> change any verification result defined in <xref target="SDPPCORE"/>: a history entry never authorizes a key, a <tt>revoke</tt> entry never yields Revoked, and a missing, unavailable, or invalid history never yields Invalid or Unable to verify. Only core discovery can authorize a key. Participating verifiers <bcp14>MUST</bcp14> report history information separately from the SDPP result.</t>
       <section anchor="kh-format">
         <name>Entry format</name>
@@ -247,17 +247,9 @@ ob = Base64(ML-DSA.Sign(endorsing_key, KI("endorse"), ctx = ""))
         <t>A domain that publishes a key history serves:</t>
         <artwork><![CDATA[
 https://<d>/.well-known/sdpp/history/entries.txt
-https://<d>/.well-known/sdpp/history/<n>.proof
-https://<d>/.well-known/sdpp/history/submitter.pub
 ]]></artwork>
-        <t><tt>entries.txt</tt> contains every entry in order, each followed by one LF, with no blank lines or other content (<tt>kh-file</tt> in <xref target="abnf"/>). <tt>&lt;n&gt;.proof</tt> is the transparency-log proof for the entry with 0-based index <tt>n</tt>, written in decimal without leading zeros, and <tt>submitter.pub</tt> holds the public key used to submit entries to the log (<xref target="kh-logging"/>). Entries are only ever appended: a published entry <bcp14>MUST NOT</bcp14> be changed or removed, and a mistake is corrected by a later entry. Appends <bcp14>MUST</bcp14> be serialized so that two entries never extend the same predecessor.</t>
-        <t>Retrieval follows the rules for publisher HTTPS confirmation: the exact validated <tt>d</tt>, default port 443, GET, no credentials, query, fragment, or referrer, and at most one redirect to the same path on the alternate <tt>www</tt> host. A successful response is HTTP 200, with media type <tt>text/plain</tt> for <tt>entries.txt</tt> and any media type for the other files; publishers <bcp14>SHOULD</bcp14> send <tt>Access-Control-Allow-Origin: *</tt> for all of them. Any other outcome means that the file is unavailable, which does not affect the SDPP result.</t>
-      </section>
-      <section anchor="kh-logging">
-        <name>Transparency logging</name>
-        <t>Publishers <bcp14>SHOULD</bcp14> record every entry in at least one public, append-only transparency log. With Sigsum <xref target="SIGSUM"/>, the logged message is SHA-256 of the entry line without its LF, submitted with a key dedicated to this purpose. The submitter key <bcp14>MUST NOT</bcp14> be an SDPP signing key or root key. Its public key is published as <tt>submitter.pub</tt>, as one OpenSSH <tt>ssh-ed25519</tt> line, optionally preceded by a <tt>sigsum-policy="&lt;name&gt;"</tt> option naming the trust policy against which proofs are checked; the proof for entry <tt>n</tt>, in the Sigsum proof format, is published as <tt>&lt;n&gt;.proof</tt>. The log receives only the hash: entries, with their keys and signatures, stay on the domain's server. Sigsum logs 32-octet messages, so SHA-256 is used here only; every hash inside the key history is SHA-512.</t>
-        <t>A proof is checked offline, without contacting the log, as Sigsum's verifier checks it: the leaf is signed by a key in <tt>submitter.pub</tt> over the entry's logged message; the tree head is signed by a log that the trust policy lists, and cosigned by enough of the policy's witnesses to meet its quorum; and the leaf is included in that tree head. The policy is the one that <tt>submitter.pub</tt> names, or else the verifier's default policy. A verifier uses only policies that it already has and reports a name that it does not know instead of checking the proofs, so that a publisher cannot introduce its own log or witnesses. A Sigsum tree head carries no time, but each witness records when it cosigned. An entry whose proof verifies has been <strong>on public record</strong> since the earliest time at which the verified cosignatures meet the quorum; under a policy that requires no witnesses, a proof shows no time.</t>
-        <t>Publishers <bcp14>MAY</bcp14> also record entries in other transparency logs, including post-quantum logs as they become available, and <bcp14>MAY</bcp14> publish those receipts in the same directory under other names. Verifiers ignore receipts they do not recognize. Because entries do not depend on any log, existing entries can be recorded in a new log at any time without changing them. Some logs limit submissions per domain through a DNS record such as <tt>_sigsum_v1.&lt;d&gt;</tt>; such records are unrelated to SDPP authorization.</t>
+        <t><tt>entries.txt</tt> contains every entry in order, each followed by one LF, with no blank lines or other content (<tt>kh-file</tt> in <xref target="abnf"/>). A published entry <bcp14>MUST NOT</bcp14> be changed or removed. Correct mistakes by appending a new entry. Appends <bcp14>MUST</bcp14> be serialized so that two entries never extend the same predecessor.</t>
+        <t>Retrieval follows the rules for publisher HTTPS confirmation: the exact validated <tt>d</tt>, default port 443, GET, no credentials, query, fragment, or referrer, and at most one redirect to the same path on the alternate <tt>www</tt> host. A successful response is HTTP 200 with media type <tt>text/plain</tt>. Publishers <bcp14>SHOULD</bcp14> send <tt>Access-Control-Allow-Origin: *</tt>. Any other outcome means the history is unavailable, which does not affect the SDPP result.</t>
       </section>
       <section anchor="kh-evidence">
         <name>The kh evidence field</name>
@@ -266,15 +258,14 @@ https://<d>/.well-known/sdpp/history/submitter.pub
       </section>
       <section anchor="kh-verifiers">
         <name>Verifier behavior</name>
-        <t>Retrieving a key history contacts the publisher, including on the DNSSEC path, which otherwise avoids such contact. A verifier of files <bcp14>MUST NOT</bcp14> retrieve a history without user opt-in; tools that check a domain's configuration, and monitors, <bcp14>MAY</bcp14> retrieve it. For the signing selector, a verifier with a valid history reports when the key was added; whether it was the first key, was endorsed (and by which key), or was added without endorsement; whether its endorsements trace back to a later unendorsed entry; any retirement cutoff or revocation recorded in the history; and the number of entries and of unendorsed changes. A selector absent from the history, or a key that differs from the one the history records for that selector, is reported as a warning. A verifier <bcp14>MAY</bcp14> retain the newest entry it has seen for each domain and warn when a later copy of the history does not extend it.</t>
-        <t>A verifier that checks log proofs (<xref target="kh-logging"/>) does so only for a valid history. A verifier of files checks at least the proofs of the first entry and of the entry that added the signing selector, and reports since when the history and the signing key have been on public record. Instead of a time, it reports that a proof is unavailable, that <tt>submitter.pub</tt> is unavailable or malformed, or that its policy is unknown; a proof that does not verify is reported as a warning. The opt-in that covers retrieving the history also covers retrieving the proofs; checking them contacts no log.</t>
+        <t>Retrieving a key history contacts the publisher, including on the DNSSEC path, which otherwise avoids such contact. A verifier of files <bcp14>MUST NOT</bcp14> retrieve a history without user opt-in; tools that check a domain's configuration, and monitors, <bcp14>MAY</bcp14> retrieve it. For the signing selector, a verifier with a valid history reports the stated time of addition; whether it was the first key, was endorsed (and by which key), or was added without endorsement; whether its endorsements trace back to a later unendorsed entry; any retirement cutoff or revocation recorded in the history; and the number of entries and of unendorsed changes. A selector absent from the history, or a key that differs from the one the history records for that selector, is reported as a warning. A verifier <bcp14>MAY</bcp14> retain the newest entry it has seen for each domain and warn when a later copy of the history does not extend it.</t>
       </section>
       <section anchor="kh-monitoring">
         <name>Monitoring</name>
-        <t>A monitor periodically retrieves a domain's history and proofs, checks the chain rules and each proof, and compares the history with the live key records of every selector in the history or seen in signed content. It <bcp14>SHOULD</bcp14> alert on:</t>
+        <t>A monitor periodically retrieves a domain's history, checks the chain rules, compares it with a previously accepted copy, if any, and checks the live key records of every selector in the history or seen in signed content. It <bcp14>SHOULD</bcp14> alert on:</t>
         <ul spacing="normal">
           <li>
-            <t>an invalid history, or a copy that does not extend the one previously seen (a rewrite);</t>
+            <t>an invalid history, or a rewrite or truncation of a previously accepted prefix;</t>
           </li>
           <li>
             <t>two entries for the same domain with the same <tt>prev</tt>, or two different first entries (a fork);</t>
@@ -283,19 +274,16 @@ https://<d>/.well-known/sdpp/history/submitter.pub
             <t>an <tt>unendorsed</tt> warning;</t>
           </li>
           <li>
-            <t>a key record for a selector absent from the history; an active, non-root key with no key record; a key record whose key or retirement cutoff differs from the history; a revocation in DNS not recorded in the history; a key revoked in the history but still published; or a root key published in DNS;</t>
-          </li>
-          <li>
-            <t>a log entry made with the submitter key that matches no history entry.</t>
+            <t>a key record for a selector absent from the history; an active, non-root key with no key record; a key record whose key or retirement cutoff differs from the history; a revocation in DNS not recorded in the history; a key revoked in the history but still published; or a root key published in DNS.</t>
           </li>
         </ul>
-        <t>Monitors <bcp14>SHOULD</bcp14> retain the log checkpoints they verify. Inclusion and consistency proofs use only hashes, so a retained checkpoint remains usable even if the log's signature algorithm is later broken (<xref target="kh-security"/>).</t>
+        <t>A monitor <bcp14>SHOULD</bcp14> retain the last accepted history independently of the publisher. A later history must contain the same entries in the same order as a prefix; an unchanged history passes this check. Do not replace the saved copy on a failed check. An independently approved copy allows the monitor to flag even a valid but unexpected addition. Without a saved or independently obtained copy, the first observation establishes only a baseline.</t>
       </section>
       <section anchor="kh-publishers">
         <name>Publisher procedure</name>
         <t>Publishers <bcp14>SHOULD</bcp14> start a history with a root key generated and kept offline (<tt>r=root</tt>), followed by the first signing key endorsed by it. Root keys <bcp14>MUST NOT</bcp14> be published in key records or used to sign content. Then:</t>
         <ol spacing="normal" type="1"><li>
-            <t><strong>Add:</strong> append the <tt>add</tt> entry, publish it, and record it in the log before publishing the new key record.</t>
+            <t><strong>Add:</strong> append the <tt>add</tt> entry and publish the updated history before publishing the new key record.</t>
           </li>
           <li>
             <t><strong>Retire:</strong> append a <tt>retire</tt> entry whose <tt>na</tt> equals the <tt>na</tt> published in the key record.</t>
@@ -331,23 +319,14 @@ https://<d>/.well-known/sdpp/history/submitter.pub
               <td align="left">Entry line, excluding its LF</td>
               <td align="left">131072 octets</td>
             </tr>
-            <tr>
-              <td align="left">
-                <tt>&lt;n&gt;.proof</tt> or <tt>submitter.pub</tt></td>
-              <td align="left">65536 octets</td>
-            </tr>
-            <tr>
-              <td align="left">Cosignature time in a proof</td>
-              <td align="left">253402300799 (9999-12-31T23:59:59Z)</td>
-            </tr>
           </tbody>
         </table>
-        <t>A history exceeding a limit is malformed, and a proof or <tt>submitter.pub</tt> exceeding one is not accepted. Checking one entry requires at most two ML-DSA verifications.</t>
+        <t>A history exceeding a limit is malformed. Checking one entry requires at most two ML-DSA verifications.</t>
       </section>
     </section>
     <section anchor="conformance">
       <name>Conformance</name>
-      <t>This extension is optional. A conforming history publisher <bcp14>MUST</bcp14> apply the entry, signing, chain, publication and resource rules above. A conforming history verifier <bcp14>MUST</bcp14> validate the complete bounded chain and distinguish warnings from failures. Log support is separately optional; a verifier claiming Sigsum support <bcp14>MUST</bcp14> check proofs offline against independently configured log and witness keys and quorum, never trust a policy merely because the publisher names it, and report the policy name and version or digest used. Monitoring also requires the consistency checks in <xref target="kh-monitoring"/>.</t>
+      <t>This extension is optional. A conforming history publisher <bcp14>MUST</bcp14> apply the entry, signing, chain, publication and resource rules above. A conforming history verifier <bcp14>MUST</bcp14> validate the complete bounded chain and distinguish warnings from failures. Monitoring also requires the comparisons in <xref target="kh-monitoring"/>.</t>
     </section>
     <section anchor="security-considerations">
       <name>Security Considerations</name>
@@ -355,7 +334,7 @@ https://<d>/.well-known/sdpp/history/submitter.pub
         <name>Key history considerations</name>
         <ul spacing="normal">
           <li>
-            <t><strong>Continuity, not ownership:</strong> A key history shows that each change was approved by an earlier key, back to an entry trusted on first use. It does not prove who controls the domain, or that a key was authorized in DNS at any given time. An attacker controlling the web server can append an unendorsed entry, which is flagged, or replace the history or serve different copies to different clients, which monitors that retained earlier copies and the transparency log expose. A legitimate transfer of the domain looks like a hijack, because the new holder cannot endorse its keys.</t>
+            <t><strong>Continuity, not ownership:</strong> Endorsements link key changes to earlier keys, starting with a key trusted on first use or a later unendorsed addition. They do not prove who controls the domain or that DNS authorized a particular key at any time. A change of ownership can look like a loss of keys.</t>
           </li>
           <li>
             <t><strong>Root keys and stolen keys:</strong> While a root key is active, a stolen signing key cannot endorse another key, although it can still endorse its own retirement or revocation. Without an active root key, any active key can endorse changes, including a retired key that was never revoked; publishers <bcp14>SHOULD</bcp14> record a <tt>revoke</tt> once a retired key is no longer needed. A stolen root key can endorse any key; it is revoked like any other key.</t>
@@ -364,13 +343,10 @@ https://<d>/.well-known/sdpp/history/submitter.pub
             <t><strong>Unsigned pointer:</strong> <tt>kh</tt> only indicates where a record claims to fit in a history; it proves nothing about when the record was signed.</t>
           </li>
           <li>
-            <t><strong>Classical transparency logs:</strong> Transparency logs available today sign with classical algorithms; Sigsum uses Ed25519 for submitters, logs, and witnesses. The key history therefore keeps everything that conveys authority post-quantum: entries are signed with ML-DSA and chained with SHA-512, and a log receives only a hash. An attacker able to forge the classical signatures could fabricate log proofs, for example to make an entry appear older or to show different observers different log contents, but could not forge an entry, an endorsement, or a link of the chain. Inclusion and consistency proofs use only hashes, so checkpoints that monitors retained before such an attack still expose a rewrite. Publishers <bcp14>SHOULD</bcp14> also record entries in a post-quantum log once one is available; the entries do not change, only the receipts. Verifiers <bcp14>MUST NOT</bcp14> describe log proofs as post-quantum unless the log's signatures are.</t>
+            <t><strong>Different views:</strong> A valid chain by itself cannot establish that all readers saw the same history. Comparing a retained copy can expose a rewrite or truncation of that prefix. Detecting conflicting extensions requires observing both views. A monitor can miss a temporary change between checks.</t>
           </li>
           <li>
-            <t><strong>Time:</strong> <tt>t</tt> is a publisher assertion. A log proof shows only that an entry existed no later than the time at which witnesses meeting the policy's quorum had cosigned a tree head that includes it (<xref target="kh-logging"/>). An entry can be much older than its proof, and a quorum of colluding witnesses could misstate the time.</t>
-          </li>
-          <li>
-            <t><strong>Log availability:</strong> A log can stop operating. Published proofs remain checkable offline, and the chain rules need no log.</t>
+            <t><strong>Time:</strong> <tt>t</tt> is a publisher assertion, not independent evidence of publication time. A dated copy is evidence only of what its observer reports seeing. It cannot establish continuous availability or when a key was first authorized.</t>
           </li>
           <li>
             <t><strong>Privacy and resources:</strong> Retrieving a history reveals the client's address and the time to the publisher (<xref target="kh-verifiers"/>). A history can require up to 4096 ML-DSA verifications; verifiers enforce the limits in <xref target="kh-limits"/> before verifying.</t>
@@ -380,7 +356,7 @@ https://<d>/.well-known/sdpp/history/submitter.pub
     </section>
     <section anchor="iana-considerations">
       <name>IANA Considerations</name>
-      <t>No new allocation is requested. The storage locations and evidence name use the reservations in <xref target="SDPPCORE"/>.</t>
+      <t>No new allocation is requested. The storage location and evidence name use the reservations in <xref target="SDPPCORE"/>.</t>
     </section>
   </middle>
   <back>
@@ -427,15 +403,6 @@ that are matched in a case-sensitive manner.</t>
           <seriesInfo name="RFC" value="7405"/>
           <seriesInfo name="DOI" value="10.17487/RFC7405"/>
         </reference>
-        <reference anchor="SIGSUM" target="https://www.sigsum.org/docs/">
-          <front>
-            <title>Sigsum documentation</title>
-            <author>
-              <organization>Sigsum project</organization>
-            </author>
-            <date>n.d.</date>
-          </front>
-        </reference>
         <reference anchor="RFC2119" target="https://www.rfc-editor.org/info/rfc2119" xml:base="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.2119.xml">
           <front>
             <title>Key words for use in RFCs to Indicate Requirement Levels</title>
@@ -465,22 +432,6 @@ that are matched in a case-sensitive manner.</t>
       </references>
       <references anchor="sec-informative-references">
         <name>Informative References</name>
-        <reference anchor="RFC9162" target="https://www.rfc-editor.org/info/rfc9162" xml:base="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.9162.xml">
-          <front>
-            <title>Certificate Transparency Version 2.0</title>
-            <author fullname="B. Laurie" initials="B." surname="Laurie"/>
-            <author fullname="E. Messeri" initials="E." surname="Messeri"/>
-            <author fullname="R. Stradling" initials="R." surname="Stradling"/>
-            <date month="December" year="2021"/>
-            <abstract>
-              <t>This document describes version 2.0 of the Certificate Transparency (CT) protocol for publicly logging the existence of Transport Layer Security (TLS) server certificates as they are issued or observed, in a manner that allows anyone to audit certification authority (CA) activity and notice the issuance of suspect certificates as well as to audit the certificate logs themselves. The intent is that eventually clients would refuse to honor certificates that do not appear in a log, effectively forcing CAs to add all issued certificates to the logs.</t>
-              <t>This document obsoletes RFC 6962. It also specifies a new TLS extension that is used to send various CT log artifacts.</t>
-              <t>Logs are network services that implement the protocol operations for submissions and queries that are defined in this document.</t>
-            </abstract>
-          </front>
-          <seriesInfo name="RFC" value="9162"/>
-          <seriesInfo name="DOI" value="10.17487/RFC9162"/>
-        </reference>
         <reference anchor="SDPPVECTORS" target="https://sdpp.net/specifications.html">
           <front>
             <title>SDPP test vectors</title>
@@ -492,7 +443,7 @@ that are matched in a case-sensitive manner.</t>
         </reference>
       </references>
     </references>
-    <?line 220?>
+    <?line 198?>
 
 <section anchor="abnf">
       <name>Key History ABNF</name>
@@ -513,189 +464,151 @@ kh-evidence = %s"kh=" hash512
     </section>
     <section anchor="test-vectors">
       <name>Test Vectors</name>
-      <t>See <tt>sdpp-keyhistory-vectors-00.json</tt> for entries, endorsements and chain errors, and <tt>sdpp-sigsum-vectors-00.json</tt> for offline proof and policy cases <xref target="SDPPVECTORS"/>.</t>
+      <t>See <tt>sdpp-keyhistory-vectors-00.json</tt> for entries, endorsements, chain errors, forks and comparisons with key records <xref target="SDPPVECTORS"/>.</t>
     </section>
   </back>
   <!-- ##markdown-source:
-H4sIAAAAAAAAA51c6XIbR5L+j6eopWPCFBeASOqyCMsTNEXZXOtakfLE7ITD
-KKALRJuNbrirQQqWNM+yz7JPtvllZlVXA/B4ZhwzIbC7zqw8vjyqB4NBr8mb
-wp2Yvct8sSyceV4tbF6at3V160pbTh1+NtW0Ksz+5fO3b++dmDfLJq9KW5gf
-3Np8n/umqtd7PTuZ1O4WA1Gr7qusmpZ2QZNktZ01g8Le0hs78NlyObhx68Fc
-Gg4OD3tT27hr+n1i8nJW9fJlfWKaeuWb48PDp4fHPb+aLHLvaf5mvaQRL86v
-XvQy6nRijg+PHw+OjgdHT3t3VX1zXVerJTUos/w2z1a03MvYt7fMT8zfaFd9
-46u6qd3M06/1Aj9+6tlVM6/qk54xAyPr/q+VLc1LWbZ54eraeXpraI2eXg43
-X5VVvbBNfuswBshx9ubd+Qn3+NepLU0G31rvMnNG+3ZlY05pifRvTuSi7ezx
-0O2y8d8fLd27OnceRA49LmjounTN4DlOaedh0QEZ8+7F2aPjBw9P5OeTh4eP
-eJsX312+f9XZ5GV+7VcLQ6e/WtBieak7V1rV17H1sq5+cdNGxrH1taOVzJtm
-6U/u37+7uxt6bjakLvdpYH+/hy0k5KYlPT16fBwo/+P52dWbd5cbxAeHNs43
-5pamqmr/7xBwc3Eg0JDId98v3TSf6dH44bxZFL3BYGDsxDe1pa31rojhTRWk
-yH2gIwVXmqbiNZvMzfLSeWMN7bZ0Wd/MrZ8PpnNiBGICFRdTzYi2zD8kRIbe
-lteO+Nia2k2rOjPLKseR9s1yNSl0PcaWmVlUZU4j5OU1yD112armjvSKVlj6
-pa1dOV2borq+pkZDc9HQTLSgsmqUSvlvjibCvFWtU5tZThx9S3wVNj/s8cYX
-eZYVrtf7wrxzv67y2oEbPNG0vF7Zawd6OB6KxDbzZu/V+8urvb78a16/4d/v
-zv/7/cW78+f4ffn96cuX8UdPW1x+/+b9y+ftr7bn2ZtXr85fP5fO9NR0HvX2
-Xp3+dU92v/fm7dXFm9enL/dItE2DYwrca4gmOKCJM0zVZe0aOgvre5nz0zqf
-0B/U59uzt//3v0cPzceP/0GceHx09PTzZ/3jq6MnD+mPOxJcma0qi7X+SdK8
-7tnl0tkao9iiMFO7zBtb4Fy88fPqrjRzVzui6cHfQJmfTszXk+ny6OE3+gAb
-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
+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
 
 -->
 

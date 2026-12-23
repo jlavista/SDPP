@@ -2,7 +2,7 @@
 //!
 //! Sign files offline with a post-quantum ML-DSA key (FIPS 204; `mldsa87` by default, or `mldsa65`) and verify
 //! them using DNSSEC or three independent resolvers, with optional key record witnesses. This
-//! crate implements version 0.3.0 of the cross-language SDPP library API (`libraries/API.md`) and the protocol of
+//! crate implements version 0.4.0-preview.2 of the cross-language SDPP library API (`libraries/API.md`) and the protocol of
 //! `draft-lavista-sdpp-01`; with the `deterministic` option its records are byte-identical to the Go reference.
 //!
 //! ```no_run
@@ -46,15 +46,15 @@ pub use crate::keyhistory::{
     HISTORY_DIRECTORY, HISTORY_ENTRY_VERSION, HistoryEntry, HistoryError, HistoryEvent, HistoryFinding, HistoryKey,
     HistoryLevel, HistoryOptions, HistoryReport, HistoryRole, MAX_HISTORY_ENTRIES, MAX_HISTORY_OCTETS,
     check_history_pointer, compare_history_dns, find_history_forks, history_add, history_divergence, history_key_summary,
-    history_log_message, history_pointer, history_proof_url, history_retire, history_revoke, history_signing_input,
-    history_submitter_url, history_url, parse_history_entry, read_history, split_history, verify_history,
+    history_pointer, history_retire, history_revoke, history_signing_input,
+    history_url, parse_history_entry, read_history, split_history, verify_history,
 };
 pub use crate::keys::{PBKDF2_ITERATIONS, PrivateKey};
 pub use crate::timestamps::{TimestampEvidence, TimestampProof, TsaRoots};
 pub use crate::witness::{Observation, Witness, WitnessPolicy, WitnessReport};
 
 /// Library API version (`libraries/API.md`).
-pub const VERSION: &str = "0.3.0";
+pub const VERSION: &str = "0.4.0-preview.2";
 
 /// Signature algorithm registry names, default first.
 pub const ALGORITHMS: [&str; 2] = ["mldsa87", "mldsa65"];

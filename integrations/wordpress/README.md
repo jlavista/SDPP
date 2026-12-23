@@ -1,10 +1,10 @@
-# SDPP Provenance for WordPress (0.4.0-preview.1)
+# SDPP Provenance for WordPress (0.4.0-preview.2)
 
 Publish post-quantum SDPP domain keys at `/.well-known/sdpp/` and sign uploaded WordPress PDFs, images, and documents — with zero FTP uploads and no private keys ever stored in your WordPress database.
 
 ## Installation (2 minutes)
 
-1. Build the preview with `npm run build` at the source root. Use `dist/downloads/sdpp-wordpress-0.4.0-preview.1.zip`. The published 0.3.0 plugin predates witnesses.
+1. Build the preview with `npm run build` at the source root. Use `dist/downloads/sdpp-wordpress-0.4.0-preview.2.zip`. The published 0.3.0 plugin predates witnesses.
 2. In WordPress Admin, go to **Plugins → Add New → Upload Plugin**, choose the ZIP, and click **Install Now → Activate**.
 3. Open **Settings → SDPP Provenance** and follow the 4-step wizard:
    - **Step 1:** Generate an ML-DSA-87 signing key in your browser (your `.pem` downloads to your computer; WordPress stores only the public `.txt` and `.pub` records).
@@ -35,29 +35,25 @@ Then enable **Auto-sign new uploads** under **Settings → SDPP Provenance → S
 
 ## Key history (optional)
 
-An SDPP [key history](https://sdpp.net/key-history.html) is an optional, append-only record of your domain's key changes. It never changes a verification result. You make it offline with the `sdpp` CLI (`sdpp history-add`, `history-retire`, `history-revoke` and `history-log`; see the [publisher guide](https://sdpp.net/publishers.html#key-history)) and upload its files, unchanged, to `/.well-known/sdpp/history/` in your site's document root (usually the WordPress folder):
+An SDPP [key history](https://sdpp.net/key-history.html) is an optional, append-only record of your domain's key changes. It never changes a verification result. You make it offline with the `sdpp` CLI (`sdpp history-add`, `history-retire` and `history-revoke`; see the [publisher guide](https://sdpp.net/publishers.html#key-history)) and upload `entries.txt`, unchanged, to `/.well-known/sdpp/history/` in your site's document root (usually the WordPress folder).
 
-- `entries.txt`, the history itself
-- `0.proof`, `1.proof`, … the Sigsum transparency-log proof of each entry
-- `submitter.pub`, the public key that submits entries to the log
+The plugin does not store, create or intercept this file. WordPress's standard rewrite rules (the Apache `.htaccess` rules and the usual nginx `try_files $uri $uri/ /index.php?$args`) let the web server serve any file that exists before WordPress runs, and the plugin only answers `<selector>.txt` and `<selector>.pub` requests that reach WordPress. A history request that reaches WordPress, because the file is missing, gets a 404, which verifiers read as "no key history".
 
-The plugin does not store, create or intercept these files. WordPress's standard rewrite rules (the Apache `.htaccess` rules and the usual nginx `try_files $uri $uri/ /index.php?$args`) let the web server serve any file that exists before WordPress runs, and the plugin only answers `<selector>.txt` and `<selector>.pub` requests that reach WordPress. A history request that reaches WordPress, because the file is missing, gets a 404, which verifiers read as "no key history".
-
-Serve the files as `text/plain` with `Access-Control-Allow-Origin: *`, so that browser checkers can read them. On Apache, put this `.htaccess` file in the `history` folder (Apache's default type for `.pub` is not text):
+Serve the history as `text/plain` with `Access-Control-Allow-Origin: *`, so that browser checkers can read it. On Apache, put this `.htaccess` file in the `history` folder:
 
 ```apache
-AddType text/plain .txt .proof .pub
-AddCharset utf-8 .txt .proof .pub
+AddType text/plain .txt
+AddCharset utf-8 .txt
 <IfModule mod_headers.c>
   Header set Access-Control-Allow-Origin "*"
   Header set X-Content-Type-Options "nosniff"
 </IfModule>
 ```
 
-On nginx, add this to the `server` block (`^~` makes it win over rules that block dot-folders or `.txt` files):
+On nginx, add this to the `server` block (an exact match wins over rules that block dot-folders or `.txt` files):
 
 ```nginx
-location ^~ /.well-known/sdpp/history/ {
+location = /.well-known/sdpp/history/entries.txt {
     types { }
     default_type "text/plain; charset=utf-8";
     add_header Access-Control-Allow-Origin "*" always;

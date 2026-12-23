@@ -28,8 +28,6 @@ FUTURE_SLACK = 86400
 RECENT_DAYS = 30
 
 RECENT_FINDING = f"registered less than {RECENT_DAYS} days ago; make sure this is the domain you expect"
-EARLIER_FINDING = ("the key history was on public record before this registration; it may belong to an earlier "
-                   "holder of the domain or have been prepared in advance")
 
 _RFC3339 = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})[Tt]([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.[0-9]+)?"
                       r"(?:[Zz]|([+-])([0-9]{2}):([0-9]{2}))")
@@ -252,14 +250,10 @@ def age_text(seconds: int) -> str | None:
     return f"{days * 4 // 1461} years ago"
 
 
-def findings(registration: Registration, now: int, logged: int | None = None) -> list[str]:
-    """Warnings about a found registration: it is recent, or the key history's first entry was on public record
-    (at `logged`) before it."""
+def findings(registration: Registration, now: int) -> list[str]:
     if registration.status != "found" or registration.registered is None:
         return []
     out = []
     if now - registration.registered < RECENT_DAYS * 86400:
         out.append(RECENT_FINDING)
-    if logged is not None and logged < registration.registered:
-        out.append(EARLIER_FINDING)
     return out

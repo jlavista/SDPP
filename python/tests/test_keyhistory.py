@@ -76,10 +76,6 @@ def test_entries_are_canonical_and_signed_with_separated_inputs(history):
     pb = core.decode64(history[2].split("; pb=")[1].split("; ob=")[0])
     KEY2.public_key().verify(pb, b"SDPP1-KH\0pop\0" + entry.unsigned.encode())
     ROOT.public_key().verify(entry.endorsement, b"SDPP1-KH\0endorse\0" + entry.unsigned.encode())
-    assert sdpp.history_log_message(history[2]) == hashlib.sha256(history[2].encode()).digest()
-    for bad in ("", "a\nb", "caf\u00e9"):
-        with pytest.raises(ValueError):
-            sdpp.history_log_message(bad)
 
 
 def test_valid_history_keys_and_summaries(history):
@@ -360,9 +356,3 @@ def test_framing_limits_and_locations(history):
         sdpp.read_history(b"x", "localhost")
     base = "https://example.org/.well-known/sdpp/history/"
     assert sdpp.history_url(DOMAIN) == base + "entries.txt"
-    assert sdpp.history_proof_url(DOMAIN, 0) == base + "0.proof"
-    assert sdpp.history_proof_url(DOMAIN, 2047) == base + "2047.proof"
-    assert sdpp.history_submitter_url(DOMAIN) == base + "submitter.pub"
-    for index in (-1, 2048, True, "1"):
-        with pytest.raises(ValueError):
-            sdpp.history_proof_url(DOMAIN, index)

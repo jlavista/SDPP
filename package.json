@@ -1,6 +1,6 @@
 {
   "name": "sdpp",
-  "version": "0.6.0",
+  "version": "0.7.0-preview.2",
   "private": true,
   "license": "BSD-3-Clause",
   "type": "module",

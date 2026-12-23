@@ -29,7 +29,7 @@ import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.regex.Pattern;
 
-/** A key record witness, distinct from log cosigners. Only indexed raw replays count. */
+/** A key record witness. Only indexed raw replays count. */
 public record Witness(String id, List<Observation> observations, List<String> links, String note) {
     public record Observation(long at, boolean match, String url) {}
     public record Assessment(List<Witness> witnesses, Long firstSeen, Long onRecordSince, Long conflict,

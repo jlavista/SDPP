@@ -3,7 +3,7 @@
 //! is checked; the tests mirror `python/tests/test_conformance_keyhistory.py`.
 //!
 //! The fixture is required in `$SDPP_REPO/fixtures` (default: the repository two levels above this crate).
-//! Verification uses DNS hooks only: nothing here touches the network or a transparency log.
+//! Verification uses DNS hooks only: nothing here touches the network.
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
@@ -59,10 +59,6 @@ fn b64d(text: &str) -> Vec<u8> {
 
 fn hex(text: &str) -> Vec<u8> {
     (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap()).collect()
-}
-
-fn to_hex(data: &[u8]) -> String {
-    data.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn item<'a>(v: &'a Value, section: &str, id: &str) -> Option<&'a Value> {
@@ -131,7 +127,6 @@ fn report_json(report: &HistoryReport) -> Value {
                 "event": e.event.as_str(), "selector": e.selector, "algorithm": e.algorithm, "time": e.time,
                 "not_after": e.not_after, "root": e.root, "endorser": e.endorser,
                 "digest_base64": STANDARD.encode(e.digest()),
-                "log_message_hex": to_hex(&history_log_message(&e.line).unwrap()),
             })
         })
         .collect();
@@ -411,14 +406,6 @@ fn urls() {
     let urls = &v["urls"];
     let domain = s(urls, "domain");
     assert_eq!(history_url(domain).unwrap(), s(urls, "history_url"));
-    assert_eq!(history_submitter_url(domain).unwrap(), s(urls, "submitter_url"));
-    for proof in list(&urls["proofs"]) {
-        assert_eq!(history_proof_url(domain, proof["index"].as_i64().unwrap()).unwrap(), s(proof, "url"));
-    }
-    for index in list(&urls["invalid_proof_indexes"]) {
-        let result = history_proof_url(domain, index.as_i64().unwrap());
-        assert!(matches!(result, Err(Error::InvalidArgument(_))), "{index}: {result:?}");
-    }
 }
 
 #[test]
@@ -440,17 +427,6 @@ fn signing_inputs() {
         };
         let key = private(v, signer);
         assert!(mldsa_verifies(key.algorithm(), key.public_key(), &data, &signature), "{role}");
-    }
-}
-
-#[test]
-fn log_message_rejects() {
-    let v = vectors();
-    let mut values = strings(&v["log_message_rejects"]);
-    values.push("x".repeat(n(v, "log_message_reject_length")));
-    for value in values {
-        let result = history_log_message(&value);
-        assert!(matches!(result, Err(Error::InvalidArgument(_))), "{:?}", &value[..value.len().min(20)]);
     }
 }
 

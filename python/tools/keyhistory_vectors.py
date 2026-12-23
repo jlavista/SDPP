@@ -50,8 +50,8 @@ SECTIONS = {
             "of the public key, the ph value) and dns_txt (its key record without na).",
     "histories": "Valid histories; lines are the entries without LF. verify_history(lines, domain) and "
                  "read_history(the lines each followed by LF, domain) both give expect: valid; every accepted entry "
-                 "(digest_base64 is Base64 SHA-512 of the line, the next entry's prev and a record's kh; "
-                 "log_message_hex is SHA-256 of the line, what a transparency log records); the keys in order of "
+                 "(digest_base64 is Base64 SHA-512 of the line, the next entry's prev and a record's kh); "
+                 "the keys in order of "
                  "addition (added, revoked and anchor are entry indexes; not_after, revoked and endorsed_by are null "
                  "when absent); and every finding in order (index null when the finding concerns the whole history). "
                  "pointer is history_pointer(lines), the kh value for records signed now.",
@@ -86,14 +86,10 @@ SECTIONS = {
                 "otherwise it is expect_unsigned followed by '; pb=' (add) and/or '; ob=' (endorsed) and hedged "
                 "signatures, and appending it gives a valid history with expect_findings. On failure the builder "
                 "raises an error whose code is expect_error.",
-    "urls": "history_url, history_submitter_url and history_proof_url(domain, index) for each proof; "
-            "history_proof_url rejects every index in invalid_proof_indexes.",
+    "urls": "history_url(domain) gives the HTTPS URL of entries.txt.",
     "signing_inputs": "KI(role) = 'SDPP1-KH' 0x00 role 0x00 U for the entry history:index, whose U is unsigned: its "
                       "pb verifies over the pop input with the added key, its ob over the endorse input with the "
                       "endorser's key.",
-    "log_message_rejects": "history_log_message rejects each string, and a string of log_message_reject_length 'x' "
-                           "characters (longer than 131072 octets). Accepted messages are in "
-                           "histories[].expect.entries[].log_message_hex.",
     "evidence_tail": "The unsigned evidence fields after b: each record is base_record followed by tail. For expect "
                      "parse, parse_record accepts it and its evidence is the (name, value) pairs in wire order; for "
                      "malformed, parse_record rejects it. Verifying the record over content_hex with dns as "
@@ -242,7 +238,7 @@ def report_json(report: kh.HistoryReport) -> dict:
         "valid": report.valid,
         "entries": [{"event": e.event, "selector": e.selector, "algorithm": e.algorithm, "time": e.time,
                      "not_after": e.not_after, "root": e.root, "endorser": e.endorser,
-                     "digest_base64": core.b64(e.digest), "log_message_hex": sdpp.history_log_message(e.line).hex()}
+                     "digest_base64": core.b64(e.digest)}
                     for e in report.entries],
         "keys": [{"selector": k.selector, "algorithm": k.algorithm,
                   "key_fingerprint_base64": core.b64(k.key_fingerprint), "root": k.root, "added": k.added,
@@ -823,17 +819,7 @@ def builders_section() -> list[dict]:
 def urls_section() -> dict:
     base = "https://example.org/.well-known/sdpp/history/"
     assert sdpp.history_url(DOMAIN) == base + "entries.txt"
-    assert sdpp.history_submitter_url(DOMAIN) == base + "submitter.pub"
-    proofs = [{"index": i, "url": sdpp.history_proof_url(DOMAIN, i)} for i in (0, 7, 2047)]
-    assert [p["url"] for p in proofs] == [base + "0.proof", base + "7.proof", base + "2047.proof"]
-    for index in (-1, 2048):
-        try:
-            sdpp.history_proof_url(DOMAIN, index)
-        except ValueError:
-            continue
-        raise AssertionError(index)
-    return {"domain": DOMAIN, "history_url": base + "entries.txt", "submitter_url": base + "submitter.pub",
-            "proofs": proofs, "invalid_proof_indexes": [-1, 2048]}
+    return {"domain": DOMAIN, "history_url": base + "entries.txt"}
 
 
 def signing_inputs_section() -> dict:
@@ -846,20 +832,6 @@ def signing_inputs_section() -> dict:
     KEY["root"].public_key().verify(entry.endorsement, endorse)
     return {"history": "rotation", "index": 2, "unsigned": entry.unsigned,
             "inputs": [{"role": "pop", "hex": pop.hex()}, {"role": "endorse", "hex": endorse.hex()}]}
-
-
-LOG_REJECTS = ["", "a\nb", "tab\there", "caf\u00e9"]
-LOG_REJECT_LENGTH = core.MAX_LINE + 1
-
-
-def check_log_rejects() -> None:
-    for value in [*LOG_REJECTS, "x" * LOG_REJECT_LENGTH]:
-        try:
-            sdpp.history_log_message(value)
-        except ValueError:
-            continue
-        raise AssertionError(value[:20])
-    assert sdpp.history_log_message("x" * core.MAX_LINE) == hashlib.sha256(b"x" * core.MAX_LINE).digest()
 
 
 def evidence_tail_section() -> dict:
@@ -988,9 +960,6 @@ def main() -> None:
     data["builders"] = builders_section()
     data["urls"] = urls_section()
     data["signing_inputs"] = signing_inputs_section()
-    check_log_rejects()
-    data["log_message_rejects"] = LOG_REJECTS
-    data["log_message_reject_length"] = LOG_REJECT_LENGTH
     data["evidence_tail"] = evidence_tail_section()
     data["key_record_cutoff"] = key_record_cutoff_section()
     assert list(SECTIONS) == [name for name in data if name in SECTIONS]

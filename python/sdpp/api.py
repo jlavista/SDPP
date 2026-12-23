@@ -1,4 +1,4 @@
-"""SDPP library API 0.3.0 (`libraries/API.md`): the same functions as the Go, Node.js, Rust, C# and Java libraries,
+"""SDPP library API 0.4.0-preview.2 (`libraries/API.md`): the same functions as the Go, Node.js, Rust, C# and Java libraries,
 in Python naming. Signatures are pure ML-DSA (FIPS 204) and every hash is SHA-512."""
 
 from __future__ import annotations
@@ -58,13 +58,10 @@ from .keyhistory import (
     history_add,
     history_divergence,
     history_key_summary,
-    history_log_message,
     history_pointer,
-    history_proof_url,
     history_retire,
     history_revoke,
     history_signing_input,
-    history_submitter_url,
     history_url,
     parse_history_entry,
     read_history,
@@ -92,13 +89,13 @@ __all__ = [
     "verify_offline", "verify", "lookup_key", "fetch_https_key", "redirect_allowed", "is_verified",
     "timestamp_request", "fetch_timestamp", "timestamp_attach", "verify_timestamp", "load_tsa_roots",
     "HistoryError", "HistoryEntry", "HistoryKey", "HistoryFinding", "HistoryReport",
-    "history_url", "history_proof_url", "history_submitter_url", "fetch_history",
+    "history_url", "fetch_history",
     "parse_history_entry", "split_history", "verify_history", "read_history", "history_key_summary",
     "compare_history_dns", "find_history_forks", "history_divergence", "history_pointer", "check_history_pointer",
-    "history_log_message", "history_signing_input", "history_add", "history_retire", "history_revoke",
+    "history_signing_input", "history_add", "history_retire", "history_revoke",
 ]
 
-VERSION = "0.3.0"
+VERSION = "0.4.0-preview.2"
 SUPPORTED_FORMATS: tuple[str, ...] = tuple(b.name for b in embedding.BINDINGS)
 DETACHED = "detached"
 PUBLIC_ROOTS = "public"

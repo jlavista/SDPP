@@ -35,7 +35,6 @@ const domainOf = name => (HISTORIES[name] ?? INVALID[name]).domain;
 const reportOf = name => sdpp.verifyHistory(linesOf(name), domainOf(name));
 const publicOf = name => b64(KEYS[name].public_key_base64);
 const sha512 = data => new Uint8Array(createHash('sha512').update(data).digest());
-const hexOf = bytes => Buffer.from(bytes).toString('hex');
 
 function finding(f) {
   return f.selector !== null ? { selector: f.selector, level: f.level, code: f.code } : { index: f.index, level: f.level, code: f.code };
@@ -46,7 +45,7 @@ function reportJson(report) {
     valid: report.valid,
     entries: report.entries.map(e => ({
       event: e.event, selector: e.selector, algorithm: e.algorithm, time: e.time, not_after: e.notAfter, root: e.root,
-      endorser: e.endorser, digest_base64: toB64(e.digest), log_message_hex: hexOf(sdpp.historyLogMessage(e.line)),
+      endorser: e.endorser, digest_base64: toB64(e.digest),
     })),
     keys: [...report.keys.values()].map(k => ({
       selector: k.selector, algorithm: k.algorithm, key_fingerprint_base64: toB64(k.keyFingerprint), root: k.root,
@@ -221,9 +220,6 @@ describe('conformance 6: key history vectors', () => {
   test('urls', () => {
     const { urls } = VECTORS;
     assert.equal(sdpp.historyUrl(urls.domain), urls.history_url);
-    assert.equal(sdpp.historySubmitterUrl(urls.domain), urls.submitter_url);
-    for (const proof of urls.proofs) assert.equal(sdpp.historyProofUrl(urls.domain, proof.index), proof.url);
-    for (const index of urls.invalid_proof_indexes) assert.throws(() => sdpp.historyProofUrl(urls.domain, index), RangeError);
   });
 
   test('signing inputs', () => {
@@ -239,12 +235,6 @@ describe('conformance 6: key history vectors', () => {
       const key = PRIVATE[signers[item.role]];
       const dsa = key.algorithm === 'mldsa87' ? ml_dsa87 : ml_dsa65;
       assert.ok(dsa.verify(signatures[item.role], data, sdpp.publicKey(key)), `${item.role} signature`);
-    }
-  });
-
-  test('log message rejects', () => {
-    for (const value of [...VECTORS.log_message_rejects, 'x'.repeat(VECTORS.log_message_reject_length)]) {
-      assert.throws(() => sdpp.historyLogMessage(value), RangeError, JSON.stringify(value.slice(0, 16)));
     }
   });
 
@@ -411,7 +401,7 @@ describe('fetchHistory in browsers (web/network.ts with a stubbed fetch)', () =>
     serve(() => reply(text('x\n'), { url: 'https://www.example.org/.well-known/sdpp/history/entries.txt' }));
     same(await web.fetchHistory('example.org'), text('x\n'));
     for (const url of ['https://cdn.example.org/.well-known/sdpp/history/entries.txt',
-      'https://www.example.org/.well-known/sdpp/history/0.proof', 'http://example.org/.well-known/sdpp/history/entries.txt']) {
+      'https://www.example.org/.well-known/sdpp/history/other.txt', 'http://example.org/.well-known/sdpp/history/entries.txt']) {
       serve(() => reply(text('x\n'), { url }));
       await assert.rejects(web.fetchHistory('example.org'), discovery(/Redirect from example\.org/), url);
     }

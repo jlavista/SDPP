@@ -4,15 +4,14 @@ package sdpp
 // append-only record of a domain's key changes. Each entry adds, retires or revokes one selector's key.
 // It is signed with ML-DSA (the added key proves possession, pb; an active key of the domain endorses
 // the change, ob) and linked to the previous entry by SHA-512. Domains serve the entries at
-// https://<domain>/.well-known/sdpp/history/entries.txt and record SHA-256 of each entry in a public
-// transparency log, so monitors can detect unexpected key changes and verifiers can show when a key
+// https://<domain>/.well-known/sdpp/history/entries.txt. A monitor can compare a saved prefix
+// with the current history. Verifiers can show when the publisher says a key
 // was added and which key endorsed it. The history is informational: nothing here changes an SDPP
 // verification result, and only FetchHistory uses the network.
 
 import (
 	"bytes"
 	"crypto/mldsa"
-	"crypto/sha256"
 	"crypto/sha512"
 	"errors"
 	"fmt"
@@ -212,27 +211,6 @@ func HistoryURL(domain string) (string, error) {
 		return "", err
 	}
 	return "https://" + domain + historyEntriesPath, nil
-}
-
-// HistorySubmitterURL returns https://<domain>/.well-known/sdpp/history/submitter.pub: the
-// transparency log submitter's public key.
-func HistorySubmitterURL(domain string) (string, error) {
-	if err := checkHistoryDomain(domain); err != nil {
-		return "", err
-	}
-	return "https://" + domain + HistoryDirectory + "submitter.pub", nil
-}
-
-// HistoryProofURL returns https://<domain>/.well-known/sdpp/history/<index>.proof: the transparency log
-// proof of entry index, from 0 to MaxHistoryEntries-1.
-func HistoryProofURL(domain string, index int) (string, error) {
-	if err := checkHistoryDomain(domain); err != nil {
-		return "", err
-	}
-	if index < 0 || index >= MaxHistoryEntries {
-		return "", fmt.Errorf("Entry index must be an integer from 0 to %d", MaxHistoryEntries-1)
-	}
-	return "https://" + domain + HistoryDirectory + strconv.Itoa(index) + ".proof", nil
 }
 
 // --- Entries ---
@@ -716,16 +694,6 @@ func HistoryDivergence(pinned, current []string) (index int, ok bool) {
 		}
 	}
 	return 0, false
-}
-
-// HistoryLogMessage returns the 32 octets recorded in a transparency log for an entry: SHA-256 of the
-// line without its LF. The line must be 1 to 131072 printable ASCII octets; it is not otherwise parsed.
-func HistoryLogMessage(line string) ([]byte, error) {
-	if len(line) > MaxRecordLine || !printable([]byte(line)) {
-		return nil, errors.New("Expected a key history entry line")
-	}
-	sum := sha256.Sum256([]byte(line))
-	return sum[:], nil
 }
 
 // --- The kh evidence field ---

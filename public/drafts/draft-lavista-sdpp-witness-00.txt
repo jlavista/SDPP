@@ -82,8 +82,8 @@ Table of Contents
    selector the reader is checking over HTTPS.  For a proven unsigned
    delegation, a verifier can additionally ask independent web archives
    how far back the same key record was observed.  Neither this check
-   nor a witness is required to publish SDPP.  A key record witness is
-   not a transparency log witness (a cosigner of a log checkpoint).
+   nor a witness is required to publish SDPP.  A capture of a key
+   history is not an observation of the individual key record.
 
    The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT",
    "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and

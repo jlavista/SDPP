@@ -2,7 +2,6 @@ package net.sdpp;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -52,19 +51,6 @@ final class KeyHistory {
     static String url(String domain) {
         checkDomain(domain);
         return "https://" + domain + DIRECTORY + "entries.txt";
-    }
-
-    static String submitterUrl(String domain) {
-        checkDomain(domain);
-        return "https://" + domain + DIRECTORY + "submitter.pub";
-    }
-
-    static String proofUrl(String domain, int index) {
-        checkDomain(domain);
-        if (index < 0 || index >= MAX_ENTRIES) {
-            throw new IllegalArgumentException("Entry index must be an integer from 0 to " + (MAX_ENTRIES - 1));
-        }
-        return "https://" + domain + DIRECTORY + index + ".proof";
     }
 
     // ---- entries ----
@@ -490,17 +476,6 @@ final class KeyHistory {
             }
         }
         return null;
-    }
-
-    static byte[] logMessage(String line) {
-        if (line == null || line.length() > Core.MAX_LINE || !PRINTABLE.matcher(line).matches()) {
-            throw new IllegalArgumentException("Expected a key history entry line");
-        }
-        try {
-            return MessageDigest.getInstance("SHA-256").digest(line.getBytes(StandardCharsets.US_ASCII));
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
     }
 
     // ---- the kh evidence field ----

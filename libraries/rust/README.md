@@ -1,8 +1,8 @@
 # sdpp (Rust)
 
-**Source preview:** Build from this checkout for key record witnesses and three-resolver agreement. The published 0.3.0 package predates both changes.
+**Preview:** This version supports key record witnesses and three-resolver agreement.
 
-This is the Rust implementation of the **Simple Domain Provenance Protocol** (SDPP) library API, version 0.3.0
+This is the Rust implementation of the **Simple Domain Provenance Protocol** (SDPP) library API, version 0.4.0-preview.2
 (`libraries/API.md`). It implements the protocol defined in `draft-lavista-sdpp-01` (`public/drafts/`).
 
 You sign files offline with a post-quantum **ML-DSA** key (FIPS 204). The default algorithm is `mldsa87`; `mldsa65`
@@ -102,7 +102,7 @@ Every fallible function returns `sdpp::Result<T>` (`Result<T, sdpp::Error>`). Na
 
 | Name | Description |
 |---|---|
-| `VERSION: &str` | Library API version (`"0.3.0"`). |
+| `VERSION: &str` | Library API version (`"0.4.0-preview.2"`). |
 | `ALGORITHMS: [&str; 2]` | `["mldsa87", "mldsa65"]`, default first. |
 | `DEFAULT_ALGORITHM: &str` | `"mldsa87"`. |
 | `SUPPORTED_FORMATS: [&str; 16]` | Embedded binding identifiers, in routing order. |
@@ -357,7 +357,6 @@ This is the draft's optional key history (`src/keyhistory.rs`).
 - A domain can serve an append-only list of entries at `https://<domain>/.well-known/sdpp/history/entries.txt`, one
   entry per key addition, retirement or revocation.
 - Each entry is signed with ML-DSA and linked to the previous entry by SHA-512.
-- SHA-256 of each entry is recorded in a public transparency log.
 
 The history is informational. `verify` never retrieves one and ignores `kh`, and only `fetch_history` uses the network.
 Tools show history information beside the SDPP status, never instead of it.
@@ -365,8 +364,6 @@ Tools show history information beside the SDPP status, never instead of it.
 | Function | Description |
 |---|---|
 | `history_url(domain: &str) -> Result<String>` | Returns `https://<domain>/.well-known/sdpp/history/entries.txt`. |
-| `history_submitter_url(domain: &str) -> Result<String>` | Returns `https://<domain>/.well-known/sdpp/history/submitter.pub`, the URL of the log submitter's public key. |
-| `history_proof_url(domain: &str, index: i64) -> Result<String>` | Returns `https://<domain>/.well-known/sdpp/history/<index>.proof`. An index outside 0–2047 is `Error::InvalidArgument`. |
 | `fetch_history(domain: &str) -> Result<Vec<u8>>` | GETs `history_url` and returns the body. See the notes below the table. |
 | `split_history(data: &[u8]) -> Result<Vec<String>>` | Splits `entries.txt` into entry lines with strict framing: each line is non-empty printable ASCII ending in LF, so CRLF is refused. Empty input has no entries. |
 | `parse_history_entry(line: &str) -> Result<HistoryEntry>` | Checks one entry on its own: the grammar, the entry rules and the proof of possession `pb`. |
@@ -376,7 +373,6 @@ Tools show history information beside the SDPP status, never instead of it.
 | `compare_history_dns(report: &HistoryReport, dns: &BTreeMap<String, Option<String>>) -> Vec<HistoryFinding>` | For monitors: compares a valid history with the live key record TXT of each selector (`None` when there is none). Returns warnings sorted by selector. |
 | `find_history_forks<S: AsRef<str>>(lines: &[S]) -> Result<Vec<Vec<String>>>` | Groups different entries, gathered from anywhere, for the same domain with the same `prev`. An honest publisher never produces one. |
 | `history_divergence<A: AsRef<str>, B: AsRef<str>>(pinned: &[A], current: &[B]) -> Option<usize>` | Returns `None` when `current` keeps every pinned entry (it may append). Otherwise it returns the first index that was rewritten or removed. |
-| `history_log_message(line: &str) -> Result<[u8; 32]>` | Returns SHA-256 of the entry line without its LF, the message recorded in the transparency log. |
 | `history_signing_input(role: HistoryRole, unsigned: &str) -> Vec<u8>` | Returns `KI(role)`, the input of `pb` (`HistoryRole::Pop`) or `ob` (`HistoryRole::Endorse`), for external signers such as an offline root key. `"pop".parse::<HistoryRole>()` parses a role name. |
 | `history_pointer<S: AsRef<str>>(lines: &[S]) -> Result<String>` | Returns the `kh` value for records signed now: Base64 SHA-512 of the newest entry. Pass it as `SignOptions::history_pointer`. |
 | `check_history_pointer(report: &HistoryReport, record: &Record) -> Vec<HistoryFinding>` | Shows where a record's `kh` places its signing in a valid history of the record's domain. |
@@ -484,7 +480,7 @@ network.
 - **Summaries, DNS comparison, `kh` pointers, divergence and forks.**
 - **Builders**: each built entry has the expected `U` and extends its history validly. Exact lines are not compared,
   because signatures are hedged.
-- **URLs, signing inputs** (checked with ML-DSA), **log messages, the evidence tail and the key record cutoff**
+- **URLs, signing inputs** (checked with ML-DSA), **the evidence tail and the key record cutoff**
   (`na`), the last with the test TSA.
 
 Both suites require the shared fixtures. A missing file fails the run.

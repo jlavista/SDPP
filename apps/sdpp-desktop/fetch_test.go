@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// The HTTPS requests of the public log and domain age checks (fetch.go), as python/tests/test_doh.py checks them:
+// The HTTPS requests of the domain age checks (fetch.go), as python/tests/test_doh.py checks them:
 // each host is connected only at its checked public addresses, with Host and TLS for the host name.
 
 type route struct {
@@ -90,54 +90,6 @@ func wantError(t *testing.T, what string, err error, message string) {
 	t.Helper()
 	if err == nil || err.Error() != message {
 		t.Errorf("%s: %v, want %q", what, err, message)
-	}
-}
-
-func TestHistoryFileFetch(t *testing.T) {
-	folder := "/.well-known/sdpp/history/"
-	proof := append(bytes.Repeat([]byte("version=2\n"), 6553), "proof\n"...)
-	if len(proof) != maxSigsumFile {
-		t.Fatalf("%d octets", len(proof))
-	}
-	seen := serveRoutes(t, map[[2]string]route{{"example.org", folder + "12.proof"}: {200,
-		map[string]string{"Content-Type": "application/octet-stream"}, proof}}, nil)
-	if body, err := httpsHistoryFile("example.org", "12.proof"); !bytes.Equal(body, proof) || err != nil ||
-		!slices.Equal(*seen, []httpsRequest{{"example.org", folder + "12.proof", "*/*"}}) {
-		t.Errorf("12.proof: %d octets, %v, served %v", len(body), err, *seen)
-	}
-
-	serveRoutes(t, map[[2]string]route{
-		{"example.org", folder + "submitter.pub"}: {301, map[string]string{"Location": "https://www.example.org" + folder +
-			"submitter.pub"}, nil},
-		{"www.example.org", folder + "submitter.pub"}: {200, nil, []byte("keys\n")}}, nil)
-	if body, err := httpsHistoryFile("example.org", "submitter.pub"); string(body) != "keys\n" || err != nil {
-		t.Errorf("submitter.pub: %q, %v", body, err)
-	}
-	serveRoutes(t, map[[2]string]route{{"example.org", folder + "submitter.pub"}: {301,
-		map[string]string{"Location": "https://example.net" + folder + "submitter.pub"}, nil}}, nil)
-	_, err := httpsHistoryFile("example.org", "submitter.pub")
-	wantError(t, "redirect", err, "Publisher HTTPS redirect is not allowed (HTTP 301)")
-
-	for _, c := range []struct {
-		status  int
-		body    []byte
-		message string
-	}{{200, slices.Concat(proof, []byte("x")), "Response exceeds size or time limit"},
-		{404, nil, "Unexpected response (HTTP 404)"}} {
-		serveRoutes(t, map[[2]string]route{{"example.org", folder + "0.proof"}: {c.status, nil, c.body}}, nil)
-		_, err := httpsHistoryFile("example.org", "0.proof")
-		wantError(t, c.message, err, c.message)
-	}
-	seen = serveRoutes(t, nil, nil)
-	for _, name := range []string{"entries.txt", "01.proof", "2048.proof", "-1.proof", "../key1.txt", "0.PROOF",
-		"submitter.pub.txt"} {
-		_, err := httpsHistoryFile("example.org", name)
-		wantError(t, name, err, "Not a key history log file: "+pyRepr(name))
-	}
-	_, err = httpsHistoryFile("example.org", "0.proof")
-	wantError(t, "lookup", err, "0.proof unavailable: no such host example.org")
-	if len(*seen) != 0 {
-		t.Errorf("served %v", *seen)
 	}
 }
 

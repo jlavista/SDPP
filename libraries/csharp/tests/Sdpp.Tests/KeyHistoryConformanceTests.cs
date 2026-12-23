@@ -82,7 +82,6 @@ public class KeyHistoryConformance
             ["event"] = e.Event, ["selector"] = e.Selector, ["algorithm"] = e.Algorithm, ["time"] = e.Time,
             ["not_after"] = e.NotAfter, ["root"] = e.Root, ["endorser"] = e.Endorser,
             ["digest_base64"] = Convert.ToBase64String(e.Digest),
-            ["log_message_hex"] = Convert.ToHexStringLower(Sdpp.HistoryLogMessage(e.Line)),
         }).ToArray<JsonNode?>()),
         ["keys"] = new JsonArray(report.Keys.Values.Select(k => new JsonObject
         {
@@ -314,13 +313,6 @@ public class KeyHistoryConformance
         var urls = V.GetProperty("urls");
         var domain = urls.S("domain");
         Assert.Equal(urls.S("history_url"), Sdpp.HistoryUrl(domain));
-        Assert.Equal(urls.S("submitter_url"), Sdpp.HistorySubmitterUrl(domain));
-        Assert.NotEmpty(urls.Items("proofs"));
-        foreach (var proof in urls.Items("proofs"))
-            Assert.Equal(proof.S("url"), Sdpp.HistoryProofUrl(domain, proof.GetProperty("index").GetInt32()));
-        Assert.NotEmpty(urls.Items("invalid_proof_indexes"));
-        foreach (var index in urls.Items("invalid_proof_indexes"))
-            Assert.ThrowsAny<SdppException>(() => Sdpp.HistoryProofUrl(domain, index.GetInt32()));
     }
 
     [SkippableFact]
@@ -344,15 +336,6 @@ public class KeyHistoryConformance
             var key = Private(signers[role]!);
             Assert.True(Alg.Verify(Alg.Require(key.Algorithm), Sdpp.PublicKey(key), data, signatures[role]!), "signature");
         }, item => item.S("role"));
-    }
-
-    [SkippableFact]
-    public void LogMessageRejects()
-    {
-        var values = V.Items("log_message_rejects").Select(v => v.GetString()!)
-            .Append(new string('x', V.GetProperty("log_message_reject_length").GetInt32())).ToList();
-        Assert.True(values.Count > 1);
-        foreach (var value in values) Assert.ThrowsAny<SdppException>(() => Sdpp.HistoryLogMessage(value));
     }
 
     [SkippableFact]

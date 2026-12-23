@@ -22,7 +22,6 @@ import httpx
 from concurrent.futures import ThreadPoolExecutor
 
 from .core import CANDIDATE, MAX_HTTPS_KEY, Answer, DiscoveryError, FormatError, key_record, owner, to_answer
-from .keyhistory import MAX_ENTRIES
 from .live_dnssec import validate_live
 
 RESOLVERS = {
@@ -40,8 +39,6 @@ URL_REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 LOCAL_SUFFIXES = (".localhost", ".local", ".internal", ".home.arpa")
 HISTORY_PATH = "/.well-known/sdpp/history/entries.txt"
 MAX_HISTORY = 16777216
-MAX_HISTORY_FILE = 65536
-HISTORY_FILE = re.compile(r"submitter\.pub|(?:0|[1-9][0-9]{0,3})\.proof")
 PUBLIC_HOST = re.compile(r"(?=.{4,253}\Z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])")
 
 
@@ -402,16 +399,6 @@ def fetch_history(domain: str) -> bytes:
     `fetch_https_key`, with at most 16777216 octets. Returns the body; `DiscoveryError` means unavailable."""
     owner(domain, "a")
     return _fetch(domain, HISTORY_PATH, MAX_HISTORY, 60, "Key history")
-
-
-def fetch_history_file(domain: str, name: str) -> bytes:
-    """GET a transparency-log file of the key history, `https://<domain>/.well-known/sdpp/history/<name>` for
-    `submitter.pub` or `<n>.proof`, under the rules of `fetch_history` but with at most 65536 octets of any media
-    type (servers label these files variously). Returns the body; `DiscoveryError` means unavailable."""
-    owner(domain, "a")
-    if not HISTORY_FILE.fullmatch(name) or (name.endswith(".proof") and int(name[:-6]) >= MAX_ENTRIES):
-        raise ValueError(f"Not a key history log file: {name!r}")
-    return _fetch(domain, HISTORY_PATH.removesuffix("entries.txt") + name, MAX_HISTORY_FILE, 15, name, None)
 
 
 def _https_target(url: str) -> tuple[str, str]:

@@ -6,13 +6,12 @@ import { checkPublicKeyFile, checkPublicRecord, pubFinding, publicRecordFinding,
 import { el, element } from './dom';
 import { diagnoseAgreement, endpoints, type ClassifiedDns } from './doh';
 import {
-  findingRow, firstLogged, logTexts, lookupHistory, registrationTexts, requestFailed, summaryText,
+  findingRow, lookupHistory, registrationTexts, requestFailed, summaryText,
   unavailableRegistration, type HistoryLookup,
 } from './history-ui';
 import { compareHistoryDns } from './keyhistory';
 import { inspectPublicKeyFile, inspectPublisherHttps, type HttpsCheck } from './network';
 import type { Registration } from './rdap';
-import type { LogCheck } from './sigsum';
 import { action, provider } from './verifier-ui';
 
 export { checkPublicKeyFile, pubFinding, verdict };
@@ -134,31 +133,9 @@ function comparableTxt(dns: ClassifiedDns): string | null | undefined {
   return candidates.length > 1 ? undefined : candidates[0] ?? null;
 }
 
-/** A history lookup with the public log check of its first entry and of the entry that added the selector's key. */
-interface HistoryCheck {
-  lookup: HistoryLookup;
-  log: LogCheck | null;
-}
-
-/** Fetches the key history and, when it is valid, checks its public log; never rejects. */
-async function checkHistory(domain: string, selector: string): Promise<HistoryCheck> {
-  const lookup = await lookupHistory(domain);
-  const key = lookup.report?.keys.get(selector);
-  if (!lookup.report?.valid) return { lookup, log: null };
-  const indexes = new Set([0, ...(key ? [key.added] : [])]);
-  try {
-    const { checkHistoryLog } = await import('./public-log');
-    return { lookup, log: await checkHistoryLog(lookup.report, indexes) };
-  } catch {
-    return { lookup, log: null };
-  }
-}
-
 /** Fills the key history block after the result; informational, it never changes the verdict. */
-function showHistory(block: HTMLElement, checked: HistoryCheck, selector: string, txt: string | null | undefined,
-  now: number) {
+function showHistory(block: HTMLElement, lookup: HistoryLookup, selector: string, txt: string | null | undefined) {
   if (!block.isConnected) return;
-  const { lookup, log } = checked;
   const rows: HTMLElement[] = [];
   if (!lookup.report) {
     rows.push(element('p', `unavailable (${lookup.unavailable})`));
@@ -175,21 +152,14 @@ function showHistory(block: HTMLElement, checked: HistoryCheck, selector: string
         if (finding.selector === selector) rows.push(element('p', findingRow(finding)));
       }
     }
-    if (log) {
-      logTexts(log, selector, report.keys.get(selector) ?? null, now)
-        .forEach((text, i) => rows.push(element('p', i ? text : `Public log: ${text}`)));
-    }
   }
   rows.push(element('p', 'Key history is informational: it never changes the verdict above.'));
   block.replaceChildren(block.firstElementChild!, ...rows);
 }
 
-/** Fills the domain age block once the history check settles (a registration after the history was logged warns). */
-function showAge(block: HTMLElement, registration: Registration, checked: HistoryCheck, domain: string, selector: string,
-  now: number) {
+function showAge(block: HTMLElement, registration: Registration, domain: string, selector: string, now: number) {
   if (!block.isConnected) return;
-  const logs = new Map<string, LogCheck>(checked.log ? [[domain, checked.log]] : []);
-  const rows = registrationTexts(registration, firstLogged(logs, domain), now).map(text => element('p', text));
+  const rows = registrationTexts(registration, now).map(text => element('p', text));
   if (registration.status === 'unavailable' && registration.reason && requestFailed(registration.reason)) {
     const note = document.createElement('p');
     note.append('Browsers can read it only when the registry\'s RDAP server sends ', code('Access-Control-Allow-Origin'),
@@ -239,9 +209,8 @@ export function wireDomainChecker() {
 
     const activeProvider = provider();
     const now = Math.floor(Date.now() / 1000);
-    // The optional key history (with its public log) and the domain age are fetched alongside, and shown after the
-    // result once they arrive.
-    const history = checkHistory(domain, selector);
+    // Neither informational lookup needs to wait for the other.
+    const history = lookupHistory(domain);
     const registration = import('./domain-age').then(m => m.checkRegistrations([domain], now))
       .then(found => found.get(domain)!)
       .catch((error: unknown) => unavailableRegistration(domain, error instanceof Error ? error.message || error.name : String(error)));
@@ -276,8 +245,8 @@ export function wireDomainChecker() {
         }
       }, { once: true });
     }
-    void history.then(checked => showHistory(blocks.history, checked, selector, comparableTxt(dns), now));
-    void Promise.all([registration, history]).then(([found, checked]) => showAge(blocks.age, found, checked, domain, selector, now));
+    void history.then(lookup => showHistory(blocks.history, lookup, selector, comparableTxt(dns)));
+    void registration.then(found => showAge(blocks.age, found, domain, selector, now));
   });
 
   form.addEventListener('submit', event => {

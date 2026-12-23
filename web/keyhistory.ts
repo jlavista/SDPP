@@ -3,7 +3,7 @@
 // ML-DSA (the added key proves possession, `pb`; an active key endorses the change, `ob`) and linked to the previous
 // entry by SHA-512. The history is informational: nothing here changes an SDPP verification result.
 // A port of python/sdpp/keyhistory.py; shared by the website and the Node.js library.
-import { sha256, sha512 } from '@noble/hashes/sha2.js';
+import { sha512 } from '@noble/hashes/sha2.js';
 import {
   algorithmSpec, ascii, base64, equalBytes, FormatError, from64, MAX_LINE, octets, owner, type Algorithm,
   type AlgorithmSpec, type EvidenceField,
@@ -163,21 +163,6 @@ const isAscii = (text: string) => !/[^\x00-\x7f]/.test(text);
 export function historyUrl(domain: string): string {
   checkDomain(domain);
   return `https://${domain}${HISTORY_DIRECTORY}entries.txt`;
-}
-
-/** `https://<domain>/.well-known/sdpp/history/<index>.proof`: the transparency-log proof of entry `index`. */
-export function historyProofUrl(domain: string, index: number): string {
-  checkDomain(domain);
-  if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= MAX_ENTRIES) {
-    throw new RangeError(`Entry index must be an integer from 0 to ${MAX_ENTRIES - 1}`);
-  }
-  return `https://${domain}${HISTORY_DIRECTORY}${index}.proof`;
-}
-
-/** `https://<domain>/.well-known/sdpp/history/submitter.pub`: the log submitter's public key. */
-export function historySubmitterUrl(domain: string): string {
-  checkDomain(domain);
-  return `https://${domain}${HISTORY_DIRECTORY}submitter.pub`;
 }
 
 // --- Entries -----------------------------------------------------------------------------------------------------
@@ -500,14 +485,6 @@ export function historyDivergence(pinned: readonly string[], current: readonly s
     if (i >= current.length || current[i] !== line) return i;
   }
   return null;
-}
-
-/** The 32 octets recorded in a transparency log for an entry: SHA-256 of the line without its LF. */
-export function historyLogMessage(line: string): Uint8Array {
-  if (typeof line !== 'string' || line.length > MAX_LINE || !PRINTABLE_LINE.test(line)) {
-    throw new RangeError('Expected a key history entry line');
-  }
-  return sha256(ascii(line));
 }
 
 // --- The kh evidence field ---------------------------------------------------------------------------------------

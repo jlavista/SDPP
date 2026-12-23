@@ -77,8 +77,7 @@ Commands:
   history-retire     Record a key's retirement cutoff in the key history
   history-revoke     Record a key's revocation in the key history
   history-verify     Check a key history and, with --dns, compare it with the live key records
-  history-log        Prepare key history entries for the Sigsum transparency log (never submits)
-  history-publish    Archive a live history and public keys, log history entries in Sigsum, or both
+  history-publish    Archive a live history and matching public key files at Archive.org
   version            Print the version
   help               Show help for a command: sdpp help <command>
 
@@ -223,9 +222,7 @@ Options:
   --confirm-publisher     try publisher HTTPS only if uncorroborated (reveals your IP and time)
   --history               also fetch each signing domain's key history (https://DOMAIN/.well-known/sdpp/history/
                           entries.txt; this contacts the publisher), show when the key was added and which key
-                          endorsed it, and check the Sigsum proofs served beside it (submitter.pub, N.proof) to
-                          show since when the history and the key have been on public record. Informational: it
-                          never changes a result or the exit code
+                          endorsed it. Informational: it never changes a result or the exit code
   --registration          also show when each signing domain was registered, as its registry reports over RDAP
                           (this contacts data.iana.org and the registry); a domain registered less than 30 days
                           ago gets a warning, as lookalike domains are usually new. Informational: it never
@@ -251,9 +248,8 @@ captures serve the key record directly, with at most one final LF. Exit code 0 o
 1 otherwise.
 
 Also fetches the domain's key history (https://DOMAIN/.well-known/sdpp/history/entries.txt), when it publishes
-one, and shows when SELECTOR was added, which key endorsed it and whether the key record agrees with it; checks
-the Sigsum proofs served beside it (submitter.pub, N.proof) to show since when the history and the key have been
-on public record; and shows when the domain was registered, as its registry reports over RDAP (this contacts
+one, and shows when SELECTOR was added, which key endorsed it and whether the key record agrees with it.
+Also shows when the domain was registered, as its registry reports over RDAP (this contacts
 data.iana.org and the registry), with a warning for a domain registered less than 30 days ago, as lookalike
 domains are usually new. Informational: none of these changes the verdict or the exit code.
 
@@ -296,18 +292,15 @@ record: 1; a renewal request is recognized) and writes the result to --out (neve
 
 Appends an "add" entry for the key in KEY, under selector NAME, to the key history FILE (created when missing).
 A key history is an optional, append-only record of a domain's key changes, served at
-https://DOMAIN/.well-known/sdpp/history/entries.txt. Each entry is signed with ML-DSA by the added key, endorsed
-by a current key of the domain (normally the offline root key) and linked to the previous entry by SHA-512; a
-hash of each entry goes to a public transparency log. Monitors can then detect unexpected key changes, and
-verifiers can show when a key was added and which key endorsed it. It never changes a verification result:
-DNS stays authoritative.
+https://DOMAIN/.well-known/sdpp/history/entries.txt. Entries are linked by SHA-512. An added key signs its own
+entry; a current key (normally an offline root) can endorse changes. A monitor with a saved copy can detect
+changes to that prefix. History does not establish a publication date or override DNS.
 
 Start with a root key (sdpp keygen --root), then add each signing key endorsed by it:
   sdpp history-add --history entries.txt --domain example.org --selector root --key root.pem --root
   sdpp history-add --history entries.txt --domain example.org --selector key1 --key key1.pem
                    --endorser root --endorser-key root.pem
-Then publish entries.txt, log the entry (sdpp history-log), and only then publish the new key record. Entries
-are never changed or removed: a mistake is corrected by a later entry.
+Publish entries.txt before publishing the new key record. Correct mistakes by appending entries.
 
 Options:
   --history FILE                  the key history file (entries.txt)
@@ -362,19 +355,15 @@ Options:
   --endorser-passphrase-env NAME  read the passphrase of --endorser-key from environment variable NAME
   --json                          print the result as JSON`,
 	"history-verify": `Usage: sdpp history-verify [FILE] --domain DOMAIN [--dns] [--selector NAME]... [--resolver cloudflare|google|quad9|dnssb]
-                           [--pinned FILE] [--log] [--json]
+                           [--pinned FILE] [--json]
 
 Checks a key history: FILE, or else the one served at https://DOMAIN/.well-known/sdpp/history/entries.txt.
 Applies every chain rule (format, proofs of possession, SHA-512 links, times, endorsements), lists the entries
 and keys, and reports unendorsed changes. With --dns it also compares the history with the live key records of
 each selector in it and of each --selector, as a monitor does. With --pinned it warns when the history no
-longer extends a copy seen before (a rewrite). With --log it checks the Sigsum proof of every entry as
-sigsum-verify does (submitter.pub and N.proof next to FILE, or else served beside entries.txt; the trust policy
-named in submitter.pub, by default sigsum-generic-2025-1) and shows since when each entry has been on public
-record.
+longer extends a copy seen before (a rewrite or truncation).
 
-Exit code 0 when the history is valid and nothing needs attention; 1 when it is invalid or has warnings (with
---log, also an entry whose proof is missing or does not verify).
+Exit code 0 when the history is valid and nothing needs attention; 1 when it is invalid or has warnings.
 
 Options:
   --domain DOMAIN         the domain whose key history it is
@@ -382,48 +371,26 @@ Options:
   --selector NAME         with --dns, also compare this selector, e.g. one seen in signed files (repeatable)
   --resolver NAME         DNS-over-HTTPS resolver: cloudflare (default), google, quad9 or dnssb
   --pinned FILE           a copy of the history seen before; warn unless the history extends it
-  --log                   check the Sigsum proof of every entry and show since when it has been on public record
   --json                  print the report as JSON`,
-	"history-log": `Usage: sdpp history-log FILE --out DIR [--policy NAME] [--submitter-key KEY] [--json]
+	"history-publish": `Usage: sdpp history-publish [FILE] --domain DOMAIN (--archive | --archive-link)
+                            [--confirm] [--json]
 
-Prepares the entries of the key history FILE for the Sigsum transparency log; it never contacts a log itself.
-Writes DIR/N for each entry N: the 32-octet SHA-256 of the entry line, which is all that a log receives. Then
-prints the sigsum-submit command that logs the entries without a proof (N.proof next to FILE) and writes their
-proofs next to FILE, and the sigsum-verify command that checks a proof. Publish the proofs with entries.txt,
-and the submitter's public key as submitter.pub; "sdpp history-verify FILE --domain DOMAIN --log" checks them.
-
-Options:
-  --out DIR               folder for the log messages (created if missing; existing files must match)
-  --policy NAME           Sigsum trust policy for the printed commands (default: sigsum-generic-2025-1;
-                          sigsum-test-2025-3 is the test log)
-  --submitter-key KEY     the Sigsum submitter's private key file for the printed command (created with
-                          sigsum-key; never an SDPP key)
-  --json                  print the result as JSON`,
-	"history-publish": `Usage: sdpp history-publish [FILE] --domain DOMAIN [--archive | --archive-link]
-                            [--sigsum [--submitter-key KEY]] [--confirm] [--json]
-
-After deploying entries.txt, choose at least one destination. Checks the signed history served by DOMAIN.
+Checks the signed entries.txt served by DOMAIN before offering links or requesting captures at Archive.org.
 If FILE is given it must match the live history byte for byte. Nothing changes DNS or deploys website files.
 Both archive modes include entries.txt and check each signing selector's .txt record and optional .pub
 under /.well-known/sdpp/. Missing files are listed as skipped. Only files matching the history are offered.
 
   sdpp history-publish --domain example.org --archive-link
-  sdpp history-publish entries.txt --domain example.org --archive --sigsum --confirm
+  sdpp history-publish entries.txt --domain example.org --archive --confirm
 
   --domain DOMAIN         publisher serving https://DOMAIN/.well-known/sdpp/history/entries.txt
   --archive-link          show Save Page Now and past captures for each file; no Archive.org requests
   --archive               request a public capture per file using IA_ACCESS_KEY and IA_SECRET_KEY from
                           the environment; only report Archived after checking each snapshot byte for byte
-  --sigsum                log each missing entry hash with a submitter signature and public key (requires FILE)
-  --submitter-key KEY     use an existing dedicated private key from sigsum-key generate -o KEY; otherwise
-                          create or reuse ~/sdpp-keys/sigsum-DOMAIN (unencrypted; keep outside your site)
-  --confirm               authorize public, potentially permanent submissions (required for --archive or --sigsum)
+  --confirm               authorize public, potentially permanent submissions (required for --archive)
   --json                  print the result as JSON
 
-Sigsum uses the built-in sigsum-generic-2025-1 policy. Never use your SDPP signing or root key. For rate limits
-set SIGSUM_TOKEN_DOMAIN and SIGSUM_TOKEN_KEY_FILE (a separate key). Deploy only submitter.pub and N.proof
-beside entries.txt. Existing proofs are checked locally or recovered from your site, never overwritten.
-Results are per file (JSON: archive for entries.txt, key_archives for key files) and separate from Sigsum.
+Results are per file (JSON: archive for entries.txt, key_archives for key files).
 A failed or unconfirmed operation exits 2; a public submission may persist.`,
 	"version": `Usage: sdpp version
 
@@ -478,7 +445,6 @@ var commands = map[string]func(c *cli, args []string) (int, error){
 	"history-retire":    func(c *cli, args []string) (int, error) { return c.historyChange("retire", args) },
 	"history-revoke":    func(c *cli, args []string) (int, error) { return c.historyChange("revoke", args) },
 	"history-verify":    (*cli).historyVerify,
-	"history-log":       (*cli).historyLog,
 	"history-publish":   (*cli).historyPublish,
 	"witness":           (*cli).witness,
 	"evidence":          (*cli).evidence,
@@ -1639,7 +1605,7 @@ func (c *cli) verify(args []string) (int, error) {
 		(!*anyExpected && matches && summary.AllRecordsVerified) {
 		code = 0
 	}
-	// The key histories (with their public logs) and the domain registrations are looked up only on
+	// The key histories and the domain registrations are looked up only on
 	// request: informational, they never change the results.
 	var signals *verifySignals
 	if *withHistory || *withRegistration {

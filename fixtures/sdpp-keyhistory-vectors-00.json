@@ -5,7 +5,7 @@
   "domain": "example.org",
   "sections": {
     "keys": "Test keys by id; every history uses the key id as the selector unless a case says otherwise, and an endorser or builder key named by id is that key. Derive each key from seed_hex (the 32-octet FIPS 204 seed) or load private_key_pem, then check public_key_base64, key_fingerprint_base64 (Base64 SHA-512 of the public key, the ph value) and dns_txt (its key record without na).",
-    "histories": "Valid histories; lines are the entries without LF. verify_history(lines, domain) and read_history(the lines each followed by LF, domain) both give expect: valid; every accepted entry (digest_base64 is Base64 SHA-512 of the line, the next entry's prev and a record's kh; log_message_hex is SHA-256 of the line, what a transparency log records); the keys in order of addition (added, revoked and anchor are entry indexes; not_after, revoked and endorsed_by are null when absent); and every finding in order (index null when the finding concerns the whole history). pointer is history_pointer(lines), the kh value for records signed now.",
+    "histories": "Valid histories; lines are the entries without LF. verify_history(lines, domain) and read_history(the lines each followed by LF, domain) both give expect: valid; every accepted entry (digest_base64 is Base64 SHA-512 of the line, the next entry's prev and a record's kh); the keys in order of addition (added, revoked and anchor are entry indexes; not_after, revoked and endorsed_by are null when absent); and every finding in order (index null when the finding concerns the whole history). pointer is history_pointer(lines), the kh value for records signed now.",
     "invalid": "Histories that break a rule: lines are the first count lines of the history (or invalid case) named by history, none when history is null, followed by append. Checking stops at the first error: expect gives its index (null for the whole history) and code, the number of entries accepted before it and every finding. expect_summary is history_key_summary for selector key1 with key1's public key. Later sections also use these ids as history names.",
     "framing": "entries.txt framing, for read_history(data, domain) and split_history(data). data is data_base64; otherwise the lines of history, each followed by LF; otherwise generate: lines copies of line_length 'x' characters, each followed by LF. expect_lines is the number of entries split_history returns, or null when it rejects the data (read_history then reports a single malformed error with index null). expect_findings are the findings of read_history; expect_summary is history_key_summary for selector key1 with key1's public key.",
     "summaries": "history_key_summary(verify_history(history), selector, the public key of key) equals expect exactly. Dates are UTC, YYYY-MM-DD.",
@@ -14,9 +14,8 @@
     "divergence": "history_divergence(pinned, current), each the first count lines of a history: null when current keeps every pinned entry (it may append), otherwise the first index rewritten or removed.",
     "forks": "find_history_forks(lines), lines being the entries named history:index, in order. expect lists the groups in order of first occurrence, each sorted by entry line in ASCII order, as references.",
     "builders": "history_add (operation add, adding the private key of key under selector), history_retire or history_revoke on the first count lines of history, at time, with root and not_after, endorsed by endorser (a key id, used as the endorsing selector) or unendorsed when null. On success the new line is expect_unsigned exactly when it carries neither pb nor ob (an unendorsed retire or revoke); otherwise it is expect_unsigned followed by '; pb=' (add) and/or '; ob=' (endorsed) and hedged signatures, and appending it gives a valid history with expect_findings. On failure the builder raises an error whose code is expect_error.",
-    "urls": "history_url, history_submitter_url and history_proof_url(domain, index) for each proof; history_proof_url rejects every index in invalid_proof_indexes.",
+    "urls": "history_url(domain) gives the HTTPS URL of entries.txt.",
     "signing_inputs": "KI(role) = 'SDPP1-KH' 0x00 role 0x00 U for the entry history:index, whose U is unsigned: its pb verifies over the pop input with the added key, its ob over the endorse input with the endorser's key.",
-    "log_message_rejects": "history_log_message rejects each string, and a string of log_message_reject_length 'x' characters (longer than 131072 octets). Accepted messages are in histories[].expect.entries[].log_message_hex.",
     "evidence_tail": "The unsigned evidence fields after b: each record is base_record followed by tail. For expect parse, parse_record accepts it and its evidence is the (name, value) pairs in wire order; for malformed, parse_record rejects it. Verifying the record over content_hex with dns as DNSSEC-secure key records gives expect_status.",
     "key_record_cutoff": "The key record retirement cutoff na. Verify record_with_tokens (tokens true) or record_without_tokens over content_hex, with dns_txt as the DNSSEC-secure key record at dns_owner and tsa_root_pem as the TSA roots when tsa_roots is true (none otherwise). A key record with na verifies only with a trusted RFC 3161 timestamp whose upper bound (time plus accuracy) is at most na; the direct token here gives trusted_time with accuracy_seconds. The status is expect and the reason contains expect_reason_contains."
   },
@@ -103,8 +102,7 @@
             "not_after": null,
             "root": true,
             "endorser": null,
-            "digest_base64": "I7Jv/NlPa56EdXk4xYCClJG2lsp6cofM5XAN0R8CvkCh7JFc4jC6glRxcdmJ2hXss/xeMhaOK/KQPqn6OBYDyg==",
-            "log_message_hex": "7ccace8f4643969d9381666231b754cc49849db7d630a3d2b2f25e5abdee902e"
+            "digest_base64": "I7Jv/NlPa56EdXk4xYCClJG2lsp6cofM5XAN0R8CvkCh7JFc4jC6glRxcdmJ2hXss/xeMhaOK/KQPqn6OBYDyg=="
           },
           {
             "event": "add",
@@ -114,8 +112,7 @@
             "not_after": null,
             "root": false,
             "endorser": "root",
-            "digest_base64": "OsLJM5oIvgi96Fxpfmh684KpbzLH2MAd/gdLPdTe552Yz08GIGwDdgw4ZjiII8WB9rOgkfvieWqC35jS+IuGNw==",
-            "log_message_hex": "06c6d869eae75bf2ab43522e0448c6875dffad66b385f422de9f185152b34ede"
+            "digest_base64": "OsLJM5oIvgi96Fxpfmh684KpbzLH2MAd/gdLPdTe552Yz08GIGwDdgw4ZjiII8WB9rOgkfvieWqC35jS+IuGNw=="
           },
           {
             "event": "add",
@@ -125,8 +122,7 @@
             "not_after": null,
             "root": false,
             "endorser": "root",
-            "digest_base64": "LO30KkiPCdNdibMXoxwDQXTd797jp7T3e7yaBh4MXaXCqHrqciUkFuwWJwhKN+X6kUkSznvaZ04/4q1iY75v1Q==",
-            "log_message_hex": "1fa18fff8c3a7c3a8467c68585b74187b3577480d1e271fd03b46badb8f22a6c"
+            "digest_base64": "LO30KkiPCdNdibMXoxwDQXTd797jp7T3e7yaBh4MXaXCqHrqciUkFuwWJwhKN+X6kUkSznvaZ04/4q1iY75v1Q=="
           },
           {
             "event": "retire",
@@ -136,8 +132,7 @@
             "not_after": 1795370400,
             "root": false,
             "endorser": "key1",
-            "digest_base64": "ZWPtRwOnbY6JMNVAO+IpXWyA7Z5yIbmUObTFuOgyl6dk4VRksTXUNhi5Ud4UOUq07U7/p8aQ7d8PbFcImROSVQ==",
-            "log_message_hex": "a1379ed032f9f9005e9fd5382ab09587487bcb12183afce80c9f88cc7ea2c95a"
+            "digest_base64": "ZWPtRwOnbY6JMNVAO+IpXWyA7Z5yIbmUObTFuOgyl6dk4VRksTXUNhi5Ud4UOUq07U7/p8aQ7d8PbFcImROSVQ=="
           },
           {
             "event": "revoke",
@@ -147,8 +142,7 @@
             "not_after": null,
             "root": false,
             "endorser": "root",
-            "digest_base64": "2I4MchMtxXkmUHBIiY9Cmzy2A/VZVXgBS1XQwls6uwemVTrA9YxuPyKMutyu6GY8RM4XqTf8j5Mv9Nzxmt++Vg==",
-            "log_message_hex": "190dde7d1b32756a45e21432ce9b7690ba31d73e3bf1e1ee0c8a54b3469ce036"
+            "digest_base64": "2I4MchMtxXkmUHBIiY9Cmzy2A/VZVXgBS1XQwls6uwemVTrA9YxuPyKMutyu6GY8RM4XqTf8j5Mv9Nzxmt++Vg=="
           },
           {
             "event": "retire",
@@ -158,8 +152,7 @@
             "not_after": 1797876000,
             "root": false,
             "endorser": "root",
-            "digest_base64": "V43OFXT/dyhgJgXoWI6JOfhZlbQ8y4WbMJ1XKSTSFn9Mrt2N5gIvdkYZRPETWsgJYF10Fjf0BKfHMDMX07/icQ==",
-            "log_message_hex": "8af5207bbe775284510068eaaf8a0e0b9125cc5e376f69ce59c8aff97c37bea9"
+            "digest_base64": "V43OFXT/dyhgJgXoWI6JOfhZlbQ8y4WbMJ1XKSTSFn9Mrt2N5gIvdkYZRPETWsgJYF10Fjf0BKfHMDMX07/icQ=="
           },
           {
             "event": "add",
@@ -169,8 +162,7 @@
             "not_after": null,
             "root": true,
             "endorser": "root",
-            "digest_base64": "Cw3WyZR5dJsDSdIhJm0SAqjCsG5EZEVQu5s8KiGlp8WLkajMNVdub/XXjFOtsfNTHJ6pOolbHpC+JH+yoev4HA==",
-            "log_message_hex": "085d3aedb35413f24723fe1901546cafc1aa75e39a79cfdf5894d917af79dcaf"
+            "digest_base64": "Cw3WyZR5dJsDSdIhJm0SAqjCsG5EZEVQu5s8KiGlp8WLkajMNVdub/XXjFOtsfNTHJ6pOolbHpC+JH+yoev4HA=="
           },
           {
             "event": "revoke",
@@ -180,8 +172,7 @@
             "not_after": null,
             "root": false,
             "endorser": "root2",
-            "digest_base64": "mH3t25AbkbDwPHPjaWq7hyRsqCpsgoyfFEkpx6sYoO7wGhVPUxDYDQ5O9ktTFCz02S6WW6QcEcdFtZzdxS40hA==",
-            "log_message_hex": "51faf59a162bcdcc58c6f6196c70a332da19d76c8452e2e01e6309f7947fb3fe"
+            "digest_base64": "mH3t25AbkbDwPHPjaWq7hyRsqCpsgoyfFEkpx6sYoO7wGhVPUxDYDQ5O9ktTFCz02S6WW6QcEcdFtZzdxS40hA=="
           },
           {
             "event": "add",
@@ -191,8 +182,7 @@
             "not_after": null,
             "root": false,
             "endorser": "root2",
-            "digest_base64": "8CVtSmxHNusCp54tS9MDW6otCFiPUtw2PC8/orMQSZMKy/GiI8utIgyckfj3J6/1bR3Bab3notrPpLAWOe25Yw==",
-            "log_message_hex": "4c825c651eb5e195da5a4ea4ed87998aca3cb6f05149e0c0b68f786746dbdd73"
+            "digest_base64": "8CVtSmxHNusCp54tS9MDW6otCFiPUtw2PC8/orMQSZMKy/GiI8utIgyckfj3J6/1bR3Bab3notrPpLAWOe25Yw=="
           }
         ],
         "keys": [
@@ -282,8 +272,7 @@
             "not_after": null,
             "root": false,
             "endorser": null,
-            "digest_base64": "drab8s5vdou1WWWdI45GFoKGo59P0FJyu3tbH7TWexVPoj3ih9Ey/Elda9OtFVGFAG989PUiYz4TCv0Xn7zb5w==",
-            "log_message_hex": "267d7ef151b099333cfb1b1ce0a346ebcaaffe5c484f4c64f314fd01456a4856"
+            "digest_base64": "drab8s5vdou1WWWdI45GFoKGo59P0FJyu3tbH7TWexVPoj3ih9Ey/Elda9OtFVGFAG989PUiYz4TCv0Xn7zb5w=="
           },
           {
             "event": "add",
@@ -293,8 +282,7 @@
             "not_after": 1826820000,
             "root": false,
             "endorser": "key1",
-            "digest_base64": "Z4aTYhGP4Wq6K1eiEpyh1jZnqEuQdvxrPnop7oGVup0osiHyMPNG7MXqCYD1parwxCXVdTFxzDxsGWpg8M6+UA==",
-            "log_message_hex": "76e38bd334f2811fe31d55047f22188029ac6a1f9dbd5356b40ce200997c0974"
+            "digest_base64": "Z4aTYhGP4Wq6K1eiEpyh1jZnqEuQdvxrPnop7oGVup0osiHyMPNG7MXqCYD1parwxCXVdTFxzDxsGWpg8M6+UA=="
           },
           {
             "event": "revoke",
@@ -304,8 +292,7 @@
             "not_after": null,
             "root": false,
             "endorser": "key2",
-            "digest_base64": "lOzJ/it82Z3vuIVygsHm3Mg/5ki2j7BbMF2jE9prv5kWIBXydic4NJ65ZPKmit4vmTs3YRJDTkWWVEUmPGIayw==",
-            "log_message_hex": "4451401c9ad5d429d2af9a313cbb815c94e9bedfe0fbfc95203f77f9635040b4"
+            "digest_base64": "lOzJ/it82Z3vuIVygsHm3Mg/5ki2j7BbMF2jE9prv5kWIBXydic4NJ65ZPKmit4vmTs3YRJDTkWWVEUmPGIayw=="
           }
         ],
         "keys": [
@@ -364,8 +351,7 @@
             "not_after": null,
             "root": true,
             "endorser": null,
-            "digest_base64": "vqRHp4yE8Sx7Yduxav7D28NmDtGeOwxWulNTSmovybz1L/nsh8cOAGW7PcDHDAnTPc3qo0jLvNRpmwZ4JezFRQ==",
-            "log_message_hex": "b997e4bed7d276fbb36474469f36245e5d17e798904aa31238edf72fc30f0640"
+            "digest_base64": "vqRHp4yE8Sx7Yduxav7D28NmDtGeOwxWulNTSmovybz1L/nsh8cOAGW7PcDHDAnTPc3qo0jLvNRpmwZ4JezFRQ=="
           },
           {
             "event": "add",
@@ -375,8 +361,7 @@
             "not_after": null,
             "root": false,
             "endorser": "root",
-            "digest_base64": "QisE+HtU6FwpFwZdlfkgy8i+qU57ui2mcJJWJ3aovfD4Om6oslkrBPtrjP1YdYt/PuNq9srTh+9e2zMFyuIuNQ==",
-            "log_message_hex": "d7c14c2e4493e1b70c9a837c29add7eba8f579ad2f95d04f3014bafe9e01866c"
+            "digest_base64": "QisE+HtU6FwpFwZdlfkgy8i+qU57ui2mcJJWJ3aovfD4Om6oslkrBPtrjP1YdYt/PuNq9srTh+9e2zMFyuIuNQ=="
           },
           {
             "event": "add",
@@ -386,8 +371,7 @@
             "not_after": null,
             "root": true,
             "endorser": null,
-            "digest_base64": "BPXTJR4zhJZ5fb6LnbfYElHlX29DDPP2+lq2P2twqo6DfGRnkNaTwpGOlCpISQC97aEhw7OqIwmV8HMW5QM4Ww==",
-            "log_message_hex": "7b35e2e6b826dbc3a29155403271e8c7460e3851a29a08fa2c35b126efb995ec"
+            "digest_base64": "BPXTJR4zhJZ5fb6LnbfYElHlX29DDPP2+lq2P2twqo6DfGRnkNaTwpGOlCpISQC97aEhw7OqIwmV8HMW5QM4Ww=="
           },
           {
             "event": "add",
@@ -397,8 +381,7 @@
             "not_after": null,
             "root": false,
             "endorser": "root2",
-            "digest_base64": "W4rx7mxMPFdm1WZt6pG8J1Qc9/KnHTPnZr9ZYRuPzkc1oBPCNJtgqpFhRZ4IU9M3OHok/71hwu6TcHdGzFilvg==",
-            "log_message_hex": "386422924dae3e97511f48bd91f58132df7afea168420f8f9c907093f7463cdd"
+            "digest_base64": "W4rx7mxMPFdm1WZt6pG8J1Qc9/KnHTPnZr9ZYRuPzkc1oBPCNJtgqpFhRZ4IU9M3OHok/71hwu6TcHdGzFilvg=="
           },
           {
             "event": "revoke",
@@ -408,8 +391,7 @@
             "not_after": null,
             "root": false,
             "endorser": null,
-            "digest_base64": "lVb6WXxfXtVPG95E+2T7CddN30OJAKHsVToIO5jcxclvCqxe55qi5Ps2bJWUYzYXWxyxf7Q0NJJJX3dwGl6Pag==",
-            "log_message_hex": "1488b6a7e7c2171b45b8a50365d4cc5157d87dd862ae6c2b2bce437ba52abb55"
+            "digest_base64": "lVb6WXxfXtVPG95E+2T7CddN30OJAKHsVToIO5jcxclvCqxe55qi5Ps2bJWUYzYXWxyxf7Q0NJJJX3dwGl6Pag=="
           }
         ],
         "keys": [
@@ -496,8 +478,7 @@
             "not_after": null,
             "root": false,
             "endorser": null,
-            "digest_base64": "p09ptc5FSwysvXdKIsj1iwjX5S3tCDc4Hd8E5I3Wa0OOJrLY2mLHoz3IcpCuWNrQBRd52m1PaylvIVdvp1dZUQ==",
-            "log_message_hex": "546c46b40b0b52a6896f1d5444d622f1af6c33374f1ba82972f9c4204f24bacf"
+            "digest_base64": "p09ptc5FSwysvXdKIsj1iwjX5S3tCDc4Hd8E5I3Wa0OOJrLY2mLHoz3IcpCuWNrQBRd52m1PaylvIVdvp1dZUQ=="
           }
         ],
         "keys": [
@@ -545,8 +526,7 @@
             "not_after": null,
             "root": true,
             "endorser": null,
-            "digest_base64": "I7Jv/NlPa56EdXk4xYCClJG2lsp6cofM5XAN0R8CvkCh7JFc4jC6glRxcdmJ2hXss/xeMhaOK/KQPqn6OBYDyg==",
-            "log_message_hex": "7ccace8f4643969d9381666231b754cc49849db7d630a3d2b2f25e5abdee902e"
+            "digest_base64": "I7Jv/NlPa56EdXk4xYCClJG2lsp6cofM5XAN0R8CvkCh7JFc4jC6glRxcdmJ2hXss/xeMhaOK/KQPqn6OBYDyg=="
           },
           {
             "event": "add",
@@ -556,8 +536,7 @@
             "not_after": null,
             "root": false,
             "endorser": "root",
-            "digest_base64": "OsLJM5oIvgi96Fxpfmh684KpbzLH2MAd/gdLPdTe552Yz08GIGwDdgw4ZjiII8WB9rOgkfvieWqC35jS+IuGNw==",
-            "log_message_hex": "06c6d869eae75bf2ab43522e0448c6875dffad66b385f422de9f185152b34ede"
+            "digest_base64": "OsLJM5oIvgi96Fxpfmh684KpbzLH2MAd/gdLPdTe552Yz08GIGwDdgw4ZjiII8WB9rOgkfvieWqC35jS+IuGNw=="
           },
           {
             "event": "add",
@@ -567,8 +546,7 @@
             "not_after": null,
             "root": false,
             "endorser": "root",
-            "digest_base64": "LO30KkiPCdNdibMXoxwDQXTd797jp7T3e7yaBh4MXaXCqHrqciUkFuwWJwhKN+X6kUkSznvaZ04/4q1iY75v1Q==",
-            "log_message_hex": "1fa18fff8c3a7c3a8467c68585b74187b3577480d1e271fd03b46badb8f22a6c"
+            "digest_base64": "LO30KkiPCdNdibMXoxwDQXTd797jp7T3e7yaBh4MXaXCqHrqciUkFuwWJwhKN+X6kUkSznvaZ04/4q1iY75v1Q=="
           },
           {
             "event": "retire",
@@ -578,8 +556,7 @@
             "not_after": 1795370400,
             "root": false,
             "endorser": "key1",
-            "digest_base64": "ZWPtRwOnbY6JMNVAO+IpXWyA7Z5yIbmUObTFuOgyl6dk4VRksTXUNhi5Ud4UOUq07U7/p8aQ7d8PbFcImROSVQ==",
-            "log_message_hex": "a1379ed032f9f9005e9fd5382ab09587487bcb12183afce80c9f88cc7ea2c95a"
+            "digest_base64": "ZWPtRwOnbY6JMNVAO+IpXWyA7Z5yIbmUObTFuOgyl6dk4VRksTXUNhi5Ud4UOUq07U7/p8aQ7d8PbFcImROSVQ=="
           },
           {
             "event": "revoke",
@@ -589,8 +566,7 @@
             "not_after": null,
             "root": false,
             "endorser": "root",
-            "digest_base64": "taJ3cUGHSfPqIBmBNT6s4+DdW3vACN+wqEKfO+EMQAvOjXgMBKDy1X25oHueEIkxFpBK+SdnBKPpiRkGbavZ+Q==",
-            "log_message_hex": "b4598ae2a52b863dbc88e14fcec6403267e931e29664deb0d438465e5fae3c87"
+            "digest_base64": "taJ3cUGHSfPqIBmBNT6s4+DdW3vACN+wqEKfO+EMQAvOjXgMBKDy1X25oHueEIkxFpBK+SdnBKPpiRkGbavZ+Q=="
           }
         ],
         "keys": [
@@ -656,8 +632,7 @@
             "not_after": null,
             "root": false,
             "endorser": null,
-            "digest_base64": "bgc0NtIEknueGPu8dwAB1AxusHKgPII3h84vElFjYisIiCL6O84/bYSE1myR2NgR4Pjy4tqUgF8D1EmJI2qUyw==",
-            "log_message_hex": "d4cb175b7bc19237ad5b8670df80a32b16a9f0af70e1c186bbba8b4cd22377bb"
+            "digest_base64": "bgc0NtIEknueGPu8dwAB1AxusHKgPII3h84vElFjYisIiCL6O84/bYSE1myR2NgR4Pjy4tqUgF8D1EmJI2qUyw=="
           }
         ],
         "keys": [
@@ -3678,26 +3653,7 @@
   ],
   "urls": {
     "domain": "example.org",
-    "history_url": "https://example.org/.well-known/sdpp/history/entries.txt",
-    "submitter_url": "https://example.org/.well-known/sdpp/history/submitter.pub",
-    "proofs": [
-      {
-        "index": 0,
-        "url": "https://example.org/.well-known/sdpp/history/0.proof"
-      },
-      {
-        "index": 7,
-        "url": "https://example.org/.well-known/sdpp/history/7.proof"
-      },
-      {
-        "index": 2047,
-        "url": "https://example.org/.well-known/sdpp/history/2047.proof"
-      }
-    ],
-    "invalid_proof_indexes": [
-      -1,
-      2048
-    ]
+    "history_url": "https://example.org/.well-known/sdpp/history/entries.txt"
   },
   "signing_inputs": {
     "history": "rotation",
@@ -3714,13 +3670,6 @@
       }
     ]
   },
-  "log_message_rejects": [
-    "",
-    "a\nb",
-    "tab\there",
-    "caf\u00e9"
-  ],
-  "log_message_reject_length": 131073,
   "evidence_tail": {
     "base_record": "v=1; a=mldsa65; d=example.org; s=key2; p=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; t=1795543200; bh=PgoZNYobWYiXwcvOSwahbMt+UHpIkwzV7A7bIIX8wOCms37Av2E48gpp49GoR3NIitsc/5L8oHOw56Q5FINaoA==; b=NP3s15LVwr2qXQ0/ir8ONHGHmPN4K1Kayl7u7FObGHnf06Y/9rV/aqQx67PXikY71ylraBNo/AspeDks7BEPqC16nVv9QQsAWYALUajy0y0r1ifOrUQr3pscMYHhBLeWtPVAS+WmKwK84EtO0XvsKBmzNI4BsE9LF7xo2B1t+Cl4u/0mk1mNasjoTwpuRLcvI8jzIEw8nHMt/zM1laVDbLK5vf4u5aEnveQTjuL7q+ieXJJRbVrnwI6tz3Zkp53xN5TFzRI9cucTfCVEJsC9CH7xRjO1T9xbRwGc9m41oSSa+UZ7oRJPLnnufRFl+/d3PXTbOXWODvM/WDkjIiY+IAJ0uIw7WRupDFn3L9nGg2/8y+qHn4ga50RYkfj3oU++/R6D2tFutQUesF+93huLCy8fxuGzGDjMThjk+vGEwNsCANexbTRSKbPQ0n410r6+AVHPqJ9vwb8bIeyOGmWNNnh3ujkvJ+KDJ7O15ZbclHk8JyPAFtzOrHMBeBH9mldq3saJDjO5/pBJdfhAyRsr3k0ujvNGxpLHeGgmvvwS4q7WSVG+x4uu93IeoqbpTp9O7fZQUzdg86c0wIA5zOELV2clZMtbkf7C9a3vzGi1fCRt159dkS6VVcIuHFkY0owQ61Q2QbFeqxBhVfycy4SJ22i13KZYKIVs0udEmVbzit2WEk1VkJsOhZEMrmubtkTH0Whgd0xmJ7iHlVyBAGFZQ+vFLw6xeEg/lZayQMz9qUGuHeANCGrc4p9+foqKsM1EaKoBiN1B2RDqbqrESQXsnM5ZLF5leKu6AC6Pv2wknE94Jw6jWx1EPYISIkqu2SxsJqVpLVL5fferhhOSsMgckun6O73yYyHVyqnrD9hbVVt06n7m+Cd8gk+e1Z2vHwwNaGx53Ue0WyF6ZXGw9bcQywRESulDS7dMZGXeH9iNm1rDn4Gi+YUJeQHt9IXwy8szwB8FcbY8x6xapwgM5h0eQ7WQtP7cnQIOaKhCB8KoIyytESiujvupatmppRQUdnJaa71Hwl4nY9D+y5jcBMDSUkSRxguqhMzRrEzit2BkP6Z0XDSmlz9SpTeMo6w0nqYpDCmwapG5T9OWXZKapEkfoTk2U9FiNOYexm0j5TrSiVi95HRZFen41kCYlTdv2xE1O9NW1t0YYq6r8B1cufpW3oW11u5tLCvePRS8FelmW8JVsqfKXQaUghJQLTf/vvwpjNBsQeWO0iwDuQ5tY2Z0vCUJaa9IxSRMKSEMPlsthKAtRH0F/aPEs5cFVow2M+KDSHUj1KAwfAwtkLUjJYkshc57H6kPpc8UHOVZpt8+ewMPWBlLI6L1HS8nDAKwBspUIHzB4LENr+YsHeEnh0FoW4DapuAgBTKRBdwo7W4ONKqoNUgF9HOPWMsqrFkOJH+RrK/N7yQsxPKdv5t9cqknmHqxknC2lf47YxuNTcciu6xWUYh4PaXPI8rQOxE8ceHD9B5Yac/WFMSbH4Vfc3dIxTFdvsrmc1pn5WODaYGV8ZVehKfv+5YH3xMS5nJCK9sBgG+7m5IDD5rm+poVMtvHpenJI5KKAlCTOwdLoZiOfK2mBED74vi3jsSAbUhm6CwziZK6qhCEnCWXRZ19j+34CCiXIAieaIo5R57GFO4MC2+t/PARD3NL4zLmdFxdxrI/OoxsEnUKgJR+Y7h9GmuRg5zt9wnEA/WyM0H6/yS6fItedkP4d97pKQXUvePeqKkI9Rn9v3HLrhMwpYWj0Jmv0ufrGZ5qkFl9ReaJOav7CVJM39NX0otmnEG3hMbmpcfckqy+2uwKBg8HOuJsXLR2XVjD9AfbxMhR3xHjb3glMogd+4pq55ne4+7OtHm2joGmaWgSKe/jjW4Df7sYVfh9LKtXbii56D/Sd+5xwDZXqkekNIcTggNEys6H+cQwpoT+OoE1DszWefrgxI7/vNRId915niy6yXGN4uF56adsOfV+P6/dfPtptA+QZJNHxqFoaKOfNyNl3vzOfLqWp0mcpCdvqf8/uE3jQZTz4w0Iqp+q3HoU8E5Oe7PFutQ6+Bos0O9wfxS4Y2LN8zfRtSjz4ValMWPg4Y+3ELhPSsfM0/ZmYM9+Lk0BOB8BV3ODkFoqYXsKzdQXFFQvNXKLP3uO773gSoUueJBZ7tgsR8VAj2SO/z1n1rMocYp/NQBvOKD+2lDLifw6gInAdTPeWCdwQoPKEwIrG25ZbBzUsK2wRjlKvFlE0Ij5z/P+NdTh/OBIVRJakYeJpm6YRUiZJI9aoPm2yreCqNirgqUWoyfvikaz2Q5E48mW26890HPAt3QJDVUgHN4+EBKQzyhBV3y1bux0Br8VjL94uS/CK+qyhgMbKPh6cZHcimEBt2xPlbj8GrypIfcMssK2wxE9pLbWfvNpJ4gDwVQUT4rLZudDp13Oj5Gb9yZV+usHs4zItiYC3cZz6i7PfEmnrVxEhVoLuOpD08kpvuFi/6WjO4ZAjuPuaNDQmQ2ZWhc3gXuznKUTG22jAyWOJX/qyIqMkY4qBLl/StFdOFGJP3bm+pUJqTP66/mR2KCYVKf9z7GVz1EIFxi51Ugalw4a0cP21sDOeXctrFIYr5Rdzb959nZu12VkEYoLmoOAV16DPtXho8kXjFBIrwxRw6IYVltVFjI7wPeW+luwH60/DaNvFkXeNteK23atIXzNtGyqDKJSHeiGbY/53p2uc8ggi/CrBShOAp0eUPd4bWY1RNccDHtxE5ufJ0/AgCrjzmck1icsjOMdmbeCE3LMV/anjsihQiCPQ5ZqeXZ/j5UOjinQekSEd+6kupAYoQO+yTHgMPH7lp7OJwJQ2tj0jvWklG8aTwM+FWDjYJ6t/9ok5ZOqpt3MlzFzsn3Sjt9gbcxJSbm2I1D2/nt3aZzNefTWuasLiTDQHe7JX23ljduiKzWU4XTJ2WbOZpcAIx6C9LbkjBIN3epIJPeOsoLLFqhnnG9KcIAUxsJ4eORFSMbAFsQZlbcMzZyynUOhTPBnsSHKoo1JczKfprMm8MS8mkp00vI3t9SLs8lyATQEvrPysP/KHjd/dcR73sepOr91kg2y9+OmiToxrbnIZYGrVRcmhHCbtrm7Ipdz6XfKg2Yqkvm1lrsx+HhsImZkJBzSxTg1CKHNwpZY+BhNmLGKjV2sCQOEn+jIOcs+a3z1qDltMPEF7nn0bb1aaCsD9NUXdQeVJU1GV9u1ViN0K3X2oAq/w3HUGJFPjMYqgzbi0oks9plKyTrVEAPIAiYlpNl9maMTcKTV7pyvlPruCeFGSfnq14/4QHb5MsV0z7q/F/w8yt3OaytuJWlDA0WdUJMrTO52lnn/2rFeRrx2NHP6tUgTD+ZKUxQhH8Vglcg8xTwaqwFFXdtBxA/5Nqn8P57HrwpcuBjuUP3HqZHQRlivk+kPnlHPy6Ankfruv2KO5f+aAhIIVhuffkjDu1YOPTrmJ5K7RVBuVBM2DfbldUaRJnip18AX6B12dw+4kCnJ1ExtTdr4WyrauRtK04QGJW0Q9XAH0rM9d6j3lirtoQt95qNMELT17/IrYfFW4TiHo4YXl9FwNbu5u+WvUeQLkeQEdXOgTS2jR7ov4H+vgFEbDbG7KjligKRMZkhoPvh4FSDen1TyHjlFjRQiUguJAWp4RDSryAGptZpQ45YRRoUUc61C0wta2MzOEVfELGZNVz1N4k88YfZqUW4Sseo0Ugba1IDbAvvXABY5hRlsS6E6xiCxvyY/Nplv5sgz7Q+KB7tDplxrobR/Va6jr1QAK94+Vu92KO0Tu+t9DyZ7LnznY2D+cZlgqnI0QJSXviFHrI8rFqv+rU3c6c+ZJa1ljcxf7LrlRYiBy4QtqBp8iu+2XsbzBR76JKlaCwjxWuVtNcaSJLPhJIBGncCzVRApCwqjCfbmMAQY0uJE2ntY1pOZxix0Emlt5fF1QNCbNeN2ahhbnlOAMQYbEOFn2TWVMjQk98rOsn4C5ryyqrRarg4cGYga/nEh41V4/gV70qpNmi5YU+a5w7B5PXfl0rqG3pV+licclgsE3tiSDxWno8YDBIlTVry7Lo98+DUVbv7GCs6kIoGNdCTplOBI+KYFMyLqAuzReDBDcFjym8Wb/VVnlGhWD++iXLnZIs6/C45+KHJKq0ireQi2viefip+67+D7DhF/5ktDcICRCYAj9b4CTaSwD7+NUchlEFJz5GjIcoMaQW05nIWHV1w+Qbia/ayEywI3a4HLw+C3M9YSSIxjvsmAmW+hxdPFJfVu1bgeBxesTOMkfWCcUjKs/bbPmjguqelYaQSRvxQiF5H+ea30JoQlOiiCLXgZy39RXB+comeY8XOO2bicPCUOSXd5o8TJ0+j8FGO5w8UiZoqqvMfN7TdLYoKMkazD/QpGaKiuyPH/DRgiNE+9AAAAAAAAAAAACg8XICgu",
     "content_hex": "53445050206b657920686973746f727920636f6e666f726d616e636520636f6e74656e740a",

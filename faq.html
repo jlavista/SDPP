@@ -89,8 +89,8 @@
         <details id="lookalike">
           <summary>Can a lookalike domain get a Verified result?</summary>
           <p>Yes. SDPP verifies a signature against a domain-authorized key, not that it is the domain you have in mind: whoever registers <code>examp1e.org</code> or <code>example-news.org</code> can publish a key and sign files that verify for that domain. Always read the domain in the result, character by character. Two optional signals help you notice a lookalike:</p>
-          <p><strong>Domain age:</strong> when the domain was registered, as its registry reports over <a href="https://www.rfc-editor.org/rfc/rfc9082">RDAP</a>. Verifiers warn when that was less than 30 days ago, because lookalikes are usually registered shortly before they are used, and when the domain's key history was on public record before that date, because the history may then belong to an earlier holder of the domain.</p>
-          <p><strong>Public log:</strong> since when the domain's <a href="#key-history">key history</a>, and the key that signed the file, have been on public record in the Sigsum transparency log. A domain that has published its keys for years has a long record; a lookalike registered last week has none, or only a very recent one.</p>
+          <p><strong>Domain age:</strong> when the domain was registered, as its registry reports over <a href="https://www.rfc-editor.org/rfc/rfc9082">RDAP</a>. Verifiers warn if the registry reports a registration less than 30 days old.</p>
+          <p><strong>Key history:</strong> which keys endorsed the signing key, if the publisher keeps a <a href="#key-history">history</a>. Compare them with keys you already recognize. A new domain can create a valid history with earlier dates.</p>
           <p>Both are informational: they never change the result. A new domain can be legitimate, and an old one can change hands or be compromised, so they are reasons to look closer, not verdicts. In the <a href="./verify-file.html">file verifier</a> and SDPP Desktop, tick "Also check the publisher's key history" and "Also check when the domain was registered"; with the command-line tool, use <a href="./cli.html#verify"><code>sdpp verify --history --registration</code></a>. The <a href="./check-domain.html">domain checker</a> shows both without asking.</p>
         </details>
         <details>
@@ -212,8 +212,8 @@
       <div>
         <details>
           <summary>What is the key history?</summary>
-          <p>An optional, public record of a domain's key changes. The domain serves a text file at <code>https://example.org/.well-known/sdpp/history/entries.txt</code> with one line for each key it added, retired or revoked. Each line is signed with ML-DSA: a new key signs the line that adds it, which shows that the domain holds it, and an existing key endorses the change, ideally an offline root key that never signs files. Each line also carries the SHA-512 hash of the line before it, and the SHA-256 hash of each line is recorded in the public <a href="https://www.sigsum.org/">Sigsum</a> transparency log, so the domain cannot quietly rewrite its history or show different readers different versions.</p>
-          <p>Readers who choose to check it can see when a signing key was added and which key endorsed it, and monitors can notice a key change that the domain did not make. <a href="./key-history.html">Check a domain's key history</a>, or look at a <a href="https://github.com/jlavista/SDPP/tree/main/examples/key-history">complete example</a>.</p>
+          <p>An optional, public record of key changes at <code>https://example.org/.well-known/sdpp/history/entries.txt</code>. Each line adds, retires or revokes a key and, after the first, includes the SHA-512 hash of the previous line. A new key signs its addition with ML-DSA. An existing key, ideally an offline root, can endorse a change. A later change without an endorsement raises a warning.</p>
+          <p>Readers can inspect endorsements and the dates the publisher reports. Monitors can compare successive copies and look for differences from DNS. <a href="./key-history.html">Check a domain's key history</a> or try the <a href="./examples/key-history/entries.txt">example file</a>.</p>
         </details>
         <details>
           <summary>Is it required?</summary>
@@ -224,18 +224,13 @@
           <p>Never: it is informational. A history entry never authorizes a key; only the key record in DNS does. A <code>revoke</code> entry does not make a result <strong>Revoked</strong>; revoking the key record does. A missing, unreachable or invalid history never makes a result <strong>Invalid</strong> or <strong>Unable to verify</strong>, and <code>sdpp verify --history</code> returns the same exit code as <code>sdpp verify</code>. Verifiers show what the history says separately from the result. Its warnings, for example a signing key that the history lacks or a change that no key endorsed, deserve a closer look, but they do not change the result.</p>
         </details>
         <details>
-          <summary>What is sent to the Sigsum log, and why only hashes?</summary>
-          <p>Sigsum receives each line's SHA-256 hash (32 bytes), a dedicated submitter public key and a signature, not the line itself. Anyone with the history can hash each line and check the proof served beside it (<code>0.proof</code>, <code>1.proof</code> and so on). If the domain changes or removes a line, the earlier commitment remains in the log for monitors to find. <code>sdpp history-log</code> prepares hashes offline for <code>sigsum-submit</code>. The Go <a href="./cli.html#history-publish"><code>history-publish</code> command</a> can submit them directly. Separately, the Wayback Machine can preserve the full public history and each signing key's published <code>.txt</code> and <code>.pub</code> files, not just hashes.</p>
-        </details>
-        <details>
-          <summary>Sigsum uses classical signatures; is that a post-quantum problem?</summary>
-          <p>No. Sigsum signs with Ed25519, a classical algorithm that a large quantum computer could one day forge. But the log holds only hashes and grants no authority, and everything that does is post-quantum: endorsed entries are signed with ML-DSA (unendorsed changes get a warning) and linked to the previous one with SHA-512, and keys are authorized by DNS alone. Someone able to forge Sigsum's signatures could fake a log proof, for example to make an entry look older, but could not forge an entry, an endorsement or a link of the chain, and copies that monitors kept earlier would still expose a rewrite. Because the entries do not depend on any log, they can be logged again, unchanged, in a post-quantum transparency log once one is available. Until then, verifiers do not call log proofs post-quantum.</p>
-        </details>
-        <details>
-          <summary>What does "on public record since" mean?</summary>
-          <p>It is the time at which enough of the independent log witnesses that the Sigsum trust policy requires had cosigned a state of the log that includes the entry's hash. Verifiers show it for the history's first entry and for the entry that added the signing key. They check the proof that the domain serves beside the entry on your computer, against the policy that the domain's <code>submitter.pub</code> names (by default <code>sigsum-generic-2025-1</code>), and do not contact the log. The entry may have existed earlier, but nothing shows that it was public before then, and the domain cannot backdate it without the log and the witnesses. Under a policy that requires no witnesses there is no such time, and verifiers say that the entry was logged without a time.</p>
-          <p>The time says since when the entry has been public, not who controlled the domain then. A long record is a good sign for a domain you already know, not proof that a domain is the one you expect: see <a href="#lookalike">lookalike domains</a>.</p>
-        </details>
+            <summary>Can I tell if the domain rewrote its history?</summary>
+            <p>Keep a copy you trust and use <a href="./cli.html#history-verify"><code>sdpp history-verify --domain example.org --pinned saved/entries.txt</code></a>. It warns if any earlier entry changed or disappeared. A valid chain alone cannot show that everyone received the same history. A monitor can miss a change between checks.</p>
+          </details>
+          <details>
+            <summary>Does archiving a history establish the age of a key?</summary>
+            <p>No. History dates are publisher claims. A capture of <code>entries.txt</code> records what an archive saw at that time. Only a matching capture of the individual <code>&lt;selector&gt;.txt</code> can corroborate the live DNS record. Neither a history nor a capture establishes when DNS first authorized the key.</p>
+          </details>
         <details>
           <summary>What is kh=?</summary>
           <p>An optional pointer that a signer can add to a signature record: <code>; kh=</code> followed by the SHA-512 hash of the newest line of its key history at signing time. <code>sdpp sign --history entries.txt</code> adds it. It sits in the unsigned part of the record, so anyone can add, change or remove it: it is a pointer, not proof. A verifier that checks the history uses it to show where the record claims to fit, for example "The record claims to have been signed when the history had 5 entries", and warns if the signing key was added after that entry or revoked by then. A pointer that matches no entry means that the history was rewritten after signing, or that the pointer was altered. Verifiers that do not support the key history ignore <code>kh=</code>, and it never changes a result.</p>
@@ -250,7 +245,7 @@
         </details>
         <details>
           <summary>Can I delete or fix an entry?</summary>
-          <p>No. Entries are only ever appended. Each line carries the hash of the one before it, and its own hash is in the transparency log, so changing or removing a line breaks the chain for everyone who kept a copy and shows up as a rewrite. Correct a mistake with a later entry instead: for example, revoke a key that was added by mistake, then add the right key under a new selector, since a selector is never reused.</p>
+          <p>No. Only append entries. Changing or removing a line disagrees with copies already saved by monitors. Correct mistakes with a later entry: for example, revoke a key added by mistake and add the right key under a new selector. Never reuse a selector.</p>
         </details>
       </div>
     </section>
@@ -259,7 +254,7 @@
       <div>
         <details>
           <summary>What is a key record witness?</summary>
-          <p>A public archive that fetched the exact HTTPS URL of a domain's <code>&lt;selector&gt;.txt</code> key record. A verifier compares the archived bytes with live DNS. The archive does not authorize keys, sign documents or act as a Sigsum log witness.</p>
+          <p>A public archive that fetched the exact HTTPS URL of a domain's <code>&lt;selector&gt;.txt</code> key record. A verifier compares the archived bytes with live DNS. The archive does not authorize keys or sign documents. A capture of <code>entries.txt</code> is not a key record observation.</p>
         </details>
         <details>
           <summary>Why three?</summary>

@@ -44,7 +44,7 @@ A key record witness is a public service that retrieves a publisher's key record
 
 # Introduction
 
-An SDPP file carries the public key. A reader can check its fingerprint against live DNS without telling the publisher which selector the reader is checking over HTTPS. For a proven unsigned delegation, a verifier can additionally ask independent web archives how far back the same key record was observed. Neither this check nor a witness is required to publish SDPP. A key record witness is not a transparency log witness (a cosigner of a log checkpoint).
+An SDPP file carries the public key. A reader can check its fingerprint against live DNS without telling the publisher which selector the reader is checking over HTTPS. For a proven unsigned delegation, a verifier can additionally ask independent web archives how far back the same key record was observed. Neither this check nor a witness is required to publish SDPP. A capture of a key history is not an observation of the individual key record.
 
 The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as described in BCP 14 {{RFC2119}} {{RFC8174}} when, and only when, they appear in all capitals, as shown here.
 

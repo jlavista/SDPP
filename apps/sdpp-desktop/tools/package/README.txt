@@ -27,11 +27,8 @@ public submissions with confirmation. Perma.cc links do not count.
 Keys > Publish key history checks your published entries.txt. Get Save
 Page Now links for the history and each signing key's matching .txt and
 .pub files, or use your Archive.org API keys for automatic captures.
-Archive.org can keep the complete files. You can also log signed entry
-hashes in Sigsum. Confirmed submissions can be permanent.
-Deploy only submitter.pub and the numbered .proof files beside
-entries.txt. Back up the separate, unencrypted Sigsum private key;
-never publish it. See "sdpp help history-publish".
+Archive.org can keep the complete files permanently. See "sdpp help
+history-publish" for the command-line options.
 
 {{FIRST_RUN}}
 

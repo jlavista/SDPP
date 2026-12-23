@@ -871,10 +871,7 @@ func TestSignHistoryAPI(t *testing.T) {
 	}
 }
 
-// The public log row of a valid key history and the domain age row when the log files and RDAP cannot be fetched
-// (the TestMain stubs).
 const (
-	offlineLogRow = `{"label": "Public log", "value": "not checked: submitter.pub is unavailable: network disabled in tests"}`
 	offlineAgeRow = `{"label": "Domain age", "value": "unavailable (network disabled in tests)"}`
 )
 
@@ -945,13 +942,13 @@ func TestVerifyHistoryAPI(t *testing.T) {
 	}
 	sameJSON(t, "history rows", doc.Records[0].History, `[{"label": "Key history", "value": "key1 added 2026-11-21, endorsed by root; `+
 		`revoked 2026-11-21; 4 entries"}, {"label": "", "value": "The record claims to have been signed when the history had 3 entries", `+
-		`"level": "note"}, `+offlineLogRow+`]`)
+		`"level": "note"}]`)
 
 	after, afterSidecar := signed("after.txt", revoked)
 	doc, _ = verify(map[string]any{"file": after.ID, "sidecar": afterSidecar.ID, "history": true})
 	sameJSON(t, "revoked before signing", doc.Records[0].History, `[{"label": "Key history", "value": "key1 added 2026-11-21, endorsed by `+
 		`root; revoked 2026-11-21; 4 entries"}, {"label": "", "value": "The record claims to have been signed when the history had 4 entries", `+
-		`"level": "note"}, {"label": "", "value": "WARNING: key1 was revoked at or before entry #3", "level": "warning"}, `+offlineLogRow+`]`)
+		`"level": "note"}, {"label": "", "value": "WARNING: key1 was revoked at or before entry #3", "level": "warning"}]`)
 	if doc.Records[0].Status != sdpp.StatusVerifiedDNSSEC {
 		t.Errorf("the key history changed the result: %+v", doc)
 	}
@@ -1009,51 +1006,35 @@ func TestHistoryPublishKeyFilesAPI(t *testing.T) {
 }
 
 func TestHistoryPublishAPI(t *testing.T) {
-	lines, path := publishFixture(t, 1)
+	_, path := publishFixture(t, 1)
 	s, _ := testServer(t)
 	const endpoint = "/api/history-publish"
 	var manual publishResult
 	if code := s.postJSON(t, endpoint, map[string]any{"domain": histDomain, "archive": "manual"}, &manual); code != 200 ||
-		manual.Archive.Status != "manual" || manual.Archive.SnapshotURL != "" || manual.Sigsum != nil {
+		manual.Archive.Status != "manual" || manual.Archive.SnapshotURL != "" {
 		t.Fatalf("manual capture: %d %+v", code, manual)
 	}
 	req := map[string]any{"domain": histDomain, "archive": "auto", "access": "ui-access", "secret": "ui-secret",
-		"history": s.upload(t, "entries.txt", mustRead(t, path)).ID, "sigsum": true}
+		"history": s.upload(t, "entries.txt", mustRead(t, path)).ID}
 	var failure apiError
 	if code := s.postJSON(t, endpoint, req, &failure); code != 400 || !strings.Contains(failure.Error, "onfirm") {
 		t.Fatalf("missing consent: %d %s", code, failure.Error)
 	}
 	req["confirm"] = true
-	req["submitter"] = s.upload(t, "submitter", submitterFile(t, "submitter")).ID
-	calls := serveSubmission(t, lines[0], false)
-	logTransport := publishClient.Transport
 	publishClient.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
-		if r.URL.Host == "web.archive.org" {
-			if r.Header.Get("Authorization") != "LOW ui-access:ui-secret" || r.URL.Path != "/save" {
-				t.Fatal("wrong credentials or destination")
-			}
-			return publishResponse(503, "ui-secret")
+		if r.URL.Host != "web.archive.org" || r.Header.Get("Authorization") != "LOW ui-access:ui-secret" || r.URL.Path != "/save" {
+			t.Fatal("wrong credentials or destination")
 		}
-		return logTransport.RoundTrip(r)
+		return publishResponse(503, "ui-secret")
 	})
-	var res struct {
-		publishResult
-		Saved []savedFile `json:"saved"`
-	}
+	var res publishResult
 	code := s.postJSON(t, endpoint, req, &res)
-	if code != 200 || res.Archive.Error == "" || res.Archive.SnapshotURL != "" || *calls != 3 ||
-		res.Sigsum.Added != 1 || len(res.Saved) != 2 || res.Sigsum.Folder != filepath.Join(s.saveDir, "sdpp-history-"+histDomain) {
-		t.Fatalf("independent results: %d %+v %+v files: %d", code, res.Archive, res.Sigsum, len(res.Saved))
+	if code != 200 || res.Archive.Error == "" || res.Archive.SnapshotURL != "" {
+		t.Fatalf("failed capture: %d %+v", code, res.Archive)
 	}
 	data, _ := json.Marshal(res)
 	if bytes.Contains(data, []byte("ui-secret")) || bytes.Contains(data, []byte("ui-access")) || bytes.Contains(data, []byte("PRIVATE KEY")) {
 		t.Fatal("credential in API response")
-	}
-	for i, name := range []string{"submitter.pub", "0.proof"} {
-		file := res.Saved[i]
-		if file.Name != name || !bytes.Equal(s.download(t, file.ID), mustRead(t, filepath.Join(res.Sigsum.Folder, name))) {
-			t.Fatalf("wrong output for %s", name)
-		}
 	}
 }
 
@@ -1095,7 +1076,7 @@ func TestCheckDomainHistoryAPI(t *testing.T) {
 	s.fetchHistory = func(string) ([]byte, error) { return []byte(historyText(h.lines)), nil }
 	doc := check()
 	sameJSON(t, "valid", doc.HistoryRows, `[{"label": "Key history", "value": "key1 added 2026-11-21, endorsed by root; 3 entries"}, `+
-		offlineLogRow+`, `+offlineAgeRow+`]`)
+		offlineAgeRow+`]`)
 	var history struct{ Status, Summary string }
 	if err := json.Unmarshal(doc.History, &history); err != nil || history.Status != "valid" ||
 		history.Summary != "Key history: key1 added 2026-11-21, endorsed by root; 3 entries" {
@@ -1109,14 +1090,12 @@ func TestCheckDomainHistoryAPI(t *testing.T) {
 	doc = check()
 	sameJSON(t, "changed key", doc.HistoryRows, `[{"label": "Key history", "value": "key1 added 2026-11-21, endorsed by root; 3 entries"}, `+
 		`{"label": "", "value": "WARNING: DNS publishes a different key for key1 than the history", "level": "warning"}, `+
-		offlineLogRow+`, `+offlineAgeRow+`]`)
+		offlineAgeRow+`]`)
 	if doc.Verdict != base.Verdict || doc.Kind != base.Kind {
 		t.Errorf("the key history changed the verdict: %+v", doc)
 	}
 }
 
-// The public log and the domain age in the app: /api/verify on request, /api/check-domain always, through the
-// server's hooks.
 func TestSignalsAPI(t *testing.T) {
 	s, z := testServer(t)
 	k := newKey(t, sdpp.AlgorithmMLDSA87)
@@ -1128,24 +1107,15 @@ func TestSignalsAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := map[string]any{"file": s.upload(t, "notes.txt", content).ID, "sidecar": s.upload(t, "notes.txt.sdpp", sidecar).ID}
-	useTestPolicies(t)
 	freezeSignalClock(t, histTime+3*day)
-	var histories, fetched []string
+	var histories []string
 	s.fetchHistory = func(domain string) ([]byte, error) {
 		histories = append(histories, domain)
 		return []byte(historyText(h.lines)), nil
 	}
-	files := loggedHistory(t, h.lines, nil, "sdpp-test")
-	s.fetchHistoryFile = func(domain, name string) ([]byte, error) {
-		fetched = append(fetched, domain+" "+name)
-		if data, ok := files[name]; ok {
-			return data, nil
-		}
-		return nil, errors.New("Unexpected response (HTTP 404)")
-	}
 	var calls *[]rdapCall
 	s.fetchURL, calls = rdapServer(t, "2026-11-22T00:00:00Z", nil)
-	reset := func() { histories, fetched, *calls = nil, nil, nil }
+	reset := func() { histories, *calls = nil, nil }
 
 	type verifyDoc struct {
 		Records []struct {
@@ -1166,46 +1136,40 @@ func TestSignalsAPI(t *testing.T) {
 		return doc
 	}
 	keyRow := `{"label": "Key history", "value": "key1 added 2026-11-21, endorsed by root; 3 entries"}`
-	logRows := `{"label": "Public log", "value": "key history on public record since 2026-11-21 18:01:30 UTC, 2 days ago (Sigsum policy ` +
-		`sdpp-test)"}, {"label": "", "value": "key1 on public record since 2026-11-21 18:03:00 UTC, 2 days ago (entry #1)"}`
 	ageRows := `{"label": "Domain age", "value": "example.org registered 2026-11-22, 2 days ago (RDAP: rdap.example)"}, ` +
 		`{"label": "", "value": ` + js("WARNING: "+recentFinding) + `, "level": "warning"}`
-	earlierRow := `{"label": "", "value": ` + js("WARNING: "+earlierFinding) + `, "level": "warning"}`
 
 	doc := verify(true, true)
 	if doc.HistoryNote != "Key history and domain age are informational: they never change the results above." {
 		t.Errorf("note %q", doc.HistoryNote)
 	}
 	sameJSON(t, "key history and registration", doc.Records[0].History, `[`+keyRow+`, {"label": "", "value": "The record claims `+
-		`to have been signed when the history had 3 entries", "level": "note"}, `+logRows+`, `+ageRows+`, `+earlierRow+`]`)
-	if !slices.Equal(fetched, []string{"example.org submitter.pub", "example.org 0.proof", "example.org 1.proof"}) || len(*calls) != 2 {
-		t.Errorf("fetched %v, RDAP requests %v", fetched, *calls)
+		`to have been signed when the history had 3 entries", "level": "note"}, `+ageRows+`]`)
+	if !slices.Equal(histories, []string{histDomain}) || len(*calls) != 2 {
+		t.Errorf("fetched %v, RDAP requests %v", histories, *calls)
 	}
 	doc = verify(false, true)
-	if doc.HistoryNote != "Domain age is informational: it never changes the results above." || histories != nil || fetched != nil ||
+	if doc.HistoryNote != "Domain age is informational: it never changes the results above." || histories != nil ||
 		len(*calls) != 2 {
-		t.Errorf("registration only: note %q, fetched %v %v", doc.HistoryNote, histories, fetched)
+		t.Errorf("registration only: note %q, fetched %v", doc.HistoryNote, histories)
 	}
 	sameJSON(t, "registration only", doc.Records[0].History, `[`+ageRows+`]`)
 
 	s.lookupKey, s.get = z.lookupKey, publisher{}.get
 	reset()
 	var check struct {
-		Verdict      string                        `json:"verdict"`
-		History      struct{ Log json.RawMessage } `json:"history"`
-		Registration json.RawMessage               `json:"registration"`
-		HistoryRows  json.RawMessage               `json:"historyRows"`
-		HistoryNote  string                        `json:"historyNote"`
+		Verdict      string          `json:"verdict"`
+		Registration json.RawMessage `json:"registration"`
+		HistoryRows  json.RawMessage `json:"historyRows"`
+		HistoryNote  string          `json:"historyNote"`
 	}
 	if code := s.postJSON(t, "/api/check-domain", map[string]any{"domain": histDomain, "selector": "key1"}, &check); code != 200 ||
 		check.Verdict != "Ready (DNSSEC)" || check.HistoryNote != "Key history and domain age are informational: they never change the verdict above." {
 		t.Fatalf("check-domain: %d %+v", code, check)
 	}
-	sameJSON(t, "check-domain rows", check.HistoryRows, `[`+keyRow+`, `+logRows+`, `+ageRows+`, `+earlierRow+`]`)
-	sameJSON(t, "check-domain log", check.History.Log, checkedLog("root", "key1"))
-	sameJSON(t, "check-domain registration", check.Registration, foundRegistration(utc(2026, 11, 22, 0, 0, 0), recentFinding,
-		earlierFinding))
-	if !slices.Equal(fetched, []string{"example.org submitter.pub", "example.org 0.proof", "example.org 1.proof"}) || len(*calls) != 2 {
-		t.Errorf("check-domain fetched %v, RDAP requests %v", fetched, *calls)
+	sameJSON(t, "check-domain rows", check.HistoryRows, `[`+keyRow+`, `+ageRows+`]`)
+	sameJSON(t, "check-domain registration", check.Registration, foundRegistration(utc(2026, 11, 22, 0, 0, 0), recentFinding))
+	if !slices.Equal(histories, []string{histDomain}) || len(*calls) != 2 {
+		t.Errorf("check-domain fetched %v, RDAP requests %v", histories, *calls)
 	}
 }

@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { ACAO, AUTHENTIC_DATA, answerDns, dnsResponse, dohQuery, other, ref, REVOKED_TXT, routeHttps, soa } from './helpers';
 
-const version = '0.4.0-preview.1';
+const version = '0.4.0-preview.2';
 
 test('bundled CMS checker requires DNS agreement before optional archives and separate site diagnostics', async ({ page }) => {
   const bundle = execFileSync('tar', ['-xOf', resolve('dist', 'downloads', `sdpp-drupal-${version}.tar.gz`), 'sdpp/js/sdpp-browser.js']);

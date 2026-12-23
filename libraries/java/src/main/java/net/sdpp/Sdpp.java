@@ -30,7 +30,7 @@ import java.util.Set;
 import java.util.function.Consumer;
 
 /**
- * The SDPP (Simple Domain Provenance Protocol) library API, version 0.3.0 (post-quantum: pure ML-DSA, SHA-512).
+ * The SDPP (Simple Domain Provenance Protocol) library API, version 0.4.0-preview.2 (post-quantum: pure ML-DSA, SHA-512).
  *
  * <p>Every method mirrors the function of the same name in {@code libraries/API.md}. Signing never touches the
  * network; {@link #verify}, {@link #lookupKey}, {@link #fetchHttpsKey}, {@link #fetchTimestamp} and
@@ -38,7 +38,7 @@ import java.util.function.Consumer;
  */
 public final class Sdpp {
     /** Library version. */
-    public static final String VERSION = "0.3.0";
+    public static final String VERSION = "0.4.0-preview.2";
 
     /** Registry names of the supported signature algorithms, default first. */
     public static final List<String> ALGORITHMS = List.of("mldsa87", "mldsa65");
@@ -806,22 +806,6 @@ public final class Sdpp {
     }
 
     /**
-     * {@code https://<domain>/.well-known/sdpp/history/submitter.pub}: the transparency log submitter's public key,
-     * one OpenSSH {@code ssh-ed25519} line, optionally preceded by {@code sigsum-policy="<name>"}.
-     */
-    public static String historySubmitterUrl(String domain) {
-        return KeyHistory.submitterUrl(domain);
-    }
-
-    /**
-     * {@code https://<domain>/.well-known/sdpp/history/<index>.proof}, the log proof of entry {@code index};
-     * {@link IllegalArgumentException} unless the index is from 0 to 2047.
-     */
-    public static String historyProofUrl(String domain, int index) {
-        return KeyHistory.proofUrl(domain, index);
-    }
-
-    /**
      * GETs {@link #historyUrl} under the rules of {@link #fetchHttpsKey} (HTTPS only; no credentials, query or
      * referrer; HTTP 200 and {@code text/plain}; at most one redirect, to the same path on the alternate host that
      * {@link #redirectAllowed} accepts), at most 16,777,216 octets, and returns the body. A failure is a
@@ -903,14 +887,6 @@ public final class Sdpp {
      */
     public static Integer historyDivergence(List<String> pinned, List<String> current) {
         return KeyHistory.divergence(pinned, current);
-    }
-
-    /**
-     * SHA-256 of an entry line without its LF: the 32 octets logged in Sigsum. {@link IllegalArgumentException} for an
-     * empty line, a line over 131,072 octets or a character outside printable ASCII; the entry is not otherwise parsed.
-     */
-    public static byte[] historyLogMessage(String line) {
-        return KeyHistory.logMessage(line);
     }
 
     /**

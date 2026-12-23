@@ -1,11 +1,11 @@
 # sdpp — Simple Domain Provenance Protocol for Node.js
 
-**Source preview:** Build from this checkout for key record witnesses and three-resolver agreement. The published 0.3.0 package predates both changes.
+**Preview:** This version supports key record witnesses and three-resolver agreement.
 
 Sign files with your domain's post-quantum ML-DSA key (FIPS 204: ML-DSA-87 by default, ML-DSA-65 also supported)
 and verify signed files through DNS (DNSSEC, or three agreeing operators with optional witnesses), with optional RFC 3161 trusted
 timestamps. Every hash is SHA-512. This package implements the common SDPP library API (`libraries/API.md`, version
-0.3.0, for draft-lavista-sdpp-01). It has the same functions and behavior as the Go reference and the Python, Rust, C#
+0.4.0-preview.2, for draft-lavista-sdpp-01). It has the same functions and behavior as the Go reference and the Python, Rust, C#
 and Java libraries, with names in camelCase.
 
 - ESM only, Node.js 24 or later, no runtime dependencies. The protocol code is the site's browser verifier in
@@ -26,7 +26,7 @@ and Java libraries, with names in camelCase.
 ## Install
 
 ```sh
-npm install ./sdpp-0.3.0.tgz
+npm install ./sdpp-0.4.0-preview.2.tgz
 ```
 
 The published tarball above does not include the witness preview. To build the preview, start at
@@ -87,7 +87,7 @@ verify the same way.
 
 | Name | Value |
 |---|---|
-| `VERSION` | `'0.3.0'` |
+| `VERSION` | `'0.4.0-preview.2'` |
 | `ALGORITHMS` | `['mldsa87', 'mldsa65']` |
 | `DEFAULT_ALGORITHM` | `'mldsa87'` |
 | `SUPPORTED_FORMATS` | `['png', 'jpeg', 'webp', 'gif', 'pdf', 'mov', 'mp4', 'webm', 'mp3', 'docx', 'xlsx', 'pptx', 'html', 'js', 'css', 'json']` |
@@ -238,15 +238,13 @@ Browsers cannot fetch timestamps (the public authorities send no CORS headers); 
 The draft's "Optional Key History": a domain may serve `https://<domain>/.well-known/sdpp/history/entries.txt`, an
 append-only list of entries, one per key addition, retirement or revocation. Each entry is signed with ML-DSA by the
 key it adds (`pb`, proof of possession) and, when endorsed, by an active key such as an offline root key (`ob`), and
-is linked to the previous entry by SHA-512. The publisher records SHA-256 of each entry in the Sigsum transparency log.
+is linked to the previous entry by SHA-512. A saved copy lets you detect changes to the prefix you saw.
 Nothing here changes a verification result: `verify` never retrieves a history and ignores `kh`. Show history
 information beside, never instead of, the SDPP status.
 
 | Signature | Description |
 |---|---|
 | `historyUrl(domain): string` | `https://<domain>/.well-known/sdpp/history/entries.txt` (the domain validates like `dnsName`). |
-| `historySubmitterUrl(domain): string` | `https://<domain>/.well-known/sdpp/history/submitter.pub`: the log submitter's public key. |
-| `historyProofUrl(domain, index): string` | `https://<domain>/.well-known/sdpp/history/<index>.proof`: the log proof of entry `index` (a `RangeError` unless 0 to 2047). |
 | `fetchHistory(domain): Promise<Uint8Array>` | GETs `historyUrl` under the rules of `fetchHttpsKey` (HTTPS only, public destinations only, HTTP 200 and `text/plain`, at most one redirect to the same path on the alternate host), at most 16,777,216 octets within 60 seconds. A failure is a `DiscoveryError`. It contacts the publisher even when DNSSEC would suffice, so file verifiers call it only after the user opts in. |
 | `splitHistory(data: Uint8Array \| string): string[]` | The `entries.txt` framing: empty input has no entries; otherwise at most 16,777,216 octets ending in LF and at most 2,048 lines, each non-empty printable ASCII of at most 131,072 octets (so CRLF is refused). A `HistoryError` `malformed` (null index) otherwise. |
 | `parseHistoryEntry(line): HistoryEntry` | One entry on its own: grammar, entry rules and `pb`. Every failure is a `HistoryError` `malformed`. |
@@ -256,7 +254,6 @@ information beside, never instead of, the SDPP status.
 | `compareHistoryDns(report, dns): HistoryFinding[]` | For monitors: warnings (with `selector` set) from comparing a valid history with live key records. `dns` maps each selector to its single key record TXT string, or `null` when it has none (an object or a `Map`). |
 | `findHistoryForks(lines): string[][]` | Groups of different entries for the same domain with the same `prev`. An honest publisher never produces one. |
 | `historyDivergence(pinned, current): number \| null` | `null` when `current` keeps every pinned entry (it may append); otherwise the first index rewritten or removed. |
-| `historyLogMessage(line): Uint8Array` | SHA-256 of the entry line without its LF: the 32-octet message logged in Sigsum (a `RangeError` for an empty or over-long line or a non-printable octet). |
 | `historySigningInput(role, unsigned): Uint8Array` | `"SDPP1-KH" \|\| 0x00 \|\| role \|\| 0x00 \|\| U` for role `'pop'` or `'endorse'`, for external signers such as an offline root key. |
 | `historyPointer(lines): string` | The `kh` value for records signed now: Base64 SHA-512 of the last line (a `RangeError` for an empty history). |
 | `checkHistoryPointer(report, record): HistoryFinding[]` | Where the record's `kh` places its signing in a valid history of its domain: a `pointer-found` note, plus `pointer-before-added` or `pointer-after-revoked` warnings; or one `pointer-ambiguous`, `pointer-malformed` or `pointer-not-found` warning. Empty without `kh`, for an invalid history, or when the domains differ. |
@@ -301,7 +298,7 @@ These commands run in `libraries/node`:
 
 ```sh
 npm run build
-SDPP_PYTHON=/path/to/python npm test   # the Python interop tests need python/sdpp 0.3.0 with its dependencies
+SDPP_PYTHON=/path/to/python npm test   # the Python interop tests need python/sdpp 0.4.0-preview.2 with its dependencies
 SDPP_LIVE=1 npm test                   # also verify the live example on sdpp.net (selector pq1)
 ```
 

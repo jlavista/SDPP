@@ -2,8 +2,8 @@
 
 Each entry adds, retires or revokes one selector's key. It is signed with ML-DSA (the added key proves possession,
 `pb`; an active key of the domain endorses the change, `ob`) and linked to the previous entry by SHA-512. Domains
-serve the entries at `https://<d>/.well-known/sdpp/history/entries.txt` and record SHA-256 of each entry in a public
-transparency log, so monitors can detect unexpected key changes and verifiers can show when a key was added and
+serve the entries at `https://<d>/.well-known/sdpp/history/entries.txt`. Monitors can compare a saved prefix
+with the current history. Verifiers can show when the publisher says a key was added and
 which key endorsed it. The history is informational: nothing here changes an SDPP verification result.
 """
 
@@ -146,20 +146,6 @@ def history_url(domain: str) -> str:
     """`https://<domain>/.well-known/sdpp/history/entries.txt`."""
     _check_domain(domain)
     return f"https://{domain}{HISTORY_DIRECTORY}entries.txt"
-
-
-def history_proof_url(domain: str, index: int) -> str:
-    """`https://<domain>/.well-known/sdpp/history/<index>.proof`: the transparency-log proof of entry `index`."""
-    _check_domain(domain)
-    if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < MAX_ENTRIES:
-        raise ValueError(f"Entry index must be an integer from 0 to {MAX_ENTRIES - 1}")
-    return f"https://{domain}{HISTORY_DIRECTORY}{index}.proof"
-
-
-def history_submitter_url(domain: str) -> str:
-    """`https://<domain>/.well-known/sdpp/history/submitter.pub`: the log submitter's public key."""
-    _check_domain(domain)
-    return f"https://{domain}{HISTORY_DIRECTORY}submitter.pub"
 
 
 # --- Entries -------------------------------------------------------------------------------------------------------
@@ -462,17 +448,6 @@ def history_divergence(pinned: Sequence[str], current: Sequence[str]) -> int | N
         if i >= len(current) or current[i] != line:
             return i
     return None
-
-
-def history_log_message(line: str) -> bytes:
-    """The 32 octets recorded in a transparency log for an entry: SHA-256 of the line without its LF."""
-    try:
-        raw = line.encode("ascii")
-    except (AttributeError, UnicodeError):
-        raw = b""
-    if len(raw) > MAX_LINE or not PRINTABLE_LINE.fullmatch(raw):
-        raise ValueError("Expected a key history entry line")
-    return hashlib.sha256(raw).digest()
 
 
 # --- The kh evidence field -----------------------------------------------------------------------------------------

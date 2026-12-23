@@ -321,12 +321,6 @@ class KeyHistoryTest {
                 "key2 false 2 root null null"), report.keys().values().stream().map(k -> k.selector() + " "
                 + k.root() + " " + k.added() + " " + k.endorsedBy() + " " + k.notAfter() + " " + k.revoked()).toList());
         List<String> lines = Sdpp.splitHistory(data);
-        assertEquals(List.of("8237e30249b8f216f92f84296faffa629bc96e7a9541a3dc5383a1ea226f1df3",
-                "65a86354d5f6d25e59746746bd1bcfb78c78a9faee0444da8b1abb8fb932bced",
-                "6e2c452cf85e073abb8d5d8098722716872ff8e4de45259f2b499b04b1a543ef",
-                "46fc8227997a052f84db8b2b0207fd2921261536ff42e8e05ee30a64cabd0768",
-                "6e6635412e3a2efdc4db2b35119306c08901efdc00c0f2c2c2567d2f5491dc1a"),
-                lines.stream().map(line -> Fixtures.hex(Sdpp.historyLogMessage(line))).toList());
 
         byte[] root = report.keys().get("root").publicKey();
         byte[] key1 = report.keys().get("key1").publicKey();

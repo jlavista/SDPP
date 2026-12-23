@@ -1,8 +1,6 @@
 package main
 
-// The HTTPS requests of the public log check (the key history's Sigsum files) and of the domain age (RDAP), made
-// as python/sdpp/doh.py makes them: TCP only to the host's checked public addresses while TLS and Host use the
-// host name, without a proxy, credentials or cookies, and within a deadline.
+// RDAP requests connect only to checked public addresses, using the host name for TLS and Host.
 
 import (
 	"context"
@@ -15,11 +13,8 @@ import (
 	"net/netip"
 	"net/url"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
-
-	sdpp "github.com/jlavista/SDPP/libraries/go"
 )
 
 // fetchError is a failure with its own text, which the fetch functions do not wrap.
@@ -31,9 +26,6 @@ func fetchFailed(format string, args ...any) error {
 	return &fetchError{fmt.Sprintf(format, args...)}
 }
 
-// Only a definite 404 is evidence that a publisher has not served a proof yet.
-var errHTTPNotFound = fetchFailed("Unexpected response (HTTP 404)")
-
 // connectError is a TCP connect or TLS handshake failure, after which the next address is tried.
 type connectError struct{ err error }
 
@@ -41,7 +33,6 @@ func (e *connectError) Error() string { return e.err.Error() }
 func (e *connectError) Unwrap() error { return e.err }
 
 var (
-	historyFileRe = regexp.MustCompile(`^(?:submitter\.pub|(?:0|[1-9][0-9]{0,3})\.proof)$`)
 	// publicHostRe is a DNS name of at least two labels whose last label starts with a letter; its length (4 to
 	// 253 octets) is checked separately.
 	publicHostRe  = regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])$`)
@@ -50,10 +41,9 @@ var (
 
 // Hooks replaced by tests.
 var (
-	fetchHistoryFile = httpsHistoryFile
-	fetchURL         = httpsURL
-	signalClock      = time.Now
-	signalLookupIP   = func(ctx context.Context, host string) ([]netip.Addr, error) {
+	fetchURL       = httpsURL
+	signalClock    = time.Now
+	signalLookupIP = func(ctx context.Context, host string) ([]netip.Addr, error) {
 		return net.DefaultResolver.LookupNetIP(ctx, "ip", host+".")
 	}
 	signalTransport = pinnedTransport
@@ -85,18 +75,13 @@ func pinnedTransport(ip netip.Addr, host string, stage time.Duration) http.Round
 	}
 }
 
-// publicAddresses are the addresses of host, which must all be public. what names the request in errors (""
-// for the publisher HTTPS rules).
-func publicAddresses(ctx context.Context, host, what string) ([]netip.Addr, error) {
+func publicAddresses(ctx context.Context, host string) ([]netip.Addr, error) {
 	local := host == "home.arpa"
 	for _, s := range localSuffixes {
 		local = local || strings.HasSuffix(host, s)
 	}
 	if local {
-		if what != "" {
-			return nil, fetchFailed("%s requires a public DNS hostname", what)
-		}
-		return nil, fetchFailed("The publisher HTTPS line requires a public DNS hostname")
+		return nil, fetchFailed("HTTPS requires a public DNS hostname")
 	}
 	addrs, err := signalLookupIP(ctx, host)
 	if err != nil {
@@ -114,39 +99,28 @@ func publicAddresses(ctx context.Context, host, what string) ([]netip.Addr, erro
 		}
 	}
 	if !public {
-		if what != "" {
-			return nil, fetchFailed("The %s destination %s is not a public address", what, host)
-		}
-		return nil, fetchFailed("The publisher HTTPS destination is not a public address")
+		return nil, fetchFailed("The HTTPS destination %s is not a public address", host)
 	}
 	return unique, nil
 }
 
-// pinnedGet GETs https://<host><path> from the public addresses of host in turn, until one connects. For a status
-// that redirects reports, it returns the status and Location with a nil body; otherwise the body of an HTTP 200
-// response without content coding, of at most limit octets before deadline. accept "" is */*; what names the
-// request in errors ("" for the publisher HTTPS rules); attempt bounds each connection attempt.
-func pinnedGet(host, path string, limit int, deadline time.Time, accept, what string, redirects func(int) bool,
-	attempt time.Duration) (int, string, []byte, error) {
-	label := what
-	if label == "" {
-		label = "Publisher HTTPS"
-	}
+// pinnedGet connects to checked public addresses in turn and leaves redirect validation to the caller.
+func pinnedGet(host, path string, limit int, deadline time.Time, accept string) (int, string, []byte, error) {
 	if accept == "" {
 		accept = "*/*"
 	}
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
-	addrs, err := publicAddresses(ctx, host, what)
+	addrs, err := publicAddresses(ctx, host)
 	if err != nil {
 		return 0, "", nil, err
 	}
 	for i, ip := range addrs {
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
-			return 0, "", nil, fetchFailed("%s deadline exceeded", label)
+			return 0, "", nil, fetchFailed("HTTPS deadline exceeded")
 		}
-		client := &http.Client{Transport: signalTransport(ip, host, min(remaining, attempt)), Timeout: remaining,
+		client := &http.Client{Transport: signalTransport(ip, host, min(remaining, 10*time.Second)), Timeout: remaining,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 		req, err := http.NewRequest(http.MethodGet, "https://"+host+path, nil)
 		if err != nil {
@@ -167,7 +141,7 @@ func pinnedGet(host, path string, limit int, deadline time.Time, accept, what st
 			}
 			return 0, "", nil, err
 		}
-		if redirects(res.StatusCode) {
+		if urlRedirect(res.StatusCode) {
 			res.Body.Close()
 			return res.StatusCode, res.Header.Get("Location"), nil, nil
 		}
@@ -175,14 +149,11 @@ func pinnedGet(host, path string, limit int, deadline time.Time, accept, what st
 		res.Body.Close()
 		return res.StatusCode, "", body, err
 	}
-	return 0, "", nil, fetchFailed("%s could not connect", label)
+	return 0, "", nil, fetchFailed("HTTPS could not connect")
 }
 
 // readBody is the body of an HTTP 200 response without content coding, of at most limit octets before deadline.
 func readBody(res *http.Response, limit int, deadline time.Time) ([]byte, error) {
-	if res.StatusCode == http.StatusNotFound {
-		return nil, errHTTPNotFound
-	}
 	coding := "identity"
 	if values := res.Header.Values("Content-Encoding"); values != nil {
 		coding = strings.Join(values, ", ")
@@ -209,45 +180,6 @@ func readBody(res *http.Response, limit int, deadline time.Time) ([]byte, error)
 			return nil, err
 		}
 	}
-}
-
-// httpsHistoryFile GETs a transparency-log file of the key history, https://<domain>/.well-known/sdpp/history/
-// <name> for submitter.pub or <n>.proof, under the rules of the key history fetch but with at most 65536 octets
-// of any media type (servers label these files variously), within 15 seconds.
-func httpsHistoryFile(domain, name string) ([]byte, error) {
-	if _, err := sdpp.DNSName(domain, "a"); err != nil {
-		return nil, err
-	}
-	if !historyFileRe.MatchString(name) {
-		return nil, fmt.Errorf("Not a key history log file: %s", pyRepr(name))
-	}
-	if n, ok := strings.CutSuffix(name, ".proof"); ok {
-		if i, _ := strconv.Atoi(n); i >= sdpp.MaxHistoryEntries {
-			return nil, fmt.Errorf("Not a key history log file: %s", pyRepr(name))
-		}
-	}
-	path := "/.well-known/sdpp/history/" + name
-	deadline := time.Now().Add(15 * time.Second)
-	body, err := func() ([]byte, error) {
-		status, location, body, err := pinnedGet(domain, path, maxSigsumFile, deadline, "", "", isRedirect, 3*time.Second)
-		if err != nil || body != nil {
-			return body, err
-		}
-		alt := alternateHost(domain)
-		if _, ok := redirectTarget(domain, "", path, status, location); alt == "" || len(alt) > 253 || !ok {
-			return nil, fetchFailed("Publisher HTTPS redirect is not allowed (HTTP %d)", status)
-		}
-		_, _, body, err = pinnedGet(alt, path, maxSigsumFile, deadline, "", "", isRedirect, 3*time.Second)
-		if err == nil && body == nil {
-			return nil, fetchFailed("Publisher HTTPS redirected more than once")
-		}
-		return body, err
-	}()
-	var own *fetchError
-	if err != nil && !errors.As(err, &own) {
-		return nil, fmt.Errorf("%s unavailable: %w", name, err)
-	}
-	return body, err
 }
 
 func urlRedirect(status int) bool {
@@ -334,8 +266,7 @@ func httpsURL(target string, limit int, accept string) ([]byte, error) {
 			if err != nil {
 				return nil, err
 			}
-			status, location, body, err := pinnedGet(host, path, limit, deadline, accept, "HTTPS", urlRedirect,
-				10*time.Second)
+			status, location, body, err := pinnedGet(host, path, limit, deadline, accept)
 			if err != nil || body != nil {
 				return body, err
 			}

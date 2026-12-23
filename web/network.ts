@@ -2,7 +2,7 @@
 // public RDAP lookups of the domain age. The Node.js library swaps this module for libraries/node/src/node-network.ts
 // (DoH only).
 import { alternateHost, DiscoveryError, TransportUnavailable, httpsKeyUrl, MAX_HTTPS_LINE, publicKeyUrl, type Confirm } from './core';
-import { historyProofUrl, historySubmitterUrl, historyUrl, MAX_ENTRIES, MAX_HISTORY } from './keyhistory';
+import { historyUrl, MAX_HISTORY } from './keyhistory';
 
 /** Upper bound for a `.pub` file read by the configuration checker (ML-DSA-87: 3,456 Base64 characters). */
 export const MAX_PUB_FILE = 16384;
@@ -108,25 +108,6 @@ export async function fetchHistory(domain: string): Promise<Uint8Array> {
   const url = new URL(historyUrl(domain));
   if (!isPublicPublisherHost(url, domain)) throw new DiscoveryError('Key history requires a public DNS hostname');
   return fetchBytes(url, 'text/plain', MAX_HISTORY, AbortSignal.timeout(60000), allowedFinalUrls(url, domain));
-}
-
-/** Upper bound of a transparency-log file of the key history (submitter.pub or a proof). */
-export const MAX_HISTORY_FILE = 65536;
-const HISTORY_FILE = /^(?:submitter\.pub|(?:0|[1-9][0-9]{0,3})\.proof)$/;
-
-/**
- * A transparency-log file of the key history, `https://<domain>/.well-known/sdpp/history/<name>` for `submitter.pub`
- * or `<n>.proof`, under the rules of fetchHistory but of any media type (servers label these files variously), at most
- * 65,536 octets and 15 seconds.
- */
-export async function fetchHistoryFile(domain: string, name: string): Promise<Uint8Array> {
-  const index = name.endsWith('.proof') ? Number(name.slice(0, -'.proof'.length)) : null;
-  if (!HISTORY_FILE.test(name) || (index !== null && index >= MAX_ENTRIES)) {
-    throw new RangeError(`Not a key history log file: ${name}`);
-  }
-  const url = new URL(index === null ? historySubmitterUrl(domain) : historyProofUrl(domain, index));
-  if (!isPublicPublisherHost(url, domain)) throw new DiscoveryError('Key history requires a public DNS hostname');
-  return fetchBytes(url, null, MAX_HISTORY_FILE, AbortSignal.timeout(15000), allowedFinalUrls(url, domain));
 }
 
 const PUBLIC_HOST = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])$/;

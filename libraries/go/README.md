@@ -1,10 +1,10 @@
 # SDPP for Go
 
-**Source preview:** Build from this checkout for key record witnesses and three-resolver agreement. The published 0.3.0 package predates both changes.
+**Preview:** This version supports key record witnesses and three-resolver agreement.
 
 Go implementation of the **Simple Domain Provenance Protocol**
 ([`draft-lavista-sdpp-01`](../../public/drafts/draft-lavista-sdpp-01.md)) library API
-([`libraries/API.md`](../API.md), version 0.3.0). Version 0.3.0 is post-quantum: records are signed with pure ML-DSA
+([`libraries/API.md`](../API.md), version 0.4.0-preview.2). Version 0.4.0-preview.2 is post-quantum: records are signed with pure ML-DSA
 (FIPS 204), ML-DSA-87 (`mldsa87`) by default or ML-DSA-65 (`mldsa65`), and every SDPP hash is SHA-512. SDPP keys and
 records have no Ed25519 support.
 
@@ -104,7 +104,7 @@ Optional arguments are passed in an options struct; a nil pointer means all defa
 
 | Name | Value |
 |---|---|
-| `Version` | `"0.3.0"` |
+| `Version` | `"0.4.0-preview.2"` |
 | `AlgorithmMLDSA87`, `AlgorithmMLDSA65` | `"mldsa87"` (ML-DSA-87: 2592-octet public key, 4627-octet signature), `"mldsa65"` (ML-DSA-65: 1952, 3309) |
 | `DefaultAlgorithm` | `AlgorithmMLDSA87` |
 | `Algorithms []string` | `mldsa87, mldsa65` (default first) |
@@ -360,12 +360,12 @@ roots.
 A domain may publish an append-only key history at `https://<domain>/.well-known/sdpp/history/entries.txt`: one
 `v=SDPPKH1` entry per line that adds, retires or revokes one selector's key, chained by `prev` (SHA-512 of the
 previous line), signed by the added key (`pb`, proof of possession) and endorsed by an active key of the domain (`ob`,
-naming it in `es`). The domain records SHA-256 of each entry in a transparency log. The history is informational:
+naming it in `es`). A later change without an endorsement raises a warning. The history is informational:
 nothing in this section changes a `Verify` result, and only `FetchHistory` uses the network.
 
 | Signature | Description |
 |---|---|
-| `func HistoryURL(domain string) (string, error)`, `func HistorySubmitterURL(domain string) (string, error)`, `func HistoryProofURL(domain string, index int) (string, error)` | `.../history/entries.txt`, `.../history/submitter.pub` and `.../history/<index>.proof` (index 0 to 2047) under `https://<domain>`. |
+| `func HistoryURL(domain string) (string, error)` | `https://<domain>/.well-known/sdpp/history/entries.txt`. |
 | `func FetchHistory(domain string) ([]byte, error)` | GETs `HistoryURL` under the rules of `FetchHTTPSKey` (above) and returns the body; a failure matches `ErrDiscovery`. File verifiers call it only when the user opts in, because it contacts the publisher even when DNSSEC alone verifies a record. |
 | `func SplitHistory(data []byte) ([]string, error)` | The entries of `entries.txt`: printable-ASCII lines of at most 131,072 octets, each ending in LF, no empty line, at most 2048 entries and 16,777,216 octets. Empty input has no entries. |
 | `func ParseHistoryEntry(line string) (*HistoryEntry, error)` | One entry on its own: the grammar, the entry rules and `pb`. |
@@ -378,7 +378,6 @@ nothing in this section changes a `Verify` result, and only `FetchHistory` uses 
 | `func CheckHistoryPointer(report *HistoryReport, record *Record) []HistoryFinding` | Where a record's `kh` places its signing in a valid history of its domain: a `pointer-found` note, with `pointer-before-added` or `pointer-after-revoked` warnings; otherwise one `pointer-ambiguous`, `pointer-malformed` or `pointer-not-found` warning. Empty without `kh`, for an invalid history, or for another domain. |
 | `func FindHistoryForks(lines []string) ([][]string, error)` | Groups of different entries for the same domain and `prev` (a monitor's fork check), each sorted, without duplicates. |
 | `func HistoryDivergence(pinned, current []string) (index int, ok bool)` | `ok` is true when `current` rewrites or removes a pinned entry; `index` is the first one. Appending is not divergence. |
-| `func HistoryLogMessage(line string) ([]byte, error)` | The 32 octets a transparency log records for an entry: SHA-256 of the line without LF. |
 | `func HistoryAdd(lines []string, domain, selector string, key *PrivateKey, opts *HistoryOptions) (string, error)` | The `add` entry (without LF) appending `key` under `selector` to a valid history (`lines` empty to start one). |
 | `func HistoryRetire(lines []string, domain, selector string, notAfter int64, opts *HistoryOptions) (string, error)` | The `retire` entry setting an active key's retirement cutoff (its key record's `na`). |
 | `func HistoryRevoke(lines []string, domain, selector string, opts *HistoryOptions) (string, error)` | The `revoke` entry for an active key; revoke its DNS key record first. |
@@ -425,7 +424,7 @@ assurance and redirect cases, the timestamp example (including the ML-DSA-87 tok
 the JPEG segmentation errors, and the Office capacity limit with the sidecar fallback), and every section of the key
 history vectors `sdpp-keyhistory-vectors-00.json` (keys, histories and their reports, invalid entries and histories,
 framing, summaries, DNS comparison, pointers, divergence, forks, builders, the evidence tail, the key-record `na`
-cutoff, signing with a pointer, locations, signing inputs and log messages). A missing fixture fails the test. Unit
+cutoff, signing with a pointer, the history URL and signing inputs). A missing fixture fails the test. Unit
 tests cover key formats, limits at their exact boundaries, the redirect and HTTPS fetch rules (key file and key
 history), the `na` builders, `HistoryPointer` on every signing function, DoH responses and DNSSEC opt-out proofs
 (DNSSEC algorithms 8, 13 and 15), `SignFolder`, and timestamp chains with RSA and ML-DSA test TSAs. The generator
@@ -435,7 +434,7 @@ four deterministic fixtures (all but the timestamp example) regenerate byte for 
 The interoperability tests run `testdata/pyref.py` (key files, files signed by each library in every format,
 unsigned and malformed files, timestamp requests and tokens, NSEC3 opt-out proofs) and are skipped unless
 `SDPP_PYTHON` names an interpreter with the dependencies of `python/sdpp` and `python/sdpp/__init__.py` declares
-`__version__ = "0.3.0"`. The live test runs only with `SDPP_LIVE=1`, expects `Verified (DNSSEC)` for
+`__version__ = "0.4.0-preview.2"`. The live test runs only with `SDPP_LIVE=1`, expects `Verified (DNSSEC)` for
 `sdpp.net` / `pq1`, and is skipped until `https://sdpp.net/examples/dispatch.txt.sdpp` holds a post-quantum record.
 
 ## Notes
