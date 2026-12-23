@@ -137,6 +137,7 @@ func newServer(host string) *server {
 	s.mux.HandleFunc("POST /api/sign", s.handleSign)
 	s.mux.HandleFunc("POST /api/sign-folder", s.handleSignFolder)
 	s.mux.HandleFunc("POST /api/verify", s.handleVerify)
+	s.mux.HandleFunc("POST /api/verification-evidence", s.handleVerificationEvidence)
 	s.mux.HandleFunc("POST /api/keygen", s.handleKeygen)
 	s.mux.HandleFunc("POST /api/load-key", s.handleLoadKey)
 	s.mux.HandleFunc("POST /api/export-web-files", s.handleExportWebFiles)
@@ -576,8 +577,9 @@ type signRequest struct {
 	Selector   string `json:"selector"`
 	Embed      bool   `json:"embed"`
 	// Timestamp adds a trusted timestamp; omitted means yes.
-	Timestamp *bool `json:"timestamp"`
-	// TSAURL replaces the default authorities (DigiCert, then Sectigo) with one authority.
+	Timestamp     *bool `json:"timestamp"`
+	NoDNSEvidence bool  `json:"noDnsEvidence"`
+	// TSAURL replaces the default authorities with one authority.
 	TSAURL string `json:"tsaUrl"`
 	Source string `json:"source"`
 	Folder string `json:"folder"`
@@ -603,13 +605,14 @@ type timeInfo struct {
 	URL          string `json:"url"`
 	NotAfter     int64  `json:"notAfter"`
 	NotAfterText string `json:"notAfterText"`
+	Joint        bool   `json:"dnsEvidence"`
 }
 
 func newTimeInfo(s *stampResult) *timeInfo {
 	if s == nil {
 		return nil
 	}
-	return &timeInfo{s.Proof.TimestampTrust, s.Proof.Time, formatTime(s.Proof.Time), s.Proof.Authority, s.URL, s.Proof.NotAfter, formatTime(s.Proof.NotAfter)}
+	return &timeInfo{s.Proof.TimestampTrust, s.Proof.Time, formatTime(s.Proof.Time), s.Proof.Authority, s.URL, s.Proof.NotAfter, formatTime(s.Proof.NotAfter), s.Joint}
 }
 
 type signResponse struct {
@@ -847,12 +850,15 @@ func (s *server) handleSign(w http.ResponseWriter, r *http.Request) {
 		if urls == nil {
 			return target
 		}
-		stamped, st, err := stamp(target, name, newTSAClient(urls, nil), roots, sdpp.LastRecord, false)
+		stamped, st, err := stamp(target, name, newTSAClient(urls, nil, req.NoDNSEvidence), roots, sdpp.LastRecord, false)
 		if err != nil {
 			stampErr = err
 			return target
 		}
 		out.Timestamp = newTimeInfo(st)
+		if st.Warning != "" {
+			warn(st.Warning)
+		}
 		return stamped
 	}
 
@@ -1015,23 +1021,7 @@ func (s *server) handleSignFolder(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	stamps := map[string]*stampResult{}
 	if urls != nil && len(written) > 0 {
-		var failed []string
-		var first error
-		stamps = stampFolder(written, newTSAClient(urls, nil), roots, func(string) {}, nil)
-		for _, p := range written {
-			if stamps[p] == nil {
-				failed = append(failed, p)
-			}
-		}
-		if len(failed) > 0 {
-			first = errors.New("no timestamp authority answered")
-			msg := noTimestamp(failed[0], first)
-			if len(failed) > 1 {
-				msg = fmt.Sprintf("No trusted timestamp was added to %d of the %d signed files (no timestamp authority answered). "+
-					"The signatures are valid without one; to add one later, run: sdpp timestamp FILE --in-place", len(failed), len(written))
-			}
-			warn(msg)
-		}
+		stamps = stampFolder(written, newTSAClient(urls, nil, req.NoDNSEvidence), roots, warn, nil)
 	}
 	files := []folderFile{}
 	for _, p := range written {
@@ -1162,6 +1152,76 @@ func newVerifyRecord(rec sdpp.Result) verifyRecord {
 	return vr
 }
 
+func (s *server) verificationSidecar(fe *entry, id string) ([]byte, string, error) {
+	if id != "" {
+		se, err := s.entry(id)
+		if err != nil {
+			return nil, "", err
+		}
+		data, err := se.read(sdpp.MaxSDPPData + 1)
+		return data, se.name, err
+	}
+	if fe.path == "" {
+		return nil, "", nil
+	}
+	data, path, err := sidecarFor(fe.path)
+	if path != "" {
+		path = filepath.Base(path)
+	}
+	return data, path, err
+}
+
+func (s *server) handleVerificationEvidence(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		File, Sidecar, Line string
+		Record              int
+		Renew, Confirm      bool
+	}
+	if err := decodeJSON(r, &req); err != nil || !req.Confirm {
+		fail(w, "", errors.New("Confirm the evidence request first"))
+		return
+	}
+	fe, err := s.entry(req.File)
+	if err != nil {
+		fail(w, "file", err)
+		return
+	}
+	data, err := fe.read(maxUpload)
+	if err != nil {
+		fail(w, "file", err)
+		return
+	}
+	sidecar, name, err := s.verificationSidecar(fe, req.Sidecar)
+	if err != nil {
+		fail(w, "sidecar", err)
+		return
+	}
+	// Files picked through a native dialog may have changed since verification.
+	insp, err := inspectData(data, sidecar, fe.name)
+	index := req.Record - 1
+	if err != nil || insp == nil || index < 0 || index >= len(insp.Records) ||
+		insp.Records[index].Record != req.Line || !insp.Records[index].Valid {
+		fail(w, "file", errors.New("Verify the selected signature again before saving evidence"))
+		return
+	}
+	roots, err := tsaRoots(nil)
+	if err != nil {
+		fail(w, "", err)
+		return
+	}
+	updated, stamped, err := recipientStamp(data, sidecar, fe.name, fmt.Sprint(req.Record), req.Renew,
+		newTSAClient(defaultTSAURLs, nil, false), roots)
+	if err != nil {
+		fail(w, "", err)
+		return
+	}
+	if sidecar == nil {
+		name = fe.name
+	}
+	id := s.addOutput(&output{name: name, data: updated})
+	writeJSON(w, http.StatusOK, map[string]string{"id": id, "name": name, "renewBefore": formatTime(stamped.Proof.NotAfter)})
+}
+
 func (s *server) handleVerify(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ExpectedDomain   string   `json:"expectedDomain"`
@@ -1206,26 +1266,10 @@ func (s *server) handleVerify(w http.ResponseWriter, r *http.Request) {
 		fail(w, "file", err)
 		return
 	}
-	var sidecar []byte
-	sidecarName := ""
-	if req.Sidecar != "" {
-		se, err := s.entry(req.Sidecar)
-		if err != nil {
-			fail(w, "sidecar", err)
-			return
-		}
-		if sidecar, err = se.read(sdpp.MaxSDPPData + 1); err != nil {
-			fail(w, "sidecar", err)
-			return
-		}
-		sidecarName = se.name
-	} else if fe.path != "" {
-		var p string
-		if sidecar, p, err = sidecarFor(fe.path); err != nil {
-			fail(w, "sidecar", err)
-			return
-		}
-		sidecarName = filepath.Base(p)
+	sidecar, sidecarName, err := s.verificationSidecar(fe, req.Sidecar)
+	if err != nil {
+		fail(w, "sidecar", err)
+		return
 	}
 	resolver := req.Resolver
 	if !slices.Contains(sdpp.ResolverNames, resolver) {

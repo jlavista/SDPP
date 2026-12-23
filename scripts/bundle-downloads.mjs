@@ -4,7 +4,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync,
 import { buildIntegrations } from './build-integrations.mjs';
 import { listName } from './check-tsa-roots.mjs';
 
-const LIBRARY_VERSION = '0.4.0-preview.3';
+const LIBRARY_VERSION = '0.4.0-preview.4';
 const appVersion = JSON.parse(readFileSync('package.json', 'utf8')).version;
 const pinnedCLI = `libraries/packages/sdpp-cli-${appVersion}-linux-amd64.tar.gz`;
 const cliHash = existsSync(pinnedCLI) ? createHash('sha256').update(readFileSync(pinnedCLI)).digest('hex') : null;
@@ -40,12 +40,12 @@ for (const name of readdirSync('trust')) {
 // Build the source downloads from this checkout, not from the package cache.
 for (const lang of ['go', 'rust', 'csharp', 'java']) {
   if (!existsSync(`libraries/${lang}`)) continue;
-  execFileSync('tar', ['-cf', `${out}/sdpp-${lang}-witness-preview-src.tar`, '--exclude=node_modules', '--exclude=target', '--exclude=bin', '--exclude=obj', '--exclude=dist',
+  execFileSync('tar', ['-cf', `${out}/sdpp-${lang}-${LIBRARY_VERSION}-src.tar`, '--exclude=node_modules', '--exclude=target', '--exclude=bin', '--exclude=obj', '--exclude=dist',
     '-C', 'libraries', lang], { stdio: 'inherit' });
 }
 if (existsSync('libraries/node')) {
   // Shared web modules resolve their dependencies from the root, not libraries/node.
-  execFileSync('tar', ['-cf', `${out}/sdpp-node-witness-preview-src.tar`, '--exclude=node_modules', '--exclude=dist', '--exclude=build',
+  execFileSync('tar', ['-cf', `${out}/sdpp-node-${LIBRARY_VERSION}-src.tar`, '--exclude=node_modules', '--exclude=dist', '--exclude=build',
     'package.json', 'package-lock.json', 'LICENSE', 'libraries/node', 'web'], { stdio: 'inherit' });
 }
 if (existsSync('apps/sdpp-desktop') && existsSync('libraries/go')) {
@@ -54,7 +54,7 @@ if (existsSync('apps/sdpp-desktop') && existsSync('libraries/go')) {
   const sources = [app, 'libraries/go'].flatMap(dir => readdirSync(dir)
     .filter(name => /^(?:go\.mod|go\.sum|LICENSE|rsrc_windows_\w+\.syso|.+\.go)$/.test(name) && !name.endsWith('_test.go'))
     .map(name => `${dir}/${name}`));
-  execFileSync('tar', ['-cf', `${out}/sdpp-desktop-witness-preview-src.tar`, ...sources,
+  execFileSync('tar', ['-cf', `${out}/sdpp-desktop-${appVersion}-src.tar`, ...sources,
     `${app}/ui`, `${app}/public_suffix_list.dat`], { stdio: 'inherit' });
 }
 copyFileSync('libraries/API.md', `${out}/sdpp-library-api.md`);
@@ -70,7 +70,7 @@ if (existsSync('libraries/packages')) {
 }
 for (const name of ['sdpp-test-vectors-00.json', 'sdpp-negative-vectors-00.json', 'sdpp-dns-assurance-cases-00.json',
   'sdpp-timestamp-example-00.json', 'sdpp-timestamp-trust-00.json', 'sdpp-embedded-vectors-00.json', 'sdpp-keyhistory-vectors-00.json',
-  'sdpp-live-dnssec-00.json', 'sdpp-witness-cases-00.json']) {
+  'sdpp-live-dnssec-00.json', 'sdpp-dnssec-evidence-00.json', 'sdpp-witness-cases-00.json']) {
   copyFileSync(`fixtures/${name}`, `${out}/${name}`);
 }
 

@@ -162,19 +162,21 @@
 
         <div class="checks">
           <label class="check-row"><input type="checkbox" id="sign-embed" checked><span><strong>Put the signature inside the file</strong> when the format supports it (otherwise a <code>.sdpp</code> file is created)</span></label>
-          <label class="check-row" id="sign-ts-row"><input type="checkbox" id="sign-ts" checked aria-describedby="sign-ts-hint"><span><strong>Add a trusted timestamp</strong> (sends only a hash of the signature)</span></label>
-          <p class="hint indent" id="sign-ts-hint">Independent proof that the signature existed no later than the timestamp time, from DigiCert (or Sectigo if DigiCert does not answer). If no authority answers, the file is still signed.</p>
+          <label class="check-row" id="sign-ts-row"><input type="checkbox" id="sign-ts" checked aria-describedby="sign-ts-hint"><span><strong>Add a trusted timestamp</strong></span></label>
+          <p class="hint indent" id="sign-ts-hint">The time authority sees your IP, a hash and a random nonce, never your file or key. Turn this off to sign offline. If the request fails, you still get a signed file.</p>
+          <label class="check-row"><input type="checkbox" id="sign-dns" checked aria-describedby="sign-dns-hint"><span><strong>Include DNSSEC evidence</strong></span></label>
+          <p class="hint indent" id="sign-dns-hint">Cloudflare DNS sees the selector and domain. Desktop checks the chain locally and asks Certum to timestamp it together with the signature. Without a usable chain, only the signature is timestamped (DigiCert or Sectigo).</p>
         </div>
         <details class="options" id="sign-more">
           <summary>More options</summary>
           <div class="options-body">
             <div class="field" id="sign-source-wrap">
-              <label for="sign-source">Source URL <span>(optional: where the file is published)</span></label>
+              <label for="sign-source">Source URL <span>(optional, leave blank for private files)</span></label>
               <input id="sign-source" type="text" placeholder="https://example.org/report.pdf" autocomplete="off" spellcheck="false">
             </div>
             <div class="field">
               <label for="sign-tsa">Timestamp authority URL <span>(optional)</span></label>
-              <input id="sign-tsa" type="text" placeholder="Default: DigiCert, then Sectigo" autocomplete="off" spellcheck="false" aria-describedby="sign-tsa-hint">
+              <input id="sign-tsa" type="text" placeholder="Default: Certum for DNSSEC evidence" autocomplete="off" spellcheck="false" aria-describedby="sign-tsa-hint">
               <p class="hint" id="sign-tsa-hint">Asks only this authority, with no fallback. Its timestamp is added only if it validates against the built-in public timestamp roots.</p>
             </div>
             <div class="subpick" id="sign-history-row">
@@ -491,7 +493,7 @@
 
   <footer class="foot wrap">
     <p><span>SDPP Desktop <span id="app-version">{{VERSION}}</span></span> · <a href="https://sdpp.net" target="_blank" rel="noopener noreferrer">sdpp.net</a></p>
-    <p>Documents and private keys stay on this computer. File verification skips the publisher unless you opt in. Timestamps send a signature hash to a time authority. Publishing can request public captures at Archive.org.</p>
+    <p>Documents and private keys stay on this computer. File verification skips the publisher unless you opt in. Signing can query DNS and send a hash to a time authority. Publishing can request public captures at Archive.org.</p>
   </footer>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script type="module" src="/assets/app.js?t={{TOKEN}}"></script>

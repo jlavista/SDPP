@@ -5,6 +5,7 @@ timestamp-attach, and the key history commands history-add, history-retire, hist
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 import getpass
@@ -20,7 +21,7 @@ from urllib.parse import urlsplit
 
 import idna
 
-from . import api, core, doh, embed as embedding, keyhistory, rdap, tsa, witness, witness_publish
+from . import api, core, doh, embed as embedding, keyhistory, rdap, timestamps, tsa, witness, witness_publish
 from .core import ALGORITHM_INFO, DiscoveryError, FormatError
 from .keyhistory import HistoryError, HistoryFinding, HistoryReport
 from .timestamps import TimestampProof
@@ -53,6 +54,8 @@ Commands:
   inspect            Show a file's format and signature records without network access
   strip              Write the exact signed original without its embedded signature
   timestamp          Add a trusted RFC 3161 timestamp to a signature (request, fetch, validate, attach)
+  preserve           Save current DNSSEC authorization with a joint timestamp (requires consent)
+  renew              Renew the last timestamp in place, keeping the original evidence
   timestamp-request  Write an offline RFC 3161 request for a signature
   timestamp-attach   Validate a TSA response and attach its token
   history-add        Add a key to the domain's key history (an append-only record of key changes)
@@ -96,19 +99,19 @@ Options:
   --json                  print the result as JSON""",
     "sign": """\
 Usage: sdpp sign FILE --key KEY --domain DOMAIN --selector NAME [--embed] [--out FILE] [--source URL]
-                 [--history FILE] [--passphrase-env NAME] [--no-timestamp] [--tsa URL] [--tsa-ca PATH] [--json]
+                 [--history FILE] [--passphrase-env NAME] [--no-timestamp] [--no-dns-evidence] [--tsa URL] [--second-tsa URL] [--tsa-ca PATH] [--json]
 
-Signs FILE offline with the ML-DSA key KEY (the algorithm comes from the key). By default the signature goes
+Signs FILE locally with the ML-DSA key KEY (the algorithm comes from the key). By default the signature goes
 into FILE.sdpp; when FILE.sdpp exists the new record is appended and its current records are kept (a file
 with stale or unreadable records is replaced). With --embed the signature goes inside PNG, JPEG, WebP, GIF,
 PDF, MOV, MP4, WebM, MP3, DOCX, XLSX, PPTX, HTML, JavaScript, CSS and JSON files and the signed copy is
 written to NAME-signed.EXT; other files, and signatures that do not fit (an Office ZIP comment holds at most
 65,535 bytes), fall back to FILE.sdpp with a note saying why.
 
-Then adds an RFC 3161 timestamp to the new signature (only its hash is sent): http://timestamp.digicert.com,
-falling back to https://timestamp.sectigo.com, validated against the built-in public TSA roots. If no
-authority answers, the file is still signed and a warning says how to add the timestamp later
-(sdpp timestamp FILE --in-place).
+By default, asks Cloudflare DNS for the selector, validates the chain locally and asks Certum for one
+RFC 3161 timestamp binding the signature and DNSSEC chain. Without a usable chain, requests signature
+time only (DigiCert, then Sectigo). The authority sees your IP, a SHA-512 imprint and nonce, not the file.
+Failure leaves the file signed with a warning. Retry with sdpp timestamp FILE --in-place.
 
 Options:
   --key KEY               private key file (PEM); the passphrase is asked for when it is encrypted
@@ -120,13 +123,15 @@ Options:
   --history FILE          the domain's key history (entries.txt): check that NAME is a current key in it and add
                           a pointer to its newest entry (kh=, unsigned evidence)
   --passphrase-env NAME   read the key passphrase from environment variable NAME
-  --no-timestamp          sign fully offline, without contacting a timestamp authority
+  --no-dns-evidence       skip DNS and request a signature-only timestamp
+  --second-tsa URL        require two independent joint timestamps; no signature-only fallback
+  --no-timestamp          sign fully offline; implies --no-dns-evidence
   --tsa URL               use only this RFC 3161 authority (no fallback)
   --tsa-ca PATH           validate the timestamp against the CA certificates in this PEM file instead
   --json                  print the result as JSON""",
     "sign-folder": """\
 Usage: sdpp sign-folder FOLDER --key KEY --domain DOMAIN --selector NAME [--embed] [--history FILE]
-                        [--passphrase-env NAME] [--no-timestamp] [--tsa URL] [--tsa-ca PATH] [--json]
+                        [--passphrase-env NAME] [--no-timestamp] [--no-dns-evidence] [--tsa URL] [--second-tsa URL] [--tsa-ca PATH] [--json]
 
 Signs every file in FOLDER (recursively) that lacks a current signature from DOMAIN/NAME, skipping names that
 start with a dot and .sdpp files. Stale signatures are dropped; other domains' current signatures are kept.
@@ -145,7 +150,9 @@ Options:
   --history FILE          the domain's key history (entries.txt): check that NAME is a current key in it and add
                           a pointer to its newest entry to every signature (kh=, unsigned evidence)
   --passphrase-env NAME   read the key passphrase from environment variable NAME
-  --no-timestamp          sign fully offline, without contacting a timestamp authority
+  --no-dns-evidence       skip DNS and request signature-only timestamps
+  --second-tsa URL        require two independent joint timestamps; no signature-only fallback
+  --no-timestamp          sign fully offline; implies --no-dns-evidence
   --tsa URL               use only this RFC 3161 authority (no fallback)
   --tsa-ca PATH           validate timestamps against the CA certificates in this PEM file instead
   --json                  print {"folder", "files": [{"path", "timestamp"}], "warnings"} instead""",
@@ -211,18 +218,35 @@ it does not show whether the domain authorized the key: "sdpp verify" does.""",
 Usage: sdpp strip FILE --out FILE
 
 Writes the exact signed original of FILE, without its embedded SDPP signature, to --out (never overwrites).""",
+    "preserve": """\
+Usage: sdpp preserve FILE [--sidecar FILE.sdpp] [--out FILE] [--record N|last] [--confirm] [--tsa URL] [--second-tsa URL] [--tsa-ca PATH] [--json]
+
+Use the content file. Checks its signature and current DNSSEC authorization; no private key needed.
+Updates FILE.sdpp or the selected sidecar in place, or creates FILE-preserved.ext for an embedded
+signature. --out writes a new copy instead. Default record: last. Evidence dates preservation, not signing.
+--confirm consents to sending the selector name to Cloudflare and a hash and nonce to the selected
+timestamp authorities. Each sees your IP address. --second-tsa requires both joint timestamps.
+Without consent or a valid joint proof, nothing is written.""",
+    "renew": """\
+Usage: sdpp renew FILE [--record N|last] [--tsa URL] [--tsa-ca PATH] [--json]
+
+Short for sdpp timestamp FILE --in-place --renew. Supply the .sdpp sidecar or the embedded file.
+Renew before certificate expiry. The authority sees a hash of the last token, a nonce and your IP.""",
     "timestamp": """\
-Usage: sdpp timestamp FILE (--out FILE | --in-place) [--renew] [--record N|last] [--tsa URL] [--tsa-ca PATH]
+Usage: sdpp timestamp FILE (--out FILE | --in-place) [--renew] [--no-dns-evidence] [--record N|last] [--tsa URL] [--second-tsa URL] [--tsa-ca PATH]
                       [--json]
 
 Adds a trusted RFC 3161 timestamp to a signature in one step: request, fetch, validate, attach. FILE is a
 .sdpp file or a file with an embedded signature. Authorities, fallback and validation are as for
-"sdpp sign"; on any error FILE is left unchanged.
+"sdpp sign". A direct request tries to add DNSSEC evidence using the current DNS record; this proves
+existence by the timestamp, not the signing date. Existing evidence is never replaced.
 
 Options:
   --out FILE              write the timestamped copy here (must not exist)
   --in-place              replace FILE
   --renew                 add a renewal over the record's last timestamp (before its certificates expire)
+  --no-dns-evidence       skip DNS and request a signature-only timestamp
+  --second-tsa URL        require two independent joint timestamps (not for --renew)
   --record N|last         which signature record to timestamp (default: last)
   --tsa URL               use only this RFC 3161 authority (no fallback)
   --tsa-ca PATH           validate against the CA certificates in this PEM file instead
@@ -501,6 +525,15 @@ def _now() -> int:
 
 
 def _tsa_url(args: argparse.Namespace) -> str | None:
+    if args.second_tsa is not None:
+        if args.no_dns_evidence or getattr(args, "no_timestamp", False) or getattr(args, "renew", False):
+            raise UsageError("--second-tsa requires a new joint DNSSEC timestamp")
+        try:
+            tsa.check_url(args.second_tsa)
+        except ValueError:
+            raise UsageError("--second-tsa must name an HTTP(S) timestamp authority") from None
+        if args.second_tsa == (args.tsa or tsa.ARCHIVE_TSA_URL):
+            raise UsageError("--second-tsa must name a different timestamp authority")
     if getattr(args, "no_timestamp", False) and (args.tsa or args.tsa_ca):
         raise UsageError("--no-timestamp cannot be combined with --tsa or --tsa-ca")
     if args.tsa is None:
@@ -527,20 +560,64 @@ def _tsa_client(url: str | None) -> tsa.Client:
     return tsa.Client([url] if url else api.DEFAULT_TSA_URLS, send=_send, sleep=_sleep, log=_note)
 
 
-def _stamp(data: bytes, filename: str, client: tsa.Client, roots: list | str, *, record: int | str = api.LAST_RECORD,
-           renew: bool = False) -> tuple[bytes, str, TimestampProof]:
-    """Request, fetch (with fallback), validate and attach one token: (new bytes, TSA URL, proof)."""
-    request = api.timestamp_request(data, record=record, filename=filename, renew=renew)
-
-    def accept(response: bytes) -> tuple[bytes, TimestampProof]:
-        return api._attach(data, request, response, roots, record=record, filename=filename, renew=renew)
-
-    url, (out, proof) = client.fetch(request, accept)
-    return out, url, proof
+_Stamp = tuple[str, TimestampProof, bool, tuple[str, TimestampProof] | None]
 
 
-def _stamp_json(url: str, proof: TimestampProof) -> dict:
+def _stamp(data: bytes, filename: str, client: tsa.Client, roots: list | str, *, no_dns: bool, warn: Callable[[str], None],
+           second_url: str | None, record: int | str = api.LAST_RECORD, renew: bool = False,
+           preserve: bool = False) -> tuple[bytes, _Stamp]:
+    t = api._timestamp_target(data, record, filename)
+    capture = None
+    warning = ""
+    if not renew and not no_dns:
+        try:
+            capture = api._collect_dns(t.record)
+        except DiscoveryError as exc:
+            if second_url:
+                raise tsa.TsaError(f"no lasting DNSSEC proof added: two joint timestamps require a validated chain: {exc}") from exc
+            if preserve:
+                raise CliError(f"cannot preserve: {exc}") from exc
+            warning = (f"No lasting DNSSEC proof added: {exc}. A signature timestamp alone cannot prove domain "
+                       "authorization.")
+        if preserve and capture is not None and capture.cutoff is not None:
+            problem = timestamps.cutoff_problem(t.record, api._roots(roots), capture.cutoff,
+                                                t.embedded.format if t.embedded else api.DETACHED)
+            if problem:
+                raise CliError(f"Key is retired: {problem}")
+    covered = api._stamp_target(t, renew, capture)
+    trusted = api._roots(roots)
+
+    def fetch(only: str | None = None) -> tuple[str, tuple[bytes, TimestampProof]]:
+        request = timestamps.request(covered)
+
+        def accept(response: bytes) -> tuple[bytes, TimestampProof]:
+            return api._validated_token(request, response, covered, trusted, capture)
+
+        return client.fetch(request, accept, joint=capture is not None, only=only)
+
+    try:
+        url, (token, proof) = fetch()
+        tokens, second = [token], None
+        if second_url:
+            _, (token2, proof2) = fetch(second_url)
+            if proof.authority == proof2.authority:
+                raise tsa.TsaError("Two distinct timestamp authorities are required")
+            tokens.append(token2)
+            second = (second_url, proof2)
+        out = api._append_tokens(t, data, filename, capture, tokens)
+    except tsa.TsaError as exc:
+        if not renew and not no_dns:
+            raise tsa.TsaError(f"{exc}; no lasting DNSSEC proof added") from exc
+        raise
+    if warning:
+        warn(warning)
+    return out, (url, proof, capture is not None, second)
+
+
+def _stamp_json(url: str, proof: TimestampProof, joint: bool = False, second: tuple[str, TimestampProof] | None = None) -> dict:
     return {"time": proof.time, "authority": proof.authority, "not_after": proof.not_after, "url": url,
+            **({"dns_evidence": True} if joint else {}),
+            **({"second": _stamp_json(*second, joint=True)} if second else {}),
             "anchor_sha256": proof.anchor_sha256, "trust_source": proof.trust_source, "trust_version": proof.trust_version}
 
 
@@ -549,8 +626,11 @@ def _trust_text(proof: TimestampProof | core.TimestampEvidence) -> str:
     return f"{source}, anchor SHA-256 {proof.anchor_sha256}"
 
 
-def _stamp_text(url: str, proof: TimestampProof) -> str:
-    return f"{_when(proof.time)} by {proof.authority} ({url}); {_trust_text(proof)}"
+def _stamp_text(url: str, proof: TimestampProof, joint: bool = False, second: tuple[str, TimestampProof] | None = None) -> str:
+    suffix = "; includes jointly timestamped DNSSEC evidence" if joint else ""
+    if second:
+        suffix += "; second authority: " + _stamp_text(*second, joint=True)
+    return f"{_when(proof.time)} by {proof.authority} ({url}); {_trust_text(proof)}{suffix}"
 
 
 def _stamp_failed(path: str | os.PathLike[str], error: Exception) -> str:
@@ -677,7 +757,9 @@ def _sign_parser(name: str) -> _Parser:
     p.add_argument("--history")
     p.add_argument("--passphrase-env")
     p.add_argument("--no-timestamp", action="store_true")
+    p.add_argument("--no-dns-evidence", action="store_true")
     p.add_argument("--tsa")
+    p.add_argument("--second-tsa")
     p.add_argument("--tsa-ca")
     p.add_argument("--json", action="store_true")
     return p
@@ -761,8 +843,8 @@ def _sign(args: argparse.Namespace) -> int:
     stamp = None
     if roots is not None:
         try:
-            output, url, proof = _stamp(output, stamp_name, _tsa_client(tsa_url), roots)
-            stamp = (url, proof)
+            output, stamp = _stamp(output, stamp_name, _tsa_client(tsa_url), roots, second_url=args.second_tsa,
+                                   no_dns=args.no_dns_evidence, warn=warn)
         except (tsa.TsaError, ValueError) as exc:
             message = _stamp_failed(target, exc)
             _warn(message)
@@ -810,18 +892,19 @@ def _sign_folder(args: argparse.Namespace) -> int:
     pointer = _history_pointer(history, args.history, args.selector, key, warn)
     written = api.sign_folder(folder, args.domain, args.selector, key, embed=args.embed, time=_now(), warn=warn,
                               history_pointer=pointer, witness_pointers=witness_publish.stored(args.domain, args.selector))
-    stamps: dict[Path, tuple[str, TimestampProof]] = {}
+    stamps: dict[Path, _Stamp] = {}
     if roots is not None and written:
         client = _tsa_client(tsa_url)
         for path in written:
             try:
-                out, url, proof = _stamp(path.read_bytes(), path.name, client, roots)
+                out, stamp = _stamp(path.read_bytes(), path.name, client, roots, second_url=args.second_tsa,
+                                    no_dns=args.no_dns_evidence, warn=lambda msg: warn(f"{path}: {msg}"))
                 api._replace(path, out)
             except (tsa.TsaError, ValueError, OSError) as exc:
                 warn(_stamp_failed(path, exc))
                 continue
-            stamps[path] = (url, proof)
-            _note(f"Timestamped {path}: {_stamp_text(url, proof)}")
+            stamps[path] = stamp
+            _note(f"Timestamped {path}: {_stamp_text(*stamps[path])}")
     if args.json:
         _json({"folder": str(folder),
                "files": [{"path": str(p), "timestamp": _stamp_json(*stamps[p]) if p in stamps else None}
@@ -1117,44 +1200,80 @@ def _strip(args: argparse.Namespace) -> int:
     return 0
 
 
-def _timestamp_parser() -> _Parser:
-    p = _parser("timestamp")
+def _timestamp_parser(command: str = "timestamp") -> _Parser:
+    p = _parser(command)
+    p.set_defaults(renew=command == "renew", in_place=command == "renew", preserve=command == "preserve",
+                   no_dns_evidence=False, out=None)
     p.add_argument("file", metavar="FILE")
-    p.add_argument("--out")
-    p.add_argument("--in-place", action="store_true")
-    p.add_argument("--renew", action="store_true")
+    if command != "renew":
+        p.add_argument("--out")
+    if command == "preserve":
+        p.add_argument("--sidecar")
+        p.add_argument("--confirm", action="store_true")
+    elif command == "timestamp":
+        p.add_argument("--in-place", action="store_true")
+        p.add_argument("--renew", action="store_true")
+        p.add_argument("--no-dns-evidence", action="store_true")
     p.add_argument("--record", default=api.LAST_RECORD)
     p.add_argument("--tsa")
+    if command != "renew":
+        p.add_argument("--second-tsa")
+    else:
+        p.set_defaults(second_tsa=None)
     p.add_argument("--tsa-ca")
     p.add_argument("--json", action="store_true")
     return p
 
 
 def _timestamp(args: argparse.Namespace) -> int:
-    if bool(args.out) == args.in_place:
+    if not args.preserve and bool(args.out) == args.in_place:
         raise UsageError("give exactly one of --out FILE or --in-place")
     tsa_url = _tsa_url(args)
     record = _record_option(args.record)
     path = Path(args.file)
+    filename = path.name
+    if args.preserve:
+        if not args.confirm and sys.stdin and sys.stdin.isatty():
+            print("Send the selector to Cloudflare and a hash and nonce to the selected timestamp services? Each sees your IP. [y/N] ",
+                  end="", file=sys.stderr, flush=True)
+            args.confirm = sys.stdin.readline().strip().lower() == "y"
+        if not args.confirm:
+            raise CliError("Preservation requires consent (--confirm); no requests made")
+        side_path, sidecar = _signature_source(path, args.sidecar)
+        data = path.read_bytes()
+        if sidecar is not None and side_path is not None:
+            checks = api.verify_offline(data, sidecar=sidecar, filename=filename)
+            if not checks or not checks[api._select_record(record, len(checks))].valid:
+                raise CliError("Selected signature does not match the file")
+            data, path, filename = sidecar, side_path, filename + ".sdpp"
+        elif filename.lower().endswith(".sdpp"):
+            raise CliError("Choose the content file, not its .sdpp sidecar")
+        elif api.detect_format(data, filename) is None:
+            raise CliError("No embedded signature found; supply the content file and its .sdpp sidecar")
+        elif not args.out:
+            args.out = path.with_name(f"{path.stem}-preserved{path.suffix}")
+    else:
+        data = _read_target(path)
     if args.out:
         _refuse_existing(args.out)
-    data = _read_target(path)
     roots = _tsa_roots(args.tsa_ca)
     try:
-        out, url, proof = _stamp(data, path.name, _tsa_client(tsa_url), roots, record=record, renew=args.renew)
+        out, stamp = _stamp(data, filename, _tsa_client(tsa_url), roots, record=record, renew=args.renew,
+                            no_dns=args.no_dns_evidence, warn=_warn, preserve=args.preserve, second_url=args.second_tsa)
     except tsa.TsaError as exc:
         raise CliError(f"no timestamp was added; {path} is unchanged: {exc}") from None
     target = Path(args.out) if args.out else path
     if args.out:
-        _write_new(target, out)
+        _write_new(target, out, 0o600 if args.preserve else 0o666)
     else:
         api._replace(target, out)
     if args.json:
-        _json({"path": str(target), "record": record, "renew": args.renew, "timestamp": _stamp_json(url, proof)})
+        _json({"path": str(target), "record": record, "renew": args.renew, "timestamp": _stamp_json(*stamp)})
         return 0
     print(target)
-    print(LABEL.format("Renewal" if args.renew else "Timestamp", _stamp_text(url, proof)))
-    print(LABEL.format("Renew before", _when(proof.not_after)))
+    print(LABEL.format("Renewal" if args.renew else "Timestamp", _stamp_text(*stamp)))
+    _, proof, _, second = stamp
+    print(LABEL.format("Renew before", _when(min(proof.not_after, second[1].not_after) if second else proof.not_after)))
     return 0
 
 
@@ -1746,6 +1865,8 @@ COMMANDS = {
     "inspect": (_inspect_parser, _inspect),
     "strip": (_strip_parser, _strip),
     "timestamp": (_timestamp_parser, _timestamp),
+    "preserve": (lambda: _timestamp_parser("preserve"), _timestamp),
+    "renew": (lambda: _timestamp_parser("renew"), _timestamp),
     "timestamp-request": (_timestamp_request_parser, _timestamp_request),
     "timestamp-attach": (_timestamp_attach_parser, _timestamp_attach),
     "history-add": (lambda: _history_change_parser("history-add"), _history_add),

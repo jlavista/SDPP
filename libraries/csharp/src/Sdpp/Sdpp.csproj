@@ -8,7 +8,7 @@
     <RootNamespace>Sdpp</RootNamespace>
     <AssemblyName>Sdpp</AssemblyName>
     <PackageId>Sdpp</PackageId>
-    <Version>0.4.0-preview.3</Version>
+    <Version>0.4.0-preview.4</Version>
     <Authors>SDPP contributors</Authors>
     <Description>Simple Domain Provenance Protocol (SDPP) v1: sign files offline with post-quantum ML-DSA (FIPS 204; detached sidecars or 16 embedded formats) and verify them against DNS/DNSSEC and HTTPS publisher key records, with optional RFC 3161 timestamps.</Description>
     <PackageLicenseExpression>BSD-3-Clause</PackageLicenseExpression>

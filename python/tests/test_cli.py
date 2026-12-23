@@ -2,17 +2,20 @@
 authority through `cli._send`, DNS answers come from the test keys, sleeps are recorded instead of slept."""
 
 import calendar
+import base64
 from dataclasses import dataclass
 import json
 from pathlib import Path
 import re
 from typing import Any
 
+import dns.message
+import dns.name
 import pytest
 
 import sdpp
-from sdpp import cli, core, doh, keys, rdap, tsa
-from support import DOMAIN, KEY65, KEY87, TIME, TXT, no_https, samples, secure
+from sdpp import cli, core, doh, keys, live_dnssec, rdap, tsa
+from support import DOMAIN, FIXTURES, KEY65, KEY87, TIME, TXT, no_https, samples, secure
 from tsa_helper import GEN_TIME, LEAF_NOT_AFTER, issue_chain
 
 DIGICERT, SECTIGO = sdpp.DEFAULT_TSA_URLS
@@ -89,7 +92,7 @@ def env(tmp_path, chain, capsys, monkeypatch):
     monkeypatch.setattr(cli, "_now", lambda: TIME)
     monkeypatch.setattr(cli, "_secret", unexpected)
     monkeypatch.setattr(tsa, "post", unexpected)
-    monkeypatch.setattr(doh, "lookup", lambda name, resolver="cloudflare": secure(name))
+    monkeypatch.setattr(doh, "lookup", lambda name, resolver="cloudflare", **kw: secure(name))
     monkeypatch.setattr(doh, "fetch_https_key", no_https)
     monkeypatch.setattr(doh, "fetch_url", unexpected)
     return Env(tmp_path, key, root, root_pem, authority, sleeps, capsys)
@@ -106,9 +109,9 @@ def test_help_and_version(env):
     assert code == 2 and out == "" and "Usage:" in err
     for args in (["help"], ["--help"], ["-h"]):
         code, out, _ = env.run(*args)
-        assert code == 0 and out.startswith("sdpp 0.4.0-preview.3 - Simple Domain Provenance Protocol")
+        assert code == 0 and out.startswith("sdpp 0.4.0-preview.4 - Simple Domain Provenance Protocol")
     for args in (["version"], ["--version"]):
-        assert env.run(*args) == (0, "sdpp 0.4.0-preview.3 (Python)\n", "")
+        assert env.run(*args) == (0, "sdpp 0.4.0-preview.4 (Python)\n", "")
     for command, text in cli.HELP.items():
         assert env.run("help", command) == (0, text + "\n", "")
         assert env.run(command, "--help") == (0, text + "\n", "")
@@ -194,7 +197,7 @@ def test_sign_adds_a_timestamp_by_default(env):
     path = env.file("report.txt", b"Q4 revenue: $12.4M\n")
     code, out, err = env.sign(path, "--tsa-ca", env.root)
     sidecar = Path(f"{path}.sdpp")
-    assert code == 0 and err == "" and env.tsa.urls == [DIGICERT]
+    assert code == 0 and "No lasting DNSSEC proof" in err and env.tsa.urls == [DIGICERT]
     assert out.splitlines() == [str(sidecar), "  Signature    detached (.sdpp)",
                                 "  Algorithm    ML-DSA-87 (post-quantum signature)",
                                 '  Signed by    example.org (selector "key1")',
@@ -204,6 +207,77 @@ def test_sign_adds_a_timestamp_by_default(env):
     result = env.report(path).records[0]
     assert result.status == "Verified (DNSSEC)"
     assert (result.time_evidence.status, result.time_evidence.trusted_time) == ("trusted", GEN_TIME)
+
+
+def test_sign_archives_validated_chain_and_never_a_partial_proof(env, chain, monkeypatch):
+    f = json.loads((FIXTURES / "sdpp-dnssec-evidence-00.json").read_text())
+    monkeypatch.setattr(live_dnssec.time, "time", lambda: f["now"])
+    calls = []
+
+    def lookup(name, *, capture):
+        calls.append(name)
+
+        def query(owner, typ):
+            return dns.message.from_wire(base64.b64decode(f["replies"][f"{owner} {typ}"]))
+
+        owner = dns.name.from_text(name)
+        return live_dnssec.validate_live(owner, query(owner, "TXT"), query, {f["root_digest"]: (0, GEN_TIME+60)},
+                                         capture=capture)
+
+    monkeypatch.setattr(doh, "lookup", lookup)
+    env.tsa.reply = lambda q: chain[1](q, accuracy={"seconds": 1})
+    path = env.file("private.txt", b"not published")
+    code, out, err = env.sign(path, "--tsa-ca", env.root, "--json")
+    assert code == 0 and not err and json.loads(out)["timestamp"]["dns_evidence"]
+    assert calls == ["key1._sdpp.example.org"] and env.tsa.urls == [tsa.ARCHIVE_TSA_URL]
+    (r,) = records(Path(f"{path}.sdpp"))
+    assert r.evidence[0] == ("dns", f["dns"]) and len(r.timestamp_tokens) == 1
+    assert env.report(path).records[0].time_evidence.trusted_time == GEN_TIME
+    for opt in ("--no-timestamp", "--no-dns-evidence"):
+        assert env.sign(env.file(opt + ".txt", b"a"), opt)[0] == 0
+    assert len(calls) == 1
+    copy = env.file("recipient.txt", b"private delivery")
+    assert env.sign(copy, "--no-timestamp")[0] == 0
+    sidecar = Path(f"{copy}.sdpp")
+    original = sidecar.read_bytes()
+    assert env.run("preserve", copy)[0] == 2 and len(calls) == 1
+    renamed = env.file("signature.txt", original)
+    code, _, err = env.run("preserve", renamed, "--confirm", "--tsa-ca", env.root)
+    assert code == 2 and "No embedded signature" in err and len(calls) == 1
+    copy.write_bytes(b"changed")
+    assert env.run("preserve", copy, "--confirm")[0] == 2 and len(calls) == 1
+    copy.write_bytes(b"private delivery")
+    assert env.run("preserve", copy, "--confirm", "--tsa-ca", env.root)[0] == 0
+    saved = sidecar.read_bytes()
+    assert saved.startswith(original[:-1] + b"; dns=") and len(calls) == 2
+    assert env.run("preserve", copy, "--confirm")[0] == 2 and sidecar.read_bytes() == saved
+    assert env.run("renew", sidecar, "--tsa-ca", env.root)[0] == 0
+    assert sidecar.read_bytes().startswith(saved[:-1] + b"; tst=")
+    assert env.report(copy).records[0].time_evidence.trusted_time == GEN_TIME
+    assert len(calls) == 2
+    pair = env.file("pair.txt", b"two authorities")
+    assert env.sign(pair, "--no-timestamp")[0] == 0
+    pair_sidecar = Path(f"{pair}.sdpp")
+    before = pair_sidecar.read_bytes()
+    second = "https://other.example/tsa"
+    args = ["preserve", pair, "--confirm", "--tsa-ca", env.root, "--second-tsa", second, "--json"]
+    assert env.run(*args)[0] == 2 and pair_sidecar.read_bytes() == before
+    other_root, other_reply = issue_chain(label="Independent TSA")
+    env.root.write_bytes(env.roots + other_root)
+    with monkeypatch.context() as m:
+        m.setattr(cli, "_send", lambda url, q: other_reply(q, GEN_TIME+2, accuracy={"seconds": 1})
+                  if url == second else env.tsa(url, q))
+        code, out, err = env.run(*args)
+        assert code == 0 and not err and json.loads(out)["timestamp"]["second"]["url"] == second
+        (record,) = records(pair_sidecar)
+        assert len(record.timestamp_tokens) == 2 and [k for k, _ in record.evidence] == ["dns", "tst", "tst"]
+    for label, reply, reason in (("missing", chain[1], "omits accuracy"),
+                                  ("late", lambda q: chain[1](q, GEN_TIME+60, accuracy={"micros": 1}), "full timestamp")):
+        env.tsa.reply = reply
+        path = env.file(f"{label}.txt", b"a")
+        code, _, err = env.sign(path, "--tsa-ca", env.root)
+        assert code == 0 and reason in err and "no lasting DNSSEC proof" in err
+        assert not records(Path(f"{path}.sdpp"))[0].evidence
 
 
 def test_sign_falls_back_to_sectigo_and_never_fails_for_a_timestamp(env):

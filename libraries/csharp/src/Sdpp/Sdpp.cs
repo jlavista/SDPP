@@ -9,7 +9,7 @@ using System.Text.RegularExpressions;
 namespace Sdpp;
 
 /// <summary>
-/// The SDPP (Simple Domain Provenance Protocol) library API, version 0.4.0-preview.3 (see <c>libraries/API.md</c>): pure ML-DSA
+/// The SDPP (Simple Domain Provenance Protocol) library API, version 0.4.0-preview.4 (see <c>libraries/API.md</c>): pure ML-DSA
 /// (FIPS 204) signatures and SHA-512. Outside the <c>Sdpp</c> namespace, call it as <c>Sdpp.Sdpp.SignFile(...)</c> or add
 /// <c>using static Sdpp.Sdpp;</c>. ML-DSA needs .NET 10 on Windows (CNG) or Linux with OpenSSL 3.5 or later; macOS is not
 /// supported (<see cref="SdppPlatformException"/>).
@@ -17,7 +17,7 @@ namespace Sdpp;
 public static class Sdpp
 {
     /// <summary>Library API version.</summary>
-    public const string Version = "0.4.0-preview.3";
+    public const string Version = "0.4.0-preview.4";
 
     /// <summary>Signature algorithm registry names, default first (<c>mldsa87</c>, <c>mldsa65</c>).</summary>
     public static readonly IReadOnlyList<string> Algorithms = Array.AsReadOnly(Alg.Names.ToArray());
@@ -43,6 +43,14 @@ public static class Sdpp
     public const string PublicTsaRootsPem = PublicTsaRoots.Pem;
     /// <summary>Version of the built-in timestamp trust anchors.</summary>
     public const string PublicTsaRootsVersion = "2026-12-19";
+
+    /// <summary>Historical DNSSEC anchors for archival tools, not a substitute for validating the chain.</summary>
+    public static readonly IReadOnlyList<DnssecRootAnchor> DnssecRootDs = Array.AsReadOnly<DnssecRootAnchor>(
+    [
+        new("49AAC11D7B6F6446702E54A1607371607A1A41855200FD2CE1CDDE32F24E8FB5", 1279152000, 1547164800),
+        new("E06D44B80B8F1D39A95C0B0D7C65D08458E880409BBC683457104237C7F8EC8D", 1485993600, null),
+        new("683D2D0ACB8C9B712A1948B27F741219298D0A450D612C483AF444A4C0FB2B16", 1721260800, null),
+    ]);
 
     /// <summary>Selects <see cref="PublicTsaRootsPem"/> where TSA roots are expected.</summary>
     public const string PublicRoots = "public";

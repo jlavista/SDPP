@@ -16,6 +16,7 @@ import {
 } from '../../web/keyfile';
 import { inspectPublicKeyFile, inspectPublisherHttps } from '../../web/network';
 import { signFile, signedName, type SignOptions, type SignResult } from '../../web/sign-core';
+export { addSigningEvidence } from '../../web/sign-evidence';
 import type { Assessment } from '../../web/witness';
 
 export {

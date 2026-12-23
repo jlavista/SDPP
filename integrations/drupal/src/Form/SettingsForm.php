@@ -250,7 +250,8 @@ final class SettingsForm extends ConfigFormBase {
     ];
     $form['signing']['timestamp'] = [
       '#type' => 'checkbox',
-      '#title' => $this->t('Add RFC 3161 trusted timestamps (DigiCert / Sectigo)'),
+      '#title' => $this->t('Add DNSSEC evidence and an RFC 3161 timestamp'),
+      '#description' => $this->t('Cloudflare receives the public selector name. Certum receives a hash and nonce, or DigiCert / Sectigo for a signature timestamp alone. No file or private key is sent.'),
       '#default_value' => (bool) $config->get('timestamp'),
     ];
     $form['signing']['cli_path'] = [

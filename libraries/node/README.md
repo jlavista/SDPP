@@ -1,11 +1,11 @@
 # sdpp — Simple Domain Provenance Protocol for Node.js
 
-**Preview:** This version supports key record witnesses and three-resolver agreement.
+**Preview:** Check saved DNSSEC evidence offline or use live DNS. For unsigned DNS, check three resolvers and key record witnesses.
 
 Sign files with your domain's post-quantum ML-DSA key (FIPS 204: ML-DSA-87 by default, ML-DSA-65 also supported)
 and verify signed files through DNS (DNSSEC, or three agreeing operators with witnesses enabled by default), with optional RFC 3161 trusted
 timestamps. Every hash is SHA-512. This package implements the common SDPP library API (`libraries/API.md`, version
-0.4.0-preview.3, for draft-lavista-sdpp-01). It has the same functions and behavior as the Go reference and the Python, Rust, C#
+0.4.0-preview.4, for draft-lavista-sdpp-02). It has the same functions and behavior as the Go reference and the Python, Rust, C#
 and Java libraries, with names in camelCase.
 
 - ESM only, Node.js 24 or later, no runtime dependencies. The protocol code is the site's browser verifier in
@@ -26,11 +26,11 @@ and Java libraries, with names in camelCase.
 ## Install
 
 ```sh
-npm install ./sdpp-0.4.0-preview.3.tgz
+npm install ./sdpp-0.4.0-preview.4.tgz
 ```
 
-The published tarball above does not include the witness preview. To build the preview, start at
-the root of the extracted `sdpp-node-witness-preview-src.tar` or full checkout. The shared
+To build from source, start at the root of the extracted
+`sdpp-node-0.4.0-preview.4-src.tar` or full checkout. The shared
 `web/` sources and the bundler resolve dependencies from the root `node_modules`:
 
 ```sh
@@ -88,7 +88,7 @@ verify the same way.
 
 | Name | Value |
 |---|---|
-| `VERSION` | `'0.4.0-preview.3'` |
+| `VERSION` | `'0.4.0-preview.4'` |
 | `ALGORITHMS` | `['mldsa87', 'mldsa65']` |
 | `DEFAULT_ALGORITHM` | `'mldsa87'` |
 | `SUPPORTED_FORMATS` | `['png', 'jpeg', 'webp', 'gif', 'pdf', 'mov', 'mp4', 'webm', 'mp3', 'docx', 'xlsx', 'pptx', 'html', 'js', 'css', 'json']` |
@@ -299,7 +299,7 @@ These commands run in `libraries/node`:
 
 ```sh
 npm run build
-SDPP_PYTHON=/path/to/python npm test   # the Python interop tests need python/sdpp 0.4.0-preview.3 with its dependencies
+SDPP_PYTHON=/path/to/python npm test   # the Python interop tests need python/sdpp 0.4.0-preview.4 with its dependencies
 SDPP_LIVE=1 npm test                   # also verify the live example on sdpp.net (selector pq1)
 ```
 

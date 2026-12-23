@@ -38,31 +38,32 @@
       <article class="primer-copy" aria-label="SDPP proposals">
         <section>
           <h2 id="core" tabindex="-1">Core protocol</h2>
-          <p><cite>Simple Domain Provenance Protocol (SDPP): Domain-Based Content Authentication</cite><br><code>draft-lavista-sdpp-01</code> &middot; Juan Lavista Ferres</p>
+          <p><cite>Simple Domain Provenance Protocol (SDPP): Domain-Based Content Authentication</cite><br><code>draft-lavista-sdpp-02</code> &middot; Juan Lavista Ferres</p>
           <p>Start here for the <a href="#core-signature-algorithms">signature algorithms</a>, <a href="#core-domain-names-and-input-conversion">international domain names</a>, <a href="#core-signing-input-and-protected-content">signing input</a>, <a href="#core-detached-binding">detached sidecar</a> and <a href="#core-sdpp-binding-identifiers">binding registry</a>. Every verifier enforces record and evidence framing, lookup limits, <a href="#core-key-lifecycle">rotation, retirement and revocation</a>.</p>
           <p>The <a href="#core-publication-profiles">publication profiles</a> recommend DNSSEC. With unsigned DNS the publisher must maintain a signed history and obtain a witness capture for each key. The <a href="#core-dns-trust-model">DNS trust model</a> distinguishes local validation from reliance on a trusted resolver. A proven unsigned delegation requires three independent matching answers. If the public record does not corroborate them and there is no conflict, <a href="#core-publisher-https-confirmation">publisher HTTPS confirmation</a> requires separate permission.</p>
-          <p>See <a href="#core-results-for-people-and-software">results for people and software</a> for mixed signatures and exact expected-domain checks, <a href="#core-lookalike-domains">lookalike domains</a> for informational warnings, and <a href="#core-historical-verification-and-non-repudiation">historical verification and non-repudiation</a> for what retained evidence can establish.</p>
-          <p><a href="./drafts/draft-lavista-sdpp-01.md" download>Download the core draft (IETF Markdown)</a> &middot;
-            <a href="./drafts/draft-lavista-sdpp-01.html" aria-label="Core protocol HTML">HTML</a> &middot;
-            <a href="./drafts/draft-lavista-sdpp-01.txt" download aria-label="Core protocol plain text">Plain text</a> &middot;
-            <a href="./drafts/draft-lavista-sdpp-01.xml" download aria-label="Core protocol XML">XML</a></p>
+          <p>Documents may be private and need never appear online. See <a href="#core-results-for-people-and-software">results for people and software</a> for mixed signatures and exact expected-domain checks, <a href="#core-lookalike-domains">lookalike domains</a> for informational warnings, and <a href="#core-historical-verification-and-evidence-against-repudiation">cryptographic evidence against repudiation</a> for what recipients can establish.</p>
+          <p><a href="./drafts/draft-lavista-sdpp-02.md" download>Download the core draft (IETF Markdown)</a> &middot;
+            <a href="./drafts/draft-lavista-sdpp-02.html" aria-label="Core protocol HTML">HTML</a> &middot;
+            <a href="./drafts/draft-lavista-sdpp-02.txt" download aria-label="Core protocol plain text">Plain text</a> &middot;
+            <a href="./drafts/draft-lavista-sdpp-02.xml" download aria-label="Core protocol XML">XML</a></p>
           <details class="draft-reader">
             <summary>Read the full core proposal</summary>
-            <!-- reading-copy: draft-lavista-sdpp-01 -->
+            <!-- reading-copy: draft-lavista-sdpp-02 -->
           </details>
         </section>
         <section>
           <h2 id="evidence" tabindex="-1">Optional evidence</h2>
-          <p><cite>Simple Domain Provenance Protocol (SDPP): Optional Time and Archived DNSSEC Evidence</cite><br><code>draft-lavista-sdpp-evidence-01</code> &middot; Juan Lavista Ferres</p>
+          <p>DNSSEC-aware signers should <a href="#evidence-producing-and-preserving-evidence">preserve the chain and joint timestamp</a> by default. Recipients can add them with consent. The date is an upper bound on when both existed, not the time the document was signed.</p>
+          <p><cite>Simple Domain Provenance Protocol (SDPP): Optional Time and Archived DNSSEC Evidence</cite><br><code>draft-lavista-sdpp-evidence-02</code> &middot; Juan Lavista Ferres</p>
           <p><a href="#evidence-optional-rfc-3161-timestamps">RFC 3161 timestamps</a> can establish when a signature already existed. This proposal covers <a href="#evidence-renewal">renewal</a>, <a href="#evidence-timestamp-accuracy-and-multi-tsa-policy">clock uncertainty</a>, <a href="#evidence-trust-policy-and-reporting">authority and trust-list reporting</a>, and <a href="#evidence-optional-archived-dnssec-evidence">archived DNSSEC evidence</a>. A joint timestamp binds the signature and DNSSEC chain for offline historical verification without a publisher's key history. It never overrides live revocation. Without qualifying time evidence, a core verifier cannot accept a key with a retirement cutoff.</p>
           <p>The <a href="./downloads/tsa-policy-2026-12-19.txt">reference TSA policy</a> and <a href="./downloads/public-tsa-roots-2026-12-19.pem" download>root certificates (PEM)</a>, version 2026-12-19, are recommendations. A verifier may use its own explicitly configured roots.</p>
-          <p><a href="./drafts/draft-lavista-sdpp-evidence-01.md" download>Download the evidence draft (IETF Markdown)</a> &middot;
-            <a href="./drafts/draft-lavista-sdpp-evidence-01.html" aria-label="Optional evidence HTML">HTML</a> &middot;
-            <a href="./drafts/draft-lavista-sdpp-evidence-01.txt" download aria-label="Optional evidence plain text">Plain text</a> &middot;
-            <a href="./drafts/draft-lavista-sdpp-evidence-01.xml" download aria-label="Optional evidence XML">XML</a></p>
+          <p><a href="./drafts/draft-lavista-sdpp-evidence-02.md" download>Download the evidence draft (IETF Markdown)</a> &middot;
+            <a href="./drafts/draft-lavista-sdpp-evidence-02.html" aria-label="Optional evidence HTML">HTML</a> &middot;
+            <a href="./drafts/draft-lavista-sdpp-evidence-02.txt" download aria-label="Optional evidence plain text">Plain text</a> &middot;
+            <a href="./drafts/draft-lavista-sdpp-evidence-02.xml" download aria-label="Optional evidence XML">XML</a></p>
           <details class="draft-reader">
             <summary>Read the full evidence proposal</summary>
-            <!-- reading-copy: draft-lavista-sdpp-evidence-01 -->
+            <!-- reading-copy: draft-lavista-sdpp-evidence-02 -->
           </details>
         </section>
         <section>
@@ -94,7 +95,7 @@
         </section>
         <section>
           <h2 id="embedded" tabindex="-1">Embedded signatures</h2>
-          <p><cite>Simple Domain Provenance Protocol (SDPP): Embedded Signature Bindings</cite><br><code>draft-lavista-sdpp-embedded-01</code> &middot; Juan Lavista Ferres</p>
+          <p><cite>Simple Domain Provenance Protocol (SDPP): Embedded Signature Bindings</cite><br><code>draft-lavista-sdpp-embedded-02</code> &middot; Juan Lavista Ferres</p>
           <p>All 16 formats follow the same <a href="#embedded-common-rules-for-embedded-bindings">rules for placement and reconstruction</a> and <a href="#embedded-outcome-mapping">failure outcomes</a>. Each profile specifies how to recover the exact original bytes. Use a detached sidecar when the file falls outside its profile.</p>
           <dl>
             <dt>Images</dt><dd><a href="#embedded-png">PNG</a>, <a href="#embedded-jpeg">JPEG</a>, <a href="#embedded-webp">WebP</a>, <a href="#embedded-gif">GIF</a></dd>
@@ -102,13 +103,13 @@
             <dt>Documents</dt><dd><a href="#embedded-pdf">PDF</a>, <a href="#embedded-docx">DOCX</a>, <a href="#embedded-xlsx">XLSX</a>, <a href="#embedded-pptx">PPTX</a></dd>
             <dt>Text</dt><dd><a href="#embedded-html">HTML</a>, <a href="#embedded-javascript">JavaScript</a>, <a href="#embedded-css">CSS</a>, <a href="#embedded-json">JSON</a></dd>
           </dl>
-          <p><a href="./drafts/draft-lavista-sdpp-embedded-01.md" download>Download the embedded-bindings draft (IETF Markdown)</a> &middot;
-            <a href="./drafts/draft-lavista-sdpp-embedded-01.html" aria-label="Embedded bindings HTML">HTML</a> &middot;
-            <a href="./drafts/draft-lavista-sdpp-embedded-01.txt" download aria-label="Embedded bindings plain text">Plain text</a> &middot;
-            <a href="./drafts/draft-lavista-sdpp-embedded-01.xml" download aria-label="Embedded bindings XML">XML</a></p>
+          <p><a href="./drafts/draft-lavista-sdpp-embedded-02.md" download>Download the embedded-bindings draft (IETF Markdown)</a> &middot;
+            <a href="./drafts/draft-lavista-sdpp-embedded-02.html" aria-label="Embedded bindings HTML">HTML</a> &middot;
+            <a href="./drafts/draft-lavista-sdpp-embedded-02.txt" download aria-label="Embedded bindings plain text">Plain text</a> &middot;
+            <a href="./drafts/draft-lavista-sdpp-embedded-02.xml" download aria-label="Embedded bindings XML">XML</a></p>
           <details class="draft-reader">
             <summary>Read the full embedded-bindings proposal</summary>
-            <!-- reading-copy: draft-lavista-sdpp-embedded-01 -->
+            <!-- reading-copy: draft-lavista-sdpp-embedded-02 -->
           </details>
         </section>
         <section>

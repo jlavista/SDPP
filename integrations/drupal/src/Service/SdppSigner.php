@@ -164,6 +164,9 @@ final class SdppSigner {
       return ['ok' => FALSE, 'message' => $msg];
     }
 
+    if ($wantTs && empty($decoded['timestamp']['dns_evidence'])) {
+      $logger->warning('No lasting DNSSEC proof added to @file. Check DNSSEC and the timestamp authority.', ['@file' => basename($filePath)]);
+    }
     if ($actualMode === 'embedded') {
       if (@rename($tmpOut, $filePath)) {
         $logger->info('Signed @file (embedded) with @sel._sdpp.@dom.', [

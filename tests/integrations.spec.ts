@@ -1,15 +1,19 @@
 import { expect, test } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { get, type IncomingMessage } from 'node:http';
 import { resolve } from 'node:path';
+import { buffer } from 'node:stream/consumers';
 import { loadPrivateKey } from '../web/keyfile';
 import { historyAdd } from '../web/keyhistory';
 import { ACAO, AUTHENTIC_DATA, answerDns, dnsResponse, dohQuery, other, ref, REVOKED_TXT, routeHttps, soa } from './helpers';
 
-const version = '0.4.0-preview.3';
+const version = '0.4.0-preview.4';
 
 test('bundled CMS checker respects network choices and requires history and a capture for unsigned DNS', async ({ page }) => {
   const key = await loadPrivateKey(Buffer.from(ref.private_key_pem));
-  const bundle = execFileSync('tar', ['-xOf', resolve('dist', 'downloads', `sdpp-drupal-${version}.tar.gz`), 'sdpp/js/sdpp-browser.js']);
+  const bundle = execFileSync('tar', ['-xOf', resolve('dist', 'downloads', `sdpp-drupal-${version}.tar.gz`),
+    'sdpp/js/sdpp-browser.js'], { maxBuffer: 4 * 1024 * 1024 });
   await page.route('**/cms.html', route => route.fulfill({ contentType: 'text/html', body: '<title>CMS</title>' }));
   await page.route('**/sdpp-browser.js', route => route.fulfill({ contentType: 'text/javascript', body: bundle }));
   await page.goto('./cms.html');
@@ -158,20 +162,26 @@ test.describe('Platform Integrations page (integrations.html)', () => {
     );
   });
 
-  test('serves all preview integration downloads and SHA256SUMS cleanly', async ({ request }) => {
+  test('serves all preview integration downloads and SHA256SUMS cleanly', async ({ request, baseURL }) => {
     const files = [
       `./downloads/sdpp-wordpress-${version}.zip`,
       `./downloads/sdpp-cloudflare-${version}.zip`,
-      './downloads/sdpp-cloudflare-worker.js',
+      `./downloads/sdpp-cloudflare-worker-${version}.js`,
       `./downloads/sdpp-drupal-${version}.tar.gz`,
       `./downloads/sdpp-ojs-${version}.tar.gz`,
-      `./downloads/sdpp-integrations-${version}-SHA256SUMS.txt`,
     ];
+    const manifest = await request.get(`./downloads/sdpp-integrations-${version}-SHA256SUMS.txt`);
+    expect(manifest.status()).toBe(200);
+    const sums = (await manifest.text()).trim().split(/\r?\n/);
+    expect(sums).toHaveLength(files.length);
     for (const file of files) {
-      const res = await request.get(file);
-      expect(res.status(), `HTTP 200 for ${file}`).toBe(200);
-      const body = await res.body();
+      // Vite labels .tar.gz as Content-Encoding: gzip. Hash the archive before HTTP decoding.
+      const res = await new Promise<IncomingMessage>((accept, reject) =>
+        get(new URL(file, baseURL), accept).on('error', reject));
+      const body = await buffer(res);
+      expect(res.statusCode, `HTTP 200 for ${file}`).toBe(200);
       expect(body.length, `non-empty ${file}`).toBeGreaterThan(100);
+      expect(sums).toContain(`${createHash('sha256').update(body).digest('hex')}  ${file.split('/').pop()}`);
     }
   });
 });

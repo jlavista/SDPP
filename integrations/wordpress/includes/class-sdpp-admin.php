@@ -250,6 +250,7 @@ final class SDPP_Admin {
                     </label>
                 </div>
                 <p class="sdpp-actions">
+                    <label><input type="checkbox" id="sdpp-browser-evidence" <?php checked(!empty($settings['timestamp'])); ?>> Add DNSSEC evidence. Cloudflare sees the domain and selector; Certum receives a hash and nonce via rfc3161.ai.moda. The resolver and relay see your IP.</label><br>
                     <button type="button" class="button button-primary" id="sdpp-btn-sign-browser">Sign selected file in browser</button>
                 </p>
                 <div id="sdpp-sign-status" class="sdpp-status" aria-live="polite"></div>
@@ -271,7 +272,7 @@ final class SDPP_Admin {
                                 </tr>
                                 <tr>
                                     <th>Trusted timestamps</th>
-                                    <td><label><input type="checkbox" name="sdpp_timestamp" value="1" <?php checked(!empty($settings['timestamp'])); ?>> Request RFC 3161 timestamp from DigiCert / Sectigo</label></td>
+                                    <td><label><input type="checkbox" name="sdpp_timestamp" value="1" <?php checked(!empty($settings['timestamp'])); ?>> Request DNSSEC evidence and a trusted timestamp (Cloudflare sees the selector; Certum, or DigiCert / Sectigo for a signature alone, receives a hash and nonce)</label></td>
                                 </tr>
                                 <tr>
                                     <th><code>sdpp</code> binary path</th>

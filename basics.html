@@ -22,7 +22,7 @@
         <h1>How SDPP works</h1>
         <p class="lede">A colleague forwards you a company press release. It looks official, but how can you tell whether the company signed this copy?</p>
       </div>
-      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-01</code></a></p>
+      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-02</code></a></p>
     </header>
 
     <div class="primer">
@@ -44,6 +44,7 @@
         <section>
           <h2 id="what-is-sdpp" tabindex="-1">What is SDPP?</h2>
           <p>Simple Domain Provenance Protocol (SDPP) lets an Internet domain sign the exact contents of a file. The signature includes the public key. Anyone can include a key, so a reader must check two things: <strong>Does this signature match my copy?</strong> and <strong>Did the named domain authorize this key?</strong></p>
+          <p>The key record is public. The file need not be. A company can sign a confidential offer letter and send it directly to one person. Neither the letter nor its address has to appear on a website. The public press release below is just one example.</p>
           <p>A publisher can put the signature in a companion <code>.sdpp</code> file, called a <strong>sidecar</strong>, without changing the original. For <a href="./developers.html#embedded">16 formats</a> the publisher can instead embed it in a signed copy: images (PNG, JPEG, WebP, GIF), media (MP4, MOV, WebM, MP3), documents (PDF, DOCX, XLSX, PPTX) and text (HTML, JavaScript, CSS, JSON).</p>
           <p>SDPP signatures use ML-DSA, the post-quantum signature algorithm that NIST standardized in <a href="https://csrc.nist.gov/pubs/fips/204/final">FIPS 204</a>, designed to resist attacks by quantum computers.</p>
           <p>If you know <a href="https://www.rfc-editor.org/rfc/rfc6376">DKIM</a> from email, the idea is similar: look up a domain's key in DNS to verify who signed the data. SDPP applies that idea to files. Signing does not encrypt them.</p>
@@ -71,7 +72,7 @@
         </section>
         <section>
           <h2 id="dnssec-and-dns" tabindex="-1">DNSSEC or unsigned DNS?</h2>
-          <p>Both use DNS. The difference is whether your device can authenticate the answer. <strong>SDPP recommends DNSSEC</strong> (DNS Security Extensions), but many domains have not enabled it. A <a href="https://domainintel.app/research/state-of-domain-security-2026" rel="noreferrer">June 2026 survey</a> found DNSSEC keys at <strong>10.9%</strong> of the 1,000 most popular domains in the Tranco ranking. That is roughly one in ten in this sample, not a measure of the entire Internet. Publishing a key alone does not prove that the chain of trust validates.</p>
+          <p>Both use DNS. The difference is whether you can authenticate the answer. <strong>SDPP recommends DNSSEC</strong> (DNS Security Extensions) but does not require it. In a <a href="https://www.stingrai.io/blog/dns-security-census-2026">December 2026 census</a>, DNSSEC validated for <strong>10.8%</strong> of the 9,937 domains that returned a delegation in the Tranco top 10,000. That is about one in ten in this sample, not a worldwide rate. <a href="./dns-vs-dnssec.html">Compare the two approaches</a>.</p>
           <dl>
             <dt>DNSSEC (recommended)</dt>
             <dd>DNS signatures link the fingerprint to a trusted root. Your device can validate that chain itself or rely on a trusted validating resolver. The company needs no witness, website copy or separate key history. With the right evidence saved, you can also check the past authorization <a href="#offline">offline</a>.</dd>
@@ -100,7 +101,8 @@
           <h2 id="offline" tabindex="-1">What can I verify offline?</h2>
           <p>With either setup you can check that the press release still matches the signature and its enclosed key. That alone cannot tell you who authorized the key.</p>
           <p><strong>With DNSSEC, you can preserve that second check.</strong> Save the file and a signature containing the authenticated DNS chain (<code>dns=</code>) and a trusted RFC 3161 timestamp covering both the signature and that chain (<code>tst=</code>). With the necessary trust anchors, the <a href="./verify-file.html#files">verifier's offline mode</a> can check the historical authorization even if the company closes or the domain expires. An ordinary signature timestamp alone is not enough.</p>
-          <p><strong>Offline is not a current status check.</strong> It cannot reveal a later revocation. Live revocation takes precedence. With unsigned DNS, witness copies and independently kept histories help show what was published and when changes appeared, but cannot prove historical DNS authorization. Preserved evidence helps resolve disputes about signing (non-repudiation); it does not prove which person used a key or guarantee a legal outcome.</p>
+          <p>Signing tools try to include both pieces by default. If they are missing, choose <strong>Preserve verification evidence</strong> after a live <strong>Verified (DNSSEC)</strong> result. Save the new copy. The timestamp dates preservation, not signing.</p>
+          <p><strong>Offline is not a current status check.</strong> It cannot reveal a later revocation. Live revocation takes precedence. With unsigned DNS, witness copies and independently kept histories help show what was published and when changes appeared, but cannot prove historical DNS authorization. Read the <a href="./dns-vs-dnssec.html#limits">limits of cryptographic evidence against repudiation</a>.</p>
         </section>
         <section>
           <h2 id="reading-a-result" tabindex="-1">What does a result tell me?</h2>

@@ -434,20 +434,20 @@ function wireVerify() {
     result.replaceChildren(busyCard('Checking the signature, DNS and selected public records…'));
     expected.disabled = true;
     try {
+      const selection = { file: picker.state.info.id, sidecar: sidecar?.id || '' };
       const r = await api('/api/verify', {
         expectedDomain: expected.value.trim(),
         localDnssec: $('verify-local-dnssec').checked,
         confirmPublisher: $('verify-publisher').checked,
         witnessIds: [...form.querySelectorAll('[name=witness]:checked')].map(i => i.value),
         minWitnesses: Number($('verify-minimum').value),
-        file: picker.state.info.id,
-        sidecar: sidecar?.id || '',
+        ...selection,
         resolver: $('verify-resolver').value,
         tsaRoots: $('verify-tsa').checked ? 'public' : 'none',
         history: $('verify-history').checked,
         registration: $('verify-registration').checked,
       });
-      result.replaceChildren(...renderVerify(r));
+      result.replaceChildren(...renderVerify(r, selection));
     } catch (err) {
       result.replaceChildren(errorCard('Could not verify', err));
       markInvalid(form, err.field);
@@ -509,7 +509,28 @@ function timestampFact(rec) {
   }
 }
 
-function renderVerify(r) {
+function evidenceAction(selection, rec, record, renew) {
+  const label = renew ? 'Renew verification evidence' : 'Preserve verification evidence';
+  const button = h('button', { type: 'button', class: 'button', text: label });
+  const status = h('p', { role: 'status' });
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    status.textContent = 'Requesting trusted time…';
+    try {
+      const result = await api('/api/verification-evidence', { ...selection, line: rec.record, record, renew, confirm: true });
+      status.replaceChildren(saveLink(result.id, result.name, `Save ${result.name} with evidence`),
+        ` Renew before ${result.renewBefore}.`);
+    } catch (err) {
+      status.textContent = `Evidence not added: ${err.message}. Your copy is unchanged.`;
+      button.disabled = false;
+    }
+  });
+  return h('div', {}, h('p', { class: 'hint', text:
+    (renew ? 'Renewal keeps the original timestamp. ' : 'Cloudflare receives the public selector name and your IP. Evidence dates preservation, not signing. ') +
+    'Continuing sends a hash and nonce to a timestamp authority, which sees your IP. Your files stay on this device.' }), button, status);
+}
+
+function renderVerify(r, selection) {
   const many = r.records.length > 1;
   const cards = r.records.map((rec, i) => {
     const state = r.summary.states[i];
@@ -571,8 +592,12 @@ function renderVerify(r) {
     const details = h('details', { class: 'details' }, h('summary', { text: 'Details' }),
       h('dl', {}, [...(rec.details || []), ...more].map(d => h('div', {}, h('dt', { text: d.label }), h('dd', { text: d.value })))),
       rec.record ? h('pre', { text: rec.record }) : null);
+    const canAdd = rec.offlineValid && rec.record && !r.domainMismatch && rec.tokens < 4;
+    const preserve = canAdd && rec.status === 'Verified (DNSSEC)' && !rec.record.includes('; dns=');
+    const renew = canAdd && rec.timeStatus === 'trusted' && rec.proofs?.at(-1)?.token === rec.tokens;
     return card(rec.kind, title, h('p', { class: 'verdict-headline' }, headline),
-      h('p', { class: 'verdict-reason', text: reason }), extra, facts(...rows), historyFacts(rec.history), details);
+      h('p', { class: 'verdict-reason', text: reason }), extra, facts(...rows), historyFacts(rec.history), details,
+      preserve && evidenceAction(selection, rec, i + 1, false), renew && evidenceAction(selection, rec, i + 1, true));
   });
   if (many) cards.unshift(h('p', { class: 'note', text: (r.summary.mixed_results ? 'Mixed results: ' : '') + r.summary.domains.map(group =>
     `${group.domain || 'Unidentified'}: ${group.records.map(i => r.records[i].status).join(', ')}`).join('; ') }));
@@ -668,7 +693,11 @@ function wireSign() {
   });
   const historyFile = subPicker('sign-history', 'history', clear);
 
-  $('sign-ts').addEventListener('change', clear);
+  $('sign-ts').addEventListener('change', () => {
+    $('sign-dns').disabled = !$('sign-ts').checked;
+    clear();
+  });
+  $('sign-dns').addEventListener('change', clear);
   $('goto-keys').addEventListener('click', e => { e.preventDefault(); selectTab('keys', true); });
   for (const id of ['sign-pass', 'sign-domain', 'sign-selector', 'sign-folder', 'sign-source', 'sign-tsa']) {
     $(id).addEventListener('input', () => { $(id).removeAttribute('aria-invalid'); });
@@ -686,6 +715,7 @@ function wireSign() {
       selector: selector.value,
       embed: embed.checked,
       timestamp: $('sign-ts').checked,
+      noDnsEvidence: !$('sign-dns').checked,
       tsaUrl: $('sign-tsa').value,
       source: $('sign-source').value,
       folder: $('sign-folder').value,
@@ -717,7 +747,7 @@ function domainCaveat(r) {
 
 function stampFact(t) {
   return fact('Timestamp', h('span', { class: 'badge good', text: 'Trusted' }), t.text,
-    h('small', { text: `by ${t.authority}; ${timestampTrust(t)}`, title: t.url }));
+    h('small', { text: `by ${t.authority}; ${timestampTrust(t)}${t.dnsEvidence ? '; includes jointly timestamped DNSSEC evidence' : ''}`, title: t.url }));
 }
 
 function renderSigned(r, info) {
@@ -726,7 +756,7 @@ function renderSigned(r, info) {
   const sidecar = r.files.find(f => f.role === 'sidecar');
   const reason = embedded
     ? `The signature is inside this ${r.formatLabel}. Check it in the intended application before sharing. Anyone can verify it with SDPP.`
-    : `${info && !info.format ? 'This file type cannot carry a signature inside it, so ' : 'Your file is unchanged; '}the signature is in ${sidecar?.name}. Publish both files side by side.`;
+    : `${info && !info.format ? 'This file type cannot carry a signature inside it, so ' : 'Your file is unchanged; '}the signature is in ${sidecar?.name}. Send both files to your intended recipients.`;
   const where = r.nextToOriginal ? `Saved next to the original, in ${r.folder}:` : `Saved in ${r.folder}:`;
   const notes = [];
   if (r.updatedSidecar) notes.push(h('p', { class: 'note', text: `${sidecar?.name} already existed; your signature was added to it.` }));
@@ -756,7 +786,7 @@ function renderFolder(r) {
   const n = r.written.length;
   const rel = p => p.startsWith(r.folder) ? p.slice(r.folder.length).replace(/^[\\/]/, '') : p;
   const rows = r.files.map(f => h('li', {}, rel(f.path),
-    f.timestamp ? h('span', { class: 'muted', text: ` · timestamp ${f.timestamp.text} by ${f.timestamp.authority}; ${timestampTrust(f.timestamp)}` }) : null));
+    f.timestamp ? h('span', { class: 'muted', text: ` · ${f.timestamp.dnsEvidence ? 'DNSSEC evidence and ' : ''}timestamp ${f.timestamp.text} by ${f.timestamp.authority}; ${timestampTrust(f.timestamp)}` }) : null));
   const body = [];
   if (r.error) body.push(h('p', { class: 'note warn', text: `Stopped early: ${r.error}` }));
   for (const w of r.warnings) body.push(h('p', { class: 'note warn', text: w }));

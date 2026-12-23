@@ -72,16 +72,16 @@ function pythonEnv() {
   return { ...process.env, PYTHONPATH: [...extra, ...current].join(process.platform === 'win32' ? ';' : ':'), PYTHONIOENCODING: 'utf-8' };
 }
 
-/** Why the Python interop tests are skipped, or false (the Python port must declare version 0.4.0-preview.3). */
+/** Why the Python interop tests are skipped, or false (the Python port must declare version 0.4.0-preview.4). */
 export const PYTHON_SKIP = (() => {
   const init = existsSync(PYTHON_INIT) ? readFileSync(PYTHON_INIT, 'utf8') : '';
-  if (!/^__version__\s*=\s*["']0\.4\.0-preview\.3["']/m.test(init)) return 'python/sdpp does not declare __version__ = "0.4.0-preview.3" yet';
+  if (!/^__version__\s*=\s*["']0\.4\.0-preview\.4["']/m.test(init)) return 'python/sdpp does not declare __version__ = "0.4.0-preview.4" yet';
   try {
-    execFileSync(process.env.SDPP_PYTHON || 'python', ['-c', 'import sdpp, pyhanko; assert sdpp.__version__ == "0.4.0-preview.3"'],
+    execFileSync(process.env.SDPP_PYTHON || 'python', ['-c', 'import sdpp, pyhanko; assert sdpp.__version__ == "0.4.0-preview.4"'],
       { env: pythonEnv(), stdio: 'ignore' });
     return false;
   } catch {
-    return 'no Python with python/sdpp 0.4.0-preview.3 and pyhanko (set SDPP_PYTHON)';
+    return 'no Python with python/sdpp 0.4.0-preview.4 and pyhanko (set SDPP_PYTHON)';
   }
 })();
 

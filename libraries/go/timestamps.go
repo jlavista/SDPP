@@ -490,10 +490,10 @@ func implicitInteger(t tlv) (int64, error) {
 // upperBound returns T_high = genTime + accuracy at microsecond precision (a finer fraction rounds
 // up); ok is false when the token omits accuracy. An invalid accuracy or genTime is an error.
 func (info *tstInfo) upperBound() (time.Time, bool, error) {
-	return info.timeBounds(nil)
+	return info.timeBounds(nil, nil)
 }
 
-func (info *tstInfo) timeBounds(accuracyMs **float64) (upper time.Time, ok bool, err error) {
+func (info *tstInfo) timeBounds(accuracyMs **float64, lower *time.Time) (upper time.Time, ok bool, err error) {
 	if info.accuracy == nil {
 		return time.Time{}, false, nil
 	}
@@ -545,6 +545,9 @@ func (info *tstInfo) timeBounds(accuracyMs **float64) (upper time.Time, ok bool,
 		if j < len(fraction) {
 			micro += int64(fraction[j] - '0')
 		}
+	}
+	if lower != nil {
+		*lower = time.Unix(exact.Unix()-seconds, (micro-millis*1000-micros)*1000).UTC()
 	}
 	if len(fraction) > 6 && strings.Trim(fraction[6:], "0") != "" {
 		micro++
@@ -1304,7 +1307,7 @@ func validateTimestampInner(roots []*x509.Certificate, raw, target []byte) (*Tim
 	proof := &TimestampProof{Time: moment.Unix(), Authority: humanFriendlyName(leaf.RawSubject), NotAfter: notAfter.Unix(), genTime: moment}
 	proof.AnchorSHA256 = fmt.Sprintf("%x", sha256.Sum256(anchor.Raw))
 	proof.TrustSource = "user-supplied"
-	if _, _, err := info.timeBounds(&proof.AccuracyMs); err != nil {
+	if _, _, err := info.timeBounds(&proof.AccuracyMs, nil); err != nil {
 		return nil, err
 	}
 	return proof, nil

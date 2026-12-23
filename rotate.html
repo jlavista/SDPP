@@ -28,7 +28,7 @@
           <a href="./specifications.html#core-key-lifecycle">Key lifecycle in the draft</a>
         </div>
       </div>
-      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core-key-lifecycle"><code>draft-lavista-sdpp-01</code></a></p>
+      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core-key-lifecycle"><code>draft-lavista-sdpp-02</code></a></p>
     </header>
     <div class="primer">
       <nav class="primer-index" aria-labelledby="contents-title">
@@ -71,6 +71,7 @@
         </section>
         <section>
           <h2 id="revocation" tabindex="-1">Revoke a compromised key</h2>
+          <p>Revoking a key changes its live status. It cannot erase a recipient's copy of an authenticated record and a joint timestamp. A saved DNSSEC signature can remain valid after revocation, so the proof alone cannot establish that the file predates it. <a href="./dns-vs-dnssec.html#limits">Keep DNSSEC signature lifetimes short</a> to reduce this window.</p>
           <p>A revocation replaces the selector's key record with the same line and an empty <code>ph=</code>. Keep the selector's algorithm name; verifiers do not compare it for a revocation. For <code>press1</code>:</p>
           <pre><code>v=SDPP1; a=mldsa87; ph=</code></pre>
           <ol>

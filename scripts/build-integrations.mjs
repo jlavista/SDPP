@@ -16,7 +16,7 @@ import { join, relative, resolve } from 'node:path';
 import { deflateRawSync } from 'node:zlib';
 import { build } from 'vite';
 
-export const INTEGRATIONS_VERSION = '0.4.0-preview.3';
+export const INTEGRATIONS_VERSION = '0.4.0-preview.4';
 
 // Standard IEEE 802.3 CRC-32 table for POSIX-safe deterministic ZIP archives.
 const CRC32_TABLE = new Uint32Array(256);
@@ -171,7 +171,7 @@ export async function buildIntegrations(outDir = 'public/downloads') {
     writePosixZip(cfParent, 'sdpp-cloudflare', join(absOut, cfZip));
 
     // Also publish the single-file Worker directly for quick copy-paste / curl.
-    const cfWorkerFile = 'sdpp-cloudflare-worker.js';
+    const cfWorkerFile = `sdpp-cloudflare-worker-${INTEGRATIONS_VERSION}.js`;
     copyFileSync(resolve(root, 'integrations/cloudflare/src/worker.js'), join(absOut, cfWorkerFile));
 
     // 4. Stage & package Drupal 10/11 module (tar.gz with sdpp/ root folder).

@@ -934,6 +934,14 @@ func sha512Of(data []byte) []byte {
 	return sum[:]
 }
 
+func jointTarget(r *Record, binding string, wire []byte) ([]byte, error) {
+	input, err := signingInput(r.Unsigned, binding)
+	if err != nil {
+		return nil, err
+	}
+	return cat([]byte("SDPP-DNSSEC1\x00"), sha512Of(input), sha512Of(r.Signature), sha512Of(wire)), nil
+}
+
 func directTarget(r *Record, binding string, imprint []byte) []byte {
 	if bytes.Equal(imprint, sha512Of(r.Signature)) {
 		return r.Signature
@@ -943,12 +951,11 @@ func directTarget(r *Record, binding string, imprint []byte) []byte {
 			continue
 		}
 		dns, err := decode64(field.Value, -1)
-		input, inputErr := signingInput(r.Unsigned, binding)
-		if err != nil || inputErr != nil || len(dns) > 16384 {
+		if err != nil || len(dns) > maxDNSBytes {
 			return nil
 		}
-		joint := cat([]byte("SDPP-DNSSEC1\x00"), sha512Of(input), sha512Of(r.Signature), sha512Of(dns))
-		if bytes.Equal(imprint, sha512Of(joint)) {
+		joint, err := jointTarget(r, binding, dns)
+		if err == nil && bytes.Equal(imprint, sha512Of(joint)) {
 			return joint
 		}
 	}

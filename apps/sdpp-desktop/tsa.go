@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -18,7 +19,7 @@ import (
 
 // RFC 3161 transport and the timestamp client of the command line and the app: the default
 // authorities with fallback, retries with backoff, HTTP 429 / Retry-After and Sectigo pacing.
-// Only the request (a SHA-512 hash of the signature and a nonce) is sent.
+// Only the request (a SHA-512 imprint and a nonce) is sent.
 
 const (
 	tsaConnectTimeout = 5 * time.Second
@@ -26,10 +27,13 @@ const (
 	tsaAttempts       = 3
 	tsaBackoff        = 2 * time.Second
 	tsaMaxWait        = 120 * time.Second
+	// Unlike the bare timestamp defaults, Certum includes signed RFC 3161 accuracy.
+	archiveTSAURL = "http://time.certum.pl"
 )
 
 // Hooks replaced by tests.
 var (
+	collectDNS = sdpp.CollectDNSSECEvidence
 	// defaultTSAURLs are tried in order: DigiCert, then Sectigo.
 	defaultTSAURLs = append([]string(nil), sdpp.DefaultTSAURLs...)
 	// pqTSAURL is the experimental post-quantum authority of --tsa pq (BeatQuantum, CNSA 2.0 profile,
@@ -154,13 +158,16 @@ func transportError(err error) error {
 // not retried: the next one is tried at once, and it is skipped for the rest of the run.
 type tsaClient struct {
 	urls        []string
+	second      string
+	noDNS       bool
+	preserve    bool
 	log         func(string)
 	last        map[string]time.Time
 	unreachable map[string]bool
 }
 
-func newTSAClient(urls []string, log func(string)) *tsaClient {
-	return &tsaClient{urls: urls, log: log, last: map[string]time.Time{}, unreachable: map[string]bool{}}
+func newTSAClient(urls []string, log func(string), noDNS bool) *tsaClient {
+	return &tsaClient{urls: urls, noDNS: noDNS, log: log, last: map[string]time.Time{}, unreachable: map[string]bool{}}
 }
 
 func (c *tsaClient) logf(format string, args ...any) {
@@ -219,9 +226,13 @@ func (c *tsaClient) exchange(rawURL string, request []byte) ([]byte, error) {
 
 // fetch returns the URL of the first authority whose response accept takes; the error lists every
 // failure.
-func (c *tsaClient) fetch(request []byte, accept func(response []byte) error) (string, error) {
+func (c *tsaClient) fetch(request []byte, joint bool, accept func(response []byte) error) (string, error) {
 	var failures []string
-	for _, u := range c.urls {
+	urls := c.urls
+	if joint && slices.Equal(urls, defaultTSAURLs) {
+		urls = []string{archiveTSAURL}
+	}
+	for _, u := range urls {
 		if c.unreachable[u] {
 			failures = append(failures, u+": unreachable earlier in this run")
 			continue
@@ -239,23 +250,28 @@ func (c *tsaClient) fetch(request []byte, accept func(response []byte) error) (s
 
 // stampResult is an attached timestamp: the authority URL and the validated token.
 type stampResult struct {
-	URL   string
-	Proof *sdpp.TimestampProof
+	URL     string
+	Proof   *sdpp.TimestampProof
+	Joint   bool
+	Warning string
+	Second  *stampResult
 }
 
 type stampJSON struct {
 	sdpp.TimestampTrust
-	Time      int64  `json:"time"`
-	Authority string `json:"authority"`
-	NotAfter  int64  `json:"not_after"`
-	URL       string `json:"url"`
+	Time      int64      `json:"time"`
+	Authority string     `json:"authority"`
+	NotAfter  int64      `json:"not_after"`
+	URL       string     `json:"url"`
+	Joint     bool       `json:"dns_evidence,omitempty"`
+	Second    *stampJSON `json:"second,omitempty"`
 }
 
 func (s *stampResult) json() *stampJSON {
 	if s == nil {
 		return nil
 	}
-	return &stampJSON{s.Proof.TimestampTrust, s.Proof.Time, s.Proof.Authority, s.Proof.NotAfter, s.URL}
+	return &stampJSON{s.Proof.TimestampTrust, s.Proof.Time, s.Proof.Authority, s.Proof.NotAfter, s.URL, s.Joint, s.Second.json()}
 }
 
 func trustText(t sdpp.TimestampTrust) string {
@@ -267,7 +283,14 @@ func trustText(t sdpp.TimestampTrust) string {
 }
 
 func (s *stampResult) text() string {
-	return fmt.Sprintf("%s by %s (%s); %s", formatTime(s.Proof.Time), s.Proof.Authority, s.URL, trustText(s.Proof.TimestampTrust))
+	text := fmt.Sprintf("%s by %s (%s); %s", formatTime(s.Proof.Time), s.Proof.Authority, s.URL, trustText(s.Proof.TimestampTrust))
+	if s.Joint {
+		text += "; includes jointly timestamped DNSSEC evidence"
+	}
+	if s.Second != nil {
+		text += "; second authority: " + s.Second.text()
+	}
+	return text
 }
 
 func stampFailed(path string, err error) string {
@@ -279,28 +302,117 @@ func stampFailed(path string, err error) string {
 // of target (a .sdpp file when name ends in .sdpp, else a file with an embedded signature).
 func stamp(target []byte, name string, client *tsaClient, roots *stampRoots, record string, renew bool) ([]byte, *stampResult, error) {
 	opts := &sdpp.TimestampOptions{Record: record, Filename: name, Renew: renew}
+	var warning string
+	if !renew && !client.noDNS {
+		evidence, err := collectDNS(target, opts)
+		if err != nil {
+			if client.second != "" {
+				return nil, nil, fmt.Errorf("no lasting DNSSEC proof added: two joint timestamps require a validated chain: %w", err)
+			}
+			if client.preserve {
+				return nil, nil, fmt.Errorf("cannot preserve: %w", err)
+			}
+			warning = "No lasting DNSSEC proof added: " + err.Error() + ". A signature timestamp alone cannot prove domain authorization."
+		} else {
+			if client.preserve {
+				if err := evidence.CheckPreservation(target, opts, roots.certs); err != nil {
+					return nil, nil, err
+				}
+			}
+			opts.DNSEvidence = evidence
+		}
+	}
 	request, err := sdpp.TimestampRequest(target, opts)
 	if err != nil {
 		return nil, nil, err
 	}
 	var out []byte
-	var proof *sdpp.TimestampProof
-	u, err := client.fetch(request, func(response []byte) error {
-		o, err := sdpp.TimestampAttach(target, request, response, roots.certs, opts)
+	var proofs []*sdpp.TimestampProof
+	joint := opts.DNSEvidence != nil
+	u, err := client.fetch(request, joint, func(response []byte) error {
+		exchanges := []sdpp.TimestampExchange{{Request: request, Response: response}}
+		if client.second != "" {
+			q, err := sdpp.TimestampRequest(target, opts)
+			if err != nil {
+				return err
+			}
+			reply, err := client.exchange(client.second, q)
+			if err != nil {
+				return fmt.Errorf("second timestamp authority: %w", err)
+			}
+			exchanges = append(exchanges, sdpp.TimestampExchange{Request: q, Response: reply})
+		}
+		o, validated, err := sdpp.TimestampAttachResponses(target, roots.certs, opts, exchanges...)
 		if err != nil {
 			return err
 		}
-		p, err := timestampProof(o, name, record, renew, roots)
-		if err != nil {
-			return err
+		if roots.public {
+			version := sdpp.PublicTSARootsVersion
+			for _, p := range validated {
+				p.TrustSource, p.TrustVersion = "built-in", &version
+			}
 		}
-		out, proof = o, p
+		out, proofs = o, validated
 		return nil
 	})
 	if err != nil {
+		if joint || warning != "" {
+			return nil, nil, fmt.Errorf("%w; no lasting DNSSEC proof added", err)
+		}
 		return nil, nil, err
 	}
-	return out, &stampResult{u, proof}, nil
+	result := &stampResult{URL: u, Proof: proofs[0], Joint: joint, Warning: warning}
+	if len(proofs) == 2 {
+		result.Second = &stampResult{URL: client.second, Proof: proofs[1], Joint: true}
+	}
+	return out, result, nil
+}
+
+// A sidecar alone is sufficient for timestamping but not for a recipient's
+// preservation action: check its selected signature against the actual file.
+func recipientStamp(data, sidecar []byte, name, record string, renew bool, client *tsaClient, roots *stampRoots) ([]byte, *stampResult, error) {
+	if sidecar != nil {
+		checks, err := sdpp.VerifyOffline(data, sidecar, name)
+		if err != nil {
+			return nil, nil, err
+		}
+		n := len(checks)
+		if record != sdpp.LastRecord {
+			n, err = strconv.Atoi(record)
+		}
+		if err != nil || n < 1 || n > len(checks) || !checks[n-1].Valid {
+			return nil, nil, errors.New("Selected signature does not match the file")
+		}
+		data, name = sidecar, name+".sdpp"
+	} else if isSidecarName(name) {
+		return nil, nil, errors.New("Choose the content file, not its .sdpp sidecar")
+	} else if sdpp.DetectFormat(data, name) == "" {
+		return nil, nil, errors.New("No embedded signature found; supply the content file and its .sdpp sidecar")
+	}
+	client.preserve = !renew
+	return stamp(data, name, client, roots, record, renew)
+}
+
+func (c *cli) stampClient(noTimestamp, noDNS, renew bool, tsa, tsaCA, second *strOpt) (*tsaClient, error) {
+	urls, err := tsaURLs(noTimestamp, tsa, tsaCA)
+	if err != nil {
+		return nil, err
+	}
+	client := newTSAClient(urls, c.note, noDNS)
+	if second.set {
+		if noTimestamp || noDNS || renew {
+			return nil, usageError{"--second-tsa requires a new joint DNSSEC timestamp"}
+		}
+		primary := archiveTSAURL
+		if tsa.set {
+			primary = urls[0]
+		}
+		if checkTSAURL(second.v) != nil || second.v == primary {
+			return nil, usageError{"--second-tsa must name a different HTTP(S) timestamp authority"}
+		}
+		client.second = second.v
+	}
+	return client, nil
 }
 
 // tsaURLs checks the timestamp options and returns the authorities to ask: the --tsa URL (or the

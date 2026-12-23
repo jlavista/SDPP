@@ -30,7 +30,7 @@ import java.util.Set;
 import java.util.function.Consumer;
 
 /**
- * The SDPP (Simple Domain Provenance Protocol) library API, version 0.4.0-preview.3 (post-quantum: pure ML-DSA, SHA-512).
+ * The SDPP (Simple Domain Provenance Protocol) library API, version 0.4.0-preview.4 (post-quantum: pure ML-DSA, SHA-512).
  *
  * <p>Every method mirrors the function of the same name in {@code libraries/API.md}. Signing never touches the
  * network; {@link #verify}, {@link #lookupKey}, {@link #fetchHttpsKey}, {@link #fetchTimestamp} and
@@ -38,7 +38,7 @@ import java.util.function.Consumer;
  */
 public final class Sdpp {
     /** Library version. */
-    public static final String VERSION = "0.4.0-preview.3";
+    public static final String VERSION = "0.4.0-preview.4";
 
     /** Registry names of the supported signature algorithms, default first. */
     public static final List<String> ALGORITHMS = List.of("mldsa87", "mldsa65");
@@ -60,6 +60,15 @@ public final class Sdpp {
     public static final String PUBLIC_TSA_ROOTS_PEM = Timestamps.PUBLIC_PEM;
     /** Version of the built-in timestamp trust anchors. */
     public static final String PUBLIC_TSA_ROOTS_VERSION = "2026-12-19";
+
+    /** IANA root DS SHA-256 digest and inclusive RFC 9718 validity interval in Unix seconds. */
+    public record DnssecRootAnchor(String digest, long validFrom, Long validUntil) {}
+
+    /** Historical DNSSEC anchors for archival tools, not a substitute for validating the chain. */
+    public static final List<DnssecRootAnchor> DNSSEC_ROOT_DS = List.of(
+            new DnssecRootAnchor("49AAC11D7B6F6446702E54A1607371607A1A41855200FD2CE1CDDE32F24E8FB5", 1279152000, 1547164800L),
+            new DnssecRootAnchor("E06D44B80B8F1D39A95C0B0D7C65D08458E880409BBC683457104237C7F8EC8D", 1485993600, null),
+            new DnssecRootAnchor("683D2D0ACB8C9B712A1948B27F741219298D0A450D612C483AF444A4C0FB2B16", 1721260800, null));
 
     public static final String VERIFIED_DNSSEC = "Verified (DNSSEC)";
     public static final String VERIFIED_DNS = "Verified (DNS, 3 resolvers)";

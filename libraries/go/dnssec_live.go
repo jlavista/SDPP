@@ -8,18 +8,38 @@ import (
 	"github.com/miekg/dns"
 )
 
-// RFC 9718 IANA root-anchors.xml: KSK-2017 and KSK-2024. Updated with the verifier.
-var rootDS = []string{
-	"E06D44B80B8F1D39A95C0B0D7C65D08458E880409BBC683457104237C7F8EC8D",
-	"683D2D0ACB8C9B712A1948B27F741219298D0A450D612C483AF444A4C0FB2B16",
+type rootAnchor struct {
+	digest      string
+	from, until time.Time
+}
+
+// IANA root-anchors.xml (RFC 9718). Zero until means no published end date.
+var rootDS = []rootAnchor{
+	{"49AAC11D7B6F6446702E54A1607371607A1A41855200FD2CE1CDDE32F24E8FB5", time.Date(2010, 7, 15, 0, 0, 0, 0, time.UTC), time.Date(2019, 1, 11, 0, 0, 0, 0, time.UTC)},
+	{"E06D44B80B8F1D39A95C0B0D7C65D08458E880409BBC683457104237C7F8EC8D", time.Date(2017, 2, 2, 0, 0, 0, 0, time.UTC), time.Time{}},
+	{"683D2D0ACB8C9B712A1948B27F741219298D0A450D612C483AF444A4C0FB2B16", time.Date(2024, 7, 18, 0, 0, 0, 0, time.UTC), time.Time{}},
 }
 
 type liveChain struct {
-	query  dnsQuery
-	roots  []string
-	keys   map[string][]*dns.DNSKEY
-	budget int
-	now    time.Time
+	query   dnsQuery
+	roots   []rootAnchor
+	keys    map[string][]*dns.DNSKEY
+	budget  int
+	now     time.Time
+	capture *DNSSECEvidence
+}
+
+func (v *liveChain) anchor(key *dns.DNSKEY) *rootAnchor {
+	ds := key.ToDS(dns.SHA256)
+	if ds != nil {
+		for i := range v.roots {
+			a := &v.roots[i]
+			if strings.EqualFold(a.digest, ds.Digest) && !v.now.Before(a.from) && (a.until.IsZero() || !v.now.After(a.until)) {
+				return a
+			}
+		}
+	}
+	return nil
 }
 
 func rrset(rows []dns.RR, owner string, kind uint16) []dns.RR {
@@ -58,7 +78,7 @@ func (v *liveChain) check(rows, set []dns.RR, zone string, keys []*dns.DNSKEY) e
 			continue
 		}
 		for _, k := range keys {
-			if k.Algorithm != sig.Algorithm || k.KeyTag() != sig.KeyTag {
+			if k.Algorithm != sig.Algorithm || k.KeyTag() != sig.KeyTag || (v.capture != nil && !strongDNSKey(k)) {
 				continue
 			}
 			v.budget--
@@ -66,6 +86,13 @@ func (v *liveChain) check(rows, set []dns.RR, zone string, keys []*dns.DNSKEY) e
 				return discoveryErr("DNSSEC validation budget exceeded")
 			}
 			if sig.Verify(k, set) == nil {
+				if v.capture != nil {
+					if owner == "." && h.Rrtype == dns.TypeDNSKEY {
+						a := v.anchor(k)
+						v.capture.from, v.capture.until = a.from, a.until
+					}
+					return v.capture.add(set, sig, v.now)
+				}
 				return nil
 			}
 		}
@@ -105,7 +132,7 @@ func (v *liveChain) keysFor(zone string) ([]*dns.DNSKEY, error) {
 		}
 		keys = append(keys, key)
 		if zone == "." {
-			if d := key.ToDS(dns.SHA256); d != nil && slices.Contains(v.roots, strings.ToUpper(d.Digest)) {
+			if v.anchor(key) != nil {
 				matched = append(matched, key)
 			}
 			continue
@@ -206,8 +233,8 @@ func (v *liveChain) proveUnsigned(owner string) error {
 	return discoveryErr("No authenticated unsigned delegation")
 }
 
-func validateLive(name string, response *dns.Msg, query dnsQuery, roots []string, now time.Time) (Answer, error) {
-	v := liveChain{query: query, roots: roots, keys: make(map[string][]*dns.DNSKEY), budget: 32, now: now}
+func validateLive(name string, response *dns.Msg, query dnsQuery, roots []rootAnchor, now time.Time, capture *DNSSECEvidence) (Answer, error) {
+	v := liveChain{query: query, roots: roots, keys: make(map[string][]*dns.DNSKEY), budget: 32, now: now, capture: capture}
 	owner := canon(name)
 	rows := response.Answer
 	for hop := 0; hop <= 8; hop++ {
@@ -219,6 +246,9 @@ func validateLive(name string, response *dns.Msg, query dnsQuery, roots []string
 			}
 			state := answerSecure
 			if hop == 0 && len(rrset(rows, owner, dns.TypeRRSIG)) == 0 {
+				if capture != nil {
+					return Answer{}, discoveryErr("No DNSSEC signature on the key record")
+				}
 				if err := v.proveUnsigned(owner); err != nil {
 					return Answer{}, err
 				}

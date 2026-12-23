@@ -1,11 +1,11 @@
-import { BitString, fromBER, ObjectIdentifier, OctetString, Sequence } from 'asn1js';
+import { BitString, Boolean as Asn1Boolean, fromBER, Integer, ObjectIdentifier, OctetString, Sequence } from 'asn1js';
 import {
   AlgorithmIdentifier, AltName, Certificate, ContentInfo, ECPublicKey, ExtKeyUsage, getCrypto, IssuerSerial, PolicyInformation,
-  RSAPublicKey, SignedData, TSTInfo, type Attribute, type CertificateChainValidationEngine, type FindIssuerCallback,
+  RSAPublicKey, SignedData, TimeStampReq, TimeStampResp, TSTInfo, type Attribute, type CertificateChainValidationEngine, type FindIssuerCallback,
   type GeneralName, type ICryptoEngine,
 } from 'pkijs';
 import {
-  equalBytes, EvidenceError, from64, ImprintMismatch, sha512,
+  equalBytes, EvidenceError, from64, ImprintMismatch, MAX_LINE, sha512,
   type TimestampValidateOptions, type TimestampValidator,
 } from './core';
 import { PUBLIC_TSA_ROOTS_PEM, PUBLIC_TSA_ROOTS_VERSION } from './public-tsa-roots';
@@ -41,6 +41,61 @@ function schema(bytes: Uint8Array) {
   requireProof(bytes.length && parsed.offset === bytes.length, 'Invalid or trailing ASN.1 data');
   return parsed.result;
 }
+
+export function makeTimestampRequest(target: Uint8Array): Uint8Array {
+  const nonce = crypto.getRandomValues(new Uint8Array(16));
+  if (nonce[0] === 0) nonce[0] = 1;
+  const request = new Sequence({ value: [
+    new Integer({ value: 1 }),
+    new Sequence({ value: [
+      new Sequence({ value: [new ObjectIdentifier({ value: sha512Oid })] }),
+      new OctetString({ valueHex: sha512(target) }),
+    ] }),
+    new Integer({ valueHex: nonce[0] & 0x80 ? Uint8Array.of(0, ...nonce) : nonce }),
+    new Asn1Boolean({ value: true }),
+  ] });
+  return new Uint8Array(request.toBER(false));
+}
+
+export function parseRequest(query: Uint8Array): TimeStampReq {
+  let req: TimeStampReq;
+  try { req = new TimeStampReq({ schema: schema(query) }); } catch (error) {
+    throw new EvidenceError(`Invalid timestamp request: ${(error as Error).message}`);
+  }
+  requireProof(req.version === 1 && req.certReq === true && req.nonce && req.messageImprint.hashAlgorithm.algorithmId === sha512Oid &&
+    req.messageImprint.hashedMessage.valueBlock.valueHexView.length === 64,
+    'Expected a version 1 TimeStampReq with a SHA-512 imprint, a nonce and certReq');
+  return req;
+}
+
+/** Bind the response to this exchange. The caller must also validate the token and its trust path. */
+export function responseToken(response: Uint8Array, query: Uint8Array, target: Uint8Array): Uint8Array {
+  const req = parseRequest(query);
+  try {
+    const outer = schema(response);
+    const resp = new TimeStampResp({ schema: outer });
+    requireProof(resp.status.status === 0 || resp.status.status === 1, 'The authority did not grant the timestamp request');
+    requireProof(resp.timeStampToken && outer instanceof Sequence, 'The response carries no timestamp token');
+    const token = new Uint8Array(outer.valueBlock.value[1].valueBeforeDecodeView);
+    requireProof(token.length <= MAX_LINE, 'Timestamp token is too large');
+    const ci = new ContentInfo({ schema: schema(token) });
+    const content = new SignedData({ schema: ci.content }).encapContentInfo.eContent;
+    requireProof(content, 'Token does not contain TSTInfo');
+    const info = new TSTInfo({ schema: schema(new Uint8Array(content.getValue())) });
+    const imprint = sha512(target);
+    requireProof(req.nonce && info.nonce && equalBytes(req.nonce.valueBlock.valueHexView, info.nonce.valueBlock.valueHexView) &&
+      equalBytes(req.messageImprint.hashedMessage.valueBlock.valueHexView, imprint) &&
+      info.messageImprint.hashAlgorithm.algorithmId === sha512Oid &&
+      equalBytes(info.messageImprint.hashedMessage.valueBlock.valueHexView, imprint) &&
+      (req.reqPolicy === undefined || req.reqPolicy === info.policy),
+      'Timestamp request, response nonce, imprint or policy does not match');
+    return token;
+  } catch (error) {
+    if (error instanceof EvidenceError || !(error instanceof Error)) throw error;
+    throw new EvidenceError(`Invalid timestamp exchange: ${error.message}`);
+  }
+}
+
 function certificateBytes(cert: Certificate) {
   return cert.toSchema().toBER(false);
 }

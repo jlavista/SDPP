@@ -22,7 +22,7 @@
         <h1>SDPP Principles</h1>
         <p class="lede">The draft defines four protocol principles. This site expands them into eight practical guidelines for how SDPP connects published files to the domains that signed them without new gatekeepers, mandatory fees, or hidden uploads.</p>
       </div>
-      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-01</code></a></p>
+      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-02</code></a></p>
     </header>
 
     <section class="home-section" id="principles-video" aria-labelledby="video-title">
@@ -62,7 +62,7 @@
           <h2 id="p1" tabindex="-1">1. Build on the identity infrastructure the world already uses.</h2>
           <p>Domain names provide a globally coordinated system of unique Internet names that companies, organizations, institutions, and individuals already use to establish their online presence. Domains are the only globally coordinated naming system already in universal use, and SDPP builds on this existing infrastructure.</p>
           <p>Company names alone can be ambiguous. Target in Australia and Target in the United States are unrelated businesses. Similarly, Prudential Financial in the United States and the UK-incorporated Prudential plc are unaffiliated. Their established domains help distinguish organizations that share a name.</p>
-          <p>SDPP should allow publishers to extend their established domain identity to the content they distribute. A domain identifies the signing authority; it does not, by itself, establish a legal identity or guarantee trustworthiness.</p>
+          <p>Anyone who controls a domain can use it to sign a document, including a private agreement that will never appear online. The domain identifies the signing authority; it does not, by itself, establish a legal identity or guarantee trustworthiness.</p>
         </section>
 
         <section>
@@ -92,7 +92,8 @@
         <section>
           <h2 id="p6" tabindex="-1">6. Let evidence of origin travel with the content.</h2>
           <p>A document's connection to its publisher should remain checkable when the document is downloaded, emailed, archived, or hosted elsewhere.</p>
-          <p>SDPP recommends DNSSEC. Preserving the authenticated key record and its chain with a joint timestamp lets readers <a href="./basics.html#offline">check historical authorization offline</a> without relying on a live publisher or a separate key history. This does not check current revocation.</p>
+          <p><strong>Evidence should persist.</strong> A domain owner must be able to revoke a key, but not erase evidence someone else has retained. Show historical authorization, current authorization and revocation separately. This is <a href="./requirements.html#r15">cryptographic evidence against repudiation</a>, not a guarantee of legal responsibility.</p>
+          <p>SDPP recommends <a href="./dns-vs-dnssec.html">DNSSEC</a>. Keeping the authenticated key record and its chain with a joint timestamp lets readers <a href="./basics.html#offline">check historical authorization offline</a> without relying on a live publisher or a separate key history. This does not check current revocation.</p>
           <p>Signatures should accompany the content they authenticate. Moving an intact signed file should not invalidate its signature. Changes to protected content must be detectable, and the boundaries of that protection must be explicit. Continued verification also depends on the availability of the necessary key and trust evidence.</p>
         </section>
 

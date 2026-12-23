@@ -27,6 +27,7 @@ from pyhanko_certvalidator.errors import PathError, ValidationError
 from .core import (MAX_LINE, NO_TIMESTAMP_BEFORE_CUTOFF, EvidenceError, FormatError, Record, TimeEvidence,
                    TimestampEvidence, decode64, signing_input)
 from .public_tsa_roots import PUBLIC_TSA_ROOTS_VERSION
+from .live_dnssec import Capture
 
 # id-ml-dsa-44/65/87, id-slh-dsa-*, id-hash-ml-dsa-* and id-hash-slh-dsa-* (NIST CSOR sigAlgs arc .17-.46).
 PQ_SIGNATURE_OIDS = frozenset(f"2.16.840.1.101.3.4.3.{n}" for n in range(17, 47))
@@ -206,6 +207,11 @@ def verify_token(raw: bytes, target: bytes, roots: Sequence[x509.Certificate]) -
     return _validate(raw, target, roots)[0]
 
 
+def joint_target(record: Record, binding: str, wire: bytes) -> bytes:
+    return (b"SDPP-DNSSEC1\0" + hashlib.sha512(signing_input(record.unsigned, binding)).digest()
+            + hashlib.sha512(record.signature).digest() + hashlib.sha512(wire).digest())
+
+
 def _direct_targets(record: Record, binding: str) -> dict[bytes, bytes]:
     signature_hash = hashlib.sha512(record.signature).digest()
     targets = {signature_hash: record.signature}
@@ -217,8 +223,7 @@ def _direct_targets(record: Record, binding: str) -> dict[bytes, bytes]:
         except FormatError:
             continue
         if len(dns) <= 16_384:
-            joint = (b"SDPP-DNSSEC1\0" + hashlib.sha512(signing_input(record.unsigned, binding)).digest()
-                     + signature_hash + hashlib.sha512(dns).digest())
+            joint = joint_target(record, binding, dns)
             targets[hashlib.sha512(joint).digest()] = joint
     return targets
 
@@ -302,7 +307,7 @@ def _upper_bound(info: tsp.TSTInfo) -> datetime | None:
     return None if bounds is None else bounds[0]
 
 
-def _time_bounds(info: tsp.TSTInfo) -> tuple[datetime, float] | None:
+def _time_bounds(info: tsp.TSTInfo) -> tuple[datetime, float, datetime] | None:
     """T_high = genTime + accuracy at full precision (fractions finer than a microsecond round up), or None when the
     token omits accuracy."""
     try:
@@ -317,14 +322,27 @@ def _time_bounds(info: tsp.TSTInfo) -> tuple[datetime, float] | None:
         if not m:
             raise EvidenceError("genTime is not in the RFC 3161 form YYYYMMDDhhmmss[.f]Z")
         fraction = (m[2] or b"").decode()
-        exact = (datetime.strptime(m[1].decode(), "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc)
-                 + timedelta(microseconds=int(fraction[:6].ljust(6, "0")) + (1 if fraction[6:].strip("0") else 0)))
+        floor = (datetime.strptime(m[1].decode(), "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc)
+                 + timedelta(microseconds=int(fraction[:6].ljust(6, "0"))))
+        ceil = floor + timedelta(microseconds=1 if fraction[6:].strip("0") else 0)
         delta = timedelta(seconds=seconds or 0, milliseconds=millis or 0, microseconds=micros or 0)
-        return exact + delta, (seconds or 0) * 1000 + (millis or 0) + (micros or 0) / 1000
+        return ceil + delta, (seconds or 0) * 1000 + (millis or 0) + (micros or 0) / 1000, floor - delta
     except EvidenceError:
         raise
     except (ValueError, TypeError, LookupError, OverflowError) as exc:
         raise EvidenceError(f"Unusable genTime or accuracy: {exc}") from exc
+
+
+def check_archive_interval(token: bytes, capture: Capture) -> None:
+    bounds = _time_bounds(_parse(token)[1])
+    if bounds is None:
+        raise EvidenceError("Timestamp omits accuracy; cannot establish the DNSSEC validity window")
+    upper, _, lower = bounds
+    end = timegm(upper.utctimetuple()) + int(bool(upper.microsecond))
+    if timegm(lower.utctimetuple()) < capture.start or end > capture.end:
+        raise EvidenceError("DNSSEC chain does not cover the full timestamp interval")
+    if capture.cutoff is not None and end > capture.cutoff:
+        raise EvidenceError("Timestamp exceeds the key retirement cutoff")
 
 
 def cutoff_problem(record: Record, roots: Sequence[x509.Certificate], not_after: int, binding: str = "detached") -> str | None:

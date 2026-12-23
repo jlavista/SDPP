@@ -15,8 +15,11 @@
   <main class="wrap" id="top" tabindex="-1">
     <article class="primer-copy">
       <h1>Changelog</h1>
+      <h2>23 December 2026 · Preserving DNSSEC evidence</h2>
+      <p><a href="./downloads.html#preview">Desktop and CLI 0.7.0-preview.4</a> and <a href="./downloads.html#libraries">libraries and integrations 0.4.0-preview.4</a> accompany the revised <a href="./specifications.html">core, evidence and embedded drafts (-02)</a>. A domain can sign a private file without publishing it. <a href="./dns-vs-dnssec.html">Compare DNSSEC and unsigned DNS</a>.</p>
+      <p>Signing now tries to preserve a validated DNSSEC chain with a joint timestamp. This contacts a resolver and timestamp service by default. <a href="./privacy.html#signing">See what they receive and how to sign offline</a>. Recipients can preserve evidence in the browser, in Desktop or with <a href="./cli.html#preserve"><code>sdpp preserve</code></a>. The CLI can request two independent timestamps. <code>sdpp renew</code> keeps the original token. Archived evidence remains separate from live revocation.</p>
       <h2>23 December 2026 · Publication profiles and embedded signatures</h2>
-      <p>Download <a href="./downloads.html#preview">Desktop and CLI 0.7.0-preview.3</a>, <a href="./downloads.html#libraries">libraries 0.4.0-preview.3</a> and <a href="./downloads.html#platforms">integrations 0.4.0-preview.3</a>.</p>
+      <p>Desktop and CLI 0.7.0-preview.3, libraries and integrations 0.4.0-preview.3. <a href="https://github.com/jlavista/SDPP/tree/9f4eeae6661f274c6679475abd5105a6cc53a9ce">Preview 3 source</a>.</p>
       <p>The <a href="./basics.html#dnssec-and-dns">publication profiles</a> recommend DNSSEC and require unsigned DNS publishers to maintain a signed public key history and obtain a witnessed copy of each key record. Reader checks remain separate from publisher setup. The <a href="./specifications.html#embedded">embedded signature draft</a> now groups all 16 formats, including PDF, under the same rules. No file encoding has changed.</p>
       <h2>22 December 2026 · Key record witnesses preview</h2>
       <p>The web verifier and preview builds use DNSSEC or, for a proven unsigned delegation, three matching resolver answers. The verifier checks public archives by default on the unsigned path. Direct publisher confirmation is optional. DNS revocation no longer waits for a website copy.</p>

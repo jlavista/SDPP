@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://cloudflare-dns.com/dns-query https://rfc3161.ai.moda/certum; base-uri 'none'; form-action 'none'; object-src 'none'">
   <meta name="referrer" content="no-referrer">
-  <meta name="description" content="Generate ML-DSA (post-quantum) signing keys, get the exact DNS TXT record, HTTPS file and web server configuration for your domain, and sign files offline in your browser.">
+  <meta name="description" content="Generate ML-DSA keys, prepare a DNS TXT record for your domain and sign private or public files in your browser with optional DNSSEC evidence.">
   <title>Key &amp; DNS setup | Simple Domain Provenance Protocol</title>
   <link rel="icon" href="/favicon.ico" sizes="32x32">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -18,12 +18,12 @@
   <main class="wrap" id="top" tabindex="-1">
     <header class="intro">
       <div>
-        <p class="kicker">Publisher tools &middot; offline</p>
+        <p class="kicker">Publisher tools &middot; local key generation</p>
         <p class="hint">First time setting up a domain? Try the step-by-step <a href="./setup.html">Domain Setup Wizard</a>. Just want to sign a file? Use <a href="./sign-file.html">Sign a file</a>.</p>
         <h1>Create your key &amp; publish it.</h1>
-        <p class="lede">Generate a post-quantum ML-DSA key pair, get the exact DNS TXT record and HTTPS file for your domain, and sign files locally. This page blocks all network requests (<code>connect-src 'none'</code>), so your key and files never leave it. You are still trusting the code this page loaded: for a long-lived or high-value key, run <code>sdpp keygen</code> from the <a href="./cli.html">command-line tool</a> on an offline machine.</p>
+        <p class="lede">Generate an ML-DSA key pair, get the DNS TXT record for your domain and sign public or private files locally. Your files and private key stay in this tab. Only the optional evidence step uses the network. For a long-lived or high-value key, run <code>sdpp keygen</code> from the <a href="./cli.html">command-line tool</a> on an offline machine.</p>
       </div>
-      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-01</code></a></p>
+      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-02</code></a></p>
     </header>
     <noscript><p>This workbench needs JavaScript to generate keys and sign files locally in your browser. Nothing is ever uploaded. You can still follow the <a href="./publishers.html">publisher guide</a>.</p></noscript>
 
@@ -72,7 +72,7 @@
         </div>
 
         <hr class="field-gap">
-        <h2 id="signer-title" class="field-gap">2. Sign a file offline</h2>
+        <h2 id="signer-title" class="field-gap">2. Sign a file</h2>
         <p class="description">Computes SHA-512 and signs in memory with ML-DSA. By default your file stays untouched and a companion <code>.sdpp</code> file is created. For 16 common formats (PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3, DOCX, XLSX, PPTX, HTML, JS, CSS and JSON) you can instead embed the signature inside a signed copy.</p>
         <form id="sign-form">
           <fieldset><legend class="sr">File signing controls</legend>
@@ -94,7 +94,8 @@
               <input id="sign-history-file" type="file" accept=".txt,text/plain" aria-describedby="sign-history-hint">
               <p class="hint" id="sign-history-hint">Choose your copy of <a href="./key-history.html"><code>entries.txt</code></a> to check it locally and add an optional pointer (<code>kh=</code>) to its newest entry. This does not publish the history.</p>
             </details>
-            <p class="hint">Browsers cannot request RFC 3161 timestamps: the DigiCert and Sectigo timestamp servers send no CORS headers. To add trusted time, run <code>sdpp timestamp &lt;signed file or .sdpp&gt; --in-place</code> with the <a href="./cli.html">sdpp command-line tool</a>.</p>
+            <label class="check-row field-gap"><input id="sign-dns-evidence" type="checkbox" checked aria-describedby="evidence-privacy"><span>Include DNSSEC evidence and a trusted timestamp when available</span></label>
+            <p class="hint" id="evidence-privacy">Cloudflare receives your domain and selector. For a matching DNSSEC key, the browser sends a hash and a random nonce to Certum via rfc3161.ai.moda. The resolver and relay see your IP address. Uncheck to sign offline. If evidence fails, the signature is still saved with a warning. <a href="./privacy.html#signing">Privacy details</a></p>
             <div class="actions"><button id="sign-btn" class="primary" type="submit" disabled>Sign file</button></div>
           </fieldset>
         </form>
@@ -159,7 +160,7 @@
       </aside>
     </section>
   </main>
-  <!-- site-footer: This page runs offline with zero network connections allowed (connect-src 'none'). SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-01). -->
+  <!-- site-footer -->
   <script type="module" src="./web/sign.ts"></script>
 </body>
 </html>

@@ -430,7 +430,7 @@ test.describe('Reading guides without JavaScript', () => {
     await page.goto('./', { waitUntil: 'domcontentloaded' });
     for (const [section, title] of [
       ['How it works', 'How SDPP works'],
-      ['Publishers', 'Publish a signed file'],
+      ['Publishers', 'Sign a file with your domain'],
       ['Developers', 'Build with SDPP'],
       ['Specifications', 'Specifications'],
       ['Downloads', 'Downloads'],
@@ -442,6 +442,10 @@ test.describe('Reading guides without JavaScript', () => {
       await expect(page.getByRole('heading', { name: title, level: 1 })).toBeVisible();
       expect(await noOverflow(page)).toBe(true);
     }
+    await footerNav.getByRole('link', { name: 'DNSSEC vs. unsigned DNS', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'DNSSEC vs. unsigned DNS', level: 1 })).toBeVisible();
+    await expect(page.getByRole('table', { name: 'What the domain owner needs' })).toBeVisible();
+    expect(await noOverflow(page)).toBe(true);
     await footerNav.getByRole('link', { name: 'Fundamental requirements', exact: true }).click();
     await expect(page).toHaveURL(/\/requirements\.html$/);
     await expect(page.getByRole('heading', { name: 'Fundamental requirements for digital provenance', level: 1 })).toBeVisible();
@@ -495,15 +499,15 @@ test.describe('Reading guides without JavaScript', () => {
     await expect(page.getByRole('heading', { name: 'Signing Input and Protected Content' })).toBeInViewport();
     await expect(page.getByRole('heading', { name: 'Reference Test Vector' })).toBeVisible();
     expect(await noOverflow(page)).toBe(true);
-    await checkDownload('Download the core draft (IETF Markdown)', 'public/drafts/draft-lavista-sdpp-01.md');
+    await checkDownload('Download the core draft (IETF Markdown)', 'public/drafts/draft-lavista-sdpp-02.md');
     await checkDownload('Download the witness draft (IETF Markdown)', 'public/drafts/draft-lavista-sdpp-witness-00.md');
     await checkDownload('Witness policy (JSON)', 'trust/witness-policy-2026-12-22.json');
-    for (const [label, part, anchor] of [
-      ['evidence', 'evidence', 'trust-policy-and-reporting'],
-      ['key-history', 'key-history', 'monitoring'],
-      ['embedded-bindings', 'embedded', 'html'],
+    for (const [label, part, revision, anchor] of [
+      ['evidence', 'evidence', '02', 'trust-policy-and-reporting'],
+      ['key-history', 'key-history', '01', 'monitoring'],
+      ['embedded-bindings', 'embedded', '02', 'html'],
     ]) {
-      await checkDownload(`Download the ${label} draft (IETF Markdown)`, `public/drafts/draft-lavista-sdpp-${part}-01.md`);
+      await checkDownload(`Download the ${label} draft (IETF Markdown)`, `public/drafts/draft-lavista-sdpp-${part}-${revision}.md`);
       const id = `${part}-${anchor}`;
       await page.locator(`a[href="#${id}"]`).first().click();
       await expect(page.locator(`#${id}`)).toBeInViewport();

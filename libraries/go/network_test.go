@@ -19,8 +19,129 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jlavista/SDPP/libraries/go/internal/testtsa"
 	"github.com/miekg/dns"
 )
+
+func TestSigningDNSSECEvidence(t *testing.T) {
+	var f struct {
+		fixtureHeader
+		Now          int64
+		RootDigest   string `json:"root_digest"`
+		RootTag      uint16 `json:"root_tag"`
+		Replies      map[string]string
+		DNS          string
+		JointImprint string `json:"joint_imprint"`
+	}
+	readFixture(t, "sdpp-dnssec-evidence-00.json", &f)
+	v, key := vectorKey(t, "mldsa87-detached")
+	sidecar := []byte(v.Record + "\n")
+	at := time.Unix(f.Now, 0)
+	capture := func(reply string, anchor rootAnchor) *DNSSECEvidence {
+		t.Helper()
+		query := func(name string, typ uint16) (*dns.Msg, error) {
+			packet := new(dns.Msg)
+			return packet, packet.Unpack(mustB64(t, f.Replies[name+" "+dns.TypeToString[typ]]))
+		}
+		txt := new(dns.Msg)
+		if err := txt.Unpack(mustB64(t, f.Replies[reply])); err != nil {
+			t.Fatal(err)
+		}
+		proof := &DNSSECEvidence{name: v.DNSOwner}
+		answer, err := validateLive(v.DNSOwner, txt, query, []rootAnchor{anchor}, at, proof)
+		if err != nil || answer.State != answerSecure {
+			t.Fatalf("capture: %v, %v", answer, err)
+		}
+		if proof.key, err = keyRecordFromTXT(answer.TXT); err != nil {
+			t.Fatal(err)
+		}
+		return proof
+	}
+	root := rootAnchor{digest: f.RootDigest}
+	proof := capture(v.DNSOwner+". TXT", root)
+	opts := &TimestampOptions{DNSEvidence: proof}
+	query, err := TimestampRequest(sidecar, opts)
+	if err != nil || b64(proof.wire) != f.DNS || !bytes.Equal(parseTSQ(t, query).MessageImprint.HashedMessage, mustHex(t, f.JointImprint)) {
+		t.Fatalf("joint wire or imprint mismatch: %v", err)
+	}
+	tsa, pem := newTestTSA(t, testtsa.RSA, "archive")
+	stamped := stampAt(t, tsa, pem, sidecar, f.Now, opts)
+	if !bytes.HasPrefix(stamped, []byte(v.Record+"; dns="+f.DNS+"; tst=")) {
+		t.Fatal("signature or evidence was not preserved")
+	}
+	renewed := stampAt(t, tsa, pem, stamped, f.Now+600, &TimestampOptions{Renew: true})
+	if !bytes.HasPrefix(renewed, stamped[:len(stamped)-1]) {
+		t.Fatal("renewal changed the original evidence")
+	}
+	if _, err := TimestampRequest(stamped, opts); err == nil {
+		t.Fatal("added a second dns")
+	}
+	second, pem2 := newTestTSA(t, testtsa.RSA, "independent")
+	exchange := func(authority *testtsa.TSA, offset int64) TimestampExchange {
+		t.Helper()
+		request, err := TimestampRequest(sidecar, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := authority.Respond(request, time.Unix(f.Now+offset, 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return TimestampExchange{request, response}
+	}
+	first := exchange(tsa, 0)
+	paired, proofs, err := TimestampAttachResponses(sidecar, rootsOf(t, pem, pem2), opts, first, exchange(second, 2))
+	if err != nil || len(proofs) != 2 || bytes.Count(paired, []byte("; dns=")) != 1 || bytes.Count(paired, []byte("; tst=")) != 2 {
+		t.Fatalf("paired timestamps: %v", err)
+	}
+	for _, bad := range []TimestampExchange{exchange(tsa, 1), exchange(second, 60), {first.Request, first.Response[:3]}} {
+		if out, _, err := TimestampAttachResponses(sidecar, rootsOf(t, pem, pem2), opts, first, bad); err == nil || out != nil {
+			t.Fatal("attached a duplicate, expired or invalid second timestamp")
+		}
+	}
+	if _, err := TimestampRequest(sidecar, &TimestampOptions{DNSEvidence: capture("revoked", root)}); !errors.Is(err, ErrRevoked) {
+		t.Fatalf("revoked capture: %v", err)
+	}
+	for _, tc := range []struct {
+		name    string
+		proof   *DNSSECEvidence
+		seconds int64
+	}{
+		{"cutoff", capture("cutoff", root), 0},
+		{"inception", proof, -60},
+		{"expiration", proof, 60},
+		{"anchor rollover", capture(v.DNSOwner+". TXT", rootAnchor{digest: f.RootDigest, until: at}), 0},
+	} {
+		opts := &TimestampOptions{DNSEvidence: tc.proof}
+		request, err := TimestampRequest(sidecar, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply, err := tsa.Respond(request, time.Unix(f.Now+tc.seconds, 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := TimestampAttach(sidecar, request, reply, rootsOf(t, pem), opts)
+		if out != nil || !errors.Is(err, ErrEvidence) {
+			t.Fatalf("%s: accepted an out-of-window proof: %v", tc.name, err)
+		}
+	}
+	for _, binding := range SupportedFormats {
+		t.Run(binding, func(t *testing.T) {
+			data, name := embeddedInput(t, binding)
+			signed, err := SignEmbedded(data, v.Domain, v.Selector, key, &SignOptions{Filename: name})
+			if err != nil {
+				t.Fatal(err)
+			}
+			updated := stampAt(t, tsa, pem, signed, f.Now, &TimestampOptions{Filename: name, DNSEvidence: proof})
+			report, err := Verify(updated, secureNet(t, map[string]string{v.DNSOwner: v.DNSTXT}).options(VerifyOptions{Filename: name, TSARoots: pem}))
+			checkReport(t, report, err, []string{StatusVerifiedDNSSEC}, "")
+			if ev := report.Records[0].TimeEvidence; ev.Status != evidenceTrusted || *ev.TrustedTime != f.Now {
+				t.Fatalf("joint evidence: %+v", ev)
+			}
+		})
+	}
+}
 
 func TestLocalDNSSEC(t *testing.T) {
 	var f struct {
@@ -53,7 +174,7 @@ func TestLocalDNSSEC(t *testing.T) {
 		}
 		packet, _ := query(owner, dns.TypeTXT)
 		packet.AuthenticatedData = want == "error"
-		got, err := validateLive(owner, packet, query, []string{f.RootDigest}, time.Unix(f.Now+offset, 0))
+		got, err := validateLive(owner, packet, query, []rootAnchor{{digest: f.RootDigest}}, time.Unix(f.Now+offset, 0), nil)
 		if want == "error" {
 			if !errors.Is(err, ErrDiscovery) {
 				t.Fatalf("expected discovery failure, got %+v %v", got, err)

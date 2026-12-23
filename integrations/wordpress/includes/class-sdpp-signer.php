@@ -205,13 +205,18 @@ final class SDPP_Signer {
             return ['ok' => false, 'message' => 'Unexpected sdpp CLI JSON response; refusing to overwrite attachment.'];
         }
 
+        $warning = '';
+        if ($want_ts && empty($decoded['timestamp']['dns_evidence'])) {
+            $warning = ' No lasting DNSSEC proof added. Check DNSSEC and the timestamp authority.';
+            error_log('[SDPP] ' . basename($file) . ':' . $warning);
+        }
         if ($actual_mode === 'embedded') {
             if (!@rename($tmp_out, $file)) {
                 @unlink($tmp_out);
                 return ['ok' => false, 'message' => 'Signed file could not replace the attachment on disk.'];
             }
             self::record_meta($attachment_id, $domain, $selector, 'embedded', '');
-            return ['ok' => true, 'mode' => 'embedded', 'message' => 'Signed (embedded).'];
+            return ['ok' => true, 'mode' => 'embedded', 'message' => 'Signed (embedded).' . $warning];
         }
 
         // Detached signature (either requested or automatic fallback for an unsupported format):
@@ -222,7 +227,7 @@ final class SDPP_Signer {
         }
         $sidecar_url = self::sidecar_url_for_attachment($attachment_id);
         self::record_meta($attachment_id, $domain, $selector, 'detached', $sidecar_url);
-        return ['ok' => true, 'mode' => 'detached', 'sidecar_url' => $sidecar_url, 'message' => 'Signed (.sdpp sidecar).'];
+        return ['ok' => true, 'mode' => 'detached', 'sidecar_url' => $sidecar_url, 'message' => 'Signed (.sdpp sidecar).' . $warning];
     }
 
     public static function sidecar_url_for_attachment(int $attachment_id): string {

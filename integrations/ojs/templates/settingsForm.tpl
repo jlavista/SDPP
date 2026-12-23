@@ -47,7 +47,7 @@ $(function() {
 			<p>Status: <strong>{$cliStatus.message|escape}</strong></p>
 			{fbvFormSection list=true}
 				{fbvElement type="checkbox" id="sdpp_autoSign" name="autoSign" value=1 checked=$autoSign label="Automatically embed SDPP signature into PDF galleys on Publication::publish"}
-				{fbvElement type="checkbox" id="sdpp_timestamp" name="timestamp" value=1 checked=$timestamp label="Include trusted RFC 3161 timestamp"}
+				{fbvElement type="checkbox" id="sdpp_timestamp" name="timestamp" value=1 checked=$timestamp label="Include DNSSEC evidence and a trusted timestamp. Cloudflare receives the selector name; Certum (or DigiCert / Sectigo for a signature alone) receives a hash and nonce."}
 				{fbvElement type="checkbox" id="sdpp_showBadge" name="showBadge" value=1 checked=$showBadge label="Show SDPP verification badge on published article pages"}
 			{/fbvFormSection}
 			{fbvFormSection label="Optional sdpp CLI path (or configure [sdpp] in config.inc.php)" for="sdpp_cliPath"}

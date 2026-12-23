@@ -361,6 +361,10 @@ func dohLookup(name, resolver string) (Answer, error) {
 }
 
 func lookupMode(name, resolver string, local bool) (Answer, error) {
+	return lookupTXT(name, resolver, local, nil)
+}
+
+func lookupTXT(name, resolver string, local bool, capture *DNSSECEvidence) (Answer, error) {
 	endpoint, ok := Resolvers[resolver]
 	if !ok {
 		return Answer{}, fmt.Errorf("Unknown resolver '%s'; expected one of cloudflare, google, quad9", resolver)
@@ -420,7 +424,7 @@ func lookupMode(name, resolver string, local bool) (Answer, error) {
 		return Answer{}, err
 	}
 	if local {
-		return validateLive(qname, res, query, rootDS, time.Now())
+		return validateLive(qname, res, query, rootDS, time.Now(), capture)
 	}
 	answer, err := readTXT(qname, res)
 	if err != nil {

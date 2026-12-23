@@ -71,6 +71,8 @@ Commands:
   check-domain       Check a domain's published key: DNS TXT record, HTTPS line and .pub file
   strip              Write the exact signed original without its embedded signature
   timestamp          Add a trusted RFC 3161 timestamp to a signature (request, fetch, validate, attach)
+  preserve           Save current DNSSEC authorization with a joint timestamp (requires consent)
+  renew              Renew the last timestamp in place, keeping the original evidence
   timestamp-request  Write an offline RFC 3161 request for a signature
   timestamp-attach   Validate a TSA response and attach its token
   history-add        Add a key to the domain's key history (an append-only record of key changes)
@@ -128,19 +130,19 @@ Options:
   --root                  create an offline root key for the key history (writes only NAME.pem)
   --json                  print the result as JSON`,
 	"sign": `Usage: sdpp sign FILE --key KEY --domain DOMAIN --selector NAME [--embed] [--out FILE] [--source URL]
-                 [--history FILE] [--passphrase-env NAME] [--no-timestamp] [--tsa URL] [--tsa-ca PATH] [--json]
+                 [--history FILE] [--passphrase-env NAME] [--no-timestamp] [--no-dns-evidence] [--tsa URL] [--second-tsa URL] [--tsa-ca PATH] [--json]
 
-Signs FILE offline with the ML-DSA key KEY (the algorithm comes from the key). By default the signature goes
+Signs FILE locally with the ML-DSA key KEY (the algorithm comes from the key). By default the signature goes
 into FILE.sdpp; when FILE.sdpp exists the new record is appended and its current records are kept (a file
 with stale or unreadable records is replaced). With --embed the signature goes inside PNG, JPEG, WebP, GIF,
 PDF, MOV, MP4, WebM, MP3, DOCX, XLSX, PPTX, HTML, JavaScript, CSS and JSON files and the signed copy is
 written to NAME-signed.EXT; other files, and signatures that do not fit (an Office ZIP comment holds at most
 65,535 bytes), fall back to FILE.sdpp with a note saying why.
 
-Then adds an RFC 3161 timestamp to the new signature (only its hash is sent): http://timestamp.digicert.com,
-falling back to https://timestamp.sectigo.com, validated against the built-in public TSA roots. If no
-authority answers, the file is still signed and a warning says how to add the timestamp later
-(sdpp timestamp FILE --in-place).
+By default, asks Cloudflare DNS for the selector, validates the chain locally and asks Certum for one
+RFC 3161 timestamp binding the signature and DNSSEC chain. Without a usable chain, requests signature
+time only (DigiCert, then Sectigo). The authority sees your IP, a SHA-512 imprint and nonce, not the file.
+Failure leaves the file signed with a warning. Retry with sdpp timestamp FILE --in-place.
 
 Options:
   --key KEY               private key file (PEM); the passphrase is asked for when it is encrypted
@@ -152,12 +154,14 @@ Options:
   --history FILE          the domain's key history (entries.txt): check that NAME is a current key in it and add
                           a pointer to its newest entry (kh=, unsigned evidence)
   --passphrase-env NAME   read the key passphrase from environment variable NAME
-  --no-timestamp          sign fully offline, without contacting a timestamp authority
+  --no-dns-evidence       skip DNS and request a signature-only timestamp
+  --second-tsa URL        require two independent joint timestamps; no signature-only fallback
+  --no-timestamp          sign fully offline; implies --no-dns-evidence
 ` + tsaHelp + `
   --tsa-ca PATH           validate the timestamp against the CA certificates in this PEM file instead
   --json                  print the result as JSON`,
 	"sign-folder": `Usage: sdpp sign-folder FOLDER --key KEY --domain DOMAIN --selector NAME [--embed] [--history FILE]
-                        [--passphrase-env NAME] [--no-timestamp] [--tsa URL] [--tsa-ca PATH] [--json]
+                        [--passphrase-env NAME] [--no-timestamp] [--no-dns-evidence] [--tsa URL] [--second-tsa URL] [--tsa-ca PATH] [--json]
 
 Signs every file in FOLDER (recursively) that lacks a current signature from DOMAIN/NAME, skipping names that
 start with a dot and .sdpp files. Stale signatures are dropped; other domains' current signatures are kept.
@@ -176,7 +180,9 @@ Options:
   --history FILE          the domain's key history (entries.txt): check that NAME is a current key in it and add
                           a pointer to its newest entry to every signature (kh=, unsigned evidence)
   --passphrase-env NAME   read the key passphrase from environment variable NAME
-  --no-timestamp          sign fully offline, without contacting a timestamp authority
+  --no-dns-evidence       skip DNS and request signature-only timestamps
+  --second-tsa URL        require two independent joint timestamps; no signature-only fallback
+  --no-timestamp          sign fully offline; implies --no-dns-evidence
 ` + tsaHelp + `
   --tsa-ca PATH           validate timestamps against the CA certificates in this PEM file instead
   --json                  print {"folder", "files": [{"path", "timestamp"}], "warnings"} instead`,
@@ -256,17 +262,32 @@ Options:
 	"strip": `Usage: sdpp strip FILE --out FILE
 
 Writes the exact signed original of FILE, without its embedded SDPP signature, to --out (never overwrites).`,
-	"timestamp": `Usage: sdpp timestamp FILE (--out FILE | --in-place) [--renew] [--record N|last] [--tsa URL] [--tsa-ca PATH]
+	"preserve": `Usage: sdpp preserve FILE [--sidecar FILE.sdpp] [--out FILE] [--record N|last] [--confirm] [--tsa URL] [--second-tsa URL] [--tsa-ca PATH] [--json]
+
+Use the content file. Checks its signature and current DNSSEC authorization; no private key needed.
+Updates FILE.sdpp or the selected sidecar in place, or creates FILE-preserved.ext for an embedded
+signature. --out writes a new copy instead. Default record: last. Evidence dates preservation, not signing.
+--confirm consents to sending the selector name to Cloudflare and a hash and nonce to the selected
+timestamp authorities. Each sees your IP address. --second-tsa requires both joint timestamps.
+Without consent or a valid joint proof, nothing is written.`,
+	"renew": `Usage: sdpp renew FILE [--record N|last] [--tsa URL] [--tsa-ca PATH] [--json]
+
+Short for sdpp timestamp FILE --in-place --renew. Supply the .sdpp sidecar or the embedded file.
+Renew before certificate expiry. The authority sees a hash of the last token, a nonce and your IP.`,
+	"timestamp": `Usage: sdpp timestamp FILE (--out FILE | --in-place) [--renew] [--no-dns-evidence] [--record N|last] [--tsa URL] [--second-tsa URL] [--tsa-ca PATH]
                       [--json]
 
 Adds a trusted RFC 3161 timestamp to a signature in one step: request, fetch, validate, attach. FILE is a
 .sdpp file or a file with an embedded signature. Authorities, fallback and validation are as for
-"sdpp sign"; on any error FILE is left unchanged.
+"sdpp sign". A direct request tries to add DNSSEC evidence using the current DNS record; this proves
+existence by the timestamp, not the signing date. Existing evidence is never replaced.
 
 Options:
   --out FILE              write the timestamped copy here (must not exist)
   --in-place              replace FILE
   --renew                 add a renewal over the record's last timestamp (before its certificates expire)
+  --no-dns-evidence       skip DNS and request a signature-only timestamp
+  --second-tsa URL        require two independent joint timestamps (not for --renew)
   --record N|last         which signature record to timestamp (default: last)
 ` + tsaHelp + `
   --tsa-ca PATH           validate against the CA certificates in this PEM file instead
@@ -430,14 +451,18 @@ func usageText() string {
 func (c *cli) printUsage() { fmt.Fprint(c.stdout, usageText()) }
 
 var commands = map[string]func(c *cli, args []string) (int, error){
-	"keygen":            (*cli).keygen,
-	"sign":              (*cli).sign,
-	"sign-folder":       (*cli).signFolder,
-	"verify":            (*cli).verify,
-	"inspect":           (*cli).inspect,
-	"check-domain":      (*cli).checkDomain,
-	"strip":             (*cli).strip,
-	"timestamp":         (*cli).timestamp,
+	"keygen":       (*cli).keygen,
+	"sign":         (*cli).sign,
+	"sign-folder":  (*cli).signFolder,
+	"verify":       (*cli).verify,
+	"inspect":      (*cli).inspect,
+	"check-domain": (*cli).checkDomain,
+	"strip":        (*cli).strip,
+	"timestamp":    (*cli).timestamp,
+	"preserve":     (*cli).preserve,
+	"renew": func(c *cli, args []string) (int, error) {
+		return c.timestamp(append([]string{"--renew", "--in-place"}, args...))
+	},
 	"timestamp-request": (*cli).timestampRequest,
 	"timestamp-attach":  (*cli).timestampAttach,
 	"history-add":       func(c *cli, args []string) (int, error) { return c.historyChange("add", args) },
@@ -1002,7 +1027,7 @@ type signJSON struct {
 
 func (c *cli) sign(args []string) (int, error) {
 	fs := c.flags("sign")
-	var key, domain, selector, out, source, passEnv, tsa, tsaCA strOpt
+	var key, domain, selector, out, source, passEnv, tsa, tsaCA, second strOpt
 	fs.Var(&key, "key", "")
 	fs.Var(&domain, "domain", "")
 	fs.Var(&selector, "selector", "")
@@ -1013,6 +1038,8 @@ func (c *cli) sign(args []string) (int, error) {
 	fs.Var(&history, "history", "")
 	fs.Var(&passEnv, "passphrase-env", "")
 	noTimestamp := fs.Bool("no-timestamp", false, "")
+	noDNS := fs.Bool("no-dns-evidence", false, "")
+	fs.Var(&second, "second-tsa", "")
 	fs.Var(&tsa, "tsa", "")
 	fs.Var(&tsaCA, "tsa-ca", "")
 	asJSON := fs.Bool("json", false, "")
@@ -1020,7 +1047,7 @@ func (c *cli) sign(args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
-	urls, err := tsaURLs(*noTimestamp, &tsa, &tsaCA)
+	client, err := c.stampClient(*noTimestamp, *noDNS, false, &tsa, &tsaCA, &second)
 	if err != nil {
 		return 2, err
 	}
@@ -1109,13 +1136,16 @@ func (c *cli) sign(args []string) (int, error) {
 	}
 	var stamped *stampResult
 	if roots != nil {
-		o, s, err := stamp(output, stampName, newTSAClient(urls, c.note), roots, sdpp.LastRecord, false)
+		o, s, err := stamp(output, stampName, client, roots, sdpp.LastRecord, false)
 		if err != nil {
 			msg := stampFailed(target, err)
 			c.warn(msg)
 			warnings = append(warnings, msg)
 		} else {
 			output, stamped = o, s
+			if s.Warning != "" {
+				warn(s.Warning)
+			}
 		}
 	}
 	if target == sidecarPath && fileExists(sidecarPath) {
@@ -1181,6 +1211,9 @@ func stampFolder(written []string, client *tsaClient, roots *stampRoots, warn, n
 			continue
 		}
 		stamps[p] = s
+		if s.Warning != "" {
+			warn(p + ": " + s.Warning)
+		}
 		if note != nil {
 			note(fmt.Sprintf("Timestamped %s: %s", p, s.text()))
 		}
@@ -1190,7 +1223,7 @@ func stampFolder(written []string, client *tsaClient, roots *stampRoots, warn, n
 
 func (c *cli) signFolder(args []string) (int, error) {
 	fs := c.flags("sign-folder")
-	var key, domain, selector, passEnv, tsa, tsaCA, history strOpt
+	var key, domain, selector, passEnv, tsa, tsaCA, second, history strOpt
 	fs.Var(&key, "key", "")
 	fs.Var(&domain, "domain", "")
 	fs.Var(&selector, "selector", "")
@@ -1198,6 +1231,8 @@ func (c *cli) signFolder(args []string) (int, error) {
 	fs.Var(&history, "history", "")
 	fs.Var(&passEnv, "passphrase-env", "")
 	noTimestamp := fs.Bool("no-timestamp", false, "")
+	noDNS := fs.Bool("no-dns-evidence", false, "")
+	fs.Var(&second, "second-tsa", "")
 	fs.Var(&tsa, "tsa", "")
 	fs.Var(&tsaCA, "tsa-ca", "")
 	asJSON := fs.Bool("json", false, "")
@@ -1205,7 +1240,7 @@ func (c *cli) signFolder(args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
-	urls, err := tsaURLs(*noTimestamp, &tsa, &tsaCA)
+	client, err := c.stampClient(*noTimestamp, *noDNS, false, &tsa, &tsaCA, &second)
 	if err != nil {
 		return 2, err
 	}
@@ -1251,7 +1286,7 @@ func (c *cli) signFolder(args []string) (int, error) {
 	}
 	stamps := map[string]*stampResult{}
 	if roots != nil && len(written) > 0 {
-		stamps = stampFolder(written, newTSAClient(urls, c.note), roots, warn, c.note)
+		stamps = stampFolder(written, client, roots, warn, c.note)
 	}
 	if *asJSON {
 		files := []folderFileJSON{}
@@ -1869,13 +1904,87 @@ type timestampJSON struct {
 	Timestamp *stampJSON `json:"timestamp"`
 }
 
+func (c *cli) preserve(args []string) (int, error) {
+	fs := c.flags("preserve")
+	var out, sidecar, tsa, tsaCA, second strOpt
+	fs.Var(&sidecar, "sidecar", "")
+	fs.Var(&out, "out", "")
+	fs.Var(&second, "second-tsa", "")
+	fs.Var(&tsa, "tsa", "")
+	fs.Var(&tsaCA, "tsa-ca", "")
+	record := fs.String("record", sdpp.LastRecord, "")
+	confirm := fs.Bool("confirm", false, "")
+	asJSON := fs.Bool("json", false, "")
+	pos, err := c.parse(fs, args, []string{"FILE"})
+	if err != nil {
+		return 2, err
+	}
+	rec, err := recordOption(*record)
+	if err != nil {
+		return 2, err
+	}
+	client, err := c.stampClient(false, false, false, &tsa, &tsaCA, &second)
+	if err != nil {
+		return 2, err
+	}
+	roots, err := tsaRoots(&tsaCA)
+	if err != nil {
+		return 2, err
+	}
+	path := pos[0]
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return 2, err
+	}
+	sig, target, err := signatureSource(path, &sidecar)
+	if err != nil {
+		return 2, err
+	}
+	if out.set {
+		target = out.v
+	} else if sig == nil {
+		ext := filepath.Ext(path)
+		target = strings.TrimSuffix(path, ext) + "-preserved" + ext
+	}
+	if out.set || sig == nil {
+		if err := refuseExisting(target); err != nil {
+			return 2, err
+		}
+	}
+	if !*confirm {
+		if f, ok := c.stdin.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
+			fmt.Fprint(c.stderr, "Send the selector to Cloudflare and a hash and nonce to the selected timestamp services? Each sees your IP. [y/N] ")
+			answer, err := bufio.NewReader(f).ReadString('\n')
+			*confirm = err == nil && strings.EqualFold(strings.TrimSpace(answer), "y")
+		}
+		if !*confirm {
+			return 2, errors.New("Preservation requires consent (--confirm); no requests made")
+		}
+	}
+	output, stamped, err := recipientStamp(data, sig, filepath.Base(path), rec, false, client, roots)
+	if err != nil {
+		return 2, err
+	}
+	if sig != nil && !out.set {
+		err = replaceFile(target, output)
+	} else {
+		err = writeNew(target, output, 0o600)
+	}
+	if err != nil {
+		return 2, err
+	}
+	return c.stampReport(target, rec, false, stamped, *asJSON)
+}
+
 func (c *cli) timestamp(args []string) (int, error) {
 	fs := c.flags("timestamp")
-	var out, tsa, tsaCA strOpt
+	var out, tsa, tsaCA, second strOpt
 	record := strOpt{v: sdpp.LastRecord}
 	fs.Var(&out, "out", "")
 	inPlace := fs.Bool("in-place", false, "")
 	renew := fs.Bool("renew", false, "")
+	noDNS := fs.Bool("no-dns-evidence", false, "")
+	fs.Var(&second, "second-tsa", "")
 	fs.Var(&record, "record", "")
 	fs.Var(&tsa, "tsa", "")
 	fs.Var(&tsaCA, "tsa-ca", "")
@@ -1887,7 +1996,7 @@ func (c *cli) timestamp(args []string) (int, error) {
 	if (out.v != "") == *inPlace {
 		return 2, usageError{"give exactly one of --out FILE or --in-place"}
 	}
-	urls, err := tsaURLs(false, &tsa, &tsaCA)
+	client, err := c.stampClient(false, *noDNS, *renew, &tsa, &tsaCA, &second)
 	if err != nil {
 		return 2, err
 	}
@@ -1909,13 +2018,16 @@ func (c *cli) timestamp(args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
-	output, stamped, err := stamp(data, filepath.Base(path), newTSAClient(urls, c.note), roots, rec, *renew)
+	output, stamped, err := stamp(data, filepath.Base(path), client, roots, rec, *renew)
 	if err != nil {
 		var te *tsaError
 		if errors.As(err, &te) {
 			return 2, fmt.Errorf("no timestamp was added; %s is unchanged: %s", path, err)
 		}
 		return 2, err
+	}
+	if stamped.Warning != "" {
+		c.warn(stamped.Warning)
 	}
 	target := path
 	if out.v != "" {
@@ -1927,20 +2039,28 @@ func (c *cli) timestamp(args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
-	if *asJSON {
+	return c.stampReport(target, rec, *renew, stamped, *asJSON)
+}
+
+func (c *cli) stampReport(target, rec string, renew bool, stamped *stampResult, asJSON bool) (int, error) {
+	if asJSON {
 		var recordValue any = rec
 		if n, err := strconv.Atoi(rec); err == nil {
 			recordValue = n
 		}
-		return 0, c.printJSON(timestampJSON{target, recordValue, *renew, stamped.json()})
+		return 0, c.printJSON(timestampJSON{target, recordValue, renew, stamped.json()})
 	}
 	fmt.Fprintln(c.stdout, target)
 	label := "Timestamp"
-	if *renew {
+	if renew {
 		label = "Renewal"
 	}
 	c.row(label, stamped.text())
-	c.row("Renew before", formatTime(stamped.Proof.NotAfter))
+	before := stamped.Proof.NotAfter
+	if stamped.Second != nil {
+		before = min(before, stamped.Second.Proof.NotAfter)
+	}
+	c.row("Renew before", formatTime(before))
 	return 0, nil
 }
 

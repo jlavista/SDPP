@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import base64
+from calendar import timegm
+import io
 import time
 
 import dns.dnssec
@@ -11,13 +13,48 @@ import dns.name
 import dns.rrset
 from dns.rdatatype import CNAME, DNSKEY, DS, NSEC, NSEC3, NS, SOA, TXT
 
-from .core import Answer, DiscoveryError
+from .core import Answer, DiscoveryError, MAX_TIME
 
-# IANA root-anchors.xml (RFC 9718), KSK-2017 and KSK-2024. Update with the verifier.
+# IANA root-anchors.xml (RFC 9718), including validity intervals.
 ROOT_DS = {
-    "E06D44B80B8F1D39A95C0B0D7C65D08458E880409BBC683457104237C7F8EC8D",
-    "683D2D0ACB8C9B712A1948B27F741219298D0A450D612C483AF444A4C0FB2B16",
+    "49AAC11D7B6F6446702E54A1607371607A1A41855200FD2CE1CDDE32F24E8FB5":
+        (timegm((2010, 7, 15, 0, 0, 0)), timegm((2019, 1, 11, 0, 0, 0))),
+    "E06D44B80B8F1D39A95C0B0D7C65D08458E880409BBC683457104237C7F8EC8D":
+        (timegm((2017, 2, 2, 0, 0, 0)), MAX_TIME),
+    "683D2D0ACB8C9B712A1948B27F741219298D0A450D612C483AF444A4C0FB2B16":
+        (timegm((2024, 7, 18, 0, 0, 0)), MAX_TIME),
 }
+
+
+class Capture:
+    """The exact RRsets and signatures used by a successful local validation."""
+
+    def __init__(self):
+        self.wire = io.BytesIO()
+        self.count = 0
+        self.start, self.end = 0, MAX_TIME
+        self.cutoff: int | None = None
+
+    def add(self, rr, sig):
+        self.count += len(rr) + 1
+        if self.count > 64 or (sig.expiration - sig.inception) % 2**32 >= 2**31:
+            raise DiscoveryError("Invalid DNSSEC signature window or more than 64 records")
+        self.start = max(self.start, sig.inception)
+        self.end = min(self.end, sig.expiration)
+        rr.to_wire(self.wire, want_shuffle=False)
+        dns.rrset.from_rdata(rr.name, rr.ttl, sig).to_wire(self.wire)
+        if self.wire.tell() > 16_384:
+            raise DiscoveryError("DNSSEC chain exceeds 16384 octets")
+
+
+def _strong_key(key):
+    if key.algorithm not in (8, 10):
+        return True
+    data = key.key
+    if len(data) < 3:
+        return False
+    offset = 1 + data[0] if data[0] else 3 + int.from_bytes(data[1:3], "big")
+    return int.from_bytes(data[offset:], "big").bit_length() >= 1024
 
 
 def _set(rows, owner, kind):
@@ -71,7 +108,7 @@ def _denies_ds(rr, zone, parent):
     return bool(present(NS) and not present(SOA) and not present(DS))
 
 
-def validate_live(name, response, query, roots=None):
+def validate_live(name, response, query, roots=None, *, capture: Capture | None = None):
     roots = ROOT_DS if roots is None else roots
     cache = {}
     budget = 32
@@ -85,11 +122,17 @@ def validate_live(name, response, query, roots=None):
             for key in keys:
                 if key.algorithm != sig.algorithm or dns.dnssec.key_id(key) != sig.key_tag:
                     continue
+                if capture is not None and not _strong_key(key):
+                    continue
                 budget -= 1
                 if budget < 0:
                     raise DiscoveryError("DNSSEC validation budget exceeded")
                 try:
                     dns.dnssec.validate_rrsig(rr, sig, {zone: dns.rrset.from_rdata(zone, 0, key)}, now=now)
+                    if capture is not None:
+                        if rr.rdtype == DNSKEY and zone == dns.name.root:
+                            capture.start, capture.end = roots[dns.dnssec.make_ds(zone, key, 2).digest.hex().upper()]
+                        capture.add(rr, sig)
                     return
                 except (dns.dnssec.ValidationFailure, dns.exception.UnsupportedAlgorithm):
                     continue
@@ -104,7 +147,11 @@ def validate_live(name, response, query, roots=None):
         rr = _set(rows, zone, DNSKEY)
         keys = [k for k in rr if k.protocol == 3 and k.flags & 0x180 == 0x100 and k.algorithm in (8, 10, 13, 14, 15)]
         if zone == dns.name.root:
-            matched = [k for k in keys if dns.dnssec.make_ds(zone, k, 2).digest.hex().upper() in roots]
+            matched = []
+            for key in keys:
+                digest = dns.dnssec.make_ds(zone, key, 2).digest.hex().upper()
+                if digest in roots and roots[digest][0] <= now <= roots[digest][1]:
+                    matched.append(key)
         else:
             delegation = query(zone, "DS").answer
             ds = _set(delegation, zone, DS)
@@ -152,6 +199,8 @@ def validate_live(name, response, query, roots=None):
         if signed:
             zone = _signatures(rows, rr)[0].signer
             check(rows, rr, zone, keys_for(zone))
+        elif capture is not None:
+            raise DiscoveryError("No DNSSEC signature on the key record")
         else:
             prove_unsigned()
         if not alias:

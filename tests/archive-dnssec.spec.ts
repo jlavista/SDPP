@@ -15,6 +15,7 @@ import {
 import { expect, test } from '@playwright/test';
 import { answer, decode, type Answer as RR, type Packet } from '@leichtgewicht/dns-packet';
 import live from '../fixtures/sdpp-live-dnssec-00.json' with { type: 'json' };
+import evidence from '../fixtures/sdpp-dnssec-evidence-00.json' with { type: 'json' };
 import { validateLive, type Query } from '../web/dnssec-live';
 import { liveResolver } from '../web/doh';
 import {
@@ -308,6 +309,31 @@ test('live DNSSEC conformance: freshness and authenticated delegation denials', 
     expect(await run(packet)).toEqual({ state: 'insecure', txt: ['verified locally'] });
   }
   for (const packet of Object.values(live.invalid_denials)) await expect(run(packet)).rejects.toThrow(/delegation/);
+});
+
+test('a locally captured DNSSEC chain binds the file signature to a trusted timestamp offline', async () => {
+  const rootAnchors = [{ id: 'test', keyTag: evidence.root_tag, digest: evidence.root_digest, digestType: 2,
+    algorithm: 15, validFrom: 0, validUntil: null }];
+  const query: Query = async (name, type) => {
+    const key = `${name === '.' ? '' : name}. ${type}`;
+    const value = new Map(Object.entries(evidence.replies)).get(key);
+    if (!value) throw new Error(`Missing test response for ${key}`);
+    return decode(Buffer.from(value, 'base64'));
+  };
+  const record = parse(ref.record);
+  const now = evidence.now * 1000;
+  let captured = new Uint8Array();
+  const result = await validateLive(record.name, await query(record.name, 'TXT'), query,
+    { rootAnchors, capture: wire => { captured = new Uint8Array(wire); } }, now);
+  expect(result.state).toBe('secure');
+  const target = archivalImprintInput(signingInput(record.unsigned, 'detached'), record.signature, captured);
+  const tsa = await createTestTsa({ cn: 'Capture test TSA' });
+  const token = await tsa.issueToken(target, now, { millis: 500 });
+  const line = `${ref.record}; dns=${base64(captured)}; tst=${base64(token)}\n`;
+  const report = await verify(content, utf8.encode(line), {
+    offlineArchiveOnly: true, validateTimestamp: timestampValidator(tsa.pem), archiveRootAnchors: rootAnchors,
+  });
+  expect(report.records[0].archiveEvidence).toMatchObject({ status: 'verified', existedByMs: now + 500 });
 });
 
 test('local DNSSEC validates the fetched chain, not the resolver AD flag', async () => {
@@ -756,7 +782,16 @@ test.describe('archived DNSSEC chains, na= retirement, and RFC 4998 §5.3 renewa
     const twoTsaLine = `${sample.baseRecord}; dns=${goodChain.dnsBase64}; tst=${base64(goodJointTok)}; tst=${base64(secondJointTok)}\n`;
     expect((await verify(sample.data, utf8.encode(twoTsaLine), {
       ...liveOk, archiveRootAnchors: [goodChain.rootAnchor], minArchiveTsas: 2,
-    })).records[0].archiveEvidence?.status).toBe('verified');
+    })).records[0].archiveEvidence).toMatchObject({status: 'verified', existedByMs: 1795284071000});
+
+    const repeat = await tsa1.issueToken(archivalImprintInput(sample.sigInput, sample.parsed.signature, goodChain.rawDns),
+      (goodChain.inception - 60) * 1000, { seconds: 1 });
+    const pairOptions = { ...liveOk, archiveRootAnchors: [goodChain.rootAnchor], minArchiveTsas: 2 };
+    const withEarlierToken = twoTsaLine.replace('; tst=', `; tst=${base64(repeat)}; tst=`);
+    expect((await verify(sample.data, utf8.encode(withEarlierToken), pairOptions)).records[0].archiveEvidence?.proofs
+      .map(p => p.token)).toEqual([2, 3]);
+    expect((await verify(sample.data, utf8.encode(twoTsaLine.replace(base64(secondJointTok), base64(goodJointTok))),
+      pairOptions)).records[0].archiveEvidence?.status).toBe('unverified');
 
     // (j2) Multi-TSA subset search: 3 distinct TSAs where the earliest TSA is outside the RRSIG window,
     // while TSAs #2 and #3 are both inside the window -> minArchiveTsas: 2 must still verify.
@@ -946,6 +981,24 @@ test('verify-file.html offline archive-only mode performs zero network calls and
   await expect(outcome(page)).toContainText('Archived DNSSEC');
   await expect(outcome(page)).toContainText('Archive unverified');
   await expect(outcome(page)).toContainText('live DNS revocation was not checked');
+});
+
+test('preservation needs a separate action and a locally authenticated chain, not a resolver assertion', async ({ page }) => {
+  const lookups: string[] = [];
+  await secureDns(page, lookups);
+  await page.goto('./verify-file.html');
+  await selectFiles(page, content, `${ref.record}\n`);
+  await clickVerify(page);
+  const preserve = page.getByRole('button', { name: 'Preserve verification evidence' });
+  await expect(preserve).toBeVisible();
+  expect(lookups).toEqual(['TXT key1._sdpp.example.org']);
+  await preserve.click();
+  await expect(outcome(page)).toContainText('Evidence not added');
+  expect(lookups.slice(1)).toEqual(['TXT key1._sdpp.example.org', 'SOA key1._sdpp.example.org']);
+  await expect(page.locator('a[data-preserved]')).toHaveCount(0);
+  await selectFiles(page, Buffer.from('modified'), `${ref.record}\n`);
+  await clickVerify(page);
+  await expect(preserve).toHaveCount(0);
 });
 
 test('check-domain.html displays na= key retirement cutoff cleanly and keeps zero checkboxes', async ({ page }) => {

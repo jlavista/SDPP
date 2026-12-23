@@ -78,6 +78,10 @@
               </div>
             </div>
             <div class="field-gap">
+              <label class="check-row"><input type="checkbox" id="two-authorities" aria-describedby="two-authorities-hint"><span>Require two timestamp authorities for archived evidence and retirement cutoffs</span></label>
+              <p id="two-authorities-hint" class="hint">Both timestamps must validate. Choose independent operators: different signer names alone cannot establish independence. For two-authority preservation, use <a href="./cli.html#preserve">the CLI</a> instead of the single-authority browser action.</p>
+            </div>
+            <div class="field-gap">
               <label for="verify-mode">Verification mode</label>
               <select id="verify-mode">
                 <option value="online" selected>Live DNS + archived evidence (trusted resolver checks DNSSEC)</option>
@@ -297,7 +301,7 @@
               <div><dt>Invalid</dt><dd>The file bytes, record framing, or signature failed a local check (zero network lookups).</dd></div>
               <div><dt>Revoked</dt><dd>Live DNS reports an empty <code>ph=</code> for this selector. No archive, timestamp or HTTPS copy can reverse it.</dd></div>
               <div><dt>Unable to verify</dt><dd>A required key record was missing, retired past its <code>na=</code> cutoff without a qualifying timestamp, or mismatched; DNSSEC status failed; fewer than three resolvers agreed on an unsigned record; the newest usable archive copy conflicted; a requested publisher check failed; offline archive-only mode skipped live DNS; or the version or algorithm is not supported.</dd></div>
-              <div><dt>Archived DNSSEC evidence verified</dt><dd>Shown separately when a record carries a self-contained DNSSEC chain (<code>dns=</code>) bound by a joint RFC 3161 timestamp. Provides historical evidence of DNSSEC authorization, without ever overriding live <code>Revoked</code> or claiming current DNS verification.</dd></div>
+              <div><dt>Archived DNSSEC evidence verified</dt><dd>A trusted joint timestamp shows that the signature and authenticated DNSSEC key record existed together by the stated upper time bound. This separate check does not establish when the file was signed or override a live <strong>Revoked</strong> result. If the evidence is missing, a live <strong>Verified (DNSSEC)</strong> result lets you <a href="./dns-vs-dnssec.html#preserve">preserve evidence now</a>.</dd></div>
               <div><dt>Unsigned</dt><dd>No <code>.sdpp</code> file was added and no signature is embedded in the file.</dd></div>
             </dl>
           </div>

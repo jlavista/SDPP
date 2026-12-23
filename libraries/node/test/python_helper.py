@@ -1,4 +1,4 @@
-"""Reference-side helper for interop.test.mjs: runs the Python implementation (python/sdpp 0.4.0-preview.3) on files from Node.
+"""Reference-side helper for interop.test.mjs: runs the Python implementation (python/sdpp 0.4.0-preview.4) on files from Node.
 
 Usage: python python_helper.py verify MANIFEST.json | sign OUT_DIR | key PEM PASSPHRASE | tsa MANIFEST.json
 """

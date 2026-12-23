@@ -12,6 +12,11 @@ history or witness. With unsigned DNS, publish the [signed history](https://sdpp
 first, check that three independent resolvers agree, serve the same key record over HTTPS and
 [confirm a matching archive capture](https://sdpp.net/publishers.html#witnesses) before using the key.
 
+The signing workflow asks Cloudflare for the selector and, for DNSSEC, asks Certum to timestamp
+the signature and authenticated key record together. The timestamp request contains a hash and
+nonce, not the file. Set `SDPP_DNS_EVIDENCE` to `'false'` for signature-only timestamps or
+`SDPP_TIMESTAMP` to `'false'` to disable both requests. Use a private repository for private files.
+
 Monitoring the history is optional and does not change file verification.
 Create the entries offline using `sdpp history-add`, `history-retire` and `history-revoke`, then serve
 `entries.txt` from `/.well-known/sdpp/history/`. The monitor needs no signing key.

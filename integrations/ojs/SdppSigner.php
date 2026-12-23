@@ -158,6 +158,9 @@ final class SdppSigner {
         }
 
         if (@rename($tmpOut, $pdfPath)) {
+            if ($timestamp && empty($decoded['timestamp']['dns_evidence'])) {
+                error_log('[SDPP OJS] No lasting DNSSEC proof added to ' . basename($pdfPath) . '. Check DNSSEC and the timestamp authority.');
+            }
             return ['ok' => true, 'mode' => 'embedded', 'message' => 'Signed PDF (embedded).'];
         }
         @unlink($tmpOut);

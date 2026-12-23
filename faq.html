@@ -22,7 +22,7 @@
         <h1>Frequently asked questions</h1>
         <p class="lede">What a SDPP signature tells you, how to check a file, and how to sign one for your domain.</p>
       </div>
-      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-01</code></a></p>
+      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-02</code></a></p>
     </header>
     <div class="catalog-head">
       <h2>Browse by topic</h2>
@@ -105,8 +105,16 @@
       <div>
         <details>
           <summary>Why recommend DNSSEC but also support unsigned DNS?</summary>
-          <p>SDPP recommends DNSSEC because it authenticates the DNS record that identifies the signing key. In a <a href="./basics.html#dnssec-and-dns">survey of the top 1,000 domains in the Tranco ranking</a>, about one in ten published DNSSEC keys. The survey did not test whether the chain of trust validated. SDPP also supports domains proven to have unsigned DNS. It never treats broken or uncertain DNSSEC as unsigned.</p>
+          <p>DNSSEC authenticates the record that identifies the signing key. Only 10.8% of the delegated domains in a <a href="./dns-vs-dnssec.html#choose">Tranco top 10,000 census</a> validated with DNSSEC. SDPP also supports domains proven to have unsigned DNS. It never treats broken or uncertain DNSSEC as unsigned.</p>
           <p>Unsigned answers can be spoofed. Three independent resolvers must agree, and the publisher must maintain a signed <a href="#key-history">public key history</a> and obtain a matching <a href="#witnesses">witness capture</a> for each key. A dated copy can expose a change without a reader visiting the publisher. A monitor can compare a retained history with a new one. Neither prevents all three resolvers from receiving the same false answer from a compromised source.</p>
+        </details>
+        <details>
+          <summary>Does a signed document have to be public?</summary>
+          <p>No. A domain owner can sign a contract and send it privately to the other party. Only key information needs to be public. With DNSSEC, you do not even need a website. With unsigned DNS, the required HTTPS files describe the keys, not your documents. Omit the optional source URL for private files. Signing does not encrypt the file.</p>
+        </details>
+        <details>
+          <summary>Can a publisher disown a signed file?</summary>
+          <p>A publisher can revoke a key but cannot delete evidence you kept. A valid joint DNSSEC timestamp shows that the signature and an authenticated key record existed together by a known time. It does not identify the person who used the key or prove the signature predates a compromise. A cached DNS signature may remain valid after the record changes. See the <a href="./dns-vs-dnssec.html#limits">limits of cryptographic evidence against repudiation</a>.</p>
         </details>
         <details>
           <summary>How do I authorize a signing key for my domain?</summary>
@@ -119,7 +127,7 @@
         </details>
         <details>
           <summary>Can a signed file remain verifiable decades later if DNS records are gone?</summary>
-          <p>Yes, for historical authorization if the file and its signature preserve a valid DNSSEC chain (<code>dns=</code>) and a trusted joint <a href="https://www.rfc-editor.org/rfc/rfc3161">RFC 3161</a> timestamp (<code>tst=</code>) over both the signature and that chain. You also need the applicable trust anchors. No website or publisher-maintained history is needed, even after the domain expires. A timestamp over just the signature, a witness capture or an unsigned domain's key history cannot supply that proof. This evidence supports accountability, not a legal guarantee of non-repudiation.</p>
+          <p>Yes, if you keep the file, a valid DNSSEC chain (<code>dns=</code>), a trusted joint <a href="https://www.rfc-editor.org/rfc/rfc3161">RFC 3161</a> timestamp (<code>tst=</code>) over the signature and that chain, and the applicable trust anchors. Renew the timestamp before its certificates expire. No website or publisher-maintained history is needed, even after the domain expires. A timestamp over just the signature, a witness capture or an unsigned domain's key history cannot supply that proof.</p>
           <p>In live mode, verifiers still check live DNS first and report archived DNSSEC proof separately as <strong>Archived DNSSEC evidence verified</strong>. Live <strong>Revoked</strong> always wins, and a failed live DNS lookup is never silently upgraded into live <strong>Verified</strong>. Verifiers can also offer an explicit opt-in offline archive-only mode that makes zero network requests and warns that live revocation was not checked.</p>
         </details>
         <details>
@@ -130,7 +138,7 @@
         </details>
         <details>
           <summary>Does the signed date prove when a file existed?</summary>
-          <p>Not by itself. The publisher sets <code>t</code> and can backdate it. An <a href="https://www.rfc-editor.org/rfc/rfc3161">RFC 3161</a> token in the same record gives a separate answer: if the token matches the signature and chains to a timestamp authority you independently trust, the signature existed by the authority's time. The SDPP signing tools add one by default, from DigiCert with Sectigo as a fallback. It does not establish exact signing time, publication time, or who controlled the domain then. Removing the token removes only the time evidence. <a href="./publishers.html#timestamp">See how timestamps are added.</a></p>
+          <p>No. The signer sets <code>t</code> and can backdate it. A trusted <a href="https://www.rfc-editor.org/rfc/rfc3161">RFC 3161</a> timestamp shows that the signature existed by the authority's time, allowing for its stated uncertainty. By default, the signing tools try to include the DNSSEC chain in that proof. It does not establish exact signing time, publication time, or who controlled the domain then. <a href="./publishers.html#timestamp">See how timestamps are added.</a></p>
         </details>
         <details>
           <summary>How long does a timestamp last?</summary>

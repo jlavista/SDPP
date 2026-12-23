@@ -306,7 +306,7 @@ func TestSignTimestamps(t *testing.T) {
 	code, res := sign(nil)
 	if code != 200 || !res.TimestampRequested || res.Timestamp == nil || res.Timestamp.URL != sectigo ||
 		!strings.Contains(res.Timestamp.Authority, "SDPP Test TSA") || res.Timestamp.Text != formatTime(res.Timestamp.Time) ||
-		res.Timestamp.NotAfterText == "" || len(res.Warnings) != 0 {
+		res.Timestamp.NotAfterText == "" || len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "No lasting DNSSEC proof") {
 		t.Fatalf("sign: %d %+v", code, res)
 	}
 	sameCalls(t, "sign", n.callLog(), digicert, sectigo)
@@ -324,9 +324,21 @@ func TestSignTimestamps(t *testing.T) {
 		t.Errorf("verify without roots: %+v", nv.Records)
 	}
 
+	evidence := map[string]any{"file": req["file"], "sidecar": req["sidecar"], "record": 1, "line": v.Records[0].Record, "renew": true}
+	var saved map[string]string
+	n.reset()
+	if code := s.postJSON(t, "/api/verification-evidence", evidence, &saved); code != 400 || len(n.callLog()) != 0 {
+		t.Fatalf("renewal without consent: %d", code)
+	}
+	evidence["confirm"] = true
+	if code := s.postJSON(t, "/api/verification-evidence", evidence, &saved); code != 200 || saved["renewBefore"] == "" ||
+		!bytes.HasPrefix(s.download(t, saved["id"]), []byte(v.Records[0].Record+"; tst=")) {
+		t.Fatalf("renewal did not keep the original signature and timestamp: %d %v", code, saved)
+	}
+
 	n.reset()
 	n.serve(sectigo, testTSA(t, "rsa"), tsaStep{status: 400})
-	code, res = sign(nil)
+	code, res = sign(map[string]any{"noDnsEvidence": true})
 	if code != 200 || res.Timestamp != nil || len(res.Files) != 2 || len(res.Warnings) != 1 ||
 		!strings.HasPrefix(res.Warnings[0], "No trusted timestamp was added: no timestamp authority answered (") ||
 		!strings.HasSuffix(res.Warnings[0], ". The signature is valid without one; to add one later, run: sdpp timestamp \""+res.Files[1].Path+"\" --in-place") ||
@@ -542,7 +554,7 @@ func TestSignFolderAPI(t *testing.T) {
 	for _, name := range []string{"1.txt", "2.txt"} {
 		writeFile(t, filepath.Join(other, name), []byte(name))
 	}
-	body = map[string]any{"folder": other, "key": key.ID, "domain": "example.org", "selector": "key1"}
+	body = map[string]any{"folder": other, "key": key.ID, "domain": "example.org", "selector": "key1", "noDnsEvidence": true}
 	if code, res := signFolder(body); code != 200 || !res.Detached || !res.TimestampRequested || res.Timestamped != 2 ||
 		len(res.Files) != 2 || res.Files[0].Timestamp == nil || res.Files[1].Timestamp == nil || len(res.Warnings) != 0 {
 		t.Fatalf("timestamped folder: %d %+v", code, res)
@@ -554,8 +566,8 @@ func TestSignFolderAPI(t *testing.T) {
 	}
 	n.serve(sectigo, testTSA(t, "rsa"), tsaStep{status: 400}, tsaStep{status: 400})
 	if code, res := signFolder(body); code != 200 || len(res.Written) != 2 || res.Timestamped != 0 ||
-		!slices.Equal(res.Warnings, []string{"No trusted timestamp was added to 2 of the 2 signed files (no timestamp authority answered). " +
-			"The signatures are valid without one; to add one later, run: sdpp timestamp FILE --in-place"}) {
+		len(res.Warnings) != 2 || !strings.Contains(res.Warnings[0], "3.txt.sdpp: no timestamp was added") ||
+		!strings.Contains(res.Warnings[1], "4.txt.sdpp: no timestamp was added") {
 		t.Errorf("failed timestamps: %d %+v", code, res)
 	}
 }

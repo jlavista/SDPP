@@ -1,5 +1,5 @@
 /**
- * SDPP (Simple Domain Provenance Protocol) for Node.js — the public library API of libraries/API.md (version 0.4.0-preview.3).
+ * SDPP (Simple Domain Provenance Protocol) for Node.js — the public library API of libraries/API.md (version 0.4.0-preview.4).
  *
  * Signatures are pure ML-DSA (FIPS 204, `@noble/post-quantum`) and every hash is SHA-512. The protocol logic is the
  * browser reference implementation in web/*.ts, bundled into this package at build time.
@@ -7,8 +7,6 @@
 import { promises as fs } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { dirname, join, relative, sep } from 'node:path';
-import { Boolean as Asn1Boolean, fromBER, Integer, ObjectIdentifier, OctetString, Sequence } from 'asn1js';
-import { ContentInfo, SignedData, TimeStampReq, TimeStampResp, TSTInfo } from 'pkijs';
 import * as core from '../../../web/core';
 import * as embed from '../../../web/embed';
 import * as keyfile from '../../../web/keyfile';
@@ -19,7 +17,7 @@ import { summarize as summarizeRecords, inputDomain as mapDomain } from '../../.
 import { archivalImprintInput as rawArchivalImprintInput, DEFAULT_ROOT_ANCHORS as DEFAULT_ARCHIVE_ROOT_ANCHORS } from '../../../web/dnssec-archive';
 import { PUBLIC_TSA_ROOTS_PEM as PUBLIC_ROOTS, PUBLIC_TSA_ROOTS_VERSION as ROOTS_VERSION } from '../../../web/public-tsa-roots';
 import { signRecord } from '../../../web/sign-core';
-import { publicTimestampValidator, timestampValidator } from '../../../web/timestamps';
+import { makeTimestampRequest, parseRequest, publicTimestampValidator, responseToken, timestampValidator } from '../../../web/timestamps';
 import { verifyInput } from '../../../web/verify-input';
 import { fetchHistory as fetchHistoryBytes, publisherGet } from './node-network';
 
@@ -84,6 +82,7 @@ export interface ArchiveEvidence {
   status: 'absent' | 'not checked' | 'verified' | 'revoked' | 'unverified';
   reason: string;
   attestedTime: number | null;
+  existedByMs: number | null;
   accuracyMs: number | null;
   authority: string | null;
   renewedTime: number | null;
@@ -246,7 +245,7 @@ export interface VerifyOptions extends FileOptions {
   distrustedRootDigests?: readonly string[];
   /** Optional uncertainty bound (ms) when TSA omits TSTInfo.accuracy; default null (fail closed). */
   unknownAccuracyMs?: number | null;
-  /** Minimum independent TSAs required for na= cutoffs and archived DNSSEC chains (default 1). */
+  /** Minimum distinct TSA signers for na= cutoffs and archived DNSSEC chains (default 1). Select independent operators separately. */
   minArchiveTsas?: number;
   /** Minimum RSA modulus bits permitted in archived DNSSEC chains (default 1024). */
   archiveMinRsaBits?: number;
@@ -277,7 +276,7 @@ export interface TimestampAttachOptions extends TimestampTargetOptions {
 
 interface ErrorClass<T extends Error = Error> { new (message?: string): T; readonly prototype: T }
 
-export const VERSION = '0.4.0-preview.3';
+export const VERSION = '0.4.0-preview.4';
 export const ALGORITHMS: readonly Algorithm[] = Object.freeze(['mldsa87', 'mldsa65'] as const);
 export const DEFAULT_ALGORITHM: Algorithm = 'mldsa87';
 export const SUPPORTED_FORMATS: readonly string[] = Object.freeze(embed.BINDINGS.map(b => b.name));
@@ -336,7 +335,6 @@ for (const [name, error] of Object.entries({
   UnsupportedContainer, UnsupportedProfile, KeyFileError, PassphraseError, HistoryError,
 })) Object.defineProperty(error.prototype, 'name', { value: name, writable: true, configurable: true });
 
-const SHA512_OID = '2.16.840.1.101.3.4.2.3';
 const HTTPS_DEADLINE_MS = 8000;
 const PROVIDERS: Readonly<Record<ResolverName, Provider>> = { cloudflare: 'Cloudflare', google: 'Google', quad9: 'Quad9', dnssb: 'DNSSB' };
 
@@ -975,18 +973,7 @@ function covered(record: core.SdppRecord, renew: boolean): Uint8Array {
  */
 export async function timestampRequest(target: Uint8Array, options: TimestampRequestOptions = {}): Promise<Uint8Array> {
   const { record } = await timestampTarget(bytesArg(target, 'target'), options);
-  const nonce = crypto.getRandomValues(new Uint8Array(16));
-  if (nonce[0] === 0) nonce[0] = 1;
-  const request = new Sequence({ value: [
-    new Integer({ value: 1 }),
-    new Sequence({ value: [
-      new Sequence({ value: [new ObjectIdentifier({ value: SHA512_OID })] }),
-      new OctetString({ valueHex: core.sha512(covered(record, options.renew === true)) }),
-    ] }),
-    new Integer({ valueHex: nonce[0] & 0x80 ? concat(Uint8Array.of(0), nonce) : nonce }),
-    new Asn1Boolean({ value: true }),
-  ] });
-  return new Uint8Array(request.toBER(false));
+  return makeTimestampRequest(covered(record, options.renew === true));
 }
 
 async function readLimited(res: Response, limit: number): Promise<Uint8Array> {
@@ -1027,63 +1014,6 @@ export async function fetchTimestamp(url: string, request: Uint8Array, options: 
     throw new core.EvidenceError(`TSA returned HTTP ${res.status}`);
   }
   return readLimited(res, core.MAX_LINE);
-}
-
-function strictSchema(bytes: Uint8Array) {
-  const parsed = fromBER(bytes);
-  if (parsed.offset === -1 || parsed.offset !== bytes.length) throw new Error('Invalid or trailing ASN.1 data');
-  return parsed.result;
-}
-
-function intBytes(value: Integer | undefined) {
-  return value ? new Uint8Array(value.valueBlock.valueHexView) : undefined;
-}
-
-/** A version 1 TimeStampReq with a SHA-512 imprint, a nonce and certReq (anything else is an EvidenceError). */
-function parseRequest(query: Uint8Array): TimeStampReq {
-  let req: TimeStampReq;
-  try { req = new TimeStampReq({ schema: strictSchema(query) }); } catch (error) {
-    throw new core.EvidenceError(`Invalid timestamp request: ${(error as Error).message}`);
-  }
-  if (req.version !== 1 || req.certReq !== true || !req.nonce || req.messageImprint.hashAlgorithm.algorithmId !== SHA512_OID ||
-      req.messageImprint.hashedMessage.valueBlock.valueHexView.length !== 64) {
-    throw new core.EvidenceError('Expected a version 1 TimeStampReq with a SHA-512 imprint, a nonce and certReq');
-  }
-  return req;
-}
-
-/** The exact TimeStampToken bytes of a granted response that answers `query` for `target`. */
-function responseToken(response: Uint8Array, query: Uint8Array, target: Uint8Array): Uint8Array {
-  const req = parseRequest(query);
-  try {
-    const respSchema = strictSchema(response);
-    const resp = new TimeStampResp({ schema: respSchema });
-    if (resp.status.status !== 0 && resp.status.status !== 1) {
-      throw new core.EvidenceError('The authority did not grant the timestamp request');
-    }
-    if (!resp.timeStampToken) throw new core.EvidenceError('The response carries no timestamp token');
-    const tokenBlock = (respSchema as Sequence).valueBlock.value[1];
-    const token = new Uint8Array(tokenBlock.valueBeforeDecodeView);
-    const ci = new ContentInfo({ schema: strictSchema(token) });
-    const sd = new SignedData({ schema: ci.content });
-    const eContent = sd.encapContentInfo.eContent;
-    if (!eContent) throw new core.EvidenceError('Token does not contain TSTInfo');
-    const info = new TSTInfo({ schema: strictSchema(new Uint8Array(eContent.getValue())) });
-    const imprint = core.sha512(target);
-    const reqNonce = intBytes(req.nonce), infoNonce = intBytes(info.nonce);
-    if (!reqNonce || !infoNonce || !core.equalBytes(reqNonce, infoNonce) ||
-        !core.equalBytes(new Uint8Array(req.messageImprint.hashedMessage.valueBlock.valueHexView), imprint) ||
-        info.messageImprint.hashAlgorithm.algorithmId !== SHA512_OID ||
-        !core.equalBytes(new Uint8Array(info.messageImprint.hashedMessage.valueBlock.valueHexView), imprint) ||
-        (req.reqPolicy !== undefined && req.reqPolicy !== info.policy)) {
-      throw new core.EvidenceError('Timestamp request, response nonce, imprint or policy does not match');
-    }
-    if (token.length > core.MAX_LINE) throw new core.EvidenceError('Timestamp token is too large');
-    return token;
-  } catch (error) {
-    if (error instanceof core.EvidenceError || !(error instanceof Error)) throw error;
-    throw new core.EvidenceError(`Invalid timestamp exchange: ${error.message}`);
-  }
 }
 
 /**

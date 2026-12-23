@@ -22,6 +22,7 @@ var errOffline = errors.New("network disabled in tests")
 // TestMain keeps every test offline: DNS lookups, publisher HTTPS fetches and timestamp requests
 // fail unless a test installs a mock, and nothing really sleeps.
 func TestMain(m *testing.M) {
+	collectDNS = func([]byte, *sdpp.TimestampOptions) (*sdpp.DNSSECEvidence, error) { return nil, errOffline }
 	tsaSend = func(string, []byte) ([]byte, error) {
 		return nil, &tsaError{msg: "cannot connect: " + errOffline.Error(), retry: true, unreachable: true}
 	}

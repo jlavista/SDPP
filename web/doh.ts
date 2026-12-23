@@ -93,7 +93,7 @@ async function unsignedDelegation(owner: string, query: Query): Promise<boolean>
   return false;
 }
 
-function makeQuery(provider: Provider, signal: AbortSignal) {
+export function makeQuery(provider: Provider, signal: AbortSignal) {
   return async (name: string, type: 'TXT' | 'DS' | 'SOA' | 'DNSKEY', allowNxdomain = false): Promise<Packet> => {
     // The codec models OPT as generic RR data; the wire DO bit is in `flags`.
     const options = [{ code: 'CLIENT_SUBNET' as const, family: 1 as const, ip: '0.0.0.0', sourcePrefixLength: 0, scopePrefixLength: 0 }];

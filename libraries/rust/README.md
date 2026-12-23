@@ -2,8 +2,8 @@
 
 **Preview:** This version supports key record witnesses and three-resolver agreement.
 
-This is the Rust implementation of the **Simple Domain Provenance Protocol** (SDPP) library API, version 0.4.0-preview.3
-(`libraries/API.md`). It implements the protocol defined in `draft-lavista-sdpp-01` (`public/drafts/`).
+This is the Rust implementation of the **Simple Domain Provenance Protocol** (SDPP) library API, version 0.4.0-preview.4
+(`libraries/API.md`). It implements the protocol defined in `draft-lavista-sdpp-02` (`public/drafts/`).
 
 You sign files offline with a post-quantum **ML-DSA** key (FIPS 204). The default algorithm is `mldsa87`; `mldsa65`
 is also supported. Every hash is SHA-512. Verifiers check each signature against the key record published at
@@ -103,13 +103,14 @@ Every fallible function returns `sdpp::Result<T>` (`Result<T, sdpp::Error>`). Na
 
 | Name | Description |
 |---|---|
-| `VERSION: &str` | Library API version (`"0.4.0-preview.3"`). |
+| `VERSION: &str` | Library API version (`"0.4.0-preview.4"`). |
 | `ALGORITHMS: [&str; 2]` | `["mldsa87", "mldsa65"]`, default first. |
 | `DEFAULT_ALGORITHM: &str` | `"mldsa87"`. |
 | `SUPPORTED_FORMATS: [&str; 16]` | Embedded binding identifiers, in routing order. |
 | `RESOLVERS: [(&str, &str); 4]` | Built-in DoH resolvers as (name, URL): `cloudflare`, `google`, `quad9`, `dnssb`. |
 | `DEFAULT_TSA_URLS: [&str; 2]` | `http://timestamp.digicert.com`, then `https://timestamp.sectigo.com`. This is a tool default; the protocol names no TSA. |
 | `PUBLIC_TSA_ROOTS_PEM: &str` | Built-in public RFC 3161 TSA roots: 16 certificates, including DigiCert Trusted Root G4 and USERTrust RSA. |
+| `DNSSEC_ROOT_DS` | IANA root DS tuples `(SHA-256 digest, valid_from, valid_until)` in Unix seconds, including expired anchors. For archival tools; `verify` does not validate saved DNSSEC chains. |
 | `MAX_SIGNED_PART`, `MAX_RECORD_LINE`, `MAX_TIMESTAMPS`, `MAX_RECORDS`, `MAX_SDPP_DATA`, `MAX_SOURCE_URI`, `MAX_LOOKUPS`, `MAX_HTTPS_KEY_FILE` | The draft's limits, as `usize`: 65,536, 131,072, 4, 16, 1,048,576, 2,048, 16 and 256. |
 | `MAX_EVIDENCE_FIELDS: usize` | 8: the most unsigned evidence fields after `b` in one record (`tst`, `dns`, `kh`, `wit` and unknown names together). |
 | `HISTORY_ENTRY_VERSION`, `HISTORY_DIRECTORY`, `MAX_HISTORY_ENTRIES`, `MAX_HISTORY_OCTETS` | Key history: `"SDPPKH1"`, `"/.well-known/sdpp/history/"`, 2,048 entries and 16,777,216 octets. |

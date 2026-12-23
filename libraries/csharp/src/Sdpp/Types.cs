@@ -11,6 +11,9 @@ public sealed record Answer(IReadOnlyList<string> Txt, string State)
     internal string[] Resolvers { get; init; } = [];
 }
 
+/// <summary>IANA root DS SHA-256 digest and inclusive RFC 9718 validity interval in Unix seconds.</summary>
+public sealed record DnssecRootAnchor(string Digest, long ValidFrom, long? ValidUntil);
+
 /// <summary>An accepted timestamp with its one-based token number and SHA-256 of the trust anchor DER.</summary>
 public sealed record TimestampEvidence(int Token, bool Renewal, long Time, string Authority, string AnchorSha256,
     string TrustSource, string? TrustVersion);

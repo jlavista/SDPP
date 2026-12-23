@@ -19,12 +19,12 @@
     <header class="intro">
       <div>
         <p class="kicker">For publishers</p>
-        <h1>Publish a signed file</h1>
-        <p class="lede">Give readers a way to check a copy of your file, even after someone forwards it. Sign on a device you control; your web server only needs to serve static files.</p>
+        <h1>Sign a file with your domain</h1>
+        <p class="lede">Send a confidential document to one person or publish a report for everyone. Authorize a public key in DNS, sign with your private key and share the signed copy. The document never has to go online.</p>
         <ul class="cards path-cards" aria-label="Choose a publishing path">
           <li><a href="./setup.html"><strong>1. Guided setup wizard (easiest)</strong><span>Step-by-step setup in 4 screens: create your key, copy your DNS record, check DNS live, and place your website files.</span></a></li>
           <li><a href="./integrations.html"><strong>2. Platform plugins &amp; Cloudflare</strong><span>Plug-and-play packages for WordPress, Cloudflare Workers, Drupal 10/11, and Open Journal Systems (OJS).</span></a></li>
-          <li><a href="./sign-file.html"><strong>3. Sign in the browser</strong><span>Already set up? Choose a file and your key file, and sign. Nothing leaves your computer.</span></a></li>
+          <li><a href="./sign-file.html"><strong>3. Sign in the browser</strong><span>Your file and private key stay local. Turn off DNSSEC evidence to sign offline.</span></a></li>
           <li><a href="#install"><strong>4. Sign locally with Desktop or CLI</strong><span>Use <em>SDPP Desktop</em> (which also includes the setup wizard) or the <code>sdpp</code> CLI for folders and automatic RFC 3161 timestamps.</span></a></li>
           <li><a href="#github-actions"><strong>5. Auto-sign a GitHub folder</strong><span>Push documents to a repository folder and let GitHub Actions sign and timestamp them automatically.</span></a></li>
         </ul>
@@ -102,13 +102,13 @@
         </section>
         <section>
           <h2 id="timestamp" tabindex="-1">The trusted timestamp</h2>
-          <p>For <a href="./basics.html#offline">offline historical verification</a> of a DNSSEC domain, preserve the signature with the DNSSEC chain and a joint timestamp covering both. The ordinary signature timestamp below proves existence, not past domain authorization. It does not automatically archive DNSSEC evidence.</p>
-          <p>Right after signing, <code>sdpp</code> asks DigiCert's RFC 3161 timestamp authority (TSA), falling back to Sectigo if DigiCert does not answer, to timestamp the new signature. This gives readers independent evidence that the signature already existed at that time. Only a SHA-512 hash of the signature and a random number are sent, never the document or the key, and <code>sdpp</code> validates the answer before adding it. The token is stored inside the signature record, so no third file is created.</p>
-          <p>If no authority answers, the file is still signed and <code>sdpp</code> prints a warning. Add the timestamp later; no key is needed:</p>
+          <p><strong>With DNSSEC, the signing tools try to include lasting evidence by default.</strong> They ask Cloudflare for your selector and domain, validate the DNSSEC chain locally and ask Certum to timestamp the signature and chain together. The browser uses the <code>rfc3161.ai.moda</code> relay. The timestamp request contains only a SHA-512 hash and random nonce, never your document or private key. <a href="./privacy.html#signing">Who sees the request?</a></p>
+          <p>A recipient can <a href="./dns-vs-dnssec.html#preserve">check past authorization offline</a>. Use short DNSSEC signature lifetimes for key records: a saved record can remain valid after you replace it. The timestamp puts an upper bound on when the evidence existed, not when you signed.</p>
+          <p>With no usable chain or with <code>--no-dns-evidence</code>, the CLI requests a signature-only timestamp from DigiCert or Sectigo. That does not prove domain authorization. The browser checkbox turns both requests off. If preservation fails, the signature remains intact and the tool warns you. You can try again later without the private key:</p>
           <pre><code>sdpp timestamp press-release.pdf.sdpp --in-place</code></pre>
           <p>To sign with no network access at all, add <code>--no-timestamp</code>. For an air-gapped signer, carry the request and response by hand with <code>sdpp timestamp-request</code> and <code>sdpp timestamp-attach</code> (see the <a href="./cli.html#timestamp">command-line reference</a>).</p>
           <p>A timestamp authority's certificates expire after some years, so <code>sdpp verify</code> shows a <em>renew before</em> date. Before then, add a renewal, a new timestamp over the previous one:</p>
-          <pre><code>sdpp timestamp press-release.pdf.sdpp --in-place --renew</code></pre>
+          <pre><code>sdpp renew press-release.pdf.sdpp</code></pre>
           <p>A signature holds at most four timestamps.</p>
         </section>
         <section>
@@ -122,7 +122,8 @@
               <pre><code>documents/** -text</code></pre></li>
             <li><strong>Add the workflow.</strong> <a href="./downloads/sign-documents.yml" download>Download <code>sign-documents.yml</code></a>, save it as <code>.github/workflows/sign-documents.yml</code>, and set your domain, selector, folder, embedding mode (<code>SDPP_EMBED</code>) and timestamp settings at the top.</li>
           </ol>
-          <p>From then on, each push that touches the folder downloads a fixed version of the <code>sdpp</code> command-line tool, checks it against its SHA-256 checksum, and runs <code>sdpp sign-folder</code> with the signing key, deleting the temporary key file afterwards. Each newly signed file gets an RFC 3161 timestamp from DigiCert (or Sectigo), which receives only a hash of the signature and a random number, never your document or key. With <code>SDPP_EMBED: 'true'</code> (the default), PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3, DOCX, XLSX, PPTX, HTML, JavaScript, CSS and JSON files carry the signature and timestamp inside the file itself, while other formats (or files outside a binding's strict profile, such as JSON arrays or encrypted PDFs) get a <code>.sdpp</code> sidecar. Already-signed files and other domains' signatures stay untouched, and the bot's commit doesn't trigger the workflow again. Every action is pinned to a commit and the tool to a checksum, so a later change elsewhere can't alter what runs next to your key.</p>
+          <p>Each push to the folder downloads the pinned CLI, checks its SHA-256 checksum, runs <code>sdpp sign-folder</code> and deletes the temporary key. By default it requests <a href="#timestamp">joint DNSSEC evidence</a>. Set <code>SDPP_DNS_EVIDENCE: 'false'</code> for a signature-only timestamp or <code>SDPP_TIMESTAMP: 'false'</code> to disable both requests.</p>
+          <p>With <code>SDPP_EMBED: 'true'</code> (the default), the <a href="./developers.html#embedded">16 supported formats</a> carry signatures inside the file when possible. Other files, including those outside a format's profile such as JSON arrays or encrypted PDFs, get a <code>.sdpp</code> sidecar. The workflow preserves other domains' signatures and skips files already signed with the selected key. The bot's commit does not trigger the workflow again.</p>
           <p>If <code>main</code> has branch protection that blocks pushes, allow the GitHub Actions bot to push, or change the last step to open a pull request. If the key is ever exposed, follow <a href="./rotate.html#revocation">Revoke a compromised key</a>, then store the new key in the two secrets.</p>
           <p>To monitor your <a href="#key-history">key history</a>, download <a href="./downloads/key-history-monitor.yml" download><code>key-history-monitor.yml</code></a> and set your domain and selectors. It checks your served history daily against the chain rules, DNS and its last accepted copy. The first run establishes a baseline; review it independently. To flag even valid additions until approved, keep a separate <code>approved/entries.txt</code> in the monitoring repository. The monitor needs no signing key.</p>
         </section>

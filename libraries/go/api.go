@@ -14,7 +14,7 @@ import (
 )
 
 // Version is the SDPP library API version (libraries/API.md).
-const Version = "0.4.0-preview.3"
+const Version = "0.4.0-preview.4"
 
 // PublicRoots selects PublicTSARootsPEM when passed as VerifyOptions.TSARoots.
 const PublicRoots = "public"
@@ -153,6 +153,8 @@ type TimestampOptions struct {
 	Filename string
 	// Renew covers the record's last tst (a renewal) instead of its signature.
 	Renew bool
+	// DNSEvidence requests a joint timestamp and atomic dns + tst attachment. Not for renewal.
+	DNSEvidence *DNSSECEvidence
 }
 
 // Int64 returns a pointer to v, for SignOptions.Time.
@@ -481,7 +483,7 @@ type tsTarget struct {
 	record   *Record
 	embedded *Extracted
 	binding  *bindingDef
-	covered  []byte // the decoded signature, or with Renew the decoded last tst
+	covered  []byte // decoded signature, joint archival input or preceding token
 }
 
 func timestampTarget(target []byte, opts *TimestampOptions) (*tsTarget, error) {
@@ -525,7 +527,17 @@ func timestampTarget(target []byte, opts *TimestampOptions) (*tsTarget, error) {
 		return nil, errors.New("Selected record already has four timestamps")
 	}
 	t.covered = t.record.Signature
-	if opts.Renew {
+	if e := opts.DNSEvidence; e != nil {
+		if opts.Renew {
+			return nil, evidenceErr("Cannot add DNSSEC evidence during renewal")
+		}
+		if err := e.matches(t.record); err != nil {
+			return nil, err
+		}
+		if t.covered, err = jointTarget(t.record, bindingName, e.wire); err != nil {
+			return nil, err
+		}
+	} else if opts.Renew {
 		n := len(t.record.TimestampTokens)
 		if n == 0 {
 			return nil, errors.New("Selected record has no timestamp to renew")
@@ -539,8 +551,8 @@ func timestampTarget(target []byte, opts *TimestampOptions) (*tsTarget, error) {
 
 // TimestampRequest returns a DER RFC 3161 TimeStampReq (v1, SHA-512 imprint, 128-bit random nonce,
 // certReq true) for the selected record of a sidecar or embedded-signature file, after checking that
-// record's digest (embedded) and signature. The imprint covers the decoded signature, or with
-// opts.Renew the record's last decoded tst. It is an error if the record already has four tst fields.
+// record's digest (embedded) and signature. The imprint covers the decoded signature, the joint
+// archival input with opts.DNSEvidence, or the last decoded tst with opts.Renew.
 func TimestampRequest(target []byte, opts *TimestampOptions) ([]byte, error) {
 	t, err := timestampTarget(target, opts)
 	if err != nil {
@@ -586,23 +598,75 @@ func FetchTimestamp(url string, request []byte) ([]byte, error) {
 // including a broken limit or a payload that no longer fits the container, nothing is returned and
 // the input is unchanged.
 func TimestampAttach(target, request, response []byte, roots []*x509.Certificate, opts *TimestampOptions) ([]byte, error) {
+	out, _, err := TimestampAttachWithProof(target, request, response, roots, opts)
+	return out, err
+}
+
+// TimestampAttachWithProof is TimestampAttach with the validated token's trust and time details.
+func TimestampAttachWithProof(target, request, response []byte, roots []*x509.Certificate, opts *TimestampOptions) ([]byte, *TimestampProof, error) {
+	out, proofs, err := TimestampAttachResponses(target, roots, opts, TimestampExchange{request, response})
+	if err != nil {
+		return nil, nil, err
+	}
+	return out, proofs[0], nil
+}
+
+// TimestampExchange holds the DER request and response for one authority.
+type TimestampExchange struct {
+	Request, Response []byte
+}
+
+// TimestampAttachResponses attaches one token or an atomic pair of direct joint
+// timestamps. Callers must choose independent operators; different URLs alone
+// do not establish independence.
+func TimestampAttachResponses(target []byte, roots []*x509.Certificate, opts *TimestampOptions, exchanges ...TimestampExchange) ([]byte, []*TimestampProof, error) {
 	t, err := timestampTarget(target, opts)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	token, err := responseToken(response, request, t.covered)
-	if err != nil {
-		return nil, err
+	joint := opts != nil && opts.DNSEvidence != nil
+	if len(exchanges) != 1 && !(joint && len(exchanges) == 2) {
+		return nil, nil, evidenceErr("Expected one timestamp or two joint DNSSEC timestamps")
 	}
 	if err := checkRoots(roots); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if _, err := validateTimestamp(roots, token, t.covered); err != nil {
-		return nil, err
+	tail := ""
+	if joint {
+		tail = "; dns=" + b64(opts.DNSEvidence.wire)
 	}
+	proofs := make([]*TimestampProof, 0, len(exchanges))
+	for _, exchange := range exchanges {
+		token, err := responseToken(exchange.Response, exchange.Request, t.covered)
+		if err != nil {
+			return nil, nil, err
+		}
+		proof, err := validateTimestamp(roots, token, t.covered)
+		if err != nil {
+			return nil, nil, err
+		}
+		if joint {
+			if err := opts.DNSEvidence.checkTime(token); err != nil {
+				return nil, nil, err
+			}
+		}
+		if len(proofs) > 0 && proofs[0].Authority == proof.Authority {
+			return nil, nil, evidenceErr("Two distinct timestamp authorities are required")
+		}
+		proofs = append(proofs, proof)
+		tail += "; tst=" + b64(token)
+	}
+	out, err := t.appendEvidence(tail, opts)
+	if err != nil {
+		return nil, nil, err
+	}
+	return out, proofs, nil
+}
+
+func (t *tsTarget) appendEvidence(tail string, opts *TimestampOptions) ([]byte, error) {
 	lines := make([][]byte, len(t.lines))
 	copy(lines, t.lines)
-	lines[t.index] = append(append([]byte(nil), lines[t.index]...), "; tst="+b64(token)...)
+	lines[t.index] = append(bytes.Clone(lines[t.index]), tail...)
 	if len(lines[t.index]) > MaxRecordLine {
 		return nil, formatErr("Timestamp would exceed the 131072-octet record line limit")
 	}

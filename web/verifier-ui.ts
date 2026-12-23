@@ -22,8 +22,45 @@ export function provider(): Provider {
 }
 
 function releaseOriginal(target: HTMLElement) {
-  const link = target.querySelector<HTMLAnchorElement>('#save-original');
-  if (link) URL.revokeObjectURL(link.href);
+  for (const link of target.querySelectorAll<HTMLAnchorElement>('#save-original, a[data-preserved]')) {
+    URL.revokeObjectURL(link.href);
+  }
+}
+
+function offerPreservation(target: HTMLElement, report: Report, file: File, bytes: Uint8Array,
+  expected?: string, sidecar?: Uint8Array) {
+  for (const [i, row] of report.records.entries()) {
+    if (row.status !== 'Verified (DNSSEC)' || row.archiveEvidence ||
+        (expected && row.domain !== expected)) continue;
+    const section = document.createElement('section');
+    const button = element('button', 'Preserve verification evidence');
+    button.type = 'button';
+    const status = element('p', '');
+    status.setAttribute('role', 'status');
+    section.append(element('p', `Record ${i + 1} (${row.domain}, ${row.selector}): save a copy with evidence from now, not the signing date. ` +
+      'This checks DNSSEC with Cloudflare and sends a hash and nonce to Certum via rfc3161.ai.moda. ' +
+      'The resolver and relay see your IP address. Neither receives your file.'), button, status);
+    target.append(section);
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      status.textContent = 'Checking DNSSEC and requesting a joint timestamp…';
+      try {
+        const { preserveEvidence } = await import('./sign-evidence');
+        const output = await preserveEvidence(bytes, file.name, sidecar, i);
+        if (!section.isConnected) return;
+        const name = sidecar ? `${file.name}.sdpp` : file.name;
+        const link = element('a', `Download ${name} with evidence`);
+        link.id = `preserved-${i}`;
+        link.dataset.preserved = '';
+        status.replaceChildren(link, ` · Existed by ${new Date(Math.ceil(output.upper)).toISOString()}. ` +
+          `Renew before ${formatUtc(output.renewBefore).human}.` + (sidecar ? ' Keep this sidecar with the unchanged file.' : ''));
+        download(link.id, name, output.bytes);
+      } catch (error) {
+        status.textContent = `Evidence not added: ${error instanceof Error ? error.message : String(error)}. Your copy is unchanged.`;
+        button.disabled = false;
+      }
+    });
+  }
 }
 
 export async function action(target: HTMLElement, work: () => Promise<void>) {
@@ -171,11 +208,11 @@ function timestampFact(row: Result, time: TimeEvidence, tsaSource?: TsaSource): 
 }
 
 function archiveFact(row: Result, archive: ArchiveEvidence): HTMLDivElement {
-  if (archive.status === 'verified' && archive.attestedTime !== null) {
-    const ts = formatUtc(archive.attestedTime);
+  if (archive.status === 'verified' && archive.existedByMs !== null) {
+    const bound = new Date(archive.existedByMs).toISOString();
     const nodes: Node[] = [
       badgeLine(
-        `Historical DNSSEC key authorization proven at ${ts.iso} (${formatAccuracy(archive.accuracyMs)}).`,
+        `The signature and an authenticated DNSSEC record authorizing its key for ${row.domain} existed together by ${bound}. This does not date signing or identify the current domain owner.`,
         'Archived DNSSEC evidence verified',
         'ts-archive',
       ),
@@ -186,7 +223,7 @@ function archiveFact(row: Result, archive: ArchiveEvidence): HTMLDivElement {
       nodes.push(sub(`Archival proof renewed on ${formatUtc(archive.renewedTime).iso} by ${archive.renewedAuthority}.`));
     }
     if (row.status === 'Revoked') {
-      nodes.push(sub('Warning: live DNS reports this selector as Revoked, which overrides archived DNSSEC evidence.'));
+      nodes.push(sub('Warning: live DNS reports this selector as Revoked. This proof does not establish whether signing preceded revocation or compromise.'));
     } else if (!archive.revocationChecked) {
       nodes.push(sub('Warning: Offline mode; live revocation was not checked (or live DNS lookup did not complete).'));
     }
@@ -231,6 +268,7 @@ function detailsPanel(row: Result, lookupNote: string): HTMLDetailsElement {
   add('Renew before', at(time?.renewBefore));
   if (archive && archive.status !== 'absent') {
     add('Archived DNSSEC status', archive.status);
+    if (archive.existedByMs != null) add('Existed by', new Date(archive.existedByMs).toISOString());
     if (archive.attestedTime != null) add('Archived attested time', `${at(archive.attestedTime)} (${formatAccuracy(archive.accuracyMs)})`);
     if (archive.rootAnchorId) add('Root trust anchor', archive.rootAnchorId);
     if (archive.chainDepth != null) add('Archived chain depth', `${archive.chainDepth} zone cut(s), ${archive.cnameHops ?? 0} CNAME hop(s)`);
@@ -489,6 +527,7 @@ export function wireFileVerifier(onChange?: () => void) {
   const contentClear = document.getElementById('content-clear');
   const sidecarClear = document.getElementById('sidecar-clear');
   const tsaClear = document.getElementById('tsa-clear');
+  const twoAuthorities = document.querySelector<HTMLInputElement>('#two-authorities');
   let previewSeq = 0;
 
   function currentTsaSource(): TsaSource {
@@ -607,6 +646,7 @@ export function wireFileVerifier(onChange?: () => void) {
   sigInput.addEventListener('change', () => { publisher.checked = false; clearResult(); });
   el('provider').addEventListener('change', clearResult);
   verifyMode?.addEventListener('change', clearResult);
+  twoAuthorities?.addEventListener('change', clearResult);
   historyInput?.addEventListener('change', clearResult);
   registrationInput?.addEventListener('change', clearResult);
 
@@ -732,6 +772,7 @@ export function wireFileVerifier(onChange?: () => void) {
           fileResult.textContent = `Three DNS resolvers agree on ${domain} (${selector}). Checking the public record...`;
         },
         confirm: publisher.checked || confirmDomain ? publisherLine : undefined, validateTimestamp: tsa };
+    if (twoAuthorities?.checked) options.minArchiveTsas = 2;
     let found, embedError: FormatError | undefined;
     try { found = await extract(bytes, file.name); } catch (error) {
       if (!(error instanceof FormatError)) throw error;
@@ -745,6 +786,7 @@ export function wireFileVerifier(onChange?: () => void) {
       const sigBytes = new Uint8Array(await sig.arrayBuffer());
       const report = await verify(bytes, sigBytes, options);
       show(fileResult, report, false, scope, effectiveSource, await signalsFor(report, sigBytes), context);
+      if (!offlineArchiveOnly && !twoAuthorities?.checked) offerPreservation(fileResult, report, file, bytes, context.expected, sigBytes);
       return;
     }
     if (embedError) {
@@ -756,6 +798,7 @@ export function wireFileVerifier(onChange?: () => void) {
     if (found?.payload) {
       const report = await verify(found.content, found.payload, { ...options, binding: found.binding });
       show(fileResult, report, false, scopeText(found.binding), effectiveSource, await signalsFor(report, found.payload), context);
+      if (!offlineArchiveOnly && !twoAuthorities?.checked) offerPreservation(fileResult, report, file, bytes, context.expected);
       if (found.binding === 'pdf' && report.records.length > 0 && report.records.every(row =>
         row.status.startsWith('Verified') && (!context.expected || row.domain === context.expected))) {
         const link = element('a', 'Save authenticated original PDF');

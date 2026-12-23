@@ -2,8 +2,8 @@
 //!
 //! Sign files offline with a post-quantum ML-DSA key (FIPS 204; `mldsa87` by default, or `mldsa65`) and verify
 //! them using DNSSEC or, for unsigned DNS, three independent resolvers with witness checks on by default. This
-//! crate implements version 0.4.0-preview.3 of the cross-language SDPP library API (`libraries/API.md`) and the protocol of
-//! `draft-lavista-sdpp-01`; with the `deterministic` option its records are byte-identical to the Go reference.
+//! crate implements version 0.4.0-preview.4 of the cross-language SDPP library API (`libraries/API.md`) and the protocol of
+//! `draft-lavista-sdpp-02`; with the `deterministic` option its records are byte-identical to the Go reference.
 //!
 //! ```no_run
 //! let key = sdpp::generate_key(None)?; // mldsa87
@@ -54,7 +54,7 @@ pub use crate::timestamps::{TimestampEvidence, TimestampProof, TsaRoots};
 pub use crate::witness::{Observation, Witness, WitnessPolicy, WitnessReport};
 
 /// Library API version (`libraries/API.md`).
-pub const VERSION: &str = "0.4.0-preview.3";
+pub const VERSION: &str = "0.4.0-preview.4";
 
 /// Signature algorithm registry names, default first.
 pub const ALGORITHMS: [&str; 2] = ["mldsa87", "mldsa65"];
@@ -76,6 +76,14 @@ pub const DEFAULT_TSA_URLS: [&str; 2] = ["http://timestamp.digicert.com", "https
 pub const PUBLIC_TSA_ROOTS_PEM: &str = include_str!("public_tsa_roots.pem");
 /// Version of the built-in timestamp trust anchors.
 pub const PUBLIC_TSA_ROOTS_VERSION: &str = "2026-12-19";
+
+/// IANA root DS SHA-256 digests with inclusive RFC 9718 validity windows in Unix seconds.
+/// The third field is `None` when no end date is published. Archival tools must still validate the chain.
+pub const DNSSEC_ROOT_DS: [(&str, i64, Option<i64>); 3] = [
+    ("49AAC11D7B6F6446702E54A1607371607A1A41855200FD2CE1CDDE32F24E8FB5", 1279152000, Some(1547164800)),
+    ("E06D44B80B8F1D39A95C0B0D7C65D08458E880409BBC683457104237C7F8EC8D", 1485993600, None),
+    ("683D2D0ACB8C9B712A1948B27F741219298D0A450D612C483AF444A4C0FB2B16", 1721260800, None),
+];
 
 /// Maximum octets of the signed part of a record (from `v=` through the end of the `b` value).
 pub const MAX_SIGNED_PART: usize = crate::core::MAX_SIGNED;

@@ -1,10 +1,10 @@
 # SDPP for Go
 
-**Preview:** This version supports key record witnesses and three-resolver agreement.
+**Preview:** Capture a DNSSEC chain for a joint timestamp, or check unsigned DNS with three resolvers and key record witnesses.
 
 Go implementation of the **Simple Domain Provenance Protocol**
-([`draft-lavista-sdpp-01`](../../public/drafts/draft-lavista-sdpp-01.md)) library API
-([`libraries/API.md`](../API.md), version 0.4.0-preview.3). Version 0.4.0-preview.3 is post-quantum: records are signed with pure ML-DSA
+([`draft-lavista-sdpp-02`](../../public/drafts/draft-lavista-sdpp-02.md)) library API
+([`libraries/API.md`](../API.md), version 0.4.0-preview.4). Version 0.4.0-preview.4 is post-quantum: records are signed with pure ML-DSA
 (FIPS 204), ML-DSA-87 (`mldsa87`) by default or ML-DSA-65 (`mldsa65`), and every SDPP hash is SHA-512. SDPP keys and
 records have no Ed25519 support.
 
@@ -105,7 +105,7 @@ Optional arguments are passed in an options struct; a nil pointer means all defa
 
 | Name | Value |
 |---|---|
-| `Version` | `"0.4.0-preview.3"` |
+| `Version` | `"0.4.0-preview.4"` |
 | `AlgorithmMLDSA87`, `AlgorithmMLDSA65` | `"mldsa87"` (ML-DSA-87: 2592-octet public key, 4627-octet signature), `"mldsa65"` (ML-DSA-65: 1952, 3309) |
 | `DefaultAlgorithm` | `AlgorithmMLDSA87` |
 | `Algorithms []string` | `mldsa87, mldsa65` (default first) |
@@ -177,7 +177,7 @@ is nil in embedded mode.
 Containers: a JPEG payload larger than one APP15 segment is split across adjacent segments, each but the last
 carrying exactly 65,526 payload octets (API.md "JPEG segmentation"). DOCX, XLSX and PPTX carry the payload in the ZIP
 comment, which holds at most 65,535 octets. PDF carries a `%SDPP-BEGIN` ... `%SDPP-END` comment block with one
-`%SDPP <record>` line per record. See the [embedded bindings](../../public/drafts/draft-lavista-sdpp-embedded-01.md)
+`%SDPP <record>` line per record. See the [embedded bindings](../../public/drafts/draft-lavista-sdpp-embedded-02.md)
 for all 16 formats.
 
 `SignFolderOptions{Detached bool; EmbedText bool; Time *int64; Deterministic bool; Warn func(message string); HistoryPointer string}`:
@@ -331,18 +331,28 @@ Network behavior:
 
 ### 5. RFC 3161 timestamps
 
-Imprints are SHA-512. A direct token covers SHA-512 of the decoded `b`; a renewal covers SHA-512 of the exact decoded
+Imprints are SHA-512. A direct token covers the decoded `b` or the joint signature and DNSSEC input defined in
+the [evidence draft](../../public/drafts/draft-lavista-sdpp-evidence-02.md). A renewal covers SHA-512 of the exact decoded
 octets of the preceding `tst`. A renewal passes only when the token it covers passes and its genTime is not earlier;
 an earlier renewal is ignored with a warning.
 
-`TimestampOptions{Record string; Filename string; Renew bool}`: `Record` is a 1-based number or `sdpp.LastRecord`
+`TimestampOptions{Record string; Filename string; Renew bool; DNSEvidence *DNSSECEvidence}`: `Record` is a 1-based number or `sdpp.LastRecord`
 (`""` means `"1"`); a `Filename` ending in `.sdpp` forces sidecar handling; `Renew` covers the record's last `tst`
 instead of its signature. Use the same options for `TimestampRequest` and `TimestampAttach`.
+
+For a joint timestamp, call `CollectDNSSECEvidence(target, opts)` before setting `opts.DNSEvidence` to
+the returned proof. It checks the selected signature and validates the chain locally over Cloudflare DoH.
+For recipient preservation, first obtain consent, check the actual content with `VerifyOffline` and call
+`proof.CheckPreservation(target, opts, roots)` before requesting a timestamp. The timestamp must state
+its accuracy and fit entirely within the chain's validity window. Attachment adds `dns` and `tst` together.
+`TimestampAttachResponses` accepts a pair of `TimestampExchange` values for two direct joint timestamps or
+neither on failure. Choose independently operated authorities; different signer names do not prove that.
+Verification of the token alone is not validation of an archived DNSSEC chain. For that use the browser or Node.js.
 
 | Signature | Description |
 |---|---|
 | `func TimestampRequest(target []byte, opts *TimestampOptions) ([]byte, error)` | A DER `TimeStampReq` v1 (SHA-512 imprint, 128-bit random nonce, `certReq` true) for the selected record of a sidecar or embedded-signature file, after checking its digest (embedded) and signature. An error if the record already has four `tst` fields, or with `Renew` if it has none. |
-| `func FetchTimestamp(url string, request []byte) ([]byte, error)` | POSTs the request with `Content-Type: application/timestamp-query` and `Accept: application/timestamp-reply` to an `http://` or `https://` TSA URL (no redirects, 30 s timeout) and returns the response; a status other than 200 or a response over 131,072 octets is an `ErrEvidence` error. The only signing-side function that uses the network; it sends only the request. |
+| `func FetchTimestamp(url string, request []byte) ([]byte, error)` | POSTs the request with `Content-Type: application/timestamp-query` and `Accept: application/timestamp-reply` to an `http://` or `https://` TSA URL (no redirects, 30 s timeout) and returns the response; a status other than 200 or a response over 131,072 octets is an `ErrEvidence` error. It sends only the request. |
 | `func TimestampAttach(target, request, response []byte, roots []*x509.Certificate, opts *TimestampOptions) ([]byte, error)` | Checks the response against the request (status, nonce, imprint, policy), validates the token against `roots`, appends `; tst=<token>` to the selected record and returns the new sidecar or file. On any error, including a broken limit or a payload that no longer fits the container, nothing is returned and the input is unchanged. |
 | `func VerifyTimestamp(token, target []byte, roots []*x509.Certificate) (*TimestampProof, error)` | Validates one token whose imprint must be SHA-512 of `target` (the decoded signature for a direct token, the decoded preceding token for a renewal): imprint, ESS signing-certificate v1/v2, critical and exclusive timeStamping EKU, TSA name, a path to `roots` valid at genTime, acceptable algorithms. |
 | `func VerifyPublicTimestamp(token, target []byte) (*TimestampProof, error)` | Like `VerifyTimestamp`, but using the built-in reference list. |
@@ -437,7 +447,7 @@ four deterministic fixtures (all but the timestamp example) regenerate byte for 
 The interoperability tests run `testdata/pyref.py` (key files, files signed by each library in every format,
 unsigned and malformed files, timestamp requests and tokens, NSEC3 opt-out proofs) and are skipped unless
 `SDPP_PYTHON` names an interpreter with the dependencies of `python/sdpp` and `python/sdpp/__init__.py` declares
-`__version__ = "0.4.0-preview.3"`. The live test runs only with `SDPP_LIVE=1`, expects `Verified (DNSSEC)` for
+`__version__ = "0.4.0-preview.4"`. The live test runs only with `SDPP_LIVE=1`, expects `Verified (DNSSEC)` for
 `sdpp.net` / `pq1`, and is skipped until `https://sdpp.net/examples/dispatch.txt.sdpp` holds a post-quantum record.
 
 ## Notes

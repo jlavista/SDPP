@@ -40,25 +40,26 @@
       <article class="primer-copy" aria-label="Implementation guide">
         <section>
           <h2 id="libraries" tabindex="-1">Libraries for six languages</h2>
-          <p>Use SDPP from your own code in <strong>Python, Node.js, Go, Rust, C# or Java</strong>. All six libraries have the same functions with the same behavior: create and load ML-DSA-65 and ML-DSA-87 keys (including the passphrase-protected files written by <code>sdpp keygen</code>), sign inside 16 formats or with a <code>.sdpp</code> sidecar, inspect signed files, verify through DNS with optional public record and publisher checks, and add, renew or check RFC 3161 timestamps. Each one builds on a standard ML-DSA implementation and passes the same <a href="#vectors">test vectors</a>. Signing never uses the network.</p>
+          <p>Use SDPP from your own code in <strong>Python, Node.js, Go, Rust, C# or Java</strong>. All six libraries can create and load ML-DSA-65 and ML-DSA-87 keys, sign inside 16 formats or with a <code>.sdpp</code> sidecar, inspect signed files, verify through DNS with optional witness and publisher checks, and add, renew or check RFC 3161 timestamps. Each uses a standard ML-DSA implementation and shares the <a href="#vectors">test vectors</a>.</p>
+          <p>The low-level signing functions work offline. No file URL is needed. The <a href="./cli.html#sign">CLI</a>, Desktop and browser signing tools also try to save <a href="./dns-vs-dnssec.html#preserve">DNSSEC evidence</a> by default. This separate step contacts a resolver and a timestamp service. Use the browser verifier or Node.js to check a saved chain offline.</p>
           <p>Signing is hedged (randomized), as FIPS 204 recommends, so signing the same file twice gives two different, equally valid <code>b=</code> values. The Go library generates the test vectors with deterministic signing; the libraries whose ML-DSA backend supports it (Go, Node.js, Rust and Java) reproduce them byte for byte, and Python and C# verify them.</p>
-          <p>The witness API describes the <a href="./downloads.html#libraries">preview packages and sources</a>. See the <a href="./changelog.html">changelog</a> for release status.</p>
+          <p>Get the <a href="./downloads.html#libraries">preview packages and sources</a>. See the <a href="./changelog.html">changelog</a> for release status.</p>
           <p>The full contract is the <a href="./downloads/sdpp-library-api.md" download>library API (Markdown)</a>. Each package also includes a README with a complete reference for its language. Prefer the command line? See the <a href="./cli.html"><code>sdpp</code> command reference</a>.</p>
           <div class="table-scroll">
           <table class="lib-table">
-            <caption>Preview packages and Python source, 0.4.0-preview.3 (BSD 3-Clause)</caption>
+            <caption>Preview packages and Python source, 0.4.0-preview.4 (BSD 3-Clause)</caption>
             <thead><tr><th scope="col">Language</th><th scope="col">ML-DSA from</th><th scope="col">Install</th><th scope="col">Download</th></tr></thead>
             <tbody>
               <tr><th scope="row">Python 3.11+</th><td><code>cryptography</code> (OpenSSL)</td><td><code>python -m pip install sdpp-python.tar</code></td><td><a href="./downloads/sdpp-python.tar" download>sdpp-python.tar</a></td></tr>
-              <tr><th scope="row">Node.js 24+</th><td><code>@noble/post-quantum</code> (bundled)</td><td><code>npm install ./sdpp-0.4.0-preview.3.tgz</code></td><td><a href="./downloads/sdpp-0.4.0-preview.3.tgz" download>sdpp-0.4.0-preview.3.tgz</a></td></tr>
-              <tr><th scope="row">Go 1.27+</th><td>Standard library <code>crypto/mldsa</code></td><td><code>go get github.com/jlavista/SDPP/libraries/go</code></td><td><a href="./downloads/sdpp-go-0.4.0-preview.3.zip" download>sdpp-go-0.4.0-preview.3.zip</a></td></tr>
-              <tr><th scope="row">Rust 1.87+</th><td>RustCrypto <code>ml-dsa</code></td><td><code>sdpp = { git = "https://github.com/jlavista/SDPP" }</code></td><td><a href="./downloads/sdpp-0.4.0-preview.3.crate" download>sdpp-0.4.0-preview.3.crate</a></td></tr>
-              <tr><th scope="row">C# (.NET 10)</th><td>.NET <code>MLDsa</code> (Windows, Linux)</td><td><code>dotnet add package Sdpp --source &lt;folder with the .nupkg&gt;</code></td><td><a href="./downloads/Sdpp.0.4.0-preview.3.nupkg" download>Sdpp.0.4.0-preview.3.nupkg</a></td></tr>
-              <tr><th scope="row">Java 25+</th><td>JDK <code>ML-DSA</code></td><td>Maven <code>net.sdpp:sdpp:0.4.0-preview.3</code> (<code>mvn install</code> in <code>libraries/java</code>)</td><td><a href="./downloads/sdpp-0.4.0-preview.3.jar" download>sdpp-0.4.0-preview.3.jar</a> &middot; <a href="./downloads/sdpp-0.4.0-preview.3-sources.jar" download>sources</a></td></tr>
+              <tr><th scope="row">Node.js 24+</th><td><code>@noble/post-quantum</code> (bundled)</td><td><code>npm install ./sdpp-0.4.0-preview.4.tgz</code></td><td><a href="./downloads/sdpp-0.4.0-preview.4.tgz" download>sdpp-0.4.0-preview.4.tgz</a></td></tr>
+              <tr><th scope="row">Go 1.27+</th><td>Standard library <code>crypto/mldsa</code></td><td><code>go get github.com/jlavista/SDPP/libraries/go</code></td><td><a href="./downloads/sdpp-go-0.4.0-preview.4.zip" download>sdpp-go-0.4.0-preview.4.zip</a></td></tr>
+              <tr><th scope="row">Rust 1.87+</th><td>RustCrypto <code>ml-dsa</code></td><td><code>sdpp = { git = "https://github.com/jlavista/SDPP" }</code></td><td><a href="./downloads/sdpp-0.4.0-preview.4.crate" download>sdpp-0.4.0-preview.4.crate</a></td></tr>
+              <tr><th scope="row">C# (.NET 10)</th><td>.NET <code>MLDsa</code> (Windows, Linux)</td><td><code>dotnet add package Sdpp --source &lt;folder with the .nupkg&gt;</code></td><td><a href="./downloads/Sdpp.0.4.0-preview.4.nupkg" download>Sdpp.0.4.0-preview.4.nupkg</a></td></tr>
+              <tr><th scope="row">Java 25+</th><td>JDK <code>ML-DSA</code></td><td>Maven <code>net.sdpp:sdpp:0.4.0-preview.4</code> (<code>mvn install</code> in <code>libraries/java</code>)</td><td><a href="./downloads/sdpp-0.4.0-preview.4.jar" download>sdpp-0.4.0-preview.4.jar</a> &middot; <a href="./downloads/sdpp-0.4.0-preview.4-sources.jar" download>sources</a></td></tr>
             </tbody>
           </table>
           </div>
-          <p class="hint">Source for every library is in <a href="https://github.com/jlavista/SDPP/tree/main/libraries"><code>libraries/</code></a> on GitHub (Python: <a href="https://github.com/jlavista/SDPP/tree/main/python"><code>python/</code></a>). All six libraries support <a href="./key-history.html">signed key histories</a>, key retirement cutoffs (<code>na=</code>) and explicit <code>TSTInfo.accuracy</code> handling. Optional archived DNSSEC evidence (<code>dns=</code>) and RFC 4998 &sect;5.3 historical-policy chain renewal are so far only in the browser verifier and the Node.js <code>0.4.0-preview.3</code> package. The C# library uses the ML-DSA built into .NET 10, which works on Windows 11 24H2 or later and Windows Server 2025 (with the November 2025 update or later) and on Linux with OpenSSL 3.5 or later, but not yet on macOS. The Java jar needs BouncyCastle (for timestamps) and dnsjava on the classpath; Maven adds them for you.</p>
+          <p class="hint">Source for every library is in <a href="https://github.com/jlavista/SDPP/tree/main/libraries"><code>libraries/</code></a> on GitHub (Python: <a href="https://github.com/jlavista/SDPP/tree/main/python"><code>python/</code></a>). All six libraries support <a href="./key-history.html">signed key histories</a>, key retirement cutoffs (<code>na=</code>) and explicit <code>TSTInfo.accuracy</code> handling. Only the browser verifier and Node.js currently validate archived DNSSEC chains and apply RFC 4998 &sect;5.3 historical renewal policy. The C# library uses the ML-DSA built into .NET 10, which works on Windows 11 24H2 or later and Windows Server 2025 (with the November 2025 update or later) and on Linux with OpenSSL 3.5 or later, but not yet on macOS. The Java jar needs BouncyCastle (for timestamps) and dnsjava on the classpath; Maven adds them for you.</p>
 
           <h3 id="library-quick-start">Quick start: sign, then verify</h3>
           <p>The same three steps in every language: load your key, sign (embedded when the format supports it, otherwise a sidecar), and verify. The example uses an illustrative domain: live verification requires publishing the matching key under a domain you control. Choose your language:</p>
@@ -173,7 +174,7 @@ class QuickStart {
           <p>Names follow each language's style: <code>snake_case</code> in Python and Rust, <code>camelCase</code> in Node.js and Java, and <code>PascalCase</code> in Go and C#. The last column shows the Python &middot; Node.js/Java &middot; Go names; C# uses the Go name with normal casing (for example <code>DnsName</code>, <code>FetchHttpsKey</code>).</p>
           <div class="table-scroll">
           <table class="lib-table">
-            <caption>SDPP library functions (API 0.4.0-preview.3)</caption>
+            <caption>SDPP library functions (API 0.4.0-preview.4)</caption>
             <thead><tr><th scope="col">Function</th><th scope="col">What it does</th><th scope="col">Names</th></tr></thead>
             <tbody>
               <tr><th scope="rowgroup" colspan="3">Keys</th></tr>
@@ -232,7 +233,7 @@ class QuickStart {
           <p>Only <code>fetchHistory</code> contacts the publisher. A publisher diagnostic or monitor may call it directly. A file verifier needs the reader's permission. <code>verify</code> never retrieves a history, and a <code>kh</code> pointer does not change the file's result.</p>
           <div class="table-scroll">
           <table class="lib-table">
-            <caption>Key history functions (API 0.4.0-preview.3, section 6)</caption>
+            <caption>Key history functions (API 0.4.0-preview.4, section 6)</caption>
             <thead><tr><th scope="col">Function</th><th scope="col">What it does</th><th scope="col">Names</th></tr></thead>
             <tbody>
               <tr><th scope="rowgroup" colspan="3">Reading and checking</th></tr>
@@ -299,6 +300,8 @@ result = sdpp.sign_file(content, "example.org", "key2", key, filename="report.tx
             <dd>Resolver agreement, archive indexes, exact URLs and bytes, age, distinct witnesses, conflicts, missing captures and pointer syntax. No live services are used.</dd>
             <dt><a href="./downloads/sdpp-live-dnssec-00.json" download>Local DNSSEC validation packets (JSON)</a></dt>
             <dd>A signed chain and NSEC, NSEC3 and Opt-Out delegation cases with a fixed clock. Use the included root only in offline tests, never as a live trust anchor.</dd>
+            <dt><a href="./downloads/sdpp-dnssec-evidence-00.json" download>DNSSEC evidence fixture (JSON)</a></dt>
+            <dd>Exercise local chain capture and the joint timestamp imprint. A signature-only timestamp cannot authenticate a saved DNSSEC chain. These test keys are not production trust anchors.</dd>
             <dt><a href="./downloads/sdpp-timestamp-example-00.json" download>RFC 3161 timestamp example (JSON)</a></dt>
             <dd>A test-only TSA root, a direct token over the reference signature and a renewal over that token, with the expected original time, renewed time and renew-before date; a backdated renewal that must be ignored with a warning; and a token from an ML-DSA-87 test TSA (verified by the Go library; the others report no trusted time). Never use this root to verify real files.</dd>
             <dt><a href="./downloads/sdpp-embedded-vectors-00.json" download>Embedded signature test vectors (JSON)</a></dt>

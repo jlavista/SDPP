@@ -350,37 +350,6 @@ func selectedRecord(payload []byte, record string) (*sdpp.Record, error) {
 	return sdpp.ParseRecord(lines[i])
 }
 
-// timestampProof validates the newest token of the selected record of target, as attached by
-// sdpp.TimestampAttach, and describes it.
-func timestampProof(target []byte, name, record string, renew bool, roots *stampRoots) (*sdpp.TimestampProof, error) {
-	payload, err := signaturePayload(target, name)
-	if err != nil {
-		return nil, err
-	}
-	rec, err := selectedRecord(payload, record)
-	if err != nil {
-		return nil, err
-	}
-	n := len(rec.TimestampTokens)
-	if n == 0 || (renew && n < 2) {
-		return nil, errors.New("the timestamp was not attached")
-	}
-	token, err := base64.StdEncoding.DecodeString(rec.TimestampTokens[n-1])
-	if err != nil {
-		return nil, err
-	}
-	covered := rec.Signature
-	if renew {
-		if covered, err = base64.StdEncoding.DecodeString(rec.TimestampTokens[n-2]); err != nil {
-			return nil, err
-		}
-	}
-	if roots.public {
-		return sdpp.VerifyPublicTimestamp(token, covered)
-	}
-	return sdpp.VerifyTimestamp(token, covered, roots.certs)
-}
-
 // requestImprint returns the hashed message of a DER TimeStampReq, or nil.
 func requestImprint(request []byte) []byte {
 	var outer asn1.RawValue

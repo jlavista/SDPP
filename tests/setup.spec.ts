@@ -69,7 +69,7 @@ test('setup wizard walks a publisher through key creation, DNS check, website fi
   expect(await noOverflow(page)).toBe(true);
 
   // Step 1: Passphrase validation then key creation.
-  await page.getByLabel('Your website domain').fill('acme.org');
+  await page.getByLabel('Your signing domain').fill('acme.org');
   await page.getByLabel('Key name (selector)').fill('press1');
   await page.getByLabel('Passphrase to lock your private key').fill('short');
   await page.getByLabel('Repeat passphrase').fill('short');
@@ -203,7 +203,7 @@ test('setup wizard handles existing public key + DNSSEC and stays free of overfl
   await page.goto('./setup.html');
   expect(await noOverflow(page)).toBe(true);
 
-  await page.getByLabel('Your website domain').fill('news.example.org');
+  await page.getByLabel('Your signing domain').fill('news.example.org');
   await page.getByLabel('Key name (selector)').fill('key1');
   await page.locator('#w1-existing-box summary').click();
   await page.locator('#w-existing-pub').fill(ref.public_key_base64);

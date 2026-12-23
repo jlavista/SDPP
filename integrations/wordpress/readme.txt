@@ -12,19 +12,20 @@ Publish post-quantum SDPP domain keys at /.well-known/sdpp/ and sign uploaded Wo
 
 == Description ==
 
-**Development preview 0.4.0-preview.3.** This unsigned ZIP is built locally, not distributed through the stable WordPress channel. The Stable tag remains 0.3.0, which does not include key record witnesses.
+**Development preview 0.4.0-preview.4.** This unsigned ZIP is built locally, not distributed through the stable WordPress channel. The Stable tag remains 0.3.0, which does not include key record witnesses.
 
 SDPP Provenance helps you publish and sign files with the Simple Domain Provenance Protocol (SDPP):
 
 * **Built-in 4-step Setup Wizard** inside Settings -> SDPP Provenance.
 * **Automatic `.txt` and `.pub` key file hosting** with `Content-Type: text/plain; charset=utf-8` and `Access-Control-Allow-Origin: *` headers. Host the signed key history separately for unsigned DNS.
 * **Zero-install browser signing** using FIPS 204 ML-DSA-87 / ML-DSA-65 — works on every WordPress host, and your private key never leaves your browser.
-* **Optional background CLI auto-signing** for administrator uploads explicitly approved by your `sdpp_approved_for_signing` filter (default false), via the standalone `sdpp` binary (with RFC 3161 DigiCert/Sectigo timestamps) when `SDPP_KEY_PATH` and `SDPP_KEY_PASSPHRASE` are set in `wp-config.php`.
+* **Optional background CLI auto-signing** for administrator uploads explicitly approved by your `sdpp_approved_for_signing` filter (default false), via the standalone `sdpp` binary when `SDPP_KEY_PATH` and `SDPP_KEY_PASSPHRASE` are set in `wp-config.php`.
+* **DNSSEC evidence** is on by default. Cloudflare sees the selector and domain. Certum receives a hash and nonce, via rfc3161.ai.moda in the browser. Without a usable chain the CLI can request a signature-only timestamp from DigiCert or Sectigo. Turn off evidence in the browser or timestamps for automatic signing to skip these requests.
 * **Reader-friendly shortcodes**: `[sdpp_badge id="123"]` and `[sdpp_download id="123"]`.
 
 == Installation ==
 
-1. For the witness preview, build the source with `npm run build` and use `dist/downloads/sdpp-wordpress-0.4.0-preview.3.zip`. The stable plugin predates these checks.
+1. For the DNSSEC evidence preview, build the source with `npm run build` and use `dist/downloads/sdpp-wordpress-0.4.0-preview.4.zip`.
 2. In WordPress Admin, go to **Plugins -> Add New -> Upload Plugin** and upload the ZIP file.
 3. Activate **SDPP Provenance**.
 4. Open **Settings -> SDPP Provenance** and follow the 4-step wizard.
@@ -41,7 +42,7 @@ DNSSEC is recommended and needs no history or witness. With unsigned DNS, publis
 
 == Changelog ==
 
-= 0.4.0-preview.3 =
+= 0.4.0-preview.4 =
 * Distinguish DNSSEC from unsigned DNS setup, which requires three matching DNS responses, a matching website record, signed history and a confirmed witness copy.
 
 = 0.4.0-preview.2 =

@@ -11,6 +11,7 @@ import {
   type PrivateKey,
 } from './keyfile';
 import { signFile } from './sign-core';
+import { addSigningEvidence } from './sign-evidence';
 import {
   readSigningHistory, signingHistoryPointer, signingHistoryRow, signingHistoryWarnings,
 } from './sign-history';
@@ -114,6 +115,7 @@ export function wireSigner() {
   const configStatus = el('config-status');
   const configPanel = el('config-panel');
   const signFileInput = el<HTMLInputElement>('sign-file');
+  const evidenceInput = el<HTMLInputElement>('sign-dns-evidence');
   const sourceUrlInput = el<HTMLInputElement>('source-url');
   const existingSidecarInput = el<HTMLInputElement>('existing-sidecar');
   const historyInput = el<HTMLInputElement>('sign-history-file');
@@ -337,7 +339,7 @@ export function wireSigner() {
     });
   }
 
-  for (const input of [signFileInput, sourceUrlInput, existingSidecarInput, historyInput, witnessInput, embedInput, domainInput, selectorInput]) {
+  for (const input of [signFileInput, sourceUrlInput, existingSidecarInput, historyInput, witnessInput, embedInput, evidenceInput, domainInput, selectorInput]) {
     input.addEventListener('input', () => signResult.replaceChildren());
     input.addEventListener('change', () => signResult.replaceChildren());
   }
@@ -345,6 +347,8 @@ export function wireSigner() {
   el('sign-form').addEventListener('submit', async event => {
     event.preventDefault();
     signResult.replaceChildren();
+    const evidence = evidenceInput.checked;
+    signBtn.disabled = true;
     try {
       const key = activeKey;
       if (!key) throw new Error('Generate or load an ML-DSA private key first');
@@ -362,7 +366,7 @@ export function wireSigner() {
 
       const existingFile = embedInput.checked ? undefined : existingSidecarInput.files?.[0];
       if (existingFile && existingFile.size > 1048576) throw new Error('Existing .sdpp file exceeds the 1 MiB limit');
-      const res = await signFile(new Uint8Array(await file.arrayBuffer()), file.name, key, domain, selector, {
+      const signed = await signFile(new Uint8Array(await file.arrayBuffer()), file.name, key, domain, selector, {
         embed: embedInput.checked,
         requireEmbed: embedInput.checked,
         source: sourceUrlInput.value,
@@ -370,13 +374,16 @@ export function wireSigner() {
         historyPointer: history ? signingHistoryPointer(history) : undefined,
         witnessPointers: witnessInput.value.trim() ? witnessInput.value.trim().split(/\s*,\s*/) : [],
       });
+      if (evidence) signResult.textContent = 'Signed locally. Checking DNSSEC and requesting a joint timestamp…';
+      const { signed: res, archived, notice } = await addSigningEvidence(signed, evidence);
       const appended = res.records.trimEnd().includes('\n');
       generatedRecordText = res.records;
       const outName = res.mode === 'embedded' ? res.fileName : res.sidecarName!;
       const outBytes = res.mode === 'embedded' ? res.file : res.sidecar!;
       const ok = element('strong', appended
         ? 'Appended signature record'
-        : res.mode === 'embedded' ? `Signed and embedded in the ${bindingLabel(res.binding)} file` : 'Signed successfully offline');
+        : res.mode === 'embedded' ? `Signed and embedded in the ${bindingLabel(res.binding)} file`
+          : evidence ? 'Signed successfully' : 'Signed successfully offline');
       ok.dataset.kind = 'verified';
 
       const dlWrap = document.createElement('p');
@@ -402,12 +409,13 @@ export function wireSigner() {
 
       const stamp = document.createElement('p');
       stamp.className = 'hint';
-      stamp.append('Browsers cannot request RFC 3161 timestamps (the DigiCert and Sectigo timestamp servers send no CORS headers). For trusted time, run ',
+      stamp.textContent = notice;
+      if (!archived) stamp.append(' To add evidence later, run ',
         element('code', `sdpp timestamp ${outName} --in-place`), ' with the command-line tool.');
       signResult.replaceChildren(
         ok,
         element('p', `${algorithmLabel(key.algorithm)} signature over the SHA-512 of ${res.signedBytes.toLocaleString('en-US')} bytes for ${domain} (selector "${selector}"). ` +
-          (res.mode === 'embedded' ? 'The signature travels inside the downloaded file. ' : '') + 'Zero network requests made.'),
+          (res.mode === 'embedded' ? 'The signature travels inside the downloaded file.' : 'Keep both files together.')),
         ...(history ? [element('p', `Key history: ${signingHistoryRow(history)}.`)] : []),
         ...warnings.map(text => element('p', `Warning: ${text}`)),
         dlWrap,
@@ -419,6 +427,8 @@ export function wireSigner() {
       const err = element('strong', `Could not sign file: ${error instanceof Error ? error.message : String(error)}`);
       err.dataset.kind = 'invalid';
       signResult.replaceChildren(err);
+    } finally {
+      updateSignerAvailability();
     }
   });
 

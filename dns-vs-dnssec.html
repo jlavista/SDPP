@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="Compare SDPP with DNSSEC and unsigned DNS. Learn how a domain authorizes a signing key, what witnesses see and which evidence you can check offline.">
+  <title>DNSSEC vs. unsigned DNS | Simple Domain Provenance Protocol</title>
+  <link rel="icon" href="/favicon.ico" sizes="32x32">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="./web/style.css">
+</head>
+<body>
+  <a class="skip" href="#top">Skip to content</a>
+  <!-- site-header -->
+  <main class="wrap" id="top" tabindex="-1">
+    <header class="intro">
+      <div>
+        <p class="kicker">Two ways to use SDPP</p>
+        <h1>DNSSEC vs. unsigned DNS</h1>
+        <p class="lede">Both use DNS. Both let you sign a private contract or a public report. The difference is how a recipient can tell that your domain authorized the signing key.</p>
+      </div>
+      <p class="draft"><span>Start here</span><a href="./check-domain.html">Check your domain</a></p>
+    </header>
+    <div class="primer">
+      <nav class="primer-index" aria-labelledby="contents-title">
+        <h2 id="contents-title">On this page</h2>
+        <ol>
+          <li><a href="#choose">Which should I use?</a></li>
+          <li><a href="#dnssec">DNSSEC</a></li>
+          <li><a href="#dns">Unsigned DNS</a></li>
+          <li><a href="#privacy">Witnesses and privacy</a></li>
+          <li><a href="#preserve">Evidence to keep</a></li>
+          <li><a href="#limits">Six limits</a></li>
+        </ol>
+      </nav>
+      <article class="primer-copy" aria-label="Compare SDPP key authorization methods">
+        <section>
+          <h2 id="choose" tabindex="-1">Which should I use?</h2>
+          <p><strong>Use DNSSEC whenever possible.</strong> It authenticates the key record without a website, a witness or a separate key history. SDPP also supports unsigned DNS so that domains without DNSSEC can participate.</p>
+          <p>In <a href="https://www.stingrai.io/blog/dns-security-census-2026">Stingrai's 9 December 2026 DNS census</a>, <strong>10.8%</strong> of the 9,937 delegated domains in the Tranco top 10,000 validated with DNSSEC. That is about one in ten in this sample, not an estimate for every domain on the Internet.</p>
+          <div class="table-scroll">
+            <table>
+              <caption>What the domain owner needs</caption>
+              <thead><tr><th scope="col">Requirement</th><th scope="col">DNSSEC (recommended)</th><th scope="col">Unsigned DNS</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">Key authorization</th><td>Authenticated DNS TXT record</td><td>Matching TXT answers from three independent resolvers</td></tr>
+                <tr><th scope="row">Public HTTPS files</th><td>Not required</td><td>Matching key record and signed key history</td></tr>
+                <tr><th scope="row">Witness</th><td>Not required</td><td>Confirm an independent capture for each key</td></tr>
+                <tr><th scope="row">Publish the document</th><td>No</td><td>No</td></tr>
+                <tr><th scope="row">Check past domain authorization offline</th><td>Yes, with a saved chain and trusted joint timestamp</td><td>No. The signature and file integrity can still be checked.</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p>For example, a clinic can send a signed letter directly to a patient. The clinic uses its <strong>private key</strong> to sign. The signature contains the <strong>public key</strong>. The clinic publishes a fingerprint of that key, not the letter or a list of recipients. Use a secure delivery channel: a signature is not encryption.</p>
+        </section>
+        <section>
+          <h2 id="dnssec" tabindex="-1">DNSSEC authenticates the key record</h2>
+          <p>Suppose the clinic controls <code>example.org</code> and names its signing key <code>letters</code>. The TXT record at <code>letters._sdpp.example.org</code> contains the algorithm and a SHA-512 fingerprint of the public key. The selector <code>letters</code> can be shared by many files.</p>
+          <p><a href="https://www.rfc-editor.org/rfc/rfc4033">DNS Security Extensions (DNSSEC)</a> let a verifier authenticate that record through the domain, its parent and the DNS root. A verifier can rely on a trusted validating resolver or check the signatures itself. To save evidence, the tool validates the chain locally against a trusted DNS root key. A resolver's assertion alone is not evidence you can take away.</p>
+          <p>If the signature on the file is valid and the authorized fingerprint matches, the live result is <strong>Verified (DNSSEC)</strong>. A broken chain or uncertain DNSSEC status stops verification. It never triggers a retry as unsigned DNS.</p>
+        </section>
+        <section>
+          <h2 id="dns" tabindex="-1">Unsigned DNS needs more checks</h2>
+          <p>A forged DNS answer could substitute the fingerprint of someone else's key. A file signed with that other private key would then appear to come from the clinic. SDPP reduces this risk in several ways.</p>
+          <ol>
+            <li><strong>Establish that the delegation is unsigned.</strong> A missing signature alone is not enough.</li>
+            <li><strong>Require agreement.</strong> The verifier uses <a href="https://www.rfc-editor.org/rfc/rfc8484">DNS over HTTPS (DoH)</a> and requires the same key record from three independently operated resolvers. DoH protects the connection to each resolver, not the origin of the answer. A fourth can replace one unavailable service, never a conflicting answer. The resolvers can still share a compromised source.</li>
+            <li><strong>Publish the same record over HTTPS.</strong> The domain serves the exact TXT line at <code>https://example.org/.well-known/sdpp/letters.txt</code>. The verifier compares this line with DNS and the key in the signature. It does not need to download the public key from the domain.</li>
+            <li><strong>Keep independent evidence.</strong> Before using the key, confirm a matching witness capture. Maintain a signed <a href="./key-history.html">history of key changes</a> at <code>/.well-known/sdpp/history/entries.txt</code>. An observer who saves copies can detect changes to earlier entries.</li>
+          </ol>
+        </section>
+        <section>
+          <h2 id="privacy" tabindex="-1">Why ask a witness instead of the domain?</h2>
+          <p>Fetching <code>letters.txt</code> directly tells the clinic your IP address, which selector you checked and when. A witness retrieves the public record over HTTPS and saves a dated copy. The reader can compare the copy without telling the clinic each time someone checks a letter.</p>
+          <p>SDPP supports the <a href="https://web.archive.org/">Internet Archive's Wayback Machine</a>, <a href="https://arquivo.pt/">Arquivo.pt</a> and <a href="https://perma.cc/">Perma.cc</a>. Browser access varies: a Wayback date alone does not confirm the bytes, and Perma.cc links are checked manually. Resolvers and archives can still see lookup metadata. <a href="./privacy.html">See what each service receives</a>.</p>
+          <p>For unsigned DNS, readers check witnesses by default. A qualifying matching capture at least 30 days old gives <strong>Verified (DNS + public record)</strong>. A conflicting newest copy stops verification. Without qualifying evidence, the result reports only the three-resolver agreement. You can explicitly allow direct HTTPS confirmation or request the history separately.</p>
+          <p>A matching capture gives independent, dated evidence that the domain served that key record. It makes a later denial easier to challenge. It does not date the document, authenticate past DNS answers or prove who used a private key. A history written by the domain cannot, on its own, provide an independent date.</p>
+        </section>
+        <section>
+          <h2 id="preserve" tabindex="-1">What evidence should I keep?</h2>
+          <p>For DNSSEC, the signing tools try to save the authenticated chain (<code>dns=</code>) and a trusted <a href="https://www.rfc-editor.org/rfc/rfc3161">RFC 3161 timestamp</a> covering the signature and that chain together (<code>tst=</code>). This is <strong>cryptographic evidence against repudiation</strong>, not a legal guarantee. It shows that the signature and a domain record authorizing its key existed together by the upper bound of the timestamp, not exactly when the file was signed.</p>
+          <p>Keep the signed copy or the original and its <code>.sdpp</code> sidecar. If evidence is missing, a recipient can choose <strong>Preserve verification evidence</strong> after a live DNSSEC check. This dates the evidence now, not at signing. A signature-only timestamp is not enough. Removing the evidence removes this proof from that copy.</p>
+          <p>The <a href="./verify-file.html#files">browser verifier</a> can check the saved evidence offline even if the domain disappears. It reports historical evidence separately from the live result. Offline checks cannot detect current revocation. An explicit live revocation still gives <strong>Revoked</strong>.</p>
+        </section>
+        <section>
+          <h2 id="limits" tabindex="-1">Six limits of a DNSSEC proof</h2>
+          <ol>
+            <li>Someone may have stolen the private key. The signature does not identify the person who approved the file.</li>
+            <li>The DNS operator or registrar could have acted independently or been compromised.</li>
+            <li>A saved DNS signature can remain valid for days or weeks after a record changes. A stolen signing key and a saved record can still produce a proof during that window. Evidence need not predate revocation. Short DNSSEC signature lifetimes reduce this risk.</li>
+            <li>A timestamp authority can be wrong or compromised. Trusting two independent authorities can reduce that risk.</li>
+            <li>Algorithms age. DNSSEC and today's timestamp chains use classical cryptography. Renew before certificate expiry; a post-quantum file signature does not make historical evidence post-quantum.</li>
+            <li>The domain may have changed hands. Its current owner need not have controlled it at the time covered by the evidence.</li>
+          </ol>
+          <p><a href="./publishers.html#publish-key">Publish your key record</a> or <a href="./users.html">learn how to check a file</a>.</p>
+        </section>
+      </article>
+    </div>
+  </main>
+  <!-- site-footer -->
+</body>
+</html>

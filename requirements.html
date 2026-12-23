@@ -22,7 +22,7 @@
         <h1>Fundamental requirements for digital provenance</h1>
         <p class="lede">We propose the following fundamental requirements for a digital provenance protocol intended for universal adoption. These requirements are independent of any particular technical implementation and provide a framework for evaluating existing and future provenance solutions.</p>
       </div>
-      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-01</code></a></p>
+      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-02</code></a></p>
     </header>
 
     <div class="primer">
@@ -73,7 +73,6 @@
           <div class="req-item">
             <h3 id="r6" tabindex="-1">6. Free and universal verification</h3>
             <p>Anyone should be able to verify a signed document without payment, registration, prior interaction with the signer, or permission from a third party.</p>
-            <p>Readers need no archive account. <a href="./basics.html#dnssec-and-dns">DNSSEC is recommended</a> and needs no witness or public key history. Unsigned DNS publishers must arrange independent captures and keep a signed key history. To reduce spoofing risk, three independent resolvers must agree. Agreement does not authenticate the source of unsigned DNS data.</p>
           </div>
 
           <div class="req-item">
@@ -84,7 +83,7 @@
           <div class="req-item">
             <h3 id="r8" tabindex="-1">8. Privacy</h3>
             <p>Verification should be possible without uploading the document, disclosing its contents, or requiring the recipient to reveal their identity. The protocol should minimize the information disclosed to external services.</p>
-            <p>A witness lets readers compare a saved record without visiting the publisher's site. Resolvers and witnesses still see lookup metadata. <a href="./privacy.html">Direct confirmation and history retrieval</a> require separate permission.</p>
+            <p>Signing and verifying a private document should not require making it publicly accessible, publishing its location or revealing who received it.</p>
           </div>
         </section>
 
@@ -125,15 +124,15 @@
           </div>
 
           <div class="req-item">
-            <h3 id="r15" tabindex="-1">15. Non-repudiation</h3>
-            <p>Once an entity has signed a document, it should be unable to unilaterally erase the independently preserved evidence of that signing event. A recipient who retains the signed document and its supporting evidence should be able to demonstrate its historical authenticity.</p>
-            <p>This is an evidence goal, not a legal guarantee. Witnesses provide dated observations. A monitor can detect changes to a saved history. Neither proves past DNS authorization or which person used a key.</p>
+            <h3 id="r15" tabindex="-1">15. Cryptographic evidence against repudiation</h3>
+            <p>A signer should be able to revoke a key to stop future authorization, but not erase historical evidence that a recipient has independently preserved. Verification should distinguish past authorization, current authorization and revocation.</p>
+            <p>This is a goal for the persistence of evidence, not a legal guarantee of non-repudiation. A signature alone cannot establish which person used the key.</p>
           </div>
 
           <div class="req-item">
             <h3 id="r16" tabindex="-1">16. Long-term verifiability</h3>
             <p>A properly archived signature should remain verifiable even if the signing entity ceases to exist, changes its name, transfers its digital identity, changes its infrastructure, or replaces its signing credentials.</p>
-            <p>SDPP supports <a href="./basics.html#offline">offline historical verification</a> with the signature, its DNSSEC chain and a trusted joint RFC 3161 timestamp. A plain signature timestamp is not sufficient. Offline checks cannot detect later revocation.</p>
+            <p>Recipients should be able to keep and check this evidence without depending on the continued availability of the signer's services.</p>
             <p>A subsequent owner of a digital identity should be unable to rewrite its signing history or retroactively attribute new signatures to a previous owner.</p>
           </div>
         </section>
@@ -143,7 +142,6 @@
 
           <div class="req-item">
             <h3 id="r17" tabindex="-1">17. Credential revocation and recovery</h3>
-            <p>Revoke a compromised key immediately. Revocation overrides timestamps, including for older signatures. For a planned rotation of an uncompromised key, publish a retirement cutoff instead. A trusted timestamp with a known upper bound at or before the cutoff can preserve verification.</p>
             <p>The protocol should distinguish between signatures demonstrably created before a compromise and those potentially created afterward. Where insufficient evidence exists to make that determination, the uncertainty should be communicated to the recipient.</p>
           </div>
 

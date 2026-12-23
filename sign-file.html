@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://cloudflare-dns.com/dns-query https://rfc3161.ai.moda/certum; base-uri 'none'; form-action 'none'; object-src 'none'">
   <meta name="referrer" content="no-referrer">
-  <meta name="description" content="Sign a file with your domain's SDPP key entirely in your browser. Choose a file and your key file; nothing is uploaded.">
+  <meta name="description" content="Sign a private or public file in your browser with your domain's key. Add DNSSEC evidence and a trusted timestamp without uploading the file.">
   <title>Sign a file | Simple Domain Provenance Protocol</title>
   <link rel="icon" href="/favicon.ico" sizes="32x32">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -18,7 +18,7 @@
   <main class="wrap verify-page" id="top" tabindex="-1">
     <header class="verify-intro">
       <h1>Sign a file with your domain.</h1>
-      <p class="lede">Choose a file and your private key file, then sign. Everything happens inside this browser tab; this page is not allowed to make any network connection, so your file and key never leave your computer.</p>
+      <p class="lede">Your file and private key stay in this tab. You can sign a private file for one recipient or a report for everyone. You do not need to publish the file or give it a URL.</p>
     </header>
     <noscript><p class="verify-noscript">This signer needs JavaScript to sign files in your browser. Nothing is uploaded. You can also use the <a href="./cli.html">sdpp command-line tool</a>.</p></noscript>
 
@@ -67,13 +67,13 @@
             <div><label for="sign-selector">Key selector</label><input id="sign-selector" type="text" placeholder="press1" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
           </div>
           <p class="hint" id="domain-preview" aria-live="polite" hidden></p>
-          <p class="hint">The selector names your key in DNS (<code>&lt;selector&gt;._sdpp.&lt;domain&gt;</code>). Before signing, <a href="./publishers.html#publish-key">publish the key</a> with DNSSEC if possible. Unsigned DNS requires a signed history and a confirmed witness capture. This offline signer does not check publication.</p>
+          <p class="hint">The selector names your key in DNS (<code>&lt;selector&gt;._sdpp.&lt;domain&gt;</code>). Before signing, <a href="./publishers.html#publish-key">publish the key record</a> with DNSSEC if possible. Unsigned DNS requires a signed history and a confirmed witness capture.</p>
 
           <details class="tsa-details field-gap" id="sign-options">
             <summary>Options</summary>
             <label class="check-row"><input id="sign-embed" type="checkbox" checked><span>Put the signature inside the file when the format supports it (otherwise a <code>.sdpp</code> file is created).</span></label>
             <p class="hint">Use a sidecar for scripts, styles, schema-validated JSON, or HTML with uncertain encoding or scripts that read their own source. Embedding changes the distributed bytes and adds a property to JSON. See the <a href="./developers.html#embedded">16 supported formats</a>.</p>
-            <label for="sign-source" class="field-gap">Source URL <span>(optional, where the file is published)</span></label>
+            <label for="sign-source" class="field-gap">Source URL <span>(optional, leave blank for private files)</span></label>
             <input id="sign-source" type="text" placeholder="https://example.org/report.pdf" autocomplete="off" spellcheck="false">
             <label for="sign-witness" class="field-gap">Key record witness pointers <span>(optional, comma-separated)</span></label>
             <input id="sign-witness" placeholder="perma:AB12-CD34" autocomplete="off" spellcheck="false">
@@ -83,16 +83,18 @@
             <p class="hint" id="sign-history-hint">Choose your copy of <a href="./key-history.html"><code>entries.txt</code></a> to check it locally and add an optional pointer (<code>kh=</code>) to its newest entry. This does not publish the history.</p>
           </details>
 
+          <label class="check-row field-gap"><input id="sign-dns-evidence" type="checkbox" checked aria-describedby="evidence-privacy"><span>Include DNSSEC evidence and a trusted timestamp when available</span></label>
+          <p class="hint" id="evidence-privacy">Cloudflare receives your domain and selector. For a matching DNSSEC key, the browser sends a hash and a random nonce to Certum via rfc3161.ai.moda. The resolver and relay see your IP address. Uncheck to sign offline. <a href="./privacy.html#signing">Privacy details</a></p>
           <div class="verify-actions">
             <button id="simple-sign-btn" class="primary verify-cta" type="submit">Sign file</button>
           </div>
-          <p class="hint">Signed locally with ML-DSA (post-quantum). Browsers cannot request RFC 3161 timestamps (the DigiCert and Sectigo timestamp servers send no CORS headers); to add trusted time, run <code>sdpp timestamp &lt;signed file or .sdpp&gt; --in-place</code> or use the <a href="./publishers.html#github-actions">GitHub Action</a>.</p>
+          <p class="hint">If evidence cannot be added, you still get the signed file and a warning. You can add it later with <code>sdpp timestamp &lt;signed file or .sdpp&gt; --in-place</code>.</p>
         </fieldset>
       </form>
       <div id="simple-sign-result" class="result" aria-live="polite"></div>
     </section>
   </main>
-  <!-- site-footer: This page runs offline with zero network connections allowed (connect-src 'none'). SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-01). -->
+  <!-- site-footer -->
   <script type="module" src="./web/sign-file.ts"></script>
 </body>
 </html>

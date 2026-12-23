@@ -489,6 +489,8 @@ export interface ArchiveEvidence {
   status: 'absent' | 'not checked' | 'verified' | 'revoked' | 'unverified';
   reason: string;
   attestedTime: number | null;
+  /** Latest upper bound among the selected joint timestamps, in Unix milliseconds. */
+  existedByMs: number | null;
   accuracyMs: number | null;
   authority: string | null;
   renewedTime: number | null;
@@ -576,7 +578,7 @@ function emptyEvidence(tokens: number, status: TimeEvidence['status']): TimeEvid
 
 function emptyArchiveEvidence(status: ArchiveEvidence['status'], reason: string, revocationChecked: boolean): ArchiveEvidence {
   return {
-    status, reason, attestedTime: null, accuracyMs: null, authority: null, proofs: [],
+    status, reason, attestedTime: null, existedByMs: null, accuracyMs: null, authority: null, proofs: [],
     renewedTime: null, renewedAuthority: null, chainDepth: null, cnameHops: null,
     algorithmsUsed: [], rootAnchorId: null, revocationChecked, warnings: [],
   };
@@ -861,7 +863,7 @@ function checkKeyNotAfter(
   }
   return {
     ok: false,
-    reason: `Key record retired at ${cutoffIso} (na=${notAfterSec}); requires at least ${minTsas} independent TSAs before cutoff`,
+    reason: `Key record retired at ${cutoffIso} (na=${notAfterSec}); requires at least ${minTsas} distinct TSA signers before cutoff`,
   };
 }
 
@@ -936,15 +938,11 @@ async function evaluateArchiveEvidence(
 
   timedJoints.sort((a, b) => a.chain.direct.exactTime - b.chain.direct.exactTime);
 
-  // Deduplicate by distinct TSA authority (keeping earliest chain per authority).
-  const byAuthority = new Map<string, TimedJoint>();
-  for (const item of timedJoints) {
-    if (!byAuthority.has(item.chain.direct.authority)) byAuthority.set(item.chain.direct.authority, item);
-  }
-  if (byAuthority.size < minTsas) {
+  const signerCount = new Set(timedJoints.map(item => item.chain.direct.authority)).size;
+  if (signerCount < minTsas) {
     return emptyArchiveEvidence(
       'unverified',
-      `Archived DNSSEC evidence requires at least ${minTsas} independent TSAs with known accuracy (found ${byAuthority.size})`,
+      `Archived DNSSEC evidence requires at least ${minTsas} distinct TSA signers with known accuracy (found ${signerCount})`,
       revocationChecked,
     );
   }
@@ -961,7 +959,6 @@ async function evaluateArchiveEvidence(
       proofs: item.chain.proofs,
     }))
     : (() => {
-      const items = [...byAuthority.values()];
       const combos: { primary: TimedJoint; tLow: number; tHigh: number; authorities: string[]; proofs: TimeEvidence['proofs'] }[] = [];
       const pick = (start: number, chosen: TimedJoint[]) => {
         if (chosen.length === minTsas) {
@@ -974,8 +971,12 @@ async function evaluateArchiveEvidence(
           });
           return;
         }
-        for (let i = start; i <= items.length - (minTsas - chosen.length); i++) {
-          pick(i + 1, [...chosen, items[i]]);
+        for (let i = start; i <= timedJoints.length - (minTsas - chosen.length); i++) {
+          const item = timedJoints[i];
+          // An earlier token from this signer may fall outside the DNSSEC validity window.
+          if (!chosen.some(other => other.chain.direct.authority === item.chain.direct.authority)) {
+            pick(i + 1, [...chosen, item]);
+          }
         }
       };
       pick(0, []);
@@ -1011,6 +1012,7 @@ async function evaluateArchiveEvidence(
 
     const baseFields = {
       attestedTime: cand.primary.chain.direct.time,
+      existedByMs: Math.ceil(cand.tHigh),
       proofs: cand.proofs,
       accuracyMs: cand.primary.accuracyMs,
       authority: cand.authorities.join(', '),

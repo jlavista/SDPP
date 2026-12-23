@@ -293,9 +293,11 @@
       const fileResp = await fetch(item.url, { credentials: 'same-origin' });
       if (!fileResp.ok) throw new Error(`Could not fetch attachment (HTTP ${fileResp.status})`);
       const fileBytes = new Uint8Array(await fileResp.arrayBuffer());
-      const signed = await sdpp.signFile(fileBytes, item.filename, key, state.domain, state.selector, {
+      const local = await sdpp.signFile(fileBytes, item.filename, key, state.domain, state.selector, {
         embed: !!SDPP_ADMIN.settings.embed,
       });
+      key.seed.fill(0);
+      const { signed, notice } = await sdpp.addSigningEvidence(local, $('sdpp-browser-evidence').checked);
 
       if (signed.mode === 'embedded') {
         const form = new FormData();
@@ -316,7 +318,7 @@
         setStatus(
           status,
           'ok',
-          `Signed ${item.filename} (embedded inside file) with ${state.selector}._sdpp.${state.domain}.`,
+          `Signed ${item.filename} (embedded inside file) with ${state.selector}._sdpp.${state.domain}. ${notice}`,
           data.verify_url || 'https://sdpp.net/verify-file.html',
         );
       } else {
@@ -341,7 +343,7 @@
         setStatus(
           status,
           'ok',
-          `Signed ${item.filename} and saved ${item.filename}.sdpp sidecar.`,
+          `Signed ${item.filename} and saved ${item.filename}.sdpp sidecar. ${notice}`,
           data.verify_url || 'https://sdpp.net/verify-file.html',
         );
       }

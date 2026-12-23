@@ -9,12 +9,21 @@ Protocol (https://sdpp.net). It is one program that works two ways:
     Verification uses DNS. Website and registration checks are opt-in.
     The publisher's domain setup diagnostic also checks website files
     and registration dates; the wizard's DNS-only step does not.
-    Timestamp requests carry only a hash of the signature and a nonce.
+    Signing checks DNSSEC by default. Turn off timestamps to sign offline.
   * Run "sdpp help" in a terminal for the command-line tool (keygen, sign,
-    sign-folder, verify, inspect, check-domain, strip, timestamp, ...).
+    sign-folder, verify, inspect, preserve, renew, timestamp, ...).
 
 Close the window or click "Quit" in the app to stop it. Run "sdpp app
 --browser" to use the app in your web browser instead.
+
+You can send the signed copy privately. Only key information needs to be
+public. By default Cloudflare sees the domain and selector, and Certum
+timestamps a hash binding a validated DNSSEC chain to the signature.
+Without a usable chain, DigiCert or Sectigo can timestamp the signature
+alone. Each service sees your IP address. Timestamp requests carry a hash
+and nonce, not the document. Check warnings before relying on the proof.
+After a live DNSSEC check you can choose Preserve verification evidence.
+It dates preservation, not signing. Renew before the date shown.
 
 For publishers, DNSSEC is recommended: an authenticated TXT record is
 enough. With unsigned DNS, publish your signed key history first. Serve

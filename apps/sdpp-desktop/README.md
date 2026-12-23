@@ -1,6 +1,6 @@
 # SDPP Desktop
 
-**Preview 0.7.0-preview.3:** includes key record witnesses, three-resolver agreement and Archive.org publication of signed key histories and public key files.
+**Preview 0.7.0-preview.4:** save DNSSEC evidence when signing, preserve it as a recipient and renew timestamps. A file can remain private. Only key information needs to be public.
 
 SDPP Desktop signs and verifies files with the
 [Simple Domain Provenance Protocol](https://sdpp.net), using post-quantum ML-DSA signatures
@@ -33,8 +33,8 @@ Documents and private keys stay on your computer. The network traffic is:
   `--dns` the key record of each selector;
 - when [publishing a key history](#publishing-a-key-history), the live history and public
   key files, plus any Archive.org captures you explicitly authorize;
-- when signing (and with `sdpp timestamp`), a trusted timestamp request. It is on by default and
-  sends only a hash of the signature; turn it off with `--no-timestamp`, or untick
+- when signing (and with `sdpp timestamp`), a DNSSEC lookup and a timestamp request. They are on
+  by default. Turn both off with `--no-timestamp`, or untick
   **Add a trusted timestamp** in the app.
 
 Version 0.3.0 is the first post-quantum release. Keys made before 0.3.0 are refused,
@@ -64,22 +64,22 @@ hidden when you double-click `sdpp.exe`; when started from a terminal it stays t
 
 | Platform | File |
 |---|---|
-| Windows (Intel/AMD) | `sdpp-desktop-0.7.0-preview.3-windows-amd64.zip` |
-| Windows (ARM) | `sdpp-desktop-0.7.0-preview.3-windows-arm64.zip` |
-| macOS (Apple silicon) | `sdpp-desktop-0.7.0-preview.3-macos-arm64.tar.gz` |
-| macOS (Intel) | `sdpp-desktop-0.7.0-preview.3-macos-amd64.tar.gz` |
-| Linux (x86-64) | `sdpp-desktop-0.7.0-preview.3-linux-amd64.tar.gz` |
-| Linux (ARM64) | `sdpp-desktop-0.7.0-preview.3-linux-arm64.tar.gz` |
+| Windows (Intel/AMD) | `sdpp-desktop-0.7.0-preview.4-windows-amd64.zip` |
+| Windows (ARM) | `sdpp-desktop-0.7.0-preview.4-windows-arm64.zip` |
+| macOS (Apple silicon) | `sdpp-desktop-0.7.0-preview.4-macos-arm64.tar.gz` |
+| macOS (Intel) | `sdpp-desktop-0.7.0-preview.4-macos-amd64.tar.gz` |
+| Linux (x86-64) | `sdpp-desktop-0.7.0-preview.4-linux-amd64.tar.gz` |
+| Linux (ARM64) | `sdpp-desktop-0.7.0-preview.4-linux-arm64.tar.gz` |
 
 Each archive contains `README.txt`, `LICENSE`, `NOTICES.txt` (see
 [Third-party data](#third-party-data)) and the program: `sdpp` (`sdpp.exe` on Windows),
 or, for native macOS builds, `SDPP Desktop.app` (the command-line tool is
 `SDPP Desktop.app/Contents/MacOS/sdpp`). Cross-built macOS previews contain `sdpp`
 and open a browser window. Check your download against
-`sdpp-desktop-0.7.0-preview.3-SHA256SUMS.txt`: use `Get-FileHash` on Windows or `shasum -a 256` on macOS
-and Linux. The smaller command-line-only tool comes as `sdpp-cli-0.7.0-preview.3-<platform>.zip` (Windows)
-or `sdpp-cli-0.7.0-preview.3-<platform>.tar.gz` (macOS and Linux), with the plain `sdpp` program on every
-platform, checked against `sdpp-cli-0.7.0-preview.3-SHA256SUMS.txt`.
+`sdpp-desktop-0.7.0-preview.4-SHA256SUMS.txt`: use `Get-FileHash` on Windows or `shasum -a 256` on macOS
+and Linux. The smaller command-line-only tool comes as `sdpp-cli-0.7.0-preview.4-<platform>.zip` (Windows)
+or `sdpp-cli-0.7.0-preview.4-<platform>.tar.gz` (macOS and Linux), with the plain `sdpp` program on every
+platform, checked against `sdpp-cli-0.7.0-preview.4-SHA256SUMS.txt`.
 
 ## First run
 
@@ -139,12 +139,18 @@ To put the CLI on your PATH, copy the binary into a PATH folder, e.g. `/usr/loca
   file dialog, otherwise in your Downloads folder (or your Desktop or home folder when there is
   no Downloads folder). Each result has **Save as…** and **Show in folder**.
 
-  **Add a trusted timestamp** is on by default. Only a hash of the signature is sent, to
-  DigiCert, or to Sectigo if DigiCert does not answer, and the token is checked against the
+  **Add a trusted timestamp** and **Include DNSSEC evidence** are on by default. Cloudflare
+  sees the selector and domain. Certum timestamps the signature and validated DNSSEC chain
+  together. Without a usable chain, the app asks DigiCert or Sectigo for a signature-only
+  timestamp. Each authority receives a hash and nonce, and the token is checked against the
   built-in public timestamp roots before it is added. If no authority answers, the file is
   still signed: the result shows the timestamp as **Not added**, with a note on how to add one
   later. Under **More options**, **Timestamp authority URL** asks only that authority, with no
-  fallback, and **Source URL** records where the file is published.
+  fallback, and **Source URL** records where the file is published. Omit it for private files.
+
+  After live DNSSEC verification choose **Preserve verification evidence** to save a proof
+  if it is missing. Consent is required before the DNS and timestamp requests. This dates
+  preservation, not signing. Use **Renew verification evidence** before certificate expiry.
 
   **Key history file** (also under **More options**) takes your domain's key history,
   `entries.txt`, as `sign --history` does. An invalid history, or a key that is a root key in
@@ -274,9 +280,9 @@ sdpp app [--browser | --no-browser] [--port N]
 sdpp keygen --domain DOMAIN --selector NAME [--alg mldsa87|mldsa65] [--out-dir DIR] [--key FILE]
             [--passphrase-env NAME] [--insecure-plaintext] [--root] [--json]
 sdpp sign FILE --key KEY --domain DOMAIN --selector NAME [--embed] [--out FILE] [--source URL]
-          [--history FILE] [--passphrase-env NAME] [--no-timestamp] [--tsa URL] [--tsa-ca PATH] [--json]
+          [--history FILE] [--passphrase-env NAME] [--no-timestamp] [--no-dns-evidence] [--tsa URL] [--second-tsa URL] [--tsa-ca PATH] [--json]
 sdpp sign-folder FOLDER --key KEY --domain DOMAIN --selector NAME [--embed] [--history FILE]
-          [--passphrase-env NAME] [--no-timestamp] [--tsa URL] [--tsa-ca PATH] [--json]
+          [--passphrase-env NAME] [--no-timestamp] [--no-dns-evidence] [--tsa URL] [--second-tsa URL] [--tsa-ca PATH] [--json]
 sdpp verify FILE [--sidecar FILE.sdpp] [--resolver cloudflare|google|quad9|dnssb] [--tsa-ca PATH] [--no-tsa]
           [--no-witness | --witness ia,arquivo,perma] [--min-witnesses 1|2] [--local-dnssec] [--confirm-publisher]
           [--algorithms mldsa87,mldsa65] [--history] [--registration] [--json]
@@ -286,8 +292,11 @@ sdpp evidence add-witness FILE [--pointer ID:LOCATOR] [--out PATH]
 sdpp inspect FILE [--sidecar FILE.sdpp] [--json]
 sdpp check-domain DOMAIN SELECTOR [--resolver cloudflare|google|quad9|dnssb] [--no-witness] [--json]
 sdpp strip FILE --out FILE
-sdpp timestamp FILE (--out FILE | --in-place) [--renew] [--record N|last] [--tsa URL] [--tsa-ca PATH]
-          [--json]
+sdpp timestamp FILE (--out FILE | --in-place) [--renew] [--no-dns-evidence] [--record N|last]
+          [--tsa URL] [--second-tsa URL] [--tsa-ca PATH] [--json]
+sdpp preserve FILE [--sidecar FILE.sdpp] [--out FILE] [--record N|last] [--confirm]
+          [--tsa URL] [--second-tsa URL] [--tsa-ca PATH] [--json]
+sdpp renew FILE [--record N|last] [--tsa URL] [--tsa-ca PATH] [--json]
 sdpp timestamp-request FILE --out REQUEST.tsq [--record N|last] [--renew]
 sdpp timestamp-attach FILE --request REQUEST.tsq --response RESPONSE.tsr --out FILE [--record N|last]
           [--tsa-ca PATH]
@@ -330,12 +339,15 @@ sdpp help [COMMAND]
   DOCX, XLSX, PPTX, HTML, JavaScript, CSS and JSON files, and the signed copy is written to
   `NAME-signed.EXT`; other files, and signatures that do not fit (an Office ZIP comment holds at
   most 65,535 bytes), fall back to `FILE.sdpp` with a note saying why.
-- **Timestamps.** `sign` and `sign-folder` then add an RFC 3161 timestamp to each new
-  signature, sending only its hash: `http://timestamp.digicert.com`, falling back to
-  `https://timestamp.sectigo.com`. Each token is validated against the built-in public TSA roots
+- **Timestamps.** `sign` and `sign-folder` try to collect DNSSEC evidence and request
+  a joint RFC 3161 timestamp. Each token is validated against the built-in public TSA roots
   before it is attached. If no authority answers, the file is still signed, the exit code is 0,
   and a warning says how to add the timestamp later (`sdpp timestamp FILE --in-place`).
   - `--no-timestamp` signs fully offline.
+  - `--no-dns-evidence` skips DNS but requests a signature-only timestamp.
+  - `--second-tsa URL` requires two independent joint timestamps. Choose distinct operators.
+  - `sdpp preserve FILE --confirm` checks the actual content and adds evidence without the key.
+    `sdpp renew FILE.sdpp` (or the embedded file) adds a renewal without replacing the original.
   - `--tsa URL` asks only that authority, with no fallback.
   - `--tsa pq` selects the experimental post-quantum authority (BeatQuantum CNSA 2.0,
     `https://tsa.beatquantum.com/cnsa`); it requires `--tsa-ca` and never falls back.
@@ -500,8 +512,9 @@ The results depend on the key records that `sdpp.net` publishes at the time.
   - for the domain age, when checking a domain or verifying with the registration option:
     IANA's RDAP bootstrap registry (`https://data.iana.org/rdap/dns.json`) and the RDAP service
     of the domain's registry, which learns the registrable domain name;
-  - the timestamp authorities, when signing or timestamping: DigiCert, then Sectigo, or the
-    one authority you chose. Only a hash of the signature and a nonce are sent;
+  - Cloudflare for the selector's DNSSEC chain, Certum for joint timestamps, DigiCert or
+    Sectigo for signature-only timestamps, or your chosen authorities. Each authority gets
+    a hash and nonce, never the file or key;
   - only for confirmed publication, `web.archive.org` (API credentials for the save and job
     status, never for snapshot replay).
 
@@ -514,15 +527,15 @@ pure-Go binary that opens a browser app window instead.
 
 ```powershell
 # Windows
-.\build.ps1 -Version 0.7.0-preview.3 -Out dist
+.\build.ps1 -Version 0.7.0-preview.4 -Out dist
 ```
 
 ```sh
 # macOS / Linux
-./build.sh 0.7.0-preview.3 dist
+./build.sh 0.7.0-preview.4 dist
 ```
 
-Both scripts default to `0.7.0-preview.3` and the `dist` folder. Use the full source
+Both scripts default to `0.7.0-preview.4` and the `dist` folder. Use the full source
 checkout for packaging and tests. Never replace the published `0.6.0` archives. The scripts:
 
 1. run `go vet` and `go test`, for both the default build and `-tags cli`;

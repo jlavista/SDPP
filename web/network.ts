@@ -1,7 +1,7 @@
 // Browser network access: DoH transport for web/doh.ts, the publisher HTTPS files under /.well-known/sdpp/ and the
 // public RDAP lookups of the domain age. The Node.js library swaps this module for libraries/node/src/node-network.ts
 // (DoH only).
-import { alternateHost, DiscoveryError, TransportUnavailable, httpsKeyUrl, MAX_HTTPS_LINE, publicKeyUrl, type Confirm } from './core';
+import { alternateHost, DiscoveryError, EvidenceError, TransportUnavailable, httpsKeyUrl, MAX_HTTPS_LINE, MAX_LINE, publicKeyUrl, type Confirm } from './core';
 import { historyUrl, MAX_HISTORY } from './keyhistory';
 
 /** Upper bound for a `.pub` file read by the configuration checker (ML-DSA-87: 3,456 Base64 characters). */
@@ -59,6 +59,21 @@ async function readBounded(
 }
 
 const mediaTypeOf = (res: Response) => res.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
+
+/** The relay provides browser CORS, not trust. Only a DER TimeStampReq is posted. */
+export async function requestTimestamp(query: Uint8Array): Promise<Uint8Array> {
+  const res = await fetch('https://rfc3161.ai.moda/certum', {
+    ...corsOptions('application/timestamp-reply', AbortSignal.timeout(30000)),
+    method: 'POST', body: new Uint8Array(query),
+    headers: { Accept: 'application/timestamp-reply', 'Content-Type': 'application/timestamp-query' },
+  });
+  if (res.status !== 200 || !res.body || mediaTypeOf(res) !== 'application/timestamp-reply') {
+    throw new EvidenceError(`Unexpected timestamp response (HTTP ${res.status})`);
+  }
+  const { bytes, truncated } = await readBounded(res.body, MAX_LINE);
+  if (truncated) throw new EvidenceError('Timestamp response exceeds size limit');
+  return bytes;
+}
 
 /**
  * GETs a bounded response of the given media type (null: any). Redirects fail unless `finalUrls` is given; then the

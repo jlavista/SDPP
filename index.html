@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
-  <meta name="description" content="Simple Domain Provenance Protocol (SDPP) lets a website sign the files it publishes, so anyone with a copy can check which website signed it and whether it has changed.">
+  <meta name="description" content="Sign private and public files with your domain. Simple Domain Provenance Protocol (SDPP) lets anyone with a copy check which domain signed it and whether it changed.">
   <title>Simple Domain Provenance Protocol (SDPP) | Check which domain signed a file</title>
   <link rel="icon" href="/favicon.ico" sizes="32x32">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -20,7 +20,7 @@
       <div>
         <p class="kicker">Simple Domain Provenance Protocol</p>
         <h1>Check which domain signed a file, and whether it changed.</h1>
-        <p class="lede">SDPP lets a website sign the files it publishes: reports, PDFs, Office documents, images, media, web files and data. Anyone who later gets a copy can check two things: <strong>which website's domain signed it</strong>, and <strong>whether even one character has changed</strong> since.</p>
+        <p class="lede">SDPP lets you sign files with your domain, from a private agreement sent to one person to a public report. Anyone with a copy can check <strong>which domain signed it</strong> and <strong>whether even one byte of the signed content has changed</strong>. The file never needs to appear on a website.</p>
         <div class="hero-actions">
           <a class="button primary" href="./verify-file.html">Verify a file</a>
           <a class="button" href="./demo.html">Try the guided demo</a>
@@ -40,7 +40,7 @@
             <p>Your browser does not support inline video. <a href="./media/sdpp-explainer.mp4" download>Download the explainer video (MP4)</a>.</p>
           </video>
         </div>
-        <p class="hint video-meta">Narrated with on-screen captions (1:46, 12.8 MB MP4). <a href="./media/sdpp-explainer.mp4" download>Download video</a><span aria-hidden="true"> &middot; </span><a href="./media/sdpp-explainer.vtt" download>Captions (VTT)</a></p>
+        <p class="hint video-meta">Narrated with on-screen captions (1:52, 14.0 MB MP4). <a href="./media/sdpp-explainer.mp4" download>Download video</a><span aria-hidden="true"> &middot; </span><a href="./media/sdpp-explainer.vtt" download>Captions (VTT)</a></p>
       </div>
     </section>
 
@@ -63,29 +63,30 @@
     <section class="home-section" aria-labelledby="problem-title">
       <div><p class="kicker">Why it matters</p><h2 id="problem-title">Files lose their origin when they travel</h2></div>
       <div class="home-copy">
-        <p>When you download a file from a website, the padlock in your browser tells you which site you are connected to. But files rarely stay put. They get emailed, reposted, uploaded to shared drives and forwarded in chats.</p>
-        <p>Once a copy leaves the original site, nothing shows where it came from or whether someone edited it along the way. Anyone can paste a familiar logo onto a fake document.</p>
+        <p>A file forwarded by email or copied to a shared drive can lose the message that explained where it came from. A familiar logo is easy to copy. A link to the original can disappear.</p>
+        <p><a href="https://perma.cc/">Perma.cc reports</a> that more than <strong>20% of cited links</strong> may be dead or inaccessible after one year. After five years, more than <strong>50%</strong> may be affected. <a href="https://hls.harvard.edu/bibliography/perma-scoping-and-addressing-the-problem-of-link-and-reference-rot-in-legal-citations-2/">Research on legal citations</a> documents how often links stop leading to the material originally cited.</p>
+        <p>An SDPP signature travels with the copy. You can check the signed content without the original link, even if there never was one.</p>
       </div>
     </section>
 
     <section class="home-section" aria-labelledby="how-title">
       <div><p class="kicker">How it works</p><h2 id="how-title">Three steps, no accounts</h2>
-        <p class="description">A website publishes a key in its domain settings, signs each file it distributes, and lets any recipient verify copies locally.</p></div>
+        <p class="description">Make the key record public. Keep the file as private as you need.</p></div>
       <ol class="steps">
         <li>
           <span class="step-number" aria-hidden="true">01</span>
-          <h3>The website lists its key publicly</h3>
-          <p>The publisher puts a fingerprint of its public key in DNS, the Internet's directory. <a href="./basics.html#dnssec-and-dns">DNSSEC is recommended</a>: it authenticates that record. Publishers using unsigned DNS must also have a public archive witness the record and keep a signed history of key changes.</p>
+          <h3>Authorize a key in DNS</h3>
+          <p>Put the fingerprint of your public key in a DNS TXT record. <a href="./dns-vs-dnssec.html">DNSSEC is recommended</a>: it authenticates the record without a website. With unsigned DNS, also serve the record over HTTPS, have an independent witness archive it and keep a signed key history.</p>
         </li>
         <li>
           <span class="step-number" aria-hidden="true">02</span>
-          <h3>The website signs the file</h3>
-          <p>The publisher signs the final file with its private key. For <a href="./developers.html#embedded">16 formats</a>, including PDF, Office documents, images, media and web files, the signature can travel inside a signed copy. A separate <code>.sdpp</code> signature works for any file and leaves the original untouched.</p>
+          <h3>Sign the file with your private key</h3>
+          <p>For <a href="./developers.html#embedded">16 formats</a>, including PDF, Office documents, images, media and web files, the signature can travel inside a signed copy. A separate <code>.sdpp</code> signature works for any file and leaves the original untouched. Share the result with your intended recipients.</p>
         </li>
         <li>
           <span class="step-number" aria-hidden="true">03</span>
           <h3>Anyone can check a copy</h3>
-          <p>Your device checks the signature without uploading the file, then checks the key against DNS. Unsigned answers can be spoofed, so three independent DNS services must agree. By default, the verifier then compares <a href="./basics.html#witnesses">witness copies</a> without visiting the publisher's website.</p>
+          <p>Your device checks the signature without uploading the file, then checks the key against DNS. For unsigned DNS, three independent resolvers must agree. By default, the verifier then looks for <a href="./basics.html#witnesses">witness copies</a> without visiting the signing domain's website.</p>
         </li>
       </ol>
     </section>
@@ -97,9 +98,9 @@
           <div class="compare-yes">
             <h3>It tells you</h3>
             <ul>
-              <li>Which website signed the file, by its domain name, such as <code>sdpp.net</code>.</li>
-              <li>That your copy is exactly what that website signed, down to the last character.</li>
-              <li>That the website's public settings currently list the key that made the signature.</li>
+              <li>Which domain signed the file, such as <code>sdpp.net</code>.</li>
+              <li>Whether the signed bytes match your copy.</li>
+              <li>How the verifier checked that the domain authorized the signing key.</li>
             </ul>
           </div>
           <div class="compare-no">
@@ -108,7 +109,7 @@
               <li>Whether the content is true or accurate.</li>
               <li>Who originally wrote or created it.</li>
               <li>Whether the file is safe to open.</li>
-              <li>Exactly when it was signed. The date is the website's own claim. A receipt from an independent timestamp service, which the signing tools add by default, proves only that the signature existed by a certain time.</li>
+              <li>Exactly when it was signed. The signer supplies that date. A trusted timestamp can show that the signature existed by a certain time.</li>
             </ul>
           </div>
         </div>
@@ -122,7 +123,7 @@
         <p>Email already uses this idea. A standard called <a href="https://www.rfc-editor.org/rfc/rfc6376">DKIM</a> lets a mail server prove which domain sent a message, using a key published in DNS. SDPP applies the same approach to files.</p>
         <ul>
           <li><strong>For readers:</strong> no account and no central authority. A web page or a small command-line tool can do the check.</li>
-          <li><strong>For websites:</strong> one DNS entry per key. With DNSSEC, no witness or separate key history is needed. Preserve <a href="./basics.html#offline">timestamped DNSSEC evidence</a> to let readers check past authorization offline.</li>
+          <li><strong>For domain owners:</strong> one DNS entry per key. With DNSSEC, no witness or separate key history is needed. Preserve <a href="./basics.html#offline">timestamped DNSSEC evidence</a> to let readers check past authorization offline.</li>
           <li><strong>Built to last:</strong> signatures use ML-DSA, the post-quantum algorithm standardized by NIST in 2024, designed to resist forgery even by future quantum computers.</li>
           <li><strong>SDPP is open source.</strong> The <a href="https://github.com/jlavista/SDPP">SDPP repository on GitHub</a> includes the drafts, apps, libraries and test vectors. The reference software uses the <a href="https://github.com/jlavista/SDPP/blob/main/LICENSE">BSD 3-Clause license</a>.</li>
         </ul>
@@ -145,7 +146,8 @@
       <ul class="cards">
         <li><a href="./basics.html"><strong>How SDPP works</strong><span>Walk through a signed company press release step by step, plus Principles, History and FAQ.</span></a></li>
         <li><a href="./requirements.html"><strong>Fundamental requirements</strong><span>The 21 requirements for digital provenance that SDPP uses as its guiding principles.</span></a></li>
-        <li><a href="./setup.html"><strong>Set up your domain</strong><span>Step-by-step wizard: create your key, update DNS, check it live, and add your website files.</span></a></li>
+        <li><a href="./dns-vs-dnssec.html"><strong>DNSSEC vs. unsigned DNS</strong><span>Compare key authorization, witnesses, reader privacy and offline verification.</span></a></li>
+        <li><a href="./setup.html"><strong>Set up your domain</strong><span>Create a key, update DNS and check your configuration.</span></a></li>
         <li><a href="./integrations.html"><strong>Platform integrations</strong><span>Plug-and-play plugins for WordPress, Cloudflare Workers, Drupal 10/11, and OJS.</span></a></li>
         <li><a href="./publishers.html"><strong>Publish signed files</strong><span>Sign with the Desktop app, CLI, browser signer, or GitHub Actions.</span></a></li>
         <li><a href="./key-history.html"><strong>Key history</strong><span>Track key changes and endorsements. Required for unsigned DNS publishers.</span></a></li>

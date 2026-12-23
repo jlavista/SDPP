@@ -249,8 +249,11 @@ try {
     assert.equal(await page.locator('#sign-selector').inputValue(), 'press1');
     assert.ok(await page.locator('#sign-pass').isVisible(), 'passphrase field shown for the encrypted key');
     assert.ok(await page.locator('#sign-ts').isChecked(), 'trusted timestamps are on by default');
-    await assertText(page.locator('#sign-ts-hint'), 'from DigiCert (or Sectigo if DigiCert does not answer)');
+    assert.ok(await page.locator('#sign-dns').isChecked(), 'DNSSEC evidence is on by default');
+    await assertText(page.locator('#sign-ts-hint'), 'never your file or key');
+    await assertText(page.locator('#sign-dns-hint'), 'asks Certum to timestamp it together with the signature');
     await page.locator('#sign-ts').uncheck(); // the offline steps sign without a timestamp
+    assert.ok(await page.locator('#sign-dns').isDisabled(), 'offline signing also disables DNS evidence');
     await page.locator('#sign-pass').fill('correct horse battery');
     await page.locator('#sign-file-input').setInputFiles({ name: 'brochure.pdf', mimeType: 'application/pdf', buffer: pdf });
     await assertText(page.locator('#sign-drop'), 'signature goes inside the file');
@@ -289,6 +292,7 @@ try {
     results.sidecar = join(downloads, 'press-note.txt.sdpp');
     assert.deepEqual(readFileSync(results.txtFile), note);
     assert.match(readFileSync(results.sidecar, 'utf8'), /^v=1; a=mldsa87; d=example\.com; s=press1;/);
+    assert.doesNotMatch(readFileSync(results.sidecar, 'utf8'), /; (dns|tst)=/);
     await page.screenshot({ path: join(shots, '3-sign-detached.png'), fullPage: true });
   });
 

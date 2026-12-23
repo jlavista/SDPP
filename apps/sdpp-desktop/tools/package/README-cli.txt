@@ -12,6 +12,8 @@ self-contained program: no installer, no runtime, nothing else to download.
   sdpp sign notes.txt --no-timestamp --domain example.org --selector press1 --key press1.pem
   sdpp sign-folder ./press --embed --domain example.org --selector press1 --key press1.pem
   sdpp verify report-signed.pdf
+  sdpp preserve notes.txt --confirm
+  sdpp renew notes.txt.sdpp
   sdpp witness status --domain example.org --selector press1
   sdpp check-domain example.org press1
   sdpp history-publish --domain example.org --archive-link
@@ -19,10 +21,19 @@ self-contained program: no installer, no runtime, nothing else to download.
 keygen creates an ML-DSA-87 key (--alg mldsa65 for smaller signatures) and
 writes three files: press1.pem (the private key, encrypted with your
 passphrase), press1.txt (the key record to publish in DNS at
-press1._sdpp.example.org) and press1.pub (the public key). Signing adds a
-trusted timestamp by default: only a hash of the signature is sent, to
-DigiCert, or to Sectigo if DigiCert does not answer; --no-timestamp signs
-fully offline. Verifying looks up the publisher's key with DNS-over-HTTPS.
+press1._sdpp.example.org) and press1.pub (the public key). You can send
+the signed file privately. Only key information needs to be public.
+
+Signing checks DNSSEC locally using Cloudflare DNS and asks Certum to
+timestamp the signature and chain together. Without a usable chain, or
+with --no-dns-evidence, DigiCert or Sectigo can timestamp the signature
+alone. Use --no-timestamp to sign offline. Check warnings for missing
+proof. With your consent, "preserve" can add it to a verified copy now,
+not retroactively. The resolver sees the domain and selector. Timestamp
+requests carry a hash and nonce. Both services see your IP, not the file.
+Use "renew" before the date shown by "verify" to retain the original time.
+
+Verifying looks up the publisher's key record with DNS-over-HTTPS.
 "verify" exits with 0 when every signature is verified, 1 otherwise, and 2
 on errors.
 

@@ -14,6 +14,7 @@ import httpx
 from .core import MAX_LINE, EvidenceError
 
 DEFAULT_TSA_URLS: tuple[str, ...] = ("http://timestamp.digicert.com", "https://timestamp.sectigo.com")
+ARCHIVE_TSA_URL = "http://time.certum.pl"  # Includes signed RFC 3161 accuracy.
 CONNECT_TIMEOUT = 5.0
 TIMEOUT = 30.0
 ATTEMPTS = 3
@@ -132,11 +133,13 @@ class Client:
                 self.sleep(wait)
         raise TsaError("no attempt made")  # pragma: no cover - attempts >= 1
 
-    def fetch(self, request: bytes, accept: Callable[[bytes], T]) -> tuple[str, T]:
+    def fetch(self, request: bytes, accept: Callable[[bytes], T], *, joint: bool = False,
+              only: str | None = None) -> tuple[str, T]:
         """(url, accept(response)) for the first authority whose response `accept` takes. `accept` validates the
         response (and raises `EvidenceError` or `ValueError` to reject it). Raises `TsaError` listing every failure."""
         failures = []
-        for url in self.urls:
+        urls = (ARCHIVE_TSA_URL,) if joint and self.urls == DEFAULT_TSA_URLS else self.urls
+        for url in ((only,) if only is not None else urls):
             if url in self.unreachable:
                 failures.append(f"{url}: unreachable earlier in this run")
                 continue

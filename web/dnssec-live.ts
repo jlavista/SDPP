@@ -32,7 +32,7 @@ function soa(msg: Packet) {
 
 /** Collect only records on the answer path. The AD bit is never an input to local validation. */
 export async function validateLive(owner: string, response: Packet, query: Query,
-  options: ArchiveChainOptions = {}, now = Date.now()): Promise<Answer> {
+  options: ArchiveChainOptions & { capture?: (wire: Uint8Array) => void } = {}, now = Date.now()): Promise<Answer> {
   const records: Uint8Array[] = [];
   const keys = new Map<string, Packet>();
   let size = 0;
@@ -109,7 +109,9 @@ export async function validateLive(owner: string, response: Packet, query: Query
     if (alias?.type !== 'CNAME' || typeof alias.data !== 'string') break;
     name = alias.data.toLowerCase();
   }
-  const result = await validateDnssecArchiveChain(concatBytes(...records), owner, now, now, options);
+  const wire = concatBytes(...records);
+  const result = await validateDnssecArchiveChain(wire, owner, now, now, options);
   if (!result.ok) throw new DiscoveryError(result.reason);
+  options.capture?.(wire);
   return { txt: result.txtRecords, state: 'secure' };
 }

@@ -48,6 +48,34 @@ func TestDefaultAuthorities(t *testing.T) {
 	}
 }
 
+func TestSigningDNSPrivacy(t *testing.T) {
+	n := newFakeTSANet(t)
+	n.serve(digicert, testTSA(t, "rsa"))
+	dir := t.TempDir()
+	a := newSigner(t, dir, sdpp.AlgorithmMLDSA87, "example.org", "key1")
+	file := writeFile(t, filepath.Join(dir, "private.txt"), []byte("private"))
+	count := 0
+	saved := collectDNS
+	t.Cleanup(func() { collectDNS = saved })
+	collectDNS = func(target []byte, opts *sdpp.TimestampOptions) (*sdpp.DNSSECEvidence, error) {
+		count++
+		return saved(target, opts)
+	}
+	for i, args := range [][]string{{"--no-timestamp"}, {"--no-dns-evidence"}, {}} {
+		var res signJSON
+		code, stderr := runJSON(t, &res, argv("sign", file, a.opts(), args, "--json")...)
+		if code != 0 || len(n.callLog()) != i || (i == 0) != (res.Timestamp == nil) {
+			t.Fatalf("%v: %d %s", args, code, stderr)
+		}
+		if i < 2 && (count != 0 || stderr != "") {
+			t.Fatalf("%v: made %d lookups: %s", args, count, stderr)
+		}
+		if i == 2 && (count != 1 || len(res.Warnings) != 1 || !strings.Contains(stderr, "No lasting DNSSEC proof")) {
+			t.Fatalf("missing fallback warning: %s", stderr)
+		}
+	}
+}
+
 // DigiCert fails three times (with backoff), then Sectigo answers.
 func TestSignTimestampFallback(t *testing.T) {
 	n := newFakeTSANet(t)
@@ -61,7 +89,7 @@ func TestSignTimestampFallback(t *testing.T) {
 	file := writeFile(t, filepath.Join(dir, "a.txt"), []byte("stamped\n"))
 
 	var raw json.RawMessage
-	code, errs := runJSON(t, &raw, argv("sign", file, a.opts(), "--json")...)
+	code, errs := runJSON(t, &raw, argv("sign", file, a.opts(), "--no-dns-evidence", "--json")...)
 	var res signJSON
 	json.Unmarshal(raw, &res)
 	sameCalls(t, "fallback", n.callLog(), digicert, digicert, digicert, sectigo)
@@ -119,7 +147,7 @@ func TestRetryAfter(t *testing.T) {
 
 	n.serve(digicert, rsa, tsaStep{status: 429, retryAfter: "7"})
 	file := writeFile(t, filepath.Join(dir, "a.txt"), []byte("a\n"))
-	code, _, errs := runCLI(t, "", argv("sign", file, a.opts())...)
+	code, _, errs := runCLI(t, "", argv("sign", file, a.opts(), "--no-dns-evidence")...)
 	sameCalls(t, "429", n.callLog(), digicert, digicert)
 	sameSleeps(t, "429", n.sleepLog(), 7*time.Second)
 	if code != 0 || errs != digicert+": TSA returned HTTP 429; retrying in 7 s\n" {
@@ -131,7 +159,7 @@ func TestRetryAfter(t *testing.T) {
 	n.reset()
 	n.serve(digicert, rsa, tsaStep{status: 503, retryAfter: "500"})
 	other := writeFile(t, filepath.Join(dir, "b.txt"), []byte("b\n"))
-	code, out, errs := runCLI(t, "", argv("sign", other, a.opts())...)
+	code, out, errs := runCLI(t, "", argv("sign", other, a.opts(), "--no-dns-evidence")...)
 	sameCalls(t, "Retry-After 500", n.callLog(), digicert, sectigo)
 	sameSleeps(t, "Retry-After 500", n.sleepLog())
 	target := other + ".sdpp"
@@ -159,7 +187,7 @@ func TestSignFolderPacing(t *testing.T) {
 	for _, name := range []string{"a.txt", "b.txt", filepath.Join("sub", "c.txt"), ".hidden"} {
 		writeFile(t, filepath.Join(folder, name), []byte(name))
 	}
-	code, out, errs := runCLI(t, "", argv("sign-folder", folder, a.opts())...)
+	code, out, errs := runCLI(t, "", argv("sign-folder", folder, a.opts(), "--no-dns-evidence")...)
 	files := []string{filepath.Join(folder, "a.txt"), filepath.Join(folder, "b.txt"), filepath.Join(folder, "sub", "c.txt")}
 	if code != 0 || out != files[0]+".sdpp\n"+files[1]+".sdpp\n"+files[2]+".sdpp\n" {
 		t.Fatalf("sign-folder: exit %d, %s\n%s", code, errs, out)
@@ -261,7 +289,7 @@ func TestTimestampCommand(t *testing.T) {
 		t.Fatal(errs)
 	}
 	sidecar := file + ".sdpp"
-	code, out, errs := runCLI(t, "", "timestamp", sidecar, "--in-place")
+	code, out, errs := runCLI(t, "", "timestamp", sidecar, "--in-place", "--no-dns-evidence")
 	sameCalls(t, "timestamp", n.callLog(), digicert)
 	if code != 0 || errs != "" || !strings.HasPrefix(out, sidecar+"\n  Timestamp    ") ||
 		!strings.Contains(out, "(http://timestamp.digicert.com); user-supplied, anchor SHA-256 ") || !strings.Contains(out, "\n  Renew before ") {
@@ -269,6 +297,20 @@ func TestTimestampCommand(t *testing.T) {
 	}
 	if e := timeEvidence(t, file); e.Status != "trusted" {
 		t.Errorf("after timestamp: %+v", e)
+	}
+	beforePreserve := mustRead(t, sidecar)
+	n.reset()
+	renamed := writeFile(t, filepath.Join(dir, "signature.txt"), beforePreserve)
+	if code, _, stderr := runCLI(t, "", "preserve", renamed, "--confirm"); code != 2 ||
+		!strings.Contains(stderr, "No embedded signature") || len(n.callLog()) != 0 {
+		t.Fatalf("a renamed sidecar is not the content: %d %s", code, stderr)
+	}
+	for _, params := range [][]string{{}, {"--confirm"}} {
+		if code, _, stderr := runCLI(t, "", argv("preserve", file, params)...); code != 2 ||
+			!bytes.Equal(mustRead(t, sidecar), beforePreserve) || len(n.callLog()) != 0 ||
+			(len(params) == 0 && !strings.Contains(stderr, "consent")) {
+			t.Fatalf("failed preservation must not add a bare timestamp: %d %s", code, stderr)
+		}
 	}
 
 	// A renewal over the last timestamp.
@@ -295,6 +337,10 @@ func TestTimestampCommand(t *testing.T) {
 	_, out, _ = runCLI(t, "", "verify", file, "--sidecar", renewed)
 	if !strings.Contains(out, "\n  Renewed      "+formatTime(res.Timestamp.Time)+" by ") {
 		t.Errorf("verify renewed:\n%s", out)
+	}
+	if code, _, err := runCLI(t, "", "renew", sidecar); code != 0 ||
+		!bytes.HasPrefix(mustRead(t, sidecar), beforePreserve[:len(beforePreserve)-1]) || timeEvidence(t, file).Tokens != 2 {
+		t.Fatalf("renew alias: exit %d, %s", code, err)
 	}
 
 	// Errors leave the file unchanged; an existing --out is refused before any request.
@@ -388,7 +434,7 @@ func TestPostQuantumTSA(t *testing.T) {
 	a.publish(t, z)
 	pqRoots := writeFile(t, filepath.Join(dir, "pq-root.pem"), pq.rootPEM())
 	file := writeFile(t, filepath.Join(dir, "a.txt"), []byte("a\n"))
-	code, out, errs := runCLI(t, "", argv("sign", file, a.opts(), "--tsa", "pq", "--tsa-ca", pqRoots)...)
+	code, out, errs := runCLI(t, "", argv("sign", file, a.opts(), "--no-dns-evidence", "--tsa", "pq", "--tsa-ca", pqRoots)...)
 	sameCalls(t, "--tsa pq", n.callLog(), pqTSAURL)
 	if code != 0 || errs != "" || !strings.Contains(out, "  Timestamp    ") || !strings.Contains(out, "SDPP Test PQ TSA") ||
 		!strings.Contains(out, "("+pqTSAURL+")") {

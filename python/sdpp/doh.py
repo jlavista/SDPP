@@ -22,7 +22,7 @@ import httpx
 from concurrent.futures import ThreadPoolExecutor
 
 from .core import CANDIDATE, MAX_HTTPS_KEY, Answer, DiscoveryError, FormatError, key_record, owner, to_answer
-from .live_dnssec import validate_live
+from .live_dnssec import Capture, validate_live
 
 RESOLVERS = {
     "cloudflare": "https://cloudflare-dns.com/dns-query",
@@ -160,7 +160,7 @@ class Unavailable(DiscoveryError):
     """A resolver transport failure, not a negative answer or validation failure."""
 
 
-def lookup(name: str, resolver: str = "cloudflare", *, local_dnssec: bool = False) -> Answer:
+def lookup(name: str, resolver: str = "cloudflare", *, local_dnssec: bool = False, capture: Capture | None = None) -> Answer:
     """TXT RRset at `name` from a validating DoH resolver: `secure` (AD set), `insecure` (only for a proven unsigned
     delegation, including authenticated NSEC3 opt-out) or `indeterminate`."""
     if resolver not in RESOLVERS:
@@ -183,8 +183,8 @@ def lookup(name: str, resolver: str = "cloudflare", *, local_dnssec: bool = Fals
                     return read_response(q, response_bytes(res, "application/dns-message", 65535, deadline))
             qname = dns.name.from_text(name)
             response = query(qname, "TXT")
-            if local_dnssec:
-                return validate_live(qname, response, query)
+            if local_dnssec or capture is not None:
+                return validate_live(qname, response, query, capture=capture)
             answer = read_txt(qname, response)
             if (answer.state != "secure" and any(CANDIDATE.match(v) for v in answer.txt)
                     and unsigned_delegation(qname, query)):

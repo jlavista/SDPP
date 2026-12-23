@@ -38,7 +38,7 @@ def test_local_dnssec_chain_and_denials(monkeypatch):
                               stream=httpx.ByteStream(base64.b64decode(data)))
 
     monkeypatch.setattr(doh.httpx, "Client", lambda **kw: CLIENT(transport=httpx.MockTransport(handle)))
-    monkeypatch.setattr("sdpp.live_dnssec.ROOT_DS", {f["root_digest"]})
+    monkeypatch.setattr("sdpp.live_dnssec.ROOT_DS", {f["root_digest"]: (0, now + 1000)})
 
     def check(offset=0):
         with patch("sdpp.live_dnssec.time.time", return_value=now + offset):

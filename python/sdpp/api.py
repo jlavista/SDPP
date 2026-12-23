@@ -1,4 +1,4 @@
-"""SDPP library API 0.4.0-preview.3 (`libraries/API.md`): the same functions as the Go, Node.js, Rust, C# and Java libraries,
+"""SDPP library API 0.4.0-preview.4 (`libraries/API.md`): the same functions as the Go, Node.js, Rust, C# and Java libraries,
 in Python naming. Signatures are pure ML-DSA (FIPS 204) and every hash is SHA-512."""
 
 from __future__ import annotations
@@ -46,6 +46,7 @@ from .core import (
 from .doh import RESOLVERS, redirect_allowed
 from .embed import EmbedError, Extracted, UnsupportedContainer, UnsupportedProfile
 from .keys import export_private_key, generate_key, key_algorithm, load_private_key
+from .live_dnssec import Capture
 from .keyhistory import (
     HistoryEntry,
     HistoryError,
@@ -95,7 +96,7 @@ __all__ = [
     "history_signing_input", "history_add", "history_retire", "history_revoke",
 ]
 
-VERSION = "0.4.0-preview.3"
+VERSION = "0.4.0-preview.4"
 SUPPORTED_FORMATS: tuple[str, ...] = tuple(b.name for b in embedding.BINDINGS)
 DETACHED = "detached"
 PUBLIC_ROOTS = "public"
@@ -626,6 +627,31 @@ def _covered(record: Record, renew: bool) -> bytes:
         raise ValueError("Selected record's last timestamp is not canonical Base64") from exc
 
 
+def _collect_dns(r: Record) -> Capture:
+    if any(name == "dns" for name, _ in r.evidence):
+        raise DiscoveryError("Record already carries DNS evidence; it will not be replaced")
+    if len(r.evidence) + 2 > core.MAX_EVIDENCE:
+        raise DiscoveryError("Not enough evidence fields for dns and tst")
+    capture = Capture()
+    answer = doh.lookup(dns_name(r.domain, r.selector), capture=capture)
+    if answer.state != "secure" or not capture.count:
+        raise DiscoveryError("No DNSSEC-authenticated key record")
+    algorithm, ph, _, capture.cutoff = core.key_record(answer.txt)
+    if ph is None:
+        raise Revoked("DNSSEC key record revokes this selector")
+    if algorithm != r.algorithm or ph != core.fingerprint(r.public_key):
+        raise DiscoveryError("DNSSEC key record does not match the signing key")
+    return capture
+
+
+def _stamp_target(t: _Target, renew: bool, capture: Capture | None) -> bytes:
+    if capture is None:
+        return _covered(t.record, renew)
+    if renew:
+        raise EvidenceError("Cannot add DNSSEC evidence during renewal")
+    return timestamps.joint_target(t.record, t.embedded.format if t.embedded else DETACHED, capture.wire.getvalue())
+
+
 def timestamp_request(target: bytes, *, record: int | str = 1, filename: str | None = None,
                       renew: bool = False) -> bytes:
     """A DER TimeStampReq (v1, SHA-512 imprint, 128-bit random nonce, certReq) over the selected record's decoded
@@ -648,7 +674,7 @@ def timestamp_attach(target: bytes, request: bytes, response: bytes, tsa_roots: 
 
 
 def _attach(target: bytes, request: bytes, response: bytes, tsa_roots: Any, *, record: int | str | None,
-            filename: str | None, renew: bool | None) -> tuple[bytes, TimestampProof]:
+            filename: str | None, renew: bool | None, capture: Capture | None = None) -> tuple[bytes, TimestampProof]:
     """`timestamp_attach` plus the attached token's proof."""
     t = _timestamp_target(target, record, filename)
     roots = _roots(tsa_roots)
@@ -656,19 +682,35 @@ def _attach(target: bytes, request: bytes, response: bytes, tsa_roots: Any, *, r
         imprint = timestamps.request_imprint(bytes(request))
         renew = (imprint != hashlib.sha512(t.record.signature).digest() and bool(t.record.timestamp_tokens)
                  and imprint == hashlib.sha512(_covered(t.record, True)).digest())
-    covered = _covered(t.record, renew)
+    covered = _stamp_target(t, renew, capture)
+    token, proof = _validated_token(request, response, covered, roots, capture)
+    return _append_tokens(t, target, filename, capture, [token]), proof
+
+
+def _validated_token(request: bytes, response: bytes, covered: bytes, roots: list,
+                     capture: Capture | None) -> tuple[bytes, TimestampProof]:
     token = timestamps.response_token(bytes(response), bytes(request), covered)
     proof = timestamps.verify_token(token, covered, roots)
+    if capture is not None:
+        timestamps.check_archive_interval(token, capture)
+    return token, proof
+
+
+def _append_tokens(t: _Target, target: bytes, filename: str | None, capture: Capture | None,
+                   tokens: list[bytes]) -> bytes:
     lines = list(t.lines)
-    lines[t.index] += b"; tst=" + core.b64(token).encode("ascii")
+    if capture is not None:
+        lines[t.index] += b"; dns=" + core.b64(capture.wire.getvalue()).encode("ascii")
+    for token in tokens:
+        lines[t.index] += b"; tst=" + core.b64(token).encode("ascii")
     if len(lines[t.index]) > core.MAX_LINE:
         raise FormatError(f"Timestamp would exceed the {core.MAX_LINE}-octet record line limit")
     core.parse(lines[t.index].decode("ascii"))
     payload = _lines(lines)
     core.split_sidecar(payload)
     if t.embedded is None:
-        return payload, proof
-    return embedding.rewrite(bytes(target), filename, t.embedded, payload), proof
+        return payload
+    return embedding.rewrite(bytes(target), filename, t.embedded, payload)
 
 
 def verify_timestamp(token: bytes, target: bytes, tsa_roots: Any) -> TimestampProof:

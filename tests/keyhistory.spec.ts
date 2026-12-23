@@ -371,6 +371,7 @@ test.describe('signers with a key history', () => {
     const { key, lines } = newHistory('press1');
     const history = (body: string) => ({ name: 'entries.txt', mimeType: 'text/plain', buffer: Buffer.from(body) });
     await page.goto('./sign-file.html');
+    await page.locator('#sign-dns-evidence').uncheck();
     const options = page.locator('#sign-options');
     await expect(options).toHaveJSProperty('open', false);
     await page.getByLabel('Choose or drop a file').setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: content });
@@ -432,6 +433,7 @@ print("ok")
     await page.route(/^https:\/\//, route => { calls.push(route.request().url()); return route.abort(); });
     const { key, lines } = newHistory('press1');
     await page.goto('./sign.html');
+    await page.locator('#sign-dns-evidence').uncheck();
     await page.locator('#import-key').setInputFiles({
       name: 'press1.pem', mimeType: 'application/x-pem-file', buffer: Buffer.from(await exportPrivateKey(key)),
     });

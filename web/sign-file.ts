@@ -4,6 +4,7 @@ import { displayDomain, inputDomain } from './results';
 import { bindingLabel, detect, preferSidecar } from './embed';
 import { isEncryptedKey, loadPrivateKey, PassphraseError, publicKeyOf, selectorFromKeyName, type PrivateKey } from './keyfile';
 import { signFile, type SignResult } from './sign-core';
+import { addSigningEvidence } from './sign-evidence';
 import {
   readSigningHistory, signingHistoryPointer, signingHistoryRow, signingHistoryWarnings, type SigningHistory,
 } from './sign-history';
@@ -70,6 +71,7 @@ export function wireSimpleSigner() {
   const domainInput = el<HTMLInputElement>('sign-domain');
   const selectorInput = el<HTMLInputElement>('sign-selector');
   const embedInput = el<HTMLInputElement>('sign-embed');
+  const evidenceInput = el<HTMLInputElement>('sign-dns-evidence');
   const sourceInput = el<HTMLInputElement>('sign-source');
   const historyInput = el<HTMLInputElement>('sign-history');
   const witnessInput = el<HTMLInputElement>('sign-witness');
@@ -154,7 +156,7 @@ export function wireSimpleSigner() {
 
   contentInput.addEventListener('change', () => { explicitMode = false; clear(); void describeFile(); });
   keyInput.addEventListener('change', () => { clear(); void describeKey(); });
-  for (const input of [passInput, domainInput, selectorInput, embedInput, sourceInput, witnessInput]) {
+  for (const input of [passInput, domainInput, selectorInput, embedInput, sourceInput, witnessInput, evidenceInput]) {
     input.addEventListener('input', clear);
   }
   historyInput.addEventListener('change', clear);
@@ -183,7 +185,8 @@ export function wireSimpleSigner() {
     if (key) void describeKey();
   });
 
-  function showSuccess(res: SignResult, domain: string, selector: string, key: PrivateKey, publicKey: Uint8Array,
+  function showSuccess({ signed: res, notice, archived }: Awaited<ReturnType<typeof addSigningEvidence>>,
+    domain: string, selector: string, key: PrivateKey, publicKey: Uint8Array,
     history: SigningHistory | null, warnings: readonly string[]) {
     const downloads = document.createElement('div');
     downloads.className = 'actions';
@@ -201,7 +204,7 @@ export function wireSimpleSigner() {
       downloads.querySelector('#download-original')!.classList.remove('primary');
       explain = [
         res.fellBack ? 'The signature cannot go inside this file, so ' : 'Your file is unchanged; ',
-        'the signature is in ', code(res.sidecarName!), '. Publish both files side by side. Anyone can check them on the ',
+        'the signature is in ', code(res.sidecarName!), '. Share both with the intended recipients. They can check them on the ',
         linkTo('./verify-file.html', 'verify page'), '.',
       ];
       if (res.fallbackReason) explain.push(` (${res.fallbackReason.replace(/\.$/, '')}.)`);
@@ -228,8 +231,9 @@ export function wireSimpleSigner() {
       '. Use DNSSEC if possible. For unsigned DNS, maintain a signed key history and confirm a witness capture of the same line at ',
       code(`https://${domain}/.well-known/sdpp/${selector}.txt`), '. ',
       linkTo(`./check-domain.html?domain=${encodeURIComponent(domain)}&selector=${encodeURIComponent(selector)}`, 'Check your domain setup'), '.');
-    const stamp = para('hint', 'Trusted time is optional. Browsers cannot request RFC 3161 timestamps (the DigiCert and Sectigo ',
-      'timestamp servers send no CORS headers), so add one with the command-line tool: ', code(`sdpp timestamp ${res.mode === 'embedded' ? res.fileName : res.sidecarName} --in-place`), '.');
+    const stamp = para('verdict-reason', notice);
+    if (!archived) stamp.append(' To add evidence later, run ',
+      code(`sdpp timestamp ${res.mode === 'embedded' ? res.fileName : res.sidecarName} --in-place`), '.');
     stamp.id = 'simple-sign-timestamp';
     result.replaceChildren(card('verified', headline, para('verdict-reason', ...explain), ...warned, downloads, facts, caveat, stamp, details));
   }
@@ -238,6 +242,7 @@ export function wireSimpleSigner() {
     event.preventDefault();
     clear();
     const btn = el<HTMLButtonElement>('simple-sign-btn');
+    const evidence = evidenceInput.checked;
     btn.disabled = true;
     try {
       const file = contentInput.files?.[0];
@@ -280,7 +285,9 @@ export function wireSimpleSigner() {
       }
       try { localStorage.setItem(DOMAIN_KEY, domain); } catch { /* storage may be disabled */ }
       keyStatus.textContent = `Key loaded: ${algorithmLabel(key.algorithm)}, fingerprint (ph) ${fingerprint(publicKey)}`;
-      showSuccess(res, domain, selector, key, publicKey, history, warnings);
+      if (evidence) result.textContent = 'Signed locally. Checking DNSSEC and requesting a joint timestamp…';
+      const output = await addSigningEvidence(res, evidence);
+      showSuccess(output, domain, selector, key, publicKey, history, warnings);
     } catch (error) {
       const message = error instanceof FormatError || error instanceof Error ? error.message : String(error);
       result.replaceChildren(card('invalid', 'Not signed', para('verdict-reason', message)));

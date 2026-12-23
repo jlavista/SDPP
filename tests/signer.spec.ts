@@ -52,6 +52,8 @@ test('key & DNS setup: ML-DSA keys, DNS and HTTPS records, encrypted export, imp
   await page.goto('./publishers.html');
   await page.getByRole('main').getByRole('link', { name: 'Key & DNS setup', exact: true }).click();
   await expect(page).toHaveURL(/\/sign\.html$/);
+  await expect(page.locator('#sign-dns-evidence')).toBeChecked();
+  await page.locator('#sign-dns-evidence').uncheck();
 
   const domain = page.getByLabel('Signing domain');
   const selector = page.getByLabel('Key selector');
@@ -136,6 +138,7 @@ test('key & DNS setup: ML-DSA keys, DNS and HTTPS records, encrypted export, imp
 
   // A fresh page: load the encrypted key, then co-sign the sidecar as another domain.
   await page.goto('./sign.html');
+  await page.locator('#sign-dns-evidence').uncheck();
   await page.locator('#import-key').setInputFiles({ name: 'press1.pem', mimeType: 'application/x-pem-file', buffer: Buffer.from(encrypted) });
   await expect(status).toHaveText('This key is protected with a passphrase. Enter it below.');
   const importPass = page.getByLabel('Key passphrase');
@@ -219,6 +222,30 @@ test('the key loader accepts the fixture key files and refuses the others with a
   }
 });
 
+test('signing checks DNSSEC by default; failure leaves a usable signature without partial evidence', async ({ page }) => {
+  const calls: URL[] = [];
+  await page.route(/^https:\/\//, route => {
+    calls.push(new URL(route.request().url()));
+    return route.abort();
+  });
+  await page.goto('./sign-file.html?domain=example.org&selector=key1');
+  await expect(page.locator('#sign-dns-evidence')).toBeChecked();
+  const key = keyFiles.find(k => k.expect === 'load' && !k.passphrase)!;
+  await page.locator('#sign-key').setInputFiles({ name: 'key1.pem', mimeType: 'application/x-pem-file', buffer: Buffer.from(key.pem) });
+  await page.locator('#sign-content').setInputFiles({ name: 'personal.txt', mimeType: 'text/plain', buffer: content });
+  expect(calls).toHaveLength(0);
+  await page.locator('#simple-sign-btn').click();
+  await expect(page.locator('#simple-sign-timestamp')).toContainText('no lasting DNSSEC proof');
+  expect(calls.map(u => u.origin + u.pathname)).toEqual(['https://cloudflare-dns.com/dns-query']);
+  const bytes = await downloadBytes(page, page.locator('#download-sidecar'), 'personal.txt.sdpp');
+  expect(bytes.toString()).not.toMatch(/; (dns|tst)=/);
+  expect(python(`
+import json, sys, sdpp
+x = json.load(sys.stdin)
+print(sdpp.verify_offline(bytes.fromhex(x["data"]), sidecar=x["sig"].encode())[0].valid)
+`, { data: content.toString('hex'), sig: bytes.toString() }).trim()).toBe('True');
+});
+
 test('the simple signer signs with a passphrase-protected key: 1 file when embedded, 2 when detached', async ({ page }) => {
   test.setTimeout(90_000);
   const calls: string[] = [];
@@ -227,6 +254,7 @@ test('the simple signer signs with a passphrase-protected key: 1 file when embed
   const keyFile = keyFiles.find(k => k.id === 'mldsa87-pbes2-sha256-aes256')!;
   const pdf = singleFormatCases.find(c => c.binding === 'pdf')!;
   await page.goto('./sign-file.html');
+  await page.locator('#sign-dns-evidence').uncheck();
   const result = page.locator('#simple-sign-result');
   const signButton = page.getByRole('button', { name: 'Sign file' });
   await page.getByLabel('Choose or drop a file').setInputFiles({
@@ -287,6 +315,7 @@ test('the browser signer embeds and co-signs all 16 formats; the Python library 
   await page.route(/^https:\/\//, route => { calls.push(route.request().url()); return route.abort(); });
   await captureBlobs(page);
   await page.goto('./sign.html');
+  await page.locator('#sign-dns-evidence').uncheck();
   await page.getByLabel('Signing domain').fill('partner.example');
   await page.getByLabel('Key selector').fill('audit1');
   await page.getByRole('button', { name: 'Generate ML-DSA key pair' }).click();
@@ -360,6 +389,7 @@ test('strict PDF profile: the browser signer and the Python library agree on PDF
   expect(corpus.some(c => c.expected) && corpus.some(c => !c.expected)).toBe(true);
   await captureBlobs(page);
   await page.goto('./sign.html');
+  await page.locator('#sign-dns-evidence').uncheck();
   await page.getByLabel('Signing domain').fill('example.org');
   await page.getByLabel('Key selector').fill('key1');
   await page.getByRole('button', { name: 'Generate ML-DSA key pair' }).click();
