@@ -1,8 +1,8 @@
 ---
-title: "Simple Domain Provenance Protocol (SDPP): Experimental Embedded Signature Bindings"
+title: "Simple Domain Provenance Protocol (SDPP): Embedded Signature Bindings"
 abbrev: "SDPP-EMB"
 docname: draft-lavista-sdpp-embedded-01
-category: exp
+category: info
 ipr: trust200902
 submissiontype: IETF
 date: 2026-12-22
@@ -19,14 +19,37 @@ normative:
     seriesinfo:
       Internet-Draft: draft-lavista-sdpp-01
   RFC4648:
+  RFC5234:
+  RFC7405:
   RFC8259:
-informative:
-  SDPPPDF:
-    title: "Simple Domain Provenance Protocol (SDPP): Experimental PDF Signature Binding"
+  PDF17:
+    title: "Document management -- Portable document format -- Part 1: PDF 1.7"
     author:
-      - name: Juan Lavista Ferres
+      - org: International Organization for Standardization
+    date: 2008
     seriesinfo:
-      Internet-Draft: draft-lavista-sdpp-pdf-01
+      ISO: 32000-1:2008
+    target: https://pdfa.org/resource/pdf-specification-archive/
+  PDF20:
+    title: "Document management -- Portable document format -- Part 2: PDF 2.0"
+    author:
+      - org: International Organization for Standardization
+    date: 2020
+    seriesinfo:
+      ISO: 32000-2:2020
+    target: https://www.iso.org/standard/75839.html
+informative:
+  PDFATTACKS:
+    title: "1 Trillion Dollar Refund: How To Spoof PDF Signatures"
+    author:
+      - name: Vladislav Mladenov
+      - name: Christian Mainka
+      - name: Karsten Meyer zu Selhausen
+        ins: K. Meyer zu Selhausen
+      - name: Martin Grothe
+      - name: Juraj Somorovsky
+    date: 2019
+    target: https://www.ndss-symposium.org/ndss-paper/1-trillion-dollar-refund-how-to-spoof-pdf-signatures/
   SDPPEVIDENCE:
     title: "Simple Domain Provenance Protocol (SDPP): Optional Time and Archived DNSSEC Evidence"
     author:
@@ -40,7 +63,7 @@ informative:
     target: https://sdpp.net/specifications.html
 --- abstract
 
-An SDPP signature can travel in a file rather than beside it. This document proposes reversible storage in fifteen file formats and the common rules also used by the separate PDF binding. All sixteen embedded formats are experimental. They authenticate the original file bytes, not a rendering, linked resources or the safety of opening the file.
+An SDPP signature can travel in a file rather than beside it. This document defines common rules and sixteen reversible placements for images, video, audio, documents and text. They authenticate the original file bytes, not a rendering, linked resources or the safety of opening the file.
 
 --- middle
 
@@ -54,7 +77,7 @@ An embedded signature avoids distributing a sidecar, at the cost of understandin
 
 # Scope and Conformance
 
-An implementation claiming an embedded binding MUST implement {{SDPPCORE}}, the common rules below and that binding's complete profile. Implementations MAY support a subset and MUST identify which. The separate PDF specification {{SDPPPDF}} supplies the sixteenth placement. No embedded binding is required for core conformance. A successful experiment is not evidence of interoperability with every reader.
+An implementation claiming an embedded binding MUST implement {{SDPPCORE}}, the common rules below and that binding's complete profile. Implementations MAY support a subset and MUST identify which. No embedded binding is required for core conformance. The choice of container does not change the signing algorithm, domain identity, key discovery or authorization rules.
 
 # Common Rules for Embedded Bindings {#common}
 
@@ -179,11 +202,39 @@ Append one final top-level `uuid` box with a normal 32-bit size `24 + N`, type `
 
 **Capacity and handling:** `N + 37` octets. The ASCII data, fixed bytes and synchsafe lengths contain no `FF` that might mimic an audio frame. Players may read only the first tag and tag editors may drop the private one.
 
-# Office Documents
+# Documents
+
+## PDF {#pdf}
+
+**Identifier and detection:** `pdf`; `%PDF-` at octet zero.
+
+**Profile:** The header must begin with `%PDF-1.` or `%PDF-2.` followed by a decimal digit. Require an unambiguous parse under the structural rules of {{PDF17}} or {{PDF20}} without repair. Earlier PDF versions are eligible if they meet this profile. Exclude linearized or encrypted files and files with native PDF digital signatures. Use a detached signature for unsupported files. This placement is not a native PDF signature dictionary.
+
+Before insertion and on both the received and reconstructed files, implementations MUST establish all of the following:
+
+1. The final `startxref` is on its own line outside all objects, streams and cross-reference structures. The final footer consists of that keyword, a valid decimal cross-reference offset and `%%EOF` on successive lines, with at most a final LF or CRLF and no other trailing bytes.
+2. The active cross-reference chain is valid. Follow `/Prev` through earlier revisions, rejecting cycles, hybrid references and out-of-bounds offsets. For tables and supported cross-reference streams, check that each ordinary in-use object offset identifies the matching number and generation and the object parses to `endobj`. Check compressed references against their object streams.
+3. No objects overlap or are hidden. Outside the recognized structures allow only whitespace, comments and valid earlier revision footers. No interpretation may depend on recovery heuristics.
+4. Insertion or removal of the block cannot change the effective object graph, active cross-reference entries, rendering instructions or interpreted content.
+
+**Placement and reconstruction:** Insert one comment block immediately before the validated final `startxref` line. Prefix each line of `P` with `%SDPP ` (one final space), retaining its LF. The block grammar uses ABNF {{RFC5234}} and case-sensitive literals {{RFC7405}}:
+
+~~~
+pdf-block   = %s"%SDPP-BEGIN" LF
+              1*( %s"%SDPP " record-line LF )
+              %s"%SDPP-END" LF
+record-line = 1*( %x20-7E )
+~~~
+
+No extra lines or whitespace are permitted. Every whitespace-delimited token in the block MUST begin with `%` or contain `=` so no token can be a standalone PDF keyword such as `obj`, `xref`, `trailer` or `stream`. Reject any block that violates this constraint. Split removes the entire adjacent block including its final LF and removes only the prefix from each record to recover `P`. Do not rewrite offsets, cross-references, earlier revisions or existing line endings.
+
+**Capacity and handling:** Count `N`, both delimiter lines and six prefix octets per record against the common limit. Check viewer support for long comment lines. Publishers MUST sign after the last content-changing save or optimization. A later incremental update leaves an earlier block misplaced; it cannot authenticate the new revision. Locate the block from the parsed footer, never by searching streams or matching a suffix alone.
+
+Implementations MUST fail closed under {{outcomes}} if safe placement cannot be established. Bound object traversal and decompression. Parsers MUST NOT execute scripts, remote actions or other active content. Parser differences can expose unsigned revisions {{PDFATTACKS}}. Offer the authenticated reconstructed original rather than assuming all viewers interpret the distributed file identically.
 
 ## ZIP and package profile {#office}
 
-Detect a candidate by a local ZIP header (`50 4B 03 04`) at octet zero. Use this strict subset for all three Office formats:
+Detect a candidate by a local ZIP header (`50 4B 03 04`) at octet zero. Use this strict subset for the three Office formats DOCX, XLSX and PPTX:
 
 1. Require a single-disk, nonempty, unencrypted classic ZIP archive. No ZIP64, Unicode path aliases, self-extracting prefix, gaps, overlaps or trailing data. Require a unique end of central directory (EOCD) followed by exactly its stated comment. Refuse a second EOCD in the comment. The central directory must end at the EOCD and account for every entry.
 2. Walk local headers in offset order through the exact start of the directory. Match names, flags, method, CRC and sizes against the directory. Permit stored or raw DEFLATE data only. For the data descriptor flag, allow zero placeholders or matching values in the header and require the exact CRC and sizes in the following 32-bit descriptor, with or without its signature. Reject unknown interpretations or conflicting offsets.
@@ -246,9 +297,17 @@ Recognize comments before considering a slash as an operator. Start in expressio
 
 **Identifier and detection:** `css`; `.css` or the terminal comment below.
 
-**Profile:** Nonempty UTF-8 with optional leading BOM. Preserve any initial `@charset` declaration; use a sidecar when the consuming decoder is not UTF-8. Skip closed `/*` to `*/` comments and single- or double-quoted strings. Skip the next character on backslash (CRLF together in a string); reject dangling escapes and unescaped line breaks in strings. Outside those constructs count braces and parentheses separately, never negative, both zero at EOF. Refuse unterminated strings and comments.
+**Profile:** Nonempty UTF-8 with optional leading BOM. Preserve any initial `@charset` declaration; use a sidecar when the consuming decoder is not UTF-8. Skip closed CSS comments and single- or double-quoted strings. Skip the next character on backslash (CRLF together in a string); reject dangling escapes and unescaped line breaks in strings. Outside those constructs count braces and parentheses separately, never negative, both zero at EOF. Refuse unterminated strings and comments.
 
-**Placement and reconstruction:** Append LF, `/*SDPP-BEGIN`, LF, `P`, `SDPP-END*/`, LF. Split removes this entire suffix including its leading LF. Refuse an existing begin marker or either comment delimiter within `P`.
+**Placement and reconstruction:** Append this suffix:
+
+~~~
+<CODE BEGINS>
+LF || ASCII("/*SDPP-BEGIN") || LF || P || ASCII("SDPP-END*/") || LF
+<CODE ENDS>
+~~~
+
+Split removes the entire suffix including its leading LF. Refuse an existing begin marker or either comment delimiter within `P`.
 
 **Capacity and handling:** Count all bytes of the added comment and separating LFs. CSS parsers normally ignore comments but optimizers strip them. An early closing delimiter would expose unauthenticated styles.
 
@@ -270,7 +329,7 @@ Authenticate the file bytes only, not external resources, script output or a ren
 
 HTML files with the retired trailing-comment scheme (software 0.5.1 and earlier) have no recognized prefix and are Unsigned under this binding; sign the reviewed original again or use a sidecar. Do not run an old scanner as fallback.
 
-Measure acceptance, exact reconstruction, playback and rendering across independent readers, editors and operating systems. Include empty, partial and oversized blocks, misplaced markers, altered lengths, mismatched identifiers, old HTML comments, Office path and manifest ambiguities, isolated audio sync words and ambiguous files. Compare independent implementations against shared vectors; verify that reinsertion reproduces the distributed bytes or fails cleanly. These profiles remain experimental pending broader interoperability and security review.
+Measure acceptance, exact reconstruction, playback and rendering across independent readers, editors and operating systems. Include empty, partial and oversized blocks, misplaced markers, altered lengths, mismatched identifiers, old HTML comments, Office path and manifest ambiguities, isolated audio sync words and ambiguous files. For PDF include cross-reference tables and streams, object streams, incremental revisions, false markers within streams, long comment lines and excluded features. Compare independent implementations against shared vectors; verify that reinsertion reproduces the distributed bytes or fails cleanly.
 
 # IANA Considerations
 
@@ -284,4 +343,4 @@ The MOV and MP4 UUIDs are version 5 UUIDs in the URL namespace for `https://sdpp
 
 # Test Vectors
 
-See `sdpp-embedded-vectors-00.json` {{SDPPVECTORS}}. For each positive case check `C` against the unsigned sample, `P` against the records, exact reconstruction and verification with the indicated binding and simulated key answer. For negatives compare the outcome under {{outcomes}} before treating any records as authorized.
+See `sdpp-embedded-vectors-00.json` {{SDPPVECTORS}} for all sixteen bindings. The `pdf` cases are also available as `sdpp-pdf-vectors-00.json`. For each positive case check `C` against the unsigned sample, `P` against the records, exact reconstruction and verification with the indicated binding and simulated key answer. For negatives compare the outcome under {{outcomes}} before treating any records as authorized.

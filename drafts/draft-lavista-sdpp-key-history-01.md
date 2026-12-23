@@ -1,5 +1,5 @@
 ---
-title: "Simple Domain Provenance Protocol (SDPP): Optional Key History"
+title: "Simple Domain Provenance Protocol (SDPP): Public Key History"
 abbrev: "SDPP Key History"
 docname: draft-lavista-sdpp-key-history-01
 category: info
@@ -28,7 +28,7 @@ informative:
     target: https://sdpp.net/specifications.html
 --- abstract
 
-This optional extension to SDPP defines a signed, hash-chained history of domain key changes, an unsigned record pointer, and procedures for publication and monitoring. A history does not authorize a key or change file verification.
+This document defines a signed, hash-chained history of SDPP domain key changes, an unsigned record pointer, and procedures for publication and monitoring. Publishing history is required for unsigned DNS and optional for DNSSEC. A history does not authorize a key or change file verification.
 
 --- middle
 
@@ -36,9 +36,11 @@ This optional extension to SDPP defines a signed, hash-chained history of domain
 
 {::boilerplate bcp14-tagged}
 
-# Optional Key History {#key-history}
+# Public Key History {#key-history}
 
-DNS shows which key a domain authorizes now. It does not show which earlier key approved a change or whether a key record was briefly replaced and then restored. A signing domain MAY publish a **key history**: an append-only sequence of entries, one per key change, signed with ML-DSA and linked by SHA-512. Readers can inspect the endorsements. A monitor can compare the sequence with a previously saved copy and with the key records it observes in DNS.
+DNS shows which key a domain authorizes now. It does not show which earlier key approved a change or whether a key record was briefly replaced and then restored. A **key history** is an append-only sequence of entries, one per key change, signed with ML-DSA and linked by SHA-512. Readers can inspect the endorsements. A monitor can compare the sequence with a previously saved copy and with the key records it observes in DNS.
+
+Under {{SDPPCORE}}, an unsigned DNS publisher MUST maintain this history in addition to obtaining independent witness captures of individual key records. DNSSEC publishers MAY maintain a history for monitoring but do not need one for either live DNSSEC validation or verification of archived DNSSEC evidence. Neither a history nor a witness establishes historical DNS authorization.
 
 The key history is **informational**. It MUST NOT change any verification result defined in {{SDPPCORE}}: a history entry never authorizes a key, a `revoke` entry never yields Revoked, and a missing, unavailable, or invalid history never yields Invalid or Unable to verify. Only core discovery can authorize a key. Participating verifiers MUST report history information separately from the SDPP result.
 
@@ -160,9 +162,9 @@ A history exceeding a limit is malformed. Checking one entry requires at most tw
 
 # Conformance
 
-This extension is optional. A conforming history publisher MUST apply the entry, signing, chain, publication and resource rules above. A conforming history verifier MUST validate the complete bounded chain and distinguish warnings from failures. Monitoring also requires the comparisons in {{kh-monitoring}}.
+A conforming history publisher MUST apply the entry, signing, chain, publication and resource rules above. Checking a history is optional for file verifiers. A conforming history verifier MUST validate the complete bounded chain and distinguish warnings from failures. Monitoring also requires the comparisons in {{kh-monitoring}}.
 
-Publishers MAY request archive captures of `entries.txt` and individual selector files after publication. Only observations of the exact selector `.txt` file can corroborate its live key record under the key record witness rules of {{SDPPCORE}}. A capture of the history or of a `.pub` file does not count. A `wit` pointer locates an observation of a key record, not a history entry; it cannot replace `kh`.
+Publishers MAY additionally archive `entries.txt` and public key files. Only observations of the exact selector `.txt` file can corroborate its live key record under the key record witness rules of {{SDPPCORE}}. A capture of the history or of a `.pub` file does not count. A `wit` pointer locates an observation of a key record, not a history entry; it cannot replace `kh`.
 
 # Security Considerations
 

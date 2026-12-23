@@ -4,22 +4,20 @@
 
 Individual Submission                                  J. Lavista Ferres
 Internet-Draft                                          22 December 2026
-Intended status: Experimental
+Intended status: Informational
 Expires: 25 June 2027
 
 
-    Simple Domain Provenance Protocol (SDPP): Experimental Embedded
-                           Signature Bindings
+ Simple Domain Provenance Protocol (SDPP): Embedded Signature Bindings
                      draft-lavista-sdpp-embedded-01
 
 Abstract
 
    An SDPP signature can travel in a file rather than beside it.  This
-   document proposes reversible storage in fifteen file formats and the
-   common rules also used by the separate PDF binding.  All sixteen
-   embedded formats are experimental.  They authenticate the original
-   file bytes, not a rendering, linked resources or the safety of
-   opening the file.
+   document defines common rules and sixteen reversible placements for
+   images, video, audio, documents and text.  They authenticate the
+   original file bytes, not a rendering, linked resources or the safety
+   of opening the file.
 
 Status of This Memo
 
@@ -43,21 +41,6 @@ Copyright Notice
    Copyright (c) 2026 IETF Trust and the persons identified as the
    document authors.  All rights reserved.
 
-
-
-
-
-
-
-
-
-
-
-Lavista Ferres            Expires 25 June 2027                  [Page 1]
-
-Internet-Draft                  SDPP-EMB                   December 2026
-
-
    This document is subject to BCP 78 and the IETF Trust's Legal
    Provisions Relating to IETF Documents (https://trustee.ietf.org/
    license-info) in effect on the date of publication of this document.
@@ -67,6 +50,14 @@ Internet-Draft                  SDPP-EMB                   December 2026
    described in Section 4.e of the Trust Legal Provisions and are
    provided without warranty as described in the Revised BSD License.
 
+
+
+
+Lavista Ferres            Expires 25 June 2027                  [Page 1]
+
+Internet-Draft                  SDPP-EMB                   December 2026
+
+
 Table of Contents
 
    1.  Introduction  . . . . . . . . . . . . . . . . . . . . . . . .   3
@@ -75,7 +66,7 @@ Table of Contents
    4.  Common Rules for Embedded Bindings  . . . . . . . . . . . . .   3
      4.1.  Payload and protected bytes . . . . . . . . . . . . . . .   3
      4.2.  Choosing the binding  . . . . . . . . . . . . . . . . . .   4
-     4.3.  Limits, signing and co-signing  . . . . . . . . . . . . .   5
+     4.3.  Limits, signing and co-signing  . . . . . . . . . . . . .   4
      4.4.  Outcome mapping . . . . . . . . . . . . . . . . . . . . .   5
    5.  Still Images  . . . . . . . . . . . . . . . . . . . . . . . .   6
      5.1.  PNG . . . . . . . . . . . . . . . . . . . . . . . . . . .   6
@@ -86,26 +77,35 @@ Table of Contents
      6.1.  ISO media framing . . . . . . . . . . . . . . . . . . . .   8
      6.2.  MP4 . . . . . . . . . . . . . . . . . . . . . . . . . . .   8
      6.3.  MOV . . . . . . . . . . . . . . . . . . . . . . . . . . .   8
-     6.4.  WebM  . . . . . . . . . . . . . . . . . . . . . . . . . .   9
+     6.4.  WebM  . . . . . . . . . . . . . . . . . . . . . . . . . .   8
      6.5.  MP3 . . . . . . . . . . . . . . . . . . . . . . . . . . .   9
-   7.  Office Documents  . . . . . . . . . . . . . . . . . . . . . .  10
-     7.1.  ZIP and package profile . . . . . . . . . . . . . . . . .  10
-     7.2.  DOCX  . . . . . . . . . . . . . . . . . . . . . . . . . .  11
-     7.3.  XLSX  . . . . . . . . . . . . . . . . . . . . . . . . . .  11
-     7.4.  PPTX  . . . . . . . . . . . . . . . . . . . . . . . . . .  11
-   8.  Text Formats  . . . . . . . . . . . . . . . . . . . . . . . .  12
-     8.1.  HTML  . . . . . . . . . . . . . . . . . . . . . . . . . .  12
-     8.2.  JavaScript  . . . . . . . . . . . . . . . . . . . . . . .  13
-     8.3.  CSS . . . . . . . . . . . . . . . . . . . . . . . . . . .  13
-     8.4.  JSON  . . . . . . . . . . . . . . . . . . . . . . . . . .  14
-   9.  Security Considerations . . . . . . . . . . . . . . . . . . .  15
-   10. Compatibility and Measurement Plan  . . . . . . . . . . . . .  15
-   11. IANA Considerations . . . . . . . . . . . . . . . . . . . . .  15
-   12. References  . . . . . . . . . . . . . . . . . . . . . . . . .  15
-     12.1.  Normative References . . . . . . . . . . . . . . . . . .  15
-     12.2.  Informative References . . . . . . . . . . . . . . . . .  16
-   Appendix A.  Constants  . . . . . . . . . . . . . . . . . . . . .  16
-   Appendix B.  Test Vectors . . . . . . . . . . . . . . . . . . . .  17
+   7.  Documents . . . . . . . . . . . . . . . . . . . . . . . . . .  10
+     7.1.  PDF . . . . . . . . . . . . . . . . . . . . . . . . . . .  10
+     7.2.  ZIP and package profile . . . . . . . . . . . . . . . . .  11
+     7.3.  DOCX  . . . . . . . . . . . . . . . . . . . . . . . . . .  13
+     7.4.  XLSX  . . . . . . . . . . . . . . . . . . . . . . . . . .  13
+     7.5.  PPTX  . . . . . . . . . . . . . . . . . . . . . . . . . .  13
+   8.  Text Formats  . . . . . . . . . . . . . . . . . . . . . . . .  13
+     8.1.  HTML  . . . . . . . . . . . . . . . . . . . . . . . . . .  13
+     8.2.  JavaScript  . . . . . . . . . . . . . . . . . . . . . . .  14
+     8.3.  CSS . . . . . . . . . . . . . . . . . . . . . . . . . . .  15
+     8.4.  JSON  . . . . . . . . . . . . . . . . . . . . . . . . . .  15
+   9.  Security Considerations . . . . . . . . . . . . . . . . . . .  16
+   10. Compatibility and Measurement Plan  . . . . . . . . . . . . .  16
+   11. IANA Considerations . . . . . . . . . . . . . . . . . . . . .  17
+   12. References  . . . . . . . . . . . . . . . . . . . . . . . . .  17
+     12.1.  Normative References . . . . . . . . . . . . . . . . . .  17
+     12.2.  Informative References . . . . . . . . . . . . . . . . .  18
+   Appendix A.  Constants  . . . . . . . . . . . . . . . . . . . . .  18
+   Appendix B.  Test Vectors . . . . . . . . . . . . . . . . . . . .  19
+   Author's Address  . . . . . . . . . . . . . . . . . . . . . . . .  19
+
+
+
+
+
+
+
 
 
 
@@ -113,8 +113,6 @@ Lavista Ferres            Expires 25 June 2027                  [Page 2]
 
 Internet-Draft                  SDPP-EMB                   December 2026
 
-
-   Author's Address  . . . . . . . . . . . . . . . . . . . . . . . .  17
 
 1.  Introduction
 
@@ -138,10 +136,9 @@ Internet-Draft                  SDPP-EMB                   December 2026
    An implementation claiming an embedded binding MUST implement
    [SDPPCORE], the common rules below and that binding's complete
    profile.  Implementations MAY support a subset and MUST identify
-   which.  The separate PDF specification [SDPPPDF] supplies the
-   sixteenth placement.  No embedded binding is required for core
-   conformance.  A successful experiment is not evidence of
-   interoperability with every reader.
+   which.  No embedded binding is required for core conformance.  The
+   choice of container does not change the signing algorithm, domain
+   identity, key discovery or authorization rules.
 
 4.  Common Rules for Embedded Bindings
 
@@ -154,22 +151,6 @@ Internet-Draft                  SDPP-EMB                   December 2026
    or unsupported record is not grounds to drop its correctly framed
    neighbors.
 
-
-
-
-
-
-
-
-
-
-
-
-Lavista Ferres            Expires 25 June 2027                  [Page 3]
-
-Internet-Draft                  SDPP-EMB                   December 2026
-
-
    For each supported format, insert(C,P) adds the prescribed framing to
    the original protected bytes C; split(file) recovers C and P, or
    indicates absence.  Parse the container at its structural boundaries;
@@ -180,6 +161,14 @@ Internet-Draft                  SDPP-EMB                   December 2026
    split removes exactly the described structure and returns its
    payload, and insert changes no other octets.  Do not render,
    normalize, re-encode, recompress or repair C.
+
+
+
+
+Lavista Ferres            Expires 25 June 2027                  [Page 3]
+
+Internet-Draft                  SDPP-EMB                   December 2026
+
 
    Use the specified lowercase identifier F in the core signing input I,
    not a filename or detected MIME type.  A record moved to another
@@ -216,16 +205,6 @@ Internet-Draft                  SDPP-EMB                   December 2026
    4.  Otherwise the embedded type is unsupported.  Do not guess from a
        generic text fragment or an arbitrary frame sync word.
 
-
-
-
-
-
-Lavista Ferres            Expires 25 June 2027                  [Page 4]
-
-Internet-Draft                  SDPP-EMB                   December 2026
-
-
    The filename is advisory for selection only and is not signed.  An
    explicitly supplied detached sidecar selects the core detached
    binding over the entire supplied content file, not an embedded
@@ -239,6 +218,13 @@ Internet-Draft                  SDPP-EMB                   December 2026
    increase in file length MUST fit the core per-file limit.  Capacity
    below includes only the additional constraints of the binding.  Check
    lengths for overflow and against the actual remaining input.
+
+
+
+Lavista Ferres            Expires 25 June 2027                  [Page 4]
+
+Internet-Draft                  SDPP-EMB                   December 2026
+
 
    Sign the exact C under F.  A co-signer extracts the existing block
    and appends a line to P in the same block without changing C or
@@ -274,14 +260,6 @@ Internet-Draft                  SDPP-EMB                   December 2026
     | of the surrounding structure prevents safe     |                |
     | extraction or violates a required body check   |                |
     +------------------------------------------------+----------------+
-
-
-
-Lavista Ferres            Expires 25 June 2027                  [Page 5]
-
-Internet-Draft                  SDPP-EMB                   December 2026
-
-
     | Unsupported profile or unavailable parser,     | Unable to      |
     | without a demonstrated framing violation       | verify         |
     +------------------------------------------------+----------------+
@@ -292,6 +270,17 @@ Internet-Draft                  SDPP-EMB                   December 2026
    proof of tampering.  A signature header followed by an invalid HTML
    body is a demonstrated violation, not an absent signature.  Do not
    perform key discovery for a rejected structure.
+
+
+
+
+
+
+
+Lavista Ferres            Expires 25 June 2027                  [Page 5]
+
+Internet-Draft                  SDPP-EMB                   December 2026
+
 
 5.  Still Images
 
@@ -330,14 +319,6 @@ Internet-Draft                  SDPP-EMB                   December 2026
    picture offset repair scheme: use detached signatures where insertion
    would invalidate offsets to other images.
 
-
-
-
-Lavista Ferres            Expires 25 June 2027                  [Page 6]
-
-Internet-Draft                  SDPP-EMB                   December 2026
-
-
    *Placement and reconstruction:* Insert adjacent APP15 segments at the
    end of that run in C, before the first non-APP marker.  Each is FF
    EF, a two-octet big-endian length 9 + chunk length, SDPP, NUL, one-
@@ -347,6 +328,15 @@ Internet-Draft                  SDPP-EMB                   December 2026
    contains 1 to 65526.  Split concatenates the chunks in physical order
    and removes the entire sequence.  No sorting, gaps, repeated numbers
    or other SDPP APP15 segments are allowed.
+
+
+
+
+
+Lavista Ferres            Expires 25 June 2027                  [Page 6]
+
+Internet-Draft                  SDPP-EMB                   December 2026
+
 
    *Capacity and handling:* At most *16 segments*, not 17.  Each costs
    11 framing octets.  For k = ceil(N / 65526), require N + 11*k <=
@@ -384,16 +374,6 @@ Internet-Draft                  SDPP-EMB                   December 2026
    bytes after the trailer.  Animations retain every frame and control
    extension.
 
-
-
-
-
-
-Lavista Ferres            Expires 25 June 2027                  [Page 7]
-
-Internet-Draft                  SDPP-EMB                   December 2026
-
-
    *Placement and reconstruction:* Immediately before the trailer insert
    21 FF 0B, SDPP, four spaces, 1.0, and P in sub-blocks followed by one
    zero terminator.  Each sub-block begins with a one-octet count; use
@@ -404,6 +384,15 @@ Internet-Draft                  SDPP-EMB                   December 2026
    *Capacity and handling:* 15 + N + ceil(N / 255) octets.  Readers may
    skip unknown application extensions and animation tools may remove
    them.  A different partition of the same payload is invalid.
+
+
+
+
+
+Lavista Ferres            Expires 25 June 2027                  [Page 7]
+
+Internet-Draft                  SDPP-EMB                   December 2026
+
 
 6.  Video and Audio
 
@@ -443,13 +432,6 @@ Internet-Draft                  SDPP-EMB                   December 2026
    begins with wide, moov, mdat, free, skip or pnot and contains a top-
    level moov.
 
-
-
-Lavista Ferres            Expires 25 June 2027                  [Page 8]
-
-Internet-Draft                  SDPP-EMB                   December 2026
-
-
    *Profile, placement and capacity:* Apply Section 6.1 with UUID
    7948f0df-1b76-5449-8c0e-fcd2c295a890.  Do not infer QuickTime from an
    arbitrary leading free atom or a filename.  Legacy software that
@@ -459,6 +441,14 @@ Internet-Draft                  SDPP-EMB                   December 2026
 
    *Identifier and detection:* webm; EBML header 1A 45 DF A3 with
    DocType webm, not another Matroska type.
+
+
+
+
+Lavista Ferres            Expires 25 June 2027                  [Page 8]
+
+Internet-Draft                  SDPP-EMB                   December 2026
+
 
    *Profile:* Require a Segment (18 53 80 67).  Walk bounded EBML
    headers, Segments and Void elements.  Refuse truncated or overflowing
@@ -498,14 +488,6 @@ Internet-Draft                  SDPP-EMB                   December 2026
    differ between frames.  Refuse truncated frames, AAC and isolated
    plausible headers.
 
-
-
-
-Lavista Ferres            Expires 25 June 2027                  [Page 9]
-
-Internet-Draft                  SDPP-EMB                   December 2026
-
-
    *Placement and reconstruction:* After the existing leading tags
    insert a complete ID3v2.4 tag: ID3, 04 00 00, synchsafe frame length,
    then exactly one frame.  The frame is PRIV, synchsafe body length, 00
@@ -516,17 +498,109 @@ Internet-Draft                  SDPP-EMB                   December 2026
    unsynchronization is allowed in this tag.  Split removes this final
    leading tag, leaving earlier tags and audio unchanged.
 
+
+
+
+Lavista Ferres            Expires 25 June 2027                  [Page 9]
+
+Internet-Draft                  SDPP-EMB                   December 2026
+
+
    *Capacity and handling:* N + 37 octets.  The ASCII data, fixed bytes
    and synchsafe lengths contain no FF that might mimic an audio frame.
    Players may read only the first tag and tag editors may drop the
    private one.
 
-7.  Office Documents
+7.  Documents
 
-7.1.  ZIP and package profile
+7.1.  PDF
+
+   *Identifier and detection:* pdf; %PDF- at octet zero.
+
+   *Profile:* The header must begin with %PDF-1. or %PDF-2. followed by
+   a decimal digit.  Require an unambiguous parse under the structural
+   rules of [PDF17] or [PDF20] without repair.  Earlier PDF versions are
+   eligible if they meet this profile.  Exclude linearized or encrypted
+   files and files with native PDF digital signatures.  Use a detached
+   signature for unsupported files.  This placement is not a native PDF
+   signature dictionary.
+
+   Before insertion and on both the received and reconstructed files,
+   implementations MUST establish all of the following:
+
+   1.  The final startxref is on its own line outside all objects,
+       streams and cross-reference structures.  The final footer
+       consists of that keyword, a valid decimal cross-reference offset
+       and %%EOF on successive lines, with at most a final LF or CRLF
+       and no other trailing bytes.
+
+   2.  The active cross-reference chain is valid.  Follow /Prev through
+       earlier revisions, rejecting cycles, hybrid references and out-
+       of-bounds offsets.  For tables and supported cross-reference
+       streams, check that each ordinary in-use object offset identifies
+       the matching number and generation and the object parses to
+       endobj.  Check compressed references against their object
+       streams.
+
+   3.  No objects overlap or are hidden.  Outside the recognized
+       structures allow only whitespace, comments and valid earlier
+       revision footers.  No interpretation may depend on recovery
+       heuristics.
+
+   4.  Insertion or removal of the block cannot change the effective
+       object graph, active cross-reference entries, rendering
+       instructions or interpreted content.
+
+
+
+
+
+
+
+Lavista Ferres            Expires 25 June 2027                 [Page 10]
+
+Internet-Draft                  SDPP-EMB                   December 2026
+
+
+   *Placement and reconstruction:* Insert one comment block immediately
+   before the validated final startxref line.  Prefix each line of P
+   with %SDPP (one final space), retaining its LF.  The block grammar
+   uses ABNF [RFC5234] and case-sensitive literals [RFC7405]:
+
+   pdf-block   = %s"%SDPP-BEGIN" LF
+                 1*( %s"%SDPP " record-line LF )
+                 %s"%SDPP-END" LF
+   record-line = 1*( %x20-7E )
+
+   No extra lines or whitespace are permitted.  Every whitespace-
+   delimited token in the block MUST begin with % or contain = so no
+   token can be a standalone PDF keyword such as obj, xref, trailer or
+   stream.  Reject any block that violates this constraint.  Split
+   removes the entire adjacent block including its final LF and removes
+   only the prefix from each record to recover P.  Do not rewrite
+   offsets, cross-references, earlier revisions or existing line
+   endings.
+
+   *Capacity and handling:* Count N, both delimiter lines and six prefix
+   octets per record against the common limit.  Check viewer support for
+   long comment lines.  Publishers MUST sign after the last content-
+   changing save or optimization.  A later incremental update leaves an
+   earlier block misplaced; it cannot authenticate the new revision.
+   Locate the block from the parsed footer, never by searching streams
+   or matching a suffix alone.
+
+   Implementations MUST fail closed under Section 4.4 if safe placement
+   cannot be established.  Bound object traversal and decompression.
+   Parsers MUST NOT execute scripts, remote actions or other active
+   content.  Parser differences can expose unsigned revisions
+   [PDFATTACKS].  Offer the authenticated reconstructed original rather
+   than assuming all viewers interpret the distributed file identically.
+
+7.2.  ZIP and package profile
 
    Detect a candidate by a local ZIP header (50 4B 03 04) at octet zero.
-   Use this strict subset for all three Office formats:
+   Use this strict subset for the three Office formats DOCX, XLSX and
+   PPTX:
 
    1.  Require a single-disk, nonempty, unencrypted classic ZIP archive.
        No ZIP64, Unicode path aliases, self-extracting prefix, gaps,
@@ -534,6 +608,15 @@ Internet-Draft                  SDPP-EMB                   December 2026
        directory (EOCD) followed by exactly its stated comment.  Refuse
        a second EOCD in the comment.  The central directory must end at
        the EOCD and account for every entry.
+
+
+
+
+
+Lavista Ferres            Expires 25 June 2027                 [Page 11]
+
+Internet-Draft                  SDPP-EMB                   December 2026
+
 
    2.  Walk local headers in offset order through the exact start of the
        directory.  Match names, flags, method, CRC and sizes against the
@@ -554,14 +637,6 @@ Internet-Draft                  SDPP-EMB                   December 2026
        expanded lengths each at most 1048576 octets.  Bound inflation,
        consume the complete stream and verify length and CRC-32.  Parse
        UTF-8 XML without DTDs or external entities.  Require a Types
-
-
-
-Lavista Ferres            Expires 25 June 2027                 [Page 10]
-
-Internet-Draft                  SDPP-EMB                   December 2026
-
-
        root in http://schemas.openxmlformats.org/package/2006/content-
        types, containing only empty Default or Override entries in that
        namespace with ContentType and respectively Extension or
@@ -590,33 +665,35 @@ Internet-Draft                  SDPP-EMB                   December 2026
    editors and repackagers may discard it.  An over-capacity package
    requires a sidecar or a signing failure, never truncated evidence.
 
-7.2.  DOCX
 
-   Use docx under Section 7.1 only for word/document.xml.  Its required
+
+
+
+Lavista Ferres            Expires 25 June 2027                 [Page 12]
+
+Internet-Draft                  SDPP-EMB                   December 2026
+
+
+7.3.  DOCX
+
+   Use docx under Section 7.2 only for word/document.xml.  Its required
    MIME type is the prefix application/vnd.openxmlformats-
    officedocument. followed by wordprocessingml.document.main+xml.
    Templates and macro-enabled documents are not this profile.
 
-7.3.  XLSX
+7.4.  XLSX
 
-   Use xlsx under Section 7.1 only for xl/workbook.xml.  Append
+   Use xlsx under Section 7.2 only for xl/workbook.xml.  Append
    spreadsheetml.sheet.main+xml to the same MIME prefix.  A binary
    workbook is not this profile.  The signature does not authenticate
    recalculation results.
 
-7.4.  PPTX
+7.5.  PPTX
 
-   Use pptx under Section 7.1 only for ppt/presentation.xml.  Append
+   Use pptx under Section 7.2 only for ppt/presentation.xml.  Append
    presentationml.presentation.main+xml to the same MIME prefix.  Slide
    shows with another main content type are not this profile.  Linked
    media is not authenticated.
-
-
-
-Lavista Ferres            Expires 25 June 2027                 [Page 11]
-
-Internet-Draft                  SDPP-EMB                   December 2026
-
 
 8.  Text Formats
 
@@ -645,6 +722,14 @@ Internet-Draft                  SDPP-EMB                   December 2026
    Remove one initial BOM if present to obtain body; use ASCII flag 1 if
    removed, otherwise 0.  Refuse a second initial BOM or a body
    containing the literal <!--SDPP-HTML1:. Ignoring leading and trailing
+
+
+
+Lavista Ferres            Expires 25 June 2027                 [Page 13]
+
+Internet-Draft                  SDPP-EMB                   December 2026
+
+
    HTML whitespace (09, 0A, 0C, 0D, 20) for this check only, require a
    body beginning with <!doctype html or <html and ending with </html>
    (ASCII case-insensitive).  This is not an HTML validator.
@@ -666,14 +751,6 @@ Internet-Draft                  SDPP-EMB                   December 2026
    expansion, less the original BOM if present.  The mandatory signed-
    file BOM forces UTF-8 in HTML browsers even when a meta declaration
    says otherwise.  This can change rendering; use detached signatures
-
-
-
-Lavista Ferres            Expires 25 June 2027                 [Page 12]
-
-Internet-Draft                  SDPP-EMB                   December 2026
-
-
    for conflicting declarations.  Because Base64 contains no hyphen the
    payload cannot close the comment.  The prefix precedes the doctype;
    scripts can still observe it.
@@ -701,6 +778,14 @@ Internet-Draft                  SDPP-EMB                   December 2026
    state across whitespace, comments, ++ and --. Other words, literals,
    closing brackets and ordinary closing parentheses end an expression.
    At expression start, scan a slash as a regular expression through its
+
+
+
+Lavista Ferres            Expires 25 June 2027                 [Page 14]
+
+Internet-Draft                  SDPP-EMB                   December 2026
+
+
    unescaped closing slash outside character classes, without line
    breaks, then its flags.  Otherwise consume division or division-
    assignment.  If a safe comment boundary cannot be established,
@@ -721,28 +806,23 @@ Internet-Draft                  SDPP-EMB                   December 2026
 
    *Identifier and detection:* css; .css or the terminal comment below.
 
-
-
-
-
-Lavista Ferres            Expires 25 June 2027                 [Page 13]
-
-Internet-Draft                  SDPP-EMB                   December 2026
-
-
    *Profile:* Nonempty UTF-8 with optional leading BOM.  Preserve any
    initial @charset declaration; use a sidecar when the consuming
-   decoder is not UTF-8.  Skip closed /* to */ comments and single- or
+   decoder is not UTF-8.  Skip closed CSS comments and single- or
    double-quoted strings.  Skip the next character on backslash (CRLF
    together in a string); reject dangling escapes and unescaped line
    breaks in strings.  Outside those constructs count braces and
    parentheses separately, never negative, both zero at EOF.  Refuse
    unterminated strings and comments.
 
-   *Placement and reconstruction:* Append LF, /*SDPP-BEGIN, LF, P, SDPP-
-   END*/, LF.  Split removes this entire suffix including its leading
-   LF.  Refuse an existing begin marker or either comment delimiter
-   within P.
+   *Placement and reconstruction:* Append this suffix:
+
+   <CODE BEGINS>
+   LF || ASCII("/*SDPP-BEGIN") || LF || P || ASCII("SDPP-END*/") || LF
+   <CODE ENDS>
+
+   Split removes the entire suffix including its leading LF.  Refuse an
+   existing begin marker or either comment delimiter within P.
 
    *Capacity and handling:* Count all bytes of the added comment and
    separating LFs.  CSS parsers normally ignore comments but optimizers
@@ -753,6 +833,14 @@ Internet-Draft                  SDPP-EMB                   December 2026
 
    *Identifier and detection:* json; .json or an object with the
    reserved top-level member $sdpp.
+
+
+
+
+Lavista Ferres            Expires 25 June 2027                 [Page 15]
+
+Internet-Draft                  SDPP-EMB                   December 2026
+
 
    *Profile:* Require one UTF-8 [RFC8259] object, no BOM, comments,
    trailing commas, duplicate member names at any depth after string
@@ -775,17 +863,6 @@ Internet-Draft                  SDPP-EMB                   December 2026
    verified C.  Reformatting or sorting object keys can invalidate the
    signature.
 
-
-
-
-
-
-
-Lavista Ferres            Expires 25 June 2027                 [Page 14]
-
-Internet-Draft                  SDPP-EMB                   December 2026
-
-
 9.  Security Considerations
 
    Authenticate the file bytes only, not external resources, script
@@ -805,15 +882,32 @@ Internet-Draft                  SDPP-EMB                   December 2026
    binding; sign the reviewed original again or use a sidecar.  Do not
    run an old scanner as fallback.
 
+
+
+
+
+
+
+
+
+
+
+
+Lavista Ferres            Expires 25 June 2027                 [Page 16]
+
+Internet-Draft                  SDPP-EMB                   December 2026
+
+
    Measure acceptance, exact reconstruction, playback and rendering
    across independent readers, editors and operating systems.  Include
    empty, partial and oversized blocks, misplaced markers, altered
    lengths, mismatched identifiers, old HTML comments, Office path and
    manifest ambiguities, isolated audio sync words and ambiguous files.
-   Compare independent implementations against shared vectors; verify
-   that reinsertion reproduces the distributed bytes or fails cleanly.
-   These profiles remain experimental pending broader interoperability
-   and security review.
+   For PDF include cross-reference tables and streams, object streams,
+   incremental revisions, false markers within streams, long comment
+   lines and excluded features.  Compare independent implementations
+   against shared vectors; verify that reinsertion reproduces the
+   distributed bytes or fails cleanly.
 
 11.  IANA Considerations
 
@@ -824,6 +918,16 @@ Internet-Draft                  SDPP-EMB                   December 2026
 
 12.1.  Normative References
 
+   [PDF17]    International Organization for Standardization, "Document
+              management -- Portable document format -- Part 1: PDF
+              1.7", ISO 32000-1:2008, 2008,
+              <https://pdfa.org/resource/pdf-specification-archive/>.
+
+   [PDF20]    International Organization for Standardization, "Document
+              management -- Portable document format -- Part 2: PDF
+              2.0", ISO 32000-2:2020, 2020,
+              <https://www.iso.org/standard/75839.html>.
+
    [RFC2119]  Bradner, S., "Key words for use in RFCs to Indicate
               Requirement Levels", BCP 14, RFC 2119,
               DOI 10.17487/RFC2119, March 1997,
@@ -833,11 +937,19 @@ Internet-Draft                  SDPP-EMB                   December 2026
               Encodings", RFC 4648, DOI 10.17487/RFC4648, October 2006,
               <https://www.rfc-editor.org/info/rfc4648>.
 
+   [RFC5234]  Crocker, D., Ed. and P. Overell, "Augmented BNF for Syntax
+              Specifications: ABNF", STD 68, RFC 5234,
+              DOI 10.17487/RFC5234, January 2008,
+              <https://www.rfc-editor.org/info/rfc5234>.
+
+   [RFC7405]  Kyzivat, P., "Case-Sensitive String Support in ABNF",
+              STD 68, RFC 7405, DOI 10.17487/RFC7405, December 2014,
+              <https://www.rfc-editor.org/info/rfc7405>.
 
 
 
 
-Lavista Ferres            Expires 25 June 2027                 [Page 15]
+Lavista Ferres            Expires 25 June 2027                 [Page 17]
 
 Internet-Draft                  SDPP-EMB                   December 2026
 
@@ -859,18 +971,19 @@ Internet-Draft                  SDPP-EMB                   December 2026
 
 12.2.  Informative References
 
+   [PDFATTACKS]
+              Mladenov, V., Mainka, C., Meyer zu Selhausen, K., Grothe,
+              M., and J. Somorovsky, "1 Trillion Dollar Refund: How To
+              Spoof PDF Signatures", 2019, <https://www.ndss-
+              symposium.org/ndss-paper/1-trillion-dollar-refund-how-to-
+              spoof-pdf-signatures/>.
+
    [SDPPEVIDENCE]
               Ferres, J. L., "Simple Domain Provenance Protocol (SDPP):
               Optional Time and Archived DNSSEC Evidence", Work in
               Progress, Internet-Draft, draft-lavista-sdpp-evidence-01,
               n.d., <https://datatracker.ietf.org/doc/html/draft-
               lavista-sdpp-evidence-01>.
-
-   [SDPPPDF]  Ferres, J. L., "Simple Domain Provenance Protocol (SDPP):
-              Experimental PDF Signature Binding", Work in Progress,
-              Internet-Draft, draft-lavista-sdpp-pdf-01, n.d.,
-              <https://datatracker.ietf.org/doc/html/draft-lavista-sdpp-
-              pdf-01>.
 
    [SDPPVECTORS]
               Ferres, J. L., "SDPP test vectors", n.d.,
@@ -892,19 +1005,20 @@ Appendix A.  Constants
 
 
 
-
-Lavista Ferres            Expires 25 June 2027                 [Page 16]
+Lavista Ferres            Expires 25 June 2027                 [Page 18]
 
 Internet-Draft                  SDPP-EMB                   December 2026
 
 
 Appendix B.  Test Vectors
 
-   See sdpp-embedded-vectors-00.json [SDPPVECTORS].  For each positive
-   case check C against the unsigned sample, P against the records,
-   exact reconstruction and verification with the indicated binding and
-   simulated key answer.  For negatives compare the outcome under
-   Section 4.4 before treating any records as authorized.
+   See sdpp-embedded-vectors-00.json [SDPPVECTORS] for all sixteen
+   bindings.  The pdf cases are also available as sdpp-pdf-vectors-
+   00.json.  For each positive case check C against the unsigned sample,
+   P against the records, exact reconstruction and verification with the
+   indicated binding and simulated key answer.  For negatives compare
+   the outcome under Section 4.4 before treating any records as
+   authorized.
 
 Author's Address
 
@@ -947,6 +1061,4 @@ Author's Address
 
 
 
-
-
-Lavista Ferres            Expires 25 June 2027                 [Page 17]
+Lavista Ferres            Expires 25 June 2027                 [Page 19]

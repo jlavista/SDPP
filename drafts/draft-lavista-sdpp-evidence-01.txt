@@ -607,9 +607,9 @@ Internet-Draft                SDPP Evidence                December 2026
       3161 timestamps, and dns chain locally, and MUST display a clear
       warning that live revocation was not checked.
 
-
-
-
+   With the protected file, its signature record, the jointly
+   timestamped DNSSEC evidence and the necessary trust material,
+   historical verification requires neither a publisher-maintained key
 
 
 
@@ -618,10 +618,13 @@ Lavista Ferres            Expires 25 June 2027                 [Page 11]
 Internet-Draft                SDPP Evidence                December 2026
 
 
-   An unsigned wit pointer names a public key record capture.  It is
-   neither archived DNSSEC evidence (dns) nor a timestamp (tst).  It
-   cannot establish historical authorization, satisfy na, or be used for
-   live authorization in offline mode.
+   history nor a reachable website.  The offline verifier MUST NOT
+   contact a witness or retrieve key history.  For unsigned DNS the
+   signature can still be checked against its enclosed key offline, but
+   neither a signed history nor a witnessed HTTPS copy provides the
+   authenticated DNSSEC chain.  A wit pointer names a capture; it cannot
+   establish historical authorization, satisfy na or replace dns and
+   tst.
 
 5.  Security Considerations
 
@@ -656,6 +659,21 @@ Internet-Draft                SDPP Evidence                December 2026
       of d is the same legal entity that controlled d at time T after a
       domain lapse or transfer.
 
+
+
+
+
+
+
+
+
+
+
+Lavista Ferres            Expires 25 June 2027                 [Page 12]
+
+Internet-Draft                SDPP Evidence                December 2026
+
+
    *  *Elevated TSA trust:* For bare timestamps, a compromised TSA can
       only backdate the existence time of an already-authorized
       signature.  For archived DNSSEC evidence, a compromised or
@@ -665,14 +683,6 @@ Internet-Draft                SDPP Evidence                December 2026
       archival assurance needs SHOULD configure dedicated archival TSA
       trust anchors or require corroboration from two or more
       independent TSAs.
-
-
-
-
-Lavista Ferres            Expires 25 June 2027                 [Page 12]
-
-Internet-Draft                SDPP Evidence                December 2026
-
 
    *  *Algorithmic complexity (KeyTrap):* Malicious dns payloads can
       pack colliding key tags and bogus signatures to trigger quadratic
@@ -712,6 +722,14 @@ Internet-Draft                SDPP Evidence                December 2026
               DOI 10.17487/RFC2119, March 1997,
               <https://www.rfc-editor.org/info/rfc2119>.
 
+
+
+
+Lavista Ferres            Expires 25 June 2027                 [Page 13]
+
+Internet-Draft                SDPP Evidence                December 2026
+
+
    [RFC3161]  Adams, C., Cain, P., Pinkas, D., and R. Zuccherato,
               "Internet X.509 Public Key Infrastructure Time-Stamp
               Protocol (TSP)", RFC 3161, DOI 10.17487/RFC3161, August
@@ -721,14 +739,6 @@ Internet-Draft                SDPP Evidence                December 2026
               Rose, "Resource Records for the DNS Security Extensions",
               RFC 4034, DOI 10.17487/RFC4034, March 2005,
               <https://www.rfc-editor.org/info/rfc4034>.
-
-
-
-
-Lavista Ferres            Expires 25 June 2027                 [Page 13]
-
-Internet-Draft                SDPP Evidence                December 2026
-
 
    [RFC4648]  Josefsson, S., "The Base16, Base32, and Base64 Data
               Encodings", RFC 4648, DOI 10.17487/RFC4648, October 2006,
@@ -767,6 +777,15 @@ Internet-Draft                SDPP Evidence                December 2026
               Syntax (CMS)", RFC 9882, DOI 10.17487/RFC9882, October
               2025, <https://www.rfc-editor.org/info/rfc9882>.
 
+
+
+
+
+Lavista Ferres            Expires 25 June 2027                 [Page 14]
+
+Internet-Draft                SDPP Evidence                December 2026
+
+
    [RFC9904]  Hardaker, W. and W. Kumari, "DNSSEC Cryptographic
               Algorithm Recommendation Update Process", RFC 9904,
               DOI 10.17487/RFC9904, November 2025,
@@ -777,14 +796,6 @@ Internet-Draft                SDPP Evidence                December 2026
               Internet-Draft, draft-lavista-sdpp-01, n.d.,
               <https://datatracker.ietf.org/doc/html/draft-lavista-sdpp-
               01>.
-
-
-
-
-Lavista Ferres            Expires 25 June 2027                 [Page 14]
-
-Internet-Draft                SDPP Evidence                December 2026
-
 
 7.2.  Informative References
 
@@ -813,17 +824,6 @@ Appendix A.  Test Vectors
 Author's Address
 
    Juan Lavista Ferres
-
-
-
-
-
-
-
-
-
-
-
 
 
 

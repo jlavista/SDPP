@@ -1,7 +1,7 @@
 # Checks a domain's SDPP key history every day and fails, so that GitHub notifies you, when
 # anything needs attention: an invalid or rewritten history, an unendorsed key change, or a
 # key record in DNS that the history lacks or contradicts.
-# The key history is optional and informational: https://sdpp.net/key-history.html
+# Unsigned DNS publishers must keep a key history. Monitoring is optional: https://sdpp.net/key-history.html
 #
 # Copy this file to .github/workflows/key-history-monitor.yml in any repository (it does not have to
 # hold your site), then edit the values under env:. Setup: https://sdpp.net/publishers.html#key-history
@@ -42,8 +42,8 @@ jobs:
       # losing every key), separated by spaces. Otherwise each one fails every run.
       ACCEPTED_UNENDORSED: ''
       # The SDPP command-line tool, pinned by version and SHA-256 (from sdpp-cli-<version>-SHA256SUMS.txt).
-      SDPP_CLI_VERSION: 0.7.0-preview.2
-      SDPP_CLI_SHA256: 0722fada13084dfe0eb9ed97a8505746c72d49d15c67383398a6790b7d1fd90d
+      SDPP_CLI_VERSION: 0.7.0-preview.3
+      SDPP_CLI_SHA256: f33d16b0b99d7d4155128961ea09140271343a7664166cd8da4f7e12056d5875
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install the SDPP command-line tool (pinned version and SHA-256)

@@ -170,7 +170,7 @@ Archived DNSSEC evidence is strictly additive corroboration and MUST adhere to t
 * **Separate labeling:** Machine-readable results and user interfaces MUST report live verification and archived DNSSEC evidence in separate fields/panels. Verified archived evidence MUST be labeled distinctly (for example, **Archived DNSSEC evidence verified**, alongside the attested time `T`, TSA identity, and whether live revocation was checked) and MUST NEVER be displayed as any live Verified result.
 * **Explicit offline archive-only mode:** A verifier MAY offer an explicit opt-in offline archive-only mode for air-gapped or historical inspection. In that mode, the verifier performs **zero** DNS or publisher HTTPS lookups, verifies the core signature, RFC 3161 timestamps, and `dns` chain locally, and MUST display a clear warning that live revocation was not checked.
 
-An unsigned `wit` pointer names a public key record capture. It is neither archived DNSSEC evidence (`dns`) nor a timestamp (`tst`). It cannot establish historical authorization, satisfy `na`, or be used for live authorization in offline mode.
+With the protected file, its signature record, the jointly timestamped DNSSEC evidence and the necessary trust material, historical verification requires neither a publisher-maintained key history nor a reachable website. The offline verifier MUST NOT contact a witness or retrieve key history. For unsigned DNS the signature can still be checked against its enclosed key offline, but neither a signed history nor a witnessed HTTPS copy provides the authenticated DNSSEC chain. A `wit` pointer names a capture; it cannot establish historical authorization, satisfy `na` or replace `dns` and `tst`.
 
 # Security Considerations
 
