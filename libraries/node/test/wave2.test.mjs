@@ -448,7 +448,7 @@ test('PDF with duplicate %SDPP-BEGIN throws EmbedError, yields Invalid, and is n
 // ============================================================================
 test('loadPrivateKey enforces strict outer PKCS#8 DER and [1] publicKey validation', async () => {
   const priv = generateKey('mldsa87');
-  const pemText = Buffer.from(await exportPrivateKey(priv)).toString('ascii');
+  const pemText = (await exportPrivateKey(priv, 'example.org', 'key1')).split('\n\n')[1];
   const parts = splitDerSeq(pemToDer(pemText));
   assert.equal(parts.length, 3);
   const [v0, algId, privOctet] = parts;

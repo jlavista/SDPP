@@ -401,7 +401,10 @@ def _parse_key_file(data: bytes | str) -> tuple[KeyLabel, bytes]:
         raise FormatError('The key file must begin with the lines "SDPP-Domain: <domain>" and "SDPP-Selector: '
                           '<selector>", then an empty line. They say what the key signs for')
     domain, selector = label[1].decode("latin-1"), label[2].decode("latin-1")
-    owner(domain, selector)
+    try:
+        owner(domain, selector)
+    except FormatError as exc:
+        raise FormatError(f"The key file names an invalid domain or selector: {exc}") from exc
     pem = text[label.end():]
     block = KEY_BLOCK.fullmatch(pem)
     if block is None:

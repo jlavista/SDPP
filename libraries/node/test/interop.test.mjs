@@ -31,10 +31,11 @@ describe('conformance 7: Python interoperability', { skip: SKIP }, () => {
   const NODE_DNS = { 'n87._sdpp.example.net': [sdpp.dnsTxtRecord(KEY87)], 'n65._sdpp.example.net': [sdpp.dnsTxtRecord(KEY65)] };
 
   test('Node keys and files work in Python', async () => {
-    for (const key of [KEY87, KEY65]) {
-      const pem = join(dir, `node-${key.algorithm}.pem`);
-      writeFileSync(pem, await sdpp.exportPrivateKey(key, 'node pass'));
-      assert.deepEqual(JSON.parse(python([HELPER, 'key', pem, 'node pass'])), { algorithm: key.algorithm, public_key: toB64(sdpp.publicKey(key)) });
+    for (const [key, selector] of [[KEY87, 'n87'], [KEY65, 'n65']]) {
+      const path = join(dir, `node-${key.algorithm}.pem`);
+      writeFileSync(path, await sdpp.exportPrivateKey(key, 'example.net', selector, 'node pass'));
+      assert.deepEqual(JSON.parse(python([HELPER, 'key', path, 'node pass'])),
+        { domain: 'example.net', selector, algorithm: key.algorithm, public_key: toB64(sdpp.publicKey(key)) });
     }
     const files = [];
     const notes = join(dir, 'notes.txt');
@@ -65,17 +66,18 @@ describe('conformance 7: Python interoperability', { skip: SKIP }, () => {
     // `sdpp sign` (Python CLI) with the Node-exported encrypted key; Node verifies the result.
     const target = join(dir, 'cli.txt');
     writeFileSync(target, 'signed by the python cli');
-    python([...CLI, 'sign', target, '--key', join(dir, 'node-mldsa87.pem'), '--domain', 'example.net', '--selector', 'n87',
-      '--passphrase-env', 'SDPP_PW', '--no-timestamp'], { env: { SDPP_PW: 'node pass' } });
+    python([...CLI, 'sign', target, '--key', join(dir, 'node-mldsa87.pem'), '--passphrase-env', 'SDPP_PW', '--no-timestamp'],
+      { env: { SDPP_PW: 'node pass' } });
     const report = await sdpp.verify(readFileSync(target), { sidecar: readFileSync(`${target}.sdpp`), lookupTxt: table(NODE_DNS) });
     assert.ok(sdpp.isVerified(report), JSON.stringify(report.records));
   });
 
   test('Python keys and files work in Node; Node re-signs them identically up to b=', async () => {
     const out = JSON.parse(python([HELPER, 'sign', dir]));
-    const key87 = await sdpp.loadPrivateKey(readFileSync(join(dir, 'py87.pem')), 'py pass');
-    const key65 = await sdpp.loadPrivateKey(readFileSync(join(dir, 'py65.pem')), 'py pass');
-    assert.deepEqual([key87.algorithm, key65.algorithm], ['mldsa87', 'mldsa65']);
+    const files = await Promise.all(['py87', 'py65'].map(name => sdpp.loadKeyFile(readFileSync(join(dir, `${name}.pem`)), 'py pass')));
+    assert.deepEqual(files.map(f => [f.domain, f.selector, f.key.algorithm]),
+      [['example.com', 'py87', 'mldsa87'], ['example.com', 'py65', 'mldsa65']]);
+    const [key87, key65] = files.map(f => f.key);
     assert.deepEqual([[sdpp.dnsTxtRecord(key87)], [sdpp.dnsTxtRecord(key65)]],
       [out.dns['py87._sdpp.example.com'], out.dns['py65._sdpp.example.com']]);
     const lookupTxt = table(out.dns);

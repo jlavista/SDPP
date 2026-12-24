@@ -4,6 +4,7 @@ package sdpp
 // tokens made by one library are read by the other, and both report the same results. The tests run
 // testdata/pyref.py and are skipped unless SDPP_PYTHON names a Python interpreter with the dependencies of
 // python/sdpp and python/sdpp/__init__.py declares __version__ = "0.4.0-preview.5". SDPP_PYTHON_SRC overrides ../../python.
+// With SDPP_REQUIRE_FIXTURES=1 they fail instead of being skipped.
 
 import (
 	"bytes"
@@ -27,9 +28,16 @@ import (
 // python runs testdata/pyref.py on one JSON request and returns the JSON reply.
 func python(t *testing.T, req any) []byte {
 	t.Helper()
+	skip := func(reason string) {
+		t.Helper()
+		if os.Getenv("SDPP_REQUIRE_FIXTURES") == "1" {
+			t.Fatal("Python interoperability is required: " + reason)
+		}
+		t.Skip(reason)
+	}
 	interpreter := os.Getenv("SDPP_PYTHON")
 	if interpreter == "" {
-		t.Skip("set SDPP_PYTHON to run the Python interoperability tests")
+		skip("set SDPP_PYTHON to run the Python interoperability tests")
 	}
 	src := os.Getenv("SDPP_PYTHON_SRC")
 	if src == "" {
@@ -41,7 +49,7 @@ func python(t *testing.T, req any) []byte {
 	}
 	if version, err := os.ReadFile(filepath.Join(src, "sdpp", "__init__.py")); err != nil ||
 		!bytes.Contains(version, []byte(`__version__ = "0.4.0-preview.5"`)) {
-		t.Skip(`python/sdpp does not declare __version__ = "0.4.0-preview.5"`)
+		skip(`python/sdpp does not declare __version__ = "0.4.0-preview.5"`)
 	}
 	in, err := json.Marshal(req)
 	if err != nil {

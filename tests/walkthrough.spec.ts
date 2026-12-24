@@ -18,8 +18,9 @@ const PYTHON_PARITY = `
 import base64, json, sys
 import sdpp
 x = json.load(sys.stdin)
-key = sdpp.load_private_key(base64.b64decode(x['pem']), None)
-pub = sdpp.public_key(key)
+key = sdpp.load_key_file(base64.b64decode(x['pem']))
+assert (key.domain, key.selector) == ('publisher.example', 'demo1'), key
+pub = sdpp.public_key(key.key)
 assert base64.b64encode(pub).decode('ascii') + '\\n' == x['pub'], 'demo1.pub differs from the private key'
 line = x['txt'].removesuffix('\\n')
 assert sdpp.dns_txt_record(pub) == line, 'demo1.txt differs from the key record'
@@ -58,7 +59,7 @@ test('unsigned workshop signs exact text, checks edits offline, and exports an i
   expect(txt).toMatch(/^v=SDPP1; a=mldsa87; ph=[A-Za-z0-9+/]{86}==\n$/);
   expect(pub).toMatch(/^[A-Za-z0-9+/]+=*\n$/);
   expect(Buffer.from(pub.trimEnd(), 'base64')).toHaveLength(2592);
-  expect(pem.toString('ascii')).toContain('-----BEGIN PRIVATE KEY-----');
+  expect(pem.toString('ascii')).toMatch(/^SDPP-Domain: publisher\.example\nSDPP-Selector: demo1\n\n-----BEGIN PRIVATE KEY-----\n/);
   const line = txt.trimEnd();
   await expect(page.locator('#record-value')).toHaveText(line);
   await page.getByRole('button', { name: 'Choose a publication path' }).click();

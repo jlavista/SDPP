@@ -17,7 +17,7 @@ ENCRYPTED = next(k for k in VECTORS["key_files"] if k["id"] == "mldsa87-pbes2-sh
 PLAIN = next(v for v in VECTORS["vectors"] if v["id"] == "mldsa65-detached-source")
 PEM, PASSPHRASE = PLAIN["private_key_pem"], ENCRYPTED["passphrase"]
 
-LABEL, NAME, KEY, SIZE = "must begin with", "Invalid domain or selector", "one PEM private key", "larger than 16384"
+LABEL, NAME, KEY, SIZE = "must begin with", "names an invalid domain or selector", "one PEM private key", "larger than 16384"
 
 
 def label(domain: str = "example.org", selector: str = "key2") -> str:
@@ -90,8 +90,8 @@ def rejected() -> list[dict]:
         ("u-label", "The domain is not in A-label form.", label("fa\u00df.example") + PEM, NAME),
         ("dns-name", "The selector is a whole DNS name.", label(selector="key2._sdpp.example.org") + PEM, NAME),
         ("too-long-name", "The DNS name of the key record has 254 octets.", label(long, "s1") + PEM, NAME),
-        ("numeric-host", "The domain is an IP address.", label("192.0.2.1") + PEM, "numeric host"),
-        ("invalid-idna", "The domain has an invalid A-label.", label("xn--a.example") + PEM, "IDNA"),
+        ("numeric-host", "The domain is an IP address.", label("192.0.2.1") + PEM, NAME),
+        ("invalid-idna", "The domain has an invalid A-label.", label("xn--a.example") + PEM, NAME),
         ("label-after-key", "The label follows the key.", PEM + label(), LABEL),
         ("no-key", "A label without a key.", label(), KEY),
         ("two-keys", "Two keys.", label() + PEM + PEM, KEY),

@@ -149,7 +149,7 @@ form.addEventListener('submit', async (ev) => {
       const pubBytes = publicKeyOf(key);
       const txt = keyRecordLine(alg, pubBytes);
       const pub = base64(pubBytes);
-      const pem = await exportPrivateKey(key, passphrase);
+      const pem = await exportPrivateKey(key, domain, selector, passphrase);
 
       txtInput.value = txt;
       pubInput.value = pub;

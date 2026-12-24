@@ -89,7 +89,7 @@
         <details class="wizard-disclosure" id="w1-existing-box">
           <summary>Already have a key? Use an existing .pem or .pub file</summary>
           <div class="wizard-disclosure-body">
-            <p class="hint">Enter your domain and key name above, then load your existing private key (<code>.pem</code>) or paste your Base64 public key (<code>.pub</code>) to skip straight to DNS setup.</p>
+            <p class="hint">Load your private key to skip straight to DNS setup: the file already names its domain and selector.</p>
             <label for="w-existing-pem">Existing private key (<code>.pem</code>)</label>
             <input id="w-existing-pem" type="file" accept=".pem,.key">
             <div class="field-gap" id="w-existing-pass-wrap" hidden>
@@ -99,7 +99,7 @@
                 <button id="w-existing-unlock" type="button">Unlock key</button>
               </div>
             </div>
-            <label for="w-existing-pub" class="field-gap">Or paste Base64 public key (contents of <code>.pub</code>)</label>
+            <label for="w-existing-pub" class="field-gap">Or enter your domain and key name above and paste the Base64 public key (contents of <code>.pub</code>)</label>
             <textarea id="w-existing-pub" rows="2" placeholder="Paste Base64 public key here" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea>
             <div class="actions">
               <button id="w-existing-use-pub" type="button">Use pasted public key</button>

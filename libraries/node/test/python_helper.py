@@ -1,6 +1,6 @@
 """Reference-side helper for interop.test.mjs: runs the Python implementation (python/sdpp 0.4.0-preview.5) on files from Node.
 
-Usage: python python_helper.py verify MANIFEST.json | sign OUT_DIR | key PEM PASSPHRASE | tsa MANIFEST.json
+Usage: python python_helper.py verify MANIFEST.json | sign OUT_DIR | key FILE PASSPHRASE | tsa MANIFEST.json
 """
 
 import base64
@@ -54,8 +54,8 @@ def sign(out_dir: str) -> None:
     """Sign a detached file and the 16 embedded samples with fresh Python keys (exported encrypted)."""
     out = Path(out_dir)
     key87, key65 = sdpp.generate_key("mldsa87"), sdpp.generate_key("mldsa65")
-    (out / "py87.pem").write_text(sdpp.export_private_key(key87, "py pass"), "ascii")
-    (out / "py65.pem").write_text(sdpp.export_private_key(key65, "py pass"), "ascii")
+    (out / "py87.pem").write_bytes(sdpp.export_private_key(key87, "example.com", "py87", "py pass").encode("ascii"))
+    (out / "py65.pem").write_bytes(sdpp.export_private_key(key65, "example.com", "py65", "py pass").encode("ascii"))
     files = []
     detached = out / "py.txt"
     detached.write_bytes(b"signed by python")
@@ -83,11 +83,11 @@ def sign(out_dir: str) -> None:
                       "files": files}))
 
 
-def key(pem: str, passphrase: str) -> None:
-    """Load a key file; print its algorithm and Base64 public key."""
-    loaded = sdpp.load_private_key(Path(pem).read_bytes(), passphrase)
-    print(json.dumps({"algorithm": sdpp.key_algorithm(loaded),
-                      "public_key": base64.b64encode(sdpp.public_key(loaded)).decode("ascii")}))
+def key(path: str, passphrase: str) -> None:
+    """Load a key file; print the name it signs for, its algorithm and its Base64 public key."""
+    loaded = sdpp.load_key_file(Path(path).read_bytes(), passphrase)
+    print(json.dumps({"domain": loaded.domain, "selector": loaded.selector, "algorithm": sdpp.key_algorithm(loaded.key),
+                      "public_key": base64.b64encode(sdpp.public_key(loaded.key)).decode("ascii")}))
 
 
 def tsa(manifest: str) -> None:

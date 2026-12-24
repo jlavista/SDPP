@@ -26,6 +26,13 @@ import { publisherGet } from './node-network';
 export type Algorithm = 'mldsa87' | 'mldsa65';
 /** An ML-DSA private key: the algorithm and the 32-byte FIPS 204 seed ξ. */
 export interface PrivateKey { readonly algorithm: Algorithm; readonly seed: Uint8Array }
+/**
+ * What a private key file says about itself while it is still locked. The label is not authenticated; only the
+ * published key record proves that a key belongs to a domain and selector.
+ */
+export interface KeyLabel { readonly domain: string; readonly selector: string; readonly encrypted: boolean }
+/** An unlocked private key file: the key and the domain and selector it signs for. */
+export interface KeyFile { readonly domain: string; readonly selector: string; readonly key: PrivateKey }
 export type Status = 'Verified (DNSSEC)' | 'Verified (DNS + HTTPS)' | 'Verified (DNS, 3 resolvers)' |
   'Verified (DNS + public record)' | 'Invalid' | 'Revoked' | 'Unable to verify' | 'Unsigned';
 export type AuthorizationPath = 'dnssec' | 'dns+https' | 'dns' | 'dns+public-record';
@@ -258,7 +265,7 @@ export const EmbedError: ErrorClass = embed.EmbedError;
 export const UnsupportedContainer: ErrorClass = embed.UnsupportedContainer;
 /** A signed file is outside its format's profile (an `EmbedError`; verification result `Unable to verify`). */
 export const UnsupportedProfile: ErrorClass = embed.UnsupportedProfile;
-/** A key file that is not a supported ML-DSA private key, or malformed DER. */
+/** A key file that is not a supported, labeled ML-DSA private key, or malformed DER. */
 export const KeyFileError: ErrorClass = keyfile.KeyFileError;
 /** A key file needs a passphrase (`needed` true) or the passphrase is wrong (`needed` false); a `KeyFileError`. */
 export const PassphraseError = keyfile.PassphraseError as unknown as ErrorClass<Error & { readonly needed: boolean }>;
@@ -297,7 +304,7 @@ function algorithmArg(algorithm: string): Algorithm {
 function checkKey(key: PrivateKey): keyfile.PrivateKey {
   if (!key || typeof key !== 'object' || !(key.seed instanceof Uint8Array) || key.seed.length !== 32 ||
       !ALGORITHMS.includes(key.algorithm)) {
-    throw new TypeError('Expected an ML-DSA private key ({ algorithm, seed } from generateKey or loadPrivateKey)');
+    throw new TypeError('Expected an ML-DSA private key ({ algorithm, seed } from generateKey or loadKeyFile)');
   }
   return { algorithm: key.algorithm, seed: key.seed };
 }
@@ -327,18 +334,39 @@ export function generateKey(algorithm: Algorithm | string = DEFAULT_ALGORITHM): 
   return keyfile.generateKey(algorithmArg(algorithm));
 }
 
-/** Load a PEM `PRIVATE KEY` (RFC 9881 seed or both form) or `ENCRYPTED PRIVATE KEY` (PBES2). */
-export async function loadPrivateKey(data: Uint8Array | string, passphrase?: string | Uint8Array | null): Promise<PrivateKey> {
-  const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : bytesArg(data, 'data');
-  return keyfile.loadPrivateKey(bytes, passphraseArg(passphrase));
+const keyBytes = (data: Uint8Array | string) =>
+  typeof data === 'string' ? new TextEncoder().encode(data) : bytesArg(data, 'data');
+
+/**
+ * The domain and selector of a private key file, and whether it is encrypted. Needs no passphrase and does not check
+ * the key itself. The file must be exactly an `SDPP-Domain` and an `SDPP-Selector` line, an empty line and one PEM
+ * private key.
+ */
+export function keyFileLabel(data: Uint8Array | string): KeyLabel {
+  return keyfile.keyFileLabel(keyBytes(data));
+}
+
+/** Read a labeled private key file: its label like `keyFileLabel`, then its key like `loadPrivateKey`. */
+export async function loadKeyFile(data: Uint8Array | string, passphrase?: string | Uint8Array | null): Promise<KeyFile> {
+  return keyfile.loadKeyFile(keyBytes(data), passphraseArg(passphrase));
 }
 
 /**
- * Seed-only PKCS#8 PEM. With a passphrase: `ENCRYPTED PRIVATE KEY`, PBES2 / PBKDF2-HMAC-SHA256 (600,000 iterations)
- * / AES-256-CBC. Without one the PEM is unencrypted.
+ * Load a bare PEM `PRIVATE KEY` (RFC 9881 seed or both form) or `ENCRYPTED PRIVATE KEY` (PBES2). It ignores the label
+ * of an SDPP key file: `loadKeyFile` says which domain and selector the key signs for.
  */
-export async function exportPrivateKey(key: PrivateKey, passphrase?: string | Uint8Array | null): Promise<string> {
-  return keyfile.exportPrivateKey(checkKey(key), passphraseArg(passphrase));
+export async function loadPrivateKey(data: Uint8Array | string, passphrase?: string | Uint8Array | null): Promise<PrivateKey> {
+  return keyfile.loadPrivateKey(keyBytes(data), passphraseArg(passphrase));
+}
+
+/**
+ * The private key file for `loadKeyFile`: the domain and selector the key signs for, then seed-only PKCS#8 PEM. With a
+ * passphrase: `ENCRYPTED PRIVATE KEY`, PBES2 / PBKDF2-HMAC-SHA256 (600,000 iterations) / AES-256-CBC. Without one the
+ * key is unencrypted.
+ */
+export async function exportPrivateKey(key: PrivateKey, domain: string, selector: string,
+  passphrase?: string | Uint8Array | null): Promise<string> {
+  return keyfile.exportPrivateKey(checkKey(key), domain, selector, passphraseArg(passphrase));
 }
 
 /** `mldsa65` or `mldsa87` for a private key, or for a raw public key (from its length). */

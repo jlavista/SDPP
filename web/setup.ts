@@ -10,9 +10,10 @@ import { wireCopyButton } from './clipboard';
 import { download, el, element } from './dom';
 import { diagnoseAgreement, endpoints, type ClassifiedDns } from './doh';
 import {
-  exportPrivateKey, generateKey, isEncryptedKey, loadPrivateKey, PassphraseError, publicKeyOf, selectorFromKeyName,
+  exportPrivateKey, generateKey, keyFileLabel, loadKeyFile, MAX_KEY_FILE, publicKeyOf,
 } from './keyfile';
 import { inspectPublicKeyFile, inspectPublisherHttps, type HttpsCheck } from './network';
+import { signerName } from './results';
 import { provider } from './verifier-ui';
 import type { Assessment } from './witness';
 
@@ -32,8 +33,6 @@ interface WizardState {
   dnsState: 'unknown' | 'secure' | 'insecure' | 'indeterminate';
   dnsMatched: boolean;
 }
-
-const MAX_KEY_BYTES = 128 * 1024;
 
 function code(text: string) {
   return element('code', text);
@@ -290,7 +289,6 @@ export function wireSetupWizard() {
     el('w4-done-domain').textContent = domain;
     el('w4-done-pem').textContent = `${selector}.pem`;
     const q = `?domain=${encodeURIComponent(domain)}&selector=${encodeURIComponent(selector)}`;
-    el<HTMLAnchorElement>('w4-sign-link').href = `./sign-file.html${q}`;
     el<HTMLAnchorElement>('w4-checker-link').href = `./check-domain.html${q}`;
 
     refreshHostGuide();
@@ -370,7 +368,7 @@ export function wireSetupWizard() {
         const pubKey = publicKeyOf(key);
         let pemText: string;
         try {
-          pemText = await exportPrivateKey(key, pass1);
+          pemText = await exportPrivateKey(key, domain, selector, pass1);
         } finally {
           // Wipe the unencrypted private seed immediately after producing the encrypted PEM.
           key.seed.fill(0);
@@ -413,48 +411,51 @@ export function wireSetupWizard() {
   });
 
   // Step 1: Load existing .pem or .pub
+  const showKeyError = (error: unknown) =>
+    w1Status.replaceChildren(makeCard('invalid', 'Could not load key', error instanceof Error ? error.message : String(error)));
+
   async function unlockExistingPem(bytes: Uint8Array, passphrase: string) {
     w1Status.replaceChildren();
     try {
-      const { domain, selector, ownerName } = readIdentity();
-      const loaded = await loadPrivateKey(bytes, passphrase);
-      const pub = publicKeyOf(loaded);
-      loaded.seed.fill(0);
+      const { domain, selector, key } = await loadKeyFile(bytes, passphrase);
+      const pub = publicKeyOf(key);
+      key.seed.fill(0);
       existingPassWrap.hidden = true;
       existingPassInput.value = '';
       pendingPemBytes = null;
       existingBox.open = false;
-      setWizardKey(domain, selector, ownerName, loaded.algorithm, pub, null);
+      domainInput.value = domain;
+      selectorInput.value = selector;
+      setWizardKey(domain, selector, owner(domain, selector), key.algorithm, pub, null);
       goToStep(2);
     } catch (error) {
-      const msg = error instanceof PassphraseError ? error.message : error instanceof Error ? error.message : String(error);
-      w1Status.replaceChildren(makeCard('invalid', 'Could not load key', msg));
+      showKeyError(error);
     }
   }
 
   existingPemInput.addEventListener('change', () => {
     const file = existingPemInput.files?.[0];
+    pendingPemBytes = null;
+    existingPassWrap.hidden = true;
     if (!file) return;
-    if (file.size > MAX_KEY_BYTES) {
+    if (file.size > MAX_KEY_FILE) {
       w1Status.replaceChildren(makeCard('invalid', 'File too large', 'A private key file should be a small .pem file.'));
       return;
     }
-    const guessed = selectorFromKeyName(file.name);
-    if (guessed && (!selectorInput.value.trim() || selectorInput.value.trim() === 'press1')) {
-      selectorInput.value = guessed;
-    }
     void file.arrayBuffer().then(buf => {
+      if (existingPemInput.files?.[0] !== file) return;
       const bytes = new Uint8Array(buf);
-      if (isEncryptedKey(bytes)) {
+      const { domain, selector, encrypted } = keyFileLabel(bytes);
+      if (encrypted) {
         pendingPemBytes = bytes;
         existingPassWrap.hidden = false;
         existingPassInput.value = '';
         existingPassInput.focus();
-        w1Status.replaceChildren(element('p', 'Enter the passphrase for this key, then click Unlock key.'));
+        w1Status.replaceChildren(element('p', `This key signs as ${signerName(domain, selector)}. Enter its passphrase, then click Unlock key.`));
       } else {
         void unlockExistingPem(bytes, '');
       }
-    });
+    }).catch(showKeyError);
   });
 
   el('w-existing-unlock').addEventListener('click', () => {

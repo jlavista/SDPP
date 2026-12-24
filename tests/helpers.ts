@@ -15,6 +15,11 @@ export { AUTHENTIC_DATA, decode, encode, RECURSION_AVAILABLE, type Packet };
 export const ref = vectors.vectors[0];
 export const other = vectors.vectors[1];
 export const keyFiles = vectors.key_files;
+/** A key file: PEM text behind a label, as every SDPP key generator writes it. */
+export const labeled = (pem: string, domain = 'example.org', selector = 'key1') =>
+  Buffer.from(`SDPP-Domain: ${domain}\nSDPP-Selector: ${selector}\n\n${pem}`);
+/** The key file of the reference vector, for key1._sdpp.example.org. */
+export const refKeyFile = labeled(ref.private_key_pem);
 export const content = Buffer.from(ref.content_hex, 'hex');
 export const ACAO = { 'Access-Control-Allow-Origin': '*' };
 export const REVOKED_TXT = 'v=SDPP1; a=mldsa87; ph=';

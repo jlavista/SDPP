@@ -1,17 +1,18 @@
 import {
-  ALGORITHM_SPECS, algorithmLabel, base64, DEFAULT_ALGORITHM, equalBytes, fingerprint, FormatError, from64,
+  ALGORITHM_SPECS, algorithmLabel, base64, DEFAULT_ALGORITHM, fingerprint, FormatError, from64,
   keyRecordLine, owner, publicKeyAlgorithm, revocationLine, utf8, type Algorithm,
 } from './core';
 import { wireCopyButton } from './clipboard';
-import { displayDomain, inputDomain } from './results';
+import { displayDomain, inputDomain, signerName } from './results';
 import { download, el, element } from './dom';
 import { bindingLabel } from './embed';
 import {
-  exportPrivateKey, generateKey, isEncryptedKey, KEY_ITERATIONS, loadPrivateKey, PassphraseError, publicKeyOf,
-  type PrivateKey,
+  exportPrivateKey, generateKey, KEY_ITERATIONS, keyFileLabel, loadKeyFile, MAX_KEY_FILE, PassphraseError, publicKeyOf,
+  type KeyFile,
 } from './keyfile';
 import { signFile } from './sign-core';
 import { addSigningEvidence } from './sign-evidence';
+import { checkSigningKey } from './signing-key';
 
 const MIN_PASSPHRASE = 8;
 
@@ -100,6 +101,7 @@ export function wireSigner() {
   const pubInput = el<HTMLTextAreaElement>('public-key');
   const importInput = el<HTMLInputElement>('import-key');
   const importPass = el<HTMLInputElement>('import-passphrase');
+  const clearButton = el<HTMLButtonElement>('clear-key');
   const keyStatus = el('key-status');
   const keyDownloads = el('key-downloads');
   const exportPass = el<HTMLInputElement>('export-passphrase');
@@ -123,17 +125,12 @@ export function wireSigner() {
   const signBtn = el<HTMLButtonElement>('sign-btn');
   const signResult = el('sign-result');
 
-  let activeKey: PrivateKey | undefined;
-  let activePublicKeyText = '';
+  /** The key in memory and the name it signs for, fixed when the key was generated or loaded. */
+  let active: (KeyFile & { publicKeyText: string }) | undefined;
   let generatedRecordText = '';
-
-  const params = new URLSearchParams(window.location.search);
-  if (params.get('domain')) domainInput.value = params.get('domain')!;
-  if (params.get('selector')) selectorInput.value = params.get('selector')!;
 
   function normalizedInputs() {
     return {
-      domain: domainInput.value.trim().replace(/\.+$/, '').toLowerCase(),
       selector: selectorInput.value.trim().toLowerCase(),
       pubText: pubInput.value.replace(/\s+/g, ''),
     };
@@ -154,6 +151,11 @@ export function wireSigner() {
     const { selector, pubText } = normalizedInputs();
     let domain: string;
     let ownerName = '';
+    if (!domainInput.value.trim()) {
+      configStatus.textContent = 'Enter your signing domain and a selector, or load a private key.';
+      configPanel.hidden = true;
+      return;
+    }
     try {
       domain = inputDomain(domainInput.value);
       ownerName = owner(domain, selector);
@@ -205,58 +207,81 @@ export function wireSigner() {
     verifyLink.href = `./check-domain.html?domain=${encodeURIComponent(domain)}&selector=${encodeURIComponent(selector)}`;
   }
 
+  function lockIdentity(locked: boolean) {
+    domainInput.readOnly = selectorInput.readOnly = locked;
+    clearButton.hidden = !locked;
+  }
+
   function forgetKey() {
-    activeKey?.seed.fill(0);
-    activeKey = undefined;
-    activePublicKeyText = '';
+    active?.key.seed.fill(0);
+    active = undefined;
     keyDownloads.hidden = true;
+    lockIdentity(false);
   }
 
   function updateSignerAvailability() {
     const { pubText } = normalizedInputs();
-    if (activeKey && pubText !== activePublicKeyText) {
+    if (active && pubText !== active.publicKeyText) {
       forgetKey();
       keyStatus.replaceChildren(element('strong', 'Public key edited manually'));
       keyStatus.append(element('p', 'DNS and server records now follow the pasted public key. Generate or load the matching private key to sign files in this browser.'));
     }
-    signBtn.disabled = !activeKey;
+    signBtn.disabled = !active;
   }
 
-  function activate(key: PrivateKey) {
+  function activate(signer: KeyFile) {
     forgetKey();
-    activeKey = key;
-    activePublicKeyText = base64(publicKeyOf(key));
-    pubInput.value = activePublicKeyText;
+    active = { ...signer, publicKeyText: base64(publicKeyOf(signer.key)) };
+    domainInput.value = signer.domain;
+    selectorInput.value = signer.selector;
+    pubInput.value = active.publicKeyText;
+    lockIdentity(true);
   }
 
-  function keySummary(key: PrivateKey) {
-    const publicKey = publicKeyOf(key);
+  function keySummary({ domain, selector, key }: KeyFile) {
     const p = document.createElement('p');
-    p.append(`${algorithmLabel(key.algorithm)}. Key fingerprint (`, element('code', 'ph'), '): ', element('code', fingerprint(publicKey)));
+    p.append('Signs as ', element('strong', signerName(domain, selector)), `. ${algorithmLabel(key.algorithm)}. Key fingerprint (`,
+      element('code', 'ph'), '): ', element('code', fingerprint(publicKeyOf(key))));
     return p;
-  }
-
-  function selectorOrDefault() {
-    const { selector } = normalizedInputs();
-    const sel = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(selector) ? selector : 'press1';
-    if (!selectorInput.value.trim()) selectorInput.value = sel;
-    return sel;
   }
 
   el('generate-key').addEventListener('click', () => {
     signResult.replaceChildren();
-    const sel = selectorOrDefault();
-    activate(generateKey(algorithmInput.value || DEFAULT_ALGORITHM));
-    const key = activeKey!;
-    privButton.textContent = `Download ${sel}.pem (private key)`;
+    const { selector } = normalizedInputs();
+    let domain: string;
+    try {
+      domain = inputDomain(domainInput.value);
+      owner(domain, selector);
+    } catch (error) {
+      if (!(error instanceof FormatError)) throw error;
+      const problem = element('strong', `Could not create a key: ${error.message}`);
+      problem.dataset.kind = 'invalid';
+      keyStatus.replaceChildren(problem);
+      domainInput.focus();
+      return;
+    }
+    const signer = { domain, selector, key: generateKey(algorithmInput.value || DEFAULT_ALGORITHM) };
+    activate(signer);
+    privButton.textContent = `Download ${selector}.pem (private key)`;
     exportStatus.replaceChildren();
     keyDownloads.hidden = false;
     const note = document.createElement('p');
-    note.append(`Download ${sel}.pem now and keep it offline, outside your website and any synced folder: the key exists only in this tab. `,
+    note.append(`Download ${selector}.pem now and keep it offline, outside your website and any synced folder: the key exists only in this tab. `,
       'Use DNSSEC if possible. For unsigned DNS, serve the same line over HTTPS and confirm a witness capture before signing.');
-    keyStatus.replaceChildren(element('strong', `${algorithmLabel(key.algorithm)} key pair ready in memory`), keySummary(key), note);
+    keyStatus.replaceChildren(element('strong', `${algorithmLabel(signer.key.algorithm)} key pair ready in memory`), keySummary(signer), note);
     updateConfig();
     updateSignerAvailability();
+  });
+
+  clearButton.addEventListener('click', () => {
+    forgetKey();
+    for (const input of [pubInput, importInput, importPass, exportPass, exportConfirm]) input.value = '';
+    el('import-passphrase-wrap').hidden = true;
+    keyStatus.replaceChildren();
+    signResult.replaceChildren();
+    updateConfig();
+    updateSignerAvailability();
+    domainInput.focus();
   });
 
   const syncPlain = () => {
@@ -268,8 +293,8 @@ export function wireSigner() {
 
   privButton.addEventListener('click', async () => {
     exportStatus.replaceChildren();
-    const key = activeKey;
-    if (!key) return;
+    if (!active) return;
+    const { domain, selector, key } = active;
     try {
       let passphrase: string | undefined;
       if (!exportPlain.checked) {
@@ -279,10 +304,9 @@ export function wireSigner() {
       }
       privButton.disabled = true;
       exportStatus.textContent = passphrase ? `Encrypting (PBKDF2-HMAC-SHA256, ${KEY_ITERATIONS.toLocaleString('en-US')} iterations)…` : '';
-      const pem = await exportPrivateKey(key, passphrase);
-      const sel = selectorOrDefault();
+      const pem = await exportPrivateKey(key, domain, selector, passphrase);
       const a = document.createElement('a');
-      a.download = `${sel}.pem`;
+      a.download = `${selector}.pem`;
       a.href = URL.createObjectURL(new Blob([pem], { type: 'application/x-pem-file' }));
       a.hidden = true;
       document.body.append(a);
@@ -290,8 +314,8 @@ export function wireSigner() {
       a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
       exportStatus.textContent = passphrase
-        ? `Saved ${sel}.pem, encrypted with your passphrase (PKCS#8, AES-256-CBC). It loads in sdpp, OpenSSL 3.5+ and this page.`
-        : `Saved ${sel}.pem WITHOUT encryption. Anyone who copies this file can sign as ${normalizedInputs().domain || 'your domain'}.`;
+        ? `Saved ${selector}.pem, encrypted with your passphrase (PKCS#8, AES-256-CBC). Every SDPP signing tool reads its domain and selector from the file.`
+        : `Saved ${selector}.pem WITHOUT encryption. Anyone who copies this file can sign as ${domain}.`;
       exportStatus.dataset.kind = passphrase ? 'verified' : 'warn';
     } catch (error) {
       exportStatus.textContent = error instanceof Error ? error.message : String(error);
@@ -305,20 +329,23 @@ export function wireSigner() {
     signResult.replaceChildren();
     const file = importInput.files?.[0];
     if (!file) return;
+    let name = '';
     try {
-      if (file.size > 16 * 1024) throw new Error('Key file exceeds 16 KiB');
+      if (file.size > MAX_KEY_FILE) throw new Error('Key file exceeds 16 KiB');
       const raw = new Uint8Array(await file.arrayBuffer());
-      el('import-passphrase-wrap').hidden = !isEncryptedKey(raw);
-      const key = await loadPrivateKey(raw, importPass.value || undefined);
-      activate(key);
-      keyStatus.replaceChildren(element('strong', `Private key loaded (${file.name})`), keySummary(key));
+      const label = keyFileLabel(raw);
+      name = signerName(label.domain, label.selector);
+      el('import-passphrase-wrap').hidden = !label.encrypted;
+      const signer = await loadKeyFile(raw, importPass.value || undefined);
+      activate(signer);
+      keyStatus.replaceChildren(element('strong', `Private key loaded (${file.name})`), keySummary(signer));
       keyStatus.append(element('p', 'Derived the matching public key automatically. Ready to sign files locally.'));
       updateConfig();
       updateSignerAvailability();
     } catch (error) {
       forgetKey();
       keyStatus.replaceChildren(element('strong', error instanceof PassphraseError && !importPass.value
-        ? 'This key is protected with a passphrase. Enter it below.'
+        ? `This key signs as ${name}. It is protected with a passphrase. Enter it above.`
         : `Could not load key: ${error instanceof Error ? error.message : String(error)}`));
       if (error instanceof PassphraseError) importPass.focus();
       updateSignerAvailability();
@@ -346,20 +373,21 @@ export function wireSigner() {
     const evidence = evidenceInput.checked;
     signBtn.disabled = true;
     try {
-      const key = activeKey;
-      if (!key) throw new Error('Generate or load an ML-DSA private key first');
-      const { selector, pubText } = normalizedInputs();
-      const domain = inputDomain(domainInput.value);
-      domainInput.value = domain;
-      owner(domain, selector);
+      if (!active) throw new Error('Generate or load an ML-DSA private key first');
+      const { domain, selector, key } = active;
       const file = signFileInput.files?.[0];
       if (!file) throw new Error('Choose a file to sign first');
       if (file.size > 32 * 1024 * 1024) throw new Error('Browser limit is 32 MiB; use "sdpp sign" for larger files');
-      if (!equalBytes(publicKeyOf(key), from64(pubText))) throw new Error('Public key field does not match the active private key');
 
       const existingFile = embedInput.checked ? undefined : existingSidecarInput.files?.[0];
       if (existingFile && existingFile.size > 1048576) throw new Error('Existing .sdpp file exceeds the 1 MiB limit');
-      const signed = await signFile(new Uint8Array(await file.arrayBuffer()), file.name, key, domain, selector, {
+      const content = new Uint8Array(await file.arrayBuffer());
+      let warning = '';
+      if (evidence) {
+        signResult.textContent = 'Checking your key in DNS…';
+        warning = await checkSigningKey({ domain, selector, key });
+      }
+      const signed = await signFile(content, file.name, key, domain, selector, {
         embed: embedInput.checked,
         requireEmbed: embedInput.checked,
         source: sourceUrlInput.value,
@@ -410,6 +438,7 @@ export function wireSigner() {
           (res.mode === 'embedded' ? 'The signature travels inside the downloaded file.' : 'Keep both files together.')),
         dlWrap,
         box,
+        ...(warning ? [element('p', `Warning: ${warning}`)] : []),
         stamp,
       );
       download('download-sidecar-out', outName, outBytes);

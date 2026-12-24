@@ -11,19 +11,22 @@ import {
 } from '../../web/domain-helpers';
 import { diagnoseAgreement, type Provider } from '../../web/doh';
 import {
-  exportPrivateKey, generateKey, isEncryptedKey, loadPrivateKey, PassphraseError, publicKeyOf, type PrivateKey,
+  exportPrivateKey, generateKey, keyFileLabel, loadKeyFile, PassphraseError, publicKeyOf, type KeyFile, type KeyLabel,
+  type PrivateKey,
 } from '../../web/keyfile';
 import { inspectPublicKeyFile, inspectPublisherHttps } from '../../web/network';
 import { signFile, signedName, type SignOptions, type SignResult } from '../../web/sign-core';
 export { addSigningEvidence } from '../../web/sign-evidence';
+export { checkSigningKey } from '../../web/signing-key';
+export { signerName } from '../../web/results';
 import type { Assessment } from '../../web/witness';
 
 export {
-  base64, checkPublicKeyFile, DEFAULT_ALGORITHM, exportPrivateKey, generateKey, httpsKeyUrl, isEncryptedKey,
-  keyRecordLine, loadPrivateKey, owner, PassphraseError, pubFinding, publicKeyOf, publicKeyUrl,
+  base64, checkPublicKeyFile, DEFAULT_ALGORITHM, exportPrivateKey, generateKey, httpsKeyUrl, keyFileLabel,
+  keyRecordLine, loadKeyFile, owner, PassphraseError, pubFinding, publicKeyOf, publicKeyUrl,
   revocationLine, signedName, signFile, suggestedDnsHost, suggestNextSelector, utf8,
 };
-export type { Algorithm, PrivateKey, SignOptions, SignResult };
+export type { Algorithm, KeyFile, KeyLabel, PrivateKey, SignOptions, SignResult };
 
 export interface KeyBundle {
   domain: string;
@@ -54,7 +57,7 @@ export async function createKeyBundle(
   const pubBytes = publicKeyOf(key);
   const txt = keyRecordLine(algorithm, pubBytes);
   const pub = base64(pubBytes);
-  const pem = await exportPrivateKey(key, passphrase);
+  const pem = await exportPrivateKey(key, cleanDomain, cleanSelector, passphrase);
   const host = suggestedDnsHost(cleanDomain, cleanSelector);
   return {
     domain: cleanDomain,

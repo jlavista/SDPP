@@ -51,7 +51,7 @@
           <p class="sign-step">2. Your private key</p>
           <div class="sidecar-bar">
             <div class="sidecar-field">
-              <label for="sign-key">Key file <span>(ML-DSA <code>.pem</code>, usually passphrase-protected)</span></label>
+              <label for="sign-key">Key file <span>(<code>.pem</code>, usually passphrase-protected)</span></label>
               <input id="sign-key" type="file" accept=".pem,.key">
             </div>
           </div>
@@ -61,13 +61,7 @@
           </div>
           <p class="hint" id="sign-key-status" aria-live="polite">No key yet? Create one with <code>sdpp keygen</code> (<a href="./cli.html#keygen">how</a>) or on the <a href="./sign.html">key &amp; DNS setup page</a>.</p>
 
-          <p class="sign-step">3. Who is signing</p>
-          <div class="file-pair">
-            <div><label for="sign-domain">Domain</label><input id="sign-domain" type="text" placeholder="example.org" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="domain-preview"></div>
-            <div><label for="sign-selector">Key selector</label><input id="sign-selector" type="text" placeholder="press1" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
-          </div>
-          <p class="hint" id="domain-preview" aria-live="polite" hidden></p>
-          <p class="hint">The selector names your key in DNS (<code>&lt;selector&gt;._sdpp.&lt;domain&gt;</code>). Before signing, <a href="./publishers.html#publish-key">publish the key record</a> with DNSSEC if possible. Unsigned DNS requires the exact HTTPS copy and a confirmed witness capture.</p>
+          <p class="hint">The key file names the domain and selector it signs for. Before signing, <a href="./publishers.html#publish-key">publish the key record</a> with DNSSEC if possible. Unsigned DNS requires the exact HTTPS copy and a confirmed witness capture.</p>
 
           <details class="tsa-details field-gap" id="sign-options">
             <summary>Options</summary>
@@ -81,7 +75,7 @@
           </details>
 
           <label class="check-row field-gap"><input id="sign-dns-evidence" type="checkbox" checked aria-describedby="evidence-privacy"><span>Include DNSSEC evidence and a trusted timestamp when available</span></label>
-          <p class="hint" id="evidence-privacy">Cloudflare receives your domain and selector. For a matching DNSSEC key, the browser sends a hash and a random nonce to Certum via rfc3161.ai.moda. The resolver and relay see your IP address. Uncheck to sign offline. <a href="./privacy.html#signing">Privacy details</a></p>
+          <p class="hint" id="evidence-privacy">Cloudflare receives your domain and selector. Nothing is signed if DNS has another key there or a revoked one. For a matching DNSSEC key, the browser sends a hash and a random nonce to Certum via rfc3161.ai.moda. The resolver and relay see your IP address. Uncheck to sign offline. <a href="./privacy.html#signing">Privacy details</a></p>
           <div class="verify-actions">
             <button id="simple-sign-btn" class="primary verify-cta" type="submit">Sign file</button>
           </div>

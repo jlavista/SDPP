@@ -17,6 +17,9 @@ export function inputDomain(input: string) {
   }
 }
 
+/** The DNS name a key signs for, with the Unicode form of an international domain. */
+export const signerName = (domain: string, selector: string) => `${selector}._sdpp.${displayDomain(domain)}`;
+
 export function displayDomain(domain: string) {
   if (!domain.split('.').some(label => label.startsWith('xn--'))) return domain;
   const unicode = punycode.toUnicode(domain);

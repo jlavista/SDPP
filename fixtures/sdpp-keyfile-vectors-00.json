@@ -265,7 +265,7 @@
       "file": "SDPP-Domain:  example.org\nSDPP-Selector: key2\n\n-----BEGIN PRIVATE KEY-----\nMDQCAQAwCwYJYIZIAWUDBAMSBCKAICAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5\nOjs8PT4/\n-----END PRIVATE KEY-----\n",
       "passphrase": null,
       "expect": "reject",
-      "error_contains": "Invalid domain or selector"
+      "error_contains": "names an invalid domain or selector"
     },
     {
       "id": "trailing-space",
@@ -273,7 +273,7 @@
       "file": "SDPP-Domain: example.org\nSDPP-Selector: key2 \n\n-----BEGIN PRIVATE KEY-----\nMDQCAQAwCwYJYIZIAWUDBAMSBCKAICAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5\nOjs8PT4/\n-----END PRIVATE KEY-----\n",
       "passphrase": null,
       "expect": "reject",
-      "error_contains": "Invalid domain or selector"
+      "error_contains": "names an invalid domain or selector"
     },
     {
       "id": "empty-domain",
@@ -281,7 +281,7 @@
       "file": "SDPP-Domain: \nSDPP-Selector: key2\n\n-----BEGIN PRIVATE KEY-----\nMDQCAQAwCwYJYIZIAWUDBAMSBCKAICAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5\nOjs8PT4/\n-----END PRIVATE KEY-----\n",
       "passphrase": null,
       "expect": "reject",
-      "error_contains": "Invalid domain or selector"
+      "error_contains": "names an invalid domain or selector"
     },
     {
       "id": "empty-selector",
@@ -289,7 +289,7 @@
       "file": "SDPP-Domain: example.org\nSDPP-Selector: \n\n-----BEGIN PRIVATE KEY-----\nMDQCAQAwCwYJYIZIAWUDBAMSBCKAICAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5\nOjs8PT4/\n-----END PRIVATE KEY-----\n",
       "passphrase": null,
       "expect": "reject",
-      "error_contains": "Invalid domain or selector"
+      "error_contains": "names an invalid domain or selector"
     },
     {
       "id": "uppercase-domain",
@@ -297,7 +297,7 @@
       "file": "SDPP-Domain: Example.org\nSDPP-Selector: key2\n\n-----BEGIN PRIVATE KEY-----\nMDQCAQAwCwYJYIZIAWUDBAMSBCKAICAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5\nOjs8PT4/\n-----END PRIVATE KEY-----\n",
       "passphrase": null,
       "expect": "reject",
-      "error_contains": "Invalid domain or selector"
+      "error_contains": "names an invalid domain or selector"
     },
     {
       "id": "final-dot",
@@ -305,7 +305,7 @@
       "file": "SDPP-Domain: example.org.\nSDPP-Selector: key2\n\n-----BEGIN PRIVATE KEY-----\nMDQCAQAwCwYJYIZIAWUDBAMSBCKAICAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5\nOjs8PT4/\n-----END PRIVATE KEY-----\n",
       "passphrase": null,
       "expect": "reject",
-      "error_contains": "Invalid domain or selector"
+      "error_contains": "names an invalid domain or selector"
     },
     {
       "id": "one-label",
@@ -313,7 +313,7 @@
       "file": "SDPP-Domain: localhost\nSDPP-Selector: key2\n\n-----BEGIN PRIVATE KEY-----\nMDQCAQAwCwYJYIZIAWUDBAMSBCKAICAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5\nOjs8PT4/\n-----END PRIVATE KEY-----\n",
       "passphrase": null,
       "expect": "reject",
-      "error_contains": "Invalid domain or selector"
+      "error_contains": "names an invalid domain or selector"
     },
     {
       "id": "u-label",
@@ -321,7 +321,7 @@
       "file": "SDPP-Domain: fa\u00df.example\nSDPP-Selector: key2\n\n-----BEGIN PRIVATE KEY-----\nMDQCAQAwCwYJYIZIAWUDBAMSBCKAICAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5\nOjs8PT4/\n-----END PRIVATE KEY-----\n",
       "passphrase": null,
       "expect": "reject",
-      "error_contains": "Invalid domain or selector"
+      "error_contains": "names an invalid domain or selector"
     },
     {
       "id": "dns-name",
@@ -329,7 +329,7 @@
       "file": "SDPP-Domain: example.org\nSDPP-Selector: key2._sdpp.example.org\n\n-----BEGIN PRIVATE KEY-----\nMDQCAQAwCwYJYIZIAWUDBAMSBCKAICAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5\nOjs8PT4/\n-----END PRIVATE KEY-----\n",
       "passphrase": null,
       "expect": "reject",
-      "error_contains": "Invalid domain or selector"
+      "error_contains": "names an invalid domain or selector"
     },
     {
       "id": "too-long-name",
@@ -337,7 +337,7 @@
       "file": "SDPP-Domain: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.ccccccccccccccccccccccccccccccccccccccccccccccccc.org\nSDPP-Selector: s1\n\n-----BEGIN PRIVATE KEY-----\nMDQCAQAwCwYJYIZIAWUDBAMSBCKAICAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5\nOjs8PT4/\n-----END PRIVATE KEY-----\n",
       "passphrase": null,
       "expect": "reject",
-      "error_contains": "Invalid domain or selector"
+      "error_contains": "names an invalid domain or selector"
     },
     {
       "id": "numeric-host",
@@ -345,7 +345,7 @@
       "file": "SDPP-Domain: 192.0.2.1\nSDPP-Selector: key2\n\n-----BEGIN PRIVATE KEY-----\nMDQCAQAwCwYJYIZIAWUDBAMSBCKAICAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5\nOjs8PT4/\n-----END PRIVATE KEY-----\n",
       "passphrase": null,
       "expect": "reject",
-      "error_contains": "numeric host"
+      "error_contains": "names an invalid domain or selector"
     },
     {
       "id": "invalid-idna",
@@ -353,7 +353,7 @@
       "file": "SDPP-Domain: xn--a.example\nSDPP-Selector: key2\n\n-----BEGIN PRIVATE KEY-----\nMDQCAQAwCwYJYIZIAWUDBAMSBCKAICAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5\nOjs8PT4/\n-----END PRIVATE KEY-----\n",
       "passphrase": null,
       "expect": "reject",
-      "error_contains": "IDNA"
+      "error_contains": "names an invalid domain or selector"
     },
     {
       "id": "label-after-key",

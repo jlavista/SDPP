@@ -15,6 +15,7 @@ export const V = fixture('sdpp-test-vectors-00.json');
 export const WITNESS = fixture('sdpp-witness-cases-00.json');
 /** The reference vector the other fixtures build on (mldsa87, detached, example.org / key1). */
 export const REF = V?.vectors?.find(v => v.id === 'mldsa87-detached');
+export const KEY_FILES = fixture('sdpp-keyfile-vectors-00.json');
 export const NEGATIVE = fixture('sdpp-negative-vectors-00.json');
 export const DNS = fixture('sdpp-dns-assurance-cases-00.json');
 export const STAMP = fixture('sdpp-timestamp-example-00.json');
@@ -72,8 +73,11 @@ function pythonEnv() {
   return { ...process.env, PYTHONPATH: [...extra, ...current].join(process.platform === 'win32' ? ';' : ':'), PYTHONIOENCODING: 'utf-8' };
 }
 
-/** Why the Python interop tests are skipped, or false (the Python port must declare version 0.4.0-preview.5). */
-export const PYTHON_SKIP = (() => {
+/**
+ * Why the Python interop tests are skipped, or false (the Python port must declare version 0.4.0-preview.5). With
+ * SDPP_REQUIRE_FIXTURES=1 they may not be skipped.
+ */
+export const PYTHON_SKIP = required((() => {
   const init = existsSync(PYTHON_INIT) ? readFileSync(PYTHON_INIT, 'utf8') : '';
   if (!/^__version__\s*=\s*["']0\.4\.0-preview\.5["']/m.test(init)) return 'python/sdpp does not declare __version__ = "0.4.0-preview.5" yet';
   try {
@@ -83,7 +87,12 @@ export const PYTHON_SKIP = (() => {
   } catch {
     return 'no Python with python/sdpp 0.4.0-preview.5 and pyhanko (set SDPP_PYTHON)';
   }
-})();
+})());
+
+function required(reason) {
+  if (reason && process.env.SDPP_REQUIRE_FIXTURES === '1') throw new Error(`Python interoperability is required: ${reason}`);
+  return reason;
+}
 
 /** Run Python code (or a script with arguments) against the reference implementation and return stdout. */
 export function python(args, { env = {}, ...options } = {}) {

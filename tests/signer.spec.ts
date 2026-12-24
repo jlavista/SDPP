@@ -8,8 +8,8 @@ import { join } from 'node:path';
 import { generateKey } from '../web/keyfile';
 import { signFile } from '../web/sign-core';
 import {
-  captureBlobs, content, downloadBytes, FORMAT_LABEL, keyFiles, noOverflow, python, readBlob, ref, REVOKED_TXT, sha512b64,
-  singleFormatCases,
+  captureBlobs, content, downloadBytes, FORMAT_LABEL, keyFiles, labeled, noOverflow, other, python, readBlob, ref, refKeyFile,
+  REVOKED_TXT, secureDns, sha512b64, singleFormatCases,
 } from './helpers';
 
 const PASSPHRASE = 'correct horse battery';
@@ -57,12 +57,19 @@ test('key & DNS setup: ML-DSA keys, DNS and HTTPS records, encrypted export, imp
 
   const domain = page.getByLabel('Signing domain');
   const selector = page.getByLabel('Key selector');
-  const status = page.locator('#key-status strong');
+  const status = page.locator('#key-status strong').first();
+  const clearKey = page.getByRole('button', { name: 'Clear key to change its domain or selector' });
+  await expect(domain).toHaveValue('');
+  await page.getByRole('button', { name: 'Generate ML-DSA key pair' }).click();
+  await expect(status).toHaveText('Could not create a key: Enter a domain name, not a URL or email address.');
   await domain.fill('acme.example.org');
   await selector.fill('press1');
   await expect(page.getByRole('button', { name: 'Sign file', exact: true })).toBeDisabled();
   await page.getByRole('button', { name: 'Generate ML-DSA key pair' }).click();
   await expect(status).toHaveText('ML-DSA-87 (post-quantum) key pair ready in memory');
+  await expect(page.locator('#key-status')).toContainText('Signs as press1._sdpp.acme.example.org.');
+  await expect(domain).not.toBeEditable();
+  await expect(selector).not.toBeEditable();
   const pub = await page.locator('#public-key').inputValue();
   const publicKey = Buffer.from(pub, 'base64');
   expect(publicKey).toHaveLength(2592);
@@ -81,11 +88,6 @@ test('key & DNS setup: ML-DSA keys, DNS and HTTPS records, encrypted export, imp
   await expect(page.locator('#dns-owner-short-row')).toBeHidden();
   await expect(page.locator('#dns-zone-note')).toHaveText(
     'acme.example.org is not inside the zone other.example. Check which zone your DNS provider manages for this domain.');
-  await domain.fill('press.example.co.uk');
-  await zone.fill('example.co.uk');
-  await expect(page.locator('#dns-owner-full')).toHaveText('press1._sdpp.press.example.co.uk');
-  await expect(shortName).toHaveText('press1._sdpp.press');
-  await domain.fill('acme.example.org');
   await zone.fill('');
   await expect(page.locator('#dns-owner-short-row')).toBeHidden();
 
@@ -116,13 +118,14 @@ test('key & DNS setup: ML-DSA keys, DNS and HTTPS records, encrypted export, imp
   await expect(exportStatus).toHaveText('The two passphrases differ.');
   await page.locator('#export-passphrase-confirm').fill(PASSPHRASE);
   const encrypted = (await downloadBytes(page, exportButton, 'press1.pem')).toString();
-  expect(encrypted).toContain('-----BEGIN ENCRYPTED PRIVATE KEY-----');
+  const label = 'SDPP-Domain: acme.example.org\nSDPP-Selector: press1\n\n';
+  expect(encrypted.startsWith(`${label}-----BEGIN ENCRYPTED PRIVATE KEY-----\n`)).toBe(true);
   await expect(exportStatus).toContainText('Saved press1.pem, encrypted with your passphrase (PKCS#8, AES-256-CBC)');
   await page.locator('#export-plaintext').check();
   await expect(page.locator('#export-passphrase')).toBeDisabled();
   await expect(page.locator('#export-passphrase-confirm')).toBeDisabled();
   const plain = (await downloadBytes(page, exportButton, 'press1.pem')).toString();
-  expect(plain).toContain('-----BEGIN PRIVATE KEY-----');
+  expect(plain.startsWith(`${label}-----BEGIN PRIVATE KEY-----\n`)).toBe(true);
   await expect(exportStatus).toContainText('Saved press1.pem WITHOUT encryption');
 
   const source = 'https://acme.example.org/report.txt';
@@ -136,21 +139,29 @@ test('key & DNS setup: ML-DSA keys, DNS and HTTPS records, encrypted export, imp
   const sidecar = await downloadBytes(page, page.locator('#download-sidecar-out'), 'report.txt.sdpp');
   expect(sidecar.toString().split('\n')).toHaveLength(2);
 
-  // A fresh page: load the encrypted key, then co-sign the sidecar as another domain.
+  // A fresh page: load the encrypted key under another file name, then co-sign the sidecar with a key of another domain.
   await page.goto('./sign.html');
   await page.locator('#sign-dns-evidence').uncheck();
-  await page.locator('#import-key').setInputFiles({ name: 'press1.pem', mimeType: 'application/x-pem-file', buffer: Buffer.from(encrypted) });
-  await expect(status).toHaveText('This key is protected with a passphrase. Enter it below.');
+  await domain.fill('typed.example');
+  await page.locator('#import-key').setInputFiles({ name: 'key9 (1).pem', mimeType: 'application/x-pem-file', buffer: Buffer.from(encrypted) });
+  await expect(status).toHaveText('This key signs as press1._sdpp.acme.example.org. It is protected with a passphrase. Enter it above.');
   const importPass = page.getByLabel('Key passphrase');
   await importPass.fill('wrong passphrase');
   await importPass.blur();
   await expect(status).toHaveText('Could not load key: Wrong passphrase for this key file');
   await importPass.fill(PASSPHRASE);
   await importPass.blur();
-  await expect(status).toHaveText('Private key loaded (press1.pem)');
+  await expect(status).toHaveText('Private key loaded (key9 (1).pem)');
   await expect(page.locator('#public-key')).toHaveValue(pub);
+  await expect(domain).toHaveValue('acme.example.org');
+  await expect(selector).toHaveValue('press1');
+  await expect(domain).not.toBeEditable();
+  await clearKey.click();
+  await expect(page.locator('#public-key')).toHaveValue('');
+  await expect(page.getByRole('button', { name: 'Sign file', exact: true })).toBeDisabled();
   await domain.fill('partner.example.org');
   await selector.fill('audit1');
+  await page.getByRole('button', { name: 'Generate ML-DSA key pair' }).click();
   await page.getByLabel(/File to sign/).setInputFiles({ name: 'report.txt', mimeType: 'text/plain', buffer: content });
   await page.getByLabel(/Optional existing .sdpp sidecar/).setInputFiles({ name: 'report.txt.sdpp', mimeType: 'text/plain', buffer: sidecar });
   await page.getByRole('button', { name: 'Sign file', exact: true }).click();
@@ -166,8 +177,9 @@ import base64, json, sys
 import sdpp
 x = json.load(sys.stdin)
 pub = base64.b64decode(x["pub"])
-for pem, passphrase in ((x["encrypted"], x["passphrase"]), (x["plain"], None)):
-    assert sdpp.public_key(sdpp.load_private_key(pem, passphrase)) == pub
+for text, passphrase in ((x["encrypted"], x["passphrase"]), (x["plain"], None)):
+    loaded = sdpp.load_key_file(text, passphrase)
+    assert (loaded.domain, loaded.selector, sdpp.public_key(loaded.key)) == ("acme.example.org", "press1", pub)
 assert sdpp.dns_txt_record(pub) == x["line"]
 content = bytes.fromhex(x["content"])
 results = sdpp.verify_offline(content, sidecar=x["cosigned"].encode())
@@ -175,6 +187,17 @@ assert [(r.domain, r.selector, r.algorithm, r.valid) for r in results] == [
     ("acme.example.org", "press1", "mldsa87", True), ("partner.example.org", "audit1", "mldsa87", True)], results
 print("ok")
 `, { pub, encrypted, plain, passphrase: PASSPHRASE, line, content: content.toString('hex'), cosigned: cosigned.toString() }).trim()).toBe('ok');
+
+  // A pasted public key gives records for any name, but cannot sign.
+  await clearKey.click();
+  await page.locator('#public-key').fill(pub);
+  await domain.fill('press.example.co.uk');
+  await selector.fill('press1');
+  await zone.fill('example.co.uk');
+  await expect(page.locator('#dns-owner-full')).toHaveText('press1._sdpp.press.example.co.uk');
+  await expect(shortName).toHaveText('press1._sdpp.press');
+  await expect(page.locator('#dns-txt-value')).toHaveText(line);
+  await expect(page.getByRole('button', { name: 'Sign file', exact: true })).toBeDisabled();
 
   await page.getByLabel('Algorithm').selectOption('mldsa65');
   await page.getByRole('button', { name: 'Generate ML-DSA key pair' }).click();
@@ -195,16 +218,23 @@ test('the key loader accepts the fixture key files and refuses the others with a
     'mldsa65-both-mismatch': 'Could not load key: The expanded ML-DSA key does not match its seed',
     'mldsa65-expanded-only': 'Could not load key: Expanded-only ML-DSA private keys are refused; export the key with its seed',
     'mldsa87-wrong-passphrase': 'Could not load key: Wrong passphrase for this key file',
-    'mldsa87-missing-passphrase': 'This key is protected with a passphrase. Enter it below.',
+    'mldsa87-missing-passphrase': 'This key signs as key1._sdpp.example.org. It is protected with a passphrase. Enter it above.',
   };
   const notMlDsa = 'Could not load key: The key file is not an ML-DSA-65 or ML-DSA-87 private key';
   expect(keyFiles.filter(k => k.expect === 'load')).toHaveLength(4);
   expect(keyFiles.filter(k => k.expect === 'reject')).toHaveLength(6);
-  const status = page.locator('#key-status strong');
+  const status = page.locator('#key-status strong').first();
+  await page.goto('./sign.html');
+  for (const buffer of [Buffer.from(ref.private_key_pem), Buffer.from(keyFiles[0].pem)]) {
+    await page.locator('#import-key').setInputFiles({ name: 'key1.pem', mimeType: 'application/x-pem-file', buffer });
+    await expect(status).toContainText('Could not load key: The key file must begin with the lines "SDPP-Domain: <domain>"');
+    await expect(page.getByLabel('Key passphrase')).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Sign file', exact: true })).toBeDisabled();
+  }
   for (const k of keyFiles) {
     await page.goto('./sign.html');
-    await page.locator('#import-key').setInputFiles({ name: `${k.id}.pem`, mimeType: 'application/x-pem-file', buffer: Buffer.from(k.pem) });
-    if (k.pem.includes('ENCRYPTED')) await expect(status, k.id).toHaveText('This key is protected with a passphrase. Enter it below.');
+    await page.locator('#import-key').setInputFiles({ name: `${k.id}.pem`, mimeType: 'application/x-pem-file', buffer: labeled(k.pem) });
+    if (k.pem.includes('ENCRYPTED')) await expect(status, k.id).toHaveText(reasons['mldsa87-missing-passphrase']);
     if (k.passphrase) {
       await page.getByLabel('Key passphrase').fill(k.passphrase);
       await page.getByLabel('Key passphrase').blur();
@@ -222,21 +252,105 @@ test('the key loader accepts the fixture key files and refuses the others with a
   }
 });
 
+test('the published key decides whether a signer page may sign; turning DNS evidence off asks nothing', async ({ page }) => {
+  test.setTimeout(90_000);
+  const lookups: string[] = [], state = { txt: '' };
+  await secureDns(page, lookups, state);
+  await page.clock.setFixedTime(new Date('2026-12-24T00:00:00Z'));
+  const owner = 'key1._sdpp.example.org', na = (when: string) => `${ref.dns_txt}; na=${Date.parse(when) / 1000}`;
+  const refused: [string, string][] = [
+    [other.dns_txt, `DNS has a different key at ${owner}. Nothing was signed.`],
+    [REVOKED_TXT, `DNS says the key at ${owner} is revoked. Nothing was signed.`],
+    [na('2026-12-23T23:59:59Z'), `The key at ${owner} was retired on 2026-12-23 23:59:59 UTC. Nothing was signed.`],
+    [`${ref.dns_txt};`, `DNS could not confirm the key for ${owner} (Malformed SDPP key record). Nothing was signed. ` +
+      'To sign without checking DNS, turn off DNSSEC evidence.'],
+  ];
+  const accepted: [string, string][] = [
+    ['v=spf1 -all', `Warning: DNS has no key record at ${owner} yet. Signatures verify only once it is published.`],
+    [na('2026-12-24T00:00:00Z'), `Warning: The key at ${owner} retires on 2026-12-24 00:00:00 UTC. Every signature needs a trusted timestamp by then to verify.`],
+    [ref.dns_txt, ''],
+  ];
+  const key = { name: 'key1.pem', mimeType: 'application/x-pem-file', buffer: refKeyFile };
+  const file = { name: 'report.txt', mimeType: 'text/plain', buffer: content };
+  for (const [path, keyInput, fileInput, button, result] of [
+    ['./sign-file.html', '#sign-key', '#sign-content', '#simple-sign-btn', '#simple-sign-result'],
+    ['./sign.html', '#import-key', '#sign-file', '#sign-btn', '#sign-result'],
+  ]) {
+    await page.goto(path);
+    await page.locator(keyInput).setInputFiles(key);
+    await page.locator(fileInput).setInputFiles(file);
+    await expect(page.locator(path === './sign.html' ? '#key-status' : '#sign-key-status')).toContainText(`Signs as ${owner}.`);
+    expect(lookups, 'choosing a key asks nothing').toEqual([]);
+    for (const [txt, message] of refused) {
+      state.txt = txt;
+      await page.locator(button).click();
+      await expect(page.locator(result)).toContainText(message);
+      await expect(page.locator(`${result} a[download]`)).toHaveCount(0);
+      expect(lookups).toEqual([`TXT ${owner}`]);
+      lookups.length = 0;
+    }
+    for (const [txt, message] of accepted) {
+      state.txt = txt;
+      await page.locator(button).click();
+      await expect(page.locator(`${result} a[download]`).first()).toBeVisible();
+      if (message) await expect(page.locator(result)).toContainText(message);
+      else await expect(page.locator(result)).not.toContainText('Warning: DNS');
+      expect(lookups[0]).toBe(`TXT ${owner}`);
+      lookups.length = 0;
+    }
+    state.txt = other.dns_txt;
+    await page.locator('#sign-dns-evidence').uncheck();
+    await page.locator(button).click();
+    await expect(page.locator(`${result} a[download]`).first()).toBeVisible();
+    expect(lookups).toEqual([]);
+  }
+});
+
+test('the simple signer signs with the key it showed, whatever the address or a later change to the file says', async ({ page }) => {
+  const path = test.info().outputPath('press9 (1).pem');
+  writeFileSync(path, refKeyFile);
+  await page.goto('./sign-file.html?domain=other.example&selector=key2');
+  await page.evaluate(() => localStorage.setItem('sdpp-sign-domain', 'other.example'));
+  await page.reload();
+  await expect(page.locator('main')).not.toContainText('other.example');
+  await expect(page.locator('#sign-domain, #sign-selector')).toHaveCount(0);
+  await page.locator('#sign-dns-evidence').uncheck();
+  await page.locator('#sign-key').setInputFiles(path);
+  await expect(page.locator('#sign-key-status')).toHaveText('Signs as key1._sdpp.example.org. This key is not passphrase-protected.');
+  writeFileSync(path, labeled(other.private_key_pem, 'other.example', 'key2'));
+  await page.locator('#sign-content').setInputFiles({ name: 'a.txt', mimeType: 'text/plain', buffer: content });
+  await page.locator('#simple-sign-btn').click();
+  await expect(page.locator('#simple-sign-record')).toContainText('v=1; a=mldsa87; d=example.org; s=key1; ');
+
+  for (const buffer of [Buffer.from(ref.private_key_pem), Buffer.from(keyFiles[0].pem)]) {
+    await page.locator('#sign-key').setInputFiles({ name: 'example.org-key1.pem', mimeType: 'application/x-pem-file', buffer });
+    const message = 'The key file must begin with the lines "SDPP-Domain: <domain>" and "SDPP-Selector: <selector>", then an empty line.';
+    await expect(page.locator('#sign-key-status')).toContainText(message);
+    await expect(page.getByLabel('Key passphrase')).toBeHidden();
+    await page.locator('#simple-sign-btn').click();
+    await expect(page.locator('#simple-sign-result')).toContainText(`Not signed${message}`);
+  }
+  await page.locator('#sign-key').setInputFiles({ name: 'k.pem', mimeType: 'application/x-pem-file',
+    buffer: labeled(ref.private_key_pem, 'xn--exmple-4nf.org') });
+  await expect(page.locator('#sign-key-status')).toContainText(
+    'Signs as key1._sdpp.xn--exmple-4nf.org (\u2068ex\u0430mple.org\u2069) - mixed scripts; check the ASCII spelling');
+});
+
 test('signing checks DNSSEC by default; failure leaves a usable signature without partial evidence', async ({ page }) => {
   const calls: URL[] = [];
   await page.route(/^https:\/\//, route => {
     calls.push(new URL(route.request().url()));
     return route.abort();
   });
-  await page.goto('./sign-file.html?domain=example.org&selector=key1');
+  await page.goto('./sign-file.html');
   await expect(page.locator('#sign-dns-evidence')).toBeChecked();
-  const key = keyFiles.find(k => k.expect === 'load' && !k.passphrase)!;
-  await page.locator('#sign-key').setInputFiles({ name: 'key1.pem', mimeType: 'application/x-pem-file', buffer: Buffer.from(key.pem) });
+  await page.locator('#sign-key').setInputFiles({ name: 'key1.pem', mimeType: 'application/x-pem-file', buffer: refKeyFile });
   await page.locator('#sign-content').setInputFiles({ name: 'personal.txt', mimeType: 'text/plain', buffer: content });
   expect(calls).toHaveLength(0);
   await page.locator('#simple-sign-btn').click();
   await expect(page.locator('#simple-sign-timestamp')).toContainText('no lasting DNSSEC proof');
-  expect(calls.map(u => u.origin + u.pathname)).toEqual(['https://cloudflare-dns.com/dns-query']);
+  await expect(page.locator('#simple-sign-result')).toContainText('Warning: DNS could not be reached to check key1._sdpp.example.org');
+  expect(calls.map(u => u.origin + u.pathname)).toEqual(Array(2).fill('https://cloudflare-dns.com/dns-query'));
   const bytes = await downloadBytes(page, page.locator('#download-sidecar'), 'personal.txt.sdpp');
   expect(bytes.toString()).not.toMatch(/; (dns|tst)=/);
   expect(python(`
@@ -261,14 +375,10 @@ test('the simple signer signs with a passphrase-protected key: 1 file when embed
     name: 'report.pdf', mimeType: 'application/pdf', buffer: Buffer.from(pdf.unsigned_base64, 'base64'),
   });
   await expect(page.locator('#sign-content-meta')).toContainText('PDF: signature goes inside the file');
-  await page.getByLabel(/Key file/).setInputFiles({ name: 'press1.pem', mimeType: 'application/x-pem-file', buffer: Buffer.from(keyFile.pem) });
+  await page.getByLabel(/Key file/).setInputFiles({ name: 'press1.pem', mimeType: 'application/x-pem-file',
+    buffer: labeled(keyFile.pem, 'example.org', 'press1') });
   await expect(page.getByLabel('Key passphrase')).toBeVisible();
-  await expect(page.getByLabel('Key selector')).toHaveValue('press1');
-  await page.getByLabel('Domain', { exact: true }).fill('ex\u0430mple.org');
-  await expect(page.locator('#domain-preview')).toContainText('xn--exmple-4nf.org');
-  await expect(page.locator('#domain-preview')).toContainText('mixed scripts');
-  await page.getByLabel('Domain', { exact: true }).fill('example.org');
-  await expect(page.locator('#domain-preview')).toBeHidden();
+  await expect(page.locator('#sign-key-status')).toContainText('Signs as press1._sdpp.example.org. This key is protected with a passphrase.');
 
   await page.getByLabel('Key passphrase').fill('wrong passphrase');
   await signButton.click();

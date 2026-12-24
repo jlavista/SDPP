@@ -40,7 +40,7 @@ func parseKeyFile(data []byte) (KeyLabel, []byte, error) {
 	}
 	label := KeyLabel{Domain: string(m[1]), Selector: string(m[2])}
 	if _, err := owner(label.Domain, label.Selector); err != nil {
-		return KeyLabel{}, nil, err
+		return KeyLabel{}, nil, formatErr("The key file names an invalid domain or selector: " + err.Error())
 	}
 	block := text[len(m[0]):]
 	b := keyBlockRe.FindSubmatch(block)

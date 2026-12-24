@@ -2,7 +2,7 @@
 // publication requirements for unsigned DNS, and the DNSSEC path without captures.
 import { expect, test } from '@playwright/test';
 import {
-  ACAO, answerDns, AUTHENTIC_DATA, dnsResponse, dohQuery, downloadBytes, noOverflow, other, python,
+  ACAO, answerDns, AUTHENTIC_DATA, dnsResponse, dohQuery, downloadBytes, keyFiles, labeled, noOverflow, other, python,
   RECURSION_AVAILABLE, ref, routeHttps, soa,
 } from './helpers';
 
@@ -84,9 +84,9 @@ test('setup wizard walks a publisher through key creation, DNS check, website fi
   const pemBytes = await downloadBytes(page, page.locator('#w-dl-pem'), 'press1.pem');
   await expect(page.locator('#w-pem-saved-badge')).toBeVisible();
   const pyOut = python(
-    'import base64, json, sys; from sdpp import load_private_key, public_key; ' +
-    'd = json.load(sys.stdin); k = load_private_key(d["pem"].encode(), d["pass"]); ' +
-    'print(base64.b64encode(public_key(k)).decode())',
+    'import base64, json, sys; from sdpp import load_key_file, public_key; ' +
+    'd = json.load(sys.stdin); k = load_key_file(d["pem"].encode(), d["pass"]); ' +
+    'assert (k.domain, k.selector) == ("acme.org", "press1"); print(base64.b64encode(public_key(k.key)).decode())',
     { pem: pemBytes.toString('utf8'), pass: PASSPHRASE },
   ).trim();
   expect(Buffer.from(pyOut, 'base64')).toHaveLength(2592);
@@ -167,10 +167,34 @@ test('setup wizard walks a publisher through key creation, DNS check, website fi
   await expect(page.locator('#w4-verify-result')).toContainText('Ready (DNS + witness)');
   await expect(page.locator('#w4-verify-result')).toContainText('30 days');
   await expect(page.locator('#w4-done')).toBeVisible();
-  await expect(page.locator('#w4-sign-link')).toHaveAttribute('href', './sign-file.html?domain=acme.org&selector=press1');
+  await expect(page.locator('#w4-sign-link')).toHaveAttribute('href', './sign-file.html');
   await expect(page.locator('#w4-rev-line')).toHaveText('v=SDPP1; a=mldsa87; ph=');
 
   await stopRouting();
+});
+
+test('setup wizard takes the domain and selector of an existing private key from the file', async ({ page }) => {
+  const calls: string[] = [];
+  await page.route(/^https:\/\//, route => { calls.push(route.request().url()); return route.abort(); });
+  await page.goto('./setup.html');
+  await page.getByLabel('Your signing domain').fill('typed.example');
+  await page.locator('#w1-existing-box summary').click();
+  const choose = (pem: Buffer) => page.locator('#w-existing-pem').setInputFiles({
+    name: 'press9 (1).pem', mimeType: 'application/x-pem-file', buffer: pem });
+  await choose(Buffer.from(ref.private_key_pem));
+  await expect(page.locator('#w1-status')).toContainText('Could not load keyThe key file must begin with the lines "SDPP-Domain: <domain>"');
+  const locked = keyFiles.find(k => k.id === 'mldsa87-pbes2-sha256-aes256')!;
+  await choose(labeled(locked.pem, 'news.example.org', 'key1'));
+  await expect(page.locator('#w1-status')).toHaveText('This key signs as key1._sdpp.news.example.org. Enter its passphrase, then click Unlock key.');
+  await page.getByLabel('Passphrase for this key').fill(locked.passphrase!);
+  await page.locator('#w-existing-unlock').click();
+  await expect(page.locator('#wizard-step-2')).toBeVisible();
+  await expect(page.locator('#w2-host-full')).toHaveText('key1._sdpp.news.example.org');
+  await expect(page.locator('#w2-txt-value')).toHaveText(ref.dns_txt);
+  await page.locator('#w2-back').click();
+  await expect(page.getByLabel('Your signing domain')).toHaveValue('news.example.org');
+  await expect(page.getByLabel('Key name (selector)')).toHaveValue('key1');
+  expect(calls).toEqual([]);
 });
 
 test('setup wizard handles existing public key + DNSSEC and stays free of overflow on mobile', async ({ page }) => {

@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, test } from 'node:test';
 import * as sdpp from '../dist/index.js';
 import {
-  answers, b64, DNS, EMBEDDED, hex, KEY65, KEY87, NEGATIVE, noNetwork, PENDING, REF, same, SAMPLES, STAMP, str, T, text, toB64,
+  answers, b64, DNS, EMBEDDED, hex, KEY65, KEY87, KEY_FILES, NEGATIVE, noNetwork, PENDING, REF, same, SAMPLES, STAMP, str, T, text, toB64,
   unsignedPart, V, WITNESS,
 } from './helpers.mjs';
 
@@ -123,22 +123,25 @@ describe('keys', () => {
   });
 
   test('private key files: seed-only PKCS#8, encrypted PBES2 export, passphrases', async () => {
-    const plainPem = await sdpp.exportPrivateKey(KEY87);
-    assert.match(plainPem, /^-----BEGIN PRIVATE KEY-----\n/);
-    const der = Buffer.from(plainPem.replace(/-----[^-]+-----|\s/g, ''), 'base64');
+    const plainFile = await sdpp.exportPrivateKey(KEY87, D, S);
+    assert.match(plainFile, /^SDPP-Domain: example\.org\nSDPP-Selector: key1\n\n-----BEGIN PRIVATE KEY-----\n/);
+    const der = Buffer.from(plainFile.split('\n\n')[1].replace(/-----[^-]+-----|\s/g, ''), 'base64');
     assert.equal(der.toString('hex'), `3034020100300b060960864801650304031304228020${'07'.repeat(32)}`);
-    const loaded = await sdpp.loadPrivateKey(plainPem);
-    assert.deepEqual([loaded.algorithm, toB64(loaded.seed)], ['mldsa87', toB64(KEY87.seed)]);
-    const locked = await sdpp.exportPrivateKey(KEY65, 'correct horse');
-    assert.match(locked, /^-----BEGIN ENCRYPTED PRIVATE KEY-----\n/);
+    const loaded = await sdpp.loadKeyFile(plainFile);
+    assert.deepEqual([loaded.domain, loaded.selector, loaded.key.algorithm, toB64(loaded.key.seed)], [D, S, 'mldsa87', toB64(KEY87.seed)]);
+    const locked = await sdpp.exportPrivateKey(KEY65, D, S, 'correct horse');
+    assert.deepEqual(sdpp.keyFileLabel(locked), { domain: D, selector: S, encrypted: true });
     for (const passphrase of ['correct horse', utf8('correct horse')]) {
-      const key = await sdpp.loadPrivateKey(text(locked), passphrase);
+      const { key } = await sdpp.loadKeyFile(text(locked), passphrase);
       assert.deepEqual([key.algorithm, toB64(key.seed)], ['mldsa65', toB64(KEY65.seed)]);
     }
-    await assert.rejects(sdpp.loadPrivateKey(locked), e => e instanceof sdpp.PassphraseError && e.needed === true);
-    await assert.rejects(sdpp.loadPrivateKey(locked, 'wrong'), e => e instanceof sdpp.PassphraseError && e.needed === false);
-    await assert.rejects(sdpp.exportPrivateKey(KEY87, ''), sdpp.KeyFileError);
-    const params = Buffer.from(locked.replace(/-----[^-]+-----|\s/g, ''), 'base64').toString('hex');
+    await assert.rejects(sdpp.loadKeyFile(locked), e => e instanceof sdpp.PassphraseError && e.needed === true);
+    await assert.rejects(sdpp.loadKeyFile(locked, 'wrong'), e => e instanceof sdpp.PassphraseError && e.needed === false);
+    await assert.rejects(sdpp.exportPrivateKey(KEY87, D, S, ''), sdpp.KeyFileError);
+    for (const [domain, selector] of [['', S], [D, ''], ['Example.org', S], [`${D}\nX`, S]]) {
+      await assert.rejects(sdpp.exportPrivateKey(KEY87, domain, selector), sdpp.FormatError);
+    }
+    const params = Buffer.from(locked.split('\n\n')[1].replace(/-----[^-]+-----|\s/g, ''), 'base64').toString('hex');
     // PBES2, PBKDF2, INTEGER 600000, HMAC-SHA256, AES-256-CBC
     for (const oid of ['06092a864886f70d01050d', '06092a864886f70d01050c', '02030927c0', '06082a864886f70d0209', '060960864801650304012a']) {
       assert.ok(params.includes(oid), oid);
@@ -161,7 +164,7 @@ describe('keys', () => {
       const key = await sdpp.loadPrivateKey(pem, 'pw');
       same(sdpp.publicKey(key), raw(theirs.publicKey.export({ format: 'jwk' })));
     }
-    const mine = createPrivateKey({ key: await sdpp.exportPrivateKey(KEY65, 'pw'), format: 'pem', passphrase: 'pw' });
+    const mine = createPrivateKey({ key: await sdpp.exportPrivateKey(KEY65, D, S, 'pw'), format: 'pem', passphrase: 'pw' });
     assert.equal(mine.asymmetricKeyType, 'ml-dsa-65');
     same(raw(createPublicKey(mine).export({ format: 'jwk' })), sdpp.publicKey(KEY65));
   });
@@ -597,8 +600,8 @@ describe('conformance 1: test vectors', { skip: PENDING.vectors }, () => {
       same(sdpp.publicKey(key), pub, `${v.id}: public key from the seed`);
       const fromPem = await sdpp.loadPrivateKey(v.private_key_pem);
       assert.deepEqual([fromPem.algorithm, Buffer.from(fromPem.seed).toString('hex')], [v.algorithm, v.seed_hex], v.id);
-      const derOf = pem => Buffer.from(pem.replace(/-----[^-]+-----|\s/g, ''), 'base64').toString('hex');
-      assert.equal(derOf(await sdpp.exportPrivateKey(key)), derOf(v.private_key_pem), `${v.id}: seed-only PKCS#8`);
+      assert.equal(await sdpp.exportPrivateKey(key, v.domain, v.selector),
+        `SDPP-Domain: ${v.domain}\nSDPP-Selector: ${v.selector}\n\n${v.private_key_pem}`, `${v.id}: seed-only PKCS#8`);
       assert.equal(sdpp.keyAlgorithm(pub), v.algorithm);
       assert.equal(sdpp.keyFingerprint(pub), v.key_fingerprint_base64, v.id);
       assert.equal(sdpp.dnsName(v.domain, v.selector), v.dns_owner.replace(/\.$/, ''), v.id);
@@ -638,6 +641,23 @@ describe('conformance 1: test vectors', { skip: PENDING.vectors }, () => {
         assert.deepEqual([key.algorithm, Buffer.from(key.seed).toString('hex')], [k.algorithm, k.seed_hex], `${k.id}: ${k.description}`);
       } else {
         await assert.rejects(work, e => e instanceof sdpp.KeyFileError || e instanceof sdpp.PassphraseError, `${k.id}: ${k.description}`);
+      }
+    }
+  });
+
+  test('labeled key files', async () => {
+    assert.deepEqual([...new Set(KEY_FILES.cases.map(c => c.expect))], ['load', 'reject']);
+    for (const c of KEY_FILES.cases) {
+      const data = utf8(c.file), name = `${c.id}: ${c.description}`;
+      if (c.expect === 'load') {
+        assert.deepEqual(sdpp.keyFileLabel(data), { domain: c.domain, selector: c.selector, encrypted: c.encrypted }, name);
+        const { domain, selector, key } = await sdpp.loadKeyFile(data, c.passphrase);
+        assert.deepEqual([domain, selector, key.algorithm, Buffer.from(key.seed).toString('hex')],
+          [c.domain, c.selector, c.algorithm, c.seed_hex], name);
+      } else {
+        const refused = e => e instanceof sdpp.KeyFileError && !(e instanceof sdpp.PassphraseError) && e.message.includes(c.error_contains);
+        assert.throws(() => sdpp.keyFileLabel(data), refused, name);
+        await assert.rejects(sdpp.loadKeyFile(data), refused, name);
       }
     }
   });

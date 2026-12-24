@@ -92,7 +92,7 @@ action('generate', async () => {
   const key = generateKey('mldsa87'), publicKey = publicKeyOf(key), line = keyRecordLine(key.algorithm, publicKey);
   download('public-file', `${selector}.txt`, utf8.encode(line + '\n'));
   download('pub-file', `${selector}.pub`, utf8.encode(base64(publicKey) + '\n'));
-  download('private-file', `${selector}.pem`, utf8.encode(await exportPrivateKey(key)));
+  download('private-file', `${selector}.pem`, utf8.encode(await exportPrivateKey(key, domain, selector)));
   el('record-value').textContent = el('txt-value').textContent = el('https-value').textContent = line;
   el('key-size').textContent = `${ALGORITHM_SPECS[key.algorithm].publicKeyLength.toLocaleString('en-US')}-byte ${ALGORITHM_SPECS[key.algorithm].label} public key`;
   keys = { key, publicKey, line };

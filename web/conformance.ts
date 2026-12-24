@@ -11,7 +11,7 @@ import { assess, type Witness } from './witness';
 import witnessCases from '../fixtures/sdpp-witness-cases-00.json';
 import { detect, extract } from './embed';
 import { ownerName, referenceVector, testVectors, timestampExample, type TimeEvidenceJson } from './fixtures';
-import { loadPrivateKey, publicKeyOf, type PrivateKey } from './keyfile';
+import { KeyFileError, keyFileLabel, loadKeyFile, loadPrivateKey, publicKeyOf, type PrivateKey } from './keyfile';
 import { signFile, signRecord } from './sign-core';
 import { verifyInput } from './verify-input';
 
@@ -30,6 +30,20 @@ interface NegativeCase {
   expect: string[];
   expect_reason_contains?: string;
   expect_key_lookups?: number;
+}
+
+interface KeyFileCase {
+  id: string;
+  description: string;
+  file: string;
+  passphrase: string | null;
+  expect: 'load' | 'reject';
+  domain?: string;
+  selector?: string;
+  encrypted?: boolean;
+  algorithm?: string;
+  seed_hex?: string;
+  error_contains?: string;
 }
 
 interface AssuranceCase {
@@ -163,6 +177,31 @@ export async function runChecks(): Promise<Check[]> {
         throw error;
       }
     });
+  }
+
+  group = 'Labeled key files';
+  const keyFiles = fixtureFile<{ cases?: KeyFileCase[] }>('sdpp-keyfile-vectors-00.json');
+  if (!keyFiles?.cases) add('sdpp-keyfile-vectors-00.json is present', 'yes', 'no');
+  for (const c of keyFiles?.cases ?? []) {
+    const bytes = utf8.encode(c.file);
+    const expected = c.expect === 'reject' ? `reject: ${c.error_contains}; reject: ${c.error_contains}`
+      : `${c.selector}._sdpp.${c.domain}, encrypted ${c.encrypted}; ${c.selector}._sdpp.${c.domain}, ${c.algorithm} ${c.seed_hex}`;
+    const outcome = async (read: () => string | Promise<string>) => {
+      try { return await read(); } catch (error) {
+        if (!(error instanceof KeyFileError) || !c.error_contains || !error.message.includes(c.error_contains)) throw error;
+        return `reject: ${c.error_contains}`;
+      }
+    };
+    await attempt(`${c.id}: ${c.description}`, expected, async () => [
+      await outcome(() => {
+        const label = keyFileLabel(bytes);
+        return `${label.selector}._sdpp.${label.domain}, encrypted ${label.encrypted}`;
+      }),
+      await outcome(async () => {
+        const { domain, selector, key } = await loadKeyFile(bytes, c.passphrase ?? undefined);
+        return `${selector}._sdpp.${domain}, ${key.algorithm} ${bytesToHex(key.seed)}`;
+      }),
+    ].join('; '));
   }
 
   group = 'Version envelopes';

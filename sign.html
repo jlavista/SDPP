@@ -30,10 +30,10 @@
     <section class="verify-layout" aria-labelledby="keys-title">
       <div class="verify-card">
         <h2 id="keys-title">1. Domain, selector &amp; key</h2>
-        <p class="description">Generate a fresh key pair here, load an existing private key (<code>.pem</code> from <code>sdpp keygen</code>), or paste a Base64 public key (the contents of a <code>.pub</code> file) to get your DNS and server setup.</p>
+        <p class="description">Name your domain and a selector and generate a fresh key pair, or load an existing private key (<code>.pem</code>), which already names both. To get only your DNS and server setup, paste a Base64 public key (the contents of a <code>.pub</code> file).</p>
         <fieldset><legend class="sr">Identity and key inputs</legend>
           <div class="file-pair">
-            <div><label for="domain">Signing domain</label><input id="domain" type="text" value="example.org" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
+            <div><label for="domain">Signing domain</label><input id="domain" type="text" placeholder="example.org" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
             <div><label for="selector">Key selector</label><input id="selector" type="text" value="press1" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
           </div>
           <label for="algorithm">Algorithm</label>
@@ -44,6 +44,7 @@
           <p class="hint" id="algorithm-hint">ML-DSA (FIPS 204). ML-DSA-87 signatures are 4,627 bytes; ML-DSA-65 signatures are 3,309 bytes. Switching algorithm later means a new key and a new selector.</p>
           <div class="actions">
             <button id="generate-key" class="primary" type="button">Generate ML-DSA key pair</button>
+            <button id="clear-key" type="button" hidden>Clear key to change its domain or selector</button>
           </div>
           <div class="field-gap">
             <label for="import-key">Or load an existing private key <span>(ML-DSA PKCS#8 <code>.pem</code>, encrypted or not)</span></label>
@@ -59,7 +60,7 @@
         <div id="key-status" class="result" aria-live="polite"></div>
         <div id="key-downloads" class="field-gap" hidden>
           <h3>Save the private key</h3>
-          <p class="hint" id="export-hint">The private key is saved as <code>&lt;selector&gt;.pem</code>, encrypted with your passphrase (PKCS#8, PBKDF2-HMAC-SHA256 with 600,000 iterations, AES-256-CBC). Keep it offline, outside your website and any synced folder. If you lose it, publish a new key under a new selector.</p>
+          <p class="hint" id="export-hint">The private key is saved as <code>&lt;selector&gt;.pem</code>, which starts with your domain and selector so signing tools never ask for them. The key itself is encrypted with your passphrase (PKCS#8, PBKDF2-HMAC-SHA256 with 600,000 iterations, AES-256-CBC). Keep it offline, outside your website and any synced folder. If you lose it, publish a new key under a new selector.</p>
           <div class="file-pair">
             <div><label for="export-passphrase">Passphrase</label><input id="export-passphrase" type="password" autocomplete="new-password" aria-describedby="export-hint"></div>
             <div><label for="export-passphrase-confirm">Repeat passphrase</label><input id="export-passphrase-confirm" type="password" autocomplete="new-password"></div>
@@ -92,7 +93,7 @@
               <p class="hint">Unsigned hints travel with the signature. Paste a Perma.cc capture ID as shown, not a URL. Indexed archives need no hint.</p>
             </details>
             <label class="check-row field-gap"><input id="sign-dns-evidence" type="checkbox" checked aria-describedby="evidence-privacy"><span>Include DNSSEC evidence and a trusted timestamp when available</span></label>
-            <p class="hint" id="evidence-privacy">Cloudflare receives your domain and selector. For a matching DNSSEC key, the browser sends a hash and a random nonce to Certum via rfc3161.ai.moda. The resolver and relay see your IP address. Uncheck to sign offline. If evidence fails, the signature is still saved with a warning. <a href="./privacy.html#signing">Privacy details</a></p>
+            <p class="hint" id="evidence-privacy">Cloudflare receives your domain and selector. Nothing is signed if DNS has another key there or a revoked one. For a matching DNSSEC key, the browser sends a hash and a random nonce to Certum via rfc3161.ai.moda. The resolver and relay see your IP address. Uncheck to sign offline. If evidence fails, the signature is still saved with a warning. <a href="./privacy.html#signing">Privacy details</a></p>
             <div class="actions"><button id="sign-btn" class="primary" type="submit" disabled>Sign file</button></div>
           </fieldset>
         </form>
