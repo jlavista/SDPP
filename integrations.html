@@ -66,11 +66,11 @@
 
         <section>
           <h2 id="cloudflare" tabindex="-1">2. Cloudflare Worker + 1-Command Setup</h2>
-          <p>If your domain is proxied through Cloudflare (free plan included), a 5 KB Cloudflare Worker can serve <code>/.well-known/sdpp/</code> from the edge in front of <strong>any</strong> website or hosted CMS, including platforms that do not allow custom <code>/.well-known/</code> files such as Squarespace, Wix, Webflow, Ghost(Pro), Shopify, SharePoint, or S3. Every other request passes straight through to your origin untouched.</p>
+          <p>If your domain is proxied through Cloudflare (free plan included), a 4.3 KB Cloudflare Worker can serve <code>/.well-known/sdpp/</code> from the edge in front of <strong>any</strong> website or hosted CMS, including platforms that do not allow custom <code>/.well-known/</code> files such as Squarespace, Wix, Webflow, Ghost(Pro), Shopify, SharePoint, or S3. Requests outside this path pass through to your origin untouched.</p>
           <p class="hint"><strong>Prerequisite:</strong> Cloudflare Worker Routes execute only on <strong>proxied (orange-cloud)</strong> hostnames. If your host requires DNS-only (grey-cloud) records, host <code>/.well-known/sdpp/</code> directly on your origin using the <a href="./setup.html">Setup Wizard</a> instead.</p>
           <div class="actions">
             <a class="button primary" href="./downloads/sdpp-cloudflare-0.4.0-preview.5.zip" download>Download Cloudflare Kit (.zip)</a>
-            <a class="button" href="./downloads/sdpp-cloudflare-worker-0.4.0-preview.5.js" download>Download worker.js only (5 KB)</a>
+            <a class="button" href="./downloads/sdpp-cloudflare-worker-0.4.0-preview.5.js" download>Download worker.js only (4.3 KB)</a>
             <a class="button" href="https://github.com/jlavista/SDPP/tree/main/integrations/cloudflare">View source on GitHub</a>
           </div>
           <p class="field-gap"><strong>Two ways to deploy:</strong></p>

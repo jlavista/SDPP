@@ -593,10 +593,20 @@ test('web/check-domain.ts reports optional .pub errors as warnings and preserves
   const incomplete = verdict(dnsInsecure, httpsOk, wrong, 'example.org', 'key1', 'key1._sdpp.example.org');
   assert.equal(incomplete.badge, 'Setup incomplete');
   const httpsReady = verdict(dnsInsecure, httpsOk, wrong, 'example.org', 'key1', 'key1._sdpp.example.org',
-    { kind: 'verified' }, { firstSeen: FIXED_TIME });
+    { firstSeen: FIXED_TIME });
   assert.equal(httpsReady.kind, 'verified');
   assert.equal(httpsReady.badge, 'Ready (DNS + witness)');
+  assert.match(httpsReady.summary, /Warning: Optional \.pub key file/);
   assert.ok(!/Verifiers cannot confirm/i.test(httpsReady.summary));
+
+  const { assess } = await importWebModule('web/witness.ts');
+  const tie = assess([
+    { id: 'ia', observations: [{ at: FIXED_TIME, match: true }] },
+    { id: 'arquivo', observations: [{ at: FIXED_TIME, match: false }] },
+  ], FIXED_TIME);
+  const conflict = verdict(dnsInsecure, httpsOk, ok, 'example.org', 'key1', 'key1._sdpp.example.org', tie);
+  assert.equal(conflict.badge, 'Not ready');
+  assert.match(conflict.summary, /Newest capture differs/);
 });
 
 // ============================================================================
