@@ -1,4 +1,4 @@
-// SDPP version 1 core (draft-lavista-sdpp-00): record grammar, limits, ML-DSA signatures, key records and the
+// SDPP version 1 core (draft-lavista-sdpp-03): record grammar, limits, ML-DSA signatures, key records and the
 // verification procedure. Shared by the browser pages and the Node.js library (libraries/node).
 import { sha512 } from '@noble/hashes/sha2.js';
 import { ml_dsa65, ml_dsa87 } from '@noble/post-quantum/ml-dsa.js';
@@ -412,7 +412,7 @@ export function redirectAllowed(domain: string, selector: string, status: number
   return redirectAllowedTo(domain, `/.well-known/sdpp/${selector}.txt`, status, location);
 }
 
-/** The redirect rule of redirectAllowed for any publisher path (such as the key history, `historyUrl`). */
+/** The redirect rule of redirectAllowed for a publisher path. */
 export function redirectAllowedTo(domain: string, path: string, status: number, location: string): boolean {
   if (![301, 302, 307, 308].includes(status)) return false;
   const alternate = alternateHost(domain);
