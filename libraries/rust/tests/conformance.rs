@@ -5,7 +5,7 @@
 //!   that is missing or predates ML-DSA fails conformance.
 //! * Go interoperability runs when `SDPP_GO` names a Go toolchain (`go` executable) that can build
 //!   `$SDPP_REPO/libraries/go`; Python interoperability runs when `SDPP_PYTHON` names a Python interpreter with the
-//!   dependencies of `$SDPP_REPO/python` installed.
+//!   dependencies of `$SDPP_REPO/python` installed. With `SDPP_REQUIRE_FIXTURES=1` both must run.
 //! * The live check is ignored by default: `cargo test --test conformance -- --ignored`.
 
 use base64::engine::general_purpose::STANDARD;
@@ -20,6 +20,7 @@ use std::process::{Command, Stdio};
 use std::rc::Rc;
 
 const TEST_VECTORS: &str = "sdpp-test-vectors-00.json";
+const KEY_FILES: &str = "sdpp-keyfile-vectors-00.json";
 const NEGATIVE: &str = "sdpp-negative-vectors-00.json";
 const DNS_CASES: &str = "sdpp-dns-assurance-cases-00.json";
 const WITNESSES: &str = "sdpp-witness-cases-00.json";
@@ -310,7 +311,9 @@ fn check_vector(v: &Value) {
     assert_eq!(public_key(&key), public, "{id}: public key from the seed");
     assert_eq!(public_key(&loaded), public, "{id}: public key from private_key_pem");
     assert_eq!((loaded.algorithm(), loaded.seed()), (algorithm, key.seed()), "{id}");
-    assert_eq!(export_private_key(&key, None).unwrap(), pem, "{id}: seed-only PKCS#8 export");
+    let label = format!("SDPP-Domain: {}\nSDPP-Selector: {}\n\n", s(v, "domain"), s(v, "selector"));
+    let file = export_private_key(&key, s(v, "domain"), s(v, "selector"), None).unwrap();
+    assert_eq!(file, label + pem, "{id}: seed-only PKCS#8 export");
     assert_eq!(key_algorithm(&key).unwrap(), algorithm);
     assert_eq!(key_algorithm(&public).unwrap(), algorithm);
     assert_eq!(key_fingerprint(&public).unwrap(), s(v, "key_fingerprint_base64"), "{id}");
@@ -402,6 +405,34 @@ fn key_files() {
                 assert_eq!(to_hex(&key.seed()), s(k, "seed_hex"), "{id}");
             }
             "reject" => assert!(matches!(result, Err(Error::Key(_))), "{id}: {result:?}"),
+            other => panic!("{id}: unknown expectation {other}"),
+        }
+    }
+}
+
+#[test]
+fn labeled_key_files() {
+    let Some(kv) = fixture(KEY_FILES) else { return };
+    let cases = kv["cases"].as_array().unwrap();
+    assert!(cases.iter().any(|c| c["expect"] == "load") && cases.iter().any(|c| c["expect"] == "reject"));
+    for c in cases {
+        let (id, data) = (s(c, "id"), s(c, "file").as_bytes());
+        let (label, loaded) = (key_file_label(data), load_key_file(data, c["passphrase"].as_str()));
+        match s(c, "expect") {
+            "load" => {
+                let (domain, selector) = (s(c, "domain").to_string(), s(c, "selector").to_string());
+                let encrypted = c["encrypted"].as_bool().unwrap();
+                let loaded = loaded.unwrap_or_else(|e| panic!("{id}: {e}"));
+                assert_eq!((&loaded.domain, &loaded.selector), (&domain, &selector), "{id}");
+                assert_eq!(label.unwrap(), KeyLabel { domain, selector, encrypted }, "{id}");
+                assert_eq!(loaded.key.algorithm(), s(c, "algorithm"), "{id}");
+                assert_eq!(to_hex(&loaded.key.seed()), s(c, "seed_hex"), "{id}");
+            }
+            "reject" => {
+                for error in [label.err(), loaded.err()] {
+                    assert!(matches!(&error, Some(Error::Key(m)) if m.contains(s(c, "error_contains"))), "{id}: {error:?}");
+                }
+            }
             other => panic!("{id}: unknown expectation {other}"),
         }
     }
@@ -943,8 +974,8 @@ fn other_signs_rust_verifies(language: &str, keys: &[(PrivateKey, &str)], determ
     let samples = samples();
     let files: Vec<_> = samples.iter().map(|s| (s.data.clone(), s.name.clone(), None)).collect();
     let request = json!({
-        "op": "sign", "pem": export_private_key(&keys[0].0, None).unwrap(), "domain": INTEROP_DOMAIN,
-        "selector": keys[0].1, "time": INTEROP_TIME, "source": INTEROP_SOURCE, "files": files_json(&files),
+        "op": "sign", "key": export_private_key(&keys[0].0, INTEROP_DOMAIN, keys[0].1, None).unwrap(), "time": INTEROP_TIME,
+        "source": INTEROP_SOURCE, "files": files_json(&files),
     });
     let reply = other(&request);
     let txt = interop_txt(keys);
@@ -987,12 +1018,14 @@ fn other_signs_rust_verifies(language: &str, keys: &[(PrivateKey, &str)], determ
 
 /// Encrypted key files written by either side load on the other.
 fn keys_interoperate(language: &str, keys: &[(PrivateKey, &str)], other: impl Fn(&Value) -> Value) {
-    let pem = export_private_key(&keys[0].0, Some("rust interop passphrase")).unwrap();
-    let reply = other(&json!({"op": "keys", "pem": pem, "pass": "rust interop passphrase"}));
+    let file = export_private_key(&keys[0].0, INTEROP_DOMAIN, keys[0].1, Some("rust interop passphrase")).unwrap();
+    let reply = other(&json!({"op": "keys", "key": file, "pass": "rust interop passphrase"}));
+    assert_eq!((s(&reply, "domain"), s(&reply, "selector")), (INTEROP_DOMAIN, keys[0].1), "{language} loading a Rust key file");
     assert_eq!(b64d(s(&reply, "public")), public_key(&keys[0].0), "{language} loading a Rust key file");
-    let theirs = load_private_key(s(&reply, "export").as_bytes(), Some(s(&reply, "pass"))).unwrap();
-    assert_eq!(public_key(&theirs), b64d(s(&reply, "other_public")), "loading a {language} key file");
-    assert_eq!(theirs.algorithm(), "mldsa65");
+    let theirs = load_key_file(s(&reply, "export").as_bytes(), Some(s(&reply, "pass"))).unwrap();
+    assert_eq!((theirs.domain.as_str(), theirs.selector.as_str()), ("other.example", "k65"), "loading a {language} key file");
+    assert_eq!(public_key(&theirs.key), b64d(s(&reply, "other_public")), "loading a {language} key file");
+    assert_eq!(theirs.key.algorithm(), "mldsa65");
 }
 
 const GO_MAIN: &str = r#"package main
@@ -1012,15 +1045,13 @@ type file struct {
 }
 
 type request struct {
-	Op       string            `json:"op"`
-	PEM      string            `json:"pem"`
-	Pass     string            `json:"pass"`
-	Domain   string            `json:"domain"`
-	Selector string            `json:"selector"`
-	Time     int64             `json:"time"`
-	Source   string            `json:"source"`
-	TXT      map[string]string `json:"txt"`
-	Files    []file            `json:"files"`
+	Op     string            `json:"op"`
+	Key    string            `json:"key"`
+	Pass   string            `json:"pass"`
+	Time   int64             `json:"time"`
+	Source string            `json:"source"`
+	TXT    map[string]string `json:"txt"`
+	Files  []file            `json:"files"`
 }
 
 func check(err error) {
@@ -1036,11 +1067,11 @@ func main() {
 	var out any
 	switch req.Op {
 	case "sign":
-		key, err := sdpp.LoadPrivateKey([]byte(req.PEM), nil)
+		k, err := sdpp.LoadKeyFile([]byte(req.Key), nil)
 		check(err)
 		results := []map[string]any{}
 		for _, f := range req.Files {
-			r, err := sdpp.SignFile(f.Data, req.Domain, req.Selector, key, &sdpp.SignOptions{
+			r, err := sdpp.SignFile(f.Data, k.Domain, k.Selector, k.Key, &sdpp.SignOptions{
 				Source: req.Source, Time: sdpp.Int64(req.Time), Deterministic: true, Filename: f.Name})
 			check(err)
 			results = append(results, map[string]any{"mode": r.Mode, "format": r.Format, "file": r.File, "sidecar": r.Sidecar})
@@ -1076,14 +1107,14 @@ func main() {
 		}
 		out = results
 	case "keys":
-		key, err := sdpp.LoadPrivateKey([]byte(req.PEM), []byte(req.Pass))
+		k, err := sdpp.LoadKeyFile([]byte(req.Key), []byte(req.Pass))
 		check(err)
 		other, err := sdpp.GenerateKey("mldsa65")
 		check(err)
 		pass := "go interop passphrase"
-		exported, err := sdpp.ExportPrivateKey(other, []byte(pass))
+		exported, err := sdpp.ExportPrivateKey(other, "other.example", "k65", []byte(pass))
 		check(err)
-		out = map[string]any{"public": sdpp.PublicKey(key), "other_public": sdpp.PublicKey(other), "export": exported, "pass": pass}
+		out = map[string]any{"domain": k.Domain, "selector": k.Selector, "public": sdpp.PublicKey(k.Key), "other_public": sdpp.PublicKey(other), "export": exported, "pass": pass}
 	default:
 		check(errors.New("unknown op " + req.Op))
 	}
@@ -1097,12 +1128,19 @@ fn plain_path(path: &Path) -> String {
     full.strip_prefix(r"\\?\").unwrap_or(&full).replace('\\', "/")
 }
 
+/// An executable for the interoperability tests. A missing one skips the test, or fails it with SDPP_REQUIRE_FIXTURES=1.
+fn interop_tool(variable: &str) -> Option<std::ffi::OsString> {
+    let tool = std::env::var_os(variable).filter(|v| !v.is_empty());
+    if tool.is_none() {
+        assert!(std::env::var_os("SDPP_REQUIRE_FIXTURES").is_none_or(|v| v != "1"), "interoperability is required: set {variable}");
+        eprintln!("skipped: set {variable} to test interoperability");
+    }
+    tool
+}
+
 #[test]
 fn go_interoperability() {
-    let Some(go) = std::env::var_os("SDPP_GO") else {
-        eprintln!("skipped: set SDPP_GO to a Go toolchain to test interoperability with libraries/go");
-        return;
-    };
+    let Some(go) = interop_tool("SDPP_GO") else { return };
     let library = repo().join("libraries").join("go");
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("sdpp-go-interop");
     std::fs::create_dir_all(&dir).unwrap();
@@ -1139,10 +1177,10 @@ def no_https(domain, selector):
 
 req = json.load(sys.stdin)
 if req["op"] == "sign":
-    key = sdpp.load_private_key(req["pem"])
+    k = sdpp.load_key_file(req["key"])
     out = []
     for f in req["files"]:
-        r = sdpp.sign_file(unb64(f["data"]), req["domain"], req["selector"], key, time=req["time"],
+        r = sdpp.sign_file(unb64(f["data"]), k.domain, k.selector, k.key, time=req["time"],
                            source=req["source"], filename=f["name"])
         out.append({"mode": r.mode, "format": r.format, "file": b64(r.file), "sidecar": b64(r.sidecar)})
 elif req["op"] == "verify":
@@ -1156,11 +1194,12 @@ elif req["op"] == "verify":
         out.append({"binding": report.binding, "statuses": [r.status for r in report.records],
                     "offline": [r.valid for r in offline]})
 elif req["op"] == "keys":
-    key = sdpp.load_private_key(req["pem"], req["pass"])
+    k = sdpp.load_key_file(req["key"], req["pass"])
     other = sdpp.generate_key("mldsa65")
     passphrase = "python interop passphrase"
-    out = {"public": b64(sdpp.public_key(key)), "other_public": b64(sdpp.public_key(other)),
-           "export": sdpp.export_private_key(other, passphrase), "pass": passphrase}
+    out = {"domain": k.domain, "selector": k.selector, "public": b64(sdpp.public_key(k.key)),
+           "other_public": b64(sdpp.public_key(other)),
+           "export": sdpp.export_private_key(other, "other.example", "k65", passphrase), "pass": passphrase}
 else:
     raise SystemExit("unknown op " + req["op"])
 print(json.dumps(out))
@@ -1174,10 +1213,7 @@ fn python_helper(exe: &std::ffi::OsStr, request: &Value) -> Value {
 
 #[test]
 fn python_interoperability() {
-    let Some(exe) = std::env::var_os("SDPP_PYTHON") else {
-        eprintln!("skipped: set SDPP_PYTHON to a Python interpreter to test interoperability with python/sdpp");
-        return;
-    };
+    let Some(exe) = interop_tool("SDPP_PYTHON") else { return };
     let py = |request: &Value| python_helper(&exe, request);
     let keys = interop_keys();
     keys_interoperate("Python", &keys, py);
@@ -1250,10 +1286,7 @@ impl Drop for PythonTsa {
 /// evaluated by `verify`.
 #[test]
 fn python_tsa_timestamps() {
-    let Some(exe) = std::env::var_os("SDPP_PYTHON") else {
-        eprintln!("skipped: set SDPP_PYTHON to test timestamps with the Python test TSA");
-        return;
-    };
+    let Some(exe) = interop_tool("SDPP_PYTHON") else { return };
     let keys = interop_keys();
     let (key, selector) = (&keys[0].0, keys[0].1);
     let content = b"Timestamped content\n".to_vec();

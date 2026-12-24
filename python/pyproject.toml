@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sdpp"
-version = "0.4.0-preview.5"
+version = "0.4.0-preview.6"
 description = "Simple Domain Provenance Protocol (SDPP): sign files for a domain with post-quantum ML-DSA signatures and verify them against DNS"
 requires-python = ">=3.11"
 license = "BSD-3-Clause"

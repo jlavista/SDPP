@@ -30,7 +30,7 @@ import java.util.Set;
 import java.util.function.Consumer;
 
 /**
- * The SDPP (Simple Domain Provenance Protocol) library API, version 0.4.0-preview.5 (post-quantum: pure ML-DSA, SHA-512).
+ * The SDPP (Simple Domain Provenance Protocol) library API, version 0.4.0-preview.6 (post-quantum: pure ML-DSA, SHA-512).
  *
  * <p>Every method mirrors the function of the same name in {@code libraries/API.md}. Signing never touches the
  * network; {@link #verify}, {@link #lookupKey}, {@link #fetchHttpsKey} and {@link #fetchTimestamp} do.
@@ -38,7 +38,7 @@ import java.util.function.Consumer;
  */
 public final class Sdpp {
     /** Library version. */
-    public static final String VERSION = "0.4.0-preview.5";
+    public static final String VERSION = "0.4.0-preview.6";
 
     /** Registry names of the supported signature algorithms, default first. */
     public static final List<String> ALGORITHMS = List.of("mldsa87", "mldsa65");
@@ -84,8 +84,11 @@ public final class Sdpp {
             VERIFIED_DNS_HTTPS, INVALID, REVOKED,
             UNABLE_TO_VERIFY, UNSIGNED);
 
-    /** PBKDF2 iteration count used by {@link #exportPrivateKey(SigningKey, String)}. */
+    /** PBKDF2 iteration count used by {@link #exportPrivateKey(SigningKey, String, String, String)}. */
     public static final int PBKDF2_ITERATIONS = Keys.PBKDF2_ITERATIONS;
+
+    /** The largest private key file, in octets, that {@link #keyFileLabel(byte[])} and {@code loadKeyFile} read. */
+    public static final int MAX_KEY_FILE = Keys.MAX_KEY_FILE;
 
     static {
         List<String> names = new ArrayList<>();
@@ -113,17 +116,68 @@ public final class Sdpp {
         return Keys.generate(algorithm);
     }
 
-    /** Loads an unencrypted PKCS#8 PEM ({@code seed} or {@code both} form, RFC 9881). */
+    /**
+     * The domain and selector of a private key file, and whether its key is encrypted. Needs no passphrase and does not
+     * check the key itself. The file, at most {@link #MAX_KEY_FILE} octets, must be exactly
+     * <pre>
+     * SDPP-Domain: example.org
+     * SDPP-Selector: key1
+     *
+     * -----BEGIN ENCRYPTED PRIVATE KEY-----
+     * ...
+     * -----END ENCRYPTED PRIVATE KEY-----
+     * </pre>
+     * or the same with {@code PRIVATE KEY}, with LF or CRLF line ends and nothing but line ends after the key. The domain
+     * and selector are checked like {@link #dnsName} and never repaired. Every failure is an
+     * {@link IllegalArgumentException}, like those of {@link #loadPrivateKey(byte[], String)}.
+     */
+    public static KeyLabel keyFileLabel(byte[] data) {
+        return Keys.label(data);
+    }
+
+    /** The label of key file text, encoded as UTF-8 (see {@link #keyFileLabel(byte[])}). */
+    public static KeyLabel keyFileLabel(String text) {
+        return Keys.label(text.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** Reads an unencrypted key file (see {@link #loadKeyFile(byte[], String)}). */
+    public static KeyFile loadKeyFile(byte[] data) {
+        return Keys.loadFile(data, null);
+    }
+
+    /**
+     * Reads a labeled private key file: its label like {@link #keyFileLabel(byte[])}, then its key like
+     * {@link #loadPrivateKey(byte[], String)}. Label errors are reported before a missing passphrase. The passphrase is
+     * UTF-8 encoded and ignored for an unencrypted key.
+     */
+    public static KeyFile loadKeyFile(byte[] data, String passphrase) {
+        return Keys.loadFile(data, passphrase == null ? null : passphrase.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** Like {@link #loadKeyFile(byte[], String)} with a byte passphrase. */
+    public static KeyFile loadKeyFile(byte[] data, byte[] passphrase) {
+        return Keys.loadFile(data, passphrase == null ? null : passphrase.clone());
+    }
+
+    /** Reads key file text, encoded as UTF-8 (see {@link #loadKeyFile(byte[], String)}). */
+    public static KeyFile loadKeyFile(String text, String passphrase) {
+        return loadKeyFile(text.getBytes(StandardCharsets.UTF_8), passphrase);
+    }
+
+    /**
+     * Loads a bare unencrypted PKCS#8 PEM ({@code seed} or {@code both} form, RFC 9881). It ignores the label of an SDPP
+     * key file: {@link #loadKeyFile(byte[])} says which domain and selector the key signs for.
+     */
     public static SigningKey loadPrivateKey(byte[] data) {
         return Keys.load(data, null);
     }
 
-    /** Loads an unencrypted or encrypted (PBES2) PKCS#8 PEM; the passphrase is UTF-8 encoded. */
+    /** Loads a bare unencrypted or encrypted (PBES2) PKCS#8 PEM; the passphrase is UTF-8 encoded. */
     public static SigningKey loadPrivateKey(byte[] data, String passphrase) {
         return Keys.load(data, passphrase == null ? null : passphrase.getBytes(StandardCharsets.UTF_8));
     }
 
-    /** Loads an unencrypted or encrypted (PBES2) PKCS#8 PEM. */
+    /** Loads a bare unencrypted or encrypted (PBES2) PKCS#8 PEM. */
     public static SigningKey loadPrivateKey(byte[] data, byte[] passphrase) {
         return Keys.load(data, passphrase == null ? null : passphrase.clone());
     }
@@ -133,22 +187,25 @@ public final class Sdpp {
         return loadPrivateKey(ascii(pem), passphrase);
     }
 
-    /** Unencrypted seed-only PKCS#8 PEM text. */
-    public static String exportPrivateKey(SigningKey key) {
-        return Keys.export(key, null);
+    /** The unencrypted private key file for {@link #loadKeyFile(byte[])}. */
+    public static String exportPrivateKey(SigningKey key, String domain, String selector) {
+        return Keys.exportFile(key, domain, selector, null);
     }
 
     /**
-     * Seed-only PKCS#8 PEM; with a passphrase {@code ENCRYPTED PRIVATE KEY}, PBES2 / PBKDF2-HMAC-SHA256 (600,000
-     * iterations, 16-byte random salt) / AES-256-CBC.
+     * The private key file for {@link #loadKeyFile(byte[], String)}: an {@code SDPP-Domain} and an {@code SDPP-Selector}
+     * line naming what the key signs for, an empty line, then seed-only PKCS#8 PEM. With a passphrase the key is an
+     * {@code ENCRYPTED PRIVATE KEY}, PBES2 / PBKDF2-HMAC-SHA256 (600,000 iterations, 16-byte random salt) / AES-256-CBC.
+     * The domain and selector are checked like {@link #dnsName}.
      */
-    public static String exportPrivateKey(SigningKey key, String passphrase) {
-        return Keys.export(key, passphrase == null ? null : passphrase.getBytes(StandardCharsets.UTF_8));
+    public static String exportPrivateKey(SigningKey key, String domain, String selector, String passphrase) {
+        return Keys.exportFile(key, domain, selector,
+                passphrase == null ? null : passphrase.getBytes(StandardCharsets.UTF_8));
     }
 
-    /** Like {@link #exportPrivateKey(SigningKey, String)} with a byte passphrase. */
-    public static String exportPrivateKey(SigningKey key, byte[] passphrase) {
-        return Keys.export(key, passphrase == null ? null : passphrase.clone());
+    /** Like {@link #exportPrivateKey(SigningKey, String, String, String)} with a byte passphrase. */
+    public static String exportPrivateKey(SigningKey key, String domain, String selector, byte[] passphrase) {
+        return Keys.exportFile(key, domain, selector, passphrase == null ? null : passphrase.clone());
     }
 
     /** {@code mldsa87} or {@code mldsa65}. */

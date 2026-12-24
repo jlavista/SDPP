@@ -172,7 +172,24 @@ class SdppPlugin extends SdppBaseGenericPlugin {
     }
 
     /**
-     * Signs every published PDF galley in-place when an article version is published.
+     * A journal's signing identity: its domain, active selector and that selector's published key record.
+     *
+     * @return array{domain: string, selector: string, keyRecord: string}
+     */
+    public function signingIdentity(int $contextId): array {
+        $selector = strtolower(trim((string) $this->getSetting($contextId, 'activeSelector')));
+        $selectors = $this->getSetting($contextId, 'selectors');
+        $entry = is_array($selectors) && isset($selectors[$selector]) && is_array($selectors[$selector]) ? $selectors[$selector] : [];
+        return [
+            'domain'    => SdppValidator::normalizeDomain((string) $this->getSetting($contextId, 'domain')),
+            'selector'  => $selector,
+            'keyRecord' => trim((string) ($entry['txt'] ?? '')),
+        ];
+    }
+
+    /**
+     * Signs every published PDF galley in-place when an article version is published, only when the server key file
+     * names this journal's domain and active selector (see SdppSigner::signPdfInPlace).
      */
     public function handlePublicationPublish(string $hookName, array $args): bool {
         $newPublication = $args[0] ?? null;
@@ -185,8 +202,8 @@ class SdppPlugin extends SdppBaseGenericPlugin {
         if (!$this->getSetting($contextId, 'autoSign')) {
             return false;
         }
-        $domain = (string) $this->getSetting($contextId, 'domain');
-        $selector = (string) $this->getSetting($contextId, 'activeSelector');
+        $identity = $this->signingIdentity($contextId);
+        $selector = $identity['selector'];
         $timestamp = $this->getSetting($contextId, 'timestamp') !== false;
         $cliPath = (string) $this->getSetting($contextId, 'cliPath');
 
@@ -209,7 +226,7 @@ class SdppPlugin extends SdppBaseGenericPlugin {
                 continue;
             }
             $fullPath = rtrim($filesDir, '/\\') . DIRECTORY_SEPARATOR . ltrim($relPath, '/\\');
-            $res = SdppSigner::signPdfInPlace($fullPath, $domain, $selector, $timestamp, $cliPath);
+            $res = SdppSigner::signPdfInPlace($fullPath, $identity['domain'], $selector, $identity['keyRecord'], $timestamp, $cliPath);
             if ($res['ok']) {
                 $signedCount++;
             } else {

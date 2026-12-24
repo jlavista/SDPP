@@ -1,6 +1,6 @@
 """Interop helper for the C# tests: reads one JSON command on stdin and writes JSON on stdout (bytes as Base64).
 
-Uses the Python SDPP 0.4.0-preview.5 API; PYTHONPATH must contain the repository's python/ and python/tests/ folders.
+Uses the Python SDPP 0.4.0-preview.6 API; PYTHONPATH must contain the repository's python/ and python/tests/ folders.
 """
 
 import base64
@@ -46,10 +46,10 @@ def verify(cmd):
 
 
 def sign(cmd):
-    key = sdpp.load_private_key(cmd["key_pem"])
+    file = sdpp.load_key_file(cmd["key_file"])
     out = []
     for job in cmd["jobs"]:
-        r = sdpp.sign_file(B(job["data"]), cmd["domain"], cmd["selector"], key, embed=job["embed"],
+        r = sdpp.sign_file(B(job["data"]), file.domain, file.selector, file.key, embed=job["embed"],
                            source=cmd.get("source"), time=cmd["time"], filename=job.get("filename"))
         out.append({"mode": r.mode, "format": r.format, "file": E(r.file), "sidecar": E(r.sidecar)})
     return out
@@ -57,16 +57,22 @@ def sign(cmd):
 
 def keys(cmd):
     passphrase = cmd["passphrase"]
-    key = sdpp.load_private_key(cmd["csharp_plain"])
-    encrypted = sdpp.load_private_key(cmd["csharp_encrypted"], passphrase)
+    plain = sdpp.load_key_file(cmd["csharp_plain"])
+    encrypted = sdpp.load_key_file(cmd["csharp_encrypted"], passphrase)
+    key = plain.key
     library = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
                                 serialization.BestAvailableEncryption(passphrase.encode()))
-    # cryptography's own PKCS#8 reader is its bundled OpenSSL (python/sdpp parses PBES2 itself).
+    # cryptography's own PKCS#8 reader is its bundled OpenSSL (python/sdpp parses PBES2 itself); like OpenSSL, it skips
+    # the label lines before the PEM block.
     openssl = serialization.load_pem_private_key(cmd["csharp_encrypted"].encode(), passphrase.encode())
-    return {"algorithm": sdpp.key_algorithm(key), "csharp_plain_public": E(sdpp.public_key(key)),
-            "csharp_encrypted_public": E(sdpp.public_key(encrypted)), "python_plain": sdpp.export_private_key(key),
-            "python_encrypted": sdpp.export_private_key(key, passphrase), "cryptography_encrypted": library.decode(),
-            "openssl_encrypted_public": E(openssl.public_key().public_bytes_raw())}
+    out = {"algorithm": sdpp.key_algorithm(key), "cryptography_encrypted": library.decode(),
+           "python_plain": sdpp.export_private_key(key, plain.domain, plain.selector),
+           "python_encrypted": sdpp.export_private_key(key, plain.domain, plain.selector, passphrase),
+           "openssl_encrypted_public": E(openssl.public_key().public_bytes_raw())}
+    for name, file in (("csharp_plain", plain), ("csharp_encrypted", encrypted)):
+        out |= {name + "_public": E(sdpp.public_key(file.key)), name + "_domain": file.domain,
+                name + "_selector": file.selector}
+    return out
 
 
 def tsa(cmd):

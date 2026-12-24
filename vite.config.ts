@@ -6,13 +6,13 @@ import { defineConfig, type Plugin } from 'vite';
 const SITE = 'https://sdpp.net';
 
 const DRAFTS = new Map([
-  ['SDPPCORE', { prefix: 'core', docname: 'draft-lavista-sdpp-03' }],
+  ['SDPPCORE', { prefix: 'core', docname: 'draft-lavista-sdpp-04' }],
   ['SDPPEVIDENCE', { prefix: 'evidence', docname: 'draft-lavista-sdpp-evidence-03' }],
   ['SDPPWITNESS', { prefix: 'witness', docname: 'draft-lavista-sdpp-witness-01' }],
   ['SDPPEMB', { prefix: 'embedded', docname: 'draft-lavista-sdpp-embedded-03' }],
 ]);
 
-const DEFAULT_FOOTER_NOTE = 'SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-03) without IETF standard status. Reference code is BSD-3-Clause.';
+const DEFAULT_FOOTER_NOTE = 'SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-04) without IETF standard status. Reference code is BSD-3-Clause.';
 
 const NAV_ITEMS: ReadonlyArray<{ href: string; page: string; label: string }> = [
   { href: './basics.html', page: 'basics.html', label: 'How it works' },

@@ -1,4 +1,4 @@
-"""SDPP version 1 core (draft-lavista-sdpp-03): record grammar and limits, signing input, key records and the
+"""SDPP version 1 core (draft-lavista-sdpp-04): record grammar and limits, signing input, key records and the
 verification procedure. Signatures are pure ML-DSA (FIPS 204, empty context); every hash is SHA-512."""
 
 from __future__ import annotations

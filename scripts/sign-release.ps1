@@ -9,16 +9,20 @@
 # that holds it. With a witness-aware CLI, signing includes the public locators saved for this domain and selector.
 # It timestamps both signatures, then verifies the results against live DNS. Outputs go to
 # releases\, which the build copies to /downloads/ and /examples/ unchanged.
+# The key file names its domain and selector (SDPP-Domain, SDPP-Selector). Every new signature must also match the
+# release identity below, which is fixed here rather than taken from the key file.
 param(
   [string]$Key = "$HOME\sdpp-keys\pq1.pem",
-  [string]$Domain = 'sdpp.net',
-  [string]$Selector = 'pq1',
   [string]$Sdpp = 'sdpp',
   [string]$PassphraseEnv,
   [switch]$Downloads,
   [switch]$Site
 )
 $ErrorActionPreference = 'Stop'
+$Domain = 'sdpp.net'
+$Selector = 'pq1'
+$Algorithm = 'mldsa87'
+$Fingerprint = 't9kt2pa9nphQostmw+04Ov6poXYYlvz0ze2pmSlKy50whzg7rzLG1dPmGQQz7743SLgzrMB31kVyKCidgjfB7Q=='
 $root = Split-Path $PSScriptRoot -Parent
 if (-not (Test-Path $Key)) { throw "Signing key not found: $Key" }
 if (-not (Get-Command $Sdpp -ErrorAction SilentlyContinue)) { throw "sdpp command not found: $Sdpp" }
@@ -47,6 +51,18 @@ function Assert-VerifiedAndTimestamped([string]$Label, [string[]]$VerifyArgs, [s
   }
 }
 
+function Assert-ReleaseIdentity([string]$Label, [string[]]$InspectArgs) {
+  $report = & $Sdpp inspect @InspectArgs --json | ConvertFrom-Json
+  if ($LASTEXITCODE -ne 0 -or @($report.records).Count -eq 0) { throw "Cannot inspect $Label" }
+  foreach ($r in $report.records) {
+    if (!$r.valid -or $r.domain -cne $Domain -or $r.selector -cne $Selector -or $r.algorithm -cne $Algorithm -or
+        $r.record -cnotmatch '(?:^|; )p=([A-Za-z0-9+/]+={0,2})(?:;|$)' -or
+        [Convert]::ToBase64String([Security.Cryptography.SHA512]::HashData([Convert]::FromBase64String($Matches[1]))) -cne $Fingerprint) {
+      throw "$Label is not signed by $Selector._sdpp.$Domain with the pinned $Algorithm key"
+    }
+  }
+}
+
 function Get-SitePaths {
   $paths = @(Get-ChildItem -LiteralPath $dist -Recurse -Force | ForEach-Object {
     if ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected link in release: $($_.FullName)" }
@@ -63,7 +79,7 @@ function Get-SitePaths {
 function New-SiteSignature([string]$Name, [switch]$Embed) {
   $path = Join-Path $dist $Name
   $source = "https://$Domain/" + (($Name.Split('/') | ForEach-Object { [Uri]::EscapeDataString($_) }) -join '/')
-  $options = @('--domain', $Domain, '--selector', $Selector, '--key', $Key, '--source', $source, '--json') + $pass
+  $options = @('--key', $Key, '--source', $source, '--json') + $pass
   if ($Embed) {
     $temp = "$path.$([Guid]::NewGuid().ToString('N')).html"
     try {
@@ -71,6 +87,7 @@ function New-SiteSignature([string]$Name, [switch]$Embed) {
       if ($LASTEXITCODE -ne 0) { throw "Signing $Name failed" }
       $result = $json | ConvertFrom-Json
       if ($result.mode -ne 'embedded' -or $result.format -ne 'html') { throw "HTML embedding failed: $Name" }
+      Assert-ReleaseIdentity $Name @($temp)
       Assert-VerifiedAndTimestamped $Name @($temp)
       [IO.File]::Move($temp, $path, $true)
     } finally {
@@ -79,6 +96,7 @@ function New-SiteSignature([string]$Name, [switch]$Embed) {
   } else {
     & $Sdpp sign $path --out "$path.sdpp" @options | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Signing $Name failed" }
+    Assert-ReleaseIdentity $Name @($path, '--sidecar', "$path.sdpp")
     Assert-VerifiedAndTimestamped $Name @($path, '--sidecar', "$path.sdpp")
   }
 }
@@ -122,8 +140,9 @@ if ($Downloads -or $Site) {
   foreach ($file in @($files) + @(Get-Item $manifest)) {
     $path = $file.FullName
     if (!(Test-Path -LiteralPath "$path.sdpp")) {
-      & $Sdpp sign $path --domain $Domain --selector $Selector --key $Key @pass
+      & $Sdpp sign $path --key $Key @pass
       if ($LASTEXITCODE -ne 0) { throw "Signing $path failed" }
+      Assert-ReleaseIdentity $path @($path, '--sidecar', "$path.sdpp")
     }
     Assert-VerifiedAndTimestamped $path @($path, '--sidecar', "$path.sdpp")
   }
@@ -183,14 +202,16 @@ $tar = Join-Path $out "sdpp-python-$version.tar"
 if (Test-Path $tar) { throw "$tar already exists; bump the version in python\pyproject.toml for a new release" }
 tar -cf $tar --exclude=__pycache__ --exclude=*.pyc -C (Join-Path $root 'python') pyproject.toml LICENSE sdpp
 if ($LASTEXITCODE -ne 0) { throw "Creating $tar failed" }
-& $Sdpp sign $tar --domain $Domain --selector $Selector --key $Key @pass
+& $Sdpp sign $tar --key $Key @pass
 if ($LASTEXITCODE -ne 0) { throw "signing $tar failed" }
+Assert-ReleaseIdentity $tar @($tar, '--sidecar', "$tar.sdpp")
 
 # 2. A PNG that carries its signature inside it.
 $png = Join-Path $out 'sample-signed.png'
 if (Test-Path $png) { Remove-Item $png }
-& $Sdpp sign (Join-Path $root 'examples\sample.png') --embed --domain $Domain --selector $Selector --key $Key --out $png @pass
+& $Sdpp sign (Join-Path $root 'examples\sample.png') --embed --key $Key --out $png @pass
 if ($LASTEXITCODE -ne 0) { throw "signing $png failed" }
+Assert-ReleaseIdentity $png @($png)
 
 # Both must verify against the live domain and carry a trusted RFC 3161 timestamp before release.
 Assert-VerifiedAndTimestamped $tar @($tar, '--sidecar', "$tar.sdpp")

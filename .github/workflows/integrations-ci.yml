@@ -37,6 +37,8 @@ jobs:
           test "$count" -gt 0
       - name: Run PHP integration unit tests
         run: php tests/integrations-php.php
+      - name: Run CMS signing tests (key file identity, fail closed)
+        run: php integrations/tests/cms-signing.php
 
   cloudflare-worker-tests:
     name: Cloudflare Worker unit tests

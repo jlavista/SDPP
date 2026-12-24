@@ -1,6 +1,6 @@
 package main
 
-// When the signing domain was registered, from RDAP (draft-lavista-sdpp-03, "Lookalike Domains"): a port of
+// When the signing domain was registered, from RDAP (draft-lavista-sdpp-04, "Lookalike Domains"): a port of
 // python/sdpp/rdap.py.
 //
 // A lookalike of a well-known domain is usually registered shortly before it is used. A verifier can show when

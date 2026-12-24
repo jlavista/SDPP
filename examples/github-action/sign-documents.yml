@@ -3,6 +3,8 @@
 #
 # Copy this file to .github/workflows/sign-documents.yml in the repository that holds your documents,
 # then edit the values under env:. One-time setup: https://sdpp.net/publishers.html#github-actions
+# The SDPP_KEY_PEM secret is a key file made by sdpp keygen. Its first lines name the domain and
+# selector it signs for, so the workflow does not repeat them.
 #
 # Also add this line to that repository's .gitattributes, so Git never rewrites line endings
 # (any changed byte would break a signature):
@@ -29,8 +31,6 @@ jobs:
     # The secrets live in this environment. In Settings > Environments, allow only the main branch.
     environment: document-signing
     env:
-      SDPP_DOMAIN: example.org   # your domain
-      SDPP_SELECTOR: press1      # selector of your signing key
       SDPP_FOLDER: documents     # folder to sign
       SDPP_EMBED: 'true'         # embed signatures in 16 supported formats (PNG/JPEG/WebP/GIF, PDF, DOCX/XLSX/PPTX, MP4/MOV/WebM/MP3, HTML/JS/CSS/JSON); others get .sdpp
       # Cloudflare receives the selector name. A matching DNSSEC chain and signature are timestamped
@@ -40,7 +40,7 @@ jobs:
       SDPP_DNS_EVIDENCE: 'true'   # false: signature timestamp only; SDPP_TIMESTAMP=false disables both
       SDPP_TSA_CA: ''            # optional PEM file of TSA roots to trust instead of the built-in public roots
       # The SDPP command-line tool, pinned by version and SHA-256 (from sdpp-cli-<version>-SHA256SUMS.txt).
-      SDPP_CLI_VERSION: 0.7.0-preview.5
+      SDPP_CLI_VERSION: 0.7.0-preview.6
       SDPP_CLI_SHA256: 0210d5feb7a5dff71a56ed0b962839598bf9d1a0f1d40ce10918097976b4c480
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -62,7 +62,7 @@ jobs:
           key="$RUNNER_TEMP/sdpp-key.pem"
           trap 'rm -f "$key"' EXIT
           (umask 077; printf '%s\n' "$SDPP_KEY_PEM" > "$key")
-          args=(--domain "$SDPP_DOMAIN" --selector "$SDPP_SELECTOR" --key "$key" --passphrase-env SDPP_KEY_PASSPHRASE)
+          args=(--key "$key" --passphrase-env SDPP_KEY_PASSPHRASE)
           if [ "${SDPP_EMBED:-true}" = "true" ]; then
             args+=(--embed)
           fi
@@ -86,5 +86,5 @@ jobs:
             echo "Everything in $SDPP_FOLDER is already signed."
             exit 0
           fi
-          git commit -m "Sign documents ($SDPP_SELECTOR._sdpp.$SDPP_DOMAIN)"
+          git commit -m "Sign documents"
           git push

@@ -2,8 +2,8 @@
 
 **Preview:** This version supports key record witnesses and three-resolver agreement.
 
-Java implementation of the Simple Domain Provenance Protocol (SDPP), library version 0.4.0-preview.5
-([`draft-lavista-sdpp-03`](../../public/drafts/draft-lavista-sdpp-03.md)). A domain signs files with a post-quantum
+Java implementation of the Simple Domain Provenance Protocol (SDPP), library version 0.4.0-preview.6
+([`draft-lavista-sdpp-04`](../../public/drafts/draft-lavista-sdpp-04.md)). A domain signs files with a post-quantum
 ML-DSA key (FIPS 204: `mldsa87`, the default, or `mldsa65`) and authorizes the key with a DNS TXT record. Verifiers
 check that record with DNSSEC or, for proven unsigned delegations, three agreeing DNS resolvers
 followed by witness lookups by default. Every hash is SHA-512. Records live in a `.sdpp` sidecar or are embedded in one of 16 file formats, and can
@@ -13,7 +13,7 @@ The library implements the cross-language contract in [`../API.md`](../API.md). 
 records are byte-identical to the Go reference library, which generates the shared conformance fixtures in
 [`fixtures/`](../../fixtures).
 
-- Coordinates: `net.sdpp:sdpp:0.4.0-preview.5`
+- Coordinates: `net.sdpp:sdpp:0.4.0-preview.6`
 - License: BSD-3-Clause
 - Runtime: Java 25 or newer. ML-DSA comes from the JDK itself (JEP 497, provider `SUN`). The library always uses the
   JDK's implementation, even when another ML-DSA provider such as Bouncy Castle is registered ahead of it.
@@ -28,7 +28,7 @@ records are byte-identical to the Go reference library, which generates the shar
 <dependency>
   <groupId>net.sdpp</groupId>
   <artifactId>sdpp</artifactId>
-  <version>0.4.0-preview.5</version>
+  <version>0.4.0-preview.6</version>
 </dependency>
 ```
 
@@ -36,10 +36,10 @@ To build and install it into your local repository from this directory, run `mvn
 
 ### Downloaded jar
 
-Put `sdpp-0.4.0-preview.5.jar` on the classpath together with its runtime dependencies:
+Put `sdpp-0.4.0-preview.6.jar` on the classpath together with its runtime dependencies:
 
 ```
-sdpp-0.4.0-preview.5.jar
+sdpp-0.4.0-preview.6.jar
 bcprov-jdk18on-1.79.jar
 bcpkix-jdk18on-1.79.jar
 bcutil-jdk18on-1.79.jar
@@ -55,9 +55,11 @@ The automatic module name is `net.sdpp`.
 import net.sdpp.*;
 import java.nio.file.*;
 
-// A new ML-DSA-87 key, stored encrypted. Use Sdpp.generateKey("mldsa65") for ML-DSA-65.
+// A new ML-DSA-87 key, stored encrypted in a key file that names the domain and selector it signs for.
+// Use Sdpp.generateKey("mldsa65") for ML-DSA-65.
 SigningKey key = Sdpp.generateKey();
-Files.writeString(Path.of("news.key"), Sdpp.exportPrivateKey(key, "correct horse battery staple"));
+Files.writeString(Path.of("news.key"),
+        Sdpp.exportPrivateKey(key, "example.com", "news", "correct horse battery staple"));
 
 // Publish the TXT record, preferably with DNSSEC. For unsigned DNS, serve the same line
 // over HTTPS and confirm a matching witness capture before signing.
@@ -87,8 +89,13 @@ for (Result r : report.records()) {
 boolean ok = Sdpp.isVerified(report);
 ```
 
-To load the key later, call
-`Sdpp.loadPrivateKey(Files.readAllBytes(Path.of("news.key")), "correct horse battery staple")`.
+To sign later, load the key file and sign as the domain and selector it names:
+
+```java
+KeyFile file = Sdpp.loadKeyFile(Files.readAllBytes(Path.of("news.key")), "correct horse battery staple");
+SignResult later = Sdpp.signFile(photo, file.domain(), file.selector(), file.key(),
+        SignOptions.builder().filename("photo.png").build());
+```
 
 Add an RFC 3161 timestamp, and later a renewal token, to a sidecar (or to a file with an embedded signature):
 
@@ -116,7 +123,7 @@ arguments are overloads or an options builder (`SignOptions`, `VerifyOptions`, `
 
 | Name | Value |
 |---|---|
-| `String VERSION` | `"0.4.0-preview.5"` |
+| `String VERSION` | `"0.4.0-preview.6"` |
 | `List<String> ALGORITHMS` | `mldsa87`, `mldsa65` (default first) |
 | `String DEFAULT_ALGORITHM` | `mldsa87` |
 | `List<String> SUPPORTED_FORMATS` | The 16 embedded bindings: png, jpeg, webp, gif, pdf, mov, mp4, webm, mp3, docx, xlsx, pptx, html, js, css, json |
@@ -127,6 +134,7 @@ arguments are overloads or an options builder (`SignOptions`, `VerifyOptions`, `
 | `VERIFIED_DNSSEC`, `VERIFIED_PUBLIC_RECORD`, `VERIFIED_DNS`, `VERIFIED_DNS_HTTPS`, `INVALID`, `REVOKED`, `UNABLE_TO_VERIFY`, `UNSIGNED` | `Verified (DNSSEC)`, `Verified (DNS + public record)`, `Verified (DNS, 3 resolvers)`, `Verified (DNS + HTTPS)`, `Invalid`, `Revoked`, `Unable to verify`, `Unsigned` |
 | `List<String> STATUSES` | All eight status strings |
 | `int PBKDF2_ITERATIONS` | 600000, for encrypted key export |
+| `int MAX_KEY_FILE` | 16384, the largest private key file in octets that `keyFileLabel` and `loadKeyFile` read |
 
 | Algorithm | Parameter set | Public key | Signature |
 |---|---|---|---|
@@ -144,8 +152,10 @@ seed)`, `algorithm()`, `seed()` and `publicKey()`, and `toString()` never shows 
 | Signature | Description |
 |---|---|
 | `SigningKey generateKey([String algorithm])` | Creates a new random key, `mldsa87` by default. |
-| `SigningKey loadPrivateKey(byte[] pem[, String \| byte[] passphrase])`, `loadPrivateKey(String pem, String passphrase)` | Loads PEM `PRIVATE KEY` (RFC 9881 PKCS#8 in the `seed` form, or the `both` form when its expanded key matches the seed; expanded-only keys are refused) or `ENCRYPTED PRIVATE KEY` (PBES2 with PBKDF2 HMAC-SHA256 or HMAC-SHA1 and AES-128/192/256-CBC). Throws on a missing or wrong passphrase, another algorithm or malformed DER. A passphrase is ignored for an unencrypted key. |
-| `String exportPrivateKey(SigningKey key[, String \| byte[] passphrase])` | Exports seed-only PKCS#8 PEM. With a passphrase it exports `ENCRYPTED PRIVATE KEY` (PBKDF2-HMAC-SHA256, 600,000 iterations, random 16-byte salt, AES-256-CBC, random 16-byte IV). |
+| `KeyLabel keyFileLabel(byte[] data)`, `keyFileLabel(String text)` | Returns the domain and selector a private key file names, and whether its key is encrypted: `KeyLabel(domain, selector, encrypted)`. Needs no passphrase and does not decode the key. See "Key files" below. Text is encoded as UTF-8. |
+| `KeyFile loadKeyFile(byte[] data[, String \| byte[] passphrase])`, `loadKeyFile(String text, String passphrase)` | Checks the file like `keyFileLabel`, then loads its key like `loadPrivateKey`: `KeyFile(domain, selector, key)`. A label error comes before a missing passphrase. A passphrase is ignored for an unencrypted key. |
+| `SigningKey loadPrivateKey(byte[] pem[, String \| byte[] passphrase])`, `loadPrivateKey(String pem, String passphrase)` | Loads a bare PEM `PRIVATE KEY` (RFC 9881 PKCS#8 in the `seed` form, or the `both` form when its expanded key matches the seed; expanded-only keys are refused) or `ENCRYPTED PRIVATE KEY` (PBES2 with PBKDF2 HMAC-SHA256 or HMAC-SHA1 and AES-128/192/256-CBC). Throws on a missing or wrong passphrase, another algorithm or malformed DER. A passphrase is ignored for an unencrypted key. It ignores a key file's label; `loadKeyFile` says which domain and selector the key signs for. |
+| `String exportPrivateKey(SigningKey key, String domain, String selector[, String \| byte[] passphrase])` | Exports the key file for `loadKeyFile`: the `SDPP-Domain` and `SDPP-Selector` lines, an empty line and seed-only PKCS#8 PEM. With a passphrase the key is an `ENCRYPTED PRIVATE KEY` (PBKDF2-HMAC-SHA256, 600,000 iterations, random 16-byte salt, AES-256-CBC, random 16-byte IV). The domain and selector are checked like `dnsName` (`SdppFormatException`). |
 | `String keyAlgorithm(SigningKey key)`, `keyAlgorithm(byte[] publicKey)` | Returns `mldsa87` or `mldsa65`. |
 | `byte[] publicKey(SigningKey key)` | Returns the raw ML-DSA public key. |
 | `String keyFingerprint(byte[] publicKey)` | Returns `Base64(SHA-512(publicKey))`, the `ph` value. |
@@ -156,6 +166,27 @@ seed)`, `algorithm()`, `seed()` and `publicKey()`, and `toString()` never shows 
 | `String httpsKeyFile(byte[] publicKey[, Long notAfter])` | Returns `dnsTxtRecord(publicKey, notAfter)` + LF, the body to serve at `httpsKeyUrl`. |
 | `String publicKeyUrl(String domain, String selector)` | Returns `https://<domain>/.well-known/sdpp/<selector>.pub`. |
 | `String publicKeyFile(byte[] publicKey)` | Returns `Base64(publicKey)` + LF, an optional discovery file. Verifiers never use it. |
+
+**Key files.** A private key file names the domain and selector its key signs for. The whole file, at most 16,384
+octets (`MAX_KEY_FILE`), is exactly:
+
+```
+SDPP-Domain: example.com
+SDPP-Selector: news
+
+-----BEGIN ENCRYPTED PRIVATE KEY-----
+...
+-----END ENCRYPTED PRIVATE KEY-----
+```
+
+- The two fields come first, in this order, with one space after the colon, then one empty line and one PEM block:
+  `PRIVATE KEY` or `ENCRYPTED PRIVATE KEY`.
+- Lines end in LF or CRLF. Only line ends may follow the block.
+- The domain and selector must pass the checks of `dnsName`. They are never repaired.
+- Anything else throws `IllegalArgumentException`, like `loadPrivateKey`: other lines, a byte order mark, extra spaces,
+  a second block or a label below the key. The message says which part is wrong.
+
+The label is not authenticated; only the published key record proves that a key belongs to a domain and selector.
 
 ### Signing (offline)
 
@@ -262,6 +293,7 @@ An `na` with a leading zero, after 9999-12-31T23:59:59Z, or on a revocation make
   `tst`, `dns`, `wit` and unknown names.
 - `Extracted(format, content, payload)`
 - `SignResult(mode, format, file, sidecar)`
+- `KeyLabel(domain, selector, encrypted)` and `KeyFile(domain, selector, key)`
 - `Answer(txt, state)`
 - `TimestampProof(time, authority, notAfter, anchorSha256, trustSource, trustVersion)`
 
@@ -276,22 +308,23 @@ All library exceptions are unchecked and extend `SdppException`:
 - `SdppDiscoveryException`, with the subclass `SdppRevokedException`.
 - `SdppEvidenceException`: timestamp responses and tokens.
 
-Invalid arguments throw `IllegalArgumentException`. These include a bad key, a wrong passphrase, a bad domain or
-selector, and unknown option values. I/O failures throw `UncheckedIOException`.
+Invalid arguments throw `IllegalArgumentException`. These include a bad key or key file, a wrong passphrase, a bad
+domain or selector, and unknown option values. I/O failures throw `UncheckedIOException`.
 
 ## Testing
 
 ```
 mvn test                                                      # conformance, edge cases, timestamp attach
-mvn test -Dtest=PythonInteropTest -Dsdpp.python=<python.exe>  # + interop with the Python 0.4.0-preview.5 library
+mvn test -Dtest=PythonInteropTest -Dsdpp.python=<python.exe>  # + interop with the Python 0.4.0-preview.6 library
 mvn test -Dtest=LiveTest -Dsdpp.live=true                     # + live DNS/HTTPS check against sdpp.net
 mvn test -Dsdpp.fixtures=<path to fixtures>                   # if fixtures/ isn't found by walking up
 ```
 
 The default run uses no network. `LiveTest` and `PythonInteropTest` are reported as skipped unless enabled:
 
-- `PythonInteropTest` also needs `python/sdpp/__init__.py` at version 0.4.0-preview.5 and an interpreter with that library's
-  dependencies.
+- `PythonInteropTest` runs with `-Dsdpp.python` or the environment variable `SDPP_PYTHON`. It also needs
+  `python/sdpp/__init__.py` at version 0.4.0-preview.6 and an interpreter with that library's dependencies. With
+  `SDPP_REQUIRE_FIXTURES=1` it fails instead of being skipped.
 - `LiveTest` verifies `https://sdpp.net/examples/dispatch.txt` (selector `pq1`) and needs the published sdpp.net
   records.
 
@@ -300,6 +333,8 @@ The default run uses no network. `LiveTest` and `PythonInteropTest` are reported
 - `sdpp-test-vectors-00.json`: keys from seeds and PEM files, fingerprints, DNS and HTTPS bodies, content hashes,
   signing inputs and signatures. Deterministic signing reproduces every record byte for byte. It also covers the key
   files that must load or be refused, and the version envelopes.
+- `sdpp-keyfile-vectors-00.json`: labeled key files that must load with their domain, selector and key, or that
+  `keyFileLabel` and `loadKeyFile` must both refuse with the listed error.
 - `sdpp-negative-vectors-00.json`: every case through `verify` with the hooks, checking statuses, reasons and key
   lookups.
 - `sdpp-dns-assurance-cases-00.json`: the key-record assurance table with lookup counts, and the `redirectAllowed`

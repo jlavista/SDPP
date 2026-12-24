@@ -420,7 +420,7 @@ public class Wave2KeyTests
     public void RejectsNonDerBerPkcs8AndPbes2()
     {
         var key = Sdpp.GenerateKey("mldsa65");
-        var plainPem = Sdpp.ExportPrivateKey(key);
+        var plainPem = Sdpp.ExportPrivateKey(key, "example.org", "key1");
         var plainDer = ExtractPemDer(plainPem);
         var plainBody = SequenceContent(plainDer);
 
@@ -435,15 +435,15 @@ public class Wave2KeyTests
 
         // Encrypted PBES2 key with indefinite-length BER outer SEQUENCE
         const string pass = "test-passphrase";
-        var encPem = Sdpp.ExportPrivateKey(key, pass);
+        var encPem = Sdpp.ExportPrivateKey(key, "example.org", "key1", pass);
         var encDer = ExtractPemDer(encPem);
         var encBody = SequenceContent(encDer);
         byte[] indefEnc = [0x30, 0x80, .. encBody, 0x00, 0x00];
         Assert.Throws<SdppFormatException>(() => Sdpp.LoadPrivateKey(Pem("ENCRYPTED PRIVATE KEY", indefEnc), pass));
 
         // Strict DER originals still load cleanly.
-        Assert.Equal(key.PublicKey, Sdpp.LoadPrivateKey(plainPem).PublicKey);
-        Assert.Equal(key.PublicKey, Sdpp.LoadPrivateKey(encPem, pass).PublicKey);
+        Assert.Equal(key.PublicKey, Sdpp.LoadKeyFile(plainPem).Key.PublicKey);
+        Assert.Equal(key.PublicKey, Sdpp.LoadKeyFile(encPem, pass).Key.PublicKey);
     }
 }
 

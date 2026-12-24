@@ -2,6 +2,8 @@
 
 Copy `sign-documents.yml` to `.github/workflows/` in your repository and edit the values under `env:`. It installs the `sdpp` command-line tool pinned by version and SHA-256, pins each action to a commit, and asks only for the permissions it needs. See the comments for one-time setup.
 
+The `SDPP_KEY_PEM` secret is a key file made by `sdpp keygen`. Its first two lines name the domain and selector it signs for, so the workflow has no domain or selector settings.
+
 | Workflow | What it does | When it runs |
 |---|---|---|
 | [`sign-documents.yml`](sign-documents.yml) | Signs and timestamps every new or changed file under `documents/` and commits the signatures. | On push to `documents/` |

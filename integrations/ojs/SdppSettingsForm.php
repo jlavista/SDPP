@@ -108,11 +108,13 @@ class SdppSettingsForm extends SdppBaseForm {
         $pluginUrl = rtrim($request->getBaseUrl(), '/') . '/' . ltrim($this->plugin->getPluginPath(), '/');
         $selectors = $this->plugin->getSetting($this->contextId, 'selectors');
         $existingSelectors = is_array($selectors) ? array_keys($selectors) : [];
+        $identity = $this->plugin->signingIdentity($this->contextId);
         $templateMgr->assign([
             'pluginName'            => $this->plugin->getName(),
             'browserMod'            => $pluginUrl . '/js/sdpp-browser.js',
             'adminScript'           => $pluginUrl . '/js/sdpp-admin.js',
-            'cliStatus'             => SdppSigner::getStatus((string) $this->getData('cliPath')),
+            'cliStatus'             => SdppSigner::getStatus($identity['domain'], $identity['selector'], $identity['keyRecord'],
+                (string) $this->getData('cliPath')),
             'existingSelectorsJson' => json_encode($existingSelectors, JSON_UNESCAPED_SLASHES) ?: '[]',
         ]);
         return parent::fetch($request, $template, $display);

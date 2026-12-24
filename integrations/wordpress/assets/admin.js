@@ -80,6 +80,73 @@
     setTimeout(() => URL.revokeObjectURL(url), 5000);
   }
 
+  // A key record that may sign new files: not revoked and without a retirement cutoff.
+  const ACTIVE_RECORD = /^v=SDPP1; a=(?:mldsa87|mldsa65); ph=[A-Za-z0-9+/]{86}==$/;
+
+  /** This site's signing identity: its domain, active selector and that selector's published key record. */
+  function activeKey() {
+    const domain = SDPP_ADMIN.settings.domain || '';
+    const selector = SDPP_ADMIN.settings.active_selector || '';
+    const txt = String(SDPP_ADMIN.settings.selectors?.[selector]?.txt || '').trim();
+    return { domain, selector, txt, name: `${selector}._sdpp.${domain}`, active: !!domain && !!selector && ACTIVE_RECORD.test(txt) };
+  }
+
+  /** Why a key file with this label cannot sign for this site, or '' when it names the active key. */
+  function keyProblem(sdpp, label) {
+    const site = activeKey();
+    const name = sdpp.signerName(label.domain, label.selector);
+    if (!site.active) {
+      return `This key signs as ${name}, but this site has no active key record to sign with. Publish one in Step 1 first.`;
+    }
+    if (label.domain !== site.domain || label.selector !== site.selector) {
+      return `This key signs as ${name}, but this site signs as ${site.name}. Choose the key file for ${site.name}.`;
+    }
+    return '';
+  }
+
+  /** Reads a chosen key file once and its label, which needs no passphrase. */
+  async function readKeyFile(file) {
+    const sdpp = await loadSdpp();
+    if (file.size > sdpp.MAX_KEY_FILE) throw new Error('This does not look like a key file (larger than 16 KiB).');
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    return { bytes, label: sdpp.keyFileLabel(bytes) };
+  }
+
+  // Step 4 signs with the key file bytes whose name was shown, never with a second read of the file.
+  let chosenKey = null;
+
+  function updateKeyHelp() {
+    const help = $('sdpp-key-help');
+    if (!help) return;
+    const site = activeKey();
+    if (!site.active) {
+      help.textContent = 'Create or save an active key in Step 1 first.';
+      return;
+    }
+    const code = document.createElement('code');
+    code.textContent = site.name;
+    help.replaceChildren('Choose the key file that signs as ', code, '.');
+  }
+
+  async function showKeyStatus() {
+    const el = $('sdpp-key-status');
+    const reading = chosenKey;
+    if (!el) return;
+    if (!reading) {
+      setStatus(el, 'info', '');
+      return;
+    }
+    try {
+      const [sdpp, { label }] = await Promise.all([loadSdpp(), reading]);
+      if (chosenKey !== reading) return;
+      const problem = keyProblem(sdpp, label);
+      setStatus(el, problem ? 'error' : 'info', problem || `This key signs as ${sdpp.signerName(label.domain, label.selector)}. ${
+        label.encrypted ? 'Enter its passphrase to sign.' : 'It is not protected with a passphrase.'}`);
+    } catch (err) {
+      if (chosenKey === reading) setStatus(el, 'error', String(err?.message || err).replace(/\.?$/, '.'));
+    }
+  }
+
   async function saveSelectorToWordPress(domain, selector, txt, pub) {
     const res = await fetch(`${SDPP_ADMIN.restBase}/selector`, {
       method: 'POST',
@@ -98,6 +165,10 @@
     SDPP_ADMIN.configured = true;
     if (!SDPP_ADMIN.settings.selectors) SDPP_ADMIN.settings.selectors = {};
     SDPP_ADMIN.settings.selectors[data.selector] = { txt, pub };
+    SDPP_ADMIN.settings.domain = data.domain;
+    SDPP_ADMIN.settings.active_selector = data.active_selector;
+    updateKeyHelp();
+    void showKeyStatus();
     return data;
   }
 
@@ -221,7 +292,7 @@
       setStatus(
         status,
         'ok',
-        `Key created! Saved ${bundle.selector}.pem to your computer (keep it offline) and published /.well-known/sdpp/${bundle.selector}.txt on WordPress.`,
+        `Key created! It signs as ${sdpp.signerName(bundle.domain, bundle.selector)}. Saved ${bundle.selector}.pem to your computer (keep it offline) and published /.well-known/sdpp/${bundle.selector}.txt on WordPress.`,
       );
       showStep(2);
     } catch (err) {
@@ -229,9 +300,44 @@
     }
   });
 
-  // Step 1 alternate: Save existing .txt / .pub
+  // Step 1 alternate: an existing key file names its own domain and selector; pasted .txt / .pub use the fields above.
+  let existingKey = null;
+  $('sdpp-existing-pem')?.addEventListener('change', () => {
+    const file = $('sdpp-existing-pem')?.files?.[0];
+    const note = $('sdpp-existing-key-status');
+    const reading = existingKey = file ? readKeyFile(file) : null;
+    if (note) note.textContent = '';
+    reading?.then(async ({ label }) => {
+      const sdpp = await loadSdpp();
+      if (existingKey === reading && note) {
+        note.textContent = `This key signs as ${sdpp.signerName(label.domain, label.selector)}.${label.encrypted ? ' Enter its passphrase.' : ''}`;
+      }
+    }, (err) => {
+      if (existingKey === reading && note) note.textContent = err?.message || String(err);
+    });
+  });
+
   $('sdpp-btn-save-existing')?.addEventListener('click', async () => {
     const status = $('sdpp-step1-status');
+    const reading = existingKey;
+    if (reading) {
+      try {
+        setStatus(status, 'info', 'Reading the public key from your key file...');
+        const sdpp = await loadSdpp();
+        const passEl = $('sdpp-existing-pass');
+        const bundle = await sdpp.loadKeyBundle((await reading).bytes, passEl?.value || undefined);
+        if (passEl) passEl.value = '';
+        await saveSelectorToWordPress(bundle.domain, bundle.selector, bundle.txt, bundle.pub);
+        if ($('sdpp-domain')) $('sdpp-domain').value = bundle.domain;
+        if ($('sdpp-selector')) $('sdpp-selector').value = bundle.selector;
+        if ($('sdpp-selector-preview')) $('sdpp-selector-preview').textContent = bundle.selector;
+        setStatus(status, 'ok', `Saved /.well-known/sdpp/${bundle.selector}.txt to WordPress for ${sdpp.signerName(bundle.domain, bundle.selector)}, the name in your key file.`);
+        showStep(2);
+      } catch (err) {
+        setStatus(status, 'error', err?.message || String(err));
+      }
+      return;
+    }
     const domain = ($('sdpp-domain')?.value || '').trim();
     const selector = ($('sdpp-selector')?.value || '').trim();
     const txt = ($('sdpp-paste-txt')?.value || '').trim();
@@ -270,40 +376,66 @@
     }
   });
 
-  // Step 4: Browser-side signing of Media Library attachment
+  // Step 4: Browser-side signing of Media Library attachment, only as this site's active key.
+  $('sdpp-pem-file')?.addEventListener('change', () => {
+    const file = $('sdpp-pem-file')?.files?.[0];
+    chosenKey = file ? readKeyFile(file) : null;
+    chosenKey?.catch(() => {});
+    void showKeyStatus();
+  });
+
   $('sdpp-btn-sign-browser')?.addEventListener('click', async () => {
     const status = $('sdpp-sign-status');
     const mediaId = Number($('sdpp-media-select')?.value || 0);
-    const pemFile = $('sdpp-pem-file')?.files?.[0];
     const pass = $('sdpp-sign-pass')?.value || '';
+    const evidence = !!$('sdpp-browser-evidence')?.checked;
     const item = (SDPP_ADMIN.media || []).find((m) => m.id === mediaId);
+    const reading = chosenKey;
     if (!item) {
       setStatus(status, 'error', 'Choose a Media Library file first.');
       return;
     }
-    if (!pemFile) {
+    if (!reading) {
       setStatus(status, 'error', 'Choose your local .pem private key file.');
       return;
     }
+    let sdpp = null;
     try {
-      setStatus(status, 'info', `Signing ${item.filename} locally in your browser...`);
-      const sdpp = await loadSdpp();
-      const pemBytes = new Uint8Array(await pemFile.arrayBuffer());
-      const key = await sdpp.loadPrivateKey(pemBytes, pass || undefined);
-      const fileResp = await fetch(item.url, { credentials: 'same-origin' });
-      if (!fileResp.ok) throw new Error(`Could not fetch attachment (HTTP ${fileResp.status})`);
-      const fileBytes = new Uint8Array(await fileResp.arrayBuffer());
-      const local = await sdpp.signFile(fileBytes, item.filename, key, state.domain, state.selector, {
-        embed: !!SDPP_ADMIN.settings.embed,
-      });
-      key.seed.fill(0);
-      const { signed, notice } = await sdpp.addSigningEvidence(local, $('sdpp-browser-evidence').checked);
+      sdpp = await loadSdpp();
+      const { bytes, label } = await reading;
+      const site = activeKey();
+      const problem = keyProblem(sdpp, label);
+      if (problem) throw new Error(`${problem} Nothing was signed.`);
+      const name = sdpp.signerName(label.domain, label.selector);
+      setStatus(status, 'info', `Signing ${item.filename} locally in your browser as ${name}...`);
+      const signer = await sdpp.loadKeyFile(bytes, pass || undefined);
+      let local;
+      let warning = '';
+      try {
+        if (sdpp.keyRecordLine(signer.key.algorithm, sdpp.publicKeyOf(signer.key)) !== site.txt) {
+          throw new Error(`This key file names ${name}, but its key is not the one published for it. Nothing was signed.`);
+        }
+        const fileResp = await fetch(item.url, { credentials: 'same-origin' });
+        if (!fileResp.ok) throw new Error(`Could not fetch attachment (HTTP ${fileResp.status})`);
+        const fileBytes = new Uint8Array(await fileResp.arrayBuffer());
+        if (evidence) {
+          setStatus(status, 'info', `Checking ${name} in DNS...`);
+          warning = await sdpp.checkSigningKey(signer);
+        }
+        local = await sdpp.signFile(fileBytes, item.filename, signer.key, signer.domain, signer.selector, {
+          embed: !!SDPP_ADMIN.settings.embed,
+        });
+      } finally {
+        signer.key.seed.fill(0);
+      }
+      const { signed, notice } = await sdpp.addSigningEvidence(local, evidence);
+      const notes = `${warning ? `Warning: ${warning} ` : ''}${notice}`;
 
       if (signed.mode === 'embedded') {
         const form = new FormData();
         form.append('mode', 'embedded');
-        form.append('domain', state.domain);
-        form.append('selector', state.selector);
+        form.append('domain', signer.domain);
+        form.append('selector', signer.selector);
         form.append('signed_file', new Blob([signed.file]), item.filename);
         const res = await fetch(`${SDPP_ADMIN.restBase}/attachment/${item.id}/signed`, {
           method: 'POST',
@@ -318,7 +450,7 @@
         setStatus(
           status,
           'ok',
-          `Signed ${item.filename} (embedded inside file) with ${state.selector}._sdpp.${state.domain}. ${notice}`,
+          `Signed ${item.filename} (embedded inside file) as ${name}. ${notes}`,
           data.verify_url || 'https://sdpp.net/verify-file.html',
         );
       } else {
@@ -330,8 +462,8 @@
           },
           body: JSON.stringify({
             mode: 'detached',
-            domain: state.domain,
-            selector: state.selector,
+            domain: signer.domain,
+            selector: signer.selector,
             sidecar: signed.records,
           }),
         });
@@ -343,11 +475,12 @@
         setStatus(
           status,
           'ok',
-          `Signed ${item.filename} and saved ${item.filename}.sdpp sidecar. ${notice}`,
+          `Signed ${item.filename} as ${name} and saved ${item.filename}.sdpp sidecar. ${notes}`,
           data.verify_url || 'https://sdpp.net/verify-file.html',
         );
       }
     } catch (err) {
+      if (sdpp && err instanceof sdpp.PassphraseError) $('sdpp-sign-pass')?.focus();
       setStatus(status, 'error', err?.message || String(err));
     }
   });

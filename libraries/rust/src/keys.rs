@@ -1,12 +1,15 @@
 //! ML-DSA private keys (a parameter set plus the 32-byte FIPS 204 seed `ξ`) in PKCS#8 PEM per RFC 9881,
-//! optionally PBES2-encrypted.
+//! optionally PBES2-encrypted, and the labeled key files that hold them.
+
+use std::sync::LazyLock;
 
 use aes::cipher::{BlockDecryptMut, BlockEncryptMut, KeyIvInit, block_padding::Pkcs7};
 use base64::Engine;
+use regex::Regex;
 use sha2::{Digest, Sha512};
 use zeroize::Zeroizing;
 
-use crate::core::b64;
+use crate::core::{b64, owner};
 use crate::der;
 use crate::error::{Error, Result};
 use crate::mldsa::{self, Algorithm};
@@ -18,6 +21,8 @@ const HMAC_SHA256_OID: &str = "1.2.840.113549.2.9";
 const AES128_CBC: &str = "2.16.840.1.101.3.4.1.2";
 const AES192_CBC: &str = "2.16.840.1.101.3.4.1.22";
 const AES256_CBC: &str = "2.16.840.1.101.3.4.1.42";
+/// Maximum size of a private key file in octets.
+pub const MAX_KEY_FILE: usize = 16_384;
 /// PBKDF2 iterations used by [`export_private_key`](crate::export_private_key).
 pub const PBKDF2_ITERATIONS: u32 = 600_000;
 const MAX_ITERATIONS: u64 = 10_000_000;
@@ -65,6 +70,23 @@ impl std::fmt::Debug for PrivateKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "PrivateKey({}, ph={})", self.algorithm.name(), b64(&Sha512::digest(&self.public)))
     }
+}
+
+/// What a private key file says about itself while it is still locked. The label is not authenticated; only the
+/// published key record proves that a key belongs to a domain and selector.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyLabel {
+    pub domain: String,
+    pub selector: String,
+    pub encrypted: bool,
+}
+
+/// An unlocked private key file: the key and the domain and selector it signs for.
+#[derive(Clone, Debug)]
+pub struct KeyFile {
+    pub domain: String,
+    pub selector: String,
+    pub key: PrivateKey,
 }
 
 /// The algorithm for a registry name accepted by this library.
@@ -120,6 +142,60 @@ fn pem(label: &str, der: &[u8]) -> String {
     let body = b64(der);
     let lines: Vec<&str> = body.as_bytes().chunks(64).map(|c| std::str::from_utf8(c).expect("ascii")).collect();
     format!("-----BEGIN {label}-----\n{}\n-----END {label}-----\n", lines.join("\n"))
+}
+
+/// The label of a key file and its PEM block, without decoding the block.
+fn parse_key_file(data: &[u8]) -> Result<(KeyLabel, Zeroizing<String>)> {
+    static LABEL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\ASDPP-Domain: ([^\n]*)\nSDPP-Selector: ([^\n]*)\n\n").expect("valid regex")
+    });
+    static BLOCK: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"\A-----BEGIN ((?:ENCRYPTED )?PRIVATE KEY)-----\n(?:[A-Za-z0-9+/=]+\n)+",
+            r"-----END ((?:ENCRYPTED )?PRIVATE KEY)-----\n*\z"
+        ))
+        .expect("valid regex")
+    });
+    if data.len() > MAX_KEY_FILE {
+        return Err(Error::Key(format!("The key file is larger than {MAX_KEY_FILE} octets")));
+    }
+    // One character per octet, so that a byte order mark or other text never disappears, and CRLF as LF. The capacity
+    // fits every octet as two UTF-8 octets, so the text is never reallocated and leaves no copy behind.
+    let mut text = Zeroizing::new(String::with_capacity(2 * data.len()));
+    for (i, &b) in data.iter().enumerate() {
+        if !(b == b'\r' && data.get(i + 1) == Some(&b'\n')) {
+            text.push(char::from(b));
+        }
+    }
+    let label = LABEL.captures(&text).ok_or_else(|| {
+        Error::Key(
+            "The key file must begin with the lines \"SDPP-Domain: <domain>\" and \"SDPP-Selector: <selector>\", then an \
+             empty line. They say what the key signs for"
+                .into(),
+        )
+    })?;
+    let (domain, selector) = (label[1].to_string(), label[2].to_string());
+    owner(&domain, &selector)
+        .map_err(|e| Error::Key(format!("The key file names an invalid domain or selector: {}", e.message())))?;
+    let pem = &text[label[0].len()..];
+    let block = BLOCK.captures(pem).filter(|b| b[1] == b[2]).ok_or_else(|| {
+        Error::Key(
+            "After its SDPP-Domain and SDPP-Selector lines, the key file must contain one PEM private key and nothing else"
+                .into(),
+        )
+    })?;
+    Ok((KeyLabel { domain, selector, encrypted: &block[1] != "PRIVATE KEY" }, Zeroizing::new(pem.to_string())))
+}
+
+/// The label of a private key file (see [`crate::key_file_label`]).
+pub fn key_file_label(data: &[u8]) -> Result<KeyLabel> {
+    Ok(parse_key_file(data)?.0)
+}
+
+/// A labeled private key file (see [`crate::load_key_file`]).
+pub fn load_key_file(data: &[u8], passphrase: Option<&str>) -> Result<KeyFile> {
+    let (KeyLabel { domain, selector, .. }, pem) = parse_key_file(data)?;
+    Ok(KeyFile { domain, selector, key: load_private_key(pem.as_bytes(), passphrase)? })
 }
 
 /// Loads a PKCS#8 PEM (`PRIVATE KEY`, RFC 9881 `seed` or `both` form) or a PBES2-encrypted PKCS#8 PEM
@@ -299,9 +375,15 @@ fn pkcs8_der(key: &PrivateKey) -> Zeroizing<Vec<u8>> {
     Zeroizing::new(der)
 }
 
+/// A labeled key file (see [`crate::export_private_key`]).
+pub fn export_private_key(key: &PrivateKey, domain: &str, selector: &str, passphrase: Option<&str>) -> Result<String> {
+    owner(domain, selector)?;
+    Ok(format!("SDPP-Domain: {domain}\nSDPP-Selector: {selector}\n\n{}", export_pem(key, passphrase)?))
+}
+
 /// Seed-only PKCS#8 PEM, or with a passphrase PBES2 / PBKDF2-HMAC-SHA256 (600,000 iterations, 16-byte salt) /
 /// AES-256-CBC (16-byte IV).
-pub fn export_private_key(key: &PrivateKey, passphrase: Option<&str>) -> Result<String> {
+fn export_pem(key: &PrivateKey, passphrase: Option<&str>) -> Result<String> {
     let der = pkcs8_der(key);
     let Some(passphrase) = passphrase else {
         return Ok(pem("PRIVATE KEY", &der));
@@ -351,7 +433,7 @@ mod tests {
         let seed: [u8; 32] = hex(SEED).try_into().unwrap();
         for (name, last) in [("mldsa65", 0x12), ("mldsa87", 0x13)] {
             let key = PrivateKey::from_seed(name, &seed).unwrap();
-            let text = export_private_key(&key, None).unwrap();
+            let text = export_pem(&key, None).unwrap();
             let der = pem_block(&text, "PRIVATE KEY").unwrap();
             assert_eq!(der.len(), 54);
             assert_eq!(der[17], last);
@@ -403,14 +485,15 @@ mod tests {
     #[test]
     fn encrypted_export_round_trips() {
         let key = generate_key(Some("mldsa65")).unwrap();
-        let text = export_private_key(&key, Some("correct horse")).unwrap();
-        assert!(text.starts_with("-----BEGIN ENCRYPTED PRIVATE KEY-----\n"));
-        let loaded = load_private_key(text.as_bytes(), Some("correct horse")).unwrap();
-        assert_eq!(loaded.seed(), key.seed());
-        assert_eq!(loaded.algorithm(), "mldsa65");
-        assert!(load_private_key(text.as_bytes(), Some("wrong")).is_err());
-        assert!(load_private_key(text.as_bytes(), None).is_err());
-        assert!(export_private_key(&key, Some("")).is_err());
+        let text = export_private_key(&key, "example.org", "key1", Some("correct horse")).unwrap();
+        assert!(text.starts_with("SDPP-Domain: example.org\nSDPP-Selector: key1\n\n-----BEGIN ENCRYPTED PRIVATE KEY-----\n"));
+        let loaded = load_key_file(text.as_bytes(), Some("correct horse")).unwrap();
+        assert_eq!((loaded.domain.as_str(), loaded.selector.as_str()), ("example.org", "key1"));
+        assert_eq!(loaded.key.seed(), key.seed());
+        assert_eq!(loaded.key.algorithm(), "mldsa65");
+        assert!(load_key_file(text.as_bytes(), Some("wrong")).is_err());
+        assert!(load_key_file(text.as_bytes(), None).is_err());
+        assert!(export_private_key(&key, "example.org", "key1", Some("")).is_err());
     }
 
     #[test]

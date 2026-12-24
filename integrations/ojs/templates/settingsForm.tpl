@@ -45,6 +45,7 @@ $(function() {
 
 		{fbvFormArea id="sdppSigningArea" title="Automatic Galley PDF Signing"}
 			<p>Status: <strong>{$cliStatus.message|escape}</strong></p>
+			<p>The key file at <code>[sdpp] key_path</code> starts with the domain and selector it signs as (<code>SDPP-Domain: {$domain|escape}</code> and <code>SDPP-Selector: {$activeSelector|escape}</code>). Galleys are signed only when both are this journal's saved domain and selector and its key record is active; otherwise PDFs stay unchanged.</p>
 			{fbvFormSection list=true}
 				{fbvElement type="checkbox" id="sdpp_autoSign" name="autoSign" value=1 checked=$autoSign label="Automatically embed SDPP signature into PDF galleys on Publication::publish"}
 				{fbvElement type="checkbox" id="sdpp_timestamp" name="timestamp" value=1 checked=$timestamp label="Include DNSSEC evidence and a trusted timestamp. Cloudflare receives the selector name; Certum (or DigiCert / Sectigo for a signature alone) receives a hash and nonce."}

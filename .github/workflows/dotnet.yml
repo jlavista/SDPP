@@ -20,6 +20,7 @@ jobs:
       - run: dotnet test libraries/csharp/tests/Sdpp.Tests --configuration Release
         env:
           SDPP_PYTHON: python
+          SDPP_REQUIRE_FIXTURES: '1'
       - run: dotnet test libraries/csharp/tests/Sdpp.Tests --configuration Release --no-build --filter FullyQualifiedName~IdnaWireLabels
         env:
           DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: '1'

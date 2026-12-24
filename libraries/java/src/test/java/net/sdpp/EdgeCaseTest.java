@@ -62,14 +62,16 @@ class EdgeCaseTest {
             byte[] pk = Sdpp.publicKey(key);
             assertEquals(alg.equals("mldsa87") ? 2592 : 1952, pk.length);
             assertEquals(alg, Sdpp.keyAlgorithm(pk));
-            String pem = Sdpp.exportPrivateKey(key);
-            byte[] der = pemBody(pem, "PRIVATE KEY");
+            String label = "SDPP-Domain: example.com\nSDPP-Selector: k2\n\n";
+            String file = Sdpp.exportPrivateKey(key, "example.com", "k2");
+            assertTrue(file.startsWith(label), file);
+            byte[] der = pemBody(file.substring(label.length()), "PRIVATE KEY");
             assertEquals(54, der.length, "RFC 9881 seed-only PrivateKeyInfo");
             assertArrayEquals(new byte[]{(byte) 0x80, 0x20}, Arrays.copyOfRange(der, 20, 22), "seed [0] choice");
             assertArrayEquals(key.seed(), Arrays.copyOfRange(der, 22, 54));
-            SigningKey loaded = Sdpp.loadPrivateKey(ascii(pem));
-            assertEquals(key, loaded);
-            assertArrayEquals(pk, loaded.publicKey());
+            KeyFile loaded = Sdpp.loadKeyFile(ascii(file));
+            assertEquals(new KeyFile("example.com", "k2", key), loaded);
+            assertArrayEquals(pk, loaded.key().publicKey());
             String seedHex = Fixtures.hex(key.seed());
             String seedB64 = Fixtures.b64(key.seed());
             assertFalse(key.toString().contains(seedHex) || key.toString().contains(seedB64), "toString leaks the seed");
@@ -88,7 +90,11 @@ class EdgeCaseTest {
 
     @Test
     void encryptedExportUsesPbes2Pbkdf2HmacSha256Aes256Cbc() {
-        String pem = Sdpp.exportPrivateKey(KEY, "correct horse");
+        String label = "SDPP-Domain: " + DOMAIN + "\nSDPP-Selector: " + SELECTOR + "\n\n";
+        String file = Sdpp.exportPrivateKey(KEY, DOMAIN, SELECTOR, "correct horse");
+        assertTrue(file.startsWith(label), file);
+        assertEquals(new KeyLabel(DOMAIN, SELECTOR, true), Sdpp.keyFileLabel(file));
+        String pem = file.substring(label.length());
         EncryptedPrivateKeyInfo info = EncryptedPrivateKeyInfo.getInstance(pemBody(pem, "ENCRYPTED PRIVATE KEY"));
         assertEquals(PKCSObjectIdentifiers.id_PBES2, info.getEncryptionAlgorithm().getAlgorithm());
         PBES2Parameters pbes2 = PBES2Parameters.getInstance(info.getEncryptionAlgorithm().getParameters());
@@ -100,19 +106,26 @@ class EdgeCaseTest {
         assertEquals(PKCSObjectIdentifiers.id_hmacWithSHA256, kdf.getPrf().getAlgorithm());
         assertEquals(NISTObjectIdentifiers.id_aes256_CBC, pbes2.getEncryptionScheme().getAlgorithm());
         assertEquals(16, ASN1OctetString.getInstance(pbes2.getEncryptionScheme().getParameters()).getOctets().length);
-        assertNotEquals(pem, Sdpp.exportPrivateKey(KEY, "correct horse"), "salt and IV are random");
-        assertEquals(KEY, Sdpp.loadPrivateKey(pem, "correct horse"));
-        assertEquals(KEY, Sdpp.loadPrivateKey(ascii(pem), "correct horse".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        assertNotEquals(file, Sdpp.exportPrivateKey(KEY, DOMAIN, SELECTOR, "correct horse"), "salt and IV are random");
+        assertEquals(new KeyFile(DOMAIN, SELECTOR, KEY), Sdpp.loadKeyFile(file, "correct horse"));
+        assertEquals(KEY, Sdpp.loadKeyFile(ascii(file), "correct horse".getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                .key());
         assertEquals("Passphrase must be nonempty", assertThrows(IllegalArgumentException.class,
-                () -> Sdpp.loadPrivateKey(ascii(pem), "")).getMessage());
+                () -> Sdpp.loadKeyFile(ascii(file), "")).getMessage());
         assertEquals("Passphrase must be nonempty", assertThrows(IllegalArgumentException.class,
-                () -> Sdpp.exportPrivateKey(KEY, "")).getMessage());
-        assertTrue(assertThrows(IllegalArgumentException.class, () -> Sdpp.loadPrivateKey(pem, "wrong"))
+                () -> Sdpp.exportPrivateKey(KEY, DOMAIN, SELECTOR, "")).getMessage());
+        assertTrue(assertThrows(IllegalArgumentException.class, () -> Sdpp.loadKeyFile(file, "wrong"))
                 .getMessage().startsWith("Cannot load private key: "));
-        String plain = Sdpp.exportPrivateKey(KEY);
-        assertEquals(KEY, Sdpp.loadPrivateKey(plain, "ignored for an unencrypted key"));
+        assertEquals("This private key is encrypted; a passphrase is required",
+                assertThrows(IllegalArgumentException.class, () -> Sdpp.loadKeyFile(ascii(file))).getMessage());
+        String plain = Sdpp.exportPrivateKey(KEY, DOMAIN, SELECTOR);
+        assertEquals(KEY, Sdpp.loadKeyFile(plain, "ignored for an unencrypted key").key());
         assertEquals("Expected one PEM PRIVATE KEY or ENCRYPTED PRIVATE KEY block", assertThrows(
                 IllegalArgumentException.class, () -> Sdpp.loadPrivateKey(ascii(plain + plain))).getMessage());
+        for (String[] name : new String[][]{{"", "key1"}, {"example.org", ""}, {"Example.org", "key1"},
+                {"example.org\nX", "key1"}}) {
+            assertThrows(SdppFormatException.class, () -> Sdpp.exportPrivateKey(KEY, name[0], name[1]), name[0]);
+        }
     }
 
     /** Applications often register Bouncy Castle, which also implements ML-DSA, ahead of the JDK's providers. */

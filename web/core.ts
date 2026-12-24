@@ -1,4 +1,4 @@
-// SDPP version 1 core (draft-lavista-sdpp-03): record grammar, limits, ML-DSA signatures, key records and the
+// SDPP version 1 core (draft-lavista-sdpp-04): record grammar, limits, ML-DSA signatures, key records and the
 // verification procedure. Shared by the browser pages and the Node.js library (libraries/node).
 import { sha512 } from '@noble/hashes/sha2.js';
 import { ml_dsa65, ml_dsa87 } from '@noble/post-quantum/ml-dsa.js';

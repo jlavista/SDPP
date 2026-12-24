@@ -23,7 +23,7 @@
         <p class="lede">Create a signing key in your browser and publish one DNS record. <a href="./basics.html#dnssec-and-dns">DNSSEC is recommended.</a> With unsigned DNS you also need an exact HTTPS copy and an independent archive copy of your key record. Your private key is never uploaded.</p>
         <p class="hint">Prefer an offline desktop app or command-line tool? Use <a href="./desktop.html">SDPP Desktop</a> (which includes this same wizard) or the offline <a href="./sign.html">Key &amp; DNS workbench</a>.</p>
       </div>
-      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-03</code></a></p>
+      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-04</code></a></p>
     </header>
     <noscript><p>This setup wizard needs JavaScript to generate your key locally and check your domain's live DNS and HTTPS settings. You can still follow the <a href="./publishers.html">publisher guide</a>.</p></noscript>
 
@@ -40,7 +40,7 @@
       <!-- Step 1: Create key -->
       <section class="verify-card wizard-panel" id="wizard-step-1" aria-labelledby="w1-title">
         <h2 id="w1-title" tabindex="-1">1. Create your signing key</h2>
-        <p class="description">Enter your domain and choose a passphrase to lock your private key file.</p>
+        <p class="description">Enter your domain and choose a passphrase to lock your private key file. The file also records your domain and key name, so signing tools never ask for them.</p>
 
         <form id="w1-form" novalidate>
           <fieldset><legend class="sr">Domain and signing key details</legend>

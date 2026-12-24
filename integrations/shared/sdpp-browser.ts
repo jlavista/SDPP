@@ -11,8 +11,8 @@ import {
 } from '../../web/domain-helpers';
 import { diagnoseAgreement, type Provider } from '../../web/doh';
 import {
-  exportPrivateKey, generateKey, keyFileLabel, loadKeyFile, PassphraseError, publicKeyOf, type KeyFile, type KeyLabel,
-  type PrivateKey,
+  exportPrivateKey, generateKey, keyFileLabel, loadKeyFile, MAX_KEY_FILE, PassphraseError, publicKeyOf, type KeyFile,
+  type KeyLabel, type PrivateKey,
 } from '../../web/keyfile';
 import { inspectPublicKeyFile, inspectPublisherHttps } from '../../web/network';
 import { signFile, signedName, type SignOptions, type SignResult } from '../../web/sign-core';
@@ -23,19 +23,19 @@ import type { Assessment } from '../../web/witness';
 
 export {
   base64, checkPublicKeyFile, DEFAULT_ALGORITHM, exportPrivateKey, generateKey, httpsKeyUrl, keyFileLabel,
-  keyRecordLine, loadKeyFile, owner, PassphraseError, pubFinding, publicKeyOf, publicKeyUrl,
+  keyRecordLine, loadKeyFile, MAX_KEY_FILE, owner, PassphraseError, pubFinding, publicKeyOf, publicKeyUrl,
   revocationLine, signedName, signFile, suggestedDnsHost, suggestNextSelector, utf8,
 };
 export type { Algorithm, KeyFile, KeyLabel, PrivateKey, SignOptions, SignResult };
 
-export interface KeyBundle {
+/** The public records of a key: what a CMS publishes at /.well-known/sdpp/ and in DNS. */
+export interface PublicKeyBundle {
   domain: string;
   selector: string;
   algorithm: Algorithm;
   ownerName: string;
   shortHost: string;
   dnsHint: string;
-  pem: string;
   txt: string;
   pub: string;
   revocation: string;
@@ -43,7 +43,32 @@ export interface KeyBundle {
   httpsPubUrl: string;
 }
 
-/** Generates a new ML-DSA key in the browser and returns the encrypted PEM plus public TXT/PUB records. */
+/** A new key: its public records and its private key file. */
+export interface KeyBundle extends PublicKeyBundle {
+  pem: string;
+}
+
+function publicBundle(domain: string, selector: string, algorithm: Algorithm, pubBytes: Uint8Array): PublicKeyBundle {
+  const host = suggestedDnsHost(domain, selector);
+  return {
+    domain,
+    selector,
+    algorithm,
+    ownerName: owner(domain, selector),
+    shortHost: host.shortHost,
+    dnsHint: host.hint,
+    txt: keyRecordLine(algorithm, pubBytes),
+    pub: base64(pubBytes),
+    revocation: revocationLine(algorithm),
+    httpsTxtUrl: httpsKeyUrl(domain, selector),
+    httpsPubUrl: publicKeyUrl(domain, selector),
+  };
+}
+
+/**
+ * Generates a new ML-DSA key in the browser and returns its key file, labeled with the domain and selector it signs
+ * as and encrypted with the passphrase, plus the public TXT/PUB records.
+ */
 export async function createKeyBundle(
   domain: string,
   selector: string,
@@ -52,27 +77,27 @@ export async function createKeyBundle(
 ): Promise<KeyBundle> {
   const cleanDomain = domain.trim().toLowerCase().replace(/\.$/, '');
   const cleanSelector = selector.trim().toLowerCase();
-  const ownerName = owner(cleanDomain, cleanSelector);
+  owner(cleanDomain, cleanSelector);
   const key = generateKey(algorithm);
-  const pubBytes = publicKeyOf(key);
-  const txt = keyRecordLine(algorithm, pubBytes);
-  const pub = base64(pubBytes);
-  const pem = await exportPrivateKey(key, cleanDomain, cleanSelector, passphrase);
-  const host = suggestedDnsHost(cleanDomain, cleanSelector);
-  return {
-    domain: cleanDomain,
-    selector: cleanSelector,
-    algorithm,
-    ownerName,
-    shortHost: host.shortHost,
-    dnsHint: host.hint,
-    pem,
-    txt,
-    pub,
-    revocation: revocationLine(algorithm),
-    httpsTxtUrl: httpsKeyUrl(cleanDomain, cleanSelector),
-    httpsPubUrl: publicKeyUrl(cleanDomain, cleanSelector),
-  };
+  try {
+    const pem = await exportPrivateKey(key, cleanDomain, cleanSelector, passphrase);
+    return { ...publicBundle(cleanDomain, cleanSelector, algorithm, publicKeyOf(key)), pem };
+  } finally {
+    key.seed.fill(0);
+  }
+}
+
+/**
+ * The public records of an existing private key file. The domain and selector come from the key file, never from a
+ * form; the key is used only to derive its public key and is then erased.
+ */
+export async function loadKeyBundle(bytes: Uint8Array, passphrase?: string): Promise<PublicKeyBundle> {
+  const { domain, selector, key } = await loadKeyFile(bytes, passphrase);
+  try {
+    return publicBundle(domain, selector, key.algorithm, publicKeyOf(key));
+  } finally {
+    key.seed.fill(0);
+  }
 }
 
 export interface LiveCheckResult {

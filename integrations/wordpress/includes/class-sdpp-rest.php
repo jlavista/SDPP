@@ -171,14 +171,25 @@ final class SDPP_REST {
             return new WP_Error('sdpp_invalid_identity', 'Invalid domain or selector.', ['status' => 400]);
         }
 
-        // Enforce that signatures match this site's configured domain and a published, non-revoked selector.
+        // Enforce the signing rule independently of the browser: the signature names this site's domain and active
+        // selector, whose published key record can sign (not revoked, no retirement cutoff).
         $settings = SDPP_Validator::get_settings();
         $configured_domain = SDPP_Validator::normalize_domain((string) ($settings['domain'] ?? ''));
+        $active_selector = strtolower(trim((string) ($settings['active_selector'] ?? '')));
         $selectors = is_array($settings['selectors'] ?? null) ? $settings['selectors'] : [];
         $selector_entry = isset($selectors[$selector]) && is_array($selectors[$selector]) ? $selectors[$selector] : null;
         $expected_txt = is_array($selector_entry) ? trim((string) ($selector_entry['txt'] ?? '')) : '';
-        if ($configured_domain === '' || $domain !== $configured_domain || $expected_txt === '' || SDPP_Validator::is_revocation_record($expected_txt)) {
-            return new WP_Error('sdpp_identity_mismatch', 'Signature domain or selector does not match an active published key on this site.', ['status' => 400]);
+        $site = $active_selector . '._sdpp.' . $configured_domain;
+        if ($configured_domain === '' || $active_selector === '') {
+            return new WP_Error('sdpp_identity_mismatch', 'This site has no active key to sign with. Nothing was saved.', ['status' => 400]);
+        }
+        if ($domain !== $configured_domain || $selector !== $active_selector) {
+            return new WP_Error('sdpp_identity_mismatch', 'The key signs as ' . $selector . '._sdpp.' . $domain
+                . ', but this site signs as ' . $site . '. Nothing was saved.', ['status' => 400]);
+        }
+        if (!SDPP_Validator::is_active_key_record($expected_txt)) {
+            return new WP_Error('sdpp_identity_mismatch', $site . ' has no active key record (missing, revoked or retired). Nothing was saved.',
+                ['status' => 400]);
         }
 
         if ($mode === 'detached') {

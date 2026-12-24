@@ -8,9 +8,9 @@ self-contained program: no installer, no runtime, nothing else to download.
   sdpp help                   list every command
   sdpp help sign              help for one command
   sdpp keygen --domain example.org --selector press1
-  sdpp sign report.pdf --embed --domain example.org --selector press1 --key press1.pem
-  sdpp sign notes.txt --no-timestamp --domain example.org --selector press1 --key press1.pem
-  sdpp sign-folder ./press --embed --domain example.org --selector press1 --key press1.pem
+  sdpp sign report.pdf --embed --key press1.pem
+  sdpp sign notes.txt --no-timestamp --key press1.pem
+  sdpp sign-folder ./press --embed --key press1.pem
   sdpp verify report-signed.pdf
   sdpp preserve notes.txt --confirm
   sdpp renew notes.txt.sdpp
@@ -21,12 +21,16 @@ self-contained program: no installer, no runtime, nothing else to download.
 keygen creates an ML-DSA-87 key (--alg mldsa65 for smaller signatures) and
 writes three files: press1.pem (the private key, encrypted with your
 passphrase), press1.txt (the key record to publish in DNS at
-press1._sdpp.example.org) and press1.pub (the public key). You can send
-the signed file privately. Only key information needs to be public.
+press1._sdpp.example.org) and press1.pub (the public key). press1.pem
+starts with two lines that name example.org and press1, so signing needs
+only --key. You can send the signed file privately. Only key information
+needs to be public.
 
-Signing checks DNSSEC locally using Cloudflare DNS and asks Certum to
-timestamp the signature and chain together. Without a usable chain, or
-with --no-dns-evidence, DigiCert or Sectigo can timestamp the signature
+Signing first asks Cloudflare DNS for the key named in the key file and
+signs nothing if DNS has a different or revoked key. It then checks
+DNSSEC locally and asks Certum to timestamp the signature and chain
+together. Without a usable chain, or with --no-dns-evidence, which also
+skips the key check, DigiCert or Sectigo can timestamp the signature
 alone. Use --no-timestamp to sign offline. Check warnings for missing
 proof. With your consent, "preserve" can add it to a verified copy now,
 not retroactively. The resolver sees the domain and selector. Timestamp

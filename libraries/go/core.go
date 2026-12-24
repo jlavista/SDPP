@@ -20,7 +20,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// Size limits (draft-lavista-sdpp-03, "Size limits"). A record or file exceeding one is Invalid.
+// Size limits (draft-lavista-sdpp-04, "Size limits"). A record or file exceeding one is Invalid.
 const (
 	// MaxSignedPart is the maximum length in octets of a record's signed part, from "v=" through the
 	// end of the b value.
@@ -43,7 +43,7 @@ const (
 	MaxHTTPSKeyFile = 256
 )
 
-// Signature algorithm names (the registry of draft-lavista-sdpp-03).
+// Signature algorithm names (the registry of draft-lavista-sdpp-04).
 const (
 	// AlgorithmMLDSA65 is pure ML-DSA-65 (FIPS 204): 1952-octet public key, 3309-octet signature.
 	AlgorithmMLDSA65 = "mldsa65"

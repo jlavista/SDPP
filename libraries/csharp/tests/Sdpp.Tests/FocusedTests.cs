@@ -119,7 +119,9 @@ public class FocusedKeys
             var pub = Sdpp.PublicKey(key);
             Assert.Equal((alg, size, 32), (key.Algorithm, pub.Length, key.Seed.Length));
             Assert.Equal(alg, Sdpp.KeyAlgorithm(pub));
-            Assert.Equal(pub, Sdpp.PublicKey(Sdpp.LoadPrivateKey(Sdpp.ExportPrivateKey(key))));
+            var file = Sdpp.LoadKeyFile(Sdpp.ExportPrivateKey(key, "example.org", "key1"));
+            Assert.Equal(("example.org", "key1"), (file.Domain, file.Selector));
+            Assert.Equal(pub, Sdpp.PublicKey(file.Key));
             Assert.Equal($"v=SDPP1; a={alg}; ph={Convert.ToBase64String(SHA512.HashData(pub))}", Sdpp.DnsTxtRecord(pub));
         }
         Assert.Equal("mldsa87", Sdpp.GenerateKey().Algorithm);
@@ -137,9 +139,12 @@ public class FocusedKeys
     {
         var key = Sdpp.GenerateKey();
         const string passphrase = "pässwörd ✓";
-        var pem = Sdpp.ExportPrivateKey(key, passphrase);
-        var other = Sdpp.ExportPrivateKey(key, passphrase);
-        Assert.StartsWith("-----BEGIN ENCRYPTED PRIVATE KEY-----\n", pem);
+        const string label = "SDPP-Domain: example.org\nSDPP-Selector: key1\n\n";
+        var file = Sdpp.ExportPrivateKey(key, "example.org", "key1", passphrase);
+        var other = Sdpp.ExportPrivateKey(key, "example.org", "key1", passphrase);
+        Assert.StartsWith(label + "-----BEGIN ENCRYPTED PRIVATE KEY-----\n", file);
+        Assert.Equal(new KeyLabel("example.org", "key1", true), Sdpp.KeyFileLabel(file));
+        var pem = file[label.Length..];
         var fields = PemEncoding.Find(pem);
         var der = Convert.FromBase64String(pem[fields.Base64Data]);
 
@@ -160,17 +165,23 @@ public class FocusedKeys
         Assert.Equal(16, scheme.ReadOctetString().Length);
         Assert.NotEmpty(epki.ReadOctetString());
         Assert.False(epki.HasData);
-        Assert.NotEqual(pem, other);
+        Assert.NotEqual(file, other);
 
         // .NET's own PKCS#8 reader decrypts it to the seed-only form.
         var info = Pkcs8PrivateKeyInfo.DecryptAndDecode(passphrase, der, out _);
         Assert.Equal("2.16.840.1.101.3.4.3.19", info.AlgorithmId.Value);
         Assert.Equal(new byte[] { 0x80, 0x20 }.Concat(key.Seed).ToArray(), info.PrivateKeyBytes.ToArray());
 
-        Assert.Equal(key.Seed, Sdpp.LoadPrivateKey(pem, passphrase).Seed);
-        Assert.Equal(key.Seed, Sdpp.LoadPrivateKey(Encoding.ASCII.GetBytes(pem), Encoding.UTF8.GetBytes(passphrase)).Seed);
-        Assert.ThrowsAny<SdppFormatException>(() => Sdpp.LoadPrivateKey(pem, "wrong"));
-        Assert.ThrowsAny<SdppFormatException>(() => Sdpp.LoadPrivateKey(pem, (string?)null));
+        var loaded = Sdpp.LoadKeyFile(file, passphrase);
+        Assert.Equal(("example.org", "key1"), (loaded.Domain, loaded.Selector));
+        Assert.Equal(key.Seed, loaded.Key.Seed);
+        Assert.Equal(key.Seed, Sdpp.LoadKeyFile(Encoding.ASCII.GetBytes(file), Encoding.UTF8.GetBytes(passphrase)).Key.Seed);
+        Assert.Contains("wrong passphrase", Assert.ThrowsAny<SdppFormatException>(() => Sdpp.LoadKeyFile(file, "wrong")).Message);
+        Assert.Contains("passphrase is required", Assert.ThrowsAny<SdppFormatException>(() => Sdpp.LoadKeyFile(file)).Message);
+        Assert.Contains("nonempty", Assert.ThrowsAny<SdppFormatException>(() => Sdpp.LoadKeyFile(file, "")).Message);
+        Assert.ThrowsAny<SdppFormatException>(() => Sdpp.ExportPrivateKey(key, "example.org", "key1", ""));
+        foreach (var (domain, selector) in new[] { ("", "key1"), ("example.org", ""), ("Example.org", "key1"), ("example.org\nX", "key1") })
+            Assert.ThrowsAny<SdppFormatException>(() => Sdpp.ExportPrivateKey(key, domain, selector));
     }
 
     [Fact]

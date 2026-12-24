@@ -5,9 +5,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Assumptions;
-import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
 import java.io.File;
 import java.io.IOException;
@@ -24,7 +23,9 @@ import static net.sdpp.Fixtures.CONTENT;
 import static net.sdpp.Fixtures.DIR;
 import static net.sdpp.Fixtures.DNS_OWNER;
 import static net.sdpp.Fixtures.DNS_TXT;
+import static net.sdpp.Fixtures.DOMAIN;
 import static net.sdpp.Fixtures.KEY;
+import static net.sdpp.Fixtures.SELECTOR;
 import static net.sdpp.Fixtures.SIDECAR;
 import static net.sdpp.Fixtures.T;
 import static net.sdpp.Fixtures.b64;
@@ -33,27 +34,40 @@ import static net.sdpp.Fixtures.statuses;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 /**
- * Interoperability with the Python library 0.4.0-preview.5 ({@code python/sdpp}). Runs only with
- * {@code -Dsdpp.python=<python with the library's dependencies>} and when {@code python/sdpp/__init__.py} declares
- * version 0.4.0-preview.5.
+ * Interoperability with the Python library 0.4.0-preview.6 ({@code python/sdpp}). Runs only with
+ * {@code -Dsdpp.python=<python with the library's dependencies>} (or that interpreter in the environment variable
+ * {@code SDPP_PYTHON}) and when {@code python/sdpp/__init__.py} declares version 0.4.0-preview.6. With
+ * {@code SDPP_REQUIRE_FIXTURES=1} the tests fail instead of being skipped.
  */
-@EnabledIfSystemProperty(named = "sdpp.python", matches = "[^$].*",
-        disabledReason = "set -Dsdpp.python=<python executable> to run the interop tests")
 class PythonInteropTest {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final String PASSWORD = "pässword";
     private static final Path PYTHON_LIBRARY = DIR.getParent().resolve("python");
     private static String python;
 
-    @BeforeAll
-    static void requirePython() throws IOException {
-        python = System.getProperty("sdpp.python");
+    /** Each test is skipped, or fails with {@code SDPP_REQUIRE_FIXTURES=1}, unless Python is available. */
+    @BeforeEach
+    void requirePython() throws IOException {
+        python = System.getProperty("sdpp.python", "");
+        if (python.isEmpty() || python.startsWith("$")) {
+            python = System.getenv().getOrDefault("SDPP_PYTHON", "");
+        }
+        require(!python.isEmpty(), "set -Dsdpp.python=<python executable> or SDPP_PYTHON to run the interop tests");
         Path init = PYTHON_LIBRARY.resolve("sdpp").resolve("__init__.py");
-        Assumptions.assumeTrue(Files.isRegularFile(init)
-                        && Files.readString(init, StandardCharsets.UTF_8).contains("__version__ = \"0.4.0-preview.5\""),
-                "the Python library at " + init + " is not version 0.4.0-preview.5");
+        require(Files.isRegularFile(init)
+                        && Files.readString(init, StandardCharsets.UTF_8).contains("__version__ = \"0.4.0-preview.6\""),
+                "the Python library at " + init + " is not version 0.4.0-preview.6");
+    }
+
+    /** Skips the tests unless {@code ready}, or fails them with {@code SDPP_REQUIRE_FIXTURES=1}. */
+    private static void require(boolean ready, String reason) {
+        if (!ready && "1".equals(System.getenv("SDPP_REQUIRE_FIXTURES"))) {
+            fail("Python interoperability is required: " + reason);
+        }
+        Assumptions.assumeTrue(ready, reason);
     }
 
     /** Runs a Python script in {@code dir} and returns its last output line. */
@@ -117,9 +131,9 @@ class PythonInteropTest {
         input.putObject("txt").put(DNS_OWNER, DNS_TXT)
                 .put("j1._sdpp.example.net", Sdpp.dnsTxtRecord(key.publicKey()))
                 .put("k2._sdpp.example.com", Sdpp.dnsTxtRecord(key65.publicKey()));
-        input.put("locked", Sdpp.exportPrivateKey(key65, PASSWORD));
+        input.put("locked", Sdpp.exportPrivateKey(key65, "example.com", "k2", PASSWORD));
         input.put("password", PASSWORD);
-        input.put("plain", Sdpp.exportPrivateKey(KEY));
+        input.put("plain", Sdpp.exportPrivateKey(KEY, DOMAIN, SELECTOR));
         Files.writeString(dir.resolve("input.json"), JSON.writeValueAsString(input), StandardCharsets.UTF_8);
         String out = run(dir, """
                 import base64, json, sdpp
@@ -137,11 +151,12 @@ class PythonInteropTest {
                     off = sdpp.verify_offline(data, sidecar=side, filename=f.get("filename"))
                     results.append({"binding": rep.binding, "statuses": [r.status for r in rep.records],
                                     "offline": [o.valid for o in off]})
-                locked = sdpp.load_private_key(inp["locked"], inp["password"])
-                plain = sdpp.load_private_key(inp["plain"])
-                print(json.dumps({"results": results, "locked_alg": sdpp.key_algorithm(locked),
-                                  "locked_pub": base64.b64encode(sdpp.public_key(locked)).decode(),
-                                  "plain_export": sdpp.export_private_key(plain)}))
+                locked = sdpp.load_key_file(inp["locked"], inp["password"])
+                plain = sdpp.load_key_file(inp["plain"])
+                print(json.dumps({"results": results, "locked_alg": sdpp.key_algorithm(locked.key),
+                                  "locked_name": [locked.domain, locked.selector],
+                                  "locked_pub": base64.b64encode(sdpp.public_key(locked.key)).decode(),
+                                  "plain_export": sdpp.export_private_key(plain.key, plain.domain, plain.selector)}))
                 """);
         JsonNode result = JSON.readTree(out);
         int n = 0;
@@ -156,8 +171,10 @@ class PythonInteropTest {
         }
         assertEquals(manifest.size(), n);
         assertEquals("mldsa65", result.get("locked_alg").asText());
+        assertEquals(List.of("example.com", "k2"), JSON.convertValue(result.get("locked_name"), List.class));
         assertEquals(b64(key65.publicKey()), result.get("locked_pub").asText());
-        assertEquals(Sdpp.exportPrivateKey(KEY), result.get("plain_export").asText(), "seed-only PKCS#8 is canonical");
+        assertEquals(Sdpp.exportPrivateKey(KEY, DOMAIN, SELECTOR), result.get("plain_export").asText(),
+                "the unencrypted key file is canonical");
     }
 
     /** The record text through {@code "; b="} of each record in a payload or sidecar. */
@@ -175,7 +192,7 @@ class PythonInteropTest {
         Path dir = Fixtures.work("interop-python-to-java");
         ObjectNode input = JSON.createObjectNode();
         input.put("fixtures", DIR.toString());
-        input.put("key", Sdpp.exportPrivateKey(KEY));
+        input.put("key", Sdpp.exportPrivateKey(KEY, DOMAIN, SELECTOR));
         input.put("time", T);
         input.put("content", b64(CONTENT));
         input.put("password", PASSWORD);
@@ -184,18 +201,18 @@ class PythonInteropTest {
                 import base64, json, sdpp
                 inp = json.load(open("input.json", encoding="utf-8"))
                 cases = json.load(open(inp["fixtures"] + "/sdpp-embedded-vectors-00.json", encoding="utf-8"))["cases"]
-                key = sdpp.load_private_key(inp["key"])
+                file = sdpp.load_key_file(inp["key"])
                 fresh = sdpp.generate_key("mldsa65")
                 t = inp["time"]
                 out = {"txt": sdpp.dns_txt_record(sdpp.public_key(fresh)), "files": [],
-                       "locked": sdpp.export_private_key(fresh, inp["password"]),
+                       "locked": sdpp.export_private_key(fresh, "example.net", "p1", inp["password"]),
                        "fresh_pub": base64.b64encode(sdpp.public_key(fresh)).decode()}
                 for i, c in enumerate(cases):
                     if "unsigned_base64" not in c:
                         continue
                     b, name = c["binding"], c["filename"]
                     unsigned = base64.b64decode(c["unsigned_base64"])
-                    keyed = sdpp.sign_embedded(unsigned, "example.org", "key1", key, time=t,
+                    keyed = sdpp.sign_embedded(unsigned, file.domain, file.selector, file.key, time=t,
                                                source="https://example.org/" + b, filename=name)
                     open(f"keyed{i}", "wb").write(keyed)
                     res = sdpp.sign_file(unsigned, "example.net", "p1", fresh, filename=name, embed=True)
@@ -204,7 +221,7 @@ class PythonInteropTest {
                                          "keyed": f"keyed{i}", "fresh": f"fresh{i}"})
                 text = base64.b64decode(inp["content"])
                 open("text.sdpp", "wb").write(sdpp.sign_detached(text, "example.net", "p1", fresh))
-                open("keyed.sdpp", "wb").write(sdpp.sign_detached(text, "example.org", "key1", key, time=t))
+                open("keyed.sdpp", "wb").write(sdpp.sign_detached(text, file.domain, file.selector, file.key, time=t))
                 json.dump(out, open("output.json", "w", encoding="utf-8"))
                 print("ok")
                 """);
@@ -247,10 +264,11 @@ class PythonInteropTest {
         assertTrue(Sdpp.isVerified(Sdpp.verify(CONTENT, net.options(VerifyOptions.builder().sidecar(keyedSidecar)))));
         assertTrue(Sdpp.isVerified(Sdpp.verify(CONTENT, net.options(VerifyOptions.builder()
                 .sidecar(Files.readAllBytes(dir.resolve("text.sdpp")))))));
-        SigningKey loaded = Sdpp.loadPrivateKey(out.get("locked").asText(), PASSWORD);
-        assertEquals("mldsa65", loaded.algorithm());
-        assertEquals(out.get("fresh_pub").asText(), b64(loaded.publicKey()));
-        assertEquals(txt, Sdpp.dnsTxtRecord(loaded.publicKey()));
+        KeyFile loaded = Sdpp.loadKeyFile(out.get("locked").asText(), PASSWORD);
+        assertEquals(List.of("example.net", "p1", "mldsa65"),
+                List.of(loaded.domain(), loaded.selector(), loaded.key().algorithm()));
+        assertEquals(out.get("fresh_pub").asText(), b64(loaded.key().publicKey()));
+        assertEquals(txt, Sdpp.dnsTxtRecord(loaded.key().publicKey()));
     }
 
     @Test

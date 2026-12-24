@@ -6,7 +6,7 @@ Sign published academic PDFs with **Simple Domain Provenance Protocol (SDPP)** p
 
 ## Install (2 minutes)
 
-1. Build the preview with `npm run build` at the source root. Use `dist/downloads/sdpp-ojs-0.4.0-preview.5.tar.gz` (OJS numeric version `0.4.0.5`). The published 0.3.0 plugin predates witnesses.
+1. Build the preview with `npm run build` at the source root. Use `dist/downloads/sdpp-ojs-0.4.0-preview.6.tar.gz` (OJS numeric version `0.4.0.6`). The published 0.3.0 plugin predates witnesses.
 2. In OJS, go to **Website Settings → Plugins → Upload A New Plugin** and upload the preview archive.
 3. Enable **SDPP Provenance** under **Generic Plugins**, then click **Settings**.
 4. Click **Generate ML-DSA-87 Key Pair** (private `.pem` downloads straight to your computer — never saved in OJS) and **Save**. Use DNSSEC if available. Add the displayed DNS TXT record.
@@ -26,6 +26,8 @@ key_passphrase = "your-strong-passphrase"
 ```
 
 Once enabled in plugin settings, every newly published PDF galley is automatically signed in-place (`--embed`) with an embedded ML-DSA signature and RFC 3161 timestamp during `Publication::publish`.
+
+The key file starts with the domain and selector it signs as, for example `SDPP-Domain: journal.example.org` and `SDPP-Selector: journal1`, then an empty line and the PEM key. Keys generated in the browser already have these lines. One `key_path` serves every journal on the server, so a galley is signed only for the journal whose saved domain and active selector the key file names, and only while that selector's key record is active (not revoked or retired). Before replacing a galley, the plugin also requires the CLI to report the same domain, selector and key record, and an embedded signature. Otherwise the PDF stays unchanged and the reason is logged. The settings page shows the name the key file signs as.
 
 ## Note on `/.well-known/sdpp/` routing
 

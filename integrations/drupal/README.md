@@ -1,13 +1,13 @@
-# SDPP Provenance Module for Drupal 10 / 11 (0.4.0-preview.5)
+# SDPP Provenance Module for Drupal 10 / 11 (0.4.0-preview.6)
 
 Publish post-quantum SDPP domain keys directly from Drupal at `/.well-known/sdpp/<selector>.{txt,pub}` (with exact `text/plain` and CORS headers) and automatically sign uploaded PDFs, images, and documents with ML-DSA.
 
 ## Installation
 
-1. Build the preview with `npm run build` at the source root. Use `dist/downloads/sdpp-drupal-0.4.0-preview.5.tar.gz`. The published 0.3.0 module predates witnesses.
+1. Build the preview with `npm run build` at the source root. Use `dist/downloads/sdpp-drupal-0.4.0-preview.6.tar.gz`. The published 0.3.0 module predates witnesses.
 2. Extract it into your site's `modules/contrib/sdpp` (or `modules/custom/sdpp`) folder:
    ```bash
-   tar -xzf sdpp-drupal-0.4.0-preview.5.tar.gz -C web/modules/contrib/
+   tar -xzf sdpp-drupal-0.4.0-preview.6.tar.gz -C web/modules/contrib/
    ```
 3. Enable the module via Drupal Admin (**Extend → SDPP Provenance**) or Drush:
    ```bash
@@ -34,7 +34,10 @@ To configure signing via `hook_file_insert()`:
    $settings['sdpp_key_path'] = '/path/outside/webroot/press1.pem';
    $settings['sdpp_key_passphrase'] = 'your-passphrase';
    ```
-3. Check **Automatically sign uploaded public files** in `/admin/config/services/sdpp`.
+   The key file starts with the domain and selector it signs as, for example `SDPP-Domain: example.org` and `SDPP-Selector: press1`, then an empty line and the PEM key. Keys generated in the browser already have these lines.
+3. Check **Automatically sign uploaded public files** in `/admin/config/services/sdpp`. Step 4 shows the name the key file signs as.
+
+Signing fails closed. Before running the CLI, the module reads the key file's lines (without the passphrase) and requires the configured domain and active selector, whose published key record must be active (not revoked or retired). Before replacing a file or its `.sdpp` sidecar, it requires the CLI to report the same domain, selector and key record. Otherwise the file and its file entity stay unchanged, and the reason is logged.
 
 ## Note on `.htaccess` for `/.well-known/`
 

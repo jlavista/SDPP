@@ -78,7 +78,7 @@ for name in sys.argv[1:] or ["Python", "Node.js", "Go", "Rust", "C#", "Java"]:
             assert owner == "key1._sdpp.example.org", owner
             return sdpp.Answer((key_record,), "secure")
 
-        (directory / "key1.pem").write_text(sdpp.export_private_key(key, "passphrase"), encoding="ascii")
+        (directory / "key1.pem").write_text(sdpp.export_private_key(key, "example.org", "key1", "passphrase"), encoding="ascii")
         for data, embedded in [(PDF, True), (b"outside the PDF profile", False)]:
             (directory / "report.pdf").write_bytes(data)
             subprocess.run(command, cwd=directory, check=True, timeout=120)

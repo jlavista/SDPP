@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 
 namespace Sdpp;
 
-/// <summary>One supported signature algorithm (the registry of draft-lavista-sdpp-03).</summary>
+/// <summary>One supported signature algorithm (the registry of draft-lavista-sdpp-04).</summary>
 internal sealed class Alg
 {
     public required string Name { get; init; }
@@ -125,9 +125,20 @@ public sealed class PrivateKey
     public override string ToString() => $"PrivateKey({Algorithm})";
 }
 
-/// <summary>PKCS#8 ML-DSA private keys (RFC 9881), unencrypted and PBES2-encrypted.</summary>
+/// <summary>
+/// What a private key file says about itself while it is still locked: the domain and selector it signs for, and whether
+/// its key is encrypted. The label is not authenticated; only the published key record proves that a key belongs to a
+/// domain and selector.
+/// </summary>
+public sealed record KeyLabel(string Domain, string Selector, bool Encrypted);
+
+/// <summary>An unlocked private key file: the key and the domain and selector it signs for.</summary>
+public sealed record KeyFile(string Domain, string Selector, PrivateKey Key);
+
+/// <summary>PKCS#8 ML-DSA private keys (RFC 9881), unencrypted and PBES2-encrypted, and the labeled files that hold them.</summary>
 internal static class Keys
 {
+    public const int MaxKeyFile = 16384;
     public const int Pbkdf2Iterations = 600_000;
     private const string Pbes2Oid = "1.2.840.113549.1.5.13";
     private const string Pbkdf2Oid = "1.2.840.113549.1.5.12";
@@ -138,6 +149,55 @@ internal static class Keys
     private static readonly byte[] SeedChoice = Convert.FromHexString("04228020");
     private static readonly Regex PemBlock = new(
         @"-----BEGIN ([A-Z0-9 ]+)-----\r?\n([\s\S]*?)-----END \1-----", RegexOptions.CultureInvariant);
+    private static readonly Regex FileLabel = new(
+        @"\ASDPP-Domain: ([^\n]*)\nSDPP-Selector: ([^\n]*)\n\n", RegexOptions.CultureInvariant);
+    private static readonly Regex FileBlock = new(
+        @"\A-----BEGIN ((?:ENCRYPTED )?PRIVATE KEY)-----\n(?:[A-Za-z0-9+/=]+\n)+-----END \1-----\n*\z", RegexOptions.CultureInvariant);
+
+    /// <summary>The label of a key file and its PEM block (with LF line ends), without decoding the block.</summary>
+    private static (KeyLabel Label, string Pem) ParseFile(byte[] data)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        if (data.Length > MaxKeyFile) throw new SdppFormatException($"The key file is larger than {MaxKeyFile} octets");
+        // One character per octet, so that a byte order mark or other text never disappears.
+        var text = B.Latin1.GetString(data).Replace("\r\n", "\n", StringComparison.Ordinal);
+        var label = FileLabel.Match(text);
+        if (!label.Success)
+        {
+            throw new SdppFormatException("The key file must begin with the lines \"SDPP-Domain: <domain>\" and " +
+                                          "\"SDPP-Selector: <selector>\", then an empty line. They say what the key signs for");
+        }
+        var (domain, selector) = (label.Groups[1].Value, label.Groups[2].Value);
+        try { Core.Owner(domain, selector); }
+        catch (SdppFormatException ex)
+        {
+            throw new SdppFormatException($"The key file names an invalid domain or selector: {ex.Message}", ex);
+        }
+        var pem = text[label.Length..];
+        var block = FileBlock.Match(pem);
+        if (!block.Success)
+        {
+            throw new SdppFormatException("After its SDPP-Domain and SDPP-Selector lines, the key file must contain one PEM " +
+                                          "private key and nothing else");
+        }
+        return (new KeyLabel(domain, selector, block.Groups[1].Value != "PRIVATE KEY"), pem);
+    }
+
+    public static KeyLabel Label(byte[] data) => ParseFile(data).Label;
+
+    /// <summary>The label first, so that a label error comes before a missing passphrase.</summary>
+    public static KeyFile LoadFile(byte[] data, byte[]? passphrase)
+    {
+        var (label, pem) = ParseFile(data);
+        return new KeyFile(label.Domain, label.Selector, Load(B.Ascii.GetBytes(pem), passphrase));
+    }
+
+    /// <summary>The key file text: the label, an empty line and the PEM of <see cref="Export"/>.</summary>
+    public static string ExportFile(PrivateKey key, string domain, string selector, byte[]? passphrase)
+    {
+        Core.Owner(domain, selector);
+        return $"SDPP-Domain: {domain}\nSDPP-Selector: {selector}\n\n" + Export(key, passphrase);
+    }
 
     private static byte[] Secret(byte[] passphrase)
     {

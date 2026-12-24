@@ -2,8 +2,8 @@
 //!
 //! Sign files offline with a post-quantum ML-DSA key (FIPS 204; `mldsa87` by default, or `mldsa65`) and verify
 //! them using DNSSEC or, for unsigned DNS, three independent resolvers with witness checks on by default. This
-//! crate implements version 0.4.0-preview.5 of the cross-language SDPP library API (`libraries/API.md`) and the protocol of
-//! `draft-lavista-sdpp-03`; with the `deterministic` option its records are byte-identical to the Go reference.
+//! crate implements version 0.4.0-preview.6 of the cross-language SDPP library API (`libraries/API.md`) and the protocol of
+//! `draft-lavista-sdpp-04`; with the `deterministic` option its records are byte-identical to the Go reference.
 //!
 //! ```no_run
 //! let key = sdpp::generate_key(None)?; // mldsa87
@@ -41,12 +41,12 @@ use crate::mldsa::Algorithm;
 pub use crate::core::{Answer, DnsState, DomainGroup, Record, RecordResult, Report, Status, TimeEvidence, TimeStatus, VerificationSummary};
 pub use crate::embed::Extracted;
 pub use crate::error::{Error, Result};
-pub use crate::keys::{PBKDF2_ITERATIONS, PrivateKey};
+pub use crate::keys::{KeyFile, KeyLabel, MAX_KEY_FILE, PBKDF2_ITERATIONS, PrivateKey};
 pub use crate::timestamps::{TimestampEvidence, TimestampProof, TsaRoots};
 pub use crate::witness::{Observation, Witness, WitnessPolicy, WitnessReport};
 
 /// Library API version (`libraries/API.md`).
-pub const VERSION: &str = "0.4.0-preview.5";
+pub const VERSION: &str = "0.4.0-preview.6";
 
 /// Signature algorithm registry names, default first.
 pub const ALGORITHMS: [&str; 2] = ["mldsa87", "mldsa65"];
@@ -354,15 +354,39 @@ pub fn generate_key(algorithm: Option<&str>) -> Result<PrivateKey> {
     keys::generate_key(algorithm)
 }
 
-/// Loads a PEM `PRIVATE KEY` (RFC 9881 PKCS#8, seed or both form) or `ENCRYPTED PRIVATE KEY` (PBES2).
+/// The domain and selector of a private key file, and whether it is encrypted. Needs no passphrase and does not check
+/// the key itself. The file must be exactly
+///
+/// ```text
+/// SDPP-Domain: example.org
+/// SDPP-Selector: key1
+///
+/// -----BEGIN ENCRYPTED PRIVATE KEY-----
+/// ...
+/// -----END ENCRYPTED PRIVATE KEY-----
+/// ```
+///
+/// or the same with `PRIVATE KEY`, with LF or CRLF line ends. Every failure is [`Error::Key`].
+pub fn key_file_label(data: &[u8]) -> Result<KeyLabel> {
+    keys::key_file_label(data)
+}
+
+/// Reads a labeled private key file: its label like [`key_file_label`], then its key like [`load_private_key`]. Label
+/// errors are reported before a missing passphrase.
+pub fn load_key_file(data: &[u8], passphrase: Option<&str>) -> Result<KeyFile> {
+    keys::load_key_file(data, passphrase)
+}
+
+/// Loads a bare PEM `PRIVATE KEY` (RFC 9881 PKCS#8, seed or both form) or `ENCRYPTED PRIVATE KEY` (PBES2). It ignores
+/// the label of an SDPP key file: [`load_key_file`] says which domain and selector the key signs for.
 pub fn load_private_key(data: &[u8], passphrase: Option<&str>) -> Result<PrivateKey> {
     keys::load_private_key(data, passphrase)
 }
 
-/// Seed-only PKCS#8 PEM; encrypted with PBES2 / PBKDF2-HMAC-SHA256 (600,000 iterations) / AES-256-CBC if a
-/// passphrase is given.
-pub fn export_private_key(key: &PrivateKey, passphrase: Option<&str>) -> Result<String> {
-    keys::export_private_key(key, passphrase)
+/// The private key file for [`load_key_file`]: the domain and selector the key signs for, then seed-only PKCS#8 PEM,
+/// encrypted with PBES2 / PBKDF2-HMAC-SHA256 (600,000 iterations) / AES-256-CBC if a passphrase is given.
+pub fn export_private_key(key: &PrivateKey, domain: &str, selector: &str, passphrase: Option<&str>) -> Result<String> {
+    keys::export_private_key(key, domain, selector, passphrase)
 }
 
 /// `mldsa65` or `mldsa87`; a public key's algorithm follows from its length.

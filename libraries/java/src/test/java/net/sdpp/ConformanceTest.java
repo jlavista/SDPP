@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
+import org.junit.jupiter.api.function.Executable;
 
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
@@ -160,7 +161,8 @@ class ConformanceTest {
         assertArrayEquals(key.seed(), loaded.seed());
         assertArrayEquals(pk, Sdpp.publicKey(loaded), "public key from private_key_pem");
         assertEquals(key, loaded);
-        assertEquals(pem, Sdpp.exportPrivateKey(key), "seed-only PKCS#8 export");
+        assertEquals("SDPP-Domain: " + domain + "\nSDPP-Selector: " + selector + "\n\n" + pem,
+                Sdpp.exportPrivateKey(key, domain, selector), "seed-only PKCS#8 export");
         assertEquals(alg, Sdpp.keyAlgorithm(key));
         assertEquals(alg, Sdpp.keyAlgorithm(pk));
 
@@ -243,6 +245,44 @@ class ConformanceTest {
                 case "reject" -> assertThrows(IllegalArgumentException.class,
                         () -> Sdpp.loadPrivateKey(pem, passphrase));
                 default -> throw new AssertionError("expect " + k.get("expect").asText());
+            }
+        }));
+    }
+
+    // ---- sdpp-keyfile-vectors-00.json ----
+
+    @TestFactory
+    Stream<DynamicTest> labeledKeyFiles() {
+        List<JsonNode> cases = list(read("sdpp-keyfile-vectors-00.json").get("cases"));
+        assertTrue(cases.stream().anyMatch(c -> c.get("expect").asText().equals("load")));
+        assertTrue(cases.stream().anyMatch(c -> c.get("expect").asText().equals("reject")));
+        return cases.stream().map(c -> dynamicTest("keyfile-" + c.get("id").asText(), () -> {
+            String content = c.get("file").asText();
+            byte[] data = utf8(content);
+            String passphrase = text(c, "passphrase");
+            switch (c.get("expect").asText()) {
+                case "load" -> {
+                    KeyLabel label = new KeyLabel(c.get("domain").asText(), c.get("selector").asText(),
+                            c.get("encrypted").asBoolean());
+                    assertEquals(label, Sdpp.keyFileLabel(data));
+                    assertEquals(label, Sdpp.keyFileLabel(content));
+                    List<KeyFile> files = List.of(Sdpp.loadKeyFile(data, passphrase), Sdpp.loadKeyFile(content, passphrase));
+                    for (KeyFile file : files) {
+                        assertEquals(List.of(label.domain(), label.selector(), c.get("algorithm").asText(),
+                                c.get("seed_hex").asText()), List.of(file.domain(), file.selector(),
+                                file.key().algorithm(), hex(file.key().seed())));
+                    }
+                }
+                case "reject" -> {
+                    List<Executable> reads = List.of(() -> Sdpp.keyFileLabel(data),
+                            () -> Sdpp.loadKeyFile(data, passphrase), () -> Sdpp.keyFileLabel(content),
+                            () -> Sdpp.loadKeyFile(content, passphrase));
+                    for (Executable read : reads) {
+                        String message = assertThrows(IllegalArgumentException.class, read).getMessage();
+                        assertTrue(message.contains(c.get("error_contains").asText()), message);
+                    }
+                }
+                default -> throw new AssertionError("expect " + c.get("expect").asText());
             }
         }));
     }

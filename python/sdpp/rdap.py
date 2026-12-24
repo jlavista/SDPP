@@ -1,4 +1,4 @@
-"""When the signing domain was registered, from RDAP (draft-lavista-sdpp-03, "Lookalike Domains").
+"""When the signing domain was registered, from RDAP (draft-lavista-sdpp-04, "Lookalike Domains").
 
 A lookalike of a well-known domain is usually registered shortly before it is used. A verifier can show when the
 registrable domain of the signer (its public suffix in the ICANN section of the Public Suffix List, plus one label)

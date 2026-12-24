@@ -151,26 +151,32 @@ fn publishing_helpers_for_both_algorithms() {
 #[test]
 fn private_key_files() {
     let k = key("mldsa65", 9);
-    let plain = export_private_key(&k, None).unwrap();
-    assert!(plain.starts_with("-----BEGIN PRIVATE KEY-----\n") && plain.ends_with("-----END PRIVATE KEY-----\n"));
-    assert_eq!(load_private_key(plain.as_bytes(), None).unwrap().seed(), k.seed());
-    let encrypted = export_private_key(&k, Some("correct horse")).unwrap();
-    let again = export_private_key(&k, Some("correct horse")).unwrap();
+    let label = "SDPP-Domain: example.org\nSDPP-Selector: key1\n\n";
+    let plain = export_private_key(&k, "example.org", "key1", None).unwrap();
+    assert!(plain.starts_with(&format!("{label}-----BEGIN PRIVATE KEY-----\n")) && plain.ends_with("-----END PRIVATE KEY-----\n"));
+    assert_eq!(load_key_file(plain.as_bytes(), None).unwrap().key.seed(), k.seed());
+    let encrypted = export_private_key(&k, "example.org", "key1", Some("correct horse")).unwrap();
+    let again = export_private_key(&k, "example.org", "key1", Some("correct horse")).unwrap();
     assert_ne!(encrypted, again, "random salt and IV");
-    let body: String = encrypted.lines().filter(|l| !l.starts_with("-----")).collect();
-    assert!(encrypted.starts_with("-----BEGIN ENCRYPTED PRIVATE KEY-----\n"));
+    let body: String = encrypted[label.len()..].lines().filter(|l| !l.starts_with("-----")).collect();
+    assert!(encrypted.starts_with(&format!("{label}-----BEGIN ENCRYPTED PRIVATE KEY-----\n")));
     let der = STANDARD.decode(body).unwrap();
     assert_eq!(PBKDF2_ITERATIONS, 600_000);
     assert!(contains(&der, b"\x02\x03\x09\x27\xc0"), "600,000 PBKDF2 iterations");
     assert!(contains(&der, b"\x06\x08\x2a\x86\x48\x86\xf7\x0d\x02\x09"), "hmacWithSHA256");
     assert!(contains(&der, b"\x06\x09\x60\x86\x48\x01\x65\x03\x04\x01\x2a"), "aes256-CBC");
     assert!(contains(&der, b"\x04\x10"), "16-octet salt and IV");
-    for pem in [&encrypted, &again] {
-        assert_eq!(load_private_key(pem.as_bytes(), Some("correct horse")).unwrap().seed(), k.seed());
-        assert!(matches!(load_private_key(pem.as_bytes(), Some("wrong")), Err(Error::Key(_))));
-        assert!(matches!(load_private_key(pem.as_bytes(), None), Err(Error::Key(_))));
+    for file in [&encrypted, &again] {
+        let loaded = load_key_file(file.as_bytes(), Some("correct horse")).unwrap();
+        assert_eq!((loaded.domain.as_str(), loaded.selector.as_str(), loaded.key.seed()), ("example.org", "key1", k.seed()));
+        assert!(key_file_label(file.as_bytes()).unwrap().encrypted);
+        assert!(matches!(load_key_file(file.as_bytes(), Some("wrong")), Err(Error::Key(_))));
+        assert!(matches!(load_key_file(file.as_bytes(), None), Err(Error::Key(_))));
     }
-    assert!(matches!(export_private_key(&k, Some("")), Err(Error::InvalidArgument(_))));
+    assert!(matches!(export_private_key(&k, "example.org", "key1", Some("")), Err(Error::InvalidArgument(_))));
+    for (domain, selector) in [("", "key1"), ("example.org", ""), ("Example.org", "key1"), ("example.org\nX", "key1")] {
+        assert!(matches!(export_private_key(&k, domain, selector, None), Err(Error::Format(_))), "{domain} {selector}");
+    }
     for bad in [&b""[..], b"not a key", b"-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"] {
         assert!(matches!(load_private_key(bad, None), Err(Error::Key(_))), "{:?}", String::from_utf8_lossy(bad));
     }

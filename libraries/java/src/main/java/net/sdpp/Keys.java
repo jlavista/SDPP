@@ -25,8 +25,9 @@ import org.bouncycastle.crypto.digests.SHA256Digest;
 import org.bouncycastle.crypto.generators.PKCS5S2ParametersGenerator;
 import org.bouncycastle.crypto.params.KeyParameter;
 
-/** ML-DSA private key files: RFC 9881 PKCS#8 (seed and both forms), optionally PBES2-encrypted. */
+/** ML-DSA private key files: RFC 9881 PKCS#8 (seed and both forms), optionally PBES2-encrypted, and their labels. */
 final class Keys {
+    static final int MAX_KEY_FILE = 16384;
     static final int PBKDF2_ITERATIONS = 600_000;
     private static final int MAX_PBKDF2_ITERATIONS = 10_000_000;
     private static final String OID_MLDSA_PREFIX = "2.16.840.1.101.3.4.3.";
@@ -39,6 +40,11 @@ final class Keys {
             "2.16.840.1.101.3.4.1.2", 16, "2.16.840.1.101.3.4.1.22", 24, AES256_CBC, 32);
     private static final Pattern PEM = Pattern.compile(
             "-----BEGIN ([A-Z0-9 ]+)-----\\r?\\n([A-Za-z0-9+/=\\r\\n]+?)\\r?\\n?-----END \\1-----");
+    private static final Pattern KEY_LABEL = Pattern.compile(
+            "SDPP-Domain: ([^\\n]*+)\\nSDPP-Selector: ([^\\n]*+)\\n\\n");
+    // Possessive quantifiers match the same text without backtracking or a recursion per line.
+    private static final Pattern KEY_BLOCK = Pattern.compile(
+            "-----BEGIN ((?:ENCRYPTED )?PRIVATE KEY)-----\\n(?:[A-Za-z0-9+/=]++\\n)++-----END \\1-----\\n*+");
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private Keys() {
@@ -73,6 +79,56 @@ final class Keys {
         } finally {
             Arrays.fill(seed, (byte) 0);
         }
+    }
+
+    // ---- labeled key files ----
+
+    /** The label of a key file and its PEM block (with LF line ends), before the block is decoded. */
+    private record Labeled(KeyLabel label, String pem) {
+    }
+
+    private static Labeled parseFile(byte[] data) {
+        if (data.length > MAX_KEY_FILE) {
+            throw new IllegalArgumentException("The key file is larger than " + MAX_KEY_FILE + " octets");
+        }
+        // One character per octet, so that a byte order mark or other text never disappears.
+        String text = new String(data, StandardCharsets.ISO_8859_1).replace("\r\n", "\n");
+        Matcher label = KEY_LABEL.matcher(text);
+        if (!label.lookingAt()) {
+            throw new IllegalArgumentException("The key file must begin with the lines \"SDPP-Domain: <domain>\" and "
+                    + "\"SDPP-Selector: <selector>\", then an empty line. They say what the key signs for");
+        }
+        String domain = label.group(1);
+        String selector = label.group(2);
+        try {
+            Core.owner(domain, selector);
+        } catch (SdppFormatException e) {
+            throw new IllegalArgumentException("The key file names an invalid domain or selector: " + e.getMessage(), e);
+        }
+        String pem = text.substring(label.end());
+        Matcher block = KEY_BLOCK.matcher(pem);
+        if (!block.matches()) {
+            throw new IllegalArgumentException("After its SDPP-Domain and SDPP-Selector lines, the key file must contain "
+                    + "one PEM private key and nothing else");
+        }
+        return new Labeled(new KeyLabel(domain, selector, !block.group(1).equals("PRIVATE KEY")), pem);
+    }
+
+    static KeyLabel label(byte[] data) {
+        return parseFile(data).label();
+    }
+
+    /** The label first, so that a label error comes before a missing passphrase. */
+    static KeyFile loadFile(byte[] data, byte[] passphrase) {
+        Labeled file = parseFile(data);
+        return new KeyFile(file.label().domain(), file.label().selector(),
+                load(file.pem().getBytes(StandardCharsets.US_ASCII), passphrase));
+    }
+
+    /** The label, an empty line and the PEM of {@link #export}. */
+    static String exportFile(SigningKey key, String domain, String selector, byte[] passphrase) {
+        Core.owner(domain, selector);
+        return "SDPP-Domain: " + domain + "\nSDPP-Selector: " + selector + "\n\n" + export(key, passphrase);
     }
 
     // ---- loading ----

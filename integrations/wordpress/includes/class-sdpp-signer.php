@@ -7,6 +7,10 @@
  *   define('SDPP_KEY_PATH', '/path/outside/webroot/press1.pem');
  *   define('SDPP_KEY_PASSPHRASE', 'your-passphrase');
  *   define('SDPP_CLI_PATH', '/usr/local/bin/sdpp');
+ *
+ * The key file's SDPP-Domain and SDPP-Selector lines name what it signs as. Signing fails
+ * closed unless they name this site's domain and active selector, whose published key record
+ * the CLI's result must also match.
  */
 
 declare(strict_types=1);
@@ -61,9 +65,69 @@ final class SDPP_Signer {
     }
 
     /**
-     * Checks whether unattended CLI auto-signing is ready on this host.
+     * Reads the domain and selector the key file at SDPP_KEY_PATH signs as, without its passphrase.
      *
-     * @return array{ready: bool, cli_ok: bool, key_ok: bool, proc_ok: bool, message: string}
+     * @return array{domain: string, selector: string, encrypted: bool}|null Null when the file has no valid label.
+     */
+    public static function key_label(): ?array {
+        $path = self::get_key_path();
+        if ($path === '' || !is_file($path) || !is_readable($path)) {
+            return null;
+        }
+        $bytes = @file_get_contents($path, false, null, 0, SDPP_Validator::MAX_KEY_FILE + 1);
+        return is_string($bytes) ? SDPP_Validator::parse_key_file_label($bytes) : null;
+    }
+
+    /**
+     * Compares the label of the key file at SDPP_KEY_PATH with this site's domain and active selector, whose published
+     * key record must be able to sign. Problem is empty when the key may sign.
+     *
+     * @param array<string, mixed> $settings
+     * @return array{domain: string, selector: string, txt: string, key_name: string, problem: string}
+     */
+    public static function check_identity(array $settings): array {
+        $domain = SDPP_Validator::normalize_domain((string) ($settings['domain'] ?? ''));
+        $selector = strtolower(trim((string) ($settings['active_selector'] ?? '')));
+        $selectors = is_array($settings['selectors'] ?? null) ? $settings['selectors'] : [];
+        $txt = trim((string) ($selectors[$selector]['txt'] ?? ''));
+        $label = self::key_label();
+        $site = $selector . '._sdpp.' . $domain;
+        $identity = ['domain' => $domain, 'selector' => $selector, 'txt' => $txt,
+            'key_name' => $label === null ? '' : $label['selector'] . '._sdpp.' . $label['domain'], 'problem' => ''];
+        if (!SDPP_Validator::is_valid_domain($domain) || !SDPP_Validator::is_valid_selector($selector)) {
+            $identity['problem'] = 'Configure a valid domain and selector first.';
+        } elseif (!SDPP_Validator::is_active_key_record($txt)) {
+            $identity['problem'] = $site . ' has no active key record. Choose a published signing key without a retirement cutoff.';
+        } elseif ($label === null) {
+            $identity['problem'] = 'The key file at SDPP_KEY_PATH must begin with the lines "SDPP-Domain: ' . $domain
+                . '" and "SDPP-Selector: ' . $selector . '", then an empty line and one PEM private key. Nothing is signed until it does.';
+        } elseif ($label['domain'] !== $domain || $label['selector'] !== $selector) {
+            $identity['problem'] = 'The key file at SDPP_KEY_PATH signs as ' . $identity['key_name'] . ', but this site signs as '
+                . $site . '. Nothing is signed until they match.';
+        }
+        return $identity;
+    }
+
+    /**
+     * Checks that the sdpp CLI signed as the configured identity with the published key, before any file is replaced.
+     *
+     * @param mixed $result Decoded `sdpp sign --json` output.
+     */
+    public static function result_problem($result, string $domain, string $selector, string $txt): string {
+        if (!is_array($result) || !in_array($result['mode'] ?? null, ['embedded', 'detached'], true)) {
+            return 'Unexpected sdpp CLI JSON response; refusing to overwrite attachment.';
+        }
+        if (($result['domain'] ?? null) !== $domain || ($result['selector'] ?? null) !== $selector || ($result['dns_txt'] ?? null) !== $txt) {
+            return 'The sdpp CLI did not sign as ' . $selector . '._sdpp.' . $domain . ' with its published key; the attachment was left unchanged.';
+        }
+        return '';
+    }
+
+    /**
+     * Checks whether unattended CLI auto-signing is ready on this host, and whether the key file at SDPP_KEY_PATH signs
+     * as this site's active key. The key's name comes from its label; its passphrase is not used.
+     *
+     * @return array{ready: bool, cli_ok: bool, key_ok: bool, proc_ok: bool, key_name: string, message: string}
      */
     public static function cli_status(): array {
         $proc_ok = function_exists('proc_open') && !in_array('proc_open', array_map('trim', explode(',', (string) ini_get('disable_functions'))), true);
@@ -73,19 +137,24 @@ final class SDPP_Signer {
         $key_ok = $key !== '' && is_file($key) && is_readable($key);
 
         if (!$proc_ok) {
-            return ['ready' => false, 'cli_ok' => $cli_ok, 'key_ok' => $key_ok, 'proc_ok' => false,
+            return ['ready' => false, 'cli_ok' => $cli_ok, 'key_ok' => $key_ok, 'proc_ok' => false, 'key_name' => '',
                 'message' => 'This host disables proc_open(). Use zero-install browser signing right inside WP Admin instead.'];
         }
         if (!$cli_ok) {
-            return ['ready' => false, 'cli_ok' => false, 'key_ok' => $key_ok, 'proc_ok' => true,
+            return ['ready' => false, 'cli_ok' => false, 'key_ok' => $key_ok, 'proc_ok' => true, 'key_name' => '',
                 'message' => 'Optional: install the standalone sdpp binary and set SDPP_CLI_PATH for automatic background signing.'];
         }
         if (!$key_ok) {
-            return ['ready' => false, 'cli_ok' => true, 'key_ok' => false, 'proc_ok' => true,
+            return ['ready' => false, 'cli_ok' => true, 'key_ok' => false, 'proc_ok' => true, 'key_name' => '',
                 'message' => 'sdpp CLI found. Define SDPP_KEY_PATH (outside webroot) and SDPP_KEY_PASSPHRASE in wp-config.php to enable auto-signing.'];
         }
-        return ['ready' => true, 'cli_ok' => true, 'key_ok' => true, 'proc_ok' => true,
-            'message' => 'Server-side sdpp CLI auto-signing is ready.'];
+        $identity = self::check_identity(SDPP_Validator::get_settings());
+        if ($identity['problem'] !== '') {
+            return ['ready' => false, 'cli_ok' => true, 'key_ok' => true, 'proc_ok' => true, 'key_name' => $identity['key_name'],
+                'message' => $identity['problem']];
+        }
+        return ['ready' => true, 'cli_ok' => true, 'key_ok' => true, 'proc_ok' => true, 'key_name' => $identity['key_name'],
+            'message' => 'Server-side sdpp CLI auto-signing is ready. It signs as ' . $identity['key_name'] . '.'];
     }
 
     /**
@@ -110,12 +179,17 @@ final class SDPP_Signer {
         if (!$status['ready']) {
             return $metadata;
         }
-        self::sign_attachment_with_cli($attachment_id);
+        $result = self::sign_attachment_with_cli($attachment_id);
+        if (!$result['ok']) {
+            error_log('[SDPP] ' . basename($file) . ' was not signed: ' . $result['message']);
+        }
         return $metadata;
     }
 
     /**
-     * Runs the standalone `sdpp` binary safely via proc_open() argv array (no shell interpolation).
+     * Runs the standalone `sdpp` binary safely via proc_open() argv array (no shell interpolation). The key file names
+     * the domain and selector it signs as: it must be this site's active key before the CLI runs, and the CLI must
+     * report the same name and published key record before the attachment or its sidecar is replaced.
      *
      * @return array{ok: bool, mode?: string, sidecar_url?: string, message: string}
      */
@@ -130,16 +204,12 @@ final class SDPP_Signer {
         }
 
         $settings = SDPP_Validator::get_settings();
-        $domain = SDPP_Validator::normalize_domain((string) $settings['domain']);
-        $selector = strtolower(trim((string) $settings['active_selector']));
-        if (!SDPP_Validator::is_valid_domain($domain) || !SDPP_Validator::is_valid_selector($selector)) {
-            return ['ok' => false, 'message' => 'Configure a valid domain and selector first.'];
+        $identity = self::check_identity($settings);
+        if ($identity['problem'] !== '') {
+            return ['ok' => false, 'message' => $identity['problem']];
         }
-
-        $line = $settings['selectors'][$selector]['txt'] ?? '';
-        if (!SDPP_Validator::is_valid_key_record($line) || SDPP_Validator::is_revocation_record($line) || str_contains($line, '; na=')) {
-            return ['ok' => false, 'message' => 'Choose a published signing key without a retirement cutoff.'];
-        }
+        $domain = $identity['domain'];
+        $selector = $identity['selector'];
         $cli = self::get_cli_path();
         $key = self::get_key_path();
         $passphrase = self::get_key_passphrase();
@@ -153,10 +223,6 @@ final class SDPP_Signer {
             $cli,
             'sign',
             $file,
-            '--domain',
-            $domain,
-            '--selector',
-            $selector,
             '--key',
             $key,
             '--passphrase-env',
@@ -199,11 +265,13 @@ final class SDPP_Signer {
         }
 
         $decoded = json_decode($stdout, true);
-        $actual_mode = is_array($decoded) && isset($decoded['mode']) ? (string) $decoded['mode'] : '';
-        if (!in_array($actual_mode, ['embedded', 'detached'], true)) {
+        $problem = self::result_problem($decoded, $domain, $selector, $identity['txt']);
+        if ($problem !== '') {
             @unlink($tmp_out);
-            return ['ok' => false, 'message' => 'Unexpected sdpp CLI JSON response; refusing to overwrite attachment.'];
+            return ['ok' => false, 'message' => $problem];
         }
+        $actual_mode = (string) $decoded['mode'];
+        $name = $selector . '._sdpp.' . $domain;
 
         $warning = '';
         if ($want_ts && empty($decoded['timestamp']['dns_evidence'])) {
@@ -216,7 +284,7 @@ final class SDPP_Signer {
                 return ['ok' => false, 'message' => 'Signed file could not replace the attachment on disk.'];
             }
             self::record_meta($attachment_id, $domain, $selector, 'embedded', '');
-            return ['ok' => true, 'mode' => 'embedded', 'message' => 'Signed (embedded).' . $warning];
+            return ['ok' => true, 'mode' => 'embedded', 'message' => 'Signed (embedded) as ' . $name . '.' . $warning];
         }
 
         // Detached signature (either requested or automatic fallback for an unsupported format):
@@ -227,7 +295,7 @@ final class SDPP_Signer {
         }
         $sidecar_url = self::sidecar_url_for_attachment($attachment_id);
         self::record_meta($attachment_id, $domain, $selector, 'detached', $sidecar_url);
-        return ['ok' => true, 'mode' => 'detached', 'sidecar_url' => $sidecar_url, 'message' => 'Signed (.sdpp sidecar).' . $warning];
+        return ['ok' => true, 'mode' => 'detached', 'sidecar_url' => $sidecar_url, 'message' => 'Signed (.sdpp sidecar) as ' . $name . '.' . $warning];
     }
 
     public static function sidecar_url_for_attachment(int $attachment_id): string {

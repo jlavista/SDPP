@@ -28,7 +28,7 @@
           <a href="./specifications.html#core-key-lifecycle">Key lifecycle in the draft</a>
         </div>
       </div>
-      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core-key-lifecycle"><code>draft-lavista-sdpp-03</code></a></p>
+      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core-key-lifecycle"><code>draft-lavista-sdpp-04</code></a></p>
     </header>
     <div class="primer">
       <nav class="primer-index" aria-labelledby="contents-title">
@@ -45,12 +45,12 @@
           <h2 id="rotation" tabindex="-1">Rotate to a new key</h2>
           <p>The examples use the domain <code>acme.example.org</code>, whose current selector is <code>press1</code>. A selector names one key for good: never put a new key or algorithm under a selector you already used, even after deletion or revocation. Keep a private list of used selectors and changes.</p>
           <ol>
-            <li><strong>Create the new key under a new selector.</strong> Use the <code>sdpp</code> tool or the <a href="./sign.html">Key &amp; DNS setup</a> page. It writes <code>press2.pem</code> (the private key, keep it private), <code>press2.txt</code> (the key record line) and <code>press2.pub</code> (the public key). Moving to another algorithm, for example from ML-DSA-87 to ML-DSA-65, is also a rotation to a new selector.
+            <li><strong>Create the new key under a new selector.</strong> Use the <code>sdpp</code> tool or the <a href="./sign.html">Key &amp; DNS setup</a> page. It writes <code>press2.pem</code> (the private key, which names <code>acme.example.org</code> and <code>press2</code>; keep it private), <code>press2.txt</code> (the key record line) and <code>press2.pub</code> (the public key). Moving to another algorithm, for example from ML-DSA-87 to ML-DSA-65, is also a rotation to a new selector.
               <pre><code>sdpp keygen --domain acme.example.org --selector press2</code></pre></li>
             <li><strong>Publish the new key record.</strong> Add a TXT record at <code>press2._sdpp.acme.example.org</code> with the line from <code>press2.txt</code>. With unsigned DNS, serve the identical line at <code>https://acme.example.org/.well-known/sdpp/press2.txt</code>. The <code>.pub</code> file is optional.</li>
             <li><strong>Check the new selector</strong> with the <a href="./check-domain.html">Domain Setup Checker</a> or <code>sdpp check-domain acme.example.org press2</code>. Look for DNSSEC or three matching answers.</li>
             <li><strong>Save before switching.</strong> With unsigned DNS, run <code>sdpp witness save --domain acme.example.org --selector press2</code>, complete the save and confirm a matching capture with <code>sdpp witness status --domain acme.example.org --selector press2</code>. A fresh match is enough to sign. The default reader policy requires 30 days for the stronger public-record result. With DNSSEC, witnesses are optional.</li>
-            <li><strong>Switch your signers</strong> (scripts, the GitHub Action secret, the desktop app) to <code>press2.pem</code> and <code>--selector press2</code>.</li>
+            <li><strong>Switch your signers</strong> (scripts, the GitHub Action secret, the desktop app) to <code>press2.pem</code>, which names its own selector. In a WordPress, Drupal or OJS plugin, also make <code>press2</code> the active selector: signing stops while the key file and the plugin disagree.</li>
             <li>With unsigned DNS, <a href="./publishers.html#witnesses">refresh the public copies</a> of both records after the switch. A different newest copy can block verification. Keep saving on a schedule.</li>
             <li><strong>Keep the old records published.</strong> Leave the <code>press1</code> TXT record and any HTTPS copy in place for as long as files signed with <code>press1</code> should verify. They keep verifying against the old key; nothing needs to be re-signed.</li>
             <li><strong>Destroy the retired private key</strong> (<code>press1.pem</code> and its backups) once nothing signs with it any more.</li>

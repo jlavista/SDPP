@@ -113,10 +113,11 @@ public class VectorConformance
             Assert.Equal(seed, fromPem.Seed);
             Assert.Equal(alg, Sdpp.KeyAlgorithm(fromPem));
             Assert.Equal(alg, Sdpp.KeyAlgorithm(pub));
-            Assert.Equal(v.S("private_key_pem"), Sdpp.ExportPrivateKey(fromPem));
+            var (domain, selector) = (v.S("domain"), v.S("selector"));
+            Assert.Equal($"SDPP-Domain: {domain}\nSDPP-Selector: {selector}\n\n" + v.S("private_key_pem"),
+                Sdpp.ExportPrivateKey(fromPem, domain, selector));
             Assert.Equal(v.S("key_fingerprint_base64"), Sdpp.KeyFingerprint(pub));
 
-            var (domain, selector) = (v.S("domain"), v.S("selector"));
             Assert.Equal(v.S("dns_owner"), Sdpp.DnsName(domain, selector));
             Assert.Equal(v.S("dns_txt"), Sdpp.DnsTxtRecord(pub));
             Assert.Equal(v.S("https_url"), Sdpp.HttpsKeyUrl(domain, selector));
@@ -179,6 +180,42 @@ public class VectorConformance
             {
                 var ex = Xunit.Record.Exception(() => Sdpp.LoadPrivateKey(pem, passphrase));
                 Assert.True(ex is SdppFormatException, $"{id}: expected SdppFormatException, got {ex?.GetType().Name ?? "a key"}: {ex?.Message}");
+            }
+        }
+    }
+
+    /// <summary><c>sdpp-keyfile-vectors-00.json</c>: labeled key files, as bytes and as text.</summary>
+    [Fact]
+    public void LabeledKeyFiles()
+    {
+        var cases = Fx.Require(Fx.KeyFileVectors, "cases").GetProperty("cases").EnumerateArray().ToList();
+        Assert.Contains(cases, c => c.S("expect") == "load");
+        Assert.Contains(cases, c => c.S("expect") == "reject");
+        foreach (var c in cases)
+        {
+            var (id, text, passphrase) = (c.S("id"), c.S("file"), c.Str("passphrase"));
+            var data = Encoding.UTF8.GetBytes(text);
+            if (c.S("expect") == "load")
+            {
+                var label = new KeyLabel(c.S("domain"), c.S("selector"), c.GetProperty("encrypted").GetBoolean());
+                Assert.True(label == Sdpp.KeyFileLabel(data) && label == Sdpp.KeyFileLabel(text), id);
+                foreach (var file in new[] { Sdpp.LoadKeyFile(data, passphrase), Sdpp.LoadKeyFile(text, passphrase) })
+                {
+                    Assert.True((label.Domain, label.Selector, c.S("algorithm"), c.S("seed_hex")) ==
+                                (file.Domain, file.Selector, file.Key.Algorithm, Convert.ToHexString(file.Key.Seed).ToLowerInvariant()), id);
+                }
+                continue;
+            }
+            Assert.Equal("reject", c.S("expect"));
+            foreach (var read in new Func<object>[]
+                     {
+                         () => Sdpp.KeyFileLabel(data), () => Sdpp.LoadKeyFile(data, passphrase),
+                         () => Sdpp.KeyFileLabel(text), () => Sdpp.LoadKeyFile(text, passphrase),
+                     })
+            {
+                var ex = Xunit.Record.Exception(read);
+                Assert.True(ex is SdppFormatException && ex.Message.Contains(c.S("error_contains"), StringComparison.Ordinal),
+                    $"{id}: expected an SdppFormatException with \"{c.S("error_contains")}\", got {ex?.GetType().Name ?? "a key"}: {ex?.Message}");
             }
         }
     }

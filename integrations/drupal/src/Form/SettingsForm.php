@@ -259,7 +259,10 @@ final class SettingsForm extends ConfigFormBase {
       '#title' => $this->t('Path to standalone sdpp binary'),
       '#default_value' => (string) $config->get('cli_path'),
       '#placeholder' => '/usr/local/bin/sdpp',
-      '#description' => $this->t('Keep your private key out of Drupal config exports by defining $settings["sdpp_key_path"] and $settings["sdpp_key_passphrase"] in settings.php.'),
+      '#description' => $this->t('Keep your private key out of Drupal config exports by defining $settings["sdpp_key_path"] and $settings["sdpp_key_passphrase"] in settings.php. The key file starts with the domain and selector it signs as (<code>SDPP-Domain: @domain</code> and <code>SDPP-Selector: @selector</code>); nothing is signed unless they are the domain and active selector above.', [
+        '@domain' => $domain,
+        '@selector' => $selector,
+      ]),
     ];
 
     return parent::buildForm($form, $form_state);

@@ -2,8 +2,8 @@
 
 **Preview:** This version supports key record witnesses and three-resolver agreement.
 
-This is the Rust implementation of the **Simple Domain Provenance Protocol** (SDPP) library API, version 0.4.0-preview.5
-(`libraries/API.md`). It implements the protocol defined in `draft-lavista-sdpp-03` (`public/drafts/`).
+This is the Rust implementation of the **Simple Domain Provenance Protocol** (SDPP) library API, version 0.4.0-preview.6
+(`libraries/API.md`). It implements the protocol defined in `draft-lavista-sdpp-04` (`public/drafts/`).
 
 You sign files offline with a post-quantum **ML-DSA** key (FIPS 204). The default algorithm is `mldsa87`; `mldsa65`
 is also supported. Every hash is SHA-512. Verifiers check each signature against the key record published at
@@ -52,19 +52,21 @@ conformance fixtures again.
 use sdpp::{SignOptions, VerifyOptions};
 
 fn main() -> sdpp::Result<()> {
-    // One-time setup: create an ML-DSA-87 key, store it encrypted, and publish its key record.
+    // One-time setup: create an ML-DSA-87 key, store it encrypted in a key file that names its domain and selector,
+    // and publish its key record.
     let key = sdpp::generate_key(None)?; // Some("mldsa65") for smaller signatures
-    std::fs::write("sdpp-key.pem", sdpp::export_private_key(&key, Some("passphrase"))?)?;
+    std::fs::write("sdpp-key.pem", sdpp::export_private_key(&key, "example.com", "s1", Some("passphrase"))?)?;
     let public = sdpp::public_key(&key);
     println!("{} TXT \"{}\"", sdpp::dns_name("example.com", "s1")?, sdpp::dns_txt_record(&public, None)?);
     // Prefer DNSSEC. For unsigned DNS, serve this line as text/plain at this URL and confirm a matching witness capture before signing.
     print!("{}\n{}", sdpp::https_key_url("example.com", "s1")?, sdpp::https_key_file(&public, None)?);
 
-    // Load the key and sign a file. The signature is embedded when the format supports it.
-    let key = sdpp::load_private_key(&std::fs::read("sdpp-key.pem")?, Some("passphrase"))?;
+    // Load the key file and sign as the domain and selector it names. The signature is embedded when the format
+    // supports it.
+    let file = sdpp::load_key_file(&std::fs::read("sdpp-key.pem")?, Some("passphrase"))?;
     let data = std::fs::read("photo.png")?;
     let options = SignOptions { filename: Some("photo.png".into()), ..Default::default() };
-    let signed = sdpp::sign_file(&data, "example.com", "s1", &key, &options)?;
+    let signed = sdpp::sign_file(&data, &file.domain, &file.selector, &file.key, &options)?;
     std::fs::write("photo.png", &signed.file)?;
     if let Some(sidecar) = &signed.sidecar {
         std::fs::write("photo.png.sdpp", sidecar)?; // detached fallback
@@ -102,7 +104,7 @@ Every fallible function returns `sdpp::Result<T>` (`Result<T, sdpp::Error>`). Na
 
 | Name | Description |
 |---|---|
-| `VERSION: &str` | Library API version (`"0.4.0-preview.5"`). |
+| `VERSION: &str` | Library API version (`"0.4.0-preview.6"`). |
 | `ALGORITHMS: [&str; 2]` | `["mldsa87", "mldsa65"]`, default first. |
 | `DEFAULT_ALGORITHM: &str` | `"mldsa87"`. |
 | `SUPPORTED_FORMATS: [&str; 16]` | Embedded binding identifiers, in routing order. |
@@ -112,6 +114,7 @@ Every fallible function returns `sdpp::Result<T>` (`Result<T, sdpp::Error>`). Na
 | `DNSSEC_ROOT_DS` | IANA root DS tuples `(SHA-256 digest, valid_from, valid_until)` in Unix seconds, including expired anchors. For archival tools; `verify` does not validate saved DNSSEC chains. |
 | `MAX_SIGNED_PART`, `MAX_RECORD_LINE`, `MAX_TIMESTAMPS`, `MAX_RECORDS`, `MAX_SDPP_DATA`, `MAX_SOURCE_URI`, `MAX_LOOKUPS`, `MAX_HTTPS_KEY_FILE` | The draft's limits, as `usize`: 65,536, 131,072, 4, 16, 1,048,576, 2,048, 16 and 256. |
 | `MAX_EVIDENCE_FIELDS: usize` | 8: the most unsigned evidence fields after `b` in one record (`tst`, `dns`, `wit` and unknown names together). |
+| `MAX_KEY_FILE: usize` | 16,384: the largest private key file, in octets, that `key_file_label` and `load_key_file` read. |
 | `PBKDF2_ITERATIONS: u32` | 600,000. These are the PBKDF2-HMAC-SHA256 iterations used by `export_private_key`. |
 | `VERIFIED_DNSSEC`, `VERIFIED_DNS`, `VERIFIED_PUBLIC_RECORD`, `VERIFIED_DNS_HTTPS`, `INVALID`, `REVOKED`, `UNABLE_TO_VERIFY`, `UNSIGNED` | The exact status strings. |
 | `STATUSES: [&str; 8]` | All eight status strings. |
@@ -121,8 +124,10 @@ Every fallible function returns `sdpp::Result<T>` (`Result<T, sdpp::Error>`). Na
 | Function | Description |
 |---|---|
 | `generate_key(algorithm: Option<&str>) -> Result<PrivateKey>` | Creates a new key from operating-system randomness. `None` means `mldsa87`; an unknown name is an error. |
-| `load_private_key(data: &[u8], passphrase: Option<&str>) -> Result<PrivateKey>` | Loads one of two PEM forms. See the notes below the table. |
-| `export_private_key(key: &PrivateKey, passphrase: Option<&str>) -> Result<String>` | Writes seed-only PKCS#8 PEM. With a passphrase it writes `ENCRYPTED PRIVATE KEY`; see the notes below. |
+| `key_file_label(data: &[u8]) -> Result<KeyLabel>` | Returns the domain and selector a private key file names, and whether its key is encrypted. It needs no passphrase and does not decode the key. See "Key files" below. |
+| `load_key_file(data: &[u8], passphrase: Option<&str>) -> Result<KeyFile>` | Checks the file like `key_file_label`, then loads its key like `load_private_key`. A label error comes before a missing passphrase. A passphrase is ignored for an unencrypted key. |
+| `load_private_key(data: &[u8], passphrase: Option<&str>) -> Result<PrivateKey>` | Loads a bare PEM key in one of two forms (see the notes below the table). It ignores a key file's label; use `load_key_file` to learn which domain and selector the key signs for. |
+| `export_private_key(key: &PrivateKey, domain: &str, selector: &str, passphrase: Option<&str>) -> Result<String>` | Writes the key file for `load_key_file`: the `SDPP-Domain` and `SDPP-Selector` lines, an empty line and seed-only PKCS#8 PEM. With a passphrase the key is an `ENCRYPTED PRIVATE KEY`; see the notes below. The domain and selector are checked like `dns_name` (`Error::Format`). |
 | `key_algorithm(key: impl Into<KeyRef>) -> Result<&'static str>` | Returns `mldsa87` or `mldsa65` for a `&PrivateKey`, or for a raw public key (`&[u8]` or `&Vec<u8>`) by its length. |
 | `public_key(key: &PrivateKey) -> Vec<u8>` | Returns the raw ML-DSA public key (2592 octets for `mldsa87`, 1952 for `mldsa65`). |
 | `key_fingerprint(public: &[u8]) -> Result<String>` | Returns `Base64(SHA-512(public))`, which is the `ph` value (88 characters). |
@@ -146,6 +151,31 @@ Every fallible function returns `sdpp::Result<T>` (`Result<T, sdpp::Error>`). Na
 salt) and AES-256-CBC (a random 16-byte IV). An empty passphrase is an error.
 
 `PrivateKey` provides `from_seed(algorithm: &str, seed: &[u8; 32])`, `algorithm()`, `seed()` and `public_key()`.
+
+#### Key files
+
+A private key file names the domain and selector its key signs for. The whole file, at most 16,384 octets
+(`MAX_KEY_FILE`), is exactly:
+
+```text
+SDPP-Domain: example.com
+SDPP-Selector: s1
+
+-----BEGIN ENCRYPTED PRIVATE KEY-----
+...
+-----END ENCRYPTED PRIVATE KEY-----
+```
+
+- The two fields come first, in this order, with one space after the colon, then one empty line and one PEM block:
+  `PRIVATE KEY` or `ENCRYPTED PRIVATE KEY`.
+- Lines end in LF or CRLF. Only line ends may follow the block.
+- The domain and selector must pass the checks of `dns_name`. They are never repaired.
+- Anything else is `Error::Key`: other lines, a byte order mark, extra spaces, a second block or a label below the key.
+  The message says which part is wrong.
+
+`key_file_label` returns `KeyLabel { domain, selector, encrypted }`; `load_key_file` returns
+`KeyFile { domain, selector, key }`. Sign with `sign_file(&data, &file.domain, &file.selector, &file.key, &options)`.
+The label is not authenticated: only the published key record proves that a key belongs to a domain and selector.
 
 ### Signing
 
@@ -359,7 +389,7 @@ at 1, and the default is 1. `renew` (default `false`) timestamps the record's la
 - `Discovery`
 - `Revoked`
 - `Evidence`: unusable RFC 3161 evidence.
-- `Key`
+- `Key`: a private key or key file that cannot be loaded.
 - `InvalidArgument`
 - `Network`
 - `Io`
@@ -381,6 +411,8 @@ fixtures from `../../fixtures`, or from `$SDPP_REPO/fixtures` when set. The Go l
 
 - **Reference vectors**: deterministic signing reproduces every record byte for byte.
 - **Key files**: each key loads or is refused as listed.
+- **Labeled key files** (`sdpp-keyfile-vectors-00.json`): each file loads to the listed domain, selector and key, or
+  `key_file_label` and `load_key_file` both refuse it with the listed error.
 - **Version envelopes.**
 - **Negative vectors.**
 - **DNS assurance and redirect cases.**
@@ -397,7 +429,8 @@ and the `na` retirement cutoff with and without trusted timestamps.
 
 Both suites require the shared fixtures. A missing file fails the run.
 
-Interoperability tests run only when their tools are set:
+Interoperability tests run only when their tools are set. With `SDPP_REQUIRE_FIXTURES=1`, a missing tool fails the
+run instead of skipping the tests:
 
 - `SDPP_GO`: a Go 1.27+ binary. The suite builds a helper against `libraries/go`, then signs and verifies in both
   directions. Set `GOTOOLCHAIN=local` to prevent toolchain downloads.

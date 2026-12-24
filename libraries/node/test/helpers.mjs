@@ -74,18 +74,18 @@ function pythonEnv() {
 }
 
 /**
- * Why the Python interop tests are skipped, or false (the Python port must declare version 0.4.0-preview.5). With
+ * Why the Python interop tests are skipped, or false (the Python port must declare version 0.4.0-preview.6). With
  * SDPP_REQUIRE_FIXTURES=1 they may not be skipped.
  */
 export const PYTHON_SKIP = required((() => {
   const init = existsSync(PYTHON_INIT) ? readFileSync(PYTHON_INIT, 'utf8') : '';
-  if (!/^__version__\s*=\s*["']0\.4\.0-preview\.5["']/m.test(init)) return 'python/sdpp does not declare __version__ = "0.4.0-preview.5" yet';
+  if (!/^__version__\s*=\s*["']0\.4\.0-preview\.6["']/m.test(init)) return 'python/sdpp does not declare __version__ = "0.4.0-preview.6" yet';
   try {
-    execFileSync(process.env.SDPP_PYTHON || 'python', ['-c', 'import sdpp, pyhanko; assert sdpp.__version__ == "0.4.0-preview.5"'],
+    execFileSync(process.env.SDPP_PYTHON || 'python', ['-c', 'import sdpp, pyhanko; assert sdpp.__version__ == "0.4.0-preview.6"'],
       { env: pythonEnv(), stdio: 'ignore' });
     return false;
   } catch {
-    return 'no Python with python/sdpp 0.4.0-preview.5 and pyhanko (set SDPP_PYTHON)';
+    return 'no Python with python/sdpp 0.4.0-preview.6 and pyhanko (set SDPP_PYTHON)';
   }
 })());
 

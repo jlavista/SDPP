@@ -23,7 +23,7 @@
         <h1>Create your key &amp; publish it.</h1>
         <p class="lede">Generate an ML-DSA key pair, get the DNS TXT record for your domain and sign public or private files locally. Your files and private key stay in this tab. Only the optional evidence step uses the network. For a long-lived or high-value key, run <code>sdpp keygen</code> from the <a href="./cli.html">command-line tool</a> on an offline machine.</p>
       </div>
-      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-03</code></a></p>
+      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-04</code></a></p>
     </header>
     <noscript><p>This workbench needs JavaScript to generate keys and sign files locally in your browser. Nothing is ever uploaded. You can still follow the <a href="./publishers.html">publisher guide</a>.</p></noscript>
 
@@ -47,7 +47,7 @@
             <button id="clear-key" type="button" hidden>Clear key to change its domain or selector</button>
           </div>
           <div class="field-gap">
-            <label for="import-key">Or load an existing private key <span>(ML-DSA PKCS#8 <code>.pem</code>, encrypted or not)</span></label>
+            <label for="import-key">Or load an existing private key <span>(an SDPP <code>.pem</code> key file, encrypted or not)</span></label>
             <input id="import-key" type="file" accept=".pem,.key">
           </div>
           <div class="field-gap" id="import-passphrase-wrap" hidden>

@@ -22,7 +22,7 @@
         <h1>Frequently asked questions</h1>
         <p class="lede">What a SDPP signature tells you, how to check a file, and how to sign one for your domain.</p>
       </div>
-      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-03</code></a></p>
+      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-04</code></a></p>
     </header>
     <div class="catalog-head">
       <h2>Browse by topic</h2>
@@ -118,6 +118,11 @@
           <summary>How do I authorize a signing key for my domain?</summary>
           <p>Run <code>sdpp keygen</code>, or use the <a href="./sign.html">key &amp; DNS setup page</a>, to create a dedicated ML-DSA key pair and choose a selector, a name for that key. For selector <code>press1</code> it writes three files: the passphrase-encrypted private key <code>press1.pem</code>, the public key <code>press1.pub</code>, and <code>press1.txt</code>, a single line such as <code>v=SDPP1; a=mldsa87; ph=...</code> that names the algorithm and carries the SHA-512 fingerprint of the public key. For domain <code>example.org</code>, publish that line as the only SDPP TXT record at <code>press1._sdpp.example.org</code>. Keep the private key separate from the website. Do not reuse a TLS or DKIM key.</p>
           <p>DNS TXT is mandatory. With DNSSEC, no website copy is needed. With unsigned DNS, serve the exact line as plain text at <code>https://example.org/.well-known/sdpp/press1.txt</code> without redirects. <a href="./publishers.html#witnesses">Confirm an archive capture</a> before using the key. Use <code>Access-Control-Allow-Origin: *</code> to allow direct browser checks of public files. That header is not needed for capture and cannot enable browser access to an archive. The optional <code>press1.pub</code> helps tools audit your setup; verifiers never need it.</p>
+        </details>
+        <details id="key-file">
+          <summary>What is in my key file?</summary>
+          <p>Two lines that name the domain and selector, such as <code>SDPP-Domain: example.org</code> and <code>SDPP-Selector: press1</code>, then an empty line and the private key, usually encrypted with your passphrase.</p>
+          <p>Every SDPP signing tool reads the domain and selector from these lines, so you enter them once, when you create the key. A key file without them is refused. The passphrase protects the key, not these lines: anyone who can read the file can read them. Changing them cannot make a signature verify for another domain, because readers check the key against DNS. Before signing, the tools also check that DNS publishes this key under that name, unless DNS evidence is off. To sign for another domain or selector, <a href="./rotate.html#rotation">create a new key</a>: a key belongs to one selector for good. Readers never need your key file. The <a href="./specifications.html#core-private-key-files">core draft</a> describes the format.</p>
         </details>
         <details>
           <summary>Can a static site or a CDN distribute signed downloads?</summary>

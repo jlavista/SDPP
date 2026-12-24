@@ -1,4 +1,4 @@
-"""SDPP library API 0.4.0-preview.5 (`libraries/API.md`): the same functions as the Go, Node.js, Rust, C# and Java libraries,
+"""SDPP library API 0.4.0-preview.6 (`libraries/API.md`): the same functions as the Go, Node.js, Rust, C# and Java libraries,
 in Python naming. Signatures are pure ML-DSA (FIPS 204) and every hash is SHA-512."""
 
 from __future__ import annotations
@@ -71,7 +71,7 @@ __all__ = [
     "timestamp_request", "fetch_timestamp", "timestamp_attach", "verify_timestamp", "load_tsa_roots",
 ]
 
-VERSION = "0.4.0-preview.5"
+VERSION = "0.4.0-preview.6"
 SUPPORTED_FORMATS: tuple[str, ...] = tuple(b.name for b in embedding.BINDINGS)
 DETACHED = "detached"
 PUBLIC_ROOTS = "public"

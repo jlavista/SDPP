@@ -9,7 +9,7 @@ using System.Text.RegularExpressions;
 namespace Sdpp;
 
 /// <summary>
-/// The SDPP (Simple Domain Provenance Protocol) library API, version 0.4.0-preview.5 (see <c>libraries/API.md</c>): pure ML-DSA
+/// The SDPP (Simple Domain Provenance Protocol) library API, version 0.4.0-preview.6 (see <c>libraries/API.md</c>): pure ML-DSA
 /// (FIPS 204) signatures and SHA-512. Outside the <c>Sdpp</c> namespace, call it as <c>Sdpp.Sdpp.SignFile(...)</c> or add
 /// <c>using static Sdpp.Sdpp;</c>. ML-DSA needs .NET 10 on Windows (CNG) or Linux with OpenSSL 3.5 or later; macOS is not
 /// supported (<see cref="SdppPlatformException"/>).
@@ -17,7 +17,7 @@ namespace Sdpp;
 public static class Sdpp
 {
     /// <summary>Library API version.</summary>
-    public const string Version = "0.4.0-preview.5";
+    public const string Version = "0.4.0-preview.6";
 
     /// <summary>Signature algorithm registry names, default first (<c>mldsa87</c>, <c>mldsa65</c>).</summary>
     public static readonly IReadOnlyList<string> Algorithms = Array.AsReadOnly(Alg.Names.ToArray());
@@ -76,8 +76,11 @@ public static class Sdpp
     public static readonly IReadOnlyList<string> Statuses =
         Array.AsReadOnly(new[] { VerifiedDnssec, VerifiedDnsHttps, VerifiedDns, VerifiedPublicRecord, Invalid, Revoked, UnableToVerify, Unsigned });
 
-    /// <summary>PBKDF2 iterations used by <see cref="ExportPrivateKey(PrivateKey, string?)"/>.</summary>
+    /// <summary>PBKDF2 iterations used by <see cref="ExportPrivateKey(PrivateKey, string, string, string?)"/>.</summary>
     public const int Pbkdf2Iterations = Keys.Pbkdf2Iterations;
+
+    /// <summary>The largest private key file, in octets, that <see cref="KeyFileLabel(byte[])"/> and <c>LoadKeyFile</c> read.</summary>
+    public const int MaxKeyFile = Keys.MaxKeyFile;
 
     // --- 1. Keys ---------------------------------------------------------------------------------------------
 
@@ -85,9 +88,50 @@ public static class Sdpp
     public static PrivateKey GenerateKey(string algorithm = DefaultAlgorithm) => Keys.Generate(algorithm);
 
     /// <summary>
-    /// Load a PEM <c>PRIVATE KEY</c> (PKCS#8, RFC 9881 <c>seed</c> or <c>both</c> form) or <c>ENCRYPTED PRIVATE KEY</c>
+    /// The domain and selector of a private key file, and whether its key is encrypted. Needs no passphrase and does not
+    /// check the key itself. The file, at most <see cref="MaxKeyFile"/> octets, must be exactly
+    /// <code>
+    /// SDPP-Domain: example.org
+    /// SDPP-Selector: key1
+    ///
+    /// -----BEGIN ENCRYPTED PRIVATE KEY-----
+    /// ...
+    /// -----END ENCRYPTED PRIVATE KEY-----
+    /// </code>
+    /// or the same with <c>PRIVATE KEY</c>, with LF or CRLF line ends and nothing but line ends after the key. The domain
+    /// and selector are checked like <see cref="DnsName"/> and never repaired. Every failure is an
+    /// <see cref="SdppFormatException"/>.
+    /// </summary>
+    public static KeyLabel KeyFileLabel(byte[] data) => Keys.Label(data);
+
+    /// <summary>The label of key file text, encoded as UTF-8 (see <see cref="KeyFileLabel(byte[])"/>).</summary>
+    public static KeyLabel KeyFileLabel(string data) => Keys.Label(Utf8(data));
+
+    /// <summary>
+    /// Read a labeled private key file: its label like <see cref="KeyFileLabel(byte[])"/>, then its key like
+    /// <see cref="LoadPrivateKey(byte[], string?)"/>. Label errors are reported before a missing passphrase. The passphrase
+    /// is UTF-8 encoded and ignored for an unencrypted key.
+    /// </summary>
+    public static KeyFile LoadKeyFile(byte[] data, string? passphrase = null) =>
+        Keys.LoadFile(data, passphrase is null ? null : Encoding.UTF8.GetBytes(passphrase));
+
+    /// <summary>Read a key file with a binary passphrase.</summary>
+    public static KeyFile LoadKeyFile(byte[] data, byte[]? passphrase) => Keys.LoadFile(data, passphrase);
+
+    /// <summary>Read key file text, encoded as UTF-8.</summary>
+    public static KeyFile LoadKeyFile(string data, string? passphrase = null) => LoadKeyFile(Utf8(data), passphrase);
+
+    private static byte[] Utf8(string data)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        return Encoding.UTF8.GetBytes(data);
+    }
+
+    /// <summary>
+    /// Load a bare PEM <c>PRIVATE KEY</c> (PKCS#8, RFC 9881 <c>seed</c> or <c>both</c> form) or <c>ENCRYPTED PRIVATE KEY</c>
     /// (PBES2 / PBKDF2 HMAC-SHA256 or HMAC-SHA1 / AES-128/192/256-CBC). The <c>expandedKey</c>-only form is refused.
-    /// The passphrase is UTF-8 encoded.
+    /// The passphrase is UTF-8 encoded. It ignores the label of an SDPP key file: <see cref="LoadKeyFile(byte[], string?)"/>
+    /// says which domain and selector the key signs for.
     /// </summary>
     public static PrivateKey LoadPrivateKey(byte[] data, string? passphrase = null) =>
         Keys.Load(data, passphrase is null ? null : Encoding.UTF8.GetBytes(passphrase));
@@ -105,17 +149,19 @@ public static class Sdpp
     }
 
     /// <summary>
-    /// Seed-only PKCS#8 PEM. With a passphrase: <c>ENCRYPTED PRIVATE KEY</c> with PBES2 / PBKDF2-HMAC-SHA256 (16-byte random
-    /// salt, 600,000 iterations) / AES-256-CBC (16-byte random IV); the passphrase is UTF-8 encoded.
+    /// The private key file for <see cref="LoadKeyFile(byte[], string?)"/>: an <c>SDPP-Domain</c> and an <c>SDPP-Selector</c>
+    /// line naming what the key signs for, an empty line, then seed-only PKCS#8 PEM. With a passphrase the key is an
+    /// <c>ENCRYPTED PRIVATE KEY</c> with PBES2 / PBKDF2-HMAC-SHA256 (16-byte random salt, 600,000 iterations) / AES-256-CBC
+    /// (16-byte random IV); the passphrase is UTF-8 encoded. The domain and selector are checked like <see cref="DnsName"/>.
     /// </summary>
-    public static string ExportPrivateKey(PrivateKey key, string? passphrase = null) =>
-        ExportPrivateKey(key, passphrase is null ? null : Encoding.UTF8.GetBytes(passphrase));
+    public static string ExportPrivateKey(PrivateKey key, string domain, string selector, string? passphrase = null) =>
+        ExportPrivateKey(key, domain, selector, passphrase is null ? null : Encoding.UTF8.GetBytes(passphrase));
 
     /// <summary>Export with a binary passphrase.</summary>
-    public static string ExportPrivateKey(PrivateKey key, byte[]? passphrase)
+    public static string ExportPrivateKey(PrivateKey key, string domain, string selector, byte[]? passphrase)
     {
         ArgumentNullException.ThrowIfNull(key);
-        return Keys.Export(key, passphrase);
+        return Keys.ExportFile(key, domain, selector, passphrase);
     }
 
     /// <summary>The key's algorithm: <c>mldsa65</c> or <c>mldsa87</c>.</summary>

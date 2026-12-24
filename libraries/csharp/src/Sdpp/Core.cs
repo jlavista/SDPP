@@ -11,7 +11,7 @@ namespace Sdpp;
 /// </summary>
 internal sealed record KeyRecord(string Line, string Algorithm, byte[]? Ph, long? NotAfter = null);
 
-/// <summary>Record grammar, signing input, framing and the verification procedure of draft-lavista-sdpp-03.</summary>
+/// <summary>Record grammar, signing input, framing and the verification procedure of draft-lavista-sdpp-04.</summary>
 internal static class Core
 {
     public const int MaxSigned = 65536;

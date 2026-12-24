@@ -1,6 +1,6 @@
 # SDPP Desktop
 
-**Preview 0.7.0-preview.5:** save DNSSEC evidence when signing, preserve it as a recipient and renew timestamps. A file can remain private. Only key information needs to be public.
+**Preview 0.7.0-preview.6:** save DNSSEC evidence when signing, preserve it as a recipient and renew timestamps. A file can remain private. Only key information needs to be public.
 
 SDPP Desktop signs and verifies files with the
 [Simple Domain Provenance Protocol](https://sdpp.net), using post-quantum ML-DSA signatures
@@ -26,9 +26,13 @@ Documents and private keys stay on your computer. The network traffic is:
 - when checking a domain, the publisher's `.txt` and optional `.pub` files and domain registration, in addition to DNS
   and any enabled archive checks. The wizard's DNS-only step does not visit the website;
 - when saving a witness copy, the live key record and any public submission you explicitly authorize;
-- when signing (and with `sdpp timestamp`), a DNSSEC lookup and a timestamp request. They are on
-  by default. Turn both off with `--no-timestamp`, or untick
-  **Add a trusted timestamp** in the app.
+- when signing, a check that DNS publishes your key, then a DNSSEC lookup and a timestamp request
+  (`sdpp timestamp` makes only the last two). They are on by default. Turn them all off with
+  `--no-timestamp`, or untick **Add a trusted timestamp** in the app.
+
+Private key files start with two lines that name their domain and selector (`SDPP-Domain`,
+`SDPP-Selector`). Signing refuses a key file without them: add the lines and an empty line to the
+top of a key from an earlier preview, or create a new key.
 
 Version 0.3.0 is the first post-quantum release. Keys made before 0.3.0 are refused,
 and signatures made with them do not verify: create a new key and sign again.
@@ -57,22 +61,22 @@ hidden when you double-click `sdpp.exe`; when started from a terminal it stays t
 
 | Platform | File |
 |---|---|
-| Windows (Intel/AMD) | `sdpp-desktop-0.7.0-preview.5-windows-amd64.zip` |
-| Windows (ARM) | `sdpp-desktop-0.7.0-preview.5-windows-arm64.zip` |
-| macOS (Apple silicon) | `sdpp-desktop-0.7.0-preview.5-macos-arm64.tar.gz` |
-| macOS (Intel) | `sdpp-desktop-0.7.0-preview.5-macos-amd64.tar.gz` |
-| Linux (x86-64) | `sdpp-desktop-0.7.0-preview.5-linux-amd64.tar.gz` |
-| Linux (ARM64) | `sdpp-desktop-0.7.0-preview.5-linux-arm64.tar.gz` |
+| Windows (Intel/AMD) | `sdpp-desktop-0.7.0-preview.6-windows-amd64.zip` |
+| Windows (ARM) | `sdpp-desktop-0.7.0-preview.6-windows-arm64.zip` |
+| macOS (Apple silicon) | `sdpp-desktop-0.7.0-preview.6-macos-arm64.tar.gz` |
+| macOS (Intel) | `sdpp-desktop-0.7.0-preview.6-macos-amd64.tar.gz` |
+| Linux (x86-64) | `sdpp-desktop-0.7.0-preview.6-linux-amd64.tar.gz` |
+| Linux (ARM64) | `sdpp-desktop-0.7.0-preview.6-linux-arm64.tar.gz` |
 
 Each archive contains `README.txt`, `LICENSE`, `NOTICES.txt` (see
 [Third-party data](#third-party-data)) and the program: `sdpp` (`sdpp.exe` on Windows),
 or, for native macOS builds, `SDPP Desktop.app` (the command-line tool is
 `SDPP Desktop.app/Contents/MacOS/sdpp`). Cross-built macOS previews contain `sdpp`
 and open a browser window. Check your download against
-`sdpp-desktop-0.7.0-preview.5-SHA256SUMS.txt`: use `Get-FileHash` on Windows or `shasum -a 256` on macOS
-and Linux. The smaller command-line-only tool comes as `sdpp-cli-0.7.0-preview.5-<platform>.zip` (Windows)
-or `sdpp-cli-0.7.0-preview.5-<platform>.tar.gz` (macOS and Linux), with the plain `sdpp` program on every
-platform, checked against `sdpp-cli-0.7.0-preview.5-SHA256SUMS.txt`.
+`sdpp-desktop-0.7.0-preview.6-SHA256SUMS.txt`: use `Get-FileHash` on Windows or `shasum -a 256` on macOS
+and Linux. The smaller command-line-only tool comes as `sdpp-cli-0.7.0-preview.6-<platform>.zip` (Windows)
+or `sdpp-cli-0.7.0-preview.6-<platform>.tar.gz` (macOS and Linux), with the plain `sdpp` program on every
+platform, checked against `sdpp-cli-0.7.0-preview.6-SHA256SUMS.txt`.
 
 ## First run
 
@@ -114,9 +118,10 @@ To put the CLI on your PATH, copy the binary into a PATH folder, e.g. `/usr/loca
   When an option is off, nothing is fetched for it.
 - **Sign.** Choose **One file** or **A whole folder**, then fill in:
   1. The file or folder.
-  2. Your private key file. A passphrase field appears if the key is encrypted.
-  3. Domain and key selector. The selector is filled in from the key file name, so
-     `press1.pem` (or `press1-private.pem`) gives `press1`.
+  2. Your private key file. The app shows the name it signs for, for example
+     **Signs as press1._sdpp.example.org**, and a passphrase field if the key is encrypted. The
+     file name does not matter, and a key file that does not name its domain and selector is
+     refused. The app signs with the file as it was when you chose it.
 
   **Put the signature inside the file** is on by default. Formats that can carry a signature
   inside them produce one file, `NAME-signed.EXT`, and the result says "Signed. Your file is
@@ -126,13 +131,15 @@ To put the CLI on your PATH, copy the binary into a PATH folder, e.g. `/usr/loca
   no Downloads folder). Each result has **Save as…** and **Show in folder**.
 
   **Add a trusted timestamp** and **Include DNSSEC evidence** are on by default. Cloudflare
-  sees the selector and domain. Certum timestamps the signature and validated DNSSEC chain
-  together. Without a usable chain, the app asks DigiCert or Sectigo for a signature-only
-  timestamp. Each authority receives a hash and nonce, and the token is checked against the
-  built-in public timestamp roots before it is added. If no authority answers, the file is
-  still signed: the result shows the timestamp as **Not added**, with a note on how to add one
-  later. Under **More options**, **Timestamp authority URL** asks only that authority, with no
-  fallback, and **Source URL** records where the file is published. Omit it for private files.
+  sees the selector and domain. Before signing, the app checks that DNS publishes your key and
+  signs nothing if DNS has another key or a revoked one. Certum timestamps the signature and
+  validated DNSSEC chain together. Without a usable chain, the app asks DigiCert or Sectigo for
+  a signature-only timestamp. Each authority receives a hash and nonce, and the token is checked
+  against the built-in public timestamp roots before it is added. If no authority answers, the
+  file is still signed: the result shows the timestamp as **Not added**, with a note on how to
+  add one later. Under **More options**, **Timestamp authority URL** asks only that authority,
+  with no fallback, and **Source URL** records where the file is published. Omit it for private
+  files.
 
   After live DNSSEC verification choose **Preserve verification evidence** to save a proof
   if it is missing. Consent is required before the DNS and timestamp requests. This dates
@@ -148,10 +155,11 @@ To put the CLI on your PATH, copy the binary into a PATH folder, e.g. `/usr/loca
 - **Keys.** **Create a new key** takes a domain, a key selector, the algorithm (**ML-DSA-87**,
   recommended, or **ML-DSA-65**, with smaller signatures) and a passphrase of at least 8
   characters. Three files are saved in the `sdpp-keys` folder in your home folder:
-  `SELECTOR.pem` (the private key, encrypted with the passphrase), `SELECTOR.txt` (the key
-  record line) and `SELECTOR.pub` (the public key). If a file with one of those names already
-  exists, the three files are named `SELECTOR-2` (then `SELECTOR-3`, …) instead; the selector
-  itself stays the same. The result shows:
+  `SELECTOR.pem` (the private key: two lines naming the domain and selector, then the key,
+  encrypted with the passphrase), `SELECTOR.txt` (the key record line) and `SELECTOR.pub` (the
+  public key). If a file with one of those names already exists, the three files are named
+  `SELECTOR-2` (then `SELECTOR-3`, …) instead; the selector itself stays the same. The result
+  shows:
   - the DNS TXT record to publish, with copy buttons: its name, `SELECTOR._sdpp.DOMAIN`, and
     its value, `v=SDPP1; a=mldsa87; ph=…` (also in zone-file form);
   - the same line, to serve at `https://DOMAIN/.well-known/sdpp/SELECTOR.txt` for
@@ -214,9 +222,9 @@ sdpp                      start the app (same as "sdpp app")
 sdpp app [--browser | --no-browser] [--port N]
 sdpp keygen --domain DOMAIN --selector NAME [--alg mldsa87|mldsa65] [--out-dir DIR] [--key FILE]
             [--passphrase-env NAME] [--insecure-plaintext] [--json]
-sdpp sign FILE --key KEY --domain DOMAIN --selector NAME [--embed] [--out FILE] [--source URL]
+sdpp sign FILE --key KEY [--embed] [--out FILE] [--source URL]
           [--passphrase-env NAME] [--no-timestamp] [--no-dns-evidence] [--tsa URL] [--second-tsa URL] [--tsa-ca PATH] [--json]
-sdpp sign-folder FOLDER --key KEY --domain DOMAIN --selector NAME [--embed]
+sdpp sign-folder FOLDER --key KEY [--embed]
           [--passphrase-env NAME] [--no-timestamp] [--no-dns-evidence] [--tsa URL] [--second-tsa URL] [--tsa-ca PATH] [--json]
 sdpp verify FILE [--sidecar FILE.sdpp] [--resolver cloudflare|google|quad9|dnssb] [--tsa-ca PATH] [--no-tsa]
           [--no-witness | --witness ia,arquivo,perma] [--min-witnesses 1|2] [--local-dnssec] [--confirm-publisher]
@@ -244,7 +252,9 @@ sdpp help [COMMAND]
 - **keygen** creates an ML-DSA-87 key (`--alg mldsa65` for ML-DSA-65, with smaller
   signatures) and writes three new files, never overwriting one:
   - `NAME.pem`, the private key (PKCS#8), encrypted with a passphrase that is asked for twice
-    (`--insecure-plaintext` writes it unencrypted, which is not recommended);
+    (`--insecure-plaintext` writes it unencrypted, which is not recommended). It starts with the
+    lines `SDPP-Domain: DOMAIN` and `SDPP-Selector: NAME` and an empty line, so `sign` and
+    `sign-folder` never ask for them;
   - `NAME.txt`, the key record line `v=SDPP1; a=<alg>; ph=<Base64 SHA-512 of the public key>`;
   - `NAME.pub`, the public key in Base64 (an optional discovery file).
 
@@ -252,7 +262,11 @@ sdpp help [COMMAND]
   line), and the URLs for `NAME.txt` (`https://DOMAIN/.well-known/sdpp/NAME.txt`, required for
   unsigned DNS) and `NAME.pub` (`https://DOMAIN/.well-known/sdpp/NAME.pub`, optional).
   `--out-dir` chooses the folder (default: the current one).
-- **sign** signs offline with the key's algorithm. Without `--embed` the signature goes into
+- **sign** signs with the domain, selector and algorithm of the key file `KEY`. Before asking for
+  the passphrase it prints `Signing as NAME._sdpp.DOMAIN` on stderr. Unless DNS is off, it then
+  compares the key with the published record and signs nothing if DNS has another key or
+  algorithm, a revoked key, a passed retirement cutoff or an answer it cannot confirm; a missing
+  record or unreachable DNS only gives a warning. Without `--embed` the signature goes into
   `FILE.sdpp`; when that file exists and all its records are current, the new record is
   appended to them, and a `.sdpp` file with stale or unreadable records is replaced instead,
   with a warning. With `--embed` it goes inside PNG, JPEG, WebP, GIF, PDF, MOV, MP4, WebM, MP3,
@@ -264,7 +278,8 @@ sdpp help [COMMAND]
   before it is attached. If no authority answers, the file is still signed, the exit code is 0,
   and a warning says how to add the timestamp later (`sdpp timestamp FILE --in-place`).
   - `--no-timestamp` signs fully offline.
-  - `--no-dns-evidence` skips DNS but requests a signature-only timestamp.
+  - `--no-dns-evidence` skips every DNS request, including the key check, but requests a
+    signature-only timestamp.
   - `--second-tsa URL` requires two independent joint timestamps. Choose distinct operators.
   - `sdpp preserve FILE --confirm` checks the actual content and adds evidence without the key.
     `sdpp renew FILE.sdpp` (or the embedded file) adds a renewal without replacing the original.
@@ -274,15 +289,15 @@ sdpp help [COMMAND]
   - `--tsa-ca PATH` validates against the CA certificates in that PEM file instead of the
     built-in roots.
 - **sign-folder** signs every file in the folder (recursively) that lacks a current signature
-  from `DOMAIN`/`NAME`, skipping names that start with a dot and `.sdpp` files. Stale signatures
-  are dropped; other domains' current signatures are kept. With `--embed`, supported formats
-  are signed in place (a now-redundant `.sdpp` file is removed). A file whose `.sdpp` holds
-  another signer's current signature is co-signed in that `.sdpp` instead, with a warning,
-  because embedding would change the file and invalidate their signature. Running it again on
-  the same folder writes and prints nothing. Timestamps are requested one at a time, with
-  retries and backoff, honoring HTTP 429 and `Retry-After`, and at least 15 s between two
-  Sectigo requests. Each written path is printed on its own line on stdout; progress and
-  warnings go to stderr.
+  from the key file's domain and selector, after the same DNS check as `sign`, skipping names
+  that start with a dot and `.sdpp` files. Stale signatures are dropped; other domains' current
+  signatures are kept. With `--embed`, supported formats are signed in place (a now-redundant
+  `.sdpp` file is removed). A file whose `.sdpp` holds another signer's current signature is
+  co-signed in that `.sdpp` instead, with a warning, because embedding would change the file and
+  invalidate their signature. Running it again on the same folder writes and prints nothing.
+  Timestamps are requested one at a time, with retries and backoff, honoring HTTP 429 and
+  `Retry-After`, and at least 15 s between two Sectigo requests. Each written path is printed on
+  its own line on stdout; progress and warnings go to stderr.
 - **verify** uses `--sidecar`, else `FILE.sdpp` when it exists, else the signature embedded in
   the file. Each signing key must match the domain's DNS TXT record at `NAME._sdpp.DOMAIN`,
   authenticated by DNSSEC or confirmed by three independent operators for unsigned DNS.
@@ -339,8 +354,9 @@ sdpp help [COMMAND]
   read one from an environment variable. Passphrases can also be piped on stdin when stdin is
   not a terminal, one line per prompt.
 - **Output.** Human-readable by default; `--json` prints one JSON document on stdout with
-  `snake_case` keys. Warnings go to stderr. Output files (`--out`, `NAME-signed.EXT`) are never
-  overwritten.
+  `snake_case` keys. For `sign` and `sign-folder` it includes the key's `domain`, `selector`,
+  `algorithm` and `dns_txt`, the key record that authorizes the signatures. Warnings go to
+  stderr. Output files (`--out`, `NAME-signed.EXT`) are never overwritten.
 - **Exit codes**:
   - 0 on success;
   - 1 when `verify` finds a signature that is not verified (including an unsigned file),
@@ -355,7 +371,7 @@ sdpp keygen --domain example.org --selector press1    # writes press1.pem, press
 # Publish the press1.txt line as the TXT record press1._sdpp.example.org (for witnesses, also
 # serve press1.txt at https://example.org/.well-known/sdpp/press1.txt), then:
 sdpp check-domain example.org press1
-sdpp sign report.pdf --embed --key press1.pem --domain example.org --selector press1
+sdpp sign report.pdf --embed --key press1.pem
 sdpp verify report-signed.pdf
 ```
 
@@ -388,9 +404,10 @@ The results depend on the key records that `sdpp.net` publishes at the time.
 - **Folder access.** "Show in folder" only works for files the app itself wrote in this
   session.
 - **Keys.** SDPP keys created in the app are always encrypted with a passphrase; on the command
-  line, only `--insecure-plaintext` writes an unencrypted key. Private key files are created
-  with owner-only permissions (mode 0600 on macOS and Linux), never replace an existing file,
-  and are never sent anywhere.
+  line, only `--insecure-plaintext` writes an unencrypted key. The two lines that name a key's
+  domain and selector are not encrypted and authorize nothing; signing compares the key with DNS
+  unless DNS is off. Private key files are created with owner-only permissions (mode 0600 on
+  macOS and Linux), never replace an existing file, and are never sent anywhere.
 - **Network traffic.** The only connections are:
   - DNS-over-HTTPS queries to the chosen resolver and, for unsigned records, independent
     operators (Cloudflare, Google, Quad9 and DNS.SB);
@@ -402,9 +419,9 @@ The results depend on the key records that `sdpp.net` publishes at the time.
   - for the domain age, when checking a domain or verifying with the registration option:
     IANA's RDAP bootstrap registry (`https://data.iana.org/rdap/dns.json`) and the RDAP service
     of the domain's registry, which learns the registrable domain name;
-  - Cloudflare for the selector's DNSSEC chain, Certum for joint timestamps, DigiCert or
-    Sectigo for signature-only timestamps, or your chosen authorities. Each authority gets
-    a hash and nonce, never the file or key;
+  - Cloudflare for the signing key's record and its DNSSEC chain, Certum for joint timestamps,
+    DigiCert or Sectigo for signature-only timestamps, or your chosen authorities. Each authority
+    gets a hash and nonce, never the file or key;
   - only for confirmed publication, `web.archive.org` (API credentials for the save and job
     status, never for snapshot replay).
 
@@ -417,15 +434,15 @@ pure-Go binary that opens a browser app window instead.
 
 ```powershell
 # Windows
-.\build.ps1 -Version 0.7.0-preview.5 -Out dist
+.\build.ps1 -Version 0.7.0-preview.6 -Out dist
 ```
 
 ```sh
 # macOS / Linux
-./build.sh 0.7.0-preview.5 dist
+./build.sh 0.7.0-preview.6 dist
 ```
 
-Both scripts default to `0.7.0-preview.5` and the `dist` folder. Use the full source
+Both scripts default to `0.7.0-preview.6` and the `dist` folder. Use the full source
 checkout for packaging and tests. Never replace the published `0.6.0` archives. The scripts:
 
 1. run `go vet` and `go test`, for both the default build and `-tags cli`;
@@ -482,7 +499,9 @@ folder and walks through these steps:
 2. Generate an ML-DSA-87 key (three files).
 3. Check the new key's domain (the key is not published, so Not ready), then exercise the
    witness submission controls against a mock, without publishing.
-4. Sign a PDF (embedded, one file), and check that a wrong passphrase is reported on its field.
+4. Sign a PDF (embedded, one file), check that the Sign screen names the key's signer and asks
+   no domain or selector, and that a wrong passphrase is reported on its field. A renamed copy of
+   the key still signs as `press1._sdpp.example.com`; the key without its first lines is refused.
 5. Sign a text file (detached, two files).
 6. Sign a folder, then sign it again (nothing to sign).
 7. Sign an image with a trusted timestamp.

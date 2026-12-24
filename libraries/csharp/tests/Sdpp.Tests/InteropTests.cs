@@ -6,7 +6,8 @@ namespace Sdpp.Tests;
 
 /// <summary>
 /// Interop with the Python library (repository folder <c>python</c>). Opt-in: set SDPP_PYTHON to a Python that has the
-/// library's dependencies (cryptography, asn1crypto, pyhanko, httpx). Skipped while the Python package is not 0.4.0-preview.5.
+/// library's dependencies (cryptography, asn1crypto, pyhanko, httpx). Skipped while the Python package is not 0.4.0-preview.6.
+/// With SDPP_REQUIRE_FIXTURES=1 the tests fail instead of being skipped.
 /// </summary>
 public class InteropTests
 {
@@ -20,13 +21,21 @@ public class InteropTests
 
     private static readonly string? PythonExe = Environment.GetEnvironmentVariable("SDPP_PYTHON");
 
+    /// <summary>Skips the test unless <paramref name="ready"/>, or fails it with SDPP_REQUIRE_FIXTURES=1.</summary>
+    private static void Require(bool ready, string reason)
+    {
+        if (!ready && Environment.GetEnvironmentVariable("SDPP_REQUIRE_FIXTURES") == "1")
+            Assert.Fail("Python interoperability is required: " + reason);
+        Skip.IfNot(ready, reason);
+    }
+
     private static JsonNode Python(JsonObject command)
     {
-        Skip.If(string.IsNullOrEmpty(PythonExe), "set SDPP_PYTHON to run the Python interop tests");
+        Require(!string.IsNullOrEmpty(PythonExe), "set SDPP_PYTHON to run the Python interop tests");
         var python = Path.Combine(Fx.Repo, "python");
         var init = Path.Combine(python, "sdpp", "__init__.py");
-        Skip.IfNot(File.Exists(init) && File.ReadAllText(init).Contains("__version__ = \"0.4.0-preview.5\"", StringComparison.Ordinal),
-            "the Python library is not version 0.4.0-preview.5 yet");
+        Require(File.Exists(init) && File.ReadAllText(init).Contains("__version__ = \"0.4.0-preview.6\"", StringComparison.Ordinal),
+            "the Python library is not version 0.4.0-preview.6 yet");
         var psi = new ProcessStartInfo(PythonExe!, $"\"{Path.Combine(AppContext.BaseDirectory, "interop_helper.py")}\"")
         {
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
@@ -89,9 +98,10 @@ public class InteropTests
         foreach (var algorithm in Sdpp.Algorithms)
         {
             var key = Sdpp.GenerateKey(algorithm);
+            // Python signs as the domain and selector of the key file.
             var py = Python(new JsonObject
             {
-                ["op"] = "sign", ["key_pem"] = Sdpp.ExportPrivateKey(key), ["domain"] = Domain, ["selector"] = Selector,
+                ["op"] = "sign", ["key_file"] = Sdpp.ExportPrivateKey(key, Domain, Selector),
                 ["time"] = Time, ["source"] = Source,
                 ["jobs"] = new JsonArray(inputs.Select(i => (JsonNode)new JsonObject
                 {
@@ -157,22 +167,29 @@ public class InteropTests
         {
             var key = Sdpp.GenerateKey(algorithm);
             var pub = Sdpp.PublicKey(key);
+            var plain = Sdpp.ExportPrivateKey(key, Domain, Selector);
             var py = Python(new JsonObject
             {
                 ["op"] = "keys", ["passphrase"] = Passphrase,
-                ["csharp_encrypted"] = Sdpp.ExportPrivateKey(key, Passphrase), ["csharp_plain"] = Sdpp.ExportPrivateKey(key),
+                ["csharp_encrypted"] = Sdpp.ExportPrivateKey(key, Domain, Selector, Passphrase), ["csharp_plain"] = plain,
             });
             Assert.Equal(algorithm, py["algorithm"]!.GetValue<string>());
-            Assert.Equal(pub, Bytes(py["csharp_plain_public"]));
-            Assert.Equal(pub, Bytes(py["csharp_encrypted_public"]));
-            Assert.Equal(pub, Bytes(py["openssl_encrypted_public"]));
-            Assert.Equal(Sdpp.ExportPrivateKey(key), py["python_plain"]!.GetValue<string>());
-            foreach (var name in new[] { "python_encrypted", "cryptography_encrypted" })
+            foreach (var name in new[] { "csharp_plain", "csharp_encrypted" })
             {
-                var pem = py[name]!.GetValue<string>();
-                Assert.Equal(key.Seed, Sdpp.LoadPrivateKey(pem, Passphrase).Seed);
-                Assert.ThrowsAny<SdppFormatException>(() => Sdpp.LoadPrivateKey(pem, "wrong"));
+                Assert.Equal(pub, Bytes(py[name + "_public"]));
+                Assert.Equal((Domain, Selector), (py[name + "_domain"]!.GetValue<string>(), py[name + "_selector"]!.GetValue<string>()));
             }
+            Assert.Equal(pub, Bytes(py["openssl_encrypted_public"]));
+            Assert.Equal(plain, py["python_plain"]!.GetValue<string>());
+            var file = py["python_encrypted"]!.GetValue<string>();
+            Assert.Equal(new KeyLabel(Domain, Selector, true), Sdpp.KeyFileLabel(file));
+            Assert.Equal(key.Seed, Sdpp.LoadKeyFile(file, Passphrase).Key.Seed);
+            Assert.ThrowsAny<SdppFormatException>(() => Sdpp.LoadKeyFile(file, "wrong"));
+            // cryptography writes a bare PKCS#8 PEM, without a label.
+            var pem = py["cryptography_encrypted"]!.GetValue<string>();
+            Assert.Equal(key.Seed, Sdpp.LoadPrivateKey(pem, Passphrase).Seed);
+            Assert.ThrowsAny<SdppFormatException>(() => Sdpp.LoadPrivateKey(pem, "wrong"));
+            Assert.ThrowsAny<SdppFormatException>(() => Sdpp.LoadKeyFile(pem, Passphrase));
         }
     }
 

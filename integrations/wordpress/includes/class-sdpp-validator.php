@@ -1,6 +1,6 @@
 <?php
 /**
- * Input validation helpers matching draft-lavista-sdpp-03 ABNF rules.
+ * Input validation helpers matching draft-lavista-sdpp-04 ABNF rules.
  */
 
 declare(strict_types=1);
@@ -10,10 +10,14 @@ if (!defined('ABSPATH')) {
 }
 
 final class SDPP_Validator {
+    /** Maximum size of a private key file in octets. */
+    public const MAX_KEY_FILE      = 16384;
     private const SELECTOR_REGEX   = '/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/';
     private const KEY_RECORD_REGEX = '/^v=SDPP1; a=(?:mldsa87|mldsa65); ph=(?:|([A-Za-z0-9+\/]{86}==)(?:; na=(0|[1-9][0-9]{0,11}))?)$/';
     private const MAX_UNIX_TIME    = 253402300799;
     private const BASE64_REGEX     = '/^[A-Za-z0-9+\/]+={0,2}$/';
+    private const KEY_LABEL_REGEX  = '/\ASDPP-Domain: ([^\n]*)\nSDPP-Selector: ([^\n]*)\n\n/';
+    private const KEY_BLOCK_REGEX  = '/\A-----BEGIN ((?:ENCRYPTED )?PRIVATE KEY)-----\n(?:[A-Za-z0-9+\/=]+\n)+-----END \1-----\n*\z/';
 
     public static function normalize_domain(string $domain): string {
         $d = strtolower(trim($domain));
@@ -62,6 +66,37 @@ final class SDPP_Validator {
             || (self::is_revocation_record($next) && str_starts_with($previous, $next));
     }
 
+    /** A key record that may sign new files: valid, not revoked and without a retirement cutoff. */
+    public static function is_active_key_record(string $line): bool {
+        return self::is_valid_key_record($line) && !self::is_revocation_record($line) && !str_contains($line, '; na=');
+    }
+
+    /**
+     * Reads the label of a private key file without its passphrase: the lines "SDPP-Domain: <domain>" and
+     * "SDPP-Selector: <selector>", an empty line, then one PEM private key and nothing else. The label says which name
+     * the key signs as; it is not authenticated. The sdpp CLI also checks the IDNA validity of xn-- labels.
+     *
+     * @return array{domain: string, selector: string, encrypted: bool}|null Null for anything else.
+     */
+    public static function parse_key_file_label(string $bytes): ?array {
+        if (strlen($bytes) > self::MAX_KEY_FILE) {
+            return null;
+        }
+        $text = str_replace("\r\n", "\n", $bytes);
+        if (!preg_match(self::KEY_LABEL_REGEX, $text, $label)
+            || !preg_match(self::KEY_BLOCK_REGEX, substr($text, strlen($label[0])), $block)) {
+            return null;
+        }
+        [, $domain, $selector] = $label;
+        $labels = explode('.', $domain);
+        if (!self::is_valid_domain($domain) || self::normalize_domain($domain) !== $domain || !self::is_valid_selector($selector)
+            || strlen($selector . '._sdpp.' . $domain) > 253 || preg_match('/^(?:[0-9]+|0x[0-9a-f]*)$/', (string) end($labels))
+            || preg_grep('/^(?!xn--)..--/', $labels)) {
+            return null;
+        }
+        return ['domain' => $domain, 'selector' => $selector, 'encrypted' => $block[1] !== 'PRIVATE KEY'];
+    }
+
     public static function extract_ph(string $line): string {
         if (self::is_valid_key_record($line) && preg_match('/^v=SDPP1; a=(?:mldsa87|mldsa65); ph=([A-Za-z0-9+\/]{86}==)/', trim($line), $m)) {
             return $m[1];
@@ -96,7 +131,8 @@ final class SDPP_Validator {
     }
 
     /**
-     * Validates a single parsed SDPP signature record against the expected file SHA-512, domain, selector, and key fingerprint.
+     * Validates a single parsed SDPP signature record against the expected file SHA-512, domain, selector, and the
+     * algorithm and key fingerprint of the published key record.
      *
      * @param array<string, string> $rec
      * @return array{ok: bool, message: string}
@@ -106,11 +142,14 @@ final class SDPP_Validator {
         string $expected_bh,
         string $expected_domain,
         string $expected_selector,
-        string $expected_ph
+        string $expected_txt
     ): array {
         $alg = $rec['a'] ?? '';
         if (!in_array($alg, ['mldsa87', 'mldsa65'], true)) {
             return ['ok' => false, 'message' => 'Signature record must use mldsa87 or mldsa65.'];
+        }
+        if (!str_starts_with(trim($expected_txt), 'v=SDPP1; a=' . $alg . ';')) {
+            return ['ok' => false, 'message' => 'Signature algorithm does not match the published key record for selector "' . $expected_selector . '".'];
         }
         if (($rec['d'] ?? '') !== $expected_domain || ($rec['s'] ?? '') !== $expected_selector) {
             return ['ok' => false, 'message' => 'Signature domain or selector does not match this site\'s configured selector.'];
@@ -131,11 +170,10 @@ final class SDPP_Validator {
         if (!is_string($sig_raw) || strlen($sig_raw) !== $expected_sig_len) {
             return ['ok' => false, 'message' => 'ML-DSA signature length is invalid for ' . $alg . '.'];
         }
-        if ($expected_ph !== '') {
-            $actual_ph = base64_encode(hash('sha512', $pub_raw, true));
-            if (!hash_equals($expected_ph, $actual_ph)) {
-                return ['ok' => false, 'message' => 'Signature key does not match the published key fingerprint (ph) for selector "' . $expected_selector . '".'];
-            }
+        $expected_ph = self::extract_ph($expected_txt);
+        $actual_ph = base64_encode(hash('sha512', $pub_raw, true));
+        if ($expected_ph === '' || !hash_equals($expected_ph, $actual_ph)) {
+            return ['ok' => false, 'message' => 'Signature key does not match the published key fingerprint (ph) for selector "' . $expected_selector . '".'];
         }
         return ['ok' => true, 'message' => 'OK'];
     }
@@ -174,7 +212,7 @@ final class SDPP_Validator {
             if ($rec === null) {
                 return ['ok' => false, 'message' => 'Sidecar contains a malformed SDPP record line.'];
             }
-            $check = self::verify_record_fields($rec, $expected_bh, $expected_domain, $expected_selector, $expected_ph);
+            $check = self::verify_record_fields($rec, $expected_bh, $expected_domain, $expected_selector, $expected_txt);
             if ($check['ok']) {
                 return ['ok' => true, 'message' => 'OK'];
             }
@@ -256,7 +294,7 @@ final class SDPP_Validator {
             if ($rec === null) {
                 continue;
             }
-            $check = self::verify_record_fields($rec, $expected_bh, $expected_domain, $expected_selector, $expected_ph);
+            $check = self::verify_record_fields($rec, $expected_bh, $expected_domain, $expected_selector, $expected_txt);
             if ($check['ok']) {
                 return ['ok' => true, 'message' => 'OK'];
             }

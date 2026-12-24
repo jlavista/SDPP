@@ -3,7 +3,7 @@
 **Preview:** This version supports key record witnesses and three-resolver agreement.
 
 C# (.NET 10) implementation of the **Simple Domain Provenance Protocol (SDPP) version 1**
-([`draft-lavista-sdpp-03`](../../public/drafts/draft-lavista-sdpp-03.md)) and of the cross-language library API 0.4.0-preview.5
+([`draft-lavista-sdpp-04`](../../public/drafts/draft-lavista-sdpp-04.md)) and of the cross-language library API 0.4.0-preview.6
 ([`libraries/API.md`](../API.md)). A domain signs files offline with post-quantum **ML-DSA** (FIPS 204): `mldsa87`
 (ML-DSA-87, the default) or `mldsa65`. The record goes in a detached `.sdpp` sidecar or is embedded in one of 16 file
 formats. A verifier checks the SHA-512 content digest and the signature. It then authorizes the key through the DNS
@@ -14,9 +14,9 @@ show when a signature existed. A key record can carry a retirement cutoff `na`, 
 timestamp from before the cutoff verify. Publishers using unsigned DNS must serve the exact DNS line over HTTPS
 and confirm a matching witness capture before using each key. DNSSEC is recommended and needs neither.
 
-Version 0.4.0-preview.5 is post-quantum only. It does not read 0.1.0 (Ed25519) records, keys or DNS records.
+Version 0.4.0-preview.6 is post-quantum only. It does not read 0.1.0 (Ed25519) records, keys or DNS records.
 
-- Package id: `Sdpp` 0.4.0-preview.5 · Target: `net10.0` · License: BSD-3-Clause
+- Package id: `Sdpp` 0.4.0-preview.6 · Target: `net10.0` · License: BSD-3-Clause
 - ML-DSA comes from `System.Security.Cryptography.MLDsa` in .NET 10; there is no third-party cryptography.
 - Dependency: `System.Security.Cryptography.Pkcs` 10.0.x (CMS for RFC 3161 tokens).
 - PKCS#8 and PBES2 key files, the DNS wire format and DNSSEC proof checking are implemented in the package.
@@ -47,10 +47,10 @@ platform:
 
 ## Install
 
-From a downloaded `.nupkg` (for example `Sdpp.0.4.0-preview.5.nupkg` saved in `C:\packages`):
+From a downloaded `.nupkg` (for example `Sdpp.0.4.0-preview.6.nupkg` saved in `C:\packages`):
 
 ```
-dotnet add package Sdpp --version 0.4.0-preview.5 --source C:\packages
+dotnet add package Sdpp --version 0.4.0-preview.6 --source C:\packages
 ```
 
 Or reference the source project:
@@ -68,17 +68,20 @@ The static class `Sdpp.Sdpp` has the same name as its namespace. Import it with 
 using Sdpp;
 using static Sdpp.Sdpp;
 
-// Keys: generate an ML-DSA-87 key, save it encrypted (PBES2, 600,000 PBKDF2 iterations) and publish it.
+// Keys: generate an ML-DSA-87 key, save it encrypted (PBES2, 600,000 PBKDF2 iterations) in a key file that names the
+// domain and selector it signs for, and publish it.
 PrivateKey key = GenerateKey("mldsa87");
-File.WriteAllText("sdpp.key", ExportPrivateKey(key, "passphrase"));
+File.WriteAllText("sdpp.key", ExportPrivateKey(key, "example.com", "key1", "passphrase"));
 byte[] publicKey = PublicKey(key);
 Console.WriteLine($"{DnsName("example.com", "key1")}  TXT  \"{DnsTxtRecord(publicKey)}\"");
 // For unsigned DNS, serve HttpsKeyFile(publicKey), the same line plus LF,
 // at HttpsKeyUrl("example.com", "key1") and confirm a matching witness capture before signing.
 
-// Sign inside a file (PNG, JPEG, PDF, MP4, DOCX, HTML, ...); other files fall back to a detached sidecar.
-key = LoadPrivateKey(File.ReadAllText("sdpp.key"), "passphrase");
-SignResult signed = SignFile(File.ReadAllBytes("photo.jpg"), "example.com", "key1", key, filename: "photo.jpg");
+// Sign inside a file (PNG, JPEG, PDF, MP4, DOCX, HTML, ...) as the domain and selector the key file names;
+// other files fall back to a detached sidecar.
+KeyFile keyFile = LoadKeyFile(File.ReadAllBytes("sdpp.key"), "passphrase");
+SignResult signed = SignFile(File.ReadAllBytes("photo.jpg"), keyFile.Domain, keyFile.Selector, keyFile.Key,
+    filename: "photo.jpg");
 File.WriteAllBytes("photo.jpg", signed.File);
 if (signed.Sidecar is not null) File.WriteAllBytes("photo.jpg.sdpp", signed.Sidecar);
 
@@ -134,7 +137,7 @@ arguments are optional parameters, so name them (`filename: "a.png"`).
 
 | Member | Value |
 |---|---|
-| `const string Version` | `"0.4.0-preview.5"` |
+| `const string Version` | `"0.4.0-preview.6"` |
 | `IReadOnlyList<string> Algorithms` | `mldsa87`, `mldsa65` (default first) |
 | `const string DefaultAlgorithm` | `"mldsa87"` |
 | `IReadOnlyList<string> SupportedFormats` | `png, jpeg, webp, gif, pdf, mov, mp4, webm, mp3, docx, xlsx, pptx, html, js, css, json` (routing order) |
@@ -148,6 +151,7 @@ arguments are optional parameters, so name them (`filename: "a.png"`).
 | `const string VerifiedDnssec`, `VerifiedDnsHttps`, `VerifiedDns`, `VerifiedPublicRecord`, `Invalid`, `Revoked`, `UnableToVerify`, `Unsigned` | The exact status strings `"Verified (DNSSEC)"`, `"Verified (DNS + HTTPS)"`, `"Verified (DNS, 3 resolvers)"`, `"Verified (DNS + public record)"`, `"Invalid"`, `"Revoked"`, `"Unable to verify"` and `"Unsigned"` |
 | `IReadOnlyList<string> Statuses` | All eight status strings |
 | `const int Pbkdf2Iterations` | 600000, the PBKDF2 iteration count of encrypted key export |
+| `const int MaxKeyFile` | 16384, the largest private key file in octets that `KeyFileLabel` and `LoadKeyFile` read |
 
 | Algorithm | Parameter set | Public key | Signature | PKCS#8 OID |
 |---|---|---|---|---|
@@ -162,11 +166,14 @@ record text through `b=`. Signing is hedged (randomized).
 | Signature | Description |
 |---|---|
 | `PrivateKey GenerateKey(string algorithm = "mldsa87")` | A new random key. An unknown algorithm is an `SdppFormatException`. |
-| `PrivateKey LoadPrivateKey(byte[] data, string? passphrase = null)` | Loads PEM `PRIVATE KEY`: PKCS#8 per RFC 9881 in the `seed` form or the `both` form, whose expanded key must match the seed. Also loads `ENCRYPTED PRIVATE KEY`: PBES2 with PBKDF2-HMAC-SHA256 or HMAC-SHA1 and AES-128/192/256-CBC. Refuses the `expandedKey`-only form, other algorithms, a missing or wrong passphrase and malformed DER (`SdppFormatException`). The passphrase is UTF-8. |
+| `KeyLabel KeyFileLabel(byte[] data)` / `KeyFileLabel(string data)` | The domain and selector a private key file names, and whether its key is encrypted: `KeyLabel(Domain, Selector, Encrypted)`. Needs no passphrase and does not decode the key. See *Key files* below. Text is encoded as UTF-8. |
+| `KeyFile LoadKeyFile(byte[] data, string? passphrase = null)` | Checks the file like `KeyFileLabel`, then loads its key like `LoadPrivateKey`: `KeyFile(Domain, Selector, Key)`. A label error comes before a missing passphrase. A passphrase is ignored for an unencrypted key. |
+| `KeyFile LoadKeyFile(byte[] data, byte[]? passphrase)` / `LoadKeyFile(string data, string? passphrase = null)` | Same, with a binary passphrase, or from text encoded as UTF-8. |
+| `PrivateKey LoadPrivateKey(byte[] data, string? passphrase = null)` | Loads a bare PEM `PRIVATE KEY`: PKCS#8 per RFC 9881 in the `seed` form or the `both` form, whose expanded key must match the seed. Also loads `ENCRYPTED PRIVATE KEY`: PBES2 with PBKDF2-HMAC-SHA256 or HMAC-SHA1 and AES-128/192/256-CBC. Refuses the `expandedKey`-only form, other algorithms, a missing or wrong passphrase and malformed DER (`SdppFormatException`). The passphrase is UTF-8. It ignores a key file's label; `LoadKeyFile` says which domain and selector the key signs for. |
 | `PrivateKey LoadPrivateKey(byte[] data, byte[]? passphrase)` | Same, with a binary passphrase. |
 | `PrivateKey LoadPrivateKey(string data, string? passphrase = null)` | Same, from PEM text. |
-| `string ExportPrivateKey(PrivateKey key, string? passphrase = null)` | Seed-only PKCS#8 PEM. With a passphrase it writes `ENCRYPTED PRIVATE KEY`: PBES2, PBKDF2-HMAC-SHA256 (16-byte random salt, 600,000 iterations), AES-256-CBC (16-byte random IV). OpenSSL 3.5+ and Python `cryptography` can read it. |
-| `string ExportPrivateKey(PrivateKey key, byte[]? passphrase)` | Same, with a binary passphrase. |
+| `string ExportPrivateKey(PrivateKey key, string domain, string selector, string? passphrase = null)` | The key file for `LoadKeyFile`: the `SDPP-Domain` and `SDPP-Selector` lines, an empty line and seed-only PKCS#8 PEM. With a passphrase the key is an `ENCRYPTED PRIVATE KEY`: PBES2, PBKDF2-HMAC-SHA256 (16-byte random salt, 600,000 iterations), AES-256-CBC (16-byte random IV). OpenSSL 3.5+ and Python `cryptography` can read it. The domain and selector are checked like `DnsName` (`SdppFormatException`). |
+| `string ExportPrivateKey(PrivateKey key, string domain, string selector, byte[]? passphrase)` | Same, with a binary passphrase. |
 | `string KeyAlgorithm(PrivateKey key)` / `KeyAlgorithm(byte[] publicKey)` | `mldsa65` or `mldsa87`. A public key's algorithm follows from its length. |
 | `byte[] PublicKey(PrivateKey key)` | The raw ML-DSA public key. |
 | `string KeyFingerprint(byte[] publicKey)` | `Base64(SHA-512(publicKey))`, the 88-character `ph` value. |
@@ -180,6 +187,28 @@ record text through `b=`. Signing is hedged (randomized).
 
 `PrivateKey` is an algorithm name plus the 32-byte FIPS 204 seed: `new PrivateKey(string algorithm, byte[] seed)`,
 `Algorithm`, `Seed` (a copy) and `PublicKey`. `ToString()` shows only the algorithm.
+
+**Key files.** A private key file names the domain and selector its key signs for. The whole file, at most 16,384
+octets (`MaxKeyFile`), is exactly:
+
+```
+SDPP-Domain: example.com
+SDPP-Selector: key1
+
+-----BEGIN ENCRYPTED PRIVATE KEY-----
+...
+-----END ENCRYPTED PRIVATE KEY-----
+```
+
+- The two fields come first, in this order, with one space after the colon, then one empty line and one PEM block:
+  `PRIVATE KEY` or `ENCRYPTED PRIVATE KEY`.
+- Lines end in LF or CRLF. Only line ends may follow the block.
+- The domain and selector must pass the checks of `DnsName`. They are never repaired.
+- Anything else is an `SdppFormatException`: other lines, a byte order mark, extra spaces, a second block or a label
+  below the key. The message says which part is wrong.
+
+Sign with the key file's identity: `SignFile(data, keyFile.Domain, keyFile.Selector, keyFile.Key)`. The label is not
+authenticated; only the published key record proves that a key belongs to a domain and selector.
 
 ### Signing
 
@@ -331,8 +360,9 @@ dotnet test
 The default run is offline. It has two parts:
 
 - `ConformanceTests` and `EvidenceConformance` run the shared fixtures in `../../fixtures` as listed in
-  `libraries/API.md`, including `sdpp-evidence-vectors-00.json`. Signing is hedged, so the tests reproduce each
-  reference record up to `b=` and verify the signature instead of comparing whole lines.
+  `libraries/API.md`, including `sdpp-evidence-vectors-00.json` and `sdpp-keyfile-vectors-00.json` (each labeled key
+  file as octets and as text). Signing is hedged, so the tests reproduce each reference record up to `b=` and verify
+  the signature instead of comparing whole lines.
 - `FocusedTests` and the `Focused*` classes in `EvidenceFocusedTests.cs` cover behavior the fixtures do not, for example:
   - key-file encryption parameters;
   - limits and local policy;
@@ -353,7 +383,8 @@ Opt-in tests, skipped by default:
 ```powershell
 # Python interop (API.md conformance item 8): both directions, both algorithms, all 16 formats and sidecars,
 # key files (including OpenSSL reading the encrypted export) and timestamps from the Python test TSA.
-# Needs a Python 3.11+ with the dependencies of python/pyproject.toml; runs once python/sdpp is version 0.4.0-preview.5.
+# Needs a Python 3.11+ with the dependencies of python/pyproject.toml; runs once python/sdpp is version 0.4.0-preview.6.
+# With SDPP_REQUIRE_FIXTURES=1 these tests fail instead of being skipped.
 $env:SDPP_PYTHON = "C:\path\to\python.exe"; dotnet test --filter "FullyQualifiedName~InteropTests"
 
 # Live checks (API.md conformance item 8): https://sdpp.net/examples/dispatch.txt verifies as

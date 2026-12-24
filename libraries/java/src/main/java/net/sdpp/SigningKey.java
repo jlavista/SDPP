@@ -7,7 +7,8 @@ import java.util.Arrays;
 
 /**
  * An ML-DSA-65 or ML-DSA-87 private key (FIPS 204), held as its algorithm and 32-byte seed. Create one with
- * {@link Sdpp#generateKey(String)}, {@link Sdpp#loadPrivateKey(byte[], String)} or {@link #fromSeed(String, byte[])}.
+ * {@link Sdpp#generateKey(String)}, {@link Sdpp#loadKeyFile(byte[], String)}, {@link Sdpp#loadPrivateKey(byte[], String)}
+ * or {@link #fromSeed(String, byte[])}.
  */
 public final class SigningKey {
     private final MlDsa.Alg alg;

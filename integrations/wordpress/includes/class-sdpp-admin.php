@@ -188,9 +188,16 @@ final class SDPP_Admin {
                     <button type="button" class="button button-primary" id="sdpp-btn-generate">Create key &amp; publish /.well-known/sdpp/</button>
                 </p>
                 <details class="sdpp-details">
-                    <summary>Already have a key? Paste your .txt and .pub records</summary>
+                    <summary>Already have a key? Choose its .pem file, or paste your .txt and .pub records</summary>
                     <div class="sdpp-details-body">
-                        <label>Key record (<code>&lt;selector&gt;.txt</code>)
+                        <label>Private key file (<code>.pem</code>): its domain and selector come from the file, and it never leaves this browser
+                            <input type="file" id="sdpp-existing-pem" accept=".pem,.key">
+                        </label>
+                        <label>Key passphrase (encrypted keys only)
+                            <input type="password" id="sdpp-existing-pass" autocomplete="off">
+                        </label>
+                        <p class="description" id="sdpp-existing-key-status" aria-live="polite"></p>
+                        <label>Or the key record (<code>&lt;selector&gt;.txt</code>) for the domain and selector above
                             <input type="text" id="sdpp-paste-txt" placeholder="v=SDPP1; a=mldsa87; ph=...">
                         </label>
                         <label>Optional public key (<code>&lt;selector&gt;.pub</code>)
@@ -234,7 +241,7 @@ final class SDPP_Admin {
             <!-- Step 4 -->
             <section class="sdpp-card" id="sdpp-step-4"<?php echo $configured ? '' : ' hidden'; ?>>
                 <h2>4. Sign Media Library files</h2>
-                <p>Your <code>.pem</code> private key stays in your browser and is never uploaded to WordPress. Supported formats (PDF, PNG, JPEG, WebP, GIF, MP4, DOCX, etc.) get an embedded signature; other formats get a <code>.sdpp</code> sidecar automatically.</p>
+                <p>Your <code>.pem</code> private key stays in your browser and is never uploaded to WordPress. It signs only as this site's active key, named in the key file's first lines. Supported formats (PDF, PNG, JPEG, WebP, GIF, MP4, DOCX, etc.) get an embedded signature; other formats get a <code>.sdpp</code> sidecar automatically.</p>
                 <div class="sdpp-grid">
                     <label>Filter media files
                         <input type="search" id="sdpp-media-filter" placeholder="Search by title or filename…">
@@ -249,6 +256,10 @@ final class SDPP_Admin {
                         <input type="password" id="sdpp-sign-pass" autocomplete="off">
                     </label>
                 </div>
+                <p class="description" id="sdpp-key-help"><?php echo $configured
+                    ? 'Choose the key file that signs as <code>' . esc_html($active_sel . '._sdpp.' . $settings['domain']) . '</code>.'
+                    : 'Create or save an active key in Step 1 first.'; ?></p>
+                <div id="sdpp-key-status" class="sdpp-status" aria-live="polite"></div>
                 <p class="sdpp-actions">
                     <label><input type="checkbox" id="sdpp-browser-evidence" <?php checked(!empty($settings['timestamp'])); ?>> Add DNSSEC evidence. Cloudflare sees the domain and selector; Certum receives a hash and nonce via rfc3161.ai.moda. The resolver and relay see your IP.</label><br>
                     <button type="button" class="button button-primary" id="sdpp-btn-sign-browser">Sign selected file in browser</button>
@@ -258,7 +269,7 @@ final class SDPP_Admin {
                 <details class="sdpp-details" style="margin-top: 18px;"<?php echo !empty($settings['auto_sign']) ? ' open' : ''; ?>>
                     <summary>Advanced: Automatic background signing on upload (optional server CLI)</summary>
                     <div class="sdpp-details-body">
-                        <p class="sdpp-cli-badge <?php echo $cli['ready'] ? 'is-ok' : 'is-info'; ?>"><?php echo esc_html($cli['message']); ?></p>
+                        <p class="sdpp-cli-badge <?php echo $cli['ready'] ? 'is-ok' : ($cli['proc_ok'] && $cli['cli_ok'] && $cli['key_ok'] ? 'is-error' : 'is-info'); ?>"><?php echo esc_html($cli['message']); ?></p>
                         <form method="post">
                             <?php wp_nonce_field('sdpp_save_advanced'); ?>
                             <table class="form-table">
@@ -282,6 +293,9 @@ final class SDPP_Admin {
                             <p class="description">For security, keep your private key path and passphrase in <code>wp-config.php</code> (never in the database):<br>
                             <code>define('SDPP_KEY_PATH', '/path/outside/webroot/press1.pem');</code><br>
                             <code>define('SDPP_KEY_PASSPHRASE', 'your-passphrase');</code></p>
+                            <p class="description">The key file starts with the domain and selector it signs as. Nothing is signed unless they are this site's domain and active selector:<br>
+                            <code>SDPP-Domain: <?php echo esc_html((string) $settings['domain']); ?></code><br>
+                            <code>SDPP-Selector: <?php echo esc_html($active_sel); ?></code></p>
                             <p><button type="submit" name="sdpp_save_advanced" value="1" class="button">Save automation settings</button></p>
                         </form>
                     </div>
