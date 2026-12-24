@@ -3,7 +3,7 @@ package sdpp
 // Interoperability with the Python library (libraries/API.md "Conformance" item 7): keys, signed files and timestamp
 // tokens made by one library are read by the other, and both report the same results. The tests run
 // testdata/pyref.py and are skipped unless SDPP_PYTHON names a Python interpreter with the dependencies of
-// python/sdpp and python/sdpp/__init__.py declares __version__ = "0.4.0-preview.4". SDPP_PYTHON_SRC overrides ../../python.
+// python/sdpp and python/sdpp/__init__.py declares __version__ = "0.4.0-preview.5". SDPP_PYTHON_SRC overrides ../../python.
 
 import (
 	"bytes"
@@ -40,8 +40,8 @@ func python(t *testing.T, req any) []byte {
 		t.Fatal(err)
 	}
 	if version, err := os.ReadFile(filepath.Join(src, "sdpp", "__init__.py")); err != nil ||
-		!bytes.Contains(version, []byte(`__version__ = "0.4.0-preview.4"`)) {
-		t.Skip(`python/sdpp does not declare __version__ = "0.4.0-preview.4"`)
+		!bytes.Contains(version, []byte(`__version__ = "0.4.0-preview.5"`)) {
+		t.Skip(`python/sdpp does not declare __version__ = "0.4.0-preview.5"`)
 	}
 	in, err := json.Marshal(req)
 	if err != nil {

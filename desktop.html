@@ -38,22 +38,22 @@
       <article class="primer-copy" aria-label="SDPP Desktop">
         <section>
           <h2 id="download" tabindex="-1">Download</h2>
-          <p>Download <a href="./downloads.html#preview">Desktop 0.7.0-preview.4</a> or <a href="#build">build from source</a>. This preview can save and renew DNSSEC evidence for private or public files. For unsigned DNS it checks three resolvers and key record witnesses.</p>
+          <p>Download <a href="./downloads.html#preview">Desktop 0.7.0-preview.5</a> or <a href="#build">build from source</a>. This preview can save and renew DNSSEC evidence for private or public files. For unsigned DNS it checks three resolvers and key record witnesses.</p>
           <p>Each archive contains <code>sdpp</code> (<code>sdpp.exe</code> on Windows), <code>README.txt</code>, the BSD-3-Clause licence and <code>NOTICES.txt</code> for the Public Suffix List.</p>
           <div class="table-scroll">
             <table class="lib-table">
               <thead><tr><th scope="col">System</th><th scope="col">Download</th></tr></thead>
               <tbody>
-                <tr><th scope="row">Windows (Intel/AMD, most PCs)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.4-windows-amd64.zip" download>sdpp-desktop-0.7.0-preview.4-windows-amd64.zip</a></td></tr>
-                <tr><th scope="row">Windows (ARM)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.4-windows-arm64.zip" download>sdpp-desktop-0.7.0-preview.4-windows-arm64.zip</a></td></tr>
-                <tr><th scope="row">macOS (Apple silicon, M1 and later)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.4-macos-arm64.tar.gz" download>sdpp-desktop-0.7.0-preview.4-macos-arm64.tar.gz</a></td></tr>
-                <tr><th scope="row">macOS (Intel)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.4-macos-amd64.tar.gz" download>sdpp-desktop-0.7.0-preview.4-macos-amd64.tar.gz</a></td></tr>
-                <tr><th scope="row">Linux (x86-64)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.4-linux-amd64.tar.gz" download>sdpp-desktop-0.7.0-preview.4-linux-amd64.tar.gz</a></td></tr>
-                <tr><th scope="row">Linux (ARM64)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.4-linux-arm64.tar.gz" download>sdpp-desktop-0.7.0-preview.4-linux-arm64.tar.gz</a></td></tr>
+                <tr><th scope="row">Windows (Intel/AMD, most PCs)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.5-windows-amd64.zip" download>sdpp-desktop-0.7.0-preview.5-windows-amd64.zip</a></td></tr>
+                <tr><th scope="row">Windows (ARM)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.5-windows-arm64.zip" download>sdpp-desktop-0.7.0-preview.5-windows-arm64.zip</a></td></tr>
+                <tr><th scope="row">macOS (Apple silicon, M1 and later)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.5-macos-arm64.tar.gz" download>sdpp-desktop-0.7.0-preview.5-macos-arm64.tar.gz</a></td></tr>
+                <tr><th scope="row">macOS (Intel)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.5-macos-amd64.tar.gz" download>sdpp-desktop-0.7.0-preview.5-macos-amd64.tar.gz</a></td></tr>
+                <tr><th scope="row">Linux (x86-64)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.5-linux-amd64.tar.gz" download>sdpp-desktop-0.7.0-preview.5-linux-amd64.tar.gz</a></td></tr>
+                <tr><th scope="row">Linux (ARM64)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.5-linux-arm64.tar.gz" download>sdpp-desktop-0.7.0-preview.5-linux-arm64.tar.gz</a></td></tr>
               </tbody>
             </table>
           </div>
-          <p>Check your download against <a href="./downloads/sdpp-desktop-0.7.0-preview.4-SHA256SUMS.txt" download>SHA256SUMS</a> with <code>Get-FileHash</code> (Windows) or <code>shasum -a 256</code> (macOS, Linux).</p>
+          <p>Check your download against <a href="./downloads/sdpp-desktop-0.7.0-preview.5-SHA256SUMS.txt" download>SHA256SUMS</a> with <code>Get-FileHash</code> (Windows) or <code>shasum -a 256</code> (macOS, Linux).</p>
         </section>
 
         <section>
@@ -70,14 +70,13 @@
           <h2 id="app" tabindex="-1">Using the app</h2>
           <p>The Windows preview uses Microsoft Edge WebView2. The macOS and Linux previews use a browser window. To use your default browser on any platform, run <code>sdpp app --browser</code>. The app has three screens:</p>
           <ul>
-            <li><strong>Verify:</strong> choose a file (and its <code>.sdpp</code> file if the signature is separate; one next to the file is found automatically). The result shows the signing domain, or flags it as changed, unsigned, revoked or unconfirmed. <strong>Details</strong> shows the signature algorithm (ML-DSA-87 or ML-DSA-65), how the domain was checked, and whether a trusted timestamp proves the signature existed no later than a given time. Under <strong>Options</strong> you can also check the publisher's <a href="./key-history.html">key history</a> and when the signing domain was registered, which helps you notice a <a href="./faq.html#lookalike">lookalike domain</a> registered just before it was used. Both are off by default because they contact the publisher's website or the domain's registry, and the lines they add never change the result.</li>
+            <li><strong>Verify:</strong> choose a file (and its <code>.sdpp</code> file if the signature is separate; one next to the file is found automatically). The result shows the signing domain, or flags it as changed, unsigned, revoked or unconfirmed. <strong>Details</strong> shows the signature algorithm (ML-DSA-87 or ML-DSA-65), how the domain was checked, and whether a trusted timestamp proves the signature existed no later than a given time. Under <strong>Options</strong> you can also check when the signing domain was registered, which helps you notice a <a href="./faq.html#lookalike">lookalike domain</a> registered just before it was used. Registration checks are off by default because they contact the registry. They do not affect verification.</li>
             <li><strong>Sign:</strong> choose a file or a whole folder and your key. Eligible documents (PDF, DOCX, XLSX and PPTX), images, media and HTML can carry an <a href="./developers.html#embedded">embedded signature</a>. JavaScript, CSS and JSON use a separate <code>.sdpp</code> file by default; you can opt into embedding when signing one file. A trusted RFC&nbsp;3161 timestamp is requested automatically; you can turn it off.</li>
             <li><strong>Keys:</strong> the wizard creates your post-quantum key (ML-DSA-87, or ML-DSA-65 for smaller signatures), gives you DNS values to copy, checks DNS and prepares website files. The final check and <strong>Check an existing domain</strong> contact the website and registry. You can turn off archive lookups separately.</li>
           </ul>
           <p><strong>Include DNSSEC evidence</strong> is on by default. Desktop tries to timestamp the signature and the authenticated key record together. Clear this option for a signature-only timestamp or turn off <strong>Add a trusted timestamp</strong> for offline signing. The equivalent CLI flags are <code>--no-dns-evidence</code> and <code>--no-timestamp</code>.</p>
           <p>After a live DNSSEC verification, choose <strong>Preserve verification evidence</strong> if the record lacks a saved chain. Confirm the request and keep the resulting copy. This dates preservation, not signing. Use <strong>Renew verification evidence</strong> before the date shown to retain the original proof. See <a href="./cli.html#preserve"><code>sdpp preserve</code> and <code>sdpp renew</code></a>.</p>
-          <p><strong>DNSSEC is recommended.</strong> It needs no witness or key history. With unsigned DNS, three matching answers alone are not a complete setup: publish a <a href="./publishers.html#key-history">signed key history</a>, serve the matching <code>.txt</code> file and confirm a <a href="./publishers.html#witnesses">witness capture</a> before using the key. History and registration checks never change a file verification result.</p>
-          <p>After deploying <code>entries.txt</code>, choose <strong>Keys &gt; Publish key history</strong>. Enter the domain to get Save Page Now links for the history and each signing key's matching <code>.txt</code> and <code>.pub</code> files. A local copy of <code>entries.txt</code> is optional and must match the live file. To request captures and check them automatically, provide your Archive.org API keys and confirm publication. See <a href="./cli.html#history-publish">history-publish</a> for details.</p>
+          <p><strong>DNSSEC is recommended.</strong> It needs no website copy or witness. With unsigned DNS, three matching answers alone are not a complete setup: serve the matching <code>.txt</code> file and confirm a <a href="./publishers.html#witnesses">witness capture</a> before using the key.</p>
           <p>In the preview, <strong>Verify &gt; Options</strong> lets you select key record witnesses or uncheck all three. For unsigned DNS, three resolvers must agree before any archive lookup. The <strong>Public record</strong> row shows dated copies, differences and links. Require one or both readable services to have seen the record at least 30 days ago. DNSSEC skips these lookups. Direct publisher confirmation is a separate opt-in.</p>
           <p>To publish, open <strong>Keys &gt; Key record witnesses</strong>. Choose <strong>Check status</strong> or <strong>Save key record</strong>. Without submission permission, save returns manual links. Arquivo.pt saves are manual. Enter an existing Perma.cc ID to carry its link in future signatures, or add stored pointers to a signed file or sidecar without signing again. See <a href="./cli.html#witness">account setup and commands</a>.</p>
           <figure class="app-shot">
@@ -94,7 +93,6 @@ sdpp check-domain example.org press1
 sdpp sign report.pdf --embed --domain example.org --selector press1 --key press1.pem
 sdpp sign-folder ./press --embed --domain example.org --selector press1 --key press1.pem
 sdpp verify report-signed.pdf
-sdpp verify report-signed.pdf --history        # also check the publisher's key history
 sdpp verify report-signed.pdf --registration   # also check when the domain was registered
 sdpp app        # open the app window (--browser: use your web browser)
 sdpp help       # every command and option</code></pre>
@@ -103,14 +101,14 @@ sdpp help       # every command and option</code></pre>
 
         <section>
           <h2 id="privacy" tabindex="-1">Privacy &amp; security</h2>
-          <p>Publishing is a separate, opt-in action. Archive.org can preserve your complete public history and key files. These records can be permanent. See <a href="./privacy.html">what leaves your computer</a>.</p>
-          <p>The app listens only on <code>127.0.0.1</code>, uses a new secret address each time it starts, and refuses requests from other websites. Live verification sends the domain and selector to DNS resolvers and, for unsigned DNS, to enabled archives, even when you validate DNSSEC locally. Publisher HTTPS confirmation is off unless you allow it and discloses your address, selector and request time. Checking a domain, or opting into key history, downloads <code>entries.txt</code> from that site. Checking a domain, or opting into registration, contacts IANA and the domain's registry. The app stops when you close the window or click <strong>Quit</strong>.</p>
+          <p>Saving a key record is a separate, opt-in action. The selected archive can preserve the public <code>.txt</code> file. These records can be permanent. See <a href="./privacy.html">what leaves your computer</a>.</p>
+          <p>The app listens only on <code>127.0.0.1</code>, uses a new secret address each time it starts, and refuses requests from other websites. Live verification sends the domain and selector to DNS resolvers and, for unsigned DNS, to enabled archives, even when you validate DNSSEC locally. Publisher HTTPS confirmation is off unless you allow it and discloses your address, selector and request time. Checking a domain contacts its website for public key files. Checking a domain, or opting into registration, contacts IANA and the domain's registry. The app stops when you close the window or click <strong>Quit</strong>.</p>
           <p>Signing is local. DNSSEC evidence collection sends the domain and selector to Cloudflare. Certum receives a hash and nonce for a joint timestamp. Without a usable chain, Desktop requests a signature-only timestamp from DigiCert or Sectigo. The services see your IP address, not the file or private key.</p>
         </section>
 
         <section>
           <h2 id="build" tabindex="-1">Build from source</h2>
-          <p>Download the <a href="./downloads/sdpp-desktop-0.7.0-preview.4-src.tar" download>Desktop and CLI 0.7.0-preview.4 source</a>. Extract it into an empty directory and keep <code>apps</code> and <code>libraries</code> together. With Go 1.27 or newer, run the following from that directory. Windows and Linux need no C compiler. The macOS app window needs the Xcode command-line tools.</p>
+          <p>Download the <a href="./downloads/sdpp-desktop-0.7.0-preview.5-src.tar" download>Desktop and CLI 0.7.0-preview.5 source</a>. Extract it into an empty directory and keep <code>apps</code> and <code>libraries</code> together. With Go 1.27 or newer, run the following from that directory. Windows and Linux need no C compiler. The macOS app window needs the Xcode command-line tools.</p>
           <pre><code>cd apps/sdpp-desktop
 go build -o sdpp .        # Windows: go build -o sdpp.exe .
 ./sdpp help witness       # Windows: .\sdpp.exe help witness</code></pre>

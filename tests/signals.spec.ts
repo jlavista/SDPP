@@ -1,19 +1,18 @@
-// Domain age and key history are independent informational checks. All network requests are mocked.
+// Domain age is informational. All network requests are mocked.
 import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { keyRecordLine, parse } from '../web/core';
 import {
-  registrationTexts, signalNote, signalRows, unavailableRegistration, type HistoryLookup, type Signal,
-} from '../web/history-ui';
+  registrationTexts, signalNote, signalRows, unavailableRegistration, type Signal,
+} from '../web/registration-ui';
 import { generateKey, publicKeyOf } from '../web/keyfile';
-import { historyPointer, readHistory } from '../web/keyhistory';
 import {
   ageText, BOOTSTRAP_URL, checkRegistration, findings, MAX_BOOTSTRAP, MAX_RESPONSE, parseRfc3339,
   parseSuffixList, rdapBase, RECENT_FINDING, registrableDomain, registrationTime, type Registration,
 } from '../web/rdap';
 import { signRecord } from '../web/sign-core';
 import {
-  ACAO, accessibleAt320, answerDns, AUTHENTIC_DATA, clickVerify, dnsResponse, dohQuery, entriesText, newHistory,
+  ACAO, accessibleAt320, answerDns, AUTHENTIC_DATA, clickVerify, dnsResponse, dohQuery,
   openAdvanced, outcome, python, RECURSION_AVAILABLE, ref, selectFiles,
 } from './helpers';
 
@@ -261,41 +260,28 @@ print(json.dumps([list(rdap.registrable_domain(name, suffixes)) for name in json
   });
 
   test('the signals of each verified record, and their note', async () => {
-    const { key, lines } = newHistory('key1');
+    const key = generateKey('mldsa87');
     const data = Buffer.from('A file signed by example.org\n');
-    const record = parse(await signRecord(data, key, 'example.org', 'key1', { time: TIME, historyPointer: historyPointer(lines) }));
+    const record = parse(await signRecord(data, key, 'example.org', 'key1', { time: TIME }));
     const elsewhere = parse(await signRecord(data, key, 'example.net', 'key1', { time: TIME }));
-    const histories = new Map<string, HistoryLookup>([
-      ['example.org', { report: readHistory(entriesText(lines), 'example.org') }],
-      ['example.net', { unavailable: 'Request to example.net failed or timed out; no fallback' }],
-    ]);
-
     const old = new Map([['example.org', found(utc(1995, 4, 30))]]);
-    const signals = signalRows(record, histories, old, NOW);
-    expect(signals.map(signal => signal.label)).toEqual(['Key history', 'Domain age']);
-    expect(signals[0].rows[0]).toBe('key1 added 2026-11-18, endorsed by root; 2 entries');
-    expect(signals.slice(1)).toEqual([
+    const signals = signalRows(record, old, NOW);
+    expect(signals).toEqual([
       { label: 'Domain age', rows: ['example.org registered 1995-04-30, 31 years ago (RDAP: rdap.example)'] },
     ]);
     const recent = new Map([['example.org', found(utc(2026, 11, 22))]]);
-    expect(signalRows(record, histories, recent, NOW).slice(1)).toEqual([
+    expect(signalRows(record, recent, NOW)).toEqual([
       { label: 'Domain age', rows: [
         'example.org registered 2026-11-22, 2 days ago (RDAP: rdap.example)', `WARNING: ${RECENT_FINDING}`,
       ] },
     ]);
     // Only what was checked is shown.
-    expect(signalRows(record, histories, new Map(), NOW).map(signal => signal.label)).toEqual(['Key history']);
-    expect(signalRows(record, new Map(), old, NOW).map(signal => signal.label)).toEqual(['Domain age']);
-    expect(signalRows(elsewhere, histories, old, NOW))
-      .toEqual([{ label: 'Key history', rows: ['unavailable (Request to example.net failed or timed out; no fallback)'] }]);
-    expect(signalRows(null, histories, old, NOW)).toEqual([]);
+    expect(signalRows(record, new Map(), NOW)).toEqual([]);
+    expect(signalRows(elsewhere, old, NOW)).toEqual([]);
+    expect(signalRows(null, old, NOW)).toEqual([]);
 
-    const history: Signal = { label: 'Key history', rows: ['h'] };
     const age: Signal = { label: 'Domain age', rows: ['a'] };
     const note = (signals: Signal[][]) => signalNote(signals, 'the results above');
-    expect(note([[history, age]])).toBe('Key history and domain age are informational: they never change the results above.');
-    expect(note([[history], [age]])).toBe('Key history and domain age are informational: they never change the results above.');
-    expect(note([[history]])).toBe('Key history is informational: it never changes the results above.');
     expect(note([[], [age]])).toBe('Domain age is informational: it never changes the results above.');
     expect(note([[], []])).toBeNull();
   });
@@ -304,8 +290,6 @@ print(json.dumps([list(rdap.registrable_domain(name, suffixes)) for name in json
 // --- The pages ---------------------------------------------------------------------------------------------------
 
 const DOMAIN = 'example.org';
-const HISTORY_DIR = 'https://example.org/.well-known/sdpp/history/';
-const HISTORY_URL = `${HISTORY_DIR}entries.txt`;
 /** IANA's bootstrap registry as served here: .org at https://rdap.example/, after an http: URL that is not used. */
 const BOOTSTRAP = JSON.stringify({ version: '1.0', services: [
   [['com'], ['https://rdap.example.com/']],
@@ -395,7 +379,7 @@ test.describe('the file verifier', () => {
     await expect(outcome(page).locator('strong')).toHaveText(['Verified (DNSSEC)']);
     const age = fact(page, 'Domain age');
     await expect(age.locator('dd')).toHaveText('example.org registered 1995-04-30, 31 years ago (RDAP: rdap.example)');
-    await expect(outcome(page).locator('.history-note')).toHaveText('Domain age is informational: it never changes the results above.');
+    await expect(outcome(page).locator('.registration-note')).toHaveText('Domain age is informational: it never changes the results above.');
     expect(site.requests).toEqual([BOOTSTRAP_URL, RDAP_URL]);
     expect(site.accept).toEqual({ [BOOTSTRAP_URL]: 'application/json', [RDAP_URL]: 'application/rdap+json' });
     // The opt-in adds the domain age row and the note; every other row is the one shown without it.
@@ -415,30 +399,26 @@ test.describe('the file verifier', () => {
     await expect(outcome(page).locator('strong')).toHaveText(['Verified (DNSSEC)']);
   });
 
-  test('with both opt-ins, requests only the history and domain registration', async ({ page, browserName }) => {
-    const { key, lines } = newHistory('key1');
-    const data = Buffer.from('A file signed while key1 was in the key history\n');
-    const record = await signRecord(data, key, DOMAIN, 'key1', { time: TIME, historyPointer: historyPointer(lines) });
-    const site = newSite({ 'key1._sdpp.example.org': keyRecordLine('mldsa87', publicKeyOf(key)) },
-      { [HISTORY_URL]: { body: entriesText(lines) }, ...registry() });
-    await page.clock.setFixedTime(NOW * 1000);
+  test('deduplicates registry queries and skips invalid signatures', async ({ page }) => {
+    const key = generateKey('mldsa87');
+    const data = Buffer.from('Two signatures from one domain');
+    const records = await Promise.all(['key1', 'key2'].map(selector => signRecord(data, key, DOMAIN, selector)));
+    const txt = keyRecordLine('mldsa87', publicKeyOf(key));
+    const site = newSite({ 'key1._sdpp.example.org': txt, 'key2._sdpp.example.org': txt }, registry());
     await serve(page, site);
     await page.goto('./verify-file.html');
     await openAdvanced(page);
-    await page.getByLabel("Also check the publisher's key history").check();
-    await page.getByLabel('Also check when the domain was registered').check();
-    await selectFiles(page, data, `${record}\n`);
+    await page.locator('#registration-opt-in').check();
+    const sidecar = records.join('\n') + '\n';
+    await selectFiles(page, data, sidecar);
     await clickVerify(page);
-    await expect(outcome(page).locator('strong')).toHaveText(['Verified (DNSSEC)']);
-    await expect(fact(page, 'Key history').locator('dd > span')).toHaveText('key1 added 2026-11-18, endorsed by root; 2 entries');
-    await expect(fact(page, 'Domain age').locator('dd')).toHaveText('example.org registered 1995-04-30, 31 years ago (RDAP: rdap.example)');
-    await expect(outcome(page).locator('.history-note'))
-      .toHaveText('Key history and domain age are informational: they never change the results above.');
-    const terms = await outcome(page).locator('dt').allTextContents();
-    const first = terms.indexOf('Key history');
-    expect(terms.slice(first, first + 2)).toEqual(['Key history', 'Domain age']);
-    expect([...site.requests].sort()).toEqual([BOOTSTRAP_URL, RDAP_URL, HISTORY_URL].sort());
-    await accessibleAt320(page, browserName);
+    await expect(fact(page, 'Domain age')).toHaveCount(2);
+    expect(site.requests).toEqual([BOOTSTRAP_URL, RDAP_URL]);
+    site.requests.length = 0;
+    await selectFiles(page, Buffer.from('edited'), sidecar);
+    await clickVerify(page);
+    await expect(outcome(page).locator('strong')).toHaveText(['Invalid', 'Invalid']);
+    expect(site.requests).toEqual([]);
   });
 });
 
@@ -450,7 +430,7 @@ test.describe('check-domain.html domain age block', () => {
     await page.fill('#selector', 'key1');
     await page.click('#domain-form button[type="submit"]');
   };
-  const ageBlock = (page: Page) => page.locator('#domain-result section.history-block')
+  const ageBlock = (page: Page) => page.locator('#domain-result section.registration-block')
     .filter({ has: page.locator('strong', { hasText: /^Domain age$/ }) });
 
   test('shows when the domain was registered, without changing the verdict', async ({ page, browserName }) => {
@@ -493,7 +473,6 @@ test.describe('check-domain.html domain age block', () => {
     await expect(page.locator('#domain-result strong').first()).toHaveText('Ready (DNSSEC)');
     await expect(ageBlock(page).locator('p'))
       .toHaveText(['not applicable: user.github.io is under the shared suffix github.io', NOTE]);
-    // Only the publisher's own files (its key history and .pub file) are requested.
-    expect(site.requests.filter(url => !url.startsWith('https://user.github.io/.well-known/sdpp/'))).toEqual([]);
+    expect(site.requests).toEqual(['https://user.github.io/.well-known/sdpp/key1.pub']);
   });
 });

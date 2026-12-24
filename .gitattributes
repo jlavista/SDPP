@@ -1,12 +1,10 @@
 * text=auto
 examples/*.txt -text
 examples/documents/* -text
-examples/key-history/*.txt -text
 public/drafts/* -text
 *.sdpp -text
 public/.well-known/sdpp/*.txt -text
 public/.well-known/sdpp/*.pub -text
-public/.well-known/sdpp/history/** -text
 *.mp4 -text
 *.jpg -text
 *.png -text

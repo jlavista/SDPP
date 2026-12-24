@@ -888,19 +888,6 @@ internal static class Doh
             "Publisher HTTPS key unavailable or invalid");
     }
 
-    /// <summary>
-    /// GET the key history <c>https://&lt;domain&gt;/.well-known/sdpp/history/entries.txt</c> under the rules of
-    /// <see cref="FetchHttpsKey(string, string)"/> (the one redirect goes to the same path on the alternate host), with at
-    /// most 16777216 octets within 60 seconds.
-    /// </summary>
-    public static byte[] FetchHistory(string domain) => FetchHistory(domain, PublisherNet.Real);
-
-    internal static byte[] FetchHistory(string domain, PublisherNet net, int limit = KeyHistory.MaxHistory)
-    {
-        Core.Owner(domain, "a");
-        return PublisherFetch(net, domain, KeyHistory.HistoryPath, limit, 60, "Key history unavailable");
-    }
-
     private static bool IsConnectFailure(Exception ex) =>
         ex is OperationCanceledException ||
         (ex is HttpRequestException h && (h.InnerException is SocketException || h.HttpRequestError == HttpRequestError.ConnectionError));

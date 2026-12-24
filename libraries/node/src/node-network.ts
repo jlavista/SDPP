@@ -1,12 +1,11 @@
 // Node.js transport: replaces web/network.ts at build time for the bundled web/doh.ts (see build.mjs), and holds the
-// publisher HTTPS GET (`fetchHttpsKey`, `fetchHistory`) of the library.
+// publisher HTTPS GET (`fetchHttpsKey`) of the library.
 // DNS-over-HTTPS uses HTTP/2 like python/sdpp/doh.py (Quad9 rejects HTTP/1.1 with 505), no redirects, no compression.
 import { promises as dnsPromises } from 'node:dns';
 import { connect, constants } from 'node:http2';
 import { request as httpsRequest } from 'node:https';
 import { BlockList, isIP } from 'node:net';
 import { alternateHost, DiscoveryError, TransportUnavailable, redirectAllowedTo } from '../../../web/core';
-import { HISTORY_DIRECTORY, historyUrl, MAX_HISTORY } from '../../../web/keyhistory';
 
 const { HTTP2_HEADER_STATUS, HTTP2_HEADER_CONTENT_TYPE, HTTP2_HEADER_CONTENT_ENCODING } = constants;
 
@@ -52,7 +51,7 @@ export async function fetchBytes(url: URL, mediaType: string, limit: number, sig
   });
 }
 
-// --- Publisher HTTPS (fetchHttpsKey, fetchHistory) ----------------------------------------------------------------
+// --- Publisher HTTPS (fetchHttpsKey) ----------------------------------------------------------------
 
 const nonPublic = new BlockList();
 for (const [net, prefix] of [
@@ -76,11 +75,9 @@ interface HttpsReply { status: number; location?: string; body?: Uint8Array }
 
 /**
  * One GET pinned to a checked address; the body is read only for HTTP 200 (text/plain, identity, ≤ `limit` octets).
- * `timeout` bounds the whole exchange, or with `bodyDeadline` (a long body) only the connection and headers, after
- * which the body must arrive before `bodyDeadline` (epoch milliseconds).
+ * `timeout` bounds the whole exchange.
  */
-function httpsGet(host: string, address: string, family: number, path: string, timeout: number, limit: number,
-                  bodyDeadline?: number): Promise<HttpsReply> {
+function httpsGet(host: string, address: string, family: number, path: string, timeout: number, limit: number): Promise<HttpsReply> {
   return new Promise((resolve, reject) => {
     const expire = () => req.destroy(Object.assign(new Error('Publisher HTTPS deadline exceeded'), { code: 'ETIMEDOUT' }));
     const req = httpsRequest({
@@ -106,14 +103,6 @@ function httpsGet(host: string, address: string, family: number, path: string, t
         reject(new DiscoveryError(`Publisher HTTPS response is not identity-encoded text/plain (${type || 'no media type'})`));
         return;
       }
-      if (bodyDeadline !== undefined) {
-        // A body timeout is not a connection failure: reject instead of letting publicGet try another address.
-        clearTimeout(timer);
-        timer = setTimeout(() => {
-          reject(new DiscoveryError('Publisher HTTPS deadline exceeded'));
-          req.destroy();
-        }, Math.max(0, bodyDeadline - Date.now()));
-      }
       const chunks: Buffer[] = [];
       let size = 0;
       res.on('data', (chunk: Buffer) => {
@@ -128,7 +117,7 @@ function httpsGet(host: string, address: string, family: number, path: string, t
       res.on('end', () => resolve({ status, body: new Uint8Array(Buffer.concat(chunks)) }));
       res.on('error', reject);
     });
-    let timer = setTimeout(expire, timeout);
+    const timer = setTimeout(expire, timeout);
     req.on('close', () => clearTimeout(timer));
     req.on('error', reject);
     req.end();
@@ -157,7 +146,7 @@ async function lookupWithDeadline(host: string, deadline: number) {
 }
 
 /** GET https://<host><path> on port 443, only when every address of the host is public. */
-async function publicGet(host: string, path: string, deadline: number, limit: number, longBody: boolean): Promise<HttpsReply> {
+async function publicGet(host: string, path: string, deadline: number, limit: number): Promise<HttpsReply> {
   if (/(?:^|\.)(?:localhost|local|internal|home\.arpa)$/.test(host)) {
     throw new DiscoveryError('Publisher HTTPS requires a public DNS hostname');
   }
@@ -170,7 +159,7 @@ async function publicGet(host: string, path: string, deadline: number, limit: nu
     const remaining = deadline - Date.now();
     if (remaining <= 0) break;
     try {
-      return await httpsGet(host, address, family, path, Math.min(remaining, 4000), limit, longBody ? deadline : undefined);
+      return await httpsGet(host, address, family, path, Math.min(remaining, 4000), limit);
     } catch (error) {
       const code = (error as { code?: string }).code;
       if (!(code && connectErrors.has(code)) || i === addresses.length - 1) throw error;
@@ -185,17 +174,17 @@ async function publicGet(host: string, path: string, deadline: number, limit: nu
  * path on the alternate host (`redirectAllowedTo`). Every failure is a DiscoveryError; `what` names the file.
  */
 export async function publisherGet(domain: string, path: string, limit: number, milliseconds: number,
-                                   what: string, longBody = false): Promise<Uint8Array> {
+                                   what: string): Promise<Uint8Array> {
   const deadline = Date.now() + milliseconds;
   const redirect = (status: number) => [301, 302, 303, 307, 308].includes(status) || (status >= 300 && status < 400);
   try {
-    let reply = await publicGet(domain, path, deadline, limit, longBody);
+    let reply = await publicGet(domain, path, deadline, limit);
     if (!reply.body) {
       if (!redirect(reply.status)) throw new DiscoveryError(`Publisher HTTPS returned HTTP ${reply.status}`);
       if (!redirectAllowedTo(domain, path, reply.status, reply.location ?? '')) {
         throw new DiscoveryError(`Publisher HTTPS redirect is not allowed (HTTP ${reply.status})`);
       }
-      reply = await publicGet(alternateHost(domain)!, path, deadline, limit, longBody);
+      reply = await publicGet(alternateHost(domain)!, path, deadline, limit);
       if (!reply.body) {
         throw new DiscoveryError(redirect(reply.status) ? 'Publisher HTTPS redirected more than once'
           : `Publisher HTTPS returned HTTP ${reply.status}`);
@@ -206,13 +195,4 @@ export async function publisherGet(domain: string, path: string, limit: number, 
     if (error instanceof DiscoveryError) throw error;
     throw new DiscoveryError(`${what} unavailable: ${(error as Error).message}`);
   }
-}
-
-/**
- * GET the key history at historyUrl(domain) under the rules of the publisher HTTPS key line, at most 16,777,216 octets,
- * within 60 seconds. A failure is a DiscoveryError; an invalid domain a FormatError.
- */
-export async function fetchHistory(domain: string): Promise<Uint8Array> {
-  historyUrl(domain);
-  return publisherGet(domain, `${HISTORY_DIRECTORY}entries.txt`, MAX_HISTORY, 60000, 'Key history', true);
 }

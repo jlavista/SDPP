@@ -26,7 +26,7 @@ After a live DNSSEC check you can choose Preserve verification evidence.
 It dates preservation, not signing. Renew before the date shown.
 
 For publishers, DNSSEC is recommended: an authenticated TXT record is
-enough. With unsigned DNS, publish your signed key history first. Serve
+enough. With unsigned DNS, serve
 the same key record in DNS and on your website, check that three
 independent resolvers agree, and confirm a matching archive capture
 before signing. See https://sdpp.net/publishers.html for the steps.
@@ -39,11 +39,9 @@ Publisher confirmation requires separate permission. Keys > Key record
 witnesses checks captures, offers manual save links, and can request
 public submissions with confirmation. Perma.cc links do not count.
 
-Keys > Publish key history checks your published entries.txt. Get Save
-Page Now links for the history and each signing key's matching .txt and
-.pub files, or use your Archive.org API keys for automatic captures.
-Archive.org can keep the complete files permanently. See "sdpp help
-history-publish" for the command-line options.
+Always rotate to a new selector. On unsigned DNS, request another
+capture after retirement or revocation. Do not delay DNS revocation
+for an archive. Captures may be permanent.
 
 {{FIRST_RUN}}
 

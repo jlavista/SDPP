@@ -30,9 +30,6 @@ var (
 	ErrRevoked = errors.New("sdpp: revoked")
 	// ErrEvidence: an RFC 3161 timestamp token or exchange is unusable.
 	ErrEvidence = errors.New("sdpp: unusable timestamp evidence")
-	// ErrHistory: a malformed key history entry or history, or a broken chain rule (*HistoryError).
-	// Also matches ErrFormat.
-	ErrHistory = errors.New("sdpp: key history error")
 )
 
 // Error is the concrete error type returned by this package.

@@ -22,7 +22,7 @@
         <h1>SDPP Principles</h1>
         <p class="lede">The draft defines four protocol principles. This site expands them into eight practical guidelines for how SDPP connects published files to the domains that signed them without new gatekeepers, mandatory fees, or hidden uploads.</p>
       </div>
-      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-02</code></a></p>
+      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-03</code></a></p>
     </header>
 
     <section class="home-section" id="principles-video" aria-labelledby="video-title">
@@ -93,7 +93,7 @@
           <h2 id="p6" tabindex="-1">6. Let evidence of origin travel with the content.</h2>
           <p>A document's connection to its publisher should remain checkable when the document is downloaded, emailed, archived, or hosted elsewhere.</p>
           <p><strong>Evidence should persist.</strong> A domain owner must be able to revoke a key, but not erase evidence someone else has retained. Show historical authorization, current authorization and revocation separately. This is <a href="./requirements.html#r15">cryptographic evidence against repudiation</a>, not a guarantee of legal responsibility.</p>
-          <p>SDPP recommends <a href="./dns-vs-dnssec.html">DNSSEC</a>. Keeping the authenticated key record and its chain with a joint timestamp lets readers <a href="./basics.html#offline">check historical authorization offline</a> without relying on a live publisher or a separate key history. This does not check current revocation.</p>
+          <p>SDPP recommends <a href="./dns-vs-dnssec.html">DNSSEC</a>. Keeping the authenticated key record and its chain with a joint timestamp lets readers <a href="./basics.html#offline">check historical authorization offline</a> without relying on a live publisher. This does not check current revocation.</p>
           <p>Signatures should accompany the content they authenticate. Moving an intact signed file should not invalidate its signature. Changes to protected content must be detectable, and the boundaries of that protection must be explicit. Continued verification also depends on the availability of the necessary key and trust evidence.</p>
         </section>
 
@@ -101,7 +101,7 @@
           <h2 id="p7" tabindex="-1">7. Make verification accessible and protect the reader's privacy.</h2>
           <p>Anyone should be able to verify signed content using independently implemented tools, including a browser, without a paid account or the publisher's permission.</p>
           <p>Verification should be possible locally, without uploading the document or disclosing its contents to a third party. Any network requests needed to obtain public keys or other verification evidence should be limited to what is necessary.</p>
-          <p>With <a href="./basics.html#dnssec-and-dns">unsigned DNS</a>, three independent resolvers must agree to reduce the risk of spoofing. Publishers must keep a signed key history and have an independent witness save each key record. Readers can compare public copies without visiting the publisher's website, or turn off archive requests. The <a href="./privacy.html">privacy notice</a> explains which services see a lookup.</p>
+          <p>With <a href="./basics.html#dnssec-and-dns">unsigned DNS</a>, three independent resolvers must agree to reduce the risk of spoofing. Publishers must publish the same line over HTTPS and confirm an independent witness capture before using the key. Readers can compare public copies without visiting the publisher's website, or turn off archive requests. The <a href="./privacy.html">privacy notice</a> explains which services see a lookup.</p>
         </section>
 
         <section>

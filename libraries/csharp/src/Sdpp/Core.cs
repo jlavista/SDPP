@@ -11,7 +11,7 @@ namespace Sdpp;
 /// </summary>
 internal sealed record KeyRecord(string Line, string Algorithm, byte[]? Ph, long? NotAfter = null);
 
-/// <summary>Record grammar, signing input, framing and the verification procedure of draft-lavista-sdpp-00.</summary>
+/// <summary>Record grammar, signing input, framing and the verification procedure of draft-lavista-sdpp-03.</summary>
 internal static class Core
 {
     public const int MaxSigned = 65536;
@@ -195,8 +195,8 @@ internal static class Core
     /// <summary>
     /// The match of the signed part (through the <c>b</c> value) and the unsigned evidence fields after it, as (name, value)
     /// in wire order: the first <c>"; "</c> after <c>"; b="</c> ends the signed part, and the rest is up to eight
-    /// <c>name=value</c> fields, at most four <c>tst</c> and one <c>dns</c>. Other names, including <c>kh</c>, are kept but
-    /// not interpreted here.
+    /// <c>name=value</c> fields, at most four each of <c>tst</c> and <c>wit</c> and one <c>dns</c>.
+    /// Other names are kept but not interpreted here.
     /// </summary>
     private static (Match Signed, IReadOnlyList<KeyValuePair<string, string>> Evidence) EvidenceTail(string line)
     {
@@ -260,25 +260,10 @@ internal static class Core
         return info is not null && Alg.Verify(info, record.PublicKey, SigningInput(record.Unsigned, binding), record.Signature);
     }
 
-    /// <summary>A <c>kh</c> value: canonical padded Base64 of a 64-octet SHA-512 entry hash.</summary>
-    public static string CheckHistoryPointerValue(string? value)
-    {
-        try
-        {
-            if (value is not null && Decode64(value, 64).Length == 64) return value;
-        }
-        catch (SdppFormatException) { }
-        throw new SdppException("A key history pointer is the canonical Base64 SHA-512 of a history entry");
-    }
-
-    /// <summary>
-    /// One signed record line (no line end) over a SHA-512 content digest, followed by the unsigned evidence field
-    /// <c>; kh=&lt;historyPointer&gt;</c> when one is given.
-    /// </summary>
+    /// <summary>One signed record line (no line end) over a SHA-512 content digest.</summary>
     public static byte[] SignLine(byte[] digest, PrivateKey key, string domain, string selector, long time, string? source,
-        string binding, bool deterministic, string? historyPointer = null, IReadOnlyList<string>? witnessPointers = null)
+        string binding, bool deterministic, IReadOnlyList<string>? witnessPointers = null)
     {
-        if (historyPointer is not null) CheckHistoryPointerValue(historyPointer);
         ArgumentNullException.ThrowIfNull(key);
         if (deterministic) throw new SdppUnsupportedException(DeterministicUnavailable);
         if (digest is null || digest.Length != 64) throw new SdppException("Expected a 64-byte SHA-512 content digest");
@@ -293,7 +278,7 @@ internal static class Core
         }
         var unsigned = $"v=1; a={key.Algorithm}; d={domain}; s={selector}; p={B64(key.PublicKey)}; " +
                        $"t={time.ToString(CultureInfo.InvariantCulture)}{url}; bh={B64(digest)}; b=";
-        var line = unsigned + B64(key.Sign(SigningInput(unsigned, binding))) + (historyPointer is null ? "" : "; kh=" + historyPointer);
+        var line = unsigned + B64(key.Sign(SigningInput(unsigned, binding)));
         if (witnessPointers != null) line += string.Concat(witnessPointers.Select(p => "; wit=" + KeyWitness.Pointer(p)));
         var record = Parse(line);
         if (!SignatureValid(record, binding)) throw new SdppException("The new signature does not verify");
@@ -302,8 +287,8 @@ internal static class Core
 
     /// <summary><see cref="SignLine"/> + LF.</summary>
     public static byte[] Sign(byte[] digest, PrivateKey key, string domain, string selector, long time, string? source,
-        string binding, bool deterministic, string? historyPointer = null, IReadOnlyList<string>? witnessPointers = null) =>
-        B.Cat(SignLine(digest, key, domain, selector, time, source, binding, deterministic, historyPointer, witnessPointers), new byte[] { 10 });
+        string binding, bool deterministic, IReadOnlyList<string>? witnessPointers = null) =>
+        B.Cat(SignLine(digest, key, domain, selector, time, source, binding, deterministic, witnessPointers), new byte[] { 10 });
 
     /// <summary>
     /// <c>v=SDPP1; a=&lt;algorithm&gt;; ph=&lt;Base64 SHA-512(publicKey)&gt;[; na=&lt;notAfter&gt;]</c>, or the revocation line when

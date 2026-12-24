@@ -2,11 +2,9 @@
 /**
  * One-command SDPP setup for Cloudflare DNS + Edge Worker (Node 24+, zero dependencies).
  *
- * Automates both steps on Cloudflare:
+ * Automates three steps on Cloudflare:
  *   1. Creates or updates the DNS TXT record <selector>._sdpp.<domain>
  *   2. Deploys the SDPP /.well-known/sdpp/* Worker with your public .txt and .pub files
- *      (key history in /.well-known/sdpp/history/ stays on your origin;
- *      the Worker passes it through)
  *   3. Attaches the route <domain>/.well-known/sdpp/*
  *
  * Usage:
@@ -169,25 +167,27 @@ async function fetchExistingWorkerKeys(fetchImpl, token, accountId, scriptName) 
   return keys;
 }
 
-/** Merges a new or revoked selector into an existing SDPP_KEYS map while protecting selector immutability. */
-export function mergeKeysMap(existingKeys, selector, txt, pub, { allowOverwrite = false } = {}) {
+function checkTransition(selector, previous, next) {
+  if (previous === next) return;
+  const retiring = next.includes('; na=') && next.split('; na=')[0] === previous;
+  const revoking = isRevocationRecord(next) && previous.startsWith(next);
+  if (!isValidKeyRecord(previous) || (!retiring && !revoking)) {
+    throw new Error(`Selector "${selector}" is already published with a different key or cutoff. ` +
+      'Use a new selector for rotation. A cutoff can be added only once and revocation is permanent.');
+  }
+}
+
+/** Preserve every existing binding, allowing only a one-time retirement or permanent revocation. */
+export function mergeKeysMap(existingKeys, selector, txt, pub) {
   const cleanSelector = String(selector || '').trim().toLowerCase();
   const cleanTxt = String(txt || '').trim();
   const revoking = isRevocationRecord(cleanTxt);
   const cleanPub = revoking ? '' : String(pub || '').trim();
   const merged = { ...(existingKeys || {}) };
   const prev = merged[cleanSelector];
-
-  const retiring = prev && isValidKeyRecord(cleanTxt) && cleanTxt.split('; na=')[0] === prev.txt;
-  if (prev && prev.txt && prev.txt !== cleanTxt && !revoking && !retiring && !allowOverwrite) {
-    throw new Error(
-      `Selector "${cleanSelector}" is already published with a different key. ` +
-      `Per SDPP rules, never replace an active selector's key material: rotate to a new selector (for example, "${cleanSelector}2"), ` +
-      `or publish a revocation line (ph=) for "${cleanSelector}".`,
-    );
-  }
-
-  merged[cleanSelector] = { txt: cleanTxt, pub: cleanPub || (retiring ? prev.pub : '') };
+  if (!isValidSelector(cleanSelector) || !isValidKeyRecord(cleanTxt)) throw new Error('Invalid selector or key record.');
+  if (prev?.txt) checkTransition(cleanSelector, prev.txt, cleanTxt);
+  merged[cleanSelector] = { txt: cleanTxt, pub: revoking ? '' : cleanPub || prev?.pub || '' };
   return merged;
 }
 
@@ -199,7 +199,6 @@ export async function upsertSdppOnCloudflare({
   pub = '',
   scriptName,
   existingKeys = {},
-  allowOverwrite = false,
   workerSource,
   dryRun = false,
   fetchImpl = fetch,
@@ -219,7 +218,7 @@ export async function upsertSdppOnCloudflare({
   const warnings = [];
 
   if (dryRun) {
-    const keysMap = mergeKeysMap(existingKeys, cleanSelector, cleanTxt, cleanPub, { allowOverwrite });
+    const keysMap = mergeKeysMap(existingKeys, cleanSelector, cleanTxt, cleanPub);
     return {
       dryRun: true,
       dnsRecord: dnsPayload,
@@ -272,8 +271,16 @@ export async function upsertSdppOnCloudflare({
   const legacyKeys = matchedRoute?.script && matchedRoute.script !== resolvedScriptName
     ? await fetchExistingWorkerKeys(fetchImpl, token, accountId, matchedRoute.script)
     : {};
-  const combinedExisting = { ...legacyKeys, ...remoteKeys, ...(existingKeys || {}) };
-  const keysMap = mergeKeysMap(combinedExisting, cleanSelector, cleanTxt, cleanPub, { allowOverwrite });
+  const combinedExisting = { ...legacyKeys };
+  for (const source of [remoteKeys, existingKeys]) {
+    for (const [name, entry] of Object.entries(source)) {
+      if (Object.hasOwn(combinedExisting, name) && combinedExisting[name].txt !== entry.txt) {
+        throw new Error(`Conflicting Worker records for selector "${name}"; no keys were updated.`);
+      }
+      combinedExisting[name] = entry;
+    }
+  }
+  const keysMap = mergeKeysMap(combinedExisting, cleanSelector, cleanTxt, cleanPub);
 
   // Read existing DNS before making any changes.
   const existingDns = await cfRequest(
@@ -281,6 +288,13 @@ export async function upsertSdppOnCloudflare({
     token,
     `/zones/${zoneId}/dns_records?type=TXT&name=${encodeURIComponent(dnsPayload.name)}`,
   );
+  if (!Array.isArray(existingDns) || existingDns.length > 1) {
+    throw new Error('Cannot identify a unique DNS TXT record; no keys were updated.');
+  }
+  if (existingDns.length) {
+    const previous = String(existingDns[0].content ?? '').replace(/^"([^"]*)"$/, '$1');
+    checkTransition(cleanSelector, previous, cleanTxt);
+  }
   // 1. Upload Worker script with merged SDPP_KEYS binding (preserves all previous selectors!)
   const src = workerSource ?? readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'src', 'worker.js'), 'utf8');
   const form = buildWorkerFormData(src, keysMap);
@@ -310,7 +324,7 @@ export async function upsertSdppOnCloudflare({
 
   // 3. Publish DNS only after both the Worker and its route are ready.
   let dnsAction = 'created';
-  if (Array.isArray(existingDns) && existingDns.length > 0) {
+  if (existingDns.length > 0) {
     await cfRequest(fetchImpl, token, `/zones/${zoneId}/dns_records/${existingDns[0].id}`, {
       method: 'PUT',
       body: JSON.stringify(dnsPayload),
@@ -372,8 +386,8 @@ async function main() {
       '  --script    Worker name (default: sdpp-<domain-slug>)',
       '  --dry-run   Validate inputs and print planned changes without calling Cloudflare',
       '',
-      'Use DNSSEC if available. For unsigned DNS, publish the signed history on your origin first,',
-      'then confirm a matching witness capture of the deployed .txt before signing.',
+      'Use DNSSEC if available. For unsigned DNS, confirm a matching witness capture',
+      'of the deployed .txt before signing. Never reuse a selector.',
     ].join('\n'));
     return;
   }
@@ -421,7 +435,6 @@ async function main() {
   console.log(`  Route     (${result.routeAction}): ${result.routePattern}`);
   console.log(`  HTTPS     .txt: ${result.httpsTxtUrl}`);
   if (result.httpsPubUrl) console.log(`  HTTPS     .pub: ${result.httpsPubUrl}`);
-  console.log(`  History   (required for unsigned DNS, from your origin): https://${cleanDomain}/.well-known/sdpp/history/entries.txt`);
   console.log('  For unsigned DNS, confirm a matching witness capture of the .txt before signing.');
   for (const w of result.warnings || []) {
     console.warn(`  Warning:  ${w}`);

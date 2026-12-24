@@ -266,9 +266,8 @@ func TestCheckDomain(t *testing.T) {
 		"Public key", pubURL,
 		"", "Present; its SHA-512 equals ph (ML-DSA-87 public key).",
 		"To revoke", "replace the DNS key record with: "+revocation,
-		"Key history", "unavailable (network disabled in tests)",
 		"Domain age", "unavailable (network disabled in tests)") +
-		"\nKey history and domain age are informational: they never change the verdict above.\n"
+		"\nDomain age is informational: it never changes the verdict above.\n"
 	if code != 0 || out != want || errs != "" {
 		t.Errorf("check-domain: exit %d, %q\n%s\nwant\n%s", code, errs, out, want)
 	}
@@ -276,7 +275,7 @@ func TestCheckDomain(t *testing.T) {
 	var raw json.RawMessage
 	code, _ = runJSON(t, &raw, "check-domain", "example.org", "key1", "--resolver", "quad9", "--json")
 	checkKeys(t, "check-domain --json", raw, "domain", "selector", "resolver", "verdict", "ready", "revoked", "summary", "dns", "https",
-		"pub", "revocation_record", "history", "registration")
+		"pub", "revocation_record", "registration")
 	var top map[string]json.RawMessage
 	json.Unmarshal(raw, &top)
 	checkKeys(t, "check-domain dns", top["dns"], "name", "state", "txt", "record", "algorithm", "revoked", "level", "summary")
@@ -300,9 +299,9 @@ func TestCheckDomain(t *testing.T) {
 	}
 	fakeCheck(t, z, publisher{txtPath: line + "\n", pubPath: pub})
 	code, out, _ = runCLI(t, "", "check-domain", "example.org", "key1")
-	if code != 1 || !strings.Contains(out, "Not ready: Unsigned DNS requires a valid signed key history") ||
+	if code != 1 || !strings.Contains(out, "Not ready: Confirm a matching witness capture") ||
 		!strings.Contains(out, rows("To revoke", "replace the DNS key record and any published HTTPS line with: "+revocation)) {
-		t.Errorf("missing history: exit %d\n%s", code, out)
+		t.Errorf("missing capture: exit %d\n%s", code, out)
 	}
 	z.publish(t, "example.org", "key1", revocation)
 	fakeCheck(t, z, publisher{txtPath: revocation + "\n"})

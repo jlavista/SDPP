@@ -586,7 +586,7 @@ test('web/check-domain.ts reports optional .pub errors as warnings and preserves
   assert.equal(dnssecReady.badge, 'Ready (DNSSEC)');
   assert.ok(!/Verifiers cannot confirm/i.test(dnssecReady.summary));
 
-  // Website files do not supply missing DNS votes, history or a capture.
+  // Website files do not supply missing DNS votes or a capture.
   const httpsOk = { ok: true, body: new TextEncoder().encode(line + '\n'), reason: 'HTTP 200', contentType: 'text/plain' };
   assert.equal(verdict(dnsInsecure, httpsOk, wrong, 'example.org', 'key1', 'key1._sdpp.example.org').kind, 'invalid');
   dnsInsecure.diag.resolvers = ['Cloudflare', 'Google', 'Quad9'];

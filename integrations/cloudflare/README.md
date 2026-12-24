@@ -1,15 +1,15 @@
 # SDPP for Cloudflare (Worker + 1-Command Setup)
 
-Publish SDPP key records at the edge on a website fronted by Cloudflare. With unsigned DNS your origin must also serve a signed key history.
+Publish SDPP key records at the edge on a website fronted by Cloudflare.
 
 Because Cloudflare controls both DNS and edge routing, this package sets up:
 1. Your DNS TXT record (`<selector>._sdpp.<domain>`)
 2. An edge Worker serving `https://<domain>/.well-known/sdpp/<selector>.txt` and `<selector>.pub` with exact `Content-Type: text/plain; charset=utf-8` and `Access-Control-Allow-Origin: *` headers
-3. Passthrough for your [key history](#key-history) at `/.well-known/sdpp/history/entries.txt` and for URLs outside `/.well-known/sdpp/`
+3. Passthrough for URLs outside `/.well-known/sdpp/` only. Unknown paths inside it return 404.
 
 No private keys are ever uploaded to Cloudflare. Keep your `.pem` private key offline or in your signing environment.
 
-**Prefer DNSSEC:** an authenticated TXT record is enough. **For unsigned DNS**, publish the signed history on the origin before adding a DNS record with either method below. Check that the exact HTTPS `<selector>.txt` URL returns the DNS line without redirects. Request a [witness capture](https://sdpp.net/publishers.html#witnesses) separately and confirm a matching replay before signing. Refresh it after changes. The Worker does not submit URLs or authorize keys. Its CORS header lets a browser inspect the live file; archive replay depends on the archive's own headers.
+**Prefer DNSSEC:** an authenticated TXT record is enough. **For unsigned DNS**, check that the exact HTTPS `<selector>.txt` URL returns the DNS line without redirects. Request a [witness capture](https://sdpp.net/publishers.html#witnesses) separately and confirm a matching replay before signing. Refresh it after changes. The Worker does not submit URLs or authorize keys. Its CORS header lets a browser inspect the live file; archive replay depends on the archive's own headers.
 
 ---
 
@@ -67,13 +67,9 @@ npx wrangler deploy
 
 ## Key Rotation & Revocation
 
-`SDPP_KEYS` supports multiple selectors simultaneously. To rotate keys, add the new selector alongside the old one. To revoke a compromised selector, set its `txt` to the empty-fingerprint revocation record (`v=SDPP1; a=mldsa87; ph=`) and update the DNS TXT record to match.
+`SDPP_KEYS` supports multiple selectors simultaneously. Add the new selector alongside the old one. The setup script checks existing Worker and DNS records before writing. Manual deployments must preserve these bindings too.
 
-## Key history
-
-Maintain the [signed history](https://sdpp.net/key-history.html) with `sdpp history-add`, `history-retire` and `history-revoke` (see the [publisher guide](https://sdpp.net/publishers.html#key-history)). Readers do not need to retrieve it. Keep `/.well-known/sdpp/history/entries.txt` on your origin. For that exact history path the Worker passes `GET` and `HEAD` through to your origin with `fetch(request)` and sets `Access-Control-Allow-Origin: *` so browser checkers can read the response.
-
-`OPTIONS` gets the same CORS answer as for key files, other methods get 405, and every other path under `/.well-known/sdpp/` stays 404, including other names in `history/` and encoded path tricks. Your origin must serve `entries.txt` as `text/plain` and keep its LF line endings byte for byte. Your origin's other headers, status codes and caching are not changed. If the origin cannot serve the history, use DNSSEC or arrange separate hosting at the required path before using unsigned DNS.
+Keep a private list of every selector you use, even after deletion or revocation. Use a new selector for each new key or algorithm. A retirement cutoff (`na`) can be set once; do not change or remove it. To revoke, keep the algorithm, empty `ph=` and omit `na`. Revoke in DNS immediately. With unsigned DNS, update the website record and request a fresh [witness capture](https://sdpp.net/publishers.html#witnesses) after every change.
 
 ## License
 

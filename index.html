@@ -40,7 +40,7 @@
             <p>Your browser does not support inline video. <a href="./media/sdpp-explainer.mp4" download>Download the explainer video (MP4)</a>.</p>
           </video>
         </div>
-        <p class="hint video-meta">Narrated with on-screen captions (1:52, 14.0 MB MP4). <a href="./media/sdpp-explainer.mp4" download>Download video</a><span aria-hidden="true"> &middot; </span><a href="./media/sdpp-explainer.vtt" download>Captions (VTT)</a></p>
+        <p class="hint video-meta">Narrated with on-screen captions (1:50, 13.7 MB MP4). <a href="./media/sdpp-explainer.mp4" download>Download video</a><span aria-hidden="true"> &middot; </span><a href="./media/sdpp-explainer.vtt" download>Captions (VTT)</a></p>
       </div>
     </section>
 
@@ -76,7 +76,7 @@
         <li>
           <span class="step-number" aria-hidden="true">01</span>
           <h3>Authorize a key in DNS</h3>
-          <p>Put the fingerprint of your public key in a DNS TXT record. <a href="./dns-vs-dnssec.html">DNSSEC is recommended</a>: it authenticates the record without a website. With unsigned DNS, also serve the record over HTTPS, have an independent witness archive it and keep a signed key history.</p>
+          <p>Put the fingerprint of your public key in a DNS TXT record. <a href="./dns-vs-dnssec.html">DNSSEC is recommended</a>: it authenticates the record without a website. With unsigned DNS, also serve the record over HTTPS and confirm that an independent witness archived it before signing.</p>
         </li>
         <li>
           <span class="step-number" aria-hidden="true">02</span>
@@ -113,7 +113,7 @@
             </ul>
           </div>
         </div>
-        <p class="home-tip"><strong>Always read the domain name.</strong> A valid signature from a lookalike such as <code>examp1e.org</code> is not a signature from <code>example.org</code>. The verifier can also show when the domain was registered and which keys endorsed the signing key, <a href="./faq.html#lookalike">which helps you notice a lookalike</a>.</p>
+        <p class="home-tip"><strong>Always read the domain name.</strong> A valid signature from a lookalike such as <code>examp1e.org</code> is not a signature from <code>example.org</code>. The verifier can also show when the domain was registered, <a href="./faq.html#lookalike">which helps you notice a lookalike</a>.</p>
       </div>
     </section>
 
@@ -123,7 +123,7 @@
         <p>Email already uses this idea. A standard called <a href="https://www.rfc-editor.org/rfc/rfc6376">DKIM</a> lets a mail server prove which domain sent a message, using a key published in DNS. SDPP applies the same approach to files.</p>
         <ul>
           <li><strong>For readers:</strong> no account and no central authority. A web page or a small command-line tool can do the check.</li>
-          <li><strong>For domain owners:</strong> one DNS entry per key. With DNSSEC, no witness or separate key history is needed. Preserve <a href="./basics.html#offline">timestamped DNSSEC evidence</a> to let readers check past authorization offline.</li>
+          <li><strong>For domain owners:</strong> one DNS entry per key. With DNSSEC, no website copy or witness is needed. Preserve <a href="./basics.html#offline">timestamped DNSSEC evidence</a> to let readers check past authorization offline.</li>
           <li><strong>Built to last:</strong> signatures use ML-DSA, the post-quantum algorithm standardized by NIST in 2024, designed to resist forgery even by future quantum computers.</li>
           <li><strong>SDPP is open source.</strong> The <a href="https://github.com/jlavista/SDPP">SDPP repository on GitHub</a> includes the drafts, apps, libraries and test vectors. The reference software uses the <a href="https://github.com/jlavista/SDPP/blob/main/LICENSE">BSD 3-Clause license</a>.</li>
         </ul>
@@ -150,10 +150,9 @@
         <li><a href="./setup.html"><strong>Set up your domain</strong><span>Create a key, update DNS and check your configuration.</span></a></li>
         <li><a href="./integrations.html"><strong>Platform integrations</strong><span>Plug-and-play plugins for WordPress, Cloudflare Workers, Drupal 10/11, and OJS.</span></a></li>
         <li><a href="./publishers.html"><strong>Publish signed files</strong><span>Sign with the Desktop app, CLI, browser signer, or GitHub Actions.</span></a></li>
-        <li><a href="./key-history.html"><strong>Key history</strong><span>Track key changes and endorsements. Required for unsigned DNS publishers.</span></a></li>
         <li><a href="./developers.html"><strong>Build with SDPP</strong><span>Reference code, multi-language snippets, embedded bindings and conformance checks.</span></a></li>
         <li><a href="./downloads.html"><strong>Download SDPP</strong><span>Desktop app for Windows, macOS and Linux, the command-line tool, and libraries for six languages.</span></a></li>
-        <li><a href="./specifications.html"><strong>Read the specifications</strong><span>Core protocol, time and DNSSEC evidence, witnesses, key history and 16 embedded formats.</span></a></li>
+        <li><a href="./specifications.html"><strong>Read the specifications</strong><span>Core protocol, time and DNSSEC evidence, witnesses and 16 embedded formats.</span></a></li>
       </ul>
     </section>
   </main>

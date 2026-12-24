@@ -13,7 +13,7 @@ import (
 )
 
 func TestWitnessPublisherAndEvidence(t *testing.T) {
-	publishFixture(t, 2)
+	publishFixture(t)
 	t.Setenv("PERMA_API_KEY", "fixture-only")
 	const target = "https://example.org/.well-known/sdpp/key1.txt"
 	key := newKey(t, "mldsa87")
@@ -42,7 +42,7 @@ func TestWitnessPublisherAndEvidence(t *testing.T) {
 		t.Fatalf("status: %d %s %+v", code, err, status)
 	}
 	message := []byte("public example")
-	sidecar, err := detachedSign(message, nil, "example", key, "example.org", "key1", "", "", nil)
+	sidecar, err := detachedSign(message, nil, "example", key, "example.org", "key1", "", nil)
 	if err != nil || !bytes.Contains(sidecar, []byte("; wit=perma:AB12-CD34")) {
 		t.Fatalf("stored pointer: %v", err)
 	}
@@ -68,8 +68,6 @@ func TestCheckDomainNoWitness(t *testing.T) {
 	line := keyLine(t, key)
 	z.publish(t, "example.org", "key1", line)
 	fakeCheck(t, z, publisher{txtPath: line})
-	h := newKeyHistory(t, key, newKey(t, "mldsa65"))
-	stubHistory(t, func(string) ([]byte, error) { return []byte(historyText(h.lines)), nil })
 	old := witnessGet
 	t.Cleanup(func() { witnessGet = old })
 	witnessGet = func(context.Context, string, int, int64) ([]byte, error) {
@@ -87,12 +85,9 @@ func TestCheckDomainUnsignedPublication(t *testing.T) {
 	key := newKey(t, "mldsa87")
 	line := keyLine(t, key)
 	z := newZone("insecure")
-	z.publish(t, histDomain, "key1", line)
+	z.publish(t, "example.org", "key1", line)
 	site := publisher{txtPath: line + "\n"}
 	fakeCheck(t, z, site)
-	h := newKeyHistory(t, key, newKey(t, "mldsa65"))
-	served := h.lines
-	stubHistory(t, func(string) ([]byte, error) { return []byte(historyText(served)), nil })
 	old := witnessGet
 	t.Cleanup(func() { witnessGet = old })
 	stamp, capture := "", line
@@ -112,7 +107,7 @@ func TestCheckDomainUnsignedPublication(t *testing.T) {
 	check := func(code int, want string) {
 		t.Helper()
 		var result checkDomainResult
-		got, errs := runJSON(t, &result, "check-domain", histDomain, "key1", "--json")
+		got, errs := runJSON(t, &result, "check-domain", "example.org", "key1", "--json")
 		if got != code || errs != "" || result.Ready != (code == 0) || !strings.Contains(result.Verdict, want) {
 			t.Fatalf("want %d %s, got %d %s %s", code, want, got, result.Verdict, errs)
 		}
@@ -122,20 +117,20 @@ func TestCheckDomainUnsignedPublication(t *testing.T) {
 	check(0, "Ready (DNS + witness)")
 	stamp = time.Now().UTC().Add(-31 * 24 * time.Hour).Format("20060102150405")
 	check(0, "Ready (DNS + public record)")
-	capture = keyLine(t, h.key2)
+	capture = keyLine(t, newKey(t, "mldsa65"))
 	check(1, "Newest public key record differs")
 	capture = line
 	site[txtPath] = line + "\r\n"
 	check(1, "Serve the exact DNS line")
 	site[txtPath] = line
-	served = []string{h.lines[0], h.lines[2]}
-	check(1, "valid signed key history")
-	served = newKeyHistory(t, h.key2, key).lines
-	check(1, "valid signed key history")
+	site[pubPath] = "wrong"
+	check(0, "Ready (DNS + public record)")
+	z.publish(t, "example.org", "key1", "v=SDPP1; a=mldsa87; ph=")
+	check(1, "Revoked")
 }
 
 func TestWitnessRejectsUnexpectedTarget(t *testing.T) {
-	publishFixture(t, 2)
+	publishFixture(t)
 	key := newKey(t, "mldsa87")
 	z := newZone("secure")
 	z.publish(t, "example.org", "key1", keyLine(t, key))

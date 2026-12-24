@@ -5,7 +5,7 @@
 Sign files with your domain's post-quantum ML-DSA key (FIPS 204: ML-DSA-87 by default, ML-DSA-65 also supported)
 and verify signed files through DNS (DNSSEC, or three agreeing operators with witnesses enabled by default), with optional RFC 3161 trusted
 timestamps. Every hash is SHA-512. This package implements the common SDPP library API (`libraries/API.md`, version
-0.4.0-preview.4, for draft-lavista-sdpp-02). It has the same functions and behavior as the Go reference and the Python, Rust, C#
+0.4.0-preview.5, for draft-lavista-sdpp-03). It has the same functions and behavior as the Go reference and the Python, Rust, C#
 and Java libraries, with names in camelCase.
 
 - ESM only, Node.js 24 or later, no runtime dependencies. The protocol code is the site's browser verifier in
@@ -14,8 +14,7 @@ and Java libraries, with names in camelCase.
 - Signing never touches the network. Verifying looks up DNS over HTTPS (Cloudflare, Google, Quad9 or DNS.SB). Use
   `localDnssec: true` to validate on this device instead of relying on the trusted resolver. Both modes
   disclose the query to the resolver. Only pass `fetchHttpsKey: sdpp.fetchHttpsKey` with permission to
-  disclose the reader's IP address, selector and request time to the publisher. `verify` never
-  retrieves a publisher's key history; only `fetchHistory` does (section 6).
+  disclose the reader's IP address, selector and request time to the publisher.
 - 16 embedded formats: png, jpeg, webp, gif, pdf, mov, mp4, webm, mp3, docx, xlsx, pptx, html, js, css and json. Any
   other file is signed with a detached `<file>.sdpp` sidecar.
 - Limits: at most 16 records per file and 1 MiB of signature data, record lines of at most 131,072 octets (signed part
@@ -26,11 +25,11 @@ and Java libraries, with names in camelCase.
 ## Install
 
 ```sh
-npm install ./sdpp-0.4.0-preview.4.tgz
+npm install ./sdpp-0.4.0-preview.5.tgz
 ```
 
 To build from source, start at the root of the extracted
-`sdpp-node-0.4.0-preview.4-src.tar` or full checkout. The shared
+`sdpp-node-0.4.0-preview.5-src.tar` or full checkout. The shared
 `web/` sources and the bundler resolve dependencies from the root `node_modules`:
 
 ```sh
@@ -52,8 +51,7 @@ const key = sdpp.generateKey();
 await writeFile('key1.pem', await sdpp.exportPrivateKey(key, process.env.SDPP_PASSPHRASE), { mode: 0o600 });
 console.log(`${sdpp.dnsName('example.com', 'key1')}. TXT "${sdpp.dnsTxtRecord(key)}"`);
 // → key1._sdpp.example.com. TXT "v=SDPP1; a=mldsa87; ph=<Base64 SHA-512 of the public key>"
-// Prefer DNSSEC. For unsigned DNS, publish the signed history before adding the DNS record.
-// Serve the same line at sdpp.httpsKeyUrl('example.com', 'key1') and confirm a witness copy before signing:
+// Prefer DNSSEC. For unsigned DNS, serve the same line at sdpp.httpsKeyUrl('example.com', 'key1') and confirm a witness copy before signing:
 await writeFile('key1.txt', sdpp.httpsKeyFile(key));
 // Optional discovery file (verifiers never need it), served at sdpp.publicKeyUrl('example.com', 'key1'):
 await writeFile('key1.pub', sdpp.publicKeyFile(key));
@@ -88,7 +86,7 @@ verify the same way.
 
 | Name | Value |
 |---|---|
-| `VERSION` | `'0.4.0-preview.4'` |
+| `VERSION` | `'0.4.0-preview.5'` |
 | `ALGORITHMS` | `['mldsa87', 'mldsa65']` |
 | `DEFAULT_ALGORITHM` | `'mldsa87'` |
 | `SUPPORTED_FORMATS` | `['png', 'jpeg', 'webp', 'gif', 'pdf', 'mov', 'mp4', 'webm', 'mp3', 'docx', 'xlsx', 'pptx', 'html', 'js', 'css', 'json']` |
@@ -112,7 +110,6 @@ Error classes:
 | `EvidenceError` | Invalid or untrusted timestamp evidence, or a failed TSA exchange |
 | `KeyFileError` | Not a supported ML-DSA private key file |
 | `PassphraseError` | An encrypted key file without a passphrase (`.needed` true) or with a wrong one (`.needed` false); a `KeyFileError` |
-| `HistoryError` | A key history entry or history that breaks a rule (`.code`, and `.index`: the 0-based entry or `null`); a `FormatError` |
 
 ### 1. Keys
 
@@ -142,17 +139,14 @@ with it should verify.
 
 Options: `source` is an absolute HTTP(S) URI stored as `u=`. `time` is in Unix seconds and defaults to now.
 `deterministic` selects FIPS 204 deterministic signing (default hedged). `filename` routes the text formats `.html`,
-`.js`, `.css` and `.json`. `historyPointer` (every signing function) is `historyPointer(lines)` of the publisher's key
-history (section 6): it appends the unsigned evidence field `; kh=<value>` right after `b=` to every new record, and
-is refused with a `RangeError` before anything is signed unless it is canonical padded Base64 of 64 octets. Like all
-evidence it is not signed and never changes a verification result.
+`.js`, `.css` and `.json`. `witnessPointers` appends up to four unsigned `; wit=id:locator` hints to each new record.
 
 | Signature | Description |
 |---|---|
-| `signDetached(content, domain, selector, key, { source?, time?, deterministic?, historyPointer?, witnessPointers?, existingSidecar? }): Promise<Uint8Array>` | A sidecar of one record plus LF over SHA-512 of the content. With `existingSidecar`, its lines are kept and the new record is appended (co-signing); an error beyond 16 records or 1 MiB. |
-| `signEmbedded(data, domain, selector, key, { source?, time?, deterministic?, historyPointer?, witnessPointers?, filename? }): Promise<Uint8Array>` | A copy of the file with the record embedded in its format's one allowed position; records already embedded are kept. Throws if the format is unsupported, outside its profile, or the payload does not fit. The input is never modified. |
-| `signFile(data, domain, selector, key, { embed?, source?, time?, deterministic?, historyPointer?, witnessPointers?, filename? }): Promise<SignResult>` | Embeds when enabled for the format and possible, otherwise falls back to a detached sidecar. Returns `{ mode, format, file, sidecar }`. |
-| `signFolder(folder, domain, selector, key, { embed?, time?, deterministic?, historyPointer?, witnessPointers?, warn? }): Promise<string[]>` | Like `sdpp sign-folder`: signs, recursively and in path order, every file that lacks a current record for this domain and selector (skipping dot-paths and `.sdpp` files). Keep each sidecar and embedded record that independently verifies against the current content and binding. Eligible formats are embedded in place and a redundant sidecar is deleted; a malformed or out-of-profile block, a payload that does not fit, disabled embedding, or another signer's current record in the sidecar (embedding would invalidate it) means a co-signature in `<file>.sdpp` instead. When embedding was requested, `warn` says why a supported file got a sidecar, only when one is written, so a second run is silent. Returns the written paths. |
+| `signDetached(content, domain, selector, key, { source?, time?, deterministic?, witnessPointers?, existingSidecar? }): Promise<Uint8Array>` | A sidecar of one record plus LF over SHA-512 of the content. With `existingSidecar`, its lines are kept and the new record is appended (co-signing); an error beyond 16 records or 1 MiB. |
+| `signEmbedded(data, domain, selector, key, { source?, time?, deterministic?, witnessPointers?, filename? }): Promise<Uint8Array>` | A copy of the file with the record embedded in its format's one allowed position; records already embedded are kept. Throws if the format is unsupported, outside its profile, or the payload does not fit. The input is never modified. |
+| `signFile(data, domain, selector, key, { embed?, source?, time?, deterministic?, witnessPointers?, filename? }): Promise<SignResult>` | Embeds when enabled for the format and possible, otherwise falls back to a detached sidecar. Returns `{ mode, format, file, sidecar }`. |
+| `signFolder(folder, domain, selector, key, { embed?, time?, deterministic?, witnessPointers?, warn? }): Promise<string[]>` | Like `sdpp sign-folder`: signs, recursively and in path order, every file that lacks a current record for this domain and selector (skipping dot-paths and `.sdpp` files). Keep each sidecar and embedded record that independently verifies against the current content and binding. Eligible formats are embedded in place and a redundant sidecar is deleted; a malformed or out-of-profile block, a payload that does not fit, disabled embedding, or another signer's current record in the sidecar (embedding would invalidate it) means a co-signature in `<file>.sdpp` instead. When embedding was requested, `warn` says why a supported file got a sidecar, only when one is written, so a second run is silent. Returns the written paths. |
 
 By default `signFile` and `signFolder` try to embed except for JavaScript, CSS and JSON. Use `embed: true`
 to include those formats or `embed: false` for sidecars only.
@@ -164,7 +158,7 @@ to include those formats or `embed: false` for sidecars only.
 | `detectFormat(data, filename?): string \| null` | The embedded binding identifier, or `null`. |
 | `extractEmbedded(data, filename?): Promise<Extracted \| null>` | `{ format, content, payload }`, where `content` is C (the exact signed bytes) and `payload` the record lines (or `null` when unsigned). Returns `null` for unsupported files and throws for a malformed or misplaced block. |
 | `stripEmbedded(data, filename?): Promise<Uint8Array>` | C, the file without its SDPP block. Throws if the file has no embedded signature. |
-| `parseRecord(line: string \| Uint8Array): SdppRecord` | Parses with the strict grammar and limits. Returns `{ algorithm, domain, selector, publicKey, time, digest, signature, source, timestampTokens, dnsArchive, unsigned, evidence }`, where `evidence` lists every unsigned evidence field after `b=` as `[name, value]` pairs in wire order (`tst`, `dns`, `kh`, `wit` and unknown names; at most eight). A future version or an unknown algorithm throws `Unsupported`. |
+| `parseRecord(line: string \| Uint8Array): SdppRecord` | Parses with the strict grammar and limits. Returns `{ algorithm, domain, selector, publicKey, time, digest, signature, source, timestampTokens, dnsArchive, unsigned, evidence }`, where `evidence` lists every unsigned evidence field after `b=` as `[name, value]` pairs in wire order (`tst`, `dns`, `wit` and unknown names; at most eight). A future version or an unknown algorithm throws `Unsupported`. |
 | `parseSidecar(data): string[]` | The record lines of a detached sidecar, with strict framing. |
 
 ### 4. Verifying
@@ -234,81 +228,22 @@ A direct token covers SHA-512 of the decoded signature; a renewal covers SHA-512
 Browsers cannot fetch timestamps (the public authorities send no CORS headers); use this library or the CLI
 (`sdpp timestamp <file>`).
 
-### 6. Key history
-
-Publishers must maintain a signed history with unsigned DNS. With DNSSEC it is optional.
-Serve `https://<domain>/.well-known/sdpp/history/entries.txt`, an append-only list of additions, retirements
-and revocations linked by SHA-512. Each new key signs its addition (`pb`, proof of possession). An active key
-such as an offline root can endorse a change (`ob`). A saved copy lets you detect changes to the prefix you saw.
-Nothing here changes a verification result: `verify` never retrieves a history and ignores `kh`. Show history
-information beside, never instead of, the SDPP status.
-
-| Signature | Description |
-|---|---|
-| `historyUrl(domain): string` | `https://<domain>/.well-known/sdpp/history/entries.txt` (the domain validates like `dnsName`). |
-| `fetchHistory(domain): Promise<Uint8Array>` | GETs `historyUrl` under the rules of `fetchHttpsKey` (HTTPS only, public destinations only, HTTP 200 and `text/plain`, at most one redirect to the same path on the alternate host), at most 16,777,216 octets within 60 seconds. A failure is a `DiscoveryError`. It contacts the publisher even when DNSSEC would suffice, so file verifiers call it only after the user opts in. |
-| `splitHistory(data: Uint8Array \| string): string[]` | The `entries.txt` framing: empty input has no entries; otherwise at most 16,777,216 octets ending in LF and at most 2,048 lines, each non-empty printable ASCII of at most 131,072 octets (so CRLF is refused). A `HistoryError` `malformed` (null index) otherwise. |
-| `parseHistoryEntry(line): HistoryEntry` | One entry on its own: grammar, entry rules and `pb`. Every failure is a `HistoryError` `malformed`. |
-| `verifyHistory(lines, domain): HistoryReport` | The chain rules, in order; checking stops at the first error. An invalid `domain` is a `FormatError`, not a finding. |
-| `readHistory(data, domain): HistoryReport` | `splitHistory` then `verifyHistory`; a framing error becomes a report with no entries and one `malformed` error (null index). |
-| `historyKeySummary(report, selector, publicKey): string` | The one line to show beside the result of a record signed by `selector` with that key, such as `Key history: key2 added 2026-09-01, endorsed by root; 5 entries`. |
-| `compareHistoryDns(report, dns): HistoryFinding[]` | For monitors: warnings (with `selector` set) from comparing a valid history with live key records. `dns` maps each selector to its single key record TXT string, or `null` when it has none (an object or a `Map`). |
-| `findHistoryForks(lines): string[][]` | Groups of different entries for the same domain with the same `prev`. An honest publisher never produces one. |
-| `historyDivergence(pinned, current): number \| null` | `null` when `current` keeps every pinned entry (it may append); otherwise the first index rewritten or removed. |
-| `historySigningInput(role, unsigned): Uint8Array` | `"SDPP1-KH" \|\| 0x00 \|\| role \|\| 0x00 \|\| U` for role `'pop'` or `'endorse'`, for external signers such as an offline root key. |
-| `historyPointer(lines): string` | The `kh` value for records signed now: Base64 SHA-512 of the last line (a `RangeError` for an empty history). |
-| `checkHistoryPointer(report, record): HistoryFinding[]` | Where the record's `kh` places its signing in a valid history of its domain: a `pointer-found` note, plus `pointer-before-added` or `pointer-after-revoked` warnings; or one `pointer-ambiguous`, `pointer-malformed` or `pointer-not-found` warning. Empty without `kh`, for an invalid history, or when the domains differ. |
-| `historyAdd(lines, domain, selector, key, { time?, endorser?, root?, notAfter? }): string` | The `add` entry (without LF) that appends `key` under `selector` to the valid history `lines` (empty to start one). `endorser` is `{ selector, key }` or `[selector, key]` of an active key; without it, an entry after the first is an unendorsed change. |
-| `historyRetire(lines, domain, selector, notAfter, { time?, endorser? }): string` | The `retire` entry that sets the retirement cutoff (the key record's `na`) of an active key. A key may endorse its own retirement. |
-| `historyRevoke(lines, domain, selector, { time?, endorser? }): string` | The `revoke` entry for an active key (revoke its DNS key record first). A key may endorse its own revocation. |
-
-The builders never return an entry that breaks a rule: an invalid `lines`, an inactive selector or an entry that would
-break a chain rule throws a `HistoryError` with that rule's code. Their signatures are hedged.
-
-Types:
-
-- **`HistoryError`**: a `FormatError` with `code` (`malformed`, `empty`, `wrong-domain`, `bad-genesis`,
-  `broken-chain`, `time-reversal`, `bad-endorser`, `needs-root`, `bad-endorsement`, `reused-selector`,
-  `not-active`, `wrong-key` or `already-retired`) and `index` (a 0-based entry index, or `null`).
-- **`HistoryEntry`**: `{ line, unsigned, event, domain, selector, algorithm, keyFingerprint, time, notAfter, root, prev,
-  endorser, publicKey, endorsement, digest }`; `digest` is SHA-512 of `line`, what the next `prev` and a `kh` commit to.
-- **`HistoryKey`**: `{ selector, algorithm, keyFingerprint, publicKey, root, added, endorsedBy, anchor, notAfter, revoked }`
-  (`added`, `anchor` and `revoked` are entry indexes).
-- **`HistoryFinding`**: `{ index, level: 'error' | 'warning' | 'note', code, text, selector }`.
-- **`HistoryReport`**: `{ domain, entries, keys: Map<selector, HistoryKey>, findings, valid, error }`.
-
-```js
-// A publisher's history: an offline root key endorses each signing key.
-const root = sdpp.generateKey(), key1 = sdpp.generateKey();
-const lines = [sdpp.historyAdd([], 'example.com', 'root', root, { root: true })];
-lines.push(sdpp.historyAdd(lines, 'example.com', 'key1', key1, { endorser: ['root', root] }));
-await writeFile('entries.txt', lines.map(line => `${line}\n`).join(''));
-// Sign with a pointer to the newest entry.
-await sdpp.signFile(data, 'example.com', 'key1', key1, { filename, historyPointer: sdpp.historyPointer(lines) });
-
-// A verifier, after the user opts in (this contacts the publisher): lines to show beside the verification result of
-// `record` (a parseRecord result).
-const history = sdpp.readHistory(await sdpp.fetchHistory(record.domain), record.domain);
-console.log(sdpp.historyKeySummary(history, record.selector, record.publicKey));
-for (const finding of sdpp.checkHistoryPointer(history, record)) console.log(finding.level, finding.text);
-```
-
 ## Tests
 
 These commands run in `libraries/node`:
 
 ```sh
 npm run build
-SDPP_PYTHON=/path/to/python npm test   # the Python interop tests need python/sdpp 0.4.0-preview.4 with its dependencies
+SDPP_PYTHON=/path/to/python npm test   # the Python interop tests need python/sdpp 0.4.0-preview.5 with its dependencies
 SDPP_LIVE=1 npm test                   # also verify the live example on sdpp.net (selector pq1)
 ```
 
 `test/api.test.mjs` runs the shared fixtures in `fixtures/` as described in `libraries/API.md`, "Conformance": the
 test vectors (keys, key files, version envelopes, deterministic records), the negative vectors, the DNS and HTTPS
 assurance and redirect cases, the timestamp example and the embedded vectors (deterministic re-signing reproduces
-them byte for byte). `test/keyhistory.test.mjs` runs `fixtures/sdpp-keyhistory-vectors-00.json` (every section, as
-`python/tests/test_conformance_keyhistory.py` does) and tests `historyPointer` on every signing function and the
-`fetchHistory` rules with stubbed network access. `test/interop.test.mjs` signs, verifies and timestamps across this
+them byte for byte). `test/evidence.test.mjs` runs `fixtures/sdpp-evidence-vectors-00.json` for
+evidence framing and retirement, and checks `witnessPointers` on every signing function.
+`test/interop.test.mjs` signs, verifies and timestamps across this
 library and `python/sdpp`.
 
 ## License

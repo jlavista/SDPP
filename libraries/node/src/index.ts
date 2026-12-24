@@ -1,5 +1,5 @@
 /**
- * SDPP (Simple Domain Provenance Protocol) for Node.js — the public library API of libraries/API.md (version 0.4.0-preview.4).
+ * SDPP (Simple Domain Provenance Protocol) for Node.js — the public library API of libraries/API.md (version 0.4.0-preview.5).
  *
  * Signatures are pure ML-DSA (FIPS 204, `@noble/post-quantum`) and every hash is SHA-512. The protocol logic is the
  * browser reference implementation in web/*.ts, bundled into this package at build time.
@@ -10,7 +10,6 @@ import { dirname, join, relative, sep } from 'node:path';
 import * as core from '../../../web/core';
 import * as embed from '../../../web/embed';
 import * as keyfile from '../../../web/keyfile';
-import * as keyhistory from '../../../web/keyhistory';
 import { liveResolver, singleResolver, type Provider } from '../../../web/doh';
 import { policy as witnessPolicy } from '../../../web/witness';
 import { summarize as summarizeRecords, inputDomain as mapDomain } from '../../../web/results';
@@ -19,7 +18,7 @@ import { PUBLIC_TSA_ROOTS_PEM as PUBLIC_ROOTS, PUBLIC_TSA_ROOTS_VERSION as ROOTS
 import { signRecord } from '../../../web/sign-core';
 import { makeTimestampRequest, parseRequest, publicTimestampValidator, responseToken, timestampValidator } from '../../../web/timestamps';
 import { verifyInput } from '../../../web/verify-input';
-import { fetchHistory as fetchHistoryBytes, publisherGet } from './node-network';
+import { publisherGet } from './node-network';
 
 // --- Types and constants --------------------------------------------------------------------------------------
 
@@ -47,7 +46,7 @@ export interface Extracted { format: string; content: Uint8Array; payload: Uint8
 export interface SdppRecord {
   algorithm: Algorithm; domain: string; selector: string; publicKey: Uint8Array; time: number; digest: Uint8Array;
   signature: Uint8Array; source: string | null; timestampTokens: string[]; dnsArchive: string | null; unsigned: string;
-  /** Every unsigned evidence field after `b`, as [name, value] pairs in wire order (`tst`, `dns`, `kh`, unknown names). */
+  /** Every unsigned evidence field after `b`, as [name, value] pairs in wire order (`tst`, `dns`, `wit`, unknown names). */
   evidence: [string, string][];
 }
 export interface OfflineResult {
@@ -147,62 +146,6 @@ export interface TimestampProof extends TimestampTrust {
 /** The fields of a well-formed `v=1` record whose algorithm is not implemented. */
 export interface UnsupportedFields { algorithm: string; domain: string; selector: string; time: number }
 
-/** A key history event (section 6). */
-export type HistoryEvent = 'add' | 'retire' | 'revoke';
-export type HistoryLevel = 'error' | 'warning' | 'note';
-/** One parsed key history entry. `keyFingerprint` is the decoded `ph`; `publicKey` (`p`) is present on `add` only. */
-export interface HistoryEntry {
-  line: string;
-  /** `U`: the line up to `; pb=`, else up to `; ob=`, else the whole line. */
-  unsigned: string;
-  event: HistoryEvent; domain: string; selector: string; algorithm: Algorithm; keyFingerprint: Uint8Array; time: number;
-  notAfter: number | null; root: boolean; prev: Uint8Array | null; endorser: string | null; publicKey: Uint8Array | null;
-  endorsement: Uint8Array | null;
-  /** SHA-512 of `line`: what the next entry's `prev` and a record's `kh` commit to. */
-  digest: Uint8Array;
-}
-/**
- * A selector's key as the history records it. `added` and `revoked` are entry indexes; `anchor` is the unendorsed entry
- * its endorsements trace back to.
- */
-export interface HistoryKey {
-  selector: string; algorithm: Algorithm; keyFingerprint: Uint8Array; publicKey: Uint8Array; root: boolean; added: number;
-  endorsedBy: string | null; anchor: number; notAfter: number | null; revoked: number | null;
-}
-/** A chain error, warning or note (`index` is the entry, or null), or a DNS comparison warning (`selector`). */
-export interface HistoryFinding { index: number | null; level: HistoryLevel; code: string; text: string; selector: string | null }
-/** The accepted entries, the keys they define (by selector, in order of addition) and the findings (in order). */
-export interface HistoryReport {
-  readonly domain: string;
-  readonly entries: HistoryEntry[];
-  readonly keys: Map<string, HistoryKey>;
-  readonly findings: HistoryFinding[];
-  /** True when no finding is an error. */
-  readonly valid: boolean;
-  /** The first error finding, or null. */
-  readonly error: HistoryFinding | null;
-}
-/** An active key that endorses a change: its selector and private key, as an object or a `[selector, key]` pair. */
-export type HistoryEndorser = { selector: string; key: PrivateKey } | readonly [selector: string, key: PrivateKey];
-export interface HistoryAddOptions {
-  /** Unix seconds (default now). */
-  time?: number | null;
-  /** Without it, every entry after the first is an unendorsed change. */
-  endorser?: HistoryEndorser | null;
-  /** A root key (`r=root`) only endorses and never signs content (default false). */
-  root?: boolean;
-  /** Retirement cutoff (`na`, Unix seconds) recorded with the key. */
-  notAfter?: number | null;
-}
-export interface HistoryChangeOptions {
-  /** Unix seconds (default now). */
-  time?: number | null;
-  endorser?: HistoryEndorser | null;
-}
-/** Each selector's single SDPP key record TXT string, or null when it has none. */
-export type HistoryDnsRecords =
-  ReadonlyMap<string, string | null | undefined> | Readonly<Record<string, string | null | undefined>>;
-
 export interface SignOptions {
   /** Absolute HTTP(S) URI (≤ 2048 octets), stored as `u=`. */
   source?: string | null;
@@ -210,8 +153,6 @@ export interface SignOptions {
   time?: number | null;
   /** FIPS 204 deterministic signing (test vectors); hedged by default. */
   deterministic?: boolean;
-  /** `historyPointer(lines)` of the publisher's key history: appended after `b=` as the unsigned evidence field `kh=`. */
-  historyPointer?: string | null;
   witnessPointers?: readonly string[];
 }
 export interface SignDetachedOptions extends SignOptions { existingSidecar?: Uint8Array | null }
@@ -221,8 +162,6 @@ export interface SignFolderOptions {
   embed?: boolean;
   time?: number | null;
   deterministic?: boolean;
-  /** Adds `kh=` to every new record (see SignOptions.historyPointer). */
-  historyPointer?: string | null;
   witnessPointers?: readonly string[];
   /** Receives warnings such as a sidecar fallback (default: `warning: …` on stderr). */
   warn?: (message: string) => void;
@@ -276,7 +215,7 @@ export interface TimestampAttachOptions extends TimestampTargetOptions {
 
 interface ErrorClass<T extends Error = Error> { new (message?: string): T; readonly prototype: T }
 
-export const VERSION = '0.4.0-preview.4';
+export const VERSION = '0.4.0-preview.5';
 export const ALGORITHMS: readonly Algorithm[] = Object.freeze(['mldsa87', 'mldsa65'] as const);
 export const DEFAULT_ALGORITHM: Algorithm = 'mldsa87';
 export const SUPPORTED_FORMATS: readonly string[] = Object.freeze(embed.BINDINGS.map(b => b.name));
@@ -323,16 +262,10 @@ export const UnsupportedProfile: ErrorClass = embed.UnsupportedProfile;
 export const KeyFileError: ErrorClass = keyfile.KeyFileError;
 /** A key file needs a passphrase (`needed` true) or the passphrase is wrong (`needed` false); a `KeyFileError`. */
 export const PassphraseError = keyfile.PassphraseError as unknown as ErrorClass<Error & { readonly needed: boolean }>;
-/**
- * A malformed key history entry or history, or a broken chain rule (a `FormatError`): `code` names the rule
- * (`malformed`, `broken-chain`, ...) and `index` is the 0-based entry index, or null.
- */
-export const HistoryError = keyhistory.HistoryError as unknown as
-  ErrorClass<Error & { readonly code: string; readonly index: number | null }>;
 
 for (const [name, error] of Object.entries({
   FormatError, Unsupported, DiscoveryError, Revoked, EvidenceError, ImprintMismatch: core.ImprintMismatch, EmbedError,
-  UnsupportedContainer, UnsupportedProfile, KeyFileError, PassphraseError, HistoryError,
+  UnsupportedContainer, UnsupportedProfile, KeyFileError, PassphraseError,
 })) Object.defineProperty(error.prototype, 'name', { value: name, writable: true, configurable: true });
 
 const HTTPS_DEADLINE_MS = 8000;
@@ -483,13 +416,13 @@ function when(time?: number | null): number {
   return time;
 }
 
-/** One canonical record line (without LF) over `content` with binding F, ending in `; kh=` with a history pointer. */
+/** One canonical record line (without LF) over `content` with binding F. */
 function signLine(content: Uint8Array, key: PrivateKey, domain: string, selector: string, binding: string,
                   options: SignOptions): Promise<string> {
   if (options.source != null && typeof options.source !== 'string') throw new TypeError('source must be a string');
   return signRecord(content, checkKey(key), domain, selector, {
     binding, source: options.source ?? undefined, time: when(options.time), deterministic: options.deterministic === true,
-    historyPointer: options.historyPointer ?? null, witnessPointers: options.witnessPointers,
+    witnessPointers: options.witnessPointers,
   });
 }
 
@@ -531,7 +464,6 @@ export async function signEmbedded(data: Uint8Array, domain: string, selector: s
 export async function signFile(data: Uint8Array, domain: string, selector: string, key: PrivateKey,
                                options: SignFileOptions = {}): Promise<SignResult> {
   const input = bytesArg(data, 'data');
-  if (options.historyPointer != null) keyhistory.checkHistoryPointerValue(options.historyPointer);
   const signing = { ...options, time: when(options.time) };
   if (options.embed ?? !embed.preferSidecar(embed.detect(input, options.filename ?? undefined)?.name)) {
     try {
@@ -542,7 +474,7 @@ export async function signFile(data: Uint8Array, domain: string, selector: strin
     }
   }
   const sidecar = await signDetached(input, domain, selector, key, { source: signing.source, time: signing.time,
-    deterministic: signing.deterministic, historyPointer: signing.historyPointer, witnessPointers: signing.witnessPointers });
+    deterministic: signing.deterministic, witnessPointers: signing.witnessPointers });
   return { mode: 'detached', format: null, file: plain(input), sidecar };
 }
 
@@ -629,11 +561,10 @@ export async function signFolder(folder: string, domain: string, selector: strin
                                  options: SignFolderOptions = {}): Promise<string[]> {
   if (!(await fs.stat(folder).catch(() => undefined))?.isDirectory()) throw new Error(`${folder} is not a folder`);
   core.owner(domain, selector);
-  if (options.historyPointer != null) keyhistory.checkHistoryPointerValue(options.historyPointer);
   const pub = keyfile.publicKeyOf(checkKey(key));
   const warn = options.warn ?? ((message: string) => { process.stderr.write(`warning: ${message}\n`); });
   const signing: SignOptions = { time: when(options.time), deterministic: options.deterministic,
-    historyPointer: options.historyPointer, witnessPointers: options.witnessPointers };
+    witnessPointers: options.witnessPointers };
   const isMine = (r: core.SdppRecord) => r.domain === domain && r.selector === selector && core.equalBytes(r.publicKey, pub);
   const written: string[] = [];
   for (const path of await folderFiles(folder)) {
@@ -1067,123 +998,4 @@ export async function verifyTimestamp(token: Uint8Array, target: Uint8Array, tsa
 /** Parse a PEM bundle of TSA root certificates (an EvidenceError if it holds none). */
 export function loadTsaRoots(pem: string | Uint8Array): TsaRoots {
   return new TsaRoots(pem);
-}
-
-// --- 6. Key history ------------------------------------------------------------------------------------------------
-
-function endorserArg(endorser: HistoryEndorser | null | undefined): keyhistory.HistoryEndorser | null {
-  if (endorser == null) return null;
-  const pair = endorser as unknown as readonly [unknown, unknown];
-  const [selector, key] = Array.isArray(pair) ? pair
-    : [(endorser as { selector?: unknown }).selector, (endorser as { key?: unknown }).key];
-  if (typeof selector !== 'string') throw new TypeError('An endorser is the selector and private key of an active key');
-  return { selector, key: checkKey(key as PrivateKey) };
-}
-
-/** `https://<domain>/.well-known/sdpp/history/entries.txt` (the domain validates like dnsName). */
-export function historyUrl(domain: string): string {
-  return keyhistory.historyUrl(domain);
-}
-
-/**
- * GET historyUrl(domain) under the rules of fetchHttpsKey (HTTPS only; no credentials, query or referrer; public
- * destinations; HTTP 200 and `text/plain`; at most one redirect, to the same path on the alternate host), at most
- * 16,777,216 octets within 60 seconds. A failure is a DiscoveryError. It contacts the publisher even on the DNSSEC
- * path, so file verifiers call it only after the user opts in.
- */
-export async function fetchHistory(domain: string): Promise<Uint8Array> {
-  return fetchHistoryBytes(domain);
-}
-
-/**
- * The entries of `entries.txt`: empty input has none; otherwise at most 16,777,216 octets ending in LF and at most
- * 2,048 non-empty printable ASCII lines of at most 131,072 octets. A HistoryError (`malformed`, null index) otherwise.
- */
-export function splitHistory(data: Uint8Array | string): string[] {
-  return keyhistory.splitHistory(data);
-}
-
-/** One entry on its own: grammar, the entry rules and `pb` (every failure is a HistoryError `malformed`). */
-export function parseHistoryEntry(line: string): HistoryEntry {
-  return keyhistory.parseHistoryEntry(line);
-}
-
-/** The chain rules over a domain's whole history, in order; checking stops at the first error. */
-export function verifyHistory(lines: Iterable<string>, domain: string): HistoryReport {
-  return keyhistory.verifyHistory(lines, domain);
-}
-
-/** splitHistory then verifyHistory; a framing error becomes a report with one `malformed` error (null index). */
-export function readHistory(data: Uint8Array | string, domain: string): HistoryReport {
-  return keyhistory.readHistory(data, domain);
-}
-
-/** The one line a verifier shows beside, never instead of, the result of a record signed by `selector` with that key. */
-export function historyKeySummary(report: HistoryReport, selector: string, publicKey: Uint8Array): string {
-  return keyhistory.historyKeySummary(report, selector, bytesArg(publicKey, 'publicKey'));
-}
-
-/** For monitors: warnings from comparing a valid history with live key records (selector → TXT or null), by selector. */
-export function compareHistoryDns(report: HistoryReport, dns: HistoryDnsRecords): HistoryFinding[] {
-  return keyhistory.compareHistoryDns(report, dns);
-}
-
-/** Groups of different entries for the same domain with the same `prev` (an honest publisher never produces one). */
-export function findHistoryForks(lines: Iterable<string>): string[][] {
-  return keyhistory.findHistoryForks(lines);
-}
-
-/** Null when `current` keeps every entry of `pinned` (it may append); otherwise the first rewritten or removed index. */
-export function historyDivergence(pinned: readonly string[], current: readonly string[]): number | null {
-  return keyhistory.historyDivergence([...pinned], [...current]);
-}
-
-/** The signing input KI(role) of `U` for `pop` (the new key) or `endorse` (the endorser), for external signers. */
-export function historySigningInput(role: 'pop' | 'endorse', unsigned: string): Uint8Array {
-  return keyhistory.historySigningInput(role, unsigned);
-}
-
-/** The `kh` value for records signed now: canonical Base64 SHA-512 of the last line (an error for an empty history). */
-export function historyPointer(lines: readonly string[]): string {
-  return keyhistory.historyPointer([...lines]);
-}
-
-/**
- * Where a record's `kh` places its signing in a valid history of the record's domain (a `pointer-found` note and any
- * `pointer-before-added` or `pointer-after-revoked` warning, or one `pointer-ambiguous`, `pointer-malformed` or
- * `pointer-not-found` warning). Empty without `kh`, for an invalid history or when the domains differ.
- */
-export function checkHistoryPointer(report: HistoryReport, record: SdppRecord): HistoryFinding[] {
-  const evidence = record.evidence.map(field => {
-    if (Array.isArray(field)) return { name: String(field[0]), value: String(field[1]) };
-    const named = field as unknown as core.EvidenceField;
-    return { name: named.name, value: named.value };
-  });
-  return keyhistory.checkHistoryPointer(report, { domain: record.domain, selector: record.selector, evidence });
-}
-
-/**
- * The `add` entry (without LF) that appends the key under `selector` to the valid history `lines` (empty to start
- * one), signed by the key (`pb`) and, with an endorser, by the endorser (`ob`). A HistoryError rather than an entry
- * that breaks a chain rule.
- */
-export function historyAdd(lines: readonly string[], domain: string, selector: string, key: PrivateKey,
-                           options: HistoryAddOptions = {}): string {
-  return keyhistory.historyAdd([...lines], domain, selector, checkKey(key), {
-    time: options.time, root: options.root === true, notAfter: options.notAfter, endorser: endorserArg(options.endorser),
-  });
-}
-
-/** The `retire` entry setting the retirement cutoff `notAfter` (the key record's `na`) of an active key. */
-export function historyRetire(lines: readonly string[], domain: string, selector: string, notAfter: number,
-                              options: HistoryChangeOptions = {}): string {
-  return keyhistory.historyRetire([...lines], domain, selector, notAfter, {
-    time: options.time, endorser: endorserArg(options.endorser),
-  });
-}
-
-/** The `revoke` entry for an active key (revoke its DNS key record first). */
-export function historyRevoke(lines: readonly string[], domain: string, selector: string,
-                              options: HistoryChangeOptions = {}): string {
-  return keyhistory.historyRevoke([...lines], domain, selector, { time: options.time, endorser: endorserArg(options.endorser) });
 }

@@ -2,7 +2,6 @@
 // public RDAP lookups of the domain age. The Node.js library swaps this module for libraries/node/src/node-network.ts
 // (DoH only).
 import { alternateHost, DiscoveryError, EvidenceError, TransportUnavailable, httpsKeyUrl, MAX_HTTPS_LINE, MAX_LINE, publicKeyUrl, type Confirm } from './core';
-import { historyUrl, MAX_HISTORY } from './keyhistory';
 
 /** Upper bound for a `.pub` file read by the configuration checker (ML-DSA-87: 3,456 Base64 characters). */
 export const MAX_PUB_FILE = 16384;
@@ -31,7 +30,6 @@ async function readBounded(
 ): Promise<{ bytes: Uint8Array; truncated: boolean }> {
   const reader = body.getReader();
   const capacity = Math.max(limit, previewLimit);
-  // Chunks are collected rather than preallocated: the key history limit is 16 MiB.
   const chunks: Uint8Array[] = [];
   let offset = 0;
   const joined = () => {
@@ -112,18 +110,6 @@ export const publisherLine: Confirm = async (domain, selector) => {
   }
   return fetchBytes(url, 'text/plain', MAX_HTTPS_LINE, AbortSignal.timeout(6000), allowedFinalUrls(url, domain));
 };
-
-/**
- * The publisher's key history at historyUrl(domain), under the rules of the HTTPS key line: HTTP 200 and `text/plain`
- * from the original URL or the same path on the alternate host, no credentials, referrer or cache, at most
- * 16,777,216 octets, 60 seconds. A failure is a DiscoveryError (browsers can read the file only when the publisher
- * sends `Access-Control-Allow-Origin: *`); an invalid domain a FormatError.
- */
-export async function fetchHistory(domain: string): Promise<Uint8Array> {
-  const url = new URL(historyUrl(domain));
-  if (!isPublicPublisherHost(url, domain)) throw new DiscoveryError('Key history requires a public DNS hostname');
-  return fetchBytes(url, 'text/plain', MAX_HISTORY, AbortSignal.timeout(60000), allowedFinalUrls(url, domain));
-}
 
 const PUBLIC_HOST = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])$/;
 

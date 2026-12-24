@@ -750,28 +750,13 @@ fn public_ip(ip: &IpAddr) -> bool {
     }
 }
 
-/// A resource under the publisher HTTPS rules: its absolute path and body limit, the subject and the start of its
-/// failure reasons, and whether each connect, read and write (rather than the whole request) gets 3 s.
+/// A publisher HTTPS resource, its body limit and the subject of discovery errors.
 struct Resource<'a> {
     path: &'a str,
     limit: usize,
     what: &'a str,
     unavailable: &'a str,
-    per_operation: bool,
 }
-
-/// The well-known path of the key history.
-pub const HISTORY_PATH: &str = "/.well-known/sdpp/history/entries.txt";
-/// Maximum octets of a fetched key history.
-pub const MAX_HISTORY_BODY: usize = 16_777_216;
-
-const HISTORY: Resource<'static> = Resource {
-    path: HISTORY_PATH,
-    limit: MAX_HISTORY_BODY,
-    what: "Key history",
-    unavailable: "Key history unavailable",
-    per_operation: true,
-};
 
 /// Resolves `host` for port 443 and returns its addresses, all of which must be public.
 fn public_addresses(host: &str, resource: &Resource) -> Result<Vec<IpAddr>> {
@@ -809,18 +794,7 @@ fn fetch_once(host: &str, resource: &Resource, deadline: Instant) -> Result<Fetc
             return disc("Publisher HTTPS deadline exceeded");
         }
         let step = remaining.min(Duration::from_secs(3));
-        // A large body may take longer than 3 s in all, so then each operation gets 3 s and read_body enforces the
-        // deadline; a ureq overall timeout would replace the per-read one.
-        let builder = if resource.per_operation {
-            ureq::AgentBuilder::new()
-                .redirects(0)
-                .try_proxy_from_env(false)
-                .timeout_connect(step)
-                .timeout_read(step)
-                .timeout_write(step)
-        } else {
-            agent(step)
-        };
+        let builder = agent(step);
         // Pin the TCP address to the checked resolution; TLS and Host use the requested host name.
         let pinned = SocketAddr::new(*ip, 443);
         let client = builder.resolver(move |_: &str| -> std::io::Result<Vec<SocketAddr>> { Ok(vec![pinned]) }).build();
@@ -958,17 +932,8 @@ pub fn fetch_https_key(domain: &str, selector: &str) -> Result<Vec<u8>> {
         limit: MAX_HTTPS_BODY,
         what: "Publisher HTTPS key",
         unavailable: "Publisher HTTPS key unavailable or invalid",
-        per_operation: false,
     };
     fetch(domain, &key, Duration::from_secs(6))
-}
-
-/// GETs the key history `https://<domain>/.well-known/sdpp/history/entries.txt` under the rules of
-/// [`fetch_https_key`] (the one redirect goes to the same path on the alternate host), with at most 16,777,216
-/// octets and 60 s in all, and returns the body. Any failure is a discovery error.
-pub fn fetch_history(domain: &str) -> Result<Vec<u8>> {
-    owner(domain, "a")?;
-    fetch(domain, &HISTORY, Duration::from_secs(60))
 }
 
 #[cfg(test)]
@@ -1106,63 +1071,26 @@ mod tests {
     }
 
     #[test]
-    fn history_redirect_rules() {
-        let ok = |d: &str, status: u16, loc: &str| redirect_ok(d, HISTORY_PATH, status, loc);
-        let www = Some("www.example.org".to_string());
-        assert_eq!(ok("example.org", 301, "https://www.example.org/.well-known/sdpp/history/entries.txt"), www);
-        assert_eq!(ok("example.org", 308, "https://www.example.org:443/.well-known/sdpp/history/entries.txt"), www);
-        assert_eq!(ok("example.org", 302, "//WWW.example.org/.well-known/sdpp/x/../history/entries.txt"), www);
-        assert_eq!(
-            ok("www.example.org", 307, "HTTPS://example.org/.well-known/sdpp/history/entries.txt"),
-            Some("example.org".to_string())
-        );
-        for (status, location) in [
-            (303, "https://www.example.org/.well-known/sdpp/history/entries.txt"),
-            (301, "http://www.example.org/.well-known/sdpp/history/entries.txt"),
-            (301, "https://www.example.org:8443/.well-known/sdpp/history/entries.txt"),
-            (301, "https://u@www.example.org/.well-known/sdpp/history/entries.txt"),
-            (301, "https://www.example.org/.well-known/sdpp/history/entries.txt?x=1"),
-            (301, "https://www.example.org/.well-known/sdpp/history/entries.txt#f"),
-            (301, "https://www.example.org/.well-known/sdpp/history/entries.txt/"),
-            (301, "https://www.example.org/.well-known/sdpp/key1.txt"),
-            (301, "https://evil.example/.well-known/sdpp/history/entries.txt"),
-            (301, "https://example.org/.well-known/sdpp/history/entries.txt"),
-            (301, "/.well-known/sdpp/history/entries.txt"),
-            (301, "entries.txt"),
-            (301, ""),
-        ] {
-            assert_eq!(ok("example.org", status, location), None, "{status} {location}");
-        }
-        assert_eq!(ok("www.org", 301, "https://org/.well-known/sdpp/history/entries.txt"), None);
-        // The key rule still accepts only the key's own path.
-        assert!(!redirect_allowed("example.org", "key1", 301, "https://www.example.org/.well-known/sdpp/history/entries.txt"));
-    }
-
-    #[test]
-    fn history_fetch_rejects_names_before_any_request() {
+    fn key_fetch_rejects_names_before_any_request() {
         for domain in ["", "org", "Example.org", "example.org.", "a..b", "example.123", "exa mple.org"] {
-            assert!(matches!(fetch_history(domain), Err(Error::Format(_))), "{domain}");
+            assert!(matches!(fetch_https_key(domain, "key1"), Err(Error::Format(_))), "{domain}");
         }
         for domain in ["printer.local", "box.internal", "home.arpa", "x.home.arpa", "app.localhost"] {
-            let error = fetch_history(domain).unwrap_err();
+            let error = fetch_https_key(domain, "key1").unwrap_err();
             assert!(error.is_discovery(), "{domain}");
-            assert_eq!(error.message(), "Key history requires a public DNS hostname");
+            assert_eq!(error.message(), "Publisher HTTPS key requires a public DNS hostname");
         }
-        assert_eq!(
-            fetch_https_key("printer.local", "key1").unwrap_err().message(),
-            "Publisher HTTPS key requires a public DNS hostname"
-        );
     }
 
     #[test]
-    fn history_body_rules() {
+    fn key_body_rules() {
         let read = |status: &str, headers: &str, body: &str| {
             let response: ureq::Response = format!("HTTP/1.1 {status}\r\n{headers}\r\n{body}").parse().unwrap();
-            read_body(response, "text/plain", HISTORY.limit, Instant::now() + Duration::from_secs(60))
+            read_body(response, "text/plain", MAX_HTTPS_BODY, Instant::now() + Duration::from_secs(6))
         };
         let plain = "Content-Type: text/plain\r\n";
-        let full = "x".repeat(16_777_216);
-        assert_eq!(read("200 OK", plain, &full).unwrap().len(), 16_777_216);
+        let full = "x".repeat(MAX_HTTPS_BODY);
+        assert_eq!(read("200 OK", plain, &full).unwrap().len(), MAX_HTTPS_BODY);
         assert_eq!(read("200 OK", "Content-Type: Text/Plain; charset=utf-8\r\n", "a\n").unwrap(), b"a\n");
         let over = read("200 OK", plain, &format!("{full}x")).unwrap_err();
         assert!(over.is_discovery());

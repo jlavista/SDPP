@@ -311,7 +311,7 @@ summary { cursor: pointer; font-weight: 550; }
 .verdict-warnings { margin: .25rem 0 0; padding-inline-start: 1.1rem; font-family: var(--mono); font-size: .75rem; }
 @media (max-width: 34rem) { .verdict-detail-list > div { grid-template-columns: 1fr; } }
 .result-lookups { color: #525550; font: .74rem/1.5 var(--mono); margin: .65rem 0 0; }
-.result .history-note { margin: .65rem 0 0; color: #525550; font-size: .8rem; }
+.result .registration-note { margin: .65rem 0 0; color: #525550; font-size: .8rem; }
 
 /* Secondary section below the fold */
 .verify-secondary { margin-top: 2.75rem; padding-top: 2rem; border-top: 1px solid var(--line); display: grid; gap: 1.25rem; }

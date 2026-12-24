@@ -5,7 +5,6 @@ import {
 } from './core';
 import { detect, embedPayload, preferSidecar, prepareForSigning, UnsupportedContainer, UnsupportedProfile } from './embed';
 import type { PrivateKey } from './keyfile';
-import { checkHistoryPointerValue } from './keyhistory';
 import { checkPointer } from './witness';
 
 export interface RecordOptions {
@@ -17,8 +16,6 @@ export interface RecordOptions {
   time?: number;
   /** FIPS 204 deterministic signing (test vectors); hedged by default. */
   deterministic?: boolean;
-  /** Key history pointer (`historyPointer`), appended after `b=` as the unsigned evidence field `kh=`. */
-  historyPointer?: string | null;
   witnessPointers?: readonly string[];
 }
 
@@ -51,11 +48,9 @@ export interface SignResult {
   fallbackReason?: string;
 }
 
-/** Signs `content` with binding F and returns one record line (without LF), ending in `; kh=` when a pointer is given. */
+/** Signs `content` with binding F and returns one record line (without LF). */
 export async function signRecord(content: Uint8Array, key: PrivateKey, domain: string, selector: string,
   options: RecordOptions = {}): Promise<string> {
-  const pointer = options.historyPointer ?? null;
-  if (pointer !== null) checkHistoryPointerValue(pointer);
   owner(domain, selector);
   const spec = ALGORITHM_SPECS[key.algorithm];
   if (!spec) throw new Error(`Unknown algorithm ${key.algorithm}`);
@@ -68,7 +63,7 @@ export async function signRecord(content: Uint8Array, key: PrivateKey, domain: s
     `bh=${base64(await digest(content))}; b=`;
   const message = signingInput(unsigned, options.binding ?? 'detached');
   const signature = options.deterministic ? spec.dsa.sign(message, secretKey, { extraEntropy: false }) : spec.dsa.sign(message, secretKey);
-  const line = unsigned + base64(signature) + (pointer === null ? '' : `; kh=${pointer}`) +
+  const line = unsigned + base64(signature) +
     (options.witnessPointers ?? []).map(p => `; wit=${checkPointer(p)}`).join('');
   parse(line);
   return line;
@@ -98,7 +93,6 @@ export function signedName(name: string) {
 /** Signs a file entirely in memory, returning one output (embedded) or two (original + .sdpp). */
 export async function signFile(data: Uint8Array, name: string, key: PrivateKey, domain: string, selector: string,
   options: SignOptions = {}): Promise<SignResult> {
-  if (options.historyPointer != null) checkHistoryPointerValue(options.historyPointer);
   owner(domain, selector);
   const wantEmbed = options.embed ?? (options.requireEmbed || !preferSidecar(detect(data, name)?.name));
   let fallbackReason: string | undefined;

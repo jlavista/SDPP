@@ -4,7 +4,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync,
 import { buildIntegrations } from './build-integrations.mjs';
 import { listName } from './check-tsa-roots.mjs';
 
-const LIBRARY_VERSION = '0.4.0-preview.4';
+const LIBRARY_VERSION = '0.4.0-preview.5';
 const appVersion = JSON.parse(readFileSync('package.json', 'utf8')).version;
 const pinnedCLI = `libraries/packages/sdpp-cli-${appVersion}-linux-amd64.tar.gz`;
 const cliHash = existsSync(pinnedCLI) ? createHash('sha256').update(readFileSync(pinnedCLI)).digest('hex') : null;
@@ -16,15 +16,13 @@ execFileSync('tar', ['-cf', `${out}/sdpp-python.tar`, '--exclude=__pycache__', '
   'pyproject.toml', 'LICENSE', 'sdpp'], { stdio: 'inherit' });
 copyFileSync('web/core.ts', `${out}/core.ts.txt`);
 copyFileSync('web/witness.ts', `${out}/witness.ts.txt`);
-for (const name of ['sign-documents.yml', 'key-history-monitor.yml']) {
-  const source = `examples/github-action/${name}`;
-  const workflow = readFileSync(source, 'utf8');
-  if (workflow.match(/^\s*SDPP_CLI_VERSION: (\S+)$/m)?.[1] !== appVersion ||
-      (cliHash && workflow.match(/^\s*SDPP_CLI_SHA256: (\S+)$/m)?.[1] !== cliHash)) {
-    throw new Error(`${name} must pin the version and SHA-256 of ${pinnedCLI}`);
-  }
-  copyFileSync(source, `${out}/${name}`);
+const workflowPath = 'examples/github-action/sign-documents.yml';
+const workflow = readFileSync(workflowPath, 'utf8');
+if (workflow.match(/^\s*SDPP_CLI_VERSION: (\S+)$/m)?.[1] !== appVersion ||
+    (cliHash && workflow.match(/^\s*SDPP_CLI_SHA256: (\S+)$/m)?.[1] !== cliHash)) {
+  throw new Error(`${workflowPath} must pin the version and SHA-256 of ${pinnedCLI}`);
 }
+copyFileSync(workflowPath, `${out}/sign-documents.yml`);
 copyFileSync('web/timestamps.ts', `${out}/timestamps.ts.txt`);
 copyFileSync('web/dnssec-archive.ts', `${out}/dnssec-archive.ts.txt`);
 copyFileSync('web/dnssec-crypto.ts', `${out}/dnssec-crypto.ts.txt`);
@@ -69,7 +67,7 @@ if (existsSync('libraries/packages')) {
   }
 }
 for (const name of ['sdpp-test-vectors-00.json', 'sdpp-negative-vectors-00.json', 'sdpp-dns-assurance-cases-00.json',
-  'sdpp-timestamp-example-00.json', 'sdpp-timestamp-trust-00.json', 'sdpp-embedded-vectors-00.json', 'sdpp-keyhistory-vectors-00.json',
+  'sdpp-timestamp-example-00.json', 'sdpp-timestamp-trust-00.json', 'sdpp-embedded-vectors-00.json', 'sdpp-evidence-vectors-00.json',
   'sdpp-live-dnssec-00.json', 'sdpp-dnssec-evidence-00.json', 'sdpp-witness-cases-00.json']) {
   copyFileSync(`fixtures/${name}`, `${out}/${name}`);
 }
@@ -97,10 +95,6 @@ if (existsSync('examples/documents')) {
     copyFileSync(`examples/documents/${name}`, `${examples}/documents/${name}`);
   }
 }
-// The example.org key history loaded by key-history.html (test keys only, never a real domain's history).
-mkdirSync(`${examples}/key-history`, { recursive: true });
-copyFileSync('examples/key-history/entries.txt', `${examples}/key-history/entries.txt`);
-
 // Release files signed by scripts/sign-release.ps1 with the live key, copied unchanged.
 if (existsSync('releases')) {
   for (const name of readdirSync('releases')) {

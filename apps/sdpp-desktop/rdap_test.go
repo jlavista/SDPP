@@ -14,7 +14,7 @@ import (
 
 // When the signing domain was registered (rdap.go): the Public Suffix List, IANA's RDAP bootstrap registry
 // (RFC 9224), RDAP domain objects (RFC 9083) and the warnings a verifier shows, as python/tests/test_rdap.py checks
-// them. histTime is the TIME of the Python tests.
+// them. registrationTimeNow is the TIME of the Python tests.
 
 const day = 86400
 
@@ -180,11 +180,11 @@ func registrationEvent(date string) []any {
 }
 
 func TestRegistrationTime(t *testing.T) {
-	if when, err := registrationTime(domainObject(t, nil), "example.org", histTime); when != utc(1995, 8, 14, 4, 0, 0) || err != nil {
+	if when, err := registrationTime(domainObject(t, nil), "example.org", registrationTimeNow); when != utc(1995, 8, 14, 4, 0, 0) || err != nil {
 		t.Errorf("registration %d, %v", when, err)
 	}
-	soon := registrationEvent("2026-11-22T17:00:00Z") // within a day of histTime
-	if when, err := registrationTime(domainObject(t, map[string]any{"events": soon}), "example.org", histTime); when != histTime+23*3600 || err != nil {
+	soon := registrationEvent("2026-11-22T17:00:00Z") // within a day of registrationTimeNow
+	if when, err := registrationTime(domainObject(t, map[string]any{"events": soon}), "example.org", registrationTimeNow); when != registrationTimeNow+23*3600 || err != nil {
 		t.Errorf("registration %d, %v", when, err)
 	}
 	for _, c := range []struct {
@@ -201,7 +201,7 @@ func TestRegistrationTime(t *testing.T) {
 		{domainObject(t, map[string]any{"events": registrationEvent("1984-12-31T23:59:59Z")}), "implausible"},
 		{domainObject(t, map[string]any{"events": registrationEvent("2026-11-22T18:00:01Z")}), "implausible"},
 	} {
-		if when, err := registrationTime(c.response, "example.org", histTime); err == nil || !strings.Contains(err.Error(), c.error) {
+		if when, err := registrationTime(c.response, "example.org", registrationTimeNow); err == nil || !strings.Contains(err.Error(), c.error) {
 			t.Errorf("%s: %d, %v", c.response, when, err)
 		}
 	}
@@ -227,7 +227,7 @@ func TestCheckRegistration(t *testing.T) {
 	url := "https://rdap.example.org/rdap/domain/example.org"
 	registered := utc(1995, 8, 14, 4, 0, 0)
 	fetch, calls := fakeRDAP(map[string]any{rdapBootstrapURL: testBootstrap(t), url: domainObject(t, nil)})
-	if got := checkRegistration("www.Example.org", fetch, histTime, nil); !reflect.DeepEqual(got, &registrationCheck{
+	if got := checkRegistration("www.Example.org", fetch, registrationTimeNow, nil); !reflect.DeepEqual(got, &registrationCheck{
 		domain: "www.Example.org", status: "found", registrable: "example.org", registered: &registered, source: url}) {
 		t.Errorf("found: %+v", got)
 	}
@@ -236,24 +236,24 @@ func TestCheckRegistration(t *testing.T) {
 	}
 
 	fetch, calls = fakeRDAP(nil)
-	if got := checkRegistration("user.github.io", fetch, histTime, nil); !reflect.DeepEqual(got, &registrationCheck{
+	if got := checkRegistration("user.github.io", fetch, registrationTimeNow, nil); !reflect.DeepEqual(got, &registrationCheck{
 		domain: "user.github.io", status: "not-applicable",
 		reason: "user.github.io is under the shared suffix github.io"}) || len(*calls) != 0 {
 		t.Errorf("shared suffix: %+v, calls %v", got, *calls)
 	}
 	fetch, _ = fakeRDAP(map[string]any{rdapBootstrapURL: errors.New("timed out")})
-	if got := checkRegistration("example.org", fetch, histTime, nil); !reflect.DeepEqual(got, &registrationCheck{
+	if got := checkRegistration("example.org", fetch, registrationTimeNow, nil); !reflect.DeepEqual(got, &registrationCheck{
 		domain: "example.org", status: "unavailable", registrable: "example.org", reason: "timed out"}) {
 		t.Errorf("bootstrap unavailable: %+v", got)
 	}
 	fetch, _ = fakeRDAP(map[string]any{rdapBootstrapURL: testBootstrap(t), url: domainObject(t, map[string]any{"ldhName": "example.net"})})
-	if got := checkRegistration("example.org", fetch, histTime, nil); !reflect.DeepEqual(got, &registrationCheck{
+	if got := checkRegistration("example.org", fetch, registrationTimeNow, nil); !reflect.DeepEqual(got, &registrationCheck{
 		domain: "example.org", status: "unavailable", registrable: "example.org", source: url,
 		reason: "The RDAP response is for another domain"}) {
 		t.Errorf("another domain: %+v", got)
 	}
 	fetch, _ = fakeRDAP(map[string]any{rdapBootstrapURL: testBootstrap(t)})
-	if got := checkRegistration("example.com", fetch, histTime, nil); got.reason != "No RDAP service for .com" {
+	if got := checkRegistration("example.com", fetch, registrationTimeNow, nil); got.reason != "No RDAP service for .com" {
 		t.Errorf("no service: %+v", got)
 	}
 }
@@ -292,11 +292,11 @@ func TestRegistrationFindings(t *testing.T) {
 		r    *registrationCheck
 		want []string
 	}{
-		{found(histTime - 30*day), []string{}},
-		{found(histTime - 30*day + 1), []string{recentFinding}},
+		{found(registrationTimeNow - 30*day), []string{}},
+		{found(registrationTimeNow - 30*day + 1), []string{recentFinding}},
 		{&registrationCheck{domain: "example.org", status: "unavailable", reason: "timed out"}, []string{}},
 	} {
-		if got := registrationFindings(c.r, histTime); !slices.Equal(got, c.want) || got == nil {
+		if got := registrationFindings(c.r, registrationTimeNow); !slices.Equal(got, c.want) || got == nil {
 			t.Errorf("%+v: %q", c.r, got)
 		}
 	}

@@ -1,6 +1,6 @@
 # SDPP Desktop
 
-**Preview 0.7.0-preview.4:** save DNSSEC evidence when signing, preserve it as a recipient and renew timestamps. A file can remain private. Only key information needs to be public.
+**Preview 0.7.0-preview.5:** save DNSSEC evidence when signing, preserve it as a recipient and renew timestamps. A file can remain private. Only key information needs to be public.
 
 SDPP Desktop signs and verifies files with the
 [Simple Domain Provenance Protocol](https://sdpp.net), using post-quantum ML-DSA signatures
@@ -14,25 +14,18 @@ Windows), that works two ways:
 - **As a command-line tool.** Run `sdpp help`. The commands follow the same contract as the
   Python `sdpp` CLI, and one reference page, [sdpp.net/cli.html](https://sdpp.net/cli.html),
   documents both: `keygen`, `sign`, `sign-folder`, `verify`, `inspect`, `strip`, `timestamp`,
-  `timestamp-request`, `timestamp-attach`, and the key history commands `history-add`,
-  `history-retire`, `history-revoke` and `history-verify`. `check-domain`,
-  `history-publish` and `app` are only in this tool.
+  `timestamp-request`, `timestamp-attach`, `preserve`, `renew`, `witness` and `evidence`.
+  `check-domain` and `app` are only in this tool.
 
 Documents and private keys stay on your computer. The network traffic is:
 
 - when verifying, DNS-over-HTTPS lookups and, for unsigned DNS, key record witnesses by default.
-  Publisher confirmation requires a separate opt-in. Two more lookups happen only when you ask
-  for them: the publisher's key history (`entries.txt`)
-  (`verify --history`, or **Also check the publisher's key history** in the app), and the
+  Publisher confirmation requires a separate opt-in. You can also request the
   signing domain's registration date, from its registry's RDAP service found through IANA
   (`verify --registration`, or **Also check when the domain was registered** in the app);
-- when checking a domain, the publisher's `.txt` and optional `.pub` files, its key
-  history, and the domain's registration date, in addition to DNS
+- when checking a domain, the publisher's `.txt` and optional `.pub` files and domain registration, in addition to DNS
   and any enabled archive checks. The wizard's DNS-only step does not visit the website;
-- with `sdpp history-verify`, the domain's key history when no file is given, and with
-  `--dns` the key record of each selector;
-- when [publishing a key history](#publishing-a-key-history), the live history and public
-  key files, plus any Archive.org captures you explicitly authorize;
+- when saving a witness copy, the live key record and any public submission you explicitly authorize;
 - when signing (and with `sdpp timestamp`), a DNSSEC lookup and a timestamp request. They are on
   by default. Turn both off with `--no-timestamp`, or untick
   **Add a trusted timestamp** in the app.
@@ -64,22 +57,22 @@ hidden when you double-click `sdpp.exe`; when started from a terminal it stays t
 
 | Platform | File |
 |---|---|
-| Windows (Intel/AMD) | `sdpp-desktop-0.7.0-preview.4-windows-amd64.zip` |
-| Windows (ARM) | `sdpp-desktop-0.7.0-preview.4-windows-arm64.zip` |
-| macOS (Apple silicon) | `sdpp-desktop-0.7.0-preview.4-macos-arm64.tar.gz` |
-| macOS (Intel) | `sdpp-desktop-0.7.0-preview.4-macos-amd64.tar.gz` |
-| Linux (x86-64) | `sdpp-desktop-0.7.0-preview.4-linux-amd64.tar.gz` |
-| Linux (ARM64) | `sdpp-desktop-0.7.0-preview.4-linux-arm64.tar.gz` |
+| Windows (Intel/AMD) | `sdpp-desktop-0.7.0-preview.5-windows-amd64.zip` |
+| Windows (ARM) | `sdpp-desktop-0.7.0-preview.5-windows-arm64.zip` |
+| macOS (Apple silicon) | `sdpp-desktop-0.7.0-preview.5-macos-arm64.tar.gz` |
+| macOS (Intel) | `sdpp-desktop-0.7.0-preview.5-macos-amd64.tar.gz` |
+| Linux (x86-64) | `sdpp-desktop-0.7.0-preview.5-linux-amd64.tar.gz` |
+| Linux (ARM64) | `sdpp-desktop-0.7.0-preview.5-linux-arm64.tar.gz` |
 
 Each archive contains `README.txt`, `LICENSE`, `NOTICES.txt` (see
 [Third-party data](#third-party-data)) and the program: `sdpp` (`sdpp.exe` on Windows),
 or, for native macOS builds, `SDPP Desktop.app` (the command-line tool is
 `SDPP Desktop.app/Contents/MacOS/sdpp`). Cross-built macOS previews contain `sdpp`
 and open a browser window. Check your download against
-`sdpp-desktop-0.7.0-preview.4-SHA256SUMS.txt`: use `Get-FileHash` on Windows or `shasum -a 256` on macOS
-and Linux. The smaller command-line-only tool comes as `sdpp-cli-0.7.0-preview.4-<platform>.zip` (Windows)
-or `sdpp-cli-0.7.0-preview.4-<platform>.tar.gz` (macOS and Linux), with the plain `sdpp` program on every
-platform, checked against `sdpp-cli-0.7.0-preview.4-SHA256SUMS.txt`.
+`sdpp-desktop-0.7.0-preview.5-SHA256SUMS.txt`: use `Get-FileHash` on Windows or `shasum -a 256` on macOS
+and Linux. The smaller command-line-only tool comes as `sdpp-cli-0.7.0-preview.5-<platform>.zip` (Windows)
+or `sdpp-cli-0.7.0-preview.5-<platform>.tar.gz` (macOS and Linux), with the plain `sdpp` program on every
+platform, checked against `sdpp-cli-0.7.0-preview.5-SHA256SUMS.txt`.
 
 ## First run
 
@@ -110,13 +103,6 @@ To put the CLI on your PATH, copy the binary into a PATH folder, e.g. `/usr/loca
   algorithm (for example "ML-DSA-87, post-quantum signature") and the record. **Options** sets
   the first DNS-over-HTTPS resolver (Cloudflare, Google, Quad9 or DNS.SB) and whether trusted timestamps are
   checked against the built-in public timestamp authorities.
-
-  **Also check the publisher's key history** (in **Options**, off by default) fetches each
-  signing domain's key history from its website, as `verify --history` does. Each card then
-  shows a **Key history** row: when the key was added and which key endorsed it (or why the
-  history is unavailable or invalid), then any finding about the signature's pointer into the
-  history, with warnings marked `WARNING:`. The dates are the publisher's claims, not
-  independent observations of when a key was published.
 
   **Also check when the domain was registered** (in **Options**, off by default) adds a
   **Domain age** row, as `verify --registration` does: when the signing domain (its registrable
@@ -152,13 +138,6 @@ To put the CLI on your PATH, copy the binary into a PATH folder, e.g. `/usr/loca
   if it is missing. Consent is required before the DNS and timestamp requests. This dates
   preservation, not signing. Use **Renew verification evidence** before certificate expiry.
 
-  **Key history file** (also under **More options**) takes your domain's key history,
-  `entries.txt`, as `sign --history` does. An invalid history, or a key that is a root key in
-  it, stops signing. Each new signature points to the newest entry of the history (`kh=`), and
-  the result shows "Key history: points to entry #N of entries.txt (kh)". A key that is not in
-  the history, differs from the key it records, is revoked in it, or is past its retirement
-  cutoff only gets a warning.
-
   **A whole folder** signs every file in the folder and its subfolders that is not yet signed
   by you, skipping files and folders whose names start with a dot. With **Put the signature
   inside the file**, supported files are signed in place and other files get a `.sdpp` file
@@ -183,24 +162,17 @@ To put the CLI on your PATH, copy the binary into a PATH folder, e.g. `/usr/loca
 
   **Check my domain** looks up a published key live and gives the verdict
   **Ready (DNSSEC)**, **Ready (DNS + public record)**, **Ready (DNS + witness)**, **Revoked** or **Not ready**.
-  It shows DNS, witnesses where applicable, the HTTPS line and the public key file. Like
-  `check-domain`, it also fetches the domain's key history and adds a **Key history** row: when
-  the key was added and which key endorsed it, whether the DNS record agrees with the history,
-  or why the history is unavailable. **Domain age** shows when the domain was registered
-  (over RDAP) and warns if that was less than 30 days ago. Age is informational; a matching
-  history is required for unsigned DNS setup.
-
-  **Publish key history** checks your served history and lets you archive it and the public
-  key files at Archive.org. It is separate from creating a key or checking a domain.
+  It shows DNS, witnesses where applicable, the HTTPS line and the public key file.
+  **Domain age** shows when the domain was registered (over RDAP) and warns if that
+  was less than 30 days ago. Age is informational.
 - **Quit** (or closing the window) stops the app. In a browser, it also stops by itself
   shortly after its tab is closed.
 
 ## Key record witnesses
 
-**Publishers:** Use DNSSEC if possible. An authenticated TXT record needs no website file,
-signed history or archive. For unsigned DNS, add the new key to the [signed history](#publishing-a-key-history)
-and publish it before the DNS record. Serve the same line as `SELECTOR.txt` and confirm a matching
-dated capture before signing. A fresh match is enough for setup.
+**Publishers:** Use DNSSEC if possible. An authenticated TXT record needs no website file or archive.
+With unsigned DNS, check that three independent resolvers agree. Serve the exact line as `SELECTOR.txt`
+and confirm a matching dated capture before signing. A fresh match is enough for setup.
 
 **Readers:** For unsigned DNS, three independent operators must return the same key record. Key record witnesses
 are then checked by default; they see the key URL, address and time, not the file or signature.
@@ -231,46 +203,9 @@ signing. **Add pointers** uses stored hints for a signed file or sidecar. The CL
 take repeated `--pointer` values. Without `--out` the CLI updates the signature file in place.
 Refresh captures at rotation, retirement and revocation. Never delay revocation in DNS.
 
-## Publishing a key history
-
-First serve your signed `entries.txt` at `https://DOMAIN/.well-known/sdpp/history/entries.txt`.
-Choose **Keys > Publish key
-history** and enter your domain. SDPP checks the signed chain for that domain. Any local
-copy you select must match the live bytes exactly.
-
-Both archive options include `entries.txt` and check `/.well-known/sdpp/<selector>.txt`
-and `<selector>.pub` for each signing key in the verified history, including retired and
-revoked keys. Each selector is checked once, using its latest record (including `na` or
-an empty `ph` for revocation) and the original public key. Offline roots have no separate
-record. SDPP does not look for selectors outside the history.
-
-- **Get Save Page Now links** needs no API keys. SDPP checks the site without contacting
-  Archive.org. Open a link for each file you want the Wayback Machine to save.
-- **Archive automatically** uses your [Internet Archive API keys](https://archive.org/account/s3.php).
-  Enter both for this run only, or set `IA_ACCESS_KEY` and `IA_SECRET_KEY` in the
-  environment before starting SDPP. Archive.org fetches each URL from your site and can
-  keep the **entire public history and key files**. SDPP reads each snapshot back and
-  reports a match only if it is byte-for-byte identical to the file it checked.
-
-Confirm automatic submissions only if the files may be kept permanently. From the command line:
-
-```sh
-# Get links without requesting any captures
-sdpp history-publish --domain example.org --archive-link
-# Request captures with Archive.org credentials already in the environment
-sdpp history-publish entries.txt --domain example.org --archive --confirm
-```
-
-Archiving does not change DNS or upload anything to your site. Only the selector's `.txt`
-file can corroborate the live record in a witness check, not its `.pub` file or `entries.txt`.
-
-An absent key file (HTTP 404 or 410) is marked **Not served** and skipped. This includes
-optional `.pub` files and records not deployed yet. Run again after deploying a key file
-to archive it. Other fetch errors and files that disagree with the history are reported
-without submitting those URLs. Other files can still succeed. With `--json`, `archive`
-reports the history file and `key_archives` the individual key files.
-A failed or unconfirmed action exits 2; it may already be public. Check **Past captures**
-before retrying.
+Use a new selector for every key or algorithm. Keep a list of used selectors: deletion and revocation
+do not release a selector for reuse. A retirement cutoff (`na`) can be set only once. Revoke by
+emptying `ph=` and omitting `na`; never reactivate a revoked selector.
 
 ## Command-line reference
 
@@ -278,14 +213,14 @@ before retrying.
 sdpp                      start the app (same as "sdpp app")
 sdpp app [--browser | --no-browser] [--port N]
 sdpp keygen --domain DOMAIN --selector NAME [--alg mldsa87|mldsa65] [--out-dir DIR] [--key FILE]
-            [--passphrase-env NAME] [--insecure-plaintext] [--root] [--json]
+            [--passphrase-env NAME] [--insecure-plaintext] [--json]
 sdpp sign FILE --key KEY --domain DOMAIN --selector NAME [--embed] [--out FILE] [--source URL]
-          [--history FILE] [--passphrase-env NAME] [--no-timestamp] [--no-dns-evidence] [--tsa URL] [--second-tsa URL] [--tsa-ca PATH] [--json]
-sdpp sign-folder FOLDER --key KEY --domain DOMAIN --selector NAME [--embed] [--history FILE]
+          [--passphrase-env NAME] [--no-timestamp] [--no-dns-evidence] [--tsa URL] [--second-tsa URL] [--tsa-ca PATH] [--json]
+sdpp sign-folder FOLDER --key KEY --domain DOMAIN --selector NAME [--embed]
           [--passphrase-env NAME] [--no-timestamp] [--no-dns-evidence] [--tsa URL] [--second-tsa URL] [--tsa-ca PATH] [--json]
 sdpp verify FILE [--sidecar FILE.sdpp] [--resolver cloudflare|google|quad9|dnssb] [--tsa-ca PATH] [--no-tsa]
           [--no-witness | --witness ia,arquivo,perma] [--min-witnesses 1|2] [--local-dnssec] [--confirm-publisher]
-          [--algorithms mldsa87,mldsa65] [--history] [--registration] [--json]
+          [--algorithms mldsa87,mldsa65] [--registration] [--json]
 sdpp witness save|status --domain DOMAIN --selector NAME [--witness ia,arquivo,perma]
           [--min-witnesses 1|2] [--pointer perma:AB12-CD34] [--confirm] [--json]
 sdpp evidence add-witness FILE [--pointer ID:LOCATOR] [--out PATH]
@@ -300,19 +235,6 @@ sdpp renew FILE [--record N|last] [--tsa URL] [--tsa-ca PATH] [--json]
 sdpp timestamp-request FILE --out REQUEST.tsq [--record N|last] [--renew]
 sdpp timestamp-attach FILE --request REQUEST.tsq --response RESPONSE.tsr --out FILE [--record N|last]
           [--tsa-ca PATH]
-sdpp history-add --history FILE --domain DOMAIN --selector NAME --key KEY [--root] [--not-after UNIX]
-          [--endorser NAME --endorser-key KEY | --unendorsed] [--time UNIX] [--passphrase-env NAME]
-          [--endorser-passphrase-env NAME] [--json]
-sdpp history-retire --history FILE --domain DOMAIN --selector NAME --not-after UNIX
-          [--endorser NAME --endorser-key KEY | --unendorsed] [--time UNIX]
-          [--endorser-passphrase-env NAME] [--json]
-sdpp history-revoke --history FILE --domain DOMAIN --selector NAME
-          [--endorser NAME --endorser-key KEY | --unendorsed] [--time UNIX]
-          [--endorser-passphrase-env NAME] [--json]
-sdpp history-verify [FILE] --domain DOMAIN [--dns] [--selector NAME]... [--resolver cloudflare|google|quad9]
-          [--pinned FILE] [--json]
-sdpp history-publish [FILE] --domain DOMAIN (--archive | --archive-link)
-          [--confirm] [--json]
 sdpp version
 sdpp help [COMMAND]
 ```
@@ -329,9 +251,7 @@ sdpp help [COMMAND]
   It then prints what to publish: the DNS TXT record at `NAME._sdpp.DOMAIN` (the `NAME.txt`
   line), and the URLs for `NAME.txt` (`https://DOMAIN/.well-known/sdpp/NAME.txt`, required for
   unsigned DNS) and `NAME.pub` (`https://DOMAIN/.well-known/sdpp/NAME.pub`, optional).
-  `--out-dir` chooses the folder (default: the current one). With `--root` it
-  creates an offline root key for the key history instead: it writes only `NAME.pem`, there is
-  nothing to publish, and it prints the `history-add` command that starts the history.
+  `--out-dir` chooses the folder (default: the current one).
 - **sign** signs offline with the key's algorithm. Without `--embed` the signature goes into
   `FILE.sdpp`; when that file exists and all its records are current, the new record is
   appended to them, and a `.sdpp` file with stale or unreadable records is replaced instead,
@@ -383,14 +303,10 @@ sdpp help [COMMAND]
     accuracy included (`genTime + accuracy <= na`). Otherwise the result is "Unable to verify",
     with a reason that starts `Key record retired at`. With `--no-tsa`, such a key never
     verifies.
-  - `--history` (off by default; it contacts the publisher) also fetches each signing domain's
-    key history and shows, after each record, a `Key history` row and any finding about the
-    record's `kh=` pointer. This never changes a result or the exit code. `--json` adds
-    `history` to each record and `histories` with the status for each signing domain.
   - `--registration` (off by default; it contacts `data.iana.org` and the domain's registry)
     adds a `Domain age` row after each record: when the signing domain's registrable domain was
     registered, as its registry reports over RDAP, with a warning when that was less than 30
-    days ago. This is informational too. `--json` adds a last key, `registrations`.
+    days ago. This is informational. `--json` adds a last key, `registrations`.
 - **inspect** prints the format and every record (algorithm, domain, selector, claimed time,
   source, number of timestamps), and checks each signature offline against its enclosed key.
   It makes no network requests, so it does *not* show whether the domain authorized the key;
@@ -398,8 +314,8 @@ sdpp help [COMMAND]
 - **check-domain** checks publisher readiness, not a particular file:
   - the DNS TXT record at `SELECTOR._sdpp.DOMAIN` and its DNSSEC state: exactly one `v=SDPP1`
     line with a registered algorithm, active or revoked;
-  - for a proven unsigned delegation, three independent resolvers must agree, the signed history
-    and a dated witness replay must match, and `https://DOMAIN/.well-known/sdpp/SELECTOR.txt`
+  - for a proven unsigned delegation, three independent resolvers must agree, a dated witness
+    replay must match, and `https://DOMAIN/.well-known/sdpp/SELECTOR.txt`
     must return HTTP 200, `text/plain`, at most 256 bytes, with the exact DNS line, no redirect
     and at most one final LF. `Access-Control-Allow-Origin: *` on the live file enables direct
     browser diagnostics, not archive replay;
@@ -412,29 +328,7 @@ sdpp help [COMMAND]
   domain** each have a separate switch for public-record lookups.
 
   It prints the same verdict as **Check my domain** and, for a ready key, the record that
-  would revoke it. `--json` includes `history` and `registration`.
-- **Key history.** Required for unsigned DNS and optional with DNSSEC, `entries.txt` is an
-  append-only file served at `https://DOMAIN/.well-known/sdpp/history/entries.txt`. Each entry
-  adds, retires or revokes one key. An entry that adds a key is signed by that key; each later
-  change can be endorsed by an active key of the domain (normally an offline root key made with
-  `keygen --root`); and each entry is chained to the previous one by SHA-512. DNS stays
-  authoritative: a key history never changes a verification result.
-  - `history-add`, `history-retire` and `history-revoke` append one entry (a new key, a
-    retirement cutoff or a revocation) and print what to publish next.
-  - `sign --history FILE` and `sign-folder --history FILE` add a pointer to the newest entry of
-    the history (`kh=`) to each new signature. An invalid history, or a key that is a root key
-    in it, stops signing; a key that is missing from it, differs from the key it records, is
-    revoked or is past its retirement cutoff only gets a warning.
-  - `history-verify` checks a history (FILE, or the one the domain serves) and lists its entries
-    and keys. With `--dns` it compares the history with the live key records, as a monitor does,
-    and `--pinned FILE` warns about rewrites or truncations of a previously saved copy.
-    An unchanged history passes. The first copy alone cannot reveal a different view
-    served to another reader.
-  - `history-publish` [archives the live history and matching public key files](#publishing-a-key-history).
-    Use `--archive-link` for manual links or `--archive --confirm` for automatic captures.
-
-  The repository's [`examples/key-history`](../../examples/key-history) folder holds a valid
-  example history, with its expected `history-verify` output.
+  would revoke it. `--json` includes `registration`.
 - **strip** writes the exact signed original without its embedded signature.
 - **timestamp** requests, fetches, validates and attaches a token in one step (default
   record: the last), with the same authorities and fallback as `sign`. `--renew` adds a
@@ -450,8 +344,7 @@ sdpp help [COMMAND]
 - **Exit codes**:
   - 0 on success;
   - 1 when `verify` finds a signature that is not verified (including an unsigned file),
-    `check-domain` finds the domain not ready, or `history-verify` finds an invalid history or
-    a warning;
+    `check-domain` finds the domain not ready, or `witness` needs action or finds a conflict;
   - 2 for usage errors and failures (bad option, unreadable file, wrong passphrase, signing
     error).
 
@@ -505,10 +398,7 @@ The results depend on the key records that `sdpp.net` publishes at the time.
     public submissions only with confirmation, including Perma.cc when configured;
   - the publisher's files under `https://DOMAIN/.well-known/sdpp/`: the key line (`.txt`)
     on opt-in confirmation, `witness save` or unsigned domain diagnostics, the public key (`.pub`) when
-    checking a domain, and the key history (`history/entries.txt`) when checking a domain,
-    verifying with the history option, using `sdpp history-verify` without a local file or
-    running `sdpp history-publish`. Both publication options also check the `.txt` and
-    `.pub` files of the signing keys in the history;
+    checking a domain;
   - for the domain age, when checking a domain or verifying with the registration option:
     IANA's RDAP bootstrap registry (`https://data.iana.org/rdap/dns.json`) and the RDAP service
     of the domain's registry, which learns the registrable domain name;
@@ -527,15 +417,15 @@ pure-Go binary that opens a browser app window instead.
 
 ```powershell
 # Windows
-.\build.ps1 -Version 0.7.0-preview.4 -Out dist
+.\build.ps1 -Version 0.7.0-preview.5 -Out dist
 ```
 
 ```sh
 # macOS / Linux
-./build.sh 0.7.0-preview.4 dist
+./build.sh 0.7.0-preview.5 dist
 ```
 
-Both scripts default to `0.7.0-preview.4` and the `dist` folder. Use the full source
+Both scripts default to `0.7.0-preview.5` and the `dist` folder. Use the full source
 checkout for packaging and tests. Never replace the published `0.6.0` archives. The scripts:
 
 1. run `go vet` and `go test`, for both the default build and `-tags cli`;
@@ -577,14 +467,13 @@ go test -tags cli .                # the command-line tests against the command-
 node e2e/desktop.e2e.mjs [path/to/sdpp]   # Playwright run of the real binary (needs @playwright/test)
 ```
 
-The unit tests run offline: timestamp authorities, DNS answers, publisher web servers, key
-history fetches, Archive.org and RDAP are mocked. They use the shared
+The unit tests run offline: timestamp authorities, DNS answers, publisher web servers,
+Archive.org, Perma.cc and RDAP are mocked. They use the shared
 fixtures in [`fixtures`](../../fixtures):
 the DNS assurance and redirect cases (`sdpp-dns-assurance-cases-00.json`) and the negative and
 boundary cases (`sdpp-negative-vectors-00.json`) run through `sdpp verify --json` and the
 `check-domain` redirect rule, and `sdpp-test-vectors-00.json`, `sdpp-embedded-vectors-00.json`
-and `fixtures/embedded/` supply signed and unsigned sample files. The key history tests also
-use the example history in [`examples/key-history`](../../examples/key-history).
+and `fixtures/embedded/` supply signed and unsigned sample files.
 
 The end-to-end script starts `sdpp app --no-browser --no-native-dialogs` with a throwaway home
 folder and walks through these steps:
@@ -592,7 +481,7 @@ folder and walks through these steps:
 1. Check that a request without the per-launch token is refused.
 2. Generate an ML-DSA-87 key (three files).
 3. Check the new key's domain (the key is not published, so Not ready), then exercise the
-   history publication controls against a mock, without publishing.
+   witness submission controls against a mock, without publishing.
 4. Sign a PDF (embedded, one file), and check that a wrong passphrase is reported on its field.
 5. Sign a text file (detached, two files).
 6. Sign a folder, then sign it again (nothing to sign).

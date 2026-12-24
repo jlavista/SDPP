@@ -10,7 +10,7 @@ on:
       version:
         description: Build version (never reuse a published version)
         required: true
-        default: 0.7.0-preview.4
+        default: 0.7.0-preview.5
       intel:
         description: Use a hosted Intel Mac when Apple Silicon runners are unavailable
         type: boolean

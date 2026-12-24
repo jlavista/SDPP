@@ -17,7 +17,7 @@ import java.util.Map;
  * @param timestampTokens Base64 RFC 3161 tokens appended as {@code ; tst=}
  * @param unsigned record text through {@code "; b="} (the {@code R} of the signing input)
  * @param evidence every unsigned evidence field after {@code b}, as (name, value) pairs in wire order, including
- *     {@code tst}, {@code dns}, {@code kh} (the key history pointer) and unknown names
+ *     {@code tst}, {@code dns}, {@code wit} and unknown names
  */
 public record Record(String algorithm, String domain, String selector, byte[] publicKey, long time, byte[] digest,
                      byte[] signature, String source, List<String> timestampTokens, String unsigned,

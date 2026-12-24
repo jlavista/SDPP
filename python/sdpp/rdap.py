@@ -1,10 +1,10 @@
-"""When the signing domain was registered, from RDAP (draft-lavista-sdpp-00, "Lookalike Domains").
+"""When the signing domain was registered, from RDAP (draft-lavista-sdpp-03, "Lookalike Domains").
 
 A lookalike of a well-known domain is usually registered shortly before it is used. A verifier can show when the
 registrable domain of the signer (its public suffix in the ICANN section of the Public Suffix List, plus one label)
 was registered, as the domain's registry reports it over RDAP (RFC 9083), found through IANA's RDAP bootstrap
 registry (RFC 9224). Under a shared suffix such as github.io the registration belongs to the suffix's operator and
-says nothing about the signer, so none is shown. Like the key history, the date is informational: it never changes
+says nothing about the signer, so none is shown. The date is informational: it never changes
 a verification result.
 
 public_suffix_list.dat is a copy of https://publicsuffix.org/list/public_suffix_list.dat (MPL-2.0, see its header).

@@ -21,9 +21,9 @@
         <p class="kicker">Publisher diagnostic</p>
         <p class="hint">Setting up a domain for the first time? Follow the step-by-step <a href="./setup.html">Domain Setup Wizard</a>.</p>
         <h1>Check your domain's SDPP setup.</h1>
-        <p class="lede">Check a signing key's DNS record, website files, signed history and archive copies. This publisher diagnostic contacts the website. The <a href="./verify-file.html">file verifier</a> does not do that by default.</p>
+        <p class="lede">Check a signing key's DNS record, website files and archive copies. This publisher diagnostic contacts the website. The <a href="./verify-file.html">file verifier</a> does not do that by default.</p>
       </div>
-      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-02</code></a></p>
+      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-03</code></a></p>
     </header>
     <noscript><p>This diagnostic needs JavaScript to query DNS-over-HTTPS and test your domain's key endpoint from your browser. You can still follow the <a href="./publishers.html">publisher guide</a>.</p></noscript>
 
@@ -39,7 +39,7 @@
             </div>
             <label for="provider">Trusted DNS-over-HTTPS resolver</label>
             <select id="provider" aria-describedby="lookup-note"><option>Cloudflare</option><option>Google</option><option>Quad9</option></select>
-            <p class="hint" id="lookup-note">This contacts DNS resolvers, your site for public files and key history, and IANA and the registry for domain age. To finish an unsigned DNS check, choose <strong>Check public record</strong> in the result. This shares the key URL and your IP address with Internet Archive and Arquivo.pt.</p>
+            <p class="hint" id="lookup-note">This contacts DNS resolvers, your site for public files, and IANA and the registry for domain age. To finish an unsigned DNS check, choose <strong>Check public record</strong> in the result. This shares the key URL and your IP address with Internet Archive and Arquivo.pt.</p>
             <div class="actions"><button id="domain-check" class="primary" type="submit">Check domain setup</button><button id="load-official" type="button">Try sdpp.net (pq1)</button></div>
           </fieldset>
         </form>
@@ -52,8 +52,7 @@
           <h3>What your domain needs</h3>
           <ol>
             <li><strong>DNS TXT record:</strong> publish one record at <code>&lt;selector&gt;._sdpp.&lt;domain&gt;</code> with the key record line from your <code>&lt;selector&gt;.txt</code> file: <code>v=SDPP1; a=mldsa87; ph=&lt;Base64 SHA-512 of the public key&gt;</code>.</li>
-            <li><strong>DNSSEC (recommended):</strong> if DNSSEC authenticates the record, no website file, witness or history is required. Fix a broken chain; do not treat it as unsigned.</li>
-            <li><strong>Unsigned DNS: signed history.</strong> Publish a <a href="./key-history.html">key history</a> at <code>https://&lt;domain&gt;/.well-known/sdpp/history/<wbr>entries.txt</code>. The checker validates the chain and compares the selected key with DNS.</li>
+            <li><strong>DNSSEC (recommended):</strong> if DNSSEC authenticates the record, no website file or witness is required. Fix a broken chain; do not treat it as unsigned.</li>
             <li><strong>Unsigned DNS: witnessed key.</strong> Serve the exact DNS line, optionally followed by one LF, at <code>https://&lt;domain&gt;/.well-known/sdpp/&lt;selector&gt;.txt</code>. Use HTTP 200 and no redirects. For both files use <code>Content-Type: text/plain</code> and allow browser checks with <code>Access-Control-Allow-Origin: *</code>. <a href="./publishers.html#witnesses">Confirm a matching capture</a> before first use.</li>
             <li><strong>Public key file (recommended):</strong> serve the Base64 public key from your <code>&lt;selector&gt;.pub</code> file at <code>https://&lt;domain&gt;/.well-known/sdpp/&lt;selector&gt;.pub</code>. Verifiers never need it; its SHA-512 must equal <code>ph</code>.</li>
           </ol>
@@ -64,8 +63,8 @@
           <h3>Diagnostic results</h3>
           <dl class="compact-dl">
             <div><dt>Ready (DNSSEC)</dt><dd>DNSSEC-authenticated TXT key is valid; no HTTPS file needed.</dd></div>
-            <div><dt>Setup incomplete</dt><dd>Three resolvers agree, but the required website record, signed history or matching capture is missing or unconfirmed. This browser compares Arquivo.pt replays. A Wayback date alone is not a match; use <a href="./cli.html#witness"><code>sdpp witness status</code></a> to compare Wayback copies.</dd></div>
-            <div><dt>Ready (DNS + witness)</dt><dd>Three resolvers agree, the website record and history match, and an independent archive has a matching copy.</dd></div>
+            <div><dt>Setup incomplete</dt><dd>Three resolvers agree, but the required website record or matching capture is missing or unconfirmed. This browser compares Arquivo.pt replays. A Wayback date alone is not a match; use <a href="./cli.html#witness"><code>sdpp witness status</code></a> to compare Wayback copies.</dd></div>
+            <div><dt>Ready (DNS + witness)</dt><dd>Three resolvers agree, the website record matches DNS, and an independent archive has a matching copy.</dd></div>
             <div><dt>Ready (DNS + public record)</dt><dd>The same checks passed and a matching capture in the latest run is at least 30 days old.</dd></div>
             <div><dt>Revoked</dt><dd>DNS reports an empty <code>ph=</code>. Update any website copy and request fresh captures. Do not reuse this selector.</dd></div>
             <div><dt>Not ready</dt><dd>Check for a missing, ambiguous or invalid record, uncertain DNSSEC, disagreement or too few answers, or a conflicting newest capture. Neither a website file nor a capture can substitute for DNS.</dd></div>

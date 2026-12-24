@@ -3,16 +3,15 @@
 **Preview:** Capture a DNSSEC chain for a joint timestamp, or check unsigned DNS with three resolvers and key record witnesses.
 
 Go implementation of the **Simple Domain Provenance Protocol**
-([`draft-lavista-sdpp-02`](../../public/drafts/draft-lavista-sdpp-02.md)) library API
-([`libraries/API.md`](../API.md), version 0.4.0-preview.4). Version 0.4.0-preview.4 is post-quantum: records are signed with pure ML-DSA
+([`draft-lavista-sdpp-03`](../../public/drafts/draft-lavista-sdpp-03.md)) library API
+([`libraries/API.md`](../API.md), version 0.4.0-preview.5). Version 0.4.0-preview.5 is post-quantum: records are signed with pure ML-DSA
 (FIPS 204), ML-DSA-87 (`mldsa87`) by default or ML-DSA-65 (`mldsa65`), and every SDPP hash is SHA-512. SDPP keys and
 records have no Ed25519 support.
 
 The package covers the whole API.md contract: keys, detached and embedded signing for all 16 embedded formats, folder
 signing, offline and full verification (DNS-over-HTTPS with DNSSEC, proven unsigned delegations including NSEC3
 opt-out, resolver agreement and public records), RFC 3161 timestamps, including ML-DSA-signed tokens (RFC 9882), the key record's
-optional `na=` retirement cutoff, and the signed key history (section 6: entries, chain checks, summaries, DNS
-comparison, `kh` pointers and the history fetch). Its generator writes the shared conformance fixtures in
+optional `na=` retirement cutoff and `wit` pointers. Its generator writes the shared conformance fixtures in
 [`fixtures/`](../../fixtures) (`go run ./cmd/sdpp-vectors`). The Python reference is
 [`python/sdpp`](../../python/sdpp).
 
@@ -39,7 +38,7 @@ key, err := sdpp.GenerateKey("")
 pemText, err := sdpp.ExportPrivateKey(key, []byte("passphrase"))
 
 // Publish this TXT record at key1._sdpp.example.org (sdpp.DNSName), preferably with DNSSEC.
-// For unsigned DNS, publish the signed history first. Serve the same line at sdpp.HTTPSKeyURL
+// For unsigned DNS, serve the same line at sdpp.HTTPSKeyURL
 // and confirm a matching witness capture before signing.
 txt, err := sdpp.DNSTXTRecord(key.PublicKey())  // v=SDPP1; a=mldsa87; ph=<Base64 SHA-512 of the key>
 body, err := sdpp.HTTPSKeyFile(key.PublicKey()) // the same line + LF
@@ -89,23 +88,21 @@ Errors are returned as `error`. Protocol-level errors are `*sdpp.Error` values t
 | `ErrEmbed` | A malformed, duplicated or misplaced embedded block (status `Invalid`) | `ErrFormat` |
 | `ErrUnsupportedProfile` | A signed file whose content is outside its binding profile (status `Unable to verify`) | `ErrEmbed`, `ErrFormat` |
 | `ErrUnsupportedContainer` | Not a supported container, or outside its structural profile | `ErrFormat` |
-| `ErrDiscovery` | DNS or HTTPS key discovery failed, or the key history could not be fetched | |
+| `ErrDiscovery` | DNS or HTTPS key discovery failed | |
 | `ErrRevoked` | DNS revokes the selector | `ErrDiscovery` |
 | `ErrEvidence` | An unusable RFC 3161 token or TSA exchange | |
-| `ErrHistory` | A malformed key history entry or history, or a broken chain rule (a `*HistoryError`) | `ErrFormat` |
 
 Some usage errors are plain errors: an unknown resolver or algorithm name in `VerifyOptions`, the checks of the
 selected record in `TimestampRequest` and `TimestampAttach` (record number, digest, signature, four `tst` fields,
 nothing to renew), an empty or unparsable TSA root bundle, a TSA URL that is not `http://` or `https://`, an `na`
-cutoff out of range or given twice, a `HistoryPointer` that is not canonical Base64 of 64 octets, and invalid key
-history arguments (an empty history for `HistoryPointer`, an unknown signing role, a time or entry index out of range).
+cutoff out of range or given twice.
 Optional arguments are passed in an options struct; a nil pointer means all defaults.
 
 ### Constants and variables
 
 | Name | Value |
 |---|---|
-| `Version` | `"0.4.0-preview.4"` |
+| `Version` | `"0.4.0-preview.5"` |
 | `AlgorithmMLDSA87`, `AlgorithmMLDSA65` | `"mldsa87"` (ML-DSA-87: 2592-octet public key, 4627-octet signature), `"mldsa65"` (ML-DSA-65: 1952, 3309) |
 | `DefaultAlgorithm` | `AlgorithmMLDSA87` |
 | `Algorithms []string` | `mldsa87, mldsa65` (default first) |
@@ -119,9 +116,6 @@ Optional arguments are passed in an options struct; a nil pointer means all defa
 | `MaxLookups`, `MaxHTTPSKeyFile` | 16 (distinct DNS owner names looked up per file), 256 (octets of the publisher HTTPS key file) |
 | `PBKDF2Iterations` | 600000 (`ExportPrivateKey`) |
 | `LastRecord` | `"last"`, for `TimestampOptions.Record` |
-| `HistoryVersion`, `MaxHistoryEntries`, `MaxHistorySize`, `HistoryDirectory` | `"SDPPKH1"` (the `v=` of key history entries), 2048 (entries per history), 16777216 (octets of `entries.txt`), `"/.well-known/sdpp/history/"` |
-| `HistoryRolePOP`, `HistoryRoleEndorse` | `"pop"` (`pb`, the added key's proof of possession), `"endorse"` (`ob`, the endorsement by the key named in `es`) |
-| `HistoryEventAdd`, `HistoryEventRetire`, `HistoryEventRevoke`; `HistoryLevelError`, `HistoryLevelWarning`, `HistoryLevelNote` | `add`, `retire`, `revoke`; `error`, `warning`, `note` |
 
 ### 1. Keys
 
@@ -153,14 +147,12 @@ is the record text through `"; b="` and `binding` is `detached` or the format id
 SHA-512. Signing is hedged (randomized) unless `Deterministic` is set (FIPS 204 deterministic signing, used for the
 test vectors). The algorithm comes from the key. Signing never uses the network.
 
-`SignOptions{Source string; Time *int64; Deterministic bool; Filename string; ExistingSidecar []byte; Detached bool; EmbedText bool; HistoryPointer string}`:
+`SignOptions{Source string; Time *int64; Deterministic bool; Filename string; ExistingSidecar []byte; Detached bool; EmbedText bool; WitnessPointers []string}`:
 `Source` is an absolute HTTP(S) URI of at most 2048 octets stored as `u=` (`""` for none); `Time` is Unix seconds
 (nil means now; use `sdpp.Int64(t)`); `Filename` routes text formats (`.html`, `.js`, `.css`, `.json`);
 `ExistingSidecar` applies to `SignDetached`. `SignFile` and `SignFolder` use sidecars for JavaScript, CSS and JSON
 unless `EmbedText` is true. `Detached` disables all embedding, even with `EmbedText`.
-`HistoryPointer`, when not `""`, is appended to the new record as the unsigned evidence field
-`; kh=<value>` (use `sdpp.HistoryPointer(lines)` of the domain's current key history). It must be canonical padded
-Base64 of 64 octets, otherwise every signing function returns an error; earlier records are never changed.
+`WitnessPointers` appends up to four unsigned `; wit=id:locator` hints to each new record, leaving earlier records unchanged.
 
 | Signature | Description |
 |---|---|
@@ -177,12 +169,12 @@ is nil in embedded mode.
 Containers: a JPEG payload larger than one APP15 segment is split across adjacent segments, each but the last
 carrying exactly 65,526 payload octets (API.md "JPEG segmentation"). DOCX, XLSX and PPTX carry the payload in the ZIP
 comment, which holds at most 65,535 octets. PDF carries a `%SDPP-BEGIN` ... `%SDPP-END` comment block with one
-`%SDPP <record>` line per record. See the [embedded bindings](../../public/drafts/draft-lavista-sdpp-embedded-02.md)
+`%SDPP <record>` line per record. See the [embedded bindings](../../public/drafts/draft-lavista-sdpp-embedded-03.md)
 for all 16 formats.
 
-`SignFolderOptions{Detached bool; EmbedText bool; Time *int64; Deterministic bool; Warn func(message string); HistoryPointer string}`:
+`SignFolderOptions{Detached bool; EmbedText bool; Time *int64; Deterministic bool; Warn func(message string); WitnessPointers []string}`:
 `Detached` writes sidecars instead of embedding; `Warn` receives warnings (nil writes `warning: ...` lines to standard
-error); `HistoryPointer` is appended to every new record, as in `SignOptions`.
+error); `WitnessPointers` applies to each new record, as in `SignOptions`.
 
 `SignFolder` walks `folder` recursively in path order (case-insensitive on Windows), skipping every name that starts
 with `.` (files and folders) and `.sdpp` files. Its records carry no `u=`. For each file:
@@ -219,7 +211,7 @@ written so far.
 Base64 `tst` values; `Evidence` lists every unsigned evidence field after `b`, in order, as
 `EvidenceField{Name, Value string}`: at most 8 fields `; name=value`, where `name` is 1 to 16 lowercase letters,
 digits or hyphens starting with a letter (never a signed field's name) and `value` is printable ASCII without spaces or
-`;`, with at most 4 `tst` and one `dns`. `tst` and `kh` are interpreted; other names are kept and ignored, so records
+`;`, with at most 4 `tst`, 4 `wit` and one `dns`. Unknown names are kept but ignored, so records
 with future evidence still verify. `Unsigned` is `R`, the record text through `"; b="`.
 
 ### 4. Verifying
@@ -325,14 +317,11 @@ Network behavior:
   and `home.arpa` itself, are refused; the host is resolved with the system resolver and every address must be
   public; the request goes only to those addresses on port 443 (no proxy, TLS 1.2 or later with SNI, 3 s per address,
   8 s in total).
-- Key history (`FetchHistory`, never called by `Verify`): the same rules for
-  `/.well-known/sdpp/history/entries.txt`, with at most 16,777,216 octets and 60 s in total (3 s each to connect, for
-  the TLS handshake and for the response headers).
 
 ### 5. RFC 3161 timestamps
 
 Imprints are SHA-512. A direct token covers the decoded `b` or the joint signature and DNSSEC input defined in
-the [evidence draft](../../public/drafts/draft-lavista-sdpp-evidence-02.md). A renewal covers SHA-512 of the exact decoded
+the [evidence draft](../../public/drafts/draft-lavista-sdpp-evidence-03.md). A renewal covers SHA-512 of the exact decoded
 octets of the preceding `tst`. A renewal passes only when the token it covers passes and its genTime is not earlier;
 an earlier renewal is ignored with a warning.
 
@@ -367,59 +356,6 @@ DER of the signed attributes). SHA-1 signer digests and signatures, RSA keys und
 and MD5 or SHA-1 certificate signatures below the root are refused. `PublicTSARootsPEM` holds only RSA and ECDSA
 roots.
 
-### 6. Key history
-
-Publishers must maintain a signed history with unsigned DNS. With DNSSEC it is optional.
-Serve the append-only history at `https://<domain>/.well-known/sdpp/history/entries.txt`: one
-`v=SDPPKH1` entry per line that adds, retires or revokes one selector's key, chained by `prev` (SHA-512 of the
-previous line), signed by the added key (`pb`, proof of possession) and endorsed by an active key of the domain (`ob`,
-naming it in `es`). A later change without an endorsement raises a warning. The history is informational:
-nothing in this section changes a `Verify` result, and only `FetchHistory` uses the network.
-
-| Signature | Description |
-|---|---|
-| `func HistoryURL(domain string) (string, error)` | `https://<domain>/.well-known/sdpp/history/entries.txt`. |
-| `func FetchHistory(domain string) ([]byte, error)` | GETs `HistoryURL` under the rules of `FetchHTTPSKey` (above) and returns the body; a failure matches `ErrDiscovery`. File verifiers call it only when the user opts in, because it contacts the publisher even when DNSSEC alone verifies a record. |
-| `func SplitHistory(data []byte) ([]string, error)` | The entries of `entries.txt`: printable-ASCII lines of at most 131,072 octets, each ending in LF, no empty line, at most 2048 entries and 16,777,216 octets. Empty input has no entries. |
-| `func ParseHistoryEntry(line string) (*HistoryEntry, error)` | One entry on its own: the grammar, the entry rules and `pb`. |
-| `func HistorySigningInput(role, unsigned string) ([]byte, error)` | `"SDPP1-KH" ‖ 0x00 ‖ role ‖ 0x00 ‖ U` for role `pop` or `endorse`. |
-| `func VerifyHistory(lines []string, domain string) (*HistoryReport, error)` | Checks the whole history in order. Checking stops at the first broken rule, reported as the only `error` finding with its index and code; unendorsed changes after the first entry are `unendorsed` warnings. Only an invalid domain is returned as an error. |
-| `func ReadHistory(data []byte, domain string) (*HistoryReport, error)` | `SplitHistory` then `VerifyHistory`; a framing error gives a report with no entries and one `malformed` error without index. |
-| `func HistoryKeySummary(report *HistoryReport, selector string, publicKey []byte) string` | The one-line `Key history: ...` summary shown beside, never instead of, the result of a record signed by `selector` with `publicKey`: `INVALID at entry #i (code)`, a warning when the key is not in the history or differs, or when and how it was added, with root, retirement, revocation and entry-count details. |
-| `func CompareHistoryDNS(report *HistoryReport, dns map[string]*string) []HistoryFinding` | Warnings (with `Selector` set) from comparing a valid history with each selector's single live key record TXT string (nil when there is none): `missing-from-dns`, `malformed-dns`, `not-in-history`, `revocation-not-logged`, `revoked-key-in-dns`, `dns-key-changed`, `root-key-in-dns`, `na-mismatch`. |
-| `func HistoryPointer(lines []string) (string, error)` | The `kh` value for records signed now: Base64 SHA-512 of the newest entry, for `SignOptions.HistoryPointer`. |
-| `func CheckHistoryPointer(report *HistoryReport, record *Record) []HistoryFinding` | Where a record's `kh` places its signing in a valid history of its domain: a `pointer-found` note, with `pointer-before-added` or `pointer-after-revoked` warnings; otherwise one `pointer-ambiguous`, `pointer-malformed` or `pointer-not-found` warning. Empty without `kh`, for an invalid history, or for another domain. |
-| `func FindHistoryForks(lines []string) ([][]string, error)` | Groups of different entries for the same domain and `prev` (a monitor's fork check), each sorted, without duplicates. |
-| `func HistoryDivergence(pinned, current []string) (index int, ok bool)` | `ok` is true when `current` rewrites or removes a pinned entry; `index` is the first one. Appending is not divergence. |
-| `func HistoryAdd(lines []string, domain, selector string, key *PrivateKey, opts *HistoryOptions) (string, error)` | The `add` entry (without LF) appending `key` under `selector` to a valid history (`lines` empty to start one). |
-| `func HistoryRetire(lines []string, domain, selector string, notAfter int64, opts *HistoryOptions) (string, error)` | The `retire` entry setting an active key's retirement cutoff (its key record's `na`). |
-| `func HistoryRevoke(lines []string, domain, selector string, opts *HistoryOptions) (string, error)` | The `revoke` entry for an active key; revoke its DNS key record first. |
-
-`HistoryOptions{Time *int64; Endorser *HistoryEndorser; Root bool; NotAfter *int64}`: `Time` is the entry's `t` (nil
-means now); `Endorser` (`HistoryEndorser{Selector string; Key *PrivateKey}`, an active key, which may endorse its own
-retirement or revocation) signs `ob`; without it any entry after the first is an unendorsed change, which verifiers
-and monitors flag. `Root` (a root key, which must not sign content) and `NotAfter` apply to `HistoryAdd` only. The
-builders return a `*HistoryError` rather than an entry that would break a chain rule, and sign with hedged ML-DSA.
-
-`HistoryReport{Domain string; Entries []*HistoryEntry; Keys []*HistoryKey; Findings []HistoryFinding}` holds the
-entries accepted before any error, the keys in order of addition (`Key(selector)` finds one) and every finding in
-order; `Valid()` reports that no finding is an error and `Error()` returns that error finding, or nil.
-`HistoryFinding{Index *int; Level, Code, Text, Selector string}`: `Level` is `error`, `warning` or `note`; `Text` is
-free wording. `HistoryKey{Selector, Algorithm string; KeyFingerprint, PublicKey []byte; Root bool; Added int; EndorsedBy string; Anchor int; NotAfter *int64; Revoked *int}`:
-`Anchor` is the unendorsed entry its endorsements trace back to (0 unless continuity broke). `HistoryEntry` holds the
-parsed fields of one line (`Line`, `Unsigned`, `Event`, `Domain`, `Selector`, `Algorithm`, `KeyFingerprint`, `Time`,
-`NotAfter`, `Root`, `Prev`, `Endorser`, `PublicKey`, `Endorsement`) and `Digest()`, SHA-512 of `Line`.
-`*HistoryError{Msg, Code string; Index *int}` matches `ErrHistory` and `ErrFormat`; use `errors.As` for the code.
-
-```go
-data, err := sdpp.FetchHistory("example.org") // only after the user opts in
-report, err := sdpp.ReadHistory(data, "example.org")
-fmt.Println(sdpp.HistoryKeySummary(report, record.Selector, record.PublicKey))
-for _, f := range sdpp.CheckHistoryPointer(report, record) {
-	fmt.Println(f.Level, f.Text)
-}
-```
-
 ## Tests
 
 ```sh
@@ -434,12 +370,10 @@ SDPP_LIVE=1 go test -run Live .                     # live check of https://sdpp
 conformance list of `API.md`: the test vectors (keys, key files, version envelopes), the negative vectors, the DNS
 assurance and redirect cases, the timestamp example (including the ML-DSA-87 token), the embedded vectors
 (extract, strip, offline and full verification, byte-identical deterministic re-signing, a one-bit change in `C`,
-the JPEG segmentation errors, and the Office capacity limit with the sidecar fallback), and every section of the key
-history vectors `sdpp-keyhistory-vectors-00.json` (keys, histories and their reports, invalid entries and histories,
-framing, summaries, DNS comparison, pointers, divergence, forks, builders, the evidence tail, the key-record `na`
-cutoff, signing with a pointer, the history URL and signing inputs). A missing fixture fails the test. Unit
-tests cover key formats, limits at their exact boundaries, the redirect and HTTPS fetch rules (key file and key
-history), the `na` builders, `HistoryPointer` on every signing function, DoH responses and DNSSEC opt-out proofs
+the JPEG segmentation errors, and the Office capacity limit with the sidecar fallback), plus the framing and
+retirement cases in `sdpp-evidence-vectors-00.json`. A missing fixture fails the test. Unit tests cover
+key formats, limits at their exact boundaries, the redirect and HTTPS fetch rules, the `na` builders,
+`WitnessPointers` on every signing function, DoH responses and DNSSEC opt-out proofs
 (DNSSEC algorithms 8, 13 and 15), `SignFolder`, and timestamp chains with RSA and ML-DSA test TSAs. The generator
 writes its expectations by hand from the draft, never by running this verifier; `cmd/sdpp-vectors` checks that the
 four deterministic fixtures (all but the timestamp example) regenerate byte for byte.
@@ -447,7 +381,7 @@ four deterministic fixtures (all but the timestamp example) regenerate byte for 
 The interoperability tests run `testdata/pyref.py` (key files, files signed by each library in every format,
 unsigned and malformed files, timestamp requests and tokens, NSEC3 opt-out proofs) and are skipped unless
 `SDPP_PYTHON` names an interpreter with the dependencies of `python/sdpp` and `python/sdpp/__init__.py` declares
-`__version__ = "0.4.0-preview.4"`. The live test runs only with `SDPP_LIVE=1`, expects `Verified (DNSSEC)` for
+`__version__ = "0.4.0-preview.5"`. The live test runs only with `SDPP_LIVE=1`, expects `Verified (DNSSEC)` for
 `sdpp.net` / `pq1`, and is skipped until `https://sdpp.net/examples/dispatch.txt.sdpp` holds a post-quantum record.
 
 ## Notes

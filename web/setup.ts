@@ -3,14 +3,12 @@ import {
   publicKeyUrl, revocationLine, utf8, type Algorithm,
 } from './core';
 import {
-  checkPublicRecord, dnsZones, pubFinding, publicationHistory, publicRecordFinding, suggestedDnsHost, verdict,
-  witnessFileWarning, type Finding,
+  checkPublicRecord, dnsZones, pubFinding, publicRecordFinding, suggestedDnsHost, verdict,
+  witnessFileWarning,
 } from './domain-helpers';
 import { wireCopyButton } from './clipboard';
 import { download, el, element } from './dom';
 import { diagnoseAgreement, endpoints, type ClassifiedDns } from './doh';
-import { lookupHistory } from './history-ui';
-import { historyUrl } from './keyhistory';
 import {
   exportPrivateKey, generateKey, isEncryptedKey, loadPrivateKey, PassphraseError, publicKeyOf, selectorFromKeyName,
 } from './keyfile';
@@ -231,7 +229,6 @@ export function wireSetupWizard() {
 
     // Step 2: DNS
     el('w2-domain-label').textContent = domain;
-    el('w2-history-url').textContent = historyUrl(domain);
     el('w2-host-short').textContent = shortHost;
     el('w2-host-hint').textContent = hint;
     el('w2-txt-value').textContent = keyLine;
@@ -260,7 +257,7 @@ export function wireSetupWizard() {
       );
     } else {
       intro.replaceChildren(
-        'For unsigned DNS, publish your signed history and the matching .txt file in ',
+        'For unsigned DNS, publish the matching .txt file in ',
         code('.well-known/sdpp/'),
         ' at the root of your website. The .pub file is optional:',
       );
@@ -271,7 +268,6 @@ export function wireSetupWizard() {
       `your-website-root/\n` +
       `└── .well-known/\n` +
       `    └── sdpp/\n` +
-      (dnssecActive ? '' : `        ├── history/entries.txt   (signed key history)\n`) +
       `        ├── ${selector}.txt   (${txtNote})\n` +
       `        └── ${selector}.pub   (optional, for audits)`;
 
@@ -499,6 +495,7 @@ export function wireSetupWizard() {
     const current = state;
     current.dnsState = 'unknown';
     current.dnsMatched = false;
+    delete w3Next.dataset.conflict;
     w4Done.hidden = true;
     w4VerifyResult.replaceChildren();
     w3Recheck.disabled = true;
@@ -566,10 +563,11 @@ export function wireSetupWizard() {
       w3Result.replaceChildren(makeCard(
         'invalid',
         'DNS record found, but it does not match this key',
-        'A TXT record exists at this name, but its value is different from the key in Step 1. Update the DNS value to match Step 2 (or use a new key name).',
+        'Do not overwrite an existing selector. Check that you chose the right key, or use a new selector in Step 1.',
         compareBlock(current.keyLine, key.line),
       ));
-      w3Next.textContent = 'Continue to website files anyway \u2192';
+      w3Next.textContent = 'Choose a new selector';
+      w3Next.dataset.conflict = 'true';
       updateStepper();
       return;
     }
@@ -586,7 +584,7 @@ export function wireSetupWizard() {
       w3Result.replaceChildren(makeCard(
         'verified',
         'DNS record found and matches your key!',
-        `Three independent resolvers agree on the unsigned record for ${current.domain}. To finish setup, publish the signed key history and the same line on your website, then confirm a matching archive capture.`,
+        `Three independent resolvers agree on the unsigned record for ${current.domain}. To finish setup, publish the same line on your website, then confirm a matching archive capture.`,
       ));
       w3Next.textContent = 'Next: Website files and witness \u2192';
     }
@@ -599,7 +597,7 @@ export function wireSetupWizard() {
     if (currentStep === 3) void runDnsCheck();
   });
   el('w3-back').addEventListener('click', () => goToStep(2));
-  el('w3-next').addEventListener('click', () => goToStep(4));
+  w3Next.addEventListener('click', () => goToStep(w3Next.dataset.conflict ? 1 : 4));
 
   // Step 4: Website files, hosting guide & final live verification
   wireCopyButton(el<HTMLButtonElement>('w4-copy-txt'), () => state ? `${state.keyLine}\n` : '');
@@ -629,16 +627,14 @@ export function wireSetupWizard() {
         current.dnsMatched = classified && dns.key?.line === current.keyLine;
         populateStepOutputs();
         const unsigned = current.dnsMatched && dns.diag.state === 'insecure';
-        if (unsigned) w4VerifyResult.textContent = 'Three resolvers agree. Checking the website files and signed key history...';
-        const [https, pubCheck, history, record] = await Promise.all([
+        if (unsigned) w4VerifyResult.textContent = 'Three resolvers agree. Checking the website files...';
+        const [https, pubCheck, record] = await Promise.all([
           classified && dns.diag.state === 'insecure' ? inspectPublisherHttps(current.domain, current.selector) : undefined,
           classified && !dns.key!.revoked ? inspectPublicKeyFile(current.domain, current.selector) : undefined,
-          unsigned ? lookupHistory(current.domain) : undefined,
           unsigned && w4Witnesses.checked ? checkPublicRecord(current.domain, current.selector, current.keyLine) : undefined,
         ]);
         if (state !== current) return;
-        renderFinalCheck(current, dns, https, pubCheck,
-          history && publicationHistory(history, current.selector, current.keyLine), record);
+        renderFinalCheck(current, dns, https, pubCheck, record);
       } catch (error) {
         if (state !== current) return;
         const msg = error instanceof Error ? error.message : String(error);
@@ -654,11 +650,10 @@ export function wireSetupWizard() {
     dns: ClassifiedDns,
     https: HttpsCheck | undefined,
     pubCheck: HttpsCheck | undefined,
-    history: Finding | undefined,
     record: Assessment | undefined,
   ) {
     const pub = pubFinding(dns, pubCheck);
-    const v = verdict(dns, https, pub, current.domain, current.selector, current.ownerName, history, record);
+    const v = verdict(dns, https, pub, current.domain, current.selector, current.ownerName, record);
     const matchesOurKey = !!dns.key && dns.key.line === current.keyLine;
 
     const list = document.createElement('ul');
@@ -707,17 +702,16 @@ export function wireSetupWizard() {
       addRow('warn', `Public key ${current.selector}.pub`, 'Optional.');
     }
 
-    if (history) addRow(history.kind === 'verified' ? 'ok' : 'fail', 'Key history', history.summary);
     if (record) {
       const finding = publicRecordFinding(record);
       addRow(record.firstSeen != null ? 'ok' : record.conflict != null ? 'fail' : 'warn',
         'Public record', [finding.summary, ...finding.details].join(' '));
-    } else if (history) {
+    } else if (matchesOurKey && dns.diag.state === 'insecure') {
       addRow('warn', 'Public record', 'Witness check skipped. Enable it to confirm a matching capture.');
     }
     if (v.kind !== 'invalid' && !matchesOurKey) {
       w4VerifyResult.replaceChildren(makeCard('invalid', 'Different key is live',
-        'The published DNS record points to a different key than the one in Step 1.', list));
+        'Do not overwrite this selector. Check your key or choose a new selector in Step 1.', list));
     } else {
       w4VerifyResult.replaceChildren(makeCard(v.kind, v.badge, v.summary, list));
     }

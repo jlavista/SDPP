@@ -125,8 +125,8 @@ try {
       const file = { url: 'https://example.com/.well-known/sdpp/press1.txt', level: 'ok', summary: 'Matches DNS' };
       await route.fulfill({ json: req.dnsOnly ? { dns } : {
         domain: req.domain, selector: req.selector, dns, ready: !req.noWitness, https: file, pub: file,
-        kind: req.noWitness ? 'other' : 'verified', historyRows: [],
-        summary: req.noWitness ? 'Witness check skipped.' : 'Matching signed history and capture.',
+        kind: req.noWitness ? 'other' : 'verified', registrationRows: [],
+        summary: req.noWitness ? 'Witness check skipped.' : 'Matching website record and capture.',
       } });
     });
     await page.locator('#wiz-2-next').click();
@@ -177,68 +177,37 @@ try {
     await page.locator('#wiz-nav-1').click();
   });
 
-  await step('publish history: per-file links, consent and independent results (mocked)', async () => {
-    const base = 'https://example.org/.well-known/sdpp/';
-    const target = `${base}history/entries.txt`;
-    const wayback = 'https://web.archive.org';
+  await step('save a selector: manual link and one-use consent (mocked)', async () => {
+    const url = 'https://example.org/.well-known/sdpp/key1.txt';
     const calls = [];
-    await page.route('**/api/history-publish', async route => {
+    await page.route('**/api/witness', async route => {
       const req = route.request().postDataJSON();
       calls.push(req);
-      const file = url => ({ url, status: 'manual', save_url: `${wayback}/save/${url}`, snapshots_url: `${wayback}/web/*/${url}` });
-      const archive = file(target);
-      const keys = ['key1.txt', 'key1.pub', 'key2.txt', 'key2.pub'].map(name => file(base + name));
-      keys[1].status = 'not_served';
-      delete keys[1].save_url;
-      const result = { url: target, entries: 5, warnings: [], archive, key_archives: keys };
-      if (req.archive === 'auto') {
-        for (const a of [archive, keys[2], keys[3]]) {
-          a.status = 'archived';
-          a.snapshot_url = `${wayback}/web/20261201123456/${a.url}`;
-        }
-        Object.assign(keys[0], { status: 'unconfirmed', job_id: 'job-key1', error: 'Snapshot does not match the checked file' });
-      }
-      await route.fulfill({ json: result });
+      await route.fulfill({ json: { url, dns: results.txt, saves: [
+        req.confirm ? { id: 'ia', status: 'archived', pointer: 'ia:20261201123456' }
+          : { id: 'ia', status: 'manual', link: `https://web.archive.org/save/${url}` },
+      ] } });
     });
-    await page.locator('#keys-mode-publish').check();
-    await page.locator('#publish-domain').fill('example.org');
-    const btn = page.locator('#publish-btn');
-    const result = page.locator('#publish-result');
-    await btn.click();
-    await assertText(result, 'No capture requested yet');
-    const saveLinks = result.getByRole('link', { name: /^Save Page Now/ });
-    assert.deepEqual(await saveLinks.evaluateAll(links => links.map(a => a.href)),
-      [target, `${base}key1.txt`, `${base}key2.txt`, `${base}key2.pub`].map(url => `${wayback}/save/${url}`));
-    await assertText(result.getByRole('listitem').filter({ hasText: 'key1.pub' }), 'Not served (skipped)');
-    assert.equal(calls[0].confirm, false);
-    assert.equal(calls[0].archive, 'manual');
-    await page.locator('#publish-archive').selectOption('auto');
-    await page.locator('#publish-access').fill('example-access');
-    await page.locator('#publish-secret').fill('example-secret');
-    await page.locator('#publish-confirm').check();
-    await page.locator('#publish-domain').fill('example.org.');
-    assert.equal(await page.locator('#publish-confirm').isChecked(), false);
-    assert.ok(await btn.isDisabled());
-    await page.locator('#publish-history-input').setInputFiles(join(root, 'examples', 'key-history', 'entries.txt'));
-    await page.locator('#publish-history-name.set').waitFor();
-    assert.equal(calls.length, 1);
-    await page.locator('#publish-confirm').check();
-    await btn.click();
-    await assertText(result, 'Archive.org: 3 verified, 1 skipped, 1 failed');
-    const failed = result.getByRole('listitem').filter({ hasText: 'key1.txt' });
-    await assertText(failed, 'Snapshot does not match the checked file');
-    await assertText(failed, 'Archive job: job-key1');
-    assert.equal(await failed.getByRole('link', { name: /verified snapshot/ }).count(), 0);
-    assert.equal(await result.getByRole('link', { name: 'View verified snapshot for key2.pub' }).getAttribute('href'),
-      `${wayback}/web/20261201123456/${base}key2.pub`);
-    assert.equal(await saveLinks.count(), 0);
-    assert.equal(calls.length, 2);
-    assert.ok(calls[1].confirm && calls[1].archive === 'auto' && calls[1].history);
-    assert.equal(calls[1].secret, 'example-secret');
-    assert.equal(await page.locator('#publish-secret').inputValue(), '');
-    assert.ok(await btn.isDisabled(), 'another submission needs new consent');
-    assert.doesNotMatch(await result.innerText(), /example-secret/);
-    await page.screenshot({ path: join(shots, '1d-publish-history.png'), fullPage: true });
+    await page.locator('#keys-mode-witness').check();
+    await page.locator('#witness-domain').fill('example.org');
+    await page.locator('#witness-selector').fill('key1');
+    const save = page.locator('#witness-form button[value=save]');
+    const confirm = page.locator('#witness-confirm');
+    const result = page.locator('#witness-result');
+    await save.click();
+    await assertText(result, 'ia: manual');
+    assert.equal(await result.locator('a').getAttribute('href'), `https://web.archive.org/save/${url}`);
+    await confirm.check();
+    await page.locator('#witness-selector').fill('key2');
+    assert.equal(await confirm.isChecked(), false);
+    await page.locator('#witness-selector').fill('key1');
+    await confirm.check();
+    await save.click();
+    await assertText(result, 'wit=ia:20261201123456');
+    assert.deepEqual(calls.map(c => [c.action, c.domain, c.selector, c.confirm]),
+      [['save', 'example.org', 'key1', false], ['save', 'example.org', 'key1', true]]);
+    assert.equal(await confirm.isChecked(), false);
+    await page.unroute('**/api/witness');
     await page.locator('#keys-mode-wizard').check();
   });
 

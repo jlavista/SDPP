@@ -1,4 +1,4 @@
-//! Record grammar, signing input, key records and the verification procedure of draft-lavista-sdpp-00
+//! Record grammar, signing input, key records and the verification procedure of draft-lavista-sdpp-03
 //! (version 1: pure ML-DSA signatures, SHA-512 digests).
 
 use std::collections::HashMap;
@@ -22,7 +22,7 @@ pub const MAX_SIGNED: usize = 65_536;
 pub const MAX_LINE: usize = 131_072;
 /// `tst` fields per record.
 pub const MAX_TOKENS: usize = 4;
-/// Unsigned evidence fields after `b` per record (`tst`, `dns`, `kh` and unknown names together).
+/// Unsigned evidence fields after `b` per record (`tst`, `dns`, `wit` and unknown names together).
 pub const MAX_EVIDENCE: usize = 8;
 /// `dns` evidence fields per record.
 const MAX_DNS_EVIDENCE: usize = 1;
@@ -346,7 +346,7 @@ pub struct Record {
     pub timestamp_tokens: Vec<String>,
     /// The signed part through `; b=` (`R` of the signing input).
     pub unsigned: String,
-    /// Every unsigned evidence field after `b`, as `(name, value)` in wire order, including `tst`, `dns`, `kh` and
+    /// Every unsigned evidence field after `b`, as `(name, value)` in wire order, including `tst`, `dns`, `wit` and
     /// unknown names.
     pub evidence: Vec<(String, String)>,
 }
@@ -384,7 +384,7 @@ fn split_evidence(line: &str) -> (&str, Vec<&str>) {
 }
 
 /// The evidence tail (`core._evidence_tail`): up to eight `name=value` fields, no name of a signed field, at most four
-/// each of `tst` and `wit`, and one `dns`. Other names, including `kh`, are kept but not interpreted here.
+/// each of `tst` and `wit`, and one `dns`. Other names are kept but not interpreted here.
 fn evidence_fields(fields: &[&str]) -> Result<Vec<(String, String)>> {
     static FIELD: OnceLock<Regex> = OnceLock::new();
     if fields.len() > MAX_EVIDENCE {
@@ -522,16 +522,7 @@ pub(crate) struct SignParams<'a> {
     pub time: u64,
     pub source: Option<&'a str>,
     pub deterministic: bool,
-    /// The unsigned `kh` evidence appended after `b` (see [`check_history_pointer_value`]).
-    pub history_pointer: Option<&'a str>,
     pub witness_pointers: &'a [String],
-}
-
-/// A `kh` value: canonical padded Base64 of a 64-octet SHA-512 entry hash (`core.check_history_pointer_value`).
-pub(crate) fn check_history_pointer_value(value: &str) -> Result<()> {
-    decode64(value, Some(64))
-        .map(|_| ())
-        .map_err(|_| Error::InvalidArgument("A key history pointer is the canonical Base64 SHA-512 of a history entry".into()))
 }
 
 /// The `R` part of a record (through `; b=`).
@@ -554,7 +545,7 @@ pub(crate) fn unsigned_record(digest: &[u8], key: &PrivateKey, domain: &str, sel
     ))
 }
 
-/// One canonical record line without LF (`core.sign_line`), followed by `; kh=<history_pointer>` when one is given.
+/// One canonical record line without LF, with optional witness pointers.
 pub(crate) fn sign_line(
     digest: &[u8],
     key: &PrivateKey,
@@ -563,16 +554,9 @@ pub(crate) fn sign_line(
     params: SignParams,
     binding: &str,
 ) -> Result<String> {
-    if let Some(pointer) = params.history_pointer {
-        check_history_pointer_value(pointer)?;
-    }
     let unsigned = unsigned_record(digest, key, domain, selector, params)?;
     let signature = key.sign(&signing_input(&unsigned, binding)?, params.deterministic)?;
     let mut line = format!("{unsigned}{}", b64(&signature));
-    if let Some(pointer) = params.history_pointer {
-        line.push_str("; kh=");
-        line.push_str(pointer);
-    }
     if params.witness_pointers.len() > 4 {
         return Err(malformed("More than four wit fields"));
     }
@@ -1362,9 +1346,9 @@ mod tests {
     #[test]
     fn evidence_tail_fields() {
         let base = line("mldsa87", 2592, 4627);
-        let record = parse(&format!("{base}; zz=1; kh=AAAA; tst=BBBB")).unwrap();
+        let record = parse(&format!("{base}; zz=1; ext=AAAA; tst=BBBB")).unwrap();
         let pairs: Vec<(&str, &str)> = record.evidence.iter().map(|(n, v)| (n.as_str(), v.as_str())).collect();
-        assert_eq!(pairs, [("zz", "1"), ("kh", "AAAA"), ("tst", "BBBB")]);
+        assert_eq!(pairs, [("zz", "1"), ("ext", "AAAA"), ("tst", "BBBB")]);
         assert_eq!(record.timestamp_tokens, ["BBBB"]);
         assert!(base.starts_with(&record.unsigned) && record.unsigned.ends_with("; b="));
         assert!(parse(&base).unwrap().evidence.is_empty());
@@ -1374,11 +1358,11 @@ mod tests {
             ("; tst=A".repeat(5), "More than 4 tst fields"),
             ("; dns=A; dns=B".to_string(), "More than one dns field"),
             ("; bh=A".to_string(), "Malformed evidence field"),
-            ("; kh=".to_string(), "Malformed evidence field"),
-            ("; kh=x; ".to_string(), "Malformed evidence field"),
-            (";  kh=x".to_string(), "Malformed evidence field"),
+            ("; ext=".to_string(), "Malformed evidence field"),
+            ("; ext=x; ".to_string(), "Malformed evidence field"),
+            (";  ext=x".to_string(), "Malformed evidence field"),
             ("; abcdefghijklmnopq=x".to_string(), "Malformed evidence field"),
-            (";kh=x".to_string(), "Malformed SDPP record"),
+            (";ext=x".to_string(), "Malformed SDPP record"),
         ] {
             assert_eq!(parse(&format!("{base}{tail}")), Err(Error::Format(message.into())), "{tail}");
         }

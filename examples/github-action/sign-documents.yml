@@ -40,7 +40,7 @@ jobs:
       SDPP_DNS_EVIDENCE: 'true'   # false: signature timestamp only; SDPP_TIMESTAMP=false disables both
       SDPP_TSA_CA: ''            # optional PEM file of TSA roots to trust instead of the built-in public roots
       # The SDPP command-line tool, pinned by version and SHA-256 (from sdpp-cli-<version>-SHA256SUMS.txt).
-      SDPP_CLI_VERSION: 0.7.0-preview.4
+      SDPP_CLI_VERSION: 0.7.0-preview.5
       SDPP_CLI_SHA256: 10e787e3271cb856fadce910175ffda3469dc6ecfef3179dfd47b3bbc54c80f6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

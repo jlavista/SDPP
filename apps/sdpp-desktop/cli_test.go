@@ -192,7 +192,7 @@ func TestKeygen(t *testing.T) {
 		"  " + keyPath + "  private key (encrypted): keep it private and backed up, never publish it\n" +
 		"  " + txtPath + "  key record\n" +
 		"  " + pubPath + "  public key\n\n" +
-		"Use DNSSEC if possible. With unsigned DNS, publish your signed key history first (sdpp help history-add).\n" +
+		"Use DNSSEC if possible. Never reuse a selector, even after revocation or deletion.\n" +
 		"1. Publish this DNS TXT record:\n" +
 		"     Name   news._sdpp.example.org\n" +
 		"     Value  " + line + "\n" +

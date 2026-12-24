@@ -20,7 +20,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// Size limits (draft-lavista-sdpp-00, "Size limits"). A record or file exceeding one is Invalid.
+// Size limits (draft-lavista-sdpp-03, "Size limits"). A record or file exceeding one is Invalid.
 const (
 	// MaxSignedPart is the maximum length in octets of a record's signed part, from "v=" through the
 	// end of the b value.
@@ -43,7 +43,7 @@ const (
 	MaxHTTPSKeyFile = 256
 )
 
-// Signature algorithm names (the registry of draft-lavista-sdpp-00).
+// Signature algorithm names (the registry of draft-lavista-sdpp-03).
 const (
 	// AlgorithmMLDSA65 is pure ML-DSA-65 (FIPS 204): 1952-octet public key, 3309-octet signature.
 	AlgorithmMLDSA65 = "mldsa65"
@@ -428,7 +428,7 @@ type Record struct {
 	TimestampTokens []string
 	// Unsigned is R, the signed record text through "; b=".
 	Unsigned string
-	// Evidence is every unsigned evidence field after the b value, in wire order: tst, dns, kh and
+	// Evidence is every unsigned evidence field after the b value, in wire order: tst, dns, wit and
 	// unknown names alike.
 	Evidence []EvidenceField
 }
@@ -441,7 +441,7 @@ type EvidenceField struct {
 
 // evidenceTail splits a version 1 record line into the match of its signed part (through the b
 // value) and its evidence fields: up to maxEvidence "; name=value" fields, at most MaxTimestamps tst
-// and maxDNSEvidence dns. Other names, including kh, are kept but not interpreted here.
+// and maxDNSEvidence dns. Other names are kept but not interpreted here.
 func evidenceTail(line string) ([]string, []EvidenceField, error) {
 	signed, rest, tail := line, "", false
 	if marker := strings.Index(line, "; b="); marker >= 0 {
@@ -607,23 +607,8 @@ func signatureValid(r *Record, binding string) bool {
 	return err == nil && mldsa.Verify(pk, msg, r.Signature, nil) == nil
 }
 
-// checkHistoryPointerValue requires a kh value: canonical padded Base64 of a 64-octet SHA-512 entry
-// hash.
-func checkHistoryPointerValue(value string) error {
-	if _, err := decode64(value, sha512.Size); err != nil {
-		return errors.New("A key history pointer is the canonical Base64 SHA-512 of a history entry")
-	}
-	return nil
-}
-
-// signLine returns one canonical record line (without LF) for a SHA-512 content digest, followed by
-// "; kh=<historyPointer>" when historyPointer is not "" (unsigned evidence).
-func signLine(digest []byte, key *PrivateKey, domain, selector string, timestamp int64, source, binding string, deterministic bool, historyPointer string, witnessPointers ...string) ([]byte, error) {
-	if historyPointer != "" {
-		if err := checkHistoryPointerValue(historyPointer); err != nil {
-			return nil, err
-		}
-	}
+// signLine returns one canonical record line (without LF) with optional witness locators.
+func signLine(digest []byte, key *PrivateKey, domain, selector string, timestamp int64, source, binding string, deterministic bool, witnessPointers ...string) ([]byte, error) {
 	if !key.valid() {
 		return nil, formatErr("Expected an ML-DSA private key")
 	}
@@ -656,9 +641,6 @@ func signLine(digest []byte, key *PrivateKey, domain, selector string, timestamp
 		return nil, err
 	}
 	line := unsigned + b64(sig)
-	if historyPointer != "" {
-		line += "; kh=" + historyPointer
-	}
 	line, err = appendWitnesses(line, witnessPointers)
 	if err != nil {
 		return nil, err

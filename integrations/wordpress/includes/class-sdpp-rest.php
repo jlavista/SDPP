@@ -85,9 +85,7 @@ final class SDPP_REST {
         if (
             is_array($existing) &&
             !empty($existing['txt']) &&
-            $existing['txt'] !== $txt &&
-            !$revoking &&
-            explode('; na=', $txt, 2)[0] !== $existing['txt']
+            !SDPP_Validator::can_update_key_record($existing['txt'], $txt)
         ) {
             return new WP_Error(
                 'sdpp_selector_exists',

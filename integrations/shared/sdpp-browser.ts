@@ -6,11 +6,10 @@ import {
   revocationLine, utf8, type Algorithm,
 } from '../../web/core';
 import {
-  checkPublicKeyFile, checkPublicRecord, pubFinding, publicationHistory, publicRecordFinding, suggestedDnsHost, suggestNextSelector,
+  checkPublicKeyFile, checkPublicRecord, pubFinding, publicRecordFinding, suggestedDnsHost, suggestNextSelector,
   verdict as domainVerdict, witnessFileWarning,
 } from '../../web/domain-helpers';
 import { diagnoseAgreement, type Provider } from '../../web/doh';
-import { lookupHistory } from '../../web/history-ui';
 import {
   exportPrivateKey, generateKey, isEncryptedKey, loadPrivateKey, PassphraseError, publicKeyOf, type PrivateKey,
 } from '../../web/keyfile';
@@ -124,25 +123,22 @@ export async function checkDomainLive(
   if (v.kind === 'invalid') return result;
   if (expectedTxt && key.line !== expectedTxt.trim()) {
     return { ...result, verdict: 'dns-mismatch', badge: 'Not ready',
-      summary: `DNS TXT record at ${ownerName} does not match this selector's configured key record.` };
+      summary: `DNS TXT record at ${ownerName} does not match this selector's configured key record. Do not overwrite it; use a fresh selector.` };
   }
 
-  const [record, txt, pub, history] = await Promise.all([
+  const [record, txt, pub] = await Promise.all([
     diag.state === 'insecure' && options.witnesses !== false
       ? checkPublicRecord(cleanDomain, cleanSelector, key.line) : undefined,
     options.website ? inspectPublisherHttps(cleanDomain, cleanSelector) : undefined,
     options.website ? inspectPublicKeyFile(cleanDomain, cleanSelector) : undefined,
-    options.website && diag.state === 'insecure' ? lookupHistory(cleanDomain) : undefined,
   ]);
   const file = pubFinding(dns, pub);
-  const historyCheck = history && publicationHistory(history, cleanSelector, key.line);
-  const setup = domainVerdict(dns, txt, file, cleanDomain, cleanSelector, ownerName, historyCheck, record);
+  const setup = domainVerdict(dns, txt, file, cleanDomain, cleanSelector, ownerName, record);
   result.ok = setup.kind === 'verified';
   result.badge = setup.badge;
   result.summary = setup.summary;
   result.verdict = diag.state === 'secure' ? 'ready-dnssec' : record?.conflict != null ? 'witness-conflict'
     : !result.ok ? 'publication-incomplete' : record?.onRecordSince != null ? 'ready-public-record' : 'ready-witness';
-  if (historyCheck && historyCheck.kind !== 'verified') warnings.push(historyCheck.summary);
   if (record) {
     const finding = publicRecordFinding(record);
     result.publicRecord = record;

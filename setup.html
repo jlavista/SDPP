@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://cloudflare-dns.com/dns-query https://dns.google/dns-query https://dns.quad9.net/dns-query https://doh.dns.sb/dns-query https://archive.org/wayback/available https://arquivo.pt/wayback/cdx https://arquivo.pt/noFrame/replay/ https://*:443/.well-known/sdpp/; base-uri 'none'; form-action 'none'; object-src 'none'">
   <meta name="referrer" content="no-referrer">
-  <meta name="description" content="Set up SDPP with DNSSEC or unsigned DNS. Create a signing key, publish and check DNS, and confirm the history and witness required for unsigned DNS.">
+  <meta name="description" content="Set up SDPP with DNSSEC or unsigned DNS. Create a signing key, publish and check DNS, and confirm the witness capture required for unsigned DNS.">
   <title>Domain Setup Wizard | Simple Domain Provenance Protocol</title>
   <link rel="icon" href="/favicon.ico" sizes="32x32">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -20,10 +20,10 @@
       <div>
         <p class="kicker">Guided publisher setup</p>
         <h1>Set up your domain in 4 steps.</h1>
-        <p class="lede">Create a signing key in your browser and publish one DNS record. <a href="./basics.html#dnssec-and-dns">DNSSEC is recommended.</a> With unsigned DNS you also need a signed key history and an independent archive copy of your key record. Your private key is never uploaded.</p>
+        <p class="lede">Create a signing key in your browser and publish one DNS record. <a href="./basics.html#dnssec-and-dns">DNSSEC is recommended.</a> With unsigned DNS you also need an exact HTTPS copy and an independent archive copy of your key record. Your private key is never uploaded.</p>
         <p class="hint">Prefer an offline desktop app or command-line tool? Use <a href="./desktop.html">SDPP Desktop</a> (which includes this same wizard) or the offline <a href="./sign.html">Key &amp; DNS workbench</a>.</p>
       </div>
-      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-02</code></a></p>
+      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-03</code></a></p>
     </header>
     <noscript><p>This setup wizard needs JavaScript to generate your key locally and check your domain's live DNS and HTTPS settings. You can still follow the <a href="./publishers.html">publisher guide</a>.</p></noscript>
 
@@ -127,7 +127,7 @@
       <!-- Step 2: Update DNS -->
       <section class="verify-card wizard-panel" id="wizard-step-2" aria-labelledby="w2-title" hidden>
         <h2 id="w2-title" tabindex="-1">2. Add one TXT record to your DNS</h2>
-        <p><strong>Before publishing:</strong> if your domain uses unsigned DNS, <a href="./publishers.html#key-history" target="_blank" rel="noopener">add this key to your signed history</a> and serve the updated file at <code id="w2-history-url"></code>. Extend any existing history. With DNSSEC this is optional.</p>
+        <p><strong>Before publishing:</strong> choose a selector you have never used, even for a revoked or deleted key. Keep a private list of selectors and record changes.</p>
         <p class="description">Sign in where you manage DNS for <strong id="w2-domain-label">your domain</strong> (for example GoDaddy, Cloudflare, or Namecheap) and add this single <strong>TXT</strong> record:</p>
 
         <label for="w2-zone">DNS zone managed by your provider</label>
@@ -279,13 +279,13 @@
 
         <div class="wizard-final-box">
           <div id="w4-unsigned">
-            <h3>Confirm your key history and a witness copy</h3>
-            <p>For unsigned DNS, serve the <a href="./publishers.html#key-history" target="_blank" rel="noopener">signed history</a> and the exact DNS line at the .txt URL as <code>text/plain</code>. The key record must return HTTP 200 with no redirects and at most one final LF.</p>
+            <h3>Confirm a witness copy</h3>
+            <p>For unsigned DNS, serve the exact DNS line at the .txt URL as <code>text/plain</code>. The key record must return HTTP 200 with no redirects and at most one final LF.</p>
             <p>Request a capture with the CLI or <a href="./publishers.html#witnesses" target="_blank" rel="noopener">save the record manually</a>. Confirm a matching replay before signing. A new capture is sufficient for setup; the stronger reader result normally requires 30 days. This wizard never submits a URL for saving.</p>
             <pre><code id="w4-witness-command"></code></pre>
           </div>
           <h3>Verify your live setup</h3>
-          <p class="hint">This contacts your site to inspect the optional .pub file and, for unsigned DNS, the .txt file and signed history. File verification does not contact your website by default.</p>
+          <p class="hint">This contacts your site to inspect the optional .pub file and, for unsigned DNS, the .txt file. File verification does not contact your website by default.</p>
           <label class="check-row"><input type="checkbox" id="w4-witnesses" checked autocomplete="off"><span>Check the public record if three resolvers agree on my unsigned DNS record. Internet Archive and Arquivo.pt see my IP address and key URL. Without this check, the wizard cannot confirm unsigned DNS setup.</span></label>
           <div class="actions">
             <button id="w4-verify" class="primary" type="button">Check my setup live</button>
@@ -304,7 +304,7 @@
           <details class="wizard-disclosure">
             <summary>Save for emergencies: how to revoke this key</summary>
             <div class="wizard-disclosure-body">
-              <p class="hint">If your private key is ever lost or exposed, revoke in DNS immediately. Then record the revocation in your history, update the copy at <code id="w4-rev-url"></code> and request fresh captures if using unsigned DNS:</p>
+              <p class="hint">If your private key is ever lost or exposed, revoke in DNS immediately. Then update the copy at <code id="w4-rev-url"></code> and request fresh captures if using unsigned DNS:</p>
               <div class="code-box">
                 <div class="code-head"><strong>Revocation record</strong><button type="button" class="copy-btn" id="w4-copy-rev">Copy</button></div>
                 <pre id="w4-rev-line"></pre>

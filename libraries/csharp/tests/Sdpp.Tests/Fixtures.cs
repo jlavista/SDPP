@@ -13,7 +13,7 @@ internal static class Fx
     public const string DnsCases = "sdpp-dns-assurance-cases-00.json";
     public const string TimestampExample = "sdpp-timestamp-example-00.json";
     public const string EmbeddedVectors = "sdpp-embedded-vectors-00.json";
-    public const string KeyHistoryVectors = "sdpp-keyhistory-vectors-00.json";
+    public const string EvidenceVectors = "sdpp-evidence-vectors-00.json";
 
     public static readonly string Dir = FindFixtures();
 

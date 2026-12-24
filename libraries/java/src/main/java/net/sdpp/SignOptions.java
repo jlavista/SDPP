@@ -14,7 +14,6 @@ public final class SignOptions {
     private final Boolean embed;
     private final boolean deterministic;
     private final Consumer<String> warn;
-    private final String historyPointer;
     private final List<String> witnessPointers;
 
     private SignOptions(Builder b) {
@@ -25,7 +24,6 @@ public final class SignOptions {
         this.embed = b.embed;
         this.deterministic = b.deterministic;
         this.warn = b.warn;
-        this.historyPointer = b.historyPointer;
         this.witnessPointers = List.copyOf(b.witnessPointers);
     }
 
@@ -82,16 +80,6 @@ public final class SignOptions {
         return warn;
     }
 
-    /**
-     * The signer's key history pointer ({@link Sdpp#historyPointer(java.util.List)}), appended to every new record as
-     * the unsigned evidence field {@code ; kh=<value>} after {@code b=}, or null (the default) for none. Signing fails
-     * with {@link IllegalArgumentException} unless it is canonical padded Base64 of 64 octets. Like all evidence it is
-     * not signed and never changes a verification result.
-     */
-    public String historyPointer() {
-        return historyPointer;
-    }
-
     long timeOrNow() {
         return time != null ? time : System.currentTimeMillis() / 1000L;
     }
@@ -112,7 +100,6 @@ public final class SignOptions {
         private Boolean embed;
         private boolean deterministic;
         private Consumer<String> warn;
-        private String historyPointer;
 
         private Builder() {
         }
@@ -149,11 +136,6 @@ public final class SignOptions {
 
         public Builder warn(Consumer<String> warn) {
             this.warn = warn;
-            return this;
-        }
-
-        public Builder historyPointer(String historyPointer) {
-            this.historyPointer = historyPointer;
             return this;
         }
 

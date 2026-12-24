@@ -146,10 +146,9 @@ function errorCard(title, err) {
 function markInvalid(form, field) {
   form.querySelectorAll('[aria-invalid=true]').forEach(el => el.removeAttribute('aria-invalid'));
   const map = {
-    sign: { file: 'sign-file-btn', key: 'sign-key-btn', passphrase: 'sign-pass', domain: 'sign-domain', selector: 'sign-selector', folder: 'sign-folder', source: 'sign-source', tsa: 'sign-tsa', history: 'sign-history-btn' },
+    sign: { file: 'sign-file-btn', key: 'sign-key-btn', passphrase: 'sign-pass', domain: 'sign-domain', selector: 'sign-selector', folder: 'sign-folder', source: 'sign-source', tsa: 'sign-tsa' },
     keygen: { domain: 'kg-domain', selector: 'kg-selector', passphrase: 'kg-pass', alg: 'kg-alg-87' },
     check: { domain: 'ck-domain', selector: 'ck-selector' },
-    publish: { domain: 'publish-domain', history: 'publish-history-btn' },
     verify: { file: 'verify-file-btn', sidecar: 'verify-sidecar-btn', expectedDomain: 'verify-expected' },
   }[form.dataset.name] || {};
   const el = field && map[field] ? $(map[field]) : null;
@@ -161,10 +160,8 @@ function markInvalid(form, field) {
   }
 }
 
-// The informational rows of the command line (verify --history/--registration, check-domain): groups
-// (Key history, Domain age), each a labelled summary row, then one unlabelled row per finding.
-// They never change a result.
-function historyFacts(rows) {
+// A registration summary followed by any warnings; neither changes the result.
+function registrationFacts(rows) {
   if (!rows?.length) return null;
   const groups = [];
   for (const row of rows) {
@@ -396,7 +393,7 @@ function wireVerify() {
 
   const expected = $('verify-expected');
   for (const input of form.querySelectorAll('[name=witness]')) input.addEventListener('change', () => result.replaceChildren());
-  for (const id of ['verify-minimum', 'verify-local-dnssec', 'verify-publisher', 'verify-resolver', 'verify-history', 'verify-registration', 'verify-tsa']) {
+  for (const id of ['verify-minimum', 'verify-local-dnssec', 'verify-publisher', 'verify-resolver', 'verify-registration', 'verify-tsa']) {
     $(id).addEventListener('change', () => result.replaceChildren());
   }
   expected.addEventListener('input', () => result.replaceChildren());
@@ -444,7 +441,6 @@ function wireVerify() {
         ...selection,
         resolver: $('verify-resolver').value,
         tsaRoots: $('verify-tsa').checked ? 'public' : 'none',
-        history: $('verify-history').checked,
         registration: $('verify-registration').checked,
       });
       result.replaceChildren(...renderVerify(r, selection));
@@ -596,7 +592,7 @@ function renderVerify(r, selection) {
     const preserve = canAdd && rec.status === 'Verified (DNSSEC)' && !rec.record.includes('; dns=');
     const renew = canAdd && rec.timeStatus === 'trusted' && rec.proofs?.at(-1)?.token === rec.tokens;
     return card(rec.kind, title, h('p', { class: 'verdict-headline' }, headline),
-      h('p', { class: 'verdict-reason', text: reason }), extra, facts(...rows), historyFacts(rec.history), details,
+      h('p', { class: 'verdict-reason', text: reason }), extra, facts(...rows), registrationFacts(rec.registrationRows), details,
       preserve && evidenceAction(selection, rec, i + 1, false), renew && evidenceAction(selection, rec, i + 1, true));
   });
   if (many) cards.unshift(h('p', { class: 'note', text: (r.summary.mixed_results ? 'Mixed results: ' : '') + r.summary.domains.map(group =>
@@ -605,7 +601,7 @@ function renderVerify(r, selection) {
     h('p', { class: 'verdict-headline', text: r.summary.expected_domain_present
       ? `Not all signatures are from ${r.expectedDomain}. Do not accept this file as a match.`
       : `No record from the expected domain: ${r.expectedDomain}.` })));
-  if (r.historyNote) cards.push(h('p', { class: 'note', text: r.historyNote }));
+  if (r.registrationNote) cards.push(h('p', { class: 'note', text: r.registrationNote }));
   return cards;
 }
 
@@ -691,7 +687,6 @@ function wireSign() {
       if (!r.cancelled) { $('sign-folder').value = r.path; clear(); }
     } catch (e) { toast(e.message); }
   });
-  const historyFile = subPicker('sign-history', 'history', clear);
 
   $('sign-ts').addEventListener('change', () => {
     $('sign-dns').disabled = !$('sign-ts').checked;
@@ -719,7 +714,6 @@ function wireSign() {
       tsaUrl: $('sign-tsa').value,
       source: $('sign-source').value,
       folder: $('sign-folder').value,
-      history: historyFile.id,
     };
     btn.disabled = true;
     const busy = folder
@@ -776,7 +770,6 @@ function renderSigned(r, info) {
       fact('Covers', `${r.signedBytes.toLocaleString('en-US')} bytes (SHA-512)`),
       timestamp,
       fact('Signatures', `${r.recordCount} in this ${embedded ? 'file' : '.sdpp file'}`),
-      r.keyHistory && fact('Key history', r.keyHistory),
     ),
     domainCaveat(r),
     h('details', { class: 'details' }, h('summary', { text: 'Show the signature record' }), h('pre', { id: 'sign-record', text: r.records })));
@@ -803,7 +796,7 @@ function renderFolder(r) {
       ? `In ${r.folder}. Every file has a .sdpp signature file next to it.`
       : `In ${r.folder}. Supported files carry the signature inside; others have a .sdpp file next to them.` }),
     ...body,
-    facts(fact('Algorithm', r.algorithmLabel), fact('Timestamps', stamps), r.keyHistory && fact('Key history', r.keyHistory)),
+    facts(fact('Algorithm', r.algorithmLabel), fact('Timestamps', stamps)),
     h('details', { class: 'details', open: n <= 12 }, h('summary', { text: `Written files (${n})` }), h('ul', { class: 'folder-list' }, rows)));
 }
 
@@ -815,12 +808,9 @@ let wizHostSnippet = '';
 let wizExistingPicker;
 
 function setKeysMode(mode) {
-  for (const name of ['wizard', 'check', 'publish', 'witness']) {
+  for (const name of ['wizard', 'check', 'witness']) {
     $(`keys-mode-${name}`).checked = mode === name;
     $(`keys-${name}-area`).hidden = mode !== name;
-  }
-  if (mode === 'publish' && !$('publish-domain').value) {
-    $('publish-domain').value = $('ck-domain').value || $('kg-domain').value;
   }
   if (mode === 'witness' && !$('witness-domain').value) {
     $('witness-domain').value = $('ck-domain').value || $('kg-domain').value;
@@ -976,7 +966,7 @@ function wizPopulateOutputs() {
     intro.replaceChildren('Your DNS is protected by DNSSEC. If you also want audit tools to find your public key, place ',
       h('code', { text: `${r.selector}.pub` }), ' inside ', h('code', { text: '.well-known/sdpp/' }), ':');
   } else {
-    intro.replaceChildren('For unsigned DNS, publish your signed history and ',
+    intro.replaceChildren('For unsigned DNS, publish ',
       h('code', { text: `${r.selector}.txt` }), ' in ', h('code', { text: '.well-known/sdpp/' }),
       ' at the root of your website. The .pub file is optional.');
   }
@@ -985,7 +975,6 @@ function wizPopulateOutputs() {
     `your-website-root/\n` +
     `└── .well-known/\n` +
     `    └── sdpp/\n` +
-    (dnssec ? '' : `        ├── history/entries.txt   (signed key history)\n`) +
     `        ├── ${r.selector}.txt   (${txtNote})\n` +
     `        └── ${r.selector}.pub   (optional public key)`;
 
@@ -1019,6 +1008,7 @@ async function wizRunDnsCheck() {
   const btn = $('wiz-3-recheck');
   const out = $('wiz-dns-result');
   const nextBtn = $('wiz-3-next');
+  delete nextBtn.dataset.conflict;
   btn.disabled = true;
   current.dnsState = 'unknown';
   current.dnsMatched = false;
@@ -1049,10 +1039,11 @@ async function wizRunDnsCheck() {
       nextBtn.textContent = 'Continue to website files →';
     } else if (chk.dns.record !== current.r.txt) {
       out.replaceChildren(card('invalid', 'DNS record does not match this key',
-        h('p', { class: 'verdict-reason', text: 'A TXT record exists at this name, but its value is different from the key in Step 1.' }),
+        h('p', { class: 'verdict-reason', text: 'This selector already has a different record. Do not overwrite it. Choose a new selector in Step 1.' }),
         h('details', { class: 'details', open: true }, h('summary', { text: 'Compare expected vs found' }),
           h('pre', { text: `Expected:\n${current.r.txt}\n\nFound in DNS:\n${chk.dns.record}` }))));
-      nextBtn.textContent = 'Continue to website files anyway →';
+      nextBtn.textContent = 'Choose a new selector';
+      nextBtn.dataset.conflict = 'true';
     } else if (chk.dns.state === 'secure') {
       current.dnsMatched = true;
       out.replaceChildren(card('verified', 'DNS verified (DNSSEC) — your domain is ready!',
@@ -1061,7 +1052,7 @@ async function wizRunDnsCheck() {
     } else {
       current.dnsMatched = true;
       out.replaceChildren(card('verified', 'DNS record found and matches your key!',
-        h('p', { class: 'verdict-reason', text: `Three resolvers agree for ${current.r.domain}. To finish unsigned DNS setup, publish the matching .txt and signed history, then confirm a witness capture.` })));
+        h('p', { class: 'verdict-reason', text: `Three resolvers agree for ${current.r.domain}. To finish unsigned DNS setup, publish the matching .txt, then confirm a witness capture.` })));
       nextBtn.textContent = 'Next: Finish setup →';
     }
     wizPopulateOutputs();
@@ -1108,7 +1099,7 @@ async function wizRunFinalVerify() {
           h('button', { type: 'button', class: 'primary', onclick: () => useKeyForSigning(current.r) }, 'Sign a file with this key →'))));
     } else if (chk.dns.level === 'ok' && !matches) {
       out.replaceChildren(card('invalid', 'Different key is live',
-        h('p', { class: 'verdict-reason', text: 'The published DNS record points to a different key than the one in Step 1.' }),
+        h('p', { class: 'verdict-reason', text: 'This selector is already in use. Do not overwrite its record. Choose a new selector in Step 1.' }),
         renderCheck(chk)));
     } else {
       out.replaceChildren(renderCheck(chk));
@@ -1133,7 +1124,7 @@ async function wizExportToFolder(folder) {
       folder, selector: r.selector, txtId: httpsFile.id, pubId: pubFile.id,
     });
     out.replaceChildren(card('verified', 'Website files saved',
-      h('p', { class: 'verdict-reason', text: `Saved in ${res.dir}. For unsigned DNS, also publish your signed history and confirm a witness capture before signing.` }),
+      h('p', { class: 'verdict-reason', text: `Saved in ${res.dir}. For unsigned DNS, confirm a matching witness capture before signing.` }),
       savedList(res.files)));
   } catch (err) {
     out.replaceChildren(errorCard('Could not save website files', err));
@@ -1262,7 +1253,7 @@ function wireKeys() {
   // Step 3 navigation
   $('wiz-3-recheck').addEventListener('click', () => void wizRunDnsCheck());
   $('wiz-3-back').addEventListener('click', () => wizGo(2));
-  $('wiz-3-next').addEventListener('click', () => wizGo(4));
+  $('wiz-3-next').addEventListener('click', e => wizGo(e.currentTarget.dataset.conflict ? 1 : 4));
 
   // Step 4 export, host guide, verify & reset
   $('wiz-export-pick').addEventListener('click', async () => {
@@ -1304,7 +1295,6 @@ function wireKeys() {
   check.dataset.name = 'check';
   $('ck-witnesses').addEventListener('change', () => $('check-result').replaceChildren());
   check.addEventListener('submit', e => { e.preventDefault(); runCheck(); });
-  wirePublish();
   wireWitness();
   wizUpdateStepper();
 }
@@ -1369,106 +1359,6 @@ function wireWitness() {
   });
 }
 
-function wirePublish() {
-  const form = $('publish-form');
-  form.dataset.name = 'publish';
-  const fields = $('publish-fields');
-  const archive = $('publish-archive');
-  const confirm = $('publish-confirm');
-  const btn = $('publish-btn');
-  const out = $('publish-result');
-  const access = $('publish-access');
-  const secret = $('publish-secret');
-  const history = subPicker('publish-history', 'history', changed);
-
-  function refresh() {
-    const sending = archive.value === 'auto';
-    $('publish-credentials').hidden = archive.value !== 'auto';
-    if (archive.value !== 'auto') access.value = secret.value = '';
-    $('publish-consent').hidden = !sending;
-    btn.textContent = sending ? 'Publish key history' : 'Check history and get archive links';
-    btn.disabled = history.busy || (sending && !confirm.checked);
-  }
-  function changed(e) {
-    if (e?.target !== confirm) confirm.checked = false;
-    out.replaceChildren();
-    refresh();
-  }
-  form.addEventListener('input', changed);
-  form.addEventListener('submit', async e => {
-    e.preventDefault();
-    if (fields.disabled || btn.disabled) return;
-    const body = {
-      domain: $('publish-domain').value, archive: archive.value, history: history.id,
-      access: access.value, secret: secret.value, confirm: confirm.checked,
-    };
-    fields.disabled = true;
-    confirm.checked = false;
-    access.value = secret.value = '';
-    out.replaceChildren(busyCard(body.confirm ? 'Checking history and publishing. This may take several minutes…' : 'Checking the live history and key files…'));
-    try {
-      const r = await api('/api/history-publish', body);
-      out.replaceChildren(...renderPublication(r));
-    } catch (err) {
-      out.replaceChildren(errorCard('Could not confirm publication', err));
-      markInvalid(form, err.field);
-    } finally {
-      fields.disabled = false;
-      refresh();
-    }
-  });
-  refresh();
-}
-
-const ARCHIVE_BADGES = {
-  manual: ['plain', 'Ready to save'],
-  archived: ['good', 'Verified'],
-  not_served: ['plain', 'Not served (skipped)'],
-  not_submitted: ['bad', 'Not submitted'],
-  unconfirmed: ['warn', 'Unconfirmed'],
-};
-
-function archiveRow(a) {
-  const [cls, label] = ARCHIVE_BADGES[a.status];
-  const name = a.url.split('/').at(-1);
-  const link = (href, text) => h('a', { class: 'button', target: '_blank', rel: 'noopener noreferrer',
-    href, text, 'aria-label': `${text} for ${name}` });
-  const manual = a.status === 'manual';
-  return h('li', {}, h('div', { class: 'file-chip-info' },
-    h('div', {}, h('span', { class: `badge ${cls}`, text: label }), h('code', { text: a.url })),
-    a.error && h('p', { class: 'verdict-reason', text: a.error }),
-    a.error && a.job_id && h('p', { class: 'hint', text: `Archive job: ${a.job_id}` }),
-    h('div', { class: 'input-row' },
-      manual && link(a.save_url, 'Save Page Now'),
-      manual && h('button', { type: 'button', class: 'small', 'aria-label': `Copy URL for ${name}`,
-        onclick: () => copyText(a.url, 'File URL') }, 'Copy URL'),
-      manual && h('button', { type: 'button', class: 'small', 'aria-label': `Copy save link for ${name}`,
-        onclick: () => copyText(a.save_url, 'Save link') }, 'Copy save link'),
-      a.snapshot_url && link(a.snapshot_url, 'View verified snapshot'),
-      link(a.snapshots_url, 'Past captures'))));
-}
-
-function renderPublication(r) {
-  const cards = [card('verified', `History checked: ${r.entries} ${r.entries === 1 ? 'entry' : 'entries'}`,
-    h('div', { class: 'input-row' }, h('code', { text: r.url }),
-      h('button', { type: 'button', class: 'copy-btn', onclick: () => copyText(r.url, 'History URL') }, 'Copy URL')),
-    r.warnings.map(text => h('p', { class: 'note', text })))];
-  if (r.archive) {
-    const files = [r.archive, ...(r.key_archives ?? [])];
-    const manual = r.archive.status === 'manual';
-    const failed = files.filter(f => f.error).length;
-    const skipped = files.filter(f => f.status === 'not_served').length;
-    const verified = files.filter(f => f.status === 'archived').length;
-    let title = manual ? 'Finish saving at Archive.org' : `Archive.org: ${verified} verified`;
-    if (skipped) title += `, ${skipped} skipped`;
-    if (failed) title += `, ${failed} failed`;
-    cards.push(card(failed ? 'invalid' : manual || skipped ? 'other' : 'verified', title,
-      manual && h('p', { text: 'No capture requested yet. Open Save Page Now for each file you want to archive. If asked, paste that file’s URL.' }),
-      h('ul', { class: 'saved-list' }, files.map(archiveRow))));
-  }
-  return cards;
-}
-
 function publishedFile(id, url, file, ...extra) {
   return h('div', { class: 'code-box', id },
     h('div', { class: 'code-head' }, h('strong', { text: url }),
@@ -1479,7 +1369,7 @@ function publishedFile(id, url, file, ...extra) {
 function renderStep1Created(r) {
   return card('verified', 'Key created',
     h('p', { class: 'verdict-headline' }, `New ${r.algorithmName} key `, h('span', { class: 'verdict-domain', text: r.selector }), ' for ', h('span', { class: 'verdict-domain', text: r.domain })),
-    h('p', { class: 'verdict-reason', text: 'Back up your private key (.pem) offline. Never upload it to your website. Use DNSSEC if possible. For unsigned DNS, add the key to your signed history before publishing the DNS record.' }),
+    h('p', { class: 'verdict-reason', text: 'Back up your private key (.pem) offline. Never upload it to your website. Use DNSSEC if possible. Never reuse a selector, even after revocation or deletion.' }),
     h('p', { class: 'hint', text: `Saved in ${r.folder}:` }),
     savedList(r.files),
     facts(fact('Algorithm', r.algorithmLabel)),
@@ -1512,8 +1402,8 @@ function renderCheck(r) {
       fileFact('Public key (optional)', r.pub),
       publicRecord(r),
     ),
-    historyFacts(r.historyRows),
-    r.historyNote ? h('p', { class: 'note', text: r.historyNote }) : null,
+    registrationFacts(r.registrationRows),
+    r.registrationNote ? h('p', { class: 'note', text: r.registrationNote }) : null,
     h('details', { class: 'details' }, h('summary', { text: 'Details' }),
       h('dl', {}, [['Selector', r.selector], ['Resolver', r.resolver], ['Algorithm', r.dns.algorithm || '—'], ['DNSSEC', r.dns.state || '—']]
         .map(([k, v]) => h('div', {}, h('dt', { text: k }), h('dd', { text: v })))),

@@ -1,6 +1,6 @@
 """`sdpp`, the SDPP command-line tool (Python). It follows the command-line contract shared with the Go `sdpp`, so one
 reference page documents both: keygen, sign, sign-folder, verify, inspect, strip, timestamp, timestamp-request,
-timestamp-attach, and the key history commands history-add, history-retire, history-revoke and history-verify."""
+timestamp-attach, preserve, renew, witness and evidence."""
 
 from __future__ import annotations
 
@@ -21,9 +21,8 @@ from urllib.parse import urlsplit
 
 import idna
 
-from . import api, core, doh, embed as embedding, keyhistory, rdap, timestamps, tsa, witness, witness_publish
+from . import api, core, doh, embed as embedding, rdap, timestamps, tsa, witness, witness_publish
 from .core import ALGORITHM_INFO, DiscoveryError, FormatError
-from .keyhistory import HistoryError, HistoryFinding, HistoryReport
 from .timestamps import TimestampProof
 
 MAX_KEY_FILE = 16 * 1024
@@ -58,34 +57,25 @@ Commands:
   renew              Renew the last timestamp in place, keeping the original evidence
   timestamp-request  Write an offline RFC 3161 request for a signature
   timestamp-attach   Validate a TSA response and attach its token
-  history-add        Add a key to the domain's key history (an append-only record of key changes)
-  history-retire     Record a key's retirement cutoff in the key history
-  history-revoke     Record a key's revocation in the key history
-  history-verify     Check a key history and, with --dns, compare it with the live key records
   version            Print the version
   help               Show help for a command: sdpp help <command>
 
-Exit codes: 0 success; 1 when verify finds a signature that is not verified, or history-verify finds an
-invalid history or a warning; 2 for usage errors and failures.
+Exit codes: 0 success; 1 when verify finds a signature that is not verified; 2 for usage errors and failures.
 """
 
 HELP = {
     "keygen": """\
 Usage: sdpp keygen --domain DOMAIN --selector NAME [--alg mldsa87|mldsa65] [--out-dir DIR] [--key FILE]
-                   [--passphrase-env NAME] [--insecure-plaintext] [--root] [--json]
+                   [--passphrase-env NAME] [--insecure-plaintext] [--json]
 
 Creates a new ML-DSA signing key for DOMAIN and writes three new files (it never overwrites one):
   NAME.pem  the private key (PKCS#8, encrypted with a passphrase that is asked for twice)
   NAME.txt  the key record line: v=SDPP1; a=ALG; ph=<Base64 SHA-512 of the public key>
   NAME.pub  the public key in Base64 (an optional discovery file)
 Publish the NAME.txt line at NAME._sdpp.DOMAIN in DNS. DNSSEC is recommended and needs no website files.
-For unsigned DNS, publish a signed key history first (sdpp help history-add), serve the same NAME.txt at
+For unsigned DNS, serve the same NAME.txt at
 https://DOMAIN/.well-known/sdpp/NAME.txt and confirm a matching witness capture before signing.
 NAME.pub is optional. Keep the .pem file private.
-
-With --root it creates a root key for the domain's key history instead (see "sdpp help history-add"): it writes
-only NAME.pem and there is nothing to publish. Keep a root key offline; it endorses key changes and never signs
-files.
 
 Options:
   --domain DOMAIN         signing domain, e.g. example.org
@@ -95,11 +85,10 @@ Options:
   --key FILE              private key path (default: DIR/NAME.pem)
   --passphrase-env NAME   read the passphrase from environment variable NAME instead of asking
   --insecure-plaintext    write the private key unencrypted, without a passphrase (not recommended)
-  --root                  create an offline root key for the key history (writes only NAME.pem)
   --json                  print the result as JSON""",
     "sign": """\
 Usage: sdpp sign FILE --key KEY --domain DOMAIN --selector NAME [--embed] [--out FILE] [--source URL]
-                 [--history FILE] [--passphrase-env NAME] [--no-timestamp] [--no-dns-evidence] [--tsa URL] [--second-tsa URL] [--tsa-ca PATH] [--json]
+                 [--passphrase-env NAME] [--no-timestamp] [--no-dns-evidence] [--tsa URL] [--second-tsa URL] [--tsa-ca PATH] [--json]
 
 Signs FILE locally with the ML-DSA key KEY (the algorithm comes from the key). By default the signature goes
 into FILE.sdpp; when FILE.sdpp exists the new record is appended and its current records are kept (a file
@@ -120,8 +109,6 @@ Options:
   --embed                 put the signature inside the file when its format allows
   --out FILE              write the signed copy or the signature file here instead (must not exist)
   --source URL            record the file's canonical http(s) URL in the signature (u=)
-  --history FILE          the domain's key history (entries.txt): check that NAME is a current key in it and add
-                          a pointer to its newest entry (kh=, unsigned evidence)
   --passphrase-env NAME   read the key passphrase from environment variable NAME
   --no-dns-evidence       skip DNS and request a signature-only timestamp
   --second-tsa URL        require two independent joint timestamps; no signature-only fallback
@@ -130,7 +117,7 @@ Options:
   --tsa-ca PATH           validate the timestamp against the CA certificates in this PEM file instead
   --json                  print the result as JSON""",
     "sign-folder": """\
-Usage: sdpp sign-folder FOLDER --key KEY --domain DOMAIN --selector NAME [--embed] [--history FILE]
+Usage: sdpp sign-folder FOLDER --key KEY --domain DOMAIN --selector NAME [--embed]
                         [--passphrase-env NAME] [--no-timestamp] [--no-dns-evidence] [--tsa URL] [--second-tsa URL] [--tsa-ca PATH] [--json]
 
 Signs every file in FOLDER (recursively) that lacks a current signature from DOMAIN/NAME, skipping names that
@@ -147,8 +134,6 @@ Options:
   --domain DOMAIN         signing domain
   --selector NAME         key name
   --embed                 sign supported formats in place instead of writing .sdpp files
-  --history FILE          the domain's key history (entries.txt): check that NAME is a current key in it and add
-                          a pointer to its newest entry to every signature (kh=, unsigned evidence)
   --passphrase-env NAME   read the key passphrase from environment variable NAME
   --no-dns-evidence       skip DNS and request signature-only timestamps
   --second-tsa URL        require two independent joint timestamps; no signature-only fallback
@@ -174,7 +159,7 @@ By default use saved pointers for each record and update the signature file atom
 Usage: sdpp verify FILE [--sidecar FILE.sdpp] [--resolver cloudflare|google|quad9|dnssb] [--tsa-ca PATH] [--no-tsa]
                    [--algorithms mldsa87,mldsa65] [--expected-domain DOMAIN] [--any-expected]
                    [--no-witness | --witness ia,arquivo,perma] [--min-witnesses 1|2]
-                   [--local-dnssec] [--confirm-publisher] [--history] [--registration] [--json]
+                   [--local-dnssec] [--confirm-publisher] [--registration] [--json]
 
 Verifies FILE's signatures: those in --sidecar, else in FILE.sdpp when it exists, else the one embedded in
 FILE. Each signing key must match the domain's DNS TXT record at NAME._sdpp.DOMAIN (DNS-over-HTTPS with
@@ -200,9 +185,6 @@ Options:
   --witness LIST          select ia,arquivo,perma (Perma.cc is link only)
   --min-witnesses N       require 1 (default) or 2 witnesses at least 30 days ago for the stronger label
   --confirm-publisher     try publisher HTTPS only if uncorroborated (reveals your IP and time)
-  --history               also fetch each signing domain's key history (https://DOMAIN/.well-known/sdpp/history/
-                          entries.txt; this contacts the publisher), show when the key was added and which key
-                          endorsed it. Informational: it never changes a result or the exit code
   --registration          also show when each signing domain was registered, as its registry reports over RDAP
                           (this contacts data.iana.org and the registry); a domain registered less than 30 days
                           ago gets a warning, as lookalike domains are usually new. Informational: it never
@@ -264,99 +246,6 @@ Usage: sdpp timestamp-attach FILE --request REQUEST.tsq --response RESPONSE.tsr 
 Checks the authority's response against the request (status, nonce, imprint), validates the token against
 the built-in public TSA roots (or the CA certificates in --tsa-ca PATH), appends it to the record (default
 record: 1; a renewal request is recognized) and writes the result to --out (never overwrites).""",
-    "history-add": """\
-Usage: sdpp history-add --history FILE --domain DOMAIN --selector NAME --key KEY [--root] [--not-after UNIX]
-                        [--endorser NAME --endorser-key KEY | --unendorsed] [--time UNIX]
-                        [--passphrase-env NAME] [--endorser-passphrase-env NAME] [--json]
-
-Appends an "add" entry for the key in KEY, under selector NAME, to the key history FILE (created when missing).
-This append-only record of a domain's key changes is required for unsigned DNS and optional with DNSSEC. Serve it at
-https://DOMAIN/.well-known/sdpp/history/entries.txt. Entries are linked by SHA-512. An added key signs its own
-entry; a current key (normally an offline root) can endorse changes. A monitor with a saved copy can detect
-changes to that prefix. History does not establish a publication date or override DNS.
-
-Start with a root key (sdpp keygen --root), then add each signing key endorsed by it:
-  sdpp history-add --history entries.txt --domain example.org --selector root --key root.pem --root
-  sdpp history-add --history entries.txt --domain example.org --selector key1 --key key1.pem
-                   --endorser root --endorser-key root.pem
-Publish entries.txt before publishing the new key record. For unsigned DNS, also serve the matching
-NAME.txt and confirm a witness capture before signing. Correct mistakes by appending entries.
-
-Options:
-  --history FILE                  the key history file (entries.txt)
-  --domain DOMAIN                 signing domain
-  --selector NAME                 selector of the added key (a selector is never reused)
-  --key KEY                       private key file (PEM) of the added key; it signs a proof of possession
-  --root                          the added key is a root key: kept offline, never published, never signs files
-  --not-after UNIX                the key's retirement cutoff, equal to the na= value of its key record
-  --endorser NAME                 selector of the endorsing key (a root key while one is active)
-  --endorser-key KEY              private key file (PEM) of the endorsing key
-  --unendorsed                    add without endorsement: only when every key able to endorse is lost, or the
-                                  domain changed hands (verifiers and monitors flag it)
-  --time UNIX                     time of the change in Unix seconds (default: now)
-  --passphrase-env NAME           read the passphrase of --key from environment variable NAME
-  --endorser-passphrase-env NAME  read the passphrase of --endorser-key from environment variable NAME
-  --json                          print the result as JSON""",
-    "history-retire": """\
-Usage: sdpp history-retire --history FILE --domain DOMAIN --selector NAME --not-after UNIX
-                           [--endorser NAME --endorser-key KEY | --unendorsed] [--time UNIX]
-                           [--endorser-passphrase-env NAME] [--json]
-
-Appends a "retire" entry to the key history FILE that sets the retirement cutoff of the key NAME. UNIX must
-equal the na= value published in the key's record. A retired key can still endorse changes until it is revoked,
-and a key may endorse its own retirement (--endorser NAME with its own key file).
-Publish the updated history and DNS record. For unsigned DNS, update NAME.txt to match and request a fresh capture.
-
-Options:
-  --history FILE                  the key history file (entries.txt)
-  --domain DOMAIN                 signing domain
-  --selector NAME                 selector of the retired key
-  --not-after UNIX                the retirement cutoff in Unix seconds, as in the key record's na=
-  --endorser NAME                 selector of the endorsing key
-  --endorser-key KEY              private key file (PEM) of the endorsing key
-  --unendorsed                    record it without endorsement (verifiers and monitors flag it)
-  --time UNIX                     time of the change in Unix seconds (default: now)
-  --endorser-passphrase-env NAME  read the passphrase of --endorser-key from environment variable NAME
-  --json                          print the result as JSON""",
-    "history-revoke": """\
-Usage: sdpp history-revoke --history FILE --domain DOMAIN --selector NAME
-                           [--endorser NAME --endorser-key KEY | --unendorsed] [--time UNIX]
-                           [--endorser-passphrase-env NAME] [--json]
-
-Appends a "revoke" entry for the key NAME to the key history FILE. Revoke its key record first (the TXT record
-at NAME._sdpp.DOMAIN becomes v=SDPP1; a=ALG; ph=): revocation is urgent and only DNS makes it effective. The
-entry records it. A key may endorse its own revocation. Then publish the updated history, update any website
-copy and request a fresh capture. Never wait for an archive before revoking in DNS.
-
-Options:
-  --history FILE                  the key history file (entries.txt)
-  --domain DOMAIN                 signing domain
-  --selector NAME                 selector of the revoked key
-  --endorser NAME                 selector of the endorsing key
-  --endorser-key KEY              private key file (PEM) of the endorsing key
-  --unendorsed                    record it without endorsement (verifiers and monitors flag it)
-  --time UNIX                     time of the change in Unix seconds (default: now)
-  --endorser-passphrase-env NAME  read the passphrase of --endorser-key from environment variable NAME
-  --json                          print the result as JSON""",
-    "history-verify": """\
-Usage: sdpp history-verify [FILE] --domain DOMAIN [--dns] [--selector NAME]... [--resolver cloudflare|google|quad9|dnssb]
-                           [--pinned FILE] [--json]
-
-Checks a key history: FILE, or else the one served at https://DOMAIN/.well-known/sdpp/history/entries.txt.
-Applies every chain rule (format, proofs of possession, SHA-512 links, times, endorsements), lists the entries
-and keys, and reports unendorsed changes. With --dns it also compares the history with the live key records of
-each selector in it and of each --selector, as a monitor does. With --pinned it warns when the history no
-longer extends a copy seen before (a rewrite or truncation).
-
-Exit code 0 when the history is valid and nothing needs attention; 1 when it is invalid or has warnings.
-
-Options:
-  --domain DOMAIN         the domain whose key history it is
-  --dns                   compare the history with the live key records (DNS-over-HTTPS)
-  --selector NAME         with --dns, also compare this selector, e.g. one seen in signed files (repeatable)
-  --resolver NAME         DNS-over-HTTPS resolver: cloudflare (default), google, quad9 or dnssb
-  --pinned FILE           a copy of the history seen before; warn unless the history extends it
-  --json                  print the report as JSON""",
     "version": """\
 Usage: sdpp version
 
@@ -455,14 +344,6 @@ def _write_new(path: str | os.PathLike[str], data: bytes, mode: int = 0o666) -> 
 
 def _json(document: Any) -> None:
     print(json.dumps(document, indent=2))
-
-
-def _shell(value: str | os.PathLike[str]) -> str:
-    """A path or value for a printed command line, in double quotes unless it is plain."""
-    text = str(value)
-    if text and all(c.isalnum() or c in "-_./\\:=@+," for c in text):
-        return text
-    return '"' + text.replace('"', '\\"') + '"'
 
 
 def _secret(prompt: str) -> str:
@@ -649,7 +530,6 @@ def _keygen_parser() -> _Parser:
     p.add_argument("--key")
     p.add_argument("--passphrase-env")
     p.add_argument("--insecure-plaintext", action="store_true")
-    p.add_argument("--root", action="store_true")
     p.add_argument("--json", action="store_true")
     return p
 
@@ -663,7 +543,7 @@ def _keygen(args: argparse.Namespace) -> int:
     key_path = Path(args.key) if args.key else out_dir / f"{args.selector}.pem"
     txt_path = out_dir / f"{args.selector}.txt"
     pub_path = out_dir / f"{args.selector}.pub"
-    paths = (key_path,) if args.root else (key_path, txt_path, pub_path)
+    paths = (key_path, txt_path, pub_path)
     if len({os.path.normcase(os.path.abspath(p)) for p in paths}) != len(paths):
         raise UsageError(f"--key must not be {txt_path} or {pub_path}")
     for path in paths:
@@ -678,8 +558,7 @@ def _keygen(args: argparse.Namespace) -> int:
     key = api.generate_key(args.alg)
     public = api.public_key(key)
     files = [(key_path, api.export_private_key(key, passphrase), 0o600)]
-    if not args.root:
-        files += [(txt_path, api.https_key_file(public), 0o666), (pub_path, api.public_key_file(public), 0o666)]
+    files += [(txt_path, api.https_key_file(public), 0o666), (pub_path, api.public_key_file(public), 0o666)]
     out_dir.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
     try:
@@ -691,11 +570,8 @@ def _keygen(args: argparse.Namespace) -> int:
             path.unlink(missing_ok=True)
         raise
     if passphrase is None:
-        power = f"endorse key changes for {args.domain}" if args.root else f"sign as {args.domain}"
         _warn(f"the private key {key_path} is NOT encrypted (--insecure-plaintext): anyone who can read it can "
-              f"{power}")
-    if args.root:
-        return _keygen_root(args, key_path, passphrase is not None)
+              f"sign as {args.domain}")
     line = api.dns_txt_record(public)
     https_url = api.https_key_url(args.domain, args.selector)
     pub_url = api.public_key_url(args.domain, args.selector)
@@ -711,7 +587,7 @@ def _keygen(args: argparse.Namespace) -> int:
     print(f"  {txt_path}  key record")
     print(f"  {pub_path}  public key")
     print()
-    print("Use DNSSEC if possible. With unsigned DNS, publish your signed key history first (sdpp help history-add).")
+    print("Use DNSSEC if possible. Never reuse a selector, even after revocation or deletion.")
     print("1. Publish this DNS TXT record:")
     print(f"     Name   {owner}")
     print(f"     Value  {line}")
@@ -722,23 +598,6 @@ def _keygen(args: argparse.Namespace) -> int:
     print("4. For unsigned DNS, request a capture and confirm a matching replay before signing:")
     print(f"     sdpp witness save --domain {args.domain} --selector {args.selector}")
     print(f"     sdpp witness status --domain {args.domain} --selector {args.selector}")
-    return 0
-
-
-def _keygen_root(args: argparse.Namespace, key_path: Path, encrypted: bool) -> int:
-    if args.json:
-        _json({"algorithm": args.alg, "domain": args.domain, "selector": args.selector, "private_key": str(key_path),
-               "encrypted": encrypted, "root": True})
-        return 0
-    state = "encrypted" if encrypted else "NOT encrypted"
-    print(f"Created an {ALGORITHM_INFO[args.alg].display} root key (post-quantum signature) for the key history of "
-          f"{args.domain}, selector {args.selector}:")
-    print(f"  {key_path}  private key ({state}): keep it offline and backed up, never publish it")
-    print()
-    print("A root key endorses the domain's key changes. It never signs files and has no key record to publish.")
-    print("Start the key history with it:")
-    print(f"  sdpp history-add --history entries.txt --domain {args.domain} --selector {args.selector} "
-          f"--key {_shell(key_path)} --root")
     return 0
 
 
@@ -754,7 +613,6 @@ def _sign_parser(name: str) -> _Parser:
     if name == "sign":
         p.add_argument("--out")
         p.add_argument("--source")
-    p.add_argument("--history")
     p.add_argument("--passphrase-env")
     p.add_argument("--no-timestamp", action="store_true")
     p.add_argument("--no-dns-evidence", action="store_true")
@@ -778,15 +636,14 @@ def _current_lines(payload: bytes | None, content: bytes, where: str, binding: s
     return lines
 
 
-def _embed(data: bytes, filename: str, key: Any, args: argparse.Namespace,
-           pointer: str | None = None) -> tuple[bytes, str]:
+def _embed(data: bytes, filename: str, key: Any, args: argparse.Namespace) -> tuple[bytes, str]:
     """The signed copy and its format; UnsupportedContainer/UnsupportedProfile says why the file cannot carry it."""
     found = embedding.extract(data, filename)
     if found is None:
         raise embedding.UnsupportedContainer("not a format that can carry an embedded signature")
     lines = _current_lines(found.payload, found.content, f"{filename}'s embedded signature", found.format)
     line = core.sign_line(hashlib.sha512(found.content).digest(), key, args.domain, args.selector, _now(),
-                          args.source, found.format, history_pointer=pointer, witness_pointers=args.witness_pointers)
+                          args.source, found.format, witness_pointers=args.witness_pointers)
     payload = b"".join(x + b"\n" for x in [*lines, line])
     if len(lines) >= core.MAX_RECORDS:
         raise embedding.UnsupportedContainer(f"embedded SDPP block already holds {core.MAX_RECORDS} records")
@@ -810,7 +667,6 @@ def _sign(args: argparse.Namespace) -> int:
         _refuse_existing(args.out)
     elif args.embed and api.detect_format(data, path.name) is not None:
         _refuse_existing(embedded_path)
-    history = _signing_history(args.history, args.domain, args.selector)
     key = _load_key(args.key, args.passphrase_env)
     warnings: list[str] = []
 
@@ -818,13 +674,12 @@ def _sign(args: argparse.Namespace) -> int:
         _warn(message)
         warnings.append(message)
 
-    pointer = _history_pointer(history, args.history, args.selector, key, warn)
     args.witness_pointers = witness_publish.stored(args.domain, args.selector)
     mode, binding, output = "detached", None, b""
     target = Path(args.out) if args.out else sidecar_path
     if args.embed:
         try:
-            output, binding = _embed(data, path.name, key, args, pointer)
+            output, binding = _embed(data, path.name, key, args)
             mode, target = "embedded", embedded_path
         except (embedding.UnsupportedContainer, embedding.UnsupportedProfile) as exc:
             message = f"{path.name} cannot carry an embedded signature ({exc}); writing {target} instead"
@@ -834,7 +689,7 @@ def _sign(args: argparse.Namespace) -> int:
         existing = _read_head(sidecar_path, core.MAX_SDPP + 1) if sidecar_path.is_file() else None
         lines = _current_lines(existing, data, str(sidecar_path), api.DETACHED)
         line = core.sign_line(hashlib.sha512(data).digest(), key, args.domain, args.selector, _now(),
-                              args.source, history_pointer=pointer, witness_pointers=args.witness_pointers)
+                              args.source, witness_pointers=args.witness_pointers)
         output = b"".join(x + b"\n" for x in [*lines, line])
         core.split_sidecar(output)
         stamp_name = target.name if target.name.lower().endswith(".sdpp") else f"{target.name}.sdpp"
@@ -864,8 +719,6 @@ def _sign(args: argparse.Namespace) -> int:
     print(LABEL.format("Signature", where))
     print(LABEL.format("Algorithm", _algorithm(algorithm)))
     print(LABEL.format("Signed by", f'{_display_domain(args.domain)} (selector "{args.selector}")'))
-    if pointer is not None:
-        print(LABEL.format("Key history", f"points to entry #{len(history[0]) - 1} of {args.history} (kh)"))
     if stamp:
         print(LABEL.format("Timestamp", _stamp_text(*stamp)))
     else:
@@ -881,7 +734,6 @@ def _sign_folder(args: argparse.Namespace) -> int:
     if not folder.is_dir():
         raise CliError(f"{folder} is not a folder")
     roots = None if args.no_timestamp else _tsa_roots(args.tsa_ca)
-    history = _signing_history(args.history, args.domain, args.selector)
     key = _load_key(args.key, args.passphrase_env)
     warnings: list[str] = []
 
@@ -889,9 +741,8 @@ def _sign_folder(args: argparse.Namespace) -> int:
         _warn(message)
         warnings.append(message)
 
-    pointer = _history_pointer(history, args.history, args.selector, key, warn)
     written = api.sign_folder(folder, args.domain, args.selector, key, embed=args.embed, time=_now(), warn=warn,
-                              history_pointer=pointer, witness_pointers=witness_publish.stored(args.domain, args.selector))
+                              witness_pointers=witness_publish.stored(args.domain, args.selector))
     stamps: dict[Path, _Stamp] = {}
     if roots is not None and written:
         client = _tsa_client(tsa_url)
@@ -926,7 +777,6 @@ def _verify_parser() -> _Parser:
     p.add_argument("--tsa-ca")
     p.add_argument("--no-tsa", action="store_true")
     p.add_argument("--algorithms")
-    p.add_argument("--history", action="store_true")
     p.add_argument("--expected-domain")
     p.add_argument("--any-expected", action="store_true")
     p.add_argument("--confirm-publisher", action="store_true")
@@ -1031,30 +881,21 @@ def _verify(args: argparse.Namespace) -> int:
     matches = args.expected_domain is None or all(r.domain == args.expected_domain for r in report.records)
     verified = summary["expected_domain_verified"] if args.any_expected else summary["all_records_verified"] and matches
     records: list[core.Record | None] = [None] * len(report.records)
-    histories: dict[str, HistoryReport | str] = {}
     registrations: dict[str, rdap.Registration] = {}
     now = _now()
-    if args.history or args.registration:
+    if args.registration:
         records = _signed_records(data, sidecar, path.name, len(report.records))
         for index, row in enumerate(report.records):
             if row.status not in (*core.VERIFIED_STATUSES, api.REVOKED):
                 records[index] = None
-    if args.history:
-        histories = _fetch_histories(records)
-    if args.registration:
         registrations = _fetch_registrations(records, now)
     if args.json:
         results = [asdict(r) for r in report.records]
-        if args.history:
-            for result, record in zip(results, records):
-                result["history"] = _history_json(record, histories)
         document = {"file": args.file, "binding": report.binding, "records": results,
                     "key_lookups": report.key_lookups, "https_lookups": report.https_lookups, "summary": summary,
                     "verified": verified}
         if args.expected_domain is not None:
             document["expected_domain"] = args.expected_domain
-        if args.history:
-            document["histories"] = _histories_json(histories)
         if args.registration:
             document["registrations"] = _registrations_json(registrations, now)
         _json(document)
@@ -1102,18 +943,12 @@ def _verify(args: argparse.Namespace) -> int:
         rows.extend(_time_lines(result.time_evidence))
         if not authorization and result.reason:
             rows.append(("Details", result.reason))
-        rows.extend(_history_rows(records[i - 1], histories))
         rows.extend(_registration_rows(records[i - 1], registrations, now))
         for label, value in rows:
             print(LABEL.format(label, value))
-    if histories or registrations:
+    if registrations:
         print()
-        if not registrations:
-            print("Key history is informational: it never changes the results above.")
-        elif not histories:
-            print("Domain age is informational: it never changes the results above.")
-        else:
-            print("Key history and domain age are informational: they never change the results above.")
+        print("Domain age is informational: it never changes the results above.")
     return 0 if verified else 1
 
 
@@ -1320,119 +1155,7 @@ def _timestamp_attach(args: argparse.Namespace) -> int:
     return 0
 
 
-# --- key history ----------------------------------------------------------------------------------------------
-
-
-def _at(index: int | None) -> str:
-    return "" if index is None else f" at entry #{index}"
-
-
-def _entries(n: int) -> str:
-    return "1 entry" if n == 1 else f"{n} entries"
-
-
-def _unix(value: str | None, option: str) -> int | None:
-    if value is None:
-        return None
-    if not (value.isascii() and value.isdigit()) or int(value) > core.MAX_TIME:
-        raise UsageError(f"{option} takes a Unix time in seconds, from 0 to {core.MAX_TIME}")
-    return int(value)
-
-
-def _read_history_file(path: str | os.PathLike[str]) -> list[str]:
-    data = _read_limited(path, keyhistory.MAX_HISTORY)
-    try:
-        return keyhistory.split_history(data)
-    except HistoryError as exc:
-        raise CliError(f"{path}: {exc}") from None
-
-
-def _check_valid(path: str | os.PathLike[str], report: HistoryReport, suffix: str = "") -> None:
-    error = report.error
-    if error is not None:
-        raise CliError(f"{path}: the key history is invalid{_at(error.index)} ({error.code}): {error.text}{suffix}")
-
-
-def _signing_history(path: str | None, domain: str, selector: str) -> tuple[list[str], HistoryReport] | None:
-    """The key history given to sign or sign-folder: it must be valid and must not make `selector` a root key."""
-    if path is None:
-        return None
-    lines = _read_history_file(path)
-    report = keyhistory.verify_history(lines, domain)
-    _check_valid(path, report)
-    key = report.keys.get(selector)
-    if key is not None and key.root:
-        raise CliError(f"{selector} is a root key in the key history {path}: root keys must not sign content")
-    return lines, report
-
-
-def _history_pointer(history: tuple[list[str], HistoryReport] | None, path: str | None, selector: str, key: Any,
-                     warn: Any) -> str | None:
-    """The kh pointer for signatures by `key` as `selector`, warning where the history disagrees."""
-    if history is None:
-        return None
-    lines, report = history
-    entry = report.keys.get(selector)
-    if entry is None:
-        warn(f"{selector} is not in the key history {path}; add it (sdpp history-add) before publishing its key "
-             "record")
-    elif (entry.algorithm, entry.key_fingerprint) != (api.key_algorithm(key),
-                                                      core.fingerprint(api.public_key(key))):
-        warn(f"the key history {path} records a different key for {selector} than the one signing")
-    elif entry.revoked is not None:
-        warn(f"{selector} is revoked in the key history {path} (entry #{entry.revoked}); a revoked key must not "
-             "sign")
-    elif entry.not_after is not None and _now() > entry.not_after:
-        warn(f"the key history {path} retires {selector} from {_when(entry.not_after)}; signatures made after "
-             "that do not verify")
-    return keyhistory.history_pointer(lines)
-
-
-def _entry_text(index: int, entry: keyhistory.HistoryEntry) -> str:
-    what = f"{entry.event} {entry.selector}"
-    if entry.event == "add":
-        what += " (root key)" if entry.root else ""
-        what += "" if entry.not_after is None else f", retired from {_when(entry.not_after)}"
-    elif entry.event == "retire":
-        what += f" from {_when(entry.not_after)}"
-    if entry.endorser is not None:
-        how = f"endorsed by {entry.endorser}"
-    else:
-        how = "first key, trusted on first use" if index == 0 else "UNENDORSED"
-    return f"#{index}  {_when(entry.time)}  {what}, {how}"
-
-
-def _key_text(key: keyhistory.HistoryKey) -> str:
-    parts = [f"{key.selector}: {ALGORITHM_INFO[key.algorithm].display}{' root key' if key.root else ''}, "
-             f"added #{key.added}"]
-    if key.endorsed_by is not None:
-        parts.append(f"endorsed by {key.endorsed_by}")
-    else:
-        parts.append("first key" if key.added == 0 else "UNENDORSED")
-    if key.anchor and key.anchor != key.added:
-        parts.append(f"endorsements trace back to the unendorsed entry #{key.anchor}")
-    if key.not_after is not None:
-        parts.append(f"retired from {_when(key.not_after)}")
-    parts.append("active" if key.revoked is None else f"revoked #{key.revoked}")
-    return ", ".join(parts)
-
-
-def _finding_text(finding: HistoryFinding) -> str:
-    where = "" if finding.index is None else f", entry #{finding.index}"
-    return f"{finding.text} ({finding.code}{where})"
-
-
-def _expected_record(entry: keyhistory.HistoryEntry, root: bool) -> str | None:
-    """The key record that the change calls for, or None for a root key (which has none)."""
-    if root:
-        return None
-    if entry.event == "revoke":
-        return core.key_record_line(entry.algorithm, None)
-    line = f"v=SDPP1; a={entry.algorithm}; ph={core.b64(entry.key_fingerprint)}"
-    return line if entry.not_after is None else f"{line}; na={entry.not_after}"
-
-
-# verify --history
+# --- domain registration (RDAP) -------------------------------------------------------------------------------
 
 def _signed_records(data: bytes, sidecar: bytes | None, filename: str, count: int) -> list[core.Record | None]:
     """The record behind each verification result, or None where it cannot be read."""
@@ -1451,57 +1174,6 @@ def _signed_records(data: bytes, sidecar: bytes | None, filename: str, count: in
             records.append(None)
     return records
 
-
-def _fetch_histories(records: list[core.Record | None]) -> dict[str, HistoryReport | str]:
-    """Each signing domain's key history, or why it is unavailable."""
-    found: dict[str, HistoryReport | str] = {}
-    for record in records:
-        if record is None or record.domain in found:
-            continue
-        try:
-            found[record.domain] = keyhistory.read_history(api.fetch_history(record.domain), record.domain)
-        except (DiscoveryError, ValueError) as exc:
-            found[record.domain] = str(exc) or type(exc).__name__
-    return found
-
-
-def _history_rows(record: core.Record | None, histories: dict[str, HistoryReport | str]) -> list[tuple[str, str]]:
-    report = None if record is None else histories.get(record.domain)
-    if report is None:
-        return []
-    if isinstance(report, str):
-        return [("Key history", f"unavailable ({report})")]
-    summary = keyhistory.history_key_summary(report, record.selector, record.public_key)
-    rows = [("Key history", summary.removeprefix("Key history: "))]
-    for finding in keyhistory.check_history_pointer(report, record):
-        rows.append(("", ("WARNING: " if finding.level == "warning" else "") + finding.text))
-    return rows
-
-
-def _history_json(record: core.Record | None, histories: dict[str, HistoryReport | str]) -> dict | None:
-    report = None if record is None else histories[record.domain]
-    if report is None or isinstance(report, str):
-        return None
-    return {"summary": keyhistory.history_key_summary(report, record.selector, record.public_key),
-            "findings": [asdict(f) for f in keyhistory.check_history_pointer(report, record)]}
-
-
-def _histories_json(histories: dict[str, HistoryReport | str]) -> dict:
-    document = {}
-    for domain, report in histories.items():
-        if isinstance(report, str):
-            status, entries, error, reason = "unavailable", None, None, report
-        else:
-            status = "valid" if report.valid else "invalid"
-            entries, reason = len(report.entries), None
-            error = None if report.error is None else {k: v for k, v in asdict(report.error).items()
-                                                       if k in ("index", "code", "text")}
-        document[domain] = {"url": keyhistory.history_url(domain), "status": status, "entries": entries,
-                            "error": error, "reason": reason}
-    return document
-
-
-# The domain's registration (RDAP): informational
 
 def _ago(now: int, when: int) -> str:
     age = rdap.age_text(now - when)
@@ -1556,211 +1228,6 @@ def _registrations_json(registrations: dict[str, rdap.Registration], now: int) -
                      "source": r.source, "reason": r.reason,
                      "findings": rdap.findings(r, now)}
             for domain, r in registrations.items()}
-
-
-# history-add / history-retire / history-revoke
-
-def _history_change_parser(name: str) -> _Parser:
-    p = _parser(name)
-    p.add_argument("--history", required=True)
-    p.add_argument("--domain", required=True)
-    p.add_argument("--selector", required=True)
-    if name == "history-add":
-        p.add_argument("--key", required=True)
-        p.add_argument("--root", action="store_true")
-        p.add_argument("--not-after")
-        p.add_argument("--passphrase-env")
-    elif name == "history-retire":
-        p.add_argument("--not-after", required=True)
-    p.add_argument("--endorser")
-    p.add_argument("--endorser-key")
-    p.add_argument("--unendorsed", action="store_true")
-    p.add_argument("--time")
-    p.add_argument("--endorser-passphrase-env")
-    p.add_argument("--json", action="store_true")
-    return p
-
-
-def _history_change(event: str, args: argparse.Namespace) -> int:
-    args.domain = api.input_domain(args.domain)
-    owner = api.dns_name(args.domain, args.selector)
-    if (args.endorser is None) != (args.endorser_key is None):
-        raise UsageError("--endorser and --endorser-key go together")
-    if args.unendorsed and args.endorser is not None:
-        raise UsageError("--unendorsed cannot be combined with --endorser")
-    if args.endorser is not None:
-        api.dns_name(args.domain, args.endorser)
-    when = _unix(args.time, "--time")
-    not_after = _unix(getattr(args, "not_after", None), "--not-after")
-    path = Path(args.history)
-    exists = os.path.lexists(path)
-    data = _read_limited(path, keyhistory.MAX_HISTORY) if exists else b""
-    try:
-        lines = keyhistory.split_history(data)
-    except HistoryError as exc:
-        raise CliError(f"{path}: {exc}") from None
-    report = None
-    if lines:
-        report = keyhistory.verify_history(lines, args.domain)
-        _check_valid(path, report)
-        if args.endorser is None and not args.unendorsed:
-            raise UsageError("the key history already has entries: give --endorser NAME --endorser-key KEY (normally "
-                             "the root key), or --unendorsed when no key able to endorse is left")
-    elif args.endorser is not None:
-        raise UsageError("the first entry of a key history has no endorser")
-    key = _load_key(args.key, args.passphrase_env) if event == "add" else None
-    endorser = None
-    if args.endorser is not None:
-        endorser = (args.endorser, _load_key(args.endorser_key, args.endorser_passphrase_env,
-                                             "Endorser key passphrase: "))
-    when = _now() if when is None else when
-    if event == "add":
-        line = keyhistory.history_add(lines, args.domain, args.selector, key, time=when, endorser=endorser,
-                                      root=args.root, not_after=not_after)
-    elif event == "retire":
-        line = keyhistory.history_retire(lines, args.domain, args.selector, not_after, time=when, endorser=endorser)
-    else:
-        line = keyhistory.history_revoke(lines, args.domain, args.selector, time=when, endorser=endorser)
-    output = data + line.encode("ascii") + b"\n"
-    if exists:
-        api._replace(path, output)
-    else:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        _write_new(path, output)
-    entry = keyhistory.parse_history_entry(line)
-    index = len(lines)
-    root = args.root if event == "add" else report.keys[args.selector].root
-    record = _expected_record(entry, root)
-    url = keyhistory.history_url(args.domain)
-    unendorsed = index > 0 and endorser is None
-    if unendorsed:
-        _warn(f"entry #{index} is an unendorsed change: verifiers and monitors flag it")
-    if args.json:
-        _json({"history": str(path), "domain": args.domain, "index": index, "event": event,
-               "selector": args.selector, "algorithm": entry.algorithm, "root": root, "time": entry.time,
-               "not_after": entry.not_after, "endorser": entry.endorser, "unendorsed": unendorsed, "entry": line,
-               "entries": index + 1, "url": url, "key_record": record})
-        return 0
-    print(path)
-    print(LABEL.format("Entry", _entry_text(index, entry)))
-    print(LABEL.format("Entries", index + 1))
-    print()
-    steps = []
-    if event == "revoke" and record is not None:
-        steps.append(f"Revoke in DNS immediately, without waiting for an archive:\n"
-                     f"     {owner} TXT \"{record}\"")
-    steps.append(f"Publish {path.name}, unchanged, at {url}")
-    if event == "add" and root:
-        steps.append(f"Keep {args.key} offline: a root key has no key record and never signs files")
-    elif event == "add":
-        steps.append(f"Then publish the DNS key record:\n     {owner} TXT \"{record}\"")
-    elif event == "retire" and record is not None:
-        steps.append(f"Give the DNS key record the same cutoff:\n     {owner} TXT \"{record}\"")
-    if record is not None:
-        key_url = api.https_key_url(args.domain, args.selector)
-        action = ("Request a capture and confirm a matching replay before signing" if event == "add"
-                  else "Request a fresh capture and check for a matching replay")
-        target = f"--domain {args.domain} --selector {args.selector}"
-        steps.append(f"For unsigned DNS, serve the exact TXT value at {key_url}\n   {action}:\n"
-                     f"     sdpp witness save {target}\n     sdpp witness status {target}")
-    print("Next:")
-    for i, step in enumerate(steps, 1):
-        print(f"{i}. {step}")
-    return 0
-
-
-def _history_add(args: argparse.Namespace) -> int:
-    return _history_change("add", args)
-
-
-def _history_retire(args: argparse.Namespace) -> int:
-    return _history_change("retire", args)
-
-
-def _history_revoke(args: argparse.Namespace) -> int:
-    return _history_change("revoke", args)
-
-
-# history-verify
-
-def _history_verify_parser() -> _Parser:
-    p = _parser("history-verify")
-    p.add_argument("file", metavar="FILE", nargs="?")
-    p.add_argument("--domain", required=True)
-    p.add_argument("--dns", action="store_true")
-    p.add_argument("--selector", action="append", default=[])
-    p.add_argument("--resolver", choices=tuple(api.RESOLVERS), default="cloudflare")
-    p.add_argument("--pinned")
-    p.add_argument("--json", action="store_true")
-    return p
-
-
-def _dns_value(answer: core.Answer) -> str | None:
-    candidates = [value for value in answer.txt if core.CANDIDATE.match(value)]
-    if not candidates:
-        return None
-    return candidates[0] if len(candidates) == 1 else " | ".join(candidates)
-
-
-def _history_verify(args: argparse.Namespace) -> int:
-    url = keyhistory.history_url(args.domain)
-    if args.selector and not args.dns:
-        raise UsageError("--selector is used with --dns")
-    for selector in args.selector:
-        api.dns_name(args.domain, selector)
-    pinned = _read_history_file(args.pinned) if args.pinned else None
-    if args.file:
-        data, source = _read_limited(args.file, keyhistory.MAX_HISTORY), args.file
-    else:
-        data, source = api.fetch_history(args.domain), url
-    report = keyhistory.read_history(data, args.domain)
-    findings = list(report.findings)
-    if pinned is not None:
-        try:
-            current = keyhistory.split_history(data)
-        except HistoryError:
-            current = None
-        index = None if current is None else keyhistory.history_divergence(pinned, current)
-        if index is not None:
-            findings.append(HistoryFinding(index, "warning", "rewritten",
-                                           f"The key history no longer extends the copy in {args.pinned}: entry "
-                                           f"#{index} was rewritten or removed"))
-    dns = None
-    if args.dns and report.valid:
-        dns = {selector: _dns_value(api.lookup_key(args.domain, selector, resolver=args.resolver))
-               for selector in sorted(set(report.keys) | set(args.selector))}
-        findings.extend(keyhistory.compare_history_dns(report, dns))
-    warnings = [f for f in findings if f.level == "warning"]
-    code = 0 if report.valid and not warnings else 1
-    if args.json:
-        _json({"domain": args.domain, "source": source, "valid": report.valid,
-               "entries": [{"index": i, "event": e.event, "selector": e.selector, "algorithm": e.algorithm,
-                            "time": e.time, "not_after": e.not_after, "root": e.root, "endorser": e.endorser,
-                            "digest": core.b64(e.digest)} for i, e in enumerate(report.entries)],
-               "keys": [{"selector": k.selector, "algorithm": k.algorithm, "fingerprint": core.b64(k.key_fingerprint),
-                         "root": k.root, "added": k.added, "endorsed_by": k.endorsed_by, "anchor": k.anchor,
-                         "not_after": k.not_after, "revoked": k.revoked} for k in report.keys.values()],
-               "findings": [asdict(f) for f in findings], "dns": dns})
-        return code
-    error = report.error
-    if error is not None:
-        result = f"INVALID{_at(error.index)} ({error.code}): {error.text}"
-    else:
-        unendorsed = sum(1 for f in findings if f.code == "unendorsed")
-        result = f"Valid: {_entries(len(report.entries))}" + (f", {unendorsed} unendorsed" if unendorsed else "")
-    rows = [("Result", result)]
-    rows += [("Entries" if i == 0 else "", _entry_text(i, e)) for i, e in enumerate(report.entries)]
-    rows += [("Keys" if i == 0 else "", _key_text(k)) for i, k in enumerate(report.keys.values())]
-    if dns is not None:
-        rows += [("DNS" if i == 0 else "", f"{selector}: {'no key record' if txt is None else txt}")
-                 for i, (selector, txt) in enumerate(dns.items())]
-    elif args.dns:
-        rows.append(("DNS", "not compared: the key history is invalid"))
-    rows += [("Warning", _finding_text(f)) for f in warnings]
-    print(f"{source}: key history of {args.domain}")
-    for label, value in rows:
-        print(LABEL.format(label, value))
-    return code
 
 
 def _witness_ids(option):
@@ -1869,10 +1336,6 @@ COMMANDS = {
     "renew": (lambda: _timestamp_parser("renew"), _timestamp),
     "timestamp-request": (_timestamp_request_parser, _timestamp_request),
     "timestamp-attach": (_timestamp_attach_parser, _timestamp_attach),
-    "history-add": (lambda: _history_change_parser("history-add"), _history_add),
-    "history-retire": (lambda: _history_change_parser("history-retire"), _history_retire),
-    "history-revoke": (lambda: _history_change_parser("history-revoke"), _history_revoke),
-    "history-verify": (_history_verify_parser, _history_verify),
 }
 
 

@@ -6,14 +6,13 @@ import { defineConfig, type Plugin } from 'vite';
 const SITE = 'https://sdpp.net';
 
 const DRAFTS = new Map([
-  ['SDPPCORE', { prefix: 'core', docname: 'draft-lavista-sdpp-02' }],
-  ['SDPPEVIDENCE', { prefix: 'evidence', docname: 'draft-lavista-sdpp-evidence-02' }],
-  ['SDPPHISTORY', { prefix: 'key-history', docname: 'draft-lavista-sdpp-key-history-01' }],
-  ['SDPPWITNESS', { prefix: 'witness', docname: 'draft-lavista-sdpp-witness-00' }],
-  ['SDPPEMB', { prefix: 'embedded', docname: 'draft-lavista-sdpp-embedded-02' }],
+  ['SDPPCORE', { prefix: 'core', docname: 'draft-lavista-sdpp-03' }],
+  ['SDPPEVIDENCE', { prefix: 'evidence', docname: 'draft-lavista-sdpp-evidence-03' }],
+  ['SDPPWITNESS', { prefix: 'witness', docname: 'draft-lavista-sdpp-witness-01' }],
+  ['SDPPEMB', { prefix: 'embedded', docname: 'draft-lavista-sdpp-embedded-03' }],
 ]);
 
-const DEFAULT_FOOTER_NOTE = 'SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-02) without IETF standard status. Reference code is BSD-3-Clause.';
+const DEFAULT_FOOTER_NOTE = 'SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-03) without IETF standard status. Reference code is BSD-3-Clause.';
 
 const NAV_ITEMS: ReadonlyArray<{ href: string; page: string; label: string }> = [
   { href: './basics.html', page: 'basics.html', label: 'How it works' },
@@ -49,7 +48,6 @@ const FOOTER_GROUPS: ReadonlyArray<{ heading: string; links: ReadonlyArray<{ hre
       { href: './sign.html', label: 'Key &amp; DNS setup' },
       { href: './check-domain.html', label: 'Check domain' },
       { href: './rotate.html', label: 'Key rotation' },
-      { href: './key-history.html', label: 'Key history' },
       { href: './specifications.html#witness', label: 'Key record witnesses' },
       { href: './cli.html', label: 'Command-line tool' },
       { href: './desktop.html', label: 'Desktop app' },
@@ -332,7 +330,7 @@ export default defineConfig({
   }, socialMeta(), bundledDataNotices(), outputGuard()],
   build: {
     target: 'es2022',
-    rolldownOptions: { input: ['index.html', 'setup.html', 'integrations.html', 'verify-file.html', 'check-domain.html', 'sign.html', 'sign-file.html', 'cli.html', 'desktop.html', 'downloads.html', 'rotate.html', 'key-history.html', 'verify.html', 'demo.html', 'basics.html', 'dns-vs-dnssec.html', 'requirements.html', 'principles.html', 'history.html', 'faq.html', 'publishers.html', 'users.html', 'developers.html', 'specifications.html', 'privacy.html', 'changelog.html', '404.html'] },
+    rolldownOptions: { input: ['index.html', 'setup.html', 'integrations.html', 'verify-file.html', 'check-domain.html', 'sign.html', 'sign-file.html', 'cli.html', 'desktop.html', 'downloads.html', 'rotate.html', 'verify.html', 'demo.html', 'basics.html', 'dns-vs-dnssec.html', 'requirements.html', 'principles.html', 'history.html', 'faq.html', 'publishers.html', 'users.html', 'developers.html', 'specifications.html', 'privacy.html', 'changelog.html', '404.html'] },
     license: { fileName: 'notices/dependencies.md' },
   },
 });

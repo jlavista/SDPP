@@ -663,12 +663,6 @@ func publisherGet(host, path string, deadline time.Time) (int, string, []byte, e
 	return publisherRequest(host, path, deadline, MaxHTTPSKeyFile, 3*time.Second, "Publisher HTTPS key unavailable or invalid")
 }
 
-// historyGet is publisherGet for the key history: at most MaxHistorySize octets, and each attempt may
-// last until the deadline once connected.
-func historyGet(host, path string, deadline time.Time) (int, string, []byte, error) {
-	return publisherRequest(host, path, deadline, MaxHistorySize, 0, "Key history unavailable")
-}
-
 // publisherRequest is the GET of publisherGet with a body limit of limit octets. A positive attempt
 // caps each connection attempt in total; 0 lets an attempt last until the deadline, with 3-second
 // connect, TLS handshake and response header timeouts. what begins the text of wrapped errors.
@@ -769,12 +763,8 @@ func redirectStatus(status int) bool {
 	return false
 }
 
-// getPublisher is the single-request primitive used by fetchHTTPSKey, and getHistory the one used by
-// FetchHistory; tests replace them to exercise the redirect rules offline.
-var (
-	getPublisher = publisherGet
-	getHistory   = historyGet
-)
+// Tests replace the single-request primitive to exercise the redirect rules offline.
+var getPublisher = publisherGet
 
 // fetchHTTPSKey GETs https://<domain>/.well-known/sdpp/<selector>.txt, follows at most one redirect
 // allowed by RedirectAllowed, and returns the body.
@@ -783,19 +773,6 @@ func fetchHTTPSKey(domain, selector string) ([]byte, error) {
 		return nil, err
 	}
 	return fetchPublisher(getPublisher, domain, "/.well-known/sdpp/"+selector+".txt", time.Now().Add(8*time.Second))
-}
-
-// FetchHistory GETs the key history https://<domain>/.well-known/sdpp/history/entries.txt (HistoryURL)
-// under the rules of FetchHTTPSKey: HTTPS from a public address only, no credentials, query or
-// referrer, HTTP 200 and text/plain, at most one redirect, to the same path on the alternate host
-// RedirectAllowed accepts, and at most MaxHistorySize octets within 60 seconds. It returns the body; a
-// failure matches ErrDiscovery. It contacts the publisher even when DNSSEC alone verifies a record, so
-// file verifiers call it only after the user opts in.
-func FetchHistory(domain string) ([]byte, error) {
-	if _, err := owner(domain, "a"); err != nil {
-		return nil, err
-	}
-	return fetchPublisher(getHistory, domain, historyEntriesPath, time.Now().Add(60*time.Second))
 }
 
 // fetchPublisher GETs https://<domain><path> with get, follows at most one redirect to the same path on

@@ -186,11 +186,11 @@ final class SettingsForm extends ConfigFormBase {
     ];
     $form['dns_check']['check_box']['dns_note'] = [
       '#markup' => '<p>'
-        . $this->t('Use DNSSEC if available. For unsigned DNS, publish your signed key history first. Click <strong>Save configuration</strong> and publish a <code>TXT</code> record named <code id="sdpp-dns-owner">@owner</code> with the exact key record above.', [
+        . $this->t('Use DNSSEC if available. Choose a fresh selector. Click <strong>Save configuration</strong> and publish a <code>TXT</code> record named <code id="sdpp-dns-owner">@owner</code> with the exact key record above.', [
           '@owner' => $selector . '._sdpp.' . $domain,
         ])
         . '</p><p>'
-        . $this->t('For unsigned DNS, request a witness capture and select both checks below. Three resolvers, the website record, signed history and a witness copy must agree before signing.')
+        . $this->t('For unsigned DNS, request a witness capture and select both checks below. Three resolvers, the website record and a witness copy must agree before signing.')
         . '</p>',
     ];
     $form['dns_check']['check_box']['dns_hint'] = [
@@ -207,7 +207,7 @@ final class SettingsForm extends ConfigFormBase {
     ];
     $form['dns_check']['check_box']['check_site'] = [
       '#type' => 'checkbox',
-      '#title' => $this->t('Fetch the website files (.txt and optional .pub) and, for unsigned DNS, the required signed key history.'),
+      '#title' => $this->t('Fetch the website files (.txt and optional .pub).'),
       '#default_value' => FALSE,
       '#attributes' => ['id' => 'sdpp-check-site'],
     ];
@@ -284,12 +284,12 @@ final class SettingsForm extends ConfigFormBase {
       $form_state->setErrorByName('key_pub', $this->t('Public key must be a valid Base64 ML-DSA public key.'));
     }
 
-    if ($txt !== '' && !$this->validator->isRevocationRecord($txt)) {
+    if ($txt !== '') {
       $existingSelectors = $this->config('sdpp.settings')->get('selectors');
       $existingTxt = (is_array($existingSelectors) && isset($existingSelectors[$selector]['txt']))
         ? trim((string) $existingSelectors[$selector]['txt'])
         : '';
-      if ($existingTxt !== '' && $existingTxt !== $txt && explode('; na=', $txt, 2)[0] !== $existingTxt) {
+      if ($existingTxt !== '' && !$this->validator->canUpdateKeyRecord($existingTxt, $txt)) {
         $form_state->setErrorByName(
           'active_selector',
           $this->t('Selector "@sel" is already published with a different key. Per SDPP rules, choose a new selector name (for example "@next") to rotate keys instead of replacing an existing selector.', [

@@ -1,10 +1,8 @@
 // The 4-step Domain Setup Wizard (setup.html): creating a key, DNS copy-paste instructions, live DNS checking,
-// publication requirements for unsigned DNS, and the DNSSEC path without history or captures.
+// publication requirements for unsigned DNS, and the DNSSEC path without captures.
 import { expect, test } from '@playwright/test';
-import { loadPrivateKey } from '../web/keyfile';
-import { historyAdd } from '../web/keyhistory';
 import {
-  ACAO, answerDns, AUTHENTIC_DATA, dnsResponse, dohQuery, downloadBytes, entriesText, noOverflow, other, python,
+  ACAO, answerDns, AUTHENTIC_DATA, dnsResponse, dohQuery, downloadBytes, noOverflow, other, python,
   RECURSION_AVAILABLE, ref, routeHttps, soa,
 } from './helpers';
 
@@ -12,7 +10,7 @@ const PASSPHRASE = 'correct horse battery';
 
 test('setup wizard walks a publisher through key creation, DNS check, website files and live verification', async ({ page }) => {
   test.setTimeout(120_000);
-  const state = { dnsMode: 'nxdomain', httpsLive: false, pubLive: false, history: '', capture: 'conflict' };
+  const state = { dnsMode: 'nxdomain', httpsLive: false, pubLive: false, capture: 'conflict' };
   const archiveRequests: string[] = [];
   const keyUrl = 'https://acme.org/.well-known/sdpp/press1.txt';
   let generatedTxt = '';
@@ -29,9 +27,6 @@ test('setup wizard walks a publisher through key creation, DNS check, website fi
       return state.pubLive
         ? route.fulfill({ status: 200, contentType: 'text/plain', headers: ACAO, body: `${generatedPub}\n` })
         : route.fulfill({ status: 404, contentType: 'text/plain', headers: ACAO, body: 'not found' });
-    }
-    if (url.href === 'https://acme.org/.well-known/sdpp/history/entries.txt') {
-      return route.fulfill({ status: state.history ? 200 : 404, contentType: 'text/plain', headers: ACAO, body: state.history });
     }
     if (url.hostname === 'archive.org' || url.hostname === 'arquivo.pt') {
       archiveRequests.push(url.pathname);
@@ -101,7 +96,6 @@ test('setup wizard walks a publisher through key creation, DNS check, website fi
   await expect(page.locator('#wizard-step-2')).toBeVisible();
   await expect(page.locator('#w2-host-short')).toHaveText('press1._sdpp');
   await expect(page.locator('#w2-host-full')).toHaveText('press1._sdpp.acme.org');
-  await expect(page.locator('#w2-history-url')).toHaveText('https://acme.org/.well-known/sdpp/history/entries.txt');
   generatedTxt = (await page.locator('#w2-txt-value').textContent())!.trim();
   expect(generatedTxt).toMatch(/^v=SDPP1; a=mldsa87; ph=[A-Za-z0-9+/]{86}==$/);
 
@@ -113,6 +107,7 @@ test('setup wizard walks a publisher through key creation, DNS check, website fi
   state.dnsMode = 'wrong';
   await page.locator('#w3-recheck').click();
   await expect(page.locator('#w3-result')).toContainText('does not match this key');
+  await expect(page.locator('#w3-result')).toContainText('Do not overwrite an existing selector');
 
   state.dnsMode = 'unsigned';
   await page.locator('#w3-recheck').click();
@@ -123,7 +118,7 @@ test('setup wizard walks a publisher through key creation, DNS check, website fi
   await page.locator('#w3-next').click();
   await expect(page.locator('#wizard-step-4')).toBeVisible();
   await expect(page.locator('#w4-txt-badge')).toHaveText('Required for unsigned DNS');
-  await expect(page.locator('#w4-tree')).toContainText('history/entries.txt');
+  await expect(page.locator('#w4-tree')).toContainText('press1.txt');
   await expect(page.locator('#w4-witness-command')).toHaveText('sdpp witness save --domain acme.org --selector press1');
   await expect(page.locator('#w4-txt-url')).toHaveText('https://acme.org/.well-known/sdpp/press1.txt');
   await expect(page.locator('#w4-pub-url')).toHaveText('https://acme.org/.well-known/sdpp/press1.pub');
@@ -150,16 +145,13 @@ test('setup wizard walks a publisher through key creation, DNS check, website fi
   await page.locator('#w4-verify').click();
   await expect(page.locator('#w4-verify-result')).toContainText('Setup incomplete');
   await expect(page.locator('#w4-verify-result')).toContainText('Cloudflare, Google, DNSSB');
-  await expect(page.locator('#w4-verify-result')).toContainText('Key history unavailable');
   await expect(page.locator('#w4-done')).toBeHidden();
 
   state.httpsLive = true;
   state.pubLive = true;
-  const key = await loadPrivateKey(pemBytes, PASSPHRASE);
-  state.history = entriesText([historyAdd([], 'acme.org', 'press1', key, { time: 1767139200 })]);
   await page.locator('#w4-verify').click();
   await expect(page.locator('#w4-verify-result')).toContainText('Witness check skipped');
-  await expect(page.locator('#w4-verify-result')).toContainText('The signed key history matches DNS');
+  await expect(page.locator('#w4-verify-result')).toContainText('Live and matches DNS byte for byte.');
   await expect(page.locator('#w4-done')).toBeHidden();
   expect(archiveRequests).toHaveLength(3);
 

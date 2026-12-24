@@ -22,7 +22,7 @@
         <h1>How SDPP works</h1>
         <p class="lede">A colleague forwards you a company press release. It looks official, but how can you tell whether the company signed this copy?</p>
       </div>
-      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-02</code></a></p>
+      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-03</code></a></p>
     </header>
 
     <div class="primer">
@@ -75,7 +75,7 @@
           <p>Both use DNS. The difference is whether you can authenticate the answer. <strong>SDPP recommends DNSSEC</strong> (DNS Security Extensions) but does not require it. In a <a href="https://www.stingrai.io/blog/dns-security-census-2026">December 2026 census</a>, DNSSEC validated for <strong>10.8%</strong> of the 9,937 domains that returned a delegation in the Tranco top 10,000. That is about one in ten in this sample, not a worldwide rate. <a href="./dns-vs-dnssec.html">Compare the two approaches</a>.</p>
           <dl>
             <dt>DNSSEC (recommended)</dt>
-            <dd>DNS signatures link the fingerprint to a trusted root. Your device can validate that chain itself or rely on a trusted validating resolver. The company needs no witness, website copy or separate key history. With the right evidence saved, you can also check the past authorization <a href="#offline">offline</a>.</dd>
+            <dd>DNS signatures link the fingerprint to a trusted root. Your device can validate that chain itself or rely on a trusted validating resolver. The company needs no witness or website copy. With the right evidence saved, you can also check the past authorization <a href="#offline">offline</a>.</dd>
             <dt>Unsigned DNS</dt>
             <dd>Someone could spoof a DNS answer and substitute a different fingerprint. First the verifier must establish that the delegation really is unsigned. It then asks three independently operated DNS resolvers for the exact same record. This catches a false answer from one resolver, but all three could rely on the same compromised source. Agreement is not DNSSEC.</dd>
           </dl>
@@ -83,30 +83,26 @@
         </section>
         <section>
           <h2 id="witnesses" tabindex="-1">Public record (witnesses)</h2>
-          <p>For unsigned DNS, the company must preserve two different records:</p>
-          <ul>
-            <li><strong>A witnessed copy of each key record.</strong> The company serves the exact DNS line as <code>press1.txt</code> on its website. An independent archive such as the Internet Archive or Arquivo.pt fetches and dates that file. The publisher confirms a match before using the key. Readers can check the saved line without visiting the company's website.</li>
-            <li><strong>A signed <a href="./key-history.html">public key history</a>.</strong> The company adds every new key, retirement and revocation to <code>entries.txt</code>. Each entry links to the previous one. A monitor that kept a copy can spot later changes to earlier entries. Saving just this history is not a substitute for witnessing <code>press1.txt</code>.</li>
-          </ul>
+          <p>For unsigned DNS, the company serves the exact DNS line as <code>press1.txt</code> on its website. An independent archive such as the Internet Archive or Arquivo.pt fetches and dates that file. The publisher confirms a match before using the key and requests another capture after each change. Readers can check the saved line without visiting the company's website.</p>
           <figure>
             <p><strong>File and signature</strong> &rarr; Check the bytes on your device<br>
             <strong>DNSSEC</strong> &rarr; Check the authenticated fingerprint<br>
             <strong>Unsigned DNS</strong> &rarr; Match three DNS answers &rarr; Compare public copies</p>
             <figcaption>DNS authorizes the key today. A matching copy shows what an archive saw on a particular date.</figcaption>
           </figure>
-          <p>Suppose an archive saw the same record in April and June, but a different one in May. Only June counts toward the current run. If the newest copy differs from DNS, verification stops. If no copy is available, the verifier reports only what it could check. Three agreeing resolvers alone do not show that the company published its history or obtained a capture.</p>
-          <p><strong>Privacy:</strong> the file stays on your device. By default, the verifier checks archives for unsigned DNS, not the publisher's site. Resolvers and archives can see your IP address, selector and lookup time. You can turn archive checks off. Fetching the history or confirming the record directly with the company requires your permission. See <a href="./privacy.html">what each service sees</a>.</p>
+          <p>Suppose an archive saw the same record in April and June, but a different one in May. Only June counts toward the current run. If the newest copy differs from DNS, verification stops. If no copy is available, the verifier reports only what it could check. Three agreeing resolvers alone do not show that the company obtained a capture.</p>
+          <p><strong>Privacy:</strong> the file stays on your device. By default, the verifier checks archives for unsigned DNS, not the publisher's site. Resolvers and archives can see your IP address, selector and lookup time. You can turn archive checks off. Confirming the record directly with the company requires your permission. See <a href="./privacy.html">what each service sees</a>.</p>
         </section>
         <section>
           <h2 id="offline" tabindex="-1">What can I verify offline?</h2>
           <p>With either setup you can check that the press release still matches the signature and its enclosed key. That alone cannot tell you who authorized the key.</p>
           <p><strong>With DNSSEC, you can preserve that second check.</strong> Save the file and a signature containing the authenticated DNS chain (<code>dns=</code>) and a trusted RFC 3161 timestamp covering both the signature and that chain (<code>tst=</code>). With the necessary trust anchors, the <a href="./verify-file.html#files">verifier's offline mode</a> can check the historical authorization even if the company closes or the domain expires. An ordinary signature timestamp alone is not enough.</p>
           <p>Signing tools try to include both pieces by default. If they are missing, choose <strong>Preserve verification evidence</strong> after a live <strong>Verified (DNSSEC)</strong> result. Save the new copy. The timestamp dates preservation, not signing.</p>
-          <p><strong>Offline is not a current status check.</strong> It cannot reveal a later revocation. Live revocation takes precedence. With unsigned DNS, witness copies and independently kept histories help show what was published and when changes appeared, but cannot prove historical DNS authorization. Read the <a href="./dns-vs-dnssec.html#limits">limits of cryptographic evidence against repudiation</a>.</p>
+          <p><strong>Offline is not a current status check.</strong> It cannot reveal a later revocation. Live revocation takes precedence. With unsigned DNS, witness copies help show what was published and when changes appeared, but cannot prove historical DNS authorization. Read the <a href="./dns-vs-dnssec.html#limits">limits of cryptographic evidence against repudiation</a>.</p>
         </section>
         <section>
           <h2 id="reading-a-result" tabindex="-1">What does a result tell me?</h2>
-          <p>Read the signing domain first. If you expect <code>acme.example.org</code>, a valid signature for a lookalike domain is not a signature from the company. If you ask it to, the verifier also shows when the signing domain was registered and which keys endorsed the signing key; lookalikes are usually registered shortly before they are used (see <a href="./faq.html#lookalike">lookalike domains</a>). Next, look at how the verifier obtained the key:</p>
+          <p>Read the signing domain first. If you expect <code>acme.example.org</code>, a valid signature for a lookalike domain is not a signature from the company. If you ask it to, the verifier also shows when the signing domain was registered; lookalikes are usually registered shortly before they are used (see <a href="./faq.html#lookalike">lookalike domains</a>). Next, look at how the verifier obtained the key:</p>
           <dl>
             <dt>Verified (DNSSEC)</dt><dd>The signature matches, and your device or a trusted resolver authenticated the domain's public-key record using DNS Security Extensions (DNSSEC).</dd>
             <dt>Verified (DNS + public record)</dt><dd>Three resolvers agree. At least one archive also saw the record 30 days ago or earlier, with no later conflict among the copies checked.</dd>

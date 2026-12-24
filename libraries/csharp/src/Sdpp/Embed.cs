@@ -1377,7 +1377,7 @@ internal static class Embed
     }
 
     public static byte[] SignEmbedded(byte[] d, PrivateKey key, string domain, string selector, long timestamp,
-        string? source = null, string? filename = null, bool deterministic = false, string? historyPointer = null,
+        string? source = null, string? filename = null, bool deterministic = false,
         IReadOnlyList<string>? witnessPointers = null)
     {
         var found = Extract(d, filename) ?? throw new SdppUnsupportedContainerException($"Embedding supports {SupportedFormatsText} files");
@@ -1387,7 +1387,7 @@ internal static class Embed
             catch (SdppFormatException ex) { throw new SdppEmbedException($"Malformed existing embedded SDPP payload: {ex.Message}", ex); }
         }
         var digest = System.Security.Cryptography.SHA512.HashData(found.Content);
-        var line = Core.SignLine(digest, key, domain, selector, timestamp, source, found.Binding, deterministic, historyPointer, witnessPointers);
+        var line = Core.SignLine(digest, key, domain, selector, timestamp, source, found.Binding, deterministic, witnessPointers);
         var next = B.Cat(found.Payload ?? Array.Empty<byte>(), line, LF);
         if (next.Length > Core.MaxData)
             throw new SdppUnsupportedContainerException($"The SDPP data would exceed {Core.MaxData} octets");

@@ -23,8 +23,6 @@ pub = sdpp.public_key(key)
 assert base64.b64encode(pub).decode('ascii') + '\\n' == x['pub'], 'demo1.pub differs from the private key'
 line = x['txt'].removesuffix('\\n')
 assert sdpp.dns_txt_record(pub) == line, 'demo1.txt differs from the key record'
-history = sdpp.read_history(x['history'], 'publisher.example')
-assert history.error is None and not sdpp.compare_history_dns(history, {'demo1': line}), history
 lookups = []
 def lookup(name, provider):
     assert name.rstrip('.') == 'demo1._sdpp.publisher.example', name
@@ -65,9 +63,7 @@ test('unsigned workshop signs exact text, checks edits offline, and exports an i
   await expect(page.locator('#record-value')).toHaveText(line);
   await page.getByRole('button', { name: 'Choose a publication path' }).click();
   await page.getByRole('radio', { name: /^DNS \(unsigned\)/ }).check();
-  await expect(page.getByRole('button', { name: 'Install DNS TXT' })).toBeDisabled();
-  await page.getByRole('button', { name: 'Publish signed history' }).click();
-  const history = (await downloadFile(page, 'entries.txt')).toString('ascii');
+  await expect(page.getByRole('button', { name: 'Install DNS TXT' })).toBeEnabled();
   await page.getByText('See the TXT value', { exact: true }).click();
   await expect(page.locator('#txt-value')).toHaveText(line);
   await expect(page.locator('#dns-owner')).toHaveText('demo1._sdpp.publisher.example');
@@ -106,7 +102,7 @@ test('unsigned workshop signs exact text, checks edits offline, and exports an i
   expect(content.toString('utf8')).toBe(text);
   execFileSync('python', ['-c', PYTHON_PARITY], {
     env: { ...process.env, PYTHONPATH: resolve('python') },
-    input: JSON.stringify({ pem: pem.toString('base64'), pub, txt, history, sidecar: sidecar.toString('base64'), content: content.toString('base64') }),
+    input: JSON.stringify({ pem: pem.toString('base64'), pub, txt, sidecar: sidecar.toString('base64'), content: content.toString('base64') }),
   });
   await page.getByRole('button', { name: 'Restore signed text' }).click();
   await expect(editor).toHaveValue(text);
@@ -124,7 +120,6 @@ test('DNSSEC needs only TXT; switching paths requires republishing, not re-signi
   const keyRecord = await page.locator('#record-value').innerText();
   await page.getByRole('button', { name: 'Choose a publication path' }).click();
   await expect(page.getByRole('radio', { name: /^DNSSEC/ })).toBeChecked();
-  await expect(page.getByRole('button', { name: 'Publish signed history' })).toBeHidden();
   await expect(page.getByRole('button', { name: 'Install HTTPS line' })).toBeHidden();
   await page.getByRole('button', { name: 'Install DNS TXT' }).click();
   await page.getByRole('button', { name: 'Create a document' }).click();
@@ -137,7 +132,6 @@ test('DNSSEC needs only TXT; switching paths requires republishing, not re-signi
   await page.getByRole('button', { name: '02 Publish' }).click();
   await page.getByRole('radio', { name: /^DNS \(unsigned\)/ }).check();
   await expect(page.getByRole('button', { name: '04 Check' })).toBeDisabled();
-  await page.getByRole('button', { name: 'Publish signed history' }).click();
   await page.getByRole('button', { name: 'Install DNS TXT' }).click();
   await expect(page.getByRole('button', { name: '04 Check' })).toBeDisabled();
   await page.getByRole('button', { name: 'Install HTTPS line' }).click();

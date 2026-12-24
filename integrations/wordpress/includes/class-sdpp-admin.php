@@ -205,7 +205,7 @@ final class SDPP_Admin {
             <!-- Step 2 -->
             <section class="sdpp-card" id="sdpp-step-2" hidden>
                 <h2>2. Add one TXT record in your DNS provider</h2>
-                <p>WordPress is already serving <code id="sdpp-live-wellknown-url"></code>. Use DNSSEC if available. For unsigned DNS, publish your <a href="https://sdpp.net/publishers.html#key-history">signed key history</a> first. Then add this TXT record at your DNS host:</p>
+                <p>WordPress is already serving <code id="sdpp-live-wellknown-url"></code>. Use DNSSEC if available. Use a fresh selector and add this TXT record at your DNS host:</p>
                 <table class="widefat striped sdpp-dns-table">
                     <tbody>
                         <tr><th>Type</th><td><code>TXT</code></td><td></td></tr>
@@ -221,9 +221,9 @@ final class SDPP_Admin {
             <!-- Step 3 -->
             <section class="sdpp-card" id="sdpp-step-3" hidden>
                 <h2>3. Check your domain</h2>
-                <p>DNSSEC needs only the authenticated DNS record. For unsigned DNS, <a href="https://sdpp.net/publishers.html#witnesses">request a capture</a> and select both checks below. Three resolvers, the website record, signed history and a witness copy must agree before signing.</p>
+                <p>DNSSEC needs only the authenticated DNS record. For unsigned DNS, <a href="https://sdpp.net/publishers.html#witnesses">request a capture</a> and select both checks below. Three resolvers, the website record and a witness copy must agree before signing.</p>
                 <p><label><input type="checkbox" id="sdpp-check-witnesses" checked> Check the public record for unsigned DNS. Internet Archive and Arquivo.pt see your IP address and key URL.</label></p>
-                <p><label><input type="checkbox" id="sdpp-check-site"> Fetch the website files (.txt and optional .pub) and, for unsigned DNS, the required signed key history.</label></p>
+                <p><label><input type="checkbox" id="sdpp-check-site"> Fetch the website files (.txt and optional .pub).</label></p>
                 <p class="sdpp-actions">
                     <button type="button" class="button button-primary" id="sdpp-btn-check">Check domain setup</button>
                     <button type="button" class="button" id="sdpp-goto-4">Continue to sign media &rarr;</button>

@@ -12,12 +12,12 @@ Publish post-quantum SDPP domain keys at /.well-known/sdpp/ and sign uploaded Wo
 
 == Description ==
 
-**Development preview 0.4.0-preview.4.** This unsigned ZIP is built locally, not distributed through the stable WordPress channel. The Stable tag remains 0.3.0, which does not include key record witnesses.
+**Development preview 0.4.0-preview.5.** This unsigned ZIP is built locally, not distributed through the stable WordPress channel. The Stable tag remains 0.3.0, which does not include key record witnesses.
 
 SDPP Provenance helps you publish and sign files with the Simple Domain Provenance Protocol (SDPP):
 
 * **Built-in 4-step Setup Wizard** inside Settings -> SDPP Provenance.
-* **Automatic `.txt` and `.pub` key file hosting** with `Content-Type: text/plain; charset=utf-8` and `Access-Control-Allow-Origin: *` headers. Host the signed key history separately for unsigned DNS.
+* **Automatic `.txt` and `.pub` key file hosting** with `Content-Type: text/plain; charset=utf-8` and `Access-Control-Allow-Origin: *` headers.
 * **Zero-install browser signing** using FIPS 204 ML-DSA-87 / ML-DSA-65 — works on every WordPress host, and your private key never leaves your browser.
 * **Optional background CLI auto-signing** for administrator uploads explicitly approved by your `sdpp_approved_for_signing` filter (default false), via the standalone `sdpp` binary when `SDPP_KEY_PATH` and `SDPP_KEY_PASSPHRASE` are set in `wp-config.php`.
 * **DNSSEC evidence** is on by default. Cloudflare sees the selector and domain. Certum receives a hash and nonce, via rfc3161.ai.moda in the browser. Without a usable chain the CLI can request a signature-only timestamp from DigiCert or Sectigo. Turn off evidence in the browser or timestamps for automatic signing to skip these requests.
@@ -25,7 +25,7 @@ SDPP Provenance helps you publish and sign files with the Simple Domain Provenan
 
 == Installation ==
 
-1. For the DNSSEC evidence preview, build the source with `npm run build` and use `dist/downloads/sdpp-wordpress-0.4.0-preview.4.zip`.
+1. For Preview 5, build the source with `npm run build` and use `dist/downloads/sdpp-wordpress-0.4.0-preview.5.zip`.
 2. In WordPress Admin, go to **Plugins -> Add New -> Upload Plugin** and upload the ZIP file.
 3. Activate **SDPP Provenance**.
 4. Open **Settings -> SDPP Provenance** and follow the 4-step wizard.
@@ -36,14 +36,17 @@ SDPP Provenance helps you publish and sign files with the Simple Domain Provenan
 
 Only for proven unsigned DNS, after three independent resolvers agree and with the public record option selected. Internet Archive and Arquivo.pt see the administrator's address and key URL, not documents. A Wayback listing alone is not evidence. Request a capture separately, then enable both the public record and website file checks to confirm unsigned DNS setup before signing.
 
-= Do I need an SDPP key history? =
+= What if my DNS is unsigned? =
 
-DNSSEC is recommended and needs no history or witness. With unsigned DNS, publish the signed history before adding the DNS record. Make it offline with the `sdpp` CLI (see https://sdpp.net/publishers.html#key-history) and upload `entries.txt` unchanged in binary mode to `/.well-known/sdpp/history/` in your document root. Serve it as `text/plain` with `Access-Control-Allow-Origin: *`. The plugin does not intercept the file. Its README.md has Apache and nginx examples.
+Check that three independent resolvers agree and that the website serves the same selector record over HTTPS without redirects. Confirm an independent matching witness capture before signing. Request another after any change. See https://sdpp.net/publishers.html#witnesses.
 
 == Changelog ==
 
+= 0.4.0-preview.5 =
+* Check unsigned DNS against the matching website record and a witness capture. Protect selector bindings during retirement and revocation.
+
 = 0.4.0-preview.4 =
-* Distinguish DNSSEC from unsigned DNS setup, which requires three matching DNS responses, a matching website record, signed history and a confirmed witness copy.
+* Distinguish DNSSEC from unsigned DNS setup, which requires three matching DNS responses, a matching website record and a confirmed witness copy.
 
 = 0.4.0-preview.2 =
 * Check three-resolver agreement and optional public captures without requiring a website visit.

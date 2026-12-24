@@ -86,8 +86,6 @@
             </fieldset>
             <label class="check-row"><input type="checkbox" id="verify-publisher" autocomplete="off"><span>Try publisher HTTPS only if public records are insufficient (shares your IP address, selector and time with each publisher). Never overrides a conflict.</span></label>
             <label class="check-row"><input type="checkbox" id="verify-tsa" checked><span>Check trusted timestamps against the built-in public timestamp authorities</span></label>
-            <label class="check-row"><input type="checkbox" id="verify-history" aria-describedby="verify-history-hint"><span>Also check the publisher's key history</span></label>
-            <p class="hint indent" id="verify-history-hint">This contacts the publisher's website to fetch its key history (<code>entries.txt</code>). The key history is informational: it never changes the result.</p>
             <label class="check-row"><input type="checkbox" id="verify-registration" aria-describedby="verify-registration-hint"><span>Also check when the domain was registered</span></label>
             <p class="hint indent" id="verify-registration-hint">A lookalike of a well-known domain is usually registered shortly before it is used. This looks up the registration date of the signing domain in its registry's public RDAP service, found through IANA (<code>data.iana.org</code>); the registry learns which domain you checked. The domain age is informational: it never changes the result.</p>
           </div>
@@ -179,17 +177,6 @@
               <input id="sign-tsa" type="text" placeholder="Default: Certum for DNSSEC evidence" autocomplete="off" spellcheck="false" aria-describedby="sign-tsa-hint">
               <p class="hint" id="sign-tsa-hint">Asks only this authority, with no fallback. Its timestamp is added only if it validates against the built-in public timestamp roots.</p>
             </div>
-            <div class="subpick" id="sign-history-row">
-              <div class="subpick-text">
-                <span class="field-title">Key history file <span class="muted">(optional entries.txt)</span></span>
-                <span class="subpick-value" id="sign-history-name">New signatures point to the newest entry of your domain's key history.</span>
-              </div>
-              <div class="subpick-actions">
-                <button type="button" class="small" id="sign-history-btn" aria-describedby="sign-history-name">Add entries.txt…</button>
-                <button type="button" class="small" id="sign-history-clear" hidden>Remove</button>
-                <input type="file" class="sr" id="sign-history-input" accept=".txt" tabindex="-1" aria-label="Key history file (entries.txt)">
-              </div>
-            </div>
           </div>
         </details>
         <button class="primary cta" type="submit" id="sign-btn">Sign file</button>
@@ -201,13 +188,12 @@
     <section class="panel" role="tabpanel" id="panel-keys" aria-labelledby="tab-keys" hidden>
       <header class="intro">
         <h1>Set up your domain.</h1>
-        <p class="lede">Use DNSSEC if available. Unsigned DNS requires a signed key history and a confirmed witness copy of each key record.</p>
+        <p class="lede">Use DNSSEC if available. Unsigned DNS requires an exact website copy and a confirmed witness capture of each key record.</p>
       </header>
 
       <div class="segmented mode-switch" role="radiogroup" aria-label="Keys mode">
         <label><input type="radio" name="keys-mode" id="keys-mode-wizard" value="wizard" checked><span>Set up a domain (wizard)</span></label>
         <label><input type="radio" name="keys-mode" id="keys-mode-check" value="check"><span>Check an existing domain</span></label>
-        <label><input type="radio" name="keys-mode" id="keys-mode-publish" value="publish"><span>Publish key history</span></label>
         <label><input type="radio" name="keys-mode" id="keys-mode-witness" value="witness"><span>Key record witnesses</span></label>
       </div>
 
@@ -279,7 +265,7 @@
         <!-- Step 2: Update DNS -->
         <div class="card wiz-panel" id="wiz-step-2" hidden>
           <h2 id="wiz-h2" tabindex="-1">2. Add one TXT record to your DNS</h2>
-          <p class="hint">Before publishing on unsigned DNS, use <code>sdpp history-add</code> to add this key to your signed history and serve the updated <code>/.well-known/sdpp/history/entries.txt</code>. Extend any existing history. With DNSSEC this is optional.</p>
+          <p class="hint">Use a fresh selector for each key. Never reuse a selector, even after revocation or deletion.</p>
           <p class="hint">Sign in where you manage DNS for <strong id="wiz-domain-label">your domain</strong> (GoDaddy, Cloudflare, Namecheap, etc.) and add this <strong>TXT</strong> record:</p>
           <div class="code-box" id="dns-record">
             <div class="code-row"><span>Type</span><code>TXT</code><span></span></div>
@@ -345,7 +331,7 @@
 
           <div class="wiz-export-box">
             <h3>Save the .txt and .pub files into your website folder</h3>
-            <p class="hint">Pick your website&rsquo;s root folder to save the two public files under <code>.well-known/sdpp/</code>. This does not create or update your signed history.</p>
+            <p class="hint">Pick your website&rsquo;s root folder to save the two public files under <code>.well-known/sdpp/</code>.</p>
             <div class="folder-pick" id="wiz-export-row">
               <button type="button" class="primary" id="wiz-export-pick">Choose website folder &amp; save files&hellip;</button>
               <input id="wiz-export-folder" type="text" placeholder="Or type/paste your website root folder path" autocomplete="off" spellcheck="false">
@@ -376,10 +362,10 @@
           <div class="wiz-final">
             <h3>Verify your live setup</h3>
             <div id="wiz-4-unsigned">
-              <p class="hint">After the website record and history are live, request a capture and confirm a matching replay before signing. A fresh match is enough for setup. The stronger public-record result for readers normally takes 30 days.</p>
+              <p class="hint">After the website record is live, request a capture and confirm a matching replay before signing. A fresh match is enough for setup. The stronger public-record result for readers normally takes 30 days.</p>
               <button type="button" id="wiz-4-witness">Open key record witnesses</button>
             </div>
-            <p class="hint">This publisher diagnostic checks DNS, your website files, key history and domain registration. It never requests a capture.</p>
+            <p class="hint">This publisher diagnostic checks DNS, your website files, witnesses and domain registration. It never requests a capture.</p>
             <label class="check-row"><input type="checkbox" id="wiz-witnesses" checked><span>After three resolvers agree on unsigned DNS, check Internet Archive and Arquivo.pt. They see your address and the key URL.</span></label>
             <div class="actions">
               <button type="button" class="primary" id="wiz-verify-btn">Check my setup live</button>
@@ -403,7 +389,7 @@
       <div id="keys-check-area" hidden>
         <form class="card" id="check-form" novalidate>
           <h2>Check an existing domain</h2>
-          <p class="hint">This publisher diagnostic contacts DNS, your website and domain registry. Unsigned DNS setup requires three matching DNS answers, the same <code>.txt</code> line, a matching signed history and a confirmed archive capture. The <code>.pub</code> file is optional.</p>
+          <p class="hint">This publisher diagnostic contacts DNS, your website and domain registry. Unsigned DNS setup requires three matching DNS answers, the same <code>.txt</code> line and a confirmed archive capture. The <code>.pub</code> file is optional.</p>
           <div class="pair">
             <div class="field"><label for="ck-domain">Domain</label><input id="ck-domain" type="text" placeholder="example.org" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
             <div class="field"><label for="ck-selector">Key selector</label><input id="ck-selector" type="text" placeholder="press1" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
@@ -446,47 +432,6 @@
           <button type="submit">Add pointers</button>
           <div class="result" id="add-witness-result" aria-live="polite"></div>
         </form>
-      </div>
-      <div id="keys-publish-area" hidden>
-        <form class="card" id="publish-form" autocomplete="off">
-          <h2>Publish key history</h2>
-          <p class="hint">First serve your signed <code>/.well-known/sdpp/history/entries.txt</code> on your website. SDPP checks the live history before publishing. These records do not authorize a key or change DNS.</p>
-          <fieldset id="publish-fields">
-            <legend class="sr">Key history and archive options</legend>
-            <div class="pair">
-              <div class="field"><label for="publish-domain">Publisher domain</label><input id="publish-domain" type="text" placeholder="example.org" autocapitalize="none" spellcheck="false" required></div>
-              <div class="field">
-                <label for="publish-archive">Internet Archive (Wayback Machine)</label>
-                <select id="publish-archive">
-                  <option value="manual">Get Save Page Now links</option>
-                  <option value="auto">Archive automatically with my API keys</option>
-                </select>
-              </div>
-            </div>
-            <p class="hint">Archive.org can fetch and keep all of <code>entries.txt</code> and each signing key's <code>.txt</code> record and optional <code>.pub</code> file. SDPP checks these files against the history first. Getting links alone does not contact Archive.org.</p>
-            <div id="publish-credentials" hidden>
-              <p class="hint">Enter your <a href="https://archive.org/account/s3.php" target="_blank" rel="noopener noreferrer">Archive.org API keys</a> for this run only, or leave both blank to use IA_ACCESS_KEY and IA_SECRET_KEY from your environment.</p>
-              <div class="pair">
-                <div class="field"><label for="publish-access">Access key</label><input id="publish-access" type="password" autocomplete="off"></div>
-                <div class="field"><label for="publish-secret">Secret key</label><input id="publish-secret" type="password" autocomplete="off"></div>
-              </div>
-            </div>
-            <div class="subpick">
-              <div class="subpick-text">
-                <span class="field-title">Your copy of entries.txt</span>
-                <span class="subpick-value" id="publish-history-name">Optional. If selected, it must match the live file byte for byte.</span>
-              </div>
-              <div class="subpick-actions">
-                <button type="button" class="small" id="publish-history-btn" aria-describedby="publish-history-name">Choose entries.txt&hellip;</button>
-                <button type="button" class="small" id="publish-history-clear" hidden>Remove</button>
-                <input type="file" class="sr" id="publish-history-input" accept=".txt" tabindex="-1" aria-label="Key history to publish">
-              </div>
-            </div>
-            <label class="check-row" id="publish-consent" hidden><input type="checkbox" id="publish-confirm"><span><strong>I authorize Archive.org to capture the history and matching key files.</strong> These records may be permanent.</span></label>
-            <button class="primary cta" type="submit" id="publish-btn">Check history and get archive links</button>
-          </fieldset>
-        </form>
-        <div class="result" id="publish-result" aria-live="polite"></div>
       </div>
     </section>
   </main>

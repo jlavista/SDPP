@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Drupal\sdpp\Service;
 
 /**
- * Validates domains, selectors, key records, and public keys per draft-lavista-sdpp-00.
+ * Validates domains, selectors, key records, and public keys per draft-lavista-sdpp-03.
  */
 final class SdppValidator {
   private const SELECTOR_REGEX   = '/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/';
@@ -49,6 +49,14 @@ final class SdppValidator {
 
   public function isRevocationRecord(string $line): bool {
     return (bool) preg_match('/^v=SDPP1; a=(?:mldsa87|mldsa65); ph=$/', trim($line));
+  }
+
+  public function canUpdateKeyRecord(string $previous, string $next): bool {
+    if (!$this->isValidKeyRecord($next)) {
+      return false;
+    }
+    return $next === $previous || explode('; na=', $next, 2)[0] === $previous
+      || ($this->isRevocationRecord($next) && str_starts_with($previous, $next));
   }
 
   public function isValidPublicKey(string $pub): bool {

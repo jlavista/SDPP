@@ -28,7 +28,7 @@
           <a href="./specifications.html#core-key-lifecycle">Key lifecycle in the draft</a>
         </div>
       </div>
-      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core-key-lifecycle"><code>draft-lavista-sdpp-02</code></a></p>
+      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core-key-lifecycle"><code>draft-lavista-sdpp-03</code></a></p>
     </header>
     <div class="primer">
       <nav class="primer-index" aria-labelledby="contents-title">
@@ -37,20 +37,19 @@
           <li><a href="#rotation">Rotate to a new key</a></li>
           <li><a href="#retire">Retire an old selector</a></li>
           <li><a href="#revocation">Revoke a compromised key</a></li>
-          <li><a href="#key-history">Record the change in your key history</a></li>
           <li><a href="#results">What readers see</a></li>
         </ol>
       </nav>
       <article class="primer-copy" aria-label="Key rotation and revocation guide">
         <section>
           <h2 id="rotation" tabindex="-1">Rotate to a new key</h2>
-          <p>The examples use the domain <code>acme.example.org</code>, whose current selector is <code>press1</code>. A selector names one key for good: never put a new key under a selector that has already been published.</p>
+          <p>The examples use the domain <code>acme.example.org</code>, whose current selector is <code>press1</code>. A selector names one key for good: never put a new key or algorithm under a selector you already used, even after deletion or revocation. Keep a private list of used selectors and changes.</p>
           <ol>
             <li><strong>Create the new key under a new selector.</strong> Use the <code>sdpp</code> tool or the <a href="./sign.html">Key &amp; DNS setup</a> page. It writes <code>press2.pem</code> (the private key, keep it private), <code>press2.txt</code> (the key record line) and <code>press2.pub</code> (the public key). Moving to another algorithm, for example from ML-DSA-87 to ML-DSA-65, is also a rotation to a new selector.
               <pre><code>sdpp keygen --domain acme.example.org --selector press2</code></pre></li>
-            <li><strong>Publish the new key record.</strong> For unsigned DNS, first add the key to your <a href="#key-history">signed history</a> and publish the updated history. Add a TXT record at <code>press2._sdpp.acme.example.org</code> with the line from <code>press2.txt</code>. With unsigned DNS, serve the identical line at <code>https://acme.example.org/.well-known/sdpp/press2.txt</code>. The <code>.pub</code> file is optional.</li>
+            <li><strong>Publish the new key record.</strong> Add a TXT record at <code>press2._sdpp.acme.example.org</code> with the line from <code>press2.txt</code>. With unsigned DNS, serve the identical line at <code>https://acme.example.org/.well-known/sdpp/press2.txt</code>. The <code>.pub</code> file is optional.</li>
             <li><strong>Check the new selector</strong> with the <a href="./check-domain.html">Domain Setup Checker</a> or <code>sdpp check-domain acme.example.org press2</code>. Look for DNSSEC or three matching answers.</li>
-            <li><strong>Save before switching.</strong> With unsigned DNS, run <code>sdpp witness save --domain acme.example.org --selector press2</code>, complete the save and confirm a matching capture with <code>sdpp witness status --domain acme.example.org --selector press2</code>. Allow 30 days for the stronger public record result. With DNSSEC, witnesses and history are optional.</li>
+            <li><strong>Save before switching.</strong> With unsigned DNS, run <code>sdpp witness save --domain acme.example.org --selector press2</code>, complete the save and confirm a matching capture with <code>sdpp witness status --domain acme.example.org --selector press2</code>. A fresh match is enough to sign. The default reader policy requires 30 days for the stronger public-record result. With DNSSEC, witnesses are optional.</li>
             <li><strong>Switch your signers</strong> (scripts, the GitHub Action secret, the desktop app) to <code>press2.pem</code> and <code>--selector press2</code>.</li>
             <li>With unsigned DNS, <a href="./publishers.html#witnesses">refresh the public copies</a> of both records after the switch. A different newest copy can block verification. Keep saving on a schedule.</li>
             <li><strong>Keep the old records published.</strong> Leave the <code>press1</code> TXT record and any HTTPS copy in place for as long as files signed with <code>press1</code> should verify. They keep verifying against the old key; nothing needs to be re-signed.</li>
@@ -64,57 +63,23 @@
           <ul>
             <li><strong>Time-bounded retirement (<code>na=&lt;unix&gt;</code>)</strong>: keep the key record published and append a retirement cutoff in Unix seconds, for example:
               <pre><code>v=SDPP1; a=mldsa87; ph=&lt;fingerprint&gt;; na=1800000000</code></pre>
-              Update DNS and any <code>/.well-known/sdpp/&lt;selector&gt;.txt</code> copy together. Request fresh captures: the cutoff changes the record. Older signatures carrying a trusted RFC 3161 timestamp whose upper uncertainty bound is on or before <code>na</code> continue to verify; unsigned-time or post-cutoff signatures fail closed as <strong>Unable to verify</strong>. This limits the damage if a retired private key is later stolen, without invalidating older timestamped documents.</li>
-            <li><strong>Full removal:</strong> when older files no longer need live verification, remove the selector's DNS (and HTTPS) records. Readers then see <strong>Unable to verify</strong> (unless they separately inspect optional archived DNSSEC evidence). Removing records is not revocation.</li>
+              Set the cutoff at most once, initially or later. Never change it or remove it except when revoking. Update DNS and any <code>/.well-known/sdpp/&lt;selector&gt;.txt</code> copy together. Request fresh captures: the cutoff changes the record. Older signatures carrying a trusted RFC 3161 timestamp whose upper uncertainty bound is on or before <code>na</code> continue to verify; unsigned-time or post-cutoff signatures fail closed as <strong>Unable to verify</strong>. This limits the damage if a retired private key is later stolen, without invalidating older timestamped documents.</li>
+            <li><strong>Full removal:</strong> when older files no longer need live verification, remove the selector's DNS (and HTTPS) records. Readers then see <strong>Unable to verify</strong> (unless they separately inspect optional archived DNSSEC evidence). Removing records is not revocation and does not free the selector for reuse.</li>
           </ul>
           <p>If the key may have been compromised <em>before</em> retirement, do not retire or delete it: revoke the selector immediately with an empty <code>ph=</code> instead.</p>
         </section>
         <section>
           <h2 id="revocation" tabindex="-1">Revoke a compromised key</h2>
           <p>Revoking a key changes its live status. It cannot erase a recipient's copy of an authenticated record and a joint timestamp. A saved DNSSEC signature can remain valid after revocation, so the proof alone cannot establish that the file predates it. <a href="./dns-vs-dnssec.html#limits">Keep DNSSEC signature lifetimes short</a> to reduce this window.</p>
-          <p>A revocation replaces the selector's key record with the same line and an empty <code>ph=</code>. Keep the selector's algorithm name; verifiers do not compare it for a revocation. For <code>press1</code>:</p>
+          <p>A revocation replaces the selector's key record with the same line and an empty <code>ph=</code>. Omit any <code>na</code> cutoff. Keep the selector's algorithm name; verifiers do not compare it for a revocation. For <code>press1</code>:</p>
           <pre><code>v=SDPP1; a=mldsa87; ph=</code></pre>
           <ol>
             <li><strong>Publish it in DNS</strong> as the only SDPP TXT record at <code>press1._sdpp.acme.example.org</code>, replacing the key record.</li>
-            <li><strong>DNS revocation takes effect without a website check.</strong> Immediately update any <code>press1.txt</code> copy and request fresh captures. Do not delay revocation for an archive, a history entry or a website update.</li>
-            <li><strong>Remove <code>press1.pub</code></strong>, which no longer matches a key record.</li>
+            <li><strong>DNS revocation takes effect without a website check.</strong> Immediately update any <code>press1.txt</code> copy and request fresh captures. Do not delay revocation for an archive or a website update.</li>
             <li><strong>Check it</strong> with the <a href="./check-domain.html">Domain Setup Checker</a>: it reports <em>Revoked (DNSSEC)</em> or <em>Revoked (DNS)</em> when the DNS change is visible.</li>
             <li><strong>Rotate:</strong> create a key under a new selector as above and re-sign the files that should stay valid.</li>
           </ol>
           <p>A revocation is one-way. Never delete the revocation record (that would turn Revoked into Unable to verify) and never reuse the selector. It applies to every signature under the selector, including files with an earlier trusted timestamp, because a timestamp cannot show that the key was still safe at that time. DNS caches can delay the change until the old record's TTL expires.</p>
-        </section>
-        <section>
-          <h2 id="key-history" tabindex="-1">Record the change in your key history</h2>
-          <p>A <a href="./key-history.html">key history</a> is an append-only file at <code>https://acme.example.org/.well-known/sdpp/history/entries.txt</code>. Unsigned DNS publishers must record every addition, retirement and revocation. A new key signs its addition, your offline root can endorse changes, and SHA-512 links each entry to its predecessor. A monitor can compare this chain with a saved copy and DNS. Only DNS authorizes keys. Run these commands on the computer holding <code>root.pem</code> and <code>entries.txt</code>.</p>
-          <h3>A new key: the history first, then the key record</h3>
-          <ol>
-            <li><strong>Append the new key, endorsed by the root key</strong>, once you have created <code>press2.pem</code> (step 1 above):
-              <pre><code>sdpp history-add --history entries.txt --domain acme.example.org --selector press2 --key press2.pem --endorser root --endorser-key root.pem</code></pre>
-              It prints the next steps:
-              <pre><code>entries.txt
-  Entry        #2  2026-12-14 07:31:54 UTC  add press2, endorsed by root
-  Entries      3
-
-Next:
-1. Publish entries.txt, unchanged, at https://acme.example.org/.well-known/sdpp/history/entries.txt
-2. Then publish the DNS key record:
-     press2._sdpp.acme.example.org TXT "v=SDPP1; a=mldsa87; ph=BU2qxHmEi5Jn6kO+s72+HAz0SEIxtTjO7gH9N5huYEZ/WiHWBgAsKfeY/mYnWR7/bawEb2NHl0HlRX5j5lUrtQ=="
-3. For unsigned DNS, serve the exact TXT value at https://acme.example.org/.well-known/sdpp/press2.txt
-   Request a capture and confirm a matching replay before signing:
-     sdpp witness save --domain acme.example.org --selector press2
-     sdpp witness status --domain acme.example.org --selector press2</code></pre></li>
-            <li><strong>Publish <code>entries.txt</code> unchanged.</strong> Preserve its LF line endings and check the served copy with <code>sdpp history-verify --domain acme.example.org</code>.</li>
-            <li><strong>Only then publish the key record of <code>press2</code></strong> (step 2 above), so that monitors never find a key in DNS that the history lacks.</li>
-          </ol>
-          <h3>A retirement: the same cutoff in the history and the key record</h3>
-          <p>Record the cutoff that you give the key record: the entry's <code>na</code> must equal the record's <code>na</code>.</p>
-          <pre><code>sdpp history-retire --history entries.txt --domain acme.example.org --selector press1 --not-after 1800000000 --endorser root --endorser-key root.pem</code></pre>
-          <p>Publish the entry as above, then end the key record of <code>press1</code>, and its HTTPS copy if you serve one, with <code>; na=1800000000</code>. The tool prints the exact line.</p>
-          <h3>A revocation: the key record first, then the history</h3>
-          <p>A revocation is urgent, and only the key record makes it effective. <a href="#revocation">Revoke the key record</a> first, then append the revocation to the history and publish it:</p>
-          <pre><code>sdpp history-revoke --history entries.txt --domain acme.example.org --selector press1 --endorser root --endorser-key root.pem</code></pre>
-          <p>A key may also endorse its own retirement or revocation (<code>--endorser press1 --endorser-key press1.pem</code>) when the root key is out of reach.</p>
-          <p>Entries are never edited or deleted: to correct a mistake, append another entry. If you lose every key that can endorse a change, or the domain changes hands, continue the same history with an unendorsed entry (<code>--unendorsed</code>). Verifiers and monitors flag it, but a new history would look like a rewrite.</p>
         </section>
         <section>
           <h2 id="results" tabindex="-1">What readers see</h2>
@@ -124,7 +89,6 @@ Next:
             <dt>Key record deleted</dt><dd><strong>Unable to verify</strong>: a missing record is never evidence of revocation. Optional archived DNSSEC evidence (<code>dns=</code>), if attached, is reported separately and never upgrades live verification.</dd>
             <dt>Revocation in live DNS</dt><dd><strong>Revoked</strong>, for every file signed with that selector (overrides any timestamp or archived DNSSEC proof).</dd>
             <dt>Newest archived copy differs from unsigned DNS</dt><dd><strong>Unable to verify</strong>. A conflicting capture is not DNS revocation. Check the live records and request a new capture.</dd>
-            <dt>Any key history entry</dt><dd>No change: the key history is informational. Readers who choose to check it see, with the result, when the key was added, which key endorsed it, and any retirement or revocation recorded for it.</dd>
           </dl>
         </section>
       </article>

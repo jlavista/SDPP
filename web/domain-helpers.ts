@@ -4,8 +4,6 @@ import {
 import { suffixList } from './domain-age';
 import { registrableDomain } from './rdap';
 import type { ClassifiedDns } from './doh';
-import type { HistoryLookup } from './history-ui';
-import { compareHistoryDns } from './keyhistory';
 import type { HttpsCheck } from './network';
 import { checkWitnesses, type Assessment } from './witness';
 
@@ -103,15 +101,6 @@ export function witnessFileWarning(file: HttpsCheck) {
     ? 'For witnesses, avoid redirects and use only an optional final LF.' : '';
 }
 
-export function publicationHistory(lookup: HistoryLookup, selector: string, line: string): Finding {
-  const { report } = lookup;
-  if (!report) return { kind: 'warn', summary: `Key history unavailable: ${lookup.unavailable}` };
-  if (report.error) return { kind: 'invalid', summary: `Invalid key history: ${report.error.text}` };
-  const difference = compareHistoryDns(report, new Map([[selector, line]])).find(f => f.selector === selector);
-  if (difference) return { kind: 'invalid', summary: difference.text };
-  return { kind: 'verified', summary: `The signed key history matches DNS for ${selector}.` };
-}
-
 /** Publisher readiness is stricter than a reader's live DNS result. */
 export function verdict(
   dns: ClassifiedDns,
@@ -120,7 +109,6 @@ export function verdict(
   domain: string,
   selector: string,
   ownerName: string,
-  history?: Finding,
   record?: Assessment,
 ): Verdict {
   const { diag, key, dnsError } = dns;
@@ -161,14 +149,12 @@ export function verdict(
     const warning = witnessFileWarning(https);
     if (warning) pending.push(warning);
   }
-  if (!history) pending.push('Check the signed key history.');
-  else if (history.kind !== 'verified') pending.push('Publish a valid signed key history matching this record.');
   if (record?.firstSeen == null) pending.push('Confirm a matching witness capture.');
   if (pending.length) {
     return { badge: 'Setup incomplete', kind: 'warn', summary: `${agreement} ${pending.join(' ')}${retiredNote}${pubWarning}` };
   }
   return { badge: record?.onRecordSince != null ? 'Ready (DNS + public record)' : 'Ready (DNS + witness)', kind: 'verified',
-    summary: `${agreement} The website record, signed key history and a witness capture match.${retiredNote}${pubWarning}` };
+    summary: `${agreement} The website record and a witness capture match DNS.${retiredNote}${pubWarning}` };
 }
 
 export function checkPublicRecord(domain: string, selector: string, line: string) {

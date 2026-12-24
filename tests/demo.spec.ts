@@ -487,6 +487,7 @@ test.describe('Reading guides without JavaScript', () => {
     for (const [name, file] of [
       ['Cryptographic test vectors (JSON)', 'sdpp-test-vectors-00.json'],
       ['Negative vectors (JSON)', 'sdpp-negative-vectors-00.json'],
+      ['Evidence and retirement vectors (JSON)', 'sdpp-evidence-vectors-00.json'],
       ['DNS and HTTPS assurance cases (JSON)', 'sdpp-dns-assurance-cases-00.json'],
       ['Key record witness cases (JSON)', 'sdpp-witness-cases-00.json'],
       ['RFC 3161 timestamp example (JSON)', 'sdpp-timestamp-example-00.json'],
@@ -499,13 +500,12 @@ test.describe('Reading guides without JavaScript', () => {
     await expect(page.getByRole('heading', { name: 'Signing Input and Protected Content' })).toBeInViewport();
     await expect(page.getByRole('heading', { name: 'Reference Test Vector' })).toBeVisible();
     expect(await noOverflow(page)).toBe(true);
-    await checkDownload('Download the core draft (IETF Markdown)', 'public/drafts/draft-lavista-sdpp-02.md');
-    await checkDownload('Download the witness draft (IETF Markdown)', 'public/drafts/draft-lavista-sdpp-witness-00.md');
+    await checkDownload('Download the core draft (IETF Markdown)', 'public/drafts/draft-lavista-sdpp-03.md');
+    await checkDownload('Download the witness draft (IETF Markdown)', 'public/drafts/draft-lavista-sdpp-witness-01.md');
     await checkDownload('Witness policy (JSON)', 'trust/witness-policy-2026-12-22.json');
     for (const [label, part, revision, anchor] of [
-      ['evidence', 'evidence', '02', 'trust-policy-and-reporting'],
-      ['key-history', 'key-history', '01', 'monitoring'],
-      ['embedded-bindings', 'embedded', '02', 'html'],
+      ['evidence', 'evidence', '03', 'trust-policy-and-reporting'],
+      ['embedded-bindings', 'embedded', '03', 'html'],
     ]) {
       await checkDownload(`Download the ${label} draft (IETF Markdown)`, `public/drafts/draft-lavista-sdpp-${part}-${revision}.md`);
       const id = `${part}-${anchor}`;
@@ -544,7 +544,7 @@ test('every page passes an automated WCAG 2.2 AA accessibility check', async ({ 
   test.setTimeout(150_000);
   await page.route(/^https:\/\//, route => route.abort());
   const pages = ['./', 'setup.html', 'integrations.html', 'verify-file.html', 'check-domain.html', 'sign.html', 'sign-file.html', 'cli.html', 'desktop.html',
-    'downloads.html', 'rotate.html', 'key-history.html', 'demo.html', 'basics.html', 'requirements.html', 'principles.html', 'history.html', 'faq.html',
+    'downloads.html', 'rotate.html', 'demo.html', 'basics.html', 'requirements.html', 'principles.html', 'history.html', 'faq.html',
     'publishers.html', 'users.html', 'developers.html', 'specifications.html', '404.html'];
   const failures: string[] = [];
   const audit = async (path: string) => {

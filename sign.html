@@ -23,7 +23,7 @@
         <h1>Create your key &amp; publish it.</h1>
         <p class="lede">Generate an ML-DSA key pair, get the DNS TXT record for your domain and sign public or private files locally. Your files and private key stay in this tab. Only the optional evidence step uses the network. For a long-lived or high-value key, run <code>sdpp keygen</code> from the <a href="./cli.html">command-line tool</a> on an offline machine.</p>
       </div>
-      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-02</code></a></p>
+      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-03</code></a></p>
     </header>
     <noscript><p>This workbench needs JavaScript to generate keys and sign files locally in your browser. Nothing is ever uploaded. You can still follow the <a href="./publishers.html">publisher guide</a>.</p></noscript>
 
@@ -90,9 +90,6 @@
               <label for="sign-witness" class="field-gap">Key record witness pointers <span>(optional, comma-separated)</span></label>
               <input id="sign-witness" placeholder="perma:AB12-CD34" autocomplete="off" spellcheck="false">
               <p class="hint">Unsigned hints travel with the signature. Paste a Perma.cc capture ID as shown, not a URL. Indexed archives need no hint.</p>
-              <label for="sign-history-file" class="field-gap">Key history (entries.txt) <span>(optional)</span></label>
-              <input id="sign-history-file" type="file" accept=".txt,text/plain" aria-describedby="sign-history-hint">
-              <p class="hint" id="sign-history-hint">Choose your copy of <a href="./key-history.html"><code>entries.txt</code></a> to check it locally and add an optional pointer (<code>kh=</code>) to its newest entry. This does not publish the history.</p>
             </details>
             <label class="check-row field-gap"><input id="sign-dns-evidence" type="checkbox" checked aria-describedby="evidence-privacy"><span>Include DNSSEC evidence and a trusted timestamp when available</span></label>
             <p class="hint" id="evidence-privacy">Cloudflare receives your domain and selector. For a matching DNSSEC key, the browser sends a hash and a random nonce to Certum via rfc3161.ai.moda. The resolver and relay see your IP address. Uncheck to sign offline. If evidence fails, the signature is still saved with a warning. <a href="./privacy.html#signing">Privacy details</a></p>
@@ -130,7 +127,7 @@
               <pre id="https-key-body"></pre>
             </div>
             <p class="downloads"><a id="download-https-key" download>Download key file</a></p>
-            <p><a href="./basics.html#dnssec-and-dns">DNSSEC is recommended</a> and needs no website copy, history or witness. For unsigned DNS, first <a href="./publishers.html#key-history">publish a signed history</a>. Serve this line without redirects and <a href="./publishers.html#witnesses">confirm a witness capture</a> before using the key. Readers check three resolvers and, by default, archives rather than your website.</p>
+            <p><a href="./basics.html#dnssec-and-dns">DNSSEC is recommended</a> and needs no website copy or witness. For unsigned DNS, serve this line without redirects and <a href="./publishers.html#witnesses">confirm a witness capture</a> before using the key. Readers check three resolvers and, by default, archives rather than your website.</p>
 
             <p class="domain-meta field-gap">Optional: the public key itself, for people and tools that want to fetch it, at:<br><code id="pub-path-url"></code></p>
             <p class="downloads"><a id="download-pub-key" download>Download public key</a></p>

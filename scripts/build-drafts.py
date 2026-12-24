@@ -37,9 +37,11 @@ if __name__ == "__main__":
     ruby_script = Path(kramdown)
     if ruby_script.suffix.lower() == ".bat":
         ruby_script = ruby_script.with_suffix("")
-    sources = sorted(Path("public", "drafts").glob("draft-lavista-sdpp*-??.md"))
-    if not sources:
-        sys.exit("Run the draft build from the repository root.")
+    # Older revisions are published, signed artifacts; never render them in place.
+    sources = [Path("public", "drafts", f"draft-lavista-sdpp-{revision}.md")
+               for revision in ("03", "evidence-03", "witness-01", "embedded-03")]
+    if not all(source.is_file() for source in sources):
+        sys.exit("Run the draft build from the repository root with all current sources.")
     Path("build").mkdir(exist_ok=True)
     os.environ.setdefault("KRAMDOWN_REFCACHEDIR", str(Path("build", "sdpp-rfc-cache").resolve()))
     for draft in sources:

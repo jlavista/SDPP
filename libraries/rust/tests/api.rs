@@ -914,15 +914,13 @@ fn sign_folder_does_not_skip_forged_or_other_key_same_selector_record() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
-// --- Key history additions: the kh pointer and the na cutoff ------------------------------------------------------
-
 #[test]
-fn every_signing_function_appends_the_history_pointer() {
+fn every_signing_function_appends_the_witness_pointer() {
     let k = key("mldsa65", 21);
     let txt = dns_txt_record(&public_key(&k), None).unwrap();
-    let pointer = STANDARD.encode(Sha512::digest(b"the newest key history entry"));
-    let tail = format!("; kh={pointer}");
-    let with = SignOptions { history_pointer: Some(pointer.clone()), ..at(T) };
+    let pointer = "ia:20261121120000".to_string();
+    let tail = format!("; wit={pointer}");
+    let with = SignOptions { witness_pointers: vec![pointer.clone()], ..at(T) };
     let secure = |sidecar: Option<Vec<u8>>| VerifyOptions {
         sidecar,
         lookup_txt: dns(DnsState::Secure, &[&txt]),
@@ -934,7 +932,7 @@ fn every_signing_function_appends_the_history_pointer() {
     let sidecar = sign_detached(CONTENT, "example.org", "key1", &k, &with).unwrap();
     let line = first_line(&sidecar);
     assert!(line.ends_with(&tail), "{line}");
-    assert_eq!(parse_record(&line).unwrap().evidence, [("kh".to_string(), pointer.clone())]);
+    assert_eq!(parse_record(&line).unwrap().evidence, [("wit".to_string(), pointer.clone())]);
     assert!(is_verified(&verify(CONTENT, &secure(Some(sidecar))).unwrap()));
 
     let image = sign_embedded(&png(), "example.org", "key1", &k, &with).unwrap();
@@ -949,7 +947,7 @@ fn every_signing_function_appends_the_history_pointer() {
     assert_eq!(detached.mode, SignMode::Detached);
     assert!(first_line(detached.sidecar.as_deref().unwrap()).ends_with(&tail));
 
-    let root = scratch("sdpp-api-history-pointer");
+    let root = scratch("sdpp-api-witness-pointer");
     std::fs::write(root.join("a.png"), png()).unwrap();
     std::fs::write(root.join("notes.txt"), CONTENT).unwrap();
     assert_eq!(sign_folder(&root, "example.org", "key1", &k, &with).unwrap().len(), 2);
@@ -959,22 +957,12 @@ fn every_signing_function_appends_the_history_pointer() {
     assert!(first_line(&std::fs::read(root.join("notes.txt.sdpp")).unwrap()).ends_with(&tail));
     std::fs::remove_dir_all(&root).unwrap();
 
-    // Anything but canonical padded Base64 of 64 octets is refused before anything is signed or written.
-    let untouched = scratch("sdpp-api-history-pointer-refused");
+    let untouched = scratch("sdpp-api-witness-pointer-refused");
     std::fs::write(untouched.join("notes.txt"), CONTENT).unwrap();
-    let zeros = STANDARD.encode([0u8; 64]);
-    let bad_pointers = [
-        "AAAA".to_string(),
-        String::new(),
-        STANDARD.encode([7u8; 48]),
-        URL_SAFE_NO_PAD.encode(Sha512::digest(b"entry")),
-        format!("{}B==", &zeros[..85]),
-        format!("{pointer} "),
-        format!("{pointer}; s=key2"),
-    ];
-    let refused = |result: Result<()>| matches!(result, Err(Error::InvalidArgument(_)));
+    let bad_pointers = [String::new(), "perma:abc".to_string(), format!("{pointer} "), format!("{pointer}; s=key2")];
+    let refused = |result: Result<()>| matches!(result, Err(Error::Format(_)));
     for bad in bad_pointers {
-        let options = SignOptions { history_pointer: Some(bad.clone()), ..at(T) };
+        let options = SignOptions { witness_pointers: vec![bad.clone()], ..at(T) };
         assert!(refused(sign_detached(CONTENT, "example.org", "key1", &k, &options).map(drop)), "{bad}");
         assert!(refused(sign_embedded(&png(), "example.org", "key1", &k, &options).map(drop)), "{bad}");
         assert!(refused(sign_file(&jpeg(), "example.org", "key1", &k, &options).map(drop)), "{bad}");

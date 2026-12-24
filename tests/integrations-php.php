@@ -43,6 +43,14 @@ assertTrue(!$drupalVal->isRevocationRecord($validTxt), 'Drupal distinguishes act
 assertTrue(SdppValidator::isRevocationRecord($revTxt), 'OJS detects revocation record');
 assertTrue(!SdppValidator::isRevocationRecord($validTxt), 'OJS distinguishes active key record');
 
+foreach (['WP' => [SDPP_Validator::class, 'can_update_key_record'], 'Drupal' => [$drupalVal, 'canUpdateKeyRecord'],
+          'OJS' => [SdppValidator::class, 'canUpdateKeyRecord']] as $name => $allowed) {
+    $retired = $validTxt . '; na=100';
+    assertTrue($allowed($validTxt, $retired) && $allowed($retired, $revTxt), "$name allows retirement then revocation");
+    assertTrue(!$allowed($retired, $validTxt) && !$allowed($retired, $validTxt . '; na=101'), "$name fixes the cutoff");
+    assertTrue(!$allowed($revTxt, $validTxt) && !$allowed($validTxt, str_replace('87', '65', $revTxt)), "$name binds the algorithm and rejects reactivation");
+}
+
 // 2. WordPress detached & embedded signature upload validation (pure PHP).
 $tmpDir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'sdpp-php-test-' . bin2hex(random_bytes(4));
 mkdir($tmpDir, 0700, true);

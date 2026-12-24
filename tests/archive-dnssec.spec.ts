@@ -968,6 +968,7 @@ test('verify-file.html offline archive-only mode performs zero network calls and
   await openAdvanced(page);
   await expect(page.locator('#verify-mode')).toHaveValue('online');
   await page.locator('#verify-mode').selectOption('offline-archive');
+  await page.locator('#registration-opt-in').check();
 
   // Feed a valid ML-DSA-87 signature carrying an unverified/syntactic dns= payload.
   const dummyDns = base64(new Uint8Array([0x00, 0x00, 0x10, 0x00, 0x01]));

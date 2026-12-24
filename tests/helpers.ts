@@ -8,8 +8,6 @@ import { readFileSync } from 'node:fs';
 import { delimiter, resolve } from 'node:path';
 import vectors from '../fixtures/sdpp-test-vectors-00.json' with { type: 'json' };
 import embedded from '../fixtures/sdpp-embedded-vectors-00.json' with { type: 'json' };
-import { generateKey } from '../web/keyfile';
-import { historyAdd } from '../web/keyhistory';
 
 export { AUTHENTIC_DATA, decode, encode, RECURSION_AVAILABLE, type Packet };
 
@@ -153,11 +151,10 @@ export async function secureDns(page: Page, lookups: string[], state: { txt: str
 
 /**
  * sdpp.net as it is deployed: an unsigned zone (no DNSSEC) whose key records are also served over HTTPS.
- * `lines` maps selectors to key record lines, `pubs` to optional `.pub` bodies; `history` is the optional key history
- * (HTTP 404 without it). Anything else is recorded and aborted.
+ * `lines` maps selectors to key record lines, `pubs` to optional `.pub` bodies. Anything else is recorded and aborted.
  */
 export async function sdppNetInsecure(page: Page, lines: Record<string, string>, unexpected: string[],
-  pubs: Record<string, string> = {}, history?: string) {
+  pubs: Record<string, string> = {}) {
   await page.route(/^https:\/\//, async route => {
     const url = new URL(route.request().url());
     if (url.origin === 'https://archive.org' && url.pathname === '/wayback/available') {
@@ -169,11 +166,6 @@ export async function sdppNetInsecure(page: Page, lines: Record<string, string>,
     // check-domain.html also looks up the domain age, starting at IANA's RDAP bootstrap registry (tests/signals.spec.ts).
     if (url.href === 'https://data.iana.org/rdap/dns.json') {
       return route.fulfill({ status: 404, contentType: 'text/plain', headers: ACAO, body: 'Not found' });
-    }
-    if (url.href === 'https://sdpp.net/.well-known/sdpp/history/entries.txt') {
-      return history === undefined
-        ? route.fulfill({ status: 404, contentType: 'text/plain', headers: ACAO, body: 'Not found' })
-        : route.fulfill({ status: 200, contentType: 'text/plain', headers: ACAO, body: history });
     }
     const file = /^https:\/\/sdpp\.net\/\.well-known\/sdpp\/([a-z0-9-]+)\.(txt|pub)$/.exec(url.href);
     const body = file && (file[2] === 'txt' ? lines[file[1]] : pubs[file[1]]);
@@ -235,20 +227,6 @@ export async function accessibleAt320(page: Page, browserName: string) {
   await page.setViewportSize({ width: 320, height: 800 });
   expect(await noOverflow(page)).toBe(true);
   if (size) await page.setViewportSize(size);
-}
-
-/** 2026-11-18 10:00:00 UTC, before the records signed in the key history tests (2026-11-21). */
-export const T0 = 1794996000;
-
-export const entriesText = (lines: readonly string[]) => lines.map(line => `${line}\n`).join('');
-
-/** A root key and `selector`, endorsed by it, in a new key history of example.org (added at T0 and T0 + 600). */
-export function newHistory(selector: string) {
-  const root = generateKey('mldsa87');
-  const key = generateKey('mldsa87');
-  const lines = [historyAdd([], 'example.org', 'root', root, { root: true, time: T0 })];
-  lines.push(historyAdd(lines, 'example.org', selector, key, { endorser: { selector: 'root', key: root }, time: T0 + 600 }));
-  return { root, key, lines };
 }
 
 /** Clicks a download link and returns the saved bytes (use only for text, key and PNG files). */

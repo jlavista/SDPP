@@ -37,8 +37,6 @@ INFORMATIONAL_EDE = frozenset({29})
 REDIRECT_STATUSES = frozenset({301, 302, 307, 308})
 URL_REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 LOCAL_SUFFIXES = (".localhost", ".local", ".internal", ".home.arpa")
-HISTORY_PATH = "/.well-known/sdpp/history/entries.txt"
-MAX_HISTORY = 16777216
 PUBLIC_HOST = re.compile(r"(?=.{4,253}\Z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])")
 
 
@@ -392,13 +390,6 @@ def fetch_https_key(domain: str, selector: str, *, exact_url: bool = False) -> b
     256 octets, HTTP 200 and `text/plain`, at most one redirect allowed by `redirect_allowed`. Returns the body."""
     owner(domain, selector)
     return _fetch(domain, f"/.well-known/sdpp/{selector}.txt", MAX_HTTPS_KEY, 8, "Publisher HTTPS key line", exact_url=exact_url)
-
-
-def fetch_history(domain: str) -> bytes:
-    """GET the key history `https://<domain>/.well-known/sdpp/history/entries.txt` under the same rules as
-    `fetch_https_key`, with at most 16777216 octets. Returns the body; `DiscoveryError` means unavailable."""
-    owner(domain, "a")
-    return _fetch(domain, HISTORY_PATH, MAX_HISTORY, 60, "Key history")
 
 
 def _https_target(url: str) -> tuple[str, str]:

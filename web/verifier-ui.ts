@@ -5,10 +5,7 @@ import {
 import { download, el, element } from './dom';
 import { endpoints, liveResolver, type Provider } from './doh';
 import { bindingLabel, detect, extract, SUPPORTED_FORMATS, UnsupportedProfile } from './embed';
-import {
-  fetchHistories, signalNote, signalRows, signedRecords, unavailableRegistration, type HistoryLookup,
-  type Signal,
-} from './history-ui';
+import { signalNote, signalRows, signedRecords, unavailableRegistration, type Signal } from './registration-ui';
 import { publisherLine } from './network';
 import { displayDomain, humanState, inputDomain, resembles, summarize } from './results';
 import type { Registration } from './rdap';
@@ -311,7 +308,7 @@ function detailsPanel(row: Result, lookupNote: string): HTMLDetailsElement {
 }
 
 /**
- * Shows a verification report. `signals`, given only when the reader opted in to the key history or the domain age,
+ * Shows a verification report. `signals`, given only when the reader opted in to the domain age check,
  * holds the informational rows of each record (see signalRows); they never change the results.
  */
 export function show(
@@ -452,7 +449,7 @@ export function show(
   const signalText = signals ? signalNote(signals, 'the results above') : null;
   if (signalText) {
     const note = element('p', signalText);
-    note.className = 'history-note';
+    note.className = 'registration-note';
     target.append(note);
   }
   const footer = element('p', fixture
@@ -488,7 +485,6 @@ export function wireFileVerifier(onChange?: () => void) {
   const tsaLabel = document.getElementById('tsa-label');
   const builtInTsaLabel = tsaLabel?.textContent ?? 'Built-in TSA roots';
   const modeLabel = document.getElementById('mode-label');
-  const historyInput = document.getElementById('history-opt-in') as HTMLInputElement | null;
   const publisher = el<HTMLInputElement>('publisher-opt-in');
   const witness = el<HTMLInputElement>('witness-check');
   const expected = el<HTMLInputElement>('expected-domain');
@@ -517,7 +513,6 @@ export function wireFileVerifier(onChange?: () => void) {
       return undefined;
     }
   }
-  const historyLabel = document.getElementById('history-label');
   const registrationInput = document.getElementById('registration-opt-in') as HTMLInputElement | null;
   const registrationLabel = document.getElementById('registration-label');
   const dropzone = document.getElementById('dropzone');
@@ -556,7 +551,6 @@ export function wireFileVerifier(onChange?: () => void) {
       modeLabel.textContent = isOfflineArchiveOnly() ? ' · Offline archive-only'
         : `${verifyMode?.value === 'local' ? ' · Local DNSSEC' : ''}${publisher.checked ? ' · Publisher HTTPS' : ''}`;
     }
-    if (historyLabel) historyLabel.textContent = historyInput?.checked ? ' · Key history' : '';
     if (registrationLabel) registrationLabel.textContent = registrationInput?.checked ? ' · Domain age' : '';
   }
 
@@ -647,7 +641,6 @@ export function wireFileVerifier(onChange?: () => void) {
   el('provider').addEventListener('change', clearResult);
   verifyMode?.addEventListener('change', clearResult);
   twoAuthorities?.addEventListener('change', clearResult);
-  historyInput?.addEventListener('change', clearResult);
   registrationInput?.addEventListener('change', clearResult);
 
   tsaInput.addEventListener('change', () => {
@@ -707,12 +700,9 @@ export function wireFileVerifier(onChange?: () => void) {
 
   syncLabels();
 
-  /**
-   * History and RDAP are opt-in. Offline archive-only mode makes no requests for either.
-   */
+  // RDAP is opt-in; offline archive-only mode never queries a registry.
   async function signalsFor(report: Report, payload: Uint8Array): Promise<Signal[][] | undefined> {
-    const history = !!historyInput?.checked, registration = !!registrationInput?.checked;
-    if (!history && !registration) return undefined;
+    if (!registrationInput?.checked) return undefined;
     const records = signedRecords(payload, report.records.length).map((record, i) => {
       const status = report.records[i].status;
       return status.startsWith('Verified') || status === 'Revoked' ? record : null;
@@ -720,19 +710,15 @@ export function wireFileVerifier(onChange?: () => void) {
     const domains = [...new Set(records.filter(r => r !== null).map(r => r.domain))];
     const now = Math.floor(Date.now() / 1000);
     const offline = isOfflineArchiveOnly() ? 'offline archive-only mode makes no network requests' : null;
-    const registrationsFound: Promise<Map<string, Registration>> = !registration ? Promise.resolve(new Map())
-      : offline !== null ? Promise.resolve(new Map(domains.map(d => [d, unavailableRegistration(d, offline)])))
-        : import('./domain-age').then(m => m.checkRegistrations(domains, now))
-          .catch((error: unknown) => {
-            const reason = error instanceof Error ? error.message || error.name : String(error);
-            return new Map(domains.map(d => [d, unavailableRegistration(d, reason)]));
-          });
-    let histories = new Map<string, HistoryLookup>();
-    if (history) {
-      histories = await fetchHistories(records, offline !== null ? async () => ({ unavailable: offline }) : undefined);
-    }
-    const registrations = await registrationsFound;
-    return records.map(record => signalRows(record, histories, registrations, now));
+    if (!domains.length) return undefined;
+    const registrations: Map<string, Registration> = offline !== null
+      ? new Map(domains.map(d => [d, unavailableRegistration(d, offline)]))
+      : await import('./domain-age').then(m => m.checkRegistrations(domains, now))
+        .catch((error: unknown) => {
+          const reason = error instanceof Error ? error.message || error.name : String(error);
+          return new Map(domains.map(d => [d, unavailableRegistration(d, reason)]));
+        });
+    return records.map(record => signalRows(record, registrations, now));
   }
 
   const runVerify = (confirmDomain?: string) => action(fileResult, async () => {

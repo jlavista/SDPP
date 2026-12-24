@@ -1,15 +1,10 @@
 /**
- * SDPP .well-known/sdpp/ Cloudflare Worker (v0.4.0-preview.4, BSD-3-Clause)
+ * SDPP .well-known/sdpp/ Cloudflare Worker (v0.4.0-preview.5, BSD-3-Clause)
  *
  * Serves /.well-known/sdpp/<selector>.txt and /.well-known/sdpp/<selector>.pub
- * at the Cloudflare edge with exact SDPP headers (text/plain + CORS), while
- * passing every other request straight through to your origin site (Wix,
- * Squarespace, Webflow, Shopify, Ghost, WordPress, or any custom host).
- *
- * Key history (required for unsigned DNS) stays on your origin: GET and HEAD requests for
- * /.well-known/sdpp/history/entries.txt pass through unchanged, with
- * Access-Control-Allow-Origin: * added. Every other
- * path under /.well-known/sdpp/ is 404.
+ * at the Cloudflare edge with text/plain and CORS headers. Other GET and
+ * HEAD requests under /.well-known/sdpp/ return 404. Requests outside that
+ * path pass through unchanged to the origin.
  *
  * Configure keys either via the SDPP_KEYS environment variable (JSON map) or
  * directly in INLINE_KEYS below when pasting into the Cloudflare Dashboard.
@@ -29,10 +24,6 @@ const MAX_CACHE_SECONDS = 300;
 
 export function isValidSelector(selector) {
   return typeof selector === 'string' && SELECTOR_RE.test(selector);
-}
-
-export function isHistoryPath(tail) {
-  return tail === 'history/entries.txt';
 }
 
 const MAX_UNIX_TIME = 253402300799;
@@ -105,13 +96,6 @@ export async function handleSdppRequest(request, env, originFetch = fetch) {
   }
 
   const tail = url.pathname.slice(PREFIX.length);
-  if (isHistoryPath(tail)) {
-    const origin = await originFetch(request);
-    const response = new Response(origin.body, origin);
-    response.headers.set('Access-Control-Allow-Origin', '*');
-    return response;
-  }
-
   const match = /^([^/]+)\.(txt|pub)$/.exec(tail);
   if (!match) {
     return new Response('Not Found\n', { status: 404, headers: sdppHeaders({ 'Cache-Control': 'no-store' }) });

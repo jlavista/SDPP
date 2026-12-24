@@ -637,26 +637,6 @@ final class Doh {
                 "Publisher HTTPS key unavailable or invalid", Doh::publisherGet);
     }
 
-    /** The path of a domain's key history, {@code entries.txt}. */
-    static final String HISTORY_PATH = KeyHistory.DIRECTORY + "entries.txt";
-
-    /**
-     * GETs the key history {@code https://<domain>/.well-known/sdpp/history/entries.txt} under the rules of
-     * {@link #fetchHttpsKey} (60-second budget, at most 16,777,216 octets) and returns the body.
-     */
-    static byte[] fetchHistory(String domain) {
-        return fetchHistory(domain, Doh::publisherGet);
-    }
-
-    /** {@link #fetchHistory(String)} with {@code getter} in place of the network; a test seam. */
-    static byte[] fetchHistory(String domain, Getter getter) {
-        if (domain == null) {
-            throw new SdppFormatException("Invalid domain or selector");
-        }
-        Core.owner(domain, "a");
-        return publisherFetch(domain, HISTORY_PATH, KeyHistory.MAX_HISTORY, 60, "Key history unavailable", getter);
-    }
-
     /**
      * One GET of a publisher path from a host, without following redirects; a test seam for {@link #publisherFetch}.
      */

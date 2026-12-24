@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import worker, { handleSdppRequest, isValidKeyRecord, isValidPublicKey, isValidSelector, parseKeysConfig } from '../src/worker.js';
+import { handleSdppRequest, isValidKeyRecord, isValidPublicKey, isValidSelector, parseKeysConfig } from '../src/worker.js';
 import { buildDnsTxtPayload, defaultScriptName, mergeKeysMap, upsertSdppOnCloudflare } from '../setup-cloudflare.mjs';
 
 const VALID_TXT = 'v=SDPP1; a=mldsa87; ph=t9kt2pa9nphQostmw+04Ov6poXYYlvz0ze2pmSlKy50whzg7rzLG1dPmGQQz7743SLgzrMB31kVyKCidgjfB7Q==';
@@ -21,6 +21,11 @@ test('retirement preserves a key and cannot be undone or extended', () => {
   assert.throws(() => mergeKeysMap(retired, 'pq1', VALID_TXT));
   assert.throws(() => mergeKeysMap(retired, 'pq1', `${VALID_TXT}; na=200`));
   assert.throws(() => mergeKeysMap(keys, 'old1', VALID_TXT));
+  assert.throws(() => mergeKeysMap(keys, 'pq1', REVOKED_TXT.replace('87', '65')));
+  assert.throws(() => mergeKeysMap(keys, 'old1', VALID_TXT, '', { allowOverwrite: true }));
+  const revoked = mergeKeysMap(retired, 'pq1', REVOKED_TXT);
+  assert.equal(revoked.pq1.txt, REVOKED_TXT);
+  assert.throws(() => mergeKeysMap(revoked, 'pq1', `${VALID_TXT}; na=200`));
   assert.ok(buildDnsTxtPayload('xn--e1afmkfd.xn--p1ai', 'pq1', VALID_TXT));
   assert.throws(() => buildDnsTxtPayload('xn--ls8h.example', 'pq1', VALID_TXT));
   assert.throws(() => buildDnsTxtPayload('xn--abc.example', 'pq1', VALID_TXT));
@@ -120,101 +125,16 @@ test('Worker passes non-SDPP traffic straight through to origin', async () => {
   assert.equal(await res.text(), 'origin ok');
 });
 
-function stubGlobalFetch(t) {
-  const realFetch = globalThis.fetch;
-  const origin = {
-    calls: [],
-    respond: () => {
-      throw new Error('the origin must not be contacted');
-    },
-  };
-  globalThis.fetch = async request => {
-    origin.calls.push({ url: request.url, method: request.method });
-    return origin.respond(request);
-  };
-  t.after(() => {
-    globalThis.fetch = realFetch;
-  });
-  return origin;
-}
-
-test('Worker passes the key history through to the origin, adding only CORS', async t => {
-  const origin = stubGlobalFetch(t);
-  origin.respond = request => {
-    const missing = new URL(request.url).hostname === 'missing.example.org';
-    return new Response(request.method === 'HEAD' ? null : `origin ${new URL(request.url).pathname}\n`, {
-      status: missing ? 404 : 200,
-      statusText: missing ? 'Not Found' : 'OK',
-      headers: { 'Content-Type': 'text/plain', 'Cache-Control': 'max-age=60', ETag: '"v1"' },
-    });
-  };
-
-  const name = 'entries.txt';
-  for (const method of ['GET', 'HEAD']) {
-    for (const host of ['example.org', 'missing.example.org']) {
-      const url = `https://${host}/.well-known/sdpp/history/${name}`;
-      origin.calls.length = 0;
-      const res = await handleSdppRequest(new Request(url, { method }), ENV);
-      const expected = host === 'missing.example.org' ? [404, 'Not Found'] : [200, 'OK'];
-      assert.deepEqual(origin.calls, [{ url, method }], `${method} ${name} reaches the origin once`);
-      assert.deepEqual([res.status, res.statusText], expected, `${method} ${name} keeps the origin status`);
-      assert.deepEqual(
-        [...res.headers],
-        [
-          ['access-control-allow-origin', '*'],
-          ['cache-control', 'max-age=60'],
-          ['content-type', 'text/plain'],
-          ['etag', '"v1"'],
-        ],
-        `${method} ${name} keeps the origin headers and adds only CORS`,
-      );
-      assert.equal(await res.text(), method === 'HEAD' ? '' : `origin /.well-known/sdpp/history/${name}\n`);
+test('unknown selector subpaths never contact the origin', async () => {
+  const origin = () => assert.fail('unexpected origin request');
+  for (const tail of ['history/entries.txt', 'sub/other.txt', 'sub/key1.txt.sdpp', 'sub%2Fkey1.txt']) {
+    for (const method of ['GET', 'HEAD']) {
+      const request = new Request(`https://example.org/.well-known/sdpp/${tail}`, { method });
+      const res = await handleSdppRequest(request, ENV, origin);
+      assert.equal(res.status, 404);
+      assert.equal(res.headers.get('Access-Control-Allow-Origin'), '*');
     }
   }
-
-  // The deployed entry point uses the global fetch, and an origin CORS header becomes exactly "*".
-  origin.respond = () => new Response('x\n', { headers: { 'Access-Control-Allow-Origin': 'https://a.example' } });
-  const res = await worker.fetch(new Request('https://example.org/.well-known/sdpp/history/entries.txt'), ENV);
-  assert.equal(res.headers.get('Access-Control-Allow-Origin'), '*');
-  assert.equal(await res.text(), 'x\n');
-});
-
-test('Worker keeps 404 for every other history path and never asks the origin', async t => {
-  const origin = stubGlobalFetch(t);
-  for (const path of [
-    'history',
-    'history/',
-    'history/other.txt',
-    'history/ENTRIES.txt',
-    'history/entries.txt/x',
-    'history/entries.txt.sdpp',
-    'history//entries.txt',
-    'history/sub/entries.txt',
-    'history/%65ntries.txt',
-    'history/entries%2Etxt',
-    'history%2Fentries.txt',
-    'history/%2e%2e/entries.txt',
-    'history/..%2Fentries.txt',
-    'History/entries.txt',
-  ]) {
-    const res = await handleSdppRequest(new Request(`https://example.org/.well-known/sdpp/${path}`), ENV);
-    assert.equal(res.status, 404, `expected 404 for ${path}`);
-    assert.equal(res.headers.get('Access-Control-Allow-Origin'), '*');
-  }
-  assert.deepEqual(origin.calls, []);
-
-  const options = await handleSdppRequest(
-    new Request('https://example.org/.well-known/sdpp/history/entries.txt', { method: 'OPTIONS' }),
-    ENV,
-  );
-  assert.equal(options.status, 204);
-  assert.equal(options.headers.get('Access-Control-Allow-Origin'), '*');
-  const post = await handleSdppRequest(
-    new Request('https://example.org/.well-known/sdpp/history/entries.txt', { method: 'POST', body: 'x' }),
-    ENV,
-  );
-  assert.equal(post.status, 405);
-  assert.deepEqual(origin.calls, []);
 });
 
 test('parseKeysConfig ignores invalid entries and broken JSON safely', () => {
@@ -313,6 +233,17 @@ test('setup-cloudflare scopes Workers per domain, merges selectors on rotation, 
     }), /deployment failed/);
     assert.deepEqual(writes, failure === 'upload' ? ['upload'] : ['upload', 'route']);
     storedWorkers.clear();
+  }
+
+  // A pre-existing DNS binding also protects a selector not yet in the Worker.
+  for (const content of [`"${REVOKED_TXT}"`, VALID_TXT_2, `"${VALID_TXT}; na=100"`]) {
+    await assert.rejects(upsertSdppOnCloudflare({
+      token: 'test', domain: 'news.example.org', selector: 'press1', txt: VALID_TXT,
+      fetchImpl: (url, init) => String(url).includes('/dns_records?type=TXT')
+        ? Response.json({ success: true, result: [{ id: 'old', content }] }) : mockFetch(url, init),
+    }), /already published/);
+    assert.equal(storedWorkers.size, 0);
+    assert.deepEqual(routes, []);
   }
 
   // First deployment: press1

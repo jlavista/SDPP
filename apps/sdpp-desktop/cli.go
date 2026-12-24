@@ -75,16 +75,11 @@ Commands:
   renew              Renew the last timestamp in place, keeping the original evidence
   timestamp-request  Write an offline RFC 3161 request for a signature
   timestamp-attach   Validate a TSA response and attach its token
-  history-add        Add a key to the domain's key history (an append-only record of key changes)
-  history-retire     Record a key's retirement cutoff in the key history
-  history-revoke     Record a key's revocation in the key history
-  history-verify     Check a key history and, with --dns, compare it with the live key records
-  history-publish    Archive a live history and matching public key files at Archive.org
   version            Print the version
   help               Show help for a command: sdpp help <command>
 
-Exit codes: 0 success; 1 when verify finds a signature that is not verified, check-domain finds the
-domain not ready, or history-verify finds an invalid history or a warning; 2 for usage errors and failures.
+Exit codes: 0 success; 1 for an unverified signature, incomplete publication or witness warning;
+2 for usage errors and failures.
 `
 
 const tsaHelp = `  --tsa URL               use only this RFC 3161 authority (no fallback)
@@ -104,20 +99,16 @@ Edge app window on Linux. When no window can be opened, the default browser is u
 
 Close the window, click Quit in the app, or press Ctrl+C to stop it.`,
 	"keygen": `Usage: sdpp keygen --domain DOMAIN --selector NAME [--alg mldsa87|mldsa65] [--out-dir DIR] [--key FILE]
-                   [--passphrase-env NAME] [--insecure-plaintext] [--root] [--json]
+                   [--passphrase-env NAME] [--insecure-plaintext] [--json]
 
 Creates a new ML-DSA signing key for DOMAIN and writes three new files (it never overwrites one):
   NAME.pem  the private key (PKCS#8, encrypted with a passphrase that is asked for twice)
   NAME.txt  the key record line: v=SDPP1; a=ALG; ph=<Base64 SHA-512 of the public key>
   NAME.pub  the public key in Base64 (an optional discovery file)
 Publish the NAME.txt line at NAME._sdpp.DOMAIN in DNS. DNSSEC is recommended and needs no website files.
-For unsigned DNS, publish a signed key history first (sdpp help history-add), serve the same NAME.txt at
+For unsigned DNS, serve the same NAME.txt at
 https://DOMAIN/.well-known/sdpp/NAME.txt and confirm a matching witness capture before signing.
 NAME.pub is optional. Keep the .pem file private.
-
-With --root it creates a root key for the domain's key history instead (see "sdpp help history-add"): it writes
-only NAME.pem and there is nothing to publish. Keep a root key offline; it endorses key changes and never signs
-files.
 
 Options:
   --domain DOMAIN         signing domain, e.g. example.org
@@ -127,10 +118,9 @@ Options:
   --key FILE              private key path (default: DIR/NAME.pem)
   --passphrase-env NAME   read the passphrase from environment variable NAME instead of asking
   --insecure-plaintext    write the private key unencrypted, without a passphrase (not recommended)
-  --root                  create an offline root key for the key history (writes only NAME.pem)
   --json                  print the result as JSON`,
 	"sign": `Usage: sdpp sign FILE --key KEY --domain DOMAIN --selector NAME [--embed] [--out FILE] [--source URL]
-                 [--history FILE] [--passphrase-env NAME] [--no-timestamp] [--no-dns-evidence] [--tsa URL] [--second-tsa URL] [--tsa-ca PATH] [--json]
+                 [--passphrase-env NAME] [--no-timestamp] [--no-dns-evidence] [--tsa URL] [--second-tsa URL] [--tsa-ca PATH] [--json]
 
 Signs FILE locally with the ML-DSA key KEY (the algorithm comes from the key). By default the signature goes
 into FILE.sdpp; when FILE.sdpp exists the new record is appended and its current records are kept (a file
@@ -151,8 +141,6 @@ Options:
   --embed                 put the signature inside the file when its format allows
   --out FILE              write the signed copy or the signature file here instead (must not exist)
   --source URL            record the file's canonical http(s) URL in the signature (u=)
-  --history FILE          the domain's key history (entries.txt): check that NAME is a current key in it and add
-                          a pointer to its newest entry (kh=, unsigned evidence)
   --passphrase-env NAME   read the key passphrase from environment variable NAME
   --no-dns-evidence       skip DNS and request a signature-only timestamp
   --second-tsa URL        require two independent joint timestamps; no signature-only fallback
@@ -160,7 +148,7 @@ Options:
 ` + tsaHelp + `
   --tsa-ca PATH           validate the timestamp against the CA certificates in this PEM file instead
   --json                  print the result as JSON`,
-	"sign-folder": `Usage: sdpp sign-folder FOLDER --key KEY --domain DOMAIN --selector NAME [--embed] [--history FILE]
+	"sign-folder": `Usage: sdpp sign-folder FOLDER --key KEY --domain DOMAIN --selector NAME [--embed]
                         [--passphrase-env NAME] [--no-timestamp] [--no-dns-evidence] [--tsa URL] [--second-tsa URL] [--tsa-ca PATH] [--json]
 
 Signs every file in FOLDER (recursively) that lacks a current signature from DOMAIN/NAME, skipping names that
@@ -177,8 +165,6 @@ Options:
   --domain DOMAIN         signing domain
   --selector NAME         key name
   --embed                 sign supported formats in place instead of writing .sdpp files
-  --history FILE          the domain's key history (entries.txt): check that NAME is a current key in it and add
-                          a pointer to its newest entry to every signature (kh=, unsigned evidence)
   --passphrase-env NAME   read the key passphrase from environment variable NAME
   --no-dns-evidence       skip DNS and request signature-only timestamps
   --second-tsa URL        require two independent joint timestamps; no signature-only fallback
@@ -201,7 +187,7 @@ re-signing. Repeat --pointer to add more. Without --out the signature file is up
 	"verify": `Usage: sdpp verify FILE [--sidecar FILE.sdpp] [--resolver cloudflare|google|quad9|dnssb] [--tsa-ca PATH] [--no-tsa]
                    [--algorithms mldsa87,mldsa65] [--expected-domain DOMAIN] [--any-expected]
                    [--no-witness | --witness ia,arquivo,perma] [--min-witnesses 1|2]
-                   [--local-dnssec] [--confirm-publisher] [--history] [--registration] [--json]
+                   [--local-dnssec] [--confirm-publisher] [--registration] [--json]
 
 Verifies FILE's signatures: those in --sidecar, else in FILE.sdpp when it exists, else the one embedded in
 FILE. Each signing key must match the domain's DNS TXT record at NAME._sdpp.DOMAIN (DNS-over-HTTPS with
@@ -227,9 +213,6 @@ Options:
   --witness LIST          select ia,arquivo,perma (Perma.cc is link only)
   --min-witnesses N       minimum distinct witnesses at least 30 days old: 1 (default) or 2
   --confirm-publisher     try publisher HTTPS only if uncorroborated (reveals your IP and time)
-  --history               also fetch each signing domain's key history (https://DOMAIN/.well-known/sdpp/history/
-                          entries.txt; this contacts the publisher), show when the key was added and which key
-                          endorsed it. Informational: it never changes a result or the exit code
   --registration          also show when each signing domain was registered, as its registry reports over RDAP
                           (this contacts data.iana.org and the registry); a domain registered less than 30 days
                           ago gets a warning, as lookalike domains are usually new. Informational: it never
@@ -243,17 +226,17 @@ it does not show whether the domain authorized the key: "sdpp verify" does.`,
 	"check-domain": `Usage: sdpp check-domain DOMAIN SELECTOR [--resolver cloudflare|google|quad9|dnssb] [--no-witness] [--json]
 
 Checks publication at SELECTOR._sdpp.DOMAIN. DNSSEC (recommended) authenticates a single active key
-record without a website file, history or witness. An uncertain or failed DNSSEC check cannot fall back.
+record without a website file or witness. An uncertain or failed DNSSEC check cannot fall back.
 
-Unsigned DNS requires three independent matching answers, a matching signed history and a matching capture
+Unsigned DNS requires three independent matching answers and a matching witness capture
 of https://DOMAIN/.well-known/sdpp/SELECTOR.txt (HTTP 200, text/plain, exact line, optional final LF, no
 redirect). Internet Archive and Arquivo.pt see your address and the key URL. A new match suffices for setup;
 the public-record label normally takes 30 days. A conflicting latest capture blocks readiness.
 
-This diagnostic contacts your website for the history (/.well-known/sdpp/history/entries.txt) and public
-files, including the optional SELECTOR.pub. Access-Control-Allow-Origin: * enables browser checks.
+This diagnostic checks the website record for unsigned DNS and the optional SELECTOR.pub file.
+Access-Control-Allow-Origin: * enables browser checks.
 Domain age from data.iana.org and the registry (RDAP) is informational. Exit code 0 only when ready,
-1 otherwise. File verification does not need to retrieve the history.
+1 otherwise.
 
 Options:
   --resolver NAME         DNS-over-HTTPS resolver: cloudflare (default), google, quad9 or dnssb
@@ -303,115 +286,6 @@ renewal over the record's last timestamp.`,
 Checks the authority's response against the request (status, nonce, imprint), validates the token against
 the built-in public TSA roots (or the CA certificates in --tsa-ca PATH), appends it to the record (default
 record: 1; a renewal request is recognized) and writes the result to --out (never overwrites).`,
-	"history-add": `Usage: sdpp history-add --history FILE --domain DOMAIN --selector NAME --key KEY [--root] [--not-after UNIX]
-                        [--endorser NAME --endorser-key KEY | --unendorsed] [--time UNIX]
-                        [--passphrase-env NAME] [--endorser-passphrase-env NAME] [--json]
-
-Appends an "add" entry for the key in KEY, under selector NAME, to the key history FILE (created when missing).
-This append-only record of a domain's key changes is required for unsigned DNS and optional with DNSSEC. Serve it at
-https://DOMAIN/.well-known/sdpp/history/entries.txt. Entries are linked by SHA-512. An added key signs its own
-entry; a current key (normally an offline root) can endorse changes. A monitor with a saved copy can detect
-changes to that prefix. History does not establish a publication date or override DNS.
-
-Start with a root key (sdpp keygen --root), then add each signing key endorsed by it:
-  sdpp history-add --history entries.txt --domain example.org --selector root --key root.pem --root
-  sdpp history-add --history entries.txt --domain example.org --selector key1 --key key1.pem
-                   --endorser root --endorser-key root.pem
-Publish entries.txt before publishing the new key record. For unsigned DNS, also serve the matching
-NAME.txt and confirm a witness capture before signing. Correct mistakes by appending entries.
-
-Options:
-  --history FILE                  the key history file (entries.txt)
-  --domain DOMAIN                 signing domain
-  --selector NAME                 selector of the added key (a selector is never reused)
-  --key KEY                       private key file (PEM) of the added key; it signs a proof of possession
-  --root                          the added key is a root key: kept offline, never published, never signs files
-  --not-after UNIX                the key's retirement cutoff, equal to the na= value of its key record
-  --endorser NAME                 selector of the endorsing key (a root key while one is active)
-  --endorser-key KEY              private key file (PEM) of the endorsing key
-  --unendorsed                    add without endorsement: only when every key able to endorse is lost, or the
-                                  domain changed hands (verifiers and monitors flag it)
-  --time UNIX                     time of the change in Unix seconds (default: now)
-  --passphrase-env NAME           read the passphrase of --key from environment variable NAME
-  --endorser-passphrase-env NAME  read the passphrase of --endorser-key from environment variable NAME
-  --json                          print the result as JSON`,
-	"history-retire": `Usage: sdpp history-retire --history FILE --domain DOMAIN --selector NAME --not-after UNIX
-                           [--endorser NAME --endorser-key KEY | --unendorsed] [--time UNIX]
-                           [--endorser-passphrase-env NAME] [--json]
-
-Appends a "retire" entry to the key history FILE that sets the retirement cutoff of the key NAME. UNIX must
-equal the na= value published in the key's record. A retired key can still endorse changes until it is revoked,
-and a key may endorse its own retirement (--endorser NAME with its own key file).
-Publish the updated history and DNS record. For unsigned DNS, update NAME.txt to match and request a fresh capture.
-
-Options:
-  --history FILE                  the key history file (entries.txt)
-  --domain DOMAIN                 signing domain
-  --selector NAME                 selector of the retired key
-  --not-after UNIX                the retirement cutoff in Unix seconds, as in the key record's na=
-  --endorser NAME                 selector of the endorsing key
-  --endorser-key KEY              private key file (PEM) of the endorsing key
-  --unendorsed                    record it without endorsement (verifiers and monitors flag it)
-  --time UNIX                     time of the change in Unix seconds (default: now)
-  --endorser-passphrase-env NAME  read the passphrase of --endorser-key from environment variable NAME
-  --json                          print the result as JSON`,
-	"history-revoke": `Usage: sdpp history-revoke --history FILE --domain DOMAIN --selector NAME
-                           [--endorser NAME --endorser-key KEY | --unendorsed] [--time UNIX]
-                           [--endorser-passphrase-env NAME] [--json]
-
-Appends a "revoke" entry for the key NAME to the key history FILE. Revoke its key record first (the TXT record
-at NAME._sdpp.DOMAIN becomes v=SDPP1; a=ALG; ph=): revocation is urgent and only DNS makes it effective. The
-entry records it. A key may endorse its own revocation. Then publish the updated history, update any website
-copy and request a fresh capture. Never wait for an archive before revoking in DNS.
-
-Options:
-  --history FILE                  the key history file (entries.txt)
-  --domain DOMAIN                 signing domain
-  --selector NAME                 selector of the revoked key
-  --endorser NAME                 selector of the endorsing key
-  --endorser-key KEY              private key file (PEM) of the endorsing key
-  --unendorsed                    record it without endorsement (verifiers and monitors flag it)
-  --time UNIX                     time of the change in Unix seconds (default: now)
-  --endorser-passphrase-env NAME  read the passphrase of --endorser-key from environment variable NAME
-  --json                          print the result as JSON`,
-	"history-verify": `Usage: sdpp history-verify [FILE] --domain DOMAIN [--dns] [--selector NAME]... [--resolver cloudflare|google|quad9|dnssb]
-                           [--pinned FILE] [--json]
-
-Checks a key history: FILE, or else the one served at https://DOMAIN/.well-known/sdpp/history/entries.txt.
-Applies every chain rule (format, proofs of possession, SHA-512 links, times, endorsements), lists the entries
-and keys, and reports unendorsed changes. With --dns it also compares the history with the live key records of
-each selector in it and of each --selector, as a monitor does. With --pinned it warns when the history no
-longer extends a copy seen before (a rewrite or truncation).
-
-Exit code 0 when the history is valid and nothing needs attention; 1 when it is invalid or has warnings.
-
-Options:
-  --domain DOMAIN         the domain whose key history it is
-  --dns                   compare the history with the live key records (DNS-over-HTTPS)
-  --selector NAME         with --dns, also compare this selector, e.g. one seen in signed files (repeatable)
-  --resolver NAME         DNS-over-HTTPS resolver: cloudflare (default), google, quad9 or dnssb
-  --pinned FILE           a copy of the history seen before; warn unless the history extends it
-  --json                  print the report as JSON`,
-	"history-publish": `Usage: sdpp history-publish [FILE] --domain DOMAIN (--archive | --archive-link)
-                            [--confirm] [--json]
-
-Checks the signed entries.txt served by DOMAIN before offering links or requesting captures at Archive.org.
-If FILE is given it must match the live history byte for byte. Nothing changes DNS or deploys website files.
-Both archive modes include entries.txt and check each signing selector's .txt record and optional .pub
-under /.well-known/sdpp/. Missing files are listed as skipped. Only files matching the history are offered.
-
-  sdpp history-publish --domain example.org --archive-link
-  sdpp history-publish entries.txt --domain example.org --archive --confirm
-
-  --domain DOMAIN         publisher serving https://DOMAIN/.well-known/sdpp/history/entries.txt
-  --archive-link          show Save Page Now and past captures for each file; no Archive.org requests
-  --archive               request a public capture per file using IA_ACCESS_KEY and IA_SECRET_KEY from
-                          the environment; only report Archived after checking each snapshot byte for byte
-  --confirm               authorize public, potentially permanent submissions (required for --archive)
-  --json                  print the result as JSON
-
-Results are per file (JSON: archive for entries.txt, key_archives for key files).
-A failed or unconfirmed operation exits 2; a public submission may persist.`,
 	"version": `Usage: sdpp version
 
 Prints the version.`,
@@ -465,11 +339,6 @@ var commands = map[string]func(c *cli, args []string) (int, error){
 	},
 	"timestamp-request": (*cli).timestampRequest,
 	"timestamp-attach":  (*cli).timestampAttach,
-	"history-add":       func(c *cli, args []string) (int, error) { return c.historyChange("add", args) },
-	"history-retire":    func(c *cli, args []string) (int, error) { return c.historyChange("retire", args) },
-	"history-revoke":    func(c *cli, args []string) (int, error) { return c.historyChange("revoke", args) },
-	"history-verify":    (*cli).historyVerify,
-	"history-publish":   (*cli).historyPublish,
 	"witness":           (*cli).witness,
 	"evidence":          (*cli).evidence,
 }
@@ -770,8 +639,7 @@ func keyPaths(dir, selector, key string) (string, string, string, error) {
 }
 
 // createKey generates a key and writes its three files (none may exist; nothing is left behind on
-// failure). A nil passphrase writes the private key unencrypted. Empty txtPath and pubPath (a root
-// key, which has no key record) write the private key only.
+// failure). A nil passphrase writes the private key unencrypted.
 func createKey(alg, domain, selector, dir, keyPath, txtPath, pubPath string, passphrase []byte) (*createdKey, error) {
 	owner, err := sdpp.DNSName(domain, selector)
 	if err != nil {
@@ -811,9 +679,6 @@ func createKey(alg, domain, selector, dir, keyPath, txtPath, pubPath string, pas
 		data string
 		perm os.FileMode
 	}{{keyPath, pem, 0o600}, {txtPath, httpsBody, 0o666}, {pubPath, pubBody, 0o666}} {
-		if f.path == "" {
-			continue
-		}
 		if err := writeNew(f.path, []byte(f.data), f.perm); err != nil {
 			for _, p := range written {
 				os.Remove(p)
@@ -838,7 +703,6 @@ func (c *cli) keygen(args []string) (int, error) {
 	fs.Var(&key, "key", "")
 	fs.Var(&passEnv, "passphrase-env", "")
 	plaintext := fs.Bool("insecure-plaintext", false, "")
-	root := fs.Bool("root", false, "")
 	asJSON := fs.Bool("json", false, "")
 	if _, err := c.parse(fs, args, nil, "domain", "selector"); err != nil {
 		return 2, err
@@ -857,17 +721,7 @@ func (c *cli) keygen(args []string) (int, error) {
 	if dir == "" {
 		dir = "."
 	}
-	var keyPath, txtPath, pubPath string
-	var err error
-	if *root {
-		// A root key has no key record: only the private key is written.
-		if keyPath = key.v; keyPath == "" {
-			keyPath = filepath.Join(dir, selector.v+".pem")
-		}
-		err = refuseExisting(keyPath)
-	} else {
-		keyPath, txtPath, pubPath, err = keyPaths(dir, selector.v, key.v)
-	}
+	keyPath, txtPath, pubPath, err := keyPaths(dir, selector.v, key.v)
 	if err != nil {
 		return 2, err
 	}
@@ -900,15 +754,8 @@ func (c *cli) keygen(args []string) (int, error) {
 		return 2, err
 	}
 	if passphrase == nil {
-		power := "sign as " + domain.v
-		if *root {
-			power = "endorse key changes for " + domain.v
-		}
-		c.warn(fmt.Sprintf("the private key %s is NOT encrypted (--insecure-plaintext): anyone who can read it can %s",
-			keyPath, power))
-	}
-	if *root {
-		return c.keygenRoot(k, keyPath, *asJSON)
+		c.warn(fmt.Sprintf("the private key %s is NOT encrypted (--insecure-plaintext): anyone who can read it can sign as %s",
+			keyPath, domain.v))
 	}
 	if *asJSON {
 		return 0, c.printJSON(k)
@@ -923,7 +770,7 @@ func (c *cli) keygen(args []string) (int, error) {
 	fmt.Fprintf(out, "  %s  key record\n", txtPath)
 	fmt.Fprintf(out, "  %s  public key\n", pubPath)
 	fmt.Fprintln(out)
-	fmt.Fprintln(out, "Use DNSSEC if possible. With unsigned DNS, publish your signed key history first (sdpp help history-add).")
+	fmt.Fprintln(out, "Use DNSSEC if possible. Never reuse a selector, even after revocation or deletion.")
 	fmt.Fprintln(out, "1. Publish this DNS TXT record:")
 	fmt.Fprintf(out, "     Name   %s\n", k.DNSName)
 	fmt.Fprintf(out, "     Value  %s\n", k.DNSTXT)
@@ -968,7 +815,7 @@ func checkSourceURI(uri string) error {
 // embedSign signs data inside its own format and returns the signed copy and the format. Current
 // embedded records are kept; stale or unreadable ones are replaced (with a warning). An error for
 // which cannotEmbed is true means the file cannot carry the signature.
-func embedSign(data []byte, name string, key *sdpp.PrivateKey, domain, selector, source, pointer string, warn func(string)) ([]byte, string, error) {
+func embedSign(data []byte, name string, key *sdpp.PrivateKey, domain, selector, source string, warn func(string)) ([]byte, string, error) {
 	found, err := sdpp.ExtractEmbedded(data, name)
 	if err != nil {
 		return nil, "", err
@@ -986,7 +833,7 @@ func embedSign(data []byte, name string, key *sdpp.PrivateKey, domain, selector,
 		return nil, "", err
 	}
 	out, err := sdpp.SignEmbedded(input, domain, selector, key, &sdpp.SignOptions{Source: source, Filename: name,
-		HistoryPointer: pointer, WitnessPointers: pointers})
+		WitnessPointers: pointers})
 	if err != nil {
 		return nil, "", err
 	}
@@ -994,9 +841,8 @@ func embedSign(data []byte, name string, key *sdpp.PrivateKey, domain, selector,
 }
 
 // detachedSign appends a record for data to the current records of an existing .sdpp file (nil
-// for none); stale or unreadable records are dropped, with a warning naming where. A pointer other
-// than "" is the record's kh value.
-func detachedSign(data, existing []byte, where string, key *sdpp.PrivateKey, domain, selector, source, pointer string, warn func(string)) ([]byte, error) {
+// for none); stale or unreadable records are dropped, with a warning naming where.
+func detachedSign(data, existing []byte, where string, key *sdpp.PrivateKey, domain, selector, source string, warn func(string)) ([]byte, error) {
 	lines := currentLines(existing, data)
 	if existing != nil && lines == nil {
 		warn(fmt.Sprintf("%s holds stale or unreadable signatures; replacing them", where))
@@ -1006,7 +852,7 @@ func detachedSign(data, existing []byte, where string, key *sdpp.PrivateKey, dom
 		return nil, err
 	}
 	return sdpp.SignDetached(data, domain, selector, key, &sdpp.SignOptions{Source: source, ExistingSidecar: joinRecords(lines),
-		HistoryPointer: pointer, WitnessPointers: pointers})
+		WitnessPointers: pointers})
 }
 
 func fileExists(path string) bool {
@@ -1034,8 +880,6 @@ func (c *cli) sign(args []string) (int, error) {
 	embed := fs.Bool("embed", false, "")
 	fs.Var(&out, "out", "")
 	fs.Var(&source, "source", "")
-	var history strOpt
-	fs.Var(&history, "history", "")
 	fs.Var(&passEnv, "passphrase-env", "")
 	noTimestamp := fs.Bool("no-timestamp", false, "")
 	noDNS := fs.Bool("no-dns-evidence", false, "")
@@ -1085,10 +929,6 @@ func (c *cli) sign(args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
-	hist, err := signingHistoryFile(&history, domain.v, selector.v)
-	if err != nil {
-		return 2, err
-	}
 	k, err := c.loadKey(key.v, passEnv.v)
 	if err != nil {
 		return 2, err
@@ -1098,17 +938,13 @@ func (c *cli) sign(args []string) (int, error) {
 		c.warn(message)
 		warnings = append(warnings, message)
 	}
-	pointer, err := hist.pointer(selector.v, k, warn)
-	if err != nil {
-		return 2, err
-	}
 	mode, binding, target := "detached", "", sidecarPath
 	if out.set {
 		target = out.v
 	}
 	var output []byte
 	if *embed {
-		output, binding, err = embedSign(data, name, k, domain.v, selector.v, source.v, pointer, c.warn)
+		output, binding, err = embedSign(data, name, k, domain.v, selector.v, source.v, c.warn)
 		switch {
 		case err == nil:
 			mode, target = "embedded", embeddedPath
@@ -1126,7 +962,7 @@ func (c *cli) sign(args []string) (int, error) {
 		if err != nil {
 			return 2, err
 		}
-		if output, err = detachedSign(data, existing, sidecarPath, k, domain.v, selector.v, source.v, pointer, c.warn); err != nil {
+		if output, err = detachedSign(data, existing, sidecarPath, k, domain.v, selector.v, source.v, c.warn); err != nil {
 			return 2, err
 		}
 		stampName = filepath.Base(target)
@@ -1168,9 +1004,6 @@ func (c *cli) sign(args []string) (int, error) {
 	c.row("Signature", where)
 	c.row("Algorithm", algorithmLabel(k.Algorithm()))
 	c.row("Signed by", fmt.Sprintf(`%s (selector "%s")`, sdpp.DisplayDomain(domain.v), selector.v))
-	if pointer != "" {
-		c.row("Key history", hist.pointerText())
-	}
 	switch {
 	case stamped != nil:
 		c.row("Timestamp", stamped.text())
@@ -1223,12 +1056,11 @@ func stampFolder(written []string, client *tsaClient, roots *stampRoots, warn, n
 
 func (c *cli) signFolder(args []string) (int, error) {
 	fs := c.flags("sign-folder")
-	var key, domain, selector, passEnv, tsa, tsaCA, second, history strOpt
+	var key, domain, selector, passEnv, tsa, tsaCA, second strOpt
 	fs.Var(&key, "key", "")
 	fs.Var(&domain, "domain", "")
 	fs.Var(&selector, "selector", "")
 	embed := fs.Bool("embed", false, "")
-	fs.Var(&history, "history", "")
 	fs.Var(&passEnv, "passphrase-env", "")
 	noTimestamp := fs.Bool("no-timestamp", false, "")
 	noDNS := fs.Bool("no-dns-evidence", false, "")
@@ -1258,10 +1090,6 @@ func (c *cli) signFolder(args []string) (int, error) {
 			return 2, err
 		}
 	}
-	hist, err := signingHistoryFile(&history, domain.v, selector.v)
-	if err != nil {
-		return 2, err
-	}
 	k, err := c.loadKey(key.v, passEnv.v)
 	if err != nil {
 		return 2, err
@@ -1271,16 +1099,12 @@ func (c *cli) signFolder(args []string) (int, error) {
 		c.warn(message)
 		warnings = append(warnings, message)
 	}
-	pointer, err := hist.pointer(selector.v, k, warn)
-	if err != nil {
-		return 2, err
-	}
 	pointers, err := storedPointers(domain.v, selector.v)
 	if err != nil {
 		return 2, err
 	}
 	written, err := sdpp.SignFolder(folder, domain.v, selector.v, k, &sdpp.SignFolderOptions{Detached: !*embed, EmbedText: *embed, Warn: warn,
-		HistoryPointer: pointer, WitnessPointers: pointers})
+		WitnessPointers: pointers})
 	if err != nil {
 		return 2, err
 	}
@@ -1334,8 +1158,6 @@ type verifyRecordJSON struct {
 	Algorithm    *string           `json:"algorithm"`
 	Time         *int64            `json:"time"`
 	TimeEvidence *timeEvidenceJSON `json:"time_evidence"`
-	// History is set by verify --history only: a *recordHistoryJSON, null when unavailable.
-	History any `json:"history,omitempty"`
 }
 
 type verifyJSON struct {
@@ -1347,8 +1169,6 @@ type verifyJSON struct {
 	Summary        sdpp.VerificationSummary `json:"summary"`
 	Verified       bool                     `json:"verified"`
 	ExpectedDomain string                   `json:"expected_domain,omitempty"`
-	// Histories is set by verify --history only (a *domainHistories).
-	Histories any `json:"histories,omitempty"`
 	// Registrations is set by verify --registration only (a *domainRegistrations).
 	Registrations any `json:"registrations,omitempty"`
 }
@@ -1569,7 +1389,6 @@ func (c *cli) verify(args []string) (int, error) {
 	noTSA := fs.Bool("no-tsa", false, "")
 	fs.Var(&legacyRoots, "tsa-roots", "")
 	fs.Var(&algorithms, "algorithms", "")
-	withHistory := fs.Bool("history", false, "")
 	var expectedDomain strOpt
 	fs.Var(&expectedDomain, "expected-domain", "")
 	anyExpected := fs.Bool("any-expected", false, "")
@@ -1642,24 +1461,17 @@ func (c *cli) verify(args []string) (int, error) {
 		(!*anyExpected && matches && summary.AllRecordsVerified) {
 		code = 0
 	}
-	// The key histories and the domain registrations are looked up only on
-	// request: informational, they never change the results.
+	// Registration is opt-in and never changes the result.
 	var signals *verifySignals
-	if *withHistory || *withRegistration {
+	if *withRegistration {
 		records := signedRecords(data, sidecarData, filepath.Base(path), report.Records)
-		signals = lookupSignals(records, *withHistory, *withRegistration, signalFetch{})
+		signals = lookupSignals(records, signalFetch{})
 	}
 	if *asJSON {
 		doc := reportJSON(path, report)
 		doc.Summary = summary
 		doc.Verified = code == 0
 		doc.ExpectedDomain = expectedDomain.v
-		if signals != nil && signals.histories != nil {
-			for i := range doc.Records {
-				doc.Records[i].History = signals.histories.recordJSON(signals.records[i])
-			}
-			doc.Histories = signals.histories
-		}
 		if signals != nil && signals.registrations != nil {
 			doc.Registrations = signals.registrations
 		}

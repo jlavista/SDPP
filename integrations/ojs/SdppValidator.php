@@ -2,7 +2,7 @@
 
 /**
  * @file plugins/generic/sdpp/SdppValidator.php
- * Input validators matching draft-lavista-sdpp-00 ABNF rules.
+ * Input validators matching draft-lavista-sdpp-03 ABNF rules.
  */
 
 declare(strict_types=1);
@@ -49,6 +49,14 @@ final class SdppValidator {
 
     public static function isRevocationRecord(string $line): bool {
         return (bool) preg_match('/^v=SDPP1; a=(?:mldsa87|mldsa65); ph=$/', trim($line));
+    }
+
+    public static function canUpdateKeyRecord(string $previous, string $next): bool {
+        if (!self::isValidKeyRecord($next)) {
+            return false;
+        }
+        return $next === $previous || explode('; na=', $next, 2)[0] === $previous
+            || (self::isRevocationRecord($next) && str_starts_with($previous, $next));
     }
 
     public static function isValidPublicKey(string $pub): bool {

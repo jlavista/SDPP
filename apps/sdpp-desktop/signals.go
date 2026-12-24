@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -9,10 +10,72 @@ import (
 	sdpp "github.com/jlavista/SDPP/libraries/go"
 )
 
-// Key history and domain age are informational. A nil fetch uses the corresponding network hook.
+// marshalPlain is json.Marshal without HTML escaping, like printJSON.
+func marshalPlain(v any) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
+}
+
+// signedRecords returns the record behind each of count verification results, or nil where it
+// cannot be read.
+func signedRecords(data, sidecar []byte, name string, results []sdpp.Result) []*sdpp.Record {
+	count := len(results)
+	records := make([]*sdpp.Record, count)
+	payload := sidecar
+	if payload == nil {
+		found, err := sdpp.ExtractEmbedded(data, name)
+		if err != nil || found == nil {
+			return records
+		}
+		payload = found.Payload
+	}
+	if payload == nil {
+		return records
+	}
+	lines, err := sdpp.ParseSidecar(payload)
+	if err != nil || len(lines) != count {
+		return records
+	}
+	for i, line := range lines {
+		if !sdpp.VerifiedStatus(results[i].Status) && results[i].Status != sdpp.StatusRevoked {
+			continue
+		}
+		if r, err := sdpp.ParseRecord(line); err == nil {
+			records[i] = r
+		}
+	}
+	return records
+}
+
+func reasonText(err error) string {
+	if msg := errorMessage(err); msg != "" {
+		return msg
+	}
+	return "error"
+}
+
+type registrationRow struct {
+	Label string `json:"label"`
+	Value string `json:"value"`
+	Level string `json:"level,omitempty"`
+}
+
+func plainRows(rows []registrationRow) [][2]string {
+	out := make([][2]string, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, [2]string{r.Label, r.Value})
+	}
+	return out
+}
+
+// A nil fetch uses the network.
 type signalFetch struct {
-	history func(domain string) ([]byte, error)
-	url     func(url string, limit int, accept string) ([]byte, error)
+	url func(url string, limit int, accept string) ([]byte, error)
 }
 
 // rdap is the fetch of checkRegistration: IANA's bootstrap registry is asked for as JSON and RDAP responses as
@@ -41,30 +104,23 @@ func (f signalFetch) rdap() func(url string, limit int) ([]byte, error) {
 	}
 }
 
-// signalNote is the note under results with informational rows (above is "the results above" or "the verdict
-// above"), or "" without any.
-func signalNote(history, age bool, above string) string {
-	switch {
-	case history && age:
-		return "Key history and domain age are informational: they never change " + above + "."
-	case history:
-		return "Key history is informational: it never changes " + above + "."
-	case age:
+func signalNote(age bool, above string) string {
+	if age {
 		return "Domain age is informational: it never changes " + above + "."
 	}
 	return ""
 }
 
 // signalRows labels the first of texts; texts that start with "WARNING: " have the warning level.
-func signalRows(label string, texts []string) []historyRow {
-	rows := make([]historyRow, 0, len(texts))
+func signalRows(label string, texts []string) []registrationRow {
+	rows := make([]registrationRow, 0, len(texts))
 	for i, text := range texts {
-		row := historyRow{Value: text}
+		row := registrationRow{Value: text}
 		if i == 0 {
 			row.Label = label
 		}
 		if strings.HasPrefix(text, "WARNING: ") {
-			row.Level = sdpp.HistoryLevelWarning
+			row.Level = "warning"
 		}
 		rows = append(rows, row)
 	}
@@ -141,7 +197,7 @@ func newRegistrationJSON(r *registrationCheck, now int64) *registrationJSON {
 }
 
 // rows are the domain age rows (none for nil).
-func (r *registrationJSON) rows() []historyRow {
+func (r *registrationJSON) rows() []registrationRow {
 	if r == nil {
 		return nil
 	}
@@ -176,7 +232,7 @@ func (d *domainRegistrations) registration(domain string) *registrationJSON {
 }
 
 // rows are the domain age rows of a verified record (none when its domain was not looked up).
-func (d *domainRegistrations) rows(r *sdpp.Record) []historyRow {
+func (d *domainRegistrations) rows(r *sdpp.Record) []registrationRow {
 	if d == nil || r == nil || d.checks[r.Domain] == nil {
 		return nil
 	}
@@ -188,45 +244,22 @@ func (d *domainRegistrations) MarshalJSON() ([]byte, error) {
 	return orderedJSON(d.domains, func(domain string) any { return d.registration(domain) })
 }
 
-// --- verify --history --registration ------------------------------------------------------------
-
-// verifySignals are the informational lookups of a verification for the records that signed (nil where one
-// cannot be read): key histories and domain registrations, each nil when not requested.
 type verifySignals struct {
 	records       []*sdpp.Record
-	histories     *domainHistories
 	registrations *domainRegistrations
 }
 
-func lookupSignals(records []*sdpp.Record, history, registration bool, fetch signalFetch) *verifySignals {
-	s := &verifySignals{records: records}
-	if history {
-		s.histories = fetchHistories(records, fetch.history)
-	}
-	if registration {
-		s.registrations = fetchRegistrations(records, fetch, signalClock().Unix())
-	}
-	return s
+func lookupSignals(records []*sdpp.Record, fetch signalFetch) *verifySignals {
+	return &verifySignals{records, fetchRegistrations(records, fetch, signalClock().Unix())}
 }
 
-// view returns the informational rows of the i-th result.
-func (s *verifySignals) view(i int) []historyRow {
+func (s *verifySignals) view(i int) []registrationRow {
 	if s == nil {
 		return nil
 	}
-	r := s.records[i]
-	var rows []historyRow
-	if s.histories != nil {
-		rows = append(rows, s.histories.view(r)...)
-	}
-	return append(rows, s.registrations.rows(r)...)
+	return s.registrations.rows(s.records[i])
 }
 
-// note ends the results when a signing domain was looked up ("" otherwise).
 func (s *verifySignals) note() string {
-	if s == nil {
-		return ""
-	}
-	return signalNote(s.histories != nil && len(s.histories.domains) > 0,
-		s.registrations != nil && len(s.registrations.domains) > 0, "the results above")
+	return signalNote(s != nil && len(s.registrations.domains) > 0, "the results above")
 }

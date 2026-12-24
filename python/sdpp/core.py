@@ -1,4 +1,4 @@
-"""SDPP version 1 core (draft-lavista-sdpp-00): record grammar and limits, signing input, key records and the
+"""SDPP version 1 core (draft-lavista-sdpp-03): record grammar and limits, signing input, key records and the
 verification procedure. Signatures are pure ML-DSA (FIPS 204, empty context); every hash is SHA-512."""
 
 from __future__ import annotations
@@ -242,7 +242,7 @@ class Record:
     timestamp_tokens: tuple[str, ...]
     unsigned: str
     evidence: tuple[tuple[str, str], ...] = ()
-    """Every unsigned evidence field after `b`, as (name, value) in wire order, including `tst`, `dns`, `kh` and
+    """Every unsigned evidence field after `b`, as (name, value) in wire order, including `tst`, `dns`, `wit` and
     unknown names."""
 
 
@@ -265,7 +265,7 @@ def check_witness_pointer(value: str) -> str:
 
 def _evidence_tail(line: str) -> tuple[re.Match[str], list[tuple[str, str]]]:
     """(match of the signed part through the `b` value, evidence fields): the tail after `b` is up to eight
-    `; name=value` fields, at most four `tst`, four `wit` and one `dns`; other names, including `kh`, are kept but not
+    `; name=value` fields, at most four `tst`, four `wit` and one `dns`; other names are kept but not
     interpreted here."""
     marker = line.find("; b=")
     tail = -1 if marker < 0 else line.find("; ", marker + 4)
@@ -360,23 +360,10 @@ def check_signature(record: Record, binding: str = "detached") -> bool:
     return True
 
 
-def check_history_pointer_value(value: str) -> str:
-    """A `kh` value: canonical padded Base64 of a 64-octet SHA-512 entry hash."""
-    try:
-        if isinstance(value, str) and decode64(value, 64):
-            return value
-    except FormatError:
-        pass
-    raise ValueError("A key history pointer is the canonical Base64 SHA-512 of a history entry")
-
-
 def sign_line(digest: bytes, key: Any, domain: str, selector: str, timestamp: int, source: str | None = None,
-              binding: str = "detached", deterministic: bool = False, history_pointer: str | None = None,
+              binding: str = "detached", deterministic: bool = False,
               witness_pointers: tuple[str, ...] = ()) -> bytes:
-    """One canonical record line (without LF) for the SHA-512 content digest `digest`, followed by `; kh=` and
-    `history_pointer` when one is given (unsigned evidence, see `keyhistory.history_pointer`)."""
-    if history_pointer is not None:
-        check_history_pointer_value(history_pointer)
+    """One canonical record line (without LF) with optional witness locators."""
     if deterministic:
         raise Unsupported("Deterministic ML-DSA signing is not available with the Python cryptography backend; "
                           "signatures are hedged")
@@ -391,7 +378,7 @@ def sign_line(digest: bytes, key: Any, domain: str, selector: str, timestamp: in
     unsigned = (f"v=1; a={info.name}; d={domain}; s={selector}; p={b64(public)}; t={timestamp}{url}; "
                 f"bh={b64(digest)}; b=")
     signature = key.sign(signing_input(unsigned, binding))
-    line = unsigned + b64(signature) + ("" if history_pointer is None else f"; kh={history_pointer}")
+    line = unsigned + b64(signature)
     line += "".join(f"; wit={check_witness_pointer(value)}" for value in witness_pointers)
     record = parse(line)
     if not check_signature(record, binding):

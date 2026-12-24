@@ -86,12 +86,12 @@ class SdppSettingsForm extends SdppBaseForm {
             $this->addError('keyPub', 'Public key must be a valid Base64 ML-DSA public key.');
         }
 
-        if ($txt !== '' && !SdppValidator::isRevocationRecord($txt)) {
+        if ($txt !== '') {
             $existingSelectors = $this->plugin->getSetting($this->contextId, 'selectors');
             $existingTxt = (is_array($existingSelectors) && isset($existingSelectors[$selector]['txt']))
                 ? trim((string) $existingSelectors[$selector]['txt'])
                 : '';
-            if ($existingTxt !== '' && $existingTxt !== $txt && explode('; na=', $txt, 2)[0] !== $existingTxt) {
+            if ($existingTxt !== '' && !SdppValidator::canUpdateKeyRecord($existingTxt, $txt)) {
                 $this->addError(
                     'activeSelector',
                     'Selector "' . $selector . '" is already published with a different key. Choose a new selector name (for example "' . $selector . '2") to rotate keys.'

@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -73,61 +75,73 @@ func lastLines(out string, n int) []string {
 	return lines[max(0, len(lines)-n):]
 }
 
-// historySigned signs notes.txt in dir with key1, published in a DNSSEC-signed zone and recorded in a new key
-// history of example.org, and serves that history until the test ends.
-func historySigned(t *testing.T, dir string) (string, *keyHistory) {
-	t.Helper()
-	s := newSigner(t, dir, sdpp.AlgorithmMLDSA87, histDomain, "key1")
-	s.publish(t, fakeDNS(t, "secure"))
-	h := newKeyHistory(t, s.key, newKey(t, sdpp.AlgorithmMLDSA65))
-	notes := writeFile(t, filepath.Join(dir, "notes.txt"), []byte("notes\n"))
-	if code, _, errs := runCLI(t, "", argv("sign", notes, s.opts(), "--no-timestamp", "--history",
-		writeHistory(t, filepath.Join(dir, "entries.txt"), h.lines))...); code != 0 {
-		t.Fatalf("sign: exit %d, %q", code, errs)
+const (
+	registrationDomain  = "example.org"
+	registrationTimeNow = int64(1795284000) // 2026-11-21 18:00:00 UTC
+)
+
+// js is v as JSON text.
+func js(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
 	}
-	stubHistory(t, func(string) ([]byte, error) { return []byte(historyText(h.lines)), nil })
-	return notes, h
+	return string(b)
 }
 
-func TestVerifyHistoryRegistration(t *testing.T) {
-	notes, _ := historySigned(t, t.TempDir())
-	freezeSignalClock(t, histTime+3*day)
-	rdapService(t, "2026-11-22T00:00:00Z", nil)
-	code, out, errs := runCLI(t, "", "verify", notes, "--history", "--registration")
-	want := []string{
-		"  Domain age   example.org registered 2026-11-22, 2 days ago (RDAP: rdap.example)",
-		"               WARNING: " + recentFinding,
-		"",
-		"Key history and domain age are informational: they never change the results above."}
-	if code != 0 || errs != "" || !strings.Contains(out, "  Result       Verified (DNSSEC)\n") || !slices.Equal(lastLines(out, 4), want) {
-		t.Errorf("verify --history --registration: exit %d, %q\n%s\nwant it to end with\n%s", code, errs, out, strings.Join(want, "\n"))
+// orderedKeys returns the keys of a JSON object in document order.
+func orderedKeys(t *testing.T, raw []byte) []string {
+	t.Helper()
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		t.Fatalf("not a JSON object: %s", raw)
 	}
-	var raw json.RawMessage
-	code, _ = runJSON(t, &raw, "verify", notes, "--history", "--registration", "--json")
-	var doc struct{ Registrations map[string]json.RawMessage }
-	json.Unmarshal(raw, &doc)
-	if keys := orderedKeys(t, raw); code != 0 || len(keys) < 3 ||
-		!slices.Equal(keys[len(keys)-3:], []string{"verified", "histories", "registrations"}) || len(doc.Registrations) != 1 {
-		t.Fatalf("verify --history --registration --json: exit %d\n%s", code, raw)
+	var keys []string
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys = append(keys, tok.(string))
+		var skip json.RawMessage
+		if err := dec.Decode(&skip); err != nil {
+			t.Fatal(err)
+		}
 	}
-	sameJSON(t, "registration", doc.Registrations[histDomain], foundRegistration(utc(2026, 11, 22, 0, 0, 0), recentFinding))
+	return keys
+}
+
+// sameJSON checks that raw holds the JSON value want, with an object's keys in the same order.
+func sameJSON(t *testing.T, what string, raw json.RawMessage, want string) {
+	t.Helper()
+	var got, expected any
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Errorf("%s: not JSON: %q", what, raw)
+		return
+	}
+	if err := json.Unmarshal([]byte(want), &expected); err != nil {
+		t.Fatalf("%s: bad expectation %v: %s", what, err, want)
+	}
+	same := reflect.DeepEqual(got, expected)
+	if _, ok := expected.(map[string]any); ok && same {
+		same = slices.Equal(orderedKeys(t, raw), orderedKeys(t, []byte(want)))
+	}
+	if !same {
+		t.Errorf("%s:\n got %s\nwant %s", what, raw, want)
+	}
 }
 
 func TestVerifyRegistration(t *testing.T) {
 	dir := t.TempDir()
-	s := newSigner(t, dir, sdpp.AlgorithmMLDSA87, histDomain, "key1")
+	s := newSigner(t, dir, sdpp.AlgorithmMLDSA87, registrationDomain, "key1")
 	s.publish(t, fakeDNS(t, "secure"))
-	freezeSignalClock(t, histTime)
+	freezeSignalClock(t, registrationTimeNow)
 	notes := writeFile(t, filepath.Join(dir, "notes.txt"), []byte("notes\n"))
 	for range 2 {
 		if code, _, errs := runCLI(t, "", argv("sign", notes, s.opts(), "--no-timestamp")...); code != 0 {
 			t.Fatalf("sign: exit %d, %q", code, errs)
 		}
 	}
-	stubHistory(t, func(string) ([]byte, error) {
-		t.Error("verify fetched a key history without --history")
-		return nil, errOffline
-	})
 
 	// The registration of the signing domain is looked up once for both signatures.
 	calls := rdapService(t, "1995-04-30T04:00:00Z", nil)
@@ -151,7 +165,7 @@ func TestVerifyRegistration(t *testing.T) {
 			"registrations"}) || code != 0 || len(doc.Registrations) != 1 {
 			t.Fatalf("verify --registration --json: exit %d\n%s", code, raw)
 		}
-		return doc.Registrations[histDomain]
+		return doc.Registrations[registrationDomain]
 	}
 	sameJSON(t, "registration", registration(), foundRegistration(utc(1995, 4, 30, 4, 0, 0)))
 
@@ -181,37 +195,39 @@ func TestVerifyRegistration(t *testing.T) {
 		"--registration"); code != 1 || strings.Contains(out, "Domain age") {
 		t.Errorf("unsigned file: exit %d\n%s", code, out)
 	}
+	writeFile(t, notes, []byte("edited"))
+	if code, out, _ := runCLI(t, "", "verify", notes, "--registration"); code != 1 || strings.Contains(out, "Domain age") {
+		t.Errorf("invalid file: exit %d\n%s", code, out)
+	}
 }
 
 func TestCheckDomainSignals(t *testing.T) {
 	key1, key2 := newKey(t, sdpp.AlgorithmMLDSA87), newKey(t, sdpp.AlgorithmMLDSA65)
-	h := newKeyHistory(t, key1, key2)
 	z := newZone("secure")
-	z.publish(t, histDomain, "key1", keyLine(t, key1))
-	z.publish(t, histDomain, "key3", keyLine(t, key2))
+	z.publish(t, registrationDomain, "key1", keyLine(t, key1))
+	z.publish(t, registrationDomain, "key3", keyLine(t, key2))
 	fakeCheck(t, z, publisher{})
-	freezeSignalClock(t, histTime+3*day)
+	freezeSignalClock(t, registrationTimeNow+3*day)
 	split := func(out string) (string, string) {
 		t.Helper()
-		i := strings.Index(out, "  Key history  ")
+		i := strings.Index(out, "  Domain age   ")
 		if i < 0 {
-			t.Fatalf("no key history rows:\n%s", out)
+			t.Fatalf("no registration rows:\n%s", out)
 		}
 		return out[:i], out[i:]
 	}
 	// Offline (the TestMain stubs) first: the rest of the output and the exit code must not change.
 	offline, codes := map[string]string{}, map[string]int{}
 	for _, selector := range []string{"key1", "key3"} {
-		code, out, _ := runCLI(t, "", "check-domain", histDomain, selector)
+		code, out, _ := runCLI(t, "", "check-domain", registrationDomain, selector)
 		offline[selector], _ = split(out)
 		codes[selector] = code
 	}
-	stubHistory(t, func(string) ([]byte, error) { return []byte(historyText(h.lines)), nil })
 	calls := rdapService(t, "2026-11-22T00:00:00Z", nil)
 	check := func(selector string) string {
 		t.Helper()
 		*calls = nil
-		code, out, _ := runCLI(t, "", "check-domain", histDomain, selector)
+		code, out, _ := runCLI(t, "", "check-domain", registrationDomain, selector)
 		head, tail := split(out)
 		if code != codes[selector] || head != offline[selector] {
 			t.Errorf("the signals changed check-domain %s: exit %d, not %d\n%s\noffline:\n%s", selector, code, codes[selector], out,
@@ -223,19 +239,18 @@ func TestCheckDomainSignals(t *testing.T) {
 		return tail
 	}
 	age := rows("Domain age", "example.org registered 2026-11-22, 2 days ago (RDAP: rdap.example)", "", "WARNING: "+recentFinding)
-	if got, want := check("key1"), rows("Key history", "key1 added 2026-11-21, endorsed by root; 3 entries")+age+verdictEnd; got != want {
+	if got, want := check("key1"), age+"\nDomain age is informational: it never changes the verdict above.\n"; got != want {
 		t.Errorf("key1:\n%s\nwant\n%s", got, want)
 	}
 	var doc struct {
 		Registration json.RawMessage
 	}
-	if code, errs := runJSON(t, &doc, "check-domain", histDomain, "key1", "--json"); code != codes["key1"] {
+	if code, errs := runJSON(t, &doc, "check-domain", registrationDomain, "key1", "--json"); code != codes["key1"] {
 		t.Errorf("check-domain --json: exit %d, %q", code, errs)
 	}
 	sameJSON(t, "registration", doc.Registration, foundRegistration(utc(2026, 11, 22, 0, 0, 0), recentFinding))
 
-	if got, want := check("key3"), rows("Key history", "WARNING, key3 is not in the key history of example.org",
-		"", "WARNING: DNS publishes a key for key3, which the history lacks")+age+verdictEnd; got != want {
+	if got, want := check("key3"), age+"\nDomain age is informational: it never changes the verdict above.\n"; got != want {
 		t.Errorf("key3:\n%s\nwant\n%s", got, want)
 	}
 }

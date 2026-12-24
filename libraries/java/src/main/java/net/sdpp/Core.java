@@ -19,7 +19,7 @@ import java.util.function.BiFunction;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** SDPP version 1 records, the signing input, key records and the verification procedure (draft-lavista-sdpp-00). */
+/** SDPP version 1 records, the signing input, key records and the verification procedure (draft-lavista-sdpp-03). */
 final class Core {
     /** Maximum octets of a record's signed part, from {@code v=} through the end of the {@code b} value. */
     static final int MAX_SIGNED = 65536;
@@ -455,7 +455,7 @@ final class Core {
 
     /**
      * The evidence fields of the tail after {@code b} (without its leading {@code "; "}; null for none): up to eight
-     * {@code name=value} fields with at most four each of {@code tst} and {@code wit}, and one {@code dns}; other names, including {@code kh},
+     * {@code name=value} fields with at most four each of {@code tst} and {@code wit}, and one {@code dns}; other names
      * are kept but not interpreted here.
      */
     private static List<Map.Entry<String, String>> evidenceTail(String tail) {
@@ -526,14 +526,10 @@ final class Core {
         return MlDsa.verify(MlDsa.byName(r.algorithm()), r.publicKey(), message(r.unsigned(), binding), r.signature());
     }
 
-    /**
-     * One canonical record line (without LF), followed by the unsigned evidence field {@code ; kh=<historyPointer>}
-     * when a key history pointer is given.
-     */
+    /** One canonical record line (without LF), including any unsigned witness pointers. */
     static byte[] signLine(byte[] digest, SigningKey key, String domain, String selector, long timestamp,
-                           String source, String binding, boolean deterministic, String historyPointer,
+                           String source, String binding, boolean deterministic,
                            List<String> witnessPointers) {
-        checkHistoryPointer(historyPointer);
         if (witnessPointers.size() > 4) throw new SdppFormatException("More than four wit fields");
         if (key == null) {
             throw new IllegalArgumentException("Expected an ML-DSA private key");
@@ -553,8 +549,7 @@ final class Core {
         }
         String unsigned = "v=1; a=" + key.algorithm() + "; d=" + domain + "; s=" + selector + "; p="
                 + b64(key.publicKey()) + "; t=" + timestamp + url + "; bh=" + b64(digest) + "; b=";
-        String line = unsigned + b64(key.sign(message(unsigned, binding), deterministic))
-                + (historyPointer == null ? "" : "; kh=" + historyPointer);
+        String line = unsigned + b64(key.sign(message(unsigned, binding), deterministic));
         for (String value : witnessPointers) line += "; wit=" + Witness.pointer(value);
         if (!signatureValid(parse(line), binding)) {
             throw new IllegalStateException("The new signature does not verify");
@@ -562,24 +557,11 @@ final class Core {
         return line.getBytes(StandardCharsets.US_ASCII);
     }
 
-    /** Checks a non-null {@code kh} value: canonical padded Base64 of a 64-octet SHA-512 entry hash. */
-    static void checkHistoryPointer(String historyPointer) {
-        if (historyPointer == null) {
-            return;
-        }
-        try {
-            decode64(historyPointer, 64);
-        } catch (SdppFormatException e) {
-            throw new IllegalArgumentException("A key history pointer is the canonical Base64 SHA-512 of a history "
-                    + "entry", e);
-        }
-    }
-
     /** A detached record line + LF. */
     static byte[] sign(byte[] digest, SigningKey key, String domain, String selector, long timestamp, String source,
-                       boolean deterministic, String historyPointer, List<String> witnessPointers) {
+                       boolean deterministic, List<String> witnessPointers) {
         return Bytes.concat(signLine(digest, key, domain, selector, timestamp, source, "detached", deterministic,
-                historyPointer, witnessPointers), new byte[]{'\n'});
+                witnessPointers), new byte[]{'\n'});
     }
 
     // ---- key records ----

@@ -13,15 +13,14 @@ import (
 	"regexp"
 	"strings"
 	"time"
-
-	sdpp "github.com/jlavista/SDPP/libraries/go"
 )
 
 const wayback = "https://web.archive.org"
 
 var (
-	archiveJobID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
-	archivePoll  = 3 * time.Second
+	publishClient = publicClient(30 * time.Second)
+	archiveJobID  = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
+	archivePoll   = 3 * time.Second
 )
 
 type archiveResult struct {
@@ -32,37 +31,6 @@ type archiveResult struct {
 	JobID        string `json:"job_id,omitempty"`
 	SnapshotURL  string `json:"snapshot_url,omitempty"`
 	Error        string `json:"error,omitempty"`
-}
-
-// Keys holds each selector once, with its final retirement or revocation state.
-// Root keys have no separate HTTPS record. A .pub, if still served, is always
-// checked against the key originally added, even after revocation.
-func archiveKeyFiles(ctx context.Context, report *sdpp.HistoryReport, get publisherGetter) ([]*fileFinding, error) {
-	var files []*fileFinding
-	for _, key := range report.Keys {
-		if key.Root {
-			continue
-		}
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		txt := fetchPublisherFile(get, report.Domain, key.Selector, ".txt", historyArchive)
-		if txt.OK && !httpsLineMatches(txt.body, expectedRecord(key.Algorithm, key.KeyFingerprint, key.NotAfter, key.Revoked != nil)) {
-			txt.OK, txt.reason = false, "the key record does not match the signed history"
-		}
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		pub := fetchPublisherFile(get, report.Domain, key.Selector, ".pub", historyArchive)
-		if pub.OK {
-			rec := &keyRecord{Algorithm: key.Algorithm, Hash: key.KeyFingerprint}
-			if ok, _ := checkPublicKeyFile(pub.body, rec); !ok {
-				pub.OK, pub.reason = false, "the public key does not match the signed history"
-			}
-		}
-		files = append(files, txt, pub)
-	}
-	return files, nil
 }
 
 type archiveJob struct {
@@ -179,8 +147,7 @@ func archiveFile(ctx context.Context, file *fileFinding, auth string) *archiveRe
 	}
 	// Save Page Now may return a recent capture rather than fetching the URL anew.
 	// Replay the unmodified file without credentials before calling it archived.
-	u, err := url.Parse(target)
-	if err != nil || (job.Original != target && job.Original != "https://"+alternateHost(u.Host)+u.Path) {
+	if job.Original != target {
 		a.Error = "the capture was for a different URL"
 		return a
 	}

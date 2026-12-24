@@ -14,7 +14,7 @@ import (
 )
 
 // Version is the SDPP library API version (libraries/API.md).
-const Version = "0.4.0-preview.4"
+const Version = "0.4.0-preview.5"
 
 // PublicRoots selects PublicTSARootsPEM when passed as VerifyOptions.TSARoots.
 const PublicRoots = "public"
@@ -97,10 +97,7 @@ type SignOptions struct {
 	// Detached (SignFile only) disables embedding, which is the default.
 	Detached bool
 	// EmbedText opts SignFile into embedding JS, CSS and JSON instead of using sidecars.
-	EmbedText bool
-	// HistoryPointer, when not "", is appended to the new record as the unsigned evidence field
-	// "; kh=<value>" (see HistoryPointer); it must be canonical padded Base64 of 64 octets.
-	HistoryPointer  string
+	EmbedText       bool
 	WitnessPointers []string
 }
 
@@ -115,10 +112,7 @@ type SignFolderOptions struct {
 	// Deterministic selects FIPS 204 deterministic signing; the default is hedged.
 	Deterministic bool
 	// Warn receives warnings; nil writes "warning: ..." lines to standard error.
-	Warn func(message string)
-	// HistoryPointer, when not "", is appended to every new record as "; kh=<value>" (see
-	// SignOptions.HistoryPointer).
-	HistoryPointer  string
+	Warn            func(message string)
 	WitnessPointers []string
 }
 
@@ -184,7 +178,7 @@ func SignDetached(content []byte, domain, selector string, key *PrivateKey, opts
 		}
 	}
 	digest := sha512.Sum512(content)
-	line, err := signLine(digest[:], key, domain, selector, when(opts.Time), opts.Source, detachedBinding, opts.Deterministic, opts.HistoryPointer, opts.WitnessPointers...)
+	line, err := signLine(digest[:], key, domain, selector, when(opts.Time), opts.Source, detachedBinding, opts.Deterministic, opts.WitnessPointers...)
 	if err != nil {
 		return nil, err
 	}
@@ -201,7 +195,7 @@ func SignEmbedded(data []byte, domain, selector string, key *PrivateKey, opts *S
 	if opts == nil {
 		opts = &SignOptions{}
 	}
-	return signEmbedded(data, key, domain, selector, when(opts.Time), opts.Source, opts.Filename, opts.Deterministic, opts.HistoryPointer, opts.WitnessPointers...)
+	return signEmbedded(data, key, domain, selector, when(opts.Time), opts.Source, opts.Filename, opts.Deterministic, opts.WitnessPointers...)
 }
 
 // SignFile embeds a signature when possible (default) and otherwise produces a detached sidecar:
@@ -222,7 +216,7 @@ func SignFile(data []byte, domain, selector string, key *PrivateKey, opts *SignO
 			return nil, err
 		}
 	}
-	sidecar, err := SignDetached(data, domain, selector, key, &SignOptions{Source: o.Source, Time: &t, Deterministic: o.Deterministic, HistoryPointer: o.HistoryPointer, WitnessPointers: o.WitnessPointers})
+	sidecar, err := SignDetached(data, domain, selector, key, &SignOptions{Source: o.Source, Time: &t, Deterministic: o.Deterministic, WitnessPointers: o.WitnessPointers})
 	if err != nil {
 		return nil, err
 	}

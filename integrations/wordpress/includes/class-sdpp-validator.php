@@ -1,6 +1,6 @@
 <?php
 /**
- * Input validation helpers matching draft-lavista-sdpp-00 ABNF rules.
+ * Input validation helpers matching draft-lavista-sdpp-03 ABNF rules.
  */
 
 declare(strict_types=1);
@@ -52,6 +52,14 @@ final class SDPP_Validator {
 
     public static function is_revocation_record(string $line): bool {
         return (bool) preg_match('/^v=SDPP1; a=(?:mldsa87|mldsa65); ph=$/', trim($line));
+    }
+
+    public static function can_update_key_record(string $previous, string $next): bool {
+        if (!self::is_valid_key_record($next)) {
+            return false;
+        }
+        return $next === $previous || explode('; na=', $next, 2)[0] === $previous
+            || (self::is_revocation_record($next) && str_starts_with($previous, $next));
     }
 
     public static function extract_ph(string $line): string {

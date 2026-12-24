@@ -1,18 +1,14 @@
 import {
-  algorithmLabel, algorithmSpec, FormatError, httpsKeyUrl, httpsLineMatches, isKeyCandidate, octets, owner,
+  algorithmLabel, algorithmSpec, FormatError, httpsKeyUrl, httpsLineMatches, octets, owner,
   publicKeyUrl, revocationLine,
 } from './core';
 import {
-  checkPublicKeyFile, checkPublicRecord, pubFinding, publicationHistory, publicRecordFinding, verdict, witnessFileWarning,
+  checkPublicKeyFile, checkPublicRecord, pubFinding, publicRecordFinding, verdict, witnessFileWarning,
   type Finding,
 } from './domain-helpers';
 import { el, element } from './dom';
 import { diagnoseAgreement, endpoints, type ClassifiedDns } from './doh';
-import {
-  findingRow, lookupHistory, registrationTexts, requestFailed, summaryText,
-  unavailableRegistration, type HistoryLookup,
-} from './history-ui';
-import { compareHistoryDns } from './keyhistory';
+import { registrationTexts, requestFailed, unavailableRegistration } from './registration-ui';
 import { inspectPublicKeyFile, inspectPublisherHttps, type HttpsCheck } from './network';
 import type { Registration } from './rdap';
 import { action, provider } from './verifier-ui';
@@ -105,68 +101,29 @@ function render(target: HTMLElement, domain: string, selector: string, ownerName
     'Public key file: ', code(publicKeyUrl(domain, selector)));
   head.append(where);
   if (dns.key?.revoked === false && v.kind !== 'invalid') {
-    const lifecycleLines: [string, string][] = [
-      ['Retire without invalidating older timestamped files (replace <unix-time>)', `v=SDPP1; a=${dns.key.algorithm}; ph=${dns.key.fingerprint}; na=<unix-time>`],
-      ['Revoke immediately (invalidates all files under this selector)', revocationLine(dns.key.algorithm)],
-    ];
+    const lifecycleLines: [string, string][] = [];
+    if (dns.key.notAfter == null) {
+      lifecycleLines.push(['Retire once (replace <unix-time>; the cutoff cannot be changed)', `${dns.key.line}; na=<unix-time>`]);
+    }
+    lifecycleLines.push(['Revoke immediately (invalidates all files under this selector)', revocationLine(dns.key.algorithm)]);
     head.append(lineDetails('How to retire or revoke this selector later', lifecycleLines));
   }
-  const history = document.createElement('section');
-  history.className = 'history-block';
-  history.append(element('strong', 'Key history'), element('p', 'Checking the key history…'));
   const age = document.createElement('section');
-  age.className = 'history-block';
+  age.className = 'registration-block';
   age.append(element('strong', 'Domain age'), element('p', 'Checking when the domain was registered…'));
   target.replaceChildren(head,
     section('1. DNS TXT record and DNSSEC', dnsFinding(dns, ownerName)),
     section('2. Publisher HTTPS line', httpsFinding(dns, https)),
     section('3. Public key file (.pub, optional)', pub),
-    history,
     age,
     element('p', `Resolver: ${dns.diag.resolvers?.join(', ') || resolverUrl}.`));
-  function update(historyCheck?: Finding, record?: Assessment) {
-    const result = verdict(dns, https, pub, domain, selector, ownerName, historyCheck, record);
+  function update(record: Assessment) {
+    const result = verdict(dns, https, pub, domain, selector, ownerName, record);
     badge.textContent = result.badge;
     badge.dataset.kind = result.kind;
     summary.textContent = result.summary;
   }
-  return { history, age, update };
-}
-
-/**
- * The single `v=SDPP1` TXT string of the check's DNS lookup, or null when there is none; undefined when the history
- * must not be compared with it (an alias error, an indeterminate DNSSEC state or several key records).
- */
-function comparableTxt(dns: ClassifiedDns): string | null | undefined {
-  const { diag } = dns;
-  if (diag.aliasError || diag.state === 'indeterminate') return undefined;
-  const candidates = diag.txt.filter(isKeyCandidate);
-  return candidates.length > 1 ? undefined : candidates[0] ?? null;
-}
-
-function showHistory(block: HTMLElement, lookup: HistoryLookup, selector: string, txt: string | null | undefined, required: boolean) {
-  if (!block.isConnected) return;
-  const rows: HTMLElement[] = [];
-  if (!lookup.report) {
-    rows.push(element('p', `unavailable (${lookup.unavailable})`));
-    if (requestFailed(lookup.unavailable)) {
-      const note = document.createElement('p');
-      note.append('Browsers can read it only when the publisher sends ', code('Access-Control-Allow-Origin: *'), '.');
-      rows.push(note);
-    }
-  } else {
-    const { report } = lookup;
-    rows.push(element('p', summaryText(report, selector, report.keys.get(selector)?.publicKey ?? new Uint8Array())));
-    if (txt !== undefined) {
-      for (const finding of compareHistoryDns(report, new Map([[selector, txt]]))) {
-        if (finding.selector === selector) rows.push(element('p', findingRow(finding)));
-      }
-    }
-  }
-  rows.push(element('p', required
-    ? 'Unsigned DNS setup requires a matching signed history. It does not authorize keys or change file verification.'
-    : 'Key history is informational: it never changes the verdict above.'));
-  block.replaceChildren(block.firstElementChild!, ...rows);
+  return { age, update };
 }
 
 function showAge(block: HTMLElement, registration: Registration, domain: string, selector: string, now: number) {
@@ -221,7 +178,6 @@ export function wireDomainChecker() {
 
     const activeProvider = provider();
     const now = Math.floor(Date.now() / 1000);
-    const history = lookupHistory(domain);
     const registration = import('./domain-age').then(m => m.checkRegistrations([domain], now))
       .then(found => found.get(domain)!)
       .catch((error: unknown) => unavailableRegistration(domain, error instanceof Error ? error.message || error.name : String(error)));
@@ -234,30 +190,21 @@ export function wireDomainChecker() {
     ]);
     const blocks = render(resultEl, domain, selector, ownerName, endpoints[activeProvider], dns, https, pub);
     const unsigned = dns.diag.state === 'insecure' && !!dns.key && !dns.key.revoked;
-    let historyCheck: Finding | undefined;
-    let record: Assessment | undefined;
-    void history.then(lookup => {
-      showHistory(blocks.history, lookup, selector, comparableTxt(dns), unsigned);
-      if (unsigned) {
-        historyCheck = publicationHistory(lookup, selector, dns.key!.line);
-        blocks.update(historyCheck, record);
-      }
-    });
     if (classified && !dns.key!.revoked && algorithmSpec(dns.key!.algorithm)) {
       const block = element('section', '');
       const button = element('button', 'Check public record');
       button.type = 'button';
       block.append(element('strong', 'Key record witnesses'), element('p',
         'Compare this DNS line with Arquivo.pt and check Wayback dates. Both services see the key URL and your address. This diagnostic does not authorize a key.'), button);
-      blocks.history.before(block);
+      blocks.age.before(block);
       button.addEventListener('click', async () => {
         button.disabled = true;
-        record = await checkPublicRecord(domain, selector, dns.key!.line);
+        const record = await checkPublicRecord(domain, selector, dns.key!.line);
         const finding = publicRecordFinding(record);
         button.remove();
         for (const detail of finding.details) block.append(element('p', detail));
         block.append(element('p', finding.summary));
-        if (unsigned) blocks.update(historyCheck, record);
+        if (unsigned) blocks.update(record);
       }, { once: true });
     }
     void registration.then(found => showAge(blocks.age, found, domain, selector, now));

@@ -1,4 +1,4 @@
-"""Offline RFC 3161 operations with SHA-512 imprints (draft-lavista-sdpp-00, "Timestamps"). Only caller-supplied TSA
+"""Offline RFC 3161 operations with SHA-512 imprints (draft-lavista-sdpp-evidence-03, "Timestamps"). Only caller-supplied TSA
 roots confer trust. Tokens signed with ML-DSA or SLH-DSA are not supported here and establish no trusted time."""
 
 from __future__ import annotations

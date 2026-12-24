@@ -1,4 +1,4 @@
-"""SDPP library API 0.4.0-preview.4 (`libraries/API.md`): the same functions as the Go, Node.js, Rust, C# and Java libraries,
+"""SDPP library API 0.4.0-preview.5 (`libraries/API.md`): the same functions as the Go, Node.js, Rust, C# and Java libraries,
 in Python naming. Signatures are pure ML-DSA (FIPS 204) and every hash is SHA-512."""
 
 from __future__ import annotations
@@ -47,28 +47,6 @@ from .doh import RESOLVERS, redirect_allowed
 from .embed import EmbedError, Extracted, UnsupportedContainer, UnsupportedProfile
 from .keys import export_private_key, generate_key, key_algorithm, load_private_key
 from .live_dnssec import Capture
-from .keyhistory import (
-    HistoryEntry,
-    HistoryError,
-    HistoryFinding,
-    HistoryKey,
-    HistoryReport,
-    check_history_pointer,
-    compare_history_dns,
-    find_history_forks,
-    history_add,
-    history_divergence,
-    history_key_summary,
-    history_pointer,
-    history_retire,
-    history_revoke,
-    history_signing_input,
-    history_url,
-    parse_history_entry,
-    read_history,
-    split_history,
-    verify_history,
-)
 from .public_tsa_roots import PUBLIC_TSA_ROOTS_PEM, PUBLIC_TSA_ROOTS_VERSION
 from .timestamps import TimestampProof
 from .tsa import DEFAULT_TSA_URLS
@@ -89,14 +67,9 @@ __all__ = [
     "detect_format", "extract_embedded", "strip_embedded", "parse_record", "parse_sidecar",
     "verify_offline", "verify", "lookup_key", "fetch_https_key", "redirect_allowed", "is_verified",
     "timestamp_request", "fetch_timestamp", "timestamp_attach", "verify_timestamp", "load_tsa_roots",
-    "HistoryError", "HistoryEntry", "HistoryKey", "HistoryFinding", "HistoryReport",
-    "history_url", "fetch_history",
-    "parse_history_entry", "split_history", "verify_history", "read_history", "history_key_summary",
-    "compare_history_dns", "find_history_forks", "history_divergence", "history_pointer", "check_history_pointer",
-    "history_signing_input", "history_add", "history_retire", "history_revoke",
 ]
 
-VERSION = "0.4.0-preview.4"
+VERSION = "0.4.0-preview.5"
 SUPPORTED_FORMATS: tuple[str, ...] = tuple(b.name for b in embedding.BINDINGS)
 DETACHED = "detached"
 PUBLIC_ROOTS = "public"
@@ -187,14 +160,13 @@ def _lines(lines: Iterable[bytes]) -> bytes:
 
 def sign_detached(content: bytes, domain: str, selector: str, key: Any, *, source: str | None = None,
                   time: int | None = None, deterministic: bool = False,
-                  existing_sidecar: bytes | None = None, history_pointer: str | None = None,
+                  existing_sidecar: bytes | None = None,
                   witness_pointers: tuple[str, ...] = ()) -> bytes:
     """One record line + LF over SHA-512 of `content` (binding `detached`). `existing_sidecar` keeps its lines and
-    appends the new record; an error if the result would exceed 16 records or 1048576 octets. `history_pointer`
-    (see `history_pointer()`) adds the unsigned `kh` evidence field."""
+    appends the new record; an error if the result would exceed 16 records or 1048576 octets."""
     lines = core.split_sidecar(bytes(existing_sidecar)) if existing_sidecar is not None else []
     line = core.sign_line(hashlib.sha512(content).digest(), key, domain, selector, _when(time), source, DETACHED,
-                          deterministic, history_pointer, witness_pointers)
+                          deterministic, witness_pointers)
     out = _lines([*lines, line])
     core.split_sidecar(out)
     return out
@@ -202,16 +174,16 @@ def sign_detached(content: bytes, domain: str, selector: str, key: Any, *, sourc
 
 def sign_embedded(data: bytes, domain: str, selector: str, key: Any, *, source: str | None = None,
                   time: int | None = None, deterministic: bool = False, filename: str | None = None,
-                  history_pointer: str | None = None, witness_pointers: tuple[str, ...] = ()) -> bytes:
+                  witness_pointers: tuple[str, ...] = ()) -> bytes:
     """A copy of `data` with a new record embedded (appended to any existing embedded payload). The input is never
     modified."""
     return embedding.sign_embedded(bytes(data), key, domain, selector, _when(time), source, filename, deterministic,
-                                   history_pointer, witness_pointers)
+                                   witness_pointers)
 
 
 def sign_file(data: bytes, domain: str, selector: str, key: Any, *, embed: bool | None = None, source: str | None = None,
               time: int | None = None, deterministic: bool = False, filename: str | None = None,
-              history_pointer: str | None = None, witness_pointers: tuple[str, ...] = ()) -> SignResult:
+              witness_pointers: tuple[str, ...] = ()) -> SignResult:
     """Embed when possible, except JS/CSS/JSON which require explicit `embed=True`. Fall back to a sidecar
     for unsupported formats, content outside a profile or payloads that do not fit."""
     data = bytes(data)
@@ -220,13 +192,13 @@ def sign_file(data: bytes, domain: str, selector: str, key: Any, *, embed: bool 
     if binding and (embed or binding not in ("js", "css", "json")):
         try:
             signed = sign_embedded(data, domain, selector, key, source=source, time=when,
-                                   deterministic=deterministic, filename=filename, history_pointer=history_pointer,
+                                   deterministic=deterministic, filename=filename,
                                    witness_pointers=witness_pointers)
             return SignResult("embedded", binding, signed, None)
         except (embedding.UnsupportedContainer, embedding.UnsupportedProfile):
             pass
     sidecar = sign_detached(data, domain, selector, key, source=source, time=when, deterministic=deterministic,
-                            history_pointer=history_pointer, witness_pointers=witness_pointers)
+                            witness_pointers=witness_pointers)
     return SignResult("detached", None, data, sidecar)
 
 
@@ -304,7 +276,7 @@ def _folder_files(folder: Path) -> list[Path]:
 
 def sign_folder(folder: str | os.PathLike[str], domain: str, selector: str, key: Any, *, embed: bool | None = None,
                 time: int | None = None, deterministic: bool = False,
-                warn: Callable[[str], None] | None = None, history_pointer: str | None = None,
+                warn: Callable[[str], None] | None = None,
                 witness_pointers: tuple[str, ...] = ()) -> list[Path]:
     """Sign every file in `folder` (recursively) that lacks a current record from `domain`/`selector`, and return the
     written paths (the signed file when embedded in place, otherwise its `.sdpp` sidecar).
@@ -314,14 +286,11 @@ def sign_folder(folder: str | os.PathLike[str], domain: str, selector: str, key:
     are refused. Stale and invalid records are omitted individually; files with unsupported records are skipped with a warning. Supported formats are
     embedded in place (unless `embed` is false; JS/CSS/JSON require explicit `embed=True`) with a sidecar fallback, and a now-redundant sidecar (only this
     signer's or stale records) is removed. A file whose sidecar holds other signers' current records is co-signed in
-    the sidecar instead: embedding would change the file and invalidate them. `history_pointer` adds `kh` to every
-    new record."""
+    the sidecar instead: embedding would change the file and invalidate them."""
     folder = Path(folder)
     if not folder.is_dir():
         raise ValueError(f"{folder} is not a folder")
     core.owner(domain, selector)
-    if history_pointer is not None:
-        core.check_history_pointer_value(history_pointer)
     if deterministic:
         core.sign_line(bytes(64), key, domain, selector, 0, deterministic=True)
     my_pub = public_key(key)
@@ -367,7 +336,7 @@ def sign_folder(folder: str | os.PathLike[str], domain: str, selector: str, key:
                         f"changing the file")
         if want_embed and found is not None:
             line = core.sign_line(digest, key, domain, selector, now, None, found.format, deterministic,
-                                  history_pointer, witness_pointers)
+                                  witness_pointers)
             try:
                 signed = embedding.rewrite(data, path.name, found, _lines([*(ln for ln, _ in embedded), line]))
             except FormatError as exc:
@@ -383,7 +352,7 @@ def sign_folder(folder: str | os.PathLike[str], domain: str, selector: str, key:
         if want_embed and fallback is not None:
             warn(f"{path}: {fallback}; signing in {sidecar.name} instead")
         out = _lines([*(ln for ln, _ in detached), core.sign_line(whole, key, domain, selector, now, None, DETACHED,
-                                                                   deterministic, history_pointer, witness_pointers)])
+                                                                   deterministic, witness_pointers)])
         try:
             core.split_sidecar(out)
         except FormatError as exc:
@@ -722,12 +691,3 @@ def verify_timestamp(token: bytes, target: bytes, tsa_roots: Any) -> TimestampPr
 def load_tsa_roots(pem: bytes | str) -> list[_asn1_x509.Certificate]:
     """Parse a PEM bundle of TSA root certificates (error if empty)."""
     return timestamps.load_roots(pem)
-
-
-# --- 6. Key history -------------------------------------------------------------------------------------------
-# The rest of this section is `keyhistory` (imported above): an optional, informational record of key changes.
-
-def fetch_history(domain: str) -> bytes:
-    """GET `history_url` (HTTPS only, at most 16777216 octets, HTTP 200, `text/plain`, at most one allowed redirect
-    to the same path on the alternate host). Pass the body to `read_history`."""
-    return doh.fetch_history(domain)

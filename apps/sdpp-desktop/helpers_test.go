@@ -32,7 +32,6 @@ func TestMain(m *testing.M) {
 	checkLookup = func(string, string, string) (sdpp.Answer, error) { return sdpp.Answer{}, errOffline }
 	checkGet = func(string, string, int) (*getResponse, error) { return nil, errOffline }
 	witnessGet = func(context.Context, string, int, int64) ([]byte, error) { return nil, errOffline }
-	fetchHistory = func(string) ([]byte, error) { return nil, errOffline }
 	fetchURL = func(string, int, string) ([]byte, error) { return nil, errOffline }
 	publishClient.Transport = roundTrip(func(*http.Request) (*http.Response, error) { return nil, errOffline })
 	archivePoll = 0

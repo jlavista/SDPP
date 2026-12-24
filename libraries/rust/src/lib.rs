@@ -2,8 +2,8 @@
 //!
 //! Sign files offline with a post-quantum ML-DSA key (FIPS 204; `mldsa87` by default, or `mldsa65`) and verify
 //! them using DNSSEC or, for unsigned DNS, three independent resolvers with witness checks on by default. This
-//! crate implements version 0.4.0-preview.4 of the cross-language SDPP library API (`libraries/API.md`) and the protocol of
-//! `draft-lavista-sdpp-02`; with the `deterministic` option its records are byte-identical to the Go reference.
+//! crate implements version 0.4.0-preview.5 of the cross-language SDPP library API (`libraries/API.md`) and the protocol of
+//! `draft-lavista-sdpp-03`; with the `deterministic` option its records are byte-identical to the Go reference.
 //!
 //! ```no_run
 //! let key = sdpp::generate_key(None)?; // mldsa87
@@ -24,7 +24,6 @@ mod embed;
 mod error;
 mod folder;
 mod idna_data;
-mod keyhistory;
 mod keys;
 mod mldsa;
 mod pdf;
@@ -42,19 +41,12 @@ use crate::mldsa::Algorithm;
 pub use crate::core::{Answer, DnsState, DomainGroup, Record, RecordResult, Report, Status, TimeEvidence, TimeStatus, VerificationSummary};
 pub use crate::embed::Extracted;
 pub use crate::error::{Error, Result};
-pub use crate::keyhistory::{
-    HISTORY_DIRECTORY, HISTORY_ENTRY_VERSION, HistoryEntry, HistoryError, HistoryEvent, HistoryFinding, HistoryKey,
-    HistoryLevel, HistoryOptions, HistoryReport, HistoryRole, MAX_HISTORY_ENTRIES, MAX_HISTORY_OCTETS,
-    check_history_pointer, compare_history_dns, find_history_forks, history_add, history_divergence, history_key_summary,
-    history_pointer, history_retire, history_revoke, history_signing_input,
-    history_url, parse_history_entry, read_history, split_history, verify_history,
-};
 pub use crate::keys::{PBKDF2_ITERATIONS, PrivateKey};
 pub use crate::timestamps::{TimestampEvidence, TimestampProof, TsaRoots};
 pub use crate::witness::{Observation, Witness, WitnessPolicy, WitnessReport};
 
 /// Library API version (`libraries/API.md`).
-pub const VERSION: &str = "0.4.0-preview.4";
+pub const VERSION: &str = "0.4.0-preview.5";
 
 /// Signature algorithm registry names, default first.
 pub const ALGORITHMS: [&str; 2] = ["mldsa87", "mldsa65"];
@@ -91,7 +83,7 @@ pub const MAX_SIGNED_PART: usize = crate::core::MAX_SIGNED;
 pub const MAX_RECORD_LINE: usize = crate::core::MAX_LINE;
 /// Maximum `tst` fields per record.
 pub const MAX_TIMESTAMPS: usize = crate::core::MAX_TOKENS;
-/// Maximum unsigned evidence fields after `b` per record (`tst`, `dns`, `kh`, `wit` and unknown names together).
+/// Maximum unsigned evidence fields after `b` per record (`tst`, `dns`, `wit` and unknown names together).
 pub const MAX_EVIDENCE_FIELDS: usize = crate::core::MAX_EVIDENCE;
 /// Maximum records per file.
 pub const MAX_RECORDS: usize = crate::core::MAX_RECORDS;
@@ -179,9 +171,6 @@ pub struct SignOptions {
     pub existing_sidecar: Option<Vec<u8>>,
     /// [`sign_folder`]: receives each warning; `None` writes `warning: ...` lines to standard error.
     pub warn: Option<WarnHook>,
-    /// The signer's [`history_pointer`], appended to every new record as the unsigned evidence field `; kh=<value>`
-    /// after `b=`. An error unless it is canonical padded Base64 of 64 octets. It never changes a verification result.
-    pub history_pointer: Option<String>,
     /// Up to four unsigned `id:locator` hints per new signature.
     pub witness_pointers: Vec<String>,
 }
@@ -197,7 +186,6 @@ impl Default for SignOptions {
             embed_text: false,
             existing_sidecar: None,
             warn: None,
-            history_pointer: None,
             witness_pointers: vec![],
         }
     }
@@ -214,7 +202,6 @@ impl std::fmt::Debug for SignOptions {
             .field("embed_text", &self.embed_text)
             .field("existing_sidecar", &self.existing_sidecar)
             .field("warn", &self.warn.is_some())
-            .field("history_pointer", &self.history_pointer)
             .field("witness_pointers", &self.witness_pointers)
             .finish()
     }
@@ -327,7 +314,6 @@ fn params(options: &SignOptions) -> SignParams<'_> {
         time: options.time.unwrap_or_else(now),
         source: options.source.as_deref(),
         deterministic: options.deterministic,
-        history_pointer: options.history_pointer.as_deref(),
         witness_pointers: &options.witness_pointers,
     }
 }
@@ -490,7 +476,7 @@ pub fn sign_file(data: &[u8], domain: &str, selector: &str, key: &PrivateKey, op
 
 /// Signs every file in a folder that lacks a current record for `domain`/`selector` (like `sdpp sign-folder`) and
 /// returns the written paths (signed files and sidecars). Uses `source`, `time`, `deterministic`, `embed`, `warn`
-/// and `history_pointer` from `options`.
+/// and `witness_pointers` from `options`.
 ///
 /// Recursive, in path order (case-insensitive on Windows), skipping names that start with `.` and `.sdpp` files. A
 /// file whose embedded signature already holds this signer is skipped. With `embed`, a supported file whose block is
@@ -826,16 +812,4 @@ pub fn verify_timestamp(token: &[u8], target: &[u8], tsa_roots: &TsaTrust) -> Re
 /// Parses a PEM bundle of TSA root certificates (error if empty).
 pub fn load_tsa_roots(pem: &[u8]) -> Result<TsaRoots> {
     timestamps::load_roots(pem)
-}
-
-// --- 6. Key history --------------------------------------------------------------
-// The offline functions live in `keyhistory.rs` and are re-exported above; this is the one that uses the network.
-
-/// GETs [`history_url`] under the rules of [`fetch_https_key`] (HTTPS only; no credentials, query or referrer; HTTP
-/// 200 and `text/plain`; at most one redirect, to the same path on the alternate host that [`redirect_allowed`]
-/// accepts), at most 16,777,216 octets, and returns the body. A failure is an [`Error::Discovery`] (an invalid
-/// domain an [`Error::Format`]). It contacts the publisher even on the DNSSEC path, so file verifiers call it only
-/// after the user opts in; [`verify`] never does.
-pub fn fetch_history(domain: &str) -> Result<Vec<u8>> {
-    doh::fetch_history(domain)
 }

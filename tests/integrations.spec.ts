@@ -4,14 +4,11 @@ import { createHash } from 'node:crypto';
 import { get, type IncomingMessage } from 'node:http';
 import { resolve } from 'node:path';
 import { buffer } from 'node:stream/consumers';
-import { loadPrivateKey } from '../web/keyfile';
-import { historyAdd } from '../web/keyhistory';
 import { ACAO, AUTHENTIC_DATA, answerDns, dnsResponse, dohQuery, other, ref, REVOKED_TXT, routeHttps, soa } from './helpers';
 
-const version = '0.4.0-preview.4';
+const version = '0.4.0-preview.5';
 
-test('bundled CMS checker respects network choices and requires history and a capture for unsigned DNS', async ({ page }) => {
-  const key = await loadPrivateKey(Buffer.from(ref.private_key_pem));
+test('bundled CMS checker respects network choices and requires the website record and a capture for unsigned DNS', async ({ page }) => {
   const bundle = execFileSync('tar', ['-xOf', resolve('dist', 'downloads', `sdpp-drupal-${version}.tar.gz`),
     'sdpp/js/sdpp-browser.js'], { maxBuffer: 4 * 1024 * 1024 });
   await page.route('**/cms.html', route => route.fulfill({ contentType: 'text/html', body: '<title>CMS</title>' }));
@@ -49,10 +46,7 @@ test('bundled CMS checker respects network choices and requires history and a ca
       return route.fulfill({ headers: ACAO, body: (mode === 'conflict' ? REVOKED_TXT : ref.dns_txt) + '\n' });
     }
     if (url.hostname === 'example.org') {
-      if (url.pathname === '/.well-known/sdpp/history/entries.txt') {
-        const line = historyAdd([], 'example.org', mode === 'unlisted' ? 'other' : mode, key);
-        return route.fulfill({ headers: ACAO, contentType: 'text/plain', body: line + '\n' });
-      }
+      expect([target, target.replace(/\.txt$/, '.pub')]).toContain(url.href);
       const body = url.href === target ? ref.https_body : ref.public_key_base64;
       return route.fulfill({ headers: ACAO, contentType: 'text/plain', body });
     }
@@ -78,9 +72,7 @@ test('bundled CMS checker respects network choices and requires history and a ca
     publicRecord: { onRecordSince: 1795305600 } });
   expect([...hosts].sort()).toEqual(['archive.org', 'arquivo.pt', ...dns]);
   expect(await check('match', { website: true })).toMatchObject({ ok: true, badge: 'Ready (DNS + public record)' });
-  for (const selector of ['absent', 'unlisted']) {
-    expect(await check(selector, { website: true })).toMatchObject({ ok: false, verdict: 'publication-incomplete' });
-  }
+  expect(await check('absent', { website: true })).toMatchObject({ ok: false, verdict: 'publication-incomplete' });
   expect(await check('conflict', { website: true })).toMatchObject({
     ok: false, verdict: 'witness-conflict', httpsMatched: true, pubPresent: true,
   });
@@ -122,6 +114,11 @@ test.describe('Platform Integrations page (integrations.html)', () => {
     expect(workerCode).toContain('"press2026"');
     expect(workerCode).toContain(txt);
     expect(workerCode).toContain('export default');
+    const { handleSdppRequest } = await import(`data:text/javascript;base64,${Buffer.from(workerCode).toString('base64')}`);
+    const get = (tail: string, method: string) => handleSdppRequest(
+      new Request(`https://news.example.org/.well-known/sdpp/${tail}`, { method }), {}, () => { throw new Error('Unexpected origin fetch'); });
+    expect(await (await get('press2026.txt', 'GET')).text()).toBe(`${txt}\n`);
+    for (const method of ['GET', 'HEAD']) expect((await get('history/entries.txt', method)).status).toBe(404);
 
     const cliCmd = (await page.locator('#cf-out-cli').textContent()) ?? '';
     expect(cliCmd).toContain("node setup-cloudflare.mjs --domain 'news.example.org' --selector 'press2026'");

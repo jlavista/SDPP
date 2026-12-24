@@ -16,7 +16,7 @@ self-contained program: no installer, no runtime, nothing else to download.
   sdpp renew notes.txt.sdpp
   sdpp witness status --domain example.org --selector press1
   sdpp check-domain example.org press1
-  sdpp history-publish --domain example.org --archive-link
+  sdpp witness save --domain example.org --selector press1
 
 keygen creates an ML-DSA-87 key (--alg mldsa65 for smaller signatures) and
 writes three files: press1.pem (the private key, encrypted with your
@@ -38,8 +38,7 @@ Verifying looks up the publisher's key record with DNS-over-HTTPS.
 on errors.
 
 Before signing, publish the key record. DNSSEC is recommended: an
-authenticated TXT record is enough. With unsigned DNS, first publish
-your signed history ("sdpp help history-add"). Serve the same line in
+authenticated TXT record is enough. With unsigned DNS, serve the same line in
 DNS and at https://example.org/.well-known/sdpp/press1.txt. Check that
 three independent resolvers agree, then use "sdpp witness save" and
 "sdpp witness status" to request and confirm a matching capture.
@@ -53,12 +52,9 @@ Publisher HTTPS confirmation requires --confirm-publisher.
 See "sdpp help witness" for saving and "sdpp help evidence" for adding
 links to signed files. A Perma.cc link is for inspection only.
 
-After deploying your signed entries.txt, history-publish --archive-link
-gives you a Wayback Machine link for the history and each signing key's
-matching .txt and .pub files on your site. Use --archive with IA_ACCESS_KEY
-and IA_SECRET_KEY for automatic captures. Automatic submissions require
---confirm and may be permanent. If you supply your local entries.txt,
-it must match the live history. Run "sdpp help history-publish" for details.
+Use a new selector for each key. Refresh the witness copy after changes.
+Automatic submissions require --confirm and may be permanent. Never
+wait for an archive before revoking in DNS.
 
 {{FIRST_RUN}}
 

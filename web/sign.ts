@@ -12,9 +12,6 @@ import {
 } from './keyfile';
 import { signFile } from './sign-core';
 import { addSigningEvidence } from './sign-evidence';
-import {
-  readSigningHistory, signingHistoryPointer, signingHistoryRow, signingHistoryWarnings,
-} from './sign-history';
 
 const MIN_PASSPHRASE = 8;
 
@@ -118,7 +115,6 @@ export function wireSigner() {
   const evidenceInput = el<HTMLInputElement>('sign-dns-evidence');
   const sourceUrlInput = el<HTMLInputElement>('source-url');
   const existingSidecarInput = el<HTMLInputElement>('existing-sidecar');
-  const historyInput = el<HTMLInputElement>('sign-history-file');
   const witnessInput = el<HTMLInputElement>('sign-witness');
   const embedInput = el<HTMLInputElement>('embed-mode');
   const syncEmbedMode = () => { el('existing-sidecar-wrap').hidden = embedInput.checked; };
@@ -257,7 +253,7 @@ export function wireSigner() {
     keyDownloads.hidden = false;
     const note = document.createElement('p');
     note.append(`Download ${sel}.pem now and keep it offline, outside your website and any synced folder: the key exists only in this tab. `,
-      'Use DNSSEC if possible. For unsigned DNS, publish a signed key history, serve the same line over HTTPS and confirm a witness capture before signing.');
+      'Use DNSSEC if possible. For unsigned DNS, serve the same line over HTTPS and confirm a witness capture before signing.');
     keyStatus.replaceChildren(element('strong', `${algorithmLabel(key.algorithm)} key pair ready in memory`), keySummary(key), note);
     updateConfig();
     updateSignerAvailability();
@@ -339,7 +335,7 @@ export function wireSigner() {
     });
   }
 
-  for (const input of [signFileInput, sourceUrlInput, existingSidecarInput, historyInput, witnessInput, embedInput, evidenceInput, domainInput, selectorInput]) {
+  for (const input of [signFileInput, sourceUrlInput, existingSidecarInput, witnessInput, embedInput, evidenceInput, domainInput, selectorInput]) {
     input.addEventListener('input', () => signResult.replaceChildren());
     input.addEventListener('change', () => signResult.replaceChildren());
   }
@@ -360,9 +356,6 @@ export function wireSigner() {
       if (!file) throw new Error('Choose a file to sign first');
       if (file.size > 32 * 1024 * 1024) throw new Error('Browser limit is 32 MiB; use "sdpp sign" for larger files');
       if (!equalBytes(publicKeyOf(key), from64(pubText))) throw new Error('Public key field does not match the active private key');
-      const historyFile = historyInput.files?.[0];
-      const history = historyFile ? await readSigningHistory(historyFile, domain, selector) : null;
-      const warnings = history ? signingHistoryWarnings(history, selector, key.algorithm, publicKeyOf(key)) : [];
 
       const existingFile = embedInput.checked ? undefined : existingSidecarInput.files?.[0];
       if (existingFile && existingFile.size > 1048576) throw new Error('Existing .sdpp file exceeds the 1 MiB limit');
@@ -371,7 +364,6 @@ export function wireSigner() {
         requireEmbed: embedInput.checked,
         source: sourceUrlInput.value,
         existingSidecar: existingFile ? new Uint8Array(await existingFile.arrayBuffer()) : undefined,
-        historyPointer: history ? signingHistoryPointer(history) : undefined,
         witnessPointers: witnessInput.value.trim() ? witnessInput.value.trim().split(/\s*,\s*/) : [],
       });
       if (evidence) signResult.textContent = 'Signed locally. Checking DNSSEC and requesting a joint timestamp…';
@@ -416,8 +408,6 @@ export function wireSigner() {
         ok,
         element('p', `${algorithmLabel(key.algorithm)} signature over the SHA-512 of ${res.signedBytes.toLocaleString('en-US')} bytes for ${domain} (selector "${selector}"). ` +
           (res.mode === 'embedded' ? 'The signature travels inside the downloaded file.' : 'Keep both files together.')),
-        ...(history ? [element('p', `Key history: ${signingHistoryRow(history)}.`)] : []),
-        ...warnings.map(text => element('p', `Warning: ${text}`)),
         dlWrap,
         box,
         stamp,

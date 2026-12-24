@@ -33,7 +33,6 @@
           <a href="./integrations.html">WordPress, Cloudflare, Drupal &amp; OJS</a>
           <a href="./check-domain.html">Check domain setup</a>
           <a href="./rotate.html">Key rotation &amp; revocation</a>
-          <a href="./key-history.html">Key history</a>
           <a href="./sign-file.html">Sign a file in the browser</a>
           <a href="./sign.html">Key &amp; DNS setup</a>
           <a href="./cli.html">Command-line reference</a>
@@ -53,7 +52,6 @@
           <li><a href="#timestamp">The trusted timestamp</a></li>
           <li><a href="#github-actions">Sign automatically with GitHub Actions</a></li>
           <li><a href="#verify">Check what readers will see</a></li>
-          <li><a href="#key-history">Keep a public key history</a></li>
         </ol>
       </nav>
       <article class="primer-copy" aria-label="Publisher instructions">
@@ -74,9 +72,10 @@
         <section>
           <h2 id="publish-key" tabindex="-1">Publish the key record</h2>
           <dl>
-            <dt>DNSSEC (recommended)</dt><dd>DNSSEC authenticates your TXT record. No website copy, witness or key history is required. Once DNS checks out, you can <a href="#sign">sign the file</a>.</dd>
-            <dt>Unsigned DNS</dt><dd>First <a href="#key-history">create or update your signed key history</a>. Publish the TXT record and a matching website copy, then <a href="#witnesses">confirm a witness capture</a> before using the key. Unsigned DNS can be spoofed, so three independent resolvers must agree. A broken or uncertain DNSSEC chain is not an unsigned delegation.</dd>
+            <dt>DNSSEC (recommended)</dt><dd>DNSSEC authenticates your TXT record. No website copy or witness is required. Once DNS checks out, you can <a href="#sign">sign the file</a>.</dd>
+            <dt>Unsigned DNS</dt><dd>Publish the TXT record and a matching website copy, then <a href="#witnesses">confirm a witness capture</a> before using the key. Unsigned DNS can be spoofed, so three independent resolvers must agree. A broken or uncertain DNSSEC chain is not an unsigned delegation.</dd>
           </dl>
+          <p>Keep a private list of selectors and changes. Use one key and algorithm per selector. Never reuse a selector, even if you revoked its key or removed its DNS record. See <a href="./rotate.html">rotation, retirement and revocation</a>.</p>
           <p><strong>Always publish the TXT record.</strong> For this example the full record name is <code>press1._sdpp.acme.example.org</code>. If your DNS form appends <code>example.org</code>, enter <code>press1._sdpp.acme</code> as the name. For the value, copy the line in <code>press1.txt</code>, which <code>keygen</code> also prints. It starts with <code>v=SDPP1; a=mldsa87; ph=</code>, followed by a SHA-512 fingerprint of the public key, and fits in one DNS string. Publish one SDPP TXT record for this selector.</p>
           <p>It is also recommended to serve <code>press1.pub</code> at <code>/.well-known/sdpp/press1.pub</code> so tools can find your public key; verification does not need it. A broken DNSSEC chain is not an unsigned delegation. Fix a validation failure directly; an HTTPS file will never override broken DNSSEC. Once your records are live, test them with <code>sdpp check-domain acme.example.org press1</code> or the <a href="./check-domain.html">Domain Setup Checker</a>.</p>
         </section>
@@ -89,7 +88,7 @@
         sdpp witness status --domain acme.example.org --selector press1</code></pre>
           <p>Save checks the live line and gives you links. To do it manually, paste the public <code>.txt</code> URL into <a href="https://web.archive.org/save/" rel="noreferrer">Wayback Save Page Now</a>, <a href="https://arquivo.pt/services/archivepagenow?l=en" rel="noreferrer">Arquivo.pt ArchivePageNow</a> or <a href="https://perma.cc/" rel="noreferrer">Perma.cc</a>. Confirm the exact URL, date and contents. A request is not a capture. Perma.cc links are for readers to inspect; they do not count toward the result.</p>
           <p><strong>Confirm at least one matching replay</strong> from an independent archive. A fresh match meets the publication requirement. For readers to see <strong>Verified (DNS + public record)</strong> from first use, allow at least 30 days. Save periodically and after every change, including retirement or revocation. A conflicting newest copy can stop verification. Never wait for an archive to revoke a key.</p>
-          <p>Readers can compare the saved copy without contacting your website. They can also skip archive checks, or separately opt into a direct comparison or a history lookup. Three matching DNS answers alone do not show that you completed these publication steps.</p>
+          <p>Readers can compare the saved copy without contacting your website. They can also skip archive checks, or separately opt into direct comparison with your website. Three matching DNS answers alone do not show that you completed these publication steps.</p>
         </section>
         <section>
           <h2 id="sign" tabindex="-1">Sign and distribute the file</h2>
@@ -125,38 +124,12 @@
           <p>Each push to the folder downloads the pinned CLI, checks its SHA-256 checksum, runs <code>sdpp sign-folder</code> and deletes the temporary key. By default it requests <a href="#timestamp">joint DNSSEC evidence</a>. Set <code>SDPP_DNS_EVIDENCE: 'false'</code> for a signature-only timestamp or <code>SDPP_TIMESTAMP: 'false'</code> to disable both requests.</p>
           <p>With <code>SDPP_EMBED: 'true'</code> (the default), the <a href="./developers.html#embedded">16 supported formats</a> carry signatures inside the file when possible. Other files, including those outside a format's profile such as JSON arrays or encrypted PDFs, get a <code>.sdpp</code> sidecar. The workflow preserves other domains' signatures and skips files already signed with the selected key. The bot's commit does not trigger the workflow again.</p>
           <p>If <code>main</code> has branch protection that blocks pushes, allow the GitHub Actions bot to push, or change the last step to open a pull request. If the key is ever exposed, follow <a href="./rotate.html#revocation">Revoke a compromised key</a>, then store the new key in the two secrets.</p>
-          <p>To monitor your <a href="#key-history">key history</a>, download <a href="./downloads/key-history-monitor.yml" download><code>key-history-monitor.yml</code></a> and set your domain and selectors. It checks your served history daily against the chain rules, DNS and its last accepted copy. The first run establishes a baseline; review it independently. To flag even valid additions until approved, keep a separate <code>approved/entries.txt</code> in the monitoring repository. The monitor needs no signing key.</p>
         </section>
         <section>
           <h2 id="verify" tabindex="-1">Check what readers will see</h2>
           <p>On a connected device, first <a href="./check-domain.html">check your domain's live DNS and HTTPS setup</a>, then download both published files and <a href="./verify-file.html">open the browser verifier</a>, or run:</p>
           <pre><code>sdpp verify press-release.pdf --sidecar press-release.pdf.sdpp</code></pre>
           <p>Look for your exact domain and selector with a <a href="./verify-file.html#guide">Verified result</a>, the algorithm (ML-DSA-87 or ML-DSA-65), and a trusted timestamp. An offline example cannot confirm that your publication works. Share the <a href="./users.html">reader's guide</a> with recipients. When it's time to change keys, open the <a href="./rotate.html">key rotation &amp; revocation helper</a> or read the <a href="./faq.html#publishing">rotation and revocation FAQ</a>.</p>
-        </section>
-        <section>
-          <h2 id="key-history" tabindex="-1">Keep a public key history</h2>
-          <p><strong>Required for unsigned DNS; optional with DNSSEC.</strong> Start the history before publishing your first key record. If you already have a history, extend it rather than starting over.</p>
-          <p>A <a href="./key-history.html">key history</a> is an append-only record of key additions, retirements and revocations. New keys sign their own additions, an active key can endorse changes with ML-DSA, and each entry after the first links to its predecessor with SHA-512. Readers can inspect endorsements. Monitors can compare a saved copy and the live DNS records. Only DNS authorizes a key, and history never changes a verification result. See the <a href="./examples/key-history/entries.txt">example history</a> for <code>example.org</code>.</p>
-          <ol>
-            <li><strong>Create an offline root key.</strong> It endorses your key changes, never signs files, and has no key record. Keep it on an offline device, with a backup, and start the history with it:
-              <pre><code>sdpp keygen --domain acme.example.org --selector root --root
-sdpp history-add --history entries.txt --domain acme.example.org --selector root --key root.pem --root</code></pre></li>
-            <li><strong>Add your signing key, endorsed by the root key</strong>:
-              <pre><code>sdpp history-add --history entries.txt --domain acme.example.org --selector press1 --key press1.pem --endorser root --endorser-key root.pem</code></pre>
-              From then on, add each new key to the history before you publish its key record. Record retirements and revocations too, in the order that the <a href="./rotate.html#key-history">rotation guide</a> gives. Entries are never edited or removed: a mistake is corrected by a later entry.</li>
-            <li><strong>Serve the history</strong> at <code>https://acme.example.org/.well-known/sdpp/history/entries.txt</code> unchanged, with HTTP 200, <code>Content-Type: text/plain</code> and <code>Access-Control-Allow-Origin: *</code>. To keep the LF line endings in Git, add this line to <code>.gitattributes</code>:
-              <pre><code>.well-known/sdpp/history/** -text</code></pre>
-              The <a href="./integrations.html#key-history">platform integrations</a> leave this file to your web server.</li>
-            <li><strong>Optionally archive the whole history.</strong> This is separate from <a href="#witnesses">witnessing each key record</a>. Once the files are live, choose <strong>Keys &gt; Publish key history</strong> in Desktop or use <a href="./cli.html#history-publish"><code>sdpp history-publish</code></a>. With your Archive.org API keys in the environment, request Wayback Machine captures:
-              <pre><code>sdpp history-publish entries.txt --domain acme.example.org --archive --confirm</code></pre>
-              Archive.org can permanently retain the entire history and the matching <code>.txt</code> and <code>.pub</code> files of every signing key it lists. To get manual save links instead, replace <code>--archive --confirm</code> with <code>--archive-link</code>. Only the selector's <code>.txt</code> can count as a key record observation.</li>
-            <li><strong>Point new signatures at the history</strong> (optional). With <code>--history</code>, <code>sdpp sign</code> and <code>sdpp sign-folder</code> check that the signing key is a current key in your copy of the history, and add <code>kh=</code>, the SHA-512 of its newest entry, to each new signature. It is an unsigned pointer, not proof: verifiers that check the history show how many entries it had when the signer says the file was signed.
-              <pre><code>sdpp sign press-release.pdf --domain acme.example.org --selector press1 --key press1.pem --history entries.txt</code></pre></li>
-            <li><strong>Watch for changes.</strong> Keep a reviewed copy outside the website as <code>pinned/entries.txt</code>. Check the served history against it and the live key records:
-              <pre><code>sdpp history-verify --domain acme.example.org --dns --pinned pinned/entries.txt</code></pre>
-              Exit code 1 flags an invalid history or a warning, such as an unendorsed change, a rewrite or truncation of the saved prefix, or a difference from DNS. Review the changes before updating your saved copy. The <a href="./key-history.html">browser checker</a> can check the chain and compare DNS. The <a href="#github-actions">monitor workflow</a> also compares the pinned copy.</li>
-          </ol>
-          <p>If you lose every key that can endorse a change, or the domain changes hands, continue the same history with an unendorsed entry (<code>sdpp history-add --unendorsed</code>). Verifiers and monitors flag it, which is the point: starting a new history would look like a rewrite.</p>
         </section>
       </article>
     </div>

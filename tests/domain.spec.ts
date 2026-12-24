@@ -1,7 +1,5 @@
 // Publisher diagnostics: DNS authorization and the publication requirements for each path.
 import { expect, test } from '@playwright/test';
-import { loadPrivateKey } from '../web/keyfile';
-import { historyAdd } from '../web/keyhistory';
 import {
   ACAO, answerDns, AUTHENTIC_DATA, dnsResponse, dohQuery, noOverflow, other, ref, REVOKED_TXT, routeHttps, sdppNetInsecure, soa,
 } from './helpers';
@@ -17,7 +15,7 @@ test('the domain checker reports DNSSEC, resolver agreement, revocation and opti
   test.setTimeout(120_000);
   const requests: string[] = [];
   const problems: string[] = [];
-  const state = { mode: 'secure', pub: 'missing', history: '' };
+  const state = { mode: 'secure', pub: 'missing' };
   const stopRouting = await routeHttps(page, async route => {
     const url = new URL(route.request().url());
     const { mode } = state;
@@ -43,9 +41,6 @@ test('the domain checker reports DNSSEC, resolver agreement, revocation and opti
     if (url.pathname === '/.well-known/sdpp/key1.txt') {
       requests.push(`redirected ${url.hostname}`);
       return route.fulfill({ status: 200, contentType: 'text/plain', headers: ACAO, body: ref.https_body });
-    }
-    if (url.href === 'https://example.org/.well-known/sdpp/history/entries.txt') {
-      return route.fulfill({ status: state.history ? 200 : 404, contentType: 'text/plain', headers: ACAO, body: state.history });
     }
     if (url.href === 'https://data.iana.org/rdap/dns.json') {
       return route.fulfill({ status: 404, contentType: 'text/plain', headers: ACAO, body: 'Not found' });
@@ -148,21 +143,17 @@ test('the domain checker reports DNSSEC, resolver agreement, revocation and opti
 
   await run('unsigned', 'ok', 'Setup incomplete', 'Confirmed unsigned delegation (no DNSSEC).',
     'HTTP 200, text/plain, CORS-readable. The line is byte-identical to the DNS key record.',
-    'Present; its SHA-512 equals ph (ML-DSA-87 public key).', 'Publish a valid signed key history');
+    'Present; its SHA-512 equals ph (ML-DSA-87 public key).', 'Confirm a matching witness capture.');
   expect(requests.filter(r => r === 'publisher' || r === 'pub').sort()).toEqual(['pub', 'publisher']);
   const checkRecord = async (expected: string) => {
     await result.getByRole('button', { name: 'Check public record' }).click();
     await expect(result).toContainText('On record since 2025-01-01');
     await expect(badge).toHaveText(expected);
   };
-  await checkRecord('Setup incomplete');
-  state.history = 'broken history\n';
-  await run('unsigned', 'ok', 'Setup incomplete', 'INVALID');
-  await checkRecord('Setup incomplete');
-  state.history = historyAdd([], 'example.org', 'key1', await loadPrivateKey(Buffer.from(other.private_key_pem))) + '\n';
-  await run('unsigned', 'ok', 'Setup incomplete', 'DNS publishes a different key for key1');
-  await checkRecord('Setup incomplete');
-  state.history = historyAdd([], 'example.org', 'key1', await loadPrivateKey(Buffer.from(ref.private_key_pem))) + '\n';
+  await checkRecord('Ready (DNS + public record)');
+  await run('unsigned', 'wrong', 'Setup incomplete');
+  await checkRecord('Ready (DNS + public record)');
+  await expect(result).toContainText('Warning: Optional .pub key file');
   await run('unsigned', 'missing', 'Setup incomplete', 'Confirm a matching witness capture.');
   await checkRecord('Ready (DNS + public record)');
   await run('crlf', 'ok', 'Setup incomplete', 'For witnesses, avoid redirects and use only an optional final LF.');
