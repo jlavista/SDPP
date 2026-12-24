@@ -126,7 +126,7 @@ def test_pre_ml_dsa_records_are_rejected():
 def test_a_cryptography_build_without_ml_dsa_is_unable_to_verify(monkeypatch):
     # Source builds of cryptography against OpenSSL < 3.5 import the mldsa module but cannot run it.
     from cryptography.hazmat.backends.openssl.backend import backend
-    line, pem = detached(), sdpp.export_private_key(KEY65)
+    line, key_file = detached(), sdpp.export_private_key(KEY65, DOMAIN, "key2")
     monkeypatch.setattr(backend, "mldsa_supported", lambda: False)
     looked_up = []
     result = sdpp.verify(CONTENT, sidecar=line, lookup_txt=looked_up.append, fetch_https_key=no_https)
@@ -136,7 +136,7 @@ def test_a_cryptography_build_without_ml_dsa_is_unable_to_verify(monkeypatch):
     [offline] = sdpp.verify_offline(CONTENT, sidecar=line)
     assert not offline.valid and "cryptography build" in offline.reason
     assert statuses(b"other content", sidecar=line) == ["Invalid"]
-    for action in (sdpp.generate_key, lambda: sdpp.load_private_key(pem)):
+    for action in (sdpp.generate_key, lambda: sdpp.load_key_file(key_file)):
         with pytest.raises(sdpp.Unsupported, match="ML-DSA"):
             action()
 

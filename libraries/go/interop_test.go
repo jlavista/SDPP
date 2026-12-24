@@ -209,44 +209,47 @@ func TestInteropKeys(t *testing.T) {
 	vectors, keys, _ := interopKeys(t)
 	for i, v := range vectors {
 		key := keys[i]
-		locked, err := ExportPrivateKey(key, []byte("correct horse"))
+		locked, err := ExportPrivateKey(key, v.Domain, v.Selector, []byte("correct horse"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		plain, err := ExportPrivateKey(key, nil)
+		plain, err := ExportPrivateKey(key, v.Domain, v.Selector, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		res := pyBatch(t, []map[string]any{
-			{"op": "load_key", "pem": locked, "passphrase": "correct horse"},
-			{"op": "load_key", "pem": plain},
-			{"op": "export_key", "seed": v.SeedHex, "algorithm": v.Algorithm, "passphrase": "pw"},
-			{"op": "export_key", "seed": v.SeedHex, "algorithm": v.Algorithm},
+			{"op": "load_key", "file": locked, "passphrase": "correct horse"},
+			{"op": "load_key", "file": plain},
+			{"op": "export_key", "seed": v.SeedHex, "algorithm": v.Algorithm, "domain": v.Domain, "selector": v.Selector, "passphrase": "pw"},
+			{"op": "export_key", "seed": v.SeedHex, "algorithm": v.Algorithm, "domain": v.Domain, "selector": v.Selector},
 		})
 		for _, raw := range res[:2] {
 			var loaded struct {
+				Domain    string `json:"domain"`
+				Selector  string `json:"selector"`
 				Algorithm string `json:"algorithm"`
 				Public    string `json:"public"`
 			}
 			pyDecode(t, raw, &loaded)
-			if loaded.Algorithm != v.Algorithm || loaded.Public != hex.EncodeToString(key.PublicKey()) {
+			if loaded.Domain != v.Domain || loaded.Selector != v.Selector || loaded.Algorithm != v.Algorithm || loaded.Public != hex.EncodeToString(key.PublicKey()) {
 				t.Fatalf("%s: Python read the Go-exported key as %s %.32s", v.ID, loaded.Algorithm, loaded.Public)
 			}
 		}
 		for j, pass := range [][]byte{[]byte("pw"), nil} {
 			var exported struct {
-				PEM string `json:"pem"`
+				File string `json:"file"`
 			}
 			pyDecode(t, res[2+j], &exported)
-			got, err := LoadPrivateKey([]byte(exported.PEM), pass)
-			if err != nil || got.Algorithm() != v.Algorithm || !bytes.Equal(got.Seed(), key.Seed()) {
+			got, err := LoadKeyFile([]byte(exported.File), pass)
+			if err != nil || got.Domain != v.Domain || got.Selector != v.Selector || got.Key.Algorithm() != v.Algorithm ||
+				!bytes.Equal(got.Key.Seed(), key.Seed()) {
 				t.Fatalf("%s: Go could not read the Python-exported key: %v", v.ID, err)
 			}
-			if pass == nil && exported.PEM != plain {
-				t.Errorf("%s: the seed-only PKCS#8 PEM differs between Go and Python", v.ID)
+			if pass == nil && exported.File != plain {
+				t.Errorf("%s: the unencrypted key file differs between Go and Python", v.ID)
 			}
 			if pass != nil {
-				if _, err := LoadPrivateKey([]byte(exported.PEM), []byte("wrong")); !errors.Is(err, ErrFormat) {
+				if _, err := LoadKeyFile([]byte(exported.File), []byte("wrong")); !errors.Is(err, ErrFormat) {
 					t.Errorf("%s: wrong passphrase: %v", v.ID, err)
 				}
 			}

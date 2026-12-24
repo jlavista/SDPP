@@ -47,12 +47,18 @@ type signer struct {
 func newSigner(t *testing.T, dir, alg, domain, selector string) *signer {
 	t.Helper()
 	k := newKey(t, alg)
-	return &signer{key: k, path: writeKey(t, filepath.Join(dir, selector+".pem"), k), domain: domain, selector: selector}
+	return &signer{key: k, path: writeKey(t, filepath.Join(dir, selector+".pem"), k, domain, selector), domain: domain, selector: selector}
 }
 
 // opts are the sign options naming this signer.
-func (s *signer) opts() []string {
-	return []string{"--key", s.path, "--domain", s.domain, "--selector", s.selector}
+func (s *signer) opts() []string { return []string{"--key", s.path} }
+
+// signingAs is the first line of standard error when s signs.
+func (s *signer) signingAs(dnsChecked bool) string {
+	if dnsChecked {
+		return "Signing as " + s.selector + "._sdpp." + s.domain + "\n"
+	}
+	return "Signing as " + s.selector + "._sdpp." + s.domain + " (DNS not checked)\n"
 }
 
 func (s *signer) publish(t *testing.T, z *zone) {
@@ -104,7 +110,7 @@ func TestHelpAndVersion(t *testing.T) {
 func TestUsageErrors(t *testing.T) {
 	dir := t.TempDir()
 	file := writeFile(t, filepath.Join(dir, "a.txt"), []byte("a"))
-	s := []string{"--key", filepath.Join(dir, "k.pem"), "--domain", "example.org", "--selector", "k1"}
+	s := []string{"--key", filepath.Join(dir, "k.pem")}
 	keygen := []string{"keygen", "--domain", "example.org", "--selector", "k1", "--out-dir", dir}
 	cases := []struct {
 		args []string
@@ -116,7 +122,11 @@ func TestUsageErrors(t *testing.T) {
 		{argv(keygen, "--insecure-plaintext", "--passphrase-env", "P"), "--insecure-plaintext cannot be combined with --passphrase-env"},
 		{argv(keygen, "--key", filepath.Join(dir, "k1.txt")),
 			fmt.Sprintf("--key must not be %s or %s", filepath.Join(dir, "k1.txt"), filepath.Join(dir, "k1.pub"))},
-		{argv("sign"), "the following arguments are required: FILE, --key, --domain, --selector"},
+		{argv("sign"), "the following arguments are required: FILE, --key"},
+		{argv("sign", file, s, "--domain", "example.org"), "unrecognized arguments: --domain"},
+		{argv("sign", file, s, "--selector", "k1"), "unrecognized arguments: --selector"},
+		{argv("sign-folder", dir, s, "--domain", "example.org"), "unrecognized arguments: --domain"},
+		{argv("sign-folder", dir, s, "--selector", "k1"), "unrecognized arguments: --selector"},
 		{argv("sign", file, s, "--timestamp", "http://timestamp.digicert.com"), "unrecognized arguments: --timestamp"},
 		{argv("sign", file, s, "--tsa-roots", "public"), "unrecognized arguments: --tsa-roots"},
 		{argv("sign", file, s, "--no-timestamp", "--tsa", "http://timestamp.digicert.com"), "--no-timestamp cannot be combined with --tsa or --tsa-ca"},
@@ -124,7 +134,7 @@ func TestUsageErrors(t *testing.T) {
 			"--tsa pq (the experimental post-quantum timestamp authority) requires --tsa-ca PATH: its root is not in the built-in list"},
 		{argv("sign", file, s, "--tsa", "ftp://tsa.example"), "--tsa must be an http:// or https:// URL"},
 		{argv("sign", file, "extra.txt", s), "unrecognized arguments: extra.txt"},
-		{argv("sign", file, "--domain", "example.org", "--selector", "k1", "--key"), "argument --key: expected one argument"},
+		{argv("sign", file, "--key"), "argument --key: expected one argument"},
 		{argv("sign-folder", dir, s, "--tsa-roots", "public"), "unrecognized arguments: --tsa-roots"},
 		{argv("verify", file, "--resolver", "opendns"), "argument --resolver: invalid choice: 'opendns' (choose from 'cloudflare', 'google', 'quad9', 'dnssb')"},
 		{argv("verify", file, "--no-tsa", "--tsa-ca", "roots.pem"), "--no-tsa cannot be combined with --tsa-ca"},
@@ -157,7 +167,7 @@ func TestUsageErrors(t *testing.T) {
 		!strings.HasPrefix(errs, "sdpp: "+missing+": ") || strings.Contains(errs, "Usage:") {
 		t.Errorf("missing file: exit %d, %q", code, errs)
 	}
-	if code, _, errs := runCLI(t, "", "sign-folder", file, "--key", "k.pem", "--domain", "example.org", "--selector", "k1"); code != 2 ||
+	if code, _, errs := runCLI(t, "", "sign-folder", file, "--key", "k.pem"); code != 2 ||
 		errs != "sdpp: "+file+" is not a folder\n" {
 		t.Errorf("sign-folder of a file: exit %d, %q", code, errs)
 	}
@@ -173,13 +183,14 @@ func TestKeygen(t *testing.T) {
 		t.Fatalf("keygen: exit %d, %s", code, errs)
 	}
 	keyPath, txtPath, pubPath := filepath.Join(dir, "news.pem"), filepath.Join(dir, "news.txt"), filepath.Join(dir, "news.pub")
-	key, err := sdpp.LoadPrivateKey(mustRead(t, keyPath), []byte("correct horse battery"))
-	if err != nil || key.Algorithm() != sdpp.AlgorithmMLDSA87 {
-		t.Fatalf("private key: %v", err)
+	created87, err := sdpp.LoadKeyFile(mustRead(t, keyPath), []byte("correct horse battery"))
+	if err != nil || created87.Key.Algorithm() != sdpp.AlgorithmMLDSA87 || created87.Domain != "example.org" || created87.Selector != "news" {
+		t.Fatalf("private key: %+v %v", created87, err)
 	}
-	if _, err := sdpp.LoadPrivateKey(mustRead(t, keyPath), nil); err == nil {
+	if label, err := sdpp.KeyFileLabel(mustRead(t, keyPath)); err != nil || !label.Encrypted {
 		t.Error("the private key is not encrypted")
 	}
+	key := created87.Key
 	line := keyLine(t, key)
 	if !strings.HasPrefix(line, "v=SDPP1; a=mldsa87; ph=") || string(mustRead(t, txtPath)) != line+"\n" {
 		t.Fatalf("key record file %q, want the line %q", mustRead(t, txtPath), line)
@@ -240,8 +251,8 @@ func TestKeygen(t *testing.T) {
 	if errs != "warning: the private key "+k65+" is NOT encrypted (--insecure-plaintext): anyone who can read it can sign as example.org\n" {
 		t.Errorf("plaintext warning: %q", errs)
 	}
-	plain, err := sdpp.LoadPrivateKey(mustRead(t, k65), nil)
-	if err != nil || plain.Algorithm() != sdpp.AlgorithmMLDSA65 || len(sdpp.PublicKey(plain)) != 1952 || keyLine(t, plain) != created.DNSTXT {
+	plain, err := sdpp.LoadKeyFile(mustRead(t, k65), nil)
+	if err != nil || plain.Selector != "k65" || plain.Key.Algorithm() != sdpp.AlgorithmMLDSA65 || keyLine(t, plain.Key) != created.DNSTXT {
 		t.Errorf("ML-DSA-65 key: %v", err)
 	}
 
@@ -258,7 +269,7 @@ func TestKeygen(t *testing.T) {
 		code, _, errs := runCLI(t, tc.stdin, "keygen", "--domain", "example.org", "--selector", "k1", "--out-dir", d)
 		entries, _ := os.ReadDir(d)
 		if tc.err == "" {
-			if _, err := sdpp.LoadPrivateKey(mustRead(t, filepath.Join(d, "k1.pem")), []byte("a passphrase")); code != 0 || err != nil {
+			if _, err := sdpp.LoadKeyFile(mustRead(t, filepath.Join(d, "k1.pem")), []byte("a passphrase")); code != 0 || err != nil {
 				t.Errorf("%s: exit %d, %s %v", tc.name, code, errs, err)
 			}
 		} else if code != 2 || errs != "sdpp: "+tc.err+"\n" || len(entries) != 0 {
@@ -275,16 +286,14 @@ func TestKeygen(t *testing.T) {
 func TestSignKeys(t *testing.T) {
 	dir := t.TempDir()
 	file := writeFile(t, filepath.Join(dir, "a.txt"), []byte("hello\n"))
-	enc, err := sdpp.ExportPrivateKey(newKey(t, sdpp.AlgorithmMLDSA65), []byte("open sesame"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	keyPath := writeFile(t, filepath.Join(dir, "k1.pem"), []byte(enc))
+	enc := keyText(t, newKey(t, sdpp.AlgorithmMLDSA65), "example.org", "k1", []byte("open sesame"))
+	keyPath := writeFile(t, filepath.Join(dir, "k1.pem"), enc)
+	const signingAs = "Signing as k1._sdpp.example.org (DNS not checked)\n"
 	t.Setenv("SDPP_TEST_PASS", "open sesame")
 	t.Setenv("SDPP_TEST_UNSET", "")
 	sign := func(stdin, key string, extra ...string) (int, string) {
 		os.Remove(file + ".sdpp")
-		code, _, errs := runCLI(t, stdin, argv("sign", file, "--key", key, "--domain", "example.org", "--selector", "k1", "--no-timestamp", extra)...)
+		code, _, errs := runCLI(t, stdin, argv("sign", file, "--key", key, "--no-timestamp", extra)...)
 		if code != 0 && fileExists(file+".sdpp") {
 			t.Errorf("a failed sign wrote %s.sdpp", file)
 		}
@@ -296,14 +305,14 @@ func TestSignKeys(t *testing.T) {
 	if code, errs := sign("open sesame\n", keyPath); code != 0 {
 		t.Errorf("passphrase from stdin: exit %d, %s", code, errs)
 	}
-	if code, errs := sign("wrong\n", keyPath); code != 2 || !strings.HasPrefix(errs, "sdpp: cannot load private key (wrong passphrase") {
+	if code, errs := sign("wrong\n", keyPath); code != 2 || !strings.HasPrefix(errs, signingAs+"sdpp: cannot load private key (wrong passphrase") {
 		t.Errorf("wrong passphrase: exit %d, %q", code, errs)
 	}
-	if code, errs := sign("", keyPath); code != 2 || errs != "sdpp: no passphrase given (use --passphrase-env NAME when not running in a terminal)\n" {
+	if code, errs := sign("", keyPath); code != 2 || errs != signingAs+"sdpp: no passphrase given (use --passphrase-env NAME when not running in a terminal)\n" {
 		t.Errorf("no passphrase: exit %d, %q", code, errs)
 	}
 	if code, errs := sign("", keyPath, "--passphrase-env", "SDPP_TEST_UNSET"); code != 2 ||
-		errs != "sdpp: Environment variable SDPP_TEST_UNSET is not set or empty\n" {
+		errs != signingAs+"sdpp: Environment variable SDPP_TEST_UNSET is not set or empty\n" {
 		t.Errorf("unset variable: exit %d, %q", code, errs)
 	}
 	_, edKey, err := ed25519.GenerateKey(rand.Reader)
@@ -314,7 +323,8 @@ func TestSignKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	edPath := writeFile(t, filepath.Join(dir, "ed.pem"), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+	edPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
+	edPath := writeFile(t, filepath.Join(dir, "ed.pem"), append([]byte("SDPP-Domain: example.org\nSDPP-Selector: k1\n\n"), edPEM...))
 	if code, errs := sign("", edPath); code != 2 || !strings.Contains(errs, "expected ML-DSA-65 or ML-DSA-87") {
 		t.Errorf("Ed25519 key: exit %d, %q", code, errs)
 	}
@@ -336,17 +346,17 @@ func TestSignDetachedAndEmbedded(t *testing.T) {
 		"  Algorithm    ML-DSA-87 (post-quantum signature)\n" +
 		"  Signed by    example.org (selector \"key1\")\n" +
 		"  Timestamp    none (--no-timestamp)\n"
-	if code != 0 || errs != "" || out != want {
+	if code != 0 || errs != a.signingAs(false) || out != want {
 		t.Fatalf("sign: exit %d, stderr %q, stdout:\n%s", code, errs, out)
 	}
 
 	// A second signer appends its record to the .sdpp file.
 	var raw json.RawMessage
 	code, errs = runJSON(t, &raw, argv("sign", report, b.opts(), "--no-timestamp", "--json")...)
-	checkKeys(t, "sign --json", raw, "path", "mode", "format", "algorithm", "domain", "selector", "timestamp", "warnings")
+	checkKeys(t, "sign --json", raw, "path", "mode", "format", "algorithm", "domain", "selector", "dns_txt", "timestamp", "warnings")
 	var res signJSON
 	json.Unmarshal(raw, &res)
-	if code != 0 || errs != "" || res.Path != report+".sdpp" || res.Mode != "detached" || res.Format != nil || res.Algorithm != "mldsa65" ||
+	if code != 0 || errs != b.signingAs(false) || res.DNSTXT != keyLine(t, b.key) || res.Path != report+".sdpp" || res.Mode != "detached" || res.Format != nil || res.Algorithm != "mldsa65" ||
 		res.Domain != "example.net" || res.Selector != "press" || res.Timestamp != nil || !strings.Contains(string(raw), `"warnings": []`) {
 		t.Errorf("sign --json: exit %d, %s", code, raw)
 	}
@@ -374,7 +384,7 @@ func TestSignDetachedAndEmbedded(t *testing.T) {
 	png := writeFile(t, filepath.Join(dir, "photo.png"), fixture(t, "sample.png"))
 	signedPNG := filepath.Join(dir, "photo-signed.png")
 	code, out, errs = runCLI(t, "", argv("sign", png, a.opts(), "--embed", "--no-timestamp")...)
-	if code != 0 || errs != "" || !strings.HasPrefix(out, signedPNG+"\n  Signature    embedded in the PNG image\n") || fileExists(png+".sdpp") {
+	if code != 0 || errs != a.signingAs(false) || !strings.HasPrefix(out, signedPNG+"\n  Signature    embedded in the PNG image\n") || fileExists(png+".sdpp") {
 		t.Fatalf("sign --embed: exit %d, %s\n%s", code, errs, out)
 	}
 	code, out, _ = runCLI(t, "", "verify", signedPNG)
@@ -402,7 +412,7 @@ func TestSignDetachedAndEmbedded(t *testing.T) {
 	// A format without an embedded signature falls back to FILE.sdpp with a note.
 	notes := writeFile(t, filepath.Join(dir, "notes.txt"), []byte("notes\n"))
 	code, out, errs = runCLI(t, "", argv("sign", notes, a.opts(), "--embed", "--no-timestamp")...)
-	if code != 0 || errs != "note: notes.txt cannot carry an embedded signature (not a format that can carry an embedded signature); writing "+
+	if code != 0 || errs != a.signingAs(false)+"note: notes.txt cannot carry an embedded signature (not a format that can carry an embedded signature); writing "+
 		notes+".sdpp instead\n" || !strings.HasPrefix(out, notes+".sdpp\n  Signature    detached (.sdpp)\n") {
 		t.Errorf("sign --embed of a text file: exit %d, %q\n%s", code, errs, out)
 	}
@@ -440,28 +450,29 @@ func officeFixture(t *testing.T) []byte {
 // seventh signature goes into a .sdpp file with a note saying why.
 func TestSignOfficeCapacity(t *testing.T) {
 	dir := t.TempDir()
-	key := writeKey(t, filepath.Join(dir, "k.pem"), newKey(t, sdpp.AlgorithmMLDSA87))
+	key := newKey(t, sdpp.AlgorithmMLDSA87)
+	var s *signer
 	in := writeFile(t, filepath.Join(dir, "memo.docx"), officeFixture(t))
 	for i := 1; i <= 7; i++ {
+		selector := fmt.Sprintf("k%d", i)
+		s = &signer{key, writeKey(t, filepath.Join(dir, selector+".pem"), key, "example.org", selector), "example.org", selector}
 		out := filepath.Join(dir, fmt.Sprintf("memo%d.docx", i))
-		code, stdout, errs := runCLI(t, "", "sign", in, "--key", key, "--domain", "example.org", "--selector", fmt.Sprintf("k%d", i),
-			"--embed", "--out", out, "--no-timestamp")
+		code, stdout, errs := runCLI(t, "", argv("sign", in, s.opts(), "--embed", "--out", out, "--no-timestamp")...)
 		if i < 7 {
-			if code != 0 || errs != "" || !strings.HasPrefix(stdout, out+"\n  Signature    embedded in the Word document\n") {
+			if code != 0 || errs != s.signingAs(false) || !strings.HasPrefix(stdout, out+"\n  Signature    embedded in the Word document\n") {
 				t.Fatalf("signature %d: exit %d, %q\n%s", i, code, errs, stdout)
 			}
 			in = out
 			continue
 		}
-		note := "note: memo6.docx cannot carry an embedded signature (DOCX ZIP comment exceeds 65535 bytes); writing " + out + " instead\n"
+		note := s.signingAs(false) + "note: memo6.docx cannot carry an embedded signature (DOCX ZIP comment exceeds 65535 bytes); writing " + out + " instead\n"
 		if code != 0 || errs != note || !strings.HasPrefix(stdout, out+"\n  Signature    detached (.sdpp)\n") || fileExists(in+".sdpp") || !fileExists(out) {
 			t.Errorf("signature 7: exit %d, %q\n%s", code, errs, stdout)
 		}
 	}
 	// Without --out, the 7th signature falls back to memo6.docx.sdpp.
-	code, stdout, errs := runCLI(t, "", "sign", in, "--key", key, "--domain", "example.org", "--selector", "k7",
-		"--embed", "--no-timestamp")
-	defaultNote := "note: memo6.docx cannot carry an embedded signature (DOCX ZIP comment exceeds 65535 bytes); writing " + in + ".sdpp instead\n"
+	code, stdout, errs := runCLI(t, "", argv("sign", in, s.opts(), "--embed", "--no-timestamp")...)
+	defaultNote := s.signingAs(false) + "note: memo6.docx cannot carry an embedded signature (DOCX ZIP comment exceeds 65535 bytes); writing " + in + ".sdpp instead\n"
 	if code != 0 || errs != defaultNote || !strings.HasPrefix(stdout, in+".sdpp\n  Signature    detached (.sdpp)\n") || !fileExists(in+".sdpp") {
 		t.Errorf("signature 7 default fallback: exit %d, %q\n%s", code, errs, stdout)
 	}
@@ -481,7 +492,7 @@ func TestSignEmbedOutFallback(t *testing.T) {
 	notes := writeFile(t, filepath.Join(dir, "notes.txt"), []byte("hello detached fallback\n"))
 	customOut := filepath.Join(dir, "custom.sdpp")
 	code, stdout, errs := runCLI(t, "", argv("sign", notes, s.opts(), "--embed", "--out", customOut, "--no-timestamp")...)
-	wantNote := "note: notes.txt cannot carry an embedded signature (not a format that can carry an embedded signature); writing " + customOut + " instead\n"
+	wantNote := s.signingAs(false) + "note: notes.txt cannot carry an embedded signature (not a format that can carry an embedded signature); writing " + customOut + " instead\n"
 	if code != 0 || errs != wantNote || !strings.HasPrefix(stdout, customOut+"\n  Signature    detached (.sdpp)\n") {
 		t.Fatalf("sign --embed --out fallback: exit %d, errs=%q\n%s", code, errs, stdout)
 	}

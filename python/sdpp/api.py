@@ -45,7 +45,8 @@ from .core import (
 )
 from .doh import RESOLVERS, redirect_allowed
 from .embed import EmbedError, Extracted, UnsupportedContainer, UnsupportedProfile
-from .keys import export_private_key, generate_key, key_algorithm, load_private_key
+from .keys import (KeyFile, KeyLabel, export_private_key, generate_key, key_algorithm, key_file_label, load_key_file,
+                   load_private_key)
 from .live_dnssec import Capture
 from .public_tsa_roots import PUBLIC_TSA_ROOTS_PEM, PUBLIC_TSA_ROOTS_VERSION
 from .timestamps import TimestampProof
@@ -59,8 +60,9 @@ __all__ = [
     "FormatError", "Unsupported", "DiscoveryError", "Revoked", "EvidenceError",
     "EmbedError", "UnsupportedContainer", "UnsupportedProfile",
     "Answer", "TimeEvidence", "Result", "Report", "Record", "Extracted", "SignResult", "OfflineResult",
-    "TimestampProof", "TimestampEvidence",
-    "generate_key", "load_private_key", "export_private_key", "key_algorithm", "public_key", "key_fingerprint",
+    "TimestampProof", "TimestampEvidence", "KeyLabel", "KeyFile",
+    "generate_key", "key_file_label", "load_key_file", "export_private_key", "load_private_key",
+    "key_algorithm", "public_key", "key_fingerprint",
     "input_domain", "dns_name", "dns_txt_record", "revocation_txt_record", "https_key_url", "https_key_file", "public_key_url",
     "public_key_file",
     "sign_detached", "sign_embedded", "sign_file", "sign_folder",

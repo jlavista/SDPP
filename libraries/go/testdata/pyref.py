@@ -26,11 +26,12 @@ def no_network(*_):
 def run(req):
     op = req["op"]
     if op == "load_key":
-        key = sdpp.load_private_key(req["pem"].encode("ascii"), req.get("passphrase"))
-        return {"algorithm": sdpp.key_algorithm(key), "public": sdpp.public_key(key).hex()}
+        key = sdpp.load_key_file(req["file"].encode("ascii"), req.get("passphrase"))
+        return {"domain": key.domain, "selector": key.selector, "algorithm": sdpp.key_algorithm(key.key),
+                "public": sdpp.public_key(key.key).hex()}
     if op == "export_key":
         key = keys.key_from_seed(bytes.fromhex(req["seed"]), req["algorithm"])
-        return {"pem": sdpp.export_private_key(key, req.get("passphrase"))}
+        return {"file": sdpp.export_private_key(key, req["domain"], req["selector"], req.get("passphrase"))}
     if op == "sign":
         key = keys.key_from_seed(bytes.fromhex(req["seed"]), req["algorithm"])
         result = sdpp.sign_file(b(req["data"]), req["domain"], req["selector"], key, embed=req.get("embed", True),

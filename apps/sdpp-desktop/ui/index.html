@@ -151,19 +151,12 @@
           <input id="sign-pass" type="password" autocomplete="off">
         </div>
 
-        <p class="step"><span class="step-n">3</span> Who is signing</p>
-        <div class="pair">
-          <div class="field"><label for="sign-domain">Domain</label><input id="sign-domain" type="text" placeholder="example.org" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
-          <div class="field"><label for="sign-selector">Key selector</label><input id="sign-selector" type="text" placeholder="press1" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
-        </div>
-        <p class="hint">The selector names your key in DNS (<code>&lt;selector&gt;._sdpp.&lt;domain&gt;</code>). It is filled in from the key file name when possible.</p>
-
         <div class="checks">
           <label class="check-row"><input type="checkbox" id="sign-embed" checked><span><strong>Put the signature inside the file</strong> when the format supports it (otherwise a <code>.sdpp</code> file is created)</span></label>
           <label class="check-row" id="sign-ts-row"><input type="checkbox" id="sign-ts" checked aria-describedby="sign-ts-hint"><span><strong>Add a trusted timestamp</strong></span></label>
           <p class="hint indent" id="sign-ts-hint">The time authority sees your IP, a hash and a random nonce, never your file or key. Turn this off to sign offline. If the request fails, you still get a signed file.</p>
           <label class="check-row"><input type="checkbox" id="sign-dns" checked aria-describedby="sign-dns-hint"><span><strong>Include DNSSEC evidence</strong></span></label>
-          <p class="hint indent" id="sign-dns-hint">Cloudflare DNS sees the selector and domain. Desktop checks the chain locally and asks Certum to timestamp it together with the signature. Without a usable chain, only the signature is timestamped (DigiCert or Sectigo).</p>
+          <p class="hint indent" id="sign-dns-hint">Cloudflare DNS sees the selector and domain. Desktop first checks that your key is the published one, then checks the DNSSEC chain and asks Certum to timestamp it together with the signature. Without a usable chain, only the signature is timestamped (DigiCert or Sectigo).</p>
         </div>
         <details class="options" id="sign-more">
           <summary>More options</summary>
@@ -239,7 +232,7 @@
           <details class="options" id="wiz-existing-box">
             <summary>Already have a key? Use an existing .pem file</summary>
             <div class="options-body">
-              <p class="hint">Enter your domain and key name above, choose your existing <code>.pem</code> file, and skip straight to DNS setup.</p>
+              <p class="hint">Choose your <code>.pem</code> file and skip straight to DNS setup. The file already names its domain and selector.</p>
               <div class="keypick" id="wiz-existing-key" data-purpose="key">
                 <div class="keypick-empty">
                   <button type="button" class="pick-btn" id="wiz-existing-pick-btn">Choose key file (.pem)&hellip;</button>

@@ -21,11 +21,10 @@ from urllib.parse import urlsplit
 
 import idna
 
-from . import api, core, doh, embed as embedding, rdap, timestamps, tsa, witness, witness_publish
+from . import api, core, doh, embed as embedding, keys, rdap, timestamps, tsa, witness, witness_publish
 from .core import ALGORITHM_INFO, DiscoveryError, FormatError
 from .timestamps import TimestampProof
 
-MAX_KEY_FILE = 16 * 1024
 MAX_ROOTS_FILE = 4 * 1024 * 1024
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 LABEL = "  {:<13}{}"
@@ -69,7 +68,8 @@ Usage: sdpp keygen --domain DOMAIN --selector NAME [--alg mldsa87|mldsa65] [--ou
                    [--passphrase-env NAME] [--insecure-plaintext] [--json]
 
 Creates a new ML-DSA signing key for DOMAIN and writes three new files (it never overwrites one):
-  NAME.pem  the private key (PKCS#8, encrypted with a passphrase that is asked for twice)
+  NAME.pem  the private key (PKCS#8, encrypted with a passphrase that is asked for twice). Its first
+            lines name DOMAIN and NAME, so signing never asks for them
   NAME.txt  the key record line: v=SDPP1; a=ALG; ph=<Base64 SHA-512 of the public key>
   NAME.pub  the public key in Base64 (an optional discovery file)
 Publish the NAME.txt line at NAME._sdpp.DOMAIN in DNS. DNSSEC is recommended and needs no website files.
@@ -87,60 +87,57 @@ Options:
   --insecure-plaintext    write the private key unencrypted, without a passphrase (not recommended)
   --json                  print the result as JSON""",
     "sign": """\
-Usage: sdpp sign FILE --key KEY --domain DOMAIN --selector NAME [--embed] [--out FILE] [--source URL]
+Usage: sdpp sign FILE --key KEY [--embed] [--out FILE] [--source URL]
                  [--passphrase-env NAME] [--no-timestamp] [--no-dns-evidence] [--tsa URL] [--second-tsa URL] [--tsa-ca PATH] [--json]
 
-Signs FILE locally with the ML-DSA key KEY (the algorithm comes from the key). By default the signature goes
-into FILE.sdpp; when FILE.sdpp exists the new record is appended and its current records are kept (a file
+Signs FILE locally with the key file KEY, which also says which domain and selector it signs for. By default
+the signature goes into FILE.sdpp; when FILE.sdpp exists the new record is appended and its current records are kept (a file
 with stale or unreadable records is replaced). With --embed the signature goes inside PNG, JPEG, WebP, GIF,
 PDF, MOV, MP4, WebM, MP3, DOCX, XLSX, PPTX, HTML, JavaScript, CSS and JSON files and the signed copy is
 written to NAME-signed.EXT; other files, and signatures that do not fit (an Office ZIP comment holds at most
 65,535 bytes), fall back to FILE.sdpp with a note saying why.
 
-By default, asks Cloudflare DNS for the selector, validates the chain locally and asks Certum for one
-RFC 3161 timestamp binding the signature and DNSSEC chain. Without a usable chain, requests signature
-time only (DigiCert, then Sectigo). The authority sees your IP, a SHA-512 imprint and nonce, not the file.
+By default, first asks Cloudflare DNS for the published key and signs nothing if it is a different or revoked
+one. Then validates the DNSSEC chain locally and asks Certum for one RFC 3161 timestamp binding the signature
+and chain. Without a usable chain, requests signature time only (DigiCert, then Sectigo). The authority sees
+your IP, a SHA-512 imprint and nonce, not the file.
 Failure leaves the file signed with a warning. Retry with sdpp timestamp FILE --in-place.
 
 Options:
-  --key KEY               private key file (PEM); the passphrase is asked for when it is encrypted
-  --domain DOMAIN         signing domain
-  --selector NAME         key name, published at NAME._sdpp.DOMAIN
+  --key KEY               private key file from sdpp keygen; the passphrase is asked for when it is encrypted
   --embed                 put the signature inside the file when its format allows
   --out FILE              write the signed copy or the signature file here instead (must not exist)
   --source URL            record the file's canonical http(s) URL in the signature (u=)
   --passphrase-env NAME   read the key passphrase from environment variable NAME
-  --no-dns-evidence       skip DNS and request a signature-only timestamp
+  --no-dns-evidence       skip every DNS check and request a signature-only timestamp
   --second-tsa URL        require two independent joint timestamps; no signature-only fallback
   --no-timestamp          sign fully offline; implies --no-dns-evidence
   --tsa URL               use only this RFC 3161 authority (no fallback)
   --tsa-ca PATH           validate the timestamp against the CA certificates in this PEM file instead
   --json                  print the result as JSON""",
     "sign-folder": """\
-Usage: sdpp sign-folder FOLDER --key KEY --domain DOMAIN --selector NAME [--embed]
+Usage: sdpp sign-folder FOLDER --key KEY [--embed]
                         [--passphrase-env NAME] [--no-timestamp] [--no-dns-evidence] [--tsa URL] [--second-tsa URL] [--tsa-ca PATH] [--json]
 
-Signs every file in FOLDER (recursively) that lacks a current signature from DOMAIN/NAME, skipping names that
-start with a dot and .sdpp files. Stale signatures are dropped; other domains' current signatures are kept.
+Signs every file in FOLDER (recursively) that lacks a current signature from the domain and selector named in
+the key file KEY, skipping names that start with a dot and .sdpp files. Stale signatures are dropped; other domains' current signatures are kept.
 Signatures go into FILE.sdpp files; with --embed, supported formats are signed in place (a now-redundant
-.sdpp file is removed) and other files get a .sdpp file. Each newly signed file is then timestamped as by
-"sdpp sign", one request at a time (retries with backoff, HTTP 429 and Retry-After honored, at least 15 s
+.sdpp file is removed) and other files get a .sdpp file. DNS is checked first and each newly signed file is
+timestamped, as by "sdpp sign", one request at a time (retries with backoff, HTTP 429 and Retry-After honored, at least 15 s
 between two Sectigo requests); a failed timestamp is only a warning.
 
 Prints each written path on its own line on stdout and nothing else; progress and warnings go to stderr.
 
 Options:
-  --key KEY               private key file (PEM)
-  --domain DOMAIN         signing domain
-  --selector NAME         key name
+  --key KEY               private key file from sdpp keygen
   --embed                 sign supported formats in place instead of writing .sdpp files
   --passphrase-env NAME   read the key passphrase from environment variable NAME
-  --no-dns-evidence       skip DNS and request signature-only timestamps
+  --no-dns-evidence       skip every DNS check and request signature-only timestamps
   --second-tsa URL        require two independent joint timestamps; no signature-only fallback
   --no-timestamp          sign fully offline; implies --no-dns-evidence
   --tsa URL               use only this RFC 3161 authority (no fallback)
   --tsa-ca PATH           validate timestamps against the CA certificates in this PEM file instead
-  --json                  print {"folder", "files": [{"path", "timestamp"}], "warnings"} instead""",
+  --json                  print the key, each written file and its timestamp, and the warnings as JSON""",
     "witness": """\
 Usage: sdpp witness save|status --domain DOMAIN --selector NAME [--witness ia,arquivo,perma]
                    [--min-witnesses 1|2] [--pointer perma:AB12-CD34] [--confirm] [--json]
@@ -364,12 +361,60 @@ def _env_passphrase(name: str) -> str:
     return value
 
 
-def _load_key(path: str, passphrase_env: str | None, prompt: str = "Key passphrase: ") -> Any:
-    data = _read_limited(path, MAX_KEY_FILE)
-    if b"-----BEGIN ENCRYPTED PRIVATE KEY-----" not in data:
-        return api.load_private_key(data)
-    passphrase = _env_passphrase(passphrase_env) if passphrase_env else _secret(prompt)
-    return api.load_private_key(data, passphrase)
+def _signing_key(args: argparse.Namespace, warn: Callable[[str], None]) -> api.KeyFile:
+    """Open the key file for signing: say which name it signs for, ask for the passphrase of an encrypted key and,
+    unless DNS is off, compare the key with the published one."""
+    data = _read_limited(args.key, keys.MAX_KEY_FILE)
+    try:
+        label = api.key_file_label(data)
+    except FormatError as exc:
+        raise CliError(f"{args.key}: {exc}") from exc
+    check_dns = not (args.no_timestamp or args.no_dns_evidence)
+    _note(f"Signing as {label.selector}._sdpp.{_display_domain(label.domain)}{'' if check_dns else ' (DNS not checked)'}")
+    passphrase = None
+    if label.encrypted:
+        passphrase = _env_passphrase(args.passphrase_env) if args.passphrase_env else _secret("Key passphrase: ")
+    key = api.load_key_file(data, passphrase)
+    warning = _check_signing_key(key) if check_dns else None
+    if warning:
+        warn(warning)
+    return key
+
+
+def _check_signing_key(k: api.KeyFile) -> str | None:
+    """Compare a key with the key record published for its domain and selector, before anything is signed or written.
+    It asks one resolver: this protects the signer from the wrong key, and authorizes nothing for readers. Returns the
+    warning for a key that can sign but does not verify yet."""
+    name = api.dns_name(k.domain, k.selector)
+    unpublished = f"DNS has no key record at {name} yet. Signatures verify only once it is published"
+
+    def unconfirmed(problem: object) -> CliError:
+        return CliError(f"DNS could not confirm the key for {name} ({problem}). Nothing was signed. To sign without "
+                        "checking DNS, add --no-dns-evidence")
+
+    try:
+        answer = api.lookup_key(k.domain, k.selector)
+        if not any(core.CANDIDATE.match(value) for value in answer.txt):
+            return unpublished
+        algorithm, ph, _, cutoff = core.key_record(answer.txt)
+    except doh.NoName:
+        return unpublished
+    except doh.Unavailable as exc:
+        return f"DNS could not be reached to check {name} ({exc})"
+    except DiscoveryError as exc:
+        raise unconfirmed(exc) from exc
+    if ph is None:
+        raise CliError(f"DNS says the key at {name} is revoked. Nothing was signed")
+    if algorithm != api.key_algorithm(k.key) or ph != core.fingerprint(api.public_key(k.key)):
+        raise CliError(f"DNS has a different key at {name}. Nothing was signed")
+    if answer.state not in ("secure", "insecure"):
+        raise unconfirmed("DNSSEC status unknown")
+    if cutoff is None:
+        return None
+    if cutoff < _now():
+        raise CliError(f"The key at {name} was retired on {_when(cutoff)}. Nothing was signed")
+    return (f"The key at {name} retires on {_when(cutoff)}. Every signature needs a trusted timestamp by then to "
+            "verify")
 
 
 def _signed_name(name: str) -> str:
@@ -557,7 +602,7 @@ def _keygen(args: argparse.Namespace) -> int:
             raise CliError("Passphrases must be nonempty and match")
     key = api.generate_key(args.alg)
     public = api.public_key(key)
-    files = [(key_path, api.export_private_key(key, passphrase), 0o600)]
+    files = [(key_path, api.export_private_key(key, args.domain, args.selector, passphrase), 0o600)]
     files += [(txt_path, api.https_key_file(public), 0o666), (pub_path, api.public_key_file(public), 0o666)]
     out_dir.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
@@ -607,8 +652,6 @@ def _sign_parser(name: str) -> _Parser:
     p = _parser(name)
     p.add_argument("folder" if name == "sign-folder" else "file", metavar="FOLDER" if name == "sign-folder" else "FILE")
     p.add_argument("--key", required=True)
-    p.add_argument("--domain", required=True)
-    p.add_argument("--selector", required=True)
     p.add_argument("--embed", action="store_true")
     if name == "sign":
         p.add_argument("--out")
@@ -636,13 +679,13 @@ def _current_lines(payload: bytes | None, content: bytes, where: str, binding: s
     return lines
 
 
-def _embed(data: bytes, filename: str, key: Any, args: argparse.Namespace) -> tuple[bytes, str]:
+def _embed(data: bytes, filename: str, k: api.KeyFile, args: argparse.Namespace) -> tuple[bytes, str]:
     """The signed copy and its format; UnsupportedContainer/UnsupportedProfile says why the file cannot carry it."""
     found = embedding.extract(data, filename)
     if found is None:
         raise embedding.UnsupportedContainer("not a format that can carry an embedded signature")
     lines = _current_lines(found.payload, found.content, f"{filename}'s embedded signature", found.format)
-    line = core.sign_line(hashlib.sha512(found.content).digest(), key, args.domain, args.selector, _now(),
+    line = core.sign_line(hashlib.sha512(found.content).digest(), k.key, k.domain, k.selector, _now(),
                           args.source, found.format, witness_pointers=args.witness_pointers)
     payload = b"".join(x + b"\n" for x in [*lines, line])
     if len(lines) >= core.MAX_RECORDS:
@@ -654,8 +697,6 @@ def _embed(data: bytes, filename: str, key: Any, args: argparse.Namespace) -> tu
 
 def _sign(args: argparse.Namespace) -> int:
     tsa_url = _tsa_url(args)
-    args.domain = api.input_domain(args.domain)
-    api.dns_name(args.domain, args.selector)
     if args.source is not None:
         core.encode_source(args.source)
     path = Path(args.file)
@@ -667,19 +708,19 @@ def _sign(args: argparse.Namespace) -> int:
         _refuse_existing(args.out)
     elif args.embed and api.detect_format(data, path.name) is not None:
         _refuse_existing(embedded_path)
-    key = _load_key(args.key, args.passphrase_env)
     warnings: list[str] = []
 
     def warn(message: str) -> None:
         _warn(message)
         warnings.append(message)
 
-    args.witness_pointers = witness_publish.stored(args.domain, args.selector)
+    k = _signing_key(args, warn)
+    args.witness_pointers = witness_publish.stored(k.domain, k.selector)
     mode, binding, output = "detached", None, b""
     target = Path(args.out) if args.out else sidecar_path
     if args.embed:
         try:
-            output, binding = _embed(data, path.name, key, args)
+            output, binding = _embed(data, path.name, k, args)
             mode, target = "embedded", embedded_path
         except (embedding.UnsupportedContainer, embedding.UnsupportedProfile) as exc:
             message = f"{path.name} cannot carry an embedded signature ({exc}); writing {target} instead"
@@ -688,7 +729,7 @@ def _sign(args: argparse.Namespace) -> int:
     if mode == "detached":
         existing = _read_head(sidecar_path, core.MAX_SDPP + 1) if sidecar_path.is_file() else None
         lines = _current_lines(existing, data, str(sidecar_path), api.DETACHED)
-        line = core.sign_line(hashlib.sha512(data).digest(), key, args.domain, args.selector, _now(),
+        line = core.sign_line(hashlib.sha512(data).digest(), k.key, k.domain, k.selector, _now(),
                               args.source, witness_pointers=args.witness_pointers)
         output = b"".join(x + b"\n" for x in [*lines, line])
         core.split_sidecar(output)
@@ -708,17 +749,17 @@ def _sign(args: argparse.Namespace) -> int:
         api._replace(target, output)
     else:
         _write_new(target, output)
-    algorithm = api.key_algorithm(key)
+    algorithm = api.key_algorithm(k.key)
     if args.json:
-        _json({"path": str(target), "mode": mode, "format": binding, "algorithm": algorithm, "domain": args.domain,
-               "selector": args.selector, "timestamp": _stamp_json(*stamp) if stamp else None,
-               "warnings": warnings})
+        _json({"path": str(target), "mode": mode, "format": binding, "algorithm": algorithm, "domain": k.domain,
+               "selector": k.selector, "dns_txt": api.dns_txt_record(api.public_key(k.key)),
+               "timestamp": _stamp_json(*stamp) if stamp else None, "warnings": warnings})
         return 0
     print(target)
     where = f"embedded in the {_format(binding)}" if mode == "embedded" else "detached (.sdpp)"
     print(LABEL.format("Signature", where))
     print(LABEL.format("Algorithm", _algorithm(algorithm)))
-    print(LABEL.format("Signed by", f'{_display_domain(args.domain)} (selector "{args.selector}")'))
+    print(LABEL.format("Signed by", f'{_display_domain(k.domain)} (selector "{k.selector}")'))
     if stamp:
         print(LABEL.format("Timestamp", _stamp_text(*stamp)))
     else:
@@ -728,21 +769,19 @@ def _sign(args: argparse.Namespace) -> int:
 
 def _sign_folder(args: argparse.Namespace) -> int:
     tsa_url = _tsa_url(args)
-    args.domain = api.input_domain(args.domain)
-    api.dns_name(args.domain, args.selector)
     folder = Path(args.folder)
     if not folder.is_dir():
         raise CliError(f"{folder} is not a folder")
     roots = None if args.no_timestamp else _tsa_roots(args.tsa_ca)
-    key = _load_key(args.key, args.passphrase_env)
     warnings: list[str] = []
 
     def warn(message: str) -> None:
         _warn(message)
         warnings.append(message)
 
-    written = api.sign_folder(folder, args.domain, args.selector, key, embed=args.embed, time=_now(), warn=warn,
-                              witness_pointers=witness_publish.stored(args.domain, args.selector))
+    k = _signing_key(args, warn)
+    written = api.sign_folder(folder, k.domain, k.selector, k.key, embed=args.embed, time=_now(), warn=warn,
+                              witness_pointers=witness_publish.stored(k.domain, k.selector))
     stamps: dict[Path, _Stamp] = {}
     if roots is not None and written:
         client = _tsa_client(tsa_url)
@@ -757,7 +796,8 @@ def _sign_folder(args: argparse.Namespace) -> int:
             stamps[path] = stamp
             _note(f"Timestamped {path}: {_stamp_text(*stamps[path])}")
     if args.json:
-        _json({"folder": str(folder),
+        _json({"folder": str(folder), "algorithm": api.key_algorithm(k.key), "domain": k.domain, "selector": k.selector,
+               "dns_txt": api.dns_txt_record(api.public_key(k.key)),
                "files": [{"path": str(p), "timestamp": _stamp_json(*stamps[p]) if p in stamps else None}
                          for p in written],
                "warnings": warnings})

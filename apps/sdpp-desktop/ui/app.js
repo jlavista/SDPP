@@ -146,7 +146,7 @@ function errorCard(title, err) {
 function markInvalid(form, field) {
   form.querySelectorAll('[aria-invalid=true]').forEach(el => el.removeAttribute('aria-invalid'));
   const map = {
-    sign: { file: 'sign-file-btn', key: 'sign-key-btn', passphrase: 'sign-pass', domain: 'sign-domain', selector: 'sign-selector', folder: 'sign-folder', source: 'sign-source', tsa: 'sign-tsa' },
+    sign: { file: 'sign-file-btn', key: 'sign-key-btn', passphrase: 'sign-pass', folder: 'sign-folder', source: 'sign-source', tsa: 'sign-tsa' },
     keygen: { domain: 'kg-domain', selector: 'kg-selector', passphrase: 'kg-pass', alg: 'kg-alg-87' },
     check: { domain: 'ck-domain', selector: 'ck-selector' },
     verify: { file: 'verify-file-btn', sidecar: 'verify-sidecar-btn', expectedDomain: 'verify-expected' },
@@ -332,6 +332,14 @@ function subPicker(prefix, purpose, changed) {
 }
 
 const isKeyName = name => /\.(pem|key)$/i.test(name);
+
+// Which name a chosen key file signs for, or why it cannot be used.
+function describeKey(info) {
+  if (!info.isKey) return h('span', { class: 'warn', text: info.keyProblem || 'This does not look like a private key file (.pem)' });
+  const where = info.path ? ` · in ${info.path.replace(/[\\/][^\\/]*$/, '')}` : '';
+  return [h('strong', { text: `Signs as ${info.signsFor}` }), h('br'),
+    `${info.encrypted ? 'Protected with a passphrase' : 'Unencrypted key file'}${where}`];
+}
 const isSidecarName = name => /\.sdpp$/i.test(name);
 
 // ---------- verify ----------
@@ -615,8 +623,6 @@ function wireSign() {
   const result = $('sign-result');
   const embed = $('sign-embed');
   const passWrap = $('sign-pass-wrap');
-  const selector = $('sign-selector');
-  let autoSelector = '';
   const clear = () => result.replaceChildren();
 
   let described;
@@ -654,17 +660,10 @@ function wireSign() {
 
   signKeyPicker = makePicker($('sign-key'), {
     purpose: 'key',
-    describe: info => {
-      if (!info.isKey) return h('span', { class: 'warn', text: 'This does not look like a private key file (.pem)' });
-      const where = info.path ? ` · in ${info.path.replace(/[\\/][^\\/]*$/, '')}` : '';
-      return info.encrypted ? `Protected with a passphrase${where}` : `Unencrypted key file${where}`;
-    },
+    describe: describeKey,
     onSet: info => {
       clear();
       passWrap.hidden = !info.encrypted;
-      if (info.selector && (!selector.value.trim() || selector.value.trim() === autoSelector)) {
-        selector.value = autoSelector = info.selector;
-      }
       if (info.encrypted) $('sign-pass').focus();
     },
     onClear: () => { clear(); passWrap.hidden = true; $('sign-pass').value = ''; },
@@ -694,7 +693,7 @@ function wireSign() {
   });
   $('sign-dns').addEventListener('change', clear);
   $('goto-keys').addEventListener('click', e => { e.preventDefault(); selectTab('keys', true); });
-  for (const id of ['sign-pass', 'sign-domain', 'sign-selector', 'sign-folder', 'sign-source', 'sign-tsa']) {
+  for (const id of ['sign-pass', 'sign-folder', 'sign-source', 'sign-tsa']) {
     $(id).addEventListener('input', () => { $(id).removeAttribute('aria-invalid'); });
   }
 
@@ -706,8 +705,6 @@ function wireSign() {
       file: filePicker.state.info?.id || '',
       key: signKeyPicker.state.info?.id || '',
       passphrase: $('sign-pass').value,
-      domain: $('sign-domain').value,
-      selector: selector.value,
       embed: embed.checked,
       timestamp: $('sign-ts').checked,
       noDnsEvidence: !$('sign-dns').checked,
@@ -900,9 +897,7 @@ function wizHostGuide(host, domain, selector) {
 
 function useKeyForSigning(r) {
   const encrypted = r.encrypted !== false;
-  signKeyPicker.set({ id: r.keyId, name: r.keyName, path: r.path, isKey: true, encrypted, selector: r.selector, size: 0 });
-  $('sign-domain').value = r.domain;
-  $('sign-selector').value = r.selector;
+  signKeyPicker.set({ id: r.keyId, name: r.keyName, path: r.path, isKey: true, encrypted, signsFor: r.signsFor, size: 0 });
   selectTab('sign', true);
   if (encrypted) $('sign-pass').focus();
 }
@@ -1204,12 +1199,9 @@ function wireKeys() {
 
   wizExistingPicker = makePicker($('wiz-existing-key'), {
     purpose: 'key',
-    describe: info => info.isKey ? (info.encrypted ? 'Encrypted key file' : 'Unencrypted key file') : 'Not a private key (.pem)',
+    describe: describeKey,
     onSet: info => {
       $('wiz-existing-pass-wrap').hidden = !info.encrypted;
-      if (info.selector && (!$('kg-selector').value.trim() || $('kg-selector').value.trim() === 'press1')) {
-        $('kg-selector').value = info.selector;
-      }
       if (info.encrypted) $('wiz-existing-pass').focus();
     },
     onClear: () => { $('wiz-existing-pass-wrap').hidden = true; $('wiz-existing-pass').value = ''; },
@@ -1224,7 +1216,6 @@ function wireKeys() {
     try {
       const r = await api('/api/load-key', {
         key: info.id, passphrase: $('wiz-existing-pass').value,
-        domain: $('kg-domain').value, selector: $('kg-selector').value,
       });
       $('wiz-existing-pass').value = '';
       $('wiz-existing-box').open = false;

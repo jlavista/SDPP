@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+from dataclasses import dataclass
 import hashlib
 import hmac
 import os
@@ -19,10 +20,11 @@ from cryptography.hazmat.primitives.asymmetric import mldsa
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
-from .core import ALGORITHM_INFO, DEFAULT_ALGORITHM, Unsupported, algorithm_info, unavailable
+from .core import ALGORITHM_INFO, DEFAULT_ALGORITHM, FormatError, Unsupported, algorithm_info, owner, unavailable
 
 PrivateKey = mldsa.MLDSA65PrivateKey | mldsa.MLDSA87PrivateKey
 
+MAX_KEY_FILE = 16384
 PBKDF2_ITERATIONS = 600_000
 MAX_PBKDF2_ITERATIONS = 10_000_000
 SEED_SIZE = 32
@@ -35,6 +37,8 @@ AES_CBC = {"2.16.840.1.101.3.4.1.2": 16, "2.16.840.1.101.3.4.1.22": 24, "2.16.84
 OID_AES256_CBC = "2.16.840.1.101.3.4.1.42"
 PRFS = {OID_HMAC_SHA1: hashes.SHA1, OID_HMAC_SHA256: hashes.SHA256}
 PEM = re.compile(rb"-----BEGIN ([A-Z0-9 ]+)-----\r?\n([A-Za-z0-9+/=\r\n]+?)\r?\n?-----END \1-----")
+KEY_LABEL = re.compile(rb"SDPP-Domain: ([^\n]*)\nSDPP-Selector: ([^\n]*)\n\n")
+KEY_BLOCK = re.compile(rb"-----BEGIN ((?:ENCRYPTED )?PRIVATE KEY)-----\n(?:[A-Za-z0-9+/=]+\n)+-----END \1-----\n*")
 
 
 # --- Strict DER -----------------------------------------------------------------------------------------------
@@ -311,7 +315,8 @@ def _decrypt(der: bytes, passphrase: bytes) -> bytes:
 
 
 def load_private_key(data: bytes | str, passphrase: str | bytes | None = None) -> PrivateKey:
-    """Load an ML-DSA private key from a PEM `PRIVATE KEY` or `ENCRYPTED PRIVATE KEY` (RFC 9881 PKCS#8).
+    """Load a bare ML-DSA private key from a PEM `PRIVATE KEY` or `ENCRYPTED PRIVATE KEY` (RFC 9881 PKCS#8). It
+    ignores the label of an SDPP key file: `load_key_file` says which domain and selector the key signs for.
 
     The seed form and the `both` form (whose expanded key must match the seed) are accepted; the expanded-only
     form is refused. Encrypted keys use PBES2 with PBKDF2 (HMAC-SHA256 or HMAC-SHA1) and AES-128/192/256-CBC.
@@ -343,8 +348,14 @@ def seed_pkcs8(key: PrivateKey) -> bytes:
     return _tlv(0x30, bytes.fromhex("020100") + algorithm + _tlv(0x04, _tlv(0x80, seed)))
 
 
-def export_private_key(key: PrivateKey, passphrase: str | bytes | None = None) -> str:
-    """Seed-only PKCS#8 PEM; with a passphrase, PBES2 / PBKDF2-HMAC-SHA256 (600,000) / AES-256-CBC."""
+def export_private_key(key: PrivateKey, domain: str, selector: str, passphrase: str | bytes | None = None) -> str:
+    """The private key file for `load_key_file`: the domain and selector the key signs for, then seed-only PKCS#8
+    PEM; with a passphrase, PBES2 / PBKDF2-HMAC-SHA256 (600,000) / AES-256-CBC."""
+    owner(domain, selector)
+    return f"SDPP-Domain: {domain}\nSDPP-Selector: {selector}\n\n{_export_pem(key, passphrase)}"
+
+
+def _export_pem(key: PrivateKey, passphrase: str | bytes | None) -> str:
     der = seed_pkcs8(key)
     if passphrase is None:
         return _pem("PRIVATE KEY", der)
@@ -359,3 +370,61 @@ def export_private_key(key: PrivateKey, passphrase: str | bytes | None = None) -
     aes = _tlv(0x30, _encode_oid(OID_AES256_CBC) + _tlv(0x04, iv))
     pbes2 = _tlv(0x30, _encode_oid(OID_PBES2) + _tlv(0x30, pbkdf2 + aes))
     return _pem("ENCRYPTED PRIVATE KEY", _tlv(0x30, pbes2 + _tlv(0x04, ciphertext)))
+
+
+# --- Key files ------------------------------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class KeyLabel:
+    """What a private key file says about itself while it is still locked. The label is not authenticated; only the
+    published key record proves that a key belongs to a domain and selector."""
+    domain: str
+    selector: str
+    encrypted: bool
+
+
+@dataclass(frozen=True)
+class KeyFile:
+    """An unlocked private key file: the key and the domain and selector it signs for."""
+    domain: str
+    selector: str
+    key: PrivateKey
+
+
+def _parse_key_file(data: bytes | str) -> tuple[KeyLabel, bytes]:
+    raw = data.encode("utf-8") if isinstance(data, str) else bytes(data)
+    if len(raw) > MAX_KEY_FILE:
+        raise FormatError(f"The key file is larger than {MAX_KEY_FILE} octets")
+    text = raw.replace(b"\r\n", b"\n")
+    label = KEY_LABEL.match(text)
+    if label is None:
+        raise FormatError('The key file must begin with the lines "SDPP-Domain: <domain>" and "SDPP-Selector: '
+                          '<selector>", then an empty line. They say what the key signs for')
+    domain, selector = label[1].decode("latin-1"), label[2].decode("latin-1")
+    owner(domain, selector)
+    pem = text[label.end():]
+    block = KEY_BLOCK.fullmatch(pem)
+    if block is None:
+        raise FormatError("After its SDPP-Domain and SDPP-Selector lines, the key file must contain one PEM private "
+                          "key and nothing else")
+    return KeyLabel(domain, selector, block[1] != b"PRIVATE KEY"), pem
+
+
+def key_file_label(data: bytes | str) -> KeyLabel:
+    """The domain and selector of a private key file, and whether it is encrypted. Needs no passphrase and does not
+    check the key itself. The file must be exactly two label lines, an empty line and one PEM private key:
+
+        SDPP-Domain: example.org
+        SDPP-Selector: key1
+
+        -----BEGIN ENCRYPTED PRIVATE KEY-----
+        ...
+    """
+    return _parse_key_file(data)[0]
+
+
+def load_key_file(data: bytes | str, passphrase: str | bytes | None = None) -> KeyFile:
+    """Read a labeled private key file: its label like `key_file_label`, then its key like `load_private_key`. Label
+    errors are reported before a missing passphrase."""
+    label, pem = _parse_key_file(data)
+    return KeyFile(label.domain, label.selector, load_private_key(pem, passphrase))

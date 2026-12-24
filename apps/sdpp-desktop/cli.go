@@ -102,7 +102,8 @@ Close the window, click Quit in the app, or press Ctrl+C to stop it.`,
                    [--passphrase-env NAME] [--insecure-plaintext] [--json]
 
 Creates a new ML-DSA signing key for DOMAIN and writes three new files (it never overwrites one):
-  NAME.pem  the private key (PKCS#8, encrypted with a passphrase that is asked for twice)
+  NAME.pem  the private key (PKCS#8, encrypted with a passphrase that is asked for twice). Its first
+            lines name DOMAIN and NAME, so signing never asks for them
   NAME.txt  the key record line: v=SDPP1; a=ALG; ph=<Base64 SHA-512 of the public key>
   NAME.pub  the public key in Base64 (an optional discovery file)
 Publish the NAME.txt line at NAME._sdpp.DOMAIN in DNS. DNSSEC is recommended and needs no website files.
@@ -119,59 +120,56 @@ Options:
   --passphrase-env NAME   read the passphrase from environment variable NAME instead of asking
   --insecure-plaintext    write the private key unencrypted, without a passphrase (not recommended)
   --json                  print the result as JSON`,
-	"sign": `Usage: sdpp sign FILE --key KEY --domain DOMAIN --selector NAME [--embed] [--out FILE] [--source URL]
+	"sign": `Usage: sdpp sign FILE --key KEY [--embed] [--out FILE] [--source URL]
                  [--passphrase-env NAME] [--no-timestamp] [--no-dns-evidence] [--tsa URL] [--second-tsa URL] [--tsa-ca PATH] [--json]
 
-Signs FILE locally with the ML-DSA key KEY (the algorithm comes from the key). By default the signature goes
-into FILE.sdpp; when FILE.sdpp exists the new record is appended and its current records are kept (a file
+Signs FILE locally with the key file KEY, which also says which domain and selector it signs for. By default
+the signature goes into FILE.sdpp; when FILE.sdpp exists the new record is appended and its current records are kept (a file
 with stale or unreadable records is replaced). With --embed the signature goes inside PNG, JPEG, WebP, GIF,
 PDF, MOV, MP4, WebM, MP3, DOCX, XLSX, PPTX, HTML, JavaScript, CSS and JSON files and the signed copy is
 written to NAME-signed.EXT; other files, and signatures that do not fit (an Office ZIP comment holds at most
 65,535 bytes), fall back to FILE.sdpp with a note saying why.
 
-By default, asks Cloudflare DNS for the selector, validates the chain locally and asks Certum for one
-RFC 3161 timestamp binding the signature and DNSSEC chain. Without a usable chain, requests signature
-time only (DigiCert, then Sectigo). The authority sees your IP, a SHA-512 imprint and nonce, not the file.
+By default, first asks Cloudflare DNS for the published key and signs nothing if it is a different or revoked
+one. Then validates the DNSSEC chain locally and asks Certum for one RFC 3161 timestamp binding the signature
+and chain. Without a usable chain, requests signature time only (DigiCert, then Sectigo). The authority sees
+your IP, a SHA-512 imprint and nonce, not the file.
 Failure leaves the file signed with a warning. Retry with sdpp timestamp FILE --in-place.
 
 Options:
-  --key KEY               private key file (PEM); the passphrase is asked for when it is encrypted
-  --domain DOMAIN         signing domain
-  --selector NAME         key name, published at NAME._sdpp.DOMAIN
+  --key KEY               private key file from sdpp keygen; the passphrase is asked for when it is encrypted
   --embed                 put the signature inside the file when its format allows
   --out FILE              write the signed copy or the signature file here instead (must not exist)
   --source URL            record the file's canonical http(s) URL in the signature (u=)
   --passphrase-env NAME   read the key passphrase from environment variable NAME
-  --no-dns-evidence       skip DNS and request a signature-only timestamp
+  --no-dns-evidence       skip every DNS check and request a signature-only timestamp
   --second-tsa URL        require two independent joint timestamps; no signature-only fallback
   --no-timestamp          sign fully offline; implies --no-dns-evidence
 ` + tsaHelp + `
   --tsa-ca PATH           validate the timestamp against the CA certificates in this PEM file instead
   --json                  print the result as JSON`,
-	"sign-folder": `Usage: sdpp sign-folder FOLDER --key KEY --domain DOMAIN --selector NAME [--embed]
+	"sign-folder": `Usage: sdpp sign-folder FOLDER --key KEY [--embed]
                         [--passphrase-env NAME] [--no-timestamp] [--no-dns-evidence] [--tsa URL] [--second-tsa URL] [--tsa-ca PATH] [--json]
 
-Signs every file in FOLDER (recursively) that lacks a current signature from DOMAIN/NAME, skipping names that
-start with a dot and .sdpp files. Stale signatures are dropped; other domains' current signatures are kept.
+Signs every file in FOLDER (recursively) that lacks a current signature from the domain and selector named in
+the key file KEY, skipping names that start with a dot and .sdpp files. Stale signatures are dropped; other domains' current signatures are kept.
 Signatures go into FILE.sdpp files; with --embed, supported formats are signed in place (a now-redundant
-.sdpp file is removed) and other files get a .sdpp file. Each newly signed file is then timestamped as by
-"sdpp sign", one request at a time (retries with backoff, HTTP 429 and Retry-After honored, at least 15 s
+.sdpp file is removed) and other files get a .sdpp file. DNS is checked first and each newly signed file is
+timestamped, as by "sdpp sign", one request at a time (retries with backoff, HTTP 429 and Retry-After honored, at least 15 s
 between two Sectigo requests); a failed timestamp is only a warning.
 
 Prints each written path on its own line on stdout and nothing else; progress and warnings go to stderr.
 
 Options:
-  --key KEY               private key file (PEM)
-  --domain DOMAIN         signing domain
-  --selector NAME         key name
+  --key KEY               private key file from sdpp keygen
   --embed                 sign supported formats in place instead of writing .sdpp files
   --passphrase-env NAME   read the key passphrase from environment variable NAME
-  --no-dns-evidence       skip DNS and request signature-only timestamps
+  --no-dns-evidence       skip every DNS check and request signature-only timestamps
   --second-tsa URL        require two independent joint timestamps; no signature-only fallback
   --no-timestamp          sign fully offline; implies --no-dns-evidence
 ` + tsaHelp + `
   --tsa-ca PATH           validate timestamps against the CA certificates in this PEM file instead
-  --json                  print {"folder", "files": [{"path", "timestamp"}], "warnings"} instead`,
+  --json                  print the key, each written file and its timestamp, and the warnings as JSON`,
 	"witness": `Usage: sdpp witness save|status --domain DOMAIN --selector NAME [--witness ia,arquivo,perma]
                    [--min-witnesses 1|2] [--pointer perma:AB12-CD34] [--confirm] [--json]
 
@@ -553,30 +551,46 @@ func envPassphrase(name string) (string, error) {
 	return v, nil
 }
 
-func (c *cli) loadKey(path, passEnv string) (*sdpp.PrivateKey, error) {
-	return c.loadKeyPrompt(path, passEnv, "Key passphrase: ")
-}
-
-// loadKeyPrompt loads a private key, asking for its passphrase with prompt when it is encrypted and
-// passEnv is empty.
-func (c *cli) loadKeyPrompt(path, passEnv, prompt string) (*sdpp.PrivateKey, error) {
-	data, err := readLimited(path, maxKeyFile)
+// signingKey opens a key file for signing: it says which name the key signs for, asks for the
+// passphrase of an encrypted key unless passEnv is set, and with checkDNS compares the key with the
+// published one.
+func (c *cli) signingKey(path, passEnv string, checkDNS bool, warn func(string)) (*sdpp.KeyFile, error) {
+	data, err := readLimited(path, sdpp.MaxKeyFile)
 	if err != nil {
 		return nil, err
 	}
-	if !isEncryptedKey(data) {
-		return sdpp.LoadPrivateKey(data, nil)
+	label, err := sdpp.KeyFileLabel(data)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
+	note := "Signing as " + signerName(label.Domain, label.Selector)
+	if !checkDNS {
+		note += " (DNS not checked)"
+	}
+	c.note(note)
 	var pass string
-	if passEnv != "" {
-		pass, err = envPassphrase(passEnv)
-	} else {
-		pass, err = c.secret(prompt)
+	if label.Encrypted {
+		if passEnv != "" {
+			pass, err = envPassphrase(passEnv)
+		} else {
+			pass, err = c.secret("Key passphrase: ")
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
-	if err != nil {
-		return nil, err
+	k, err := sdpp.LoadKeyFile(data, []byte(pass))
+	if err != nil || !checkDNS {
+		return k, err
 	}
-	return sdpp.LoadPrivateKey(data, []byte(pass))
+	warning, err := checkSigningKey(k)
+	if warning != "" {
+		warn(warning)
+	}
+	if unconfirmed := (*unconfirmedKey)(nil); errors.As(err, &unconfirmed) {
+		err = fmt.Errorf("%w. To sign without checking DNS, add --no-dns-evidence", err)
+	}
+	return k, err
 }
 
 func (c *cli) printJSON(v any) error {
@@ -607,6 +621,7 @@ type createdKey struct {
 	PubFile   string `json:"pub_file"`
 	KeyFile   string `json:"private_key"`
 	Encrypted bool   `json:"encrypted"`
+	pem       string
 	httpsBody string
 	pubBody   string
 }
@@ -650,7 +665,7 @@ func createKey(alg, domain, selector, dir, keyPath, txtPath, pubPath string, pas
 		return nil, err
 	}
 	public := sdpp.PublicKey(key)
-	pem, err := sdpp.ExportPrivateKey(key, passphrase)
+	pem, err := sdpp.ExportPrivateKey(key, domain, selector, passphrase)
 	if err != nil {
 		return nil, err
 	}
@@ -689,7 +704,7 @@ func createKey(alg, domain, selector, dir, keyPath, txtPath, pubPath string, pas
 	}
 	return &createdKey{Algorithm: key.Algorithm(), Domain: domain, Selector: selector, DNSName: owner, DNSTXT: line,
 		HTTPSURL: httpsURL, HTTPSFile: txtPath, PubURL: pubURL, PubFile: pubPath, KeyFile: keyPath,
-		Encrypted: passphrase != nil, httpsBody: httpsBody, pubBody: pubBody}, nil
+		Encrypted: passphrase != nil, pem: pem, httpsBody: httpsBody, pubBody: pubBody}, nil
 }
 
 func (c *cli) keygen(args []string) (int, error) {
@@ -815,7 +830,7 @@ func checkSourceURI(uri string) error {
 // embedSign signs data inside its own format and returns the signed copy and the format. Current
 // embedded records are kept; stale or unreadable ones are replaced (with a warning). An error for
 // which cannotEmbed is true means the file cannot carry the signature.
-func embedSign(data []byte, name string, key *sdpp.PrivateKey, domain, selector, source string, warn func(string)) ([]byte, string, error) {
+func embedSign(data []byte, name string, k *sdpp.KeyFile, source string, warn func(string)) ([]byte, string, error) {
 	found, err := sdpp.ExtractEmbedded(data, name)
 	if err != nil {
 		return nil, "", err
@@ -828,11 +843,11 @@ func embedSign(data []byte, name string, key *sdpp.PrivateKey, domain, selector,
 		warn(fmt.Sprintf("%s's embedded signature holds stale or unreadable signatures; replacing them", name))
 		input = found.Content
 	}
-	pointers, err := storedPointers(domain, selector)
+	pointers, err := storedPointers(k.Domain, k.Selector)
 	if err != nil {
 		return nil, "", err
 	}
-	out, err := sdpp.SignEmbedded(input, domain, selector, key, &sdpp.SignOptions{Source: source, Filename: name,
+	out, err := sdpp.SignEmbedded(input, k.Domain, k.Selector, k.Key, &sdpp.SignOptions{Source: source, Filename: name,
 		WitnessPointers: pointers})
 	if err != nil {
 		return nil, "", err
@@ -842,16 +857,16 @@ func embedSign(data []byte, name string, key *sdpp.PrivateKey, domain, selector,
 
 // detachedSign appends a record for data to the current records of an existing .sdpp file (nil
 // for none); stale or unreadable records are dropped, with a warning naming where.
-func detachedSign(data, existing []byte, where string, key *sdpp.PrivateKey, domain, selector, source string, warn func(string)) ([]byte, error) {
+func detachedSign(data, existing []byte, where string, k *sdpp.KeyFile, source string, warn func(string)) ([]byte, error) {
 	lines := currentLines(existing, data)
 	if existing != nil && lines == nil {
 		warn(fmt.Sprintf("%s holds stale or unreadable signatures; replacing them", where))
 	}
-	pointers, err := storedPointers(domain, selector)
+	pointers, err := storedPointers(k.Domain, k.Selector)
 	if err != nil {
 		return nil, err
 	}
-	return sdpp.SignDetached(data, domain, selector, key, &sdpp.SignOptions{Source: source, ExistingSidecar: joinRecords(lines),
+	return sdpp.SignDetached(data, k.Domain, k.Selector, k.Key, &sdpp.SignOptions{Source: source, ExistingSidecar: joinRecords(lines),
 		WitnessPointers: pointers})
 }
 
@@ -867,16 +882,15 @@ type signJSON struct {
 	Algorithm string     `json:"algorithm"`
 	Domain    string     `json:"domain"`
 	Selector  string     `json:"selector"`
+	DNSTXT    string     `json:"dns_txt"`
 	Timestamp *stampJSON `json:"timestamp"`
 	Warnings  []string   `json:"warnings"`
 }
 
 func (c *cli) sign(args []string) (int, error) {
 	fs := c.flags("sign")
-	var key, domain, selector, out, source, passEnv, tsa, tsaCA, second strOpt
+	var key, out, source, passEnv, tsa, tsaCA, second strOpt
 	fs.Var(&key, "key", "")
-	fs.Var(&domain, "domain", "")
-	fs.Var(&selector, "selector", "")
 	embed := fs.Bool("embed", false, "")
 	fs.Var(&out, "out", "")
 	fs.Var(&source, "source", "")
@@ -887,16 +901,12 @@ func (c *cli) sign(args []string) (int, error) {
 	fs.Var(&tsa, "tsa", "")
 	fs.Var(&tsaCA, "tsa-ca", "")
 	asJSON := fs.Bool("json", false, "")
-	pos, err := c.parse(fs, args, []string{"FILE"}, "key", "domain", "selector")
+	pos, err := c.parse(fs, args, []string{"FILE"}, "key")
 	if err != nil {
 		return 2, err
 	}
 	client, err := c.stampClient(*noTimestamp, *noDNS, false, &tsa, &tsaCA, &second)
 	if err != nil {
-		return 2, err
-	}
-	domain.v = normalizeDomain(domain.v)
-	if _, err := sdpp.DNSName(domain.v, selector.v); err != nil {
 		return 2, err
 	}
 	if source.set {
@@ -929,14 +939,14 @@ func (c *cli) sign(args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
-	k, err := c.loadKey(key.v, passEnv.v)
-	if err != nil {
-		return 2, err
-	}
 	warnings := []string{}
 	warn := func(message string) {
 		c.warn(message)
 		warnings = append(warnings, message)
+	}
+	k, err := c.signingKey(key.v, passEnv.v, !*noTimestamp && !*noDNS, warn)
+	if err != nil {
+		return 2, err
 	}
 	mode, binding, target := "detached", "", sidecarPath
 	if out.set {
@@ -944,7 +954,7 @@ func (c *cli) sign(args []string) (int, error) {
 	}
 	var output []byte
 	if *embed {
-		output, binding, err = embedSign(data, name, k, domain.v, selector.v, source.v, c.warn)
+		output, binding, err = embedSign(data, name, k, source.v, c.warn)
 		switch {
 		case err == nil:
 			mode, target = "embedded", embeddedPath
@@ -962,7 +972,7 @@ func (c *cli) sign(args []string) (int, error) {
 		if err != nil {
 			return 2, err
 		}
-		if output, err = detachedSign(data, existing, sidecarPath, k, domain.v, selector.v, source.v, c.warn); err != nil {
+		if output, err = detachedSign(data, existing, sidecarPath, k, source.v, c.warn); err != nil {
 			return 2, err
 		}
 		stampName = filepath.Base(target)
@@ -993,8 +1003,12 @@ func (c *cli) sign(args []string) (int, error) {
 		return 2, err
 	}
 	if *asJSON {
-		return 0, c.printJSON(signJSON{Path: target, Mode: mode, Format: strPtr(binding), Algorithm: k.Algorithm(),
-			Domain: domain.v, Selector: selector.v, Timestamp: stamped.json(), Warnings: warnings})
+		txt, err := sdpp.DNSTXTRecord(k.Key.PublicKey())
+		if err != nil {
+			return 2, err
+		}
+		return 0, c.printJSON(signJSON{Path: target, Mode: mode, Format: strPtr(binding), Algorithm: k.Key.Algorithm(),
+			Domain: k.Domain, Selector: k.Selector, DNSTXT: txt, Timestamp: stamped.json(), Warnings: warnings})
 	}
 	fmt.Fprintln(c.stdout, target)
 	where := "detached (.sdpp)"
@@ -1002,8 +1016,8 @@ func (c *cli) sign(args []string) (int, error) {
 		where = "embedded in the " + formatName(binding)
 	}
 	c.row("Signature", where)
-	c.row("Algorithm", algorithmLabel(k.Algorithm()))
-	c.row("Signed by", fmt.Sprintf(`%s (selector "%s")`, sdpp.DisplayDomain(domain.v), selector.v))
+	c.row("Algorithm", algorithmLabel(k.Key.Algorithm()))
+	c.row("Signed by", fmt.Sprintf(`%s (selector "%s")`, sdpp.DisplayDomain(k.Domain), k.Selector))
 	switch {
 	case stamped != nil:
 		c.row("Timestamp", stamped.text())
@@ -1021,9 +1035,13 @@ type folderFileJSON struct {
 }
 
 type signFolderJSON struct {
-	Folder   string           `json:"folder"`
-	Files    []folderFileJSON `json:"files"`
-	Warnings []string         `json:"warnings"`
+	Folder    string           `json:"folder"`
+	Algorithm string           `json:"algorithm"`
+	Domain    string           `json:"domain"`
+	Selector  string           `json:"selector"`
+	DNSTXT    string           `json:"dns_txt"`
+	Files     []folderFileJSON `json:"files"`
+	Warnings  []string         `json:"warnings"`
 }
 
 // stampFolder timestamps each newly signed file of a folder in turn; failures are only warnings.
@@ -1056,10 +1074,8 @@ func stampFolder(written []string, client *tsaClient, roots *stampRoots, warn, n
 
 func (c *cli) signFolder(args []string) (int, error) {
 	fs := c.flags("sign-folder")
-	var key, domain, selector, passEnv, tsa, tsaCA, second strOpt
+	var key, passEnv, tsa, tsaCA, second strOpt
 	fs.Var(&key, "key", "")
-	fs.Var(&domain, "domain", "")
-	fs.Var(&selector, "selector", "")
 	embed := fs.Bool("embed", false, "")
 	fs.Var(&passEnv, "passphrase-env", "")
 	noTimestamp := fs.Bool("no-timestamp", false, "")
@@ -1068,16 +1084,12 @@ func (c *cli) signFolder(args []string) (int, error) {
 	fs.Var(&tsa, "tsa", "")
 	fs.Var(&tsaCA, "tsa-ca", "")
 	asJSON := fs.Bool("json", false, "")
-	pos, err := c.parse(fs, args, []string{"FOLDER"}, "key", "domain", "selector")
+	pos, err := c.parse(fs, args, []string{"FOLDER"}, "key")
 	if err != nil {
 		return 2, err
 	}
 	client, err := c.stampClient(*noTimestamp, *noDNS, false, &tsa, &tsaCA, &second)
 	if err != nil {
-		return 2, err
-	}
-	domain.v = normalizeDomain(domain.v)
-	if _, err := sdpp.DNSName(domain.v, selector.v); err != nil {
 		return 2, err
 	}
 	folder := pos[0]
@@ -1090,20 +1102,20 @@ func (c *cli) signFolder(args []string) (int, error) {
 			return 2, err
 		}
 	}
-	k, err := c.loadKey(key.v, passEnv.v)
-	if err != nil {
-		return 2, err
-	}
 	warnings := []string{}
 	warn := func(message string) {
 		c.warn(message)
 		warnings = append(warnings, message)
 	}
-	pointers, err := storedPointers(domain.v, selector.v)
+	k, err := c.signingKey(key.v, passEnv.v, !*noTimestamp && !*noDNS, warn)
 	if err != nil {
 		return 2, err
 	}
-	written, err := sdpp.SignFolder(folder, domain.v, selector.v, k, &sdpp.SignFolderOptions{Detached: !*embed, EmbedText: *embed, Warn: warn,
+	pointers, err := storedPointers(k.Domain, k.Selector)
+	if err != nil {
+		return 2, err
+	}
+	written, err := sdpp.SignFolder(folder, k.Domain, k.Selector, k.Key, &sdpp.SignFolderOptions{Detached: !*embed, EmbedText: *embed, Warn: warn,
 		WitnessPointers: pointers})
 	if err != nil {
 		return 2, err
@@ -1117,7 +1129,11 @@ func (c *cli) signFolder(args []string) (int, error) {
 		for _, p := range written {
 			files = append(files, folderFileJSON{p, stamps[p].json()})
 		}
-		return 0, c.printJSON(signFolderJSON{folder, files, warnings})
+		txt, err := sdpp.DNSTXTRecord(k.Key.PublicKey())
+		if err != nil {
+			return 2, err
+		}
+		return 0, c.printJSON(signFolderJSON{folder, k.Key.Algorithm(), k.Domain, k.Selector, txt, files, warnings})
 	}
 	for _, p := range written {
 		fmt.Fprintln(c.stdout, p)

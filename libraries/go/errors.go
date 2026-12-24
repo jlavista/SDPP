@@ -26,6 +26,8 @@ var (
 	ErrUnsupportedContainer = errors.New("sdpp: unsupported container")
 	// ErrDiscovery: key discovery (DNS / HTTPS) failed.
 	ErrDiscovery = errors.New("sdpp: discovery error")
+	// ErrNoName: DNS answered that the name does not exist (NXDOMAIN). Also matches ErrDiscovery.
+	ErrNoName = errors.New("sdpp: no such name")
 	// ErrRevoked: DNS explicitly revokes the selector. Also matches ErrDiscovery.
 	ErrRevoked = errors.New("sdpp: revoked")
 	// ErrEvidence: an RFC 3161 timestamp token or exchange is unusable.

@@ -42,7 +42,7 @@ func TestWitnessPublisherAndEvidence(t *testing.T) {
 		t.Fatalf("status: %d %s %+v", code, err, status)
 	}
 	message := []byte("public example")
-	sidecar, err := detachedSign(message, nil, "example", key, "example.org", "key1", "", nil)
+	sidecar, err := detachedSign(message, nil, "example", &sdpp.KeyFile{Domain: "example.org", Selector: "key1", Key: key}, "", nil)
 	if err != nil || !bytes.Contains(sidecar, []byte("; wit=perma:AB12-CD34")) {
 		t.Fatalf("stored pointer: %v", err)
 	}

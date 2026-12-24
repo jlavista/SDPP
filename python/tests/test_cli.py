@@ -21,6 +21,8 @@ from tsa_helper import GEN_TIME, LEAF_NOT_AFTER, issue_chain
 DIGICERT, SECTIGO = sdpp.DEFAULT_TSA_URLS
 PASSPHRASE = "correct horse battery staple"
 SIGNER = "Common Name: SDPP TEST ONLY timestamp signer"
+SIGNING_AS = "Signing as key1._sdpp.example.org\n"
+OFFLINE = "Signing as key1._sdpp.example.org (DNS not checked)\n"
 
 
 @pytest.fixture(scope="module")
@@ -71,7 +73,7 @@ class Env:
         return path
 
     def sign(self, path: Path, *options) -> tuple[int, str, str]:
-        return self.run("sign", path, "--key", self.key, "--domain", DOMAIN, "--selector", "key1", *options)
+        return self.run("sign", path, "--key", self.key, *options)
 
     def report(self, path: Path, sidecar: Path | None = None) -> sdpp.Report:
         sidecar = sidecar or Path(f"{path}.sdpp")
@@ -85,7 +87,7 @@ def env(tmp_path, chain, capsys, monkeypatch):
     root = tmp_path / "tsa-root.pem"
     root.write_bytes(root_pem)
     key = tmp_path / "key1.pem"
-    key.write_text(sdpp.export_private_key(KEY87))
+    key.write_text(sdpp.export_private_key(KEY87, DOMAIN, "key1"))
     authority, sleeps = Authority(reply), []
     monkeypatch.setattr(cli, "_send", authority)
     monkeypatch.setattr(cli, "_sleep", sleeps.append)
@@ -120,7 +122,12 @@ def test_help_and_version(env):
         code, _, err = env.run(*args)
         assert code == 2 and "unknown command 'nope'" in err
     code, out, err = env.run("sign", "file.txt")
-    assert code == 2 and out == "" and "required" in err and "Usage: sdpp sign FILE" in err
+    assert code == 2 and out == "" and "required: --key\n" in err and "Usage: sdpp sign FILE" in err
+    # The key file names the signer; nothing else can.
+    for command, target in (("sign", env.key), ("sign-folder", env.tmp)):
+        for option, value in (("--domain", DOMAIN), ("--selector", "key1")):
+            code, out, err = env.run(command, target, "--key", env.key, option, value)
+            assert code == 2 and out == "" and f"unrecognized arguments: {option}" in err
 
 
 def test_help_lists_every_option():
@@ -139,9 +146,9 @@ def test_keygen_writes_an_encrypted_key_and_the_files_to_publish(env, monkeypatc
     code, out, err = env.run("keygen", "--domain", DOMAIN, "--selector", "k9", "--out-dir", out_dir,
                              "--passphrase-env", "SDPP_TEST_PASS")
     assert code == 0 and err == ""
-    pem = (out_dir / "k9.pem").read_text()
-    assert pem.startswith("-----BEGIN ENCRYPTED PRIVATE KEY-----")
-    key = sdpp.load_private_key(pem, PASSPHRASE)
+    text = (out_dir / "k9.pem").read_bytes()
+    assert text.startswith(b"SDPP-Domain: example.org\nSDPP-Selector: k9\n\n-----BEGIN ENCRYPTED PRIVATE KEY-----\n")
+    key = sdpp.load_key_file(text, PASSPHRASE).key
     assert sdpp.key_algorithm(key) == "mldsa87"
     line = sdpp.dns_txt_record(sdpp.public_key(key))
     assert (out_dir / "k9.txt").read_bytes() == (line + "\n").encode()
@@ -170,7 +177,7 @@ def test_keygen_prompts_twice_and_plaintext_needs_a_flag(env, monkeypatch):
     assert code == 2 and "match" in err and not list(env.tmp.glob("k7.*"))
     answers = iter([PASSPHRASE, PASSPHRASE])
     assert env.run("keygen", "--domain", DOMAIN, "--selector", "k7", "--out-dir", env.tmp)[0] == 0
-    assert sdpp.load_private_key((env.tmp / "k7.pem").read_bytes(), PASSPHRASE)
+    assert sdpp.load_key_file((env.tmp / "k7.pem").read_bytes(), PASSPHRASE).selector == "k7"
 
     (env.tmp / "secret").mkdir()
     code, out, err = env.run("keygen", "--domain", DOMAIN, "--selector", "k6", "--alg", "mldsa65", "--key",
@@ -180,7 +187,7 @@ def test_keygen_prompts_twice_and_plaintext_needs_a_flag(env, monkeypatch):
     result = json.loads(out)
     assert list(result) == ["algorithm", "domain", "selector", "dns_name", "dns_txt", "https_url", "https_file",
                             "pub_url", "pub_file", "private_key", "encrypted"]
-    key = sdpp.load_private_key(Path(result["private_key"]).read_bytes())
+    key = sdpp.load_key_file(Path(result["private_key"]).read_bytes()).key
     assert (result["algorithm"], result["encrypted"], sdpp.key_algorithm(key)) == ("mldsa65", False, "mldsa65")
     assert result["dns_txt"] == sdpp.dns_txt_record(key) and result["dns_name"] == "k6._sdpp.example.org"
     assert Path(result["https_file"]) == env.tmp / "public" / "k6.txt"
@@ -212,9 +219,12 @@ def test_sign_adds_a_timestamp_by_default(env):
 def test_sign_archives_validated_chain_and_never_a_partial_proof(env, chain, monkeypatch):
     f = json.loads((FIXTURES / "sdpp-dnssec-evidence-00.json").read_text())
     monkeypatch.setattr(live_dnssec.time, "time", lambda: f["now"])
-    calls = []
+    calls, checks = [], []
 
-    def lookup(name, *, capture):
+    def lookup(name, resolver="cloudflare", *, capture=None):
+        if capture is None:
+            checks.append((name, resolver))
+            return secure(name)
         calls.append(name)
 
         def query(owner, typ):
@@ -228,14 +238,16 @@ def test_sign_archives_validated_chain_and_never_a_partial_proof(env, chain, mon
     env.tsa.reply = lambda q: chain[1](q, accuracy={"seconds": 1})
     path = env.file("private.txt", b"not published")
     code, out, err = env.sign(path, "--tsa-ca", env.root, "--json")
-    assert code == 0 and not err and json.loads(out)["timestamp"]["dns_evidence"]
+    assert code == 0 and err == SIGNING_AS and json.loads(out)["timestamp"]["dns_evidence"]
     assert calls == ["key1._sdpp.example.org"] and env.tsa.urls == [tsa.ARCHIVE_TSA_URL]
+    assert checks == [("key1._sdpp.example.org", "cloudflare")]
     (r,) = records(Path(f"{path}.sdpp"))
     assert r.evidence[0] == ("dns", f["dns"]) and len(r.timestamp_tokens) == 1
     assert env.report(path).records[0].time_evidence.trusted_time == GEN_TIME
     for opt in ("--no-timestamp", "--no-dns-evidence"):
-        assert env.sign(env.file(opt + ".txt", b"a"), opt)[0] == 0
-    assert len(calls) == 1
+        code, _, err = env.sign(env.file(opt + ".txt", b"a"), opt)
+        assert code == 0 and err.startswith(OFFLINE)
+    assert len(calls) == len(checks) == 1
     copy = env.file("recipient.txt", b"private delivery")
     assert env.sign(copy, "--no-timestamp")[0] == 0
     sidecar = Path(f"{copy}.sdpp")
@@ -292,7 +304,8 @@ def test_sign_falls_back_to_sectigo_and_never_fails_for_a_timestamp(env):
     assert code == 0 and env.tsa.urls == [DIGICERT, SECTIGO]
     assert f"{path}.sdpp: no timestamp was added" in err and f"sdpp timestamp {path}.sdpp --in-place" in err
     result = json.loads(out)
-    assert list(result) == ["path", "mode", "format", "algorithm", "domain", "selector", "timestamp", "warnings"]
+    assert list(result) == ["path", "mode", "format", "algorithm", "domain", "selector", "dns_txt", "timestamp", "warnings"]
+    assert result["dns_txt"] == TXT["key1._sdpp.example.org"]
     assert (result["path"], result["mode"], result["timestamp"]) == (f"{path}.sdpp", "detached", None)
     assert len(result["warnings"]) == 1
     assert records(Path(f"{path}.sdpp"))[0].timestamp_tokens == ()
@@ -308,7 +321,7 @@ def test_sign_falls_back_to_sectigo_and_never_fails_for_a_timestamp(env):
 def test_sign_timestamp_options(env):
     path = env.file("a.txt", b"a\n")
     code, out, err = env.sign(path, "--no-timestamp")
-    assert code == 0 and err == "" and env.tsa.urls == [] and "none (--no-timestamp)" in out
+    assert code == 0 and err == OFFLINE and env.tsa.urls == [] and "none (--no-timestamp)" in out
 
     path = env.file("b.txt", b"b\n")
     env.tsa.down = {"https://tsa.example/rfc3161"}
@@ -359,9 +372,9 @@ def test_sign_embeds_on_request_and_co_signs_sidecars(env):
     assert env.report(bad_pdf, pdf_out).records[0].status == "Verified (DNSSEC)"
 
     key2 = env.tmp / "key2.pem"
-    key2.write_text(sdpp.export_private_key(KEY65))
-    code, out, _ = env.run("sign", notes, "--key", key2, "--domain", DOMAIN, "--selector", "key2", "--source",
-                           "https://example.org/notes.txt", "--tsa-ca", env.root)
+    key2.write_text(sdpp.export_private_key(KEY65, DOMAIN, "key2"))
+    code, out, _ = env.run("sign", notes, "--key", key2, "--source", "https://example.org/notes.txt", "--tsa-ca",
+                           env.root)
     assert code == 0 and "ML-DSA-65 (post-quantum signature)" in out
     first, second = records(Path(f"{notes}.sdpp"))
     assert (first.algorithm, second.algorithm, second.source) == ("mldsa87", "mldsa65", "https://example.org/notes.txt")
@@ -376,16 +389,101 @@ def test_sign_embeds_on_request_and_co_signs_sidecars(env):
 
 
 def test_sign_with_an_encrypted_key(env, monkeypatch):
-    env.key.write_text(sdpp.export_private_key(KEY87, PASSPHRASE))
+    env.key.write_text(sdpp.export_private_key(KEY87, DOMAIN, "key1", PASSPHRASE))
     path = env.file("a.txt", b"a\n")
     code, _, err = env.sign(path, "--no-timestamp", "--passphrase-env", "SDPP_TEST_PASS")
-    assert code == 2 and "SDPP_TEST_PASS" in err and not Path(f"{path}.sdpp").exists()
+    assert code == 2 and err.startswith(OFFLINE) and "SDPP_TEST_PASS" in err and not Path(f"{path}.sdpp").exists()
     monkeypatch.setenv("SDPP_TEST_PASS", "wrong")
     assert env.sign(path, "--no-timestamp", "--passphrase-env", "SDPP_TEST_PASS")[0] == 2
     monkeypatch.setenv("SDPP_TEST_PASS", PASSPHRASE)
     assert env.sign(path, "--no-timestamp", "--passphrase-env", "SDPP_TEST_PASS")[0] == 0
     monkeypatch.setattr(cli, "_secret", lambda prompt: PASSPHRASE)
     assert env.sign(env.file("b.txt", b"b\n"), "--no-timestamp")[0] == 0
+
+
+def test_only_the_label_names_the_signer(env, monkeypatch):
+    path = env.file("a.txt", b"a\n")
+    renamed = env.tmp / "press9 (1).pem"
+    renamed.write_bytes(env.key.read_bytes())
+    code, out, err = env.run("sign", path, "--key", renamed, "--no-timestamp", "--json")
+    assert (code, err) == (0, OFFLINE) and json.loads(out)["selector"] == "key1"
+    Path(f"{path}.sdpp").unlink()
+
+    encrypted = sdpp.export_private_key(KEY87, DOMAIN, "key1", PASSPHRASE)
+    for text in (env.key.read_text(), encrypted):
+        bare = env.tmp / "example.org-key1.pem"
+        bare.write_text(text.partition("\n\n")[2])
+        for command, target in (("sign", path), ("sign-folder", env.tmp)):
+            code, out, err = env.run(command, target, "--key", bare, "--no-timestamp")  # never asks for a passphrase
+            assert code == 2 and out == "" and err.startswith(f"sdpp: {bare}: The key file must begin with the lines ")
+            assert not Path(f"{path}.sdpp").exists()
+
+
+KEY_RECORD = TXT["key1._sdpp.example.org"]
+UNPUBLISHED = "DNS has no key record at key1._sdpp.example.org yet. Signatures verify only once it is published"
+
+
+def _unconfirmed(problem: str) -> str:
+    return (f"DNS could not confirm the key for key1._sdpp.example.org ({problem}). Nothing was signed. To sign without "
+            "checking DNS, add --no-dns-evidence")
+
+
+@pytest.mark.parametrize(("answer", "warning", "stop"), [
+    (sdpp.Answer((KEY_RECORD,), "secure"), None, None),
+    (sdpp.Answer(("v=spf1 -all", KEY_RECORD), "insecure"), None, None),
+    (doh.NoName("NXDOMAIN"), UNPUBLISHED, None),
+    (sdpp.Answer((), "indeterminate"), UNPUBLISHED, None),
+    (sdpp.Answer(("v=spf1 -all",), "secure"), UNPUBLISHED, None),
+    (doh.Unavailable("timeout"), "DNS could not be reached to check key1._sdpp.example.org (timeout)", None),
+    (sdpp.Answer((f"{KEY_RECORD}; na={TIME}",), "secure"),
+     "The key at key1._sdpp.example.org retires on 2026-11-21 18:00:00 UTC. Every signature needs a trusted timestamp by "
+     "then to verify", None),
+    (sdpp.Answer((f"{KEY_RECORD}; na={TIME - 1}",), "secure"), None,
+     "The key at key1._sdpp.example.org was retired on 2026-11-21 17:59:59 UTC. Nothing was signed"),
+    (sdpp.Answer((TXT["key2._sdpp.example.org"],), "secure"), None,
+     "DNS has a different key at key1._sdpp.example.org. Nothing was signed"),
+    (sdpp.Answer((KEY_RECORD.replace("mldsa87", "mldsa65"),), "secure"), None,
+     "DNS has a different key at key1._sdpp.example.org. Nothing was signed"),
+    (sdpp.Answer(("v=SDPP1; a=mldsa87; ph=",), "secure"), None,
+     "DNS says the key at key1._sdpp.example.org is revoked. Nothing was signed"),
+    (sdpp.Answer(("v=SDPP1; a=mldsa87; ph=",), "indeterminate"), None,
+     "DNS says the key at key1._sdpp.example.org is revoked. Nothing was signed"),
+    (sdpp.Answer((KEY_RECORD, TXT["key2._sdpp.example.org"]), "secure"), None,
+     _unconfirmed("Several SDPP key record candidates")),
+    (sdpp.Answer((KEY_RECORD + ";",), "secure"), None, _unconfirmed("Malformed SDPP key record")),
+    (sdpp.Answer((KEY_RECORD,), "indeterminate"), None, _unconfirmed("DNSSEC status unknown")),
+    (sdpp.DiscoveryError("Unusable DNS response (SERVFAIL)"), None, _unconfirmed("Unusable DNS response (SERVFAIL)")),
+], ids=["secure", "insecure", "nxdomain", "nodata", "other-txt", "unreachable", "future-cutoff", "past-cutoff", "other-key",
+        "other-algorithm", "revoked", "revoked-unproven", "several", "malformed", "indeterminate", "servfail"])
+def test_dns_decides_whether_a_key_may_sign(env, monkeypatch, answer, warning, stop):
+    checks = []
+
+    def lookup(name, resolver="cloudflare", *, capture=None):
+        if capture is not None:
+            raise sdpp.DiscoveryError("no chain")
+        checks.append((name, resolver))
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(doh, "lookup", lookup)
+    path = env.file("site/a.txt", b"a\n")
+    sidecar = Path(f"{path}.sdpp")
+    for command, target in (("sign", path), ("sign-folder", path.parent)):
+        checks.clear()
+        code, out, err = env.run(command, target, "--key", env.key, "--tsa-ca", env.root, "--json")
+        expected = SIGNING_AS + (f"warning: {warning}\n" if warning else "")
+        if stop:
+            assert (code, out, err) == (2, "", f"{expected}sdpp: {stop}\n") and not sidecar.exists()
+        else:
+            assert code == 0 and err.startswith(expected) and sidecar.exists()
+            assert json.loads(out)["warnings"][:-1] == ([warning] if warning else [])
+        assert checks == [("key1._sdpp.example.org", "cloudflare")]
+        for option in ("--no-dns-evidence", "--no-timestamp"):
+            sidecar.unlink(missing_ok=True)
+            code, _, err = env.run(command, target, "--key", env.key, option)
+            assert code == 0 and err.startswith(OFFLINE) and len(checks) == 1
+        sidecar.unlink()
 
 
 # --- sign-folder ----------------------------------------------------------------------------------------------
@@ -396,8 +494,7 @@ def test_sign_folder_prints_only_the_written_paths_and_paces_sectigo(env):
     for name, data in (("a.txt", b"a\n"), ("b.png", sample["png"]), ("docs/c.json", sample["json"])):
         env.file(f"site/{name}", data)
     env.tsa.down = {DIGICERT}
-    code, out, err = env.run("sign-folder", folder, "--key", env.key, "--domain", DOMAIN, "--selector", "key1",
-                             "--tsa-ca", env.root)
+    code, out, err = env.run("sign-folder", folder, "--key", env.key, "--tsa-ca", env.root)
     written = [folder / "a.txt.sdpp", folder / "b.png.sdpp", folder / "docs" / "c.json.sdpp"]
     assert code == 0 and out.splitlines() == [str(p) for p in written]
     assert err.count("Timestamped ") == 3
@@ -406,17 +503,18 @@ def test_sign_folder_prints_only_the_written_paths_and_paces_sectigo(env):
     assert len([s for s in env.sleeps if 14 < s <= 15]) == 2
     for path in written:
         assert env.report(Path(str(path).removesuffix(".sdpp"))).records[0].time_evidence.status == "trusted"
-    assert env.run("sign-folder", folder, "--key", env.key, "--domain", DOMAIN, "--selector", "key1",
-                   "--tsa-ca", env.root) == (0, "", "")
+    assert env.run("sign-folder", folder, "--key", env.key, "--tsa-ca", env.root) == (0, "", SIGNING_AS)
 
     # --embed signs new files in place and moves this signer's sidecar signatures into supported files; a failed
     # timestamp is only a warning.
     env.file("site/d.html", sample["html"])
     env.tsa.down = {DIGICERT, SECTIGO}
-    code, out, err = env.run("sign-folder", folder, "--key", env.key, "--domain", DOMAIN, "--selector", "key1",
-                             "--embed", "--json")
+    code, out, err = env.run("sign-folder", folder, "--key", env.key, "--embed", "--json")
     assert code == 0 and err.count("no timestamp was added") == 3
     result = json.loads(out)
+    assert list(result) == ["folder", "algorithm", "domain", "selector", "dns_txt", "files", "warnings"]
+    assert (result["algorithm"], result["domain"], result["selector"], result["dns_txt"]) == \
+        ("mldsa87", DOMAIN, "key1", TXT["key1._sdpp.example.org"])
     embedded = [folder / "b.png", folder / "d.html", folder / "docs" / "c.json"]
     assert result["files"] == [{"path": str(p), "timestamp": None} for p in embedded]
     assert len(result["warnings"]) == 3
@@ -426,11 +524,9 @@ def test_sign_folder_prints_only_the_written_paths_and_paces_sectigo(env):
 
     env.tsa.urls = []
     env.file("site/e.txt", b"e\n")
-    code, out, _ = env.run("sign-folder", folder, "--key", env.key, "--domain", DOMAIN, "--selector", "key1",
-                           "--no-timestamp")
+    code, out, _ = env.run("sign-folder", folder, "--key", env.key, "--no-timestamp")
     assert (code, out, env.tsa.urls) == (0, f"{folder / 'e.txt.sdpp'}\n", [])
-    code, _, err = env.run("sign-folder", folder / "a.txt", "--key", env.key, "--domain", DOMAIN, "--selector",
-                           "key1")
+    code, _, err = env.run("sign-folder", folder / "a.txt", "--key", env.key)
     assert code == 2 and "not a folder" in err
 
 
@@ -505,10 +601,12 @@ def test_verify_pins_domain_and_skips_invalid_signal_lookups(env):
 
 def test_mixed_script_domain_display(env):
     path = env.file("idn.txt", b"report")
-    code, out, err = env.run("sign", path, "--key", env.key, "--domain", "ex\u0430mple.org", "--selector", "key1",
-                             "--no-timestamp")
-    assert (code, err) == (0, "")
-    assert "xn--exmple-4nf.org (\u2068ex\u0430mple.org\u2069) - mixed scripts" in out
+    code, _, err = env.run("keygen", "--domain", "ex\u0430mple.org", "--selector", "k1", "--out-dir", env.tmp,
+                           "--insecure-plaintext")
+    assert code == 0
+    code, out, err = env.run("sign", path, "--key", env.tmp / "k1.pem", "--no-timestamp")
+    shown = "xn--exmple-4nf.org (\u2068ex\u0430mple.org\u2069) - mixed scripts; check the ASCII spelling"
+    assert (code, err) == (0, f"Signing as k1._sdpp.{shown} (DNS not checked)\n") and shown in out
     assert "mixed scripts" not in cli._display_domain("xn--e1afmkfd.org")
 
 
@@ -644,8 +742,8 @@ def test_offline_timestamp_request_and_attach(env, chain):
     path = env.file("a.txt", b"a\n")
     env.sign(path, "--no-timestamp")
     key2 = env.tmp / "key2.pem"
-    key2.write_text(sdpp.export_private_key(KEY65))
-    env.run("sign", path, "--key", key2, "--domain", DOMAIN, "--selector", "key2", "--no-timestamp")
+    key2.write_text(sdpp.export_private_key(KEY65, DOMAIN, "key2"))
+    env.run("sign", path, "--key", key2, "--no-timestamp")
     sidecar = Path(f"{path}.sdpp")
     before = sidecar.read_bytes()
 
@@ -692,8 +790,7 @@ def test_use_local_receipts_for_all_signing_modes(env, monkeypatch):
     out = env.tmp / "copy.html"
     assert env.sign(page, "--embed", "--out", out, "--no-timestamp")[0] == 0
     item = env.file("folder/item.txt", b"item")
-    assert env.run("sign-folder", item.parent, "--key", env.key, "--domain", DOMAIN,
-                   "--selector", "key1", "--no-timestamp")[0] == 0
+    assert env.run("sign-folder", item.parent, "--key", env.key, "--no-timestamp")[0] == 0
     for payload in (Path(f"{notes}.sdpp").read_bytes(), sdpp.extract_embedded(out.read_bytes(), out.name).payload,
                     Path(f"{item}.sdpp").read_bytes()):
         assert sdpp.parse_record(payload.rstrip(b"\n")).evidence == (("wit", pointer),)

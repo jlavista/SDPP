@@ -19,10 +19,14 @@ import (
 
 var errOffline = errors.New("network disabled in tests")
 
+// signDNS answers the check of a signing key: writeKey and uploadKey publish their keys in it.
+var signDNS = newZone("secure")
+
 // TestMain keeps every test offline: DNS lookups, publisher HTTPS fetches and timestamp requests
 // fail unless a test installs a mock, and nothing really sleeps.
 func TestMain(m *testing.M) {
 	collectDNS = func([]byte, *sdpp.TimestampOptions) (*sdpp.DNSSECEvidence, error) { return nil, errOffline }
+	signLookup = signDNS.lookupKey
 	tsaSend = func(string, []byte) ([]byte, error) {
 		return nil, &tsaError{msg: "cannot connect: " + errOffline.Error(), retry: true, unreachable: true}
 	}
@@ -116,14 +120,21 @@ func newKey(t *testing.T, alg string) *sdpp.PrivateKey {
 	return k
 }
 
-// writeKey saves key as an unencrypted PKCS#8 PEM file (fast to load; encrypted keys have their own tests).
-func writeKey(t *testing.T, path string, key *sdpp.PrivateKey) string {
+// keyText publishes key for selector._sdpp.domain in signDNS and returns its key file, unencrypted
+// when passphrase is nil (fast to load).
+func keyText(t *testing.T, key *sdpp.PrivateKey, domain, selector string, passphrase []byte) []byte {
 	t.Helper()
-	pem, err := sdpp.ExportPrivateKey(key, nil)
+	text, err := sdpp.ExportPrivateKey(key, domain, selector, passphrase)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return writeFile(t, path, []byte(pem))
+	signDNS.publish(t, domain, selector, keyLine(t, key))
+	return []byte(text)
+}
+
+func writeKey(t *testing.T, path string, key *sdpp.PrivateKey, domain, selector string) string {
+	t.Helper()
+	return writeFile(t, path, keyText(t, key, domain, selector, nil))
 }
 
 // keyLine is the DNS TXT key record of key.

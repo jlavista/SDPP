@@ -40,12 +40,17 @@ LOCAL_SUFFIXES = (".localhost", ".local", ".internal", ".home.arpa")
 PUBLIC_HOST = re.compile(r"(?=.{4,253}\Z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])")
 
 
+class NoName(DiscoveryError):
+    """DNS answered that the name does not exist (NXDOMAIN)."""
+
+
 def read_response(query: dns.message.Message, wire: bytes) -> dns.message.Message:
     response = dns.message.from_wire(wire)
-    if (not query.is_response(response) or response.question != query.question
-            or not response.flags & dns.flags.RA or response.flags & (dns.flags.TC | dns.flags.CD)
-            or response.rcode() != dns.rcode.NOERROR):
-        raise DiscoveryError(f"Unusable DNS response ({dns.rcode.to_text(response.rcode())})")
+    usable = (query.is_response(response) and response.question == query.question
+              and response.flags & dns.flags.RA and not response.flags & (dns.flags.TC | dns.flags.CD))
+    if not usable or response.rcode() != dns.rcode.NOERROR:
+        kind = NoName if usable and response.rcode() == dns.rcode.NXDOMAIN else DiscoveryError
+        raise kind(f"Unusable DNS response ({dns.rcode.to_text(response.rcode())})")
     if any(opt.otype == dns.edns.OptionType.EDE and opt.code not in INFORMATIONAL_EDE for opt in response.options):
         raise DiscoveryError("Resolver reported an extended DNS error")
     return response

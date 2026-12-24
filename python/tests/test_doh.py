@@ -82,6 +82,13 @@ def test_wire_reply_errors_alias_and_chunked_txt():
     response.answer[:] = [dns.rrset.from_text(OWNER, 60, "IN", "TXT", f'"{LINE}"')]
     assert doh.read_txt(query.question[0].name, doh.read_response(query, response.to_wire())) == sdpp.Answer(
         (LINE,), "indeterminate")
+    for rcode, truncated, missing in ((dns.rcode.NXDOMAIN, False, True), (dns.rcode.NXDOMAIN, True, False),
+                                      (dns.rcode.SERVFAIL, False, False)):
+        response.set_rcode(rcode)
+        response.flags = response.flags | dns.flags.TC if truncated else response.flags & ~dns.flags.TC
+        with pytest.raises(sdpp.DiscoveryError, match=dns.rcode.to_text(rcode)) as caught:
+            doh.read_response(query, response.to_wire())
+        assert isinstance(caught.value, doh.NoName) == missing
 
 
 def test_confirmed_unsigned_requires_a_zone_cut_not_merely_clear_ad():

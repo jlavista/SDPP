@@ -99,13 +99,18 @@ func readResponse(query *dns.Msg, wire []byte) (*dns.Msg, error) {
 		a, b := res.Question[i], query.Question[i]
 		sameQ = canon(a.Name) == canon(b.Name) && a.Qtype == b.Qtype && a.Qclass == b.Qclass
 	}
-	if !res.Response || res.Id != query.Id || res.Opcode != query.Opcode || !sameQ || !res.RecursionAvailable ||
-		res.Truncated || res.CheckingDisabled || res.Rcode != dns.RcodeSuccess {
+	usable := res.Response && res.Id == query.Id && res.Opcode == query.Opcode && sameQ && res.RecursionAvailable &&
+		!res.Truncated && !res.CheckingDisabled
+	if !usable || res.Rcode != dns.RcodeSuccess {
 		text, ok := dns.RcodeToString[res.Rcode]
 		if !ok {
 			text = fmt.Sprint(res.Rcode)
 		}
-		return nil, discoveryErr("Unusable DNS response (" + text + ")")
+		msg := "Unusable DNS response (" + text + ")"
+		if usable && res.Rcode == dns.RcodeNameError {
+			return nil, newErr(msg, ErrNoName, ErrDiscovery)
+		}
+		return nil, discoveryErr(msg)
 	}
 	if opt := res.IsEdns0(); opt != nil {
 		for _, o := range opt.Option {

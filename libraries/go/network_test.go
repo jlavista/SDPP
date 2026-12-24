@@ -839,6 +839,8 @@ func TestDoHLookup(t *testing.T) {
 		setup(f)
 		if a, err := LookupKey("example.org", "key1", ""); err == nil || !errors.Is(err, ErrDiscovery) {
 			t.Errorf("%s: %+v %v", name, a, err)
+		} else if errors.Is(err, ErrNoName) != (name == "nxdomain") || errors.Is(err, ErrResolverUnavailable) != (name == "HTTP 500") {
+			t.Errorf("%s: wrong kind of error: %v", name, err)
 		}
 	}
 }

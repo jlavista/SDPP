@@ -62,25 +62,34 @@ def test_rfc9881_example_forms(algorithm):
 def test_seed_only_export_is_the_rfc9881_encoding():
     key = keys.key_from_seed(hex_file("seed.hex"), "mldsa87")
     assert keys.seed_pkcs8(key) == hex_file("p8-seed-mldsa87.hex")
-    exported = sdpp.export_private_key(key)
-    assert exported.startswith("-----BEGIN PRIVATE KEY-----\n") and exported.endswith("-----END PRIVATE KEY-----\n")
+    exported = sdpp.export_private_key(key, "example.org", "key1")
+    assert exported.startswith("SDPP-Domain: example.org\nSDPP-Selector: key1\n\n-----BEGIN PRIVATE KEY-----\n")
+    assert exported.endswith("-----END PRIVATE KEY-----\n")
     assert serialization.load_pem_private_key(exported.encode(), None).private_bytes_raw() == key.private_bytes_raw()
 
 
 @pytest.mark.parametrize("key", [KEY87, KEY65], ids=["mldsa87", "mldsa65"])
 def test_encrypted_export_round_trips_and_is_standard_pbes2(key):
-    exported = sdpp.export_private_key(key, "correct horse")
-    assert exported.startswith("-----BEGIN ENCRYPTED PRIVATE KEY-----\n")
+    exported = sdpp.export_private_key(key, "example.org", "key1", "correct horse")
+    assert sdpp.key_file_label(exported) == sdpp.KeyLabel("example.org", "key1", True)
+    assert "\n\n-----BEGIN ENCRYPTED PRIVATE KEY-----\n" in exported
     der = keys._pem_blocks(exported.encode())[0][1]
     for oid in (keys.OID_PBES2, keys.OID_PBKDF2, keys.OID_HMAC_SHA256, keys.OID_AES256_CBC):
         assert keys._encode_oid(oid) in der
     assert (600_000).to_bytes(3, "big") in der
-    loaded = sdpp.load_private_key(exported, "correct horse")
-    assert loaded.private_bytes_raw() == key.private_bytes_raw()
-    assert sdpp.key_algorithm(loaded) == sdpp.key_algorithm(key)
+    loaded = sdpp.load_key_file(exported, "correct horse")
+    assert (loaded.domain, loaded.selector) == ("example.org", "key1")
+    assert loaded.key.private_bytes_raw() == key.private_bytes_raw()
+    assert sdpp.key_algorithm(loaded.key) == sdpp.key_algorithm(key)
+    for passphrase, message in ((None, "passphrase is required"), ("", "nonempty"), ("wrong", "Cannot load private key")):
+        with pytest.raises(ValueError, match=message):
+            sdpp.load_key_file(exported, passphrase)
+    for domain, selector in (("", "key1"), ("example.org", ""), ("Example.org", "key1"), ("example.org\nX", "key1")):
+        with pytest.raises(sdpp.FormatError):
+            sdpp.export_private_key(key, domain, selector)
     other = serialization.load_pem_private_key(exported.encode(), b"correct horse")
     assert other.private_bytes_raw() == key.private_bytes_raw()
-    assert sdpp.export_private_key(key, "correct horse") != exported  # fresh salt and IV
+    assert sdpp.export_private_key(key, "example.org", "key1", "correct horse") != exported  # fresh salt and IV
 
 
 @pytest.mark.parametrize(("cipher", "prf", "key_length"), [
@@ -109,7 +118,7 @@ def test_encrypted_key_refusals():
 def test_only_one_pem_key_is_read():
     # ML-DSA-44 and Ed25519 keys are refused by the key_files conformance cases.
     with pytest.raises(ValueError, match="one PEM"):
-        sdpp.load_private_key(sdpp.export_private_key(KEY87) + sdpp.export_private_key(KEY65))
+        sdpp.load_private_key(pem(keys.seed_pkcs8(KEY87)) + pem(keys.seed_pkcs8(KEY65)))
     # A raw seed is not a key file: a leftover 32-octet Ed25519 seed must not silently become an ML-DSA key.
     with pytest.raises(ValueError, match="one PEM"):
         sdpp.load_private_key(SEED87)

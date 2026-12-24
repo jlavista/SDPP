@@ -100,7 +100,8 @@ try {
     assert.equal(await result.locator('.saved-list li').count(), 3);
     const keys = join(home, 'sdpp-keys');
     const keyFile = join(keys, 'press1.pem');
-    assert.match(readFileSync(keyFile, 'utf8'), /ENCRYPTED PRIVATE KEY/);
+    assert.match(readFileSync(keyFile, 'utf8'),
+      /^SDPP-Domain: example\.com\nSDPP-Selector: press1\n\n-----BEGIN ENCRYPTED PRIVATE KEY-----\n/);
     const line = readFileSync(join(keys, 'press1.txt'), 'utf8');
     assert.match(line, /^v=SDPP1; a=mldsa87; ph=[A-Za-z0-9+/]{86}==\n$/);
     const pub = readFileSync(join(keys, 'press1.pub'), 'utf8');
@@ -214,8 +215,8 @@ try {
   await step('sign a PDF (embedded, 1 file)', async () => {
     await page.locator('#use-key-btn').click();
     assert.equal(await page.getByRole('tab', { name: 'Sign' }).getAttribute('aria-selected'), 'true');
-    assert.equal(await page.locator('#sign-domain').inputValue(), 'example.com');
-    assert.equal(await page.locator('#sign-selector').inputValue(), 'press1');
+    await assertText(page.locator('#sign-key'), 'Signs as press1._sdpp.example.com');
+    assert.equal(await page.locator('#sign-domain, #sign-selector').count(), 0, 'nothing asks who is signing');
     assert.ok(await page.locator('#sign-pass').isVisible(), 'passphrase field shown for the encrypted key');
     assert.ok(await page.locator('#sign-ts').isChecked(), 'trusted timestamps are on by default');
     assert.ok(await page.locator('#sign-dns').isChecked(), 'DNSSEC evidence is on by default');
@@ -248,6 +249,19 @@ try {
     await page.locator('#sign-btn').click();
     await assertText(page.locator('#sign-result .verdict-card[data-kind=invalid]'), 'Wrong passphrase');
     assert.equal(await page.locator('#sign-pass').getAttribute('aria-invalid'), 'true');
+  });
+
+  await step('choose the key again under another name: the file says who signs', async () => {
+    const renamed = { name: 'example.org-key9 (1).pem', mimeType: 'application/x-pem-file', buffer: readFileSync(results.key) };
+    await page.locator('#sign-key-input').setInputFiles(renamed);
+    await assertText(page.locator('#sign-key'), 'Signs as press1._sdpp.example.com');
+    const bare = Buffer.from(readFileSync(results.key, 'utf8').split('\n\n')[1]);
+    await page.locator('#sign-key-input').setInputFiles({ ...renamed, buffer: bare });
+    await assertText(page.locator('#sign-key'), 'must begin with the lines "SDPP-Domain: <domain>"');
+    await page.locator('#sign-btn').click();
+    await assertText(page.locator('#sign-result .verdict-card[data-kind=invalid]'), 'must begin with the lines "SDPP-Domain: <domain>"');
+    await page.locator('#sign-key-input').setInputFiles(renamed);
+    await page.locator('#sign-pass').waitFor();
   });
 
   await step('sign a text file (detached, 2 files)', async () => {

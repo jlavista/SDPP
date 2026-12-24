@@ -16,6 +16,7 @@ from sdpp import core, doh, embed, keys
 from support import KEY87, flip, no_https, pq_fixture
 
 VECTORS = pq_fixture("sdpp-test-vectors-00.json") or {}
+KEY_FILES = pq_fixture("sdpp-keyfile-vectors-00.json")
 NEGATIVE = pq_fixture("sdpp-negative-vectors-00.json") or {}
 ASSURANCE = pq_fixture("sdpp-dns-assurance-cases-00.json") or {}
 TIMESTAMP = pq_fixture("sdpp-timestamp-example-00.json") or {}
@@ -82,7 +83,8 @@ def test_reference_vector(vector):
     from_pem = sdpp.load_private_key(vector["private_key_pem"])
     for key in (from_seed, from_pem):
         assert sdpp.key_algorithm(key) == algorithm and sdpp.public_key(key) == public
-    assert sdpp.export_private_key(from_seed) == vector["private_key_pem"]
+    label = f"SDPP-Domain: {domain}\nSDPP-Selector: {selector}\n\n"
+    assert sdpp.export_private_key(from_seed, domain, selector) == label + vector["private_key_pem"]
     assert sdpp.key_fingerprint(public) == vector["key_fingerprint_base64"]
     assert sdpp.dns_name(domain, selector) == vector["dns_owner"]
     assert sdpp.dns_txt_record(public) == vector["dns_txt"]
@@ -124,6 +126,23 @@ def test_key_file(case):
         assert case["expect"] == "reject"
         with pytest.raises(ValueError):
             sdpp.load_private_key(case["pem"], case["passphrase"])
+
+
+@cases(KEY_FILES["cases"])
+def test_labeled_key_file(case):
+    data = case["file"].encode("utf-8")
+    if case["expect"] == "load":
+        label, loaded = sdpp.key_file_label(data), sdpp.load_key_file(data, case["passphrase"])
+        assert label == sdpp.KeyLabel(case["domain"], case["selector"], case["encrypted"])
+        assert (loaded.domain, loaded.selector) == (case["domain"], case["selector"])
+        assert sdpp.key_algorithm(loaded.key) == case["algorithm"]
+        assert loaded.key.private_bytes_raw().hex() == case["seed_hex"]
+    else:
+        assert case["expect"] == "reject"
+        for read in (sdpp.key_file_label, sdpp.load_key_file):
+            with pytest.raises(sdpp.FormatError) as caught:
+                read(data)
+            assert case["error_contains"] in str(caught.value)
 
 
 @pytest.mark.parametrize("case", VECTORS.get("version_envelopes", []), ids=lambda case: case["record"])

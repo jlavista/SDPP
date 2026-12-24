@@ -53,7 +53,7 @@ type pbkdf2Params struct {
 }
 
 // PrivateKey is an SDPP signing key: an algorithm name plus a 32-byte ML-DSA seed (FIPS 204 ξ).
-// Create one with GenerateKey, NewPrivateKey or LoadPrivateKey.
+// Create one with GenerateKey, NewPrivateKey, LoadKeyFile or LoadPrivateKey.
 type PrivateKey struct {
 	alg *algorithm
 	sk  *mldsa.PrivateKey
@@ -157,7 +157,8 @@ func pbkdf2Key(password, salt []byte, iter, keyLen int, h func() hash.Hash) []by
 	return out[:keyLen]
 }
 
-// LoadPrivateKey loads an ML-DSA-65 or ML-DSA-87 private key from PEM:
+// LoadPrivateKey loads a bare ML-DSA-65 or ML-DSA-87 private key from PEM. It ignores the label of an
+// SDPP key file; use LoadKeyFile to learn which domain and selector the key signs for. It accepts:
 //   - "PRIVATE KEY": PKCS#8 (RFC 9881) in the seed form or the both form (seed and expanded key; the
 //     expanded key's first 128 octets ρ‖K‖tr must match the seed). The expanded-only form is refused
 //     because the seed is required.
@@ -430,17 +431,20 @@ func encryptPKCS8(der, passphrase, salt, iv []byte) ([]byte, error) {
 	})
 }
 
-// ExportPrivateKey returns PKCS#8 PEM text in the RFC 9881 seed-only form. With a nil passphrase the
-// key is unencrypted ("PRIVATE KEY"); otherwise it is an "ENCRYPTED PRIVATE KEY" with PBES2 /
-// PBKDF2-HMAC-SHA256 (16-byte random salt, 600,000 iterations) / AES-256-CBC (16-byte random IV),
-// readable by LoadPrivateKey and by the Python reference library (python/sdpp).
-func ExportPrivateKey(key *PrivateKey, passphrase []byte) (string, error) {
+// ExportPrivateKey returns the private key file for LoadKeyFile: the domain and selector the key signs
+// for, then PKCS#8 PEM text in the RFC 9881 seed-only form. With a nil passphrase the key is
+// unencrypted ("PRIVATE KEY"); otherwise it is an "ENCRYPTED PRIVATE KEY" with PBES2 /
+// PBKDF2-HMAC-SHA256 (16-byte random salt, 600,000 iterations) / AES-256-CBC (16-byte random IV).
+func ExportPrivateKey(key *PrivateKey, domain, selector string, passphrase []byte) (string, error) {
 	if !key.valid() {
 		return "", keyErr("expected an ML-DSA private key")
 	}
+	if _, err := owner(domain, selector); err != nil {
+		return "", err
+	}
 	der := seedPKCS8(key.alg, key.Seed())
 	if passphrase == nil {
-		return string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})), nil
+		return keyFileText(domain, selector, string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))), nil
 	}
 	if len(passphrase) == 0 {
 		return "", keyErr("passphrase must be nonempty")
@@ -456,7 +460,7 @@ func ExportPrivateKey(key *PrivateKey, passphrase []byte) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return string(pem.EncodeToMemory(&pem.Block{Type: "ENCRYPTED PRIVATE KEY", Bytes: out})), nil
+	return keyFileText(domain, selector, string(pem.EncodeToMemory(&pem.Block{Type: "ENCRYPTED PRIVATE KEY", Bytes: out}))), nil
 }
 
 // KeyFingerprint returns Base64(SHA-512(publicKey)), the ph value of the key record (88 characters).

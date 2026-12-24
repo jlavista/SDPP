@@ -35,7 +35,8 @@ const (
 	maxEntries = 24
 )
 
-// entry is a file chosen in the UI: uploaded bytes, or a path picked with a native dialog.
+// entry is a file chosen in the UI: uploaded bytes, or a path picked with a native dialog. A key file
+// has both: the app signs with the bytes whose name it showed, even if the file changes afterwards.
 type entry struct {
 	id   string
 	name string
@@ -250,7 +251,7 @@ func (s *server) entry(id string) (*entry, error) {
 }
 
 func (e *entry) read(limit int64) ([]byte, error) {
-	if e.path == "" {
+	if e.path == "" || e.data != nil {
 		if int64(len(e.data)) > limit {
 			return nil, fmt.Errorf("%s is too large", e.name)
 		}
@@ -260,7 +261,7 @@ func (e *entry) read(limit int64) ([]byte, error) {
 }
 
 func (e *entry) size() int64 {
-	if e.path == "" {
+	if e.path == "" || e.data != nil {
 		return int64(len(e.data))
 	}
 	st, err := os.Stat(e.path)
@@ -411,17 +412,22 @@ type fileInfo struct {
 	Sidecar     string `json:"sidecar,omitempty"`
 	IsKey       bool   `json:"isKey"`
 	Encrypted   bool   `json:"encrypted"`
-	Selector    string `json:"selector,omitempty"`
-	IsSidecar   bool   `json:"isSidecar"`
+	// SignsFor is the DNS name in a key file; KeyProblem says why the file cannot be used as a key.
+	SignsFor   string `json:"signsFor,omitempty"`
+	KeyProblem string `json:"keyProblem,omitempty"`
+	IsSidecar  bool   `json:"isSidecar"`
 }
 
 func describe(e *entry, data []byte) fileInfo {
 	info := fileInfo{ID: e.id, Name: e.name, Path: e.path, Size: int64(len(data))}
 	info.IsSidecar = isSidecarName(e.name)
-	if !info.IsSidecar && len(data) <= maxKeyFile && looksLikeKey(data) {
-		info.IsKey = true
-		info.Encrypted = isEncryptedKey(data)
-		info.Selector = selectorFromKeyName(e.name)
+	if !info.IsSidecar && len(data) <= sdpp.MaxKeyFile && looksLikeKey(data) {
+		if label, err := sdpp.KeyFileLabel(data); err != nil {
+			info.KeyProblem = friendlyError(err)
+		} else {
+			info.IsKey, info.Encrypted = true, label.Encrypted
+			info.SignsFor = signerName(label.Domain, label.Selector)
+		}
 	}
 	info.Format = sdpp.DetectFormat(data, e.name)
 	info.FormatLabel = formatLabel(info.Format)
@@ -491,6 +497,9 @@ func (s *server) handlePick(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	e := &entry{name: filepath.Base(path), path: path}
+	if req.Purpose == "key" {
+		e.data = data
+	}
 	s.addEntry(e)
 	writeJSON(w, http.StatusOK, describe(e, data))
 }
@@ -571,8 +580,6 @@ type signRequest struct {
 	File       string `json:"file"`
 	Key        string `json:"key"`
 	Passphrase string `json:"passphrase"`
-	Domain     string `json:"domain"`
-	Selector   string `json:"selector"`
 	Embed      bool   `json:"embed"`
 	// Timestamp adds a trusted timestamp; omitted means yes.
 	Timestamp     *bool `json:"timestamp"`
@@ -633,7 +640,7 @@ type signResponse struct {
 }
 
 // loadKeyEntry loads the chosen key, reporting which field needs attention.
-func (s *server) loadKeyEntry(id, passphrase string) (*sdpp.PrivateKey, string, error) {
+func (s *server) loadKeyEntry(id, passphrase string) (*sdpp.KeyFile, string, error) {
 	if id == "" {
 		return nil, "key", errors.New("Choose your private key file (.pem)")
 	}
@@ -641,20 +648,24 @@ func (s *server) loadKeyEntry(id, passphrase string) (*sdpp.PrivateKey, string, 
 	if err != nil {
 		return nil, "key", err
 	}
-	if e.size() > maxKeyFile {
-		return nil, "key", fmt.Errorf("%s does not look like a key file (larger than %d KiB)", e.name, maxKeyFile/1024)
+	if e.size() > sdpp.MaxKeyFile {
+		return nil, "key", fmt.Errorf("%s does not look like a key file (larger than %d KiB)", e.name, sdpp.MaxKeyFile/1024)
 	}
-	data, err := e.read(maxKeyFile)
+	data, err := e.read(sdpp.MaxKeyFile)
 	if err != nil {
 		return nil, "key", err
 	}
+	label, err := sdpp.KeyFileLabel(data)
+	if err != nil {
+		return nil, "key", fmt.Errorf("%s: %w", e.name, err)
+	}
 	otherAlgorithm := func(err error) bool { return strings.Contains(err.Error(), "unsupported private key algorithm") }
 	notMLDSA := fmt.Errorf("%s is not an ML-DSA key. SDPP signs with ML-DSA-87 or ML-DSA-65 keys only: create one in Keys", e.name)
-	if isEncryptedKey(data) {
+	if label.Encrypted {
 		if passphrase == "" {
 			return nil, "passphrase", errors.New("This key is protected with a passphrase. Enter it to sign")
 		}
-		k, err := sdpp.LoadPrivateKey(data, []byte(passphrase))
+		k, err := sdpp.LoadKeyFile(data, []byte(passphrase))
 		if err != nil {
 			if otherAlgorithm(err) {
 				return nil, "key", notMLDSA
@@ -663,7 +674,7 @@ func (s *server) loadKeyEntry(id, passphrase string) (*sdpp.PrivateKey, string, 
 		}
 		return k, "", nil
 	}
-	k, err := sdpp.LoadPrivateKey(data, nil)
+	k, err := sdpp.LoadKeyFile(data, nil)
 	if err != nil {
 		if otherAlgorithm(err) {
 			return nil, "key", notMLDSA
@@ -671,6 +682,22 @@ func (s *server) loadKeyEntry(id, passphrase string) (*sdpp.PrivateKey, string, 
 		return nil, "key", fmt.Errorf("%s is not a usable private key: %s", e.name, friendlyError(err))
 	}
 	return k, "", nil
+}
+
+// signingKey loads the chosen key and, when DNS may be asked, compares it with the published one.
+func (s *server) signingKey(req *signRequest, timestamp bool, warn func(string)) (*sdpp.KeyFile, string, error) {
+	k, field, err := s.loadKeyEntry(req.Key, req.Passphrase)
+	if err != nil || !timestamp || req.NoDNSEvidence {
+		return k, field, err
+	}
+	warning, err := checkSigningKey(k)
+	if warning != "" {
+		warn(warning + ".")
+	}
+	if unconfirmed := (*unconfirmedKey)(nil); errors.As(err, &unconfirmed) {
+		err = fmt.Errorf("%w. To sign without checking DNS, turn off “Include DNSSEC evidence”", err)
+	}
+	return k, "key", err
 }
 
 func checkSigner(domain, selector string) (string, string, error) {
@@ -744,17 +771,6 @@ func (s *server) handleSign(w http.ResponseWriter, r *http.Request) {
 		fail(w, "file", err)
 		return
 	}
-	domain, selector := normalizeDomain(req.Domain), strings.ToLower(strings.TrimSpace(req.Selector))
-	key, field, err := s.loadKeyEntry(req.Key, req.Passphrase)
-	if err != nil {
-		fail(w, field, err)
-		return
-	}
-	dnsName, field, err := checkSigner(domain, selector)
-	if err != nil {
-		fail(w, field, err)
-		return
-	}
 	source := strings.TrimSpace(req.Source)
 	if source != "" {
 		if err := checkSourceURI(source); err != nil {
@@ -772,9 +788,15 @@ func (s *server) handleSign(w http.ResponseWriter, r *http.Request) {
 		fail(w, "file", err)
 		return
 	}
-	out := signResponse{Mode: "detached", Domain: domain, Selector: selector, DNSName: dnsName, Algorithm: key.Algorithm(),
-		AlgorithmLabel: guiAlgorithmLabel(key.Algorithm()), Files: []savedFile{}, Warnings: []string{}, TimestampRequested: urls != nil}
+	out := signResponse{Mode: "detached", Files: []savedFile{}, Warnings: []string{}, TimestampRequested: urls != nil}
 	warn := func(m string) { out.Warnings = append(out.Warnings, m) }
+	key, field, err := s.signingKey(&req, urls != nil, warn)
+	if err != nil {
+		fail(w, field, err)
+		return
+	}
+	out.Domain, out.Selector, out.DNSName = key.Domain, key.Selector, key.Selector+"._sdpp."+key.Domain
+	out.Algorithm, out.AlgorithmLabel = key.Key.Algorithm(), guiAlgorithmLabel(key.Key.Algorithm())
 	dir := s.saveDir
 	if fe.path != "" {
 		dir, out.NextTo = filepath.Dir(fe.path), true
@@ -788,7 +810,7 @@ func (s *server) handleSign(w http.ResponseWriter, r *http.Request) {
 	var signed []byte
 	if req.Embed {
 		var binding string
-		signed, binding, err = embedSign(data, fe.name, key, domain, selector, source, warn)
+		signed, binding, err = embedSign(data, fe.name, key, source, warn)
 		switch {
 		case err == nil:
 			out.Mode, out.Format = "embedded", binding
@@ -848,7 +870,7 @@ func (s *server) handleSign(w http.ResponseWriter, r *http.Request) {
 			origPath = freePair(dir, fe.name)
 		}
 		sidecarPath := origPath + ".sdpp"
-		sidecar, err := detachedSign(data, existing, filepath.Base(sidecarPath), key, domain, selector, source, warn)
+		sidecar, err := detachedSign(data, existing, filepath.Base(sidecarPath), key, source, warn)
 		if err != nil {
 			fail(w, "file", err)
 			return
@@ -934,16 +956,6 @@ func (s *server) handleSignFolder(w http.ResponseWriter, r *http.Request) {
 		fail(w, "folder", fmt.Errorf("%s is not a folder", folder))
 		return
 	}
-	key, field, err := s.loadKeyEntry(req.Key, req.Passphrase)
-	if err != nil {
-		fail(w, field, err)
-		return
-	}
-	domain, selector := normalizeDomain(req.Domain), strings.ToLower(strings.TrimSpace(req.Selector))
-	if _, field, err := checkSigner(domain, selector); err != nil {
-		fail(w, field, err)
-		return
-	}
 	urls, roots, field, err := timestampSetup(&req)
 	if err != nil {
 		fail(w, field, err)
@@ -951,12 +963,17 @@ func (s *server) handleSignFolder(w http.ResponseWriter, r *http.Request) {
 	}
 	warnings := []string{}
 	warn := func(m string) { warnings = append(warnings, m) }
-	pointers, err := storedPointers(domain, selector)
+	key, field, err := s.signingKey(&req, urls != nil, warn)
+	if err != nil {
+		fail(w, field, err)
+		return
+	}
+	pointers, err := storedPointers(key.Domain, key.Selector)
 	if err != nil {
 		fail(w, "", err)
 		return
 	}
-	written, err := sdpp.SignFolder(folder, domain, selector, key, &sdpp.SignFolderOptions{Detached: !req.Embed, Warn: warn,
+	written, err := sdpp.SignFolder(folder, key.Domain, key.Selector, key.Key, &sdpp.SignFolderOptions{Detached: !req.Embed, Warn: warn,
 		WitnessPointers: pointers})
 	if written == nil {
 		written = []string{}
@@ -974,8 +991,8 @@ func (s *server) handleSignFolder(w http.ResponseWriter, r *http.Request) {
 	for _, p := range written {
 		files = append(files, folderFile{Path: p, Timestamp: newTimeInfo(stamps[p])})
 	}
-	resp := signFolderResponse{Folder: folder, Detached: !req.Embed, Written: written, Files: files, Warnings: warnings, Domain: domain,
-		Selector: selector, Algorithm: key.Algorithm(), AlgorithmLabel: guiAlgorithmLabel(key.Algorithm()),
+	resp := signFolderResponse{Folder: folder, Detached: !req.Embed, Written: written, Files: files, Warnings: warnings, Domain: key.Domain,
+		Selector: key.Selector, Algorithm: key.Key.Algorithm(), AlgorithmLabel: guiAlgorithmLabel(key.Key.Algorithm()),
 		TimestampRequested: urls != nil, Timestamped: len(stamps)}
 	if err != nil {
 		resp.Error = friendlyError(err)
@@ -1296,6 +1313,7 @@ type keygenResponse struct {
 	AlgorithmLabel string      `json:"algorithmLabel"`
 	Domain         string      `json:"domain"`
 	Selector       string      `json:"selector"`
+	SignsFor       string      `json:"signsFor"`
 	DNSName        string      `json:"dnsName"`
 	TXT            string      `json:"txt"`
 	ZoneLine       string      `json:"zoneLine"`
@@ -1344,7 +1362,7 @@ func (s *server) handleKeygen(w http.ResponseWriter, r *http.Request) {
 		fail(w, "", err)
 		return
 	}
-	ke := &entry{name: filepath.Base(k.KeyFile), path: k.KeyFile}
+	ke := &entry{name: filepath.Base(k.KeyFile), path: k.KeyFile, data: []byte(k.pem)}
 	s.addEntry(ke)
 	revocation, _ := sdpp.RevocationTXTRecord(k.Algorithm)
 	writeJSON(w, http.StatusOK, keygenResponse{
@@ -1352,7 +1370,7 @@ func (s *server) handleKeygen(w http.ResponseWriter, r *http.Request) {
 		Files: []savedFile{s.saved(k.KeyFile, "private"), s.savedAs(k.HTTPSFile, selector+".txt", "record"),
 			s.savedAs(k.PubFile, selector+".pub", "public")},
 		Algorithm: k.Algorithm, AlgorithmName: algorithmName(k.Algorithm), AlgorithmLabel: guiAlgorithmLabel(k.Algorithm),
-		Domain: domain, Selector: selector, DNSName: k.DNSName, TXT: k.DNSTXT,
+		Domain: domain, Selector: selector, SignsFor: signerName(domain, selector), DNSName: k.DNSName, TXT: k.DNSTXT,
 		ZoneLine: fmt.Sprintf("%s. IN TXT \"%s\"", k.DNSName, k.DNSTXT),
 		HTTPSURL: k.HTTPSURL, HTTPSBody: k.httpsBody, PubURL: k.PubURL, PubBody: k.pubBody, Revocation: revocation,
 	})
@@ -1362,17 +1380,9 @@ func (s *server) handleLoadKey(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Key        string `json:"key"`
 		Passphrase string `json:"passphrase"`
-		Domain     string `json:"domain"`
-		Selector   string `json:"selector"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		fail(w, "", err)
-		return
-	}
-	domain, selector := normalizeDomain(req.Domain), strings.ToLower(strings.TrimSpace(req.Selector))
-	dnsName, field, err := checkSigner(domain, selector)
-	if err != nil {
-		fail(w, field, err)
 		return
 	}
 	key, field, err := s.loadKeyEntry(req.Key, req.Passphrase)
@@ -1380,8 +1390,9 @@ func (s *server) handleLoadKey(w http.ResponseWriter, r *http.Request) {
 		fail(w, field, err)
 		return
 	}
+	domain, selector, dnsName := key.Domain, key.Selector, key.Selector+"._sdpp."+key.Domain
 	ke, _ := s.entry(req.Key)
-	public := sdpp.PublicKey(key)
+	public, alg := key.Key.PublicKey(), key.Key.Algorithm()
 	txt, err := sdpp.DNSTXTRecord(public)
 	if err != nil {
 		fail(w, "key", err)
@@ -1399,7 +1410,7 @@ func (s *server) handleLoadKey(w http.ResponseWriter, r *http.Request) {
 	}
 	httpsURL, _ := sdpp.HTTPSKeyURL(domain, selector)
 	pubURL, _ := sdpp.PublicKeyURL(domain, selector)
-	revocation, _ := sdpp.RevocationTXTRecord(key.Algorithm())
+	revocation, _ := sdpp.RevocationTXTRecord(alg)
 	txtBytes, pubBytes := []byte(httpsBody), []byte(pubBody)
 	txtID := s.addOutput(&output{name: selector + ".txt", data: txtBytes})
 	pubID := s.addOutput(&output{name: selector + ".pub", data: pubBytes})
@@ -1413,8 +1424,8 @@ func (s *server) handleLoadKey(w http.ResponseWriter, r *http.Request) {
 			{ID: txtID, Name: selector + ".txt", DownloadName: selector + ".txt", Size: int64(len(txtBytes)), Role: "record"},
 			{ID: pubID, Name: selector + ".pub", DownloadName: selector + ".pub", Size: int64(len(pubBytes)), Role: "public"},
 		},
-		Algorithm: key.Algorithm(), AlgorithmName: algorithmName(key.Algorithm()), AlgorithmLabel: guiAlgorithmLabel(key.Algorithm()),
-		Domain: domain, Selector: selector, DNSName: dnsName, TXT: txt,
+		Algorithm: alg, AlgorithmName: algorithmName(alg), AlgorithmLabel: guiAlgorithmLabel(alg),
+		Domain: domain, Selector: selector, SignsFor: signerName(domain, selector), DNSName: dnsName, TXT: txt,
 		ZoneLine: fmt.Sprintf("%s. IN TXT \"%s\"", dnsName, txt),
 		HTTPSURL: httpsURL, HTTPSBody: httpsBody, PubURL: pubURL, PubBody: pubBody, Revocation: revocation,
 	})

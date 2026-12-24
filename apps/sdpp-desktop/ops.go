@@ -19,10 +19,7 @@ import (
 	sdpp "github.com/jlavista/SDPP/libraries/go"
 )
 
-const (
-	maxKeyFile   = 16 * 1024
-	maxRootsFile = 4 * 1024 * 1024
-)
+const maxRootsFile = 4 * 1024 * 1024
 
 var formatLabels = map[string]string{
 	"png": "PNG image", "jpeg": "JPEG image", "webp": "WebP image", "gif": "GIF image",
@@ -89,24 +86,6 @@ func signedName(name string) string {
 		return name + "-signed"
 	}
 	return strings.TrimSuffix(name, ext) + "-signed" + ext
-}
-
-var selectorRe = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
-var keySuffixRe = regexp.MustCompile(`[-_.]?(private|priv|key|secret)$`)
-var keyExtRe = regexp.MustCompile(`\.(pem|key)$`)
-
-// selectorFromKeyName guesses the selector from a key file name, like the site:
-// press1.pem -> press1, press1-private.pem -> press1.
-func selectorFromKeyName(name string) string {
-	stem := keySuffixRe.ReplaceAllString(keyExtRe.ReplaceAllString(strings.ToLower(filepath.Base(name)), ""), "")
-	if selectorRe.MatchString(stem) {
-		return stem
-	}
-	return ""
-}
-
-func isEncryptedKey(data []byte) bool {
-	return bytes.Contains(data, []byte("-----BEGIN ENCRYPTED PRIVATE KEY-----"))
 }
 
 // looksLikeKey reports whether data could be a PKCS#8 private key file.
@@ -406,8 +385,10 @@ const maxUnix = 253402300799
 
 var keyRecordRe = regexp.MustCompile(`^v=SDPP1; a=([a-z][a-z0-9-]{0,31}); ph=(?:([A-Za-z0-9+/]{86}==)(?:; na=(0|[1-9][0-9]{0,11}))?)?$`)
 
+const noKeyRecord = "No SDPP key record"
+
 // classifyKeyRecord picks the one SDPP key record of a TXT answer the way verifiers do, or returns
-// the problem ("No SDPP key record", ...).
+// the problem (noKeyRecord, ...).
 func classifyKeyRecord(txt []string) (*keyRecord, string) {
 	var found []string
 	for _, t := range txt {
@@ -417,7 +398,7 @@ func classifyKeyRecord(txt []string) (*keyRecord, string) {
 	}
 	switch {
 	case len(found) == 0:
-		return nil, "No SDPP key record"
+		return nil, noKeyRecord
 	case len(found) > 1:
 		return nil, fmt.Sprintf("Expected exactly one SDPP key record; found %d", len(found))
 	}

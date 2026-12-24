@@ -274,12 +274,13 @@ func TestExportPrivateKey(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		plain, err := ExportPrivateKey(key, nil)
+		plain, err := ExportPrivateKey(key, "example.org", "key1", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		block, rest := pem.Decode([]byte(plain))
-		if block == nil || block.Type != "PRIVATE KEY" || len(rest) != 0 || !bytes.Equal(block.Bytes, seedDER(alg, seed)) {
+		bare, labeled := strings.CutPrefix(plain, "SDPP-Domain: example.org\nSDPP-Selector: key1\n\n")
+		block, rest := pem.Decode([]byte(bare))
+		if !labeled || !strings.HasPrefix(bare, "-----BEGIN PRIVATE KEY-----\n") || block == nil || block.Type != "PRIVATE KEY" || len(rest) != 0 || !bytes.Equal(block.Bytes, seedDER(alg, seed)) {
 			t.Fatalf("%s: unencrypted export is not the seed-only PKCS#8 form", alg)
 		}
 		wantHex := "3034020100300b06096086480165030403" + map[string]string{AlgorithmMLDSA65: "12", AlgorithmMLDSA87: "13"}[alg] +
@@ -297,17 +298,21 @@ func TestExportPrivateKey(t *testing.T) {
 		if der, err := x509.MarshalPKCS8PrivateKey(sk); err != nil || !bytes.Equal(der, block.Bytes) {
 			t.Fatalf("%s: x509.MarshalPKCS8PrivateKey differs: %v", alg, err)
 		}
-		loaded, err := LoadPrivateKey([]byte(plain), []byte("ignored"))
-		if err != nil || loaded.Algorithm() != alg || !bytes.Equal(loaded.Seed(), seed) {
-			t.Fatalf("%s: reload: %v", alg, err)
+		loaded, err := LoadKeyFile([]byte(plain), []byte("ignored"))
+		if err != nil || loaded.Domain != "example.org" || loaded.Selector != "key1" || loaded.Key.Algorithm() != alg ||
+			!bytes.Equal(loaded.Key.Seed(), seed) {
+			t.Fatalf("%s: reload: %+v %v", alg, loaded, err)
 		}
 	}
 
 	key, _ := NewPrivateKey("", testSeed(0x80))
 	pass := []byte("correct horse battery staple")
-	locked, err := ExportPrivateKey(key, pass)
+	locked, err := ExportPrivateKey(key, "example.org", "key1", pass)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if label, err := KeyFileLabel([]byte(locked)); err != nil || label != (KeyLabel{"example.org", "key1", true}) {
+		t.Fatalf("label: %+v %v", label, err)
 	}
 	block, _ := pem.Decode([]byte(locked))
 	if block == nil || block.Type != "ENCRYPTED PRIVATE KEY" {
@@ -355,11 +360,11 @@ func TestExportPrivateKey(t *testing.T) {
 	if want := seedDER(AlgorithmMLDSA87, testSeed(0x80)); !bytes.Equal(decrypted, append(want, bytes.Repeat([]byte{10}, 10)...)) {
 		t.Fatalf("decrypted %x", decrypted)
 	}
-	if again, _ := ExportPrivateKey(key, pass); again == locked {
+	if again, _ := ExportPrivateKey(key, "example.org", "key1", pass); again == locked {
 		t.Fatal("two encrypted exports share their salt and IV")
 	}
-	loaded, err := LoadPrivateKey([]byte(locked), pass)
-	if err != nil || !bytes.Equal(loaded.Seed(), key.Seed()) || loaded.Algorithm() != AlgorithmMLDSA87 {
+	loaded, err := LoadKeyFile([]byte(locked), pass)
+	if err != nil || !bytes.Equal(loaded.Key.Seed(), key.Seed()) || loaded.Key.Algorithm() != AlgorithmMLDSA87 {
 		t.Fatalf("reload: %v", err)
 	}
 	invalid, err := encryptPKCS8([]byte("not a private key"), pass, kdf.Salt, iv)
@@ -374,17 +379,22 @@ func TestExportPrivateKey(t *testing.T) {
 		pass []byte
 		want string
 	}{{nil, "passphrase is required"}, {[]byte{}, "nonempty"}, {[]byte("correct horse battery stapler"), "wrong passphrase"}} {
-		if _, err := LoadPrivateKey([]byte(locked), c.pass); !errors.Is(err, ErrFormat) || !strings.Contains(err.Error(), c.want) {
+		if _, err := LoadKeyFile([]byte(locked), c.pass); !errors.Is(err, ErrFormat) || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("passphrase %q: %v", c.pass, err)
 		}
 	}
 	for _, k := range []*PrivateKey{nil, {}} {
-		if _, err := ExportPrivateKey(k, nil); !errors.Is(err, ErrFormat) {
+		if _, err := ExportPrivateKey(k, "example.org", "key1", nil); !errors.Is(err, ErrFormat) {
 			t.Errorf("ExportPrivateKey(%v): %v", k, err)
 		}
 	}
-	if _, err := ExportPrivateKey(key, []byte{}); !errors.Is(err, ErrFormat) {
+	if _, err := ExportPrivateKey(key, "example.org", "key1", []byte{}); !errors.Is(err, ErrFormat) {
 		t.Errorf("empty passphrase: %v", err)
+	}
+	for _, name := range [][2]string{{"", "key1"}, {"example.org", ""}, {"Example.org", "key1"}, {"example.org\nX", "key1"}} {
+		if _, err := ExportPrivateKey(key, name[0], name[1], nil); !errors.Is(err, ErrFormat) {
+			t.Errorf("ExportPrivateKey for %q: %v", name, err)
+		}
 	}
 }
 

@@ -226,7 +226,8 @@ func TestFixtureTestVectors(t *testing.T) {
 			if err != nil || loaded.Algorithm() != v.Algorithm || !bytes.Equal(loaded.Seed(), key.Seed()) {
 				t.Fatalf("private_key_pem: %v", err)
 			}
-			if pem, err := ExportPrivateKey(key, nil); err != nil || pem != v.PrivateKeyPEM {
+			label := "SDPP-Domain: " + v.Domain + "\nSDPP-Selector: " + v.Selector + "\n\n"
+			if text, err := ExportPrivateKey(key, v.Domain, v.Selector, nil); err != nil || text != label+v.PrivateKeyPEM {
 				t.Fatalf("ExportPrivateKey differs: %v", err)
 			}
 			if a, err := KeyAlgorithm(pk); err != nil || a != v.Algorithm {
@@ -334,6 +335,53 @@ func TestFixtureTestVectors(t *testing.T) {
 		if err != nil || len(report.Records) != 1 || report.Records[0].Status != e.Expect {
 			t.Errorf("envelope %q: %v %+v, want %s", e.Record, err, report, e.Expect)
 		}
+	}
+}
+
+// --- sdpp-keyfile-vectors-00.json ---
+
+func TestFixtureKeyFiles(t *testing.T) {
+	var f struct {
+		fixtureHeader
+		Cases []struct {
+			ID          string  `json:"id"`
+			Description string  `json:"description"`
+			File        string  `json:"file"`
+			Passphrase  *string `json:"passphrase"`
+			Expect      string  `json:"expect"`
+			Domain      string  `json:"domain"`
+			Selector    string  `json:"selector"`
+			Encrypted   bool    `json:"encrypted"`
+			Algorithm   string  `json:"algorithm"`
+			SeedHex     string  `json:"seed_hex"`
+			Error       string  `json:"error_contains"`
+		} `json:"cases"`
+	}
+	readFixture(t, "sdpp-keyfile-vectors-00.json", &f)
+	expects := map[string]int{}
+	for _, c := range f.Cases {
+		expects[c.Expect]++
+		var pass []byte
+		if c.Passphrase != nil {
+			pass = []byte(*c.Passphrase)
+		}
+		label, labelErr := KeyFileLabel([]byte(c.File))
+		k, err := LoadKeyFile([]byte(c.File), pass)
+		if c.Expect == "load" {
+			if labelErr != nil || err != nil || label != (KeyLabel{c.Domain, c.Selector, c.Encrypted}) || k.Domain != c.Domain ||
+				k.Selector != c.Selector || k.Key.Algorithm() != c.Algorithm || hex.EncodeToString(k.Key.Seed()) != c.SeedHex {
+				t.Errorf("%s: %+v %v, %+v %v", c.ID, label, labelErr, k, err)
+			}
+			continue
+		}
+		for _, err := range []error{labelErr, err} {
+			if !errors.Is(err, ErrFormat) || !strings.Contains(err.Error(), c.Error) {
+				t.Errorf("%s: %v, want an error with %q", c.ID, err, c.Error)
+			}
+		}
+	}
+	if expects["load"] == 0 || expects["reject"] == 0 || len(expects) != 2 {
+		t.Fatalf("cases: %v", expects)
 	}
 }
 

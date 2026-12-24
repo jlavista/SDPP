@@ -55,11 +55,15 @@ func TestSigningDNSPrivacy(t *testing.T) {
 	a := newSigner(t, dir, sdpp.AlgorithmMLDSA87, "example.org", "key1")
 	file := writeFile(t, filepath.Join(dir, "private.txt"), []byte("private"))
 	count := 0
-	saved := collectDNS
-	t.Cleanup(func() { collectDNS = saved })
+	saved, savedLookup := collectDNS, signLookup
+	t.Cleanup(func() { collectDNS, signLookup = saved, savedLookup })
 	collectDNS = func(target []byte, opts *sdpp.TimestampOptions) (*sdpp.DNSSECEvidence, error) {
 		count++
 		return saved(target, opts)
+	}
+	signLookup = func(domain, selector, resolver string) (sdpp.Answer, error) {
+		count++
+		return savedLookup(domain, selector, resolver)
 	}
 	for i, args := range [][]string{{"--no-timestamp"}, {"--no-dns-evidence"}, {}} {
 		var res signJSON
@@ -67,10 +71,10 @@ func TestSigningDNSPrivacy(t *testing.T) {
 		if code != 0 || len(n.callLog()) != i || (i == 0) != (res.Timestamp == nil) {
 			t.Fatalf("%v: %d %s", args, code, stderr)
 		}
-		if i < 2 && (count != 0 || stderr != "") {
+		if i < 2 && (count != 0 || stderr != a.signingAs(false)) {
 			t.Fatalf("%v: made %d lookups: %s", args, count, stderr)
 		}
-		if i == 2 && (count != 1 || len(res.Warnings) != 1 || !strings.Contains(stderr, "No lasting DNSSEC proof")) {
+		if i == 2 && (count != 2 || len(res.Warnings) != 1 || !strings.Contains(stderr, "No lasting DNSSEC proof")) {
 			t.Fatalf("missing fallback warning: %s", stderr)
 		}
 	}
@@ -102,7 +106,7 @@ func TestSignTimestampFallback(t *testing.T) {
 	json.Unmarshal(raw, &stamp)
 	checkKeys(t, "sign --json timestamp", stamp["timestamp"], "time", "authority", "not_after", "url",
 		"anchor_sha256", "trust_source", "trust_version")
-	if errs != digicert+": TSA returned HTTP 503; retrying in 2 s\n"+digicert+": TSA returned HTTP 503; retrying in 4 s\n" {
+	if errs != a.signingAs(false)+digicert+": TSA returned HTTP 503; retrying in 2 s\n"+digicert+": TSA returned HTTP 503; retrying in 4 s\n" {
 		t.Errorf("progress: %q", errs)
 	}
 
@@ -150,7 +154,7 @@ func TestRetryAfter(t *testing.T) {
 	code, _, errs := runCLI(t, "", argv("sign", file, a.opts(), "--no-dns-evidence")...)
 	sameCalls(t, "429", n.callLog(), digicert, digicert)
 	sameSleeps(t, "429", n.sleepLog(), 7*time.Second)
-	if code != 0 || errs != digicert+": TSA returned HTTP 429; retrying in 7 s\n" {
+	if code != 0 || errs != a.signingAs(false)+digicert+": TSA returned HTTP 429; retrying in 7 s\n" {
 		t.Errorf("429: exit %d, %q", code, errs)
 	}
 
@@ -163,7 +167,7 @@ func TestRetryAfter(t *testing.T) {
 	sameCalls(t, "Retry-After 500", n.callLog(), digicert, sectigo)
 	sameSleeps(t, "Retry-After 500", n.sleepLog())
 	target := other + ".sdpp"
-	want := "warning: " + target + ": no timestamp was added (no timestamp authority answered (" + digicert +
+	want := a.signingAs(false) + "warning: " + target + ": no timestamp was added (no timestamp authority answered (" + digicert +
 		": TSA returned HTTP 503; asked to wait 500 s; " + sectigo + ": cannot connect: no such host)). The signature is valid " +
 		"without one; add a trusted time later with: sdpp timestamp " + target + " --in-place\n"
 	if code != 0 || errs != want || !strings.HasSuffix(out, "  Timestamp    none (see the warning)\n") || !fileExists(target) {
@@ -209,7 +213,7 @@ func TestSignFolderPacing(t *testing.T) {
 
 	// A second run finds every file signed: it writes nothing and makes no request.
 	n.reset()
-	if code, out, errs := runCLI(t, "", argv("sign-folder", folder, a.opts())...); code != 0 || out != "" || errs != "" || len(n.callLog()) != 0 {
+	if code, out, errs := runCLI(t, "", argv("sign-folder", folder, a.opts())...); code != 0 || out != "" || errs != a.signingAs(true) || len(n.callLog()) != 0 {
 		t.Errorf("second run: exit %d, %q %q %v", code, out, errs, n.callLog())
 	}
 
@@ -218,11 +222,12 @@ func TestSignFolderPacing(t *testing.T) {
 	n.serve(sectigo, testTSA(t, "rsa"), tsaStep{status: 400})
 	var raw json.RawMessage
 	code, errs = runJSON(t, &raw, argv("sign-folder", folder, a.opts(), "--json")...)
-	checkKeys(t, "sign-folder --json", raw, "folder", "files", "warnings")
+	checkKeys(t, "sign-folder --json", raw, "folder", "algorithm", "domain", "selector", "dns_txt", "files", "warnings")
 	var res signFolderJSON
 	json.Unmarshal(raw, &res)
 	d := filepath.Join(folder, "d.txt.sdpp")
-	if code != 0 || res.Folder != folder || len(res.Files) != 1 || res.Files[0].Path != d || res.Files[0].Timestamp != nil ||
+	if code != 0 || res.Folder != folder || res.Domain != "example.org" || res.Selector != "key1" || res.Algorithm != "mldsa87" ||
+		res.DNSTXT != keyLine(t, a.key) || len(res.Files) != 1 || res.Files[0].Path != d || res.Files[0].Timestamp != nil ||
 		len(res.Warnings) != 1 || !strings.HasPrefix(res.Warnings[0], d+": no timestamp was added (") || !strings.Contains(errs, "warning: "+d) {
 		t.Errorf("sign-folder --json: exit %d, %s\n%s", code, raw, errs)
 	}
@@ -253,7 +258,7 @@ func TestSignFolderCoSigner(t *testing.T) {
 	warning := photo + ": photo.jpg.sdpp holds other signers' signatures, which embedding would invalidate by changing the file; " +
 		"signing in photo.jpg.sdpp instead"
 	if code != 0 || !slices.Equal(paths, []string{image, notes + ".sdpp", photo + ".sdpp"}) || !slices.Equal(res.Warnings, []string{warning}) ||
-		errs != "warning: "+warning+"\n" {
+		errs != a.signingAs(false)+"warning: "+warning+"\n" {
 		t.Fatalf("sign-folder --embed: exit %d, %v %q\n%s", code, paths, res.Warnings, errs)
 	}
 	if !bytes.Equal(mustRead(t, photo), fixture(t, "sample.jpg")) || bytes.Equal(mustRead(t, image), fixture(t, "sample.png")) ||
@@ -267,11 +272,11 @@ func TestSignFolderCoSigner(t *testing.T) {
 	if code, out, _ := runCLI(t, "", "verify", image); code != 0 || !strings.HasPrefix(out, image+": signature embedded in the PNG image\n") {
 		t.Errorf("embedded image: exit %d\n%s", code, out)
 	}
-	if code, out, errs := runCLI(t, "", argv("sign-folder", folder, a.opts(), "--embed", "--no-timestamp")...); code != 0 || out != "" || errs != "" {
+	if code, out, errs := runCLI(t, "", argv("sign-folder", folder, a.opts(), "--embed", "--no-timestamp")...); code != 0 || out != "" || errs != a.signingAs(false) {
 		t.Errorf("second run: exit %d, %q %q", code, out, errs)
 	}
 	// Detached signing skips the image that already carries this signer's embedded signature.
-	if code, out, errs := runCLI(t, "", argv("sign-folder", folder, a.opts(), "--no-timestamp")...); code != 0 || out != "" || errs != "" {
+	if code, out, errs := runCLI(t, "", argv("sign-folder", folder, a.opts(), "--no-timestamp")...); code != 0 || out != "" || errs != a.signingAs(false) {
 		t.Errorf("detached run: exit %d, %q %q", code, out, errs)
 	}
 }
@@ -436,7 +441,7 @@ func TestPostQuantumTSA(t *testing.T) {
 	file := writeFile(t, filepath.Join(dir, "a.txt"), []byte("a\n"))
 	code, out, errs := runCLI(t, "", argv("sign", file, a.opts(), "--no-dns-evidence", "--tsa", "pq", "--tsa-ca", pqRoots)...)
 	sameCalls(t, "--tsa pq", n.callLog(), pqTSAURL)
-	if code != 0 || errs != "" || !strings.Contains(out, "  Timestamp    ") || !strings.Contains(out, "SDPP Test PQ TSA") ||
+	if code != 0 || errs != a.signingAs(false) || !strings.Contains(out, "  Timestamp    ") || !strings.Contains(out, "SDPP Test PQ TSA") ||
 		!strings.Contains(out, "("+pqTSAURL+")") {
 		t.Fatalf("sign --tsa pq: exit %d, %s\n%s", code, errs, out)
 	}
