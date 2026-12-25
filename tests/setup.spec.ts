@@ -120,6 +120,8 @@ test('setup wizard walks a publisher through key creation, DNS check, website fi
   await expect(page.locator('#w4-txt-badge')).toHaveText('Required for unsigned DNS');
   await expect(page.locator('#w4-tree')).toContainText('press1.txt');
   await expect(page.locator('#w4-witness-command')).toHaveText('sdpp witness save --domain acme.org --selector press1');
+  await expect(page.getByRole('link', { name: 'Request an SDPP witness' })).toHaveAttribute('href',
+    'https://github.com/jlavista/sdpp-witness/issues/new?template=request.yml&domain=acme.org&selector=press1');
   await expect(page.locator('#w4-txt-url')).toHaveText('https://acme.org/.well-known/sdpp/press1.txt');
   await expect(page.locator('#w4-pub-url')).toHaveText('https://acme.org/.well-known/sdpp/press1.pub');
 
