@@ -414,8 +414,6 @@ func CheckWitnesses(ctx context.Context, domain, selector, line string, pointers
 		}
 	}
 	now := time.Now().Unix()
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
 	rows := make([]Witness, len(opts.IDs))
 	var wg sync.WaitGroup
 	for i, id := range opts.IDs {
@@ -429,7 +427,14 @@ func CheckWitnesses(ctx context.Context, domain, selector, line string, pointers
 					}
 				}
 			} else {
-				entry := cachedWitness(ctx, id, target, now, opts)
+				timeout := 8 * time.Second
+				if id == "ia" {
+					// Wayback's index and raw replays share one deadline, not one per capture.
+					timeout = 16 * time.Second
+				}
+				lookup, cancel := context.WithTimeout(ctx, timeout)
+				defer cancel()
+				entry := cachedWitness(lookup, id, target, now, opts)
 				w.Note = entry.note
 				for _, c := range entry.rows {
 					w.Observations = append(w.Observations, Observation{c.at, c.line == line, c.url})

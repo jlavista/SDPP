@@ -124,6 +124,24 @@ func TestCheckDomainUnsignedPublication(t *testing.T) {
 	if _, out, _ := runCLI(t, "", "check-domain", "example.org", "key1"); !strings.Contains(out, "\n  Public record On record since ") {
 		t.Fatalf("label and value run together: %s", out)
 	}
+	t.Run("verify accepts the fresh Wayback copy without contacting the publisher", func(t *testing.T) {
+		fakeDNS(t, "insecure").publish(t, "example.org", "key1", line)
+		dir := t.TempDir()
+		file := writeFile(t, filepath.Join(dir, "news.txt"), []byte("news"))
+		pem := writeKey(t, filepath.Join(dir, "key1.pem"), key, "example.org", "key1")
+		if code, _, errs := runCLI(t, "", "sign", file, "--key", pem, "--no-timestamp"); code != 0 {
+			t.Fatal(errs)
+		}
+		var result verifyJSON
+		code, errs := runJSON(t, &result, "verify", file, "--witness", "ia", "--confirm-publisher", "--json")
+		if code != 0 || !result.Verified || result.HTTPSLookups != 0 || len(result.Records) != 1 {
+			t.Fatalf("verify: exit %d, %s, %+v", code, errs, result)
+		}
+		r := result.Records[0]
+		if r.Status != sdpp.StatusVerifiedPublicRecord || r.WitnessReport == nil || !r.Recent || r.OnRecordSince == nil {
+			t.Fatalf("expected a verified public record with a warning, got %+v", r)
+		}
+	})
 	stamp = time.Now().UTC().Add(-31 * 24 * time.Hour).Format("20060102150405")
 	if old := check(0, "Ready (DNS + public record)"); old.Recent || strings.Contains(old.Summary, note) {
 		t.Fatalf("unexpected new-key warning: %+v", old)

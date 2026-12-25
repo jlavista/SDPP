@@ -551,9 +551,7 @@ function renderVerify(r, selection) {
       case 'Verified (DNS + public record)':
         headline = ['Signature verified for ', domain];
         reason = rec.reason;
-        if (rec.recent) {
-          extra = h('p', { class: 'note warn', text: `Warning: the oldest public copy found of this key is less than ${rec.threshold / 86400} days old. If you didn't expect a new key, check with the publisher.` });
-        }
+        extra = recentRecordWarning(rec);
         break;
       case 'Verified (DNS + HTTPS)':
         headline = ['Signature verified for ', domain];
@@ -1293,6 +1291,11 @@ function wireKeys() {
   wizUpdateStepper();
 }
 
+function recentRecordWarning(rec) {
+  if (!rec.recent || rec.on_record_since == null || rec.revoked || rec.conflict != null) return null;
+  return h('p', { class: 'note warn', text: `Warning: the oldest matching archive copy of this key record is less than ${rec.threshold / 86400} days old. If you didn't expect a new key, check with the publisher.` });
+}
+
 function publicRecord(rec) {
   if (!rec.witnesses?.length) return null;
   const date = t => new Date(t * 1000).toISOString().slice(0, 10);
@@ -1334,7 +1337,7 @@ function wireWitness() {
       out.replaceChildren(card(r.revoked || r.conflict != null ? 'invalid' : 'other',
         r.revoked ? 'DNS revokes this selector' : 'Key record', h('code', { text: r.url }),
         h('button', { type: 'button', onclick: () => copyText(r.url, 'Key URL') }, 'Copy URL'),
-        h('pre', { text: r.dns }), facts(publicRecord(r)),
+        h('pre', { text: r.dns }), recentRecordWarning(r), facts(publicRecord(r)),
         (r.saves || []).map(s => h('p', {}, `${s.id}: ${s.status} `,
           s.link && h('a', { href: s.link, target: '_blank', rel: 'noopener noreferrer', text: s.link }),
           s.pointer && h('code', { text: ` wit=${s.pointer}` }), s.error && h('span', { class: 'warn', text: s.error })))));

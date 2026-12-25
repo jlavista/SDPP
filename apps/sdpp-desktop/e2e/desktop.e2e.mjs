@@ -178,12 +178,19 @@ try {
     await page.locator('#wiz-nav-1').click();
   });
 
-  await step('save a selector: manual link and one-use consent (mocked)', async () => {
+  await step('save a selector and check a recent Internet Archive capture (mocked)', async () => {
     const url = 'https://example.org/.well-known/sdpp/key1.txt';
     const calls = [];
     await page.route('**/api/witness', async route => {
       const req = route.request().postDataJSON();
       calls.push(req);
+      if (req.action === 'status') {
+        const at = Math.floor(Date.now() / 1000) - 86400;
+        return route.fulfill({ json: {
+          url, dns: results.txt, threshold: 2592000, min_witnesses: 1, on_record_since: at, recent: true,
+          witnesses: [{ id: 'ia', observations: [{ at, match: true, url: `https://web.archive.org/web/*/${url}` }] }],
+        } });
+      }
       await route.fulfill({ json: { url, dns: results.txt, saves: [
         req.confirm ? { id: 'ia', status: 'archived', pointer: 'ia:20261201123456' }
           : { id: 'ia', status: 'manual', link: `https://web.archive.org/save/${url}` },
@@ -208,6 +215,10 @@ try {
     assert.deepEqual(calls.map(c => [c.action, c.domain, c.selector, c.confirm]),
       [['save', 'example.org', 'key1', false], ['save', 'example.org', 'key1', true]]);
     assert.equal(await confirm.isChecked(), false);
+    await page.locator('#witness-form button[value=status]').click();
+    await assertText(result, 'On record since');
+    await assertText(result.locator('.note.warn'), 'less than 30 days old');
+    await assertText(result, 'Internet Archive');
     await page.unroute('**/api/witness');
     await page.locator('#keys-mode-wizard').check();
   });
@@ -386,14 +397,14 @@ try {
     await assertText(page.locator('#verify-drop'), 'signature inside');
     await page.locator('#verify-btn').click();
     await assertText(page.locator('#verify-result'), 'On record since 2026-11-21');
-    await assertText(page.locator('#verify-result .note.warn'), 'the oldest public copy found of this key is less than 30 days old');
+    await assertText(page.locator('#verify-result .note.warn'), 'the oldest matching archive copy of this key record is less than 30 days old');
     await assertText(page.locator('#verify-result'), 'Internet Archive');
     await page.screenshot({ path: join(shots, 'verify-public-record.png'), fullPage: true });
     await page.locator('input[name=witness]').first().evaluate(el => { el.closest('details').open = true; });
     for (const input of await page.locator('input[name=witness]').all()) await input.uncheck();
     await page.locator('#verify-btn').click();
     await assertText(page.locator('#verify-result'), 'Verified (DNS, 3 resolvers)');
-    assert.doesNotMatch(await page.locator('#verify-result').innerText(), /On record since|oldest public copy/);
+    assert.doesNotMatch(await page.locator('#verify-result').innerText(), /On record since|oldest matching archive copy/);
     for (const input of await page.locator('input[name=witness]').all()) await input.check();
     await page.unroute('**/api/verify');
   });

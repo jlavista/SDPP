@@ -38,6 +38,9 @@ requests carry a hash and nonce. Both services see your IP, not the file.
 Use "renew" before the date shown by "verify" to retain the original time.
 
 Verifying looks up the publisher's key record with DNS-over-HTTPS.
+For unsigned DNS, a matching archive capture counts immediately.
+If the oldest matching copy is less than 30 days old, "verify" warns
+and sets "recent" in JSON without changing the successful exit code.
 "verify" exits with 0 when every signature is verified, 1 otherwise, and 2
 on errors.
 

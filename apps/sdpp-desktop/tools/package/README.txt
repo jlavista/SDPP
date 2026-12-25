@@ -37,7 +37,9 @@ before signing. See https://sdpp.net/publishers.html for the steps.
 
 DNSSEC verification skips archives. For unsigned DNS, three independent
 resolvers must agree before the public record check. Archives see the
-key URL and your address, not your document.
+key URL and your address, not your document. A matching Internet Archive
+or Arquivo.pt capture counts immediately. If the oldest matching copy
+is less than 30 days old, the app shows a warning alongside the result.
 Use Verify > Options to choose services, set the minimum or skip them.
 Publisher confirmation requires separate permission. Keys > Key record
 witnesses checks captures, offers manual save links, and can request
