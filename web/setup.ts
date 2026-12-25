@@ -274,6 +274,8 @@ export function wireSetupWizard() {
     const txtBadge = el('w4-txt-badge');
     txtBadge.textContent = dnssecActive ? 'Optional (DNSSEC)' : 'Required for unsigned DNS';
     el('w4-witness-command').textContent = `sdpp witness save --domain ${domain} --selector ${selector}`;
+    const request = new URLSearchParams({ template: 'request.yml', domain, selector });
+    el<HTMLAnchorElement>('w4-request-witness').href = `https://github.com/jlavista/sdpp-witness/issues/new?${request}`;
     txtBadge.classList.toggle('wizard-pill-muted', dnssecActive);
     el('w4-txt-url').textContent = httpsKeyUrl(domain, selector);
     el('w-dl-txt').textContent = `Download ${selector}.txt`;
