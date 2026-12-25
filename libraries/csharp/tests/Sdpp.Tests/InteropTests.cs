@@ -6,7 +6,7 @@ namespace Sdpp.Tests;
 
 /// <summary>
 /// Interop with the Python library (repository folder <c>python</c>). Opt-in: set SDPP_PYTHON to a Python that has the
-/// library's dependencies (cryptography, asn1crypto, pyhanko, httpx). Skipped while the Python package is not 0.4.0-preview.6.
+/// library's dependencies (cryptography, asn1crypto, pyhanko, httpx). Skipped while the Python package is not 0.4.0-preview.7.
 /// With SDPP_REQUIRE_FIXTURES=1 the tests fail instead of being skipped.
 /// </summary>
 public class InteropTests
@@ -34,8 +34,8 @@ public class InteropTests
         Require(!string.IsNullOrEmpty(PythonExe), "set SDPP_PYTHON to run the Python interop tests");
         var python = Path.Combine(Fx.Repo, "python");
         var init = Path.Combine(python, "sdpp", "__init__.py");
-        Require(File.Exists(init) && File.ReadAllText(init).Contains("__version__ = \"0.4.0-preview.6\"", StringComparison.Ordinal),
-            "the Python library is not version 0.4.0-preview.6 yet");
+        Require(File.Exists(init) && File.ReadAllText(init).Contains("__version__ = \"0.4.0-preview.7\"", StringComparison.Ordinal),
+            "the Python library is not version 0.4.0-preview.7 yet");
         var psi = new ProcessStartInfo(PythonExe!, $"\"{Path.Combine(AppContext.BaseDirectory, "interop_helper.py")}\"")
         {
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,

@@ -38,22 +38,22 @@
       <article class="primer-copy" aria-label="SDPP Desktop">
         <section>
           <h2 id="download" tabindex="-1">Download</h2>
-          <p>Download <a href="./downloads.html#preview">Desktop 0.7.0-preview.6</a> or <a href="#build">build from source</a>. This preview can save and renew DNSSEC evidence for private or public files. For unsigned DNS it checks three resolvers and key record witnesses.</p>
+          <p>Download <a href="./downloads.html#preview">Desktop 0.7.0-preview.7</a> or <a href="#build">build from source</a>. This preview can save and renew DNSSEC evidence for private or public files. For unsigned DNS it checks three resolvers and key record witnesses.</p>
           <p>Each archive contains <code>sdpp</code> (<code>sdpp.exe</code> on Windows), <code>README.txt</code>, the BSD-3-Clause licence and <code>NOTICES.txt</code> for the Public Suffix List.</p>
           <div class="table-scroll">
             <table class="lib-table">
               <thead><tr><th scope="col">System</th><th scope="col">Download</th></tr></thead>
               <tbody>
-                <tr><th scope="row">Windows (Intel/AMD, most PCs)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.6-windows-amd64.zip" download>sdpp-desktop-0.7.0-preview.6-windows-amd64.zip</a></td></tr>
-                <tr><th scope="row">Windows (ARM)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.6-windows-arm64.zip" download>sdpp-desktop-0.7.0-preview.6-windows-arm64.zip</a></td></tr>
-                <tr><th scope="row">macOS (Apple silicon, M1 and later)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.6-macos-arm64.tar.gz" download>sdpp-desktop-0.7.0-preview.6-macos-arm64.tar.gz</a></td></tr>
-                <tr><th scope="row">macOS (Intel)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.6-macos-amd64.tar.gz" download>sdpp-desktop-0.7.0-preview.6-macos-amd64.tar.gz</a></td></tr>
-                <tr><th scope="row">Linux (x86-64)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.6-linux-amd64.tar.gz" download>sdpp-desktop-0.7.0-preview.6-linux-amd64.tar.gz</a></td></tr>
-                <tr><th scope="row">Linux (ARM64)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.6-linux-arm64.tar.gz" download>sdpp-desktop-0.7.0-preview.6-linux-arm64.tar.gz</a></td></tr>
+                <tr><th scope="row">Windows (Intel/AMD, most PCs)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.7-windows-amd64.zip" download>sdpp-desktop-0.7.0-preview.7-windows-amd64.zip</a></td></tr>
+                <tr><th scope="row">Windows (ARM)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.7-windows-arm64.zip" download>sdpp-desktop-0.7.0-preview.7-windows-arm64.zip</a></td></tr>
+                <tr><th scope="row">macOS (Apple silicon, M1 and later)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.7-macos-arm64.tar.gz" download>sdpp-desktop-0.7.0-preview.7-macos-arm64.tar.gz</a></td></tr>
+                <tr><th scope="row">macOS (Intel)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.7-macos-amd64.tar.gz" download>sdpp-desktop-0.7.0-preview.7-macos-amd64.tar.gz</a></td></tr>
+                <tr><th scope="row">Linux (x86-64)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.7-linux-amd64.tar.gz" download>sdpp-desktop-0.7.0-preview.7-linux-amd64.tar.gz</a></td></tr>
+                <tr><th scope="row">Linux (ARM64)</th><td><a href="./downloads/sdpp-desktop-0.7.0-preview.7-linux-arm64.tar.gz" download>sdpp-desktop-0.7.0-preview.7-linux-arm64.tar.gz</a></td></tr>
               </tbody>
             </table>
           </div>
-          <p>Check your download against <a href="./downloads/sdpp-desktop-0.7.0-preview.6-SHA256SUMS.txt" download>SHA256SUMS</a> with <code>Get-FileHash</code> (Windows) or <code>shasum -a 256</code> (macOS, Linux).</p>
+          <p>Check your download against <a href="./downloads/sdpp-desktop-0.7.0-preview.7-SHA256SUMS.txt" download>SHA256SUMS</a> with <code>Get-FileHash</code> (Windows) or <code>shasum -a 256</code> (macOS, Linux).</p>
         </section>
 
         <section>
@@ -108,7 +108,7 @@ sdpp help       # every command and option</code></pre>
 
         <section>
           <h2 id="build" tabindex="-1">Build from source</h2>
-          <p>Download the <a href="./downloads/sdpp-desktop-0.7.0-preview.6-src.tar" download>Desktop and CLI 0.7.0-preview.6 source</a>. Extract it into an empty directory and keep <code>apps</code> and <code>libraries</code> together. With Go 1.27 or newer, run the following from that directory. Windows and Linux need no C compiler. The macOS app window needs the Xcode command-line tools.</p>
+          <p>Download the <a href="./downloads/sdpp-desktop-0.7.0-preview.7-src.tar" download>Desktop and CLI 0.7.0-preview.7 source</a>. Extract it into an empty directory and keep <code>apps</code> and <code>libraries</code> together. With Go 1.27 or newer, run the following from that directory. Windows and Linux need no C compiler. The macOS app window needs the Xcode command-line tools.</p>
           <pre><code>cd apps/sdpp-desktop
 go build -o sdpp .        # Windows: go build -o sdpp.exe .
 ./sdpp help witness       # Windows: .\sdpp.exe help witness</code></pre>

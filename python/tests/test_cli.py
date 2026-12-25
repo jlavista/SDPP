@@ -111,9 +111,9 @@ def test_help_and_version(env):
     assert code == 2 and out == "" and "Usage:" in err
     for args in (["help"], ["--help"], ["-h"]):
         code, out, _ = env.run(*args)
-        assert code == 0 and out.startswith("sdpp 0.4.0-preview.6 - Simple Domain Provenance Protocol")
+        assert code == 0 and out.startswith("sdpp 0.4.0-preview.7 - Simple Domain Provenance Protocol")
     for args in (["version"], ["--version"]):
-        assert env.run(*args) == (0, "sdpp 0.4.0-preview.6 (Python)\n", "")
+        assert env.run(*args) == (0, "sdpp 0.4.0-preview.7 (Python)\n", "")
     for command, text in cli.HELP.items():
         assert env.run("help", command) == (0, text + "\n", "")
         assert env.run(command, "--help") == (0, text + "\n", "")

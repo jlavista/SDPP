@@ -12,7 +12,7 @@ Publish post-quantum SDPP domain keys at /.well-known/sdpp/ and sign uploaded Wo
 
 == Description ==
 
-**Development preview 0.4.0-preview.6.** This unsigned ZIP is built locally, not distributed through the stable WordPress channel. The Stable tag remains 0.3.0, which does not include key record witnesses.
+**Development preview 0.4.0-preview.7.** This unsigned ZIP is built locally, not distributed through the stable WordPress channel. The Stable tag remains 0.3.0, which does not include key record witnesses.
 
 SDPP Provenance helps you publish and sign files with the Simple Domain Provenance Protocol (SDPP):
 
@@ -25,7 +25,7 @@ SDPP Provenance helps you publish and sign files with the Simple Domain Provenan
 
 == Installation ==
 
-1. For Preview 6, build the source with `npm run build` and use `dist/downloads/sdpp-wordpress-0.4.0-preview.6.zip`.
+1. For Preview 7, build the source with `npm run build` and use `dist/downloads/sdpp-wordpress-0.4.0-preview.7.zip`.
 2. In WordPress Admin, go to **Plugins -> Add New -> Upload Plugin** and upload the ZIP file.
 3. Activate **SDPP Provenance**.
 4. Open **Settings -> SDPP Provenance** and follow the 4-step wizard.
@@ -45,6 +45,9 @@ Check that three independent resolvers agree and that the website serves the sam
 A key file starts with two lines, `SDPP-Domain: <domain>` and `SDPP-Selector: <selector>`, naming what it signs as. The plugin signs only with a key file that names this site's domain and active selector, whose published key record is active (not revoked or retired) and matches the key. The admin page shows the name a chosen key file signs as. Anything else leaves the file and its metadata unchanged.
 
 == Changelog ==
+
+= 0.4.0-preview.7 =
+* Count a matching public archive copy immediately and warn when the oldest matching copy is less than 30 days old.
 
 = 0.4.0-preview.6 =
 * Take the signing domain and selector from the key file. Sign only when it names the configured domain and active selector, and replace a file only when the CLI result matches that key record.

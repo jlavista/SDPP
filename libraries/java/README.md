@@ -2,7 +2,7 @@
 
 **Preview:** This version supports key record witnesses and three-resolver agreement.
 
-Java implementation of the Simple Domain Provenance Protocol (SDPP), library version 0.4.0-preview.6
+Java implementation of the Simple Domain Provenance Protocol (SDPP), library version 0.4.0-preview.7
 ([`draft-lavista-sdpp-04`](../../public/drafts/draft-lavista-sdpp-04.md)). A domain signs files with a post-quantum
 ML-DSA key (FIPS 204: `mldsa87`, the default, or `mldsa65`) and authorizes the key with a DNS TXT record. Verifiers
 check that record with DNSSEC or, for proven unsigned delegations, three agreeing DNS resolvers
@@ -13,7 +13,7 @@ The library implements the cross-language contract in [`../API.md`](../API.md). 
 records are byte-identical to the Go reference library, which generates the shared conformance fixtures in
 [`fixtures/`](../../fixtures).
 
-- Coordinates: `net.sdpp:sdpp:0.4.0-preview.6`
+- Coordinates: `net.sdpp:sdpp:0.4.0-preview.7`
 - License: BSD-3-Clause
 - Runtime: Java 25 or newer. ML-DSA comes from the JDK itself (JEP 497, provider `SUN`). The library always uses the
   JDK's implementation, even when another ML-DSA provider such as Bouncy Castle is registered ahead of it.
@@ -28,7 +28,7 @@ records are byte-identical to the Go reference library, which generates the shar
 <dependency>
   <groupId>net.sdpp</groupId>
   <artifactId>sdpp</artifactId>
-  <version>0.4.0-preview.6</version>
+  <version>0.4.0-preview.7</version>
 </dependency>
 ```
 
@@ -36,10 +36,10 @@ To build and install it into your local repository from this directory, run `mvn
 
 ### Downloaded jar
 
-Put `sdpp-0.4.0-preview.6.jar` on the classpath together with its runtime dependencies:
+Put `sdpp-0.4.0-preview.7.jar` on the classpath together with its runtime dependencies:
 
 ```
-sdpp-0.4.0-preview.6.jar
+sdpp-0.4.0-preview.7.jar
 bcprov-jdk18on-1.79.jar
 bcpkix-jdk18on-1.79.jar
 bcutil-jdk18on-1.79.jar
@@ -123,7 +123,7 @@ arguments are overloads or an options builder (`SignOptions`, `VerifyOptions`, `
 
 | Name | Value |
 |---|---|
-| `String VERSION` | `"0.4.0-preview.6"` |
+| `String VERSION` | `"0.4.0-preview.7"` |
 | `List<String> ALGORITHMS` | `mldsa87`, `mldsa65` (default first) |
 | `String DEFAULT_ALGORITHM` | `mldsa87` |
 | `List<String> SUPPORTED_FORMATS` | The 16 embedded bindings: png, jpeg, webp, gif, pdf, mov, mp4, webm, mp3, docx, xlsx, pptx, html, js, css, json |
@@ -316,7 +316,7 @@ domain or selector, and unknown option values. I/O failures throw `UncheckedIOEx
 
 ```
 mvn test                                                      # conformance, edge cases, timestamp attach
-mvn test -Dtest=PythonInteropTest -Dsdpp.python=<python.exe>  # + interop with the Python 0.4.0-preview.6 library
+mvn test -Dtest=PythonInteropTest -Dsdpp.python=<python.exe>  # + interop with the Python 0.4.0-preview.7 library
 mvn test -Dtest=LiveTest -Dsdpp.live=true                     # + live DNS/HTTPS check against sdpp.net
 mvn test -Dsdpp.fixtures=<path to fixtures>                   # if fixtures/ isn't found by walking up
 ```
@@ -324,7 +324,7 @@ mvn test -Dsdpp.fixtures=<path to fixtures>                   # if fixtures/ isn
 The default run uses no network. `LiveTest` and `PythonInteropTest` are reported as skipped unless enabled:
 
 - `PythonInteropTest` runs with `-Dsdpp.python` or the environment variable `SDPP_PYTHON`. It also needs
-  `python/sdpp/__init__.py` at version 0.4.0-preview.6 and an interpreter with that library's dependencies. With
+  `python/sdpp/__init__.py` at version 0.4.0-preview.7 and an interpreter with that library's dependencies. With
   `SDPP_REQUIRE_FIXTURES=1` it fails instead of being skipped.
 - `LiveTest` verifies `https://sdpp.net/examples/dispatch.txt` (selector `pq1`) and needs the published sdpp.net
   records.

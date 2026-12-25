@@ -4,7 +4,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync,
 import { buildIntegrations } from './build-integrations.mjs';
 import { listName } from './check-tsa-roots.mjs';
 
-const LIBRARY_VERSION = '0.4.0-preview.6';
+const LIBRARY_VERSION = '0.4.0-preview.7';
 const appVersion = JSON.parse(readFileSync('package.json', 'utf8')).version;
 const pinnedCLI = `libraries/packages/sdpp-cli-${appVersion}-linux-amd64.tar.gz`;
 const cliHash = existsSync(pinnedCLI) ? createHash('sha256').update(readFileSync(pinnedCLI)).digest('hex') : null;

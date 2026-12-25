@@ -6,7 +6,7 @@ Sign published academic PDFs with **Simple Domain Provenance Protocol (SDPP)** p
 
 ## Install (2 minutes)
 
-1. Build the preview with `npm run build` at the source root. Use `dist/downloads/sdpp-ojs-0.4.0-preview.6.tar.gz` (OJS numeric version `0.4.0.6`). The published 0.3.0 plugin predates witnesses.
+1. Build the preview with `npm run build` at the source root. Use `dist/downloads/sdpp-ojs-0.4.0-preview.7.tar.gz` (OJS numeric version `0.4.0.7`). The published 0.3.0 plugin predates witnesses.
 2. In OJS, go to **Website Settings → Plugins → Upload A New Plugin** and upload the preview archive.
 3. Enable **SDPP Provenance** under **Generic Plugins**, then click **Settings**.
 4. Click **Generate ML-DSA-87 Key Pair** (private `.pem` downloads straight to your computer — never saved in OJS) and **Save**. Use DNSSEC if available. Add the displayed DNS TXT record.

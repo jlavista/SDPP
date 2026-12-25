@@ -30,7 +30,7 @@ import java.util.Set;
 import java.util.function.Consumer;
 
 /**
- * The SDPP (Simple Domain Provenance Protocol) library API, version 0.4.0-preview.6 (post-quantum: pure ML-DSA, SHA-512).
+ * The SDPP (Simple Domain Provenance Protocol) library API, version 0.4.0-preview.7 (post-quantum: pure ML-DSA, SHA-512).
  *
  * <p>Every method mirrors the function of the same name in {@code libraries/API.md}. Signing never touches the
  * network; {@link #verify}, {@link #lookupKey}, {@link #fetchHttpsKey} and {@link #fetchTimestamp} do.
@@ -38,7 +38,7 @@ import java.util.function.Consumer;
  */
 public final class Sdpp {
     /** Library version. */
-    public static final String VERSION = "0.4.0-preview.6";
+    public static final String VERSION = "0.4.0-preview.7";
 
     /** Registry names of the supported signature algorithms, default first. */
     public static final List<String> ALGORITHMS = List.of("mldsa87", "mldsa65");

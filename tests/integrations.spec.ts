@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 import { buffer } from 'node:stream/consumers';
 import { ACAO, AUTHENTIC_DATA, answerDns, dnsResponse, dohQuery, other, ref, REVOKED_TXT, routeHttps, soa } from './helpers';
 
-const version = '0.4.0-preview.6';
+const version = '0.4.0-preview.7';
 
 test('bundled CMS checker respects network choices and requires the website record and a capture for unsigned DNS', async ({ page }) => {
   const bundle = execFileSync('tar', ['-xOf', resolve('dist', 'downloads', `sdpp-drupal-${version}.tar.gz`),

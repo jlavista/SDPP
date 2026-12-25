@@ -1,10 +1,10 @@
-# SDPP Provenance for WordPress (0.4.0-preview.6)
+# SDPP Provenance for WordPress (0.4.0-preview.7)
 
 Publish SDPP key records at `/.well-known/sdpp/` and sign uploaded WordPress documents and images without storing private keys in the WordPress database.
 
 ## Installation (2 minutes)
 
-1. Build the preview with `npm run build` at the source root. Use `dist/downloads/sdpp-wordpress-0.4.0-preview.6.zip`. The published 0.3.0 plugin predates witnesses.
+1. Build the preview with `npm run build` at the source root. Use `dist/downloads/sdpp-wordpress-0.4.0-preview.7.zip`. The published 0.3.0 plugin predates witnesses.
 2. In WordPress Admin, go to **Plugins → Add New → Upload Plugin**, choose the ZIP, and click **Install Now → Activate**.
 3. Open **Settings → SDPP Provenance** and follow the 4-step wizard:
    - **Step 1:** Generate an ML-DSA-87 signing key in your browser (your `.pem` downloads to your computer; WordPress stores only the public `.txt` and `.pub` records). The key file starts with the domain and selector it signs as. Already have a key? Choose its `.pem`: WordPress publishes its public records under the name in the file.

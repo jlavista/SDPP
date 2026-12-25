@@ -1,0 +1,58 @@
+{
+  "protocol": "draft-lavista-sdpp-witness-00",
+  "description": "Key record witness timelines, resolver answers, unsigned pointer syntax and recorded index shapes.",
+  "caveat": "TEST data only. Synthetic example.org records and dates are not publication receipts.",
+  "version": "2026-12-22",
+  "url": "https://example.org/.well-known/sdpp/key1.txt",
+  "record": "v=SDPP1; a=mldsa87; ph=cPGZCigt4uUzD1d8yR/InW+jJOPfH4+OmeFIWAAoAsxaiuhkK/iOMM+uHTItnIyvaNoFCazhadlSF2+9Teh5PQ==",
+  "now": 1797897600,
+  "threshold": 2592000,
+  "captures": {
+    "old": {"id":"ia","at":1795219200,"url":"https://example.org/.well-known/sdpp/key1.txt","status":200,"body":"v=SDPP1; a=mldsa87; ph=cPGZCigt4uUzD1d8yR/InW+jJOPfH4+OmeFIWAAoAsxaiuhkK/iOMM+uHTItnIyvaNoFCazhadlSF2+9Teh5PQ==\n"},
+    "boundary": {"id":"arquivo","at":1795305600,"url":"https://example.org/.well-known/sdpp/key1.txt","status":200,"body":"v=SDPP1; a=mldsa87; ph=cPGZCigt4uUzD1d8yR/InW+jJOPfH4+OmeFIWAAoAsxaiuhkK/iOMM+uHTItnIyvaNoFCazhadlSF2+9Teh5PQ=="},
+    "young": {"id":"arquivo","at":1797894000,"url":"https://example.org/.well-known/sdpp/key1.txt","status":200,"body":"v=SDPP1; a=mldsa87; ph=cPGZCigt4uUzD1d8yR/InW+jJOPfH4+OmeFIWAAoAsxaiuhkK/iOMM+uHTItnIyvaNoFCazhadlSF2+9Teh5PQ==\n"},
+    "changed": {"id":"ia","at":1797000000,"url":"https://example.org/.well-known/sdpp/key1.txt","status":200,"body":"v=SDPP1; a=mldsa87; ph=dPGZCigt4uUzD1d8yR/InW+jJOPfH4+OmeFIWAAoAsxaiuhkK/iOMM+uHTItnIyvaNoFCazhadlSF2+9Teh5PQ=="},
+    "revoked": {"id":"ia","at":1797894000,"url":"https://example.org/.well-known/sdpp/key1.txt","status":200,"body":"v=SDPP1; a=mldsa87; ph=\n"},
+    "http": {"id":"ia","at":1797895000,"url":"http://example.org/.well-known/sdpp/key1.txt","status":200,"body":"v=SDPP1; a=mldsa87; ph="},
+    "www": {"id":"arquivo","at":1797895000,"url":"https://www.example.org/.well-known/sdpp/key1.txt","status":200,"body":"v=SDPP1; a=mldsa87; ph="},
+    "perma": {"id":"perma","at":1797895000,"url":"https://example.org/.well-known/sdpp/key1.txt","status":200,"body":"v=SDPP1; a=mldsa87; ph="},
+    "wrong": {"id":"perma","at":1797895000,"url":"https://example.org/.well-known/sdpp/other.txt","status":200,"body":"v=SDPP1; a=mldsa87; ph="},
+    "error": {"id":"ia","at":1797895000,"url":"https://example.org/.well-known/sdpp/key1.txt","status":503,"body":"v=SDPP1; a=mldsa87; ph="},
+    "invalid": {"id":"arquivo","at":1797895000,"url":"https://example.org/.well-known/sdpp/key1.txt","status":200,"body":"<html>Not found</html>"},
+    "future": {"id":"ia","at":1797897601,"url":"https://example.org/.well-known/sdpp/key1.txt","status":200,"body":"v=SDPP1; a=mldsa87; ph="}
+  },
+  "cases": [
+    {"id":"no usable observation","captures":[],"minWitnesses":1,"expected":"Verified (DNS, 3 resolvers)","onRecordSince":null},
+    {"id":"new key","captures":["young"],"minWitnesses":1,"expected":"Verified (DNS, 3 resolvers)","onRecordSince":null,"firstSeen":1797894000},
+    {"id":"at threshold","captures":["boundary"],"minWitnesses":1,"expected":"Verified (DNS + public record)","onRecordSince":1795305600},
+    {"id":"latest differs","captures":["changed","old"],"minWitnesses":1,"expected":"Unable to verify","onRecordSince":null},
+    {"id":"latest revoked","captures":["old","revoked"],"minWitnesses":1,"expected":"Unable to verify","onRecordSince":null},
+    {"id":"tie fails closed","captures":["young","revoked"],"minWitnesses":1,"expected":"Unable to verify","onRecordSince":null},
+    {"id":"previous mismatch breaks run","captures":["old","young","changed"],"minWitnesses":1,"expected":"Verified (DNS, 3 resolvers)","onRecordSince":null,"firstSeen":1797894000},
+    {"id":"two mature witnesses","captures":["boundary","young","old"],"minWitnesses":2,"expected":"Verified (DNS + public record)","onRecordSince":1795219200},
+    {"id":"distinct mature witnesses required","captures":["old","old","young"],"minWitnesses":2,"expected":"Verified (DNS, 3 resolvers)","onRecordSince":null,"firstSeen":1795219200},
+    {"id":"ignore unusable captures","captures":["http","www","perma","wrong","error","invalid","future","old"],"minWitnesses":1,"expected":"Verified (DNS + public record)","onRecordSince":1795219200}
+  ],
+  "dns": [
+    {"answers":["secure"],"expected":"Verified (DNSSEC)","witness":false},
+    {"answers":["same","same","same"],"expected":"Verified (DNS, 3 resolvers)","witness":true},
+    {"answers":["same","timeout","same","same"],"expected":"Verified (DNS, 3 resolvers)","witness":true},
+    {"answers":["same","timeout","timeout","same"],"expected":"Unable to verify","witness":false},
+    {"answers":["same","changed","same"],"expected":"Unable to verify","witness":false},
+    {"answers":["same","timeout","same","changed"],"expected":"Unable to verify","witness":false},
+    {"answers":["same","revoked","same"],"expected":"Revoked","witness":false},
+    {"answers":["indeterminate"],"expected":"Unable to verify","witness":false}
+  ],
+  "pointers": [
+    {"values":["perma:AB12-CD34","ia:20261222025507","arquivo:20260101120000","future:v1.2_3"],"valid":true},
+    {"values":["perma:https://example.org/"],"valid":false},
+    {"values":["perma:invalid"],"valid":false},
+    {"values":["ia:20260229120000"],"valid":false},
+    {"values":["arquivo:20261222246000"],"valid":false},
+    {"values":["a:1","b:1","c:1","d:1","e:1"],"valid":false}
+  ],
+  "indexes": {
+    "ia":[["timestamp","original","statuscode","digest"],["20261121000000","https://example.org/.well-known/sdpp/key1.txt","200","-"],["20261221230000","http://example.org/.well-known/sdpp/key1.txt","200","-"]],
+    "arquivo":"{\"timestamp\":\"20261122000000\",\"url\":\"https://example.org/.well-known/sdpp/key1.txt\",\"status\":\"200\",\"digest\":\"-\"}\n"
+  }
+}

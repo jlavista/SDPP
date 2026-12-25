@@ -8,7 +8,7 @@ import { answerDns, AUTHENTIC_DATA, dnsResponse, dohQuery, RECURSION_AVAILABLE }
 
 type Bundle = typeof import('../integrations/shared/sdpp-browser');
 
-const version = '0.4.0-preview.6';
+const version = '0.4.0-preview.7';
 const SITE = 'https://wp.example';
 
 /** The members of a ZIP written by scripts/build-integrations.mjs: stored or deflated, sizes in the central directory. */

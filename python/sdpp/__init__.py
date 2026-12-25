@@ -4,5 +4,5 @@ verify them using DNSSEC or three resolvers with witness checks on by default. S
 from .api import *  # noqa: F401,F403
 from .api import __all__ as _api_all
 
-__version__ = "0.4.0-preview.6"
+__version__ = "0.4.0-preview.7"
 __all__ = ["__version__", *_api_all]

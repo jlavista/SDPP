@@ -1,6 +1,6 @@
 # Simple Domain Provenance Protocol (SDPP)
 
-**SDPP Preview 6.** [Desktop and CLI 0.7.0-preview.6](https://sdpp.net/downloads.html#preview) and the 0.4.0-preview.6 libraries and integrations accompany the revised SDPP proposals, not IETF standards. Domain owners can sign public or private files. Only key information needs to be public; no website or file URL is required with DNSSEC.
+**SDPP Preview 7.** [Desktop and CLI 0.7.0-preview.7](https://sdpp.net/downloads.html#preview) and the 0.4.0-preview.7 libraries and integrations accompany the revised SDPP proposals, not IETF standards. Domain owners can sign public or private files. Only key information needs to be public; no website or file URL is required with DNSSEC.
 
 A static, local-first demonstration of the proposed **draft-lavista-sdpp-04**. A publisher signs the exact bytes of a file with a post-quantum ML-DSA key (FIPS 204), and a reader checks which domain authorized that key: either through a DNSSEC-authenticated TXT record, or for a confirmed unsigned delegation, through three independently operated resolvers that agree on the record. RFC 3161 timestamps inside the signature record show that the signature already existed by an independently attested time (signing itself may have occurred earlier). Neither check certifies truth, authorship, or safety.
 

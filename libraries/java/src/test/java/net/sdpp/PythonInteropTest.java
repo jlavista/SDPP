@@ -37,9 +37,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 /**
- * Interoperability with the Python library 0.4.0-preview.6 ({@code python/sdpp}). Runs only with
+ * Interoperability with the Python library 0.4.0-preview.7 ({@code python/sdpp}). Runs only with
  * {@code -Dsdpp.python=<python with the library's dependencies>} (or that interpreter in the environment variable
- * {@code SDPP_PYTHON}) and when {@code python/sdpp/__init__.py} declares version 0.4.0-preview.6. With
+ * {@code SDPP_PYTHON}) and when {@code python/sdpp/__init__.py} declares version 0.4.0-preview.7. With
  * {@code SDPP_REQUIRE_FIXTURES=1} the tests fail instead of being skipped.
  */
 class PythonInteropTest {
@@ -58,8 +58,8 @@ class PythonInteropTest {
         require(!python.isEmpty(), "set -Dsdpp.python=<python executable> or SDPP_PYTHON to run the interop tests");
         Path init = PYTHON_LIBRARY.resolve("sdpp").resolve("__init__.py");
         require(Files.isRegularFile(init)
-                        && Files.readString(init, StandardCharsets.UTF_8).contains("__version__ = \"0.4.0-preview.6\""),
-                "the Python library at " + init + " is not version 0.4.0-preview.6");
+                        && Files.readString(init, StandardCharsets.UTF_8).contains("__version__ = \"0.4.0-preview.7\""),
+                "the Python library at " + init + " is not version 0.4.0-preview.7");
     }
 
     /** Skips the tests unless {@code ready}, or fails them with {@code SDPP_REQUIRE_FIXTURES=1}. */
