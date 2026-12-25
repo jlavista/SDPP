@@ -27,7 +27,7 @@ from .timestamps import TimestampProof
 
 MAX_ROOTS_FILE = 4 * 1024 * 1024
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
-LABEL = "  {:<13}{}"
+LABEL = "  {:<12} {}"
 
 FORMAT_LABELS = {
     "png": "PNG image", "jpeg": "JPEG image", "webp": "WebP image", "gif": "GIF image", "pdf": "PDF document",
@@ -180,7 +180,8 @@ Options:
   --local-dnssec          verify live DNSSEC proofs locally instead of trusting the resolver
   --no-witness            disable key record witness lookups and links
   --witness LIST          select ia,arquivo,perma (Perma.cc is link only)
-  --min-witnesses N       require 1 (default) or 2 witnesses at least 30 days ago for the stronger label
+  --min-witnesses N       require matching copies from 1 (default) or 2 witnesses for the public-record label;
+                          a warning is shown while the oldest one is less than 30 days old
   --confirm-publisher     try publisher HTTPS only if uncorroborated (reveals your IP and time)
   --registration          also show when each signing domain was registered, as its registry reports over RDAP
                           (this contacts data.iana.org and the registry); a domain registered less than 30 days
@@ -1277,10 +1278,14 @@ def _witness_ids(option):
 def _witness_rows(result):
     since = result.on_record_since
     summary = f"on record since {_when(since)}" if since is not None else (
-        f"key first seen {_when(result.first_seen)}" if result.first_seen is not None else "not corroborated")
+        f"key first seen {_when(result.first_seen)}; {result.min_witnesses} witnesses required"
+        if result.first_seen is not None else "not corroborated")
     if result.conflict is not None:
         summary = f"newest capture differs from DNS at {_when(result.conflict)}"
-    yield "Public record", f"{summary} (minimum {result.min_witnesses}, {result.threshold} seconds)"
+    yield "Public record", f"{summary} (minimum {result.min_witnesses})"
+    if result.recent:
+        yield "", (f"WARNING: the oldest matching copy is less than {result.threshold // 86400} days old; "
+                   "make sure you expect a new key")
     for w in result.witnesses:
         if w.note:
             yield w.id, w.note

@@ -499,6 +499,7 @@ class Result:
     witnesses: tuple[Witness, ...] = ()
     first_seen: int | None = None
     on_record_since: int | None = None
+    recent: bool | None = None
     threshold: int | None = None
     min_witnesses: int | None = None
     conflict: int | None = None
@@ -665,12 +666,15 @@ def verify(content: bytes, payload: bytes | None, binding: str, resolve: Callabl
             if public_record is not None:
                 assessment = public_record(record, key_line)
                 details.update(witnesses=assessment.witnesses, first_seen=assessment.first_seen,
-                               on_record_since=assessment.on_record_since, threshold=assessment.threshold,
-                               min_witnesses=assessment.min_witnesses, conflict=assessment.conflict)
+                               on_record_since=assessment.on_record_since, recent=assessment.recent,
+                               threshold=assessment.threshold, min_witnesses=assessment.min_witnesses, conflict=assessment.conflict)
                 if assessment.conflict is not None:
                     raise DiscoveryError(f"Newest public key record differs from DNS at {_iso(assessment.conflict)}")
                 if assessment.on_record_since is not None:
-                    results.append(Result(VERIFIED_PUBLIC_RECORD, "Three resolvers agree; dated captures corroborate the key",
+                    results.append(Result(VERIFIED_PUBLIC_RECORD,
+                                          "Three resolvers agree, but the captures that corroborate the key are recent"
+                                          if assessment.recent else
+                                          "Three resolvers agree; dated captures corroborate the key",
                                           *meta, evidence, path="dns+public-record", **details))
                     continue
             if confirm is None:

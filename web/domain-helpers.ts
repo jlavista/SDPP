@@ -149,11 +149,11 @@ export function verdict(
     const warning = witnessFileWarning(https);
     if (warning) pending.push(warning);
   }
-  if (record?.firstSeen == null) pending.push('Confirm a matching witness capture.');
+  if (record?.onRecordSince == null) pending.push('Confirm a matching witness capture.');
   if (pending.length) {
     return { badge: 'Setup incomplete', kind: 'warn', summary: `${agreement} ${pending.join(' ')}${retiredNote}${pubWarning}` };
   }
-  return { badge: record?.onRecordSince != null ? 'Ready (DNS + public record)' : 'Ready (DNS + witness)', kind: 'verified',
+  return { badge: 'Ready (DNS + public record)', kind: 'verified',
     summary: `${agreement} The website record and a witness capture match DNS.${retiredNote}${pubWarning}` };
 }
 
@@ -171,10 +171,8 @@ export function publicRecordFinding(result: Assessment) {
     return { details, summary: `Newest capture differs at ${date(result.conflict)}. Check publication and save again.` };
   }
   if (result.onRecordSince != null) {
-    return { details, summary: `On record since ${date(result.onRecordSince)}.` };
+    return { details, summary: `On record since ${date(result.onRecordSince)}.${result.recent
+      ? ` Readers also see a new-key warning until that copy is ${result.threshold / 86400} days old.` : ''}` };
   }
-  const summary = result.firstSeen != null
-    ? `Key first seen ${date(result.firstSeen)}. This meets the witness requirement for setup. The default reader threshold is 30 days.`
-    : 'No usable capture. This browser can compare Arquivo.pt replays, not Wayback dates alone. Try sdpp witness status for Wayback.';
-  return { details, summary };
+  return { details, summary: 'No usable capture. This browser can compare Arquivo.pt replays, not Wayback dates alone. Try sdpp witness status for Wayback.' };
 }

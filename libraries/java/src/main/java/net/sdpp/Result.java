@@ -21,6 +21,8 @@ public record Result(String status, String reason, String domain, String selecto
     public List<Witness> witnesses() { return publicRecord == null ? List.of() : publicRecord.witnesses(); }
     public Long onRecordSince() { return publicRecord == null ? null : publicRecord.onRecordSince(); }
     public Long firstSeen() { return publicRecord == null ? null : publicRecord.firstSeen(); }
+    /** True when the oldest matching copy is less than {@code threshold} seconds old: show a new-key warning. */
+    public Boolean recent() { return publicRecord == null ? null : publicRecord.recent(); }
     public Long threshold() { return publicRecord == null ? null : publicRecord.threshold(); }
     public Integer minWitnesses() { return publicRecord == null ? null : publicRecord.minWitnesses(); }
     public String path() {

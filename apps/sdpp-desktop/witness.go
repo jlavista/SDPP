@@ -125,9 +125,13 @@ func witnessRows(r *sdpp.WitnessReport) [][2]string {
 	case r.OnRecordSince != nil:
 		text = "On record since " + when(r.OnRecordSince)
 	case r.FirstSeen != nil:
-		text = "Key first seen " + when(r.FirstSeen) + "; threshold or minimum not met"
+		text = fmt.Sprintf("Key first seen %s; %d witnesses required", when(r.FirstSeen), r.MinWitnesses)
 	}
-	rows := [][2]string{{"Public record", fmt.Sprintf("%s (minimum %d, %d seconds)", text, r.MinWitnesses, r.Threshold)}}
+	rows := [][2]string{{"Public record", fmt.Sprintf("%s (minimum %d)", text, r.MinWitnesses)}}
+	if r.Recent {
+		rows = append(rows, [2]string{"", fmt.Sprintf("WARNING: the oldest matching copy is less than %d days old; make sure you expect a new key",
+			r.Threshold/86400)})
+	}
 	for _, w := range r.Witnesses {
 		if w.Note != "" {
 			rows = append(rows, [2]string{w.ID, w.Note})

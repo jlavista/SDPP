@@ -15,6 +15,9 @@
   <main class="wrap" id="top" tabindex="-1">
     <article class="primer-copy">
       <h1>Changelog</h1>
+      <h2>25 December 2026 · Public record without the 30-day wait</h2>
+      <p>With unsigned DNS, readers now see <strong>Verified (DNS + public record)</strong> as soon as an independent archive has a matching copy of the key record. Until the oldest matching copy is 30 days old, the result adds a warning that the key is new. Before, the result stayed at <strong>Verified (DNS, 3 resolvers)</strong> for those 30 days.</p>
+      <p>The witness draft is now -02, with a new <a href="./downloads/witness-policy-2026-12-25.json" download>witness policy</a> and <a href="./downloads/sdpp-witness-cases-01.json" download>test cases</a>. Results add <code>recent</code>. The domain checker reports <strong>Ready (DNS + public record)</strong> in place of <strong>Ready (DNS + witness)</strong>. A conflicting newest copy, revocation and DNSSEC work as before.</p>
       <h2>24 December 2026 · Preview 6: key files name their signer</h2>
       <p>Desktop and CLI <a href="./downloads.html#preview">0.7.0-preview.6</a> and libraries and integrations <a href="./downloads.html#libraries">0.4.0-preview.6</a> implement the revised <a href="./specifications.html#core">core draft (-04)</a>. The evidence and embedded drafts (-03) and the witness draft (-01) are unchanged.</p>
       <p>A private key file now starts with two lines, <code>SDPP-Domain</code> and <code>SDPP-Selector</code>, that name the domain and selector it signs for. You enter them once, when you create the key. <code>sdpp sign</code> and <code>sdpp sign-folder</code> no longer accept <code>--domain</code> or <code>--selector</code>, and the browser signers, Desktop and the GitHub Action no longer ask for them. <a href="./faq.html#key-file">What is in my key file?</a></p>

@@ -291,15 +291,16 @@ Otherwise the record is `Unable to verify`, with a reason like
 
 For unsigned DNS, three independent operators must return the same key record. Key record witnesses
 are then checked by default; they see the key URL, address and time, not the file or signature.
-A matching capture at least 30 days old in the latest matching run earns `Verified (DNS + public record)`.
-Otherwise the result remains `Verified (DNS, 3 resolvers)` unless a requested HTTPS check is made.
+A matching capture in the latest matching run earns `Verified (DNS + public record)`, with a new-key
+warning (`recent`) while the oldest match is less than 30 days old. Without a match the result remains
+`Verified (DNS, 3 resolvers)` unless a requested HTTPS check is made.
 The newest conflicting capture gives `Unable to verify`; live DNS revocation always wins. DNSSEC
 skips witnesses. Internet Archive and Arquivo.pt supply raw copies; Perma.cc is link-only.
 
-Use `VerifyOptions.witness` (`WitnessPolicy`) to choose `ids`, `threshold` and `min_witnesses` (1 or 2). Clear `ids` to disable all services. Use `lookup_provider` for independent test answers and `get` for recorded replies. Read `RecordResult.public_record`; use `witness_pointers` when signing.
+Use `VerifyOptions.witness` (`WitnessPolicy`) to choose `ids`, `min_witnesses` (1 or 2) and `threshold` (the `recent` warning age in seconds). Clear `ids` to disable all services. Use `lookup_provider` for independent test answers and `get` for recorded replies. Read `RecordResult.public_record`; use `witness_pointers` when signing.
 Up to four unsigned `wit=id:locator` fields fit within the eight-field evidence limit.
 Unknown IDs are preserved but not contacted. The observation dates are not proof of signing time.
-The synthetic `sdpp-witness-cases-00.json` fixture exercises this policy offline.
+The synthetic `sdpp-witness-cases-01.json` fixture exercises this policy offline.
 
 A file looks up at most 16 distinct owner names. Duplicate names are looked up once.
 

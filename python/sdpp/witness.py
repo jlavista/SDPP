@@ -14,8 +14,8 @@ import httpx
 
 from . import core, doh
 
-VERSION = "2026-12-22"
-THRESHOLD = 30 * 86400
+VERSION = "2026-12-25"
+THRESHOLD = 30 * 86400  # a younger oldest match is `recent`: a warning, never another status
 IDS = ("ia", "arquivo", "perma")
 INDEX = {"ia": "https://web.archive.org/cdx/search/cdx", "arquivo": "https://arquivo.pt/wayback/cdx"}
 REPLAY = {"ia": "https://web.archive.org/web/", "arquivo": "https://arquivo.pt/noFrame/replay/"}
@@ -43,6 +43,7 @@ class Assessment:
     min_witnesses: int
     first_seen: int | None = None
     on_record_since: int | None = None
+    recent: bool = False
     conflict: int | None = None
 
 
@@ -61,8 +62,8 @@ def assess(witnesses: tuple[Witness, ...], now: int, minimum=1, threshold=THRESH
     boundary = max((o.at for _, o in rows if not o.match), default=-1)
     run = [(i, o.at) for i, o in rows if o.at > boundary]
     first = min((at for _, at in run), default=None)
-    mature = {i for i, at in run if at <= now - threshold}
-    return Assessment(witnesses, threshold, minimum, first, first if len(mature) >= minimum else None,
+    since = first if len({i for i, _ in run}) >= minimum else None
+    return Assessment(witnesses, threshold, minimum, first, since, since is not None and since > now - threshold,
                       boundary if boundary >= 0 and not run else None)
 
 

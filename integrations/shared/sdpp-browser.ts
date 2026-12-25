@@ -104,7 +104,6 @@ export interface LiveCheckResult {
   ok: boolean;
   verdict:
     | 'ready-dnssec'
-    | 'ready-witness'
     | 'ready-public-record'
     | 'publication-incomplete'
     | 'witness-conflict'
@@ -166,7 +165,7 @@ export async function checkDomainLive(
   result.badge = setup.badge;
   result.summary = setup.summary;
   result.verdict = diag.state === 'secure' ? 'ready-dnssec' : record?.conflict != null ? 'witness-conflict'
-    : !result.ok ? 'publication-incomplete' : record?.onRecordSince != null ? 'ready-public-record' : 'ready-witness';
+    : !result.ok ? 'publication-incomplete' : 'ready-public-record';
   if (record) {
     const finding = publicRecordFinding(record);
     result.publicRecord = record;

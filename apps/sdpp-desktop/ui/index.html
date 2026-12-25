@@ -80,7 +80,7 @@
               <label class="check-row"><input type="checkbox" name="witness" value="ia" checked>Internet Archive</label>
               <label class="check-row"><input type="checkbox" name="witness" value="arquivo" checked>Arquivo.pt</label>
               <label class="check-row"><input type="checkbox" name="witness" value="perma" checked>Show Perma.cc links only (not contacted)</label>
-              <label for="verify-minimum">Matching services with captures at least 30 days old</label>
+              <label for="verify-minimum">Services that must have a matching copy</label>
               <select id="verify-minimum"><option value="1">At least one</option><option value="2">Both</option></select>
               <p class="hint">This minimum applies to the stronger public record label, not to DNS verification.</p>
             </fieldset>
@@ -355,7 +355,7 @@
           <div class="wiz-final">
             <h3>Verify your live setup</h3>
             <div id="wiz-4-unsigned">
-              <p class="hint">After the website record is live, request a capture and confirm a matching replay before signing. A fresh match is enough for setup. The stronger public-record result for readers normally takes 30 days.</p>
+              <p class="hint">After the website record is live, request a capture and confirm a matching replay before signing. A fresh match is enough. Readers see a new-key warning until it is 30 days old.</p>
               <button type="button" id="wiz-4-witness">Open key record witnesses</button>
             </div>
             <p class="hint">This publisher diagnostic checks DNS, your website files, witnesses and domain registration. It never requests a capture.</p>

@@ -12,7 +12,7 @@ function fixture(name) {
 }
 
 export const V = fixture('sdpp-test-vectors-00.json');
-export const WITNESS = fixture('sdpp-witness-cases-00.json');
+export const WITNESS = fixture('sdpp-witness-cases-01.json');
 /** The reference vector the other fixtures build on (mldsa87, detached, example.org / key1). */
 export const REF = V?.vectors?.find(v => v.id === 'mldsa87-detached');
 export const KEY_FILES = fixture('sdpp-keyfile-vectors-00.json');

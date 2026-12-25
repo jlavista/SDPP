@@ -1233,7 +1233,8 @@ export async function verify(content: Uint8Array, payload: Uint8Array | undefine
         if (assessment?.onRecordSince != null) {
           path = 'dns+public-record';
           liveStatus = 'Verified (DNS + public record)';
-          liveReason = 'Three resolvers agree and dated captures corroborate the key';
+          liveReason = assessment.recent ? 'Three resolvers agree, but the captures that corroborate the key are recent'
+            : 'Three resolvers agree and dated captures corroborate the key';
         } else if (options.confirm && (options.confirmDomain === undefined || options.confirmDomain === domain)) {
           path = 'dns+https';
           await confirmKey(name, domain, selector, key, options.confirm);

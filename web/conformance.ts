@@ -8,7 +8,7 @@ import {
 } from './core';
 import { liveResolver, readPacket, readTxt } from './doh';
 import { assess, type Witness } from './witness';
-import witnessCases from '../fixtures/sdpp-witness-cases-00.json';
+import witnessCases from '../fixtures/sdpp-witness-cases-01.json';
 import { detect, extract } from './embed';
 import { ownerName, referenceVector, testVectors, timestampExample, type TimeEvidenceJson } from './fixtures';
 import { KeyFileError, keyFileLabel, loadKeyFile, loadPrivateKey, publicKeyOf, type PrivateKey } from './keyfile';
@@ -308,8 +308,8 @@ export async function runChecks(): Promise<Check[]> {
       }
     }
     const report = assess(rows, witnessCases.now, c.minWitnesses, witnessCases.threshold);
-    add(c.id, `${c.expected} / ${c.onRecordSince}`, `${report.conflict !== null ? 'Unable to verify'
-      : report.onRecordSince !== null ? 'Verified (DNS + public record)' : 'Verified (DNS, 3 resolvers)'} / ${report.onRecordSince}`);
+    add(c.id, `${c.expected} / ${c.onRecordSince} / ${c.recent}`, `${report.conflict !== null ? 'Unable to verify'
+      : report.onRecordSince !== null ? 'Verified (DNS + public record)' : 'Verified (DNS, 3 resolvers)'} / ${report.onRecordSince} / ${report.recent}`);
   }
   for (const c of witnessCases.dns) {
     await attempt(c.answers.join(', '), `${c.expected} / ${c.witness}`, async () => {

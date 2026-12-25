@@ -68,7 +68,7 @@ if (existsSync('libraries/packages')) {
 }
 for (const name of ['sdpp-test-vectors-00.json', 'sdpp-negative-vectors-00.json', 'sdpp-dns-assurance-cases-00.json',
   'sdpp-timestamp-example-00.json', 'sdpp-timestamp-trust-00.json', 'sdpp-embedded-vectors-00.json', 'sdpp-evidence-vectors-00.json', 'sdpp-keyfile-vectors-00.json',
-  'sdpp-live-dnssec-00.json', 'sdpp-dnssec-evidence-00.json', 'sdpp-witness-cases-00.json']) {
+  'sdpp-live-dnssec-00.json', 'sdpp-dnssec-evidence-00.json', 'sdpp-witness-cases-01.json']) {
   copyFileSync(`fixtures/${name}`, `${out}/${name}`);
 }
 

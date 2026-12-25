@@ -5,6 +5,8 @@ using System.Text.RegularExpressions;
 
 namespace Sdpp;
 
+/// <summary>Witness selection. <c>Threshold</c> is the age in seconds below which a public record is
+/// <c>Recent</c>; it never changes the status.</summary>
 public sealed record WitnessOptions(IReadOnlyList<string>? Ids = null, int MinWitnesses = 1, long Threshold = 2592000,
     Func<string, int, long?, byte[]>? Get = null)
 {
@@ -20,8 +22,10 @@ public sealed record WitnessOptions(IReadOnlyList<string>? Ids = null, int MinWi
 
 public sealed record Observation(long At, bool Match, string Url);
 public sealed record Witness(string Id, IReadOnlyList<Observation> Observations, IReadOnlyList<string> Links, string Note);
-public sealed record WitnessReport(IReadOnlyList<Witness> Witnesses, long? FirstSeen, long? OnRecordSince, long? Conflict,
-    long Threshold, int MinWitnesses);
+/// <summary>Dated copies of a key record. <c>Recent</c>: <c>OnRecordSince</c> is less than <c>Threshold</c> seconds old;
+/// show a new-key warning with the result.</summary>
+public sealed record WitnessReport(IReadOnlyList<Witness> Witnesses, long? FirstSeen, long? OnRecordSince, bool Recent,
+    long? Conflict, long Threshold, int MinWitnesses);
 
 internal static class KeyWitness
 {
@@ -47,8 +51,8 @@ internal static class KeyWitness
         var boundary = all.Where(x => !x.o.Match).Max(x => (long?)x.o.At);
         var run = all.Where(x => x.o.At > (boundary ?? -1)).ToArray();
         var first = run.Min(x => (long?)x.o.At);
-        var mature = run.Where(x => x.o.At <= now - policy.Threshold).Select(x => x.Id).Distinct().Count();
-        return new(rows, first, mature >= policy.MinWitnesses ? first : null, first is null ? boundary : null,
+        var since = run.Select(x => x.Id).Distinct().Count() >= policy.MinWitnesses ? first : null;
+        return new(rows, first, since, since > now - policy.Threshold, first is null ? boundary : null,
             policy.Threshold, policy.MinWitnesses);
     }
 

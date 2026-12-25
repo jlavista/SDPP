@@ -44,7 +44,7 @@ A build-time Vite plugin (`siteChrome()` in `vite.config.ts`) injects a single s
 
 The dev and build scripts package `sdpp-python.tar` and separate `sdpp-<name>-<version>-src.tar` sources for the other five libraries and Desktop. The Desktop archive builds both the app and CLI. Extract each archive into its own empty directory. Use the full checkout for tests, including the shared cases in `fixtures/`.
 
-Vite renders four reading copies from the IETF Markdown in `public/drafts`: [core](public/drafts/draft-lavista-sdpp-04.md), optional [evidence](public/drafts/draft-lavista-sdpp-evidence-03.md), [key record witnesses](public/drafts/draft-lavista-sdpp-witness-01.md) and [embedded signatures](public/drafts/draft-lavista-sdpp-embedded-03.md) for all 16 formats, including PDF. To refresh the checked-in XML, text and standalone HTML after editing, put Ruby, `kramdown-rfc` and `xml2rfc` on PATH and run `python scripts/build-drafts.py` from the repository root before `npm run build`. The renderer needs access to the IETF bibliography or a populated `KRAMDOWN_REFCACHEDIR`. No sibling directory, external document service, or Datatracker submission is needed to serve the site.
+Vite renders four reading copies from the IETF Markdown in `public/drafts`: [core](public/drafts/draft-lavista-sdpp-04.md), optional [evidence](public/drafts/draft-lavista-sdpp-evidence-03.md), [key record witnesses](public/drafts/draft-lavista-sdpp-witness-02.md) and [embedded signatures](public/drafts/draft-lavista-sdpp-embedded-03.md) for all 16 formats, including PDF. To refresh the checked-in XML, text and standalone HTML after editing, put Ruby, `kramdown-rfc` and `xml2rfc` on PATH and run `python scripts/build-drafts.py` from the repository root before `npm run build`. The renderer needs access to the IETF bibliography or a populated `KRAMDOWN_REFCACHEDIR`. No sibling directory, external document service, or Datatracker submission is needed to serve the site.
 
 ## Libraries
 
@@ -76,8 +76,9 @@ With DNSSEC, the authenticated DNS record is sufficient. For unsigned DNS, serve
 
 For unsigned DNS, three independent operators must return the same key record. Key record witnesses
 are then checked by default; they see the key URL, address and time, not the file or signature.
-A matching capture at least 30 days old in the latest matching run earns `Verified (DNS + public record)`.
-Otherwise the result remains `Verified (DNS, 3 resolvers)` unless a requested HTTPS check is made.
+A matching capture in the latest matching run earns `Verified (DNS + public record)`, with a new-key
+warning (`recent`) while the oldest match is less than 30 days old. Without a match the result remains
+`Verified (DNS, 3 resolvers)` unless a requested HTTPS check is made.
 The newest conflicting capture gives `Unable to verify`; live DNS revocation always wins. DNSSEC
 skips witnesses. Internet Archive and Arquivo.pt supply raw copies; Perma.cc is link-only.
 
@@ -98,8 +99,8 @@ first use. Refresh periodically and after every change. Do not wait for capture 
 
 Use `--no-witness` to disable these lookups or `--witness ia,arquivo` to select services.
 Website verification can read Arquivo.pt bytes but only a Wayback date and link. No relay is
-used. See the [dated policy](trust/witness-policy-2026-12-22.json) and
-[shared cases](fixtures/sdpp-witness-cases-00.json). Key record witnesses are distinct from
+used. See the [dated policy](trust/witness-policy-2026-12-25.json) and
+[shared cases](fixtures/sdpp-witness-cases-01.json). Key record witnesses are distinct from
 archived DNSSEC proofs.
 
 `sign` writes `<file>.sdpp` (or, with `--embed`, a signed copy of the file) with one record line: `v=1; a=mldsa87; d=...; s=...; p=...; t=...; bh=...; b=...`, followed by up to four `; tst=` timestamps. `bh` is the SHA-512 of the content and `b` is the ML-DSA signature over `"SDPP1" || 0x00 || binding || 0x00 || record-through-"; b="`, where the binding is `detached` for a sidecar or the format name for an embedded signature. A record is at most 65,536 octets from `v=` through the end of `b`, and 131,072 octets (128 KiB) including its timestamps. `verify` prints the result per signature and exits 0 only when every record verifies. An absent default sidecar is `Unsigned`; an explicitly empty one is `Invalid`.

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import cases from '../fixtures/sdpp-witness-cases-00.json' with { type: 'json' };
+import cases from '../fixtures/sdpp-witness-cases-01.json' with { type: 'json' };
 import { assess, type Witness } from '../web/witness';
 import { parseKeyRecord } from '../web/core';
 import { ACAO, AUTHENTIC_DATA, answerDns, clickVerify, content, dnsResponse, dohQuery, openAdvanced, outcome,
@@ -17,6 +17,7 @@ test('merge witness evidence without crossing a conflicting date or counting a l
     }
     const result = assess(rows, cases.now, c.minWitnesses, cases.threshold);
     expect(result.onRecordSince, c.id).toBe(c.onRecordSince);
+    expect(result.recent, c.id).toBe(c.recent);
     expect(result.conflict !== null, c.id).toBe(c.expected === 'Unable to verify');
     if (c.firstSeen) expect(result.firstSeen).toBe(c.firstSeen);
   }
@@ -56,9 +57,17 @@ test('web checker reads only Arquivo bytes; Wayback date and Perma link cannot c
   const result = outcome(page);
   await expect(result).toContainText('Verified (DNS + public record)');
   await expect(result).toContainText('On record since 2026-11-22');
+  await expect(result).not.toContainText('Warning: the oldest public copy');
   await expect(result).toContainText('Wayback is link only');
   await expect(result.locator('a[href="https://perma.cc/AB12-CD34"]')).toHaveCount(1);
   expect([...new Set(requests)].sort()).toEqual(['archive.org', 'arquivo.pt', 'cloudflare-dns.com', 'dns.google', 'dns.quad9.net']);
+  // One second earlier the same copy is less than 30 days old: same result, with a new-key warning.
+  await page.clock.setFixedTime(new Date((cases.now - 1) * 1000));
+  await clickVerify(page);
+  await expect(result.locator('.verdict-warning')).toHaveText('Warning: the oldest public copy found of this key is less than 30 days old. ' +
+    'If you didn\'t expect a new key, check with the publisher.');
+  await expect(result).toContainText('Verified (DNS + public record)');
+  await expect(result).toContainText('On record since 2026-11-22');
   await openAdvanced(page);
   await page.locator('#witness-check').uncheck();
   requests.length = 0;

@@ -39,7 +39,7 @@ if __name__ == "__main__":
         ruby_script = ruby_script.with_suffix("")
     # Older revisions are published, signed artifacts; never render them in place.
     sources = [Path("public", "drafts", f"draft-lavista-sdpp-{revision}.md")
-               for revision in ("04", "evidence-03", "witness-01", "embedded-03")]
+               for revision in ("04", "evidence-03", "witness-02", "embedded-03")]
     if not all(source.is_file() for source in sources):
         sys.exit("Run the draft build from the repository root with all current sources.")
     Path("build").mkdir(exist_ok=True)

@@ -53,7 +53,7 @@ import static org.junit.jupiter.api.DynamicTest.dynamicTest;
 class ConformanceTest {
     @Test
     void keyRecordWitnesses() {
-        var f = read("sdpp-witness-cases-00.json");
+        var f = read("sdpp-witness-cases-01.json");
         for (var test : f.get("cases")) {
             var rows = new ArrayList<Witness>();
             for (var name : strings(test.get("captures"))) {
@@ -70,6 +70,7 @@ class ConformanceTest {
             var result = Witness.assess(rows, f.get("now").asLong(), policy);
             assertEquals(test.get("onRecordSince").isNull() ? null : test.get("onRecordSince").longValue(),
                     result.onRecordSince(), text(test, "id"));
+            assertEquals(test.get("recent").asBoolean(), result.recent(), text(test, "id"));
             assertEquals(text(test, "expected").equals(Sdpp.UNABLE_TO_VERIFY), result.conflict() != null);
             if (test.has("firstSeen")) assertEquals(test.get("firstSeen").asLong(), result.firstSeen());
         }

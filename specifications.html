@@ -68,16 +68,16 @@
         </section>
         <section>
           <h2 id="witness" tabindex="-1">Key record witnesses</h2>
-          <p><cite>Simple Domain Provenance Protocol (SDPP): Key Record Witnesses</cite><br><code>draft-lavista-sdpp-witness-01</code> &middot; Juan Lavista Ferres</p>
-          <p>An unsigned DNS publisher must confirm a matching capture before first use. The <a href="#witness-verification">verification procedure</a> compares the exact URL and bytes. It does not establish continuous publication or a signing date. For the stronger reader result, the default <a href="./downloads/witness-policy-2026-12-22.json" download>Witness policy (JSON)</a> requires a matching observation at least 30 days old from one service.</p>
+          <p><cite>Simple Domain Provenance Protocol (SDPP): Key Record Witnesses</cite><br><code>draft-lavista-sdpp-witness-02</code> &middot; Juan Lavista Ferres</p>
+          <p>An unsigned DNS publisher must confirm a matching capture before first use. The <a href="#witness-verification">verification procedure</a> compares the exact URL and bytes. It does not establish continuous publication or a signing date. For the public-record result, the default <a href="./downloads/witness-policy-2026-12-25.json" download>Witness policy (JSON)</a> requires a matching observation from one service and warns while the oldest one is less than 30 days old.</p>
           <p>Look up <a href="./.well-known/sdpp/pq1.txt">sdpp.net's pq1 record</a> in the <a href="https://web.archive.org/web/*/https://sdpp.net/.well-known/sdpp/pq1.txt" rel="noreferrer">Wayback calendar</a> or <a href="https://arquivo.pt/wayback/cdx?url=https%3A%2F%2Fsdpp.net%2F.well-known%2Fsdpp%2Fpq1.txt&amp;output=json" rel="noreferrer">Arquivo.pt index</a>. A listing is not a capture. Check the original URL, date and replayed bytes against the DNS record with <a href="./cli.html#witness"><code>sdpp witness status --domain sdpp.net --selector pq1</code></a>. Perma.cc links are for manual inspection only.</p>
-          <p><a href="./drafts/draft-lavista-sdpp-witness-01.md" download>Download the witness draft (IETF Markdown)</a> &middot;
-            <a href="./drafts/draft-lavista-sdpp-witness-01.html" aria-label="Key record witnesses HTML">HTML</a> &middot;
-            <a href="./drafts/draft-lavista-sdpp-witness-01.txt" download aria-label="Key record witnesses plain text">Plain text</a> &middot;
-            <a href="./drafts/draft-lavista-sdpp-witness-01.xml" download aria-label="Key record witnesses XML">XML</a></p>
+          <p><a href="./drafts/draft-lavista-sdpp-witness-02.md" download>Download the witness draft (IETF Markdown)</a> &middot;
+            <a href="./drafts/draft-lavista-sdpp-witness-02.html" aria-label="Key record witnesses HTML">HTML</a> &middot;
+            <a href="./drafts/draft-lavista-sdpp-witness-02.txt" download aria-label="Key record witnesses plain text">Plain text</a> &middot;
+            <a href="./drafts/draft-lavista-sdpp-witness-02.xml" download aria-label="Key record witnesses XML">XML</a></p>
           <details class="draft-reader">
             <summary>Read the full witness proposal</summary>
-            <!-- reading-copy: draft-lavista-sdpp-witness-01 -->
+            <!-- reading-copy: draft-lavista-sdpp-witness-02 -->
           </details>
         </section>
         <section>
@@ -103,7 +103,7 @@
           <h2 id="implementation-materials" tabindex="-1">Implementation materials</h2>
           <p>The <a href="./developers.html#vectors">machine-readable test vectors</a> accompany these proposals. Use them with your own implementation or <a href="./developers.html#implementers">run the offline conformance checks</a> directly in the browser.</p>
           <ul>
-            <li><a href="./downloads/sdpp-witness-cases-00.json" download><code>sdpp-witness-cases-00.json</code></a>: resolver agreement, pointers, capture timelines and index responses</li>
+            <li><a href="./downloads/sdpp-witness-cases-01.json" download><code>sdpp-witness-cases-01.json</code></a>: resolver agreement, pointers, capture timelines and index responses</li>
             <li><a href="./downloads/sdpp-test-vectors-00.json" download><code>sdpp-test-vectors-00.json</code></a>: keys, key records, signing inputs and signatures, including the reference vector</li>
             <li><a href="./downloads/sdpp-negative-vectors-00.json" download><code>sdpp-negative-vectors-00.json</code></a>: files and signatures that must not verify</li>
             <li><a href="./downloads/sdpp-dns-assurance-cases-00.json" download><code>sdpp-dns-assurance-cases-00.json</code></a>: DNSSEC, unsigned DNS agreement, consented HTTPS, revocations and redirects</li>

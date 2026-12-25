@@ -45,6 +45,7 @@ test('witness pointer grammar, three independent answers, failure isolation and 
     } });
   assert.equal(report.records[0].status, sdpp.VERIFIED_PUBLIC_RECORD);
   assert.equal(report.records[0].onRecordSince, WITNESS.captures.old.at);
+  assert.equal(report.records[0].recent, false);
   assert.ok(sdpp.isVerified(report));
 });
 const LINE65 = sdpp.dnsTxtRecord(KEY65);

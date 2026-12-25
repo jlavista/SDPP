@@ -551,6 +551,9 @@ function renderVerify(r, selection) {
       case 'Verified (DNS + public record)':
         headline = ['Signature verified for ', domain];
         reason = rec.reason;
+        if (rec.recent) {
+          extra = h('p', { class: 'note warn', text: `Warning: the oldest public copy found of this key is less than ${rec.threshold / 86400} days old. If you didn't expect a new key, check with the publisher.` });
+        }
         break;
       case 'Verified (DNS + HTTPS)':
         headline = ['Signature verified for ', domain];
@@ -1295,11 +1298,11 @@ function publicRecord(rec) {
   const date = t => new Date(t * 1000).toISOString().slice(0, 10);
   const summary = rec.conflict != null ? `Latest capture differs from DNS (${date(rec.conflict)})`
     : rec.on_record_since != null ? `On record since ${date(rec.on_record_since)}`
-    : rec.first_seen != null ? `Key first seen ${date(rec.first_seen)}; reader threshold not met` : 'No usable capture';
+    : rec.first_seen != null ? `Key first seen ${date(rec.first_seen)}; ${rec.min_witnesses} witnesses required` : 'No usable capture';
   const link = (href, text) => h('a', { href, text, target: '_blank', rel: 'noopener noreferrer' });
   const names = { ia: 'Internet Archive', arquivo: 'Arquivo.pt', perma: 'Perma.cc' };
   const minimum = rec.min_witnesses === 1 ? 'one witness' : `${rec.min_witnesses} witnesses`;
-  return fact('Public record', summary, h('small', { text: `The reader label requires ${minimum} at least ${rec.threshold / 86400} days ago. Not proof of signing time.` }),
+  return fact('Public record', summary, h('small', { text: `This result needs a matching copy from ${minimum}. Not proof of signing time.` }),
     rec.witnesses.map(w => h('small', {}, `${names[w.id] || w.id}: ${w.note || ''}`,
       w.observations.map(o => link(o.url, ` ${date(o.at)} ${o.match ? 'matches' : 'differs'} `)),
       (w.links || []).map(url => link(url, ` ${url}`)))));

@@ -9,10 +9,10 @@ Publish SDPP key records at `/.well-known/sdpp/` and sign uploaded WordPress doc
 3. Open **Settings → SDPP Provenance** and follow the 4-step wizard:
    - **Step 1:** Generate an ML-DSA-87 signing key in your browser (your `.pem` downloads to your computer; WordPress stores only the public `.txt` and `.pub` records). The key file starts with the domain and selector it signs as. Already have a key? Choose its `.pem`: WordPress publishes its public records under the name in the file.
    - **Step 2:** Use DNSSEC if available. Add the DNS TXT record at your DNS provider.
-   - **Step 3:** For unsigned DNS, [request a capture](https://sdpp.net/publishers.html#witnesses) and select both the public record and website checks. Click **Check domain setup**. Look for `Ready (DNSSEC)`, `Ready (DNS + witness)` or `Ready (DNS + public record)`.
+   - **Step 3:** For unsigned DNS, [request a capture](https://sdpp.net/publishers.html#witnesses) and select both the public record and website checks. Click **Check domain setup**. Look for `Ready (DNSSEC)` or `Ready (DNS + public record)`.
    - **Step 4:** Sign Media Library files right in your browser — or optionally enable automatic server-side signing with the standalone `sdpp` CLI. Choosing a key file shows the name it signs as. It signs only as this site's active key: its domain and active selector, with a published key record that is not revoked or retired and matches the key.
 
-DNSSEC needs only the authenticated record. For unsigned DNS, three resolvers, the `.txt` file and a dated witness replay must agree. The browser asks Internet Archive for dates and compares Arquivo.pt copies. Both see your address and the URL. A matching replay suffices for setup; the public-record label normally requires 30 days. To check Wayback replay bytes, use `sdpp check-domain DOMAIN SELECTOR`. Never store archive credentials in WordPress.
+DNSSEC needs only the authenticated record. For unsigned DNS, three resolvers, the `.txt` file and a dated witness replay must agree. The browser asks Internet Archive for dates and compares Arquivo.pt copies. Both see your address and the URL. A matching replay suffices for setup; readers see a new-key warning until it is 30 days old. To check Wayback replay bytes, use `sdpp check-domain DOMAIN SELECTOR`. Never store archive credentials in WordPress.
 
 ## Optional Automatic Background Signing (CLI)
 

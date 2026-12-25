@@ -63,7 +63,7 @@ final class Fixtures {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
-        assertEquals(name.equals("sdpp-witness-cases-00.json") ? "draft-lavista-sdpp-witness-00" : PROTOCOL,
+        assertEquals(name.equals("sdpp-witness-cases-01.json") ? "draft-lavista-sdpp-witness-02" : PROTOCOL,
                 node.path("protocol").asText(), name + ": protocol");
         assertFalse(node.path("description").asText().isEmpty(), name + ": description");
         assertTrue(node.path("caveat").asText().contains("TEST"), name + ": caveat");

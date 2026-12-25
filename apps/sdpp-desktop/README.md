@@ -169,7 +169,7 @@ To put the CLI on your PATH, copy the binary into a PATH folder, e.g. `/usr/loca
   - **Use this key to sign** and **Check domain**.
 
   **Check my domain** looks up a published key live and gives the verdict
-  **Ready (DNSSEC)**, **Ready (DNS + public record)**, **Ready (DNS + witness)**, **Revoked** or **Not ready**.
+  **Ready (DNSSEC)**, **Ready (DNS + public record)**, **Revoked** or **Not ready**.
   It shows DNS, witnesses where applicable, the HTTPS line and the public key file.
   **Domain age** shows when the domain was registered (over RDAP) and warns if that
   was less than 30 days ago. Age is informational.
@@ -184,8 +184,9 @@ and confirm a matching dated capture before signing. A fresh match is enough for
 
 **Readers:** For unsigned DNS, three independent operators must return the same key record. Key record witnesses
 are then checked by default; they see the key URL, address and time, not the file or signature.
-A matching capture at least 30 days old in the latest matching run earns `Verified (DNS + public record)`.
-Otherwise the result remains `Verified (DNS, 3 resolvers)` unless a requested HTTPS check is made.
+A matching capture in the latest matching run earns `Verified (DNS + public record)`, with a new-key
+warning (`recent`) while the oldest match is less than 30 days old. Without a match the result remains
+`Verified (DNS, 3 resolvers)` unless a requested HTTPS check is made.
 The newest conflicting capture gives `Unable to verify`; live DNS revocation always wins. DNSSEC
 skips witnesses. Internet Archive and Arquivo.pt supply raw copies; Perma.cc is link-only.
 

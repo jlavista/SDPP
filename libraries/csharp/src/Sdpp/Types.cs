@@ -71,6 +71,8 @@ public sealed record Result(string Status, string Reason, string? Domain = null,
     public IReadOnlyList<Witness> Witnesses => PublicRecord?.Witnesses ?? [];
     public long? FirstSeen => PublicRecord?.FirstSeen;
     public long? OnRecordSince => PublicRecord?.OnRecordSince;
+    /// <summary>True when the oldest matching copy is less than <c>Threshold</c> seconds old: show a new-key warning.</summary>
+    public bool? Recent => PublicRecord?.Recent;
     public long? Threshold => PublicRecord?.Threshold;
     public int? MinWitnesses => PublicRecord?.MinWitnesses;
     public string? Path => Status switch

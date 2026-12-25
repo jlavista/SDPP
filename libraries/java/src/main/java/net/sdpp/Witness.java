@@ -32,12 +32,14 @@ import java.util.regex.Pattern;
 /** A key record witness. Only indexed raw replays count. */
 public record Witness(String id, List<Observation> observations, List<String> links, String note) {
     public record Observation(long at, boolean match, String url) {}
-    public record Assessment(List<Witness> witnesses, Long firstSeen, Long onRecordSince, Long conflict,
+    /** {@code recent}: {@code onRecordSince} is less than {@code threshold} seconds old; show a new-key warning. */
+    public record Assessment(List<Witness> witnesses, Long firstSeen, Long onRecordSince, boolean recent, Long conflict,
                              long threshold, int minWitnesses) {}
     @FunctionalInterface
     public interface Get {
         byte[] fetch(String url, int limit, Long replayTime) throws IOException;
     }
+    /** {@code threshold}: age in seconds below which a public record is recent. It never changes the status. */
     public record Policy(List<String> ids, int minWitnesses, long threshold, Get get) {
         public Policy {
             ids = List.copyOf(ids);
@@ -75,16 +77,17 @@ public record Witness(String id, List<Observation> observations, List<String> li
         var indexed = rows.stream().filter(w -> w.id.equals("ia") || w.id.equals("arquivo")).toList();
         long boundary = indexed.stream().flatMap(w -> w.observations.stream())
                 .filter(o -> !o.match && o.at >= 0 && o.at <= now).mapToLong(Observation::at).max().orElse(-1);
-        var mature = new HashSet<String>();
+        var matching = new HashSet<String>();
         Long first = null;
         for (var w : indexed) {
             for (var o : w.observations) {
                 if (o.at <= boundary || o.at > now) continue;
                 if (first == null || o.at < first) first = o.at;
-                if (o.at <= now - policy.threshold) mature.add(w.id);
+                matching.add(w.id);
             }
         }
-        return new Assessment(List.copyOf(rows), first, mature.size() >= policy.minWitnesses ? first : null,
+        Long since = matching.size() >= policy.minWitnesses ? first : null;
+        return new Assessment(List.copyOf(rows), first, since, since != null && since > now - policy.threshold,
                 first == null && boundary >= 0 ? boundary : null, policy.threshold, policy.minWitnesses);
     }
 

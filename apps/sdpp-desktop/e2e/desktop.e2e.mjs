@@ -378,7 +378,7 @@ try {
         records: [{ status, kind: 'verified', domain: 'example.com', displayDomain: 'example.com', selector: 'press1',
           reason: enabled ? 'Three resolvers agree and dated captures corroborate the key.' : 'Three independent resolvers agree on the key record.',
           timeStatus: 'absent', timeWarnings: [],
-          threshold: 2592000, min_witnesses: 1, on_record_since: enabled ? 1795219200 : null,
+          threshold: 2592000, min_witnesses: 1, on_record_since: enabled ? 1795219200 : null, recent: enabled,
           witnesses: enabled ? [{ id: 'ia', observations: [{ at: 1795219200, match: true, url: `https://web.archive.org/web/20261121000000id_/${url}` }] }] : [] }],
       } });
     });
@@ -386,13 +386,14 @@ try {
     await assertText(page.locator('#verify-drop'), 'signature inside');
     await page.locator('#verify-btn').click();
     await assertText(page.locator('#verify-result'), 'On record since 2026-11-21');
+    await assertText(page.locator('#verify-result .note.warn'), 'the oldest public copy found of this key is less than 30 days old');
     await assertText(page.locator('#verify-result'), 'Internet Archive');
     await page.screenshot({ path: join(shots, 'verify-public-record.png'), fullPage: true });
     await page.locator('input[name=witness]').first().evaluate(el => { el.closest('details').open = true; });
     for (const input of await page.locator('input[name=witness]').all()) await input.uncheck();
     await page.locator('#verify-btn').click();
     await assertText(page.locator('#verify-result'), 'Verified (DNS, 3 resolvers)');
-    assert.doesNotMatch(await page.locator('#verify-result').innerText(), /On record since/);
+    assert.doesNotMatch(await page.locator('#verify-result').innerText(), /On record since|oldest public copy/);
     for (const input of await page.locator('input[name=witness]').all()) await input.check();
     await page.unroute('**/api/verify');
   });

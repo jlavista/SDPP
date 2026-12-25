@@ -560,15 +560,14 @@ func checkDomain(domain, selector, resolver string, opts domainCheckOptions, loo
 		notReady("Serve the exact DNS line at " + httpsURL + " as text/plain with no redirect and at most one final LF.")
 	case opts.NoWitness:
 		notReady("Witness check skipped. Unsigned DNS setup requires a confirmed matching capture.")
-	case r.WitnessReport == nil || r.FirstSeen == nil:
+	case r.WitnessReport == nil || r.OnRecordSince == nil:
 		notReady("Confirm a matching witness capture before using this unsigned DNS key.")
-	case r.OnRecordSince != nil:
+	default:
 		r.Verdict, r.Ready = "Ready (DNS + public record)", true
 		r.Summary = "Three resolvers and the website record agree. On record since " + when(r.OnRecordSince) + "."
-	default:
-		r.Verdict, r.Ready = "Ready (DNS + witness)", true
-		r.Summary = "Three resolvers and the website record agree. Matching capture from " +
-			when(r.FirstSeen) + ". The public-record label for readers normally requires 30 days."
+		if r.Recent {
+			r.Summary += fmt.Sprintf(" Readers also see a new-key warning until that copy is %d days old.", r.Threshold/86400)
+		}
 	}
 	if r.Ready && pubWrong != "" {
 		r.Summary += " Warning: the optional .pub file is present but wrong (" + pubWrong + "); verifiers do not use .pub."
@@ -589,7 +588,7 @@ func (r *checkDomainResult) note() string {
 
 // writeCheckDomain prints the human-readable check-domain report.
 func writeCheckDomain(w io.Writer, r *checkDomainResult) {
-	row := func(label, value string) { fmt.Fprintf(w, "  %-13s%s\n", label, value) }
+	row := func(label, value string) { fmt.Fprintf(w, "  %-12s %s\n", label, value) }
 	more := func(value string) { fmt.Fprintf(w, "  %-13s%s\n", "", value) }
 	fmt.Fprintf(w, "%s, selector %q\n", r.Domain, r.Selector)
 	row("Verdict", r.Verdict)

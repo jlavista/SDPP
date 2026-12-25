@@ -187,8 +187,8 @@ segments, the segments are not adjacent or not at that position, or a non-final 
 **Publishing a key.** Prefer DNSSEC. Authenticated DNS requires no website copy or witness.
 For a proven unsigned delegation, publish the TXT record, check three independent resolvers,
 serve the exact DNS line at `httpsKeyUrl` (HTTP 200, `text/plain`, no redirects, at most one final LF)
-and confirm a matching dated witness replay before using the key. This does not require waiting for
-the reader's age threshold. A successful DNS-only verification does not establish publisher readiness.
+and confirm a matching dated witness replay before using the key. A fresh one is enough; readers see a
+new-key warning until it is 30 days old. A successful DNS-only verification does not establish publisher readiness.
 
 Use one algorithm and one key per domain and selector. Keep a private inventory; never reuse a selector,
 even after deletion or revocation. Set `na` at most once, initially or later. Revoke by leaving `ph=`
@@ -204,8 +204,8 @@ classified DNS takes precedence. A single `lookupTxt` callback is not a quorum. 
 only after agreement when public evidence falls short; never supply this callback without consent.
 Zero-prefix ECS does not hide the requester, domain or selector from a resolver.
 
-**Key record witnesses.** The [witness draft](../public/drafts/draft-lavista-sdpp-witness-01.md)
-and [dated policy](../trust/witness-policy-2026-12-22.json) define the profiles and local defaults.
+**Key record witnesses.** The [witness draft](../public/drafts/draft-lavista-sdpp-witness-02.md)
+and [dated policy](../trust/witness-policy-2026-12-25.json) define the profiles and local defaults.
 The enabled IDs are `ia`, `arquivo` and `perma` (link only). Empty selection disables lookups.
 For indexed services compare exact `https://<domain>/.well-known/sdpp/<selector>.txt` replays
 with the DNS line, removing at most one LF. Do not use a calendar, URL variant, redirect, digest
@@ -214,13 +214,14 @@ key URL, client address and time, never the document, source URL, digest or sign
 
 Merge usable observations by time, newest first. A disagreement at the newest instant, even a tie,
 blocks verification. Stop the matching run at the first conflicting instant. Count distinct indexed
-services with a match in the run at least `threshold` seconds old (default 2,592,000). The minimum
-`minWitnesses` (1 or 2, default 1) affects only the public record label. A service failure or missing
+services with a match in the run. The minimum `minWitnesses` (1 or 2, default 1) affects only the public
+record label. If the oldest match is less than `threshold` seconds old (default 2,592,000), set `recent`
+and show a new-key warning with the label; it never changes the status. A service failure or missing
 capture contributes nothing. Do not interpret observations as continuous publication or signing time.
 
 Report `resolvers`, `witnesses` (ID, dates, match flags, links, notes), `threshold`, `minWitnesses`,
-`firstSeen` (oldest match in the run), `onRecordSince` (same date only if the policy is met)
-and `conflict` (newest mismatch blocking verification). Dates are Unix seconds or absent. Fields
+`firstSeen` (oldest match in the run), `onRecordSince` (same date only if enough witnesses match),
+`recent` and `conflict` (newest mismatch blocking verification). Dates are Unix seconds or absent. Fields
 may be grouped in a public record report and use the language's naming conventions. The live
 authorization paths are `dnssec`, `dns`, `dns+public-record`, and `dns+https`. The four verified
 statuses map to the existing `Verified` summary. `keyLookups` counts distinct DNS owners, not wire
@@ -237,8 +238,8 @@ lookup; policy refusal → `Unable to verify`, no lookup) → SHA-512 digest (`I
 | DNS | Key record | Corroboration or optional check | Result |
 |---|---|---|---|
 | `secure` | matching | none needed | `Verified (DNSSEC)` |
-| `insecure` | three matching answers | matching public record meets policy | `Verified (DNS + public record)` |
-| `insecure` | three matching answers | missing, young, disabled or unavailable; no publisher request | `Verified (DNS, 3 resolvers)` |
+| `insecure` | three matching answers | matching capture (`recent` while the oldest is new) | `Verified (DNS + public record)` |
+| `insecure` | three matching answers | missing, disabled or unavailable; no publisher request | `Verified (DNS, 3 resolvers)` |
 | `insecure` | three matching answers | insufficient archive evidence, consent and identical HTTPS line (optional LF or CRLF) | `Verified (DNS + HTTPS)` |
 | `insecure` | three matching answers | newest usable indexed copy differs, or requested HTTPS check fails | `Unable to verify` |
 | `secure` or `insecure` | revoked (`ph=` empty) | never wait for a copy | `Revoked` |
@@ -363,7 +364,7 @@ callback only for consented cases. No conformance test requires live archives.
    secure DNS answers. For `key_record_cutoff`, choose the record with or without tokens and include the test
    TSA root only when requested. Verify with each `dns_txt` and compare `expect` and any `expect_reason_contains`.
    Cover the full timestamp uncertainty interval, including equality, and reject `na` on revocation.
-7. **`fixtures/sdpp-witness-cases-00.json`**: exercise the resolver matrix, raw indexes, timeline
+7. **`fixtures/sdpp-witness-cases-01.json`**: exercise the resolver matrix, raw indexes, timeline
    boundaries, distinct witnesses, outages, replay validation and pointer limits. Also check
    `witness_tails` in the positive vectors and malformed evidence in the negative vectors.
 8. Interoperability: files signed by the library verify with Go and Python, and the other way round.

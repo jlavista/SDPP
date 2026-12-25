@@ -10,7 +10,7 @@ public class VectorConformance
     [Fact]
     public void KeyRecordWitnesses()
     {
-        var f = Fx.Load("sdpp-witness-cases-00.json");
+        var f = Fx.Load("sdpp-witness-cases-01.json");
         foreach (var test in f.GetProperty("cases").EnumerateArray())
         {
             var rows = new List<Witness>();
@@ -27,6 +27,7 @@ public class VectorConformance
             var result = KeyWitness.Assess(rows.ToArray(), f.GetProperty("now").GetInt64(),
                 new(MinWitnesses: test.GetProperty("minWitnesses").GetInt32()));
             Assert.Equal(test.GetProperty("onRecordSince").Deserialize<long?>(), result.OnRecordSince);
+            Assert.Equal(test.GetProperty("recent").GetBoolean(), result.Recent);
             Assert.Equal(test.S("expected") == Sdpp.UnableToVerify, result.Conflict != null);
             if (test.TryGetProperty("firstSeen", out var first)) Assert.Equal(first.GetInt64(), result.FirstSeen);
         }

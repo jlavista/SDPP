@@ -17,7 +17,9 @@ import (
 	"time"
 )
 
-const WitnessPolicyVersion = "2026-12-22"
+const WitnessPolicyVersion = "2026-12-25"
+
+// WitnessThreshold is the default age, in seconds, below which a public record is Recent.
 const WitnessThreshold = 30 * 86400
 const captureDate = "20060102150405"
 
@@ -133,16 +135,19 @@ type WitnessReport struct {
 	Witnesses     []Witness `json:"witnesses"`
 	FirstSeen     *int64    `json:"first_seen"`
 	OnRecordSince *int64    `json:"on_record_since"`
-	Conflict      *int64    `json:"conflict,omitempty"`
-	Threshold     int64     `json:"threshold"`
-	MinWitnesses  int       `json:"min_witnesses"`
+	// Recent reports that OnRecordSince is less than Threshold seconds old. Show a new-key warning with the result.
+	Recent       bool   `json:"recent"`
+	Conflict     *int64 `json:"conflict,omitempty"`
+	Threshold    int64  `json:"threshold"`
+	MinWitnesses int    `json:"min_witnesses"`
 }
 
 type WitnessOptions struct {
 	// Nil selects all registered profiles; an empty slice disables all queries.
 	IDs          []string
 	MinWitnesses int
-	Threshold    *int64
+	// Threshold sets Recent (nil: WitnessThreshold). It never changes the status.
+	Threshold *int64
 	// Refresh bypasses cached observations when a publisher rechecks a new capture.
 	Refresh bool
 	// Get replaces the bounded HTTP 200 transport. No automatic redirects.
@@ -184,7 +189,7 @@ func assessWitnesses(rows []Witness, now, threshold int64, minimum int) *Witness
 			}
 		}
 	}
-	mature := make(map[string]bool)
+	matching := make(map[string]bool)
 	for _, w := range rows {
 		if w.ID != "ia" && w.ID != "arquivo" {
 			continue
@@ -196,16 +201,15 @@ func assessWitnesses(rows []Witness, now, threshold int64, minimum int) *Witness
 			if report.FirstSeen == nil || o.At < *report.FirstSeen {
 				report.FirstSeen = &o.At
 			}
-			if o.At <= now-threshold {
-				mature[w.ID] = true
-			}
+			matching[w.ID] = true
 		}
 	}
 	if report.FirstSeen == nil && boundary >= 0 {
 		report.Conflict = &boundary
 	}
-	if len(mature) >= minimum {
+	if len(matching) >= minimum {
 		report.OnRecordSince = report.FirstSeen
+		report.Recent = *report.FirstSeen > now-threshold
 	}
 	return report
 }

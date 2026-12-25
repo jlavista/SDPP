@@ -78,8 +78,8 @@ Commands:
   version            Print the version
   help               Show help for a command: sdpp help <command>
 
-Exit codes: 0 success; 1 for an unverified signature, incomplete publication or witness warning;
-2 for usage errors and failures.
+Exit codes: 0 success; 1 for an unverified signature, incomplete publication, or a witness copy that
+conflicts or is not yet saved; 2 for usage errors and failures.
 `
 
 const tsaHelp = `  --tsa URL               use only this RFC 3161 authority (no fallback)
@@ -209,7 +209,8 @@ Options:
   --local-dnssec          verify live DNSSEC proofs locally instead of trusting the resolver
   --no-witness            disable key record witness lookups and links
   --witness LIST          select ia,arquivo,perma (Perma.cc is link only)
-  --min-witnesses N       minimum distinct witnesses at least 30 days old: 1 (default) or 2
+  --min-witnesses N       witnesses that must have a matching copy for the public-record label: 1 (default)
+                          or 2; a warning is shown while the oldest copy is less than 30 days old
   --confirm-publisher     try publisher HTTPS only if uncorroborated (reveals your IP and time)
   --registration          also show when each signing domain was registered, as its registry reports over RDAP
                           (this contacts data.iana.org and the registry); a domain registered less than 30 days
@@ -228,8 +229,8 @@ record without a website file or witness. An uncertain or failed DNSSEC check ca
 
 Unsigned DNS requires three independent matching answers and a matching witness capture
 of https://DOMAIN/.well-known/sdpp/SELECTOR.txt (HTTP 200, text/plain, exact line, optional final LF, no
-redirect). Internet Archive and Arquivo.pt see your address and the key URL. A new match suffices for setup;
-the public-record label normally takes 30 days. A conflicting latest capture blocks readiness.
+redirect). Internet Archive and Arquivo.pt see your address and the key URL. A new match suffices; readers
+see a new-key warning until it is 30 days old. A conflicting latest capture blocks readiness.
 
 This diagnostic checks the website record for unsigned DNS and the optional SELECTOR.pub file.
 Access-Control-Allow-Origin: * enables browser checks.
@@ -604,7 +605,7 @@ func (c *cli) warn(message string) { fmt.Fprintf(c.stderr, "warning: %s\n", mess
 
 func (c *cli) note(message string) { fmt.Fprintln(c.stderr, message) }
 
-func (c *cli) row(label, value string) { fmt.Fprintf(c.stdout, "  %-13s%s\n", label, value) }
+func (c *cli) row(label, value string) { fmt.Fprintf(c.stdout, "  %-12s %s\n", label, value) }
 
 // --- keygen ---------------------------------------------------------------------------------------
 

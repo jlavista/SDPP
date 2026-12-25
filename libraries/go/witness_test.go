@@ -27,6 +27,7 @@ func TestWitnessCases(t *testing.T) {
 			Captures                 []string
 			MinWitnesses             int
 			OnRecordSince, FirstSeen *int64
+			Recent                   bool
 		}
 		DNS []struct {
 			Answers  []string
@@ -42,7 +43,7 @@ func TestWitnessCases(t *testing.T) {
 			Arquivo string
 		}
 	}
-	data, err := os.ReadFile(filepath.Join("..", "..", "fixtures", "sdpp-witness-cases-00.json"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "fixtures", "sdpp-witness-cases-01.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +62,7 @@ func TestWitnessCases(t *testing.T) {
 				rows = append(rows, Witness{ID: r.ID, Observations: []Observation{{At: r.At, Match: line == f.Record}}})
 			}
 			got := assessWitnesses(rows, f.Now, f.Threshold, c.MinWitnesses)
-			if !reflect.DeepEqual(got.OnRecordSince, c.OnRecordSince) || (got.Conflict != nil) != (c.Expected == StatusUnableToVerify) ||
+			if !reflect.DeepEqual(got.OnRecordSince, c.OnRecordSince) || got.Recent != c.Recent || (got.Conflict != nil) != (c.Expected == StatusUnableToVerify) ||
 				(c.FirstSeen != nil && !reflect.DeepEqual(got.FirstSeen, c.FirstSeen)) {
 				t.Fatalf("wrong timeline: %+v", got)
 			}

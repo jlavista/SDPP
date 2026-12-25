@@ -158,7 +158,7 @@ test('the offline sample, tampering, downloads and conformance checks make no ne
   expect(await vectors.locator('li[data-pass="false"]').allTextContents()).toEqual([]);
   await expect(vectors.locator('strong')).toHaveText(/^(\d+)\/\1 offline checks passed$/);
   for (const [group, count] of [['Negative vectors', 1], ['DNS and HTTPS assurance', 47], ['HTTPS redirects', 26],
-    ['Key record witnesses', 26],
+    ['Key record witnesses', 28],
     ['Timestamps', 1], ['Embedded signatures', 1], ['Key files', 1]] as const) {
     const items = vectors.locator('li', { hasText: `· ${group} ·` });
     if (count === 1) expect(await items.count(), group).toBeGreaterThan(0);
@@ -489,7 +489,7 @@ test.describe('Reading guides without JavaScript', () => {
       ['Negative vectors (JSON)', 'sdpp-negative-vectors-00.json'],
       ['Evidence and retirement vectors (JSON)', 'sdpp-evidence-vectors-00.json'],
       ['DNS and HTTPS assurance cases (JSON)', 'sdpp-dns-assurance-cases-00.json'],
-      ['Key record witness cases (JSON)', 'sdpp-witness-cases-00.json'],
+      ['Key record witness cases (JSON)', 'sdpp-witness-cases-01.json'],
       ['RFC 3161 timestamp example (JSON)', 'sdpp-timestamp-example-00.json'],
       ['Embedded signature test vectors (JSON)', 'sdpp-embedded-vectors-00.json'],
     ]) await checkDownload(name, `fixtures/${file}`);
@@ -501,8 +501,8 @@ test.describe('Reading guides without JavaScript', () => {
     await expect(page.getByRole('heading', { name: 'Reference Test Vector' })).toBeVisible();
     expect(await noOverflow(page)).toBe(true);
     await checkDownload('Download the core draft (IETF Markdown)', 'public/drafts/draft-lavista-sdpp-04.md');
-    await checkDownload('Download the witness draft (IETF Markdown)', 'public/drafts/draft-lavista-sdpp-witness-01.md');
-    await checkDownload('Witness policy (JSON)', 'trust/witness-policy-2026-12-22.json');
+    await checkDownload('Download the witness draft (IETF Markdown)', 'public/drafts/draft-lavista-sdpp-witness-02.md');
+    await checkDownload('Witness policy (JSON)', 'trust/witness-policy-2026-12-25.json');
     for (const [label, part, revision, anchor] of [
       ['evidence', 'evidence', '03', 'trust-policy-and-reporting'],
       ['embedded-bindings', 'embedded', '03', 'html'],

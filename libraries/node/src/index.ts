@@ -127,6 +127,8 @@ export interface Result {
   conflict?: number | null;
   firstSeen?: number | null;
   onRecordSince?: number | null;
+  /** The oldest matching copy is less than `threshold` seconds old. Show a new-key warning with the result. */
+  recent?: boolean;
   publisherConsentRequired?: boolean;
   status: Status; reason: string; domain: string | null; selector: string | null; algorithm: string | null;
   time: number | null; timeEvidence: TimeEvidence | null; archiveEvidence?: ArchiveEvidence | null;
@@ -200,6 +202,7 @@ export interface VerifyOptions extends FileOptions {
   /** Independent classified answers. Return null only for an unavailable transport. */
   lookupProvider?: (name: string, provider: ResolverName) => Answer | null | Promise<Answer | null>;
   witnesses?: readonly WitnessId[];
+  /** Age in seconds below which a public-record result is `recent` (default 30 days). It never changes the status. */
   threshold?: number;
   minWitnesses?: number;
   witnessGet?: (url: string, limit: number, signal: AbortSignal, at?: number) => Promise<Uint8Array>;
@@ -792,7 +795,7 @@ function report(value: core.Report): Report {
   const records = value.records.map((r): Result => ({
     ...(r.resolvers ? { resolvers: r.resolvers.map(p => p.toLowerCase()) } : {}),
     ...(r.witnesses ? { witnesses: r.witnesses, threshold: r.threshold, minWitnesses: r.minWitnesses,
-      firstSeen: r.firstSeen, onRecordSince: r.onRecordSince, conflict: r.conflict } : {}),
+      firstSeen: r.firstSeen, onRecordSince: r.onRecordSince, recent: r.recent, conflict: r.conflict } : {}),
     ...(r.publisherConsentRequired ? { publisherConsentRequired: true } : {}),
     status: r.status, reason: r.reason, domain: r.domain, selector: r.selector, algorithm: r.algorithm, time: r.time,
     timeEvidence: evidence(r.timeEvidence),

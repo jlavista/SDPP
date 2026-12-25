@@ -1161,7 +1161,12 @@ impl Lookups<'_> {
                 return Err(Error::Discovery(format!("Newest public record differs from DNS at {}", iso(at))));
             }
             if report.on_record_since.is_some() {
-                return Ok((Status::VerifiedPublicRecord, "Three resolvers agree and dated captures corroborate the key".into()));
+                let reason = if report.recent {
+                    "Three resolvers agree, but the captures that corroborate the key are recent"
+                } else {
+                    "Three resolvers agree and dated captures corroborate the key"
+                };
+                return Ok((Status::VerifiedPublicRecord, reason.into()));
             }
         }
         if self.options.fetch_https_key.is_none() {

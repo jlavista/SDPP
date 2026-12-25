@@ -1202,6 +1202,9 @@ func (v *verifier) authorize(record *Record, lk *lookup, report *Report, result 
 		if public.Conflict != nil {
 			return StatusUnableToVerify, "Newest public key record differs from DNS at " + time.Unix(*public.Conflict, 0).UTC().Format(time.RFC3339), notAfter
 		}
+		if public.OnRecordSince != nil && public.Recent {
+			return StatusVerifiedPublicRecord, "Three resolvers agree, but the captures that corroborate the key are recent", notAfter
+		}
 		if public.OnRecordSince != nil {
 			return StatusVerifiedPublicRecord, "Three resolvers agree and dated captures corroborate the key", notAfter
 		}

@@ -7,7 +7,7 @@ import sdpp
 from sdpp import cli, core, doh, witness, witness_publish
 from support import DOMAIN, KEY87, TXT, pq_fixture, samples
 
-F = pq_fixture("sdpp-witness-cases-00.json")
+F = pq_fixture("sdpp-witness-cases-01.json")
 LINE = TXT["key1._sdpp.example.org"]
 
 
@@ -22,7 +22,7 @@ def test_timeline(case):
             groups.setdefault(c["id"], []).append(obs)
     result = witness.assess(tuple(witness.Witness(i, tuple(rows)) for i, rows in groups.items()),
                             F["now"], case["minWitnesses"])
-    assert result.on_record_since == case["onRecordSince"]
+    assert result.on_record_since == case["onRecordSince"] and result.recent is case["recent"]
     assert (result.conflict is not None) == (case["expected"] == "Unable to verify")
     if "firstSeen" in case:
         assert case["firstSeen"] == result.first_seen
@@ -80,7 +80,12 @@ def test_profiles_and_conflict(monkeypatch):
                            witness_get=get, fetch_https_key=lambda *args: pytest.fail("publisher"), **kwargs)
     replay = {"ia": LINE, "arquivo": LINE}
     row = verify(min_witnesses=2).records[0]
-    assert row.status == sdpp.VERIFIED_PUBLIC_RECORD and row.on_record_since == 1795219200
+    assert row.status == sdpp.VERIFIED_PUBLIC_RECORD and row.on_record_since == 1795219200 and row.recent is False
+    assert not [text for _, text in cli._witness_rows(row) if text.startswith("WARNING")]
+    # The age of the oldest copy changes only the warning, never the status.
+    row = verify(threshold=40 * 86400).records[0]
+    assert row.status == sdpp.VERIFIED_PUBLIC_RECORD and row.recent is True and "recent" in row.reason
+    assert ("", "WARNING: the oldest matching copy is less than 40 days old; make sure you expect a new key") in cli._witness_rows(row)
     assert row.witnesses[-1].links == ("https://perma.cc/AB12-CD34",)
     replay["arquivo"] = F["record"]
     assert verify().records[0].status == sdpp.UNABLE_TO_VERIFY

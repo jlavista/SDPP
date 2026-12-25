@@ -23,7 +23,7 @@ const TEST_VECTORS: &str = "sdpp-test-vectors-00.json";
 const KEY_FILES: &str = "sdpp-keyfile-vectors-00.json";
 const NEGATIVE: &str = "sdpp-negative-vectors-00.json";
 const DNS_CASES: &str = "sdpp-dns-assurance-cases-00.json";
-const WITNESSES: &str = "sdpp-witness-cases-00.json";
+const WITNESSES: &str = "sdpp-witness-cases-01.json";
 const TIMESTAMP: &str = "sdpp-timestamp-example-00.json";
 const EMBEDDED: &str = "sdpp-embedded-vectors-00.json";
 /// The reference vector the other fixtures build on.
@@ -132,6 +132,7 @@ fn witness_timelines_and_pointers() {
         let policy = WitnessPolicy { min_witnesses: test["minWitnesses"].as_u64().unwrap() as usize, ..Default::default() };
         let report = WitnessReport::assess(rows, f["now"].as_u64().unwrap(), &policy).unwrap();
         assert_eq!(report.on_record_since, test["onRecordSince"].as_u64(), "{test}");
+        assert_eq!(report.recent, test["recent"].as_bool().unwrap(), "{test}");
         assert_eq!(report.conflict.is_some(), test["expected"] == UNABLE_TO_VERIFY, "{test}");
         if test.get("firstSeen").is_some() {
             assert_eq!(report.first_seen, test["firstSeen"].as_u64());

@@ -8,7 +8,7 @@ const SITE = 'https://sdpp.net';
 const DRAFTS = new Map([
   ['SDPPCORE', { prefix: 'core', docname: 'draft-lavista-sdpp-04' }],
   ['SDPPEVIDENCE', { prefix: 'evidence', docname: 'draft-lavista-sdpp-evidence-03' }],
-  ['SDPPWITNESS', { prefix: 'witness', docname: 'draft-lavista-sdpp-witness-01' }],
+  ['SDPPWITNESS', { prefix: 'witness', docname: 'draft-lavista-sdpp-witness-02' }],
   ['SDPPEMB', { prefix: 'embedded', docname: 'draft-lavista-sdpp-embedded-03' }],
 ]);
 

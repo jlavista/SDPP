@@ -164,8 +164,8 @@ test('setup wizard walks a publisher through key creation, DNS check, website fi
   // Recheck after publication without reloading the page or waiting for the reader cache to expire.
   state.capture = 'match';
   await page.locator('#w4-verify').click();
-  await expect(page.locator('#w4-verify-result')).toContainText('Ready (DNS + witness)');
-  await expect(page.locator('#w4-verify-result')).toContainText('30 days');
+  await expect(page.locator('#w4-verify-result')).toContainText('Ready (DNS + public record)');
+  await expect(page.locator('#w4-verify-result')).toContainText('Readers also see a new-key warning until that copy is 30 days old.');
   await expect(page.locator('#w4-done')).toBeVisible();
   await expect(page.locator('#w4-sign-link')).toHaveAttribute('href', './sign-file.html');
   await expect(page.locator('#w4-rev-line')).toHaveText('v=SDPP1; a=mldsa87; ph=');

@@ -228,15 +228,16 @@ the publisher. A direct confirmation cannot replace the three-resolver check or 
 
 For unsigned DNS, three independent operators must return the same key record. Key record witnesses
 are then checked by default; they see the key URL, address and time, not the file or signature.
-A matching capture at least 30 days old in the latest matching run earns `Verified (DNS + public record)`.
-Otherwise the result remains `Verified (DNS, 3 resolvers)` unless a requested HTTPS check is made.
+A matching capture in the latest matching run earns `Verified (DNS + public record)`, with a new-key
+warning (`recent`) while the oldest match is less than 30 days old. Without a match the result remains
+`Verified (DNS, 3 resolvers)` unless a requested HTTPS check is made.
 The newest conflicting capture gives `Unable to verify`; live DNS revocation always wins. DNSSEC
 skips witnesses. Internet Archive and Arquivo.pt supply raw copies; Perma.cc is link-only.
 
 `VerifyOptions.Witness` accepts `WitnessOptions{IDs: []string{}}` to disable lookups or `WitnessOptions{MinWitnesses: 2}` to require both archives for the stronger label. Use `LookupProvider` for independent test answers and `WitnessOptions.Get` for recorded replies. Check `Result.WitnessReport`; sign with `WitnessPointers`.
 Up to four unsigned `wit=id:locator` fields fit within the eight-field evidence limit.
 Unknown IDs are preserved but not contacted. The observation dates are not proof of signing time.
-The synthetic `sdpp-witness-cases-00.json` fixture exercises this policy offline.
+The synthetic `sdpp-witness-cases-01.json` fixture exercises this policy offline.
 
 | Signature | Description |
 |---|---|
@@ -282,8 +283,8 @@ signature (`Invalid`, no lookup) → timestamps (checked against any retirement 
 | DNS | Key record | Corroboration or optional check | Result |
 |---|---|---|---|
 | `secure` | matching | none needed | `Verified (DNSSEC)` |
-| `insecure` | three matching answers | matching public record meets policy | `Verified (DNS + public record)` |
-| `insecure` | three matching answers | missing, young, disabled or unavailable; no publisher request | `Verified (DNS, 3 resolvers)` |
+| `insecure` | three matching answers | matching capture (`recent` while the oldest is new) | `Verified (DNS + public record)` |
+| `insecure` | three matching answers | missing, disabled or unavailable; no publisher request | `Verified (DNS, 3 resolvers)` |
 | `insecure` | three matching answers | insufficient archive evidence, consent and identical HTTPS line (optional LF or CRLF) | `Verified (DNS + HTTPS)` |
 | `insecure` | three matching answers | newest usable indexed copy differs, or requested HTTPS check fails | `Unable to verify` |
 | `secure` or `insecure` | revoked (`ph=` empty) | never wait for a copy | `Revoked` |

@@ -978,7 +978,8 @@ final class Core {
             if (result.conflict() != null) return new String[]{Sdpp.UNABLE_TO_VERIFY,
                     "Newest public record differs from DNS at " + java.time.Instant.ofEpochSecond(result.conflict())};
             if (result.onRecordSince() != null) return new String[]{Sdpp.VERIFIED_PUBLIC_RECORD,
-                    "Three resolvers agree and dated captures corroborate the key"};
+                    result.recent() ? "Three resolvers agree, but the captures that corroborate the key are recent"
+                            : "Three resolvers agree and dated captures corroborate the key"};
         }
         if (confirm == null) return new String[]{Sdpp.VERIFIED_DNS, "Three independent resolvers agree on the key record"};
         if (!fetch(record, lk, confirm, counters)) {

@@ -104,19 +104,30 @@ func TestCheckDomainUnsignedPublication(t *testing.T) {
 			return nil, errOffline
 		}
 	}
-	check := func(code int, want string) {
+	check := func(code int, want string) checkDomainResult {
 		t.Helper()
 		var result checkDomainResult
 		got, errs := runJSON(t, &result, "check-domain", "example.org", "key1", "--json")
 		if got != code || errs != "" || result.Ready != (code == 0) || !strings.Contains(result.Verdict, want) {
 			t.Fatalf("want %d %s, got %d %s %s", code, want, got, result.Verdict, errs)
 		}
+		return result
 	}
 	check(1, "Confirm a matching witness capture")
 	stamp = time.Now().UTC().Add(-time.Hour).Format("20060102150405")
-	check(0, "Ready (DNS + witness)")
+	const note = "Readers also see a new-key warning until that copy is 30 days old."
+	fresh := check(0, "Ready (DNS + public record)")
+	if !fresh.Recent || !strings.Contains(fresh.Summary, note) || witnessRows(fresh.WitnessReport)[1][1] !=
+		"WARNING: the oldest matching copy is less than 30 days old; make sure you expect a new key" {
+		t.Fatalf("missing new-key warning: %+v", fresh)
+	}
+	if _, out, _ := runCLI(t, "", "check-domain", "example.org", "key1"); !strings.Contains(out, "\n  Public record On record since ") {
+		t.Fatalf("label and value run together: %s", out)
+	}
 	stamp = time.Now().UTC().Add(-31 * 24 * time.Hour).Format("20060102150405")
-	check(0, "Ready (DNS + public record)")
+	if old := check(0, "Ready (DNS + public record)"); old.Recent || strings.Contains(old.Summary, note) {
+		t.Fatalf("unexpected new-key warning: %+v", old)
+	}
 	capture = keyLine(t, newKey(t, "mldsa65"))
 	check(1, "Newest public key record differs")
 	capture = line

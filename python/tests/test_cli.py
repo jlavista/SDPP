@@ -555,7 +555,8 @@ def test_verify_output_json_and_exit_codes(env):
     assert code == 0 and list(result) == ["file", "binding", "records", "key_lookups", "https_lookups", "summary", "verified"]
     (record,) = result["records"]
     assert list(record) == ["status", "reason", "domain", "selector", "algorithm", "time", "time_evidence",
-                            "path", "resolvers", "witnesses", "first_seen", "on_record_since", "threshold", "min_witnesses", "conflict"]
+                            "path", "resolvers", "witnesses", "first_seen", "on_record_since", "recent", "threshold", "min_witnesses",
+                            "conflict"]
     assert record["path"] == "dnssec" and record["witnesses"] == []
     assert record["time_evidence"] == {
         "proofs": [{"token": 1, "renewal": False, "time": GEN_TIME, "authority": SIGNER,

@@ -287,7 +287,7 @@ function detailsPanel(row: Result, lookupNote: string): HTMLDetailsElement {
   }
   if (row.resolvers?.length) add('DNS answers', row.resolvers.join(', '));
   if (row.witnesses?.length) {
-    add('Public record policy', `${row.minWitnesses} witness(es) at least ${row.threshold! / 86400} days ago`);
+    add('Public record policy', `${row.minWitnesses} matching witness(es); warns below ${row.threshold! / 86400} days`);
     for (const w of row.witnesses) {
       const name = { ia: 'Internet Archive', arquivo: 'Arquivo.pt', perma: 'Perma.cc' }[w.id];
       const section = element('p', `${name}: ${w.note}`);
@@ -393,6 +393,12 @@ export function show(
         : row.reason);
       reason.className = 'verdict-reason';
       body.append(headline, reason);
+      if (success && !fixture && row.recent) {
+        const warning = element('p', `Warning: the oldest public copy found of this key is less than ${
+          row.threshold! / 86400} days old. If you didn't expect a new key, check with the publisher.`);
+        warning.className = 'verdict-warning';
+        body.append(warning);
+      }
     } else {
       const reason = element('p', row.reason);
       reason.className = 'verdict-reason';
@@ -429,7 +435,7 @@ export function show(
       const since = row.onRecordSince, first = row.firstSeen;
       facts.append(factRow('Public record', row.conflict != null ? `Conflicting capture at ${formatUtc(row.conflict).iso}`
         : since != null ? `On record since ${formatUtc(since).iso}` : first != null
-          ? `Key first seen ${formatUtc(first).iso}; policy not met` : 'No usable capture. See Details for availability.'));
+          ? `Key first seen ${formatUtc(first).iso}; ${row.minWitnesses} witnesses required` : 'No usable capture. See Details for availability.'));
     }
     for (const { label, rows } of signals?.[index] ?? []) {
       facts.append(factRow(label, element('span', rows[0]), ...rows.slice(1).map(sub)));

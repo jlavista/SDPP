@@ -586,7 +586,9 @@ internal static class Core
                 if (result.Conflict != null)
                     return (UnableToVerify, $"Newest public record differs from DNS at {DateTimeOffset.FromUnixTimeSeconds(result.Conflict.Value):u}");
                 if (result.OnRecordSince != null)
-                    return (Sdpp.VerifiedPublicRecord, "Three resolvers agree and dated captures corroborate the key");
+                    return (Sdpp.VerifiedPublicRecord, result.Recent
+                        ? "Three resolvers agree, but the captures that corroborate the key are recent"
+                        : "Three resolvers agree and dated captures corroborate the key");
             }
             if (Confirm is null) return (Sdpp.VerifiedDns, "Three independent resolvers agree on the key record");
             var body = Fetch();

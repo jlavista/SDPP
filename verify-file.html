@@ -292,7 +292,7 @@
             <dl class="compact-dl">
               <div><dt>Verified (DNSSEC)</dt><dd>Exact bytes match; the ML-DSA key is authorized by a DNSSEC-authenticated key record. No publisher HTTPS request.</dd></div>
               <div><dt>Verified (DNS, 3 resolvers)</dt><dd>Three independent resolvers returned the same matching key for a proven unsigned delegation.</dd></div>
-              <div><dt>Verified (DNS + public record)</dt><dd>The same DNS check, plus a matching observation at least 30 days old in the latest matching run. Details shows which copies were compared. This does not prove continuous publication.</dd></div>
+              <div><dt>Verified (DNS + public record)</dt><dd>The same DNS check, plus a matching observation in the latest matching run. A new-key warning appears while the oldest one is less than 30 days old: make sure you expected a new key. Details shows which copies were compared. This does not prove continuous publication.</dd></div>
               <div><dt>Verified (DNS + HTTPS)</dt><dd>Three resolvers agreed, the public record was insufficient and you consented to a direct check. The publisher served the same line over HTTPS.</dd></div>
               <div><dt>Invalid</dt><dd>The file bytes, record framing, or signature failed a local check (zero network lookups).</dd></div>
               <div><dt>Revoked</dt><dd>Live DNS reports an empty <code>ph=</code> for this selector. No archive, timestamp or HTTPS copy can reverse it.</dd></div>

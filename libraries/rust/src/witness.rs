@@ -14,7 +14,7 @@ pub struct WitnessPolicy {
     /// Registered identifiers. An empty selection disables all witness requests.
     pub ids: Vec<String>,
     pub min_witnesses: usize,
-    /// Minimum age in seconds.
+    /// Age in seconds below which a public record is `recent`. It never changes the status.
     pub threshold: u64,
     /// Optional transport: URL, byte limit and expected replay time (`None` for an index).
     pub get: Option<Get>,
@@ -63,6 +63,8 @@ pub struct WitnessReport {
     pub witnesses: Vec<Witness>,
     pub first_seen: Option<u64>,
     pub on_record_since: Option<u64>,
+    /// `on_record_since` is less than `threshold` seconds old. Show a new-key warning with the result.
+    pub recent: bool,
     pub conflict: Option<u64>,
     pub threshold: u64,
     pub min_witnesses: usize,
@@ -97,21 +99,20 @@ impl WitnessReport {
         let boundary = indexed.clone().flat_map(|w| &w.observations)
             .filter(|o| !o.matches && o.at <= now).map(|o| o.at).max();
         let mut first_seen = None;
-        let mut mature = HashSet::new();
+        let mut matching = HashSet::new();
         for w in indexed {
             for o in &w.observations {
                 if o.at > now || boundary.is_some_and(|b| o.at <= b) {
                     continue;
                 }
                 first_seen = Some(o.at.min(first_seen.unwrap_or(o.at)));
-                if now - o.at >= policy.threshold {
-                    mature.insert(&w.id);
-                }
+                matching.insert(&w.id);
             }
         }
-        let on_record_since = first_seen.filter(|_| mature.len() >= policy.min_witnesses);
+        let on_record_since = first_seen.filter(|_| matching.len() >= policy.min_witnesses);
+        let recent = on_record_since.is_some_and(|at| now - at < policy.threshold);
         Ok(Self {
-            witnesses, first_seen, on_record_since, conflict: boundary.filter(|_| first_seen.is_none()),
+            witnesses, first_seen, on_record_since, recent, conflict: boundary.filter(|_| first_seen.is_none()),
             threshold: policy.threshold, min_witnesses: policy.min_witnesses,
         })
     }

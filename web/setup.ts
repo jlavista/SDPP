@@ -705,7 +705,7 @@ export function wireSetupWizard() {
 
     if (record) {
       const finding = publicRecordFinding(record);
-      addRow(record.firstSeen != null ? 'ok' : record.conflict != null ? 'fail' : 'warn',
+      addRow(record.onRecordSince != null ? 'ok' : record.conflict != null ? 'fail' : 'warn',
         'Public record', [finding.summary, ...finding.details].join(' '));
     } else if (matchesOurKey && dns.diag.state === 'insecure') {
       addRow('warn', 'Public record', 'Witness check skipped. Enable it to confirm a matching capture.');
