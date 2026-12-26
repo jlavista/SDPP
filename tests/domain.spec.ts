@@ -148,6 +148,8 @@ test('the domain checker reports DNSSEC, resolver agreement, revocation and opti
     await result.getByRole('button', { name: 'Check public record' }).click();
     await expect(result).toContainText('On record since 2025-01-01');
     await expect(result).toContainText('via the SDPP relay');
+    await expect(result.getByRole('link', { name: /Perma.cc AB12-CD34 - listed 2025-01-01/ })).toHaveAttribute('href', 'https://perma.cc/AB12-CD34');
+    await expect(result.getByRole('link', { name: /TimeGate/ })).toHaveAttribute('href', `https://perma.cc/timegate/${ref.https_url}`);
     await expect(badge).toHaveText(expected);
   };
   await checkRecord('Ready (DNS + public record)');

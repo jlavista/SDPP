@@ -19,13 +19,26 @@ function answer(id: keyof RelayResults, entries: unknown[], target: string, now:
   const notes: string[] = [];
   if (entry.cached === true) notes.push('Cached by the relay.');
   if (entry.truncated === true) notes.push('History truncated.');
-  if (id === 'perma' && entry.status === 'metadata_only') {
-    for (const link of entry.links) {
-      if (object(link) && typeof link.url === 'string' && /^https:\/\/perma\.cc\/[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(link.url)) {
-        result.links.push(link.url);
-      }
+  if (id === 'perma' && (entry.status === 'metadata_only' || entry.status === 'unavailable')) {
+    const dates: Record<string, string> = {};
+    result.listing = { timegate: `https://perma.cc/timegate/${target}`, dates };
+    if (entry.status === 'unavailable') {
+      const blocked = Array.isArray(entry.errors) && entry.errors.some(e => object(e) && e.httpStatus === 403);
+      result.note = blocked ? 'Perma.cc blocked the relay (HTTP 403). Capture status unknown.'
+        : 'Perma.cc unavailable. Capture status unknown.';
+      return result;
     }
-    notes.push('Links only; not corroboration.');
+    for (const link of entry.links) {
+      if (!object(link) || typeof link.url !== 'string' || !/^https:\/\/perma\.cc\/[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(link.url)) continue;
+      result.links.push(link.url);
+      if (typeof link.createdAt !== 'string') continue;
+      const at = Date.parse(link.createdAt);
+      if (!Number.isFinite(at) || at < 0 || Math.floor(at / 1000) > now) continue;
+      const iso = new Date(at).toISOString();
+      if (link.createdAt === iso || link.createdAt === iso.replace('.000Z', 'Z')) dates[link.url] = iso.replace('.000Z', 'Z');
+    }
+    if (!result.links.length) return result;
+    notes.push('Links only. SDPP did not compare the archived text. Perma.cc may ask you to confirm you are human.');
   } else if (id !== 'perma' && (entry.status === 'ok' || entry.status === 'partial')) {
     for (const capture of entry.captures) {
       if (!object(capture) || capture.originalUrl !== target || capture.originalStatus !== 200 ||

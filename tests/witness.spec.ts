@@ -62,6 +62,8 @@ test('only the public identity goes to the relay after DNS agreement; Wayback re
   await expect(result).not.toContainText('Warning: the oldest public copy');
   await expect(result).toContainText('Public record via SDPP relay');
   await expect(result.locator('a[href="https://perma.cc/AB12-CD34"]')).toHaveCount(2);
+  await expect(result.locator('a[href="https://perma.cc/AB12-CD34"]').first()).toContainText('listed 2026-11-22T00:00:00Z');
+  await expect(result.locator(`a[href="https://perma.cc/timegate/${cases.url}"]`)).toHaveCount(2);
   await expect(result.locator('a[href^="https://web.archive.org/web/20261122000000id_/"]')).toHaveCount(2);
   expect(calls).toHaveLength(1);
   expect(calls[0].method()).toBe('GET');
@@ -84,6 +86,46 @@ test('only the public identity goes to the relay after DNS agreement; Wayback re
   await clickVerify(page);
   await expect(result).toContainText('Verified (DNS, 3 resolvers)');
   expect([...new Set(requests)].sort()).toEqual(['cloudflare-dns.com', 'dns.google', 'dns.quad9.net']);
+});
+
+test('Perma links are manual, preserve fractional dates and distinguish an HTTP 403 from a missing listing', async ({ page }) => {
+  const reply = archiveReply('example.org', 'key1');
+  const metadata = { id: 'perma', status: 'metadata_only', captures: [], links: [
+    { url: 'https://perma.cc/F7G3-KNKJ', createdAt: '2026-11-25T13:01:49.688Z' },
+    { url: 'https://perma.cc/AB12-CD34', createdAt: '2099-01-01T00:00:00.000Z' },
+    { url: 'https://other.example/AB12-CD34', createdAt: '2026-01-01T00:00:00.000Z' },
+  ] };
+  const blocked = { ...metadata, status: 'unavailable', links: [], errors: [{ httpStatus: 403 }] };
+  const missing = { ...metadata, status: 'not_found', links: [] };
+  let perma = metadata;
+  const { requests } = await unsigned(page, route => route.fulfill({
+    headers: ACAO, contentType: 'application/json',
+    body: JSON.stringify({ ...reply, witnesses: [...reply.witnesses.slice(0, 2), perma] }),
+  }));
+  await selectFiles(page, content, `${ref.record}\n`);
+  const result = outcome(page);
+  const gate = result.locator('a[href^="https://perma.cc/timegate/"]');
+  const check = async (message: string) => {
+    await clickVerify(page);
+    await expect(result.locator('strong')).toHaveText('Verified (DNS, 3 resolvers)');
+    await result.locator('details summary').click();
+    await expect(result).toContainText(message);
+  };
+  await check('Perma.cc lists the URL, but no archived key text was available');
+  await expect(gate).toHaveAttribute('href', `https://perma.cc/timegate/${cases.url}`);
+  await expect(gate).toHaveAttribute('rel', 'noopener noreferrer');
+  const capture = result.locator('a[href="https://perma.cc/F7G3-KNKJ"]');
+  await expect(capture).toHaveText('Perma.cc F7G3-KNKJ - listed 2026-11-25T13:01:49.688Z');
+  await expect(result).not.toContainText('2099');
+  await expect(result.locator('a[href^="https://other.example/"]')).toHaveCount(0);
+  perma = blocked;
+  await check('Perma.cc blocked the relay (HTTP 403)');
+  await expect(gate).toBeVisible();
+  await expect(capture).toHaveCount(0);
+  perma = missing;
+  await check('Perma.cc: No capture found.');
+  await expect(gate).toHaveCount(0);
+  expect(requests).not.toContain('perma.cc');
 });
 
 test('a relayed conflict stops verification, and a revoked or mismatched live key skips the relay', async ({ page }) => {
