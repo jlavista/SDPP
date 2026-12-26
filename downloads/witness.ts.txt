@@ -1,6 +1,6 @@
 import { DiscoveryError, FormatError, httpsKeyUrl, octets, owner, parseKeyRecord } from './core';
 
-export const WITNESS_VERSION = '2026-12-22';
+export const WITNESS_VERSION = '2026-12-25';
 export const WITNESS_IDS = ['ia', 'arquivo', 'perma'] as const;
 type Id = typeof WITNESS_IDS[number];
 type Index = Exclude<Id, 'perma'>;
@@ -10,6 +10,8 @@ export interface Assessment {
   witnesses: Witness[];
   firstSeen: number | null;
   onRecordSince: number | null;
+  /** The oldest matching copy is less than `threshold` seconds old. Show a new-key warning with the result. */
+  recent: boolean;
   conflict: number | null;
   threshold: number;
   minWitnesses: number;
@@ -17,6 +19,7 @@ export interface Assessment {
 export interface WitnessOptions {
   witnesses?: readonly Id[];
   minWitnesses?: number;
+  /** Age in seconds below which a result is `recent` (default 30 days). It never changes the status. */
   threshold?: number;
   browser?: boolean;
   /** Explicit publisher checks need to see captures made since the last check. */
@@ -55,9 +58,9 @@ export function assess(witnesses: Witness[], now: number, minWitnesses = 1, thre
   const boundary = Math.max(-1, ...all.filter(o => !o.match).map(o => o.at));
   const run = all.filter(o => o.at > boundary);
   const firstSeen = run.length ? Math.min(...run.map(o => o.at)) : null;
-  const mature = new Set(run.filter(o => o.at <= now - threshold).map(o => o.id));
-  return { witnesses, firstSeen, threshold, minWitnesses, conflict: !run.length && boundary >= 0 ? boundary : null,
-    onRecordSince: mature.size >= minWitnesses ? firstSeen : null };
+  const onRecordSince = new Set(run.map(o => o.id)).size >= minWitnesses ? firstSeen : null;
+  return { witnesses, firstSeen, onRecordSince, recent: onRecordSince !== null && onRecordSince > now - threshold,
+    threshold, minWitnesses, conflict: !run.length && boundary >= 0 ? boundary : null };
 }
 
 const replay = { ia: 'https://web.archive.org/web/', arquivo: 'https://arquivo.pt/noFrame/replay/' };

@@ -1,0 +1,31 @@
+{
+  "version": "2026-12-25",
+  "threshold": 2592000,
+  "note": "A public-record result whose oldest matching copy is less than threshold seconds old carries a new-key warning. Its status does not change.",
+  "minWitnesses": 1,
+  "witnesses": [
+    {
+      "id": "ia",
+      "operator": "Internet Archive",
+      "list": "https://web.archive.org/cdx/search/cdx",
+      "replay": "https://web.archive.org/web/{timestamp}id_/{url}",
+      "browser": "link",
+      "save": "https://web.archive.org/save/"
+    },
+    {
+      "id": "arquivo",
+      "operator": "Arquivo.pt",
+      "list": "https://arquivo.pt/wayback/cdx",
+      "replay": "https://arquivo.pt/noFrame/replay/{timestamp}id_/{url}",
+      "browser": "replay",
+      "save": "https://arquivo.pt/services/archivepagenow?l=en"
+    },
+    {
+      "id": "perma",
+      "operator": "Perma.cc",
+      "link": "https://perma.cc/{locator}",
+      "browser": "link",
+      "save": "https://api.perma.cc/v1/archives/"
+    }
+  ]
+}

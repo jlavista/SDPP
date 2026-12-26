@@ -1,0 +1,6 @@
+422eb371ae67869bbb4b3f3ce82f9abbea28cb65b867780dd4975586d3081852  sdpp-cli-0.7.0-preview.7-windows-amd64.zip
+39598215add671b5229958ef9a92de8dada8d3a8223b07c72756c9a70140033f  sdpp-cli-0.7.0-preview.7-windows-arm64.zip
+d06ce3bdee02e95049e06b9279467e6b1cbdee908d4a0fc0d413e1da00030708  sdpp-cli-0.7.0-preview.7-macos-arm64.tar.gz
+be5ae1e4d03e753c1c12e15ed707ee15bc0b851793dfcf9084ae91d54d9542c0  sdpp-cli-0.7.0-preview.7-macos-amd64.tar.gz
+a67e95c79e0286e699486833f0e98cfcee20933dc69ea974f802627cb020f12f  sdpp-cli-0.7.0-preview.7-linux-amd64.tar.gz
+147f79a149e7d06564fc888f1c1b8c28fb0a33b11ddf9d3e52323ac9df647cfa  sdpp-cli-0.7.0-preview.7-linux-arm64.tar.gz
