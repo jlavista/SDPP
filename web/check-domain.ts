@@ -13,6 +13,7 @@ import { inspectPublicKeyFile, inspectPublisherHttps, type HttpsCheck } from './
 import type { Registration } from './rdap';
 import { action, provider } from './verifier-ui';
 import type { Assessment } from './witness';
+import { checkRelayedRecord } from './witness-relay';
 
 export { checkPublicKeyFile, pubFinding, verdict };
 
@@ -194,12 +195,14 @@ export function wireDomainChecker() {
       const block = element('section', '');
       const button = element('button', 'Check public record');
       button.type = 'button';
-      block.append(element('strong', 'Key record witnesses'), element('p',
-        'Compare this DNS line with Arquivo.pt and check Wayback dates. Both services see the key URL and your address. This diagnostic does not authorize a key.'), button);
+      block.append(element('strong', 'Key record witnesses'), element('p', unsigned
+        ? 'Compare DNS with Wayback and Arquivo.pt records via the SDPP relay. It sees your IP address, domain and selector. Perma.cc links do not count as matches.'
+        : 'Compare this DNS line with Arquivo.pt and check Wayback dates. Both services see the key URL and your address. This diagnostic does not authorize a key.'), button);
       blocks.age.before(block);
       button.addEventListener('click', async () => {
         button.disabled = true;
-        const record = await checkPublicRecord(domain, selector, dns.key!.line);
+        const check = unsigned ? checkRelayedRecord : checkPublicRecord;
+        const record = await check(domain, selector, dns.key!.line);
         const finding = publicRecordFinding(record);
         button.remove();
         for (const detail of finding.details) block.append(element('p', detail));

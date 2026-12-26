@@ -2,7 +2,7 @@
 // publication requirements for unsigned DNS, and the DNSSEC path without captures.
 import { expect, test } from '@playwright/test';
 import {
-  ACAO, answerDns, AUTHENTIC_DATA, dnsResponse, dohQuery, downloadBytes, keyFiles, labeled, noOverflow, other, python,
+  ACAO, answerDns, archiveReply, AUTHENTIC_DATA, dnsResponse, dohQuery, downloadBytes, keyFiles, labeled, noOverflow, other, python, relayUrl,
   RECURSION_AVAILABLE, ref, routeHttps, soa,
 } from './helpers';
 
@@ -28,14 +28,10 @@ test('setup wizard walks a publisher through key creation, DNS check, website fi
         ? route.fulfill({ status: 200, contentType: 'text/plain', headers: ACAO, body: `${generatedPub}\n` })
         : route.fulfill({ status: 404, contentType: 'text/plain', headers: ACAO, body: 'not found' });
     }
-    if (url.hostname === 'archive.org' || url.hostname === 'arquivo.pt') {
-      archiveRequests.push(url.pathname);
-      if (url.pathname === `/noFrame/replay/20260101000000id_/${keyUrl}`) {
-        return route.fulfill({ headers: ACAO, body: (state.capture === 'conflict' ? other.dns_txt : generatedTxt) + '\n' });
-      }
-      expect(url.searchParams.get('url')).toBe(keyUrl);
-      return route.fulfill({ headers: ACAO, body: url.hostname === 'archive.org' ? '{}' : state.capture === 'missing' ? '' :
-        JSON.stringify({ timestamp: '20260101000000', url: keyUrl, status: '200', digest: '-' }) });
+    if (url.href === `${relayUrl}?domain=acme.org&selector=press1`) {
+      archiveRequests.push(url.href);
+      const line = state.capture === 'conflict' ? other.dns_txt : state.capture === 'missing' ? undefined : generatedTxt;
+      return route.fulfill({ headers: ACAO, contentType: 'application/json', body: JSON.stringify(archiveReply('acme.org', 'press1', line)) });
     }
     const query = dohQuery(url);
     if (query) {
@@ -138,7 +134,7 @@ test('setup wizard walks a publisher through key creation, DNS check, website fi
   await expect(page.locator('#w4-verify-result')).toContainText('Not ready');
   await expect(page.locator('#w4-verify-result')).toContainText('Newest capture differs');
   await expect(page.locator('#w4-done')).toBeHidden();
-  expect(archiveRequests.sort()).toEqual([`/noFrame/replay/20260101000000id_/${keyUrl}`, '/wayback/available', '/wayback/cdx']);
+  expect(archiveRequests).toEqual([`${relayUrl}?domain=acme.org&selector=press1`]);
 
   // Disabling archive access must not turn agreement into a completed setup.
   await page.locator('#w4-witnesses').uncheck();
@@ -153,7 +149,7 @@ test('setup wizard walks a publisher through key creation, DNS check, website fi
   await expect(page.locator('#w4-verify-result')).toContainText('Witness check skipped');
   await expect(page.locator('#w4-verify-result')).toContainText('Live and matches DNS byte for byte.');
   await expect(page.locator('#w4-done')).toBeHidden();
-  expect(archiveRequests).toHaveLength(3);
+  expect(archiveRequests).toHaveLength(1);
 
   state.capture = 'missing';
   await page.locator('#w4-witnesses').check();

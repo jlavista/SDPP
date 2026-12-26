@@ -23,6 +23,19 @@ export const refKeyFile = labeled(ref.private_key_pem);
 export const content = Buffer.from(ref.content_hex, 'hex');
 export const ACAO = { 'Access-Control-Allow-Origin': '*' };
 export const REVOKED_TXT = 'v=SDPP1; a=mldsa87; ph=';
+export const relayUrl = 'https://sdpp-witness.ialavista.workers.dev/v1/witnesses';
+
+export function archiveReply(domain: string, selector: string, record?: string, capturedAt = '2026-01-01T00:00:00.000Z') {
+  const url = `https://${domain}/.well-known/sdpp/${selector}.txt`;
+  const stamp = capturedAt.slice(0, 19).replace(/\D/g, '');
+  const captures = record ? [{ capturedAt, originalUrl: url, originalStatus: 200, record,
+    replayUrl: `https://web.archive.org/web/${stamp}id_/${url}` }] : [];
+  return { domain, selector, url, relayed: true, witnesses: [
+    { id: 'ia', status: record ? 'ok' : 'not_found', captures, links: [] },
+    { id: 'arquivo', status: 'not_found', captures: [], links: [] },
+    { id: 'perma', status: 'metadata_only', captures: [], links: [{ url: 'https://perma.cc/AB12-CD34', createdAt: capturedAt }] },
+  ] };
+}
 
 export interface EmbeddedPositive {
   id: string; binding: string; filename: string; content_sha512_base64: string;
@@ -162,11 +175,9 @@ export async function sdppNetInsecure(page: Page, lines: Record<string, string>,
   pubs: Record<string, string> = {}) {
   await page.route(/^https:\/\//, async route => {
     const url = new URL(route.request().url());
-    if (url.origin === 'https://archive.org' && url.pathname === '/wayback/available') {
-      return route.fulfill({ contentType: 'application/json', headers: ACAO, body: '{}' });
-    }
-    if (url.origin === 'https://arquivo.pt' && url.pathname === '/wayback/cdx') {
-      return route.fulfill({ headers: ACAO, body: '' });
+    const selector = url.searchParams.get('selector');
+    if (selector && lines[selector] && url.href === `${relayUrl}?domain=sdpp.net&selector=${selector}`) {
+      return route.fulfill({ contentType: 'application/json', headers: ACAO, body: JSON.stringify(archiveReply('sdpp.net', selector)) });
     }
     // check-domain.html also looks up the domain age, starting at IANA's RDAP bootstrap registry (tests/signals.spec.ts).
     if (url.href === 'https://data.iana.org/rdap/dns.json') {

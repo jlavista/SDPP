@@ -2,6 +2,7 @@ import { verify } from './core';
 import { download, el, element } from './dom';
 import { liveResolver } from './doh';
 import { publisherLine } from './network';
+import { browserWitnesses } from './witness-relay';
 import { action, provider, publicTsaValidator, show } from './verifier-ui';
 import officialContent from '../examples/dispatch.txt?url&no-inline';
 
@@ -129,7 +130,7 @@ export function wireSampleDemo(): () => void {
     const resolver = provider();
     show(demoResult, await verify(current(), sidecar, {
       resolve: liveResolver(resolver, local), validateTimestamp: publicTsaValidator(),
-      witness: el<HTMLInputElement>('witness-check').checked ? { browser: true } : false,
+      witness: el<HTMLInputElement>('witness-check').checked ? browserWitnesses() : false,
       confirmDomain, confirm: confirmDomain ? publisherLine : undefined,
     }), false, undefined, 'public', undefined, { local, resolver, confirm: domain => { void checkSample(domain); } });
   });

@@ -70,12 +70,13 @@ Substitute your domain and an **offline, non-synced folder** for the private key
 
 `key1.pem` starts with two unencrypted lines, `SDPP-Domain: your-domain.example` and `SDPP-Selector: key1`, and an empty line. `sign` and `sign-folder` take the domain and selector from them and no longer accept `--domain` or `--selector`; a key file without these lines is refused. Before asking for the passphrase they print `Signing as key1._sdpp.your-domain.example`. Unless `--no-dns-evidence` or `--no-timestamp` is given, they then compare the key with the record Cloudflare returns and sign nothing if DNS has a different or revoked key, a passed retirement cutoff, or an answer that is ambiguous or fails DNSSEC validation. A missing record or an unreachable resolver only gives a warning. `--json` output includes the key's `domain`, `selector`, `algorithm` and `dns_txt`.
 
-With DNSSEC, the authenticated DNS record is sufficient. For unsigned DNS, serve the same `key1.txt` at `https://your-domain.example/.well-known/sdpp/key1.txt`: HTTP 200, `Content-Type: text/plain`, at most 256 bytes, no redirects, optionally one final LF. Confirm a matching witness capture before signing. `Access-Control-Allow-Origin: *` lets browser tools read the public files **directly**. Crawlers do not require it. Reading a capture in a browser depends on the archive's own CORS headers. `key1.pub` is optional for diagnostics; file verification uses the enclosed key.
+With DNSSEC, the authenticated DNS record is sufficient. For unsigned DNS, serve the same `key1.txt` at `https://your-domain.example/.well-known/sdpp/key1.txt`: HTTP 200, `Content-Type: text/plain`, at most 256 bytes, no redirects, optionally one final LF. Confirm a matching witness capture before signing. `Access-Control-Allow-Origin: *` lets browser tools read the public files **directly**. Crawlers and the archive relay do not require it. `key1.pub` is optional for diagnostics; file verification uses the enclosed key.
 
 ### Key record witnesses
 
 For unsigned DNS, three independent operators must return the same key record. Key record witnesses
-are then checked by default; they see the key URL, address and time, not the file or signature.
+are then checked by default. The archive or relay you contact sees the lookup, your IP address
+and the time, not the file or signature.
 A matching capture in the latest matching run earns `Verified (DNS + public record)`, with a new-key
 warning (`recent`) while the oldest match is less than 30 days old. Without a match the result remains
 `Verified (DNS, 3 resolvers)` unless a requested HTTPS check is made.
@@ -98,8 +99,11 @@ not a confirmed capture. Check for a matching replay (`first_seen`) with `witnes
 first use. Refresh periodically and after every change. Do not wait for capture before revoking in DNS.
 
 Use `--no-witness` to disable these lookups or `--witness ia,arquivo` to select services.
-Website verification can read Arquivo.pt bytes but only a Wayback date and link. No relay is
-used. See the [dated policy](trust/witness-policy-2026-12-25.json) and
+For unsigned DNS the website sends only the domain and selector to the
+[SDPP archive relay](https://github.com/jlavista/sdpp_witness). The browser compares Wayback
+and Arquivo.pt records locally but relies on the relay for their contents and dates. Perma.cc
+links are informational. Desktop and CLI still query archives directly. See the
+[dated policy](trust/witness-policy-2026-12-25.json) and
 [shared cases](fixtures/sdpp-witness-cases-01.json). Key record witnesses are distinct from
 archived DNSSEC proofs.
 

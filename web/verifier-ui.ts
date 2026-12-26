@@ -7,6 +7,7 @@ import { endpoints, liveResolver, type Provider } from './doh';
 import { bindingLabel, detect, extract, SUPPORTED_FORMATS, UnsupportedProfile } from './embed';
 import { signalNote, signalRows, signedRecords, unavailableRegistration, type Signal } from './registration-ui';
 import { publisherLine } from './network';
+import { browserWitnesses } from './witness-relay';
 import { displayDomain, humanState, inputDomain, resembles, summarize } from './results';
 import type { Registration } from './rdap';
 
@@ -288,6 +289,7 @@ function detailsPanel(row: Result, lookupNote: string): HTMLDetailsElement {
   if (row.resolvers?.length) add('DNS answers', row.resolvers.join(', '));
   if (row.witnesses?.length) {
     add('Public record policy', `${row.minWitnesses} matching witness(es); warns below ${row.threshold! / 86400} days`);
+    if (row.relayed) add('Archive access', 'The SDPP relay supplies the records and dates. It could change or omit them. This browser compares the records with DNS.');
     for (const w of row.witnesses) {
       const name = { ia: 'Internet Archive', arquivo: 'Arquivo.pt', perma: 'Perma.cc' }[w.id];
       const section = element('p', `${name}: ${w.note}`);
@@ -433,7 +435,7 @@ export function show(
     if (scope) facts.append(factRow('Signature', scope));
     if (row.witnesses?.length) {
       const since = row.onRecordSince, first = row.firstSeen;
-      facts.append(factRow('Public record', row.conflict != null ? `Conflicting capture at ${formatUtc(row.conflict).iso}`
+      facts.append(factRow(row.relayed ? 'Public record via SDPP relay' : 'Public record', row.conflict != null ? `Conflicting capture at ${formatUtc(row.conflict).iso}`
         : since != null ? `On record since ${formatUtc(since).iso}` : first != null
           ? `Key first seen ${formatUtc(first).iso}; ${row.minWitnesses} witnesses required` : 'No usable capture. See Details for availability.'));
     }
@@ -759,9 +761,9 @@ export function wireFileVerifier(onChange?: () => void) {
     const options: import('./core').VerifyOptions = offlineArchiveOnly
       ? { offlineArchiveOnly: true, validateTimestamp: tsa }
       : { resolve: liveResolver(context.resolver, context.local), confirmDomain,
-        witness: witness.checked ? { browser: true } : false,
+        witness: witness.checked ? browserWitnesses() : false,
         onAgreement: (domain, selector) => {
-          fileResult.textContent = `Three DNS resolvers agree on ${domain} (${selector}). Checking the public record...`;
+          fileResult.textContent = `Three DNS resolvers agree on ${domain} (${selector}). Checking the public record via the SDPP relay...`;
         },
         confirm: publisher.checked || confirmDomain ? publisherLine : undefined, validateTimestamp: tsa };
     if (twoAuthorities?.checked) options.minArchiveTsas = 2;

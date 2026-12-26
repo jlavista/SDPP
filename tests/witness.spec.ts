@@ -1,9 +1,9 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import cases from '../fixtures/sdpp-witness-cases-01.json' with { type: 'json' };
 import { assess, type Witness } from '../web/witness';
 import { parseKeyRecord } from '../web/core';
-import { ACAO, AUTHENTIC_DATA, answerDns, clickVerify, content, dnsResponse, dohQuery, openAdvanced, outcome,
-  ref, routeHttps, selectFiles, soa } from './helpers';
+import { ACAO, AUTHENTIC_DATA, answerDns, archiveReply, clickVerify, content, dnsResponse, dohQuery, openAdvanced, outcome,
+  other, ref, relayUrl, REVOKED_TXT, routeHttps, selectFiles, soa, type HttpsRoute } from './helpers';
 
 test('merge witness evidence without crossing a conflicting date or counting a link twice', () => {
   const captures = new Map(Object.entries(cases.captures));
@@ -23,8 +23,9 @@ test('merge witness evidence without crossing a conflicting date or counting a l
   }
 });
 
-test('web checker reads only Arquivo bytes; Wayback date and Perma link cannot confer trust', async ({ page }) => {
+async function unsigned(page: Page, relay: (route: HttpsRoute) => Promise<void>) {
   const requests: string[] = [];
+  const state = { txt: ref.dns_txt, requests };
   await page.clock.setFixedTime(new Date(cases.now * 1000));
   await routeHttps(page, route => {
     const url = new URL(route.request().url());
@@ -33,36 +34,45 @@ test('web checker reads only Arquivo bytes; Wayback date and Perma link cannot c
     if (query) {
       const reply = dnsResponse(query);
       const { name, type } = query.questions![0];
-      if (type === 'TXT') reply.answers = [{ name, type, class: 'IN', data: [ref.dns_txt] }];
+      if (type === 'TXT') reply.answers = [{ name, type, class: 'IN', data: [state.txt] }];
       else if (type === 'DS') { reply.flags! |= AUTHENTIC_DATA; reply.authorities = [soa('org')]; }
       else if (name === 'example.org') reply.answers = [soa('example.org')];
       else reply.authorities = [soa('example.org')];
       return answerDns(route, reply);
     }
-    if (url.hostname === 'archive.org') return route.fulfill({ headers: ACAO, body: JSON.stringify({
-      archived_snapshots: { closest: { available: true, timestamp: '20260102000000', status: '200',
-        url: 'https://web.archive.org/web/20260102000000/' + cases.url } },
-    }) });
-    if (url.hostname === 'arquivo.pt' && url.pathname === '/wayback/cdx') {
-      return route.fulfill({ headers: ACAO, body: cases.indexes.arquivo });
-    }
-    if (url.href === `https://arquivo.pt/noFrame/replay/20261122000000id_/${cases.url}`) {
-      return route.fulfill({ headers: ACAO, body: ref.dns_txt + '\n' });
-    }
+    if (url.href === `${relayUrl}?domain=example.org&selector=key1`) return relay(route);
     return route.abort();
   });
   await page.goto('./verify-file.html');
-  await selectFiles(page, content, `${ref.record}; wit=perma:AB12-CD34\n`);
+  return state;
+}
+
+test('only the public identity goes to the relay after DNS agreement; Wayback records count, Perma links do not', async ({ page }) => {
+  const reply = archiveReply('example.org', 'key1', ref.dns_txt, '2026-11-22T00:00:00.000Z');
+  const calls: ReturnType<HttpsRoute['request']>[] = [];
+  const { requests } = await unsigned(page, route => {
+    calls.push(route.request());
+    return route.fulfill({ contentType: 'application/json', headers: ACAO, body: JSON.stringify(reply) });
+  });
+  await selectFiles(page, content, `${ref.record}; wit=perma:AB12-CD34\n${ref.record}\n`);
   await clickVerify(page);
   const result = outcome(page);
-  await expect(result).toContainText('Verified (DNS + public record)');
+  await expect(result.locator('strong')).toHaveText(['Verified (DNS + public record)', 'Verified (DNS + public record)']);
   await expect(result).toContainText('On record since 2026-11-22');
   await expect(result).not.toContainText('Warning: the oldest public copy');
-  await expect(result).toContainText('Wayback is link only');
-  await expect(result.locator('a[href="https://perma.cc/AB12-CD34"]')).toHaveCount(1);
-  expect([...new Set(requests)].sort()).toEqual(['archive.org', 'arquivo.pt', 'cloudflare-dns.com', 'dns.google', 'dns.quad9.net']);
+  await expect(result).toContainText('Public record via SDPP relay');
+  await expect(result.locator('a[href="https://perma.cc/AB12-CD34"]')).toHaveCount(2);
+  await expect(result.locator('a[href^="https://web.archive.org/web/20261122000000id_/"]')).toHaveCount(2);
+  expect(calls).toHaveLength(1);
+  expect(calls[0].method()).toBe('GET');
+  expect(calls[0].postData()).toBeNull();
+  expect(calls[0].headers().referer).toBeUndefined();
+  expect(calls[0].headers().cookie).toBeUndefined();
+  expect([...new Set(requests.slice(0, -1))].sort()).toEqual(['cloudflare-dns.com', 'dns.google', 'dns.quad9.net']);
+  expect(requests.at(-1)).toBe(new URL(relayUrl).host);
   // One second earlier the same copy is less than 30 days old: same result, with a new-key warning.
   await page.clock.setFixedTime(new Date((cases.now - 1) * 1000));
+  await selectFiles(page, content, `${ref.record}\n`);
   await clickVerify(page);
   await expect(result.locator('.verdict-warning')).toHaveText('Warning: the oldest public copy found of this key is less than 30 days old. ' +
     'If you didn\'t expect a new key, check with the publisher.');
@@ -74,4 +84,55 @@ test('web checker reads only Arquivo bytes; Wayback date and Perma link cannot c
   await clickVerify(page);
   await expect(result).toContainText('Verified (DNS, 3 resolvers)');
   expect([...new Set(requests)].sort()).toEqual(['cloudflare-dns.com', 'dns.google', 'dns.quad9.net']);
+});
+
+test('a relayed conflict stops verification, and a revoked or mismatched live key skips the relay', async ({ page }) => {
+  const reply = archiveReply('example.org', 'key1', ref.dns_txt);
+  const ia = reply.witnesses[0].captures[0];
+  reply.witnesses[1] = { id: 'arquivo', status: 'partial', links: [], captures: [{
+    ...ia, record: REVOKED_TXT, replayUrl: `https://arquivo.pt/noFrame/replay/20260101000000id_/${cases.url}`,
+  }] };
+  const state = await unsigned(page, route => route.fulfill({ headers: ACAO, contentType: 'application/json', body: JSON.stringify(reply) }));
+  await selectFiles(page, content, `${ref.record}\n`);
+  await openAdvanced(page);
+  await page.locator('#publisher-opt-in').check();
+  await clickVerify(page);
+  const result = outcome(page);
+  await expect(result).toContainText('Unable to verify');
+  await expect(result).toContainText('Conflicting capture at 2026-01-01');
+  expect(state.requests).not.toContain('example.org');
+  state.requests.length = 0;
+  state.txt = REVOKED_TXT;
+  await clickVerify(page);
+  await expect(result.locator('strong')).toHaveText('Revoked');
+  state.txt = other.dns_txt;
+  await clickVerify(page);
+  await expect(result.locator('strong')).toHaveText('Unable to verify');
+  expect(state.requests).not.toContain(new URL(relayUrl).host);
+});
+
+test('relay failure, unbound data and Perma metadata retain DNS agreement without direct archive or publisher requests', async ({ page }) => {
+  const reply = archiveReply('example.org', 'key1', ref.dns_txt);
+  const row = reply.witnesses[0].captures[0];
+  const replies = [
+    { ...reply, selector: 'wrong' }, { ...reply, relayed: false },
+    { ...reply, witnesses: [{ ...reply.witnesses[0], captures: [
+      { ...row, replayUrl: 'https://other.example/' }, { ...row, originalUrl: cases.url + '/' },
+      { ...row, originalStatus: 302 }, { ...row, record: ref.dns_txt + '\r' },
+      { ...row, capturedAt: '2099-01-01T00:00:00.000Z', replayUrl: `https://web.archive.org/web/20990101000000id_/${cases.url}` },
+    ] }, reply.witnesses[1], { ...reply.witnesses[2], links: [{ url: 'https://other.example/' }], captures: [row] }] },
+    archiveReply('example.org', 'key1'),
+  ];
+  const { requests } = await unsigned(page, route => replies.length
+    ? route.fulfill({ headers: ACAO, contentType: 'application/json', body: JSON.stringify(replies.shift()) })
+    : route.fulfill({ headers: ACAO, status: 429 }));
+  await selectFiles(page, content, `${ref.record}\n`);
+  const result = outcome(page);
+  for (const text of ['Invalid relay response', 'Invalid relay response', 'Invalid relay response', 'Links only', 'HTTP 429']) {
+    await clickVerify(page);
+    await expect(result.locator('strong')).toHaveText('Verified (DNS, 3 resolvers)');
+    await expect(result).toContainText(text);
+    await expect(result.locator('a[href^="https://other.example/"]')).toHaveCount(0);
+  }
+  expect([...new Set(requests)].sort()).toEqual(['cloudflare-dns.com', 'dns.google', 'dns.quad9.net', new URL(relayUrl).host]);
 });

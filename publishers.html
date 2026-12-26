@@ -82,7 +82,7 @@
         <section>
           <h2 id="witnesses" tabindex="-1">Save your key to the public record</h2>
           <p><strong>Required for unsigned DNS; optional with DNSSEC.</strong> Publish <code>press1.txt</code> at <code>https://acme.example.org/.well-known/sdpp/press1.txt</code>. Serve the exact DNS line, optionally followed by one LF, as <code>text/plain</code> with HTTP 200 and no redirects. Allow crawlers. Never upload a private key.</p>
-          <p>To let browser tools check your public file directly, send <code>Access-Control-Allow-Origin: *</code> on that file. Archives do not need this header to save it. The archive must allow cross-origin reads for a browser to compare a saved copy.</p>
+          <p>To let browser tools check your public file directly, send <code>Access-Control-Allow-Origin: *</code> on that file. Archives do not need this header to save it. For unsigned DNS, this site's browser tools use the SDPP relay to retrieve archived copies even when an archive blocks direct browser reads.</p>
           <p>In Desktop choose <strong>Keys &gt; Key record witnesses</strong>, enter the domain and selector and choose <strong>Save key record</strong>. Or run the <a href="./cli.html#witness">CLI</a>:</p>
           <pre><code>sdpp witness save --domain acme.example.org --selector press1
         sdpp witness status --domain acme.example.org --selector press1</code></pre>

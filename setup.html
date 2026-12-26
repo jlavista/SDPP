@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://cloudflare-dns.com/dns-query https://dns.google/dns-query https://dns.quad9.net/dns-query https://doh.dns.sb/dns-query https://archive.org/wayback/available https://arquivo.pt/wayback/cdx https://arquivo.pt/noFrame/replay/ https://*:443/.well-known/sdpp/; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://cloudflare-dns.com/dns-query https://dns.google/dns-query https://dns.quad9.net/dns-query https://doh.dns.sb/dns-query https://sdpp-witness.ialavista.workers.dev/v1/witnesses https://*:443/.well-known/sdpp/; base-uri 'none'; form-action 'none'; object-src 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="description" content="Set up SDPP with DNSSEC or unsigned DNS. Create a signing key, publish and check DNS, and confirm the witness capture required for unsigned DNS.">
   <title>Domain Setup Wizard | Simple Domain Provenance Protocol</title>
@@ -286,7 +286,7 @@
           </div>
           <h3>Verify your live setup</h3>
           <p class="hint">This contacts your site to inspect the optional .pub file and, for unsigned DNS, the .txt file. File verification does not contact your website by default.</p>
-          <label class="check-row"><input type="checkbox" id="w4-witnesses" checked autocomplete="off"><span>Check the public record if three resolvers agree on my unsigned DNS record. Internet Archive and Arquivo.pt see my IP address and key URL. Without this check, the wizard cannot confirm unsigned DNS setup.</span></label>
+          <label class="check-row"><input type="checkbox" id="w4-witnesses" checked autocomplete="off"><span>Check the public record if three resolvers agree on my unsigned DNS record. The SDPP relay sees my IP address, domain and selector and asks the archives about the public key URL. Without this check, the wizard cannot confirm unsigned DNS setup.</span></label>
           <div class="actions">
             <button id="w4-verify" class="primary" type="button">Check my setup live</button>
           </div>

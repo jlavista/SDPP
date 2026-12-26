@@ -60,7 +60,7 @@
         </div>
 
         <div class="verify-meta-row">
-          <p class="hint" id="lookup-note">Checked locally (max 32 MiB). DNS resolvers and, for unsigned DNS, enabled key record witnesses see your IP address, signing domain and selector. Your file, hash and signature stay local. No publisher HTTPS request by default.</p>
+          <p class="hint" id="lookup-note">Checked locally (max 32 MiB). Your file, hash and signature stay here. DNS resolvers and, for unsigned DNS, the SDPP archive relay see your IP address, signing domain and selector. You can turn off the relay in Options. No publisher HTTPS request by default.</p>
           <details class="tsa-details" id="advanced-options">
             <summary>Options: <span id="provider-label">Cloudflare</span> &middot; <span id="tsa-label">Built-in TSA roots 2026-12-19</span><span id="mode-label"></span><span id="registration-label"></span></summary>
             <div class="options-grid">
@@ -104,7 +104,7 @@
             </div>
             <div class="field-gap">
               <label class="check-row"><input id="witness-check" type="checkbox" checked autocomplete="off" aria-describedby="witness-hint"><span>Check the public record for unsigned DNS</span></label>
-              <p class="hint" id="witness-hint">After three resolvers agree, compare Arquivo.pt captures and ask Wayback for a date and link. Only Desktop, CLI and native library clients can compare Wayback bytes. See Details for dates and links. Perma.cc links open only if you choose them.</p>
+              <p class="hint" id="witness-hint">After three resolvers agree, the SDPP relay asks Wayback, Arquivo.pt and Perma.cc about the public key URL. This browser compares Wayback and Arquivo.pt records with DNS. Perma.cc links are informational only. <a href="./privacy.html">What the relay sees</a>.</p>
               <label class="check-row"><input id="publisher-opt-in" type="checkbox" autocomplete="off" aria-describedby="publisher-hint"><span>Confirm with the publisher if witnesses cannot corroborate the key</span></label>
               <p class="hint" id="publisher-hint">A direct HTTPS request reveals your IP address, selector and time to the publisher. It cannot override a conflict.</p>
             </div>
@@ -292,7 +292,7 @@
             <dl class="compact-dl">
               <div><dt>Verified (DNSSEC)</dt><dd>Exact bytes match; the ML-DSA key is authorized by a DNSSEC-authenticated key record. No publisher HTTPS request.</dd></div>
               <div><dt>Verified (DNS, 3 resolvers)</dt><dd>Three independent resolvers returned the same matching key for a proven unsigned delegation.</dd></div>
-              <div><dt>Verified (DNS + public record)</dt><dd>The same DNS check, plus a matching observation in the latest matching run. A new-key warning appears while the oldest one is less than 30 days old: make sure you expected a new key. Details shows which copies were compared. This does not prove continuous publication.</dd></div>
+              <div><dt>Verified (DNS + public record)</dt><dd>The same DNS check, plus a matching archive record supplied by the SDPP relay. A new-key warning appears while the oldest matching copy since the last conflict is less than 30 days old. See Verification details for dates and links. The browser relies on the relay for archive contents and dates, not for DNS authorization. This does not prove continuous publication.</dd></div>
               <div><dt>Verified (DNS + HTTPS)</dt><dd>Three resolvers agreed, the public record was insufficient and you consented to a direct check. The publisher served the same line over HTTPS.</dd></div>
               <div><dt>Invalid</dt><dd>The file bytes, record framing, or signature failed a local check (zero network lookups).</dd></div>
               <div><dt>Revoked</dt><dd>Live DNS reports an empty <code>ph=</code> for this selector. No archive, timestamp or HTTPS copy can reverse it.</dd></div>
