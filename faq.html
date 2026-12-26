@@ -72,7 +72,7 @@
         </details>
         <details>
           <summary>What leaves my browser when I click Verify?</summary>
-          <p>Your file, hash and signature stay on your device. Live DNS resolvers see the domain, selector, time and your IP address, even with local DNSSEC validation. For unsigned DNS the browser also checks Internet Archive and Arquivo.pt by default. See <a href="#witnesses">key record witnesses</a> and the <a href="./privacy.html">network disclosures</a>, including optional publisher confirmation and registration checks.</p>
+          <p>Your file, hash and signature stay on your device. Live DNS resolvers see the domain, selector, time and your IP address, even with local DNSSEC validation. For unsigned DNS the SDPP archive relay also sees these details by default. See <a href="#witnesses">key record witnesses</a> and the <a href="./privacy.html">network disclosures</a>, including optional publisher confirmation and registration checks.</p>
         </details>
         <details>
           <summary>What do the different Verified labels mean?</summary>
@@ -248,8 +248,8 @@
           <p>A failed lookup supplies no observation. With three agreeing DNS answers the file can still verify. You can explicitly ask the publisher for its copy if no qualifying run exists. Neither HTTPS nor a witness resolves conflicting DNS.</p>
         </details>
         <details>
-          <summary>Why can the browser show a Wayback date but not verify the copy?</summary>
-          <p>Internet Archive allows browsers to read availability data, not the raw replay across origins. Desktop and CLI can read those bytes. The browser can compare Arquivo.pt copies. A Perma.cc link is for manual inspection only; it never changes a result.</p>
+          <summary>How does the browser check Wayback copies?</summary>
+          <p>Browsers cannot always read archived files directly. The SDPP relay retrieves Wayback and Arquivo.pt copies so the browser can compare them with DNS. A date or Perma.cc link alone never counts. The relay could change or omit results. Use Desktop or the CLI to check the archives directly.</p>
         </details>
         <details>
           <summary>Why is a new key not getting the public record result?</summary>

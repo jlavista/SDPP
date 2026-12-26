@@ -167,6 +167,7 @@ export function publicRecordFinding(result: Assessment) {
     const dates = w.observations.map(o => `${date(o.at)} ${o.match ? 'matches' : 'differs'}`);
     return `${w.id}: ${[...dates, w.note].filter(Boolean).join('; ')}`;
   });
+  if (result.relayed) details.unshift('Archive results via the SDPP relay, not direct archive checks.');
   if (result.conflict != null) {
     return { details, summary: `Newest capture differs at ${date(result.conflict)}. Check publication and save again.` };
   }
@@ -174,5 +175,6 @@ export function publicRecordFinding(result: Assessment) {
     return { details, summary: `On record since ${date(result.onRecordSince)}.${result.recent
       ? ` Readers also see a new-key warning until that copy is ${result.threshold / 86400} days old.` : ''}` };
   }
-  return { details, summary: 'No usable capture. This browser can compare Arquivo.pt replays, not Wayback dates alone. Try sdpp witness status for Wayback.' };
+  return { details, summary: result.relayed ? 'No usable capture. Check the archive results or try again later.'
+    : 'No usable capture. This browser can compare Arquivo.pt replays, not Wayback dates alone. Try sdpp witness status for Wayback.' };
 }

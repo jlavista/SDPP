@@ -1,7 +1,7 @@
 // Publisher diagnostics: DNS authorization and the publication requirements for each path.
 import { expect, test } from '@playwright/test';
 import {
-  ACAO, answerDns, AUTHENTIC_DATA, dnsResponse, dohQuery, noOverflow, other, ref, REVOKED_TXT, routeHttps, sdppNetInsecure, soa,
+  ACAO, answerDns, archiveReply, AUTHENTIC_DATA, dnsResponse, dohQuery, noOverflow, other, ref, relayUrl, REVOKED_TXT, routeHttps, sdppNetInsecure, soa,
 } from './helpers';
 
 /** A 2,592-octet ML-DSA-87 public key whose SHA-512 is not the reference key's `ph`. */
@@ -45,12 +45,10 @@ test('the domain checker reports DNSSEC, resolver agreement, revocation and opti
     if (url.href === 'https://data.iana.org/rdap/dns.json') {
       return route.fulfill({ status: 404, contentType: 'text/plain', headers: ACAO, body: 'Not found' });
     }
-    if (url.hostname === 'archive.org') return route.fulfill({ headers: ACAO, body: '{}' });
-    if (url.hostname === 'arquivo.pt' && url.pathname === '/wayback/cdx') {
-      return route.fulfill({ headers: ACAO, body: JSON.stringify({ timestamp: '20250101000000', url: ref.https_url, status: '200' }) });
-    }
-    if (url.href === `https://arquivo.pt/noFrame/replay/20250101000000id_/${ref.https_url}`) {
-      return route.fulfill({ headers: ACAO, body: ref.https_body });
+    if (url.href === `${relayUrl}?domain=example.org&selector=key1`) {
+      requests.push('relay');
+      return route.fulfill({ headers: ACAO, contentType: 'application/json',
+        body: JSON.stringify(archiveReply('example.org', 'key1', ref.dns_txt, '2025-01-01T00:00:00.000Z')) });
     }
     const query = dohQuery(url);
     if (!query) {
@@ -146,8 +144,10 @@ test('the domain checker reports DNSSEC, resolver agreement, revocation and opti
     'Present; its SHA-512 equals ph (ML-DSA-87 public key).', 'Confirm a matching witness capture.');
   expect(requests.filter(r => r === 'publisher' || r === 'pub').sort()).toEqual(['pub', 'publisher']);
   const checkRecord = async (expected: string) => {
+    expect(requests).not.toContain('relay');
     await result.getByRole('button', { name: 'Check public record' }).click();
     await expect(result).toContainText('On record since 2025-01-01');
+    await expect(result).toContainText('via the SDPP relay');
     await expect(badge).toHaveText(expected);
   };
   await checkRecord('Ready (DNS + public record)');

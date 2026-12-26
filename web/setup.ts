@@ -3,7 +3,7 @@ import {
   publicKeyUrl, revocationLine, utf8, type Algorithm,
 } from './core';
 import {
-  checkPublicRecord, dnsZones, pubFinding, publicRecordFinding, suggestedDnsHost, verdict,
+  dnsZones, pubFinding, publicRecordFinding, suggestedDnsHost, verdict,
   witnessFileWarning,
 } from './domain-helpers';
 import { wireCopyButton } from './clipboard';
@@ -16,6 +16,7 @@ import { inspectPublicKeyFile, inspectPublisherHttps, type HttpsCheck } from './
 import { signerName } from './results';
 import { provider } from './verifier-ui';
 import type { Assessment } from './witness';
+import { checkRelayedRecord } from './witness-relay';
 
 type Step = 1 | 2 | 3 | 4;
 
@@ -632,7 +633,7 @@ export function wireSetupWizard() {
         const [https, pubCheck, record] = await Promise.all([
           classified && dns.diag.state === 'insecure' ? inspectPublisherHttps(current.domain, current.selector) : undefined,
           classified && !dns.key!.revoked ? inspectPublicKeyFile(current.domain, current.selector) : undefined,
-          unsigned && w4Witnesses.checked ? checkPublicRecord(current.domain, current.selector, current.keyLine) : undefined,
+          unsigned && w4Witnesses.checked ? checkRelayedRecord(current.domain, current.selector, current.keyLine) : undefined,
         ]);
         if (state !== current) return;
         renderFinalCheck(current, dns, https, pubCheck, record);
