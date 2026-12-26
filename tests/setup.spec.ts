@@ -155,6 +155,8 @@ test('setup wizard walks a publisher through key creation, DNS check, website fi
   await page.locator('#w4-witnesses').check();
   await page.locator('#w4-verify').click();
   await expect(page.locator('#w4-verify-result')).toContainText('No usable capture');
+  await expect(page.locator('#w4-verify-result a[href="https://perma.cc/AB12-CD34"]')).toContainText('listed 2026-01-01');
+  await expect(page.locator('#w4-verify-result').getByRole('link', { name: /TimeGate/ })).toHaveAttribute('href', `https://perma.cc/timegate/${keyUrl}`);
   await expect(page.locator('#w4-done')).toBeHidden();
 
   // Recheck after publication without reloading the page or waiting for the reader cache to expire.

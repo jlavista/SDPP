@@ -165,7 +165,7 @@ export function publicRecordFinding(result: Assessment) {
   const date = (at: number) => new Date(at * 1000).toISOString();
   const details = result.witnesses.map(w => {
     const dates = w.observations.map(o => `${date(o.at)} ${o.match ? 'matches' : 'differs'}`);
-    return `${w.id}: ${[...dates, w.note].filter(Boolean).join('; ')}`;
+    return `${w.id === 'perma' ? 'Perma.cc' : w.id}: ${[...dates, w.note].filter(Boolean).join('; ')}`;
   });
   if (result.relayed) details.unshift('Archive results via the SDPP relay, not direct archive checks.');
   if (result.conflict != null) {

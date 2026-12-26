@@ -7,6 +7,7 @@ import { endpoints, liveResolver, type Provider } from './doh';
 import { bindingLabel, detect, extract, SUPPORTED_FORMATS, UnsupportedProfile } from './embed';
 import { signalNote, signalRows, signedRecords, unavailableRegistration, type Signal } from './registration-ui';
 import { publisherLine } from './network';
+import type { Witness } from './witness';
 import { browserWitnesses } from './witness-relay';
 import { displayDomain, humanState, inputDomain, resembles, summarize } from './results';
 import type { Registration } from './rdap';
@@ -236,6 +237,27 @@ function archiveFact(row: Result, archive: ArchiveEvidence): HTMLDivElement {
   return factRow('Archived DNSSEC', badgeLine(archive.reason, 'Archive unverified', 'ts-warn'));
 }
 
+function archiveLink(url: string, label: string) {
+  const a = element('a', label);
+  a.href = url;
+  a.rel = 'noopener noreferrer';
+  a.target = '_blank';
+  return a;
+}
+
+export function appendPermaLinks(target: HTMLElement, witnesses: readonly Witness[]) {
+  const perma = witnesses.find(w => w.id === 'perma');
+  if (!perma) return;
+  if (perma.listing) {
+    target.append(document.createElement('br'), archiveLink(perma.listing.timegate, 'Check the latest capture on Perma.cc (TimeGate)'));
+  }
+  for (const url of perma.links) {
+    const date = perma.listing?.dates[url];
+    const label = date ? `Perma.cc ${url.slice('https://perma.cc/'.length)} - listed ${date}` : `Unverified link: ${url}`;
+    target.append(document.createElement('br'), archiveLink(url, label));
+  }
+}
+
 /** The per-record details panel: algorithm, authorization path and time evidence, each reported separately. */
 function detailsPanel(row: Result, lookupNote: string): HTMLDetailsElement {
   const details = document.createElement('details');
@@ -293,15 +315,14 @@ function detailsPanel(row: Result, lookupNote: string): HTMLDetailsElement {
     for (const w of row.witnesses) {
       const name = { ia: 'Internet Archive', arquivo: 'Arquivo.pt', perma: 'Perma.cc' }[w.id];
       const section = element('p', `${name}: ${w.note}`);
-      const link = (url: string, label: string) => {
-        const a = element('a', label);
-        a.href = url;
-        a.rel = 'noopener noreferrer';
-        a.target = '_blank';
-        section.append(document.createElement('br'), a);
-      };
-      for (const o of w.observations) link(o.url, `${at(o.at)} - ${o.match ? 'matches' : 'differs'}`);
-      for (const url of w.links) link(url, w.id === 'perma' ? `Unverified link: ${url}` : 'View on Wayback Machine');
+      if (w.id === 'perma') {
+        appendPermaLinks(section, row.witnesses);
+      } else {
+        for (const o of w.observations) {
+          section.append(document.createElement('br'), archiveLink(o.url, `${at(o.at)} - ${o.match ? 'matches' : 'differs'}`));
+        }
+        for (const url of w.links) section.append(document.createElement('br'), archiveLink(url, 'View on Wayback Machine'));
+      }
       details.append(section);
     }
   }
@@ -435,9 +456,12 @@ export function show(
     if (scope) facts.append(factRow('Signature', scope));
     if (row.witnesses?.length) {
       const since = row.onRecordSince, first = row.firstSeen;
+      const noCapture = row.witnesses.some(w => w.listing && Object.keys(w.listing.dates).length)
+        ? 'Perma.cc lists the URL, but no archived key text was available to compare. Open Verification details for links.'
+        : 'No usable capture. See Details for availability.';
       facts.append(factRow(row.relayed ? 'Public record via SDPP relay' : 'Public record', row.conflict != null ? `Conflicting capture at ${formatUtc(row.conflict).iso}`
         : since != null ? `On record since ${formatUtc(since).iso}` : first != null
-          ? `Key first seen ${formatUtc(first).iso}; ${row.minWitnesses} witnesses required` : 'No usable capture. See Details for availability.'));
+          ? `Key first seen ${formatUtc(first).iso}; ${row.minWitnesses} witnesses required` : noCapture));
     }
     for (const { label, rows } of signals?.[index] ?? []) {
       facts.append(factRow(label, element('span', rows[0]), ...rows.slice(1).map(sub)));

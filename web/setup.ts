@@ -14,7 +14,7 @@ import {
 } from './keyfile';
 import { inspectPublicKeyFile, inspectPublisherHttps, type HttpsCheck } from './network';
 import { signerName } from './results';
-import { provider } from './verifier-ui';
+import { appendPermaLinks, provider } from './verifier-ui';
 import type { Assessment } from './witness';
 import { checkRelayedRecord } from './witness-relay';
 
@@ -665,6 +665,7 @@ export function wireSetupWizard() {
       li.dataset.status = ok;
       li.append(element('strong', `${label}: `), text);
       list.append(li);
+      return li;
     };
 
     // 1. DNS row
@@ -706,8 +707,9 @@ export function wireSetupWizard() {
 
     if (record) {
       const finding = publicRecordFinding(record);
-      addRow(record.onRecordSince != null ? 'ok' : record.conflict != null ? 'fail' : 'warn',
+      const row = addRow(record.onRecordSince != null ? 'ok' : record.conflict != null ? 'fail' : 'warn',
         'Public record', [finding.summary, ...finding.details].join(' '));
+      appendPermaLinks(row, record.witnesses);
     } else if (matchesOurKey && dns.diag.state === 'insecure') {
       addRow('warn', 'Public record', 'Witness check skipped. Enable it to confirm a matching capture.');
     }

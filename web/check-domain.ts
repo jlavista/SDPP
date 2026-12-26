@@ -11,7 +11,7 @@ import { diagnoseAgreement, endpoints, type ClassifiedDns } from './doh';
 import { registrationTexts, requestFailed, unavailableRegistration } from './registration-ui';
 import { inspectPublicKeyFile, inspectPublisherHttps, type HttpsCheck } from './network';
 import type { Registration } from './rdap';
-import { action, provider } from './verifier-ui';
+import { action, appendPermaLinks, provider } from './verifier-ui';
 import type { Assessment } from './witness';
 import { checkRelayedRecord } from './witness-relay';
 
@@ -206,6 +206,7 @@ export function wireDomainChecker() {
         const finding = publicRecordFinding(record);
         button.remove();
         for (const detail of finding.details) block.append(element('p', detail));
+        appendPermaLinks(block, record.witnesses);
         block.append(element('p', finding.summary));
         if (unsigned) blocks.update(record);
       }, { once: true });
