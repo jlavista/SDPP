@@ -8,6 +8,7 @@ export interface Observation { at: number; match: boolean; url: string }
 export interface Witness { id: Id; observations: Observation[]; links: string[]; note: string }
 export interface Assessment {
   witnesses: Witness[];
+  relayed?: true;
   firstSeen: number | null;
   onRecordSince: number | null;
   /** The oldest matching copy is less than `threshold` seconds old. Show a new-key warning with the result. */
@@ -22,6 +23,8 @@ export interface WitnessOptions {
   /** Age in seconds below which a result is `recent` (default 30 days). It never changes the status. */
   threshold?: number;
   browser?: boolean;
+  /** The website can delegate archive transport, never the key comparison or verdict. */
+  relay?: (domain: string, selector: string, now: number) => Promise<RelayResults>;
   /** Explicit publisher checks need to see captures made since the last check. */
   refresh?: boolean;
   get?: (url: string, limit: number, signal: AbortSignal, at?: number) => Promise<Uint8Array>;
@@ -63,7 +66,7 @@ export function assess(witnesses: Witness[], now: number, minWitnesses = 1, thre
     threshold, minWitnesses, conflict: !run.length && boundary >= 0 ? boundary : null };
 }
 
-const replay = { ia: 'https://web.archive.org/web/', arquivo: 'https://arquivo.pt/noFrame/replay/' };
+export const replay = { ia: 'https://web.archive.org/web/', arquivo: 'https://arquivo.pt/noFrame/replay/' };
 const index = { ia: 'https://web.archive.org/cdx/search/cdx', arquivo: 'https://arquivo.pt/wayback/cdx' };
 const backoff = new Map<string, number>();
 async function getBytes(url: string, limit: number, signal: AbortSignal, at?: number) {
@@ -125,6 +128,7 @@ interface Captures {
   links: string[];
   note: string;
 }
+export type RelayResults = Record<Id, Captures>;
 const cache = new Map<string, { expires: number; result: Promise<Captures> }>();
 
 async function collect(id: Index, target: string, now: number, options: WitnessOptions): Promise<Captures> {
@@ -163,30 +167,39 @@ async function collect(id: Index, target: string, now: number, options: WitnessO
   return { rows, links, note };
 }
 
+async function direct(id: Index, target: string, now: number, options: WitnessOptions) {
+  const name = `${id}:${options.browser !== false}:${target}`;
+  let entry = options.get || options.refresh ? undefined : cache.get(name);
+  if (!entry || entry.expires <= Date.now()) {
+    const fresh = { result: collect(id, target, now, options), expires: Date.now() + 86400000 };
+    if (!options.get) {
+      if (cache.size >= 256) cache.delete(cache.keys().next().value!);
+      cache.set(name, fresh);
+    }
+    entry = fresh;
+  }
+  const result = await entry.result;
+  if (result.note.includes('unavailable')) entry.expires = Math.min(entry.expires, Date.now() + 300000);
+  return result;
+}
+
 export async function checkWitnesses(domain: string, selector: string, key: string, pointers: string[] = [],
   options: WitnessOptions = {}, now = Math.floor(Date.now() / 1000)): Promise<Assessment> {
   owner(domain, selector);
   const target = httpsKeyUrl(domain, selector);
   const { ids, minWitnesses, threshold } = policy(options);
+  const relayed = await options.relay?.(domain, selector, now);
   const results = await Promise.all(ids.map(async (id): Promise<Witness> => {
     if (id === 'perma') {
       const links = pointers.filter(p => p.startsWith('perma:')).map(p => `https://perma.cc/${checkPointer(p).slice(6)}`);
-      return { id, links, note: 'Link only; no anonymous raw replay.', observations: [] };
+      return { id, links: relayed ? [...new Set([...links, ...relayed.perma.links])] : links,
+        note: relayed?.perma.note ?? 'Link only; no anonymous raw replay.', observations: [] };
     }
-    const name = `${id}:${options.browser !== false}:${target}`;
-    let entry = options.get || options.refresh ? undefined : cache.get(name);
-    if (!entry || entry.expires <= Date.now()) {
-      const fresh = { result: collect(id, target, now, options), expires: Date.now() + 86400000 };
-      if (!options.get) {
-        if (cache.size >= 256) cache.delete(cache.keys().next().value!);
-        cache.set(name, fresh);
-      }
-      entry = fresh;
-    }
-    const { rows, links, note } = await entry.result;
-    if (note.includes('unavailable')) entry.expires = Math.min(entry.expires, Date.now() + 300000);
+    const { rows, links, note } = relayed ? relayed[id] : await direct(id, target, now, options);
     const observations = rows.map(({ at, line, url }) => ({ at, match: line === key, url }));
     return { id, observations, links: [...links], note: note || (rows.length ? '' : 'No usable capture.') };
   }));
-  return assess(results, now, minWitnesses, threshold);
+  const assessment = assess(results, now, minWitnesses, threshold);
+  if (relayed) assessment.relayed = true;
+  return assessment;
 }
