@@ -5,7 +5,12 @@ export const WITNESS_IDS = ['ia', 'arquivo', 'perma'] as const;
 type Id = typeof WITNESS_IDS[number];
 type Index = Exclude<Id, 'perma'>;
 export interface Observation { at: number; match: boolean; url: string }
-export interface Witness { id: Id; observations: Observation[]; links: string[]; note: string }
+interface ArchiveLinks {
+  links: string[];
+  note: string;
+  listing?: { timegate: string; dates: Record<string, string> };
+}
+export interface Witness extends ArchiveLinks { id: Id; observations: Observation[] }
 export interface Assessment {
   witnesses: Witness[];
   relayed?: true;
@@ -123,10 +128,8 @@ function dates(id: Index, target: string, text: string, now: number) {
   return [...stamps].sort(([a], [b]) => b - a).slice(0, 8);
 }
 
-interface Captures {
+interface Captures extends ArchiveLinks {
   rows: { at: number; line: string; url: string }[];
-  links: string[];
-  note: string;
 }
 export type RelayResults = Record<Id, Captures>;
 const cache = new Map<string, { expires: number; result: Promise<Captures> }>();
@@ -193,6 +196,7 @@ export async function checkWitnesses(domain: string, selector: string, key: stri
     if (id === 'perma') {
       const links = pointers.filter(p => p.startsWith('perma:')).map(p => `https://perma.cc/${checkPointer(p).slice(6)}`);
       return { id, links: relayed ? [...new Set([...links, ...relayed.perma.links])] : links,
+        ...(relayed?.perma.listing && { listing: relayed.perma.listing }),
         note: relayed?.perma.note ?? 'Link only; no anonymous raw replay.', observations: [] };
     }
     const { rows, links, note } = relayed ? relayed[id] : await direct(id, target, now, options);
