@@ -1,10 +1,10 @@
 import { DiscoveryError, FormatError, httpsKeyUrl, octets, owner, parseKeyRecord } from './core';
 
-export const WITNESS_VERSION = '2026-12-25';
+export const WITNESS_VERSION = '2026-12-27';
 export const WITNESS_IDS = ['ia', 'arquivo', 'perma'] as const;
 type Id = typeof WITNESS_IDS[number];
 type Index = Exclude<Id, 'perma'>;
-export interface Observation { at: number; match: boolean; url: string }
+export interface Observation { at: number; match: boolean; url: string; source?: 'perma-warc' }
 interface ArchiveLinks {
   links: string[];
   note: string;
@@ -61,8 +61,9 @@ export function policy(options: WitnessOptions) {
 }
 
 export function assess(witnesses: Witness[], now: number, minWitnesses = 1, threshold = 2592000): Assessment {
-  const all = witnesses.flatMap(w => w.id !== 'ia' && w.id !== 'arquivo' ? [] :
-    w.observations.filter(o => o.at >= 0 && o.at <= now).map(o => ({ id: w.id, ...o })));
+  const all = witnesses.flatMap(w => w.observations.filter(o => o.at >= 0 && o.at <= now &&
+    (w.id === 'ia' || w.id === 'arquivo' || (w.id === 'perma' && o.source === 'perma-warc')))
+    .map(o => ({ id: w.id, ...o })));
   const boundary = Math.max(-1, ...all.filter(o => !o.match).map(o => o.at));
   const run = all.filter(o => o.at > boundary);
   const firstSeen = run.length ? Math.min(...run.map(o => o.at)) : null;
@@ -195,9 +196,11 @@ export async function checkWitnesses(domain: string, selector: string, key: stri
   const results = await Promise.all(ids.map(async (id): Promise<Witness> => {
     if (id === 'perma') {
       const links = pointers.filter(p => p.startsWith('perma:')).map(p => `https://perma.cc/${checkPointer(p).slice(6)}`);
+      const observations = relayed?.perma.rows.map(({ at, line, url }): Observation =>
+        ({ at, match: line === key, url, source: 'perma-warc' })) ?? [];
       return { id, links: relayed ? [...new Set([...links, ...relayed.perma.links])] : links,
         ...(relayed?.perma.listing && { listing: relayed.perma.listing }),
-        note: relayed?.perma.note ?? 'Link only; no anonymous raw replay.', observations: [] };
+        note: relayed?.perma.note ?? 'Link only; no anonymous raw replay.', observations };
     }
     const { rows, links, note } = relayed ? relayed[id] : await direct(id, target, now, options);
     const observations = rows.map(({ at, line, url }) => ({ at, match: line === key, url }));
