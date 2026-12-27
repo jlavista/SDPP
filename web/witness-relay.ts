@@ -9,6 +9,14 @@ function object(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function archiveTime(value: unknown, now: number) {
+  if (typeof value !== 'string') return;
+  const ms = Date.parse(value);
+  if (!Number.isFinite(ms) || ms < 0 || Math.floor(ms / 1000) > now) return;
+  const iso = new Date(ms).toISOString();
+  if (value === iso || value === iso.replace('.000Z', 'Z')) return ms;
+}
+
 function answer(id: keyof RelayResults, entries: unknown[], target: string, now: number) {
   const matches = entries.filter(object).filter(entry => entry.id === id);
   const entry = matches[0];
@@ -19,7 +27,8 @@ function answer(id: keyof RelayResults, entries: unknown[], target: string, now:
   const notes: string[] = [];
   if (entry.cached === true) notes.push('Cached by the relay.');
   if (entry.truncated === true) notes.push('History truncated.');
-  if (id === 'perma' && (entry.status === 'metadata_only' || entry.status === 'unavailable')) {
+  if (id === 'perma' && (entry.status === 'metadata_only' || entry.status === 'unavailable' ||
+      entry.status === 'ok' || entry.status === 'partial')) {
     const dates: Record<string, string> = {};
     result.listing = { timegate: `https://perma.cc/timegate/${target}`, dates };
     if (entry.status === 'unavailable') {
@@ -31,22 +40,33 @@ function answer(id: keyof RelayResults, entries: unknown[], target: string, now:
     for (const link of entry.links) {
       if (!object(link) || typeof link.url !== 'string' || !/^https:\/\/perma\.cc\/[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(link.url)) continue;
       result.links.push(link.url);
-      if (typeof link.createdAt !== 'string') continue;
-      const at = Date.parse(link.createdAt);
-      if (!Number.isFinite(at) || at < 0 || Math.floor(at / 1000) > now) continue;
-      const iso = new Date(at).toISOString();
-      if (link.createdAt === iso || link.createdAt === iso.replace('.000Z', 'Z')) dates[link.url] = iso.replace('.000Z', 'Z');
+      const at = archiveTime(link.createdAt, now);
+      if (at !== undefined) dates[link.url] = new Date(at).toISOString().replace('.000Z', 'Z');
     }
     if (!result.links.length) return result;
-    notes.push('Links only. SDPP did not compare the archived text. Perma.cc may ask you to confirm you are human.');
+    if (entry.status === 'metadata_only') {
+      notes.push('Links only. No usable archived key record was returned.');
+    } else {
+      for (const capture of entry.captures) {
+        if (!object(capture) || capture.source !== 'perma-warc' || capture.userUpload !== false ||
+            capture.originalUrl !== target || capture.originalStatus !== 200 || typeof capture.replayUrl !== 'string' ||
+            !Object.hasOwn(dates, capture.replayUrl) || typeof capture.record !== 'string' || !parseKeyRecord(capture.record)) continue;
+        const ms = archiveTime(capture.capturedAt, now);
+        if (ms === undefined || Math.abs(ms - Date.parse(dates[capture.replayUrl])) > 600000) continue;
+        // Use the HTTP capture time, not the TimeMap listing time, on the shared whole-second timeline.
+        result.rows.push({ at: Math.floor(ms / 1000), line: capture.record, url: capture.replayUrl });
+      }
+      if (!result.rows.length) return result;
+      if (entry.status === 'partial' || result.rows.length !== entry.captures.length) notes.push('Some captures were unusable.');
+    }
   } else if (id !== 'perma' && (entry.status === 'ok' || entry.status === 'partial')) {
     for (const capture of entry.captures) {
       if (!object(capture) || capture.originalUrl !== target || capture.originalStatus !== 200 ||
           typeof capture.capturedAt !== 'string' || typeof capture.record !== 'string' || !parseKeyRecord(capture.record)) continue;
-      const at = Date.parse(capture.capturedAt) / 1000;
-      if (!Number.isInteger(at) || at < 0 || at > now) continue;
-      const iso = new Date(at * 1000).toISOString();
-      if (capture.capturedAt !== iso && capture.capturedAt !== iso.replace('.000Z', 'Z')) continue;
+      const ms = archiveTime(capture.capturedAt, now);
+      if (ms === undefined || ms % 1000 !== 0) continue;
+      const at = ms / 1000;
+      const iso = new Date(ms).toISOString();
       const stamp = iso.slice(0, 19).replace(/\D/g, '');
       const url = `${replay[id]}${stamp}id_/${target}`;
       if (capture.replayUrl === url) result.rows.push({ at, line: capture.record, url });

@@ -1,7 +1,7 @@
 // Publisher diagnostics: DNS authorization and the publication requirements for each path.
 import { expect, test } from '@playwright/test';
 import {
-  ACAO, answerDns, archiveReply, AUTHENTIC_DATA, dnsResponse, dohQuery, noOverflow, other, ref, relayUrl, REVOKED_TXT, routeHttps, sdppNetInsecure, soa,
+  ACAO, answerDns, AUTHENTIC_DATA, dnsResponse, dohQuery, noOverflow, other, permaReply, ref, relayUrl, REVOKED_TXT, routeHttps, sdppNetInsecure, soa,
 } from './helpers';
 
 /** A 2,592-octet ML-DSA-87 public key whose SHA-512 is not the reference key's `ph`. */
@@ -48,7 +48,7 @@ test('the domain checker reports DNSSEC, resolver agreement, revocation and opti
     if (url.href === `${relayUrl}?domain=example.org&selector=key1`) {
       requests.push('relay');
       return route.fulfill({ headers: ACAO, contentType: 'application/json',
-        body: JSON.stringify(archiveReply('example.org', 'key1', ref.dns_txt, '2025-01-01T00:00:00.000Z')) });
+        body: JSON.stringify(permaReply('example.org', 'key1', ref.dns_txt, '2025-01-01T00:00:00.000Z')) });
     }
     const query = dohQuery(url);
     if (!query) {
@@ -148,7 +148,7 @@ test('the domain checker reports DNSSEC, resolver agreement, revocation and opti
     await result.getByRole('button', { name: 'Check public record' }).click();
     await expect(result).toContainText('On record since 2025-01-01');
     await expect(result).toContainText('via the SDPP relay');
-    await expect(result.getByRole('link', { name: /Perma.cc AB12-CD34 - listed 2025-01-01/ })).toHaveAttribute('href', 'https://perma.cc/AB12-CD34');
+    await expect(result.getByRole('link', { name: /Perma.cc AB12-CD34 - captured 2025-01-01.*matches DNS/ })).toHaveAttribute('href', 'https://perma.cc/AB12-CD34');
     await expect(result.getByRole('link', { name: /TimeGate/ })).toHaveAttribute('href', `https://perma.cc/timegate/${ref.https_url}`);
     await expect(badge).toHaveText(expected);
   };

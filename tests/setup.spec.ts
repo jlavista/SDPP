@@ -2,7 +2,7 @@
 // publication requirements for unsigned DNS, and the DNSSEC path without captures.
 import { expect, test } from '@playwright/test';
 import {
-  ACAO, answerDns, archiveReply, AUTHENTIC_DATA, dnsResponse, dohQuery, downloadBytes, keyFiles, labeled, noOverflow, other, python, relayUrl,
+  ACAO, answerDns, archiveReply, AUTHENTIC_DATA, dnsResponse, dohQuery, downloadBytes, keyFiles, labeled, noOverflow, other, permaReply, python, relayUrl,
   RECURSION_AVAILABLE, ref, routeHttps, soa,
 } from './helpers';
 
@@ -31,7 +31,8 @@ test('setup wizard walks a publisher through key creation, DNS check, website fi
     if (url.href === `${relayUrl}?domain=acme.org&selector=press1`) {
       archiveRequests.push(url.href);
       const line = state.capture === 'conflict' ? other.dns_txt : state.capture === 'missing' ? undefined : generatedTxt;
-      return route.fulfill({ headers: ACAO, contentType: 'application/json', body: JSON.stringify(archiveReply('acme.org', 'press1', line)) });
+      const reply = line ? permaReply('acme.org', 'press1', line, '2026-01-01T00:00:06.100Z') : archiveReply('acme.org', 'press1');
+      return route.fulfill({ headers: ACAO, contentType: 'application/json', body: JSON.stringify(reply) });
     }
     const query = dohQuery(url);
     if (query) {
@@ -163,6 +164,7 @@ test('setup wizard walks a publisher through key creation, DNS check, website fi
   state.capture = 'match';
   await page.locator('#w4-verify').click();
   await expect(page.locator('#w4-verify-result')).toContainText('Ready (DNS + public record)');
+  await expect(page.locator('#w4-verify-result')).toContainText('Perma.cc AB12-CD34 - captured 2026-01-01T00:00:06Z - matches DNS');
   await expect(page.locator('#w4-verify-result')).toContainText('Readers also see a new-key warning until that copy is 30 days old.');
   await expect(page.locator('#w4-done')).toBeVisible();
   await expect(page.locator('#w4-sign-link')).toHaveAttribute('href', './sign-file.html');

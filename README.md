@@ -81,7 +81,7 @@ A matching capture in the latest matching run earns `Verified (DNS + public reco
 warning (`recent`) while the oldest match is less than 30 days old. Without a match the result remains
 `Verified (DNS, 3 resolvers)` unless a requested HTTPS check is made.
 The newest conflicting capture gives `Unable to verify`; live DNS revocation always wins. DNSSEC
-skips witnesses. Internet Archive and Arquivo.pt supply raw copies; Perma.cc is link-only.
+skips witnesses. The browser can use raw copies from Internet Archive, Arquivo.pt and Perma.cc.
 
 ```text
 sdpp witness save --domain example.org --selector key1
@@ -100,10 +100,11 @@ first use. Refresh periodically and after every change. Do not wait for capture 
 
 Use `--no-witness` to disable these lookups or `--witness ia,arquivo` to select services.
 For unsigned DNS the website sends only the domain and selector to the
-[SDPP archive relay](https://github.com/jlavista/sdpp_witness). The browser compares Wayback
-and Arquivo.pt records locally but relies on the relay for their contents and dates. Perma.cc
-links are informational. Desktop and CLI still query archives directly. See the
-[dated policy](trust/witness-policy-2026-12-25.json) and
+[SDPP archive relay](https://github.com/jlavista/sdpp_witness). The browser compares the
+records locally but relies on the relay for their contents and dates. The
+[browser policy](trust/witness-policy-2026-12-27.json) also accepts public Perma.cc WARC
+responses from non-uploaded primary captures. Desktop and CLI still query archives directly
+and treat Perma.cc as link-only. See the [Preview 7 policy](trust/witness-policy-2026-12-25.json) and
 [shared cases](fixtures/sdpp-witness-cases-01.json). Key record witnesses are distinct from
 archived DNSSEC proofs.
 

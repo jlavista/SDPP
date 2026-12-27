@@ -248,13 +248,19 @@ function archiveLink(url: string, label: string) {
 export function appendPermaLinks(target: HTMLElement, witnesses: readonly Witness[]) {
   const perma = witnesses.find(w => w.id === 'perma');
   if (!perma) return;
-  if (perma.listing) {
-    target.append(document.createElement('br'), archiveLink(perma.listing.timegate, 'Check the latest capture on Perma.cc (TimeGate)'));
+  for (const o of perma.observations) {
+    const id = o.url.slice('https://perma.cc/'.length);
+    target.append(document.createElement('br'), archiveLink(o.url,
+      `Perma.cc ${id} - captured ${formatUtc(o.at).iso} - ${o.match ? 'matches DNS' : 'differs from DNS'}`));
   }
   for (const url of perma.links) {
+    if (perma.observations.some(o => o.url === url)) continue;
     const date = perma.listing?.dates[url];
     const label = date ? `Perma.cc ${url.slice('https://perma.cc/'.length)} - listed ${date}` : `Unverified link: ${url}`;
     target.append(document.createElement('br'), archiveLink(url, label));
+  }
+  if (perma.listing) {
+    target.append(document.createElement('br'), archiveLink(perma.listing.timegate, 'Check the latest capture on Perma.cc (TimeGate)'));
   }
 }
 

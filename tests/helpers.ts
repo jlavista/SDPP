@@ -37,6 +37,15 @@ export function archiveReply(domain: string, selector: string, record?: string, 
   ] };
 }
 
+export function permaReply(domain: string, selector: string, record: string, capturedAt: string, createdAt = capturedAt) {
+  const reply = archiveReply(domain, selector, undefined, createdAt);
+  const listing = reply.witnesses[2];
+  const capture = { originalUrl: reply.url, originalStatus: 200, capturedAt, record,
+    replayUrl: listing.links[0].url, source: 'perma-warc', userUpload: false };
+  const perma = { ...listing, status: 'ok', captures: [capture] };
+  return { ...reply, witnesses: [reply.witnesses[0], reply.witnesses[1], perma] as const };
+}
+
 export interface EmbeddedPositive {
   id: string; binding: string; filename: string; content_sha512_base64: string;
   records: string[]; unsigned_base64: string; signed_base64: string;

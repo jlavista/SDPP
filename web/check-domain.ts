@@ -196,7 +196,7 @@ export function wireDomainChecker() {
       const button = element('button', 'Check public record');
       button.type = 'button';
       block.append(element('strong', 'Key record witnesses'), element('p', unsigned
-        ? 'Compare DNS with Wayback and Arquivo.pt records via the SDPP relay. It sees your IP address, domain and selector. Perma.cc links do not count as matches.'
+        ? 'Compare DNS with Wayback, Arquivo.pt and Perma.cc records via the SDPP relay. It sees your IP address, domain and selector. Links alone do not count.'
         : 'Compare this DNS line with Arquivo.pt and check Wayback dates. Both services see the key URL and your address. This diagnostic does not authorize a key.'), button);
       blocks.age.before(block);
       button.addEventListener('click', async () => {

@@ -3,7 +3,7 @@ import cases from '../fixtures/sdpp-witness-cases-01.json' with { type: 'json' }
 import { assess, type Witness } from '../web/witness';
 import { parseKeyRecord } from '../web/core';
 import { ACAO, AUTHENTIC_DATA, answerDns, archiveReply, clickVerify, content, dnsResponse, dohQuery, openAdvanced, outcome,
-  other, ref, relayUrl, REVOKED_TXT, routeHttps, selectFiles, soa, type HttpsRoute } from './helpers';
+  other, permaReply, ref, relayUrl, REVOKED_TXT, routeHttps, selectFiles, soa, type HttpsRoute } from './helpers';
 
 test('merge witness evidence without crossing a conflicting date or counting a link twice', () => {
   const captures = new Map(Object.entries(cases.captures));
@@ -88,7 +88,53 @@ test('only the public identity goes to the relay after DNS agreement; Wayback re
   expect([...new Set(requests)].sort()).toEqual(['cloudflare-dns.com', 'dns.google', 'dns.quad9.net']);
 });
 
-test('Perma links are manual, preserve fractional dates and distinguish an HTTP 403 from a missing listing', async ({ page }) => {
+test('Perma alone corroborates the key at capture time; a newer conflict overrides a Wayback match', async ({ page }) => {
+  const reply = permaReply('example.org', 'key1', ref.dns_txt, '2026-12-20T13:01:55.203Z', '2026-12-20T13:01:49.688Z');
+  const { requests } = await unsigned(page, route => route.fulfill({
+    headers: ACAO, contentType: 'application/json', body: JSON.stringify(reply),
+  }));
+  await selectFiles(page, content, `${ref.record}\n`);
+  const result = outcome(page);
+  await clickVerify(page);
+  await expect(result.locator('strong')).toHaveText('Verified (DNS + public record)');
+  await expect(result).toContainText('On record since 2026-12-20T13:01:55Z');
+  await expect(result.locator('.verdict-warning')).toContainText('less than 30 days');
+  await result.locator('details summary').click();
+  const link = result.locator('a[href="https://perma.cc/AB12-CD34"]');
+  await expect(link).toHaveText('Perma.cc AB12-CD34 - captured 2026-12-20T13:01:55Z - matches DNS');
+  await expect(result).not.toContainText('Links only');
+
+  Object.assign(reply.witnesses[0], archiveReply('example.org', 'key1', ref.dns_txt).witnesses[0]);
+  reply.witnesses[2].captures[0].record = REVOKED_TXT;
+  reply.witnesses[2].status = 'partial';
+  await openAdvanced(page);
+  await page.locator('#publisher-opt-in').check();
+  await clickVerify(page);
+  await expect(result.locator('strong')).toHaveText('Unable to verify');
+  await expect(result).toContainText('Conflicting capture at 2026-12-20T13:01:55Z');
+  await expect(link).toContainText('differs from DNS');
+  expect(requests).not.toContain('example.org');
+  expect(requests).not.toContain('perma.cc');
+});
+
+test('Perma requires a listed, non-uploaded WARC response for the exact key URL', async ({ page }) => {
+  const reply = permaReply('example.org', 'key1', ref.dns_txt, '2026-12-20T13:01:55.203Z');
+  const perma = reply.witnesses[2], valid = perma.captures[0];
+  perma.captures = [
+    { ...valid, userUpload: true }, { ...valid, source: 'listing' }, { ...valid, originalUrl: cases.url + '/' },
+    { ...valid, originalStatus: 302 }, { ...valid, replayUrl: 'https://perma.cc/XXXX-YYYY' },
+    { ...valid, capturedAt: '2025-01-01T00:00:00Z' }, { ...valid, record: ref.dns_txt + '\r' },
+    { ...valid, capturedAt: '2099-01-01T00:00:00Z' },
+  ];
+  await unsigned(page, route => route.fulfill({ headers: ACAO, contentType: 'application/json', body: JSON.stringify(reply) }));
+  await selectFiles(page, content, `${ref.record}; wit=perma:XXXX-YYYY\n`);
+  await clickVerify(page);
+  await expect(outcome(page).locator('strong')).toHaveText('Verified (DNS, 3 resolvers)');
+  await expect(outcome(page)).toContainText('Invalid relay response');
+  await expect(outcome(page)).not.toContainText('matches DNS');
+});
+
+test('Perma links without records preserve fractional dates and distinguish an HTTP 403 from a missing listing', async ({ page }) => {
   const reply = archiveReply('example.org', 'key1');
   const metadata = { id: 'perma', status: 'metadata_only', captures: [], links: [
     { url: 'https://perma.cc/F7G3-KNKJ', createdAt: '2026-11-25T13:01:49.688Z' },

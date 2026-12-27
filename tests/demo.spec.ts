@@ -502,7 +502,7 @@ test.describe('Reading guides without JavaScript', () => {
     expect(await noOverflow(page)).toBe(true);
     await checkDownload('Download the core draft (IETF Markdown)', 'public/drafts/draft-lavista-sdpp-04.md');
     await checkDownload('Download the witness draft (IETF Markdown)', 'public/drafts/draft-lavista-sdpp-witness-02.md');
-    await checkDownload('Witness policy (JSON)', 'trust/witness-policy-2026-12-25.json');
+    await checkDownload('Witness policy (JSON)', 'trust/witness-policy-2026-12-27.json');
     for (const [label, part, revision, anchor] of [
       ['evidence', 'evidence', '03', 'trust-policy-and-reporting'],
       ['embedded-bindings', 'embedded', '03', 'html'],
