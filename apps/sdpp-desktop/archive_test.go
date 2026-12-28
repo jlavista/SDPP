@@ -37,15 +37,18 @@ func captureStatus(job, target, timestamp string) string {
 func TestSaveSelectorAndRememberCapture(t *testing.T) {
 	publishFixture(t)
 	z := newZone("insecure")
-	line := keyLine(t, newKey(t, "mldsa87"))
+	key := newKey(t, "mldsa87")
+	line := keyLine(t, key)
+	txtPath, _, txtURL, _, website := testPublication(t, key)
+	ph := strings.Split(line, "; ph=")[1]
 	z.publish(t, "example.org", "key1", line)
-	fakeCheck(t, z, publisher{txtPath: line + "\n"})
+	fakeCheck(t, z, publisher{txtPath: website + "\n"})
 	save := []string{"witness", "save", "--witness", "ia", "--domain", "example.org", "--selector", "key1", "--json"}
 	var result witnessResult
 	if code, err := runJSON(t, &result, save...); code != 1 || err != "" || result.Saves[0].Link != wayback+"/save/"+txtURL {
 		t.Fatal("expected manual link without consent")
 	}
-	const target, job, timestamp = txtURL, "job-1", captureTime
+	target, job, timestamp := txtURL, "job-1", captureTime
 	var step int
 	publishClient.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
 		step++
@@ -73,21 +76,23 @@ func TestSaveSelectorAndRememberCapture(t *testing.T) {
 			if auth != "" || r.Method != "GET" || r.URL.String() != wayback+"/web/"+timestamp+"id_/"+target {
 				t.Fatalf("unexpected replay: %s %s", r.Method, r.URL)
 			}
-			return publishResponse(200, line+"\n")
+			return publishResponse(200, website+"\n")
 		}
 	})
 	code, errs := runJSON(t, &result, append(save, "--confirm")...)
 	if code != 0 || errs != "" || step != 4 || len(result.Saves) != 1 || result.Saves[0].Link != wayback+"/web/"+captureTime+"/"+target {
 		t.Fatalf("capture: %d %s %+v", code, errs, result)
 	}
-	if p, err := storedPointers("example.org", "key1"); err != nil || len(p) != 1 || p[0] != "ia:"+captureTime {
+	if p, err := storedPointers("example.org", "key1", ph); err != nil || len(p) != 1 || p[0] != "ia:"+captureTime {
 		t.Fatalf("receipt: %v %v", p, err)
 	}
 }
 
 func TestArchiveUnconfirmed(t *testing.T) {
 	publishFixture(t)
-	file := &fileFinding{URL: txtURL, OK: true, body: []byte("v=SDPP1; a=mldsa87; ph=\n")}
+	txtPath, _, txtURL, _, website := testPublication(t, newKey(t, "mldsa87"))
+	ph := strings.Split(website, "; ph=")[1]
+	file := &fileFinding{URL: txtURL, OK: true, body: []byte(website + "\n")}
 	for _, tc := range []struct {
 		name   string
 		status int
@@ -121,7 +126,7 @@ func TestArchiveUnconfirmed(t *testing.T) {
 			if a.Status != "unconfirmed" || a.Error == "" || a.Link != "" || a.Pointer != "" || strings.Contains(a.Error, "test-secret") {
 				t.Errorf("archive: %+v", a)
 			}
-			if p, err := storedPointers("example.org", "key1"); err != nil || len(p) != 0 {
+			if p, err := storedPointers("example.org", "key1", ph); err != nil || len(p) != 0 {
 				t.Fatal("unexpected receipt")
 			}
 		})

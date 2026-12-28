@@ -22,8 +22,8 @@ def verify_status(line: str, dns: list[dict], content_hex: str, tsa_roots=None) 
     def lookup(name: str) -> sdpp.Answer:
         return sdpp.Answer((txt[name],) if name in txt else (), "secure")
 
-    def https(domain: str, selector: str) -> bytes:
-        fetched.append(selector)
+    def https(domain: str, selector: str, ph: str) -> bytes:
+        fetched.append((domain, selector, ph))
         raise sdpp.DiscoveryError("no HTTPS in these vectors")
 
     report = sdpp.verify(bytes.fromhex(content_hex), sidecar=(line + "\n").encode("ascii"), lookup_txt=lookup,

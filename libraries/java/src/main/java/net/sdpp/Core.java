@@ -15,11 +15,10 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.BiFunction;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** SDPP version 1 records, the signing input, key records and the verification procedure (draft-lavista-sdpp-04). */
+/** SDPP version 1 records, the signing input, key records and the verification procedure (draft-lavista-sdpp-05). */
 final class Core {
     /** Maximum octets of a record's signed part, from {@code v=} through the end of the {@code b} value. */
     static final int MAX_SIGNED = 65536;
@@ -31,7 +30,7 @@ final class Core {
     static final int MAX_DATA = 1048576;
     static final int MAX_SOURCE = 2048;
     static final int MAX_LOOKUPS = 16;
-    static final int MAX_HTTPS_KEY_FILE = 256;
+    static final int MAX_HTTPS_KEY_FILE = 512;
     static final long MAX_TIME = 253402300799L;
     static final Pattern LABEL = Pattern.compile("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?");
     // Base64 fields are matched loosely here and then checked against the strict ABNF without backtracking.
@@ -606,24 +605,15 @@ final class Core {
         return new KeyRecord(candidates.get(0), m.group(1), ph, notAfter);
     }
 
-    /** Whether a publisher HTTPS body is exactly the DNS key record line plus at most one LF or CRLF. */
-    static boolean httpsLineMatches(byte[] body, String line) {
-        if (body == null || body.length > MAX_HTTPS_KEY_FILE) {
-            return false;
-        }
-        byte[] l = line.getBytes(StandardCharsets.US_ASCII);
-        return Arrays.equals(body, l) || Arrays.equals(body, Bytes.concat(l, new byte[]{'\n'}))
-                || Arrays.equals(body, Bytes.concat(l, new byte[]{'\r', '\n'}));
+    /** FIPS 204 pkEncode bytes only: 1952 octets for ML-DSA-65, 2592 for ML-DSA-87. */
+    static byte[] keyDigest(byte[] publicKey) {
+        return sha512(publicKey);
     }
 
-    static String keyRecordLine(byte[] publicKey) {
-        return keyRecordLine(publicKey, null);
-    }
-
-    /** {@code v=SDPP1; a=<alg>; ph=<Base64 SHA-512(publicKey)>}, then {@code ; na=<notAfter>} when it is set. */
-    static String keyRecordLine(byte[] publicKey, Long notAfter) {
+    /** The common DNS and labelled HTTPS fields, including an optional retirement cutoff. */
+    static String keyRecordFields(byte[] publicKey, Long notAfter) {
         MlDsa.Alg a = publicKeyAlg(publicKey);
-        String line = "v=SDPP1; a=" + a.name() + "; ph=" + b64(sha512(publicKey));
+        String line = "a=" + a.name() + "; ph=" + b64(keyDigest(publicKey));
         if (notAfter == null) {
             return line;
         }
@@ -784,15 +774,13 @@ final class Core {
 
     // ---- verification ----
 
-    /** Cached DNS answer and publisher HTTPS body of one owner name. */
+    /** DNS by owner; only validated publisher results (or their errors) are cached by complete file identity. */
     private static final class Lookup {
         Answer answer;
         List<String> resolvers = List.of();
         Witness.Assessment publicRecord;
         String error;
-        boolean fetched;
-        byte[] body;
-        String fetchError;
+        final Map<PublishedKey, String> confirmations = new HashMap<>();
     }
 
     private static final class Counters {
@@ -964,7 +952,8 @@ final class Core {
             return new String[]{"Unable to verify", "DNS key record algorithm " + key.algorithm()
                     + " differs from the record's " + record.algorithm()};
         }
-        if (!MessageDigest.isEqual(key.ph(), sha512(record.publicKey()))) {
+        byte[] digest = keyDigest(record.publicKey());
+        if (!MessageDigest.isEqual(key.ph(), digest)) {
             return new String[]{"Unable to verify", "DNS key fingerprint does not match the enclosed key"};
         }
         if (!secure && lk.resolvers.size() < 3) {
@@ -973,8 +962,9 @@ final class Core {
         String retired = retired(record, binding, key, validate);
         if (retired != null) return new String[]{Sdpp.UNABLE_TO_VERIFY, retired};
         if (secure) return new String[]{Sdpp.VERIFIED_DNSSEC, "Enclosed key matches the DNSSEC-authenticated key record"};
+        var expected = new PublishedKey(record.domain(), record.selector(), record.algorithm(), b64(digest), key.notAfter(), null);
         if (!options.witness().ids().isEmpty()) {
-            var result = lk.publicRecord = Witness.check(record, key.line(), options.witness());
+            var result = lk.publicRecord = Witness.check(record, expected, options.witness());
             if (result.conflict() != null) return new String[]{Sdpp.UNABLE_TO_VERIFY,
                     "Newest public record differs from DNS at " + java.time.Instant.ofEpochSecond(result.conflict())};
             if (result.onRecordSince() != null) return new String[]{Sdpp.VERIFIED_PUBLIC_RECORD,
@@ -982,32 +972,27 @@ final class Core {
                             : "Three resolvers agree and dated captures corroborate the key"};
         }
         if (confirm == null) return new String[]{Sdpp.VERIFIED_DNS, "Three independent resolvers agree on the key record"};
-        if (!fetch(record, lk, confirm, counters)) {
-            return new String[]{"Unable to verify", "Publisher HTTPS key file unavailable: " + lk.fetchError};
-        }
-        if (!httpsLineMatches(lk.body, key.line())) {
-            return new String[]{"Unable to verify", "Publisher HTTPS line differs from the DNS key record"};
-        }
-        return new String[]{"Verified (DNS + HTTPS)",
-            "Enclosed key matches the DNS key record and the identical publisher HTTPS line"};
+        String problem = lk.confirmations.computeIfAbsent(expected, k -> confirmationProblem(k, confirm, counters));
+        if (!problem.isEmpty()) return new String[]{Sdpp.UNABLE_TO_VERIFY, problem};
+        return new String[]{Sdpp.VERIFIED_DNS_HTTPS, "Enclosed key matches DNS and the labelled publisher HTTPS file"};
     }
 
-    /** Fetches the publisher HTTPS key file once per owner name; false when it is unavailable. */
-    private static boolean fetch(Record record, Lookup lk, BiFunction<String, String, byte[]> confirm,
-                                 Counters counters) {
-        if (!lk.fetched) {
-            lk.fetched = true;
-            counters.httpsLookups++;
-            try {
-                lk.body = confirm.apply(record.domain(), record.selector());
-                if (lk.body == null) {
-                    lk.fetchError = "no body";
-                }
-            } catch (RuntimeException e) {
-                lk.fetchError = describe(e);
-            }
+    private static String confirmationProblem(PublishedKey expected, VerifyOptions.HttpsFetcher confirm, Counters counters) {
+        counters.httpsLookups++;
+        byte[] body;
+        try {
+            body = confirm.fetch(expected.domain(), expected.selector(), expected.ph());
+        } catch (RuntimeException e) {
+            return "Publisher HTTPS key file unavailable: " + describe(e);
         }
-        return lk.fetchError == null;
+        if (body == null) return "Publisher HTTPS key file unavailable: no body";
+        try {
+            var actual = PublishedKey.parse(body, PublishedKey.Source.CONFIRMATION);
+            actual.check(expected.domain(), expected.selector(), expected.algorithm(), expected.ph(), expected.filename());
+            return java.util.Objects.equals(actual.notAfter(), expected.notAfter()) ? "" : "Publisher HTTPS retirement cutoff mismatch";
+        } catch (SdppException e) {
+            return e.getMessage();
+        }
     }
 
     /** Offline digest and signature checks of every record (no key discovery). */

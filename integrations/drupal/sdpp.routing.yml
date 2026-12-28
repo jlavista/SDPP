@@ -1,22 +1,22 @@
 sdpp.well_known_txt:
-  path: '/.well-known/sdpp/{selector}.txt'
+  path: '/.well-known/sdpp/{stem}.txt'
   defaults:
     _controller: '\Drupal\sdpp\Controller\WellKnownController::serveTxt'
   methods: [GET, HEAD, OPTIONS]
   requirements:
     _access: 'TRUE'
-    selector: '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
+    stem: '[a-z2-7]{4}(?:-[a-z2-7]{4}){4}'
   options:
     no_cache: FALSE
 
 sdpp.well_known_pub:
-  path: '/.well-known/sdpp/{selector}.pub'
+  path: '/.well-known/sdpp/{stem}.pub'
   defaults:
     _controller: '\Drupal\sdpp\Controller\WellKnownController::servePub'
   methods: [GET, HEAD, OPTIONS]
   requirements:
     _access: 'TRUE'
-    selector: '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
+    stem: '[a-z2-7]{4}(?:-[a-z2-7]{4}){4}'
   options:
     no_cache: FALSE
 

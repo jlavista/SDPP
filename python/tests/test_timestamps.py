@@ -223,7 +223,7 @@ def cutoff_result(sidecar, txt, roots=ROOT, https=None):
     def lookup(name, provider):
         return sdpp.Answer((txt,) if name == "key1._sdpp.example.org" else (), "insecure" if https else "secure")
     (result,) = sdpp.verify(CONTENT, sidecar=sidecar, tsa_roots=roots, lookup_provider=lookup, witnesses=(),
-                            fetch_https_key=(lambda d, s: https) if https else no_https).records
+                            fetch_https_key=(lambda d, s, ph: https) if https else no_https).records
     return result.status, result.reason
 
 
@@ -258,9 +258,10 @@ def test_key_record_na_requires_a_trusted_timestamp_by_the_cutoff():
     txt = sdpp.dns_txt_record(public, GEN + 1)
     timed = stamp(SIDECAR, reply=accurate(seconds=1))  # T_high = GEN + 1
     assert cutoff_result(timed, txt)[0] == "Verified (DNSSEC)"
-    assert cutoff_result(timed, txt, https=(txt + "\n").encode())[0] == "Verified (DNS + HTTPS)"
-    assert cutoff_result(timed, txt, https=(line + "\n").encode()) == (
-        "Unable to verify", "Publisher HTTPS key line differs from the DNS key record")
+    body = sdpp.https_key_file(public, DOMAIN, "key1", GEN + 1).encode()
+    assert cutoff_result(timed, txt, https=body)[0] == "Verified (DNS + HTTPS)"
+    assert cutoff_result(timed, txt, https=sdpp.https_key_file(public, DOMAIN, "key1").encode()) == (
+        "Unable to verify", "Publisher HTTPS retirement cutoff differs from DNS")
     assert cutoff_result(timed, sdpp.dns_txt_record(public, GEN)) == (
         "Unable to verify", f"Key record retired at 2026-11-21T18:01:00Z (na={GEN}); trusted timestamp exceeds "
         "retirement cutoff")

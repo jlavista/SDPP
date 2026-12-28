@@ -1,4 +1,4 @@
-// SDPP version 1 core (draft-lavista-sdpp-04): record grammar, limits, ML-DSA signatures, key records and the
+// SDPP version 1 core (draft-lavista-sdpp-05): record grammar, limits, ML-DSA signatures, key records and the
 // verification procedure. Shared by the browser pages and the Node.js library (libraries/node).
 import { sha512 } from '@noble/hashes/sha2.js';
 import { ml_dsa65, ml_dsa87 } from '@noble/post-quantum/ml-dsa.js';
@@ -66,7 +66,8 @@ export const MAX_SDPP = 1048576;
 export const MAX_SOURCE = 2048;
 export const MAX_LOOKUPS = 16;
 /** The publisher HTTPS key file: one key record line plus at most one LF or CRLF. */
-export const MAX_HTTPS_LINE = 256;
+export const MAX_HTTPS_LINE = 512;
+export const MAX_PUB_FILE = 4096;
 
 // --- Errors and encodings --------------------------------------------------------------------------------------
 
@@ -381,7 +382,7 @@ export function keyCandidate(txt: readonly string[]): KeyRecord {
   return record;
 }
 
-/** Whether a publisher HTTPS body is exactly `line`, optionally followed by one LF or CRLF (≤ 256 octets). */
+/** Whether a publisher HTTPS body is exactly the expected labeled line with optional LF or CRLF. */
 export function httpsLineMatches(body: Uint8Array, line: string): boolean {
   if (body.length > MAX_HTTPS_LINE) return false;
   let text = octets(body);
@@ -392,10 +393,143 @@ export function httpsLineMatches(body: Uint8Array, line: string): boolean {
 
 // --- Publisher HTTPS locations ----------------------------------------------------------------------------------
 
-/** Where an unsigned zone publishes the key record line again. */
-export const httpsKeyUrl = (domain: string, selector: string) => `https://${domain}/.well-known/sdpp/${selector}.txt`;
-/** The optional discovery file with the Base64 public key (verifiers never use it). */
-export const publicKeyUrl = (domain: string, selector: string) => `https://${domain}/.well-known/sdpp/${selector}.pub`;
+/** First 100 bits of the already-computed SHA-512 digest, not of its Base64 encoding. */
+export function keyFileStem(ph: string): string {
+  if (typeof ph !== 'string' || ph.length !== 88) throw new FormatError('Expected a full SHA-512 key fingerprint');
+  const bytes = from64(ph);
+  if (bytes.length !== 64) throw new FormatError('Expected a full SHA-512 key fingerprint');
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz234567';
+  let stem = '';
+  for (let bit = 0; bit < 100; bit += 5) {
+    if (bit && bit % 20 === 0) stem += '-';
+    const i = bit >> 3;
+    stem += alphabet[(((bytes[i] << 8) | bytes[i + 1]) >> (11 - bit % 8)) & 31];
+  }
+  return stem;
+}
+
+function publicationUrl(domain: string, selector: string, ph: string, extension: 'txt' | 'pub') {
+  owner(domain, selector);
+  return `https://${domain}/.well-known/sdpp/${keyFileStem(ph)}.${extension}`;
+}
+
+export const httpsKeyUrl = (domain: string, selector: string, ph: string) => publicationUrl(domain, selector, ph, 'txt');
+export const publicKeyUrl = (domain: string, selector: string, ph: string) => publicationUrl(domain, selector, ph, 'pub');
+
+export function httpsRecordLine(domain: string, selector: string, dnsLine: string): string {
+  owner(domain, selector);
+  if (!parseKeyRecord(dnsLine)) throw new FormatError('Malformed DNS key record');
+  return `v=SDPP1; d=${domain}; s=${selector}; ${dnsLine.slice('v=SDPP1; '.length)}`;
+}
+
+export function publicKeyLine(domain: string, selector: string, publicKey: Uint8Array): string {
+  owner(domain, selector);
+  const algorithm = publicKeyAlgorithm(publicKey);
+  if (!algorithm) throw new FormatError('Wrong public key length');
+  return `v=SDPP1; d=${domain}; s=${selector}; a=${algorithm}; p=${base64(publicKey)}`;
+}
+
+const publicFilePattern = /^v=SDPP1; d=([^; ]+); s=([^; ]+); a=([a-z][a-z0-9-]{0,31}); (ph|p)=(.*)$/;
+
+export function parseHttpsRecord(line: string) {
+  if (line.length > MAX_HTTPS_LINE) return;
+  const fields = publicFilePattern.exec(line);
+  if (!fields || fields[4] !== 'ph') return;
+  const [, domain, selector, algorithm, , value] = fields;
+  const dns = parseKeyRecord(`v=SDPP1; a=${algorithm}; ph=${value}`);
+  if (!dns) return;
+  try { owner(domain, selector); } catch (error) {
+    if (error instanceof FormatError) return;
+    throw error;
+  }
+  return { ...dns, domain, selector, line };
+}
+
+export function parsePublicKeyLine(line: string) {
+  const fields = line.length <= MAX_PUB_FILE && publicFilePattern.exec(line);
+  if (!fields || fields[4] !== 'p') throw new FormatError('Malformed public key file');
+  const [, domain, selector, algorithm, , encoded] = fields;
+  owner(domain, selector);
+  const publicKey = from64(encoded);
+  const spec = algorithmSpec(algorithm);
+  if (!spec || spec.publicKeyLength !== publicKey.length) throw new FormatError('Wrong public key algorithm or length');
+  return { domain, selector, algorithm: spec.name, publicKey, fingerprint: fingerprint(publicKey) };
+}
+
+export interface PublicFileContext {
+  domain: string;
+  selector: string;
+  algorithm: string;
+  fingerprint: string;
+  /** Only supply this for a publication path, never a local download name. */
+  filename?: string;
+}
+
+export type Publication = Omit<PublicFileContext, 'filename'> & { notAfter?: number | null };
+
+/** Check both filename ownership and selector lifetime before allocating either extension. */
+export class PublicationIndex {
+  private readonly slots = new Map<string, string>();
+  private readonly owners = new Map<string, string>();
+  private readonly cutoffs = new Map<string, number | null>();
+
+  check(file: Publication, reserve = false) {
+    const { domain, selector, fingerprint: ph, algorithm, notAfter } = file;
+    const name = owner(domain, selector);
+    if (!ph) throw new FormatError('A revocation needs the original fingerprint to locate the publication.');
+    const slot = `${domain}/${keyFileStem(ph)}`;
+    const identity = `${name}:${algorithm}:${ph}`;
+    if (this.slots.has(slot) && this.slots.get(slot) !== identity) {
+      throw new FormatError('Conflicting record: this filename is allocated to a different selector or key. Do not overwrite it.');
+    }
+    if (this.owners.has(name) && this.owners.get(name) !== identity) {
+      throw new FormatError('Conflicting record: this selector is allocated to a different key. Choose a fresh selector.');
+    }
+    if (notAfter !== undefined && this.cutoffs.has(slot) && this.cutoffs.get(slot) !== notAfter) {
+      throw new FormatError('Conflicting retirement cutoffs at the same publication URL.');
+    }
+    if (reserve) {
+      this.slots.set(slot, identity);
+      this.owners.set(name, identity);
+      if (notAfter !== undefined) this.cutoffs.set(slot, notAfter);
+    }
+  }
+}
+
+/** Compare a direct HTTPS body with an independently derived identity; never infer the owner from the response. */
+export function httpsRecordProblem(body: Uint8Array, domain: string, selector: string, key: KeyRecord): string | undefined {
+  if (body.length > MAX_HTTPS_LINE) return 'Malformed public record';
+  if (httpsLineMatches(body, httpsRecordLine(domain, selector, key.line))) return;
+  const record = parseHttpsRecord(octets(body).replace(/\r?\n$/, ''));
+  if (!record) return 'Malformed public record';
+  if (record.domain !== domain) return 'Domain mismatch';
+  if (record.selector !== selector) return 'Selector mismatch';
+  if (record.algorithm !== key.algorithm) return 'Algorithm mismatch';
+  if (record.fingerprint !== key.fingerprint) return 'Key hash mismatch';
+  return 'Retirement mismatch';
+}
+
+/** Structural inspection only. A file cannot authorize its own declared identity. */
+export function inspectPublicFile(bytes: Uint8Array, expected?: PublicFileContext) {
+  if (bytes.length > MAX_PUB_FILE) throw new FormatError('Oversized public file');
+  const line = octets(bytes).replace(/\n$/, '');
+  const record = bytes.length <= MAX_HTTPS_LINE ? parseHttpsRecord(line) : undefined;
+  const file = record ?? parsePublicKeyLine(line);
+  const { domain, selector, algorithm, fingerprint: ph } = file;
+  const extension = record ? 'txt' : 'pub';
+  if (expected) {
+    owner(expected.domain, expected.selector);
+    keyFileStem(expected.fingerprint);
+    if (domain !== expected.domain) throw new FormatError('Public file domain mismatch');
+    if (selector !== expected.selector) throw new FormatError('Public file selector mismatch');
+    if (algorithm !== expected.algorithm) throw new FormatError('Public file algorithm mismatch');
+    if (ph !== expected.fingerprint) throw new FormatError('Public file key hash mismatch');
+  }
+  const filename = ph ? `${keyFileStem(ph)}.${extension}` : null;
+  if (expected?.filename !== undefined && expected.filename !== filename) throw new FormatError('Public filename mismatch');
+  return { ...file, filename, url: filename ? `https://${domain}/.well-known/sdpp/${filename}` : null,
+    authorized: false as const };
+}
 
 /** The one host a publisher HTTPS redirect may target: `www.<d>`, or `<d>` without a leading `www.` (≥ 2 labels left). */
 export function alternateHost(domain: string): string | undefined {
@@ -405,11 +539,11 @@ export function alternateHost(domain: string): string | undefined {
 }
 
 /**
- * Whether a redirect from `httpsKeyUrl(domain, selector)` may be followed: status 301, 302, 307 or 308 to the same
+ * Whether a redirect from `httpsKeyUrl(domain, selector, ph)` may be followed: status 301, 302, 307 or 308 to the same
  * path on the alternate host, default port, no userinfo, query or fragment. A relative Location is resolved first.
  */
-export function redirectAllowed(domain: string, selector: string, status: number, location: string): boolean {
-  return redirectAllowedTo(domain, `/.well-known/sdpp/${selector}.txt`, status, location);
+export function redirectAllowed(domain: string, selector: string, ph: string, status: number, location: string): boolean {
+  return redirectAllowedTo(domain, new URL(httpsKeyUrl(domain, selector, ph)).pathname, status, location);
 }
 
 /** The redirect rule of redirectAllowed for a publisher path. */
@@ -505,6 +639,8 @@ export interface ArchiveEvidence {
 }
 
 export interface Result extends Partial<Assessment> {
+  /** From the enclosed key after local signature validation, not an assertion of DNS ownership. */
+  keyFingerprint?: string;
   resolvers?: readonly string[];
   publisherConsentRequired?: boolean;
   status: Status;
@@ -524,8 +660,8 @@ export interface Result extends Partial<Assessment> {
 export interface Report { binding: string; records: Result[]; keyLookups: number; httpsLookups: number }
 export interface Answer { txt: readonly string[]; state: DnssecState; resolvers?: readonly string[]; problem?: string }
 export type Resolver = (name: string) => Promise<Answer>;
-/** Returns the body served at https://<domain>/.well-known/sdpp/<selector>.txt (throws DiscoveryError on failure). */
-export type Confirm = (domain: string, selector: string) => Promise<Uint8Array>;
+/** Fetch the publisher's labeled text record using the full expected fingerprint. */
+export type Confirm = (domain: string, selector: string, ph: string) => Promise<Uint8Array>;
 
 export interface VerifyOptions {
   /** Binding identifier F (default `detached`). */
@@ -870,6 +1006,7 @@ function checkKeyNotAfter(
 /** Evaluates optional archived DNSSEC chain evidence (`dns=`) bound by a joint archival RFC 3161 timestamp. */
 async function evaluateArchiveEvidence(
   record: SdppRecord,
+  keyFingerprint: string,
   binding: string,
   rawDns: Uint8Array | undefined,
   dnsError: string | undefined,
@@ -1037,7 +1174,7 @@ async function evaluateArchiveEvidence(
       lastFailureReason = `Archived key record algorithm ${key.algorithm} differs from the signature record's ${record.algorithm}`;
       continue;
     }
-    if (key.fingerprint !== fingerprint(record.publicKey)) {
+    if (key.fingerprint !== keyFingerprint) {
       lastFailureReason = 'Archived key record fingerprint (ph) does not match the enclosed public key';
       continue;
     }
@@ -1077,18 +1214,19 @@ export async function verify(content: Uint8Array, payload: Uint8Array | undefine
   const answers = new Map<string, Promise<Answer>>();
   const confirmations = new Map<string, Promise<Uint8Array>>();
   async function confirmKey(name: string, domain: string, selector: string, key: KeyRecord, confirm: Confirm) {
-    let pending = confirmations.get(name);
+    const identity = `${name}:${key.fingerprint}`;
+    let pending = confirmations.get(identity);
     if (!pending) {
-      pending = Promise.resolve().then(() => confirm(domain, selector));
-      confirmations.set(name, pending);
+      pending = Promise.resolve().then(() => confirm(domain, selector, key.fingerprint));
+      confirmations.set(identity, pending);
     }
     let body: Uint8Array | undefined, failure = '';
     try { body = await pending; } catch (error) {
       failure = error instanceof Error ? error.message : String(error);
     }
-    if (body !== undefined && httpsLineMatches(body, key.line)) return;
-    throw new DiscoveryError(body === undefined ? `Publisher HTTPS confirmation failed: ${failure}`
-      : 'Publisher HTTPS line is not byte-identical to the DNS key record');
+    if (body === undefined) throw new DiscoveryError(`Publisher HTTPS confirmation failed: ${failure}`);
+    const problem = httpsRecordProblem(body, domain, selector, key);
+    if (problem) throw new DiscoveryError(`Publisher HTTPS record does not match DNS: ${problem.toLowerCase()}`);
   }
   const archiveCache = new Map<string, Promise<ArchiveChainResult>>();
   const archiveBudget: VerificationBudget = { used: 0, limit: MAX_ARCHIVE_VERIFICATIONS_PER_FILE };
@@ -1108,6 +1246,7 @@ export async function verify(content: Uint8Array, payload: Uint8Array | undefine
     }
     const { domain, selector, name, algorithm } = record;
     let publisherConsentRequired = false;
+    let keyFingerprint: string | undefined;
     let resolvers: readonly string[] | undefined;
     let assessment: Assessment | undefined;
     const result = (
@@ -1119,6 +1258,7 @@ export async function verify(content: Uint8Array, payload: Uint8Array | undefine
       keyNotAfter?: number | null,
     ): Result => ({
       status, reason, domain, selector, algorithm, time: record.time, timeEvidence,
+      ...(keyFingerprint ? { keyFingerprint } : {}),
       ...(resolvers ? { resolvers } : {}), ...assessment,
       ...(publisherConsentRequired ? { publisherConsentRequired } : {}),
       ...(archiveEvidence !== undefined ? { archiveEvidence } : {}),
@@ -1138,6 +1278,7 @@ export async function verify(content: Uint8Array, payload: Uint8Array | undefine
       records.push(result('Invalid', 'Signature does not match the enclosed key'));
       continue;
     }
+    keyFingerprint = fingerprint(record.publicKey);
 
     const decodedDns = decodeDnsArchive(record);
     const timeRes = await checkTimeInternal(record, options.validateTimestamp, binding, decodedDns.bytes);
@@ -1146,7 +1287,7 @@ export async function verify(content: Uint8Array, payload: Uint8Array | undefine
     // Explicit opt-in offline archive-only mode: zero live DNS or HTTPS lookups.
     if (options.offlineArchiveOnly) {
       const archive = await evaluateArchiveEvidence(
-        record, binding, decodedDns.bytes, decodedDns.error, timeRes.chains, options, false, archiveCache, archiveBudget,
+        record, keyFingerprint, binding, decodedDns.bytes, decodedDns.error, timeRes.chains, options, false, archiveCache, archiveBudget,
       );
       archive.warnings.push('Offline archive-only mode: live DNS revocation was not checked');
       if (archive.status === 'revoked') {
@@ -1198,7 +1339,7 @@ export async function verify(content: Uint8Array, payload: Uint8Array | undefine
         if (key.algorithm !== algorithm) {
           throw new DiscoveryError(`Key record algorithm ${key.algorithm} differs from the signature record's ${algorithm}`);
         }
-        if (key.fingerprint !== fingerprint(record.publicKey)) {
+        if (key.fingerprint !== keyFingerprint) {
           throw new DiscoveryError('Key record fingerprint (ph) does not match the enclosed public key');
         }
       }
@@ -1239,7 +1380,7 @@ export async function verify(content: Uint8Array, payload: Uint8Array | undefine
           path = 'dns+https';
           await confirmKey(name, domain, selector, key, options.confirm);
           liveStatus = 'Verified (DNS + HTTPS)';
-          liveReason = 'Three resolvers agree and the publisher HTTPS line matches';
+          liveReason = 'Three resolvers agree and the labeled HTTPS record matches the signing identity and DNS';
         } else {
           path = 'dns';
           publisherConsentRequired = true;
@@ -1265,7 +1406,7 @@ export async function verify(content: Uint8Array, payload: Uint8Array | undefine
     // promoting live Unable to verify into Verified (DNSSEC) / Verified (DNS + HTTPS).
     const archive = record.dns !== null
       ? await evaluateArchiveEvidence(
-        record, binding, decodedDns.bytes, decodedDns.error, timeRes.chains, options, liveRevocationChecked, archiveCache, archiveBudget,
+        record, keyFingerprint, binding, decodedDns.bytes, decodedDns.error, timeRes.chains, options, liveRevocationChecked, archiveCache, archiveBudget,
       )
       : undefined;
 

@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"crypto/sha3"
+	"encoding/base32"
 	"encoding/hex"
+	"strings"
 )
 
 type testVectorsFile struct {
@@ -63,11 +65,20 @@ func key87() *mlKey { return newMLKey("mldsa87", seedFrom(0x00)) }
 
 func key65() *mlKey { return newMLKey("mldsa65", seedFrom(0x20)) }
 
+func fileStem(k *mlKey) string {
+	p := strings.ToLower(base32.StdEncoding.EncodeToString(sha512Of(k.pk))[:20])
+	return strings.Join([]string{p[:4], p[4:8], p[8:12], p[12:16], p[16:]}, "-")
+}
+
+func labeled(domain, selector, line string) string {
+	return strings.Replace(line, "v=SDPP1; ", "v=SDPP1; d="+domain+"; s="+selector+"; ", 1)
+}
+
 func makeVector(id string, k *mlKey, domain, selector, binding string, t int64, source string, content []byte) vector {
 	unsigned := newRec(k, domain, selector, t, source, content).unsigned()
 	input := signingInput(binding, unsigned)
 	sig := k.sign(input)
-	base := "https://" + domain + "/.well-known/sdpp/" + selector
+	base := "https://" + domain + "/.well-known/sdpp/" + fileStem(k)
 	v := vector{
 		ID:                   id,
 		Algorithm:            k.alg,
@@ -80,9 +91,9 @@ func makeVector(id string, k *mlKey, domain, selector, binding string, t int64, 
 		DNSOwner:             selector + "._sdpp." + domain,
 		DNSTXT:               k.dnsLine(),
 		HTTPSURL:             base + ".txt",
-		HTTPSBody:            k.dnsLine() + "\n",
+		HTTPSBody:            labeled(domain, selector, k.dnsLine()) + "\n",
 		PubURL:               base + ".pub",
-		PubBody:              b64(k.pk) + "\n",
+		PubBody:              labeled(domain, selector, "v=SDPP1; a="+k.alg+"; p="+b64(k.pk)) + "\n",
 		Binding:              binding,
 		Time:                 t,
 		ContentHex:           hex.EncodeToString(content),

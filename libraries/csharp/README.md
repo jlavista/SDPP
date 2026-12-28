@@ -3,7 +3,7 @@
 **Preview:** This version supports key record witnesses and three-resolver agreement.
 
 C# (.NET 10) implementation of the **Simple Domain Provenance Protocol (SDPP) version 1**
-([`draft-lavista-sdpp-04`](../../public/drafts/draft-lavista-sdpp-04.md)) and of the cross-language library API 0.4.0-preview.7
+([`draft-lavista-sdpp-05`](../../public/drafts/draft-lavista-sdpp-05.md)) and of the cross-language library API 0.4.0-preview.7
 ([`libraries/API.md`](../API.md)). A domain signs files offline with post-quantum **ML-DSA** (FIPS 204): `mldsa87`
 (ML-DSA-87, the default) or `mldsa65`. The record goes in a detached `.sdpp` sidecar or is embedded in one of 16 file
 formats. A verifier checks the SHA-512 content digest and the signature. It then authorizes the key through the DNS
@@ -11,7 +11,7 @@ TXT record `v=SDPP1; a=<algorithm>; ph=<Base64 SHA-512 of the public key>` at `<
 record must be authenticated by DNSSEC or, for proven unsigned DNS, confirmed by three independent
 resolvers. Optional RFC 3161 timestamps (SHA-512 imprints, with renewals)
 show when a signature existed. A key record can carry a retirement cutoff `na`, after which only records with a trusted
-timestamp from before the cutoff verify. Publishers using unsigned DNS must serve the exact DNS line over HTTPS
+timestamp from before the cutoff verify. Publishers using unsigned DNS must serve the labelled HTTPS key file
 and confirm a matching witness capture before using each key. DNSSEC is recommended and needs neither.
 
 Version 0.4.0-preview.7 is post-quantum only. It does not read 0.1.0 (Ed25519) records, keys or DNS records.
@@ -74,8 +74,10 @@ PrivateKey key = GenerateKey("mldsa87");
 File.WriteAllText("sdpp.key", ExportPrivateKey(key, "example.com", "key1", "passphrase"));
 byte[] publicKey = PublicKey(key);
 Console.WriteLine($"{DnsName("example.com", "key1")}  TXT  \"{DnsTxtRecord(publicKey)}\"");
-// For unsigned DNS, serve HttpsKeyFile(publicKey), the same line plus LF,
-// at HttpsKeyUrl("example.com", "key1") and confirm a matching witness capture before signing.
+// For unsigned DNS, serve the labelled file as text/plain and confirm a matching witness capture before signing.
+string ph = KeyFingerprint(publicKey);
+Console.WriteLine(HttpsKeyUrl("example.com", "key1", ph));
+Console.Write(HttpsKeyFile(publicKey, "example.com", "key1"));
 
 // Sign inside a file (PNG, JPEG, PDF, MP4, DOCX, HTML, ...) as the domain and selector the key file names;
 // other files fall back to a detached sidecar.
@@ -92,7 +94,7 @@ foreach (Result r in report.Records)
 Console.WriteLine(IsVerified(report) ? "OK" : "NOT VERIFIED");
 ```
 
-Pass `fetchHttpsKey: FetchHttpsKey` only with permission to disclose the reader's IP address, selector and
+Pass `fetchHttpsKey: FetchHttpsKey` only with permission to disclose the reader's IP address, key URL and
 request time to the publisher. A direct confirmation cannot replace the three-resolver check or override a conflict.
 
 When `SignFile` returns a sidecar, verify with `Verify(content, sidecar)`. Detached signatures, co-signatures,
@@ -180,10 +182,37 @@ record text through `b=`. Signing is hedged (randomized).
 | `string DnsName(string domain, string selector)` | `<selector>._sdpp.<domain>`. Rejects invalid or non-canonical names (`SdppFormatException`). |
 | `string DnsTxtRecord(byte[] publicKey, long? notAfter = null)` | `v=SDPP1; a=<algorithm>; ph=<KeyFingerprint>`, the key record. With `notAfter` (Unix seconds from 0 to 253402300799, otherwise `SdppException`) it ends in `; na=<notAfter>`, the key's retirement cutoff: a record then verifies only with a trusted timestamp from before it (see *Verifying*). |
 | `string RevocationTxtRecord(string algorithm = "mldsa87")` | `v=SDPP1; a=<algorithm>; ph=`, which revokes a selector. |
-| `string HttpsKeyUrl(string domain, string selector)` | `https://<domain>/.well-known/sdpp/<selector>.txt` |
-| `string HttpsKeyFile(byte[] publicKey, long? notAfter = null)` | The body for that URL: `DnsTxtRecord(publicKey, notAfter)` plus LF, byte-identical to the DNS line (including `; na=`). |
-| `string PublicKeyUrl(string domain, string selector)` | `https://<domain>/.well-known/sdpp/<selector>.pub` |
-| `string PublicKeyFile(byte[] publicKey)` | `Base64(publicKey)` plus LF: the optional discovery file at `PublicKeyUrl`. Verifiers never use it. |
+| `string KeyFileStem(string ph)` | Groups the first 20 lowercase RFC 4648 Base32 symbols of the decoded fingerprint in fours, separated by hyphens. |
+| `string HttpsKeyUrl(string domain, string selector, string ph)` | `https://<domain>/.well-known/sdpp/<hash-stem>.txt` |
+| `string HttpsKeyFile(byte[] publicKey, string domain, string selector, long? notAfter = null)` | `v=SDPP1; d=<domain>; s=<selector>; a=<algorithm>; ph=<fingerprint>[; na=<notAfter>]` + LF (512 octets maximum). |
+| `string PublicKeyUrl(string domain, string selector, string ph)` | `https://<domain>/.well-known/sdpp/<hash-stem>.pub` |
+| `string PublicKeyFile(byte[] publicKey, string domain, string selector)` | `v=SDPP1; d=<domain>; s=<selector>; a=<algorithm>; p=<Base64(publicKey)>` + LF (4096 octets maximum). Optional download, never used for authorization. |
+| `PublishedKey InspectKeyFile(byte[] body)` | Parses either file offline, even renamed. Returns the declared domain, selector, algorithm, full `Ph`, optional `NotAfter` or `PublicKeyBase64`, and reconstructed `Filename` and `Url`. Malformed files throw `SdppFormatException`. |
+| `PublishedKey ValidateKeyFile(byte[] body, string domain, string selector, string algorithm, string ph, string filename)` | Also checks the original publisher identity, algorithm, full fingerprint and original filename. `SdppDiscoveryException` distinguishes mismatches. |
+| `void CheckKeyFiles(IEnumerable<byte[]> bodies)` | Check a publication batch for conflicting selectors or keys at the same domain and stem before writing. |
+
+The DNS selector stays independent of the filename. Both writers use the signing flow's canonical lowercase
+ASCII domain (including any subdomain; use IDNA A-labels, no trailing dot) and validated selector. `ph` is
+canonical padded Base64 of SHA-512 over only the FIPS 204 `pkEncode` bytes: 1952 for ML-DSA-65 or 2592 for
+ML-DSA-87. The stem uses only the first 100 digest bits, never the Base64 text. Never overwrite another
+publication at the same URL. Offline inspection, validation and archives accept no line ending or one LF.
+Only direct HTTPS confirmation of `.txt` also accepts CRLF. A different valid capture at the exact URL
+conflicts; malformed captures are unavailable.
+
+To inspect a historical key independently of current DNS, use the original signature's `Record r`:
+
+```csharp
+string expectedPh = KeyFingerprint(r.PublicKey);
+byte[] body = FetchHttpsKey(r.Domain, r.Selector, expectedPh); // only with consent
+PublishedKey copy = ValidateKeyFile(body, r.Domain, r.Selector, r.Algorithm, expectedPh, KeyFileStem(expectedPh) + ".txt");
+```
+
+If only the domain and selector are known, first obtain the current `ph` from DNS. For a labelled
+revocation (`ph=` with no `na`), `InspectKeyFile` returns the declared domain, selector and algorithm,
+`Revoked == true`, and `null` for `Filename` and `Url`. Only the saved prior digest or key can recover
+that location. Active validation and publication checks reject revocations. Neither inspection nor a
+consistent copy establishes ownership or past authorization. `Verify` still requires DNS, checks the
+retirement cutoff and respects revocation.
 
 `PrivateKey` is an algorithm name plus the 32-byte FIPS 204 seed: `new PrivateKey(string algorithm, byte[] seed)`,
 `Algorithm`, `Seed` (a copy) and `PublicKey`. `ToString()` shows only the algorithm.
@@ -255,10 +284,10 @@ fields, at most 131,072; at most 8 evidence fields per record, of which at most 
 | Signature | Description |
 |---|---|
 | `IReadOnlyList<OfflineResult> VerifyOffline(byte[] data, byte[]? sidecar = null, string? filename = null)` | Checks the SHA-512 digest and the ML-DSA signature with the enclosed key, without the network. Says nothing about domain authorization. Returns `OfflineResult(Domain, Selector, Time, Algorithm, Valid, Reason)`. |
-| `Report Verify(byte[] data, byte[]? sidecar = null, string? filename = null, string resolver = "cloudflare", TsaRoots? tsaRoots = null, IEnumerable<string>? algorithms = null, Func<string,Answer>? lookupTxt = null, Func<string,string,byte[]>? fetchHttpsKey = null, WitnessOptions? witness = null, Func<string,string,Answer?>? lookupProvider = null)` | The draft's full procedure: the sidecar if given, otherwise the embedded signature, otherwise `Unsigned`. Timestamp tokens are checked only when `tsaRoots` is given. `algorithms` is the local policy (default: both); a refused record is `Unable to verify` and its reason contains `policy`. `lookupTxt` and `fetchHttpsKey` replace DNS and HTTPS, for tests or custom transports; they report failure by throwing or by returning `null`. |
+| `Report Verify(byte[] data, byte[]? sidecar = null, string? filename = null, string resolver = "cloudflare", TsaRoots? tsaRoots = null, IEnumerable<string>? algorithms = null, Func<string,Answer>? lookupTxt = null, Func<string,string,string,byte[]>? fetchHttpsKey = null, WitnessOptions? witness = null, Func<string,string,Answer?>? lookupProvider = null)` | The draft's full procedure: the sidecar if given, otherwise the embedded signature, otherwise `Unsigned`. Timestamp tokens are checked only when `tsaRoots` is given. `algorithms` is the local policy (default: both); a refused record is `Unable to verify` and its reason contains `policy`. `lookupTxt` and `fetchHttpsKey(domain, selector, ph)` replace DNS and HTTPS, for tests or custom transports; they report failure by throwing or by returning `null`. |
 | `Answer LookupKey(string domain, string selector, string resolver = "cloudflare")` | DoH TXT lookup (RFC 8484, DO bit set). Returns `Answer(Txt, State)`. `State` is `secure` (AD bit), `insecure` (only for a proven unsigned delegation, including authenticated NSEC3 opt-out) or `indeterminate`. Throws `SdppDiscoveryException` on failure. |
-| `byte[] FetchHttpsKey(string domain, string selector)` | GETs `HttpsKeyUrl`: HTTPS only (TLS 1.2 or 1.3), public DNS hostnames and public addresses only (the connection is pinned to a checked address; each resolved address is tried in turn when a connection fails), no credentials, query or referrer. Requires HTTP 200 and `text/plain`, and reads at most 256 octets within 8 seconds. Follows at most one redirect, and only one that `RedirectAllowed` accepts. |
-| `bool RedirectAllowed(string domain, string selector, int status, string? location)` | True only for 301, 302, 307 or 308 to `https://<alternate>/.well-known/sdpp/<selector>.txt`. The alternate is `www.<domain>`, or `<domain>` without its leading `www.` when at least two labels remain. Only the default port is allowed, with no userinfo, query or fragment. |
+| `byte[] FetchHttpsKey(string domain, string selector, string ph)` | GETs the raw `HttpsKeyUrl` body: HTTPS only (TLS 1.2 or 1.3), public DNS hostnames and public addresses only (the connection is pinned to a checked address; each resolved address is tried in turn when a connection fails), no credentials, query or referrer. Requires HTTP 200 and `text/plain`, and reads at most 512 octets within 8 seconds. Follows at most one redirect, and only one that `RedirectAllowed` accepts. |
+| `bool RedirectAllowed(string domain, string selector, string ph, int status, string? location)` | True only for 301, 302, 307 or 308 to `https://<alternate>/.well-known/sdpp/<hash-stem>.txt`. The alternate is `www.<domain>`, or `<domain>` without its leading `www.` when at least two labels remain. Only the default port is allowed, with no userinfo, query or fragment. |
 | `bool IsVerified(Report report)` | True when there is at least one record and every record has one of the four `Verified` statuses. |
 
 Verify returns statuses, not exceptions. It throws only for invalid options (an unknown resolver or policy name) or
@@ -271,7 +300,7 @@ when ML-DSA is unavailable. For each record, in order:
    - It must match: same `a`, and `ph` = SHA-512 of the record's key.
    - With DNSSEC (`secure`), a match is `Verified (DNSSEC)`.
    - For proven unsigned DNS, require three independent matching answers. If witnesses cannot corroborate
-     them, explicit consent allows an additional HTTPS check. An identical line (optional LF or CRLF)
+     them, explicit consent allows an additional HTTPS check. A matching labelled file (optional LF or CRLF)
      gives `Verified (DNS + HTTPS)`. A requested check that fails gives `Unable to verify`.
    - A revocation (`ph=` empty) in classified DNS is `Revoked` without checking the website.
    - A matching key record with a retirement cutoff `na` authorizes the record only if one of its direct `tst` tokens

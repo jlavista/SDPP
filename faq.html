@@ -22,7 +22,7 @@
         <h1>Frequently asked questions</h1>
         <p class="lede">What a SDPP signature tells you, how to check a file, and how to sign one for your domain.</p>
       </div>
-      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-04</code></a></p>
+      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-05</code></a></p>
     </header>
     <div class="catalog-head">
       <h2>Browse by topic</h2>
@@ -72,11 +72,11 @@
         </details>
         <details>
           <summary>What leaves my browser when I click Verify?</summary>
-          <p>Your file, hash and signature stay on your device. Live DNS resolvers see the domain, selector, time and your IP address, even with local DNSSEC validation. For unsigned DNS the SDPP archive relay also sees these details by default. See <a href="#witnesses">key record witnesses</a> and the <a href="./privacy.html">network disclosures</a>, including optional publisher confirmation and registration checks.</p>
+          <p>Your file, hash and signature stay on your device. Live DNS resolvers see the domain, selector, time and your IP address, even with local DNSSEC validation. For unsigned DNS the SDPP archive relay also sees these details and the public key fingerprint by default. See <a href="#witnesses">key record witnesses</a> and the <a href="./privacy.html">network disclosures</a>, including optional publisher confirmation and registration checks.</p>
         </details>
         <details>
           <summary>What do the different Verified labels mean?</summary>
-          <p><strong>DNSSEC</strong> means an authenticated DNS record. For proven unsigned DNS, <strong>DNS, 3 resolvers</strong> means three independent answers agreed. <strong>DNS + public record</strong> adds matching dated archive evidence. <strong>DNS + HTTPS</strong> means you opted to confirm the same line with the publisher when public evidence was insufficient. All require a valid signature and a matching DNS key.</p>
+          <p><strong>DNSSEC</strong> means an authenticated DNS record. For proven unsigned DNS, <strong>DNS, 3 resolvers</strong> means three independent answers agreed. <strong>DNS + public record</strong> adds matching dated archive evidence. <strong>DNS + HTTPS</strong> means you opted to confirm the labeled record with the publisher when public evidence was insufficient. All require a valid signature and a matching DNS key.</p>
         </details>
         <details>
           <summary>What should I do if the result is not Verified?</summary>
@@ -104,7 +104,7 @@
         <details>
           <summary>Why recommend DNSSEC but also support unsigned DNS?</summary>
           <p>DNSSEC authenticates the record that identifies the signing key. Only 10.8% of the delegated domains in a <a href="./dns-vs-dnssec.html#choose">Tranco top 10,000 census</a> validated with DNSSEC. SDPP also supports domains proven to have unsigned DNS. It never treats broken or uncertain DNSSEC as unsigned.</p>
-          <p>Unsigned answers can be spoofed. Three independent resolvers must agree, and the publisher must publish the same record over HTTPS and confirm a matching <a href="#witnesses">witness capture</a> for each key. A dated copy can expose a change without a reader visiting the publisher. This does not prevent all three resolvers from receiving the same false answer from a compromised source.</p>
+          <p>Unsigned answers can be spoofed. Three independent resolvers must agree, and the publisher must publish the labeled record over HTTPS and confirm a matching <a href="#witnesses">witness capture</a> for each key. A dated copy can expose a change without a reader visiting the publisher. This does not prevent all three resolvers from receiving the same false answer from a compromised source.</p>
         </details>
         <details>
           <summary>Does a signed document have to be public?</summary>
@@ -116,8 +116,8 @@
         </details>
         <details>
           <summary>How do I authorize a signing key for my domain?</summary>
-          <p>Run <code>sdpp keygen</code>, or use the <a href="./sign.html">key &amp; DNS setup page</a>, to create a dedicated ML-DSA key pair and choose a selector, a name for that key. For selector <code>press1</code> it writes three files: the passphrase-encrypted private key <code>press1.pem</code>, the public key <code>press1.pub</code>, and <code>press1.txt</code>, a single line such as <code>v=SDPP1; a=mldsa87; ph=...</code> that names the algorithm and carries the SHA-512 fingerprint of the public key. For domain <code>example.org</code>, publish that line as the only SDPP TXT record at <code>press1._sdpp.example.org</code>. Keep the private key separate from the website. Do not reuse a TLS or DKIM key.</p>
-          <p>DNS TXT is mandatory. With DNSSEC, no website copy is needed. With unsigned DNS, serve the exact line as plain text at <code>https://example.org/.well-known/sdpp/press1.txt</code> without redirects. <a href="./publishers.html#witnesses">Confirm an archive capture</a> before using the key. Use <code>Access-Control-Allow-Origin: *</code> to allow direct browser checks of public files. That header is not needed for capture and cannot enable browser access to an archive. The optional <code>press1.pub</code> helps tools audit your setup; verifiers never need it.</p>
+          <p>Run <code>sdpp keygen</code> or use the <a href="./sign.html">key &amp; DNS setup page</a>. Choose a selector such as <code>press1</code>. Publish the displayed DNS value, starting with <code>v=SDPP1; a=mldsa87; ph=</code>, at <code>press1._sdpp.example.org</code>. Keep <code>press1.pem</code> private. Do not reuse a TLS or DKIM key.</p>
+          <p>Both public filenames come from the key fingerprint. Each file states the domain and selector, so <a href="./check-domain.html">offline inspection</a> works even if you rename a download. With DNSSEC, no website file is needed. With unsigned DNS, upload the generated <code>.txt</code> under <code>https://example.org/.well-known/sdpp/</code> without renaming it, serve it without redirects and <a href="./publishers.html#witnesses">confirm an archive capture</a>. The optional <code>.pub</code> helps tools audit your setup. Use <code>Access-Control-Allow-Origin: *</code> for direct browser checks.</p>
         </details>
         <details id="key-file">
           <summary>What is in my key file?</summary>
@@ -229,7 +229,7 @@
       <div>
         <details>
           <summary>What is a key record witness?</summary>
-          <p>A public archive that fetched the exact HTTPS URL of a domain's <code>&lt;selector&gt;.txt</code> key record. A verifier compares the archived bytes with live DNS. The archive does not authorize keys or sign documents.</p>
+          <p>A public archive that fetched the exact HTTPS URL of the hash-named <code>.txt</code> record. The verifier checks the archived domain, selector, algorithm, full fingerprint and any cutoff. A capture provides evidence for that URL, not a complete history of a selector. The archive does not authorize keys or sign documents.</p>
         </details>
         <details>
           <summary>Why three?</summary>

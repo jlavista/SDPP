@@ -1,30 +1,23 @@
 import workerTemplate from '../integrations/cloudflare/src/worker.js?raw';
+import { readRecord } from '../integrations/shared/publication';
 import {
-  base64, DEFAULT_ALGORITHM, FormatError, keyRecordLine, owner, utf8, type Algorithm,
+  DEFAULT_ALGORITHM, FormatError, httpsKeyUrl, httpsRecordLine, keyRecordLine, owner, parsePublicKeyLine,
+  PublicationIndex, publicKeyLine, utf8, MAX_PUB_FILE, type Algorithm, type Publication,
 } from './core';
 import { suggestedDnsHost } from './domain-helpers';
 import { wireCopyButton } from './clipboard';
 import { download, el, element } from './dom';
 import { exportPrivateKey, generateKey, publicKeyOf } from './keyfile';
+import { inputDomain } from './results';
 
 const SELECTOR_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
-const TXT_RE = /^v=SDPP1; a=(?:mldsa87|mldsa65); ph=(?:|([A-Za-z0-9+/]{86}==)(?:; na=(0|[1-9][0-9]{0,11}))?)$/;
-const MAX_UNIX_TIME = 253402300799;
-const PUB_RE = /^[A-Za-z0-9+/]+={0,2}$/;
-
-function isValidKeyRecord(line: string): boolean {
-  const m = TXT_RE.exec(line);
-  if (!m) return false;
-  if (m[2] !== undefined && Number(m[2]) > MAX_UNIX_TIME) return false;
-  return true;
-}
 
 const form = el<HTMLFormElement>('cf-form');
 const domainInput = el<HTMLInputElement>('cf-domain');
 const selectorInput = el<HTMLInputElement>('cf-selector');
 const passInput = el<HTMLInputElement>('cf-pass');
 const algSelect = el<HTMLSelectElement>('cf-alg');
-const txtInput = el<HTMLInputElement>('cf-txt');
+const txtInput = el<HTMLTextAreaElement>('cf-txt');
 const pubInput = el<HTMLTextAreaElement>('cf-pub');
 const generateBtn = el<HTMLButtonElement>('cf-generate-btn');
 const buildExistingBtn = el<HTMLButtonElement>('cf-build-existing');
@@ -46,7 +39,14 @@ let currentTxt = '';
 let currentRoute = '';
 let currentWorker = '';
 let currentCli = '';
+const exported = new PublicationIndex();
+let currentPublication: Publication | undefined;
 
+for (const id of ['cf-copy-worker', 'cf-copy-cli', 'cf-dl-worker']) {
+  el(id).addEventListener('click', () => {
+    if (currentPublication) exported.check(currentPublication, true);
+  });
+}
 wireCopyButton(el<HTMLButtonElement>('cf-copy-host'), () => currentHost, outHost);
 wireCopyButton(el<HTMLButtonElement>('cf-copy-txt'), () => currentTxt, outTxt);
 wireCopyButton(el<HTMLButtonElement>('cf-copy-route'), () => currentRoute, outRoute);
@@ -59,17 +59,12 @@ function showStatus(kind: 'ready' | 'warn' | 'bad', message: string) {
   statusBox.replaceChildren(p);
 }
 
-function normalizeDomain(raw: string): string {
-  return raw.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/\.$/, '');
-}
-
 function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
-export function buildInlineWorkerScript(selector: string, txt: string, pub: string): string {
-  const entry: { txt: string; pub?: string } = pub ? { txt, pub } : { txt };
-  const mapJson = JSON.stringify({ [selector]: entry }, null, 2);
+function buildInlineWorkerScript(d: string, s: string, ph: string, txt: string, pub: string): string {
+  const mapJson = JSON.stringify({ [s]: { d, s, ph, txt, pub } }, null, 2);
   const replacement = `export const INLINE_KEYS = ${mapJson};`;
   const updated = workerTemplate.replace(/export const INLINE_KEYS = \{[\s\S]*?\n\};/, () => replacement);
   if (!updated.includes(txt)) {
@@ -78,12 +73,18 @@ export function buildInlineWorkerScript(selector: string, txt: string, pub: stri
   return updated;
 }
 
-function renderOutput(domain: string, selector: string, txt: string, pub: string, pem?: string) {
+function renderOutput(domain: string, selector: string, record: ReturnType<typeof readRecord>, pub: string, pem?: string) {
+  const { line: txt, ph, dns } = record;
+  if (!ph) throw new Error('Revocation requires the original publication. Update the existing Worker with setup-cloudflare.mjs.');
+  const publication = { domain, selector, algorithm: record.algorithm, fingerprint: ph, notAfter: record.notAfter };
+  exported.check(publication);
   const host = suggestedDnsHost(domain, selector);
   currentHost = host.shortHost;
-  currentTxt = txt;
+  currentTxt = dns;
   currentRoute = `${domain}/.well-known/sdpp/*`;
-  currentWorker = buildInlineWorkerScript(selector, txt, pub);
+  currentWorker = buildInlineWorkerScript(domain, selector, ph, txt, pub);
+  currentPublication = publication;
+  el('cf-out-url').textContent = httpsKeyUrl(domain, selector, ph);
 
   const cliParts = [
     'export CLOUDFLARE_API_TOKEN="your-scoped-token"',
@@ -113,19 +114,15 @@ function renderOutput(domain: string, selector: string, txt: string, pub: string
 }
 
 function validateDomainAndSelector(): { domain: string; selector: string } {
-  const domain = normalizeDomain(domainInput.value);
-  const selector = (selectorInput.value.trim() || 'press1').toLowerCase();
-  if (!domain || !domain.includes('.')) {
+  const selector = selectorInput.value.trim();
+  if (!domainInput.value.trim()) {
     throw new Error('Enter your website domain (for example, example.org).');
   }
+  const domain = inputDomain(domainInput.value);
   if (!SELECTOR_RE.test(selector)) {
     throw new Error('Selector must use lowercase letters, digits, and hyphens (for example, press1).');
   }
-  try {
-    owner(domain, selector);
-  } catch (err) {
-    throw new Error(err instanceof FormatError ? err.message : 'Enter a valid domain and selector.');
-  }
+  owner(domain, selector);
   domainInput.value = domain;
   selectorInput.value = selector;
   return { domain, selector };
@@ -147,14 +144,14 @@ form.addEventListener('submit', async (ev) => {
     const key = generateKey(alg);
     try {
       const pubBytes = publicKeyOf(key);
-      const txt = keyRecordLine(alg, pubBytes);
-      const pub = base64(pubBytes);
+      const txt = httpsRecordLine(domain, selector, keyRecordLine(alg, pubBytes));
+      const pub = publicKeyLine(domain, selector, pubBytes);
       const pem = await exportPrivateKey(key, domain, selector, passphrase);
 
       txtInput.value = txt;
       pubInput.value = pub;
       passInput.value = '';
-      renderOutput(domain, selector, txt, pub, pem);
+      renderOutput(domain, selector, readRecord(txt, domain, selector), pub, pem);
       showStatus('ready', `Worker ready for ${domain} (${selector}). Download your .pem private key below and keep it offline.`);
     } finally {
       key.seed.fill(0);
@@ -168,20 +165,25 @@ form.addEventListener('submit', async (ev) => {
 });
 
 buildExistingBtn.addEventListener('click', () => {
+  buildExistingBtn.disabled = true;
   try {
     const { domain, selector } = validateDomainAndSelector();
-    const txt = txtInput.value.trim();
-    const pub = pubInput.value.trim();
-    if (!isValidKeyRecord(txt)) {
-      throw new Error('Enter a valid SDPP key record line (v=SDPP1; a=mldsa87|mldsa65; ph=...).');
+    const record = readRecord(txtInput.value, domain, selector);
+    const pub = pubInput.value.replace(/\n$/, '');
+    if (pubInput.value) {
+      if (pubInput.value.length > MAX_PUB_FILE) throw new FormatError('Oversized .pub file');
+      const file = parsePublicKeyLine(pub);
+      if (file.domain !== domain) throw new FormatError('Public key domain mismatch');
+      if (file.selector !== selector) throw new FormatError('Public key selector mismatch');
+      if (file.algorithm !== record.algorithm) throw new FormatError('Public key algorithm mismatch');
+      if (file.fingerprint !== record.ph) throw new FormatError('Public key hash mismatch');
     }
-    if (pub && (pub.length < 2500 || pub.length > 4096 || !PUB_RE.test(pub))) {
-      throw new Error('The pasted .pub value does not look like a valid Base64 ML-DSA public key.');
-    }
-    renderOutput(domain, selector, txt, pub);
+    renderOutput(domain, selector, record, pub);
     showStatus('ready', `Worker ready for ${domain} (${selector}) using your existing public key.`);
   } catch (err) {
     outputWrap.hidden = true;
     showStatus('bad', err instanceof Error ? err.message : String(err));
+  } finally {
+    buildExistingBtn.disabled = false;
   }
 });

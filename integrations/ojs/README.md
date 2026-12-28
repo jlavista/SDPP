@@ -35,7 +35,9 @@ If your web server serves static files from a separate root before OJS handles r
 
 ## Selector lifetime
 
-Keep a private list of every selector you use, even after deletion or revocation. Use a new selector for each new key or algorithm. A retirement cutoff (`na`) can be set once; do not change or remove it. To revoke, keep the algorithm, empty `ph=` and omit `na`. Revoke in DNS immediately. With unsigned DNS, update the website record and request a fresh [witness capture](https://sdpp.net/publishers.html#witnesses) after every change.
+Paste complete labeled website files, not the DNS value or bare Base64. OJS serves `/.well-known/sdpp/<hash-stem>.txt` with `v=SDPP1; d=journal.example.org; s=journal1; a=mldsa87; ph=…` and an optional `<hash-stem>.pub` using `p=…` instead. Both end in LF. DNS omits `d` and `s`. Use a lowercase ASCII signing domain; IDNA A-labels require PHP intl.
+
+The filename stem uses the first 20 lowercase Base32 symbols of the decoded SHA-512 fingerprint, grouped by fours with hyphens. Only the raw ML-DSA public-key bytes are hashed (2592 for ML-DSA-87, 1952 for ML-DSA-65). Keep a private list of all selectors and full fingerprints. Use a fresh selector and key when rotating. Never relabel a domain or reuse a path, including across journals on the same host. Set a retirement cutoff (`; na=<unix-seconds>`) at most once. To revoke, update DNS immediately, then publish a labeled `.txt` with the same identity and algorithm, empty `ph=` and no `na`. OJS retains the original digest for the same URL and removes `.pub`. For unsigned DNS, request a fresh [witness capture](https://sdpp.net/publishers.html#witnesses) after every change. A surviving file alone cannot establish past authorization.
 
 ## License
 

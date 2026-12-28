@@ -9,6 +9,7 @@ use Drupal\Core\Config\TypedConfigManagerInterface;
 use Drupal\Core\Extension\ModuleExtensionList;
 use Drupal\Core\Form\ConfigFormBase;
 use Drupal\Core\Form\FormStateInterface;
+use Drupal\Core\Lock\LockBackendInterface;
 use Drupal\sdpp\Service\SdppSigner;
 use Drupal\sdpp\Service\SdppValidator;
 use Symfony\Component\DependencyInjection\ContainerInterface;
@@ -23,6 +24,7 @@ final class SettingsForm extends ConfigFormBase {
     private readonly SdppValidator $validator,
     private readonly SdppSigner $signer,
     private readonly ModuleExtensionList $moduleList,
+    private readonly LockBackendInterface $publicationLock,
   ) {
     parent::__construct($config_factory, $typed_config_manager);
   }
@@ -34,6 +36,7 @@ final class SettingsForm extends ConfigFormBase {
       $container->get('sdpp.validator'),
       $container->get('sdpp.signer'),
       $container->get('extension.list.module'),
+      $container->get('lock'),
     );
   }
 
@@ -49,7 +52,8 @@ final class SettingsForm extends ConfigFormBase {
     $config = $this->config('sdpp.settings');
     $requestHost = \Drupal::request()->getHost();
     $domain = (string) ($config->get('domain') ?: $this->validator->normalizeDomain($requestHost));
-    $selector = (string) ($config->get('active_selector') ?: 'press1');
+    $active = (string) $config->get('active_selector');
+    $selector = $active !== '' ? $active : 'press1';
     $selectors = $config->get('selectors');
     $current = (is_array($selectors) && isset($selectors[$selector]) && is_array($selectors[$selector]))
       ? $selectors[$selector]
@@ -59,7 +63,7 @@ final class SettingsForm extends ConfigFormBase {
     $form['#attached']['library'][] = 'sdpp/admin_wizard';
     $form['#attached']['drupalSettings']['sdpp'] = [
       'browserMod' => '/' . $this->moduleList->getPath('sdpp') . '/js/sdpp-browser.js',
-      'existingSelectors' => is_array($selectors) ? array_keys($selectors) : [],
+      'existingSelectors' => is_array($selectors) ? array_map('strval', array_keys($selectors)) : [],
     ];
 
     $form['wizard'] = [
@@ -156,20 +160,20 @@ final class SettingsForm extends ConfigFormBase {
       '#title' => $this->t('Active key selector'),
       '#default_value' => $selector,
       '#required' => TRUE,
-      '#description' => $this->t('Short lowercase label (e.g. press1). Drupal will serve /.well-known/sdpp/&lt;selector&gt;.txt and .pub automatically. Use a fresh selector (e.g. press2) when rotating keys.'),
+      '#description' => $this->t('Short lowercase DNS label (e.g. press1). Drupal serves /.well-known/sdpp/&lt;hash-stem&gt;.txt and .pub. Use a fresh selector (e.g. press2) when rotating keys.'),
       '#attributes' => ['id' => 'sdpp-field-selector'],
     ];
     $form['identity']['key_txt'] = [
-      '#type' => 'textfield',
-      '#title' => $this->t('Key record (.txt — also publish as DNS TXT)'),
+      '#type' => 'textarea',
+      '#title' => $this->t('Labeled website key record (.txt)'),
       '#default_value' => (string) ($current['txt'] ?? ''),
-      '#maxlength' => 256,
-      '#description' => $this->t('Format: v=SDPP1; a=mldsa87; ph=... Publish this exact line in DNS at &lt;selector&gt;._sdpp.&lt;domain&gt;.'),
+      '#rows' => 2,
+      '#description' => $this->t('Format: v=SDPP1; d=example.org; s=press1; a=mldsa87; ph=... Use the separate DNS value below.'),
       '#attributes' => ['id' => 'sdpp-field-txt'],
     ];
     $form['identity']['key_pub'] = [
       '#type' => 'textarea',
-      '#title' => $this->t('Optional Base64 public key (.pub)'),
+      '#title' => $this->t('Optional labeled public key (.pub)'),
       '#default_value' => (string) ($current['pub'] ?? ''),
       '#rows' => 3,
       '#attributes' => ['id' => 'sdpp-field-pub'],
@@ -186,8 +190,9 @@ final class SettingsForm extends ConfigFormBase {
     ];
     $form['dns_check']['check_box']['dns_note'] = [
       '#markup' => '<p>'
-        . $this->t('Use DNSSEC if available. Choose a fresh selector. Click <strong>Save configuration</strong> and publish a <code>TXT</code> record named <code id="sdpp-dns-owner">@owner</code> with the exact key record above.', [
+        . $this->t('Use DNSSEC if available. Choose a fresh selector. Click <strong>Save configuration</strong> and publish a <code>TXT</code> record named <code id="sdpp-dns-owner">@owner</code> with this DNS value: <code id="sdpp-dns-value">@dns</code>', [
           '@owner' => $selector . '._sdpp.' . $domain,
+          '@dns' => \SdppPublication::dns((array) $selectors, $domain, $selector),
         ])
         . '</p><p>'
         . $this->t('For unsigned DNS, request a witness capture and select both checks below. Three resolvers, the website record and a witness copy must agree before signing.')
@@ -270,9 +275,9 @@ final class SettingsForm extends ConfigFormBase {
 
   public function validateForm(array &$form, FormStateInterface $form_state): void {
     $domain = $this->validator->normalizeDomain((string) $form_state->getValue('domain'));
-    $selector = strtolower(trim((string) $form_state->getValue('active_selector')));
-    $txt = trim((string) $form_state->getValue('key_txt'));
-    $pub = trim((string) $form_state->getValue('key_pub'));
+    $selector = trim((string) $form_state->getValue('active_selector'));
+    $txt = (string) $form_state->getValue('key_txt');
+    $pub = (string) $form_state->getValue('key_pub');
 
     if (!$this->validator->isValidDomain($domain)) {
       $form_state->setErrorByName('domain', $this->t('Enter a valid domain name (e.g. example.org).'));
@@ -280,52 +285,54 @@ final class SettingsForm extends ConfigFormBase {
     if (!$this->validator->isValidSelector($selector)) {
       $form_state->setErrorByName('active_selector', $this->t('Selector must use lowercase letters, digits, and hyphens.'));
     }
-    if ($txt !== '' && !$this->validator->isValidKeyRecord($txt)) {
-      $form_state->setErrorByName('key_txt', $this->t('Key record must match "v=SDPP1; a=mldsa87|mldsa65; ph=...".'));
-    }
-    if ($pub !== '' && !$this->validator->isValidPublicKey($pub)) {
-      $form_state->setErrorByName('key_pub', $this->t('Public key must be a valid Base64 ML-DSA public key.'));
-    }
-
-    if ($txt !== '') {
-      $existingSelectors = $this->config('sdpp.settings')->get('selectors');
-      $existingTxt = (is_array($existingSelectors) && isset($existingSelectors[$selector]['txt']))
-        ? trim((string) $existingSelectors[$selector]['txt'])
-        : '';
-      if ($existingTxt !== '' && !$this->validator->canUpdateKeyRecord($existingTxt, $txt)) {
-        $form_state->setErrorByName(
-          'active_selector',
-          $this->t('Selector "@sel" is already published with a different key. Per SDPP rules, choose a new selector name (for example "@next") to rotate keys instead of replacing an existing selector.', [
-            '@sel' => $selector,
-            '@next' => $selector . '2',
-          ])
-        );
+    try {
+      $current = $this->config('sdpp.settings')->get();
+      $form_state->set('sdpp_before', $current);
+      $selectors = (array) ($current['selectors'] ?? []);
+      if ($txt === '' && $pub === '') {
+        \SdppPublication::index($selectors, $domain);
       }
+      else {
+        $selectors = \SdppPublication::merge($selectors, $domain, $selector, $txt, $pub);
+      }
+      $form_state->set('sdpp_selectors', $selectors);
+    }
+    catch (\InvalidArgumentException $e) {
+      $form_state->setErrorByName('key_txt', $this->t('@error', ['@error' => $e->getMessage()]));
     }
     parent::validateForm($form, $form_state);
   }
 
   public function submitForm(array &$form, FormStateInterface $form_state): void {
-    $config = $this->config('sdpp.settings');
+    $name = 'sdpp.settings';
+    $conflict = $this->t('SDPP settings changed or are being saved. Reload and check the published selectors.');
+    if (!$this->publicationLock->acquire($name)) {
+      $this->messenger()->addError($conflict);
+      return;
+    }
+    try {
+      $this->configFactory()->reset($name);
+      $config = $this->config($name);
+      $snapshot = $form_state->get('sdpp_before');
+      if ($config->get() !== $snapshot || !$this->validator->settingsUnchanged($snapshot)) {
+        $this->messenger()->addError($conflict);
+        return;
+      }
+      $this->saveSettings($config, $form_state);
+      parent::submitForm($form, $form_state);
+    }
+    finally {
+      $this->publicationLock->release($name);
+    }
+  }
+
+  private function saveSettings(\Drupal\Core\Config\Config $config, FormStateInterface $form_state): void {
     $domain = $this->validator->normalizeDomain((string) $form_state->getValue('domain'));
-    $selector = strtolower(trim((string) $form_state->getValue('active_selector')));
-    $txt = trim((string) $form_state->getValue('key_txt'));
-    $pub = trim((string) $form_state->getValue('key_pub'));
-
-    $selectors = $config->get('selectors');
-    if (!is_array($selectors)) {
-      $selectors = [];
-    }
-    if ($txt !== '') {
-      $revoking = $this->validator->isRevocationRecord($txt);
-      $selectors[$selector] = ['txt' => $txt, 'pub' => $revoking ? '' : $pub];
-    }
-
-    $line = $selectors[$selector]['txt'] ?? '';
-    if (!$this->validator->isValidKeyRecord($line) || $this->validator->isRevocationRecord($line) || strpos($line, '; na=') !== false) {
+    $selector = trim((string) $form_state->getValue('active_selector'));
+    $selectors = $form_state->get('sdpp_selectors');
+    if (!$this->validator->isActiveKeyRecord(\SdppPublication::dns($selectors, $domain, $selector))) {
       $selector = (string) $config->get('active_selector');
-      $line = $selectors[$selector]['txt'] ?? '';
-      if (!$this->validator->isValidKeyRecord($line) || $this->validator->isRevocationRecord($line) || strpos($line, '; na=') !== false) {
+      if (!$this->validator->isActiveKeyRecord(\SdppPublication::dns($selectors, $domain, $selector))) {
         $selector = '';
       }
     }
@@ -338,7 +345,5 @@ final class SettingsForm extends ConfigFormBase {
       ->set('timestamp', (bool) $form_state->getValue('timestamp'))
       ->set('cli_path', trim((string) $form_state->getValue('cli_path')))
       ->save();
-
-    parent::submitForm($form, $form_state);
   }
 }

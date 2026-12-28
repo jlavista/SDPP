@@ -84,10 +84,31 @@ namespace {
     function get_option($name, $default = false) {
         return $GLOBALS['wp']['options'][$name] ?? $default;
     }
-    function update_option($name, $value, $autoload = null) {
-        $GLOBALS['wp']['options'][$name] = $value;
-        return true;
-    }
+    function maybe_serialize($value) { return serialize($value); }
+    function wp_cache_delete($key, $group) {}
+    $wpdb = new class {
+        public string $options = 'wp_options';
+        public ?array $interveningWrite = null;
+        public function prepare($query, ...$args) { return $args; }
+        public function query($args) {
+            if (count($args) === 2) {
+                [$name, $value] = $args;
+                $expected = null;
+            } else {
+                [$value, $name, $expected] = $args;
+            }
+            if ($this->interveningWrite !== null) {
+                $GLOBALS['wp']['options'][$name] = $this->interveningWrite;
+                $this->interveningWrite = null;
+            }
+            $actual = get_option($name, null);
+            if (($actual === null ? null : serialize($actual)) !== $expected) {
+                return 0;
+            }
+            $GLOBALS['wp']['options'][$name] = unserialize($value, ['allowed_classes' => false]);
+            return 1;
+        }
+    };
     function wp_parse_url($url, $component = -1) {
         return parse_url($url, $component);
     }
@@ -321,10 +342,12 @@ PHP);
             'why' => $resultMismatch],
     ];
     $match = ['a matching key file and CLI result' => ['key' => $labeled, 'record' => $txt, 'cli' => $good, 'why' => '']];
-    $selectorsFor = static function (?string $record) use ($txt): array {
-        $selectors = ['press2' => ['txt' => $txt, 'pub' => '']];
+    $selectorsFor = static function (?string $record) use ($otherTxt, $ph): array {
+        $selectors = SdppPublication::merge([], 'example.org', 'press2',
+            str_replace('SDPP1; ', 'SDPP1; d=example.org; s=press2; ', $otherTxt), '');
         if ($record !== null) {
-            $selectors['press1'] = ['txt' => $record, 'pub' => ''];
+            $selectors['press1'] = ['d' => 'example.org', 's' => 'press1', 'ph' => $ph, 'pub' => '',
+                'txt' => str_replace('SDPP1; ', 'SDPP1; d=example.org; s=press1; ', $record)];
         }
         return $selectors;
     };
@@ -543,7 +566,7 @@ PHP);
             $GLOBALS['wp']['files'] = [9 => $file];
             $GLOBALS['wp']['meta'] = [9 => ['_sdpp_signed' => '1', '_sdpp_selector' => 'press0']];
             $GLOBALS['wp']['options']['sdpp_provenance_settings'] = ['domain' => 'example.org', 'active_selector' => $case['active'],
-                'selectors' => ['press1' => ['txt' => $case['record']], 'press2' => ['txt' => $txt]]];
+                'selectors' => $selectorsFor($case['record'])];
             $bh = base64_encode(hash_file('sha512', $file, true));
             $sidecar = "v=1; a=mldsa87; d={$case['domain']}; s={$case['selector']}; p=" . base64_encode($pub)
                 . "; t=1700000000; bh={$bh}; b=" . base64_encode(random_bytes(4627)) . "\n";
@@ -560,6 +583,51 @@ PHP);
             check($response instanceof WP_Error, "$label is refused: " . ($response instanceof WP_Error ? $response->message : ''));
             check(files_in($docs) === $before && $GLOBALS['wp']['meta'] === $metaBefore, "$label leaves the sidecar and metadata untouched");
         }
+
+        unset($GLOBALS['wp']['options']['sdpp_provenance_settings']);
+        $params = ['domain' => 'EXAMPLE.ORG.', 'selector' => 'press1', 'txt' => $selectorsFor($txt)['press1']['txt'],
+            'pub' => 'v=SDPP1; d=example.org; s=press1; a=mldsa87; p=' . base64_encode($pub)];
+        $save = static fn(array $params) => SDPP_REST::save_selector(new WP_REST_Request($params));
+        $published = $save($params);
+        $baseUrl = 'https://example.org/.well-known/sdpp/' . SdppPublication::stem($ph);
+        check($published instanceof WP_REST_Response && $published->data['dns_txt'] === $txt &&
+            $published->data['https_txt_url'] === $baseUrl . '.txt' && $published->data['https_pub_url'] === $baseUrl . '.pub',
+            'WordPress publishes the labeled files at the digest URLs and returns separate unchanged DNS text');
+        $before = SDPP_Validator::get_settings();
+        $intervening = $before;
+        $intervening['selectors']['press1']['txt'] .= '; na=500';
+        $intervening['active_selector'] = '';
+        $wpdb->interveningWrite = $intervening;
+        $raced = $save($params);
+        check($raced instanceof WP_Error && $raced->data['status'] === 409 && SDPP_Validator::get_settings() === $intervening,
+            'WordPress cannot race a concurrent retirement and reactivate its key');
+        $GLOBALS['wp']['options']['sdpp_provenance_settings'] = $before;
+        check($save(['domain' => 'other.org', 'txt' => str_replace('example.org', 'other.org', $params['txt']), 'pub' => ''] + $params) instanceof WP_Error &&
+            $save(['selector' => 'press2', 'txt' => str_replace('press1', 'press2', $params['txt']), 'pub' => ''] + $params) instanceof WP_Error &&
+            $save(['txt' => $txt] + $params) instanceof WP_Error && SDPP_Validator::get_settings() === $before,
+            'WordPress refuses domain relabels, conflicting selectors and DNS lines as files without mutating settings');
+        $plugin = new SdppPlugin();
+        $plugin->settings[0] = $before;
+        check($plugin->domainEntries('example.org', 3) === $before['selectors'] && !$plugin->domainEntries('other.org', 3),
+            'OJS site-level records are served only under their own host');
+        try {
+            $plugin->domainEntries('example.org', 3, $before['selectors']);
+            check(false, 'OJS refuses conflicts between journals');
+        } catch (InvalidArgumentException $e) {
+            check(true, 'OJS refuses conflicts between journals');
+        }
+        $retired = $save(['txt' => $params['txt'] . '; na=123', 'pub' => ''] + $params);
+        check($retired instanceof WP_REST_Response && $retired->data['active_selector'] === '' &&
+            $retired->data['https_pub_url'] === $baseUrl . '.pub' && $save($params) instanceof WP_Error,
+            'WordPress retirement clears the active selector, preserves the .pub and fixes the cutoff');
+        $revoked = $save(['txt' => str_replace($ph, '', $params['txt']), 'pub' => ''] + $params);
+        check($revoked instanceof WP_REST_Response && $revoked->data['https_txt_url'] === $baseUrl . '.txt' &&
+            $revoked->data['https_pub_url'] === '' && $revoked->data['ph'] === $ph && $save($params) instanceof WP_Error &&
+            SDPP_REST::delete_selector(new WP_REST_Request($params)) instanceof WP_Error,
+            'WordPress preserves the old path and forbids reactivation and deletion of a tombstone');
+        check(!SDPP_Validator::save_settings($before, ['auto_sign' => true] + $before) &&
+            SDPP_Validator::get_settings()['selectors']['press1']['pub'] === '', 'A stale advanced-form save cannot undo a WordPress tombstone');
+        require __DIR__ . '/cms-concurrency.php';
     } finally {
         putenv('SDPP_KEY_PATH');
         remove_tree($base);

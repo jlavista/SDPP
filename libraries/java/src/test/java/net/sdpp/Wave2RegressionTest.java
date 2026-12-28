@@ -378,19 +378,20 @@ class Wave2RegressionTest {
     @Test
     void dohAlternateHostAndHttpsBareCr() {
         assertNull(Doh.alternateHost("www.com"));
-        assertFalse(Doh.redirectAllowed("www.com", "k1", 301, "https://com/.well-known/sdpp/k1.txt"));
+        String ph = Sdpp.keyFingerprint(KEY.publicKey());
+        String path = "/.well-known/sdpp/" + Sdpp.keyFileStem(ph) + ".txt";
+        assertFalse(Doh.redirectAllowed("www.com", "k1", ph, 301, "https://com" + path));
         assertEquals("www.example.com", Doh.alternateHost("example.com"));
-        assertTrue(Doh.redirectAllowed("example.com", "k1", 301, "https://www.example.com/.well-known/sdpp/k1.txt"));
-        assertFalse(Doh.redirectAllowed("example.com", "k1", 301,
-                "https://www.example.com/.well-known/sdpp/k1.txt\\x"));
-        assertFalse(Doh.redirectAllowed("example.com", "k1", 301,
-                "https://www.example.com/.well-known/sdpp/k1.txt\r"));
+        assertTrue(Doh.redirectAllowed("example.com", "k1", ph, 301, "https://www.example.com" + path));
+        assertFalse(Doh.redirectAllowed("example.com", "k1", ph, 301, "https://www.example.com" + path + "\\x"));
+        assertFalse(Doh.redirectAllowed("example.com", "k1", ph, 301, "https://www.example.com" + path + "\r"));
 
-        String txt = Sdpp.dnsTxtRecord(KEY.publicKey());
-        assertTrue(Core.httpsLineMatches(ascii(txt), txt));
-        assertTrue(Core.httpsLineMatches(ascii(txt + "\n"), txt));
-        assertTrue(Core.httpsLineMatches(ascii(txt + "\r\n"), txt));
-        assertFalse(Core.httpsLineMatches(ascii(txt + "\r"), txt), "bare CR without LF must be rejected");
+        String txt = Sdpp.httpsKeyFile(KEY.publicKey(), "example.com", "k1").stripTrailing();
+        for (String eol : List.of("", "\n", "\r\n"))
+            assertEquals(ph, PublishedKey.parse(ascii(txt + eol), PublishedKey.Source.CONFIRMATION).ph());
+        assertThrows(SdppFormatException.class, () -> Sdpp.inspectKeyFile(ascii(txt + "\r")));
+        assertThrows(SdppFormatException.class, () -> Sdpp.inspectKeyFile(ascii(txt + "\r\n")));
+        assertThrows(SdppFormatException.class, () -> PublishedKey.parse(ascii(txt + "\r\n"), PublishedKey.Source.ARCHIVE));
     }
 
     // ---- 4. PDF duplicate dict key, /ObjStm inspection, duplicate %SDPP-BEGIN ----

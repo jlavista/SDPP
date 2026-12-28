@@ -136,7 +136,7 @@ type VerifyOptions struct {
 	LookupProvider ProviderLookup
 	Witness        WitnessOptions
 	// Publisher HTTPS is off by default. Pass sdpp.FetchHTTPSKey or an explicit confirmation callback to opt in.
-	FetchHTTPSKey func(domain, selector string) ([]byte, error)
+	FetchHTTPSKey func(domain, selector, ph string) ([]byte, error)
 }
 
 // TimestampOptions are the optional arguments of TimestampRequest and TimestampAttach.
@@ -428,11 +428,11 @@ func LookupKey(domain, selector, resolver string) (Answer, error) {
 	return dohLookup(name, resolver)
 }
 
-// FetchHTTPSKey GETs HTTPSKeyURL(domain, selector) and returns the body: HTTPS only, no credentials,
-// query or referrer, at most 256 octets, HTTP 200 and text/plain, following at most one redirect
+// FetchHTTPSKey GETs HTTPSKeyURL(domain, selector, ph) and returns the raw body: HTTPS only, no credentials,
+// query or referrer, at most 512 octets, HTTP 200 and text/plain, following at most one redirect
 // allowed by RedirectAllowed.
-func FetchHTTPSKey(domain, selector string) ([]byte, error) {
-	return fetchHTTPSKey(domain, selector)
+func FetchHTTPSKey(domain, selector, ph string) ([]byte, error) {
+	return fetchHTTPSKey(domain, selector, ph)
 }
 
 // IsVerified reports whether every record (at least one) is Verified (DNSSEC) or Verified (DNS + HTTPS).

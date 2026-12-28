@@ -11,6 +11,8 @@ compatibility_date = "2026-01-01"
 # ]
 
 # Public SDPP key records (no private keys ever belong here!).
-# Replace with your selector, .txt key record, and optional .pub Base64 key:
+# Replace {} with your full keysMap from setup-cloudflare.mjs --dry-run.
+# Keep each selector's original d, s and full ph, plus labeled txt and pub
+# lines (pub is empty on revocation). Do not overwrite existing bindings.
 [vars]
-SDPP_KEYS = '{"press1":{"txt":"v=SDPP1; a=mldsa87; ph=REPLACE_WITH_YOUR_FINGERPRINT","pub":""}}'
+SDPP_KEYS = '{}'

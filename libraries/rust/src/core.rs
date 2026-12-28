@@ -1,4 +1,4 @@
-//! Record grammar, signing input, key records and the verification procedure of draft-lavista-sdpp-04
+//! Record grammar, signing input, key records and the verification procedure of draft-lavista-sdpp-05
 //! (version 1: pure ML-DSA signatures, SHA-512 digests).
 
 use std::collections::HashMap;
@@ -14,6 +14,7 @@ use sha2::{Digest, Sha512};
 use crate::error::{Error, Result};
 use crate::keys::PrivateKey;
 use crate::mldsa::{self, Algorithm};
+use crate::publication;
 use crate::timestamps::ValidatedTimestamp;
 
 /// Octets of the signed part, from `v=` through the end of the `b` value.
@@ -37,7 +38,7 @@ pub const MAX_SOURCE: usize = 2_048;
 /// Distinct DNS owner names looked up per file.
 pub const MAX_LOOKUPS: usize = 16;
 /// Octets of a publisher HTTPS key-record response.
-pub const MAX_HTTPS_BODY: usize = 256;
+pub const MAX_HTTPS_BODY: usize = 512;
 /// The largest `t` value (9999-12-31T23:59:59Z).
 pub const LATEST_TIME: u64 = 253_402_300_799;
 
@@ -577,11 +578,11 @@ pub(crate) fn verify_signature(algorithm: Algorithm, record: &Record, binding: &
 /// The single key record of a selector (`v=SDPP1; a=<alg>; ph=<fingerprint>[; na=<unix>]`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct KeyRecord {
-    /// The exact TXT value, compared byte for byte with the publisher HTTPS line.
+    /// The exact TXT value, compared byte for byte across resolvers.
     pub line: String,
     pub algorithm: String,
     /// SHA-512 of the public key; `None` for a revocation (`ph=` empty).
-    pub fingerprint: Option<Vec<u8>>,
+    pub fingerprint: Option<[u8; 64]>,
     /// The retirement cutoff `na` in Unix seconds, if any (never on a revocation).
     pub not_after: Option<u64>,
 }
@@ -615,29 +616,10 @@ pub(crate) fn key_record(txt: &[String]) -> Result<KeyRecord> {
     let fingerprint = match caps.get(2) {
         None => None,
         Some(ph) => {
-            Some(decode64(ph.as_str(), Some(64)).map_err(|_| Error::Discovery("Malformed SDPP key record (ph)".into()))?)
+            Some(publication::decode_ph(ph.as_str()).map_err(|_| Error::Discovery("Malformed SDPP key record (ph)".into()))?)
         }
     };
     Ok(KeyRecord { line: line.clone(), algorithm: caps[1].to_string(), fingerprint, not_after })
-}
-
-/// `v=SDPP1; a=<algorithm>; ph=<Base64 SHA-512(public)>[; na=<not_after>]` (`core.key_record_line`).
-pub(crate) fn key_record_line(algorithm: &str, public: &[u8], not_after: Option<u64>) -> Result<String> {
-    let line = format!("v=SDPP1; a={algorithm}; ph={}", b64(&Sha512::digest(public)));
-    match not_after {
-        None => Ok(line),
-        Some(na) if na <= LATEST_TIME => Ok(format!("{line}; na={na}")),
-        Some(_) => Err(Error::InvalidArgument(format!("na is a Unix time from 0 to {LATEST_TIME}"))),
-    }
-}
-
-/// True when `body` is exactly `line`, optionally followed by one LF or CRLF, in at most 256 octets.
-pub(crate) fn https_line_matches(body: &[u8], line: &str) -> bool {
-    if body.len() > MAX_HTTPS_BODY {
-        return false;
-    }
-    let text = body.strip_suffix(b"\r\n").or_else(|| body.strip_suffix(b"\n")).unwrap_or(body);
-    text == line.as_bytes()
 }
 
 /// DNSSEC state of a TXT answer.
@@ -1087,7 +1069,7 @@ fn discovery(err: Error) -> Error {
 struct Lookups<'a> {
     options: &'a crate::VerifyOptions,
     answers: HashMap<String, crate::doh::Agreement>,
-    confirmations: HashMap<String, Result<Vec<u8>>>,
+    confirmations: HashMap<String, Result<()>>,
     key_lookups: u32,
     https_lookups: u32,
 }
@@ -1105,16 +1087,6 @@ impl Lookups<'_> {
         let agreement = &self.answers[name];
         result.resolvers.clone_from(&agreement.resolvers);
         agreement.answer.clone().map_err(discovery)
-    }
-
-    fn https(&mut self, name: &str, domain: &str, selector: &str) -> Result<Vec<u8>> {
-        if !self.confirmations.contains_key(name) {
-            let confirm = self.options.fetch_https_key.as_ref().ok_or_else(|| Error::Discovery("Signature valid; domain not confirmed. Publisher HTTPS is off.".into()))?;
-            self.https_lookups += 1;
-            let body = confirm(domain, selector).map_err(discovery);
-            self.confirmations.insert(name.to_string(), body);
-        }
-        self.confirmations[name].clone()
     }
 
     /// The key-record outcome of a record whose digest and signature verified.
@@ -1145,7 +1117,8 @@ impl Lookups<'_> {
                 key.algorithm, record.algorithm
             )));
         }
-        if fingerprint.as_slice() != Sha512::digest(&record.public_key).as_slice() {
+        let digest = publication::key_digest(&record.public_key);
+        if *fingerprint != digest {
             return Err(Error::Discovery("Key record fingerprint (ph) does not match the enclosed key".into()));
         }
         if !secure && result.resolvers.len() < 3 {
@@ -1155,8 +1128,10 @@ impl Lookups<'_> {
         if secure {
             return Ok((Status::VerifiedDnssec, "Enclosed key matches the DNSSEC-authenticated key record".into()));
         }
+        let ph = b64(&digest);
+        let expected = publication::https_line(&record.domain, &record.selector, &record.algorithm, &ph, key.not_after)?;
         if !self.options.witness.ids.is_empty() {
-            let report = result.public_record.insert(crate::witness::check(record, &key.line, &self.options.witness)?);
+            let report = result.public_record.insert(crate::witness::check(record, &ph, &expected, &self.options.witness)?);
             if let Some(at) = report.conflict {
                 return Err(Error::Discovery(format!("Newest public record differs from DNS at {}", iso(at))));
             }
@@ -1169,16 +1144,20 @@ impl Lookups<'_> {
                 return Ok((Status::VerifiedPublicRecord, reason.into()));
             }
         }
-        if self.options.fetch_https_key.is_none() {
+        let Some(confirm) = self.options.fetch_https_key.as_ref() else {
             return Ok((Status::VerifiedDns, "Three independent resolvers agree on the key record".into()));
-        }
-        let body = self
-            .https(&name, &record.domain, &record.selector)
-            .map_err(|e| Error::Discovery(format!("Publisher HTTPS confirmation failed: {}", e.message())))?;
-        if !https_line_matches(&body, &key.line) {
-            return Err(Error::Discovery("The publisher HTTPS line is not identical to the DNS key record".into()));
-        }
-        Ok((Status::VerifiedDnsHttps, "Enclosed key matches the DNS key record and the identical publisher HTTPS line".into()))
+        };
+        // The canonical expectation scopes the result to the owner, full digest, algorithm and cutoff.
+        self.confirmations.entry(expected).or_insert_with(|| {
+            self.https_lookups += 1;
+            let body = confirm(&record.domain, &record.selector, &ph)?;
+            let info = publication::check_https(&body, &record.domain, &record.selector, Some(&record.algorithm), &ph)?;
+            if info.not_after != key.not_after {
+                return Err(Error::Discovery("Public key file retirement cutoff mismatch".into()));
+            }
+            Ok(())
+        }).as_ref().map_err(|e| Error::Discovery(format!("Publisher HTTPS confirmation failed: {}", e.message())))?;
+        Ok((Status::VerifiedDnsHttps, "Enclosed key matches DNS and the labeled publisher HTTPS record".into()))
     }
 }
 
@@ -1379,7 +1358,7 @@ mod tests {
         let good = format!("v=SDPP1; a=mldsa87; ph={ph}");
         let txt = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let k = key_record(&txt(&[&good, "v=spf1 -all", "v=SDPP10", "v=SDPP1x"])).unwrap();
-        assert_eq!((k.algorithm.as_str(), k.fingerprint.unwrap(), k.not_after), ("mldsa87", vec![9u8; 64], None));
+        assert_eq!((k.algorithm.as_str(), k.fingerprint.unwrap(), k.not_after), ("mldsa87", [9u8; 64], None));
         assert_eq!(key_record(&txt(&["v=SDPP1; a=mldsa65; ph="])).unwrap().fingerprint, None);
         for (na, value) in [("0", 0), ("1795284061", 1_795_284_061), ("253402300799", LATEST_TIME)] {
             assert_eq!(key_record(&txt(&[&format!("{good}; na={na}")])).unwrap().not_after, Some(value), "{na}");
@@ -1394,8 +1373,8 @@ mod tests {
             assert_eq!(key_record(&txt(&[&format!("{good}; na={na}")])), malformed, "{na}");
         }
         assert_eq!(key_record(&txt(&["v=SDPP1; a=mldsa87; ph=; na=1"])), malformed);
-        assert_eq!(key_record_line("mldsa65", &[1; 1952], Some(LATEST_TIME)).unwrap().rsplit_once("; ").unwrap().1, "na=253402300799");
-        assert!(matches!(key_record_line("mldsa65", &[1; 1952], Some(LATEST_TIME + 1)), Err(Error::InvalidArgument(_))));
+        assert_eq!(crate::dns_txt_record(&[1; 1952], Some(LATEST_TIME)).unwrap().rsplit_once("; ").unwrap().1, "na=253402300799");
+        assert!(matches!(crate::dns_txt_record(&[1; 1952], Some(LATEST_TIME + 1)), Err(Error::InvalidArgument(_))));
     }
 
     #[test]
@@ -1404,20 +1383,6 @@ mod tests {
         assert_eq!(iso(1_795_284_061), "2026-11-21T18:01:01Z");
         assert_eq!(iso(951_782_400), "2000-02-29T00:00:00Z");
         assert_eq!(iso(LATEST_TIME), "9999-12-31T23:59:59Z");
-    }
-
-    #[test]
-    fn https_line_comparison() {
-        let l = "v=SDPP1; a=mldsa87; ph=";
-        assert!(https_line_matches(l.as_bytes(), l));
-        assert!(https_line_matches(format!("{l}\n").as_bytes(), l));
-        assert!(https_line_matches(format!("{l}\r\n").as_bytes(), l));
-        for bad in [format!("{l}\r"), format!("{l}\n\n"), format!("{l} "), format!("\u{feff}{l}"), format!("{l}\r\n\n")] {
-            assert!(!https_line_matches(bad.as_bytes(), l), "{bad:?}");
-        }
-        let long = "x".repeat(255);
-        assert!(https_line_matches(format!("{long}\n").as_bytes(), &long));
-        assert!(!https_line_matches(format!("{long}\r\n").as_bytes(), &long));
     }
 
     #[test]

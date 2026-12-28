@@ -30,7 +30,7 @@ const EMBEDDED: &str = "sdpp-embedded-vectors-00.json";
 const REFERENCE: &str = "mldsa87-detached";
 
 type Lookup = Box<dyn Fn(&str) -> Result<Answer>>;
-type Fetch = Box<dyn Fn(&str, &str) -> Result<Vec<u8>>>;
+type Fetch = Box<dyn Fn(&str, &str, &str) -> Result<Vec<u8>>>;
 type Calls = Rc<RefCell<Vec<String>>>;
 
 // --- Fixture access ------------------------------------------------------------------
@@ -103,6 +103,8 @@ fn vector_key(v: &Value) -> PrivateKey {
 #[test]
 fn witness_timelines_and_pointers() {
     let f = fixture(WITNESSES).unwrap();
+    let file = inspect_key_file(s(&f, "https_record").as_bytes()).unwrap();
+    assert_eq!(file.url, s(&f, "url"));
     let vectors = fixture(TEST_VECTORS).unwrap();
     let record = s(vector(&vectors, REFERENCE), "record");
     for test in f["pointers"].as_array().unwrap() {
@@ -117,15 +119,18 @@ fn witness_timelines_and_pointers() {
         let mut rows = vec![];
         for name in test["captures"].as_array().unwrap() {
             let c = &f["captures"][name.as_str().unwrap()];
-            if c["url"] != f["url"] || c["status"] != 200 || !s(c, "body").starts_with("v=SDPP1;") {
+            if c["url"] != f["url"] || c["status"] != 200 {
                 continue;
             }
             let body = s(c, "body");
+            if !inspect_key_file(body.as_bytes()).is_ok_and(|file| file.public_key.is_none()) {
+                continue;
+            }
             rows.push(Witness {
                 id: s(c, "id").into(), links: vec![], note: String::new(),
                 observations: vec![Observation {
                     at: c["at"].as_u64().unwrap(), url: s(c, "url").into(),
-                    matches: body.strip_suffix('\n').unwrap_or(body) == s(&f, "record"),
+                    matches: body.strip_suffix('\n').unwrap_or(body) == s(&f, "https_record"),
                 }],
             });
         }
@@ -182,16 +187,18 @@ fn witness_discovery_and_replay() {
         assert_eq!(report.https_lookups, 0);
     }
     let txt = s(v, "dns_txt").to_string();
-    let body = format!("{txt}\n").into_bytes();
+    let body = s(v, "https_body").as_bytes().to_vec();
+    let target = s(v, "https_url").to_string();
     let options = VerifyOptions {
         sidecar: Some(sidecar),
         lookup_provider: Some(Box::new(move |_, _| Ok(Answer { txt: vec![txt.clone()], state: DnsState::Insecure }))),
         fetch_https_key: Some(no_https()),
         witness: WitnessPolicy {
             min_witnesses: 2,
-            get: Some(Box::new(move |url, _, at| {
+            get: Some(Box::new(move |url, limit, at| {
                 if at.is_some() {
-                    assert!(url.ends_with(&format!("id_/{}", s(&f, "url"))));
+                    assert_eq!(limit, 512);
+                    assert!(url.ends_with(&format!("id_/{target}")));
                     return Ok(body.clone());
                 }
                 let index = if url.starts_with("https://arquivo.pt/") {
@@ -199,7 +206,8 @@ fn witness_discovery_and_replay() {
                 } else {
                     f["indexes"]["ia"].to_string()
                 };
-                Ok(index.replace("2026", "2016").into_bytes())
+                // The witness fixture's synthetic key differs from the signed document vector.
+                Ok(index.replace("2026", "2016").replace(s(&f, "url"), &target).into_bytes())
             })),
             ..Default::default()
         },
@@ -255,7 +263,7 @@ fn no_lookup() -> Lookup {
 }
 
 fn no_https() -> Fetch {
-    Box::new(|domain: &str, selector: &str| panic!("unexpected HTTPS key fetch for {domain}/{selector}"))
+    Box::new(|domain, selector, _| panic!("unexpected HTTPS key fetch for {domain}/{selector}"))
 }
 
 /// The negative-vector `dns` map: owner name → `{state, txt}`; a missing name answers a secure empty RRset.
@@ -273,9 +281,9 @@ fn fixture_dns(dns: &Value, names: &Calls) -> Lookup {
 /// The negative-vector `https` map: `<domain>/<selector>` → body; a missing entry makes the fetch fail.
 fn fixture_https(https: &Value, fetched: &Calls) -> Fetch {
     let (https, fetched) = (https.clone(), Rc::clone(fetched));
-    Box::new(move |domain: &str, selector: &str| {
+    Box::new(move |domain, selector, ph| {
         let key = format!("{domain}/{selector}");
-        fetched.borrow_mut().push(key.clone());
+        fetched.borrow_mut().push(https_key_url(domain, selector, ph)?);
         match https.get(key.as_str()).and_then(Value::as_str) {
             Some(body) => Ok(body.as_bytes().to_vec()),
             None => Err(Error::Network(format!("no HTTPS key file for {key}"))),
@@ -322,10 +330,16 @@ fn check_vector(v: &Value) {
     let (domain, selector) = (s(v, "domain"), s(v, "selector"));
     assert_eq!(dns_name(domain, selector).unwrap(), s(v, "dns_owner"), "{id}");
     assert_eq!(dns_txt_record(&public, None).unwrap(), s(v, "dns_txt"), "{id}");
-    assert_eq!(https_key_url(domain, selector).unwrap(), s(v, "https_url"), "{id}");
-    assert_eq!(https_key_file(&public, None).unwrap(), s(v, "https_body"), "{id}");
-    assert_eq!(public_key_url(domain, selector).unwrap(), s(v, "pub_url"), "{id}");
-    assert_eq!(public_key_file(&public).unwrap(), s(v, "pub_body"), "{id}");
+    let ph = s(v, "key_fingerprint_base64");
+    assert_eq!(https_key_url(domain, selector, ph).unwrap(), s(v, "https_url"), "{id}");
+    assert_eq!(https_key_file(&public, domain, selector, None).unwrap(), s(v, "https_body"), "{id}");
+    assert_eq!(public_key_url(domain, selector, ph).unwrap(), s(v, "pub_url"), "{id}");
+    assert_eq!(public_key_file(&public, domain, selector).unwrap(), s(v, "pub_body"), "{id}");
+    for (body, url) in [("https_body", "https_url"), ("pub_body", "pub_url")] {
+        let filename = s(v, url).rsplit('/').next().unwrap();
+        let info = validate_key_file(s(v, body).as_bytes(), domain, selector, algorithm, ph, filename).unwrap();
+        assert_eq!(info.url, s(v, url), "{id}");
+    }
 
     let content = hex(s(v, "content_hex"));
     assert_eq!(b64e(&Sha512::digest(&content)), s(v, "content_hash_base64"), "{id}");
@@ -389,6 +403,7 @@ fn check_vector(v: &Value) {
     let report = verify(&content, &options).unwrap();
     assert_eq!(statuses(&report), [VERIFIED_DNS_HTTPS], "{id}: {}", describe(&report));
     assert_eq!((report.key_lookups, report.https_lookups), (1, 1), "{id}");
+    assert_eq!(*fetched.borrow(), [s(v, "https_url")], "{id}");
 }
 
 #[test]
@@ -561,13 +576,13 @@ fn dns_assurance_cases() {
             assert_eq!(u64::from(report.https_lookups), n, "{id}: HTTPS lookups");
         }
         assert_eq!(report.https_lookups as usize, fetched.borrow().len(), "{id}");
-        assert!(fetched.borrow().iter().all(|f| *f == format!("{domain}/{selector}")), "{id}");
+        assert!(fetched.borrow().iter().all(|f| *f == s(v, "https_url")), "{id}");
     }
     let redirects = dns["redirect_cases"].as_array().unwrap();
     assert!(redirects.iter().any(|r| r["expect"] == "follow") && redirects.iter().any(|r| r["expect"] == "reject"));
     for r in redirects {
         let status = u16::try_from(r["status"].as_u64().unwrap()).unwrap();
-        let allowed = redirect_allowed(s(r, "domain"), s(r, "selector"), status, s(r, "location"));
+        let allowed = redirect_allowed(s(r, "domain"), s(r, "selector"), s(r, "ph"), status, s(r, "location"));
         assert_eq!(allowed, s(r, "expect") == "follow", "{r}");
     }
 }
@@ -1090,7 +1105,7 @@ func main() {
 					}
 					return sdpp.Answer{TXT: txt, State: "secure"}, nil
 				},
-				FetchHTTPSKey: func(domain, selector string) ([]byte, error) {
+				FetchHTTPSKey: func(domain, selector, ph string) ([]byte, error) {
 					return nil, errors.New("no HTTPS in interoperability tests")
 				},
 			})
@@ -1173,7 +1188,7 @@ def unb64(value):
 def b64(value):
     return None if value is None else base64.b64encode(value).decode()
 
-def no_https(domain, selector):
+def no_https(domain, selector, ph):
     raise sdpp.DiscoveryError("no HTTPS in interoperability tests")
 
 req = json.load(sys.stdin)
@@ -1365,10 +1380,13 @@ fn get(url: &str) -> Vec<u8> {
 fn live_sdpp_net_dispatch() {
     let content = get("https://sdpp.net/examples/dispatch.txt");
     let sidecar = get("https://sdpp.net/examples/dispatch.txt.sdpp");
+    let record = parse_sidecar(&sidecar).unwrap().iter().filter_map(|line| parse_record(line).ok())
+        .find(|r| r.domain == "sdpp.net" && r.selector == "pq1").unwrap();
     let report = verify(&content, &VerifyOptions { sidecar: Some(sidecar), ..Default::default() }).unwrap();
     let pq1 = report.records.iter().find(|r| r.domain.as_deref() == Some("sdpp.net") && r.selector.as_deref() == Some("pq1"));
     assert_eq!(pq1.map(|r| r.status), Some(Status::VerifiedDnssec), "{}", describe(&report));
     assert!(is_verified(&report), "{}", describe(&report));
-    let body = fetch_https_key("sdpp.net", "pq1").unwrap();
-    assert!(body.starts_with(b"v=SDPP1; a=mldsa"), "{}", String::from_utf8_lossy(&body));
+    let ph = key_fingerprint(&record.public_key).unwrap();
+    let info = lookup_https_key("sdpp.net", "pq1", Some(&record.algorithm), &ph).unwrap();
+    assert_eq!(info.ph, ph);
 }

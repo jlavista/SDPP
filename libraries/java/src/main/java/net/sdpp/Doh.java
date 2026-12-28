@@ -573,14 +573,14 @@ final class Doh {
         return "www." + domain;
     }
 
-    /** See {@link Sdpp#redirectAllowed(String, String, int, String)}. */
-    static boolean redirectAllowed(String domain, String selector, int status, String location) {
+    /** See {@link Sdpp#redirectAllowed}. */
+    static boolean redirectAllowed(String domain, String selector, String ph, int status, String location) {
         try {
             Core.owner(domain, selector);
+            return redirectOk(domain, "/.well-known/sdpp/" + Sdpp.keyFileStem(ph) + ".txt", status, location);
         } catch (RuntimeException e) {
             return false;
         }
-        return redirectOk(domain, "/.well-known/sdpp/" + selector + ".txt", status, location);
     }
 
     /**
@@ -628,12 +628,12 @@ final class Doh {
     }
 
     /**
-     * GETs {@code https://<domain>/.well-known/sdpp/<selector>.txt} (8-second budget, at most 256 octets) and returns
+     * GETs {@code https://<domain>/.well-known/sdpp/<hash-stem>.txt} (8-second budget, at most 512 octets) and returns
      * the body, following at most one redirect allowed by {@link #redirectAllowed}.
      */
-    static byte[] fetchHttpsKey(String domain, String selector) {
+    static byte[] fetchHttpsKey(String domain, String selector, String ph) {
         Core.owner(domain, selector);
-        return publisherFetch(domain, "/.well-known/sdpp/" + selector + ".txt", Core.MAX_HTTPS_KEY_FILE, 8,
+        return publisherFetch(domain, "/.well-known/sdpp/" + Sdpp.keyFileStem(ph) + ".txt", Core.MAX_HTTPS_KEY_FILE, 8,
                 "Publisher HTTPS key unavailable or invalid", Doh::publisherGet);
     }
 

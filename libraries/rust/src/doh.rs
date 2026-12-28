@@ -1,8 +1,9 @@
 //! DNS-over-HTTPS TXT lookup with DNSSEC state, and the publisher HTTPS key fetch
 //! (a port of `python/sdpp/doh.py`).
 
-use crate::core::{Answer, DnsState, MAX_HTTPS_BODY, is_candidate, owner};
+use crate::core::{Answer, DnsState, MAX_HTTPS_BODY, is_candidate};
 use crate::error::{Error, Result};
+use crate::publication::https_path;
 use sha2::Digest;
 use std::io::Read;
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
@@ -889,18 +890,12 @@ fn redirect_ok(domain: &str, path: &str, status: u16, location: &str) -> Option<
     (host.eq_ignore_ascii_case(&alternate) && remove_dot_segments(target) == path).then_some(alternate)
 }
 
-/// The host to follow a publisher HTTPS redirect to, if [`redirect_allowed`] permits it.
-fn redirect_target(domain: &str, selector: &str, status: u16, location: &str) -> Option<String> {
-    owner(domain, selector).ok()?;
-    redirect_ok(domain, &format!("/.well-known/sdpp/{selector}.txt"), status, location)
-}
-
 /// True when a publisher HTTPS key response with `status` and `Location` may be followed: status 301, 302, 307
-/// or 308 to `https://<alternate>/.well-known/sdpp/<selector>.txt` on the default port, without userinfo, query or
+/// or 308 to `https://<alternate>/.well-known/sdpp/<hash-stem>.txt` on the default port, without userinfo, query or
 /// fragment, where the alternate is `www.<domain>` or `<domain>` without its leading `www.` label (at least two
 /// labels remaining). A relative `Location` is resolved against the request URL first.
-pub fn redirect_allowed(domain: &str, selector: &str, status: u16, location: &str) -> bool {
-    redirect_target(domain, selector, status, location).is_some()
+pub fn redirect_allowed(domain: &str, selector: &str, ph: &str, status: u16, location: &str) -> bool {
+    https_path(domain, selector, ph).is_ok_and(|path| redirect_ok(domain, &path, status, location).is_some())
 }
 
 /// GETs `https://<domain><path>` under the publisher HTTPS rules, following at most one redirect to the same path
@@ -921,12 +916,11 @@ fn fetch(domain: &str, resource: &Resource, budget: Duration) -> Result<Vec<u8>>
     }
 }
 
-/// GETs `https://<domain>/.well-known/sdpp/<selector>.txt` (HTTPS only, no credentials, query or referrer, at most
-/// 256 octets, HTTP 200 and `text/plain`), following at most one redirect allowed by [`redirect_allowed`], and
+/// GETs `https://<domain>/.well-known/sdpp/<hash-stem>.txt` (HTTPS only, no credentials, query or referrer, at most
+/// 512 octets, HTTP 200 and `text/plain`), following at most one redirect allowed by [`redirect_allowed`], and
 /// returns the body. Connections are pinned to the checked public addresses of the host.
-pub fn fetch_https_key(domain: &str, selector: &str) -> Result<Vec<u8>> {
-    owner(domain, selector)?;
-    let path = format!("/.well-known/sdpp/{selector}.txt");
+pub fn fetch_https_key(domain: &str, selector: &str, ph: &str) -> Result<Vec<u8>> {
+    let path = https_path(domain, selector, ph)?;
     let key = Resource {
         path: &path,
         limit: MAX_HTTPS_BODY,
@@ -1042,41 +1036,46 @@ mod tests {
 
     #[test]
     fn redirect_rules() {
-        let ok = |d: &str, status: u16, loc: &str| redirect_allowed(d, "key1", status, loc);
-        assert!(ok("example.org", 301, "https://www.example.org/.well-known/sdpp/key1.txt"));
-        assert!(ok("example.org", 308, "https://www.example.org:443/.well-known/sdpp/key1.txt"));
-        assert!(ok("example.org", 302, "//www.example.org/.well-known/sdpp/key1.txt"));
-        assert!(ok("www.example.org", 307, "https://example.org/.well-known/sdpp/key1.txt"));
-        assert!(ok("example.org", 301, "https://www.example.org/.well-known/x/../sdpp/key1.txt"));
-        assert!(!ok("example.org", 303, "https://www.example.org/.well-known/sdpp/key1.txt"));
-        assert!(!ok("example.org", 200, "https://www.example.org/.well-known/sdpp/key1.txt"));
-        assert!(!ok("example.org", 301, "http://www.example.org/.well-known/sdpp/key1.txt"));
-        assert!(!ok("example.org", 301, "https://www.example.org:8443/.well-known/sdpp/key1.txt"));
-        assert!(!ok("example.org", 301, "https://www.example.org:/.well-known/sdpp/key1.txt"));
-        assert!(!ok("example.org", 301, "https://u@www.example.org/.well-known/sdpp/key1.txt"));
-        assert!(!ok("example.org", 301, "https://www.example.org/.well-known/sdpp/key1.txt?x=1"));
-        assert!(!ok("example.org", 301, "https://www.example.org/.well-known/sdpp/key1.txt#f"));
-        assert!(!ok("example.org", 301, "https://www.example.org/.well-known/sdpp/key2.txt"));
-        assert!(!ok("example.org", 301, "https://evil.example/.well-known/sdpp/key1.txt"));
-        assert!(!ok("example.org", 301, "https://example.org/.well-known/sdpp/key1.txt"));
-        assert!(!ok("example.org", 301, "/.well-known/sdpp/key1.txt"));
-        assert!(!ok("example.org", 301, "key1.txt"));
+        let ph = crate::core::b64(&[0; 64]);
+        let file = "aaaa-aaaa-aaaa-aaaa-aaaa.txt";
+        let ok = |d: &str, status: u16, loc: &str| redirect_allowed(d, "key1", &ph, status, &loc.replace("{file}", file));
+        assert!(ok("example.org", 301, "https://www.example.org/.well-known/sdpp/{file}"));
+        assert!(ok("example.org", 308, "https://www.example.org:443/.well-known/sdpp/{file}"));
+        assert!(ok("example.org", 302, "//www.example.org/.well-known/sdpp/{file}"));
+        assert!(ok("www.example.org", 307, "https://example.org/.well-known/sdpp/{file}"));
+        assert!(ok("example.org", 301, "https://www.example.org/.well-known/x/../sdpp/{file}"));
+        assert!(!ok("example.org", 303, "https://www.example.org/.well-known/sdpp/{file}"));
+        assert!(!ok("example.org", 200, "https://www.example.org/.well-known/sdpp/{file}"));
+        assert!(!ok("example.org", 301, "http://www.example.org/.well-known/sdpp/{file}"));
+        assert!(!ok("example.org", 301, "https://www.example.org:8443/.well-known/sdpp/{file}"));
+        assert!(!ok("example.org", 301, "https://www.example.org:/.well-known/sdpp/{file}"));
+        assert!(!ok("example.org", 301, "https://u@www.example.org/.well-known/sdpp/{file}"));
+        assert!(!ok("example.org", 301, "https://www.example.org/.well-known/sdpp/{file}?x=1"));
+        assert!(!ok("example.org", 301, "https://www.example.org/.well-known/sdpp/{file}#f"));
+        assert!(!ok("example.org", 301, "https://www.example.org/.well-known/sdpp/key1.txt"));
+        assert!(!ok("example.org", 301, "https://www.example.org/.well-known/sdpp/aaaa-aaaa-aaaa-aaaa-aaab.txt"));
+        assert!(!ok("example.org", 301, "https://evil.example/.well-known/sdpp/{file}"));
+        assert!(!ok("example.org", 301, "https://example.org/.well-known/sdpp/{file}"));
+        assert!(!ok("example.org", 301, "/.well-known/sdpp/{file}"));
+        assert!(!ok("example.org", 301, "{file}"));
         assert!(!ok("example.org", 301, ""));
-        assert!(!ok("www.org", 301, "https://org/.well-known/sdpp/key1.txt"));
+        assert!(!ok("www.org", 301, "https://org/.well-known/sdpp/{file}"));
         assert_eq!(alternate_host("www.com"), None);
-        assert!(!ok("www.com", 301, "https://www.www.com/.well-known/sdpp/key1.txt"));
-        assert!(!ok("www.com", 301, "https://com/.well-known/sdpp/key1.txt"));
-        assert!(!ok("www.example.org", 301, "https://www.www.example.org/.well-known/sdpp/key1.txt"));
-        assert!(!ok("Example.org", 301, "https://www.example.org/.well-known/sdpp/key1.txt"));
+        assert!(!ok("www.com", 301, "https://www.www.com/.well-known/sdpp/{file}"));
+        assert!(!ok("www.com", 301, "https://com/.well-known/sdpp/{file}"));
+        assert!(!ok("www.example.org", 301, "https://www.www.example.org/.well-known/sdpp/{file}"));
+        assert!(!ok("Example.org", 301, "https://www.example.org/.well-known/sdpp/{file}"));
     }
 
     #[test]
     fn key_fetch_rejects_names_before_any_request() {
+        let ph = crate::core::b64(&[0; 64]);
+        assert!(matches!(fetch_https_key("example.org", "key1", ""), Err(Error::Format(_))));
         for domain in ["", "org", "Example.org", "example.org.", "a..b", "example.123", "exa mple.org"] {
-            assert!(matches!(fetch_https_key(domain, "key1"), Err(Error::Format(_))), "{domain}");
+            assert!(matches!(fetch_https_key(domain, "key1", &ph), Err(Error::Format(_))), "{domain}");
         }
         for domain in ["printer.local", "box.internal", "home.arpa", "x.home.arpa", "app.localhost"] {
-            let error = fetch_https_key(domain, "key1").unwrap_err();
+            let error = fetch_https_key(domain, "key1", &ph).unwrap_err();
             assert!(error.is_discovery(), "{domain}");
             assert_eq!(error.message(), "Publisher HTTPS key requires a public DNS hostname");
         }

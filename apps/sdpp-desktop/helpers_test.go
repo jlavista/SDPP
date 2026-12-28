@@ -32,7 +32,7 @@ func TestMain(m *testing.M) {
 	}
 	tsaSleep = func(time.Duration) {}
 	verifyLookupProvider = func(string, string) (sdpp.Answer, error) { return sdpp.Answer{}, errOffline }
-	verifyFetchHTTPSKey = func(string, string) ([]byte, error) { return nil, errOffline }
+	verifyFetchHTTPSKey = func(string, string, string) ([]byte, error) { return nil, errOffline }
 	checkLookup = func(string, string, string) (sdpp.Answer, error) { return sdpp.Answer{}, errOffline }
 	checkGet = func(string, string, int) (*getResponse, error) { return nil, errOffline }
 	witnessGet = func(context.Context, string, int, int64) ([]byte, error) { return nil, errOffline }
@@ -148,7 +148,7 @@ func keyLine(t *testing.T, key *sdpp.PrivateKey) string {
 }
 
 // zone is a fake DNS zone: owner name (selector._sdpp.domain) -> key record line, all with one
-// DNSSEC state. In an insecure zone the publisher serves the same line at the HTTPS URL.
+// DNSSEC state. In an insecure zone the publisher serves a labeled line at the hash URL.
 type zone struct {
 	state   string
 	records map[string]string
@@ -187,13 +187,14 @@ func (z *zone) lookupTXT(name string) (sdpp.Answer, error) {
 	return sdpp.Answer{TXT: []string{}, State: z.state}, nil
 }
 
-func (z *zone) fetchHTTPSKey(domain, selector string) ([]byte, error) {
+func (z *zone) fetchHTTPSKey(domain, selector, ph string) ([]byte, error) {
 	owner, err := sdpp.DNSName(domain, selector)
 	if err != nil {
 		return nil, err
 	}
 	if line, ok := z.records[owner]; ok && z.state == "insecure" {
-		return []byte(line + "\n"), nil
+		body, err := sdpp.HTTPSRecordFile(domain, selector, ph, line)
+		return []byte(body), err
 	}
 	return nil, errors.New("HTTP 404")
 }

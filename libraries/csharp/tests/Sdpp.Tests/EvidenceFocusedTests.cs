@@ -85,15 +85,16 @@ public class FocusedKeyRecordCutoff
         var pub = Sdpp.PublicKey(Fx.Key);
         var plain = Sdpp.DnsTxtRecord(pub);
         Assert.Equal(Fx.Ref.S("dns_txt"), plain);
-        Assert.Equal(plain + "\n", Sdpp.HttpsKeyFile(pub));
+        var https = Fx.Ref.S("https_body").TrimEnd('\n');
+        Assert.Equal(https + "\n", Sdpp.HttpsKeyFile(pub, "example.org", "key1"));
         Assert.Equal(plain + "; na=1800468000", Sdpp.DnsTxtRecord(pub, 1800468000));
-        Assert.Equal(plain + "; na=1800468000\n", Sdpp.HttpsKeyFile(pub, 1800468000));
+        Assert.Equal(https + "; na=1800468000\n", Sdpp.HttpsKeyFile(pub, "example.org", "key1", 1800468000));
         Assert.Equal(plain + "; na=0", Sdpp.DnsTxtRecord(pub, 0));
-        Assert.Equal(plain + "; na=253402300799\n", Sdpp.HttpsKeyFile(pub, 253402300799));
+        Assert.Equal(https + "; na=253402300799\n", Sdpp.HttpsKeyFile(pub, "example.org", "key1", 253402300799));
         foreach (var bad in new[] { -1L, 253402300800L, long.MinValue, long.MaxValue })
         {
             Assert.ThrowsAny<SdppException>(() => Sdpp.DnsTxtRecord(pub, bad));
-            Assert.ThrowsAny<SdppException>(() => Sdpp.HttpsKeyFile(pub, bad));
+            Assert.ThrowsAny<SdppException>(() => Sdpp.HttpsKeyFile(pub, "example.org", "key1", bad));
         }
     }
 
@@ -105,7 +106,8 @@ public class FocusedKeyRecordCutoff
         var roots = Sdpp.LoadTsaRoots(section.S("tsa_root_pem"));
         var record = section.S("record_with_tokens");
         var owner = section.S("dns_owner");
-        var pub = Sdpp.ParseRecord(record).PublicKey;
+        var parsed = Sdpp.ParseRecord(record);
+        var pub = parsed.PublicKey;
         const long upper = 1795284061, below = 1795284060; // the token's time 1795284060 plus its accuracy of 1 second
         const string exceeds = "Key record retired at 2026-11-21T18:01:00Z (na=1795284060); trusted timestamp exceeds retirement cutoff";
         const string untimed = "Key record retired at 2026-11-21T18:01:01Z (na=1795284061); verification requires a trusted RFC 3161 timestamp before cutoff";
@@ -115,7 +117,7 @@ public class FocusedKeyRecordCutoff
             var net = new Net
             {
                 Dns = name => name == owner ? new Answer(new[] { Sdpp.DnsTxtRecord(pub, na) }, state) : Fx.Empty,
-                Https = (_, _) => Encoding.ASCII.GetBytes(https ?? Sdpp.HttpsKeyFile(pub, na)),
+                Https = (domain, selector, _) => Encoding.ASCII.GetBytes(https ?? Sdpp.HttpsKeyFile(pub, domain, selector, na)),
             };
             var r = net.Verify(content, Fx.Line(line ?? record), roots: tsa).Records.Single();
             Assert.Equal(state == "insecure" && (na == null || (na == upper && tsa != null && line == null)) ? 1 : 0, net.Fetches.Count);
@@ -134,8 +136,8 @@ public class FocusedKeyRecordCutoff
         Assert.Equal((Sdpp.UnableToVerify, exceeds, (long?)below), Check("insecure", below, roots));
         Assert.Equal((Sdpp.UnableToVerify, untimed, (long?)upper), Check("insecure", upper, null));
         Assert.Equal((Sdpp.UnableToVerify, untimed, (long?)upper), Check("insecure", upper, roots, line: section.S("record_without_tokens")));
-        Assert.Equal((Sdpp.UnableToVerify, "Publisher HTTPS line differs from the DNS key record", (long?)upper),
-            Check("insecure", upper, roots, https: Sdpp.HttpsKeyFile(pub)));
+        Assert.Equal((Sdpp.UnableToVerify, "Publisher HTTPS retirement cutoff mismatch", (long?)upper),
+            Check("insecure", upper, roots, https: Sdpp.HttpsKeyFile(pub, parsed.Domain, parsed.Selector)));
     }
 
     private static (string Status, long? NotAfter) Pick((string Status, string Reason, long? NotAfter) r) => (r.Status, r.NotAfter);
@@ -143,7 +145,7 @@ public class FocusedKeyRecordCutoff
 
 public class FocusedHttpsKeyFetch
 {
-    private const string Key1 = "/.well-known/sdpp/key1.txt";
+    private const string Key1 = "/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt";
 
     /// <summary>One publisher response.</summary>
     private sealed record Reply(int Status, byte[] Body, string? Type = "text/plain", string? Location = null, string? ContentEncoding = null);
@@ -204,23 +206,24 @@ public class FocusedHttpsKeyFetch
     [Fact]
     public void HttpsKeyChecksRedirectsAndBodySize()
     {
-        var line = Encoding.ASCII.GetBytes("v=SDPP1; a=mldsa87; ph=\n");
+        var ph = Fx.Ref.S("key_fingerprint_base64");
+        var line = Encoding.ASCII.GetBytes(Fx.Ref.S("https_body"));
         var moved = new Publisher
         {
             Path = Key1,
             Routes = { ["example.org"] = Moved(307, "https://www.example.org" + Key1), ["www.example.org"] = new(200, line) },
         };
-        Assert.Equal(line, Doh.FetchHttpsKey("example.org", "key1", moved.Net));
+        Assert.Equal(line, Doh.FetchHttpsKey("example.org", "key1", ph, moved.Net));
         Assert.Equal(new[] { "example.org", "www.example.org" }, moved.Seen);
 
-        var full = new byte[256];
-        Assert.Equal(full, Doh.FetchHttpsKey("example.org", "key1", new Publisher { Path = Key1, Routes = { ["example.org"] = new(200, full) } }.Net));
-        var over = new Publisher { Path = Key1, Routes = { ["example.org"] = new(200, new byte[257]) } };
-        Assert.Contains("size or time", Assert.Throws<SdppDiscoveryException>(() => Doh.FetchHttpsKey("example.org", "key1", over.Net)).Message);
-        var wrongPath = new Publisher { Path = Key1, Routes = { ["example.org"] = Moved(301, "https://www.example.org/.well-known/sdpp/key2.txt") } };
-        Assert.Contains("not allowed", Assert.Throws<SdppDiscoveryException>(() => Doh.FetchHttpsKey("example.org", "key1", wrongPath.Net)).Message);
+        var full = new byte[512];
+        Assert.Equal(full, Doh.FetchHttpsKey("example.org", "key1", ph, new Publisher { Path = Key1, Routes = { ["example.org"] = new(200, full) } }.Net));
+        var over = new Publisher { Path = Key1, Routes = { ["example.org"] = new(200, new byte[513]) } };
+        Assert.Contains("size or time", Assert.Throws<SdppDiscoveryException>(() => Doh.FetchHttpsKey("example.org", "key1", ph, over.Net)).Message);
+        var wrongPath = new Publisher { Path = Key1, Routes = { ["example.org"] = Moved(301, "https://www.example.org" + Key1.Replace("gh7q", "gh7r")) } };
+        Assert.Contains("not allowed", Assert.Throws<SdppDiscoveryException>(() => Doh.FetchHttpsKey("example.org", "key1", ph, wrongPath.Net)).Message);
         var down = new Publisher { Path = Key1, Down = { "9.9.9.9" } };
         Assert.Equal("Publisher HTTPS key unavailable or invalid: Connection refused",
-            Assert.Throws<SdppDiscoveryException>(() => Doh.FetchHttpsKey("example.org", "key1", down.Net)).Message);
+            Assert.Throws<SdppDiscoveryException>(() => Doh.FetchHttpsKey("example.org", "key1", ph, down.Net)).Message);
     }
 }

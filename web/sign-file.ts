@@ -1,4 +1,4 @@
-import { algorithmLabel, fingerprint, keyRecordLine } from './core';
+import { algorithmLabel, httpsKeyUrl, httpsRecordLine, keyRecordLine, parseKeyRecord, type KeyRecord } from './core';
 import { el, element } from './dom';
 import { displayDomain, signerName } from './results';
 import { bindingLabel, detect, preferSidecar } from './embed';
@@ -171,7 +171,7 @@ export function wireSimpleSigner() {
   });
 
   function showSuccess({ signed: res, notice, archived }: Awaited<ReturnType<typeof addSigningEvidence>>,
-    { domain, selector, key }: KeyFile, publicKey: Uint8Array, warning: string) {
+    { domain, selector, key }: KeyFile, record: KeyRecord, warning: string) {
     const downloads = document.createElement('div');
     downloads.className = 'actions';
     let headline: string, explain: (Node | string)[];
@@ -209,9 +209,9 @@ export function wireSimpleSigner() {
     pre.id = 'simple-sign-record';
     details.append(summary, pre);
     const caveat = para('verdict-caveat', 'Verifiers will only show "Verified" once ', code(`${selector}._sdpp.${domain}`),
-      ' publishes the key record ', code(keyRecordLine(key.algorithm, publicKey)),
-      '. Use DNSSEC if possible. For unsigned DNS, confirm a witness capture of the same line at ',
-      code(`https://${domain}/.well-known/sdpp/${selector}.txt`), '. ',
+      ' publishes the key record ', code(record.line),
+      '. Use DNSSEC if possible. For unsigned DNS, confirm a witness capture of ',
+      code(httpsRecordLine(domain, selector, record.line)), ' at ', code(httpsKeyUrl(domain, selector, record.fingerprint)), '. ',
       linkTo(`./check-domain.html?domain=${encodeURIComponent(domain)}&selector=${encodeURIComponent(selector)}`, 'Check your domain setup'), '.');
     const stamp = para('verdict-reason', notice);
     if (!archived) stamp.append(' To add evidence later, run ',
@@ -258,11 +258,12 @@ export function wireSimpleSigner() {
       } finally {
         key.seed.fill(0);
       }
+      const record = parseKeyRecord(keyRecordLine(key.algorithm, publicKey))!;
       keyStatus.replaceChildren('Signs as ', element('strong', signerName(domain, selector)),
-        `. ${algorithmLabel(key.algorithm)}, fingerprint (ph) ${fingerprint(publicKey)}`);
+        `. ${algorithmLabel(key.algorithm)}, fingerprint (ph) ${record.fingerprint}`);
       if (evidence) result.textContent = 'Signed locally. Checking DNSSEC and requesting a joint timestamp…';
       const output = await addSigningEvidence(res, evidence);
-      showSuccess(output, signer, publicKey, warning);
+      showSuccess(output, signer, record, warning);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       result.replaceChildren(card('invalid', 'Not signed', para('verdict-reason', message)));

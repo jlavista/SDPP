@@ -3,7 +3,7 @@
 **Preview:** Capture a DNSSEC chain for a joint timestamp, or check unsigned DNS with three resolvers and key record witnesses.
 
 Go implementation of the **Simple Domain Provenance Protocol**
-([`draft-lavista-sdpp-04`](../../public/drafts/draft-lavista-sdpp-04.md)) library API
+([`draft-lavista-sdpp-05`](../../public/drafts/draft-lavista-sdpp-05.md)) library API
 ([`libraries/API.md`](../API.md), version 0.4.0-preview.7). Version 0.4.0-preview.7 is post-quantum: records are signed with pure ML-DSA
 (FIPS 204), ML-DSA-87 (`mldsa87`) by default or ML-DSA-65 (`mldsa65`), and every SDPP hash is SHA-512. SDPP keys and
 records have no Ed25519 support.
@@ -35,13 +35,15 @@ ML-DSA, SHA-512, PBES2 and the CMS/X.509 checks use only the standard library. D
 ```go
 // A new ML-DSA-87 key, saved encrypted; later: sdpp.LoadPrivateKey(pemBytes, passphrase).
 key, err := sdpp.GenerateKey("")
-pemText, err := sdpp.ExportPrivateKey(key, []byte("passphrase"))
+pemText, err := sdpp.ExportPrivateKey(key, "example.org", "key1", []byte("passphrase"))
 
 // Publish this TXT record at key1._sdpp.example.org (sdpp.DNSName), preferably with DNSSEC.
-// For unsigned DNS, serve the same line at sdpp.HTTPSKeyURL
+// For unsigned DNS, serve the labeled file at sdpp.HTTPSKeyURL
 // and confirm a matching witness capture before signing.
 txt, err := sdpp.DNSTXTRecord(key.PublicKey())  // v=SDPP1; a=mldsa87; ph=<Base64 SHA-512 of the key>
-body, err := sdpp.HTTPSKeyFile(key.PublicKey()) // the same line + LF
+ph, err := sdpp.KeyFingerprint(key.PublicKey())
+url, err := sdpp.HTTPSKeyURL("example.org", "key1", ph)
+body, err := sdpp.HTTPSKeyFile(key.PublicKey(), "example.org", "key1")
 
 // Sign: embeds into PNG, JPEG, ..., JSON; otherwise returns a detached sidecar.
 res, err := sdpp.SignFile(data, "example.org", "key1", key, &sdpp.SignOptions{Filename: "photo.png"})
@@ -113,7 +115,7 @@ Optional arguments are passed in an options struct; a nil pointer means all defa
 | `PublicRoots` | `"public"`: `[]byte(PublicRoots)` as `VerifyOptions.TSARoots` selects `PublicTSARootsPEM` |
 | `StatusVerifiedDNSSEC`, `StatusVerifiedDNSHTTPS`, `StatusVerifiedDNS`, `StatusVerifiedPublicRecord`, `StatusInvalid`, `StatusRevoked`, `StatusUnableToVerify`, `StatusUnsigned`; `Statuses []string` | `Verified (DNSSEC)`, `Verified (DNS + HTTPS)`, `Verified (DNS, 3 resolvers)`, `Verified (DNS + public record)`, `Invalid`, `Revoked`, `Unable to verify`, `Unsigned` |
 | `MaxSignedPart`, `MaxRecordLine`, `MaxTimestamps`, `MaxRecords`, `MaxSDPPData`, `MaxSourceURI` | 65536 (signed part, `v=` through the end of `b`), 131072 (record line including `tst` fields), 4 (`tst` per record), 16 (records per file), 1048576 (SDPP data per file: lines, line ends and framing), 2048 (decoded `u`). Exceeding one is `Invalid`. |
-| `MaxLookups`, `MaxHTTPSKeyFile` | 16 (distinct DNS owner names looked up per file), 256 (octets of the publisher HTTPS key file) |
+| `MaxLookups`, `MaxHTTPSKeyFile`, `MaxPublicKeyFile` | 16 distinct DNS owners per file; 512 octets for `.txt`, 4096 for `.pub`, including the line ending. |
 | `PBKDF2Iterations` | 600000 (`ExportPrivateKey`) |
 | `LastRecord` | `"last"`, for `TimestampOptions.Record` |
 
@@ -126,7 +128,7 @@ A `*PrivateKey` is an algorithm name plus a 32-byte ML-DSA seed (FIPS 204 ξ); i
 | `func GenerateKey(algorithm string) (*PrivateKey, error)` | A new random key; `""` means `mldsa87`; an unknown name is an error. |
 | `func NewPrivateKey(algorithm string, seed []byte) (*PrivateKey, error)` | The key for a 32-byte seed; `""` means `mldsa87`. |
 | `func LoadPrivateKey(data, passphrase []byte) (*PrivateKey, error)` | PEM only. `PRIVATE KEY`: PKCS#8 (RFC 9881) with id-ml-dsa-65 or id-ml-dsa-87, in the seed form or the `both` form; for `both`, the expanded key must have the parameter set's length and start with the `ρ ‖ K ‖ tr` derived from the seed (Go cannot expand a full private key, so only those 128 octets are compared). `ENCRYPTED PRIVATE KEY`: the same inside PBES2 / PBKDF2 (HMAC-SHA256 or HMAC-SHA1) / AES-128/192/256-CBC; the passphrase is required there and ignored for an unencrypted key. Every failure matches `ErrFormat`: the expanded-only form, other algorithms (ML-DSA-44, Ed25519, ...), a missing or wrong passphrase, malformed DER, and raw seeds or bare DER (use `NewPrivateKey` for a raw seed). |
-| `func ExportPrivateKey(key *PrivateKey, passphrase []byte) (string, error)` | Seed-only PKCS#8 PEM. A nil passphrase gives an unencrypted `PRIVATE KEY`; otherwise an `ENCRYPTED PRIVATE KEY` with PBES2 / PBKDF2-HMAC-SHA256 (16-byte random salt, 600,000 iterations) / AES-256-CBC (16-byte random IV). An empty passphrase is an error. |
+| `func ExportPrivateKey(key *PrivateKey, domain, selector string, passphrase []byte) (string, error)` | Labeled seed-only PKCS#8 PEM. A nil passphrase gives an unencrypted `PRIVATE KEY`; otherwise an `ENCRYPTED PRIVATE KEY` with PBES2 / PBKDF2-HMAC-SHA256 (16-byte random salt, 600,000 iterations) / AES-256-CBC (16-byte random IV). An empty passphrase is an error. |
 | `func (k *PrivateKey) Algorithm() string` | `mldsa65` or `mldsa87`. |
 | `func (k *PrivateKey) PublicKey() []byte`, `func PublicKey(key *PrivateKey) []byte` | The raw public key (1952 or 2592 octets). |
 | `func (k *PrivateKey) Seed() []byte` | A copy of the 32-byte seed. |
@@ -135,10 +137,27 @@ A `*PrivateKey` is an algorithm name plus a 32-byte ML-DSA seed (FIPS 204 ξ); i
 | `func DNSName(domain, selector string) (string, error)` | `<selector>._sdpp.<domain>`, validated like record parsing: lowercase LDH labels, at least two domain labels, no numeric top-level label, canonical IDNA2008 A-labels, the whole name at most 253 octets. |
 | `func DNSTXTRecord(publicKey []byte, notAfter ...int64) (string, error)` | The key record `v=SDPP1; a=<algorithm>; ph=<KeyFingerprint>`, followed by `; na=<notAfter>` when a retirement cutoff is given: at most one, a Unix time from 0 to 253402300799 (otherwise a plain error). |
 | `func RevocationTXTRecord(algorithm string) (string, error)` | The revocation record `v=SDPP1; a=<algorithm>; ph=`; `""` means `mldsa87`. |
-| `func HTTPSKeyURL(domain, selector string) (string, error)` | `https://<domain>/.well-known/sdpp/<selector>.txt` |
-| `func HTTPSKeyFile(publicKey []byte, notAfter ...int64) (string, error)` | `DNSTXTRecord(publicKey, notAfter...)` + LF: the body to serve at `HTTPSKeyURL`. |
-| `func PublicKeyURL(domain, selector string) (string, error)` | `https://<domain>/.well-known/sdpp/<selector>.pub` |
-| `func PublicKeyFile(publicKey []byte) (string, error)` | `Base64(publicKey)` + LF: the optional discovery file at `PublicKeyURL`. Verifiers never use it. |
+| `func KeyFileStem(ph string) (string, error)` | First 20 lowercase RFC 4648 Base32 symbols of the decoded SHA-512 digest, grouped in fours with ASCII hyphens. |
+| `func HTTPSKeyURL(domain, selector, ph string) (string, error)` | `https://<domain>/.well-known/sdpp/<stem>.txt` |
+| `func HTTPSKeyFile(publicKey []byte, domain, selector string, notAfter ...int64) (string, error)` | `v=SDPP1; d=<domain>; s=<selector>; a=<algorithm>; ph=<fingerprint>[; na=<cutoff>]` + LF. |
+| `func HTTPSRecordFile(domain, selector, ph, line string) (string, error)` | Label a canonical DNS line for the specified digest. To publish a tombstone at its previous URL, supply the saved original `ph` and the DNS revocation line with empty `ph=` and no `na`. |
+| `func PublicKeyURL(domain, selector, ph string) (string, error)` | `https://<domain>/.well-known/sdpp/<stem>.pub` |
+| `func PublicKeyFile(publicKey []byte, domain, selector string) (string, error)` | `v=SDPP1; d=<domain>; s=<selector>; a=<algorithm>; p=<Base64(publicKey)>` + LF. Optional discovery only. |
+| `func InspectKeyFile(body []byte) (*KeyFileInfo, error)` | Offline, recover the declared domain, selector and algorithm, even after a rename. An empty `ph=` sets `Revoked` and leaves `PH`, `Filename` and `URL` empty: the prior fingerprint is unknown. A file alone authenticates neither ownership nor revocation. |
+| `func ValidateKeyFile(body []byte, domain, selector, algorithm, ph, filename string) (*KeyFileInfo, error)` | Compare independent expectations, including the requested basename and complete digest. Errors distinguish `ErrFormat`, `ErrDomainMismatch`, `ErrSelectorMismatch`, `ErrKeyAlgorithmMismatch`, `ErrKeyHashMismatch` and `ErrKeyFilenameMismatch`. |
+| `func ValidateHTTPSConfirmation(body []byte, domain, selector, dnsLine string) error` | Check a direct HTTPS response against the agreed active DNS line. Only this check permits CRLF. Offline files and archive captures allow one LF or no terminator. A tombstone never confirms an active key. |
+| `func CheckKeyPublications(bodies ...[]byte) error` | Reject conflicting records at a domain and stem or reuse of a selector. Always protect existing files against overwrite too. |
+| `func LookupHTTPSKey(domain, selector, algorithm, ph string) (*KeyFileInfo, error)` | Explicitly fetch and validate one `.txt` without an SDPP DNS lookup. Use the original key's algorithm and fingerprint; `""` for the algorithm is only for a digest-only diagnostic. Not a verification result. |
+
+Normalize user input with `InputDomain` before calling these functions. Received files must already be canonical.
+`ph` is canonical padded Base64 of SHA-512 over the 1952 raw ML-DSA-65 or 2592 raw ML-DSA-87 public-key octets only.
+Never hash the PEM, metadata or encoded text. The first 100 bits locate a file, not an identity. For the
+`mldsa87-detached` fixture, `key1._sdpp.example.org` supplies the digest for
+`https://example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt`:
+
+```text
+v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==
+```
 
 ### 2. Signing (offline)
 
@@ -216,14 +235,14 @@ with future evidence still verify. `Unsigned` is `R`, the record text through `"
 
 ### 4. Verifying
 
-`VerifyOptions{Sidecar []byte; Filename, Resolver string; LocalDNSSEC bool; TSARoots []byte; Algorithms []string; LookupProvider ProviderLookup; Witness WitnessOptions; LookupTXT func(name string) (Answer, error); FetchHTTPSKey func(domain, selector string) ([]byte, error)}`:
+`VerifyOptions{Sidecar []byte; Filename, Resolver string; LocalDNSSEC bool; TSARoots []byte; Algorithms []string; LookupProvider ProviderLookup; Witness WitnessOptions; LookupTXT func(name string) (Answer, error); FetchHTTPSKey func(domain, selector, ph string) ([]byte, error)}`:
 `Sidecar` selects detached verification (nil: the embedded signature); `Resolver` defaults to `cloudflare`;
 `TSARoots` is a PEM bundle, `[]byte(sdpp.PublicRoots)`, or nil to skip timestamp validation; `Algorithms` is the local
 policy (nil or empty accepts both; an unknown name is an error; a refused record is `Unable to verify` with a reason
 containing `policy`, and causes no lookup); hooks replace network calls in tests (`LookupTXT` receives the
 owner name without a trailing dot). Set `LocalDNSSEC: true` for local validation instead of trusting the resolver
 or providing `LookupTXT`. `report.DNSSECValidation` identifies `local`, `resolver` or `caller` when discovery ran.
-Only set `FetchHTTPSKey: sdpp.FetchHTTPSKey` with consent to reveal the reader's IP address, selector and time to
+Only set `FetchHTTPSKey: sdpp.FetchHTTPSKey` with consent to reveal the reader's IP address, key hash prefix and time to
 the publisher. A direct confirmation cannot replace the three-resolver check or override a conflict.
 
 For unsigned DNS, three independent operators must return the same key record. Key record witnesses
@@ -231,7 +250,10 @@ are then checked by default; they see the key URL, address and time, not the fil
 A matching capture in the latest matching run earns `Verified (DNS + public record)`, with a new-key
 warning (`recent`) while the oldest match is less than 30 days old. Without a match the result remains
 `Verified (DNS, 3 resolvers)` unless a requested HTTPS check is made.
-The newest conflicting capture gives `Unable to verify`; live DNS revocation always wins. DNSSEC
+The newest conflicting well-formed capture at that exact URL gives `Unable to verify`; malformed captures are unavailable.
+Archive caches are separate from DNS and scoped to domain, selector and full fingerprint. A surviving file alone
+cannot establish past authorization. `AddWitnesses` passes `(domain, selector, ph)` to its pointer callback.
+Live DNS revocation always wins. DNSSEC
 skips witnesses. Internet Archive and Arquivo.pt supply raw copies; Perma.cc is link-only.
 
 `VerifyOptions.Witness` accepts `WitnessOptions{IDs: []string{}}` to disable lookups or `WitnessOptions{MinWitnesses: 2}` to require both archives for the stronger label. Use `LookupProvider` for independent test answers and `WitnessOptions.Get` for recorded replies. Check `Result.WitnessReport`; sign with `WitnessPointers`.
@@ -244,8 +266,8 @@ The synthetic `sdpp-witness-cases-01.json` fixture exercises this policy offline
 | `func VerifyOffline(data, sidecar []byte, filename string) ([]OfflineResult, error)` | Checks the digest and the ML-DSA signature of every record with the enclosed key, without network access; says nothing about domain authorization. An unsigned file gives an empty list; malformed framing (sidecar or embedded block) is an `ErrFormat` error. |
 | `func Verify(data []byte, opts *VerifyOptions) (*Report, error)` | The draft's full verification procedure. The error is only for invalid options (unknown resolver or algorithm, unusable TSA roots); every verification outcome is a status. |
 | `func LookupKey(domain, selector, resolver string) (Answer, error)` | The DNS-over-HTTPS TXT lookup at `DNSName(domain, selector)` with its DNSSEC state: `secure`, `insecure` (only for a proven unsigned delegation) or `indeterminate`. `""` means `cloudflare`. |
-| `func FetchHTTPSKey(domain, selector string) ([]byte, error)` | GETs `HTTPSKeyURL` and returns the body, the key-record line: HTTPS only, no credentials, query or referrer, HTTP 200 `text/plain` of at most 256 octets, following at most one redirect and only one that `RedirectAllowed` accepts. |
-| `func RedirectAllowed(domain, selector string, status int, location string) bool` | True only for status 301, 302, 307 or 308 to `https://<alternate>/.well-known/sdpp/<selector>.txt` on the default port (absent or `:443`), without userinfo, query or fragment, where the alternate is `www.<domain>`, or `<domain>` without its leading `www.` label when the rest still has at least two labels. A relative `Location` is resolved against the request URL first. |
+| `func FetchHTTPSKey(domain, selector, ph string) ([]byte, error)` | GETs `HTTPSKeyURL` and returns the untrusted raw body: HTTPS only, no credentials, query or referrer, HTTP 200 `text/plain` of at most 512 octets, following at most one redirect and only one that `RedirectAllowed` accepts. |
+| `func RedirectAllowed(domain, selector, ph string, status int, location string) bool` | True only for status 301, 302, 307 or 308 to `https://<alternate>/.well-known/sdpp/<stem>.txt` on the default port (absent or `:443`), without userinfo, query or fragment, where the alternate is `www.<domain>`, or `<domain>` without its leading `www.` label when the rest still has at least two labels. A relative `Location` is resolved against the request URL first. |
 | `func IsVerified(report *Report) bool` | True when the report has at least one record and every record has one of the four `Verified` statuses. |
 
 `Report{Binding string; Records []Result; KeyLookups, HTTPSLookups int}`: `Binding` is `detached` when a sidecar is
@@ -285,7 +307,7 @@ signature (`Invalid`, no lookup) → timestamps (checked against any retirement 
 | `secure` | matching | none needed | `Verified (DNSSEC)` |
 | `insecure` | three matching answers | matching capture (`recent` while the oldest is new) | `Verified (DNS + public record)` |
 | `insecure` | three matching answers | missing, disabled or unavailable; no publisher request | `Verified (DNS, 3 resolvers)` |
-| `insecure` | three matching answers | insufficient archive evidence, consent and identical HTTPS line (optional LF or CRLF) | `Verified (DNS + HTTPS)` |
+| `insecure` | three matching answers | insufficient archive evidence, consent and matching labeled HTTPS line (optional LF or CRLF) | `Verified (DNS + HTTPS)` |
 | `insecure` | three matching answers | newest usable indexed copy differs, or requested HTTPS check fails | `Unable to verify` |
 | `secure` or `insecure` | revoked (`ph=` empty) | never wait for a copy | `Revoked` |
 | `insecure` | disagreement or fewer than three independent answers without a revocation | no fallback | `Unable to verify` |
@@ -302,7 +324,7 @@ accuracy is at or before the cutoff; renewals and tokens without accuracy never 
 `Unable to verify` with the reason `Key record retired at <YYYY-MM-DDThh:mm:ssZ> (na=<cutoff>); <problem>`, where the
 problem is `verification requires a trusted RFC 3161 timestamp before cutoff`, `trusted timestamp exceeds retirement
 cutoff` or `the RFC 3161 timestamp omits accuracy (unknown uncertainty)`. On the DNS + HTTPS path the HTTPS line must
-still be identical, `na=` included. Revocation is unaffected.
+match the DNS values, `na=` included, and declare the expected domain and selector. Revocation is unaffected.
 
 Network behavior:
 

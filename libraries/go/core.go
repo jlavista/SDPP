@@ -20,7 +20,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// Size limits (draft-lavista-sdpp-04, "Size limits"). A record or file exceeding one is Invalid.
+// Size limits (draft-lavista-sdpp-05, "Size limits"). A record or file exceeding one is Invalid.
 const (
 	// MaxSignedPart is the maximum length in octets of a record's signed part, from "v=" through the
 	// end of the b value.
@@ -39,11 +39,9 @@ const (
 	MaxSourceURI = 2048
 	// MaxLookups is the maximum number of distinct DNS owner names a verifier looks up per file.
 	MaxLookups = 16
-	// MaxHTTPSKeyFile is the maximum size in octets of the publisher HTTPS key file.
-	MaxHTTPSKeyFile = 256
 )
 
-// Signature algorithm names (the registry of draft-lavista-sdpp-04).
+// Signature algorithm names (the registry of draft-lavista-sdpp-05).
 const (
 	// AlgorithmMLDSA65 is pure ML-DSA-65 (FIPS 204): 1952-octet public key, 3309-octet signature.
 	AlgorithmMLDSA65 = "mldsa65"
@@ -715,7 +713,7 @@ func keyRecordFromTXT(txt []string) (*keyRecord, error) {
 	return k, nil
 }
 
-// httpsLineMatches reports whether a publisher HTTPS body is exactly the DNS key record line,
+// httpsLineMatches reports whether a publisher HTTPS body is exactly the labeled record line,
 // optionally followed by one LF or CRLF, within the size limit.
 func httpsLineMatches(body []byte, line string) bool {
 	if len(body) > MaxHTTPSKeyFile {
@@ -804,6 +802,7 @@ type TimeEvidence struct {
 // Result is the verification outcome for one record.
 type Result struct {
 	*WitnessReport
+	HTTPSURL  string   `json:"-"`
 	Resolvers []string `json:"resolvers,omitempty"`
 	Path      string   `json:"path,omitempty"`
 	Status    string   `json:"status"`
@@ -1020,7 +1019,7 @@ func checkTime(r *Record, validate timestampValidator, binding string) *TimeEvid
 }
 
 type resolveFunc func(name string) (Answer, error)
-type confirmFunc func(domain, selector string) ([]byte, error)
+type confirmFunc func(domain, selector, ph string) ([]byte, error)
 
 type verifier struct {
 	primary  string
@@ -1032,14 +1031,13 @@ type verifier struct {
 	allowed  map[string]bool // nil accepts every supported algorithm
 }
 
-// lookup caches the DNS answer and the publisher HTTPS body of one owner name.
+// lookup caches a DNS answer by owner. A confirmation applies only to its exact full digest.
 type lookup struct {
-	providers []string
-	answer    Answer
-	err       error
-	fetched   bool
-	body      []byte
-	fetchErr  error
+	providers   []string
+	answer      Answer
+	err         error
+	confirmedPH string
+	fetchErr    error
 }
 
 // verifyCore verifies a framed payload over content with the given SHA-512 digest. payload == nil
@@ -1157,14 +1155,6 @@ func (v *verifier) authorize(record *Record, lk *lookup, report *Report, result 
 	if err != nil {
 		return StatusUnableToVerify, err.Error(), nil
 	}
-	fetch := func() ([]byte, error) {
-		if !lk.fetched {
-			lk.fetched = true
-			report.HTTPSLookups++
-			lk.body, lk.fetchErr = v.confirm(record.Domain, record.Selector)
-		}
-		return lk.body, lk.fetchErr
-	}
 	if key.ph == nil {
 		if secure {
 			return StatusRevoked, "DNSSEC-authenticated key record revokes this selector (empty ph=)", nil
@@ -1212,12 +1202,18 @@ func (v *verifier) authorize(record *Record, lk *lookup, report *Report, result 
 	if v.confirm == nil {
 		return StatusVerifiedDNS, "Three independent resolvers agree on the key record", notAfter
 	}
-	body, err := fetch()
-	if err != nil {
-		return StatusUnableToVerify, "Publisher HTTPS key file unavailable: " + err.Error(), notAfter
+	ph := b64(key.ph)
+	result.HTTPSURL, _ = HTTPSKeyURL(record.Domain, record.Selector, ph)
+	if lk.confirmedPH != ph {
+		report.HTTPSLookups++
+		body, err := v.confirm(record.Domain, record.Selector, ph)
+		if err == nil {
+			err = ValidateHTTPSConfirmation(body, record.Domain, record.Selector, key.line)
+		}
+		lk.confirmedPH, lk.fetchErr = ph, err
 	}
-	if !httpsLineMatches(body, key.line) {
-		return StatusUnableToVerify, "Publisher HTTPS line differs from the DNS key record", notAfter
+	if lk.fetchErr != nil {
+		return StatusUnableToVerify, "Publisher HTTPS key file unavailable or inconsistent: " + lk.fetchErr.Error(), notAfter
 	}
-	return StatusVerifiedDNSHTTPS, "Enclosed key matches the DNS key record and the identical publisher HTTPS line", notAfter
+	return StatusVerifiedDNSHTTPS, "Enclosed key matches the DNS key record and the labeled publisher HTTPS file", notAfter
 }

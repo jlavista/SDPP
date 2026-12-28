@@ -1,6 +1,6 @@
 import {
-  ALGORITHM_SPECS, algorithmLabel, base64, DEFAULT_ALGORITHM, fingerprint, FormatError, from64,
-  keyRecordLine, owner, publicKeyAlgorithm, revocationLine, utf8, type Algorithm,
+  algorithmLabel, DEFAULT_ALGORITHM, FormatError, httpsKeyUrl, httpsRecordLine, keyFileStem,
+  owner, parsePublicKeyLine, PublicationIndex, publicKeyLine, publicKeyUrl, revocationLine, utf8,
 } from './core';
 import { wireCopyButton } from './clipboard';
 import { displayDomain, inputDomain, signerName } from './results';
@@ -25,7 +25,7 @@ function relativeHostLabel(domain: string, selector: string, zone: string): { la
   return { note: `${domain} is not inside the zone ${zone}. Check which zone your DNS provider manages for this domain.` };
 }
 
-function serverSnippet(kind: string, domain: string, selector: string, line: string): { label: string; code: string } {
+function serverSnippet(kind: string, domain: string, stem: string, line: string): { label: string; code: string } {
   const dir = '/.well-known/sdpp/';
   switch (kind) {
     case 'nginx':
@@ -42,7 +42,7 @@ function serverSnippet(kind: string, domain: string, selector: string, line: str
     case 'apache':
       return {
         label: 'Apache (.htaccess or vhost)',
-        code: `<LocationMatch "^/\\.well-known/sdpp/[a-z0-9-]+\\.(txt|pub)$">\n` +
+        code: `<LocationMatch "^/\\.well-known/sdpp/[a-z2-7]{4}(-[a-z2-7]{4}){4}\\.(txt|pub)$">\n` +
               `    ForceType text/plain\n` +
               `    Header always set Access-Control-Allow-Origin "*"\n` +
               `    Header always set X-Content-Type-Options "nosniff"\n` +
@@ -60,7 +60,7 @@ function serverSnippet(kind: string, domain: string, selector: string, line: str
       return {
         label: 'Cloudflare Worker',
         code: `const KEY_RECORD = "${line}";\n` +
-              `if (url.pathname === "${dir}${selector}.txt") {\n` +
+              `if (url.hostname === "${domain}" && url.pathname === "${dir}${stem}.txt") {\n` +
               `  return new Response(KEY_RECORD + "\\n", {\n` +
               `    headers: {\n` +
               `      "Content-Type": "text/plain; charset=utf-8",\n` +
@@ -82,13 +82,13 @@ function serverSnippet(kind: string, domain: string, selector: string, line: str
     default:
       return {
         label: 'GitHub Pages / static hosting',
-        code: `# Place ${selector}.txt (and optionally ${selector}.pub) at:\n` +
-              `.well-known/sdpp/${selector}.txt   (Jekyll: add include: [".well-known"] to _config.yml)\n\n` +
+        code: `# Place ${stem}.txt (and optionally ${stem}.pub) in:\n` +
+              `.well-known/sdpp/   (Jekyll: add include: [".well-known"] to _config.yml)\n\n` +
               `# Requirements checked by SDPP verifiers:\n` +
-              `# - https://${domain}${dir}${selector}.txt answers HTTP 200 over HTTPS\n` +
-              `# - At most one redirect, only to the same path on the www / non-www host\n` +
+              `# - https://${domain}${dir}${stem}.txt answers HTTP 200 over HTTPS\n` +
+              `# - No redirects for witness captures\n` +
               `# - Content-Type: text/plain\n` +
-              `# - Body: exactly the DNS TXT line plus one LF (at most 256 octets)\n` +
+              `# - Body: exactly the labeled .txt record plus one LF\n` +
               `# - Access-Control-Allow-Origin: * (lets browser verifiers read it)`,
       };
   }
@@ -126,25 +126,15 @@ export function wireSigner() {
   const signResult = el('sign-result');
 
   /** The key in memory and the name it signs for, fixed when the key was generated or loaded. */
-  let active: (KeyFile & { publicKeyText: string }) | undefined;
+  let active: (KeyFile & { publicKeyText: string; pub: ReturnType<typeof parsePublicKeyLine> }) | undefined;
+  const exported = new PublicationIndex();
   let generatedRecordText = '';
 
   function normalizedInputs() {
     return {
       selector: selectorInput.value.trim().toLowerCase(),
-      pubText: pubInput.value.replace(/\s+/g, ''),
+      pubText: pubInput.value.replace(/\n$/, ''),
     };
-  }
-
-  function pastedKey(pubText: string): { publicKey?: Uint8Array; algorithm?: Algorithm } {
-    if (!pubText) return {};
-    try {
-      const publicKey = from64(pubText);
-      const algorithm = publicKeyAlgorithm(publicKey);
-      return algorithm ? { publicKey, algorithm } : {};
-    } catch {
-      return {};
-    }
   }
 
   function updateConfig() {
@@ -165,20 +155,33 @@ export function wireSigner() {
       return;
     }
 
-    const { publicKey, algorithm } = pastedKey(pubText);
-    if (!publicKey || !algorithm) {
-      configStatus.textContent = pubText
-        ? `The public key must be the Base64 of an ML-DSA-87 (${ALGORITHM_SPECS.mldsa87.publicKeyLength}-octet) or ML-DSA-65 (${ALGORITHM_SPECS.mldsa65.publicKeyLength}-octet) public key.`
-        : 'Generate a key pair, load a private key, or paste a Base64 public key (the contents of a .pub file) to get your DNS and web server records.';
+    if (!pubText) {
+      configStatus.textContent = 'Generate a key pair, load a private key, or paste the full .pub record to get your DNS and web server records.';
       configPanel.hidden = true;
       return;
     }
 
+    let pub: ReturnType<typeof parsePublicKeyLine>;
+    try {
+      pub = active?.pub ?? parsePublicKeyLine(pubText);
+      if (pub.domain !== domain) throw new FormatError('Public key domain mismatch. Check the signing domain.');
+      if (pub.selector !== selector) throw new FormatError('Public key selector mismatch. Check the key name.');
+      exported.check(pub);
+    } catch (error) {
+      configStatus.textContent = error instanceof FormatError ? error.message : 'Invalid .pub record.';
+      configPanel.hidden = true;
+      return;
+    }
+
+    const { algorithm, fingerprint: ph } = pub;
+    const line = `v=SDPP1; a=${algorithm}; ph=${ph}`;
+    const httpsLine = httpsRecordLine(domain, selector, line);
+    const stem = keyFileStem(ph);
+    const url = httpsKeyUrl(domain, selector, ph);
     const display = displayDomain(domain);
     configStatus.textContent = display === domainInput.value ? '' : `Signing domain: ${display}`;
     configPanel.hidden = false;
 
-    const line = keyRecordLine(algorithm, publicKey);
     const zone = zoneInput.value.trim().replace(/\.+$/, '').toLowerCase();
     const relative = relativeHostLabel(domain, selector, zone);
     el('config-algorithm').textContent = algorithmLabel(algorithm);
@@ -188,18 +191,20 @@ export function wireSigner() {
     el('dns-zone-note').textContent = relative.note ?? '';
     el('dns-txt-value').textContent = line;
     el('dns-bind-line').textContent = `${ownerName}. 300 IN TXT "${line}"`;
-    el('dns-revocation-value').textContent = revocationLine(algorithm);
+    const revoked = revocationLine(algorithm);
+    el('dns-revocation-value').textContent = revoked;
+    el('https-revocation-value').textContent = httpsRecordLine(domain, selector, revoked);
 
-    el('https-path-url').textContent = `https://${domain}/.well-known/sdpp/${selector}.txt`;
-    el('https-key-body').textContent = line;
-    download('download-https-key', `${selector}.txt`, utf8.encode(line + '\n'));
-    el('download-https-key').textContent = `Download ${selector}.txt`;
+    el('https-path-url').textContent = url;
+    el('https-key-body').textContent = httpsLine;
+    download('download-https-key', `${stem}.txt`, utf8.encode(httpsLine + '\n'));
+    el('download-https-key').textContent = `Download ${stem}.txt`;
 
-    el('pub-path-url').textContent = `https://${domain}/.well-known/sdpp/${selector}.pub`;
-    download('download-pub-key', `${selector}.pub`, utf8.encode(base64(publicKey) + '\n'));
-    el('download-pub-key').textContent = `Download ${selector}.pub`;
+    el('pub-path-url').textContent = publicKeyUrl(domain, selector, ph);
+    download('download-pub-key', `${stem}.pub`, utf8.encode(pubText + '\n'));
+    el('download-pub-key').textContent = `Download ${stem}.pub`;
 
-    const snippet = serverSnippet(serverKind.value, domain, selector, line);
+    const snippet = serverSnippet(serverKind.value, domain, stem, httpsLine);
     el('server-snippet-label').textContent = snippet.label;
     el('server-snippet').textContent = snippet.code;
 
@@ -224,24 +229,26 @@ export function wireSigner() {
     if (active && pubText !== active.publicKeyText) {
       forgetKey();
       keyStatus.replaceChildren(element('strong', 'Public key edited manually'));
-      keyStatus.append(element('p', 'DNS and server records now follow the pasted public key. Generate or load the matching private key to sign files in this browser.'));
+      keyStatus.append(element('p', 'Paste the full .pub record for this domain and selector to prepare publishing instructions. Generate or load the matching private key to sign files in this browser.'));
     }
     signBtn.disabled = !active;
   }
 
   function activate(signer: KeyFile) {
     forgetKey();
-    active = { ...signer, publicKeyText: base64(publicKeyOf(signer.key)) };
+    const publicKeyText = publicKeyLine(signer.domain, signer.selector, publicKeyOf(signer.key));
+    active = { ...signer, publicKeyText, pub: parsePublicKeyLine(publicKeyText) };
     domainInput.value = signer.domain;
     selectorInput.value = signer.selector;
     pubInput.value = active.publicKeyText;
     lockIdentity(true);
+    return active;
   }
 
-  function keySummary({ domain, selector, key }: KeyFile) {
+  function keySummary({ domain, selector, key, pub }: ReturnType<typeof activate>) {
     const p = document.createElement('p');
     p.append('Signs as ', element('strong', signerName(domain, selector)), `. ${algorithmLabel(key.algorithm)}. Key fingerprint (`,
-      element('code', 'ph'), '): ', element('code', fingerprint(publicKeyOf(key))));
+      element('code', 'ph'), '): ', element('code', pub.fingerprint));
     return p;
   }
 
@@ -260,14 +267,13 @@ export function wireSigner() {
       domainInput.focus();
       return;
     }
-    const signer = { domain, selector, key: generateKey(algorithmInput.value || DEFAULT_ALGORITHM) };
-    activate(signer);
+    const signer = activate({ domain, selector, key: generateKey(algorithmInput.value || DEFAULT_ALGORITHM) });
     privButton.textContent = `Download ${selector}.pem (private key)`;
     exportStatus.replaceChildren();
     keyDownloads.hidden = false;
     const note = document.createElement('p');
     note.append(`Download ${selector}.pem now and keep it offline, outside your website and any synced folder: the key exists only in this tab. `,
-      'Use DNSSEC if possible. For unsigned DNS, serve the same line over HTTPS and confirm a witness capture before signing.');
+      'Use DNSSEC if possible. For unsigned DNS, serve the labeled .txt record over HTTPS and confirm a witness capture before signing.');
     keyStatus.replaceChildren(element('strong', `${algorithmLabel(signer.key.algorithm)} key pair ready in memory`), keySummary(signer), note);
     updateConfig();
     updateSignerAvailability();
@@ -336,8 +342,7 @@ export function wireSigner() {
       const label = keyFileLabel(raw);
       name = signerName(label.domain, label.selector);
       el('import-passphrase-wrap').hidden = !label.encrypted;
-      const signer = await loadKeyFile(raw, importPass.value || undefined);
-      activate(signer);
+      const signer = activate(await loadKeyFile(raw, importPass.value || undefined));
       keyStatus.replaceChildren(element('strong', `Private key loaded (${file.name})`), keySummary(signer));
       keyStatus.append(element('p', 'Derived the matching public key automatically. Ready to sign files locally.'));
       updateConfig();
@@ -453,7 +458,13 @@ export function wireSigner() {
 
   wireCopyButton(el<HTMLButtonElement>('copy-txt-value'), () => el('dns-txt-value').textContent ?? '', el('dns-txt-value'));
   wireCopyButton(el<HTMLButtonElement>('copy-bind-line'), () => el('dns-bind-line').textContent ?? '', el('dns-bind-line'));
-  wireCopyButton(el<HTMLButtonElement>('copy-https-key'), () => el('https-key-body').textContent ?? '', el('https-key-body'));
+  for (const id of ['download-https-key', 'download-pub-key', 'copy-https-key', 'copy-server-snippet']) {
+    el(id).addEventListener('click', () => {
+      if (id === 'copy-server-snippet' && serverKind.value !== 'cloudflare-worker') return;
+      exported.check(active?.pub ?? parsePublicKeyLine(normalizedInputs().pubText), true);
+    });
+  }
+  wireCopyButton(el<HTMLButtonElement>('copy-https-key'), () => `${el('https-key-body').textContent}\n`, el('https-key-body'));
   wireCopyButton(el<HTMLButtonElement>('copy-server-snippet'), () => el('server-snippet').textContent ?? '', el('server-snippet'));
 
   updateConfig();

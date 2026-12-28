@@ -1,8 +1,6 @@
 package main
 
 import (
-	"bytes"
-	"crypto/sha512"
 	"errors"
 	"fmt"
 	"time"
@@ -53,8 +51,8 @@ func checkSigningKey(k *sdpp.KeyFile) (warning string, err error) {
 	if rec.Revoked {
 		return refuse("DNS says the key at %s is revoked", name)
 	}
-	hash := sha512.Sum512(k.Key.PublicKey())
-	if rec.Algorithm != k.Key.Algorithm() || !bytes.Equal(rec.Hash, hash[:]) {
+	ph, _ := sdpp.KeyFingerprint(k.Key.PublicKey())
+	if rec.Algorithm != k.Key.Algorithm() || rec.PH != ph {
 		return refuse("DNS has a different key at %s", name)
 	}
 	if answer.State != "secure" && answer.State != "insecure" {

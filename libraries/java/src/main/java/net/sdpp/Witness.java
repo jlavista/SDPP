@@ -91,7 +91,7 @@ public record Witness(String id, List<Observation> observations, List<String> li
                 first == null && boundary >= 0 ? boundary : null, policy.threshold, policy.minWitnesses);
     }
 
-    private record Capture(long at, String line, String url) {}
+    private record Capture(long at, PublishedKey file, String url) {}
     private record Entry(long expires, List<Capture> captures, String note) {}
     private static final Map<String, Entry> CACHE = new LinkedHashMap<>();
     private static final Map<String, Long> BACKOFF = new LinkedHashMap<>();
@@ -170,8 +170,9 @@ public record Witness(String id, List<Observation> observations, List<String> li
         return stamps.entrySet().stream().limit(8).toList();
     }
 
-    private static Entry read(String id, String target, long now, Policy policy) {
-        String key = id + ":" + target;
+    private static Entry read(String id, PublishedKey expected, long now, Policy policy) {
+        String target = expected.url();
+        String key = id + ":" + target + ":" + expected.selector() + ":" + expected.ph();
         if (policy.get == null) {
             synchronized (CACHE) {
                 var hit = CACHE.get(key);
@@ -191,16 +192,12 @@ public record Witness(String id, List<Observation> observations, List<String> li
         try {
             for (var item : dates(id, target, fetch.fetch(index, 65536, null), now)) {
                 String link = replay + item.getValue() + "id_/" + target;
-                byte[] body = fetch.fetch(link, 256, item.getKey());
-                if (body.length > 256) continue;
-                String line = new String(body, StandardCharsets.US_ASCII);
-                if (line.endsWith("\n")) line = line.substring(0, line.length() - 1);
+                byte[] body = fetch.fetch(link, Core.MAX_HTTPS_KEY_FILE, item.getKey());
                 try {
-                    Core.keyRecord(List.of(line));
-                } catch (SdppDiscoveryException e) {
+                    captures.add(new Capture(item.getKey(), PublishedKey.parse(body, PublishedKey.Source.ARCHIVE), link));
+                } catch (SdppFormatException e) {
                     continue;
                 }
-                captures.add(new Capture(item.getKey(), line, link));
             }
         } catch (IOException | SdppDiscoveryException e) {
             note = "Capture unavailable: " + e.getClass().getSimpleName();
@@ -215,17 +212,16 @@ public record Witness(String id, List<Observation> observations, List<String> li
         return entry;
     }
 
-    static Assessment check(Record record, String key, Policy policy) {
+    static Assessment check(Record record, PublishedKey expected, Policy policy) {
         long now = Instant.now().getEpochSecond();
-        String target = Sdpp.httpsKeyUrl(record.domain(), record.selector());
         var jobs = policy.ids.stream().map(id -> CompletableFuture.supplyAsync(() -> {
             if (id.equals("perma")) {
                 var links = record.evidence().stream().filter(p -> p.getKey().equals("wit") && p.getValue().startsWith("perma:"))
                         .map(p -> "https://perma.cc/" + p.getValue().substring(6)).toList();
                 return new Witness(id, List.of(), links, "Link only; no anonymous raw replay");
             }
-            var entry = read(id, target, now, policy);
-            var rows = entry.captures.stream().map(c -> new Observation(c.at, c.line.equals(key), c.url)).toList();
+            var entry = read(id, expected, now, policy);
+            var rows = entry.captures.stream().map(c -> new Observation(c.at, c.file.equals(expected), c.url)).toList();
             return new Witness(id, rows, List.of(), rows.isEmpty() && entry.note.isEmpty() ? "No usable capture" : entry.note);
         })).toList();
         return assess(jobs.stream().map(CompletableFuture::join).toList(), now, policy);

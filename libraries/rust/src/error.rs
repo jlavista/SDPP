@@ -17,6 +17,16 @@ pub enum Error {
     UnsupportedProfile(String),
     /// Key discovery failed (`core.DiscoveryError`).
     Discovery(String),
+    /// A well-formed publisher file names a different signing domain.
+    DomainMismatch,
+    /// A well-formed publisher file names a different DNS selector.
+    SelectorMismatch,
+    /// The full public key fingerprint differs, even if the filenames coincide.
+    KeyHashMismatch,
+    /// The advertised algorithm differs from the expected algorithm.
+    KeyAlgorithmMismatch,
+    /// The requested basename does not match the digest and file type.
+    KeyFilenameMismatch,
     /// DNS explicitly revokes the selector (`core.Revoked`).
     Revoked(String),
     /// Unusable RFC 3161 evidence (`core.EvidenceError`).
@@ -35,6 +45,11 @@ impl Error {
     /// The message, without the variant name.
     pub fn message(&self) -> &str {
         match self {
+            Error::DomainMismatch => "Public key file domain mismatch",
+            Error::SelectorMismatch => "Public key file selector mismatch",
+            Error::KeyHashMismatch => "Public key file hash mismatch (ph)",
+            Error::KeyAlgorithmMismatch => "Public key file algorithm mismatch",
+            Error::KeyFilenameMismatch => "Public key filename mismatch",
             Error::Format(m)
             | Error::Unsupported(m)
             | Error::Embed(m)
@@ -63,7 +78,11 @@ impl Error {
 
     /// True for the Python `DiscoveryError` family (discovery and revocation errors).
     pub fn is_discovery(&self) -> bool {
-        matches!(self, Error::Discovery(_) | Error::Revoked(_))
+        matches!(
+            self,
+            Error::Discovery(_) | Error::Revoked(_) | Error::DomainMismatch | Error::SelectorMismatch
+                | Error::KeyHashMismatch | Error::KeyAlgorithmMismatch | Error::KeyFilenameMismatch
+        )
     }
 }
 

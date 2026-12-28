@@ -21,8 +21,10 @@ test('https://sdpp.net/examples/dispatch.txt verifies as Verified (DNSSEC)', { s
   assert.equal((await sdpp.verify(content, { sidecar, resolver: 'quad9' })).records[0].status, 'Verified (DNSSEC)');
   const answer = await sdpp.lookupKey('sdpp.net', 'pq1', { resolver: 'google' });
   assert.equal(answer.state, 'secure');
-  const line = Buffer.from(await sdpp.fetchHttpsKey('sdpp.net', 'pq1')).toString('latin1');
-  assert.match(line, /^v=SDPP1; a=mldsa87; ph=[A-Za-z0-9+/]{86}==\r?\n?$/);
-  assert.ok(answer.txt.includes(line.replace(/\r?\n$/, '')), JSON.stringify(answer.txt));
-  await assert.rejects(sdpp.fetchHttpsKey('printer.local', 'pq1'), sdpp.DiscoveryError);
+  const pub = sdpp.parseRecord(Buffer.from(sidecar).toString('ascii').trimEnd()).publicKey;
+  const ph = sdpp.keyFingerprint(pub);
+  const line = Buffer.from(await sdpp.fetchHttpsKey('sdpp.net', 'pq1', ph)).toString('latin1');
+  assert.equal(line, sdpp.httpsKeyFile(pub, 'sdpp.net', 'pq1'));
+  assert.ok(answer.txt.includes(sdpp.dnsTxtRecord(pub)));
+  await assert.rejects(sdpp.fetchHttpsKey('printer.local', 'pq1', ph), sdpp.DiscoveryError);
 });

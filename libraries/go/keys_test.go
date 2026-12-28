@@ -147,10 +147,10 @@ func TestKeyTextHelpers(t *testing.T) {
 		if err != nil || txt != "v=SDPP1; a="+want+"; ph="+ph {
 			t.Errorf("DNSTXTRecord: %q, %v", txt, err)
 		}
-		if body, err := HTTPSKeyFile(pk); err != nil || body != txt+"\n" {
+		if body, err := HTTPSKeyFile(pk, "example.org", "key1"); err != nil || body != labeledLine("example.org", "key1", txt)+"\n" {
 			t.Errorf("HTTPSKeyFile: %q, %v", body, err)
 		}
-		if body, err := PublicKeyFile(pk); err != nil || body != b64(pk)+"\n" {
+		if body, err := PublicKeyFile(pk, "example.org", "key1"); err != nil || body != "v=SDPP1; d=example.org; s=key1; a="+want+"; p="+b64(pk)+"\n" {
 			t.Errorf("PublicKeyFile: %v", err)
 		}
 		if fp, err := KeyFingerprint(pk); err != nil || fp != ph || len(fp) != 88 {
@@ -168,10 +168,10 @@ func TestKeyTextHelpers(t *testing.T) {
 		if _, err := DNSTXTRecord(pk); !errors.Is(err, ErrFormat) {
 			t.Errorf("DNSTXTRecord(%d octets): %v", n, err)
 		}
-		if _, err := HTTPSKeyFile(pk); !errors.Is(err, ErrFormat) {
+		if _, err := HTTPSKeyFile(pk, "example.org", "key1"); !errors.Is(err, ErrFormat) {
 			t.Errorf("HTTPSKeyFile(%d octets): %v", n, err)
 		}
-		if _, err := PublicKeyFile(pk); !errors.Is(err, ErrFormat) {
+		if _, err := PublicKeyFile(pk, "example.org", "key1"); !errors.Is(err, ErrFormat) {
 			t.Errorf("PublicKeyFile(%d octets): %v", n, err)
 		}
 	}
@@ -185,9 +185,9 @@ func TestKeyTextHelpers(t *testing.T) {
 		{"a.b", "s", "s._sdpp.a.b"},
 	} {
 		name, err := DNSName(c.domain, c.selector)
-		https, err2 := HTTPSKeyURL(c.domain, c.selector)
-		pub, err3 := PublicKeyURL(c.domain, c.selector)
-		base := "https://" + c.domain + "/.well-known/sdpp/" + c.selector
+		https, err2 := HTTPSKeyURL(c.domain, c.selector, abcPH)
+		pub, err3 := PublicKeyURL(c.domain, c.selector, abcPH)
+		base := "https://" + c.domain + "/.well-known/sdpp/3wxt-limt-mf5l-vtcb-one2"
 		if err != nil || err2 != nil || err3 != nil || name != c.owner || https != base+".txt" || pub != base+".pub" {
 			t.Errorf("%s/%s: %q %q %q (%v %v %v)", c.domain, c.selector, name, https, pub, err, err2, err3)
 		}
@@ -204,10 +204,10 @@ func TestKeyTextHelpers(t *testing.T) {
 		if _, err := DNSName(c.domain, c.selector); !errors.Is(err, ErrFormat) {
 			t.Errorf("DNSName(%q, %q): %v", c.domain, c.selector, err)
 		}
-		if _, err := HTTPSKeyURL(c.domain, c.selector); !errors.Is(err, ErrFormat) {
+		if _, err := HTTPSKeyURL(c.domain, c.selector, abcPH); !errors.Is(err, ErrFormat) {
 			t.Errorf("HTTPSKeyURL(%q, %q): %v", c.domain, c.selector, err)
 		}
-		if _, err := PublicKeyURL(c.domain, c.selector); !errors.Is(err, ErrFormat) {
+		if _, err := PublicKeyURL(c.domain, c.selector, abcPH); !errors.Is(err, ErrFormat) {
 			t.Errorf("PublicKeyURL(%q, %q): %v", c.domain, c.selector, err)
 		}
 	}
@@ -234,7 +234,7 @@ func TestKeyRecordNotAfter(t *testing.T) {
 		if err != nil || txt != want {
 			t.Errorf("DNSTXTRecord(%d) = %q, %v", n, txt, err)
 		}
-		if body, err := HTTPSKeyFile(pk, n); err != nil || body != want+"\n" {
+		if body, err := HTTPSKeyFile(pk, "example.org", "key1", n); err != nil || body != labeledLine("example.org", "key1", want)+"\n" {
 			t.Errorf("HTTPSKeyFile(%d) = %q, %v", n, body, err)
 		}
 		if k, ok, err := parseKeyRecord(txt); !ok || err != nil || k.notAfter == nil || *k.notAfter != n {
@@ -252,7 +252,7 @@ func TestKeyRecordNotAfter(t *testing.T) {
 		if _, err := DNSTXTRecord(pk, c.notAfter...); err == nil || err.Error() != c.err {
 			t.Errorf("DNSTXTRecord(%v): %v", c.notAfter, err)
 		}
-		if _, err := HTTPSKeyFile(pk, c.notAfter...); err == nil || err.Error() != c.err {
+		if _, err := HTTPSKeyFile(pk, "example.org", "key1", c.notAfter...); err == nil || err.Error() != c.err {
 			t.Errorf("HTTPSKeyFile(%v): %v", c.notAfter, err)
 		}
 	}

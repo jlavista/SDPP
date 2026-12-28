@@ -44,6 +44,8 @@ Usage:
 
 Commands:
   keygen             Create an ML-DSA signing key and the records to publish for it
+  inspect-key        Inspect a saved public key file offline, regardless of its local name
+  lookup-key         Request an unverified HTTPS record without a DNS TXT lookup
   sign               Sign one file (a .sdpp file, or inside the file with --embed) and timestamp it
   sign-folder        Sign every file in a folder that lacks a current signature
   verify             Verify a file's signatures (DNS, key record witnesses, timestamps)
@@ -70,12 +72,11 @@ Usage: sdpp keygen --domain DOMAIN --selector NAME [--alg mldsa87|mldsa65] [--ou
 Creates a new ML-DSA signing key for DOMAIN and writes three new files (it never overwrites one):
   NAME.pem  the private key (PKCS#8, encrypted with a passphrase that is asked for twice). Its first
             lines name DOMAIN and NAME, so signing never asks for them
-  NAME.txt  the key record line: v=SDPP1; a=ALG; ph=<Base64 SHA-512 of the public key>
-  NAME.pub  the public key in Base64 (an optional discovery file)
-Publish the NAME.txt line at NAME._sdpp.DOMAIN in DNS. DNSSEC is recommended and needs no website files.
-For unsigned DNS, serve the same NAME.txt at
-https://DOMAIN/.well-known/sdpp/NAME.txt and confirm a matching witness capture before signing.
-NAME.pub is optional. Keep the .pem file private.
+  STEM.txt  the identified key record including DOMAIN and NAME
+  STEM.pub  the labeled Base64 public key (optional discovery)
+Publish only the printed DNS value at NAME._sdpp.DOMAIN. DNSSEC is recommended and needs no website files.
+For unsigned DNS, serve STEM.txt at https://DOMAIN/.well-known/sdpp/STEM.txt and confirm a matching witness
+capture before signing. STEM comes from the first 100 bits of the key digest. Keep the .pem file private.
 
 Options:
   --domain DOMAIN         signing domain, e.g. example.org
@@ -86,6 +87,18 @@ Options:
   --passphrase-env NAME   read the passphrase from environment variable NAME instead of asking
   --insecure-plaintext    write the private key unencrypted, without a passphrase (not recommended)
   --json                  print the result as JSON""",
+    "inspect-key": """\
+Usage: sdpp inspect-key FILE [--json]
+
+Read a labeled .txt or .pub file without using its name or contacting any service.
+The declared domain, selector and internally consistent key information do not prove authorization.""",
+    "lookup-key": """\
+Usage: sdpp lookup-key --domain DOMAIN --selector NAME --ph BASE64 [--json]
+       sdpp lookup-key --record FILE [--json]
+
+Explicitly contact the publisher over HTTPS using the full original digest or one signed record
+(detached .sdpp or embedded). No DNS TXT or witness queries. This discloses your IP and lookup time.
+A match is unverified: it cannot establish current or historical authorization.""",
     "sign": """\
 Usage: sdpp sign FILE --key KEY [--embed] [--out FILE] [--source URL]
                  [--passphrase-env NAME] [--no-timestamp] [--no-dns-evidence] [--tsa URL] [--second-tsa URL] [--tsa-ca PATH] [--json]
@@ -140,9 +153,10 @@ Options:
   --json                  print the key, each written file and its timestamp, and the warnings as JSON""",
     "witness": """\
 Usage: sdpp witness save|status --domain DOMAIN --selector NAME [--witness ia,arquivo,perma]
-                   [--min-witnesses 1|2] [--pointer perma:AB12-CD34] [--confirm] [--json]
+                   [--ph BASE64] [--min-witnesses 1|2] [--pointer perma:AB12-CD34] [--confirm] [--json]
 
 Save checks the published .txt against DNS. Use --confirm to submit to configured accounts.
+If DNS is revoked, provide the original full digest with --ph to locate the tombstone.
 Use --pointer to store a manually checked Perma.cc link on this device.
 Set IA_ACCESS_KEY and IA_SECRET_KEY for Wayback, PERMA_API_KEY for Perma.cc. Without
 credentials, use the manual links. Arquivo.pt requires ArchivePageNow. Submitted is not
@@ -587,8 +601,14 @@ def _keygen(args: argparse.Namespace) -> int:
         raise UsageError("--insecure-plaintext cannot be combined with --passphrase-env")
     out_dir = Path(args.out_dir) if args.out_dir else Path(".")
     key_path = Path(args.key) if args.key else out_dir / f"{args.selector}.pem"
-    txt_path = out_dir / f"{args.selector}.txt"
-    pub_path = out_dir / f"{args.selector}.pub"
+    _refuse_existing(key_path)
+    key = api.generate_key(args.alg)
+    public = api.public_key(key)
+    line = api.dns_txt_record(public)
+    ph = core.publication_ph(line)
+    stem = api.key_file_stem(ph)
+    txt_path = out_dir / f"{stem}.txt"
+    pub_path = out_dir / f"{stem}.pub"
     paths = (key_path, txt_path, pub_path)
     if len({os.path.normcase(os.path.abspath(p)) for p in paths}) != len(paths):
         raise UsageError(f"--key must not be {txt_path} or {pub_path}")
@@ -601,10 +621,9 @@ def _keygen(args: argparse.Namespace) -> int:
         passphrase = _secret("New key passphrase: ")
         if not passphrase or passphrase != _secret("Confirm key passphrase: "):
             raise CliError("Passphrases must be nonempty and match")
-    key = api.generate_key(args.alg)
-    public = api.public_key(key)
     files = [(key_path, api.export_private_key(key, args.domain, args.selector, passphrase), 0o600)]
-    files += [(txt_path, api.https_key_file(public), 0o666), (pub_path, api.public_key_file(public), 0o666)]
+    files += [(txt_path, core.identified_line(args.domain, args.selector, line) + "\n", 0o666),
+              (pub_path, api.public_key_file(public, args.domain, args.selector), 0o666)]
     out_dir.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
     try:
@@ -618,9 +637,8 @@ def _keygen(args: argparse.Namespace) -> int:
     if passphrase is None:
         _warn(f"the private key {key_path} is NOT encrypted (--insecure-plaintext): anyone who can read it can "
               f"sign as {args.domain}")
-    line = api.dns_txt_record(public)
-    https_url = api.https_key_url(args.domain, args.selector)
-    pub_url = api.public_key_url(args.domain, args.selector)
+    https_url = api.https_key_url(args.domain, args.selector, ph)
+    pub_url = api.public_key_url(args.domain, args.selector, ph)
     if args.json:
         _json({"algorithm": args.alg, "domain": args.domain, "selector": args.selector, "dns_name": owner,
                "dns_txt": line, "https_url": https_url, "https_file": str(txt_path), "pub_url": pub_url,
@@ -645,6 +663,69 @@ def _keygen(args: argparse.Namespace) -> int:
     print(f"     sdpp witness save --domain {args.domain} --selector {args.selector}")
     print(f"     sdpp witness status --domain {args.domain} --selector {args.selector}")
     return 0
+
+
+def _inspect_key_parser():
+    p = _parser("inspect-key")
+    p.add_argument("file")
+    p.add_argument("--json", action="store_true")
+    return p
+
+
+def _lookup_key_parser():
+    p = _parser("lookup-key")
+    p.add_argument("--domain")
+    p.add_argument("--selector")
+    p.add_argument("--ph")
+    p.add_argument("--record")
+    p.add_argument("--json", action="store_true")
+    return p
+
+
+def _show_key(item: core.PublishedKey, as_json: bool) -> int:
+    if as_json:
+        _json({"domain": item.domain, "selector": item.selector, "algorithm": item.algorithm, "ph": item.ph,
+               "not_after": item.not_after, "filename": item.filename, "url": item.url,
+               "consistent": True, "verified": False})
+    else:
+        print(f"Declared domain: {item.domain}\nSelector: {item.selector}\nAlgorithm: {item.algorithm}")
+        if item.ph is None:
+            print("Revocation tombstone: original ph needed for the publication URL")
+        else:
+            print(f"ph: {item.ph}\nFilename: {item.filename}\nURL: {item.url}")
+        if item.not_after is not None:
+            print(f"Retirement cutoff: {item.not_after}")
+        print("Internally consistent. Domain authorization and key ownership are unverified.")
+    return 0
+
+
+def _inspect_key(args):
+    return _show_key(api.inspect_key_file(_read_limited(args.file, core.MAX_PUBLIC_KEY)), args.json)
+
+
+def _lookup_key(args):
+    if args.record is not None:
+        if any(v is not None for v in (args.domain, args.selector, args.ph)):
+            raise UsageError("Use --record alone or supply --domain, --selector and --ph")
+        path = Path(args.record)
+        data = _read_target(path)
+        if data.startswith(b"v="):
+            binding, content, payload = api.DETACHED, None, data
+        else:
+            binding, content, payload = api._signed_target(data, None, path.name)
+        lines = api.parse_sidecar(payload) if payload is not None else []
+        if len(lines) != 1:
+            raise CliError("Expected exactly one signed record")
+        record = api.parse_record(lines[0])
+        if (not core.check_signature(record, binding)
+                or (content is not None and record.digest != hashlib.sha512(content).digest())):
+            raise CliError("Invalid signature or content; publisher not contacted")
+        item = api.lookup_https_key(record.domain, record.selector, public=record.public_key)
+    else:
+        if not all((args.domain, args.selector, args.ph)):
+            raise UsageError("Supply --domain, --selector and --ph or use --record")
+        item = api.lookup_https_key(args.domain, args.selector, args.ph)
+    return _show_key(item, args.json)
 
 
 # --- sign / sign-folder ---------------------------------------------------------------------------------------
@@ -716,7 +797,7 @@ def _sign(args: argparse.Namespace) -> int:
         warnings.append(message)
 
     k = _signing_key(args, warn)
-    args.witness_pointers = witness_publish.stored(k.domain, k.selector)
+    args.witness_pointers = witness_publish.stored(k.domain, k.selector, api.key_fingerprint(k.key))
     mode, binding, output = "detached", None, b""
     target = Path(args.out) if args.out else sidecar_path
     if args.embed:
@@ -782,7 +863,7 @@ def _sign_folder(args: argparse.Namespace) -> int:
 
     k = _signing_key(args, warn)
     written = api.sign_folder(folder, k.domain, k.selector, k.key, embed=args.embed, time=_now(), warn=warn,
-                              witness_pointers=witness_publish.stored(k.domain, k.selector))
+                              witness_pointers=witness_publish.stored(k.domain, k.selector, api.key_fingerprint(k.key)))
     stamps: dict[Path, _Stamp] = {}
     if roots is not None and written:
         client = _tsa_client(tsa_url)
@@ -861,7 +942,7 @@ def _display_domain(domain: str) -> str:
     return display
 
 
-def _authorization(result: core.Result) -> str | None:
+def _authorization(result: core.Result, publisher_urls: dict[str, str]) -> str | None:
     if result.domain is None or result.selector is None:
         return None
     owner = api.dns_name(result.domain, result.selector)
@@ -870,8 +951,7 @@ def _authorization(result: core.Result) -> str | None:
     if result.status in (api.VERIFIED_DNS, api.VERIFIED_PUBLIC_RECORD):
         return f"key record at {owner} ({', '.join(result.resolvers)})"
     if result.status == api.VERIFIED_DNS_HTTPS:
-        return (f"key record at {owner} (zone not DNSSEC-signed) and the identical line at "
-                f"{api.https_key_url(result.domain, result.selector)}")
+        return f"key record at {owner} (zone not DNSSEC-signed) and the matching labeled file at {publisher_urls[owner]}"
     return None
 
 
@@ -914,10 +994,16 @@ def _verify(args: argparse.Namespace) -> int:
     data = path.read_bytes()
     sidecar_path, sidecar = _signature_source(path, args.sidecar)
     roots = None if args.no_tsa else _tsa_roots(args.tsa_ca)
+    publisher_urls = {}
+
+    def confirm(domain, selector, ph):
+        publisher_urls[api.dns_name(domain, selector)] = api.https_key_url(domain, selector, ph)
+        return api.fetch_https_key(domain, selector, ph)
+
     report = api.verify(data, sidecar=sidecar, filename=path.name, resolver=args.resolver, tsa_roots=roots,
                         algorithms=algorithms, local_dnssec=args.local_dnssec,
                         witnesses=() if args.no_witness else _witness_ids(args.witness), min_witnesses=args.min_witnesses,
-                        fetch_https_key=api.fetch_https_key if args.confirm_publisher else None)
+                        fetch_https_key=confirm if args.confirm_publisher else None)
     summary = report.summary(args.expected_domain)
     matches = args.expected_domain is None or all(r.domain == args.expected_domain for r in report.records)
     verified = summary["expected_domain_verified"] if args.any_expected else summary["all_records_verified"] and matches
@@ -974,7 +1060,7 @@ def _verify(args: argparse.Namespace) -> int:
             rows.append((label, f'{_display_domain(result.domain)} (selector "{result.selector}")'))
         if result.algorithm is not None:
             rows.append(("Algorithm", _algorithm(result.algorithm)))
-        authorization = _authorization(result)
+        authorization = _authorization(result, publisher_urls)
         if authorization:
             rows.append(("Authorized", authorization))
         if result.witnesses:
@@ -1298,6 +1384,7 @@ def _witness_rows(result):
 def _witness_parser():
     p = _parser("witness")
     p.add_argument("action", choices=("save", "status"))
+    p.add_argument("--ph")
     p.add_argument("--confirm", action="store_true")
     p.add_argument("--pointer")
     p.add_argument("--domain", required=True)
@@ -1317,15 +1404,16 @@ def _witness(args):
     if answer.problem or answer.state == "indeterminate":
         raise CliError(answer.problem or "DNSSEC status indeterminate")
     _, ph, line, _ = core.key_record(answer.txt)
+    original = core.publication_ph(line, args.ph)
     if args.action == "save":
-        rows = witness_publish.save(domain, selector, line, ids, confirm=args.confirm, pointer=args.pointer)
+        rows = witness_publish.save(domain, selector, line, ids, ph=original, confirm=args.confirm, pointer=args.pointer)
         if args.json:
             _json(rows)
         else:
             for row in rows:
                 print(row["id"], row["status"], row.get("error") or row.get("link"), row.get("job", ""), row["url"])
         return int(any(r["status"] in ("manual", "error", "unconfirmed") for r in rows))
-    result = witness.check(domain, selector, line, witness_publish.stored(domain, selector), ids=ids,
+    result = witness.check(domain, selector, line, witness_publish.stored(domain, selector, original), ph=original, ids=ids,
                            minimum=args.min_witnesses)
     if args.json:
         _json({"dns": line, "revoked": ph is None, "resolvers": answer.resolvers, **asdict(result)})
@@ -1371,6 +1459,8 @@ COMMANDS = {
     "witness": (_witness_parser, _witness),
     "evidence": (_evidence_parser, _evidence),
     "keygen": (_keygen_parser, _keygen),
+    "inspect-key": (_inspect_key_parser, _inspect_key),
+    "lookup-key": (_lookup_key_parser, _lookup_key),
     "sign": (lambda: _sign_parser("sign"), _sign),
     "sign-folder": (lambda: _sign_parser("sign-folder"), _sign_folder),
     "verify": (_verify_parser, _verify),

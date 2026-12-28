@@ -3,7 +3,7 @@
 //! Sign files offline with a post-quantum ML-DSA key (FIPS 204; `mldsa87` by default, or `mldsa65`) and verify
 //! them using DNSSEC or, for unsigned DNS, three independent resolvers with witness checks on by default. This
 //! crate implements version 0.4.0-preview.7 of the cross-language SDPP library API (`libraries/API.md`) and the protocol of
-//! `draft-lavista-sdpp-04`; with the `deterministic` option its records are byte-identical to the Go reference.
+//! `draft-lavista-sdpp-05`; with the `deterministic` option its records are byte-identical to the Go reference.
 //!
 //! ```no_run
 //! let key = sdpp::generate_key(None)?; // mldsa87
@@ -27,6 +27,7 @@ mod idna_data;
 mod keys;
 mod mldsa;
 mod pdf;
+mod publication;
 mod text_formats;
 mod timestamps;
 mod witness;
@@ -42,6 +43,10 @@ pub use crate::core::{Answer, DnsState, DomainGroup, Record, RecordResult, Repor
 pub use crate::embed::Extracted;
 pub use crate::error::{Error, Result};
 pub use crate::keys::{KeyFile, KeyLabel, MAX_KEY_FILE, PBKDF2_ITERATIONS, PrivateKey};
+pub use crate::publication::{
+    check_key_publications, https_key_file, https_key_url, https_record_file, inspect_key_file, key_file_stem,
+    lookup_https_key, public_key_file, public_key_url, validate_key_file, KeyFileInfo, MAX_PUBLIC_KEY_FILE,
+};
 pub use crate::timestamps::{TimestampEvidence, TimestampProof, TsaRoots};
 pub use crate::witness::{Observation, Witness, WitnessPolicy, WitnessReport};
 
@@ -220,7 +225,7 @@ pub enum TsaTrust {
 
 type LookupHook = Box<dyn Fn(&str) -> Result<Answer>>;
 type ProviderHook = Box<dyn Fn(&str, &str) -> Result<Answer> + Send + Sync>;
-type FetchHook = Box<dyn Fn(&str, &str) -> Result<Vec<u8>>>;
+type FetchHook = Box<dyn Fn(&str, &str, &str) -> Result<Vec<u8>>>;
 type WarnHook = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
 
 /// Options for [`verify`].
@@ -240,7 +245,8 @@ pub struct VerifyOptions {
     /// Owner and operator ID. Only `Error::Network` permits a reserve operator.
     pub lookup_provider: Option<ProviderHook>,
     pub witness: WitnessPolicy,
-    /// Opt into publisher contact with `Some(Box::new(sdpp::fetch_https_key))` or another callback.
+    /// Opt into publisher contact with `Some(Box::new(sdpp::fetch_https_key))` or a callback taking
+    /// the original domain, DNS selector and canonical Base64 SHA-512 fingerprint.
     pub fetch_https_key: Option<FetchHook>,
 }
 
@@ -405,7 +411,7 @@ pub fn public_key(key: &PrivateKey) -> Vec<u8> {
 /// `Base64(SHA-512(publicKey))`, the `ph` value of the key record (88 characters).
 pub fn key_fingerprint(public: &[u8]) -> Result<String> {
     keys::public_algorithm(public)?;
-    Ok(b64(&Sha512::digest(public)))
+    Ok(b64(&publication::key_digest(public)))
 }
 
 /// `<selector>._sdpp.<domain>`, validated like record parsing.
@@ -418,40 +424,14 @@ pub fn dns_name(domain: &str, selector: &str) -> Result<String> {
 /// before `not_after` (Unix seconds, 0 to 253402300799).
 pub fn dns_txt_record(public: &[u8], not_after: Option<u64>) -> Result<String> {
     let algorithm = keys::public_algorithm(public)?;
-    crate::core::key_record_line(algorithm.name(), public, not_after)
+    let fields = publication::key_fields(algorithm.name(), &b64(&publication::key_digest(public)), not_after)?;
+    Ok(format!("v=SDPP1; {fields}"))
 }
 
 /// The revocation record `v=SDPP1; a=<algorithm>; ph=`; `algorithm` defaults to [`DEFAULT_ALGORITHM`].
 pub fn revocation_txt_record(algorithm: Option<&str>) -> Result<String> {
     let algorithm = keys::algorithm_named(algorithm.unwrap_or(DEFAULT_ALGORITHM))?;
     Ok(format!("v=SDPP1; a={}; ph=", algorithm.name()))
-}
-
-fn well_known(domain: &str, selector: &str, extension: &str) -> Result<String> {
-    owner(domain, selector)?;
-    Ok(format!("https://{domain}/.well-known/sdpp/{selector}{extension}"))
-}
-
-/// `https://<domain>/.well-known/sdpp/<selector>.txt`.
-pub fn https_key_url(domain: &str, selector: &str) -> Result<String> {
-    well_known(domain, selector, ".txt")
-}
-
-/// The body to serve at [`https_key_url`]: [`dns_txt_record`]`(public, not_after)` + LF (byte-identical to the DNS
-/// line).
-pub fn https_key_file(public: &[u8], not_after: Option<u64>) -> Result<String> {
-    Ok(format!("{}\n", dns_txt_record(public, not_after)?))
-}
-
-/// `https://<domain>/.well-known/sdpp/<selector>.pub`.
-pub fn public_key_url(domain: &str, selector: &str) -> Result<String> {
-    well_known(domain, selector, ".pub")
-}
-
-/// The optional discovery file at [`public_key_url`]: `Base64(publicKey)` + LF. Verifiers never use it.
-pub fn public_key_file(public: &[u8]) -> Result<String> {
-    keys::public_algorithm(public)?;
-    Ok(format!("{}\n", b64(public)))
 }
 
 // --- 2. Signing ----------------------------------------------------------------
@@ -686,17 +666,20 @@ pub fn lookup_key(domain: &str, selector: &str, resolver: &str) -> Result<Answer
     doh::lookup(&name, check_resolver(resolver)?)
 }
 
-/// GETs [`https_key_url`] and returns the body: HTTPS only, at most 256 octets, HTTP 200 and `text/plain`,
-/// following at most one redirect allowed by [`redirect_allowed`].
-pub fn fetch_https_key(domain: &str, selector: &str) -> Result<Vec<u8>> {
-    doh::fetch_https_key(domain, selector)
+/// GETs [`https_key_url`] independently of DNS TXT discovery. Checks the original domain, selector and
+/// full fingerprint. A match alone does not establish authorization. At most 512 octets, HTTP 200 and
+/// `text/plain`, following at most one redirect allowed by [`redirect_allowed`].
+pub fn fetch_https_key(domain: &str, selector: &str, ph: &str) -> Result<Vec<u8>> {
+    let body = doh::fetch_https_key(domain, selector, ph)?;
+    publication::check_https(&body, domain, selector, None, ph)?;
+    Ok(body)
 }
 
-/// True only for status 301, 302, 307 or 308 to `https://<alternate>/.well-known/sdpp/<selector>.txt`, where the
+/// True only for status 301, 302, 307 or 308 to `https://<alternate>/.well-known/sdpp/<hash-stem>.txt`, where the
 /// alternate is `www.<domain>` or `<domain>` without its leading `www.` label (at least two labels remaining), on
 /// the default port, without userinfo, query or fragment. A relative `location` is resolved against the request URL.
-pub fn redirect_allowed(domain: &str, selector: &str, status: u16, location: &str) -> bool {
-    doh::redirect_allowed(domain, selector, status, location)
+pub fn redirect_allowed(domain: &str, selector: &str, ph: &str, status: u16, location: &str) -> bool {
+    doh::redirect_allowed(domain, selector, ph, status, location)
 }
 
 /// True when the report has at least one record and every record is `Verified (DNSSEC)` or `Verified (DNS + HTTPS)`.

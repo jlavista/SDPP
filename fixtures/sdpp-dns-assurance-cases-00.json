@@ -24,43 +24,43 @@
       "dns_txt": [
         "v=SDPP1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg=="
       ],
-      "https_body": "v=SDPP1; a=mldsa87; ph=\n",
+      "https_body": "v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=\n",
       "expect": "Verified (DNSSEC)",
       "expect_key_lookups": 1,
       "expect_https_lookups": 0
     },
     {
       "id": "insecure-https-lf",
-      "description": "Proven-insecure matching key record and the identical HTTPS line with LF.",
+      "description": "Proven-insecure matching key record and the labeled HTTPS line with LF.",
       "dns_state": "insecure",
       "dns_txt": [
         "v=SDPP1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg=="
       ],
-      "https_body": "v=SDPP1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==\n",
+      "https_body": "v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==\n",
       "expect": "Verified (DNS + HTTPS)",
       "expect_key_lookups": 1,
       "expect_https_lookups": 1
     },
     {
       "id": "insecure-https-crlf",
-      "description": "Proven-insecure matching key record and the identical HTTPS line with CRLF.",
+      "description": "Proven-insecure matching key record and the labeled HTTPS line with CRLF.",
       "dns_state": "insecure",
       "dns_txt": [
         "v=SDPP1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg=="
       ],
-      "https_body": "v=SDPP1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==\r\n",
+      "https_body": "v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==\r\n",
       "expect": "Verified (DNS + HTTPS)",
       "expect_key_lookups": 1,
       "expect_https_lookups": 1
     },
     {
       "id": "insecure-https-no-line-end",
-      "description": "Proven-insecure matching key record and the identical HTTPS line without a line end.",
+      "description": "Proven-insecure matching key record and the labeled HTTPS line without a line end.",
       "dns_state": "insecure",
       "dns_txt": [
         "v=SDPP1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg=="
       ],
-      "https_body": "v=SDPP1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==",
+      "https_body": "v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==",
       "expect": "Verified (DNS + HTTPS)",
       "expect_key_lookups": 1,
       "expect_https_lookups": 1
@@ -72,7 +72,43 @@
       "dns_txt": [
         "v=SDPP1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg=="
       ],
-      "https_body": "v=SDPP1; a=mldsa87; ph=NdFIw4lc8v5LL0Zr8Wxx1R4qZiO7GmyJoh6PF0rUWWCEgxTew7TxauKCZP4pvlCA4Ow1esapvs8pyszjq6rq3g==\n",
+      "https_body": "v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=NdFIw4lc8v5LL0Zr8Wxx1R4qZiO7GmyJoh6PF0rUWWCEgxTew7TxauKCZP4pvlCA4Ow1esapvs8pyszjq6rq3g==\n",
+      "expect": "Unable to verify",
+      "expect_key_lookups": 1,
+      "expect_https_lookups": 1
+    },
+    {
+      "id": "insecure-https-wrong-domain",
+      "description": "A parent domain cannot use a subdomain's file.",
+      "dns_state": "insecure",
+      "dns_txt": [
+        "v=SDPP1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg=="
+      ],
+      "https_body": "v=SDPP1; d=sub.example.org; s=key1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==\n",
+      "expect": "Unable to verify",
+      "expect_key_lookups": 1,
+      "expect_https_lookups": 1
+    },
+    {
+      "id": "insecure-https-wrong-selector",
+      "description": "Same key, different selector.",
+      "dns_state": "insecure",
+      "dns_txt": [
+        "v=SDPP1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg=="
+      ],
+      "https_body": "v=SDPP1; d=example.org; s=key2; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==\n",
+      "expect": "Unable to verify",
+      "expect_key_lookups": 1,
+      "expect_https_lookups": 1
+    },
+    {
+      "id": "insecure-https-same-prefix",
+      "description": "Same 100-bit filename prefix but a different full ph.",
+      "dns_state": "insecure",
+      "dns_txt": [
+        "v=SDPP1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg=="
+      ],
+      "https_body": "v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=Mf8FkaJmZy+cj88Hu7ikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==\n",
       "expect": "Unable to verify",
       "expect_key_lookups": 1,
       "expect_https_lookups": 1
@@ -84,7 +120,7 @@
       "dns_txt": [
         "v=SDPP1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg=="
       ],
-      "https_body": "v=SDPP1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==\n\n",
+      "https_body": "v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==\n\n",
       "expect": "Unable to verify",
       "expect_key_lookups": 1,
       "expect_https_lookups": 1
@@ -96,7 +132,7 @@
       "dns_txt": [
         "v=SDPP1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg=="
       ],
-      "https_body": "v=SDPP1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==\r",
+      "https_body": "v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==\r",
       "expect": "Unable to verify",
       "expect_key_lookups": 1,
       "expect_https_lookups": 1
@@ -108,7 +144,7 @@
       "dns_txt": [
         "v=SDPP1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg=="
       ],
-      "https_body": "v=SDPP1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg== \n",
+      "https_body": "v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg== \n",
       "expect": "Unable to verify",
       "expect_key_lookups": 1,
       "expect_https_lookups": 1
@@ -120,7 +156,7 @@
       "dns_txt": [
         "v=SDPP1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg=="
       ],
-      "https_body": "﻿v=SDPP1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==\n",
+      "https_body": "﻿v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==\n",
       "expect": "Unable to verify",
       "expect_key_lookups": 1,
       "expect_https_lookups": 1
@@ -163,24 +199,24 @@
     },
     {
       "id": "insecure-ph-mismatch",
-      "description": "Proven-insecure key record with another key's fingerprint, served identically over HTTPS: HTTPS is not contacted.",
+      "description": "Proven-insecure key record with another key's fingerprint, also served over HTTPS: HTTPS is not contacted.",
       "dns_state": "insecure",
       "dns_txt": [
         "v=SDPP1; a=mldsa87; ph=NdFIw4lc8v5LL0Zr8Wxx1R4qZiO7GmyJoh6PF0rUWWCEgxTew7TxauKCZP4pvlCA4Ow1esapvs8pyszjq6rq3g=="
       ],
-      "https_body": "v=SDPP1; a=mldsa87; ph=NdFIw4lc8v5LL0Zr8Wxx1R4qZiO7GmyJoh6PF0rUWWCEgxTew7TxauKCZP4pvlCA4Ow1esapvs8pyszjq6rq3g==\n",
+      "https_body": "v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=NdFIw4lc8v5LL0Zr8Wxx1R4qZiO7GmyJoh6PF0rUWWCEgxTew7TxauKCZP4pvlCA4Ow1esapvs8pyszjq6rq3g==\n",
       "expect": "Unable to verify",
       "expect_key_lookups": 1,
       "expect_https_lookups": 0
     },
     {
       "id": "insecure-a-mismatch",
-      "description": "Proven-insecure key record with a=mldsa65, served identically over HTTPS: HTTPS is not contacted.",
+      "description": "Proven-insecure key record with a=mldsa65, also served over HTTPS: HTTPS is not contacted.",
       "dns_state": "insecure",
       "dns_txt": [
         "v=SDPP1; a=mldsa65; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg=="
       ],
-      "https_body": "v=SDPP1; a=mldsa65; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==\n",
+      "https_body": "v=SDPP1; d=example.org; s=key1; a=mldsa65; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==\n",
       "expect": "Unable to verify",
       "expect_key_lookups": 1,
       "expect_https_lookups": 0
@@ -192,7 +228,7 @@
       "dns_txt": [
         "v=SDPP1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg=="
       ],
-      "https_body": "v=SDPP1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==\n",
+      "https_body": "v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==\n",
       "expect": "Unable to verify",
       "expect_key_lookups": 1,
       "expect_https_lookups": 0
@@ -202,7 +238,7 @@
       "description": "The lookup fails: no HTTPS fallback.",
       "dns_state": "error",
       "dns_txt": [],
-      "https_body": "v=SDPP1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==\n",
+      "https_body": "v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==\n",
       "expect": "Unable to verify",
       "expect_key_lookups": 1,
       "expect_https_lookups": 0
@@ -238,7 +274,7 @@
       "dns_txt": [
         "v=SDPP1; a=mldsa87; ph="
       ],
-      "https_body": "v=SDPP1; a=mldsa87; ph=\n",
+      "https_body": "v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=\n",
       "expect": "Revoked",
       "expect_key_lookups": 1,
       "expect_https_lookups": 0
@@ -250,7 +286,7 @@
       "dns_txt": [
         "v=SDPP1; a=mldsa65; ph="
       ],
-      "https_body": "v=SDPP1; a=mldsa65; ph=\n",
+      "https_body": "v=SDPP1; d=example.org; s=key1; a=mldsa65; ph=\n",
       "expect": "Revoked",
       "expect_key_lookups": 1,
       "expect_https_lookups": 0
@@ -262,7 +298,7 @@
       "dns_txt": [
         "v=SDPP1; a=mldsa87; ph="
       ],
-      "https_body": "v=SDPP1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==\n",
+      "https_body": "v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==\n",
       "expect": "Revoked",
       "expect_key_lookups": 1,
       "expect_https_lookups": 0
@@ -286,7 +322,7 @@
       "dns_txt": [
         "v=SDPP1; a=mldsa87; ph="
       ],
-      "https_body": "v=SDPP1; a=mldsa65; ph=\n",
+      "https_body": "v=SDPP1; d=example.org; s=key1; a=mldsa65; ph=\n",
       "expect": "Revoked",
       "expect_key_lookups": 1,
       "expect_https_lookups": 0
@@ -298,7 +334,7 @@
       "dns_txt": [
         "v=SDPP1; a=mldsa87; ph="
       ],
-      "https_body": "v=SDPP1; a=mldsa87; ph=\n",
+      "https_body": "v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=\n",
       "expect": "Unable to verify",
       "expect_key_lookups": 1,
       "expect_https_lookups": 0
@@ -318,7 +354,7 @@
       "description": "No TXT record on a proven-insecure delegation: an HTTPS line alone does not authorize a key.",
       "dns_state": "insecure",
       "dns_txt": [],
-      "https_body": "v=SDPP1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==\n",
+      "https_body": "v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==\n",
       "expect": "Unable to verify",
       "expect_key_lookups": 1,
       "expect_https_lookups": 0
@@ -512,153 +548,175 @@
     {
       "domain": "example.org",
       "selector": "key1",
+      "ph": "Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==",
       "status": 301,
-      "location": "https://www.example.org/.well-known/sdpp/key1.txt",
+      "location": "https://www.example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt",
       "expect": "follow"
     },
     {
       "domain": "example.org",
       "selector": "key1",
+      "ph": "Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==",
       "status": 302,
-      "location": "https://www.example.org/.well-known/sdpp/key1.txt",
+      "location": "https://www.example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt",
       "expect": "follow"
     },
     {
       "domain": "example.org",
       "selector": "key1",
+      "ph": "Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==",
       "status": 307,
-      "location": "https://www.example.org/.well-known/sdpp/key1.txt",
+      "location": "https://www.example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt",
       "expect": "follow"
     },
     {
       "domain": "example.org",
       "selector": "key1",
+      "ph": "Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==",
       "status": 308,
-      "location": "https://www.example.org/.well-known/sdpp/key1.txt",
+      "location": "https://www.example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt",
       "expect": "follow"
     },
     {
       "domain": "example.org",
       "selector": "key1",
+      "ph": "Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==",
       "status": 303,
-      "location": "https://www.example.org/.well-known/sdpp/key1.txt",
+      "location": "https://www.example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt",
       "expect": "reject"
     },
     {
       "domain": "example.org",
       "selector": "key1",
+      "ph": "Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==",
       "status": 300,
-      "location": "https://www.example.org/.well-known/sdpp/key1.txt",
+      "location": "https://www.example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt",
       "expect": "reject"
     },
     {
       "domain": "example.org",
       "selector": "key1",
+      "ph": "Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==",
       "status": 301,
-      "location": "https://www.example.org:443/.well-known/sdpp/key1.txt",
+      "location": "https://www.example.org:443/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt",
       "expect": "follow"
     },
     {
       "domain": "example.org",
       "selector": "key1",
+      "ph": "Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==",
       "status": 301,
-      "location": "//www.example.org/.well-known/sdpp/key1.txt",
+      "location": "//www.example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt",
       "expect": "follow"
     },
     {
       "domain": "www.example.org",
       "selector": "key1",
+      "ph": "Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==",
       "status": 301,
-      "location": "https://example.org/.well-known/sdpp/key1.txt",
+      "location": "https://example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt",
       "expect": "follow"
     },
     {
       "domain": "www.example.org",
       "selector": "key1",
+      "ph": "Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==",
       "status": 301,
-      "location": "https://www.www.example.org/.well-known/sdpp/key1.txt",
+      "location": "https://www.www.example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt",
       "expect": "reject"
     },
     {
       "domain": "www.org",
       "selector": "key1",
+      "ph": "Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==",
       "status": 301,
-      "location": "https://org/.well-known/sdpp/key1.txt",
+      "location": "https://org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt",
       "expect": "reject"
     },
     {
       "domain": "example.org",
       "selector": "key1",
+      "ph": "Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==",
       "status": 301,
-      "location": "https://example.org/.well-known/sdpp/key1.txt",
+      "location": "https://example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt",
       "expect": "reject"
     },
     {
       "domain": "example.org",
       "selector": "key1",
+      "ph": "Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==",
       "status": 301,
-      "location": "/.well-known/sdpp/key1.txt",
+      "location": "/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt",
       "expect": "reject"
     },
     {
       "domain": "example.org",
       "selector": "key1",
+      "ph": "Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==",
       "status": 301,
-      "location": "https://example.net/.well-known/sdpp/key1.txt",
+      "location": "https://example.net/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt",
       "expect": "reject"
     },
     {
       "domain": "example.org",
       "selector": "key1",
+      "ph": "Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==",
       "status": 301,
-      "location": "https://www.example.org.evil.example/.well-known/sdpp/key1.txt",
+      "location": "https://www.example.org.evil.example/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt",
       "expect": "reject"
     },
     {
       "domain": "example.org",
       "selector": "key1",
+      "ph": "Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==",
       "status": 301,
-      "location": "http://www.example.org/.well-known/sdpp/key1.txt",
+      "location": "http://www.example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt",
       "expect": "reject"
     },
     {
       "domain": "example.org",
       "selector": "key1",
+      "ph": "Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==",
       "status": 301,
-      "location": "https://www.example.org:8443/.well-known/sdpp/key1.txt",
+      "location": "https://www.example.org:8443/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt",
       "expect": "reject"
     },
     {
       "domain": "example.org",
       "selector": "key1",
+      "ph": "Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==",
       "status": 301,
-      "location": "https://www.example.org/.well-known/sdpp/key1.txt?x=1",
+      "location": "https://www.example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt?x=1",
       "expect": "reject"
     },
     {
       "domain": "example.org",
       "selector": "key1",
+      "ph": "Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==",
       "status": 301,
-      "location": "https://www.example.org/.well-known/sdpp/key1.txt#x",
+      "location": "https://www.example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt#x",
       "expect": "reject"
     },
     {
       "domain": "example.org",
       "selector": "key1",
+      "ph": "Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==",
       "status": 301,
-      "location": "https://user@www.example.org/.well-known/sdpp/key1.txt",
+      "location": "https://user@www.example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt",
       "expect": "reject"
     },
     {
       "domain": "example.org",
       "selector": "key1",
+      "ph": "Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==",
       "status": 301,
-      "location": "https://www.example.org/.well-known/sdpp/key2.txt",
+      "location": "https://www.example.org/.well-known/sdpp/emn2-afbv-5mwa-yoc7-trz3.txt",
       "expect": "reject"
     },
     {
       "domain": "example.org",
       "selector": "key1",
+      "ph": "Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==",
       "status": 301,
       "location": "https://www.example.org/",
       "expect": "reject"
@@ -666,29 +724,33 @@
     {
       "domain": "example.org",
       "selector": "key1",
+      "ph": "Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==",
       "status": 301,
-      "location": "HTTPS://WWW.Example.ORG/.well-known/sdpp/key1.txt",
+      "location": "HTTPS://WWW.Example.ORG/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt",
       "expect": "follow"
     },
     {
       "domain": "example.org",
       "selector": "key1",
+      "ph": "Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==",
       "status": 301,
-      "location": "https://www.example.org/.WELL-KNOWN/sdpp/key1.txt",
+      "location": "https://www.example.org/.WELL-KNOWN/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt",
       "expect": "reject"
     },
     {
       "domain": "kiwi.example",
       "selector": "key1",
+      "ph": "Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==",
       "status": 301,
-      "location": "https://www.Kiwi.example/.well-known/sdpp/key1.txt",
+      "location": "https://www.Kiwi.example/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt",
       "expect": "reject"
     },
     {
       "domain": "example.org",
       "selector": "key1",
+      "ph": "Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==",
       "status": 301,
-      "location": "https:\\\\www.example.org\\.well-known\\sdpp\\key1.txt",
+      "location": "https:\\\\www.example.org\\.well-known\\sdpp\\gh7q-lenc-mzts-7hep-z4d3.txt",
       "expect": "reject"
     }
   ]

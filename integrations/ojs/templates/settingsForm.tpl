@@ -35,10 +35,10 @@ $(function() {
 					<div>Value: <code id="sdpp-ojs-dns-val"></code></div>
 				</div>
 			{/fbvFormSection}
-			{fbvFormSection label="Key Record (.txt)" for="sdpp_txt"}
-				{fbvElement type="text" id="sdpp_txt" name="keyTxt" value=$keyTxt}
+			{fbvFormSection label="Labeled website record (.txt), not the DNS TXT value" for="sdpp_txt"}
+				{fbvElement type="textarea" id="sdpp_txt" name="keyTxt" value=$keyTxt rows=2}
 			{/fbvFormSection}
-			{fbvFormSection label="Public Key Base64 (.pub)" for="sdpp_pub"}
+			{fbvFormSection label="Optional labeled public key (.pub)" for="sdpp_pub"}
 				{fbvElement type="textarea" id="sdpp_pub" name="keyPub" value=$keyPub rows=4}
 			{/fbvFormSection}
 		{/fbvFormArea}

@@ -90,7 +90,7 @@ final class SdppSigner {
     $domain = $this->validator->normalizeDomain((string) $config->get('domain'));
     $selector = strtolower(trim((string) $config->get('active_selector')));
     $selectors = $config->get('selectors');
-    $txt = is_array($selectors) ? trim((string) ($selectors[$selector]['txt'] ?? '')) : '';
+    $txt = is_array($selectors) ? \SdppPublication::dns($selectors, $domain, $selector) : '';
     $label = $this->getKeyLabel();
     $site = $selector . '._sdpp.' . $domain;
     $identity = [

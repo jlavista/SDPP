@@ -275,8 +275,12 @@ public class LiveTests
             report.Records.Select(r => (r.Status, r.Domain, r.Selector)).ToArray());
         var answer = Sdpp.LookupKey("sdpp.net", "pq1");
         Assert.Equal("secure", answer.State);
-        var line = Assert.Single(answer.Txt, t => t.StartsWith("v=SDPP1", StringComparison.Ordinal));
-        Assert.Equal(line, Encoding.ASCII.GetString(Sdpp.FetchHttpsKey("sdpp.net", "pq1")).TrimEnd('\n').TrimEnd('\r'));
+        var dns = Core.ParseKeyRecord(answer.Txt);
+        var ph = Core.B64(dns.Ph!);
+        var body = Sdpp.FetchHttpsKey("sdpp.net", "pq1", ph);
+        var file = PublishedKey.Parse(body, PublishedKey.Source.Confirmation);
+        file.Check("sdpp.net", "pq1", dns.Algorithm, ph, Sdpp.KeyFileStem(ph) + ".txt");
+        Assert.Equal(dns.NotAfter, file.NotAfter);
         Assert.Equal("secure", Sdpp.LookupKey("sdpp.net", "pq1", "google").State);
     }
 

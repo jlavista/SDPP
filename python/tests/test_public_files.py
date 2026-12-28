@@ -1,0 +1,196 @@
+"""Identified public files, offline inspection and optional publisher contact."""
+
+import json
+import re
+
+import pytest
+
+import sdpp
+from sdpp import cli, core, doh, witness, witness_publish
+from support import DOMAIN, KEY65, KEY87, flip, samples
+
+PH = sdpp.key_fingerprint(KEY87)
+STEM = sdpp.key_file_stem(PH)
+BODY = sdpp.https_key_file(KEY87, DOMAIN, "key1")
+COLLISION = core.b64(flip(core.decode64(PH), 12))
+
+
+def test_digest_encoding_and_offline_reconstruction():
+    digest = core.fingerprint(b"abc")
+    ph = core.b64(digest)
+    assert ph == "3a81oZNherrMQXNJriBBMRLm+k6JqX6iCp7u5ktV05ohkpkqJ0/BqDa6PCOj/uu9RU1EI2Q86A4qmslPpUyknw=="
+    assert sdpp.key_file_stem(ph) == "3wxt-limt-mf5l-vtcb-one2"
+    item = sdpp.inspect_key_file(BODY.replace(PH, ph))
+    assert item.selector == "key1" and item.filename == "3wxt-limt-mf5l-vtcb-one2.txt"
+    for value in ("", ph[:-1], ph.replace("+", "-"), ph[:-3] + "x==", core.b64(digest[:-1]), core.b64(digest + b"x")):
+        with pytest.raises(sdpp.FormatError):
+            sdpp.key_file_stem(value)
+    assert sdpp.key_file_stem(COLLISION) == STEM
+    changed = bytearray(core.decode64(PH))
+    changed[12] ^= 0x10
+    other = sdpp.inspect_key_file(BODY.replace(PH, core.b64(changed)))
+    assert other.filename != STEM + ".txt" and other.selector == "key1"
+
+
+@pytest.mark.parametrize("writer,suffix", [(sdpp.https_key_file, ".txt"), (sdpp.public_key_file, ".pub")])
+def test_renamed_file_and_exact_grammar(tmp_path, capsys, writer, suffix):
+    domain = "sign.xn--bcher-kva.example"
+    body = writer(KEY87, "Sign.BÜCHER.Example.", "key1").encode()
+    path = tmp_path / (STEM + suffix)
+    path.write_bytes(body)
+    assert body.endswith(b"\n") and b"\r" not in body and body.count(b"\n") == 1
+    assert body.count(b"; d=") == body.count(b"; s=") == 1
+    assert b"; d=sign.xn--bcher-kva.example; s=key1; " in body
+    path = path.rename(tmp_path / "download.txt")
+    assert cli.main(["inspect-key", str(path), "--json"]) == 0
+    doc = json.loads(capsys.readouterr().out)
+    assert (doc["domain"], doc["selector"], doc["ph"]) == (domain, "key1", PH)
+    assert doc["filename"] == STEM + suffix
+    assert doc["url"] == f"https://{domain}/.well-known/sdpp/{STEM}{suffix}"
+    assert doc["consistent"] and not doc["verified"]
+    fields = body[:-1].split(b"; ")
+    for index, field in enumerate(fields):
+        for bad in (fields[:index] + fields[index + 1:], fields[:index] + [field] + fields[index:],
+                    fields[:index] + [field.split(b"=")[0] + b"="] + fields[index + 1:]):
+            if field.startswith(b"ph=") and bad[-1] == b"ph=":
+                continue  # the separate tombstone grammar
+            with pytest.raises(sdpp.FormatError, match="Malformed"):
+                sdpp.validate_key_file(b"; ".join(bad), domain, "key1", "mldsa87", PH, STEM + suffix)
+    for bad in (body.replace(b"key1", b"key_1"), body.replace(b"sign.", b"Sign."),
+                body.replace(b"sign.", b"sign.."), body[:-1] + b"; u=elsewhere", body[:-5], body + b"\n"):
+        with pytest.raises(sdpp.FormatError, match="Malformed"):
+            sdpp.inspect_key_file(bad)
+
+
+def test_canonical_public_key_and_hash_binding():
+    assert re.fullmatch(r"[a-z2-7]{4}(?:-[a-z2-7]{4}){4}", STEM)
+    for domain in ("https://example.org", "example.org:443", "*.example.org", "example.org/path"):
+        with pytest.raises(sdpp.FormatError):
+            sdpp.https_key_file(KEY87, domain, "key1")
+    raw = sdpp.public_key_file(KEY65, DOMAIN, "key1")
+    for bad in (raw.replace("mldsa65", "mldsa87"), raw[:-2], raw.split("; p=")[1], raw + " " * 4096,
+                BODY.replace(PH, PH.rstrip("=")), BODY.replace(PH, PH + "A" * 512), sdpp.dns_txt_record(KEY87)):
+        with pytest.raises(sdpp.FormatError):
+            sdpp.inspect_key_file(bad)
+    for body, filename, reason in [
+        (BODY.replace(DOMAIN, "sub.example.org"), STEM + ".txt", "domain mismatch"),
+        (BODY.replace("key1", "key2"), STEM + ".txt", "selector mismatch"),
+        (BODY.replace(PH, COLLISION), STEM + ".txt", "hash mismatch"),
+        (BODY.replace("mldsa87", "mldsa65"), STEM + ".txt", "algorithm mismatch"),
+        (BODY, "key1.txt", "filename mismatch"),
+        (sdpp.public_key_file(bytes(2592), DOMAIN, "key1"), STEM + ".pub", "hash mismatch"),
+    ]:
+        with pytest.raises(sdpp.FormatError, match=reason):
+            sdpp.validate_key_file(body, DOMAIN, "key1", "mldsa87", PH, filename)
+
+
+def test_crlf_is_only_for_direct_confirmation_against_dns(monkeypatch):
+    dns = sdpp.dns_txt_record(KEY87)
+    url = sdpp.https_key_url(DOMAIN, "key1", PH)
+    crlf = BODY.rstrip("\n") + "\r\n"
+    for body in (crlf, crlf.encode()):
+        assert core.confirm_https_key(body, DOMAIN, "key1", "mldsa87", PH, dns).url == url
+        with pytest.raises(sdpp.FormatError):
+            sdpp.validate_key_file(body, DOMAIN, "key1", "mldsa87", PH, STEM + ".txt", dns_txt=dns)
+    for bad in (crlf + "\r\n", crlf + "\n", BODY + "\r\n", crlf[:-1]):
+        with pytest.raises(sdpp.FormatError):
+            core.confirm_https_key(bad, DOMAIN, "key1", "mldsa87", PH, dns)
+    for file in (BODY, sdpp.public_key_file(KEY87, DOMAIN, "key1"), sdpp.https_revocation_file(DOMAIN, "key1")):
+        line = file.removesuffix("\n")
+        assert sdpp.inspect_key_file(file) == sdpp.inspect_key_file(line)
+        with pytest.raises(sdpp.FormatError):
+            sdpp.inspect_key_file((line + "\r\n").encode())
+    assert witness.observation(url, BODY.strip(), url, 200, 10, crlf.encode(), "", 11) is None
+    monkeypatch.setattr(doh, "fetch_https_key", lambda *args, **kwargs: crlf.encode())
+    with pytest.raises(sdpp.FormatError):
+        witness_publish.save(DOMAIN, "key1", dns, ("ia",))
+    with pytest.raises(sdpp.FormatError):
+        sdpp.lookup_https_key(DOMAIN, "key1", PH)
+
+
+def test_rotation_and_explicit_lookup_without_dns(tmp_path, monkeypatch, capsys):
+    calls = []
+
+    def fetch(domain, selector, ph):
+        calls.append((domain, selector, ph))
+        return BODY.encode()
+
+    monkeypatch.setattr(doh, "fetch_https_key", fetch)
+    monkeypatch.setattr(doh, "agreement", lambda *_a, **_kw: pytest.fail("no TXT query"))
+    signed = sdpp.sign_embedded(samples()["png"], DOMAIN, "key1", KEY87)
+    path = tmp_path / "signed.png"
+    path.write_bytes(signed)
+    old = sdpp.parse_record(sdpp.parse_sidecar(sdpp.extract_embedded(signed).payload)[0])
+    rotated = sdpp.dns_txt_record(KEY65)
+    for answer in (sdpp.Answer((), "indeterminate"), sdpp.Answer((rotated,), "secure"),
+                   sdpp.Answer((sdpp.revocation_txt_record(),), "secure")):
+        report = sdpp.verify(signed, lookup_txt=lambda _: answer, fetch_https_key=fetch)
+        assert not sdpp.is_verified(report) and not calls
+    with pytest.raises(sdpp.FormatError):
+        sdpp.lookup_https_key(DOMAIN, "key1", COLLISION, public=KEY87)
+    assert not calls
+    result = sdpp.lookup_https_key(old.domain, old.selector, public=old.public_key)
+    assert result.url != sdpp.https_key_url(DOMAIN, "key1", sdpp.key_fingerprint(KEY65))
+    for args in (["--record", str(path)], ["--domain", DOMAIN, "--selector", "key1", "--ph", PH]):
+        assert cli.main(["lookup-key", *args, "--json"]) == 0
+        doc = json.loads(capsys.readouterr().out)
+        assert doc["url"] == result.url and not doc["verified"]
+    assert calls == [(DOMAIN, "key1", PH)] * 3
+
+
+def test_tombstone_never_establishes_an_active_match_or_overwrites_files(tmp_path, monkeypatch):
+    tombstone = sdpp.https_revocation_file(DOMAIN, "key1")
+    dns = sdpp.revocation_txt_record()
+    assert sdpp.inspect_key_file(tombstone).url is None
+    with pytest.raises(sdpp.FormatError, match="tombstone"):
+        sdpp.validate_key_file(tombstone, DOMAIN, "key1", "mldsa87", PH, STEM + ".txt")
+    with pytest.raises(sdpp.FormatError, match="original full ph"):
+        witness_publish.save(DOMAIN, "key1", dns, ("ia",))
+    monkeypatch.setattr(doh, "fetch_https_key", lambda d, s, ph, *, exact_url: tombstone.encode())
+    row, = witness_publish.save(DOMAIN, "key1", dns, ("ia",), ph=PH)
+    assert row["url"] == sdpp.https_key_url(DOMAIN, "key1", PH)
+    path = tmp_path / (STEM + ".txt")
+    path.write_bytes(tombstone.encode())
+    monkeypatch.setattr(cli.api, "generate_key", lambda _: KEY87)
+    assert cli.main(["keygen", "--domain", DOMAIN, "--selector", "key1", "--insecure-plaintext",
+                     "--out-dir", str(tmp_path)]) == 2
+    assert path.read_bytes() == tombstone.encode() and list(tmp_path.iterdir()) == [path]
+
+
+def test_archive_conflict_and_locator_scope(tmp_path, monkeypatch):
+    monkeypatch.setattr(witness_publish.Path, "home", lambda: tmp_path)
+    witness_publish.remember(DOMAIN, "key1", PH, "perma:AB12-CD34")
+    for domain, selector, ph in [("sub.example.org", "key1", PH), (DOMAIN, "key2", PH),
+                                 (DOMAIN, "key1", COLLISION), (DOMAIN, "key1", sdpp.key_fingerprint(KEY65))]:
+        assert not witness_publish.stored(domain, selector, ph)
+    url = sdpp.https_key_url(DOMAIN, "key1", PH)
+    for candidate in (BODY.replace(DOMAIN, "sub.example.org"), BODY.replace("key1", "key2"),
+                      BODY.replace(PH, COLLISION), BODY.strip() + "; na=42"):
+        row = witness.observation(url, BODY.strip(), url, 200, 10, candidate.encode(), "archive", 11)
+        assert row is not None and not row.match
+    assert witness.observation(url, BODY.strip(), url, 200, 10, sdpp.dns_txt_record(KEY87).encode(), "", 11) is None
+
+
+def test_cached_replays_cannot_authorize_a_different_publisher_selector_or_full_hash(monkeypatch):
+    calls = []
+
+    def get(identifier, url, limit, deadline, at=None):
+        if at is not None:
+            return BODY.encode()
+        calls.append(url)
+        domain = "sub.example.org" if "sub.example.org" in url else DOMAIN
+        target = sdpp.https_key_url(domain, "key1", PH)
+        return json.dumps([["timestamp", "original", "statuscode", "digest"],
+                           ["20261121000000", target, "200", "-"]]).encode()
+
+    monkeypatch.setattr(witness, "_cache", {})
+    monkeypatch.setattr(witness, "_get", get)
+    dns = sdpp.dns_txt_record(KEY87)
+    for _ in range(2):
+        assert witness.check(DOMAIN, "key1", dns, ids=("ia",), now=1797897600).on_record_since
+    assert len(calls) == 1
+    for domain, selector, line in [("sub.example.org", "key1", dns), (DOMAIN, "key2", dns),
+                                   (DOMAIN, "key1", dns.replace(PH, COLLISION))]:
+        result = witness.check(domain, selector, line, ids=("ia",), now=1797897600)
+        assert result.conflict and not result.on_record_since
+    assert len(calls) == 4

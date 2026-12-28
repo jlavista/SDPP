@@ -20,8 +20,8 @@ self-contained program: no installer, no runtime, nothing else to download.
 
 keygen creates an ML-DSA-87 key (--alg mldsa65 for smaller signatures) and
 writes three files: press1.pem (the private key, encrypted with your
-passphrase), press1.txt (the key record to publish in DNS at
-press1._sdpp.example.org) and press1.pub (the public key). press1.pem
+passphrase), STEM.txt (the labeled website record) and STEM.pub
+(the labeled public key). STEM comes from the key fingerprint. press1.pem
 starts with two lines that name example.org and press1, so signing needs
 only --key. You can send the signed file privately. Only key information
 needs to be public.
@@ -45,8 +45,9 @@ and sets "recent" in JSON without changing the successful exit code.
 on errors.
 
 Before signing, publish the key record. DNSSEC is recommended: an
-authenticated TXT record is enough. With unsigned DNS, serve the same line in
-DNS and at https://example.org/.well-known/sdpp/press1.txt. Check that
+authenticated TXT record is enough. Publish the printed DNS line at
+press1._sdpp.example.org. With unsigned DNS, serve the labeled file at
+https://example.org/.well-known/sdpp/STEM.txt. Check that
 three independent resolvers agree, then use "sdpp witness save" and
 "sdpp witness status" to request and confirm a matching capture.
 
@@ -61,7 +62,10 @@ links to signed files. A Perma.cc link is for inspection only.
 
 Use a new selector for each key. Refresh the witness copy after changes.
 Automatic submissions require --confirm and may be permanent. Never
-wait for an archive before revoking in DNS.
+wait for an archive before revoking in DNS. Keep the original ph to
+capture the labeled tombstone at the old URL with "witness save --ph".
+Use "inspect-key FILE" offline or explicitly contact the publisher with
+"lookup-key --domain DOMAIN --selector NAME --ph PH". Neither verifies trust.
 
 {{FIRST_RUN}}
 

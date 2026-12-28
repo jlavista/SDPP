@@ -1,5 +1,5 @@
 import {
-  algorithmLabel, fileReport, FormatError, MAX_SDPP, verify, type ArchiveEvidence, type Report, type Result,
+  algorithmLabel, fileReport, FormatError, httpsKeyUrl, MAX_SDPP, verify, type ArchiveEvidence, type Report, type Result,
   type TimeEvidence, type TimestampValidator,
 } from './core';
 import { download, el, element } from './dom';
@@ -279,6 +279,10 @@ function detailsPanel(row: Result, lookupNote: string): HTMLDetailsElement {
   const archive = row.archiveEvidence;
   const at = (seconds: number | null | undefined) => (seconds === null || seconds === undefined ? '-' : formatUtc(seconds).iso);
   add('Signature algorithm', row.algorithm ? algorithmLabel(row.algorithm) : '-');
+  if (row.keyFingerprint && row.domain && row.selector) {
+    add('Public key fingerprint (ph)', row.keyFingerprint);
+    add('Record URL from the enclosed key', httpsKeyUrl(row.domain, row.selector, row.keyFingerprint));
+  }
   add('Authorization path', pathLabel(row.path));
   if (row.selector) add('Selector', row.selector);
   if (row.keyNotAfter != null) add('Key retirement cutoff (na=)', `${at(row.keyNotAfter)} (Unix ${row.keyNotAfter})`);

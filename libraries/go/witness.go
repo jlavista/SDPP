@@ -58,7 +58,7 @@ func appendWitnesses(line string, pointers []string) (string, error) {
 }
 
 // AddWitnesses appends missing pointers without re-signing. Pass the sidecar itself for detached files.
-func AddWitnesses(data []byte, filename string, pointers func(domain, selector string) ([]string, error)) ([]byte, error) {
+func AddWitnesses(data []byte, filename string, pointers func(domain, selector, ph string) ([]string, error)) ([]byte, error) {
 	payload := data
 	var found *Extracted
 	if !strings.HasSuffix(strings.ToLower(filename), ".sdpp") {
@@ -82,7 +82,11 @@ func AddWitnesses(data []byte, filename string, pointers func(domain, selector s
 		if err != nil {
 			return nil, err
 		}
-		values, err := pointers(r.Domain, r.Selector)
+		ph, err := KeyFingerprint(r.PublicKey)
+		if err != nil {
+			return nil, err
+		}
+		values, err := pointers(r.Domain, r.Selector, ph)
 		if err != nil {
 			return nil, err
 		}
@@ -350,20 +354,21 @@ func readWitness(ctx context.Context, id, target string, now int64, opts Witness
 	for _, stamp := range stamps {
 		date, _ := time.Parse(captureDate, stamp)
 		link := replay + stamp + "id_/" + target
-		body, err := get(ctx, link, 256, date.Unix())
+		body, err := get(ctx, link, MaxHTTPSKeyFile, date.Unix())
 		if err != nil {
 			return rows, err
 		}
 		line := strings.TrimSuffix(string(body), "\n")
-		if _, ok, err := parseKeyRecord(line); ok && err == nil && len(body) <= 256 {
+		// A different well-formed record at this exact URL is a conflict, not an unavailable capture.
+		if f, err := InspectKeyFile(body); err == nil && f.PublicKey == nil {
 			rows = append(rows, capture{date.Unix(), line, link})
 		}
 	}
 	return rows, nil
 }
 
-func cachedWitness(ctx context.Context, id, target string, now int64, opts WitnessOptions) witnessEntry {
-	key := id + ":" + target
+func cachedWitness(ctx context.Context, id, target, expected string, now int64, opts WitnessOptions) witnessEntry {
+	key := id + ":" + target + ":" + expected
 	if opts.Get == nil && !opts.Refresh {
 		witnessCache.Lock()
 		hit, ok := witnessCache.entries[key]
@@ -397,13 +402,18 @@ func cachedWitness(ctx context.Context, id, target string, now int64, opts Witne
 
 // CheckWitnesses compares public captures to a supplied DNS key record. It does not authorize a key.
 func CheckWitnesses(ctx context.Context, domain, selector, line string, pointers []string, options WitnessOptions) (*WitnessReport, error) {
-	target, err := HTTPSKeyURL(domain, selector)
+	key, err := keyRecordFromTXT([]string{line})
 	if err != nil {
 		return nil, err
 	}
-	if _, err = keyRecordFromTXT([]string{line}); err != nil {
+	if key.ph == nil {
+		return nil, revokedErr("The selector is revoked; a tombstone has no lookup fingerprint")
+	}
+	target, err := HTTPSKeyURL(domain, selector, b64(key.ph))
+	if err != nil {
 		return nil, err
 	}
+	expected := labeledLine(domain, selector, line)
 	opts, err := options.policy()
 	if err != nil {
 		return nil, err
@@ -434,10 +444,10 @@ func CheckWitnesses(ctx context.Context, domain, selector, line string, pointers
 				}
 				lookup, cancel := context.WithTimeout(ctx, timeout)
 				defer cancel()
-				entry := cachedWitness(lookup, id, target, now, opts)
+				entry := cachedWitness(lookup, id, target, expected, now, opts)
 				w.Note = entry.note
 				for _, c := range entry.rows {
-					w.Observations = append(w.Observations, Observation{c.at, c.line == line, c.url})
+					w.Observations = append(w.Observations, Observation{c.at, c.line == expected, c.url})
 				}
 			}
 			rows[i] = w

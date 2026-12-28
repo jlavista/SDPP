@@ -3,6 +3,7 @@
 import { answer, dnskey, rrsig, type DNSKeyData, type NSec3Answer } from '@leichtgewicht/dns-packet';
 import { createHash, generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
 import { expect, test } from '@playwright/test';
+import { httpsKeyUrl, parseKeyRecord } from '../web/core';
 import {
   ACAO, AUTHENTIC_DATA, clickVerify, content, decode, dnsResponse, dohQuery, downloadBytes, embeddedNegatives, embeddedPositives, encode,
   FORMAT_LABEL, openAdvanced, other, outcome, python, RECURSION_AVAILABLE, ref, REVOKED_TXT, routeHttps, secureDns, selectFiles, singleFormatCases, soa,
@@ -171,6 +172,7 @@ test('preflight failures never reach a resolver; malformed is not unsigned', asy
 test('the DoH wire protocol: authenticated TXT, or a proven unsigned delegation plus one publisher HTTPS line', async ({ page, browserName }) => {
   test.setTimeout(120_000);
   const sample = wireFixture();
+  const target = new URL(httpsKeyUrl('example.org', 'key1', parseKeyRecord(sample.txt)!.fingerprint));
   const extraProofs = {
     'optout-rsa-big-exp': makeOptOutProof('rsa-big-exp'),
     'optout-ed25519': makeOptOutProof('ed25519'),
@@ -186,20 +188,20 @@ test('the DoH wire protocol: authenticated TXT, or a proven unsigned delegation 
     if (request.method() !== 'GET' || request.postData() !== null || headers.referer || headers.cookie) {
       problems.push(`${mode}: ${request.method()} ${url.href} sent a body, a referrer or a cookie`);
     }
-    if (url.href === ref.https_url) {
+    if (url.href === target.href) {
       requests.push('publisher');
       if (mode === 'https-error') return route.abort();
       if (mode.startsWith('redirect-')) {
         const host = mode === 'redirect-www' ? 'www.example.org' : 'other.example';
-        return route.fulfill({ status: 302, headers: { ...ACAO, Location: `https://${host}/.well-known/sdpp/key1.txt` } });
+        return route.fulfill({ status: 302, headers: { ...ACAO, Location: `https://${host}${target.pathname}` } });
       }
-      const body = mode === 'wrong-key' ? ref.https_body : mode === 'oversize' ? sample.body + 'x'.repeat(300)
-        : mode === 'bare-cr' ? sample.txt + '\r'
+      const body = mode === 'wrong-key' ? ref.https_body : mode === 'oversize' ? sample.body + 'x'.repeat(512)
+        : mode === 'bare-cr' ? sample.body.trimEnd() + '\r'
         : mode === 'revoked-confirmed' ? REVOKED_TXT + '\n' : sample.body;
       return route.fulfill({ status: mode === 'missing-https' ? 404 : 200,
         contentType: mode === 'wrong-type' ? 'text/html' : 'text/plain', headers: ACAO, body });
     }
-    if (url.pathname === '/.well-known/sdpp/key1.txt') {
+    if (url.pathname === target.pathname) {
       requests.push(`redirected ${url.hostname}`);
       return route.fulfill({ status: 200, contentType: 'text/plain', headers: ACAO, body: sample.body });
     }

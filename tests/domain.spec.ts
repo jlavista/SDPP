@@ -1,7 +1,7 @@
 // Publisher diagnostics: DNS authorization and the publication requirements for each path.
 import { expect, test } from '@playwright/test';
 import {
-  ACAO, answerDns, AUTHENTIC_DATA, dnsResponse, dohQuery, noOverflow, other, permaReply, ref, relayUrl, REVOKED_TXT, routeHttps, sdppNetInsecure, soa,
+  ACAO, answerDns, AUTHENTIC_DATA, dnsResponse, dohQuery, noOverflow, other, permaReply, ref, relayRequest, REVOKED_TXT, routeHttps, sdppNetInsecure, soa,
 } from './helpers';
 
 /** A 2,592-octet ML-DSA-87 public key whose SHA-512 is not the reference key's `ph`. */
@@ -24,28 +24,29 @@ test('the domain checker reports DNSSEC, resolver agreement, revocation and opti
       if (mode === 'https-error') return route.abort();
       if (mode.startsWith('redirect-')) {
         const host = mode === 'redirect-www' ? 'www.example.org' : 'other.example';
-        return route.fulfill({ status: 302, headers: { ...ACAO, Location: `https://${host}/.well-known/sdpp/key1.txt` } });
+        return route.fulfill({ status: 302, headers: { ...ACAO, Location: ref.https_url.replace('example.org', host) } });
       }
-      const body = mode === 'crlf' ? ref.dns_txt + '\r\n' : mode === 'wrong-key' ? other.https_body : mode === 'oversize' ? ref.https_body + 'x'.repeat(300)
-        : mode === 'revoked-confirmed' ? REVOKED_TXT + '\n' : ref.https_body;
+      const body = mode === 'crlf' ? ref.https_body.replace('\n', '\r\n') : mode === 'wrong-key' ? other.https_body
+        : mode === 'oversize' ? ref.https_body + 'x'.repeat(512) : ref.https_body;
       return route.fulfill({ status: mode === 'missing-https' ? 404 : 200,
         contentType: mode === 'wrong-type' ? 'text/html' : 'text/plain', headers: ACAO, body });
     }
     if (url.href === ref.pub_url) {
       requests.push('pub');
       if (state.pub === 'missing') return route.fulfill({ status: 404, contentType: 'text/plain', headers: ACAO, body: 'Not found' });
-      const pub = state.pub === 'ok' || state.pub === 'mspublisher' ? ref.public_key_base64 : state.pub === 'wrong' ? wrongPub : other.public_key_base64;
+      const pub = state.pub === 'ok' || state.pub === 'mspublisher' ? ref.pub_body :
+        state.pub === 'wrong' ? ref.pub_body.replace(ref.public_key_base64, wrongPub) : other.pub_body.replace('s=key2', 's=key1');
       const contentType = state.pub === 'mspublisher' ? 'application/x-mspublisher' : 'text/plain';
-      return route.fulfill({ status: 200, contentType, headers: ACAO, body: pub + '\n' });
+      return route.fulfill({ status: 200, contentType, headers: ACAO, body: pub });
     }
-    if (url.pathname === '/.well-known/sdpp/key1.txt') {
+    if (url.pathname === new URL(ref.https_url).pathname) {
       requests.push(`redirected ${url.hostname}`);
       return route.fulfill({ status: 200, contentType: 'text/plain', headers: ACAO, body: ref.https_body });
     }
     if (url.href === 'https://data.iana.org/rdap/dns.json') {
       return route.fulfill({ status: 404, contentType: 'text/plain', headers: ACAO, body: 'Not found' });
     }
-    if (url.href === `${relayUrl}?domain=example.org&selector=key1`) {
+    if (url.href === relayRequest('example.org', 'key1', ref.key_fingerprint_base64)) {
       requests.push('relay');
       return route.fulfill({ headers: ACAO, contentType: 'application/json',
         body: JSON.stringify(permaReply('example.org', 'key1', ref.dns_txt, '2025-01-01T00:00:00.000Z')) });
@@ -129,8 +130,7 @@ test('the domain checker reports DNSSEC, resolver agreement, revocation and opti
   await run('secure', 'wrong', 'Ready (DNSSEC)',
     'Optional .pub key file does not match ph in the DNS record (its SHA-512 differs): it is a different key. Verifiers never use .pub.');
   await expect(result).not.toContainText('Verifiers cannot confirm');
-  await run('secure', 'short', 'Ready (DNSSEC)',
-    'Optional .pub key file has 1952 octets; ML-DSA-87 public keys have 2592. Verifiers never use .pub.');
+  await run('secure', 'short', 'Ready (DNSSEC)', 'Optional .pub key file algorithm mismatch.');
   await expect(result).not.toContainText('Verifiers cannot confirm');
   expect(requests).toEqual(['TXT key1._sdpp.example.org', 'pub']);
   await run('disagree', 'ok', 'Not ready', 'Resolvers disagree on the key record');
@@ -140,7 +140,7 @@ test('the domain checker reports DNSSEC, resolver agreement, revocation and opti
   await expect(result).not.toContainText('Verifiers cannot confirm');
 
   await run('unsigned', 'ok', 'Setup incomplete', 'Confirmed unsigned delegation (no DNSSEC).',
-    'HTTP 200, text/plain, CORS-readable. The line is byte-identical to the DNS key record.',
+    'HTTP 200, text/plain, CORS-readable. The labeled record matches the DNS key and identity.',
     'Present; its SHA-512 equals ph (ML-DSA-87 public key).', 'Confirm a matching witness capture.');
   expect(requests.filter(r => r === 'publisher' || r === 'pub').sort()).toEqual(['pub', 'publisher']);
   const checkRecord = async (expected: string) => {
@@ -163,13 +163,12 @@ test('the domain checker reports DNSSEC, resolver agreement, revocation and opti
   const failures: [string, string][] = [
     ['missing-https', 'Server returned HTTP 404 (expected HTTP 200).'],
     ['wrong-type', 'Content-Type was text/html (expected text/plain).'],
-    ['oversize', 'Response exceeds the 256-octet limit for the key record line.'],
-    ['wrong-key', 'But the body is not the DNS line byte for byte'],
+    ['oversize', 'Response exceeds the 512-octet limit for the key record line.'],
+    ['wrong-key', 'Selector mismatch.'],
     ['https-error', 'Browser request to example.org failed or was blocked.'],
   ];
   for (const [mode, reason] of failures) {
-    await run(mode, 'ok', 'Setup incomplete', 'For witnesses, serve the same line at ' +
-      'https://example.org/.well-known/sdpp/key1.txt without redirects.', reason);
+    await run(mode, 'ok', 'Setup incomplete', `For witnesses, serve the labeled record at ${ref.https_url} without redirects.`, reason);
   }
 
   await run('nxdomain', 'ok', 'Not ready', 'No DNS TXT record exists at key1._sdpp.example.org.',
@@ -177,8 +176,8 @@ test('the domain checker reports DNSSEC, resolver agreement, revocation and opti
   expect(requests.filter(r => r === 'publisher' || r === 'pub')).toEqual([]);
   await run('revoked', 'ok', 'Revoked (DNS)', 'The key record revokes the selector (empty ph=).',
     'Captures cannot undo revocation.');
-  expect(requests.filter(r => r === 'publisher' || r === 'pub')).toEqual(['publisher']);
-  await run('revoked-confirmed', 'ok', 'Revoked (DNS)', 'The website copy agrees.');
+  expect(requests.filter(r => r === 'publisher' || r === 'pub')).toEqual([]);
+  await expect(result).toContainText('an empty ph cannot identify the prior filename');
   await run('secure-revoked', 'ok', 'Revoked (DNSSEC)', 'is revoked, authenticated by DNSSEC');
   expect(requests).toEqual(['TXT key1._sdpp.example.org']);
   for (const mode of ['indeterminate', 'indeterminate-revoked']) {
@@ -192,10 +191,10 @@ test('the domain checker reports DNSSEC, resolver agreement, revocation and opti
   if (browserName === 'chromium') {
     await run('redirect-www', 'ok', 'Setup incomplete',
       'For witnesses, avoid redirects and use only an optional final LF.',
-      'after an allowed redirect to https://www.example.org/.well-known/sdpp/key1.txt');
+      `after an allowed redirect to ${ref.https_url.replace('example.org', 'www.example.org')}`);
     expect(requests).toContain('redirected www.example.org');
     await checkRecord('Setup incomplete');
-    await run('redirect-other', 'ok', 'Setup incomplete', 'Redirected to https://other.example/.well-known/sdpp/key1.txt; ' +
+    await run('redirect-other', 'ok', 'Setup incomplete', `Redirected to ${ref.https_url.replace('example.org', 'other.example')}; ` +
       'only one redirect to the same path on www.example.org is allowed.');
   }
   expect(problems).toEqual([]);
@@ -218,4 +217,44 @@ test('the domain checker reports DNSSEC, resolver agreement, revocation and opti
   await page.setViewportSize({ width: 320, height: 800 });
   expect(await noOverflow(page)).toBe(true);
   expect(problems).toEqual([]);
+});
+
+test('offline public file inspection ignores the download name; separate HTTPS inspection does not authorize', async ({ page }) => {
+  const requests: string[] = [];
+  let response = ref.https_body;
+  await page.route(/^https:\/\//, route => {
+    requests.push(route.request().url());
+    return route.fulfill({ headers: ACAO, contentType: 'text/plain', body: response });
+  });
+  await page.goto('./check-domain.html');
+  await page.getByText('Inspect a public file offline', { exact: true }).click();
+  const input = page.locator('#inspect-public-file');
+  const output = page.locator('#inspect-result');
+  for (const [body, url] of [[ref.https_body, ref.https_url], [ref.pub_body, ref.pub_url]]) {
+    await input.setInputFiles({ name: 'download.txt', mimeType: 'text/plain', buffer: Buffer.from(body) });
+    await expect(output).toContainText('example.org, selector key1');
+    await expect(output).toContainText(url);
+    await expect(output).toContainText('Authorization and ownership not verified');
+  }
+  await input.setInputFiles({ name: ref.https_url.split('/').pop()!, mimeType: 'text/plain', buffer: Buffer.from(ref.dns_txt) });
+  await expect(output).toContainText('Malformed');
+  await input.setInputFiles({ name: 'download.txt', mimeType: 'text/plain',
+    buffer: Buffer.from(ref.https_body.replace(ref.key_fingerprint_base64, '')) });
+  await expect(output).toContainText('Revocation: the original fingerprint is needed');
+  expect(requests).toEqual([]);
+  await page.getByLabel('Signing domain').fill('example.org');
+  await page.getByLabel('Key selector').fill('key1');
+  await page.getByText('Look up a record by its original fingerprint', { exact: true }).click();
+  await page.locator('#original-ph').fill(ref.key_fingerprint_base64);
+  await page.locator('#inspect-https').click();
+  await expect(page.locator('#historical-result')).toContainText('No DNS authorization or historical ownership verified');
+  response = ref.https_body.replace('\n', '\r\n');
+  await page.locator('#inspect-https').click();
+  await expect(page.locator('#historical-result')).toContainText('Malformed');
+  await page.getByLabel('Signing domain').fill('Press.bücher.example.');
+  response = ref.https_body.replace('example.org', 'press.xn--bcher-kva.example');
+  await page.locator('#inspect-https').click();
+  const idnUrl = ref.https_url.replace('example.org', 'press.xn--bcher-kva.example');
+  await expect(page.locator('#historical-result')).toContainText(idnUrl);
+  expect(requests).toEqual([ref.https_url, ref.https_url, idnUrl]);
 });

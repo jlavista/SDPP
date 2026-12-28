@@ -12,13 +12,14 @@ import httpx
 from . import api, core, doh, witness
 
 
-def _location(url):
-    return Path.home() / ".sdpp" / "witnesses" / (hashlib.sha256(url.encode("ascii")).hexdigest() + ".json")
+def _location(url, selector, ph):
+    scope = f"{url}\n{selector}\n{ph}"
+    return Path.home() / ".sdpp" / "witnesses" / (hashlib.sha256(scope.encode("ascii")).hexdigest() + ".json")
 
 
-def stored(domain, selector):
-    url = doh.https_key_url(domain, selector)
-    path = _location(url)
+def stored(domain, selector, ph):
+    url = doh.https_key_url(domain, selector, ph)
+    path = _location(url, selector, ph)
     if not path.exists():
         return ()
     with path.open("rb") as file:
@@ -26,21 +27,23 @@ def stored(domain, selector):
     if len(data) > 4096:
         raise ValueError("Witness locator file too large")
     doc = json.loads(data)
-    if (not isinstance(doc, dict) or doc.get("url") != url or not isinstance(doc.get("pointers"), list)
+    if (not isinstance(doc, dict) or doc.get("url") != url or doc.get("selector") != selector or doc.get("ph") != ph
+            or not isinstance(doc.get("pointers"), list)
             or len(doc["pointers"]) > 4 or not all(isinstance(v, str) for v in doc["pointers"])):
         raise ValueError(f"Invalid witness locator file: {path}")
     return tuple(core.check_witness_pointer(v) for v in doc["pointers"])
 
 
-def remember(domain, selector, pointer):
+def remember(domain, selector, ph, pointer):
     core.check_witness_pointer(pointer)
-    url = doh.https_key_url(domain, selector)
-    values = [p for p in stored(domain, selector) if p.partition(":")[0] != pointer.partition(":")[0]]
+    url = doh.https_key_url(domain, selector, ph)
+    values = [p for p in stored(domain, selector, ph) if p.partition(":")[0] != pointer.partition(":")[0]]
     if len(values) >= 4:
         raise ValueError("Too many stored witness locators")
-    path = _location(url)
+    path = _location(url, selector, ph)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    api._replace(path, json.dumps({"url": url, "pointers": [*values, pointer]}).encode("ascii"))
+    doc = {"url": url, "selector": selector, "ph": ph, "pointers": [*values, pointer]}
+    api._replace(path, json.dumps(doc).encode("ascii"))
 
 
 def _request(method, endpoint, auth, **kwargs):
@@ -91,14 +94,14 @@ def _wayback(url, auth, expected, row):
         receipt = _request("GET", endpoint + "/status/" + job, auth)
 
 
-def save(domain, selector, key, ids, *, confirm=False, pointer=None):
+def save(domain, selector, key, ids, *, ph=None, confirm=False, pointer=None):
     selected = witness.policy(ids)
     if pointer is not None and ("perma" not in selected or not core.check_witness_pointer(pointer).startswith("perma:")):
         raise ValueError("Expected a Perma.cc pointer for the selected service")
-    url = doh.https_key_url(domain, selector)
-    expected = doh.fetch_https_key(domain, selector, exact_url=True)
-    if expected not in (key.encode("ascii"), key.encode("ascii") + b"\n"):
-        raise core.DiscoveryError("Live key file must match DNS exactly before saving")
+    ph = core.publication_ph(key, ph)
+    url = doh.https_key_url(domain, selector, ph)
+    expected = doh.fetch_https_key(domain, selector, ph, exact_url=True)
+    core.validate_key_file(expected, domain, selector, None, ph, core.key_file_stem(ph) + ".txt", dns_txt=key)
     access, secret = os.getenv("IA_ACCESS_KEY"), os.getenv("IA_SECRET_KEY")
     api_key = os.getenv("PERMA_API_KEY")
     results = []
@@ -127,7 +130,7 @@ def save(domain, selector, key, ids, *, confirm=False, pointer=None):
             else:
                 row["link"] = "https://perma.cc/"
             if "pointer" in row:
-                remember(domain, selector, row["pointer"])
+                remember(domain, selector, ph, row["pointer"])
         except (core.DiscoveryError, core.FormatError, OSError, ValueError, httpx.HTTPError) as exc:
             row.update(status="error", error=str(exc) if not isinstance(exc, httpx.HTTPError) else "Archive unavailable")
     return results
@@ -138,7 +141,7 @@ def add(payload: bytes, pointers=()):
     changed = False
     for line in core.split_sidecar(payload):
         record = core.parse(line.decode("ascii"))
-        values = pointers or stored(record.domain, record.selector)
+        values = pointers or stored(record.domain, record.selector, api.key_fingerprint(record.public_key))
         existing = {v for k, v in record.evidence if k == "wit"}
         for value in values:
             if value not in existing:

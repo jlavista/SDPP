@@ -120,6 +120,8 @@ export interface TimeProof extends TimestampTrust {
   notAfter: number;
 }
 export interface Result {
+  /** From the locally validated signature; does not imply DNS authorization. */
+  keyFingerprint?: string;
   resolvers?: readonly string[];
   witnesses?: Witness[];
   threshold?: number;
@@ -207,7 +209,7 @@ export interface VerifyOptions extends FileOptions {
   minWitnesses?: number;
   witnessGet?: (url: string, limit: number, signal: AbortSignal, at?: number) => Promise<Uint8Array>;
   /** Explicitly authorize publisher contact. Pass fetchHttpsKey or a callback returning the key body. */
-  fetchHttpsKey?: (domain: string, selector: string) => Uint8Array | string | Promise<Uint8Array | string>;
+  fetchHttpsKey?: (domain: string, selector: string, ph: string) => Uint8Array | string | Promise<Uint8Array | string>;
 }
 export interface TimestampTargetOptions {
   /** 1-based record number or `last` (default 1). */
@@ -408,15 +410,21 @@ export function revocationTxtRecord(algorithm: Algorithm | string = DEFAULT_ALGO
   return core.revocationLine(algorithmArg(algorithm));
 }
 
-/** `https://<domain>/.well-known/sdpp/<selector>.txt`. */
-export function httpsKeyUrl(domain: string, selector: string): string {
-  core.owner(domain, selector);
-  return core.httpsKeyUrl(domain, selector);
+/** Grouped first 100 bits of a canonical Base64 SHA-512 fingerprint. */
+export function keyFileStem(ph: string): string {
+  return core.keyFileStem(ph);
 }
 
-/** The body to serve at httpsKeyUrl: the DNS line plus LF. */
-export function httpsKeyFile(key: Uint8Array | PrivateKey, notAfter?: number): string {
-  return dnsTxtRecord(key, notAfter) + '\n';
+export function httpsKeyUrl(domain: string, selector: string, ph: string): string {
+  return core.httpsKeyUrl(domain, selector, ph);
+}
+
+export function httpsKeyFile(key: Uint8Array | PrivateKey, domain: string, selector: string, notAfter?: number): string {
+  return core.httpsRecordLine(domain, selector, dnsTxtRecord(key, notAfter)) + '\n';
+}
+
+export function revocationKeyFile(domain: string, selector: string, algorithm: Algorithm = DEFAULT_ALGORITHM): string {
+  return core.httpsRecordLine(domain, selector, revocationTxtRecord(algorithm)) + '\n';
 }
 
 /** Pinned IANA DNSSEC Root Trust Anchors used for archived `dns=` chain validation. */
@@ -428,15 +436,29 @@ export function archivalImprintInput(record: SdppRecord, binding = 'detached'): 
   return plain(rawArchivalImprintInput(core.signingInput(record.unsigned, binding), record.signature, core.from64(record.dnsArchive)));
 }
 
-/** `https://<domain>/.well-known/sdpp/<selector>.pub`. */
-export function publicKeyUrl(domain: string, selector: string): string {
-  core.owner(domain, selector);
-  return core.publicKeyUrl(domain, selector);
+export function publicKeyUrl(domain: string, selector: string, ph: string): string {
+  return core.publicKeyUrl(domain, selector, ph);
 }
 
-/** `Base64(publicKey)` plus LF: the optional discovery file at publicKeyUrl (verifiers never use it). */
-export function publicKeyFile(key: Uint8Array | PrivateKey): string {
-  return core.base64(rawPublicKey(key)) + '\n';
+export function publicKeyFile(key: Uint8Array | PrivateKey, domain: string, selector: string): string {
+  return core.publicKeyLine(domain, selector, rawPublicKey(key)) + '\n';
+}
+
+/** Strictly inspect a public file by content. No network requests or assertion of authorization. */
+export function inspectPublicFile(bytes: Uint8Array, expected?: {
+  domain: string; selector: string; algorithm: string; fingerprint: string; filename?: string;
+}): {
+  domain: string; selector: string; algorithm: string; fingerprint: string;
+  filename: string | null; url: string | null; authorized: false; publicKey?: Uint8Array;
+  revoked?: boolean; notAfter?: number | null;
+} {
+  return core.inspectPublicFile(bytesArg(bytes, 'bytes'), expected);
+}
+
+/** Pass existing and proposed active files together before writing either extension. */
+export function checkKeyPublications(files: Iterable<Uint8Array>): void {
+  const index = new core.PublicationIndex();
+  for (const body of files) index.check(inspectPublicFile(body), true);
 }
 
 // --- 2. Signing ------------------------------------------------------------------------------------------------
@@ -793,6 +815,7 @@ function archiveEvidenceCopy(value: core.ArchiveEvidence | null | undefined): Ar
 
 function report(value: core.Report): Report {
   const records = value.records.map((r): Result => ({
+    ...(r.keyFingerprint ? { keyFingerprint: r.keyFingerprint } : {}),
     ...(r.resolvers ? { resolvers: r.resolvers.map(p => p.toLowerCase()) } : {}),
     ...(r.witnesses ? { witnesses: r.witnesses, threshold: r.threshold, minWitnesses: r.minWitnesses,
       firstSeen: r.firstSeen, onRecordSince: r.onRecordSince, recent: r.recent, conflict: r.conflict } : {}),
@@ -828,8 +851,8 @@ export async function verify(data: Uint8Array, options: VerifyOptions = {}): Pro
   const confirm: core.Confirm | undefined = options.offlineArchiveOnly
     ? undefined
     : fetchKey
-      ? async (domain, selector) => {
-        const body = await fetchKey(domain, selector);
+      ? async (domain, selector, ph) => {
+        const body = await fetchKey(domain, selector, ph);
         return typeof body === 'string' ? new TextEncoder().encode(body) : bytesArg(body, 'body');
       }
       : undefined;
@@ -859,12 +882,12 @@ export async function lookupKey(domain: string, selector: string, options: { res
 }
 
 /**
- * Whether a redirect from httpsKeyUrl(domain, selector) may be followed: status 301, 302, 307 or 308 to the same path
+ * Whether a redirect from httpsKeyUrl(domain, selector, ph) may be followed: status 301, 302, 307 or 308 to the same path
  * on the alternate host (`www.<domain>`, or `<domain>` without its leading `www.`), default port, no userinfo, query or
  * fragment. A relative Location is resolved against the request URL first.
  */
-export function redirectAllowed(domain: string, selector: string, status: number, location: string): boolean {
-  return core.redirectAllowed(domain, selector, status, location);
+export function redirectAllowed(domain: string, selector: string, ph: string, status: number, location: string): boolean {
+  return core.redirectAllowed(domain, selector, ph, status, location);
 }
 
 /** True when the report has at least one record and every record is Verified. */
@@ -874,13 +897,18 @@ export function isVerified(value: Report): boolean {
 }
 
 /**
- * GET httpsKeyUrl(domain, selector): HTTPS only, no credentials, query or referrer, ≤ 256 octets, HTTP 200 and
+ * GET httpsKeyUrl(domain, selector, ph): HTTPS only, no credentials, query or referrer, ≤ 512 octets, HTTP 200 and
  * `text/plain`, public destinations only, at most one redirect allowed by redirectAllowed. Returns the body.
  */
-export async function fetchHttpsKey(domain: string, selector: string): Promise<Uint8Array> {
-  core.owner(domain, selector);
-  return publisherGet(domain, `/.well-known/sdpp/${selector}.txt`, core.MAX_HTTPS_LINE, HTTPS_DEADLINE_MS,
-    'Publisher HTTPS key line');
+export async function fetchHttpsKey(domain: string, selector: string, ph: string): Promise<Uint8Array> {
+  const path = new URL(httpsKeyUrl(domain, selector, ph)).pathname;
+  const body = await publisherGet(domain, path, core.MAX_HTTPS_LINE, HTTPS_DEADLINE_MS, 'Publisher HTTPS key line');
+  const record = core.parseHttpsRecord(core.octets(body).replace(/\r?\n$/, ''));
+  if (!record) throw new core.DiscoveryError('Malformed publisher record');
+  if (record.domain !== domain) throw new core.DiscoveryError('Publisher domain mismatch');
+  if (record.selector !== selector) throw new core.DiscoveryError('Publisher selector mismatch');
+  if (!record.revoked && record.fingerprint !== ph) throw new core.DiscoveryError('Publisher key hash mismatch');
+  return body;
 }
 
 // --- 5. RFC 3161 timestamps ------------------------------------------------------------------------------------

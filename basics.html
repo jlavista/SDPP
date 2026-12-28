@@ -22,7 +22,7 @@
         <h1>How SDPP works</h1>
         <p class="lede">A colleague forwards you a company press release. It looks official, but how can you tell whether the company signed this copy?</p>
       </div>
-      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-04</code></a></p>
+      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-05</code></a></p>
     </header>
 
     <div class="primer">
@@ -83,7 +83,7 @@
         </section>
         <section>
           <h2 id="witnesses" tabindex="-1">Public record (witnesses)</h2>
-          <p>For unsigned DNS, the company serves the exact DNS line as <code>press1.txt</code> on its website. An independent archive such as the Internet Archive or Arquivo.pt fetches and dates that file. The publisher confirms a match before using the key and requests another capture after each change. Readers can check the saved line without visiting the company's website.</p>
+          <p>For unsigned DNS, the company serves the labeled <code>&lt;stem&gt;.txt</code> record on its website. An independent archive such as the Internet Archive or Arquivo.pt fetches and dates that file. The publisher confirms a match before using the key and requests another capture after each change. Readers can check the saved line without visiting the company's website.</p>
           <figure>
             <p><strong>File and signature</strong> &rarr; Check the bytes on your device<br>
             <strong>DNSSEC</strong> &rarr; Check the authenticated fingerprint<br>
@@ -91,7 +91,7 @@
             <figcaption>DNS authorizes the key today. A matching copy shows what an archive saw on a particular date.</figcaption>
           </figure>
           <p>Suppose an archive saw the same record in April and June, but a different one in May. Only June counts toward the current run. If the newest copy differs from DNS, verification stops. If no copy is available, the verifier reports only what it could check. Three agreeing resolvers alone do not show that the company obtained a capture.</p>
-          <p><strong>Privacy:</strong> the file stays on your device. For unsigned DNS, this browser checks archives through the SDPP relay by default, not the publisher's site. Resolvers and the relay can see your IP address, domain, selector and lookup time. You can turn archive checks off. Confirming the record directly with the company requires your permission. See <a href="./privacy.html">what each service sees</a>.</p>
+          <p><strong>Privacy:</strong> the file stays on your device. For unsigned DNS, this browser checks archives through the SDPP relay by default, not the publisher's site. Resolvers and the relay can see your IP address, domain, selector and lookup time. The relay also sees the public key fingerprint. You can turn archive checks off. Confirming the record directly with the company requires your permission. See <a href="./privacy.html">what each service sees</a>.</p>
         </section>
         <section>
           <h2 id="offline" tabindex="-1">What can I verify offline?</h2>
@@ -107,7 +107,7 @@
             <dt>Verified (DNSSEC)</dt><dd>The signature matches, and your device or a trusted resolver authenticated the domain's public-key record using DNS Security Extensions (DNSSEC).</dd>
             <dt>Verified (DNS + public record)</dt><dd>Three resolvers agree, and at least one archive saved the same record, with no later conflict among the copies checked. A warning appears while the oldest matching copy is less than 30 days old.</dd>
             <dt>Verified (DNS, 3 resolvers)</dt><dd>Three resolvers agree, but there are no qualifying archive copies, or you turned the archive check off.</dd>
-            <dt>Verified (DNS + HTTPS)</dt><dd>After three resolvers agreed and public evidence fell short, you allowed a direct check. The publisher served the same line.</dd>
+            <dt>Verified (DNS + HTTPS)</dt><dd>After three resolvers agreed and public evidence fell short, you allowed a direct check. The publisher served the matching labeled record.</dd>
           </dl>
           <p>An unsigned delegation is not a DNSSEC failure. If DNSSEC fails or its status is unclear, the verifier reports <strong>Unable to verify</strong>, without trying the website. A missing or conflicting key also prevents verification. An explicitly withdrawn key gives <strong>Revoked</strong>. If neither a <code>.sdpp</code> sidecar nor an embedded signature is present, the result is <strong>Unsigned</strong>; absence of a signature does not indicate tampering. See the full <a href="./verify-file.html#guide">result guide</a> for all outcomes.</p>
           <p>Even a valid signature does not promise that the $12.4M figure is accurate. The company supplies its own signing date. The same signature file usually also carries a receipt from an independent timestamp authority. If you trust that authority and its receipt checks out, you know the signature already existed by that time. You still do not know exactly when the company signed or published the press release.</p>

@@ -60,8 +60,8 @@ sdpp --help</code></pre>
           <ol>
             <li><strong>Create a key.</strong> Choose a passphrase when asked:
               <pre><code>sdpp keygen --domain example.org --selector press1</code></pre>
-              This writes <code>press1.pem</code> (your private key, encrypted, which also names <code>example.org</code> and <code>press1</code>), <code>press1.txt</code> (the DNS record) and <code>press1.pub</code> (the public key).</li>
-            <li><strong>Publish the key.</strong> Use DNSSEC if available. Add a TXT record named <code>press1._sdpp.example.org</code> whose value is the line in <code>press1.txt</code>; it starts with <code>v=SDPP1; a=mldsa87; ph=</code>. With unsigned DNS, also serve <code>press1.txt</code> at <code>https://example.org/.well-known/sdpp/press1.txt</code> and <a href="#witness">confirm a witness capture</a>. Then check it:
+              This writes <code>press1.pem</code> (encrypted private key), plus <code>&lt;stem&gt;.txt</code> and <code>&lt;stem&gt;.pub</code>. Both public filenames use the same key fingerprint prefix.</li>
+            <li><strong>Publish the key.</strong> Use DNSSEC if available. Add a TXT record named <code>press1._sdpp.example.org</code> with the DNS value printed by the command; it starts with <code>v=SDPP1; a=mldsa87; ph=</code>. With unsigned DNS, serve the labeled <code>.txt</code> under <code>https://example.org/.well-known/sdpp/</code> with its generated name and <a href="#witness">confirm a witness capture</a>. Then check it:
               <pre><code>sdpp check-domain example.org press1</code></pre></li>
             <li><strong>Sign a file.</strong> The key file supplies the domain and selector. The signature goes inside the PDF. The tool also requests a timestamp. You can send the signed copy privately:
               <pre><code>sdpp sign report.pdf --embed --key press1.pem</code></pre></li>
@@ -90,7 +90,10 @@ SDPP-Selector: press1
 
 -----BEGIN ENCRYPTED PRIVATE KEY-----
 &hellip;</code></pre>
-          <p>The signing commands read the domain and selector from these lines, so you type them only once. The passphrase protects the key, not these lines. Keep the file private and off your web server. <code>SELECTOR.txt</code> holds the one-line key record to publish, such as <code>v=SDPP1; a=mldsa87; ph=&hellip;</code>, a SHA-512 fingerprint of the public key that fits in a single DNS string. <code>SELECTOR.pub</code> is the public key itself, which you may also serve at <code>/.well-known/sdpp/SELECTOR.pub</code>. Existing files are never overwritten.</p>
+          <p>The signing commands read the domain and selector from these lines. The passphrase protects the key, not these lines. Keep the file private. The public <code>.txt</code> includes the domain and selector before the algorithm and full fingerprint. The optional <code>.pub</code> contains the same labels and the full public key. Both names use the first 100 bits of the key digest in lowercase Base32, grouped in fours.</p>
+          <p>Inspect a renamed public file offline, or explicitly contact the publisher using the original fingerprint. Neither action establishes authorization.</p>
+          <pre><code>sdpp inspect-key download.txt
+sdpp lookup-key --domain example.org --selector press1 --ph &lt;full-Base64-fingerprint&gt;</code></pre>
           <p>Keep a list of the selectors you use. Never reuse a selector, even after revocation or deletion. <a href="./rotate.html">Rotate to a new selector</a> when changing keys or algorithms.</p>
         </section>
 
@@ -212,7 +215,7 @@ Domain age is informational: it never changes the results above.</code></pre>
         </section>
         <section>
           <h2 id="witness" tabindex="-1"><code>sdpp witness</code>: save and check a public key record</h2>
-          <p>Available in the <a href="./downloads.html#preview">CLI and Python previews</a>. Use one command per selector. <code>status</code> compares selected archives with live DNS, even for DNSSEC, without visiting the publisher. <code>save</code> first visits the exact <code>https://DOMAIN/.well-known/sdpp/SELECTOR.txt</code> URL to check that it matches DNS without a redirect. By default it prints manual links, not capture receipts.</p>
+          <p>Use one command per selector. <code>status</code> compares selected archives with the expected labeled record without visiting the publisher. <code>save</code> first visits the exact <code>https://DOMAIN/.well-known/sdpp/STEM.txt</code> URL and checks it without a redirect. By default it prints manual links, not capture receipts. Keep the full fingerprint: after revocation use <code>--ph</code> with that original value to locate the tombstone.</p>
           <pre><code>sdpp witness save --domain example.org --selector press1
         sdpp witness save --domain example.org --selector press1 --witness ia --confirm
         sdpp witness save --domain example.org --selector press1 --witness perma --pointer perma:AB12-CD34

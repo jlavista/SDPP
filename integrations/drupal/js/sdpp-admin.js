@@ -35,12 +35,16 @@
         const selector = (document.getElementById('sdpp-field-selector')?.value || '').trim();
         const ownerEl = document.getElementById('sdpp-dns-owner');
         const hintEl = document.getElementById('sdpp-dns-hint');
+        const dnsEl = document.getElementById('sdpp-dns-value');
+        if (dnsEl) dnsEl.textContent = '';
         if (!domain || !selector) return;
         try {
           const sdpp = await loadSdpp();
           const host = sdpp.suggestedDnsHost(domain, selector);
           if (ownerEl) ownerEl.textContent = host.shortHost;
           if (hintEl) hintEl.textContent = `${host.hint} (Full DNS name: ${host.fullHost})`;
+          const body = document.getElementById('sdpp-field-txt')?.value;
+          if (dnsEl && body) dnsEl.textContent = sdpp.readRecord(body, domain, selector).dns;
         } catch {
           if (ownerEl) ownerEl.textContent = `${selector}._sdpp.${domain}`;
         }
@@ -90,13 +94,14 @@
             if (pass2El) pass2El.value = '';
             const txtEl = document.getElementById('sdpp-field-txt');
             const pubEl = document.getElementById('sdpp-field-pub');
-            if (txtEl) txtEl.value = bundle.txt;
+            if (domainEl) domainEl.value = bundle.domain;
+            if (txtEl) txtEl.value = bundle.httpsTxt;
             if (pubEl) pubEl.value = bundle.pub;
             await refreshDnsHint();
             setStatus(
               status,
               'ok',
-              `Key created for selector "${bundle.selector}"! Keep ${bundle.selector}.pem offline, click "Save configuration" below to publish /.well-known/sdpp/${bundle.selector}.txt, and add the DNS TXT record.`,
+              `Key created for selector "${bundle.selector}"! Keep ${bundle.selector}.pem offline, click "Save configuration" below to publish ${bundle.httpsTxtUrl}, and add the DNS TXT record.`,
             );
           } catch (err) {
             setStatus(status, 'error', err?.message || String(err));
@@ -107,12 +112,15 @@
       const checkBtn = context.querySelector('#sdpp-wiz-check');
       if (checkBtn && !checkBtn.dataset.sdppBound) {
         checkBtn.dataset.sdppBound = '1';
+        for (const name of ['domain', 'selector', 'txt']) {
+          document.getElementById(`sdpp-field-${name}`)?.addEventListener('input', refreshDnsHint);
+        }
         refreshDnsHint();
         checkBtn.addEventListener('click', async () => {
           const status = document.getElementById('sdpp-check-status');
           const domain = (document.getElementById('sdpp-field-domain')?.value || '').trim();
           const selector = (document.getElementById('sdpp-field-selector')?.value || '').trim();
-          const txt = (document.getElementById('sdpp-field-txt')?.value || '').trim();
+          const txt = document.getElementById('sdpp-field-txt')?.value;
           if (!domain || !selector) {
             setStatus(status, 'error', 'Enter a domain and selector first.');
             return;
@@ -120,7 +128,8 @@
           try {
             setStatus(status, 'info', `Checking ${domain} (${selector})...`);
             const sdpp = await loadSdpp();
-            const res = await sdpp.checkDomainLive(domain, selector, txt || undefined, undefined, {
+            const dns = txt ? sdpp.readRecord(txt, domain, selector).dns : undefined;
+            const res = await sdpp.checkDomainLive(domain, selector, dns, undefined, {
               witnesses: document.getElementById('sdpp-check-witnesses').checked,
               website: document.getElementById('sdpp-check-site').checked,
             });

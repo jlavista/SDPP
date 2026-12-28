@@ -46,8 +46,8 @@
             <div class="key-pair">
               <div class="key-file byte-plate">
                 <p class="kicker">Public files &middot; share these</p>
-                <p class="downloads"><a id="public-file" download="demo1.txt">demo1.txt</a><span aria-hidden="true"> / </span><a id="pub-file" download="demo1.pub">demo1.pub</a></p>
-                <p><code>demo1.txt</code> holds the key record that readers look up. It names the algorithm and a SHA-512 fingerprint (<code>ph</code>) of the <span id="key-size">public key</span>, which travels inside every signature and is also in <code>demo1.pub</code>.</p>
+                <p class="downloads"><a id="public-file" download>Key record (.txt)</a><br><a id="pub-file" download>Public key (.pub)</a></p>
+                <p>Both files name the domain and selector. The .txt record shows the SHA-512 fingerprint (ph) of the <span id="key-size">public key</span>. The .pub file and every signature contain the key itself. The filenames use the first 100 bits of the fingerprint.</p>
                 <code id="record-value"></code>
               </div>
               <div class="key-file pair-plate">
@@ -82,7 +82,7 @@
             <code id="https-url"></code>
             <details><summary>See the HTTPS line</summary><code id="https-value"></code></details>
             <button type="button" id="install-https" disabled>Install HTTPS line</button>
-            <p class="hint">The publisher confirms that a witness saved the same line. We simulate 31 days passing so you can see the stronger public-record result. The reader checks the archive, not the publisher.</p>
+            <p class="hint">The website adds the domain and selector to the DNS value. The publisher confirms that a witness saved this labeled record. We simulate 31 days passing so you can see the stronger public-record result. The reader checks the archive, not the publisher.</p>
           </div>
           <p class="hint" id="publication-hint" role="status"></p>
           <button type="button" class="primary" id="create-document" hidden>Create a document</button>

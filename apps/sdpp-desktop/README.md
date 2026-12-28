@@ -156,15 +156,14 @@ To put the CLI on your PATH, copy the binary into a PATH folder, e.g. `/usr/loca
   recommended, or **ML-DSA-65**, with smaller signatures) and a passphrase of at least 8
   characters. Three files are saved in the `sdpp-keys` folder in your home folder:
   `SELECTOR.pem` (the private key: two lines naming the domain and selector, then the key,
-  encrypted with the passphrase), `SELECTOR.txt` (the key record line) and `SELECTOR.pub` (the
-  public key). If a file with one of those names already exists, the three files are named
-  `SELECTOR-2` (then `SELECTOR-3`, …) instead; the selector itself stays the same. The result
-  shows:
+  encrypted with the passphrase), `STEM.txt` (the labeled key record) and `STEM.pub` (the
+  labeled public key). Existing files and locally used domain/selector pairs are protected
+  against replacement. Pick a new selector for a new key. The result shows:
   - the DNS TXT record to publish, with copy buttons: its name, `SELECTOR._sdpp.DOMAIN`, and
     its value, `v=SDPP1; a=mldsa87; ph=…` (also in zone-file form);
-  - the same line, to serve at `https://DOMAIN/.well-known/sdpp/SELECTOR.txt` for
+  - the labeled line, to serve at `https://DOMAIN/.well-known/sdpp/STEM.txt` for
     witness captures on unsigned DNS, and the optional public key at
-    `https://DOMAIN/.well-known/sdpp/SELECTOR.pub`;
+    `https://DOMAIN/.well-known/sdpp/STEM.pub`;
   - the revocation record to publish if the key is ever lost or stolen;
   - **Use this key to sign** and **Check domain**.
 
@@ -179,7 +178,7 @@ To put the CLI on your PATH, copy the binary into a PATH folder, e.g. `/usr/loca
 ## Key record witnesses
 
 **Publishers:** Use DNSSEC if possible. An authenticated TXT record needs no website file or archive.
-With unsigned DNS, check that three independent resolvers agree. Serve the exact line as `SELECTOR.txt`
+With unsigned DNS, check that three independent resolvers agree. Serve the labeled website line as `STEM.txt`
 and confirm a matching dated capture before signing. A fresh match is enough for setup.
 
 **Readers:** For unsigned DNS, three independent operators must return the same key record. Key record witnesses
@@ -192,7 +191,7 @@ skips witnesses. Internet Archive and Arquivo.pt supply raw copies; Perma.cc is 
 
 Under **Verify > Options**, select services and a minimum of one or two. Uncheck all to disable
 them. Inspect the **Public record** row for dates, links, differences and policy. Opting into
-publisher HTTPS explicitly shares your IP address, selector and the time and requires a match.
+publisher HTTPS explicitly shares your IP address, key hash prefix and time and requires a match.
 
 Choose **Keys > Key record witnesses** or run:
 
@@ -202,12 +201,12 @@ sdpp witness status --domain example.org --selector press1 --json
 sdpp evidence add-witness report.pdf.sdpp --out updated.sdpp
 ```
 
-Save visits the exact public `press1.txt` URL and checks DNS. It returns manual links unless you
+Save checks DNS and visits the exact hash-named public URL. It returns manual links unless you
 confirm account submission (`--confirm`, using `IA_ACCESS_KEY` and `IA_SECRET_KEY` or `PERMA_API_KEY`).
 Arquivo.pt saves are manual. Look for a matching replay (`first_seen`) in `witness status`, not just
 a submission or a link. Keep credentials out of commands.
 Use `--pointer perma:AB12-CD34` with `save` to remember an existing link you checked yourself.
-Public locators under `~/.sdpp/witnesses` are scoped to the key URL and added automatically when
+Public locators under `~/.sdpp/witnesses` are scoped to the key URL, selector and full digest and added automatically when
 signing. **Add pointers** uses stored hints for a signed file or sidecar. The CLI can also
 take repeated `--pointer` values. Without `--out` the CLI updates the signature file in place.
 Refresh captures at rotation, retirement and revocation. Never delay revocation in DNS.
@@ -215,6 +214,9 @@ Refresh captures at rotation, retirement and revocation. Never delay revocation 
 Use a new selector for every key or algorithm. Keep a list of used selectors: deletion and revocation
 do not release a selector for reuse. A retirement cutoff (`na`) can be set only once. Revoke by
 emptying `ph=` and omitting `na`; never reactivate a revoked selector.
+Save the original `ph` before revoking. At the original `.txt` URL serve the separate labeled
+revocation line shown by the wizard or `keygen`, then use `witness save --ph ORIGINAL_PH` with
+the original domain and selector. A DNS revocation needs no website file or capture.
 
 ## Command-line reference
 
@@ -230,10 +232,12 @@ sdpp sign-folder FOLDER --key KEY [--embed]
 sdpp verify FILE [--sidecar FILE.sdpp] [--resolver cloudflare|google|quad9|dnssb] [--tsa-ca PATH] [--no-tsa]
           [--no-witness | --witness ia,arquivo,perma] [--min-witnesses 1|2] [--local-dnssec] [--confirm-publisher]
           [--algorithms mldsa87,mldsa65] [--registration] [--json]
-sdpp witness save|status --domain DOMAIN --selector NAME [--witness ia,arquivo,perma]
+sdpp witness save|status --domain DOMAIN --selector NAME [--ph ORIGINAL_PH] [--witness ia,arquivo,perma]
           [--min-witnesses 1|2] [--pointer perma:AB12-CD34] [--confirm] [--json]
 sdpp evidence add-witness FILE [--pointer ID:LOCATOR] [--out PATH]
 sdpp inspect FILE [--sidecar FILE.sdpp] [--json]
+sdpp inspect-key FILE [--json]
+sdpp lookup-key --domain DOMAIN --selector NAME (--ph PH | --record FILE) [--json]
 sdpp check-domain DOMAIN SELECTOR [--resolver cloudflare|google|quad9|dnssb] [--no-witness] [--json]
 sdpp strip FILE --out FILE
 sdpp timestamp FILE (--out FILE | --in-place) [--renew] [--no-dns-evidence] [--record N|last]
@@ -256,12 +260,14 @@ sdpp help [COMMAND]
     (`--insecure-plaintext` writes it unencrypted, which is not recommended). It starts with the
     lines `SDPP-Domain: DOMAIN` and `SDPP-Selector: NAME` and an empty line, so `sign` and
     `sign-folder` never ask for them;
-  - `NAME.txt`, the key record line `v=SDPP1; a=<alg>; ph=<Base64 SHA-512 of the public key>`;
-  - `NAME.pub`, the public key in Base64 (an optional discovery file).
+  - `STEM.txt`, `v=SDPP1; d=DOMAIN; s=NAME; a=<alg>; ph=<fingerprint>` plus LF;
+  - `STEM.pub`, `v=SDPP1; d=DOMAIN; s=NAME; a=<alg>; p=<Base64 public key>` plus LF (optional).
 
-  It then prints what to publish: the DNS TXT record at `NAME._sdpp.DOMAIN` (the `NAME.txt`
-  line), and the URLs for `NAME.txt` (`https://DOMAIN/.well-known/sdpp/NAME.txt`, required for
-  unsigned DNS) and `NAME.pub` (`https://DOMAIN/.well-known/sdpp/NAME.pub`, optional).
+  Publish the printed DNS line `v=SDPP1; a=<alg>; ph=<fingerprint>` at `NAME._sdpp.DOMAIN`.
+  Keep any `; na=<cutoff>` identical in DNS and `.txt`. The fingerprint is padded Base64 of SHA-512
+  over the raw 1952 ML-DSA-65 or 2592 ML-DSA-87 public-key bytes, excluding all labels and wrappers.
+  `STEM` uses the first 20 lowercase RFC 4648 Base32 symbols of that same digest, grouped in fours.
+  The same key has the same stem across domains; never reuse another identity's file or overwrite a conflict.
   `--out-dir` chooses the folder (default: the current one).
 - **sign** signs with the domain, selector and algorithm of the key file `KEY`. Before asking for
   the passphrase it prints `Signing as NAME._sdpp.DOMAIN` on stderr. Unless DNS is off, it then
@@ -327,16 +333,25 @@ sdpp help [COMMAND]
   source, number of timestamps), and checks each signature offline against its enclosed key.
   It makes no network requests, so it does *not* show whether the domain authorized the key;
   `verify` does.
+- **inspect-key** reads either public file offline even after renaming, reporting the declared
+  identity, full fingerprint, original filename and URL. A labeled empty `ph=` identifies a
+  revocation file; the original filename and URL are unknown without the prior fingerprint.
+  Inspection and archives accept one LF or no terminator. Only direct HTTPS confirmation
+  accepts CRLF. **lookup-key** explicitly contacts the
+  named publisher without consulting SDPP DNS. Use the original `ph` or the first signature in
+  a sidecar or embedded file to find a historical record. Both report consistency only, never
+  authorization, ownership or signature verification. These actions are also under **Keys >
+  Check an existing domain**; neither runs as a fallback during verification.
 - **check-domain** checks publisher readiness, not a particular file:
   - the DNS TXT record at `SELECTOR._sdpp.DOMAIN` and its DNSSEC state: exactly one `v=SDPP1`
     line with a registered algorithm, active or revoked;
   - for a proven unsigned delegation, three independent resolvers must agree, a dated witness
-    replay must match, and `https://DOMAIN/.well-known/sdpp/SELECTOR.txt`
-    must return HTTP 200, `text/plain`, at most 256 bytes, with the exact DNS line, no redirect
+    replay must match, and `https://DOMAIN/.well-known/sdpp/STEM.txt`
+    must return HTTP 200, `text/plain`, at most 512 bytes, with the labeled line, no redirect
     and at most one final LF. `Access-Control-Allow-Origin: *` on the live file enables direct
     browser diagnostics, not archive replay;
-  - the optional `https://DOMAIN/.well-known/sdpp/SELECTOR.pub`, whose SHA-512 must equal
-    `ph` (a missing file is only a warning).
+  - the optional `https://DOMAIN/.well-known/sdpp/STEM.pub`, at most 4096 bytes, whose identity,
+    algorithm and decoded public key's full SHA-512 must match DNS (a missing file is only a warning).
 
   Use `--no-witness` to skip Internet Archive and Arquivo.pt. That leaves unsigned DNS setup
   unconfirmed. This diagnostic still contacts the website and registry. To skip the website, use
@@ -368,9 +383,8 @@ sdpp help [COMMAND]
 Example:
 
 ```sh
-sdpp keygen --domain example.org --selector press1    # writes press1.pem, press1.txt, press1.pub
-# Publish the press1.txt line as the TXT record press1._sdpp.example.org (for witnesses, also
-# serve press1.txt at https://example.org/.well-known/sdpp/press1.txt), then:
+sdpp keygen --domain example.org --selector press1    # writes press1.pem and two hash-named public files
+# Publish the DNS value at press1._sdpp.example.org and serve the labeled files at the printed URLs.
 sdpp check-domain example.org press1
 sdpp sign report.pdf --embed --key press1.pem
 sdpp verify report-signed.pdf

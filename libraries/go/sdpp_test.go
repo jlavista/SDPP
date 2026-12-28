@@ -81,7 +81,7 @@ type fixtureAnswer struct {
 type fixtureNet struct {
 	t          *testing.T
 	dns        func(name string) (Answer, error)
-	https      func(domain, selector string) ([]byte, error)
+	https      func(domain, selector, ph string) ([]byte, error)
 	keyCalls   int
 	httpsCalls int
 }
@@ -94,9 +94,9 @@ func (n *fixtureNet) options(o VerifyOptions) *VerifyOptions {
 		}
 		return n.dns(name)
 	}
-	o.FetchHTTPSKey = func(domain, selector string) ([]byte, error) {
+	o.FetchHTTPSKey = func(domain, selector, ph string) ([]byte, error) {
 		n.httpsCalls++
-		return n.https(domain, selector)
+		return n.https(domain, selector, ph)
 	}
 	return &o
 }
@@ -200,7 +200,7 @@ func secureNet(t *testing.T, lines map[string]string) *fixtureNet {
 			}
 			return Answer{TXT: []string{}, State: "secure"}, nil
 		},
-		https: func(string, string) ([]byte, error) {
+		https: func(string, string, string) ([]byte, error) {
 			t.Error("HTTPS contacted on the DNSSEC path")
 			return nil, errHook
 		},
@@ -240,13 +240,13 @@ func TestFixtureTestVectors(t *testing.T) {
 			text["dns_owner"] = [2]string{name, v.DNSOwner}
 			txt, _ := DNSTXTRecord(pk)
 			text["dns_txt"] = [2]string{txt, v.DNSTXT}
-			u, _ := HTTPSKeyURL(v.Domain, v.Selector)
+			u, _ := HTTPSKeyURL(v.Domain, v.Selector, v.KeyFingerprintBase64)
 			text["https_url"] = [2]string{u, v.HTTPSURL}
-			body, _ := HTTPSKeyFile(pk)
+			body, _ := HTTPSKeyFile(pk, v.Domain, v.Selector)
 			text["https_body"] = [2]string{body, v.HTTPSBody}
-			u, _ = PublicKeyURL(v.Domain, v.Selector)
+			u, _ = PublicKeyURL(v.Domain, v.Selector, v.KeyFingerprintBase64)
 			text["pub_url"] = [2]string{u, v.PubURL}
-			body, _ = PublicKeyFile(pk)
+			body, _ = PublicKeyFile(pk, v.Domain, v.Selector)
 			text["pub_body"] = [2]string{body, v.PubBody}
 			content := mustHex(t, v.ContentHex)
 			digest := sha512.Sum512(content)
@@ -329,7 +329,7 @@ func TestFixtureTestVectors(t *testing.T) {
 				t.Errorf("envelope %d: lookup", i)
 				return Answer{}, errHook
 			},
-			https: func(string, string) ([]byte, error) { return nil, errHook },
+			https: func(string, string, string) ([]byte, error) { return nil, errHook },
 		}
 		report, err := Verify(hello, n.options(VerifyOptions{Sidecar: []byte(e.Record + "\n")}))
 		if err != nil || len(report.Records) != 1 || report.Records[0].Status != e.Expect {
@@ -445,7 +445,7 @@ func TestFixtureNegativeVectors(t *testing.T) {
 					}
 					return Answer{TXT: []string{}, State: "secure"}, nil
 				},
-				https: func(domain, selector string) ([]byte, error) {
+				https: func(domain, selector, ph string) ([]byte, error) {
 					if b, ok := c.HTTPS[domain+"/"+selector]; ok {
 						return []byte(b), nil
 					}
@@ -485,6 +485,7 @@ type dnsFixture struct {
 		Wire       []byte `json:"wire_base64"`
 	} `json:"wire_cases"`
 	RedirectCases []struct {
+		PH       string `json:"ph"`
 		Domain   string `json:"domain"`
 		Selector string `json:"selector"`
 		Status   int    `json:"status"`
@@ -513,8 +514,8 @@ func TestFixtureDNSAssurance(t *testing.T) {
 					}
 					return answerFor(fixtureAnswer{State: c.DNSState, TXT: c.DNSTXT})
 				},
-				https: func(domain, selector string) ([]byte, error) {
-					if domain != v.Domain || selector != v.Selector {
+				https: func(domain, selector, ph string) ([]byte, error) {
+					if domain != v.Domain || selector != v.Selector || ph != v.KeyFingerprintBase64 {
 						t.Fatalf("fetch of %s/%s", domain, selector)
 					}
 					if c.HTTPSBody == nil {
@@ -542,7 +543,7 @@ func TestFixtureDNSAssurance(t *testing.T) {
 		})
 	}
 	for _, c := range f.RedirectCases {
-		if got := RedirectAllowed(c.Domain, c.Selector, c.Status, c.Location); got != (c.Expect == "follow") {
+		if got := RedirectAllowed(c.Domain, c.Selector, c.PH, c.Status, c.Location); got != (c.Expect == "follow") {
 			t.Errorf("RedirectAllowed(%s, %s, %d, %s) = %v, want %s", c.Domain, c.Selector, c.Status, c.Location,
 				got, c.Expect)
 		}

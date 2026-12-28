@@ -1,4 +1,4 @@
-"""Simple Domain Provenance Protocol (draft-lavista-sdpp-04): sign files for a domain with ML-DSA (FIPS 204) and
+"""Simple Domain Provenance Protocol (draft-lavista-sdpp-05): sign files for a domain with ML-DSA (FIPS 204) and
 verify them using DNSSEC or three resolvers with witness checks on by default. See `libraries/API.md` for the API."""
 
 from .api import *  # noqa: F401,F403

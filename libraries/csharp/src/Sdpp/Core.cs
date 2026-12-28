@@ -11,7 +11,7 @@ namespace Sdpp;
 /// </summary>
 internal sealed record KeyRecord(string Line, string Algorithm, byte[]? Ph, long? NotAfter = null);
 
-/// <summary>Record grammar, signing input, framing and the verification procedure of draft-lavista-sdpp-04.</summary>
+/// <summary>Record grammar, signing input, framing and the verification procedure of draft-lavista-sdpp-05.</summary>
 internal static class Core
 {
     public const int MaxSigned = 65536;
@@ -23,7 +23,7 @@ internal static class Core
     public const int MaxData = 1048576;
     public const int MaxSource = 2048;
     public const int MaxLookups = 16;
-    public const int MaxHttpsBody = 256;
+    public const int MaxHttpsBody = 512;
     public const long MaxTime = 253402300799;
     public const string Detached = "detached";
 
@@ -290,19 +290,10 @@ internal static class Core
         string binding, bool deterministic, IReadOnlyList<string>? witnessPointers = null) =>
         B.Cat(SignLine(digest, key, domain, selector, time, source, binding, deterministic, witnessPointers), new byte[] { 10 });
 
-    /// <summary>
-    /// <c>v=SDPP1; a=&lt;algorithm&gt;; ph=&lt;Base64 SHA-512(publicKey)&gt;[; na=&lt;notAfter&gt;]</c>, or the revocation line when
-    /// <paramref name="publicKey"/> is null (a revocation has no <c>na</c>).
-    /// </summary>
-    public static string KeyRecordLine(string algorithm, byte[]? publicKey, long? notAfter = null)
+    /// <summary>The common DNS and labelled HTTPS fields, including an optional retirement cutoff.</summary>
+    public static string KeyRecordFields(byte[] publicKey, long? notAfter)
     {
-        var info = Alg.Require(algorithm);
-        if (publicKey is null)
-        {
-            if (notAfter is not null) throw new SdppException("A revocation (empty ph=) has no na retirement cutoff");
-            return $"v=SDPP1; a={info.Name}; ph=";
-        }
-        var line = $"v=SDPP1; a={info.Name}; ph={B64(SHA512.HashData(publicKey))}";
+        var line = $"a={Alg.ForPublicKey(publicKey).Name}; ph={B64(KeyDigest(publicKey))}";
         if (notAfter is null) return line;
         if (notAfter < 0 || notAfter > MaxTime) throw new SdppException($"na is a Unix time from 0 to {MaxTime}");
         return $"{line}; na={notAfter.Value.ToString(CultureInfo.InvariantCulture)}";
@@ -328,13 +319,8 @@ internal static class Core
         return new KeyRecord(candidates[0], m.Groups[1].Value, ph, notAfter);
     }
 
-    /// <summary>The publisher HTTPS body is exactly the DNS key record line, optionally followed by one LF or CRLF.</summary>
-    public static bool HttpsLineMatches(byte[]? body, string line)
-    {
-        if (body is null || body.Length > MaxHttpsBody) return false;
-        var l = B.A(line);
-        return B.Eq(body, l) || B.Eq(body, B.Cat(l, B.A("\n"))) || B.Eq(body, B.Cat(l, B.A("\r\n")));
-    }
+    /// <summary>FIPS 204 pkEncode bytes only: 1952 octets for ML-DSA-65, 2592 for ML-DSA-87.</summary>
+    public static byte[] KeyDigest(byte[] publicKey) => SHA512.HashData(publicKey);
 
     /// <summary>Strict detached framing: 1–16 printable-ASCII lines of at most 131072 octets, each ending in LF, ≤ 1 MiB.</summary>
     public static List<byte[]> SplitSidecar(byte[] sidecar)
@@ -437,14 +423,12 @@ internal static class Core
             { AccuracyMs = original?.AccuracyMs, Proofs = accepted.AsReadOnly() };
     }
 
-    /// <summary>The cached DNS answer and publisher HTTPS body of one owner name.</summary>
+    /// <summary>DNS by owner; only validated publisher results (or their errors) are cached by complete file identity.</summary>
     private sealed class Lookup
     {
         public Answer? Answer;
         public string? Error;
-        public bool Fetched;
-        public byte[]? Body;
-        public string? FetchError;
+        public readonly Dictionary<PublishedKey, string?> Confirmations = new();
         public WitnessReport? PublicRecord;
     }
 
@@ -453,7 +437,7 @@ internal static class Core
     {
         public required Func<string, Answer> Resolve { get; init; }
         public WitnessOptions Witness { get; init; } = new();
-        public required Func<string, string, byte[]>? Confirm { get; init; }
+        public required Func<string, string, string, byte[]>? Confirm { get; init; }
         public Func<byte[], byte[], TimestampProof>? Validate { get; init; }
 
         /// <summary>
@@ -555,17 +539,6 @@ internal static class Core
 
         private (string Status, string Reason) AuthorizeKey(Record record, string binding, Lookup lookup, KeyRecord key, bool secure)
         {
-            byte[]? Fetch()
-            {
-                if (!lookup.Fetched)
-                {
-                    lookup.Fetched = true;
-                    _httpsLookups++;
-                    try { lookup.Body = Confirm!(record.Domain, record.Selector) ?? throw new SdppDiscoveryException("no body"); }
-                    catch (Exception ex) when (HookFailure(ex)) { lookup.FetchError = ex.Message; }
-                }
-                return lookup.Body;
-            }
             if (key.Ph is null)
             {
                 if (secure) return (Revoked, "DNSSEC-authenticated key record revokes this selector (empty ph=)");
@@ -573,16 +546,18 @@ internal static class Core
             }
             if (key.Algorithm != record.Algorithm)
                 return (UnableToVerify, $"DNS key record algorithm {key.Algorithm} differs from the record's {record.Algorithm}");
-            if (!CryptographicOperations.FixedTimeEquals(key.Ph, SHA512.HashData(record.PublicKey)))
+            var digest = KeyDigest(record.PublicKey);
+            if (!CryptographicOperations.FixedTimeEquals(key.Ph, digest))
                 return (UnableToVerify, "DNS key fingerprint does not match the enclosed key");
             if (!secure && lookup.Answer!.Resolvers.Distinct().Count() < 3)
                 return (UnableToVerify, "Fewer than three independent DNS answers; no publisher lookup");
             var retired = Retired(record, binding, key.NotAfter);
             if (retired is not null) return (UnableToVerify, retired);
             if (secure) return (VerifiedDnssec, "Enclosed key matches the DNSSEC-authenticated key record");
+            var expected = new PublishedKey(record.Domain, record.Selector, record.Algorithm, B64(digest), key.NotAfter, null);
             if (Witness.Ids?.Count != 0)
             {
-                var result = lookup.PublicRecord = KeyWitness.Check(record, key.Line, Witness);
+                var result = lookup.PublicRecord = KeyWitness.Check(record, expected, Witness);
                 if (result.Conflict != null)
                     return (UnableToVerify, $"Newest public record differs from DNS at {DateTimeOffset.FromUnixTimeSeconds(result.Conflict.Value):u}");
                 if (result.OnRecordSince != null)
@@ -591,10 +566,25 @@ internal static class Core
                         : "Three resolvers agree and dated captures corroborate the key");
             }
             if (Confirm is null) return (Sdpp.VerifiedDns, "Three independent resolvers agree on the key record");
-            var body = Fetch();
-            if (body is null) return (UnableToVerify, "Publisher HTTPS key file unavailable: " + lookup.FetchError);
-            if (!HttpsLineMatches(body, key.Line)) return (UnableToVerify, "Publisher HTTPS line differs from the DNS key record");
-            return (VerifiedDnsHttps, "Enclosed key matches the DNS key record and the identical publisher HTTPS line");
+            if (!lookup.Confirmations.TryGetValue(expected, out var problem))
+                lookup.Confirmations[expected] = problem = ConfirmationProblem(expected);
+            if (problem is not null) return (UnableToVerify, problem);
+            return (VerifiedDnsHttps, "Enclosed key matches DNS and the labelled publisher HTTPS file");
+        }
+
+        private string? ConfirmationProblem(PublishedKey expected)
+        {
+            _httpsLookups++;
+            byte[] body;
+            try { body = Confirm!(expected.Domain, expected.Selector, expected.Ph) ?? throw new SdppDiscoveryException("no body"); }
+            catch (Exception ex) when (HookFailure(ex)) { return "Publisher HTTPS key file unavailable: " + ex.Message; }
+            try
+            {
+                var actual = PublishedKey.Parse(body, PublishedKey.Source.Confirmation);
+                actual.Check(expected.Domain, expected.Selector, expected.Algorithm, expected.Ph, expected.Filename!);
+                return actual.NotAfter == expected.NotAfter ? null : "Publisher HTTPS retirement cutoff mismatch";
+            }
+            catch (SdppException ex) { return ex.Message; }
         }
     }
 }

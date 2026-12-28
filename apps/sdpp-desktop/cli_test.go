@@ -121,7 +121,7 @@ func TestUsageErrors(t *testing.T) {
 		{argv(keygen, "--https-out", "k1.json"), "unrecognized arguments: --https-out"},
 		{argv(keygen, "--insecure-plaintext", "--passphrase-env", "P"), "--insecure-plaintext cannot be combined with --passphrase-env"},
 		{argv(keygen, "--key", filepath.Join(dir, "k1.txt")),
-			fmt.Sprintf("--key must not be %s or %s", filepath.Join(dir, "k1.txt"), filepath.Join(dir, "k1.pub"))},
+			"--key must not use a public file extension (.txt or .pub)"},
 		{argv("sign"), "the following arguments are required: FILE, --key"},
 		{argv("sign", file, s, "--domain", "example.org"), "unrecognized arguments: --domain"},
 		{argv("sign", file, s, "--selector", "k1"), "unrecognized arguments: --selector"},
@@ -182,7 +182,7 @@ func TestKeygen(t *testing.T) {
 	if code != 0 || errs != "" {
 		t.Fatalf("keygen: exit %d, %s", code, errs)
 	}
-	keyPath, txtPath, pubPath := filepath.Join(dir, "news.pem"), filepath.Join(dir, "news.txt"), filepath.Join(dir, "news.pub")
+	keyPath := filepath.Join(dir, "news.pem")
 	created87, err := sdpp.LoadKeyFile(mustRead(t, keyPath), []byte("correct horse battery"))
 	if err != nil || created87.Key.Algorithm() != sdpp.AlgorithmMLDSA87 || created87.Domain != "example.org" || created87.Selector != "news" {
 		t.Fatalf("private key: %+v %v", created87, err)
@@ -192,12 +192,15 @@ func TestKeygen(t *testing.T) {
 	}
 	key := created87.Key
 	line := keyLine(t, key)
-	if !strings.HasPrefix(line, "v=SDPP1; a=mldsa87; ph=") || string(mustRead(t, txtPath)) != line+"\n" {
+	ph, _ := sdpp.KeyFingerprint(key.PublicKey())
+	stem, _ := sdpp.KeyFileStem(ph)
+	txtPath, pubPath := filepath.Join(dir, stem+".txt"), filepath.Join(dir, stem+".pub")
+	prefix := "v=SDPP1; d=example.org; s=news; a=mldsa87; "
+	if !strings.HasPrefix(line, "v=SDPP1; a=mldsa87; ph=") || string(mustRead(t, txtPath)) != prefix+"ph="+ph+"\n" {
 		t.Fatalf("key record file %q, want the line %q", mustRead(t, txtPath), line)
 	}
-	pub, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(mustRead(t, pubPath))))
-	if err != nil || len(pub) != 2592 || !bytes.Equal(pub, sdpp.PublicKey(key)) {
-		t.Fatalf("public key file: %d bytes, %v", len(pub), err)
+	if string(mustRead(t, pubPath)) != prefix+"p="+base64.StdEncoding.EncodeToString(key.PublicKey())+"\n" {
+		t.Fatal("public key file mismatch")
 	}
 	want := "Created an ML-DSA-87 key (post-quantum signature) for example.org, selector news:\n" +
 		"  " + keyPath + "  private key (encrypted): keep it private and backed up, never publish it\n" +
@@ -207,13 +210,14 @@ func TestKeygen(t *testing.T) {
 		"1. Publish this DNS TXT record:\n" +
 		"     Name   news._sdpp.example.org\n" +
 		"     Value  " + line + "\n" +
-		"2. For unsigned DNS, serve news.txt, unchanged and without redirects, at\n" +
-		"     https://example.org/.well-known/sdpp/news.txt\n" +
-		"3. Recommended: serve news.pub at\n" +
-		"     https://example.org/.well-known/sdpp/news.pub\n" +
+		"2. For unsigned DNS, serve " + stem + ".txt, unchanged and without redirects, at\n" +
+		"     https://example.org/.well-known/sdpp/" + stem + ".txt\n" +
+		"3. Recommended: serve " + stem + ".pub at\n" +
+		"     https://example.org/.well-known/sdpp/" + stem + ".pub\n" +
 		"4. For unsigned DNS, request a capture and confirm a matching replay before signing:\n" +
 		"     sdpp witness save --domain example.org --selector news\n" +
-		"     sdpp witness status --domain example.org --selector news\n"
+		"     sdpp witness status --domain example.org --selector news\n" +
+		"Save the original ph for revocation: " + ph + "\nAt the original .txt URL, the revocation file is:\n" + prefix + "ph=\n"
 	if out != want {
 		t.Errorf("keygen output:\n%s\nwant:\n%s", out, want)
 	}
@@ -225,9 +229,9 @@ func TestKeygen(t *testing.T) {
 		t.Errorf("second keygen: exit %d, %q", code, errs)
 	}
 	other := t.TempDir()
-	writeFile(t, filepath.Join(other, "news.pub"), []byte("x"))
+	writeFile(t, filepath.Join(other, "download.pub"), mustRead(t, pubPath))
 	code, _, errs = runCLI(t, "", "keygen", "--domain", "example.org", "--selector", "news", "--out-dir", other, "--insecure-plaintext")
-	if entries, _ := os.ReadDir(other); code != 2 || !strings.Contains(errs, "news.pub already exists") || len(entries) != 1 {
+	if entries, _ := os.ReadDir(other); code != 2 || !strings.Contains(errs, "already used") || len(entries) != 1 {
 		t.Errorf("keygen next to an existing .pub: exit %d, %q, %d files", code, errs, len(entries))
 	}
 
@@ -236,15 +240,16 @@ func TestKeygen(t *testing.T) {
 	code, errs = runJSON(t, &raw, "keygen", "--domain", "example.org", "--selector", "k65", "--alg", "mldsa65", "--out-dir", dir,
 		"--insecure-plaintext", "--json")
 	checkKeys(t, "keygen --json", raw, "algorithm", "domain", "selector", "dns_name", "dns_txt", "https_url", "https_file",
-		"pub_url", "pub_file", "private_key", "encrypted")
+		"pub_url", "pub_file", "private_key", "encrypted", "ph", "https_revocation")
 	var created createdKey
 	if err := json.Unmarshal(raw, &created); err != nil {
 		t.Fatal(err)
 	}
 	k65 := filepath.Join(dir, "k65.pem")
+	stem, _ = sdpp.KeyFileStem(created.PH)
 	if code != 0 || created.Algorithm != "mldsa65" || created.Encrypted || created.KeyFile != k65 || created.DNSName != "k65._sdpp.example.org" ||
-		created.HTTPSURL != "https://example.org/.well-known/sdpp/k65.txt" || created.PubURL != "https://example.org/.well-known/sdpp/k65.pub" ||
-		created.HTTPSFile != filepath.Join(dir, "k65.txt") || created.PubFile != filepath.Join(dir, "k65.pub") ||
+		created.HTTPSURL != "https://example.org/.well-known/sdpp/"+stem+".txt" || created.PubURL != "https://example.org/.well-known/sdpp/"+stem+".pub" ||
+		created.HTTPSFile != filepath.Join(dir, stem+".txt") || created.PubFile != filepath.Join(dir, stem+".pub") ||
 		!strings.HasPrefix(created.DNSTXT, "v=SDPP1; a=mldsa65; ph=") {
 		t.Errorf("keygen --json: exit %d, %+v", code, created)
 	}
@@ -505,6 +510,62 @@ func TestSignEmbedOutFallback(t *testing.T) {
 	}
 }
 
+func TestInspectKeyRevocation(t *testing.T) {
+	const line = "v=SDPP1; d=press.example.org; s=key1; a=mldsa87; ph="
+	path := writeFile(t, filepath.Join(t.TempDir(), "download.txt"), []byte(line+"\n"))
+	var d diagnostic
+	if code, err := runJSON(t, &d, "inspect-key", path, "--json"); code != 0 || err != "" || !d.Consistent || d.Verified || !d.Revoked || d.Domain != "press.example.org" || d.Selector != "key1" || d.Algorithm != "mldsa87" || d.PH != "" || d.Filename != "" || d.URL != "" {
+		t.Fatal(code, err, d)
+	}
+	if code, out, err := runCLI(t, "", "inspect-key", path); code != 0 || !strings.Contains(out, "Revoked file") || !strings.Contains(out, "unknown without the original fingerprint") || strings.Contains(out, "https://") {
+		t.Fatal(code, out, err)
+	}
+	writeFile(t, path, []byte(line+"\r\n"))
+	if code, _, _ := runCLI(t, "", "inspect-key", path); code != 2 {
+		t.Fatal("accepted CRLF offline")
+	}
+}
+
+func TestPublicFileDiagnostics(t *testing.T) {
+	v := fixtureVector(t, "mldsa87-detached")
+	r, err := sdpp.ParseRecord(v.Record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ph, _ := sdpp.KeyFingerprint(r.PublicKey)
+	body, _ := sdpp.HTTPSKeyFile(r.PublicKey, r.Domain, r.Selector)
+	pub, _ := sdpp.PublicKeyFile(r.PublicKey, r.Domain, r.Selector)
+	dir := t.TempDir()
+	record := writeFile(t, filepath.Join(dir, "signed.sdpp"), []byte(v.Record+"\n"))
+	oldGet, oldDNS := verifyFetchHTTPSKey, verifyLookupProvider
+	t.Cleanup(func() { verifyFetchHTTPSKey, verifyLookupProvider = oldGet, oldDNS })
+	verifyLookupProvider = func(string, string) (sdpp.Answer, error) { t.Fatal("unexpected DNS"); return sdpp.Answer{}, errOffline }
+	calls := 0
+	verifyFetchHTTPSKey = func(d, s, p string) ([]byte, error) {
+		calls++
+		if d != r.Domain || s != r.Selector || p != ph {
+			t.Fatalf("wrong identity: %s/%s/%s", d, s, p)
+		}
+		return []byte(body), nil
+	}
+	for ext, data := range map[string]string{".txt": body, ".pub": pub} {
+		path := writeFile(t, filepath.Join(dir, "download.txt"), []byte(data))
+		var d diagnostic
+		if code, err := runJSON(t, &d, "inspect-key", path, "--json"); code != 0 || err != "" || !d.Consistent || d.Verified || d.URL != "https://example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3"+ext || calls != 0 {
+			t.Fatal(code, err, d)
+		}
+	}
+	for _, args := range [][]string{{"--record", record}, {"--ph", ph}} {
+		var d diagnostic
+		if code, err := runJSON(t, &d, argv("lookup-key", "--domain", "Example.org.", "--selector", "key1", "--json", args)...); code != 0 || err != "" || d.Verified || d.PH != ph {
+			t.Fatal(code, err, d)
+		}
+	}
+	if code, _, _ := runCLI(t, "", "lookup-key", "--domain", "other.example", "--selector", "key1", "--record", record); code != 2 || calls != 2 {
+		t.Fatal("redirected lookup")
+	}
+}
+
 func TestVerifyResults(t *testing.T) {
 	newFakeTSANet(t)
 	z := fakeDNS(t, "secure")
@@ -569,8 +630,9 @@ func TestVerifyResults(t *testing.T) {
 		t.Fatal("three matching answers should verify without publisher contact")
 	}
 	code, out, _ = runCLI(t, "", "verify", file, "--confirm-publisher")
+	_, _, url, _, _ := testPublication(t, a.key)
 	if code != 0 || !strings.Contains(out, "  Result       Verified (DNS + HTTPS)\n") || !strings.Contains(out, "  Authorized   key record at "+
-		"key1._sdpp.example.org (zone not DNSSEC-signed) and the identical line at https://example.org/.well-known/sdpp/key1.txt\n") {
+		"key1._sdpp.example.org (zone not DNSSEC-signed) and the matching labeled HTTPS file at "+url+"\n") {
 		t.Errorf("verify (DNS + HTTPS): exit %d:\n%s", code, out)
 	}
 	runJSON(t, &res, "verify", file, "--confirm-publisher", "--json")

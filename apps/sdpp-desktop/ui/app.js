@@ -827,9 +827,10 @@ function openCheckMode(domain, selector) {
   setKeysMode('check');
 }
 
-function openWitnessMode({ domain, selector }) {
+function openWitnessMode({ domain, selector, ph }) {
   $('witness-domain').value = domain;
   $('witness-selector').value = selector;
+  $('witness-ph').value = ph || '';
   $('witness-pointer').value = '';
   $('witness-confirm').checked = false;
   $('witness-result').replaceChildren();
@@ -855,9 +856,9 @@ function suggestedDnsHost(domain, selector) {
   };
 }
 
-function wizHostGuide(host, domain, selector) {
-  const txtPath = `.well-known/sdpp/${selector}.txt`;
-  const pubPath = `.well-known/sdpp/${selector}.pub`;
+function wizHostGuide(host, { domain, httpsUrl, pubUrl }) {
+  const txtPath = new URL(httpsUrl).pathname.slice(1);
+  const pubPath = new URL(pubUrl).pathname.slice(1);
   switch (host) {
     case 'static':
       return { note: `For witnesses, put ${txtPath} in your published site folder. ${pubPath} is optional. On GitHub Pages, make sure an empty .nojekyll file sits at your site root (otherwise Jekyll skips dot-folders).` };
@@ -919,7 +920,7 @@ function wizUpdateStepper() {
 
 function wizRefreshHostGuide() {
   if (!wizState) return;
-  const g = wizHostGuide($('wiz-4-host').value, wizState.r.domain, wizState.r.selector);
+  const g = wizHostGuide($('wiz-4-host').value, wizState.r);
   $('wiz-4-host-note').textContent = g.note;
   const wrap = $('wiz-4-host-code-wrap');
   if (g.snippet) {
@@ -956,14 +957,16 @@ function wizPopulateOutputs() {
   const dnssec = wizState.dnsState === 'secure' && wizState.dnsMatched;
   $('wiz-4-dnssec').hidden = !dnssec;
   $('wiz-4-unsigned').hidden = dnssec;
-  $('wiz-4-dnssec-pub').textContent = `${r.selector}.pub`;
+  const httpsFile = r.files.find(f => f.role === 'record');
+  const pubFile = r.files.find(f => f.role === 'public');
+  $('wiz-4-dnssec-pub').textContent = pubFile.name;
   const intro = $('wiz-4-intro');
   if (dnssec) {
     intro.replaceChildren('Your DNS is protected by DNSSEC. If you also want audit tools to find your public key, place ',
-      h('code', { text: `${r.selector}.pub` }), ' inside ', h('code', { text: '.well-known/sdpp/' }), ':');
+      h('code', { text: pubFile.name }), ' inside ', h('code', { text: '.well-known/sdpp/' }), ':');
   } else {
     intro.replaceChildren('For unsigned DNS, publish ',
-      h('code', { text: `${r.selector}.txt` }), ' in ', h('code', { text: '.well-known/sdpp/' }),
+      h('code', { text: httpsFile.name }), ' in ', h('code', { text: '.well-known/sdpp/' }),
       ' at the root of your website. The .pub file is optional.');
   }
   const txtNote = dnssec ? 'optional (DNSSEC is active)' : 'required for unsigned DNS';
@@ -971,11 +974,9 @@ function wizPopulateOutputs() {
     `your-website-root/\n` +
     `└── .well-known/\n` +
     `    └── sdpp/\n` +
-    `        ├── ${r.selector}.txt   (${txtNote})\n` +
-    `        └── ${r.selector}.pub   (optional public key)`;
+    `        ├── ${httpsFile.name}   (${txtNote})\n` +
+    `        └── ${pubFile.name}   (optional public key)`;
 
-  const httpsFile = r.files.find(f => f.role === 'record');
-  const pubFile = r.files.find(f => f.role === 'public');
   const filesWrap = $('wiz-4-files');
   const lineBox = publishedFile('https-file', r.httpsUrl, httpsFile,
     h('button', { type: 'button', class: 'copy-btn', onclick: () => copyText(r.httpsBody, 'Key record line') }, 'Copy'));
@@ -986,6 +987,8 @@ function wizPopulateOutputs() {
 
   $('wiz-rev-url').textContent = r.httpsUrl;
   $('wiz-rev-line').textContent = r.revocation;
+  $('wiz-rev-ph').textContent = r.ph;
+  $('wiz-rev-website').textContent = r.httpsRevocation;
   wizRefreshHostGuide();
 }
 
@@ -1043,7 +1046,7 @@ async function wizRunDnsCheck() {
     } else if (chk.dns.state === 'secure') {
       current.dnsMatched = true;
       out.replaceChildren(card('verified', 'DNS verified (DNSSEC) — your domain is ready!',
-        h('p', { class: 'verdict-reason', text: `Your TXT record matches your key and is protected by DNSSEC. You do not need to upload website files (Step 4 is optional if you want to publish ${current.r.selector}.pub too).` })));
+        h('p', { class: 'verdict-reason', text: 'Your TXT record matches your key and is protected by DNSSEC. Step 4 is optional if you also want to publish the public key.' })));
       nextBtn.textContent = 'Next: Finish & optional file →';
     } else {
       current.dnsMatched = true;
@@ -1117,7 +1120,7 @@ async function wizExportToFolder(folder) {
   out.replaceChildren(busyCard('Saving website files…'));
   try {
     const res = await api('/api/export-web-files', {
-      folder, selector: r.selector, txtId: httpsFile.id, pubId: pubFile.id,
+      folder, domain: r.domain, selector: r.selector, ph: r.ph, txtId: httpsFile.id, pubId: pubFile.id,
     });
     out.replaceChildren(card('verified', 'Website files saved',
       h('p', { class: 'verdict-reason', text: `Saved in ${res.dir}. For unsigned DNS, confirm a matching witness capture before signing.` }),
@@ -1148,6 +1151,35 @@ async function runCheck() {
 }
 
 function wireKeys() {
+  for (const action of ['inspect-key', 'lookup-key']) {
+    const form = $(`${action}-form`);
+    const out = $(`${action}-result`);
+    form.addEventListener('input', () => out.replaceChildren());
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      const button = form.querySelector('button');
+      button.disabled = true;
+      try {
+        const req = {};
+        if (action === 'inspect-key') {
+          req.file = (await upload($('inspect-key-file').files[0])).id;
+        } else {
+          req.domain = $('lookup-domain').value;
+          req.selector = $('lookup-selector').value;
+          req.ph = $('lookup-ph').value;
+          const record = $('lookup-record').files[0];
+          if (Boolean(record) === Boolean(req.ph)) throw new Error('Supply either a full fingerprint or a signed file.');
+          if (record) req.record = (await upload(record)).id;
+        }
+        const r = await api(`/api/${action}`, req);
+        out.replaceChildren(card('other', 'Unverified key information', h('p', { text: r.note }),
+          facts(fact('Domain', r.domain), fact('Selector', r.selector), fact('Algorithm', r.algorithm),
+            fact('Fingerprint', h('code', { text: r.revoked ? 'empty (revocation)' : r.ph })),
+            fact('Filename', r.filename || 'unknown'), fact('Original URL', h('code', { text: r.url || 'unknown' })))));
+      } catch (err) { out.replaceChildren(errorCard('Could not check the public file', err)); }
+      finally { button.disabled = false; }
+    });
+  }
   const form = $('keygen-form');
   form.dataset.name = 'keygen';
   const result = $('keygen-result');
@@ -1316,7 +1348,8 @@ function wireWitness() {
   const confirm = $('witness-confirm');
   form.addEventListener('input', e => {
     if (e.target !== confirm) confirm.checked = false;
-    if (['witness-domain', 'witness-selector'].includes(e.target.id)) $('witness-pointer').value = '';
+    if (['witness-domain', 'witness-selector'].includes(e.target.id)) $('witness-ph').value = '';
+    if (['witness-domain', 'witness-selector', 'witness-ph'].includes(e.target.id)) $('witness-pointer').value = '';
     out.replaceChildren();
   });
   form.addEventListener('submit', async e => {
@@ -1325,6 +1358,7 @@ function wireWitness() {
     const guid = $('witness-pointer').value.trim();
     const req = {
       action, domain: $('witness-domain').value.trim(), selector: $('witness-selector').value.trim(),
+      ph: $('witness-ph').value,
       ids: [...form.querySelectorAll('[name=service]:checked')].map(i => i.value),
       minimum: Number($('verify-minimum').value), pointer: action === 'save' && guid ? `perma:${guid}` : '',
       confirm: action === 'save' && confirm.checked,
@@ -1336,7 +1370,7 @@ function wireWitness() {
       const r = await api('/api/witness', req);
       out.replaceChildren(card(r.revoked || r.conflict != null ? 'invalid' : 'other',
         r.revoked ? 'DNS revokes this selector' : 'Key record', h('code', { text: r.url }),
-        h('button', { type: 'button', onclick: () => copyText(r.url, 'Key URL') }, 'Copy URL'),
+        r.url && h('button', { type: 'button', onclick: () => copyText(r.url, 'Key URL') }, 'Copy URL'),
         h('pre', { text: r.dns }), recentRecordWarning(r), facts(publicRecord(r)),
         (r.saves || []).map(s => h('p', {}, `${s.id}: ${s.status} `,
           s.link && h('a', { href: s.link, target: '_blank', rel: 'noopener noreferrer', text: s.link }),
@@ -1407,7 +1441,9 @@ function renderCheck(r) {
       record ? h('pre', { text: record }) : null),
     r.revocation_record ? h('details', { class: 'details' }, h('summary', { text: 'How to revoke this key' }),
       h('p', { class: 'hint', text: 'If the key is lost or stolen, publish this record in DNS immediately. Update any website copy and request fresh captures. Never wait for an archive to revoke.' }),
-      h('pre', { text: r.revocation_record })) : null);
+      h('pre', { text: r.revocation_record }),
+      h('p', { text: `Keep the original ph: ${r.ph}. At ${r.https.url} publish:` }),
+      h('pre', { text: r.https_revocation })) : null);
 }
 
 // ---------- lifecycle ----------

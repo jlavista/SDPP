@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/hex"
+	"strings"
 
 	"github.com/miekg/dns"
 )
@@ -40,6 +41,7 @@ type dnsCase struct {
 type redirectCase struct {
 	Domain   string `json:"domain"`
 	Selector string `json:"selector"`
+	PH       string `json:"ph"`
 	Status   int    `json:"status"`
 	Location string `json:"location"`
 	Expect   string `json:"expect"`
@@ -60,7 +62,7 @@ func buildDNSCases() *dnsFile {
 			Expect: expect, ExpectKeyLookups: keyLookups, ExpectHTTPSLookups: httpsLookups})
 		return &cases[len(cases)-1]
 	}
-	body := strPtr
+	body := func(line string) *string { return strPtr(labeled(exampleDomain, "key1", line)) }
 
 	// Matching key record.
 	add("secure-match", "DNSSEC-secure matching key record: Verified (DNSSEC); HTTPS is not contacted.",
@@ -68,15 +70,23 @@ func buildDNSCases() *dnsFile {
 	add("secure-match-https-differs", "DNSSEC-secure matching key record; the HTTPS body (never fetched) is a "+
 		"revoked line.",
 		stateSecure, []string{line}, body(revoked87+"\n"), statusDNSSEC, 1, 0)
-	add("insecure-https-lf", "Proven-insecure matching key record and the identical HTTPS line with LF.",
+	add("insecure-https-lf", "Proven-insecure matching key record and the labeled HTTPS line with LF.",
 		stateInsecure, []string{line}, body(line+"\n"), statusHTTPS, 1, 1)
-	add("insecure-https-crlf", "Proven-insecure matching key record and the identical HTTPS line with CRLF.",
+	add("insecure-https-crlf", "Proven-insecure matching key record and the labeled HTTPS line with CRLF.",
 		stateInsecure, []string{line}, body(line+"\r\n"), statusHTTPS, 1, 1)
-	add("insecure-https-no-line-end", "Proven-insecure matching key record and the identical HTTPS line without "+
+	add("insecure-https-no-line-end", "Proven-insecure matching key record and the labeled HTTPS line without "+
 		"a line end.",
 		stateInsecure, []string{line}, body(line), statusHTTPS, 1, 1)
 	add("insecure-https-different-line", "Proven-insecure matching key record; HTTPS serves another key's line.",
 		stateInsecure, []string{line}, body(otherKey+"\n"), statusUnable, 1, 1)
+	add("insecure-https-wrong-domain", "A parent domain cannot use a subdomain's file.",
+		stateInsecure, []string{line}, strPtr(labeled("sub.example.org", "key1", line)+"\n"), statusUnable, 1, 1)
+	add("insecure-https-wrong-selector", "Same key, different selector.",
+		stateInsecure, []string{line}, strPtr(labeled(exampleDomain, "key2", line)+"\n"), statusUnable, 1, 1)
+	changed := sha512Of(k87.pk)
+	changed[12] ^= 1
+	add("insecure-https-same-prefix", "Same 100-bit filename prefix but a different full ph.",
+		stateInsecure, []string{line}, body(strings.Replace(line, fp, b64(changed), 1)+"\n"), statusUnable, 1, 1)
 	add("insecure-https-two-lf", "Proven-insecure matching key record; the HTTPS line ends in two LFs.",
 		stateInsecure, []string{line}, body(line+"\n\n"), statusUnable, 1, 1)
 	add("insecure-https-cr-only", "Proven-insecure matching key record; the HTTPS line ends in a lone CR.",
@@ -93,10 +103,10 @@ func buildDNSCases() *dnsFile {
 		stateSecure, []string{otherKey}, nil, statusUnable, 1, 0)
 	add("secure-a-mismatch", "DNSSEC-secure key record with the right fingerprint but a=mldsa65.",
 		stateSecure, []string{otherAlg}, nil, statusUnable, 1, 0)
-	add("insecure-ph-mismatch", "Proven-insecure key record with another key's fingerprint, served identically "+
+	add("insecure-ph-mismatch", "Proven-insecure key record with another key's fingerprint, also served "+
 		"over HTTPS: HTTPS is not contacted.",
 		stateInsecure, []string{otherKey}, body(otherKey+"\n"), statusUnable, 1, 0)
-	add("insecure-a-mismatch", "Proven-insecure key record with a=mldsa65, served identically over HTTPS: HTTPS "+
+	add("insecure-a-mismatch", "Proven-insecure key record with a=mldsa65, also served over HTTPS: HTTPS "+
 		"is not contacted.",
 		stateInsecure, []string{otherAlg}, body(otherAlg+"\n"), statusUnable, 1, 0)
 
@@ -214,10 +224,12 @@ func buildWireCases(line string) []wireCase {
 }
 
 func buildRedirectCases() []redirectCase {
-	const www = "https://www.example.org/.well-known/sdpp/key1.txt"
+	const www = "https://www.example.org/.well-known/sdpp/{stem}.txt"
+	key := key87()
+	paths := strings.NewReplacer("{stem}", fileStem(key), "{other}", fileStem(key65()))
 	follow, reject := "follow", "reject"
 	c := func(domain string, status int, location, expect string) redirectCase {
-		return redirectCase{Domain: domain, Selector: "key1", Status: status, Location: location, Expect: expect}
+		return redirectCase{Domain: domain, Selector: "key1", PH: key.fingerprint(), Status: status, Location: paths.Replace(location), Expect: expect}
 	}
 	return []redirectCase{
 		c("example.org", 301, www, follow),
@@ -226,28 +238,28 @@ func buildRedirectCases() []redirectCase {
 		c("example.org", 308, www, follow),
 		c("example.org", 303, www, reject),
 		c("example.org", 300, www, reject),
-		c("example.org", 301, "https://www.example.org:443/.well-known/sdpp/key1.txt", follow),
-		c("example.org", 301, "//www.example.org/.well-known/sdpp/key1.txt", follow),
-		c("www.example.org", 301, "https://example.org/.well-known/sdpp/key1.txt", follow),
-		c("www.example.org", 301, "https://www.www.example.org/.well-known/sdpp/key1.txt", reject),
-		c("www.org", 301, "https://org/.well-known/sdpp/key1.txt", reject),
-		c("example.org", 301, "https://example.org/.well-known/sdpp/key1.txt", reject),
-		c("example.org", 301, "/.well-known/sdpp/key1.txt", reject),
-		c("example.org", 301, "https://example.net/.well-known/sdpp/key1.txt", reject),
-		c("example.org", 301, "https://www.example.org.evil.example/.well-known/sdpp/key1.txt", reject),
-		c("example.org", 301, "http://www.example.org/.well-known/sdpp/key1.txt", reject),
-		c("example.org", 301, "https://www.example.org:8443/.well-known/sdpp/key1.txt", reject),
-		c("example.org", 301, "https://www.example.org/.well-known/sdpp/key1.txt?x=1", reject),
-		c("example.org", 301, "https://www.example.org/.well-known/sdpp/key1.txt#x", reject),
-		c("example.org", 301, "https://user@www.example.org/.well-known/sdpp/key1.txt", reject),
-		c("example.org", 301, "https://www.example.org/.well-known/sdpp/key2.txt", reject),
+		c("example.org", 301, "https://www.example.org:443/.well-known/sdpp/{stem}.txt", follow),
+		c("example.org", 301, "//www.example.org/.well-known/sdpp/{stem}.txt", follow),
+		c("www.example.org", 301, "https://example.org/.well-known/sdpp/{stem}.txt", follow),
+		c("www.example.org", 301, "https://www.www.example.org/.well-known/sdpp/{stem}.txt", reject),
+		c("www.org", 301, "https://org/.well-known/sdpp/{stem}.txt", reject),
+		c("example.org", 301, "https://example.org/.well-known/sdpp/{stem}.txt", reject),
+		c("example.org", 301, "/.well-known/sdpp/{stem}.txt", reject),
+		c("example.org", 301, "https://example.net/.well-known/sdpp/{stem}.txt", reject),
+		c("example.org", 301, "https://www.example.org.evil.example/.well-known/sdpp/{stem}.txt", reject),
+		c("example.org", 301, "http://www.example.org/.well-known/sdpp/{stem}.txt", reject),
+		c("example.org", 301, "https://www.example.org:8443/.well-known/sdpp/{stem}.txt", reject),
+		c("example.org", 301, "https://www.example.org/.well-known/sdpp/{stem}.txt?x=1", reject),
+		c("example.org", 301, "https://www.example.org/.well-known/sdpp/{stem}.txt#x", reject),
+		c("example.org", 301, "https://user@www.example.org/.well-known/sdpp/{stem}.txt", reject),
+		c("example.org", 301, "https://www.example.org/.well-known/sdpp/{other}.txt", reject),
 		c("example.org", 301, "https://www.example.org/", reject),
 		// Scheme and host compare case-insensitively (RFC 3986 Sections 3.1 and 3.2.2); the path does not.
-		c("example.org", 301, "HTTPS://WWW.Example.ORG/.well-known/sdpp/key1.txt", follow),
-		c("example.org", 301, "https://www.example.org/.WELL-KNOWN/sdpp/key1.txt", reject),
+		c("example.org", 301, "HTTPS://WWW.Example.ORG/.well-known/sdpp/{stem}.txt", follow),
+		c("example.org", 301, "https://www.example.org/.WELL-KNOWN/sdpp/{stem}.txt", reject),
 		// A Location is an ASCII URI-reference: no Unicode case folding (U+212A KELVIN SIGN lowercases to "k") and no
 		// backslash-as-slash parsing.
-		c("kiwi.example", 301, "https://www.\u212aiwi.example/.well-known/sdpp/key1.txt", reject),
-		c("example.org", 301, `https:\\www.example.org\.well-known\sdpp\key1.txt`, reject),
+		c("kiwi.example", 301, "https://www.\u212aiwi.example/.well-known/sdpp/{stem}.txt", reject),
+		c("example.org", 301, `https:\\www.example.org\.well-known\sdpp\{stem}.txt`, reject),
 	}
 }

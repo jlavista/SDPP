@@ -1,10 +1,7 @@
 // Browser network access: DoH transport for web/doh.ts, the publisher HTTPS files under /.well-known/sdpp/ and the
 // public RDAP lookups of the domain age. The Node.js library swaps this module for libraries/node/src/node-network.ts
 // (DoH only).
-import { alternateHost, DiscoveryError, EvidenceError, TransportUnavailable, httpsKeyUrl, MAX_HTTPS_LINE, MAX_LINE, publicKeyUrl, type Confirm } from './core';
-
-/** Upper bound for a `.pub` file read by the configuration checker (ML-DSA-87: 3,456 Base64 characters). */
-export const MAX_PUB_FILE = 16384;
+import { alternateHost, DiscoveryError, EvidenceError, TransportUnavailable, httpsKeyUrl, MAX_HTTPS_LINE, MAX_LINE, MAX_PUB_FILE, publicKeyUrl, type Confirm } from './core';
 
 /** Final response URLs a browser accepts for a publisher file: the original or the same path on the alternate host. */
 export function allowedFinalUrls(url: URL, domain: string): string[] {
@@ -103,8 +100,8 @@ export async function fetchBytes(url: URL, mediaType: string | null, limit: numb
 }
 
 /** The body served at the publisher HTTPS key location (the verifier compares it with the DNS line). */
-export const publisherLine: Confirm = async (domain, selector) => {
-  const url = new URL(httpsKeyUrl(domain, selector));
+export const publisherLine: Confirm = async (domain, selector, ph) => {
+  const url = new URL(httpsKeyUrl(domain, selector, ph));
   if (!isPublicPublisherHost(url, domain)) {
     throw new DiscoveryError('Publisher HTTPS confirmation requires a public DNS hostname');
   }
@@ -213,12 +210,12 @@ async function inspectFile(url: URL, domain: string, limit: number, what: string
   return { ok: true, url: url.href, redirectedTo, contentType, body: bytes, reason: `HTTP 200, ${contentType}, CORS-readable.` };
 }
 
-/** Fetches `/.well-known/sdpp/<selector>.txt` for the configuration checker (the caller compares it with DNS). */
-export function inspectPublisherHttps(domain: string, selector: string): Promise<HttpsCheck> {
-  return inspectFile(new URL(httpsKeyUrl(domain, selector)), domain, MAX_HTTPS_LINE, 'key record line');
+/** The caller compares the labeled record with the original lookup context and DNS. */
+export function inspectPublisherHttps(domain: string, selector: string, ph: string): Promise<HttpsCheck> {
+  return inspectFile(new URL(httpsKeyUrl(domain, selector, ph)), domain, MAX_HTTPS_LINE, 'key record line');
 }
 
-/** Fetches the optional `/.well-known/sdpp/<selector>.pub` (Base64 public key) for the configuration checker. */
-export function inspectPublicKeyFile(domain: string, selector: string): Promise<HttpsCheck> {
-  return inspectFile(new URL(publicKeyUrl(domain, selector)), domain, MAX_PUB_FILE, 'public key file', false);
+/** The optional labeled public key is for diagnostics only. */
+export function inspectPublicKeyFile(domain: string, selector: string, ph: string): Promise<HttpsCheck> {
+  return inspectFile(new URL(publicKeyUrl(domain, selector, ph)), domain, MAX_PUB_FILE, 'public key file', false);
 }

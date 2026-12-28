@@ -13,9 +13,43 @@ import (
 	"testing"
 )
 
+func TestWitnessPublisherIdentity(t *testing.T) {
+	v := vectorByID(t, "mldsa87-detached")
+	for _, c := range []struct {
+		name, body string
+		conflict   bool
+	}{
+		{"other domain", strings.Replace(v.HTTPSBody, v.Domain, "sub.example.org", 1), true},
+		{"other selector", strings.Replace(v.HTTPSBody, "s=key1", "s=key2", 1), true},
+		{"retired", strings.TrimSuffix(v.HTTPSBody, "\n") + "; na=1", true},
+		{"tombstone", strings.Replace(v.HTTPSBody, v.KeyFingerprintBase64, "", 1), true},
+		{"unlabeled", v.DNSTXT, false},
+		{"CRLF", strings.TrimSuffix(v.HTTPSBody, "\n") + "\r\n", false},
+		{"CRLF tombstone", strings.Replace(v.HTTPSBody, v.KeyFingerprintBase64, "\r", 1), false},
+		{"extra tag", v.HTTPSBody + "; d=example.org", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			opts := WitnessOptions{IDs: []string{"ia"}, Get: func(_ context.Context, url string, limit int, at int64) ([]byte, error) {
+				if at < 0 {
+					return []byte(`[["timestamp","original","statuscode","digest"],["20260101000000","` + v.HTTPSURL + `","200","-"]]`), nil
+				}
+				if !strings.HasSuffix(url, "id_/"+v.HTTPSURL) || limit != MaxHTTPSKeyFile {
+					t.Error("unexpected replay", url, limit)
+				}
+				return []byte(c.body), nil
+			}}
+			report, err := CheckWitnesses(t.Context(), v.Domain, v.Selector, v.DNSTXT, nil, opts)
+			if err != nil || report.OnRecordSince != nil || (report.Conflict != nil) != c.conflict {
+				t.Fatal(report, err)
+			}
+		})
+	}
+}
+
 func TestWitnessCases(t *testing.T) {
 	var f struct {
 		URL, Record    string
+		HTTPSRecord    string `json:"https_record"`
 		Now, Threshold int64
 		Captures       map[string]struct {
 			ID, URL, Body string
@@ -56,10 +90,10 @@ func TestWitnessCases(t *testing.T) {
 			for _, name := range c.Captures {
 				r := f.Captures[name]
 				line := strings.TrimSuffix(r.Body, "\n")
-				if _, ok, err := parseKeyRecord(line); !ok || err != nil || r.Status != 200 || r.URL != f.URL {
+				if _, err := InspectKeyFile([]byte(r.Body)); err != nil || r.Status != 200 || r.URL != f.URL {
 					continue
 				}
-				rows = append(rows, Witness{ID: r.ID, Observations: []Observation{{At: r.At, Match: line == f.Record}}})
+				rows = append(rows, Witness{ID: r.ID, Observations: []Observation{{At: r.At, Match: line == f.HTTPSRecord}}})
 			}
 			got := assessWitnesses(rows, f.Now, f.Threshold, c.MinWitnesses)
 			if !reflect.DeepEqual(got.OnRecordSince, c.OnRecordSince) || got.Recent != c.Recent || (got.Conflict != nil) != (c.Expected == StatusUnableToVerify) ||
@@ -70,7 +104,12 @@ func TestWitnessCases(t *testing.T) {
 	}
 	v := vectorByID(t, "mldsa87-detached")
 	for _, p := range f.Pointers {
-		updated, err := AddWitnesses([]byte(v.Record+"\n"), "test.sdpp", func(string, string) ([]string, error) { return p.Values, nil })
+		updated, err := AddWitnesses([]byte(v.Record+"\n"), "test.sdpp", func(d, s, ph string) ([]string, error) {
+			if d != v.Domain || s != v.Selector || ph != v.KeyFingerprintBase64 {
+				t.Fatal("wrong pointer identity")
+			}
+			return p.Values, nil
+		})
 		if (err == nil) != p.Valid {
 			t.Fatalf("pointer %q: %v", p.Values, err)
 		}
@@ -107,6 +146,8 @@ func TestWitnessCases(t *testing.T) {
 			t.Errorf("unexpected lookups or success: %+v", report)
 		}
 	}
+	f.Indexes.IA = json.RawMessage(strings.ReplaceAll(string(f.Indexes.IA), f.URL, v.HTTPSURL))
+	f.Indexes.Arquivo = strings.ReplaceAll(f.Indexes.Arquivo, f.URL, v.HTTPSURL)
 	get := func(_ context.Context, addr string, limit int, at int64) ([]byte, error) {
 		if strings.Contains(addr, "cdx?") {
 			if strings.HasPrefix(addr, "https://arquivo.pt/") {
@@ -114,15 +155,15 @@ func TestWitnessCases(t *testing.T) {
 			}
 			return f.Indexes.IA, nil
 		}
-		if !strings.HasSuffix(addr, "id_/"+f.URL) {
+		if !strings.HasSuffix(addr, "id_/"+v.HTTPSURL) {
 			t.Errorf("unexpected URL: %s", addr)
 		}
-		return []byte(v.DNSTXT + "\n"), nil
+		return []byte(v.HTTPSBody), nil
 	}
 	opts := VerifyOptions{Sidecar: []byte(v.Record + "; wit=perma:AB12-CD34\n"),
 		LookupProvider: func(string, string) (Answer, error) { return Answer{[]string{v.DNSTXT}, "insecure"}, nil },
 		Witness:        WitnessOptions{Get: get, Threshold: new(int64), MinWitnesses: 2},
-		FetchHTTPSKey:  func(string, string) ([]byte, error) { t.Fatal("unexpected publisher request"); return nil, nil }}
+		FetchHTTPSKey:  func(string, string, string) ([]byte, error) { t.Fatal("unexpected publisher request"); return nil, nil }}
 	report, err := Verify(mustHex(t, v.ContentHex), &opts)
 	checkReport(t, report, err, []string{StatusVerifiedPublicRecord}, "")
 	if *report.Records[0].OnRecordSince != f.Captures["old"].At || !report.Summary("").AllRecordsVerified {
@@ -131,7 +172,7 @@ func TestWitnessCases(t *testing.T) {
 	t.Run("Python public record interoperability", func(t *testing.T) {
 		req := pyVerify(mustHex(t, v.ContentHex), opts.Sidecar, "", map[string]string{v.DNSOwner: v.DNSTXT}, "")
 		req["witness_indexes"] = map[string]any{"ia": f.Indexes.IA, "arquivo": f.Indexes.Arquivo}
-		req["witness_url"], req["witness_line"] = f.URL, v.DNSTXT
+		req["witness_url"], req["witness_line"] = v.HTTPSURL, strings.TrimSuffix(v.HTTPSBody, "\n")
 		var ref Report
 		pyRef(t, req, &ref)
 		sameReport(t, "two indexed witnesses and a Perma.cc link", report, &ref)

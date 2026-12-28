@@ -53,7 +53,7 @@ fn verify_status(line: &str, dns: &Value, content_hex: &str, tsa_roots: Option<T
         lookup_txt: Some(Box::new(move |name: &str| {
             Ok(Answer { txt: txt.get(name).into_iter().cloned().collect(), state: DnsState::Secure })
         })),
-        fetch_https_key: Some(Box::new(move |_: &str, _: &str| {
+        fetch_https_key: Some(Box::new(move |_: &str, _: &str, _: &str| {
             counter.set(counter.get() + 1);
             Err(Error::Discovery("no HTTPS in these vectors".into()))
         })),

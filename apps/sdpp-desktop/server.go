@@ -64,7 +64,7 @@ type server struct {
 	// Test hooks; nil uses the network: the TXT lookup and HTTPS key fetch of verify, the key
 	// lookup and publisher file fetch of check-domain, and RDAP fetches. Timestamp requests use the hooks in tsa.go.
 	lookupTXT     func(name string) (sdpp.Answer, error)
-	fetchHTTPSKey func(domain, selector string) ([]byte, error)
+	fetchHTTPSKey func(domain, selector, ph string) ([]byte, error)
 	lookupKey     func(domain, selector, resolver string) (sdpp.Answer, error)
 	get           publisherGetter
 	fetchURL      func(url string, limit int, accept string) ([]byte, error)
@@ -142,6 +142,8 @@ func newServer(host string) *server {
 	s.mux.HandleFunc("POST /api/load-key", s.handleLoadKey)
 	s.mux.HandleFunc("POST /api/export-web-files", s.handleExportWebFiles)
 	s.mux.HandleFunc("POST /api/check-domain", s.handleCheckDomain)
+	s.mux.HandleFunc("POST /api/inspect-key", s.handleInspectKey)
+	s.mux.HandleFunc("POST /api/lookup-key", s.handleLookupKey)
 	s.mux.HandleFunc("POST /api/witness", s.handleWitness)
 	s.mux.HandleFunc("POST /api/add-witness", s.handleAddWitness)
 	s.mux.HandleFunc("POST /api/reveal", s.handleReveal)
@@ -564,7 +566,11 @@ func (s *server) handleSaveAs(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]bool{"cancelled": true})
 		return
 	}
-	if err := os.WriteFile(dest, data, 0o644); err != nil {
+	write := os.WriteFile
+	if _, _, err := sdpp.PublicFileOwner(data); err == nil {
+		write = writeNew
+	}
+	if err := write(dest, data, 0o644); err != nil {
 		fail(w, "", err)
 		return
 	}
@@ -968,7 +974,7 @@ func (s *server) handleSignFolder(w http.ResponseWriter, r *http.Request) {
 		fail(w, field, err)
 		return
 	}
-	pointers, err := storedPointers(key.Domain, key.Selector)
+	pointers, err := keyPointers(key)
 	if err != nil {
 		fail(w, "", err)
 		return
@@ -1286,21 +1292,6 @@ func (s *server) signalFetch() signalFetch {
 
 // --- keys ---
 
-// freeKeyBase returns selector, or selector-2, selector-3, ...: the first base name for which none
-// of the key's three files exists in dir.
-func freeKeyBase(dir, selector string) string {
-	for i := 1; ; i++ {
-		base := selector
-		if i > 1 {
-			base = fmt.Sprintf("%s-%d", selector, i)
-		}
-		if !fileExists(filepath.Join(dir, base+".pem")) && !fileExists(filepath.Join(dir, base+".txt")) &&
-			!fileExists(filepath.Join(dir, base+".pub")) {
-			return base
-		}
-	}
-}
-
 type keygenResponse struct {
 	KeyID          string      `json:"keyId"`
 	KeyName        string      `json:"keyName"`
@@ -1322,6 +1313,8 @@ type keygenResponse struct {
 	PubURL         string      `json:"pubUrl"`
 	PubBody        string      `json:"pubBody"`
 	Revocation     string      `json:"revocation"`
+	PH             string      `json:"ph"`
+	Tombstone      string      `json:"httpsRevocation"`
 }
 
 func (s *server) handleKeygen(w http.ResponseWriter, r *http.Request) {
@@ -1356,8 +1349,8 @@ func (s *server) handleKeygen(w http.ResponseWriter, r *http.Request) {
 		fail(w, "", err)
 		return
 	}
-	base := filepath.Join(s.keysDir, freeKeyBase(s.keysDir, selector))
-	k, err := createKey(alg, domain, selector, s.keysDir, base+".pem", base+".txt", base+".pub", []byte(req.Passphrase))
+	base := filepath.Join(s.keysDir, selector)
+	k, err := createKey(alg, domain, selector, s.keysDir, base+".pem", []byte(req.Passphrase))
 	if err != nil {
 		fail(w, "", err)
 		return
@@ -1367,12 +1360,11 @@ func (s *server) handleKeygen(w http.ResponseWriter, r *http.Request) {
 	revocation, _ := sdpp.RevocationTXTRecord(k.Algorithm)
 	writeJSON(w, http.StatusOK, keygenResponse{
 		KeyID: ke.id, KeyName: ke.name, Encrypted: true, Path: k.KeyFile, Folder: s.keysDir,
-		Files: []savedFile{s.saved(k.KeyFile, "private"), s.savedAs(k.HTTPSFile, selector+".txt", "record"),
-			s.savedAs(k.PubFile, selector+".pub", "public")},
+		Files:     []savedFile{s.saved(k.KeyFile, "private"), s.saved(k.HTTPSFile, "record"), s.saved(k.PubFile, "public")},
 		Algorithm: k.Algorithm, AlgorithmName: algorithmName(k.Algorithm), AlgorithmLabel: guiAlgorithmLabel(k.Algorithm),
 		Domain: domain, Selector: selector, SignsFor: signerName(domain, selector), DNSName: k.DNSName, TXT: k.DNSTXT,
 		ZoneLine: fmt.Sprintf("%s. IN TXT \"%s\"", k.DNSName, k.DNSTXT),
-		HTTPSURL: k.HTTPSURL, HTTPSBody: k.httpsBody, PubURL: k.PubURL, PubBody: k.pubBody, Revocation: revocation,
+		HTTPSURL: k.HTTPSURL, HTTPSBody: k.httpsBody, PubURL: k.PubURL, PubBody: k.pubBody, Revocation: revocation, PH: k.PH, Tombstone: k.Tombstone,
 	})
 }
 
@@ -1392,28 +1384,16 @@ func (s *server) handleLoadKey(w http.ResponseWriter, r *http.Request) {
 	}
 	domain, selector, dnsName := key.Domain, key.Selector, key.Selector+"._sdpp."+key.Domain
 	ke, _ := s.entry(req.Key)
-	public, alg := key.Key.PublicKey(), key.Key.Algorithm()
-	txt, err := sdpp.DNSTXTRecord(public)
+	k, err := publication(key.Key, domain, selector, "")
 	if err != nil {
 		fail(w, "key", err)
 		return
 	}
-	httpsBody, err := sdpp.HTTPSKeyFile(public)
-	if err != nil {
-		fail(w, "key", err)
-		return
-	}
-	pubBody, err := sdpp.PublicKeyFile(public)
-	if err != nil {
-		fail(w, "key", err)
-		return
-	}
-	httpsURL, _ := sdpp.HTTPSKeyURL(domain, selector)
-	pubURL, _ := sdpp.PublicKeyURL(domain, selector)
+	alg, txt := k.Algorithm, k.DNSTXT
 	revocation, _ := sdpp.RevocationTXTRecord(alg)
-	txtBytes, pubBytes := []byte(httpsBody), []byte(pubBody)
-	txtID := s.addOutput(&output{name: selector + ".txt", data: txtBytes})
-	pubID := s.addOutput(&output{name: selector + ".pub", data: pubBytes})
+	txtBytes, pubBytes := []byte(k.httpsBody), []byte(k.pubBody)
+	txtID := s.addOutput(&output{name: k.HTTPSFile, data: txtBytes})
+	pubID := s.addOutput(&output{name: k.PubFile, data: pubBytes})
 	folder := ""
 	if ke.path != "" {
 		folder = filepath.Dir(ke.path)
@@ -1421,13 +1401,13 @@ func (s *server) handleLoadKey(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, keygenResponse{
 		KeyID: ke.id, KeyName: ke.name, Encrypted: req.Passphrase != "", Path: ke.path, Folder: folder,
 		Files: []savedFile{
-			{ID: txtID, Name: selector + ".txt", DownloadName: selector + ".txt", Size: int64(len(txtBytes)), Role: "record"},
-			{ID: pubID, Name: selector + ".pub", DownloadName: selector + ".pub", Size: int64(len(pubBytes)), Role: "public"},
+			{ID: txtID, Name: k.HTTPSFile, DownloadName: k.HTTPSFile, Size: int64(len(txtBytes)), Role: "record"},
+			{ID: pubID, Name: k.PubFile, DownloadName: k.PubFile, Size: int64(len(pubBytes)), Role: "public"},
 		},
 		Algorithm: alg, AlgorithmName: algorithmName(alg), AlgorithmLabel: guiAlgorithmLabel(alg),
 		Domain: domain, Selector: selector, SignsFor: signerName(domain, selector), DNSName: dnsName, TXT: txt,
 		ZoneLine: fmt.Sprintf("%s. IN TXT \"%s\"", dnsName, txt),
-		HTTPSURL: httpsURL, HTTPSBody: httpsBody, PubURL: pubURL, PubBody: pubBody, Revocation: revocation,
+		HTTPSURL: k.HTTPSURL, HTTPSBody: k.httpsBody, PubURL: k.PubURL, PubBody: k.pubBody, Revocation: revocation, PH: k.PH, Tombstone: k.Tombstone,
 	})
 }
 
@@ -1439,17 +1419,19 @@ func (s *server) outputBytes(id, suffix string) ([]byte, error) {
 		return nil, errors.New("Unknown generated file; create or load your key again")
 	}
 	if o.path != "" {
-		return os.ReadFile(o.path)
+		return readHead(o.path, sdpp.MaxPublicKeyFile+1)
 	}
 	return o.data, nil
 }
 
-// handleExportWebFiles writes the generated <selector>.txt and <selector>.pub files directly into
+// handleExportWebFiles writes the generated <stem>.txt and <stem>.pub files directly into
 // <folder>/.well-known/sdpp/ so publishers do not have to create nested folders by hand.
 func (s *server) handleExportWebFiles(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Folder   string `json:"folder"`
 		Selector string `json:"selector"`
+		Domain   string `json:"domain"`
+		PH       string `json:"ph"`
 		TxtID    string `json:"txtId"`
 		PubID    string `json:"pubId"`
 	}
@@ -1467,9 +1449,9 @@ func (s *server) handleExportWebFiles(w http.ResponseWriter, r *http.Request) {
 		fail(w, "folder", errors.New("That folder does not exist"))
 		return
 	}
-	selector := strings.ToLower(strings.TrimSpace(req.Selector))
-	if _, err := sdpp.DNSName("example.org", selector); err != nil {
-		fail(w, "selector", errors.New("Invalid key selector"))
+	stem, err := sdpp.KeyFileStem(req.PH)
+	if err != nil {
+		fail(w, "", err)
 		return
 	}
 	txtData, err := s.outputBytes(req.TxtID, ".txt")
@@ -1482,18 +1464,33 @@ func (s *server) handleExportWebFiles(w http.ResponseWriter, r *http.Request) {
 		fail(w, "", err)
 		return
 	}
+	txt, err := sdpp.ValidateKeyFile(txtData, req.Domain, req.Selector, "", req.PH, stem+".txt")
+	if err != nil {
+		fail(w, "", err)
+		return
+	}
+	pub, err := sdpp.ValidateKeyFile(pubData, req.Domain, req.Selector, txt.Algorithm, req.PH, stem+".pub")
+	if err != nil {
+		fail(w, "", err)
+		return
+	}
 	destDir := filepath.Join(folder, ".well-known", "sdpp")
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
 		fail(w, "folder", err)
 		return
 	}
-	txtPath := filepath.Join(destDir, selector+".txt")
-	pubPath := filepath.Join(destDir, selector+".pub")
-	if err := os.WriteFile(txtPath, txtData, 0o644); err != nil {
+	txtPath := filepath.Join(destDir, txt.Filename)
+	pubPath := filepath.Join(destDir, pub.Filename)
+	if err := checkPublication(destDir, req.Domain, req.Selector, txtPath, pubPath); err != nil {
 		fail(w, "folder", err)
 		return
 	}
-	if err := os.WriteFile(pubPath, pubData, 0o644); err != nil {
+	if err := writeNew(txtPath, txtData, 0o644); err != nil {
+		fail(w, "folder", err)
+		return
+	}
+	if err := writeNew(pubPath, pubData, 0o644); err != nil {
+		os.Remove(txtPath)
 		fail(w, "folder", err)
 		return
 	}
@@ -1505,8 +1502,8 @@ func (s *server) handleExportWebFiles(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"dir": destDir,
 		"files": []savedFile{
-			s.savedAs(txtPath, selector+".txt", "record"),
-			s.savedAs(pubPath, selector+".pub", "public"),
+			s.saved(txtPath, "record"),
+			s.saved(pubPath, "public"),
 		},
 	})
 }
@@ -1517,6 +1514,53 @@ type checkResponse struct {
 	Kind             string            `json:"kind"`
 	RegistrationRows []registrationRow `json:"registrationRows"`
 	RegistrationNote string            `json:"registrationNote"`
+}
+
+func (s *server) handleInspectKey(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		File string `json:"file"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		fail(w, "", err)
+		return
+	}
+	e, err := s.entry(req.File)
+	if err != nil {
+		fail(w, "file", err)
+		return
+	}
+	data, err := e.read(sdpp.MaxPublicKeyFile + 1)
+	if err != nil {
+		fail(w, "file", err)
+		return
+	}
+	f, err := sdpp.InspectKeyFile(data)
+	if err != nil {
+		fail(w, "file", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, keyDiagnostic(f))
+}
+
+func (s *server) handleLookupKey(w http.ResponseWriter, r *http.Request) {
+	var q keyLookup
+	if err := decodeJSON(r, &q); err != nil {
+		fail(w, "", err)
+		return
+	}
+	f, err := q.lookup(func(id string) ([]byte, string, error) {
+		e, err := s.entry(id)
+		if err != nil {
+			return nil, "", err
+		}
+		data, err := e.read(maxUpload + 1)
+		return data, e.name, err
+	}, s.fetchHTTPSKey)
+	if err != nil {
+		fail(w, "", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, keyDiagnostic(f))
 }
 
 func (s *server) handleCheckDomain(w http.ResponseWriter, r *http.Request) {

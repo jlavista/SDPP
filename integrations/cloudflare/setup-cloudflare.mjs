@@ -12,8 +12,8 @@
  *   node setup-cloudflare.mjs \
  *     --domain example.org \
  *     --selector press1 \
- *     --txt ./press1.txt \
- *     --pub ./press1.pub
+ *     --txt ./<hash-stem>.txt \
+ *     --pub ./<hash-stem>.pub
  *
  * Required Cloudflare API token permissions (least privilege):
  *   - Zone > Zone > Read (for your domain)
@@ -31,12 +31,16 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { domainToASCII, domainToUnicode, fileURLToPath } from 'node:url';
-import { isValidKeyRecord, isValidPublicKey, isValidSelector, parseKeysConfig } from './src/worker.js';
+import { isValidKeyRecord, isValidSelector, keyFileStem, parseKeysConfig, readRecord, readPublicKey, validIdnaCharacters } from './src/worker.js';
 
 const CF_API = 'https://api.cloudflare.com/client/v4';
 
 export function normalizeDomain(domain) {
-  return String(domain || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/\.$/, '');
+  const name = String(domain || '').trim().toLowerCase().replace(/\.$/, '');
+  if (!name || name.endsWith('.') || /[\s/:@%\\#?*[\]]/.test(name)) throw new Error('Invalid domain');
+  const ascii = domainToASCII(name);
+  if (!ascii || ascii.endsWith('.')) throw new Error('Invalid domain');
+  return ascii;
 }
 
 /**
@@ -53,35 +57,33 @@ export function defaultScriptName(domain) {
 }
 
 export function isRevocationRecord(line) {
-  return /^v=SDPP1; a=(?:mldsa87|mldsa65); ph=$/.test(String(line || '').trim());
+  return isValidKeyRecord(line) && line.endsWith('ph=');
 }
 
 export function resolveTextOrFile(value) {
   if (!value) return '';
-  const trimmed = String(value).trim();
-  if (existsSync(trimmed)) {
-    return readFileSync(trimmed, 'utf8').trim();
+  if (existsSync(value)) {
+    return readFileSync(value, 'utf8');
   }
-  return trimmed;
+  return value;
 }
 
 export function buildDnsTxtPayload(domain, selector, txtRecord) {
   const cleanDomain = normalizeDomain(domain);
-  const cleanSelector = String(selector || '').trim().toLowerCase();
+  const cleanSelector = String(selector || '').trim();
   const unicode = domainToUnicode(cleanDomain);
   if (`${cleanSelector}._sdpp.${cleanDomain}`.length > 253 || !cleanDomain.includes('.')
       || /^(?:\d+|0x[0-9a-f]*)$/.test(cleanDomain.split('.').at(-1))
       || domainToASCII(unicode) !== cleanDomain
       || unicode.split('.').some(label => label.startsWith('xn--'))
-      || /[^\p{Ll}\p{Lu}\p{Lo}\p{Lm}\p{Mn}\p{Mc}\p{Nd}.\u06fd\u06fe\u0f0b\u3007\u00b7\u0375\u05f3\u05f4\u30fb\u200c\u200d-]/u.test(unicode)
-      || /[\u0640\u07fa\u302e\u302f\u3031-\u3035\u303b\u20d0-\u20ff\u{1d100}-\u{1d24f}\u1100-\u11ff\ua960-\ua97f\ud7b0-\ud7ff]/u.test(unicode)
-      || !cleanDomain.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) {
+      || !validIdnaCharacters(unicode)
+      || !cleanDomain.split('.').every(label => isValidSelector(label) && !/^(?!xn--)..--/.test(label))) {
     throw new Error(`Invalid domain: "${domain}"`);
   }
   if (!isValidSelector(cleanSelector)) {
     throw new Error(`Invalid selector: "${selector}" (use lowercase letters, digits, hyphens)`);
   }
-  const cleanTxt = String(txtRecord || '').trim();
+  const cleanTxt = String(txtRecord || '');
   if (!isValidKeyRecord(cleanTxt)) {
     throw new Error(`Invalid SDPP key record (expected "v=SDPP1; a=mldsa87|mldsa65; ph=...")`);
   }
@@ -141,7 +143,7 @@ export async function findZone(fetchImpl, token, domain) {
 }
 
 /** Reads existing SDPP_KEYS bindings from an already-deployed Worker so key rotation preserves older selectors. */
-async function fetchExistingWorkerKeys(fetchImpl, token, accountId, scriptName) {
+async function fetchExistingWorkerKeys(fetchImpl, token, accountId, scriptName, domain) {
   const headers = new Headers({ Authorization: `Bearer ${token}` });
   const res = await fetchImpl(
     `${CF_API}/accounts/${accountId}/workers/scripts/${encodeURIComponent(scriptName)}/settings`,
@@ -156,15 +158,7 @@ async function fetchExistingWorkerKeys(fetchImpl, token, accountId, scriptName) 
   if (bindings.length !== 1 || typeof bindings[0].text !== 'string') {
     throw new Error('Existing Worker has no readable SDPP_KEYS binding; refusing to replace it.');
   }
-  const source = JSON.parse(bindings[0].text);
-  if (!source || typeof source !== 'object' || Array.isArray(source)) throw new Error('Malformed SDPP_KEYS map');
-  const keys = parseKeysConfig({ SDPP_KEYS: source });
-  for (const [name, entry] of Object.entries(source)) {
-    if (!keys[name] || (entry.pub && keys[name].pub !== entry.pub)) {
-      throw new Error('Cannot preserve all existing SDPP_KEYS entries; refusing to update.');
-    }
-  }
-  return keys;
+  return parseKeysConfig({ SDPP_KEYS: bindings[0].text }, domain);
 }
 
 function checkTransition(selector, previous, next) {
@@ -178,17 +172,20 @@ function checkTransition(selector, previous, next) {
 }
 
 /** Preserve every existing binding, allowing only a one-time retirement or permanent revocation. */
-export function mergeKeysMap(existingKeys, selector, txt, pub) {
-  const cleanSelector = String(selector || '').trim().toLowerCase();
-  const cleanTxt = String(txt || '').trim();
-  const revoking = isRevocationRecord(cleanTxt);
-  const cleanPub = revoking ? '' : String(pub || '').trim();
-  const merged = { ...(existingKeys || {}) };
-  const prev = merged[cleanSelector];
-  if (!isValidSelector(cleanSelector) || !isValidKeyRecord(cleanTxt)) throw new Error('Invalid selector or key record.');
-  if (prev?.txt) checkTransition(cleanSelector, prev.txt, cleanTxt);
-  merged[cleanSelector] = { txt: cleanTxt, pub: revoking ? '' : cleanPub || prev?.pub || '' };
-  return merged;
+export async function mergeKeysMap(existingKeys, d, s, txt, pub = '') {
+  const record = readRecord(txt, d, s);
+  const keys = await parseKeysConfig({ SDPP_KEYS: existingKeys }, d);
+  const prev = Object.hasOwn(keys, s) ? keys[s] : undefined;
+  if (prev) checkTransition(s, readRecord(prev.txt, d, s).dns, record.dns);
+  const ph = record.ph || prev?.ph;
+  if (!ph) throw new Error('Cannot revoke without the previous key fingerprint');
+  if (!record.ph && pub) throw new Error('Omit .pub for revocation');
+  const stem = keyFileStem(ph);
+  if (Object.values(keys).some(entry => entry.s !== s && keyFileStem(entry.ph) === stem)) {
+    throw new Error(`Conflicting selectors or digests at ${stem}.txt`);
+  }
+  const key = pub ? await readPublicKey(pub, d, s, record.algorithm, ph) : '';
+  return { ...keys, [s]: { d, s, ph, txt: record.line, pub: record.ph ? key || prev?.pub || '' : '' } };
 }
 
 export async function upsertSdppOnCloudflare({
@@ -204,23 +201,23 @@ export async function upsertSdppOnCloudflare({
   fetchImpl = fetch,
 }) {
   const cleanDomain = normalizeDomain(domain);
-  const cleanSelector = String(selector || '').trim().toLowerCase();
-  const cleanTxt = String(txt || '').trim();
+  const cleanSelector = String(selector || '').trim();
+  const { dns: cleanTxt, algorithm } = readRecord(txt, cleanDomain, cleanSelector);
   const dnsPayload = buildDnsTxtPayload(cleanDomain, cleanSelector, cleanTxt);
-  const revoking = isRevocationRecord(cleanTxt);
-  const cleanPub = revoking ? '' : String(pub || '').trim();
-  if (cleanPub && !isValidPublicKey(cleanPub)) {
-    throw new Error('Invalid .pub public key (expected Base64 ML-DSA-87 or ML-DSA-65 public key)');
-  }
+  const publicUrls = entry => {
+    const base = `https://${cleanDomain}/.well-known/sdpp/${keyFileStem(entry.ph)}`;
+    return { httpsTxtUrl: `${base}.txt`, httpsPubUrl: entry.pub ? `${base}.pub` : null };
+  };
 
   const resolvedScriptName = scriptName || defaultScriptName(cleanDomain);
   const routePattern = `${cleanDomain}/.well-known/sdpp/*`;
   const warnings = [];
 
   if (dryRun) {
-    const keysMap = mergeKeysMap(existingKeys, cleanSelector, cleanTxt, cleanPub);
+    const keysMap = await mergeKeysMap(existingKeys, cleanDomain, cleanSelector, txt, pub);
     return {
       dryRun: true,
+      ...publicUrls(keysMap[cleanSelector]),
       dnsRecord: dnsPayload,
       scriptName: resolvedScriptName,
       routePattern,
@@ -261,26 +258,28 @@ export async function upsertSdppOnCloudflare({
     // Non-fatal diagnostic check.
   }
 
-  // Check existing Worker routes first so we preserve keys even if an earlier run used a custom/legacy script name.
+  // Check existing Worker routes first so we preserve keys even if an earlier run used a custom script name.
   const existingRoutes = await cfRequest(fetchImpl, token, `/zones/${zoneId}/workers/routes`);
   const matchedRoute = Array.isArray(existingRoutes)
     ? existingRoutes.find(r => r.pattern === routePattern)
     : undefined;
 
-  const remoteKeys = await fetchExistingWorkerKeys(fetchImpl, token, accountId, resolvedScriptName);
-  const legacyKeys = matchedRoute?.script && matchedRoute.script !== resolvedScriptName
-    ? await fetchExistingWorkerKeys(fetchImpl, token, accountId, matchedRoute.script)
+  const remoteKeys = await fetchExistingWorkerKeys(fetchImpl, token, accountId, resolvedScriptName, cleanDomain);
+  const routedKeys = matchedRoute?.script && matchedRoute.script !== resolvedScriptName
+    ? await fetchExistingWorkerKeys(fetchImpl, token, accountId, matchedRoute.script, cleanDomain)
     : {};
-  const combinedExisting = { ...legacyKeys };
+  const combinedExisting = { ...routedKeys };
   for (const source of [remoteKeys, existingKeys]) {
     for (const [name, entry] of Object.entries(source)) {
-      if (Object.hasOwn(combinedExisting, name) && combinedExisting[name].txt !== entry.txt) {
+      if (!isValidSelector(name)) throw new Error('Cannot preserve an invalid Worker selector.');
+      if (Object.hasOwn(combinedExisting, name) &&
+          ['d', 's', 'ph', 'txt', 'pub'].some(field => combinedExisting[name][field] !== entry[field])) {
         throw new Error(`Conflicting Worker records for selector "${name}"; no keys were updated.`);
       }
       combinedExisting[name] = entry;
     }
   }
-  const keysMap = mergeKeysMap(combinedExisting, cleanSelector, cleanTxt, cleanPub);
+  const keysMap = await mergeKeysMap(combinedExisting, cleanDomain, cleanSelector, txt, pub);
 
   // Read existing DNS before making any changes.
   const existingDns = await cfRequest(
@@ -294,6 +293,10 @@ export async function upsertSdppOnCloudflare({
   if (existingDns.length) {
     const previous = String(existingDns[0].content ?? '').replace(/^"([^"]*)"$/, '$1');
     checkTransition(cleanSelector, previous, cleanTxt);
+    if (!isRevocationRecord(previous) && previous.split('; na=')[0] !==
+        `v=SDPP1; a=${algorithm}; ph=${keysMap[cleanSelector].ph}`) {
+      throw new Error('Existing DNS and Worker key hashes do not match; no keys were updated.');
+    }
   }
   // 1. Upload Worker script with merged SDPP_KEYS binding (preserves all previous selectors!)
   const src = workerSource ?? readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'src', 'worker.js'), 'utf8');
@@ -348,8 +351,7 @@ export async function upsertSdppOnCloudflare({
     routePattern,
     routeAction,
     selectors: Object.keys(keysMap),
-    httpsTxtUrl: `https://${cleanDomain}/.well-known/sdpp/${cleanSelector}.txt`,
-    httpsPubUrl: cleanPub ? `https://${cleanDomain}/.well-known/sdpp/${cleanSelector}.pub` : null,
+    ...publicUrls(keysMap[cleanSelector]),
     warnings,
   };
 }
@@ -375,13 +377,13 @@ async function main() {
       '',
       'Usage:',
       '  CLOUDFLARE_API_TOKEN=... node setup-cloudflare.mjs \\',
-      '    --domain example.org --selector press1 --txt ./press1.txt [--pub ./press1.pub]',
+      '    --domain example.org --selector press1 --txt ./<hash-stem>.txt [--pub ./<hash-stem>.pub]',
       '',
       'Options:',
       '  --domain    Your domain (e.g. example.org)',
       '  --selector  Key selector (e.g. press1)',
-      '  --txt       Path to <selector>.txt OR the raw "v=SDPP1; ..." line',
-      '  --pub       Optional path to <selector>.pub OR Base64 public key',
+      '  --txt       Path to <hash-stem>.txt OR its labeled v=SDPP1; d=...; s=...; a=...; ph=... line',
+      '  --pub       Optional path to <hash-stem>.pub OR its labeled public key line',
       '  --token     Cloudflare API token (defaults to CLOUDFLARE_API_TOKEN)',
       '  --script    Worker name (default: sdpp-<domain-slug>)',
       '  --dry-run   Validate inputs and print planned changes without calling Cloudflare',
@@ -400,8 +402,8 @@ async function main() {
     try {
       if (!domain) domain = await rl.question('Domain (e.g. example.org): ');
       if (!selector) selector = (await rl.question('Selector [press1]: ')) || 'press1';
-      if (!txt) txt = await rl.question('Path to <selector>.txt (or paste v=SDPP1; ... line): ');
-      if (!pub) pub = await rl.question('Optional path to <selector>.pub (or press Enter to skip): ');
+      if (!txt) txt = await rl.question('Path to <hash-stem>.txt (or paste the labeled line): ');
+      if (!pub) pub = await rl.question('Optional path to <hash-stem>.pub (or press Enter to skip): ');
       if (!token && !args.dryRun) token = await rl.question('Cloudflare API Token: ');
     } finally {
       rl.close();

@@ -10,7 +10,6 @@ import (
 	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/sha3"
-	"crypto/sha512"
 	"crypto/subtle"
 	"crypto/x509/pkix"
 	"encoding/asn1"
@@ -468,8 +467,7 @@ func KeyFingerprint(publicKey []byte) (string, error) {
 	if _, err := KeyAlgorithm(publicKey); err != nil {
 		return "", err
 	}
-	sum := sha512.Sum512(publicKey)
-	return b64(sum[:]), nil
+	return b64(sha512Of(publicKey)), nil
 }
 
 // DNSName returns "<selector>._sdpp.<domain>", validating labels exactly like record parsing.
@@ -505,38 +503,4 @@ func RevocationTXTRecord(algorithm string) (string, error) {
 		return "", err
 	}
 	return "v=SDPP1; a=" + a.name + "; ph=", nil
-}
-
-func wellKnown(domain, selector, ext string) (string, error) {
-	if _, err := owner(domain, selector); err != nil {
-		return "", err
-	}
-	return "https://" + domain + "/.well-known/sdpp/" + selector + ext, nil
-}
-
-// HTTPSKeyURL returns "https://<domain>/.well-known/sdpp/<selector>.txt".
-func HTTPSKeyURL(domain, selector string) (string, error) { return wellKnown(domain, selector, ".txt") }
-
-// HTTPSKeyFile returns the body to serve at HTTPSKeyURL: DNSTXTRecord(publicKey, notAfter...) + LF,
-// byte-identical to the DNS key record line.
-func HTTPSKeyFile(publicKey []byte, notAfter ...int64) (string, error) {
-	line, err := DNSTXTRecord(publicKey, notAfter...)
-	if err != nil {
-		return "", err
-	}
-	return line + "\n", nil
-}
-
-// PublicKeyURL returns "https://<domain>/.well-known/sdpp/<selector>.pub".
-func PublicKeyURL(domain, selector string) (string, error) {
-	return wellKnown(domain, selector, ".pub")
-}
-
-// PublicKeyFile returns the optional discovery file served at PublicKeyURL: Base64(publicKey) + LF.
-// Verifiers never use it.
-func PublicKeyFile(publicKey []byte) (string, error) {
-	if _, err := KeyAlgorithm(publicKey); err != nil {
-		return "", err
-	}
-	return b64(publicKey) + "\n", nil
 }

@@ -1,10 +1,13 @@
-import { ALGORITHM_SPECS, algorithmLabel, base64, DiscoveryError, keyRecordLine, utf8, verify, type Answer } from './core';
+import {
+  ALGORITHM_SPECS, algorithmLabel, DiscoveryError, httpsKeyUrl, httpsRecordLine, keyFileStem, keyRecordLine,
+  parseKeyRecord, publicKeyLine, utf8, verify, type Answer,
+} from './core';
 import { download, el, element } from './dom';
 import { exportPrivateKey, generateKey, publicKeyOf, type PrivateKey } from './keyfile';
 import { signRecord } from './sign-core';
 
 const domain = 'publisher.example', selector = 'demo1', filename = 'document.txt';
-const owner = `${selector}._sdpp.${domain}`, endpoint = `https://${domain}/.well-known/sdpp/${selector}.txt`;
+const owner = `${selector}._sdpp.${domain}`;
 const simulatedTime = Math.floor(Date.now() / 1000) - 31 * 86400;
 const steps = ['keys', 'publish', 'sign', 'check'] as const;
 type Step = typeof steps[number];
@@ -12,7 +15,7 @@ const button = (id: string) => el<HTMLButtonElement>(id);
 const secure = el<HTMLInputElement>('secure-path'), unsigned = el<HTMLInputElement>('unsigned-path');
 const editor = el<HTMLTextAreaElement>('document-text'), result = el('check-result');
 let step: Step = 'keys', documentStarted = false;
-let keys: { key: PrivateKey; publicKey: Uint8Array; line: string } | undefined;
+let keys: { key: PrivateKey; line: string; httpsLine: string; endpoint: string } | undefined;
 let dns: Answer | undefined, httpsFile: Uint8Array | undefined;
 let signed: { original: string; sidecar: Uint8Array } | undefined;
 
@@ -49,9 +52,9 @@ function render() {
   el('publication-hint').textContent = secure.checked
     ? (dns ? 'The simulated resolver marks this TXT record as DNSSEC-authenticated. No publisher HTTPS lookup is needed.'
       : 'DNSSEC authenticates the TXT record. No website file or witness is required.')
-    : (httpsFile ? 'Three independent resolvers agree. A witness saved the same line 31 days ago. Readers can compare it without visiting the website.'
-      : dns ? 'TXT installed. Now serve the same line on the simulated website.'
-      : 'An unsigned answer can be spoofed. Install the TXT record, then publish the same line over HTTPS for a witness to capture.');
+    : (httpsFile ? 'Three independent resolvers agree. A witness saved the website record 31 days ago. Readers can compare it without visiting the website.'
+      : dns ? 'TXT installed. Now serve the labeled record on the simulated website.'
+      : 'An unsigned answer can be spoofed. Install the TXT record, then publish the labeled .txt file over HTTPS for a witness to capture.');
   button('create-document').hidden = !published();
   button('create-document').textContent = signed ? 'Return to authentication' : documentStarted ? 'Return to your document' : 'Create a document';
 
@@ -90,12 +93,19 @@ function action(id: string, work: () => void | Promise<void>) {
 for (const id of steps) action(`jump-${id}`, () => go(id));
 action('generate', async () => {
   const key = generateKey('mldsa87'), publicKey = publicKeyOf(key), line = keyRecordLine(key.algorithm, publicKey);
-  download('public-file', `${selector}.txt`, utf8.encode(line + '\n'));
-  download('pub-file', `${selector}.pub`, utf8.encode(base64(publicKey) + '\n'));
+  const ph = parseKeyRecord(line)!.fingerprint;
+  const stem = keyFileStem(ph), endpoint = httpsKeyUrl(domain, selector, ph);
+  const httpsLine = httpsRecordLine(domain, selector, line);
+  el('public-file').textContent = `${stem}.txt`;
+  el('pub-file').textContent = `${stem}.pub`;
+  download('public-file', `${stem}.txt`, utf8.encode(httpsLine + '\n'));
+  download('pub-file', `${stem}.pub`, utf8.encode(publicKeyLine(domain, selector, publicKey) + '\n'));
   download('private-file', `${selector}.pem`, utf8.encode(await exportPrivateKey(key, domain, selector)));
-  el('record-value').textContent = el('txt-value').textContent = el('https-value').textContent = line;
+  el('txt-value').textContent = line;
+  el('record-value').textContent = el('https-value').textContent = httpsLine;
+  el('https-url').textContent = endpoint;
   el('key-size').textContent = `${ALGORITHM_SPECS[key.algorithm].publicKeyLength.toLocaleString('en-US')}-byte ${ALGORITHM_SPECS[key.algorithm].label} public key`;
-  keys = { key, publicKey, line };
+  keys = { key, line, httpsLine, endpoint };
   render();
   el('files-ready').focus();
 });
@@ -114,7 +124,7 @@ action('install-txt', () => {
 });
 action('install-https', () => {
   if (!keys || dns?.state !== 'insecure') throw new Error('Install TXT for the unsigned delegation first.');
-  httpsFile = utf8.encode(keys.line + '\n');
+  httpsFile = utf8.encode(keys.httpsLine + '\n');
   render();
   button('create-document').focus();
 });
@@ -152,9 +162,9 @@ action('authenticate', async () => {
     witness: {
       witnesses: ['arquivo'],
       get: async url => {
-        if (!httpsFile) throw new DiscoveryError('No simulated key record capture');
+        if (!keys || !httpsFile) throw new DiscoveryError('No simulated key record capture');
         const timestamp = new Date(simulatedTime * 1000).toISOString().replace(/\D/g, '').slice(0, 14);
-        return url.includes('/cdx?') ? utf8.encode(JSON.stringify({ timestamp, url: endpoint, status: '200' })) : httpsFile;
+        return url.includes('/cdx?') ? utf8.encode(JSON.stringify({ timestamp, url: keys.endpoint, status: '200' })) : httpsFile;
       },
     },
   });
@@ -174,7 +184,6 @@ action('authenticate', async () => {
 });
 
 el('dns-owner').textContent = owner;
-el('https-url').textContent = endpoint;
 secure.checked = true;
 editor.value = editor.defaultValue;
 render();

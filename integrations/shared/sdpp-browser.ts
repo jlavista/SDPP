@@ -2,9 +2,10 @@
 // Runs entirely in the administrator's browser: private keys are generated and used locally
 // and are never sent to the CMS server or database.
 import {
-  base64, DEFAULT_ALGORITHM, httpsKeyUrl, httpsLineMatches, keyRecordLine, owner, publicKeyUrl,
+  base64, DEFAULT_ALGORITHM, httpsKeyUrl, httpsLineMatches, httpsRecordLine, keyRecordLine, octets, owner, parseKeyRecord, publicKeyLine, publicKeyUrl,
   revocationLine, utf8, type Algorithm,
 } from '../../web/core';
+import { readRecord } from './publication';
 import {
   checkPublicKeyFile, checkPublicRecord, pubFinding, publicRecordFinding, suggestedDnsHost, suggestNextSelector,
   verdict as domainVerdict, witnessFileWarning,
@@ -15,6 +16,7 @@ import {
   type KeyLabel, type PrivateKey,
 } from '../../web/keyfile';
 import { inspectPublicKeyFile, inspectPublisherHttps } from '../../web/network';
+import { inputDomain } from '../../web/results';
 import { signFile, signedName, type SignOptions, type SignResult } from '../../web/sign-core';
 export { addSigningEvidence } from '../../web/sign-evidence';
 export { checkSigningKey } from '../../web/signing-key';
@@ -22,9 +24,9 @@ export { signerName } from '../../web/results';
 import type { Assessment } from '../../web/witness';
 
 export {
-  base64, checkPublicKeyFile, DEFAULT_ALGORITHM, exportPrivateKey, generateKey, httpsKeyUrl, keyFileLabel,
+  base64, checkPublicKeyFile, DEFAULT_ALGORITHM, exportPrivateKey, generateKey, httpsKeyUrl, httpsRecordLine, keyFileLabel,
   keyRecordLine, loadKeyFile, MAX_KEY_FILE, owner, PassphraseError, pubFinding, publicKeyOf, publicKeyUrl,
-  revocationLine, signedName, signFile, suggestedDnsHost, suggestNextSelector, utf8,
+  readRecord, revocationLine, signedName, signFile, suggestedDnsHost, suggestNextSelector, utf8,
 };
 export type { Algorithm, KeyFile, KeyLabel, PrivateKey, SignOptions, SignResult };
 
@@ -37,7 +39,9 @@ export interface PublicKeyBundle {
   shortHost: string;
   dnsHint: string;
   txt: string;
+  httpsTxt: string;
   pub: string;
+  ph: string;
   revocation: string;
   httpsTxtUrl: string;
   httpsPubUrl: string;
@@ -50,6 +54,8 @@ export interface KeyBundle extends PublicKeyBundle {
 
 function publicBundle(domain: string, selector: string, algorithm: Algorithm, pubBytes: Uint8Array): PublicKeyBundle {
   const host = suggestedDnsHost(domain, selector);
+  const txt = keyRecordLine(algorithm, pubBytes);
+  const ph = parseKeyRecord(txt)!.fingerprint;
   return {
     domain,
     selector,
@@ -57,11 +63,13 @@ function publicBundle(domain: string, selector: string, algorithm: Algorithm, pu
     ownerName: owner(domain, selector),
     shortHost: host.shortHost,
     dnsHint: host.hint,
-    txt: keyRecordLine(algorithm, pubBytes),
-    pub: base64(pubBytes),
+    txt,
+    httpsTxt: httpsRecordLine(domain, selector, txt),
+    pub: publicKeyLine(domain, selector, pubBytes),
+    ph,
     revocation: revocationLine(algorithm),
-    httpsTxtUrl: httpsKeyUrl(domain, selector),
-    httpsPubUrl: publicKeyUrl(domain, selector),
+    httpsTxtUrl: httpsKeyUrl(domain, selector, ph),
+    httpsPubUrl: publicKeyUrl(domain, selector, ph),
   };
 }
 
@@ -75,8 +83,8 @@ export async function createKeyBundle(
   passphrase: string,
   algorithm: Algorithm = DEFAULT_ALGORITHM,
 ): Promise<KeyBundle> {
-  const cleanDomain = domain.trim().toLowerCase().replace(/\.$/, '');
-  const cleanSelector = selector.trim().toLowerCase();
+  const cleanDomain = inputDomain(domain);
+  const cleanSelector = selector.trim();
   owner(cleanDomain, cleanSelector);
   const key = generateKey(algorithm);
   try {
@@ -131,8 +139,8 @@ export async function checkDomainLive(
   provider: Provider = 'Cloudflare',
   options: { witnesses?: boolean; website?: boolean } = {},
 ): Promise<LiveCheckResult> {
-  const cleanDomain = domain.trim().toLowerCase().replace(/\.+$/, '');
-  const cleanSelector = selector.trim().toLowerCase();
+  const cleanDomain = inputDomain(domain);
+  const cleanSelector = selector.trim();
   const ownerName = owner(cleanDomain, cleanSelector);
   const warnings: string[] = [];
 
@@ -156,8 +164,8 @@ export async function checkDomainLive(
   const [record, txt, pub] = await Promise.all([
     diag.state === 'insecure' && options.witnesses !== false
       ? checkPublicRecord(cleanDomain, cleanSelector, key.line) : undefined,
-    options.website ? inspectPublisherHttps(cleanDomain, cleanSelector) : undefined,
-    options.website ? inspectPublicKeyFile(cleanDomain, cleanSelector) : undefined,
+    options.website ? inspectPublisherHttps(cleanDomain, cleanSelector, key.fingerprint) : undefined,
+    options.website ? inspectPublicKeyFile(cleanDomain, cleanSelector, key.fingerprint) : undefined,
   ]);
   const file = pubFinding(dns, pub);
   const setup = domainVerdict(dns, txt, file, cleanDomain, cleanSelector, ownerName, record);
@@ -172,10 +180,18 @@ export async function checkDomainLive(
     result.summary += ` ${finding.summary} ${finding.details.join(' ')}`;
   }
   if (txt && pub) {
-    result.httpsMatched = txt.ok && !!txt.body && httpsLineMatches(txt.body, key.line);
+    result.httpsMatched = txt.ok && !!txt.body && httpsLineMatches(txt.body, httpsRecordLine(cleanDomain, cleanSelector, key.line));
     const warning = witnessFileWarning(txt);
     if (!txt.ok) warnings.push(txt.reason);
-    else if (!result.httpsMatched) warnings.push('The website .txt does not match DNS.');
+    else if (!result.httpsMatched) {
+      try {
+        const actual = readRecord(octets(txt.body!), cleanDomain, cleanSelector);
+        warnings.push(actual.algorithm !== key.algorithm ? 'Website .txt algorithm mismatch.'
+          : actual.ph !== key.fingerprint ? 'Website .txt key hash mismatch.' : 'Website .txt cutoff mismatch.');
+      } catch (err) {
+        warnings.push(`Website .txt: ${err instanceof Error ? err.message : 'Malformed record'}.`);
+      }
+    }
     else if (warning) warnings.push(warning);
     else result.summary += ' The website .txt matches DNS.';
     result.pubPresent = file.kind === 'verified';

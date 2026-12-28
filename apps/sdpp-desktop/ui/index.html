@@ -32,7 +32,7 @@
     <section class="panel" role="tabpanel" id="panel-verify" aria-labelledby="tab-verify">
       <header class="intro">
         <h1>Check who published a file.</h1>
-        <p class="lede">Your file stays here. SDPP checks the signature and DNS. For unsigned DNS, three resolvers must agree before SDPP checks public archives. These services see your IP address, time, domain and selector. Choose services in Options.</p>
+        <p class="lede">Your file stays here. SDPP checks the signature and DNS. For unsigned DNS, three resolvers must agree before SDPP checks public archives. Both see your IP address, time and domain. Resolvers see the selector; archives see the key URL. Choose services in Options.</p>
       </header>
       <form class="card" id="verify-form" novalidate>
         <div class="dropzone" id="verify-drop" data-purpose="file">
@@ -84,7 +84,7 @@
               <select id="verify-minimum"><option value="1">At least one</option><option value="2">Both</option></select>
               <p class="hint">This minimum applies to the stronger public record label, not to DNS verification.</p>
             </fieldset>
-            <label class="check-row"><input type="checkbox" id="verify-publisher" autocomplete="off"><span>Try publisher HTTPS only if public records are insufficient (shares your IP address, selector and time with each publisher). Never overrides a conflict.</span></label>
+            <label class="check-row"><input type="checkbox" id="verify-publisher" autocomplete="off"><span>Try publisher HTTPS only if public records are insufficient (shares your IP address, key hash prefix and time with each publisher). Never overrides a conflict.</span></label>
             <label class="check-row"><input type="checkbox" id="verify-tsa" checked><span>Check trusted timestamps against the built-in public timestamp authorities</span></label>
             <label class="check-row"><input type="checkbox" id="verify-registration" aria-describedby="verify-registration-hint"><span>Also check when the domain was registered</span></label>
             <p class="hint indent" id="verify-registration-hint">A lookalike of a well-known domain is usually registered shortly before it is used. This looks up the registration date of the signing domain in its registry's public RDAP service, found through IANA (<code>data.iana.org</code>); the registry learns which domain you checked. The domain age is informational: it never changes the result.</p>
@@ -311,7 +311,7 @@
         <div class="card wiz-panel" id="wiz-step-4" hidden>
           <h2 id="wiz-h4" tabindex="-1">4. Finish publishing and check your setup</h2>
           <p class="hint" id="wiz-4-intro"></p>
-          <p class="hint">For witnesses, serve the exact DNS line as <code>text/plain</code> with HTTP 200, no redirect and at most one final LF. Browser checks of your site also need <code>Access-Control-Allow-Origin: *</code>. That header is not needed for an archive to capture the file.</p>
+          <p class="hint">For witnesses, serve the labeled record below as <code>text/plain</code> with HTTP 200, no redirect and at most one final LF. Browser checks of your site also need <code>Access-Control-Allow-Origin: *</code>. That header is not needed for an archive to capture the file.</p>
 
           <div class="note wiz-dnssec-note" id="wiz-4-dnssec" hidden>
             <strong>Good news: your domain uses DNSSEC.</strong> Verifiers already trust your DNS record directly, so website files are optional. You can still publish <code id="wiz-4-dnssec-pub"></code> below if you want audit tools to find your public key.
@@ -368,8 +368,10 @@
 
           <details class="details" id="wiz-rev-details">
             <summary>Save for emergencies: how to revoke this key</summary>
-            <p class="hint">If this private key is ever lost or exposed, replace your DNS TXT record immediately. For unsigned DNS, then log the revocation, update <code id="wiz-rev-url"></code> and request fresh captures:</p>
+            <p class="hint">Save the original fingerprint: <code id="wiz-rev-ph"></code>. If the key is lost or exposed, replace DNS immediately:</p>
             <pre id="wiz-rev-line"></pre>
+            <p class="hint">Update <code id="wiz-rev-url"></code> with this separate website record and request fresh captures:</p>
+            <pre id="wiz-rev-website"></pre>
           </details>
 
           <div class="wiz-nav">
@@ -382,7 +384,7 @@
       <div id="keys-check-area" hidden>
         <form class="card" id="check-form" novalidate>
           <h2>Check an existing domain</h2>
-          <p class="hint">This publisher diagnostic contacts DNS, your website and domain registry. Unsigned DNS setup requires three matching DNS answers, the same <code>.txt</code> line and a confirmed archive capture. The <code>.pub</code> file is optional.</p>
+          <p class="hint">This publisher diagnostic contacts DNS, your website and domain registry. Unsigned DNS setup requires three matching DNS answers, the labeled <code>.txt</code> file and a confirmed archive capture. The <code>.pub</code> file is optional.</p>
           <div class="pair">
             <div class="field"><label for="ck-domain">Domain</label><input id="ck-domain" type="text" placeholder="example.org" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
             <div class="field"><label for="ck-selector">Key selector</label><input id="ck-selector" type="text" placeholder="press1" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
@@ -391,11 +393,31 @@
           <button class="primary cta" type="submit" id="check-btn">Check my domain</button>
         </form>
         <div class="result" id="check-result" aria-live="polite"></div>
+        <form class="card" id="inspect-key-form">
+          <h2>Inspect a public file offline</h2>
+          <p class="hint">Recover the declared domain, selector and original URL even after renaming. This never contacts the publisher.</p>
+          <label for="inspect-key-file">Public record or public key</label>
+          <input id="inspect-key-file" type="file" required>
+          <button type="submit">Inspect offline</button>
+          <div class="result" id="inspect-key-result" aria-live="polite"></div>
+        </form>
+        <form class="card" id="lookup-key-form" autocomplete="off">
+          <h2>Look up a key without SDPP DNS</h2>
+          <p class="hint">Enter the original fingerprint or select a signed file or sidecar (first signature). This separate diagnostic contacts the named publisher, revealing your IP, key hash prefix and time. It does not verify a signature or past authorization.</p>
+          <div class="pair">
+            <div class="field"><label for="lookup-domain">Expected domain</label><input id="lookup-domain" type="text" required></div>
+            <div class="field"><label for="lookup-selector">Expected selector</label><input id="lookup-selector" type="text" required></div>
+          </div>
+          <label for="lookup-ph">Full fingerprint (ph)</label><input id="lookup-ph" type="text" spellcheck="false">
+          <label for="lookup-record">Or signed file or sidecar</label><input id="lookup-record" type="file">
+          <button type="submit">Contact publisher</button>
+          <div class="result" id="lookup-key-result" aria-live="polite"></div>
+        </form>
       </div>
       <div id="keys-witness-area" hidden>
         <form class="card" id="witness-form" autocomplete="off">
           <h2>Save a key to the public record</h2>
-          <p class="hint">Status compares DNS to dated captures of the selector's .txt file without visiting your site. Save checks that live file first. Use Save again after retirement, revocation or rotation. Never submit your private key.</p>
+          <p class="hint">Status compares DNS to dated captures of the hash-named .txt file without visiting your site. Save checks that live file first. Use Save again after retirement, revocation or rotation. Never submit your private key.</p>
           <fieldset id="witness-fields">
             <legend class="sr">Key and services</legend>
             <div class="pair">
@@ -405,6 +427,8 @@
             <label class="check-row"><input type="checkbox" name="service" value="ia" checked>Internet Archive</label>
             <label class="check-row"><input type="checkbox" name="service" value="arquivo" checked>Arquivo.pt (manual save)</label>
             <label class="check-row"><input type="checkbox" name="service" value="perma" checked>Perma.cc (link only)</label>
+            <label for="witness-ph">Saved original ph (required to save a revocation)</label>
+            <input id="witness-ph" type="text" spellcheck="false">
             <label for="witness-pointer">Existing Perma.cc ID for this key (optional)</label>
             <input id="witness-pointer" type="text" placeholder="AB12-CD34" pattern="[A-Z0-9]{4}-[A-Z0-9]{4}">
             <p class="hint">Check the public link yourself first. Save remembers its ID on this device for future signatures instead of creating another link.</p>

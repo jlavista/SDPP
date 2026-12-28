@@ -14,12 +14,14 @@ import pytest
 
 import sdpp
 from sdpp import doh
-from support import FIXTURES, TXT
+from support import FIXTURES, KEY87, TXT
 from wire_fixture import opt_out_packets
 
 OWNER = "key1._sdpp.example.org."
 LINE = TXT["key1._sdpp.example.org"]
-BODY = (LINE + "\n").encode()
+PH = sdpp.key_fingerprint(KEY87)
+PATH = "/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt"
+BODY = sdpp.https_key_file(KEY87, "example.org", "key1").encode()
 CLIENT = httpx.Client  # the real class: the tests patch httpx.Client
 
 
@@ -131,7 +133,7 @@ def test_opt_out_requires_a_valid_proof_and_authenticated_parent_key(algorithm):
     assert not doh.authenticated_opt_out(denial, zone, parent, keys)
 
 
-def serve(routes, seen, path="/.well-known/sdpp/key1.txt"):
+def serve(routes, seen, path=PATH):
     """A MockTransport client: `routes[host]` is (status, headers, body); requests go to pinned addresses."""
     hosts = {"9.9.9.9": "example.org", "9.9.9.10": "www.example.org"}
 
@@ -151,20 +153,19 @@ def fetch(routes, domain="example.org", addresses=None):
         ip = (addresses or {}).get(host) or {"example.org.": "9.9.9.9", "www.example.org.": "9.9.9.10"}[host]
         return [(2, 1, 6, "", (ip, 443))]
     seen = []
-    path = "/.well-known/sdpp/key1.txt"
     with patch.object(doh.socket, "getaddrinfo", side_effect=resolve), \
-            patch.object(doh.httpx, "Client", side_effect=lambda **_: serve(routes, seen, path)):
-        return doh.fetch_https_key(domain, "key1"), seen
+            patch.object(doh.httpx, "Client", side_effect=lambda **_: serve(routes, seen)):
+        return doh.fetch_https_key(domain, "key1", PH), seen
 
 
 def test_publisher_line_is_fetched_from_a_pinned_public_address():
     text = {"Content-Type": "text/plain; charset=utf-8"}
     assert fetch({"example.org": (200, text, BODY)}) == (BODY, ["example.org"])
-    body = b"x" * 256
+    body = b"x" * 512
     assert fetch({"example.org": (200, text, body)})[0] == body
-    for status, headers, body in [(200, {"Content-Type": "text/html"}, BODY), (200, text, b"x" * 257),
+    for status, headers, body in [(200, {"Content-Type": "text/html"}, BODY), (200, text, b"x" * 513),
                                   (404, text, BODY), (200, {**text, "Content-Encoding": "gzip"}, BODY),
-                                  (303, {"Location": "https://www.example.org/.well-known/sdpp/key1.txt"}, b"")]:
+                                  (303, {"Location": "https://www.example.org" + PATH}, b"")]:
         with pytest.raises(sdpp.DiscoveryError):
             fetch({"example.org": (status, headers, body)})
     with pytest.raises(sdpp.DiscoveryError, match="not a public address"):
@@ -174,13 +175,13 @@ def test_publisher_line_is_fetched_from_a_pinned_public_address():
 
 
 def test_publisher_follows_at_most_one_allowed_redirect():
-    moved = (301, {"Location": "https://www.example.org/.well-known/sdpp/key1.txt"}, b"")
+    moved = (301, {"Location": "https://www.example.org" + PATH}, b"")
     text = (200, {"Content-Type": "text/plain"}, BODY)
     assert fetch({"example.org": moved, "www.example.org": text}) == (BODY, ["example.org", "www.example.org"])
-    back = (302, {"Location": "https://example.org/.well-known/sdpp/key1.txt"}, b"")
+    back = (302, {"Location": "https://example.org" + PATH}, b"")
     with pytest.raises(sdpp.DiscoveryError, match="more than once"):
         fetch({"example.org": moved, "www.example.org": back})
-    elsewhere = (301, {"Location": "https://example.net/.well-known/sdpp/key1.txt"}, b"")
+    elsewhere = (301, {"Location": "https://example.net" + PATH}, b"")
     with pytest.raises(sdpp.DiscoveryError, match="not allowed"):
         fetch({"example.org": elsewhere})
     with pytest.raises(sdpp.DiscoveryError, match="not a public address"):
@@ -189,7 +190,7 @@ def test_publisher_follows_at_most_one_allowed_redirect():
 
 def test_local_names_and_bad_resolvers_are_refused():
     with pytest.raises(sdpp.DiscoveryError, match="public DNS hostname"):
-        doh.fetch_https_key("printer.local", "key1")
+        doh.fetch_https_key("printer.local", "key1", PH)
     with pytest.raises(ValueError):
         sdpp.lookup_key("example.org", "key1", resolver="nowhere")
     assert set(sdpp.RESOLVERS) >= {"cloudflare", "google"}
@@ -200,8 +201,8 @@ def test_alternate_host_rejects_two_label_www_domain():
     assert doh.alternate_host("www.org") is None
     assert doh.alternate_host("www.example.org") == "example.org"
     assert doh.alternate_host("example.org") == "www.example.org"
-    assert not doh.redirect_allowed("www.com", "key1", 301, "https://www.www.com/.well-known/sdpp/key1.txt")
-    assert not doh.redirect_allowed("www.com", "key1", 301, "https://com/.well-known/sdpp/key1.txt")
+    assert not doh.redirect_allowed("www.com", "key1", PH, 301, "https://www.www.com" + PATH)
+    assert not doh.redirect_allowed("www.com", "key1", PH, 301, "https://com" + PATH)
 
     def resolve(host, *args, **kwargs):
         ip = {"www.com.": "9.9.9.9", "www.www.com.": "9.9.9.10"}[host]
@@ -209,19 +210,13 @@ def test_alternate_host_rejects_two_label_www_domain():
 
     def handle(request):
         if request.headers["host"] == "www.com":
-            return httpx.Response(301, headers={"Location": "https://www.www.com/.well-known/sdpp/key1.txt"})
+            return httpx.Response(301, headers={"Location": "https://www.www.com" + PATH})
         return httpx.Response(200, headers={"Content-Type": "text/plain"}, stream=httpx.ByteStream(BODY))
 
     with (patch.object(doh.socket, "getaddrinfo", side_effect=resolve),
           patch.object(doh.httpx, "Client", side_effect=lambda **_: CLIENT(transport=httpx.MockTransport(handle)))):
         with pytest.raises(sdpp.DiscoveryError, match="not allowed"):
-            doh.fetch_https_key("www.com", "key1")
-
-    # HTTPS key-file ABNF allows [ [ CR ] LF ], so bare CR without LF must be rejected.
-    assert sdpp.core.https_line_matches(LINE.encode("ascii"), LINE)
-    assert sdpp.core.https_line_matches(LINE.encode("ascii") + b"\n", LINE)
-    assert sdpp.core.https_line_matches(LINE.encode("ascii") + b"\r\n", LINE)
-    assert not sdpp.core.https_line_matches(LINE.encode("ascii") + b"\r", LINE)
+            doh.fetch_https_key("www.com", "key1", PH)
 
 
 def get(routes, call, addresses=None):

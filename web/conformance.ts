@@ -3,7 +3,7 @@
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 import {
   archivalImprintInput, base64, digest, DiscoveryError, fingerprint, FormatError, from64, httpsKeyUrl, keyRecordLine, octets, owner, parse,
-  parseKeyRecord, publicKeyUrl, redirectAllowed, signingInput, splitLines, utf8, verify, verifySignature,
+  httpsRecordLine, parseHttpsRecord, parseKeyRecord, publicKeyLine, publicKeyUrl, redirectAllowed, signingInput, splitLines, utf8, verify, verifySignature,
   type Algorithm, type Confirm, type DnssecState, type Resolver, type TimeEvidence,
 } from './core';
 import { liveResolver, readPacket, readTxt } from './doh';
@@ -59,7 +59,7 @@ interface AssuranceCase {
   expect_https_lookups: number;
 }
 
-interface RedirectCase { domain: string; selector: string; status: number; location: string; expect: 'follow' | 'reject' }
+interface RedirectCase { domain: string; selector: string; ph: string; status: number; location: string; expect: 'follow' | 'reject' }
 
 interface EmbeddedCase {
   id: string;
@@ -148,9 +148,9 @@ export async function runChecks(): Promise<Check[]> {
     await attempt(`${v.id}: DNS owner name`, ownerName(v.dns_owner), () => owner(v.domain, v.selector));
     add(`${v.id}: DNS key record`, v.dns_txt, keyRecordLine(v.algorithm, publicKey));
     add(`${v.id}: HTTPS key URL and body`, `${v.https_url} ${JSON.stringify(v.https_body)}`,
-      `${httpsKeyUrl(v.domain, v.selector)} ${JSON.stringify(`${keyRecordLine(v.algorithm, publicKey)}\n`)}`);
+      `${httpsKeyUrl(v.domain, v.selector, v.key_fingerprint_base64)} ${JSON.stringify(`${httpsRecordLine(v.domain, v.selector, v.dns_txt)}\n`)}`);
     add(`${v.id}: .pub URL and body`, `${v.pub_url} ${JSON.stringify(v.pub_body)}`,
-      `${publicKeyUrl(v.domain, v.selector)} ${JSON.stringify(`${base64(publicKey)}\n`)}`);
+      `${publicKeyUrl(v.domain, v.selector, v.key_fingerprint_base64)} ${JSON.stringify(`${publicKeyLine(v.domain, v.selector, publicKey)}\n`)}`);
     add(`${v.id}: content hash (SHA-512)`, v.content_hash_base64, base64(await digest(content)));
     await attempt(`${v.id}: signing input`, v.signing_input_hex, () => bytesToHex(signingInput(parse(v.record).unsigned, v.binding)));
     const prefix = (line: string) => line.slice(0, line.indexOf('; b=') + 4);
@@ -303,8 +303,8 @@ export async function runChecks(): Promise<Check[]> {
     for (const name of c.captures) {
       const { id, url, status, body, at } = captures.get(name)!;
       const line = body.endsWith('\n') ? body.slice(0, -1) : body;
-      if ((id === 'ia' || id === 'arquivo' || id === 'perma') && url === witnessCases.url && status === 200 && parseKeyRecord(line)) {
-        rows.push({ id, observations: [{ at, match: line === witnessCases.record, url }], links: [], note: '' });
+      if ((id === 'ia' || id === 'arquivo' || id === 'perma') && url === witnessCases.url && status === 200 && parseHttpsRecord(line)) {
+        rows.push({ id, observations: [{ at, match: line === witnessCases.https_record, url }], links: [], note: '' });
       }
     }
     const report = assess(rows, witnessCases.now, c.minWitnesses, witnessCases.threshold);
@@ -329,7 +329,7 @@ export async function runChecks(): Promise<Check[]> {
   group = 'HTTPS redirects';
   for (const r of assurance?.redirect_cases ?? []) {
     add(`${r.domain}/${r.selector}: HTTP ${r.status} to ${r.location}`, r.expect,
-      redirectAllowed(r.domain, r.selector, r.status, r.location) ? 'follow' : 'reject');
+      redirectAllowed(r.domain, r.selector, r.ph, r.status, r.location) ? 'follow' : 'reject');
   }
 
   // 4. RFC 3161 timestamps: a direct token, its renewal, a backdated renewal and an ML-DSA-signed TSA.

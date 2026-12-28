@@ -3,9 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/sha512"
 	"crypto/tls"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -26,7 +24,6 @@ import (
 // a matching website record and independent witness capture.
 
 const (
-	maxPubFile    = 16384
 	publisherWait = 6 * time.Second
 )
 
@@ -181,7 +178,7 @@ func isRedirect(status int) bool {
 
 // redirectTarget resolves a Location and applies the publisher redirect rule: one 301, 302, 307 or
 // 308 to the same path on the alternate host, over HTTPS on the default port.
-func redirectTarget(domain, selector, path string, status int, location string) (string, bool) {
+func redirectTarget(domain, selector, ph, path string, status int, location string) (string, bool) {
 	base, err := url.Parse("https://" + domain + path)
 	if err != nil {
 		return location, false
@@ -192,7 +189,7 @@ func redirectTarget(domain, selector, path string, status int, location string) 
 	}
 	u := base.ResolveReference(ref)
 	if strings.HasSuffix(path, ".txt") {
-		return u.String(), sdpp.RedirectAllowed(domain, selector, status, location)
+		return u.String(), sdpp.RedirectAllowed(domain, selector, ph, status, location)
 	}
 	// The .pub file follows the same rule as sdpp.RedirectAllowed for the .txt line: a printable
 	// ASCII Location without a backslash, query, fragment or userinfo, to the same path on the www or
@@ -253,16 +250,22 @@ const (
 )
 
 // A witness must fetch the exact URL. CORS affects browser access, not capture.
-func fetchPublisherFile(get publisherGetter, domain, selector, ext string, mode publisherFileMode) *fileFinding {
+func fetchPublisherFile(get publisherGetter, domain, selector, ph, ext string, mode publisherFileMode) *fileFinding {
 	if get == nil {
 		get = checkGet
 	}
-	limit, what := maxPubFile, "public key file"
+	limit, what := sdpp.MaxPublicKeyFile, "public key file"
+	fileURL := sdpp.PublicKeyURL
 	if ext == ".txt" {
 		limit, what = sdpp.MaxHTTPSKeyFile, "key record line"
+		fileURL = sdpp.HTTPSKeyURL
 	}
-	path := "/.well-known/sdpp/" + selector + ext
-	f := &fileFinding{URL: "https://" + domain + path, Checked: true}
+	target, err := fileURL(domain, selector, ph)
+	if err != nil {
+		return &fileFinding{reason: err.Error()}
+	}
+	path := strings.TrimPrefix(target, "https://"+domain)
+	f := &fileFinding{URL: target, Checked: true}
 	fail := func(reason, hint string) *fileFinding {
 		f.reason, f.Hint = reason, strPtr(hint)
 		return f
@@ -277,7 +280,7 @@ func fetchPublisherFile(get publisherGetter, domain, selector, ext string, mode 
 		if mode == witnessCapture {
 			return fail("Serve the key record at the exact HTTPS URL without redirects.", "")
 		}
-		target, allowed := redirectTarget(domain, selector, path, res.Status, res.Location)
+		target, allowed := redirectTarget(domain, selector, ph, path, res.Status, res.Location)
 		f.RedirectedTo = &target
 		if !allowed {
 			alt := alternateHost(domain)
@@ -293,7 +296,7 @@ func fetchPublisherFile(get publisherGetter, domain, selector, ext string, mode 
 		host = alternateHost(domain)
 		res, err = get(host, path, limit)
 		if err == nil && isRedirect(res.Status) {
-			next, _ := redirectTarget(host, selector, path, res.Status, res.Location)
+			next, _ := redirectTarget(host, selector, ph, path, res.Status, res.Location)
 			return fail(fmt.Sprintf("Redirected again, to %s; only one redirect to the same path on %s is allowed.", next, host),
 				fmt.Sprintf("Serve the %s directly at %s.", what, f.URL))
 		}
@@ -339,31 +342,17 @@ func orNone(contentType string) string {
 	return contentType
 }
 
-// httpsLineMatches: the body is the DNS line, optionally followed by one LF or CRLF, at most 256 octets.
-func httpsLineMatches(body []byte, line string) bool {
-	if len(body) > sdpp.MaxHTTPSKeyFile {
-		return false
+func checkPublisherBody(f *fileFinding, domain, selector string, rec *keyRecord) error {
+	if strings.HasSuffix(f.URL, ".txt") {
+		expected, err := sdpp.HTTPSKeyURL(domain, selector, rec.PH)
+		if err != nil || f.URL != expected {
+			return sdpp.ErrKeyFilenameMismatch
+		}
+		return sdpp.ValidateHTTPSConfirmation(f.body, domain, selector, rec.Line)
 	}
-	b := string(body)
-	return b == line || b == line+"\n" || b == line+"\r\n"
-}
-
-var publicKeySizes = map[string]int{sdpp.AlgorithmMLDSA87: 2592, sdpp.AlgorithmMLDSA65: 1952}
-
-// checkPublicKeyFile checks a .pub body against ph; ok false means present but wrong.
-func checkPublicKeyFile(body []byte, rec *keyRecord) (bool, string) {
-	text := strings.TrimSuffix(string(body), "\n")
-	pub, err := base64.StdEncoding.Strict().DecodeString(text)
-	if err != nil || text == "" || base64.StdEncoding.EncodeToString(pub) != text {
-		return false, "The .pub file must contain only the canonical padded Base64 public key, optionally followed by one LF."
-	}
-	if size, ok := publicKeySizes[rec.Algorithm]; ok && len(pub) != size {
-		return false, fmt.Sprintf("The .pub key has %d octets; %s public keys have %d.", len(pub), algorithmName(rec.Algorithm), size)
-	}
-	if h := sha512.Sum512(pub); !bytes.Equal(h[:], rec.Hash) {
-		return false, "The SHA-512 of the .pub key does not equal ph in the DNS record: it is a different key."
-	}
-	return true, fmt.Sprintf("Present; its SHA-512 equals ph (%s public key).", algorithmName(rec.Algorithm))
+	filename := strings.TrimPrefix(f.URL, "https://"+domain+"/.well-known/sdpp/")
+	_, err := sdpp.ValidateKeyFile(f.body, domain, selector, rec.Algorithm, rec.PH, filename)
+	return err
 }
 
 type dnsFinding struct {
@@ -391,6 +380,8 @@ type checkDomainResult struct {
 	Pub      *fileFinding `json:"pub"`
 	// RevocationRecord is the TXT value that would revoke the selector (for an active key).
 	RevocationRecord *string `json:"revocation_record"`
+	Tombstone        string  `json:"https_revocation,omitempty"`
+	PH               string  `json:"ph,omitempty"`
 	// Registration is when the registrable domain was registered (RDAP), against lookalike domains:
 	// informational, it never changes the verdict.
 	Registration *registrationJSON `json:"registration"`
@@ -417,11 +408,9 @@ func checkDomain(domain, selector, resolver string, opts domainCheckOptions, loo
 	if resolver == "" {
 		resolver = sdpp.ResolverNames[0]
 	}
-	httpsURL, _ := sdpp.HTTPSKeyURL(domain, selector)
-	pubURL, _ := sdpp.PublicKeyURL(domain, selector)
 	r := &checkDomainResult{Domain: domain, Selector: selector, Resolver: resolver,
 		DNS:   dnsFinding{Name: owner, TXT: []string{}},
-		HTTPS: &fileFinding{URL: httpsURL}, Pub: &fileFinding{URL: pubURL}}
+		HTTPS: &fileFinding{}, Pub: &fileFinding{}}
 	notReady := func(reason string) {
 		r.Verdict, r.Summary = "Not ready: "+reason, reason
 	}
@@ -445,7 +434,12 @@ func checkDomain(domain, selector, resolver string, opts domainCheckOptions, loo
 	}
 	registered := false
 	if rec != nil {
-		_, registered = publicKeySizes[rec.Algorithm]
+		registered = rec.Algorithm == sdpp.AlgorithmMLDSA65 || rec.Algorithm == sdpp.AlgorithmMLDSA87
+		if !rec.Revoked && registered {
+			r.PH = rec.PH
+			r.HTTPS.URL, _ = sdpp.HTTPSKeyURL(domain, selector, rec.PH)
+			r.Pub.URL, _ = sdpp.PublicKeyURL(domain, selector, rec.PH)
+		}
 	}
 	stateText := map[string]string{
 		"secure":        "DNSSEC authenticated (AD=1).",
@@ -476,18 +470,23 @@ func checkDomain(domain, selector, resolver string, opts domainCheckOptions, loo
 	classified := lookupErr == nil && rec != nil && state != "indeterminate"
 	httpsMatches := false
 	switch {
-	case classified && state == "insecure":
-		r.HTTPS = fetchPublisherFile(get, domain, selector, ".txt", browserDiagnostic)
+	case classified && registered && !rec.Revoked && state == "insecure":
+		r.HTTPS = fetchPublisherFile(get, domain, selector, rec.PH, ".txt", browserDiagnostic)
 		switch {
 		case !r.HTTPS.OK:
 			r.HTTPS.finding = finding{"error", r.HTTPS.reason}
-		case httpsLineMatches(r.HTTPS.body, rec.Line):
+		default:
+			if err := checkPublisherBody(r.HTTPS, domain, selector, rec); err != nil {
+				r.HTTPS.OK = false
+				r.HTTPS.finding = finding{"error", r.HTTPS.reason + " " + err.Error()}
+				break
+			}
 			httpsMatches = true
 			after := ""
 			if r.HTTPS.RedirectedTo != nil {
 				after = " (after an allowed redirect to " + *r.HTTPS.RedirectedTo + ")"
 			}
-			r.HTTPS.finding = finding{"ok", r.HTTPS.reason + " The line is byte-identical to the DNS key record" + after + "."}
+			r.HTTPS.finding = finding{"ok", r.HTTPS.reason + " The labeled file matches DNS" + after + "."}
 			if r.HTTPS.Hint != nil {
 				r.HTTPS.Level = "warning"
 			}
@@ -495,8 +494,6 @@ func checkDomain(domain, selector, resolver string, opts domainCheckOptions, loo
 				r.HTTPS.Level = "warning"
 				r.HTTPS.Summary += " For witnesses, avoid redirects and use only an optional final LF."
 			}
-		default:
-			r.HTTPS.finding = finding{"error", r.HTTPS.reason + " But the body is not the DNS line byte for byte (optionally followed by one LF or CRLF, at most 256 octets)."}
 		}
 	case lookupErr == nil && state == "secure":
 		r.HTTPS.finding = finding{"ok", "Not required: DNSSEC already authenticates the key record. Verifiers never contact your server on this path."}
@@ -508,21 +505,23 @@ func checkDomain(domain, selector, resolver string, opts domainCheckOptions, loo
 
 	pubWrong := ""
 	r.Pub.finding = finding{"info", "Not checked: there is no active key record."}
-	if classified && !rec.Revoked {
-		r.Pub = fetchPublisherFile(get, domain, selector, ".pub", browserDiagnostic)
+	if classified && registered && !rec.Revoked {
+		r.Pub = fetchPublisherFile(get, domain, selector, rec.PH, ".pub", browserDiagnostic)
 		if !r.Pub.OK {
 			r.Pub.finding = finding{"warning", "Not available (optional): " + r.Pub.reason +
 				" Verifiers do not need it; publishing the Base64 public key here helps tools that audit your setup."}
-		} else if ok, summary := checkPublicKeyFile(r.Pub.body, rec); !ok {
+		} else if err := checkPublisherBody(r.Pub, domain, selector, rec); err != nil {
+			r.Pub.OK = false
+			summary := err.Error()
 			r.Pub.finding = finding{"warning", summary + " Verifiers do not use .pub, so signatures still verify; fix or remove this optional file."}
 			pubWrong = summary
 		} else {
-			r.Pub.finding = finding{"ok", summary}
+			r.Pub.finding = finding{"ok", fmt.Sprintf("Present; its SHA-512 equals ph (%s public key).", algorithmName(rec.Algorithm))}
 		}
 	}
 
 	if !opts.NoWitness && classified && registered && state == "insecure" && !rec.Revoked {
-		pointers, err := storedPointers(domain, selector)
+		pointers, err := storedPointers(domain, selector, rec.PH)
 		if err != nil {
 			return nil, err
 		}
@@ -542,12 +541,9 @@ func checkDomain(domain, selector, resolver string, opts domainCheckOptions, loo
 	case rec.Revoked && state == "secure":
 		r.Verdict, r.Revoked = "Revoked", true
 		r.Summary = fmt.Sprintf("Selector %q is revoked, authenticated by DNSSEC. Every signature under it is reported as Revoked.", selector)
-	case rec.Revoked && httpsMatches:
-		r.Verdict, r.Revoked = "Revoked", true
-		r.Summary = fmt.Sprintf("Selector %q is revoked and the revocation is confirmed on both channels. Every signature under it is reported as Revoked.", selector)
 	case rec.Revoked:
 		r.Verdict, r.Revoked = "Revoked", true
-		r.Summary = fmt.Sprintf("DNS revokes selector %q. Update any served copy at %s and request fresh captures.", selector, httpsURL)
+		r.Summary = fmt.Sprintf("DNS revokes selector %q. Use the saved original ph to update the prior URL and request fresh captures.", selector)
 	case !registered:
 		notReady(fmt.Sprintf("The key record names an unregistered algorithm (a=%s).", rec.Algorithm))
 	case state == "secure":
@@ -557,7 +553,7 @@ func checkDomain(domain, selector, resolver string, opts domainCheckOptions, loo
 	case r.WitnessReport != nil && r.Conflict != nil:
 		notReady("Newest public key record differs from DNS at " + when(r.Conflict) + ". Check DNS and request fresh captures.")
 	case !httpsMatches || r.HTTPS.RedirectedTo != nil || bytes.HasSuffix(r.HTTPS.body, []byte("\r\n")):
-		notReady("Serve the exact DNS line at " + httpsURL + " as text/plain with no redirect and at most one final LF.")
+		notReady("Serve the labeled key record at " + r.HTTPS.URL + " as text/plain with no redirect and at most one final LF.")
 	case opts.NoWitness:
 		notReady("Witness check skipped. Unsigned DNS setup requires a confirmed matching capture.")
 	case r.WitnessReport == nil || r.OnRecordSince == nil:
@@ -575,6 +571,7 @@ func checkDomain(domain, selector, resolver string, opts domainCheckOptions, loo
 	if classified && registered && !rec.Revoked {
 		if line, err := sdpp.RevocationTXTRecord(rec.Algorithm); err == nil {
 			r.RevocationRecord = &line
+			r.Tombstone, _ = sdpp.HTTPSRecordFile(domain, selector, rec.PH, line)
 		}
 	}
 	now := signalClock().Unix()
@@ -618,11 +615,9 @@ func writeCheckDomain(w io.Writer, r *checkDomainResult) {
 		}
 	}
 	if r.RevocationRecord != nil {
-		where := "the DNS key record"
-		if deref(r.DNS.State) == "insecure" {
-			where = "the DNS key record and any published HTTPS line"
-		}
-		row("To revoke", fmt.Sprintf("replace %s with: %s", where, *r.RevocationRecord))
+		row("To revoke", "replace the DNS key record with: "+*r.RevocationRecord)
+		row("Original ph", r.PH)
+		row("Website", "at the original .txt URL: "+strings.TrimSuffix(r.Tombstone, "\n"))
 	}
 	if rows := r.Registration.rows(); len(rows) > 0 {
 		for _, h := range rows {

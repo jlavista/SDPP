@@ -1,6 +1,6 @@
 <?php
 /**
- * Input validation helpers matching draft-lavista-sdpp-04 ABNF rules.
+ * Input validation helpers matching draft-lavista-sdpp-05 ABNF rules.
  */
 
 declare(strict_types=1);
@@ -9,61 +9,38 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
+if (!class_exists(SdppPublication::class, false)) {
+    require_once __DIR__ . '/SdppPublication.php';
+}
+
 final class SDPP_Validator {
     /** Maximum size of a private key file in octets. */
     public const MAX_KEY_FILE      = 16384;
-    private const SELECTOR_REGEX   = '/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/';
-    private const KEY_RECORD_REGEX = '/^v=SDPP1; a=(?:mldsa87|mldsa65); ph=(?:|([A-Za-z0-9+\/]{86}==)(?:; na=(0|[1-9][0-9]{0,11}))?)$/';
-    private const MAX_UNIX_TIME    = 253402300799;
-    private const BASE64_REGEX     = '/^[A-Za-z0-9+\/]+={0,2}$/';
     private const KEY_LABEL_REGEX  = '/\ASDPP-Domain: ([^\n]*)\nSDPP-Selector: ([^\n]*)\n\n/';
     private const KEY_BLOCK_REGEX  = '/\A-----BEGIN ((?:ENCRYPTED )?PRIVATE KEY)-----\n(?:[A-Za-z0-9+\/=]+\n)+-----END \1-----\n*\z/';
 
     public static function normalize_domain(string $domain): string {
-        $d = strtolower(trim($domain));
-        $d = preg_replace('/^https?:\/\//', '', $d) ?? $d;
-        $d = preg_replace('/\/.*$/', '', $d) ?? $d;
-        return rtrim($d, '.');
+        return SdppPublication::normalize($domain);
     }
 
     public static function is_valid_domain(string $domain): bool {
-        $d = self::normalize_domain($domain);
-        if ($d === '' || strlen($d) > 253 || !str_contains($d, '.')) {
-            return false;
-        }
-        $labels = explode('.', $d);
-        foreach ($labels as $label) {
-            if (!preg_match('/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/', $label)) {
-                return false;
-            }
-        }
-        return true;
+        return SdppPublication::validDomain(self::normalize_domain($domain));
     }
 
     public static function is_valid_selector(string $selector): bool {
-        return (bool) preg_match(self::SELECTOR_REGEX, $selector);
+        return SdppPublication::validSelector($selector);
     }
 
     public static function is_valid_key_record(string $line): bool {
-        if (!preg_match(self::KEY_RECORD_REGEX, trim($line), $m)) {
-            return false;
-        }
-        if (isset($m[2]) && $m[2] !== '' && (int) $m[2] > self::MAX_UNIX_TIME) {
-            return false;
-        }
-        return true;
+        return SdppPublication::validDns($line);
     }
 
     public static function is_revocation_record(string $line): bool {
-        return (bool) preg_match('/^v=SDPP1; a=(?:mldsa87|mldsa65); ph=$/', trim($line));
+        return self::is_valid_key_record($line) && str_ends_with($line, 'ph=');
     }
 
     public static function can_update_key_record(string $previous, string $next): bool {
-        if (!self::is_valid_key_record($next)) {
-            return false;
-        }
-        return $next === $previous || explode('; na=', $next, 2)[0] === $previous
-            || (self::is_revocation_record($next) && str_starts_with($previous, $next));
+        return SdppPublication::canUpdate($previous, $next);
     }
 
     /** A key record that may sign new files: valid, not revoked and without a retirement cutoff. */
@@ -171,7 +148,7 @@ final class SDPP_Validator {
             return ['ok' => false, 'message' => 'ML-DSA signature length is invalid for ' . $alg . '.'];
         }
         $expected_ph = self::extract_ph($expected_txt);
-        $actual_ph = base64_encode(hash('sha512', $pub_raw, true));
+        $actual_ph = SdppPublication::fingerprint($pub_raw);
         if ($expected_ph === '' || !hash_equals($expected_ph, $actual_ph)) {
             return ['ok' => false, 'message' => 'Signature key does not match the published key fingerprint (ph) for selector "' . $expected_selector . '".'];
         }
@@ -303,18 +280,12 @@ final class SDPP_Validator {
         return ['ok' => false, 'message' => $last_error];
     }
 
-    public static function is_valid_public_key(string $pub): bool {
-        $trimmed = trim($pub);
-        $len = strlen($trimmed);
-        return $len >= 2500 && $len <= 4096 && (bool) preg_match(self::BASE64_REGEX, $trimmed);
-    }
-
     /**
      * Returns plugin settings merged with safe defaults.
      *
      * @return array<string, mixed>
      */
-    public static function get_settings(): array {
+    public static function get_settings(?array &$snapshot = null): array {
         $host = wp_parse_url(home_url(), PHP_URL_HOST);
         $defaults = [
             'domain'          => is_string($host) ? self::normalize_domain($host) : '',
@@ -325,10 +296,23 @@ final class SDPP_Validator {
             'timestamp'       => true,
             'cli_path'        => '',
         ];
-        $saved = get_option('sdpp_provenance_settings', []);
-        if (!is_array($saved)) {
-            $saved = [];
-        }
-        return array_merge($defaults, $saved);
+        $saved = get_option('sdpp_provenance_settings', null);
+        $snapshot = is_array($saved) ? $saved : null;
+        return array_merge($defaults, $snapshot ?? []);
+    }
+
+    /** All settings writers must compare the exact stored bytes, not a case-insensitive DB collation. */
+    public static function save_settings(?array $snapshot, array $settings): bool {
+        global $wpdb;
+        $name = 'sdpp_provenance_settings';
+        $value = maybe_serialize($settings);
+        $query = $snapshot === null
+            ? $wpdb->prepare("INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", $name, $value)
+            : $wpdb->prepare("UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND BINARY option_value = %s",
+                $value, $name, maybe_serialize($snapshot));
+        $changed = $wpdb->query($query);
+        wp_cache_delete($name, 'options');
+        wp_cache_delete('notoptions', 'options');
+        return $changed === 1 || ($changed === 0 && get_option($name) === $settings);
     }
 }

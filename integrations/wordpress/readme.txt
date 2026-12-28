@@ -32,13 +32,17 @@ SDPP Provenance helps you publish and sign files with the Simple Domain Provenan
 
 == Frequently Asked Questions ==
 
+= What goes in each file? =
+
+The DNS value has v, a and ph. Both website records add d and s between v and a. Paste complete labeled files, never a DNS line or bare Base64. The .txt ends with ph (and optional na); the optional .pub ends with p. Both use the first 20 lowercase Base32 symbols of the decoded SHA-512 digest, grouped by fours with hyphens, as the filename stem. Never reuse a selector or path. To revoke, revoke in DNS first and save the same labeled .txt with empty ph= and no na. The original path stays reserved, and WordPress removes the .pub.
+
 = Does Check domain setup contact archives? =
 
 Only for proven unsigned DNS, after three independent resolvers agree and with the public record option selected. Internet Archive and Arquivo.pt see the administrator's address and key URL, not documents. A Wayback listing alone is not evidence. Request a capture separately, then enable both the public record and website file checks to confirm unsigned DNS setup before signing.
 
 = What if my DNS is unsigned? =
 
-Check that three independent resolvers agree and that the website serves the same selector record over HTTPS without redirects. Confirm an independent matching witness capture before signing. Request another after any change. See https://sdpp.net/publishers.html#witnesses.
+Check that three independent resolvers agree and that the website serves the corresponding labeled record over HTTPS without redirects. Confirm an independent matching witness capture before signing. Request another after any change. See https://sdpp.net/publishers.html#witnesses.
 
 = Which key file can sign? =
 

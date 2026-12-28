@@ -89,7 +89,7 @@ final class SDPP_Signer {
         $domain = SDPP_Validator::normalize_domain((string) ($settings['domain'] ?? ''));
         $selector = strtolower(trim((string) ($settings['active_selector'] ?? '')));
         $selectors = is_array($settings['selectors'] ?? null) ? $settings['selectors'] : [];
-        $txt = trim((string) ($selectors[$selector]['txt'] ?? ''));
+        $txt = SdppPublication::dns($selectors, $domain, $selector);
         $label = self::key_label();
         $site = $selector . '._sdpp.' . $domain;
         $identity = ['domain' => $domain, 'selector' => $selector, 'txt' => $txt,

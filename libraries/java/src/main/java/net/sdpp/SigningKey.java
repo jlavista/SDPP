@@ -77,6 +77,6 @@ public final class SigningKey {
 
     @Override
     public String toString() {
-        return "SigningKey[" + alg.name() + ", ph=" + Core.b64(Core.sha512(publicKey)) + "]";
+        return "SigningKey[" + alg.name() + ", ph=" + Sdpp.keyFingerprint(publicKey) + "]";
     }
 }

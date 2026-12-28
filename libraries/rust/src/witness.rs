@@ -1,6 +1,6 @@
 //! Key record witnesses. Only dated raw replays from the two URL indexes count.
 
-use crate::{core::key_record, der, https_key_url, now, Error, Record, Result};
+use crate::{der, https_key_url, now, publication::capture_line, Error, Record, Result, MAX_HTTPS_KEY_FILE};
 use regex::Regex;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -119,16 +119,9 @@ impl WitnessReport {
 }
 
 #[derive(Clone)]
-struct Capture {
-    at: u64,
-    line: String,
-    url: String,
-}
-
-#[derive(Clone)]
 struct Entry {
     expires: u64,
-    captures: Vec<Capture>,
+    observations: Vec<Observation>,
     note: String,
 }
 
@@ -204,8 +197,8 @@ fn dates(ia: bool, target: &str, bytes: &[u8], clock: u64) -> Result<BTreeMap<u6
     Ok(stamps)
 }
 
-fn read(id: &str, target: &str, clock: u64, hook: Option<&Get>) -> Entry {
-    let key = format!("{id}:{target}");
+fn read(id: &str, target: &str, expected: &str, clock: u64, hook: Option<&Get>) -> Entry {
+    let key = format!("{id}:{target}:{expected}");
     if hook.is_none() {
         if let Some(hit) = CACHE.lock().unwrap().get(&key).filter(|e| e.expires > clock) {
             return hit.clone();
@@ -230,14 +223,13 @@ fn read(id: &str, target: &str, clock: u64, hook: Option<&Get>) -> Entry {
         format!("https://arquivo.pt/wayback/cdx?url={encoded}&output=json&fields=timestamp,url,status,digest&filter==status:200")
     };
     let replay = if ia { "https://web.archive.org/web/" } else { "https://arquivo.pt/noFrame/replay/" };
-    let mut captures = Vec::new();
+    let mut observations = Vec::new();
     let result = fetch(&index, 65536, None).and_then(|index| dates(ia, target, &index, clock)).and_then(|stamps| {
         for (at, stamp) in stamps.into_iter().rev().take(8) {
             let url = format!("{replay}{stamp}id_/{target}");
-            let body = fetch(&url, 256, Some(at))?;
-            let Ok(line) = std::str::from_utf8(body.strip_suffix(b"\n").unwrap_or(&body)) else { continue };
-            if let Ok(k) = key_record(&[line.to_string()]) {
-                captures.push(Capture { at, url, line: k.line });
+            let body = fetch(&url, MAX_HTTPS_KEY_FILE, Some(at))?;
+            if let Ok(line) = capture_line(&body) {
+                observations.push(Observation { at, url, matches: line == expected });
             }
         }
         Ok(())
@@ -245,10 +237,10 @@ fn read(id: &str, target: &str, clock: u64, hook: Option<&Get>) -> Entry {
     let expires = clock + if result.is_err() { 300 } else { 86400 };
     let note = match result {
         Err(e) => format!("Capture unavailable: {e}"),
-        Ok(()) if captures.is_empty() => "No usable capture".into(),
+        Ok(()) if observations.is_empty() => "No usable capture".into(),
         Ok(()) => String::new(),
     };
-    let entry = Entry { expires, captures, note };
+    let entry = Entry { expires, observations, note };
     if hook.is_none() {
         let mut cache = CACHE.lock().unwrap();
         if cache.len() >= 256 {
@@ -260,9 +252,9 @@ fn read(id: &str, target: &str, clock: u64, hook: Option<&Get>) -> Entry {
     entry
 }
 
-pub(crate) fn check(record: &Record, line: &str, policy: &WitnessPolicy) -> Result<WitnessReport> {
+pub(crate) fn check(record: &Record, ph: &str, line: &str, policy: &WitnessPolicy) -> Result<WitnessReport> {
     let clock = now();
-    let target = https_key_url(&record.domain, &record.selector)?;
+    let target = https_key_url(&record.domain, &record.selector, ph)?;
     let lookup = |name: &String| {
         let id = name.clone();
         if id == "perma" {
@@ -270,9 +262,8 @@ pub(crate) fn check(record: &Record, line: &str, policy: &WitnessPolicy) -> Resu
                 .filter_map(|(_, v)| v.strip_prefix("perma:")).map(|guid| format!("https://perma.cc/{guid}")).collect();
             return Witness { id, observations: vec![], links, note: "Link only; no anonymous raw replay".into() };
         }
-        let entry = read(&id, &target, clock, policy.get.as_ref());
-        let observations = entry.captures.into_iter().map(|c| Observation { at: c.at, matches: c.line == line, url: c.url }).collect();
-        Witness { id, observations, links: vec![], note: entry.note }
+        let entry = read(&id, &target, line, clock, policy.get.as_ref());
+        Witness { id, observations: entry.observations, links: vec![], note: entry.note }
     };
     let rows = std::thread::scope(|scope| {
         let jobs: Vec<_> = policy.ids.iter().map(|id| scope.spawn(move || lookup(id))).collect();

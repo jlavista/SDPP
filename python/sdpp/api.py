@@ -20,6 +20,9 @@ from cryptography.hazmat.primitives.serialization import Encoding as _Encoding
 from . import core, doh, embed as embedding, keys, timestamps, tsa, witness
 from .core import (
     input_domain,
+    inspect_key_file,
+    key_file_stem,
+    validate_key_file,
     ALGORITHMS,
     DEFAULT_ALGORITHM,
     INVALID,
@@ -35,6 +38,7 @@ from .core import (
     DiscoveryError,
     EvidenceError,
     FormatError,
+    PublishedKey,
     Record,
     Report,
     Result,
@@ -43,7 +47,7 @@ from .core import (
     TimestampEvidence,
     Unsupported,
 )
-from .doh import RESOLVERS, redirect_allowed
+from .doh import RESOLVERS, https_key_url, redirect_allowed
 from .embed import EmbedError, Extracted, UnsupportedContainer, UnsupportedProfile
 from .keys import (KeyFile, KeyLabel, export_private_key, generate_key, key_algorithm, key_file_label, load_key_file,
                    load_private_key)
@@ -64,7 +68,8 @@ __all__ = [
     "generate_key", "key_file_label", "load_key_file", "export_private_key", "load_private_key",
     "key_algorithm", "public_key", "key_fingerprint",
     "input_domain", "dns_name", "dns_txt_record", "revocation_txt_record", "https_key_url", "https_key_file", "public_key_url",
-    "public_key_file",
+    "public_key_file", "key_file_stem", "PublishedKey", "inspect_key_file", "validate_key_file",
+    "lookup_https_key", "https_revocation_file",
     "sign_detached", "sign_embedded", "sign_file", "sign_folder",
     "detect_format", "extract_embedded", "strip_embedded", "parse_record", "parse_sidecar",
     "verify_offline", "verify", "lookup_key", "fetch_https_key", "redirect_allowed", "is_verified",
@@ -129,25 +134,25 @@ def revocation_txt_record(algorithm: str = DEFAULT_ALGORITHM) -> str:
     return core.key_record_line(algorithm, None)
 
 
-def https_key_url(domain: str, selector: str) -> str:
-    """`https://<domain>/.well-known/sdpp/<selector>.txt`."""
-    return doh.https_key_url(domain, selector)
+def https_key_file(public: Any, domain: str, selector: str, not_after: int | None = None) -> str:
+    """The identified .txt file for the key, including any DNS retirement cutoff, plus LF."""
+    return core.identified_line(domain, selector, dns_txt_record(public, not_after)) + "\n"
 
 
-def https_key_file(public: Any, not_after: int | None = None) -> str:
-    """The body to serve at `https_key_url`: the DNS line (with the same `not_after`, if any) plus LF."""
-    return dns_txt_record(public, not_after) + "\n"
+def https_revocation_file(domain: str, selector: str, algorithm: str = DEFAULT_ALGORITHM) -> str:
+    """The identified tombstone. Only the original nonempty ph can locate its publication URL."""
+    return core.identified_line(domain, selector, revocation_txt_record(algorithm)) + "\n"
 
 
-def public_key_url(domain: str, selector: str) -> str:
-    """`https://<domain>/.well-known/sdpp/<selector>.pub`."""
-    core.owner(domain, selector)
-    return f"https://{domain}/.well-known/sdpp/{selector}.pub"
+def public_key_url(domain: str, selector: str, ph: str) -> str:
+    """The optional .pub discovery file uses the same stem as the .txt record."""
+    return https_key_url(domain, selector, ph).removesuffix(".txt") + ".pub"
 
 
-def public_key_file(public: Any) -> str:
-    """`Base64(public key)` plus LF: the optional discovery file at `public_key_url` (verifiers never use it)."""
-    return core.b64(keys.raw_public_key(public)) + "\n"
+def public_key_file(public: Any, domain: str, selector: str) -> str:
+    """The labeled .pub discovery file. This is not a source of trust for verifiers."""
+    raw = keys.raw_public_key(public)
+    return core.identified_line(domain, selector, f"v=SDPP1; a={key_algorithm(raw)}; p={core.b64(raw)}") + "\n"
 
 
 # --- 2. Signing -----------------------------------------------------------------------------------------------
@@ -478,11 +483,11 @@ def verify(data: bytes, *, sidecar: bytes | None = None, filename: str | None = 
            lookup_provider: Callable[[str, str], Any] | None = None,
            witnesses: Iterable[str] | None = None, min_witnesses: int = 1, threshold: int = witness.THRESHOLD,
            witness_get: Callable[..., bytes] | None = None,
-           fetch_https_key: Callable[[str, str], bytes] | None = None, local_dnssec: bool = False) -> Report:
+           fetch_https_key: Callable[[str, str, str], bytes] | None = None, local_dnssec: bool = False) -> Report:
     """The draft's full verification procedure: `sidecar` if given, otherwise the embedded signature, otherwise
     `Unsigned`. `tsa_roots`: `public`, PEM, certificates, or None to skip timestamps. `algorithms`: the accepted
     algorithm names (default both). `lookup_txt(name)` replaces DNS. Publisher contact is off unless the caller passes
-    `fetch_https_key=sdpp.fetch_https_key` or another explicit confirmation callback.
+    `fetch_https_key=sdpp.fetch_https_key` or another explicit confirmation callback `(domain, selector, ph)`.
     Raises only for invalid options; verification failures are statuses. The report's `binding` is `detached` for a
     sidecar or a file of no supported format, otherwise the detected format, also when the file is unsigned or its
     block is malformed or outside the profile."""
@@ -526,9 +531,30 @@ def lookup_key(domain: str, selector: str, *, resolver: str = "cloudflare") -> A
     return doh.lookup_key(domain, selector, resolver=_resolver(resolver))
 
 
-def fetch_https_key(domain: str, selector: str) -> bytes:
-    """GET `https_key_url` (HTTPS only, at most 256 octets, HTTP 200, `text/plain`, at most one allowed redirect)."""
-    return doh.fetch_https_key(domain, selector)
+def fetch_https_key(domain: str, selector: str, ph: str) -> bytes:
+    """GET raw bytes at `https_key_url` (512 octets, HTTP 200, `text/plain`, at most one allowed redirect)."""
+    return doh.fetch_https_key(domain, selector, ph)
+
+
+def lookup_https_key(domain: str, selector: str, ph: str | None = None, *, public: Any = None,
+                     algorithm: str | None = None,
+                     fetch_https_key: Callable[[str, str, str], bytes] | None = None) -> PublishedKey:
+    """Explicit, unverified publisher lookup without a DNS TXT query. Supply the original public key or full ph."""
+    domain = input_domain(domain)
+    dns_name(domain, selector)
+    if public is not None:
+        raw = public_key(public)
+        digest = key_fingerprint(raw)
+        if ph is not None and ph != digest:
+            raise FormatError("Public key hash mismatch")
+        if algorithm is not None and algorithm != key_algorithm(raw):
+            raise FormatError("Public key algorithm mismatch")
+        ph, algorithm = digest, key_algorithm(raw)
+    if ph is None:
+        raise FormatError("Expected the original public key or full ph")
+    filename = key_file_stem(ph) + ".txt"
+    body = (fetch_https_key or doh.fetch_https_key)(domain, selector, ph)
+    return validate_key_file(body, domain, selector, algorithm, ph, filename)
 
 
 def is_verified(report: Report) -> bool:

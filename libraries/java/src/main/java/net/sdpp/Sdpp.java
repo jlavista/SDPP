@@ -226,7 +226,7 @@ public final class Sdpp {
     /** {@code Base64(SHA-512(publicKey))}, the {@code ph} value of the DNS key record (88 characters). */
     public static String keyFingerprint(byte[] publicKey) {
         Core.publicKeyAlg(publicKey);
-        return Core.b64(Core.sha512(publicKey));
+        return Core.b64(Core.keyDigest(publicKey));
     }
 
     /** {@code <selector>._sdpp.<domain>}, with strict label validation. */
@@ -236,7 +236,7 @@ public final class Sdpp {
 
     /** {@code v=SDPP1; a=<algorithm>; ph=<keyFingerprint>}. */
     public static String dnsTxtRecord(byte[] publicKey) {
-        return Core.keyRecordLine(publicKey);
+        return dnsTxtRecord(publicKey, null);
     }
 
     /**
@@ -246,7 +246,7 @@ public final class Sdpp {
      * whose upper bound (genTime plus accuracy) is at or before the cutoff.
      */
     public static String dnsTxtRecord(byte[] publicKey, Long notAfter) {
-        return Core.keyRecordLine(publicKey, notAfter);
+        return "v=SDPP1; " + Core.keyRecordFields(publicKey, notAfter);
     }
 
     /** {@code v=SDPP1; a=mldsa87; ph=} (revocation of a selector). */
@@ -259,32 +259,80 @@ public final class Sdpp {
         return "v=SDPP1; a=" + Keys.algorithm(algorithm == null ? DEFAULT_ALGORITHM : algorithm).name() + "; ph=";
     }
 
-    /** {@code https://<domain>/.well-known/sdpp/<selector>.txt}. */
-    public static String httpsKeyUrl(String domain, String selector) {
+    /** The first 100 bits of a canonical full SHA-512 fingerprint, in grouped lowercase RFC 4648 Base32. */
+    public static String keyFileStem(String ph) {
+        if (ph == null || ph.length() != 88) throw new SdppFormatException("Invalid public key fingerprint");
+        byte[] digest = Core.decode64(ph, 64);
+        StringBuilder stem = new StringBuilder(24);
+        for (int bit = 0; bit < 100; bit += 5) {
+            if (bit > 0 && bit % 20 == 0) stem.append('-');
+            int i = bit / 8;
+            int pair = (digest[i] << 8) | (digest[i + 1] & 255);
+            stem.append("abcdefghijklmnopqrstuvwxyz234567".charAt((pair >>> (11 - bit % 8)) & 31));
+        }
+        return stem.toString();
+    }
+
+    /** {@code https://<domain>/.well-known/sdpp/<hash-stem>.txt}. */
+    public static String httpsKeyUrl(String domain, String selector, String ph) {
         Core.owner(domain, selector);
-        return "https://" + domain + "/.well-known/sdpp/" + selector + ".txt";
+        return "https://" + domain + "/.well-known/sdpp/" + keyFileStem(ph) + ".txt";
     }
 
-    /** The body to serve at {@link #httpsKeyUrl}: {@link #dnsTxtRecord} + LF, byte-identical to the DNS line. */
-    public static String httpsKeyFile(byte[] publicKey) {
-        return dnsTxtRecord(publicKey) + "\n";
-    }
-
-    /** {@link #dnsTxtRecord(byte[], Long)} + LF: the HTTPS key file of a key record with an optional {@code na}. */
-    public static String httpsKeyFile(byte[] publicKey, Long notAfter) {
-        return dnsTxtRecord(publicKey, notAfter) + "\n";
-    }
-
-    /** {@code https://<domain>/.well-known/sdpp/<selector>.pub}. */
-    public static String publicKeyUrl(String domain, String selector) {
+    private static String keyFileHeader(String domain, String selector) {
         Core.owner(domain, selector);
-        return "https://" + domain + "/.well-known/sdpp/" + selector + ".pub";
+        return "v=SDPP1; d=" + domain + "; s=" + selector + "; ";
     }
 
-    /** {@code Base64(publicKey)} + LF: the optional discovery file at {@link #publicKeyUrl}; verifiers never use it. */
-    public static String publicKeyFile(byte[] publicKey) {
-        Core.publicKeyAlg(publicKey);
-        return Core.b64(publicKey) + "\n";
+    /** The labelled body to serve at {@link #httpsKeyUrl}, ending with one LF. */
+    public static String httpsKeyFile(byte[] publicKey, String domain, String selector) {
+        return httpsKeyFile(publicKey, domain, selector, null);
+    }
+
+    /** The labelled HTTPS key file with an optional retirement cutoff. */
+    public static String httpsKeyFile(byte[] publicKey, String domain, String selector, Long notAfter) {
+        return keyFileHeader(domain, selector) + Core.keyRecordFields(publicKey, notAfter) + "\n";
+    }
+
+    /** {@code https://<domain>/.well-known/sdpp/<hash-stem>.pub}. */
+    public static String publicKeyUrl(String domain, String selector, String ph) {
+        Core.owner(domain, selector);
+        return "https://" + domain + "/.well-known/sdpp/" + keyFileStem(ph) + ".pub";
+    }
+
+    /** Labelled optional key download at {@link #publicKeyUrl}; never a source of authorization. */
+    public static String publicKeyFile(byte[] publicKey, String domain, String selector) {
+        return keyFileHeader(domain, selector) + "a=" + keyAlgorithm(publicKey) + "; p=" + Core.b64(publicKey) + "\n";
+    }
+
+    /** Inspect either file by content only, without a lookup or an authorization decision. */
+    public static PublishedKey inspectKeyFile(byte[] body) {
+        return PublishedKey.parse(body, PublishedKey.Source.OFFLINE);
+    }
+
+    /** Check an active file against the original publisher, full digest and requested filename, not the archive host. */
+    public static PublishedKey validateKeyFile(byte[] body, String domain, String selector, String algorithm,
+                                               String ph, String filename) {
+        var file = inspectKeyFile(body);
+        file.check(domain, selector, algorithm, ph, filename);
+        return file;
+    }
+
+    /** Reject conflicting files before publishing a batch, including a shared stem with different full hashes. */
+    public static void checkKeyFiles(Collection<byte[]> bodies) {
+        var files = new java.util.HashMap<String, PublishedKey>();
+        for (var body : bodies) {
+            var file = inspectKeyFile(body);
+            file.requireActive();
+            String target = httpsKeyUrl(file.domain(), file.selector(), file.ph());
+            var prior = files.get(target);
+            if (prior != null && (!prior.selector().equals(file.selector()) || !prior.ph().equals(file.ph())
+                    || !prior.algorithm().equals(file.algorithm()) || (prior.publicKeyBase64() == null
+                    && file.publicKeyBase64() == null && !prior.equals(file)))) {
+                throw new SdppDiscoveryException("Conflicting key files for " + target);
+            }
+            if (file.publicKeyBase64() == null || prior == null) files.put(target, file);
+        }
     }
 
     // ---- 2. Signing ----
@@ -548,21 +596,21 @@ public final class Sdpp {
     }
 
     /**
-     * GETs {@link #httpsKeyUrl} and returns the body: HTTPS only, no credentials, query or referrer, at most 256
+     * GETs {@link #httpsKeyUrl} and returns the body: HTTPS only, no credentials, query or referrer, at most 512
      * octets, HTTP 200 and {@code text/plain}, following at most one redirect allowed by {@link #redirectAllowed}.
      */
-    public static byte[] fetchHttpsKey(String domain, String selector) {
-        return Doh.fetchHttpsKey(domain, selector);
+    public static byte[] fetchHttpsKey(String domain, String selector, String ph) {
+        return Doh.fetchHttpsKey(domain, selector, ph);
     }
 
     /**
      * Whether the publisher HTTPS fetch may follow a redirect: status 301, 302, 307 or 308 to
-     * {@code https://<alternate>/.well-known/sdpp/<selector>.txt} on the default port, where the alternate is
+     * {@code https://<alternate>/.well-known/sdpp/<hash-stem>.txt} on the default port, where the alternate is
      * {@code www.<domain>} or {@code <domain>} without its leading {@code www.} label (at least two labels remaining);
      * no userinfo, query or fragment. A relative {@code location} is resolved against the request URL.
      */
-    public static boolean redirectAllowed(String domain, String selector, int status, String location) {
-        return Doh.redirectAllowed(domain, selector, status, location);
+    public static boolean redirectAllowed(String domain, String selector, String ph, int status, String location) {
+        return Doh.redirectAllowed(domain, selector, ph, status, location);
     }
 
     /** True when the report has at least one record and every record is a Verified status. */

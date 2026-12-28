@@ -1,9 +1,10 @@
 // The 4-step Domain Setup Wizard (setup.html): creating a key, DNS copy-paste instructions, live DNS checking,
 // publication requirements for unsigned DNS, and the DNSSEC path without captures.
 import { expect, test } from '@playwright/test';
+import { keyFileStem } from '../web/core';
 import {
-  ACAO, answerDns, archiveReply, AUTHENTIC_DATA, dnsResponse, dohQuery, downloadBytes, keyFiles, labeled, noOverflow, other, permaReply, python, relayUrl,
-  RECURSION_AVAILABLE, ref, routeHttps, soa,
+  ACAO, answerDns, archiveReply, AUTHENTIC_DATA, dnsResponse, dohQuery, downloadBytes, keyFiles, labeled, noOverflow, other, permaReply, python, relayRequest,
+  RECURSION_AVAILABLE, ref, routeHttps, sha512b64, soa,
 } from './helpers';
 
 const PASSPHRASE = 'correct horse battery';
@@ -12,26 +13,26 @@ test('setup wizard walks a publisher through key creation, DNS check, website fi
   test.setTimeout(120_000);
   const state = { dnsMode: 'nxdomain', httpsLive: false, pubLive: false, capture: 'conflict' };
   const archiveRequests: string[] = [];
-  const keyUrl = 'https://acme.org/.well-known/sdpp/press1.txt';
-  let generatedTxt = '';
-  let generatedPub = '';
+  let keyUrl = '', pubUrl = '', relay = '', ph = '';
+  let generatedTxt = '', generatedPub = '', website = '';
 
   const stopRouting = await routeHttps(page, async route => {
     const url = new URL(route.request().url());
     if (url.href === keyUrl) {
       return state.httpsLive
-        ? route.fulfill({ status: 200, contentType: 'text/plain', headers: ACAO, body: `${generatedTxt}\n` })
+        ? route.fulfill({ status: 200, contentType: 'text/plain', headers: ACAO, body: `${website}\n` })
         : route.fulfill({ status: 404, contentType: 'text/plain', headers: ACAO, body: 'not found' });
     }
-    if (url.href === 'https://acme.org/.well-known/sdpp/press1.pub') {
+    if (url.href === pubUrl) {
       return state.pubLive
         ? route.fulfill({ status: 200, contentType: 'text/plain', headers: ACAO, body: `${generatedPub}\n` })
         : route.fulfill({ status: 404, contentType: 'text/plain', headers: ACAO, body: 'not found' });
     }
-    if (url.href === `${relayUrl}?domain=acme.org&selector=press1`) {
+    if (url.href === relay) {
       archiveRequests.push(url.href);
       const line = state.capture === 'conflict' ? other.dns_txt : state.capture === 'missing' ? undefined : generatedTxt;
-      const reply = line ? permaReply('acme.org', 'press1', line, '2026-01-01T00:00:06.100Z') : archiveReply('acme.org', 'press1');
+      const reply = line ? permaReply('acme.org', 'press1', line, '2026-01-01T00:00:06.100Z', undefined, ph)
+        : archiveReply('acme.org', 'press1', undefined, undefined, ph);
       return route.fulfill({ headers: ACAO, contentType: 'application/json', body: JSON.stringify(reply) });
     }
     const query = dohQuery(url);
@@ -87,6 +88,13 @@ test('setup wizard walks a publisher through key creation, DNS check, website fi
     { pem: pemBytes.toString('utf8'), pass: PASSPHRASE },
   ).trim();
   expect(Buffer.from(pyOut, 'base64')).toHaveLength(2592);
+  ph = sha512b64(Buffer.from(pyOut, 'base64'));
+  const stem = keyFileStem(ph);
+  keyUrl = `https://acme.org/.well-known/sdpp/${stem}.txt`;
+  pubUrl = `https://acme.org/.well-known/sdpp/${stem}.pub`;
+  relay = relayRequest('acme.org', 'press1', ph);
+  website = `v=SDPP1; d=acme.org; s=press1; a=mldsa87; ph=${ph}`;
+  generatedPub = `v=SDPP1; d=acme.org; s=press1; a=mldsa87; p=${pyOut}`;
 
   // Step 2: Smart DNS copy-paste instructions.
   await page.locator('#w1-next').click();
@@ -94,7 +102,7 @@ test('setup wizard walks a publisher through key creation, DNS check, website fi
   await expect(page.locator('#w2-host-short')).toHaveText('press1._sdpp');
   await expect(page.locator('#w2-host-full')).toHaveText('press1._sdpp.acme.org');
   generatedTxt = (await page.locator('#w2-txt-value').textContent())!.trim();
-  expect(generatedTxt).toMatch(/^v=SDPP1; a=mldsa87; ph=[A-Za-z0-9+/]{86}==$/);
+  expect(generatedTxt).toBe(`v=SDPP1; a=mldsa87; ph=${ph}`);
 
   // Step 3: Live DNS check — NXDOMAIN -> wrong value -> matching unsigned DNS.
   await page.locator('#w2-next').click();
@@ -115,16 +123,17 @@ test('setup wizard walks a publisher through key creation, DNS check, website fi
   await page.locator('#w3-next').click();
   await expect(page.locator('#wizard-step-4')).toBeVisible();
   await expect(page.locator('#w4-txt-badge')).toHaveText('Required for unsigned DNS');
-  await expect(page.locator('#w4-tree')).toContainText('press1.txt');
-  await expect(page.locator('#w4-witness-command')).toHaveText('sdpp witness save --domain acme.org --selector press1');
-  await expect(page.locator('#w4-txt-url')).toHaveText('https://acme.org/.well-known/sdpp/press1.txt');
-  await expect(page.locator('#w4-pub-url')).toHaveText('https://acme.org/.well-known/sdpp/press1.pub');
+  await expect(page.locator('#w4-tree')).toContainText(`${stem}.txt`);
+  await expect(page.locator('#w4-tree')).toContainText(`${stem}.pub`);
+  const witnessCommand = `sdpp witness save --domain acme.org --selector press1 --ph ${ph}`;
+  await expect(page.locator('#w4-witness-command')).toHaveText(witnessCommand);
+  await expect(page.locator('#w4-txt-url')).toHaveText(keyUrl);
+  await expect(page.locator('#w4-pub-url')).toHaveText(pubUrl);
 
-  const txtBytes = await downloadBytes(page, page.locator('#w-dl-txt'), 'press1.txt');
-  expect(txtBytes.toString('utf8')).toBe(`${generatedTxt}\n`);
-  const pubBytes = await downloadBytes(page, page.locator('#w-dl-pub'), 'press1.pub');
-  generatedPub = pubBytes.toString('utf8').trim();
-  expect(generatedPub).toBe(pyOut);
+  const txtBytes = await downloadBytes(page, page.locator('#w-dl-txt'), `${stem}.txt`);
+  expect(txtBytes.toString('utf8')).toBe(`${website}\n`);
+  const pubBytes = await downloadBytes(page, page.locator('#w-dl-pub'), `${stem}.pub`);
+  expect(pubBytes.toString('utf8')).toBe(`${generatedPub}\n`);
 
   await page.locator('#w4-host').selectOption('nginx');
   await expect(page.locator('#w4-host-code')).toContainText('location ^~ /.well-known/sdpp/');
@@ -135,7 +144,7 @@ test('setup wizard walks a publisher through key creation, DNS check, website fi
   await expect(page.locator('#w4-verify-result')).toContainText('Not ready');
   await expect(page.locator('#w4-verify-result')).toContainText('Newest capture differs');
   await expect(page.locator('#w4-done')).toBeHidden();
-  expect(archiveRequests).toEqual([`${relayUrl}?domain=acme.org&selector=press1`]);
+  expect(archiveRequests).toEqual([relay]);
 
   // Disabling archive access must not turn agreement into a completed setup.
   await page.locator('#w4-witnesses').uncheck();
@@ -146,9 +155,20 @@ test('setup wizard walks a publisher through key creation, DNS check, website fi
 
   state.httpsLive = true;
   state.pubLive = true;
+  const correct = website;
+  website = website.replace('s=press1;', 's=press2;');
+  await page.locator('#w4-verify').click();
+  await expect(page.locator('#w4-verify-result')).toContainText('Selector mismatch. Conflicting file at this URL');
+  await expect(page.locator('#w4-done')).toBeHidden();
+  const changed = Buffer.from(ph, 'base64');
+  changed[63] ^= 1;
+  website = correct.replace(ph, changed.toString('base64'));
+  await page.locator('#w4-verify').click();
+  await expect(page.locator('#w4-verify-result')).toContainText('Key hash mismatch. Conflicting file at this URL');
+  website = correct;
   await page.locator('#w4-verify').click();
   await expect(page.locator('#w4-verify-result')).toContainText('Witness check skipped');
-  await expect(page.locator('#w4-verify-result')).toContainText('Live and matches DNS byte for byte.');
+  await expect(page.locator('#w4-verify-result')).toContainText('Live and matches your domain, selector and DNS record.');
   await expect(page.locator('#w4-done')).toBeHidden();
   expect(archiveRequests).toHaveLength(1);
 
@@ -168,9 +188,38 @@ test('setup wizard walks a publisher through key creation, DNS check, website fi
   await expect(page.locator('#w4-verify-result')).toContainText('Readers also see a new-key warning until that copy is 30 days old.');
   await expect(page.locator('#w4-done')).toBeVisible();
   await expect(page.locator('#w4-sign-link')).toHaveAttribute('href', './sign-file.html');
-  await expect(page.locator('#w4-rev-line')).toHaveText('v=SDPP1; a=mldsa87; ph=');
+  await expect(page.locator('#w4-rev-url')).toHaveText(keyUrl);
+  await expect(page.locator('#w4-rev-command')).toHaveText(witnessCommand);
+  await expect(page.locator('#w4-dns-rev-line')).toHaveText('v=SDPP1; a=mldsa87; ph=');
+  await expect(page.locator('#w4-rev-line')).toHaveText('v=SDPP1; d=acme.org; s=press1; a=mldsa87; ph=');
 
   await stopRouting();
+});
+
+test('offline setup preserves IDNA subdomains and refuses a second selector at an exported URL', async ({ page }) => {
+  const calls: string[] = [];
+  await page.route(/^https:\/\//, route => { calls.push(route.request().url()); return route.abort(); });
+  await page.goto('./setup.html');
+  const domain = 'press.xn--bcher-kva.example';
+  const use = async (selector: string) => {
+    await page.locator('#w-domain').fill('Press.bücher.example.');
+    await page.locator('#w-selector').fill(selector);
+    await page.locator('#w1-existing-box summary').click();
+    await page.locator('#w-existing-pub').fill(`v=SDPP1; d=${domain}; s=${selector}; a=mldsa87; p=${ref.public_key_base64}`);
+    await page.locator('#w-existing-use-pub').click();
+  };
+  await use('key1');
+  await expect(page.locator('#w2-host-full')).toHaveText(`key1._sdpp.${domain}`);
+  await page.locator('#step-nav-4').click();
+  const stem = keyFileStem(ref.key_fingerprint_base64);
+  const bytes = await downloadBytes(page, page.locator('#w-dl-txt'), `${stem}.txt`);
+  expect(bytes.toString()).toBe(`v=SDPP1; d=${domain}; s=key1; a=mldsa87; ph=${ref.key_fingerprint_base64}\n`);
+  await expect(page.locator('#w4-done')).toBeHidden();
+  await page.locator('#w4-start-over').click();
+  await use('key2');
+  await expect(page.locator('#w1-status')).toContainText('Conflicting record');
+  await expect(page.locator('#step-nav-4')).toBeDisabled();
+  expect(calls).toEqual([]);
 });
 
 test('setup wizard takes the domain and selector of an existing private key from the file', async ({ page }) => {
@@ -198,9 +247,14 @@ test('setup wizard takes the domain and selector of an existing private key from
 });
 
 test('setup wizard handles existing public key + DNSSEC and stays free of overflow on mobile', async ({ page }) => {
+  const stem = keyFileStem(sha512b64(Buffer.from(ref.public_key_base64, 'base64')));
+  const pub = `v=SDPP1; d=news.example.org; s=key1; a=mldsa87; p=${ref.public_key_base64}`;
+  let conflict = false;
   const stopRouting = await routeHttps(page, async route => {
     const url = new URL(route.request().url());
-    if (url.href === 'https://news.example.org/.well-known/sdpp/key1.pub') {
+    if (url.href === `https://news.example.org/.well-known/sdpp/${stem}.pub`) {
+      if (conflict) return route.fulfill({ status: 200, contentType: 'text/plain', headers: ACAO,
+        body: pub.replace('s=key1;', 's=key2;') + '\n' });
       return route.fulfill({ status: 404, contentType: 'text/plain', headers: ACAO, body: 'missing' });
     }
     const query = dohQuery(url);
@@ -219,10 +273,22 @@ test('setup wizard handles existing public key + DNSSEC and stays free of overfl
   await page.goto('./setup.html');
   expect(await noOverflow(page)).toBe(true);
 
-  await page.getByLabel('Your signing domain').fill('news.example.org');
+  await page.getByLabel('Your signing domain').fill('NEWS.example.org.');
   await page.getByLabel('Key name (selector)').fill('key1');
   await page.locator('#w1-existing-box summary').click();
-  await page.locator('#w-existing-pub').fill(ref.public_key_base64);
+  for (const [input, message] of [
+    [ref.public_key_base64, 'Malformed public key file'],
+    [pub.replace('news.example.org', 'example.org'), 'domain mismatch'],
+    [pub.replace('s=key1;', 's=key2;'), 'selector mismatch'],
+    [pub.replace('s=key1;', 's=key1; s=key1;'), 'Malformed public key file'],
+    [pub.replace('a=mldsa87;', 'a=mldsa65;'), 'Wrong public key algorithm or length'],
+  ]) {
+    await page.locator('#w-existing-pub').fill(input);
+    await page.locator('#w-existing-use-pub').click();
+    await expect(page.locator('#w1-status')).toContainText(message);
+    await expect(page.locator('#wizard-step-2')).toBeHidden();
+  }
+  await page.locator('#w-existing-pub').fill(pub + '\n');
   await page.locator('#w-existing-use-pub').click();
 
   // Subdomain short host suggestion
@@ -242,6 +308,12 @@ test('setup wizard handles existing public key + DNSSEC and stays free of overfl
   await expect(page.locator('#w4-dnssec-note')).toBeVisible();
   await expect(page.locator('#w4-unsigned')).toBeHidden();
   await expect(page.locator('#w4-txt-badge')).toHaveText('Optional (DNSSEC)');
+  expect(await noOverflow(page)).toBe(true);
+  conflict = true;
+  await page.locator('#w4-verify').click();
+  await expect(page.locator('#w4-verify-result')).toContainText('selector mismatch');
+  await expect(page.locator('#w4-done')).toBeHidden();
+  conflict = false;
   await page.locator('#w4-verify').click();
   await expect(page.locator('#w4-verify-result')).toContainText('Ready (DNSSEC)');
   await expect(page.locator('#w4-done')).toBeVisible();

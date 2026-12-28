@@ -54,15 +54,17 @@ class ConformanceTest {
     @Test
     void keyRecordWitnesses() {
         var f = read("sdpp-witness-cases-01.json");
+        var expected = Sdpp.inspectKeyFile(ascii(text(f, "https_record")));
+        assertEquals(text(f, "url"), expected.url());
         for (var test : f.get("cases")) {
             var rows = new ArrayList<Witness>();
             for (var name : strings(test.get("captures"))) {
                 var c = f.get("captures").get(name);
                 if (!c.get("url").equals(f.get("url")) || c.get("status").asInt() != 200) continue;
-                var line = text(c, "body").replaceFirst("\\n\\z", "");
-                try { Core.keyRecord(List.of(line)); }
-                catch (SdppDiscoveryException e) { continue; }
-                var obs = new Witness.Observation(c.get("at").asLong(), line.equals(text(f, "record")), text(c, "url"));
+                PublishedKey file;
+                try { file = PublishedKey.parse(utf8(text(c, "body")), PublishedKey.Source.ARCHIVE); }
+                catch (SdppFormatException e) { continue; }
+                var obs = new Witness.Observation(c.get("at").asLong(), file.equals(expected), text(c, "url"));
                 rows.add(new Witness(text(c, "id"), List.of(obs), List.of(), ""));
             }
             var policy = new Witness.Policy(List.of("ia", "arquivo"), test.get("minWitnesses").asInt(),
@@ -103,12 +105,13 @@ class ConformanceTest {
                 .witnessPointers(List.of("perma:AB12-CD34")).build());
         var policy = new Witness.Policy(Witness.Policy.defaults().ids(), 2, 0, (url, limit, at) -> {
             if (at != null) {
-                assertTrue(url.endsWith("id_/" + text(f, "url")));
-                return ascii(DNS_TXT + "\n");
+                assertTrue(url.endsWith("id_/" + text(REF, "https_url")));
+                assertEquals(512, limit);
+                return ascii(text(REF, "https_body"));
             }
             var indexes = f.get("indexes");
             String index = url.startsWith("https://arquivo.pt/") ? text(indexes, "arquivo") : indexes.get("ia").toString();
-            return utf8(index.replace("2026", "2016"));
+            return utf8(index.replace("2026", "2016").replace(text(f, "url"), text(REF, "https_url")));
         });
         var report = Sdpp.verify(CONTENT, VerifyOptions.builder().sidecar(sidecar).witness(policy)
                 .lookupProvider((owner, id) -> new Answer(List.of(DNS_TXT), "insecure")).fetchHttpsKey(Fixtures::noNetwork).build());
@@ -171,10 +174,17 @@ class ConformanceTest {
         got.put("key_fingerprint_base64", Sdpp.keyFingerprint(pk));
         got.put("dns_owner", Sdpp.dnsName(domain, selector));
         got.put("dns_txt", Sdpp.dnsTxtRecord(pk));
-        got.put("https_url", Sdpp.httpsKeyUrl(domain, selector));
-        got.put("https_body", Sdpp.httpsKeyFile(pk));
-        got.put("pub_url", Sdpp.publicKeyUrl(domain, selector));
-        got.put("pub_body", Sdpp.publicKeyFile(pk));
+        String ph = Sdpp.keyFingerprint(pk);
+        got.put("https_url", Sdpp.httpsKeyUrl(domain, selector, ph));
+        got.put("https_body", Sdpp.httpsKeyFile(pk, domain, selector));
+        got.put("pub_url", Sdpp.publicKeyUrl(domain, selector, ph));
+        got.put("pub_body", Sdpp.publicKeyFile(pk, domain, selector));
+        for (String type : List.of("https", "pub")) {
+            String url = text(v, type + "_url");
+            var file = Sdpp.validateKeyFile(utf8(text(v, type + "_body")), domain, selector, alg, ph,
+                    url.substring(url.lastIndexOf('/') + 1));
+            assertEquals(url, file.url());
+        }
         byte[] content = hex(v.get("content_hex").asText());
         byte[] digest = Core.sha512(content);
         got.put("content_hash_base64", b64(digest));
@@ -337,7 +347,7 @@ class ConformanceTest {
                 throw unavailable();
             }
             return new Answer(strings(a.get("txt")), a.get("state").asText());
-        }, (domain, selector) -> {
+        }, (domain, selector, ph) -> {
             JsonNode body = https.get(domain + "/" + selector);
             if (body == null || body.isNull()) {
                 throw unavailable();
@@ -413,8 +423,9 @@ class ConformanceTest {
                 throw unavailable();
             }
             return new Answer(strings(c.get("dns_txt")), state);
-        }, (domain, selector) -> {
+        }, (domain, selector, ph) -> {
             assertEquals(DOMAIN + "/" + SELECTOR, domain + "/" + selector, "HTTPS fetch");
+            assertEquals(text(REF, "key_fingerprint_base64"), ph);
             if (body == null) {
                 throw unavailable();
             }
@@ -437,7 +448,7 @@ class ConformanceTest {
         assertFalse(cases.isEmpty());
         return cases.stream().map(c -> dynamicTest(c.get("status").asInt() + " " + c.get("domain").asText() + " -> "
                 + c.get("location").asText(), () -> assertEquals(c.get("expect").asText().equals("follow"),
-                Sdpp.redirectAllowed(c.get("domain").asText(), c.get("selector").asText(), c.get("status").asInt(),
+                Sdpp.redirectAllowed(c.get("domain").asText(), c.get("selector").asText(), text(c, "ph"), c.get("status").asInt(),
                         c.get("location").asText()))));
     }
 

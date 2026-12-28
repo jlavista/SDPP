@@ -3,6 +3,7 @@ import { expect, test } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { readFileSync } from 'node:fs';
 import stamped from '../fixtures/sdpp-timestamp-example-00.json' with { type: 'json' };
+import assurance from '../fixtures/sdpp-dns-assurance-cases-00.json' with { type: 'json' };
 import trust from '../fixtures/sdpp-timestamp-trust-00.json' with { type: 'json' };
 import {
   clickVerify, content, downloadBytes, keyLineFor, noOverflow, openAdvanced, outcome, recordField, ref, requirePostQuantum,
@@ -157,7 +158,8 @@ test('the offline sample, tampering, downloads and conformance checks make no ne
   await expect(vectors.locator('strong')).toContainText('offline checks passed', { timeout: 200_000 });
   expect(await vectors.locator('li[data-pass="false"]').allTextContents()).toEqual([]);
   await expect(vectors.locator('strong')).toHaveText(/^(\d+)\/\1 offline checks passed$/);
-  for (const [group, count] of [['Negative vectors', 1], ['DNS and HTTPS assurance', 47], ['HTTPS redirects', 26],
+  for (const [group, count] of [['Negative vectors', 1], ['DNS and HTTPS assurance', assurance.cases.length + assurance.wire_cases.length],
+    ['HTTPS redirects', assurance.redirect_cases.length],
     ['Key record witnesses', 28],
     ['Timestamps', 1], ['Embedded signatures', 1], ['Key files', 1]] as const) {
     const items = vectors.locator('li', { hasText: `· ${group} ·` });
@@ -500,8 +502,8 @@ test.describe('Reading guides without JavaScript', () => {
     await expect(page.getByRole('heading', { name: 'Signing Input and Protected Content' })).toBeInViewport();
     await expect(page.getByRole('heading', { name: 'Reference Test Vector' })).toBeVisible();
     expect(await noOverflow(page)).toBe(true);
-    await checkDownload('Download the core draft (IETF Markdown)', 'public/drafts/draft-lavista-sdpp-04.md');
-    await checkDownload('Download the witness draft (IETF Markdown)', 'public/drafts/draft-lavista-sdpp-witness-02.md');
+    await checkDownload('Download the core draft (IETF Markdown)', 'public/drafts/draft-lavista-sdpp-05.md');
+    await checkDownload('Download the witness draft (IETF Markdown)', 'public/drafts/draft-lavista-sdpp-witness-03.md');
     await checkDownload('Witness policy (JSON)', 'trust/witness-policy-2026-12-27.json');
     for (const [label, part, revision, anchor] of [
       ['evidence', 'evidence', '03', 'trust-policy-and-reporting'],

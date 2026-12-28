@@ -27,8 +27,9 @@ def test_published_key_record_and_https_line():
     answer = sdpp.lookup_key(DOMAIN, SELECTOR)
     candidates = [value for value in answer.txt if value == "v=SDPP1" or value.startswith("v=SDPP1;")]
     assert len(candidates) == 1 and candidates[0].startswith("v=SDPP1; a=mldsa87; ph=")
-    line = candidates[0].encode("ascii")
-    assert sdpp.fetch_https_key(DOMAIN, SELECTOR) in (line, line + b"\n", line + b"\r\n")
+    ph = core.publication_ph(candidates[0])
+    body = sdpp.fetch_https_key(DOMAIN, SELECTOR, ph)
+    core.confirm_https_key(body, DOMAIN, SELECTOR, "mldsa87", ph, candidates[0])
 
 
 def test_published_example_verifies_with_dns_and_https():

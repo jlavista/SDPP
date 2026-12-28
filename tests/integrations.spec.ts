@@ -35,7 +35,8 @@ test('bundled CMS checker respects network choices and requires the website reco
       else reply.authorities = [soa('example.org')];
       return answerDns(route, reply);
     }
-    const target = `https://example.org/.well-known/sdpp/${mode}.txt`;
+    const target = ref.https_url;
+    const labeled = (body: string) => body.replace('s=key1;', `s=${mode};`);
     if (url.hostname === 'archive.org') return route.fulfill({ headers: ACAO, body: '{}' });
     if (url.hostname === 'arquivo.pt' && url.pathname === '/wayback/cdx' && url.searchParams.get('url') === target) {
       return route.fulfill({ headers: ACAO, body: mode === 'absent' ? '' : JSON.stringify({
@@ -43,11 +44,16 @@ test('bundled CMS checker respects network choices and requires the website reco
       }) });
     }
     if (url.href === `https://arquivo.pt/noFrame/replay/20261122000000id_/${target}`) {
-      return route.fulfill({ headers: ACAO, body: (mode === 'conflict' ? REVOKED_TXT : ref.dns_txt) + '\n' });
+      const record = labeled(ref.https_body);
+      return route.fulfill({ headers: ACAO, body: mode === 'conflict' ? record.replace(ref.key_fingerprint_base64, '') : record });
     }
     if (url.hostname === 'example.org') {
       expect([target, target.replace(/\.txt$/, '.pub')]).toContain(url.href);
-      const body = url.href === target ? ref.https_body : ref.public_key_base64;
+      let body = labeled(url.href === target ? ref.https_body : ref.pub_body);
+      if (mode === 'crlf' && url.href === target) body = body.replace(/\n$/, '\r\n');
+      if (mode === 'crossdomain') body = body.replace('d=example.org;', 'd=other.example.org;');
+      if (mode === 'crossselector') body = body.replace('s=crossselector;', 's=key1;');
+      if (mode === 'wronghash') body = body.replace(ref.key_fingerprint_base64, other.key_fingerprint_base64);
       return route.fulfill({ headers: ACAO, contentType: 'text/plain', body });
     }
     return route.abort();
@@ -72,10 +78,21 @@ test('bundled CMS checker respects network choices and requires the website reco
     publicRecord: { onRecordSince: 1795305600 } });
   expect([...hosts].sort()).toEqual(['archive.org', 'arquivo.pt', ...dns]);
   expect(await check('match', { website: true })).toMatchObject({ ok: true, badge: 'Ready (DNS + public record)' });
+  expect(await check('crlf', { website: true })).toMatchObject({ ok: false, httpsMatched: true, verdict: 'publication-incomplete' });
+  await expect(page.evaluate(async ({ path, body }) => {
+    const cms: typeof import('../integrations/shared/sdpp-browser') = await import(path);
+    return cms.readRecord(body, 'example.org', 'key1');
+  }, { path: './sdpp-browser.js', body: ref.https_body.replace(/\n$/, '\r\n') })).rejects.toThrow(/Malformed/);
   expect(await check('absent', { website: true })).toMatchObject({ ok: false, verdict: 'publication-incomplete' });
   expect(await check('conflict', { website: true })).toMatchObject({
     ok: false, verdict: 'witness-conflict', httpsMatched: true, pubPresent: true,
   });
+  for (const [name, mismatch] of [['crossdomain', 'Domain mismatch'], ['crossselector', 'Selector mismatch'], ['wronghash', 'key hash mismatch']]) {
+    const result = await check(name, { website: true });
+    expect(result).toMatchObject({ ok: false, verdict: 'publication-incomplete', httpsMatched: false, pubPresent: name === 'wronghash' });
+    expect(result.warnings.join(' ')).toContain(mismatch);
+    expect([...hosts].sort()).toEqual(['archive.org', 'arquivo.pt', ...dns, 'example.org'].sort());
+  }
   expect(await check('match', { witnesses: false })).toMatchObject({ ok: false, verdict: 'publication-incomplete' });
   expect([...hosts].sort()).toEqual(dns);
   expect(await check('match', { website: true, witnesses: false })).toMatchObject({
@@ -112,16 +129,26 @@ test.describe('Platform Integrations page (integrations.html)', () => {
 
     const workerCode = (await page.locator('#cf-out-worker').textContent()) ?? '';
     expect(workerCode).toContain('"press2026"');
-    expect(workerCode).toContain(txt);
+    const labeled = txt.replace('SDPP1; ', 'SDPP1; d=news.example.org; s=press2026; ');
+    expect(workerCode).toContain(labeled);
     expect(workerCode).toContain('export default');
     const { handleSdppRequest } = await import(`data:text/javascript;base64,${Buffer.from(workerCode).toString('base64')}`);
     const get = (tail: string, method: string) => handleSdppRequest(
       new Request(`https://news.example.org/.well-known/sdpp/${tail}`, { method }), {}, () => { throw new Error('Unexpected origin fetch'); });
-    expect(await (await get('press2026.txt', 'GET')).text()).toBe(`${txt}\n`);
+    const url = (await page.locator('#cf-out-url').textContent())!;
+    expect(url).toMatch(/^https:\/\/news\.example\.org\/\.well-known\/sdpp\/[a-z2-7]{4}(?:-[a-z2-7]{4}){4}\.txt$/);
+    const filename = url.split('/').at(-1)!;
+    expect(await (await get(filename, 'GET')).text()).toBe(`${labeled}\n`);
+    const pub = await (await get(filename.replace('.txt', '.pub'), 'GET')).text();
+    expect(pub).toMatch(/^v=SDPP1; d=news\.example\.org; s=press2026; a=mldsa87; p=[A-Za-z0-9+/]+\n$/);
+    const digest = createHash('sha512').update(Buffer.from(pub.split('; p=')[1], 'base64')).digest('base64');
+    expect(txt).toBe(`v=SDPP1; a=mldsa87; ph=${digest}`);
+    expect((await get('press2026.txt', 'GET')).status).toBe(404);
     for (const method of ['GET', 'HEAD']) expect((await get('history/entries.txt', method)).status).toBe(404);
 
     const cliCmd = (await page.locator('#cf-out-cli').textContent()) ?? '';
     expect(cliCmd).toContain("node setup-cloudflare.mjs --domain 'news.example.org' --selector 'press2026'");
+    expect(cliCmd).toContain(`--txt '${labeled}' --pub '${pub.trimEnd()}'`);
 
     const pemHref = await page.locator('#cf-dl-pem').getAttribute('href');
     expect(pemHref).toMatch(/^blob:/);
@@ -144,19 +171,48 @@ test.describe('Platform Integrations page (integrations.html)', () => {
     await page.fill('#cf-selector', 'key1');
     await page.locator('#cf-existing-details summary').click();
 
-    const sampleTxt = 'v=SDPP1; a=mldsa87; ph=' + 'A'.repeat(86) + '==';
+    const sampleTxt = ref.https_body.trimEnd().replace('example.org', 'example.co.uk');
+    const samplePub = ref.pub_body.trimEnd().replace('example.org', 'example.co.uk');
     await page.fill('#cf-txt', sampleTxt);
+    await page.fill('#cf-pub', samplePub);
     await page.click('#cf-build-existing');
 
     await expect(page.locator('#cf-output')).toBeVisible();
     await expect(page.locator('#cf-pem-banner')).toBeHidden();
     await expect(page.locator('#cf-out-host')).toHaveText('key1._sdpp');
-    await expect(page.locator('#cf-out-txt')).toHaveText(sampleTxt);
+    await expect(page.locator('#cf-out-txt')).toHaveText(ref.dns_txt);
     await expect(page.locator('#cf-out-worker')).toContainText(sampleTxt);
+    await expect(page.locator('#cf-out-url')).toHaveText(ref.https_url.replace('example.org', 'example.co.uk'));
     await expect(page.locator('#cf-check-link')).toHaveAttribute(
       'href',
       './check-domain.html?domain=example.co.uk&selector=key1',
     );
+    const download = page.waitForEvent('download');
+    await page.click('#cf-dl-worker');
+    await (await download).delete();
+    for (const [txt, pub, problem] of [
+      [ref.dns_txt, '', 'Malformed'],
+      [ref.https_body, '', 'Domain mismatch'],
+      [sampleTxt.replace('s=key1', 's=key2'), '', 'Selector mismatch'],
+      [sampleTxt, ref.public_key_base64, 'Malformed'],
+      [sampleTxt.replace(ref.key_fingerprint_base64, other.key_fingerprint_base64), samplePub, 'hash mismatch'],
+    ]) {
+      await page.fill('#cf-txt', txt);
+      await page.fill('#cf-pub', pub);
+      await page.click('#cf-build-existing');
+      await expect(page.locator('#cf-status')).toContainText(problem);
+      await expect(page.locator('#cf-output')).toBeHidden();
+    }
+    await page.fill('#cf-selector', 'key2');
+    await page.fill('#cf-txt', sampleTxt.replace('s=key1', 's=key2'));
+    await page.fill('#cf-pub', '');
+    await page.click('#cf-build-existing');
+    await expect(page.locator('#cf-status')).toContainText('Conflicting record');
+    await expect(page.locator('#cf-output')).toBeHidden();
+    await page.fill('#cf-domain', 'Press.bücher.example.');
+    await page.fill('#cf-txt', sampleTxt.replace('example.co.uk', 'press.xn--bcher-kva.example').replace('s=key1', 's=key2'));
+    await page.click('#cf-build-existing');
+    await expect(page.locator('#cf-out-url')).toHaveText(ref.https_url.replace('example.org', 'press.xn--bcher-kva.example'));
   });
 
   test('serves all preview integration downloads and SHA256SUMS cleanly', async ({ request, baseURL }) => {

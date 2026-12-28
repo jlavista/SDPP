@@ -86,15 +86,16 @@ class EvidenceTest {
     void keyRecordBuildersTakeAnOptionalRetirementCutoff() {
         byte[] pk = KEY.publicKey();
         assertEquals(DNS_TXT, Sdpp.dnsTxtRecord(pk, null));
-        assertEquals(DNS_TXT + "\n", Sdpp.httpsKeyFile(pk, null));
+        String https = Fixtures.REF.get("https_body").asText().stripTrailing();
+        assertEquals(https + "\n", Sdpp.httpsKeyFile(pk, DOMAIN, SELECTOR, null));
         for (long na : new long[]{0, 1795284061L, 253402300799L}) {
             assertEquals(DNS_TXT + "; na=" + na, Sdpp.dnsTxtRecord(pk, na));
-            assertEquals(DNS_TXT + "; na=" + na + "\n", Sdpp.httpsKeyFile(pk, na));
+            assertEquals(https + "; na=" + na + "\n", Sdpp.httpsKeyFile(pk, DOMAIN, SELECTOR, na));
             assertEquals((Long) na, Core.keyRecord(List.of(Sdpp.dnsTxtRecord(pk, na))).notAfter());
         }
         for (long na : new long[]{-1, 253402300800L, Long.MAX_VALUE}) {
             assertThrows(IllegalArgumentException.class, () -> Sdpp.dnsTxtRecord(pk, na), String.valueOf(na));
-            assertThrows(IllegalArgumentException.class, () -> Sdpp.httpsKeyFile(pk, na), String.valueOf(na));
+            assertThrows(IllegalArgumentException.class, () -> Sdpp.httpsKeyFile(pk, DOMAIN, SELECTOR, na), String.valueOf(na));
         }
     }
 
@@ -113,7 +114,7 @@ class EvidenceTest {
         }
         for (Case c : List.of(
                 new Case(tokens, upper, true, Sdpp.VERIFIED_DNS_HTTPS,
-                        "Enclosed key matches the DNS key record and the identical publisher HTTPS line"),
+                        "Enclosed key matches DNS and the labelled publisher HTTPS file"),
                 new Case(tokens, upper - 1, true, Sdpp.UNABLE_TO_VERIFY, "Key record retired at "
                         + "2026-11-21T18:01:00Z (na=1795284060); trusted timestamp exceeds retirement cutoff"),
                 new Case(tokens, upper, false, Sdpp.UNABLE_TO_VERIFY,
@@ -122,7 +123,7 @@ class EvidenceTest {
                         "Key record retired at 9999-12-31T23:59:59Z (na=253402300799); " + before))) {
             String txt = Sdpp.dnsTxtRecord(pk, c.na());
             Fixtures.Net net = new Fixtures.Net(name -> new Answer(List.of(txt), "insecure"),
-                    (domain, selector) -> ascii(Sdpp.httpsKeyFile(pk, c.na())));
+                    (domain, selector, ph) -> ascii(Sdpp.httpsKeyFile(pk, domain, selector, c.na())));
             VerifyOptions.Builder b = VerifyOptions.builder().sidecar(ascii(c.record() + "\n"));
             if (c.roots()) {
                 b.tsaRoots(roots);

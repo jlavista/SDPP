@@ -102,10 +102,14 @@ try {
     const keyFile = join(keys, 'press1.pem');
     assert.match(readFileSync(keyFile, 'utf8'),
       /^SDPP-Domain: example\.com\nSDPP-Selector: press1\n\n-----BEGIN ENCRYPTED PRIVATE KEY-----\n/);
-    const line = readFileSync(join(keys, 'press1.txt'), 'utf8');
-    assert.match(line, /^v=SDPP1; a=mldsa87; ph=[A-Za-z0-9+/]{86}==\n$/);
-    const pub = readFileSync(join(keys, 'press1.pub'), 'utf8');
-    assert.match(pub, /^[A-Za-z0-9+/]{3456}\n$/);
+    const txtName = readdirSync(keys).find(name => name.endsWith('.txt'));
+    assert.match(txtName, /^[a-z2-7]{4}(-[a-z2-7]{4}){4}\.txt$/);
+    const pubName = txtName.replace('.txt', '.pub');
+    const line = readFileSync(join(keys, txtName), 'utf8');
+    assert.match(line, /^v=SDPP1; d=example\.com; s=press1; a=mldsa87; ph=[A-Za-z0-9+/]{86}==\n$/);
+    const pub = readFileSync(join(keys, pubName), 'utf8');
+    assert.match(pub, /^v=SDPP1; d=example\.com; s=press1; a=mldsa87; p=[A-Za-z0-9+/]{3456}\n$/);
+    results.url = `https://example.com/.well-known/sdpp/${txtName}`;
     results.key = keyFile;
     await page.screenshot({ path: join(shots, '1-keys.png'), fullPage: true });
 
@@ -115,7 +119,7 @@ try {
     await assertText(page.locator('#wiz-host-short'), 'press1._sdpp');
     await assertText(page.locator('#wiz-host-full'), 'press1._sdpp.example.com');
     results.txt = (await page.locator('#wiz-txt-val').textContent()).trim();
-    assert.equal(`${results.txt}\n`, line, 'the website line is the DNS record');
+    assert.equal(`${results.txt}\n`, line.replace('d=example.com; s=press1; ', ''));
     await page.screenshot({ path: join(shots, '1a-wizard-dns.png'), fullPage: true });
 
     const checks = [];
@@ -123,7 +127,7 @@ try {
       const req = route.request().postDataJSON();
       checks.push(req);
       const dns = { name: 'press1._sdpp.example.com', state: 'insecure', level: 'ok', record: results.txt };
-      const file = { url: 'https://example.com/.well-known/sdpp/press1.txt', level: 'ok', summary: 'Matches DNS' };
+      const file = { url: results.url, level: 'ok', summary: 'Matches DNS' };
       await route.fulfill({ json: req.dnsOnly ? { dns } : {
         domain: req.domain, selector: req.selector, dns, ready: !req.noWitness, https: file, pub: file,
         kind: req.noWitness ? 'other' : 'verified', registrationRows: [],
@@ -155,9 +159,20 @@ try {
     await page.locator('#wiz-export-folder').fill(siteRoot);
     await page.locator('#wiz-export-go').click();
     await page.locator('#wiz-export-result .verdict-card[data-kind=verified]').waitFor({ timeout: 15000 });
-    assert.equal(readFileSync(join(siteRoot, '.well-known', 'sdpp', 'press1.txt'), 'utf8'), line);
-    assert.equal(readFileSync(join(siteRoot, '.well-known', 'sdpp', 'press1.pub'), 'utf8'), pub);
+    assert.equal(readFileSync(join(siteRoot, '.well-known', 'sdpp', txtName), 'utf8'), line);
+    assert.equal(readFileSync(join(siteRoot, '.well-known', 'sdpp', pubName), 'utf8'), pub);
     await page.screenshot({ path: join(shots, '1c-wizard-files.png'), fullPage: true });
+    await page.locator('#keys-mode-check').check();
+    await page.locator('#inspect-key-file').setInputFiles({ name: 'download.txt', mimeType: 'text/plain', buffer: Buffer.from(line) });
+    await page.locator('#inspect-key-form button').click();
+    await assertText(page.locator('#inspect-key-result'), results.url);
+    await assertText(page.locator('#inspect-key-result'), 'unverified');
+    await page.locator('#inspect-key-file').setInputFiles({ name: 'download.txt', mimeType: 'text/plain',
+      buffer: Buffer.from('v=SDPP1; d=example.com; s=press1; a=mldsa87; ph=\n') });
+    await page.locator('#inspect-key-form button').click();
+    await assertText(page.locator('#inspect-key-result'), 'Revoked file');
+    await assertText(page.locator('#inspect-key-result'), 'unknown without the original fingerprint');
+    await page.locator('#keys-mode-wizard').check();
   });
 
   await step('check domain: the new key is not published (network; soft)', async () => {
@@ -179,7 +194,7 @@ try {
   });
 
   await step('save a selector and check a recent Internet Archive capture (mocked)', async () => {
-    const url = 'https://example.org/.well-known/sdpp/key1.txt';
+    const url = results.url.replace('example.com', 'example.org');
     const calls = [];
     await page.route('**/api/witness', async route => {
       const req = route.request().postDataJSON();
@@ -378,7 +393,7 @@ try {
   });
 
   await step('show the public record and turn off both automatic lookups', async () => {
-    const url = 'https://example.com/.well-known/sdpp/press1.txt';
+    const url = results.url;
     await page.route('**/api/verify', async route => {
       const body = route.request().postDataJSON();
       assert.equal(body.confirmPublisher, false);

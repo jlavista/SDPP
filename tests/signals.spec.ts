@@ -473,6 +473,6 @@ test.describe('check-domain.html domain age block', () => {
     await expect(page.locator('#domain-result strong').first()).toHaveText('Ready (DNSSEC)');
     await expect(ageBlock(page).locator('p'))
       .toHaveText(['not applicable: user.github.io is under the shared suffix github.io', NOTE]);
-    expect(site.requests).toEqual(['https://user.github.io/.well-known/sdpp/key1.pub']);
+    expect(site.requests).toEqual([ref.pub_url.replace('example.org', 'user.github.io')]);
   });
 });

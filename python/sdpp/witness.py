@@ -71,11 +71,14 @@ def observation(url: str, key: str, original: str, status: int, at: int, body: b
     if original != url or status != 200 or at < 0 or at > now or len(body) > core.MAX_HTTPS_KEY:
         return None
     try:
-        line = body.removesuffix(b"\n").decode("ascii")
-        core.key_record((line,))
-    except (UnicodeError, core.DiscoveryError):
+        item = core.inspect_key_file(body)
+    except core.FormatError:
         return None
-    return Observation(at, line == key, replay)
+    if item.public_key is not None:
+        return None
+    # At the exact URL a well-formed different identity, digest or tombstone is evidence of conflict.
+    matches = body.removesuffix(b"\n") == key.encode("ascii") and (item.ph is None or item.url == url)
+    return Observation(at, matches, replay)
 
 
 def _index(identifier: str, url: str, data: bytes, now: int):
@@ -102,7 +105,7 @@ def _index(identifier: str, url: str, data: bytes, now: int):
 
 
 _lock = Lock()
-_cache: dict[tuple[str, str], tuple[float, tuple, str]] = {}
+_cache: dict[tuple[str, str, str, str], tuple[float, tuple, str]] = {}
 _backoff: dict[str, float] = {}
 
 
@@ -131,8 +134,8 @@ def _get(identifier, url, limit, deadline, at=None):
         return doh.response_bytes(response, None, limit, deadline)
 
 
-def _read(identifier, url, now, get):
-    cache_key = (identifier, url)
+def _read(identifier, url, key, ph, now, get):
+    cache_key = (identifier, url, key, ph)
     if get is _get:
         with _lock:
             hit = _cache.get(cache_key)
@@ -149,7 +152,9 @@ def _read(identifier, url, now, get):
         for at, stamp in dates:
             replay = f"{REPLAY[identifier]}{stamp}id_/{url}"
             body = get(identifier, replay, core.MAX_HTTPS_KEY, deadline, at)
-            captures.append((at, body, replay))
+            row = observation(url, key, url, 200, at, body, replay, now)
+            if row is not None:
+                captures.append(row)
     except (httpx.HTTPError, OSError, core.DiscoveryError, ValueError, OverflowError, RecursionError) as exc:
         note = f"Capture unavailable: {exc if isinstance(exc, core.DiscoveryError) else type(exc).__name__}"
     result = tuple(captures)
@@ -161,8 +166,10 @@ def _read(identifier, url, now, get):
     return result, note
 
 
-def check(domain, selector, key, pointers=(), *, ids=None, minimum=1, threshold=THRESHOLD, now=None, get=None):
-    url = doh.https_key_url(domain, selector)
+def check(domain, selector, key, pointers=(), *, ph=None, ids=None, minimum=1, threshold=THRESHOLD, now=None, get=None):
+    ph = core.publication_ph(key, ph)
+    url = doh.https_key_url(domain, selector, ph)
+    expected = core.identified_line(domain, selector, key)
     selected = policy(ids, minimum, threshold)
     now = int(time.time()) if now is None else now
 
@@ -171,9 +178,7 @@ def check(domain, selector, key, pointers=(), *, ids=None, minimum=1, threshold=
             links = tuple("https://perma.cc/" + core.check_witness_pointer(p)[6:]
                           for p in pointers if p.startswith("perma:"))
             return Witness(identifier, links=links, note="Link only; no anonymous raw replay")
-        captures, note = _read(identifier, url, now, get or _get)
-        rows = tuple(o for at, body, replay in captures
-                     if (o := observation(url, key, url, 200, at, body, replay, now)) is not None)
+        rows, note = _read(identifier, url, expected, ph, now, get or _get)
         return Witness(identifier, rows, note=note or ("" if rows else "No usable capture"))
 
     with ThreadPoolExecutor(max_workers=2) as workers:

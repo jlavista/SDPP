@@ -21,6 +21,11 @@ import {
   exportPrivateKey,
   extractEmbedded,
   fetchHttpsKey,
+  httpsKeyFile,
+  keyFingerprint,
+  keyFileStem,
+  parseRecord,
+  publicKeyFile,
   generateKey,
   loadPrivateKey,
   publicKey,
@@ -323,7 +328,7 @@ function makeVerifierNetwork(key, { dnssec = true, revoked = false, httpsLine = 
   return {
     witnesses: [],
     lookupProvider: async () => ({ txt: [txt], state: dnssec ? 'secure' : 'insecure' }),
-    fetchHttpsKey: async () => httpsLine ?? (txt + '\n'),
+    fetchHttpsKey: async (domain, selector) => httpsLine ?? httpsKeyFile(key, domain, selector),
   };
 }
 
@@ -501,7 +506,7 @@ test('loadPrivateKey enforces strict outer PKCS#8 DER and [1] publicKey validati
 
 test('HTTPS key-file parsing rejects bare CR and accepts LF and CRLF', async () => {
   const priv = generateKey('mldsa87');
-  const txt = dnsTxtRecord(priv);
+  const txt = httpsKeyFile(priv, 'example.org', 'key1').trimEnd();
   const data = new TextEncoder().encode('hello');
   const sidecar = await signDetached(data, 'example.org', 'key1', priv, { time: FIXED_TIME });
 
@@ -550,16 +555,16 @@ test('web/check-domain.ts reports optional .pub errors as warnings and preserves
   const { checkPublicKeyFile, pubFinding, verdict } = await importWebModule('web/check-domain.ts');
   const key = generateKey('mldsa87');
   const other = generateKey('mldsa87');
-  const pubB64 = Buffer.from(publicKey(key)).toString('base64');
-  const otherB64 = Buffer.from(publicKey(other)).toString('base64');
+  const pubB64 = publicKeyFile(key, 'example.org', 'key1').trimEnd();
+  const otherB64 = publicKeyFile(other, 'example.org', 'key1').trimEnd();
   const ph = createHash('sha512').update(publicKey(key)).digest('base64');
   const line = dnsTxtRecord(key);
   const keyRec = { algorithm: 'mldsa87', fingerprint: ph, revoked: false, line };
 
-  const ok = checkPublicKeyFile(new TextEncoder().encode(pubB64), keyRec);
+  const ok = checkPublicKeyFile(new TextEncoder().encode(pubB64), keyRec, 'example.org', 'key1');
   assert.equal(ok.kind, 'verified');
 
-  const dnsSecure = { diag: { state: 'secure', rcode: 'NOERROR', txt: [line] }, key: keyRec };
+  const dnsSecure = { diag: { owner: 'key1._sdpp.example.org', state: 'secure', rcode: 'NOERROR', txt: [line] }, key: keyRec };
   const dnsInsecure = { diag: { state: 'insecure', rcode: 'NOERROR', txt: [line] }, key: keyRec };
 
   // Servers such as GitHub Pages map .pub to application/x-mspublisher; a matching .pub must verify without warning.
@@ -570,7 +575,7 @@ test('web/check-domain.ts reports optional .pub errors as warnings and preserves
   assert.equal(pubNonText.kind, 'verified');
   assert.equal(pubNonText.summary, 'Present; its SHA-512 equals ph (ML-DSA-87 public key).');
 
-  const wrong = checkPublicKeyFile(new TextEncoder().encode(otherB64), keyRec);
+  const wrong = checkPublicKeyFile(new TextEncoder().encode(otherB64), keyRec, 'example.org', 'key1');
   assert.equal(wrong.kind, 'warn');
   assert.match(wrong.summary, /^Optional \.pub key file /);
   assert.ok(!/Verifiers cannot confirm/i.test(wrong.summary));
@@ -587,7 +592,7 @@ test('web/check-domain.ts reports optional .pub errors as warnings and preserves
   assert.ok(!/Verifiers cannot confirm/i.test(dnssecReady.summary));
 
   // Website files do not supply missing DNS votes or a capture.
-  const httpsOk = { ok: true, body: new TextEncoder().encode(line + '\n'), reason: 'HTTP 200', contentType: 'text/plain' };
+  const httpsOk = { ok: true, body: new TextEncoder().encode(httpsKeyFile(key, 'example.org', 'key1')), reason: 'HTTP 200', contentType: 'text/plain' };
   assert.equal(verdict(dnsInsecure, httpsOk, wrong, 'example.org', 'key1', 'key1._sdpp.example.org').kind, 'invalid');
   dnsInsecure.diag.resolvers = ['Cloudflare', 'Google', 'Quad9'];
   const incomplete = verdict(dnsInsecure, httpsOk, wrong, 'example.org', 'key1', 'key1._sdpp.example.org');
@@ -804,7 +809,7 @@ test('fetchHttpsKey deadline bounds a hung dns.promises.lookup call', async (t) 
     return new Promise(() => {});
   });
 
-  const pending = fetchHttpsKey('example.org', 'key1');
+  const pending = fetchHttpsKey('example.org', 'key1', Buffer.alloc(64).toString('base64'));
   // Yield once so fetchHttpsKey enters lookupWithDeadline and schedules its timer.
   await Promise.resolve();
   t.mock.timers.tick(8001);
@@ -822,11 +827,13 @@ test('fetchHttpsKey deadline bounds a hung dns.promises.lookup call', async (t) 
 test('verify trusts RFC 3161 tokens that embed a cross-signed copy of a trusted root', async () => {
   const content = new Uint8Array(await fs.readFile(join(REPO_ROOT, 'examples', 'dispatch.txt')));
   const sidecar = new Uint8Array(await fs.readFile(join(REPO_ROOT, 'examples', 'dispatch.txt.sdpp')));
-  const keyLine = (await fs.readFile(join(REPO_ROOT, 'public', '.well-known', 'sdpp', 'pq1.txt'), 'ascii')).trim();
+  const key = parseRecord(Buffer.from(sidecar).toString('ascii').trimEnd()).publicKey;
+  const keyLine = dnsTxtRecord(key);
+  const file = await fs.readFile(join(REPO_ROOT, 'public', '.well-known', 'sdpp', `${keyFileStem(keyFingerprint(key))}.txt`), 'ascii');
   const net = {
     witnesses: [],
     lookupProvider: async () => ({ txt: [keyLine], state: 'insecure' }),
-    fetchHttpsKey: async () => `${keyLine}\n`,
+    fetchHttpsKey: async () => file,
   };
 
   const trusted = await verify(content, { sidecar, tsaRoots: 'public', ...net });

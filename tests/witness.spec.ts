@@ -1,9 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 import cases from '../fixtures/sdpp-witness-cases-01.json' with { type: 'json' };
 import { assess, type Witness } from '../web/witness';
-import { parseKeyRecord } from '../web/core';
+import { httpsRecordLine, parseHttpsRecord } from '../web/core';
 import { ACAO, AUTHENTIC_DATA, answerDns, archiveReply, clickVerify, content, dnsResponse, dohQuery, openAdvanced, outcome,
-  other, permaReply, ref, relayUrl, REVOKED_TXT, routeHttps, selectFiles, soa, type HttpsRoute } from './helpers';
+  other, permaReply, ref, relayRequest, relayUrl, REVOKED_TXT, routeHttps, selectFiles, soa, type HttpsRoute } from './helpers';
 
 test('merge witness evidence without crossing a conflicting date or counting a link twice', () => {
   const captures = new Map(Object.entries(cases.captures));
@@ -12,8 +12,8 @@ test('merge witness evidence without crossing a conflicting date or counting a l
     for (const name of c.captures) {
       const { id, url, body, status, at } = captures.get(name)!;
       const line = body.replace(/\n$/, '');
-      if ((id !== 'ia' && id !== 'arquivo' && id !== 'perma') || url !== cases.url || status !== 200 || !parseKeyRecord(line)) continue;
-      rows.push({ id, observations: [{ at, match: line === cases.record, url }], links: [], note: '' });
+      if ((id !== 'ia' && id !== 'arquivo' && id !== 'perma') || url !== cases.url || status !== 200 || !parseHttpsRecord(line)) continue;
+      rows.push({ id, observations: [{ at, match: line === cases.https_record, url }], links: [], note: '' });
     }
     const result = assess(rows, cases.now, c.minWitnesses, cases.threshold);
     expect(result.onRecordSince, c.id).toBe(c.onRecordSince);
@@ -40,7 +40,7 @@ async function unsigned(page: Page, relay: (route: HttpsRoute) => Promise<void>)
       else reply.authorities = [soa('example.org')];
       return answerDns(route, reply);
     }
-    if (url.href === `${relayUrl}?domain=example.org&selector=key1`) return relay(route);
+    if (url.href === relayRequest('example.org', 'key1', ref.key_fingerprint_base64)) return relay(route);
     return route.abort();
   });
   await page.goto('./verify-file.html');
@@ -63,7 +63,7 @@ test('only the public identity goes to the relay after DNS agreement; Wayback re
   await expect(result).toContainText('Public record via SDPP relay');
   await expect(result.locator('a[href="https://perma.cc/AB12-CD34"]')).toHaveCount(2);
   await expect(result.locator('a[href="https://perma.cc/AB12-CD34"]').first()).toContainText('listed 2026-11-22T00:00:00Z');
-  await expect(result.locator(`a[href="https://perma.cc/timegate/${cases.url}"]`)).toHaveCount(2);
+  await expect(result.locator(`a[href="https://perma.cc/timegate/${ref.https_url}"]`)).toHaveCount(2);
   await expect(result.locator('a[href^="https://web.archive.org/web/20261122000000id_/"]')).toHaveCount(2);
   expect(calls).toHaveLength(1);
   expect(calls[0].method()).toBe('GET');
@@ -105,7 +105,7 @@ test('Perma alone corroborates the key at capture time; a newer conflict overrid
   await expect(result).not.toContainText('Links only');
 
   Object.assign(reply.witnesses[0], archiveReply('example.org', 'key1', ref.dns_txt).witnesses[0]);
-  reply.witnesses[2].captures[0].record = REVOKED_TXT;
+  reply.witnesses[2].captures[0].record = httpsRecordLine('example.org', 'key1', REVOKED_TXT);
   reply.witnesses[2].status = 'partial';
   await openAdvanced(page);
   await page.locator('#publisher-opt-in').check();
@@ -158,7 +158,7 @@ test('Perma links without records preserve fractional dates and distinguish an H
     await expect(result).toContainText(message);
   };
   await check('Perma.cc lists the URL, but no archived key text was available');
-  await expect(gate).toHaveAttribute('href', `https://perma.cc/timegate/${cases.url}`);
+  await expect(gate).toHaveAttribute('href', `https://perma.cc/timegate/${ref.https_url}`);
   await expect(gate).toHaveAttribute('rel', 'noopener noreferrer');
   const capture = result.locator('a[href="https://perma.cc/F7G3-KNKJ"]');
   await expect(capture).toHaveText('Perma.cc F7G3-KNKJ - listed 2026-11-25T13:01:49.688Z');
@@ -178,7 +178,7 @@ test('a relayed conflict stops verification, and a revoked or mismatched live ke
   const reply = archiveReply('example.org', 'key1', ref.dns_txt);
   const ia = reply.witnesses[0].captures[0];
   reply.witnesses[1] = { id: 'arquivo', status: 'partial', links: [], captures: [{
-    ...ia, record: REVOKED_TXT, replayUrl: `https://arquivo.pt/noFrame/replay/20260101000000id_/${cases.url}`,
+    ...ia, record: httpsRecordLine('example.org', 'key1', REVOKED_TXT), replayUrl: `https://arquivo.pt/noFrame/replay/20260101000000id_/${ref.https_url}`,
   }] };
   const state = await unsigned(page, route => route.fulfill({ headers: ACAO, contentType: 'application/json', body: JSON.stringify(reply) }));
   await selectFiles(page, content, `${ref.record}\n`);
@@ -203,11 +203,11 @@ test('relay failure, unbound data and Perma metadata retain DNS agreement withou
   const reply = archiveReply('example.org', 'key1', ref.dns_txt);
   const row = reply.witnesses[0].captures[0];
   const replies = [
-    { ...reply, selector: 'wrong' }, { ...reply, relayed: false },
+    { ...reply, selector: 'wrong' }, { ...reply, relayed: false }, { ...reply, ph: other.key_fingerprint_base64 },
     { ...reply, witnesses: [{ ...reply.witnesses[0], captures: [
       { ...row, replayUrl: 'https://other.example/' }, { ...row, originalUrl: cases.url + '/' },
       { ...row, originalStatus: 302 }, { ...row, record: ref.dns_txt + '\r' },
-      { ...row, capturedAt: '2099-01-01T00:00:00.000Z', replayUrl: `https://web.archive.org/web/20990101000000id_/${cases.url}` },
+      { ...row, capturedAt: '2099-01-01T00:00:00.000Z', replayUrl: `https://web.archive.org/web/20990101000000id_/${ref.https_url}` },
     ] }, reply.witnesses[1], { ...reply.witnesses[2], links: [{ url: 'https://other.example/' }], captures: [row] }] },
     archiveReply('example.org', 'key1'),
   ];
@@ -216,7 +216,7 @@ test('relay failure, unbound data and Perma metadata retain DNS agreement withou
     : route.fulfill({ headers: ACAO, status: 429 }));
   await selectFiles(page, content, `${ref.record}\n`);
   const result = outcome(page);
-  for (const text of ['Invalid relay response', 'Invalid relay response', 'Invalid relay response', 'Links only', 'HTTP 429']) {
+  for (const text of ['Invalid relay response', 'Invalid relay response', 'Invalid relay response', 'Invalid relay response', 'Links only', 'HTTP 429']) {
     await clickVerify(page);
     await expect(result.locator('strong')).toHaveText('Verified (DNS, 3 resolvers)');
     await expect(result).toContainText(text);

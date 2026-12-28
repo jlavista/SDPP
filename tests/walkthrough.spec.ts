@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { keyFileStem, parseHttpsRecord, parsePublicKeyLine } from '../web/core';
 
 async function downloadFile(page: Page, name: string) {
   const pending = page.waitForEvent('download');
@@ -21,17 +22,19 @@ x = json.load(sys.stdin)
 key = sdpp.load_key_file(base64.b64decode(x['pem']))
 assert (key.domain, key.selector) == ('publisher.example', 'demo1'), key
 pub = sdpp.public_key(key.key)
-assert base64.b64encode(pub).decode('ascii') + '\\n' == x['pub'], 'demo1.pub differs from the private key'
-line = x['txt'].removesuffix('\\n')
-assert sdpp.dns_txt_record(pub) == line, 'demo1.txt differs from the key record'
+prefix = 'v=SDPP1; d=publisher.example; s=demo1; a=mldsa87; '
+assert prefix + 'p=' + base64.b64encode(pub).decode('ascii') + '\\n' == x['pub'], 'Public key differs from the private key'
+line = sdpp.dns_txt_record(pub)
+digest = sdpp.key_fingerprint(pub)
+assert prefix + 'ph=' + digest + '\\n' == x['txt'], 'Website file differs from the key record'
 lookups = []
 def lookup(name, provider):
     assert name.rstrip('.') == 'demo1._sdpp.publisher.example', name
     lookups.append(provider)
     return {'txt': [line], 'state': 'insecure'}
-def fetch(domain, selector):
-    assert (domain, selector) == ('publisher.example', 'demo1'), (domain, selector)
-    return (line + '\\n').encode('ascii')
+def fetch(domain, selector, ph):
+    assert (domain, selector, ph) == ('publisher.example', 'demo1', digest), (domain, selector, ph)
+    return x['txt'].encode('ascii')
 report = sdpp.verify(base64.b64decode(x['content']), sidecar=base64.b64decode(x['sidecar']), lookup_provider=lookup,
                      witnesses=(), fetch_https_key=fetch)
 assert len(report.records) == 1, report
@@ -53,20 +56,26 @@ test('unsigned workshop signs exact text, checks edits offline, and exports an i
   await context.setOffline(true);
   await expect(page.getByRole('button', { name: '03 Sign' })).toBeDisabled();
   await makeKeys.click();
-  const txt = (await downloadFile(page, 'demo1.txt')).toString('ascii');
-  const pub = (await downloadFile(page, 'demo1.pub')).toString('ascii');
+  await expect(page.locator('#files-ready')).toBeVisible();
+  const line = await page.locator('#record-value').innerText();
+  const { fingerprint: ph } = parseHttpsRecord(line)!;
+  const stem = keyFileStem(ph);
+  const txt = (await downloadFile(page, `${stem}.txt`)).toString('utf8');
+  const pub = (await downloadFile(page, `${stem}.pub`)).toString('utf8');
   const pem = await downloadFile(page, 'demo1.pem');
-  expect(txt).toMatch(/^v=SDPP1; a=mldsa87; ph=[A-Za-z0-9+/]{86}==\n$/);
-  expect(pub).toMatch(/^[A-Za-z0-9+/]+=*\n$/);
-  expect(Buffer.from(pub.trimEnd(), 'base64')).toHaveLength(2592);
+  const prefix = 'v=SDPP1; d=publisher.example; s=demo1; a=mldsa87; ';
+  expect(txt).toBe(`${prefix}ph=${ph}\n`);
+  const key = parsePublicKeyLine(pub.replace(/\n$/, ''));
+  expect(key.publicKey).toHaveLength(2592);
+  expect(key.fingerprint).toBe(ph);
+  expect(pub).toBe(`${prefix}p=${Buffer.from(key.publicKey).toString('base64')}\n`);
   expect(pem.toString('ascii')).toMatch(/^SDPP-Domain: publisher\.example\nSDPP-Selector: demo1\n\n-----BEGIN PRIVATE KEY-----\n/);
-  const line = txt.trimEnd();
-  await expect(page.locator('#record-value')).toHaveText(line);
+  expect(line).toBe(txt.trimEnd());
   await page.getByRole('button', { name: 'Choose a publication path' }).click();
   await page.getByRole('radio', { name: /^DNS \(unsigned\)/ }).check();
   await expect(page.getByRole('button', { name: 'Install DNS TXT' })).toBeEnabled();
   await page.getByText('See the TXT value', { exact: true }).click();
-  await expect(page.locator('#txt-value')).toHaveText(line);
+  await expect(page.locator('#txt-value')).toHaveText(`v=SDPP1; a=mldsa87; ph=${ph}`);
   await expect(page.locator('#dns-owner')).toHaveText('demo1._sdpp.publisher.example');
   const installHttps = page.getByRole('button', { name: 'Install HTTPS line' });
   await expect(installHttps).toBeDisabled();
@@ -74,7 +83,7 @@ test('unsigned workshop signs exact text, checks edits offline, and exports an i
   await expect(page.getByRole('button', { name: 'TXT installed' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Create a document' })).toBeHidden();
   await page.getByText('See the HTTPS line', { exact: true }).click();
-  await expect(page.locator('#https-url')).toHaveText('https://publisher.example/.well-known/sdpp/demo1.txt');
+  await expect(page.locator('#https-url')).toHaveText(`https://publisher.example/.well-known/sdpp/${stem}.txt`);
   await expect(page.locator('#https-value')).toHaveText(line);
   await installHttps.click();
   await expect(page.getByRole('button', { name: 'HTTPS line installed' })).toBeVisible();

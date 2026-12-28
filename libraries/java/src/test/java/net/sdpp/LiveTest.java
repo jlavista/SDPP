@@ -7,7 +7,6 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -47,9 +46,11 @@ class LiveTest {
     void sdppNetKeyRecords() {
         Answer answer = Sdpp.lookupKey("sdpp.net", "pq1");
         assertEquals("secure", answer.state());
-        String line = answer.txt().stream().filter(t -> t.startsWith("v=SDPP1;")).findFirst().orElseThrow();
-        String body = new String(Sdpp.fetchHttpsKey("sdpp.net", "pq1"), StandardCharsets.US_ASCII);
-        assertTrue(body.startsWith("v=SDPP1; a="), body);
-        assertEquals(line, body.stripTrailing(), "the HTTPS line is byte-identical to the DNS line");
+        var dns = Core.keyRecord(answer.txt());
+        String ph = Core.b64(dns.ph());
+        byte[] body = Sdpp.fetchHttpsKey("sdpp.net", "pq1", ph);
+        var file = PublishedKey.parse(body, PublishedKey.Source.CONFIRMATION);
+        file.check("sdpp.net", "pq1", dns.algorithm(), ph, Sdpp.keyFileStem(ph) + ".txt");
+        assertEquals(dns.notAfter(), file.notAfter());
     }
 }

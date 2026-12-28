@@ -50,6 +50,23 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  async function refreshDns() {
+    if (!dnsBox || !dnsVal || !dnsHost) return;
+    dnsBox.style.display = 'none';
+    try {
+      const mod = await loadMod();
+      const domain = domainEl.value.trim().toLowerCase().replace(/\.$/, '');
+      const selector = selectorEl.value.trim();
+      dnsVal.textContent = mod.readRecord(txtEl.value, domain, selector).dns;
+      dnsHost.textContent = mod.owner(domain, selector);
+      dnsBox.style.display = 'block';
+    } catch {
+      // The form can be incomplete while a new record is being pasted.
+    }
+  }
+  for (const input of [domainEl, selectorEl, txtEl]) input?.addEventListener('input', refreshDns);
+  void refreshDns();
+
   const genBtn = document.getElementById('sdpp-ojs-gen-btn');
   if (genBtn) {
     genBtn.addEventListener('click', async () => {
@@ -57,8 +74,8 @@
       setMsg('Generating ML-DSA-87 key pair in your browser...', true);
       try {
         const mod = await loadMod();
-        const domain = ((domainEl && domainEl.value) || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/\.$/, '');
-        let selector = ((selectorEl && selectorEl.value) || '').trim().toLowerCase();
+        const domain = ((domainEl && domainEl.value) || '').trim();
+        let selector = ((selectorEl && selectorEl.value) || '').trim();
         const passphrase = passEl ? passEl.value : '';
         if (!domain || !domain.includes('.')) throw new Error('Enter a valid journal domain first.');
         if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(selector)) {
@@ -72,14 +89,15 @@
           if (selectorEl) selectorEl.value = selector;
         }
         const bundle = await mod.createKeyBundle(domain, selector, passphrase, 'mldsa87');
-        if (txtEl) txtEl.value = bundle.txt;
+        if (domainEl) domainEl.value = bundle.domain;
+        if (txtEl) txtEl.value = bundle.httpsTxt;
         if (pubEl) pubEl.value = bundle.pub;
         if (passEl) passEl.value = '';
         downloadFile(bundle.selector + '.pem', bundle.pem);
         if (dnsHost) dnsHost.textContent = bundle.shortHost + ' (full: ' + bundle.ownerName + ')';
         if (dnsVal) dnsVal.textContent = bundle.txt;
         if (dnsBox) dnsBox.style.display = 'block';
-        setMsg('Key pair generated for "' + bundle.selector + '"! Private key downloaded locally — click Save to publish /.well-known/sdpp/.', true);
+        setMsg('Key pair generated for "' + bundle.selector + '"! Private key downloaded locally — click Save to publish ' + bundle.httpsTxtUrl, true);
       } catch (err) {
         setMsg(err && err.message ? err.message : String(err), false);
       } finally {
@@ -95,9 +113,9 @@
       setMsg('Checking domain setup...', true);
       try {
         const mod = await loadMod();
-        const domain = ((domainEl && domainEl.value) || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/\.$/, '');
-        const selector = ((selectorEl && selectorEl.value) || '').trim().toLowerCase();
-        const expectedTxt = (txtEl && txtEl.value ? txtEl.value.trim() : '') || undefined;
+        const domain = ((domainEl && domainEl.value) || '').trim();
+        const selector = ((selectorEl && selectorEl.value) || '').trim();
+        const expectedTxt = txtEl?.value ? mod.readRecord(txtEl.value, domain, selector).dns : undefined;
         const res = await mod.checkDomainLive(domain, selector, expectedTxt, undefined, {
           witnesses: document.getElementById('sdpp-check-witnesses').checked,
           website: document.getElementById('sdpp-check-site').checked,

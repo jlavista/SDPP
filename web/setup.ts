@@ -1,6 +1,7 @@
 import {
-  algorithmLabel, base64, DEFAULT_ALGORITHM, FormatError, from64, httpsKeyUrl, httpsLineMatches, keyRecordLine, owner,
-  publicKeyUrl, revocationLine, utf8, type Algorithm,
+  algorithmLabel, DEFAULT_ALGORITHM, fingerprint, FormatError, httpsKeyUrl, httpsRecordLine, httpsRecordProblem,
+  keyFileStem, owner, parsePublicKeyLine, PublicationIndex, publicKeyLine, publicKeyUrl, revocationLine,
+  utf8, type Algorithm,
 } from './core';
 import {
   dnsZones, pubFinding, publicRecordFinding, suggestedDnsHost, verdict,
@@ -13,7 +14,7 @@ import {
   exportPrivateKey, generateKey, keyFileLabel, loadKeyFile, MAX_KEY_FILE, publicKeyOf,
 } from './keyfile';
 import { inspectPublicKeyFile, inspectPublisherHttps, type HttpsCheck } from './network';
-import { signerName } from './results';
+import { inputDomain, signerName } from './results';
 import { appendPermaLinks, provider } from './verifier-ui';
 import type { Assessment } from './witness';
 import { checkRelayedRecord } from './witness-relay';
@@ -26,7 +27,10 @@ interface WizardState {
   algorithm: Algorithm;
   ownerName: string;
   keyLine: string;
-  pubBase64: string;
+  ph: string;
+  stem: string;
+  httpsLine: string;
+  pubLine: string;
   zoneLine: string;
   revLine: string;
   hasGeneratedPem: boolean;
@@ -41,9 +45,9 @@ function code(text: string) {
 
 export { suggestedDnsHost };
 
-function hostGuide(host: string, domain: string, selector: string): { note: string; title?: string; snippet?: string } {
-  const txtPath = `.well-known/sdpp/${selector}.txt`;
-  const pubPath = `.well-known/sdpp/${selector}.pub`;
+function hostGuide(host: string, domain: string, stem: string): { note: string; title?: string; snippet?: string } {
+  const txtPath = `.well-known/sdpp/${stem}.txt`;
+  const pubPath = `.well-known/sdpp/${stem}.pub`;
   switch (host) {
     case 'static':
       return {
@@ -165,6 +169,7 @@ export function wireSetupWizard() {
   };
 
   let state: WizardState | null = null;
+  const exported = new PublicationIndex();
   let currentStep: Step = 1;
   let pendingPemBytes: Uint8Array | null = null;
   let hostSnippet = '';
@@ -174,17 +179,10 @@ export function wireSetupWizard() {
   if (params.get('selector')) selectorInput.value = params.get('selector')!;
 
   function readIdentity(): { domain: string; selector: string; ownerName: string } {
-    const domain = domainInput.value.trim().replace(/\.+$/, '').toLowerCase();
+    const domain = inputDomain(domainInput.value);
     const selector = selectorInput.value.trim().toLowerCase();
-    if (!domain) throw new Error('Enter your website domain (for example, example.org).');
     if (!selector) throw new Error('Enter a short key name (for example, press1).');
-    let ownerName: string;
-    try {
-      ownerName = owner(domain, selector);
-    } catch (error) {
-      if (error instanceof FormatError) throw error;
-      throw new Error('Enter a valid domain and selector (letters, digits, and hyphens).');
-    }
+    const ownerName = owner(domain, selector);
     domainInput.value = domain;
     selectorInput.value = selector;
     return { domain, selector, ownerName };
@@ -205,7 +203,7 @@ export function wireSetupWizard() {
 
   function refreshHostGuide() {
     if (!state) return;
-    const guide = hostGuide(w4Host.value, state.domain, state.selector);
+    const guide = hostGuide(w4Host.value, state.domain, state.stem);
     el('w4-host-note').textContent = guide.note;
     const wrap = el('w4-host-code-wrap');
     if (guide.snippet) {
@@ -224,7 +222,7 @@ export function wireSetupWizard() {
 
   function populateStepOutputs() {
     if (!state) return;
-    const { domain, selector, ownerName, keyLine, pubBase64, zoneLine, revLine, dnsState } = state;
+    const { domain, selector, ownerName, keyLine, ph, stem, httpsLine, pubLine, zoneLine, revLine, dnsState } = state;
     const { shortHost, fullHost, hint } = suggestedDnsHost(domain, selector, dnsZone.value);
 
     // Step 2: DNS
@@ -245,19 +243,19 @@ export function wireSetupWizard() {
     const dnssecActive = dnsState === 'secure' && state.dnsMatched;
     el('w4-dnssec-note').hidden = !dnssecActive;
     el('w4-unsigned').hidden = dnssecActive;
-    el('w4-dnssec-pub').textContent = `${selector}.pub`;
+    el('w4-dnssec-pub').textContent = `${stem}.pub`;
     const intro = el('w4-intro');
     if (dnssecActive) {
       intro.replaceChildren(
         'Your DNS is already protected by DNSSEC. If you also want audit tools to find your public key, place ',
-        code(`${selector}.pub`),
+        code(`${stem}.pub`),
         ' inside ',
         code('.well-known/sdpp/'),
         ':',
       );
     } else {
       intro.replaceChildren(
-        'For unsigned DNS, publish the matching .txt file in ',
+        'For unsigned DNS, publish the .txt file labeled with your domain and selector in ',
         code('.well-known/sdpp/'),
         ' at the root of your website. The .pub file is optional:',
       );
@@ -268,25 +266,28 @@ export function wireSetupWizard() {
       `your-website-root/\n` +
       `└── .well-known/\n` +
       `    └── sdpp/\n` +
-      `        ├── ${selector}.txt   (${txtNote})\n` +
-      `        └── ${selector}.pub   (optional, for audits)`;
+      `        ├── ${stem}.txt   (${txtNote})\n` +
+      `        └── ${stem}.pub   (optional, for audits)`;
 
-    el('w4-txt-name').textContent = `${selector}.txt`;
+    el('w4-txt-name').textContent = `${stem}.txt`;
     const txtBadge = el('w4-txt-badge');
     txtBadge.textContent = dnssecActive ? 'Optional (DNSSEC)' : 'Required for unsigned DNS';
-    el('w4-witness-command').textContent = `sdpp witness save --domain ${domain} --selector ${selector}`;
+    const witnessCommand = `sdpp witness save --domain ${domain} --selector ${selector} --ph ${ph}`;
+    el('w4-witness-command').textContent = witnessCommand;
+    el('w4-rev-command').textContent = witnessCommand;
     txtBadge.classList.toggle('wizard-pill-muted', dnssecActive);
-    el('w4-txt-url').textContent = httpsKeyUrl(domain, selector);
-    el('w-dl-txt').textContent = `Download ${selector}.txt`;
-    download('w-dl-txt', `${selector}.txt`, utf8.encode(`${keyLine}\n`));
+    el('w4-txt-url').textContent = httpsKeyUrl(domain, selector, ph);
+    el('w-dl-txt').textContent = `Download ${stem}.txt`;
+    download('w-dl-txt', `${stem}.txt`, utf8.encode(`${httpsLine}\n`));
 
-    el('w4-pub-name').textContent = `${selector}.pub`;
-    el('w4-pub-url').textContent = publicKeyUrl(domain, selector);
-    el('w-dl-pub').textContent = `Download ${selector}.pub`;
-    download('w-dl-pub', `${selector}.pub`, utf8.encode(`${pubBase64}\n`));
+    el('w4-pub-name').textContent = `${stem}.pub`;
+    el('w4-pub-url').textContent = publicKeyUrl(domain, selector, ph);
+    el('w-dl-pub').textContent = `Download ${stem}.pub`;
+    download('w-dl-pub', `${stem}.pub`, utf8.encode(`${pubLine}\n`));
 
-    el('w4-rev-url').textContent = httpsKeyUrl(domain, selector);
-    el('w4-rev-line').textContent = revLine;
+    el('w4-rev-url').textContent = httpsKeyUrl(domain, selector, ph);
+    el('w4-dns-rev-line').textContent = revLine;
+    el('w4-rev-line').textContent = httpsRecordLine(domain, selector, revLine);
     el('w4-done-domain').textContent = domain;
     el('w4-done-pem').textContent = `${selector}.pem`;
     const q = `?domain=${encodeURIComponent(domain)}&selector=${encodeURIComponent(selector)}`;
@@ -306,18 +307,22 @@ export function wireSetupWizard() {
 
   function setWizardKey(
     domain: string, selector: string, ownerName: string, algorithm: Algorithm, publicKey: Uint8Array,
-    pemText: string | null,
+    pemText: string | null, ph = fingerprint(publicKey),
   ) {
+    const keyLine = `v=SDPP1; a=${algorithm}; ph=${ph}`;
+    const httpsLine = httpsRecordLine(domain, selector, keyLine);
+    exported.check({ domain, selector, algorithm, fingerprint: ph });
     dnsZone.replaceChildren(...dnsZones(domain).map(zone => new Option(zone, zone)));
-    const keyLine = keyRecordLine(algorithm, publicKey);
-    const pubBase64 = base64(publicKey);
     state = {
       domain,
       selector,
       algorithm,
       ownerName,
       keyLine,
-      pubBase64,
+      ph,
+      stem: keyFileStem(ph),
+      httpsLine,
+      pubLine: publicKeyLine(domain, selector, publicKey),
       zoneLine: `${ownerName}. 300 IN TXT "${keyLine}"`,
       revLine: revocationLine(algorithm),
       hasGeneratedPem: pemText !== null,
@@ -468,13 +473,13 @@ export function wireSetupWizard() {
     w1Status.replaceChildren();
     try {
       const { domain, selector, ownerName } = readIdentity();
-      const text = existingPubInput.value.trim();
-      if (!text) throw new Error('Paste the Base64 contents of your .pub file first.');
-      const pub = from64(text);
-      const alg: Algorithm | null = pub.length === 2592 ? 'mldsa87' : pub.length === 1952 ? 'mldsa65' : null;
-      if (!alg) throw new Error(`Expected an ML-DSA-87 (2,592-byte) or ML-DSA-65 (1,952-byte) public key, got ${pub.length} bytes.`);
+      const text = existingPubInput.value.replace(/\n$/, '');
+      if (!text) throw new Error('Paste the full contents of your .pub file first.');
+      const pub = parsePublicKeyLine(text);
+      if (pub.domain !== domain) throw new FormatError('Public key domain mismatch. Check the signing domain.');
+      if (pub.selector !== selector) throw new FormatError('Public key selector mismatch. Check the key name.');
+      setWizardKey(domain, selector, ownerName, pub.algorithm, pub.publicKey, null, pub.fingerprint);
       existingBox.open = false;
-      setWizardKey(domain, selector, ownerName, alg, pub, null);
       goToStep(2);
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
@@ -579,14 +584,14 @@ export function wireSetupWizard() {
       w3Result.replaceChildren(makeCard(
         'verified',
         'DNS verified (DNSSEC) \u2014 your domain is ready!',
-        `Your TXT record at ${current.ownerName} matches your key and is protected by DNSSEC. You do not need to upload website files (Step 4 is optional if you want to publish ${current.selector}.pub too).`,
+        `Your TXT record at ${current.ownerName} matches your key and is protected by DNSSEC. You do not need to upload website files (Step 4 is optional if you want to publish ${current.stem}.pub too).`,
       ));
       w3Next.textContent = 'Next: Finish & optional file \u2192';
     } else {
       w3Result.replaceChildren(makeCard(
         'verified',
         'DNS record found and matches your key!',
-        `Three independent resolvers agree on the unsigned record for ${current.domain}. To finish setup, publish the same line on your website, then confirm a matching archive capture.`,
+        `Three independent resolvers agree on the unsigned record for ${current.domain}. To finish setup, publish the labeled .txt file on your website, then confirm a matching archive capture.`,
       ));
       w3Next.textContent = 'Next: Website files and witness \u2192';
     }
@@ -602,10 +607,15 @@ export function wireSetupWizard() {
   w3Next.addEventListener('click', () => goToStep(w3Next.dataset.conflict ? 1 : 4));
 
   // Step 4: Website files, hosting guide & final live verification
-  wireCopyButton(el<HTMLButtonElement>('w4-copy-txt'), () => state ? `${state.keyLine}\n` : '');
-  wireCopyButton(el<HTMLButtonElement>('w4-copy-pub'), () => state ? `${state.pubBase64}\n` : '');
+  for (const id of ['w-dl-txt', 'w-dl-pub', 'w4-copy-txt', 'w4-copy-pub']) {
+    el(id).addEventListener('click', () => {
+      if (state) exported.check({ domain: state.domain, selector: state.selector, algorithm: state.algorithm, fingerprint: state.ph }, true);
+    });
+  }
+  wireCopyButton(el<HTMLButtonElement>('w4-copy-txt'), () => state ? `${state.httpsLine}\n` : '');
+  wireCopyButton(el<HTMLButtonElement>('w4-copy-pub'), () => state ? `${state.pubLine}\n` : '');
   wireCopyButton(el<HTMLButtonElement>('w4-copy-host-code'), () => hostSnippet, el('w4-host-code'));
-  wireCopyButton(el<HTMLButtonElement>('w4-copy-rev'), () => state?.revLine ?? '', el('w4-rev-line'));
+  wireCopyButton(el<HTMLButtonElement>('w4-copy-rev'), () => `${el('w4-rev-line').textContent}\n`, el('w4-rev-line'));
 
   w4Host.addEventListener('change', refreshHostGuide);
   w4Witnesses.addEventListener('change', () => {
@@ -631,8 +641,8 @@ export function wireSetupWizard() {
         const unsigned = current.dnsMatched && dns.diag.state === 'insecure';
         if (unsigned) w4VerifyResult.textContent = 'Three resolvers agree. Checking the website files...';
         const [https, pubCheck, record] = await Promise.all([
-          classified && dns.diag.state === 'insecure' ? inspectPublisherHttps(current.domain, current.selector) : undefined,
-          classified && !dns.key!.revoked ? inspectPublicKeyFile(current.domain, current.selector) : undefined,
+          unsigned ? inspectPublisherHttps(current.domain, current.selector, current.ph) : undefined,
+          current.dnsMatched ? inspectPublicKeyFile(current.domain, current.selector, current.ph) : undefined,
           unsigned && w4Witnesses.checked ? checkRelayedRecord(current.domain, current.selector, current.keyLine) : undefined,
         ]);
         if (state !== current) return;
@@ -680,29 +690,35 @@ export function wireSetupWizard() {
     }
 
     // 2. HTTPS .txt row
+    const website = `Website ${current.stem}.txt`;
     if (dns.diag.state === 'secure') {
-      addRow('ok', `Website ${current.selector}.txt`, 'Not needed (DNSSEC is active).');
-    } else if (!dns.key) {
-      addRow('warn', `Website ${current.selector}.txt`, 'Waiting for DNS record first.');
-    } else if (https?.ok && https.body && httpsLineMatches(https.body, current.keyLine)) {
-      const warning = witnessFileWarning(https);
-      addRow(warning ? 'warn' : 'ok', `Website ${current.selector}.txt`, warning || 'Live and matches DNS byte for byte.');
+      addRow('ok', website, 'Not needed (DNSSEC is active).');
+    } else if (!current.dnsMatched) {
+      addRow('warn', website, 'Waiting for a matching DNS record first.');
+    } else if (https?.ok && https.body && dns.key) {
+      const problem = httpsRecordProblem(https.body, current.domain, current.selector, dns.key);
+      if (problem) {
+        addRow('fail', website, `${problem}. Conflicting file at this URL. Check the existing record before replacing anything.`);
+      } else {
+        const warning = witnessFileWarning(https);
+        addRow(warning ? 'warn' : 'ok', website, warning || 'Live and matches your domain, selector and DNS record.');
+      }
     } else {
-      const why = https?.ok
-        ? 'File was found, but its contents do not match your key record.'
-        : (https?.reason ?? 'Not reachable yet.') + (https?.hint ? ` ${https.hint}` : '');
-      addRow('fail', `Website ${current.selector}.txt`, why);
+      const why = (https?.reason ?? 'Not reachable yet.') + (https?.hint ? ` ${https.hint}` : '');
+      addRow('fail', website, why);
     }
 
     // 3. Optional .pub row
+    const audit = `Public key ${current.stem}.pub`;
+    const pubConflict = pubCheck?.ok && pub.kind !== 'verified';
     if (pub.kind === 'verified') {
-      addRow('ok', `Public key ${current.selector}.pub`, 'Live and matches your key.');
+      addRow('ok', audit, 'Live and matches your key.');
     } else if (pub.kind === 'warn' && pub.summary.startsWith('Optional .pub key file not available:')) {
-      addRow('warn', `Public key ${current.selector}.pub`, 'Not uploaded yet (optional \u2014 verification works without it).');
+      addRow('warn', audit, 'Not uploaded yet (optional \u2014 verification works without it).');
     } else if (pub.kind === 'warn') {
-      addRow('warn', `Public key ${current.selector}.pub`, pub.summary);
+      addRow(pubConflict ? 'fail' : 'warn', audit, pub.summary);
     } else {
-      addRow('warn', `Public key ${current.selector}.pub`, 'Optional.');
+      addRow('warn', audit, 'Optional.');
     }
 
     if (record) {
@@ -713,13 +729,16 @@ export function wireSetupWizard() {
     } else if (matchesOurKey && dns.diag.state === 'insecure') {
       addRow('warn', 'Public record', 'Witness check skipped. Enable it to confirm a matching capture.');
     }
-    if (v.kind !== 'invalid' && !matchesOurKey) {
+    if (pubConflict) {
+      w4VerifyResult.replaceChildren(makeCard('invalid', 'Conflicting public key file',
+        'The optional .pub file is inconsistent. Check the existing record before publishing; do not overwrite another key or selector.', list));
+    } else if (v.kind !== 'invalid' && !matchesOurKey) {
       w4VerifyResult.replaceChildren(makeCard('invalid', 'Different key is live',
         'Do not overwrite this selector. Check your key or choose a new selector in Step 1.', list));
     } else {
       w4VerifyResult.replaceChildren(makeCard(v.kind, v.badge, v.summary, list));
     }
-    w4Done.hidden = v.kind !== 'verified' || !matchesOurKey;
+    w4Done.hidden = v.kind !== 'verified' || !matchesOurKey || !!pubConflict;
   }
 
   function resetWizard() {

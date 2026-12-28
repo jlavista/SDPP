@@ -15,12 +15,12 @@ import (
 func TestWitnessPublisherAndEvidence(t *testing.T) {
 	publishFixture(t)
 	t.Setenv("PERMA_API_KEY", "fixture-only")
-	const target = "https://example.org/.well-known/sdpp/key1.txt"
 	key := newKey(t, "mldsa87")
 	line := keyLine(t, key)
 	z := newZone("insecure")
 	z.publish(t, "example.org", "key1", line)
-	site := publisher{txtPath: line + "\n"}
+	txtPath, _, target, _, website := testPublication(t, key)
+	site := publisher{txtPath: website + "\n"}
 	fakeCheck(t, z, site)
 	save := []string{"witness", "save", "--domain", "example.org", "--selector", "key1", "--json"}
 	var report witnessResult
@@ -62,12 +62,31 @@ func TestWitnessPublisherAndEvidence(t *testing.T) {
 
 func statusKindForTest(rec sdpp.Result) string { return resultRows(rec)[1][0] }
 
+func TestWitnessRevocationNeedsOriginalPH(t *testing.T) {
+	key := newKey(t, "mldsa87")
+	ph, _ := sdpp.KeyFingerprint(key.PublicKey())
+	path, _, url, _, _ := testPublication(t, key)
+	z := newZone("secure")
+	z.publish(t, "example.org", "key1", "v=SDPP1; a=mldsa87; ph=")
+	g := &recordingGet{responses: map[string]*getResponse{"example.org " + path: served("v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=\n")}}
+	req := witnessRequest{Domain: "example.org", Selector: "key1", Action: "save", IDs: []string{"ia"}, Minimum: 1}
+	if _, err := runWitness(t.Context(), req, z.lookupKey, g.get); err == nil || len(g.requests) != 0 {
+		t.Fatal("guessed tombstone URL")
+	}
+	req.PH = ph
+	out, err := runWitness(t.Context(), req, z.lookupKey, g.get)
+	if err != nil || !out.Revoked || out.URL != url || len(g.requests) != 1 {
+		t.Fatal(out, err)
+	}
+}
+
 func TestCheckDomainNoWitness(t *testing.T) {
 	z := newZone("insecure")
 	key := newKey(t, "mldsa87")
 	line := keyLine(t, key)
 	z.publish(t, "example.org", "key1", line)
-	fakeCheck(t, z, publisher{txtPath: line})
+	txtPath, _, _, _, website := testPublication(t, key)
+	fakeCheck(t, z, publisher{txtPath: website})
 	old := witnessGet
 	t.Cleanup(func() { witnessGet = old })
 	witnessGet = func(context.Context, string, int, int64) ([]byte, error) {
@@ -86,11 +105,12 @@ func TestCheckDomainUnsignedPublication(t *testing.T) {
 	line := keyLine(t, key)
 	z := newZone("insecure")
 	z.publish(t, "example.org", "key1", line)
-	site := publisher{txtPath: line + "\n"}
+	txtPath, pubPath, txtURL, _, website := testPublication(t, key)
+	site := publisher{txtPath: website + "\n"}
 	fakeCheck(t, z, site)
 	old := witnessGet
 	t.Cleanup(func() { witnessGet = old })
-	stamp, capture := "", line
+	stamp, capture := "", website
 	witnessGet = func(_ context.Context, address string, _ int, _ int64) ([]byte, error) {
 		switch {
 		case strings.HasPrefix(address, "https://web.archive.org/cdx/"):
@@ -146,12 +166,12 @@ func TestCheckDomainUnsignedPublication(t *testing.T) {
 	if old := check(0, "Ready (DNS + public record)"); old.Recent || strings.Contains(old.Summary, note) {
 		t.Fatalf("unexpected new-key warning: %+v", old)
 	}
-	capture = keyLine(t, newKey(t, "mldsa65"))
+	_, _, _, _, capture = testPublication(t, newKey(t, "mldsa65"))
 	check(1, "Newest public key record differs")
-	capture = line
-	site[txtPath] = line + "\r\n"
-	check(1, "Serve the exact DNS line")
-	site[txtPath] = line
+	capture = website
+	site[txtPath] = website + "\r\n"
+	check(1, "Serve the labeled key record")
+	site[txtPath] = website
 	site[pubPath] = "wrong"
 	check(0, "Ready (DNS + public record)")
 	z.publish(t, "example.org", "key1", "v=SDPP1; a=mldsa87; ph=")
@@ -163,7 +183,8 @@ func TestWitnessRejectsUnexpectedTarget(t *testing.T) {
 	key := newKey(t, "mldsa87")
 	z := newZone("secure")
 	z.publish(t, "example.org", "key1", keyLine(t, key))
-	fakeCheck(t, z, publisher{txtPath: keyLine(t, key) + "\r\n"})
+	txtPath, _, _, _, website := testPublication(t, key)
+	fakeCheck(t, z, publisher{txtPath: website + "\r\n"})
 	for _, args := range [][]string{
 		{"witness", "save", "--domain", "example.org", "--selector", "key1", "--confirm"},
 		{"witness", "save", "--domain", "example.org", "--selector", "key1", "--pointer", "https://invalid.example"},

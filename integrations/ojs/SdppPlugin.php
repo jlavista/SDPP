@@ -4,7 +4,7 @@
  * @file plugins/generic/sdpp/SdppPlugin.php
  * Open Journal Systems (OJS 3.3 / 3.4) GenericPlugin for SDPP Provenance.
  *
- * - Serves /.well-known/sdpp/<selector>.{txt,pub} with exact text/plain + CORS headers.
+ * - Serves /.well-known/sdpp/<hash-stem>.{txt,pub} with exact text/plain + CORS headers.
  * - Automatically signs published PDF galleys (embedded ML-DSA + RFC 3161 timestamp)
  *   on Publication::publish when the standalone sdpp CLI is configured.
  * - Displays an SDPP verification notice on published article landing pages.
@@ -86,7 +86,11 @@ class SdppPlugin extends SdppBaseGenericPlugin {
             if ($request->getUserVar('save')) {
                 $form->readInputData();
                 if ($form->validate()) {
-                    $form->execute();
+                    try {
+                        $form->execute();
+                    } catch (InvalidArgumentException $e) {
+                        return new $jsonClass(false, $e->getMessage());
+                    }
                     return new $jsonClass(true);
                 }
             } else {
@@ -97,30 +101,23 @@ class SdppPlugin extends SdppBaseGenericPlugin {
         return parent::manage($args, $request);
     }
 
-    /**
-     * Resolves the OJS context ID that owns the requested /.well-known/sdpp/<selector> record.
-     * Supports both journal-scoped requests and root-level /.well-known/sdpp/ requests on
-     * multi-journal hosts by matching configured journal domain against HTTP_HOST.
-     */
-    private function resolveWellKnownContextId(?object $context, string $selector): int {
-        if ($context && method_exists($context, 'getId')) {
-            return (int) $context->getId();
-        }
-        $siteSelectors = $this->getSetting(0, 'selectors');
-        if (is_array($siteSelectors) && isset($siteSelectors[$selector])) {
-            return 0;
-        }
+    /** Read the database, not the request's cached plugin settings, while holding the site lock. */
+    public function currentSettings(int $contextId): array {
+        $registry = class_exists('PKP\db\DAORegistry') ? 'PKP\db\DAORegistry' : 'DAORegistry';
+        return $registry::getDAO('PluginSettingsDAO')->getPluginSettings($contextId, $this->getName());
+    }
 
-        $host = isset($_SERVER['HTTP_HOST'])
-            ? SdppValidator::normalizeDomain(preg_replace('/:\d+$/', '', (string) $_SERVER['HTTP_HOST']) ?? '')
-            : '';
-
+    /** A host has just one public namespace, even when several journals share it. */
+    public function domainEntries(string $host, int $contextId, ?array $pending = null, ?array $storedIds = null): array {
         $contextIds = [];
-        if (class_exists('APP\core\Services')) {
+        if ($storedIds !== null) {
+            // Writers also reserve URLs from disabled journals and cannot rely on the request cache.
+            $contextIds = $storedIds;
+        } elseif (class_exists('APP\core\Services')) {
             try {
                 $contextIds = \APP\core\Services::get('context')->getIds(['isEnabled' => true]);
             } catch (\Throwable $e) {
-                $contextIds = [];
+                throw new InvalidArgumentException('Could not check other journal records.', 0, $e);
             }
         } elseif (class_exists('Application') && method_exists('Application', 'getContextDAO')) {
             $dao = \Application::getContextDAO();
@@ -130,44 +127,47 @@ class SdppPlugin extends SdppBaseGenericPlugin {
             }
         }
 
-        $fallbackMatch = null;
-        foreach ($contextIds as $cid) {
-            $cidInt = (int) $cid;
-            $selectors = $this->getSetting($cidInt, 'selectors');
-            if (!is_array($selectors) || !isset($selectors[$selector])) {
+        $entries = [];
+        foreach (array_unique([0, $contextId, ...$contextIds]) as $cid) {
+            if ((int) $cid === $contextId && $pending !== null) {
+                $selectors = $pending;
+            } elseif ($storedIds !== null) {
+                $settings = $this->currentSettings((int) $cid);
+                if (($settings['domain'] ?? null) !== $host) {
+                    continue;
+                }
+                $selectors = (array) ($settings['selectors'] ?? []);
+            } elseif ($this->getSetting((int) $cid, 'domain') === $host) {
+                $selectors = (array) $this->getSetting((int) $cid, 'selectors');
+            } else {
                 continue;
             }
-            $configuredDomain = SdppValidator::normalizeDomain((string) $this->getSetting($cidInt, 'domain'));
-            if ($host !== '' && $configuredDomain === $host) {
-                return $cidInt;
+            if (array_intersect_key($entries, $selectors)) {
+                throw new InvalidArgumentException('Conflicting selector in another journal on this domain.');
             }
-            if ($fallbackMatch === null) {
-                $fallbackMatch = $cidInt;
-            }
+            $entries += $selectors;
         }
-
-        return $fallbackMatch ?? 0;
+        SdppPublication::index($entries, $host);
+        return $entries;
     }
 
     /**
-     * Intercepts /.well-known/sdpp/<selector>.{txt,pub} requests routed into OJS.
+     * Intercepts /.well-known/sdpp/<hash-stem>.{txt,pub} requests routed into OJS.
      */
     public function handleWellKnownRequest(string $hookName, array $args): bool {
         $rawUri = isset($_SERVER['REQUEST_URI']) ? (string) $_SERVER['REQUEST_URI'] : '';
         $path = parse_url($rawUri, PHP_URL_PATH);
-        if (!is_string($path) || strpos($path, '/.well-known/sdpp/') === false) {
+        if (!is_string($path) || !str_starts_with($path, '/.well-known/sdpp/')) {
             return false;
         }
-        $pos = strpos($path, '/.well-known/sdpp/');
-        $tail = substr($path, $pos + strlen('/.well-known/sdpp/'));
-        if (!preg_match('/^([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\.(txt|pub)$/', $tail, $m)) {
+        $tail = substr($path, strlen('/.well-known/sdpp/'));
+        if (!preg_match('/^([a-z2-7]{4}(?:-[a-z2-7]{4}){4})\.(txt|pub)$/D', $tail, $m)) {
             return false;
         }
 
         $app = class_exists('APP\core\Application') ? \APP\core\Application::get() : \Application::get();
         $context = $app->getRequest()->getContext();
-        $contextId = $this->resolveWellKnownContextId($context, $m[1]);
-        SdppWellKnownHandler::serve($this, $contextId, $m[1], $m[2]);
+        SdppWellKnownHandler::serve($this, (int) ($context?->getId() ?? 0), $m[1], $m[2]);
         return true;
     }
 
@@ -179,11 +179,11 @@ class SdppPlugin extends SdppBaseGenericPlugin {
     public function signingIdentity(int $contextId): array {
         $selector = strtolower(trim((string) $this->getSetting($contextId, 'activeSelector')));
         $selectors = $this->getSetting($contextId, 'selectors');
-        $entry = is_array($selectors) && isset($selectors[$selector]) && is_array($selectors[$selector]) ? $selectors[$selector] : [];
+        $domain = SdppValidator::normalizeDomain((string) $this->getSetting($contextId, 'domain'));
         return [
-            'domain'    => SdppValidator::normalizeDomain((string) $this->getSetting($contextId, 'domain')),
+            'domain'    => $domain,
             'selector'  => $selector,
-            'keyRecord' => trim((string) ($entry['txt'] ?? '')),
+            'keyRecord' => SdppPublication::dns((array) $selectors, $domain, $selector),
         ];
     }
 

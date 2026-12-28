@@ -1,4 +1,4 @@
-import { DiscoveryError, httpsKeyUrl, octets, parseKeyRecord } from './core';
+import { DiscoveryError, httpsKeyUrl, octets, owner, parseHttpsRecord } from './core';
 import { fetchBytes } from './network';
 import { checkWitnesses, replay, type RelayResults, type WitnessOptions } from './witness';
 
@@ -50,7 +50,7 @@ function answer(id: keyof RelayResults, entries: unknown[], target: string, now:
       for (const capture of entry.captures) {
         if (!object(capture) || capture.source !== 'perma-warc' || capture.userUpload !== false ||
             capture.originalUrl !== target || capture.originalStatus !== 200 || typeof capture.replayUrl !== 'string' ||
-            !Object.hasOwn(dates, capture.replayUrl) || typeof capture.record !== 'string' || !parseKeyRecord(capture.record)) continue;
+            !Object.hasOwn(dates, capture.replayUrl) || typeof capture.record !== 'string' || !parseHttpsRecord(capture.record)) continue;
         const ms = archiveTime(capture.capturedAt, now);
         if (ms === undefined || Math.abs(ms - Date.parse(dates[capture.replayUrl])) > 600000) continue;
         // Use the HTTP capture time, not the TimeMap listing time, on the shared whole-second timeline.
@@ -62,7 +62,7 @@ function answer(id: keyof RelayResults, entries: unknown[], target: string, now:
   } else if (id !== 'perma' && (entry.status === 'ok' || entry.status === 'partial')) {
     for (const capture of entry.captures) {
       if (!object(capture) || capture.originalUrl !== target || capture.originalStatus !== 200 ||
-          typeof capture.capturedAt !== 'string' || typeof capture.record !== 'string' || !parseKeyRecord(capture.record)) continue;
+          typeof capture.capturedAt !== 'string' || typeof capture.record !== 'string' || !parseHttpsRecord(capture.record)) continue;
       const ms = archiveTime(capture.capturedAt, now);
       if (ms === undefined || ms % 1000 !== 0) continue;
       const at = ms / 1000;
@@ -87,15 +87,15 @@ function answer(id: keyof RelayResults, entries: unknown[], target: string, now:
   return result;
 }
 
-async function lookup(domain: string, selector: string, now: number): Promise<RelayResults> {
-  const target = httpsKeyUrl(domain, selector);
+async function lookup(domain: string, selector: string, ph: string, now: number): Promise<RelayResults> {
+  const target = httpsKeyUrl(domain, selector, ph);
   const url = new URL(endpoint);
-  url.search = new URLSearchParams({ domain, selector }).toString();
+  url.search = new URLSearchParams({ domain, selector, ph }).toString();
   try {
-    const bytes = await fetchBytes(url, 'application/json', 32768, AbortSignal.timeout(23000));
+    const bytes = await fetchBytes(url, 'application/json', 65536, AbortSignal.timeout(23000));
     const data: unknown = JSON.parse(octets(bytes));
     if (!object(data) || data.relayed !== true || data.domain !== domain || data.selector !== selector ||
-        data.url !== target || !Array.isArray(data.witnesses) || data.witnesses.length !== 3) {
+        data.ph !== ph || data.url !== target || !Array.isArray(data.witnesses) || data.witnesses.length !== 3) {
       throw new DiscoveryError(invalid);
     }
     return {
@@ -114,12 +114,12 @@ async function lookup(domain: string, selector: string, now: number): Promise<Re
 /** Share one response across signatures for the same key, but not across verification attempts. */
 export function browserWitnesses(): WitnessOptions {
   const pending = new Map<string, Promise<RelayResults>>();
-  return { relay(domain, selector, now) {
-    const target = httpsKeyUrl(domain, selector);
-    let result = pending.get(target);
+  return { relay(domain, selector, ph, now) {
+    const identity = `${owner(domain, selector)}:${ph}`;
+    let result = pending.get(identity);
     if (!result) {
-      result = lookup(domain, selector, now);
-      pending.set(target, result);
+      result = lookup(domain, selector, ph, now);
+      pending.set(identity, result);
     }
     return result;
   } };

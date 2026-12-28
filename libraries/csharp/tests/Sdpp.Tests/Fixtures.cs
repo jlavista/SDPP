@@ -139,7 +139,7 @@ internal sealed class Net
     public Func<string, Answer> Dns { get; init; } = _ => Fx.Empty;
 
     /// <summary>The HTTPS key-file body; fails by default.</summary>
-    public Func<string, string, byte[]> Https { get; init; } = (_, _) => throw new SdppDiscoveryException("HTTPS is not available in this test");
+    public Func<string, string, string, byte[]> Https { get; init; } = (_, _, _) => throw new SdppDiscoveryException("HTTPS is not available in this test");
 
     public static Net Secure() => new() { Dns = name => name == Fx.Ref.S("dns_owner") ? Fx.Secure : Fx.Empty };
 
@@ -149,10 +149,10 @@ internal sealed class Net
         return Dns(name);
     }
 
-    public byte[] Fetch(string domain, string selector)
+    public byte[] Fetch(string domain, string selector, string ph)
     {
-        Fetches.Add(domain + "/" + selector);
-        return Https(domain, selector);
+        Fetches.Add(Sdpp.HttpsKeyUrl(domain, selector, ph));
+        return Https(domain, selector, ph);
     }
 
     public Report Verify(byte[] data, byte[]? sidecar = null, string? filename = null, TsaRoots? roots = null,
@@ -175,7 +175,7 @@ internal sealed class Net
                 if (state == "error") throw new SdppDiscoveryException("Simulated resolver failure");
                 return new Answer(e.Items("txt").Select(t => t.GetString()!).ToArray(), state);
             },
-            Https = (domain, selector) =>
+            Https = (domain, selector, ph) =>
                 https.ValueKind == JsonValueKind.Object && https.TryGetProperty($"{domain}/{selector}", out var body)
                 && body.ValueKind == JsonValueKind.String
                     ? Encoding.UTF8.GetBytes(body.GetString()!)

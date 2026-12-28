@@ -51,8 +51,8 @@ class Hooks:
             raise sdpp.DiscoveryError("test resolver failure")
         return sdpp.Answer(tuple(entry["txt"]), entry["state"])
 
-    def fetch_https_key(self, domain: str, selector: str) -> bytes:
-        self.fetches.append(f"{domain}/{selector}")
+    def fetch_https_key(self, domain: str, selector: str, ph: str) -> bytes:
+        self.fetches.append((domain, selector, ph))
         body = self.https.get(f"{domain}/{selector}")
         if body is None:
             raise sdpp.DiscoveryError("test publisher unavailable")
@@ -88,10 +88,15 @@ def test_reference_vector(vector):
     assert sdpp.key_fingerprint(public) == vector["key_fingerprint_base64"]
     assert sdpp.dns_name(domain, selector) == vector["dns_owner"]
     assert sdpp.dns_txt_record(public) == vector["dns_txt"]
-    assert sdpp.https_key_url(domain, selector) == vector["https_url"]
-    assert sdpp.https_key_file(public) == vector["https_body"]
-    assert sdpp.public_key_url(domain, selector) == vector["pub_url"]
-    assert sdpp.public_key_file(public) == vector["pub_body"]
+    ph = vector["key_fingerprint_base64"]
+    assert sdpp.https_key_url(domain, selector, ph) == vector["https_url"]
+    assert sdpp.https_key_file(public, domain, selector) == vector["https_body"]
+    assert sdpp.public_key_url(domain, selector, ph) == vector["pub_url"]
+    assert sdpp.public_key_file(public, domain, selector) == vector["pub_body"]
+    for kind in ("https", "pub"):
+        filename = vector[kind + "_url"].rsplit("/", 1)[1]
+        item = sdpp.validate_key_file(vector[kind + "_body"], domain, selector, algorithm, ph, filename)
+        assert item.url == vector[kind + "_url"]
 
     content = bytes.fromhex(vector["content_hex"])
     assert b64(hashlib.sha512(content).digest()) == vector["content_hash_base64"]
@@ -201,6 +206,8 @@ def test_dns_assurance(case):
                          lookup_provider=lambda name, provider: hooks.lookup_txt(name),
                          fetch_https_key=hooks.fetch_https_key)
     assert (len(set(hooks.names)), len(hooks.fetches)) == (report.key_lookups, report.https_lookups)
+    if hooks.fetches:
+        assert hooks.fetches == [(REFERENCE["domain"], REFERENCE["selector"], REFERENCE["key_fingerprint_base64"])]
     assert statuses(report) == [case["expect"]]
     assert (report.key_lookups, report.https_lookups) == (case["expect_key_lookups"], case["expect_https_lookups"])
     if case.get("expect_reason_contains"):
@@ -210,7 +217,7 @@ def test_dns_assurance(case):
 @pytest.mark.parametrize("case", ASSURANCE.get("redirect_cases", []),
                          ids=lambda case: f"{case['domain']}-{case['status']}-{case['location']}")
 def test_redirect(case):
-    allowed = sdpp.redirect_allowed(case["domain"], case["selector"], case["status"], case["location"])
+    allowed = sdpp.redirect_allowed(case["domain"], case["selector"], case["ph"], case["status"], case["location"])
     assert allowed is (case["expect"] == "follow")
 
 

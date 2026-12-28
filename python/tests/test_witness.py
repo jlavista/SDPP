@@ -9,6 +9,9 @@ from support import DOMAIN, KEY87, TXT, pq_fixture, samples
 
 F = pq_fixture("sdpp-witness-cases-01.json")
 LINE = TXT["key1._sdpp.example.org"]
+PH = sdpp.key_fingerprint(KEY87)
+URL = sdpp.https_key_url(DOMAIN, "key1", PH)
+LABELED = sdpp.https_key_file(KEY87, DOMAIN, "key1").removesuffix("\n")
 
 
 @pytest.mark.parametrize("case", F["cases"], ids=lambda c: c["id"])
@@ -16,7 +19,7 @@ def test_timeline(case):
     groups = {}
     for name in case["captures"]:
         c = F["captures"][name]
-        obs = witness.observation(F["url"], F["record"], c["url"], c["status"], c["at"],
+        obs = witness.observation(F["url"], F["https_record"], c["url"], c["status"], c["at"],
                                   c["body"].encode(), "", F["now"])
         if obs:
             groups.setdefault(c["id"], []).append(obs)
@@ -71,14 +74,15 @@ def test_profiles_and_conflict(monkeypatch):
     def get(i, url, *args):
         assert url.startswith(("https://web.archive.org/", "https://arquivo.pt/"))
         if "cdx?" in url:
-            return (json.dumps(F["indexes"]["ia"]) if i == "ia" else F["indexes"][i]).encode()
-        assert url.endswith("id_/" + F["url"])
+            index = json.dumps(F["indexes"]["ia"]) if i == "ia" else F["indexes"][i]
+            return index.replace(F["url"], URL).encode()
+        assert url.endswith("id_/" + URL)
         return (replay[i] + "\n").encode()
 
     def verify(**kwargs):
         return sdpp.verify(b"news", sidecar=sidecar, lookup_provider=lambda n, r: core.Answer((LINE,), "insecure"),
                            witness_get=get, fetch_https_key=lambda *args: pytest.fail("publisher"), **kwargs)
-    replay = {"ia": LINE, "arquivo": LINE}
+    replay = {"ia": LABELED, "arquivo": LABELED}
     row = verify(min_witnesses=2).records[0]
     assert row.status == sdpp.VERIFIED_PUBLIC_RECORD and row.on_record_since == 1795219200 and row.recent is False
     assert not [text for _, text in cli._witness_rows(row) if text.startswith("WARNING")]
@@ -87,14 +91,14 @@ def test_profiles_and_conflict(monkeypatch):
     assert row.status == sdpp.VERIFIED_PUBLIC_RECORD and row.recent is True and "recent" in row.reason
     assert ("", "WARNING: the oldest matching copy is less than 40 days old; make sure you expect a new key") in cli._witness_rows(row)
     assert row.witnesses[-1].links == ("https://perma.cc/AB12-CD34",)
-    replay["arquivo"] = F["record"]
+    replay["arquivo"] = F["https_record"]
     assert verify().records[0].status == sdpp.UNABLE_TO_VERIFY
 
 
 def test_save_and_append(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setenv("PERMA_API_KEY", "fixture-only")
-    monkeypatch.setattr(doh, "fetch_https_key", lambda d, s, *, exact_url: LINE.encode())
+    monkeypatch.setattr(doh, "fetch_https_key", lambda d, s, ph, *, exact_url: LABELED.encode())
     monkeypatch.setattr(witness_publish, "_request", lambda *a, **kw: {"guid": "AB12-CD34", "url": kw["json"]["url"]})
     assert witness_publish.save(DOMAIN, "key1", LINE, ("perma",))[0]["status"] == "manual"
     result = witness_publish.save(DOMAIN, "key1", LINE, ("perma", "arquivo"), confirm=True)
@@ -117,16 +121,16 @@ def test_wayback_checks_job_and_bytes(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setenv("IA_ACCESS_KEY", "fixture")
     monkeypatch.setenv("IA_SECRET_KEY", "fixture")
-    monkeypatch.setattr(doh, "fetch_https_key", lambda d, s, *, exact_url: LINE.encode())
+    monkeypatch.setattr(doh, "fetch_https_key", lambda d, s, ph, *, exact_url: LABELED.encode())
     monkeypatch.setattr(witness_publish.time, "sleep", lambda seconds: None)
     monkeypatch.setattr(witness_publish, "_request", lambda method, *a, **kw: {"job_id": "123"} if method == "POST"
-                        else {"status": "success", "job_id": "123", "timestamp": "20261121000000", "original_url": F["url"]})
+                        else {"status": "success", "job_id": "123", "timestamp": "20261121000000", "original_url": URL})
     monkeypatch.setattr(witness, "_get", lambda *args: b"old")
     assert witness_publish.save(DOMAIN, "key1", LINE, ("ia",), confirm=True)[0]["status"] == "error"
-    assert not witness_publish.stored(DOMAIN, "key1")
-    monkeypatch.setattr(witness, "_get", lambda *args: LINE.encode())
+    assert not witness_publish.stored(DOMAIN, "key1", PH)
+    monkeypatch.setattr(witness, "_get", lambda *args: LABELED.encode())
     assert witness_publish.save(DOMAIN, "key1", LINE, ("ia",), confirm=True)[0]["status"] == "archived"
-    assert witness_publish.stored(DOMAIN, "key1") == ("ia:20261121000000",)
+    assert witness_publish.stored(DOMAIN, "key1", PH) == ("ia:20261121000000",)
 
 
 def test_pending_wayback_job_is_not_success(tmp_path, monkeypatch, capsys):
@@ -134,10 +138,10 @@ def test_pending_wayback_job_is_not_success(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("IA_ACCESS_KEY", "fixture")
     monkeypatch.setenv("IA_SECRET_KEY", "fixture")
     monkeypatch.setattr(doh, "agreement", lambda name: core.Answer((LINE,), "secure"))
-    monkeypatch.setattr(doh, "fetch_https_key", lambda d, s, *, exact_url: LINE.encode())
+    monkeypatch.setattr(doh, "fetch_https_key", lambda d, s, ph, *, exact_url: LABELED.encode())
     monkeypatch.setattr(witness_publish.time, "sleep", lambda seconds: None)
     monkeypatch.setattr(witness_publish, "_request", lambda *args, **kw: {"job_id": "123", "status": "pending"})
     args = ["witness", "save", "--domain", DOMAIN, "--selector", "key1", "--witness", "ia", "--confirm", "--json"]
     assert cli.main(args) == 1
     assert json.loads(capsys.readouterr().out)[0]["status"] == "unconfirmed"
-    assert not witness_publish.stored(DOMAIN, "key1")
+    assert not witness_publish.stored(DOMAIN, "key1", PH)

@@ -151,12 +151,13 @@ def test_keygen_writes_an_encrypted_key_and_the_files_to_publish(env, monkeypatc
     key = sdpp.load_key_file(text, PASSPHRASE).key
     assert sdpp.key_algorithm(key) == "mldsa87"
     line = sdpp.dns_txt_record(sdpp.public_key(key))
-    assert (out_dir / "k9.txt").read_bytes() == (line + "\n").encode()
-    assert (out_dir / "k9.pub").read_text() == sdpp.public_key_file(sdpp.public_key(key))
+    stem = sdpp.key_file_stem(sdpp.key_fingerprint(key))
+    assert (out_dir / f"{stem}.txt").read_bytes() == sdpp.https_key_file(key, DOMAIN, "k9").encode()
+    assert (out_dir / f"{stem}.pub").read_bytes() == sdpp.public_key_file(key, DOMAIN, "k9").encode()
     for text in ("ML-DSA-87", "k9._sdpp.example.org", f"Value  {line}\n",
                  "Use DNSSEC", "Never reuse a selector", "confirm a matching replay before signing",
                  "sdpp witness status --domain example.org --selector k9",
-                 "https://example.org/.well-known/sdpp/k9.txt", "https://example.org/.well-known/sdpp/k9.pub"):
+                 f"https://example.org/.well-known/sdpp/{stem}.txt", f"https://example.org/.well-known/sdpp/{stem}.pub"):
         assert text in out
 
     before = {p.name: p.read_bytes() for p in out_dir.iterdir()}
@@ -164,10 +165,11 @@ def test_keygen_writes_an_encrypted_key_and_the_files_to_publish(env, monkeypatc
                              "--passphrase-env", "SDPP_TEST_PASS")
     assert code == 2 and "already exists" in err
     assert {p.name: p.read_bytes() for p in out_dir.iterdir()} == before
-    (out_dir / "k8.pub").write_text("mine\n")
+    monkeypatch.setattr(cli.api, "generate_key", lambda alg: key)
     code, _, err = env.run("keygen", "--domain", DOMAIN, "--selector", "k8", "--out-dir", out_dir,
                            "--passphrase-env", "SDPP_TEST_PASS")
-    assert code == 2 and not (out_dir / "k8.pem").exists() and not (out_dir / "k8.txt").exists()
+    assert code == 2 and "already exists" in err
+    assert {p.name: p.read_bytes() for p in out_dir.iterdir()} == before
 
 
 def test_keygen_prompts_twice_and_plaintext_needs_a_flag(env, monkeypatch):
@@ -190,7 +192,7 @@ def test_keygen_prompts_twice_and_plaintext_needs_a_flag(env, monkeypatch):
     key = sdpp.load_key_file(Path(result["private_key"]).read_bytes()).key
     assert (result["algorithm"], result["encrypted"], sdpp.key_algorithm(key)) == ("mldsa65", False, "mldsa65")
     assert result["dns_txt"] == sdpp.dns_txt_record(key) and result["dns_name"] == "k6._sdpp.example.org"
-    assert Path(result["https_file"]) == env.tmp / "public" / "k6.txt"
+    assert Path(result["https_file"]) == env.tmp / "public" / (sdpp.key_file_stem(sdpp.key_fingerprint(key)) + ".txt")
 
     for args in (["--insecure-plaintext", "--passphrase-env", "X"], ["--alg", "ed25519"], ["--domain", "Bad..org"]):
         base = ["keygen", "--domain", DOMAIN, "--selector", "k5", "--out-dir", env.tmp]
@@ -638,14 +640,14 @@ def test_verify_embedded_and_https_confirmed(env, monkeypatch):
     code, out, _ = env.run("verify", env.tmp / "photo-signed.png", "--json")
     assert code == 0 and json.loads(out)["https_lookups"] == 0
     assert json.loads(out)["records"][0]["status"] == "Verified (DNS, 3 resolvers)"
-    monkeypatch.setattr(doh, "fetch_https_key", lambda domain, selector: (line + "\n").encode())
+    monkeypatch.setattr(doh, "fetch_https_key", lambda d, s, ph: sdpp.https_key_file(KEY87, d, s).encode())
     code, out, _ = env.run("verify", env.tmp / "photo-signed.png", "--confirm-publisher")
     assert code == 0
     assert out.startswith(f"{env.tmp / 'photo-signed.png'}: signature embedded in the PNG image\n")
-    assert ("  Authorized   key record at key1._sdpp.example.org (zone not DNSSEC-signed) and the identical line at "
-            "https://example.org/.well-known/sdpp/key1.txt") in out
+    assert ("  Authorized   key record at key1._sdpp.example.org (zone not DNSSEC-signed) and the matching labeled file at "
+            "https://example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt") in out
     assert "  Timestamp    none (the signing time is only the signer's claim)" in out
-    monkeypatch.setattr(doh, "fetch_https_key", lambda domain, selector: b"")
+    monkeypatch.setattr(doh, "fetch_https_key", lambda domain, selector, ph: b"")
     code, out, _ = env.run("verify", env.tmp / "photo-signed.png", "--confirm-publisher")
     assert code == 1 and "Unable to verify" in out
 
@@ -784,7 +786,7 @@ def test_offline_timestamp_request_and_attach(env, chain):
 def test_use_local_receipts_for_all_signing_modes(env, monkeypatch):
     monkeypatch.setattr(Path, "home", lambda: env.tmp)
     pointer = "ia:20261121120000"
-    cli.witness_publish.remember(DOMAIN, "key1", pointer)
+    cli.witness_publish.remember(DOMAIN, "key1", sdpp.key_fingerprint(KEY87), pointer)
     notes = env.file("notes.txt", b"notes")
     assert env.sign(notes, "--no-timestamp")[0] == 0
     page = env.file("page.html", samples()["html"])

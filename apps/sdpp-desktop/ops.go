@@ -373,9 +373,8 @@ func isRenewalRequest(target []byte, name, record string, request []byte) bool {
 type keyRecord struct {
 	Line      string
 	Algorithm string
-	// Hash is ph, the SHA-512 of the public key; nil for a revocation record (empty ph).
-	Hash    []byte
-	Revoked bool
+	PH        string
+	Revoked   bool
 	// NotAfter is the na= retirement cutoff, or nil.
 	NotAfter *int64
 }
@@ -422,6 +421,6 @@ func classifyKeyRecord(txt []string) (*keyRecord, string) {
 	if err != nil || len(h) != sha512.Size || base64.StdEncoding.EncodeToString(h) != m[2] {
 		return nil, "Malformed DNS key fingerprint"
 	}
-	rec.Hash = h
+	rec.PH = m[2]
 	return rec, ""
 }

@@ -206,21 +206,21 @@ def test_key_record_candidates_and_https_confirmation():
     def run(txt, body, state="insecure"):
         result = sdpp.verify(CONTENT, sidecar=sidecar, witnesses=(),
                              lookup_provider=lambda name, provider: answer(txt, state)(name),
-                             fetch_https_key=lambda d, s: body)
+                             fetch_https_key=lambda d, s, ph: body)
         return result.records[0].status, result.https_lookups
 
-    assert run([line], (line + "\n").encode()) == ("Verified (DNS + HTTPS)", 1)
-    assert run([line], (line + "\r\n").encode()) == ("Verified (DNS + HTTPS)", 1)
-    assert run([line], line.encode()) == ("Verified (DNS + HTTPS)", 1)
-    for body in ((line + "\n\n").encode(), (line + " \n").encode(), b"\xef\xbb\xbf" + line.encode(),
-                 (line + "\r").encode(), line.encode().replace(b"SDPP1", b"sdpp1")):
+    labeled = sdpp.https_key_file(KEY87, "example.org", "key1").rstrip("\n").encode()
+    for ending in (b"\n", b"\r\n", b""):
+        assert run([line], labeled + ending) == ("Verified (DNS + HTTPS)", 1)
+    for body in (line.encode(), labeled + b"\n\n", labeled + b" \n", b"\xef\xbb\xbf" + labeled,
+                 labeled + b"\r", labeled.replace(b"SDPP1", b"sdpp1")):
         assert run([line], body) == ("Unable to verify", 1)
     assert run(["v=spf1 -all", "v=SDPP1x", line], None, "secure") == ("Verified (DNSSEC)", 0)
     for txt in ([], [line, line], [line, "v=SDPP1"], ["v=SDPP1"], [line.replace("ph=", "ph= ")],
                 [line.replace("a=mldsa87", "a=mldsa65")], [sdpp.dns_txt_record(KEY65)]):
         assert run(txt, None, "secure")[0] == "Unable to verify", txt
     assert run([line], None, "indeterminate") == ("Unable to verify", 0)
-    single = sdpp.verify(CONTENT, sidecar=sidecar, lookup_txt=answer([line]), fetch_https_key=lambda d, s: line)
+    single = sdpp.verify(CONTENT, sidecar=sidecar, lookup_txt=answer([line]), fetch_https_key=lambda d, s, ph: labeled)
     assert (single.records[0].status, single.https_lookups) == ("Unable to verify", 0)
 
 
@@ -230,7 +230,7 @@ def test_classified_revocation_never_needs_https():
 
     def run(state, body):
         result = sdpp.verify(CONTENT, sidecar=sidecar, lookup_txt=lambda n: sdpp.Answer((revoke,), state),
-                             fetch_https_key=lambda d, s: body)
+                             fetch_https_key=lambda d, s, ph: body)
         assert not result.https_lookups
         return result.records[0]
 

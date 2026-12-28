@@ -10,6 +10,11 @@ import java.util.function.Function;
 
 /** Options for {@link Sdpp#verify} and {@link Sdpp#verifyOffline}. Build with {@link #builder()}. */
 public final class VerifyOptions {
+    @FunctionalInterface
+    public interface HttpsFetcher {
+        byte[] fetch(String domain, String selector, String ph);
+    }
+
     private final byte[] sidecar;
     private final String filename;
     private final String resolver;
@@ -19,7 +24,7 @@ public final class VerifyOptions {
     private final Function<String, Answer> lookupTxt;
     private final BiFunction<String, String, Answer> lookupProvider;
     private final Witness.Policy witness;
-    private final BiFunction<String, String, byte[]> fetchHttpsKey;
+    private final HttpsFetcher fetchHttpsKey;
 
     private VerifyOptions(Builder b) {
         this.sidecar = b.sidecar == null ? null : b.sidecar.clone();
@@ -71,7 +76,7 @@ public final class VerifyOptions {
         return lookupTxt;
     }
 
-    public BiFunction<String, String, byte[]> fetchHttpsKey() {
+    public HttpsFetcher fetchHttpsKey() {
         return fetchHttpsKey;
     }
 
@@ -99,7 +104,7 @@ public final class VerifyOptions {
         private boolean publicTsaRoots;
         private Set<String> algorithms;
         private Function<String, Answer> lookupTxt;
-        private BiFunction<String, String, byte[]> fetchHttpsKey;
+        private HttpsFetcher fetchHttpsKey;
 
         private Builder() {
         }
@@ -166,9 +171,9 @@ public final class VerifyOptions {
 
         /**
          * Explicitly permit publisher confirmation (off by default). The callback returns the body of
-         * {@code https://<domain>/.well-known/sdpp/<selector>.txt}; throwing or returning null means unavailable.
+         * {@code https://<domain>/.well-known/sdpp/<hash-stem>.txt}; throwing or returning null means unavailable.
          */
-        public Builder fetchHttpsKey(BiFunction<String, String, byte[]> fetchHttpsKey) {
+        public Builder fetchHttpsKey(HttpsFetcher fetchHttpsKey) {
             this.fetchHttpsKey = fetchHttpsKey;
             return this;
         }

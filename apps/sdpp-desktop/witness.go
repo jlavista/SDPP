@@ -23,19 +23,21 @@ var (
 	pointerLock sync.Mutex
 )
 
-// The Python and native signers share a URL-bound file containing only public locators.
+// The Python and native signers share a file scoped to the full publication identity.
 type locatorFile struct {
 	URL      string   `json:"url"`
+	Selector string   `json:"selector"`
+	PH       string   `json:"ph"`
 	Pointers []string `json:"pointers"`
 }
 
-func readLocators(target string) (locatorFile, string, error) {
-	doc := locatorFile{URL: target}
+func readLocators(target, selector, ph string) (locatorFile, string, error) {
+	doc := locatorFile{URL: target, Selector: selector, PH: ph}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return doc, "", err
 	}
-	path := filepath.Join(home, ".sdpp", "witnesses", fmt.Sprintf("%x.json", sha256.Sum256([]byte(target))))
+	path := filepath.Join(home, ".sdpp", "witnesses", fmt.Sprintf("%x.json", sha256.Sum256([]byte(target+"\n"+selector+"\n"+ph))))
 	data, err := readHead(path, 4097)
 	if errors.Is(err, os.ErrNotExist) {
 		return doc, path, nil
@@ -44,7 +46,7 @@ func readLocators(target string) (locatorFile, string, error) {
 		return doc, path, err
 	}
 	doc = locatorFile{}
-	if len(data) > 4096 || json.Unmarshal(data, &doc) != nil || doc.URL != target || doc.Pointers == nil || len(doc.Pointers) > 4 {
+	if len(data) > 4096 || json.Unmarshal(data, &doc) != nil || doc.URL != target || doc.Selector != selector || doc.PH != ph || doc.Pointers == nil || len(doc.Pointers) > 4 {
 		return doc, path, fmt.Errorf("invalid witness locator file: %s", path)
 	}
 	for _, p := range doc.Pointers {
@@ -55,22 +57,30 @@ func readLocators(target string) (locatorFile, string, error) {
 	return doc, path, nil
 }
 
-func storedPointers(domain, selector string) ([]string, error) {
-	target, err := sdpp.HTTPSKeyURL(domain, selector)
+func keyPointers(k *sdpp.KeyFile) ([]string, error) {
+	ph, err := sdpp.KeyFingerprint(k.Key.PublicKey())
 	if err != nil {
 		return nil, err
 	}
-	doc, _, err := readLocators(target)
+	return storedPointers(k.Domain, k.Selector, ph)
+}
+
+func storedPointers(domain, selector, ph string) ([]string, error) {
+	target, err := sdpp.HTTPSKeyURL(domain, selector, ph)
+	if err != nil {
+		return nil, err
+	}
+	doc, _, err := readLocators(target, selector, ph)
 	return doc.Pointers, err
 }
 
-func rememberPointer(target, pointer string) error {
+func rememberPointer(target, selector, ph, pointer string) error {
 	if err := sdpp.CheckWitnessPointer(pointer); err != nil {
 		return err
 	}
 	pointerLock.Lock()
 	defer pointerLock.Unlock()
-	doc, path, err := readLocators(target)
+	doc, path, err := readLocators(target, selector, ph)
 	if err != nil {
 		return err
 	}
@@ -154,6 +164,7 @@ type witnessRequest struct {
 	Action   string   `json:"action"`
 	Domain   string   `json:"domain"`
 	Selector string   `json:"selector"`
+	PH       string   `json:"ph"`
 	IDs      []string `json:"ids"`
 	Minimum  int      `json:"minimum"`
 	Pointer  string   `json:"pointer"`
@@ -249,7 +260,7 @@ func saveWitness(ctx context.Context, file *fileFinding, id string, req witnessR
 		}
 	}
 	if row.Pointer != "" {
-		if err := rememberPointer(file.URL, row.Pointer); err != nil {
+		if err := rememberPointer(file.URL, req.Selector, req.PH, row.Pointer); err != nil {
 			row.Error = "could not store pointer: " + err.Error()
 		}
 	}
@@ -264,7 +275,7 @@ func runWitness(ctx context.Context, req witnessRequest, lookup func(string, str
 	if err != nil || !publicHostRe.MatchString(domain) || localNameRe.MatchString(domain) {
 		return nil, errors.New("expected a public domain name")
 	}
-	target, err := sdpp.HTTPSKeyURL(domain, req.Selector)
+	_, err = sdpp.DNSName(domain, req.Selector)
 	if err != nil {
 		return nil, err
 	}
@@ -293,9 +304,23 @@ func runWitness(ctx context.Context, req witnessRequest, lookup func(string, str
 	if key == nil {
 		return nil, errors.New(problem)
 	}
-	out := &witnessResult{URL: target, DNS: key.Line, Resolvers: providers, Revoked: key.Revoked}
+	out := &witnessResult{DNS: key.Line, Resolvers: providers, Revoked: key.Revoked}
+	if key.Revoked && req.Action == "status" {
+		return out, nil
+	}
+	if req.PH == "" {
+		req.PH = key.PH
+	}
+	if req.PH == "" {
+		return nil, errors.New("revoked: supply the saved original --ph for the tombstone URL")
+	}
+	expected, err := sdpp.HTTPSRecordFile(domain, req.Selector, req.PH, key.Line)
+	if err != nil {
+		return nil, err
+	}
+	out.URL, _ = sdpp.HTTPSKeyURL(domain, req.Selector, req.PH)
 	if req.Action == "status" {
-		pointers, err := storedPointers(domain, req.Selector)
+		pointers, err := storedPointers(domain, req.Selector, req.PH)
 		if err != nil {
 			return nil, err
 		}
@@ -303,12 +328,12 @@ func runWitness(ctx context.Context, req witnessRequest, lookup func(string, str
 		out.WitnessReport, err = sdpp.CheckWitnesses(ctx, domain, req.Selector, key.Line, pointers, policy)
 		return out, err
 	}
-	file := fetchPublisherFile(get, domain, req.Selector, ".txt", witnessCapture)
+	file := fetchPublisherFile(get, domain, req.Selector, req.PH, ".txt", witnessCapture)
 	if !file.OK {
 		return nil, fmt.Errorf("cannot check the live key file: %s", file.reason)
 	}
-	if string(bytes.TrimSuffix(file.body, []byte("\n"))) != key.Line {
-		return nil, errors.New("serve the exact DNS line at the key URL without redirects, optionally followed by one LF")
+	if string(bytes.TrimSuffix(file.body, []byte("\n"))) != strings.TrimSuffix(expected, "\n") {
+		return nil, errors.New("serve the exact labeled record at the key URL without redirects, optionally followed by one LF")
 	}
 	for _, id := range policy.IDs {
 		out.Saves = append(out.Saves, saveWitness(ctx, file, id, req))
@@ -322,6 +347,7 @@ func (c *cli) witness(args []string) (int, error) {
 	var ids strOpt
 	fs.StringVar(&req.Domain, "domain", "", "")
 	fs.StringVar(&req.Selector, "selector", "", "")
+	fs.StringVar(&req.PH, "ph", "", "")
 	fs.StringVar(&req.Pointer, "pointer", "", "")
 	fs.BoolVar(&req.Confirm, "confirm", false, "")
 	fs.IntVar(&req.Minimum, "min-witnesses", 1, "")
@@ -400,7 +426,7 @@ func (c *cli) evidence(args []string) (int, error) {
 	}
 	pointers := storedPointers
 	if len(values) > 0 {
-		pointers = func(string, string) ([]string, error) { return values, nil }
+		pointers = func(string, string, string) ([]string, error) { return values, nil }
 	}
 	updated, err := sdpp.AddWitnesses(data, filepath.Base(path), pointers)
 	if err != nil {

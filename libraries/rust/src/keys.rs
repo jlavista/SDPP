@@ -6,7 +6,6 @@ use std::sync::LazyLock;
 use aes::cipher::{BlockDecryptMut, BlockEncryptMut, KeyIvInit, block_padding::Pkcs7};
 use base64::Engine;
 use regex::Regex;
-use sha2::{Digest, Sha512};
 use zeroize::Zeroizing;
 
 use crate::core::{b64, owner};
@@ -68,7 +67,7 @@ impl PrivateKey {
 
 impl std::fmt::Debug for PrivateKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "PrivateKey({}, ph={})", self.algorithm.name(), b64(&Sha512::digest(&self.public)))
+        write!(f, "PrivateKey({}, ph={})", self.algorithm.name(), b64(&crate::publication::key_digest(&self.public)))
     }
 }
 

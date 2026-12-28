@@ -29,12 +29,32 @@ function unzip(zip: Buffer): Map<string, Buffer> {
 }
 
 // Runs the packaged PHP with just enough of WordPress stubbed: `page` renders the settings page for the settings on
-// standard input; `label` prints what the plugin's own reader finds in a key file on standard input.
+// standard input; `label` reads a private key label; `save` runs the publication REST handler.
 const PHP_HOST = `<?php
 define('ABSPATH', __DIR__ . '/');
 $input = (string) file_get_contents('php://stdin');
 $GLOBALS['settings'] = $argv[2] === 'page' ? json_decode($input, true) : [];
 function get_option($n, $d = false) { return $n === 'sdpp_provenance_settings' ? $GLOBALS['settings'] : $d; }
+function maybe_serialize($value) { return serialize($value); }
+function wp_cache_delete($name, $group) {}
+$wpdb = new class {
+    public string $options = 'wp_options';
+    public function prepare($query, ...$args) { return $args; }
+    public function query($args) {
+        if ($args[2] !== serialize($GLOBALS['settings'])) return 0;
+        $GLOBALS['settings'] = unserialize($args[0], ['allowed_classes' => false]);
+        return 1;
+    }
+};
+class WP_REST_Request {
+    public function get_json_params() { global $input; return json_decode($input, true); }
+}
+class WP_REST_Response {
+    public function __construct(public array $data, public int $status) {}
+}
+class WP_Error {
+    public function __construct(public string $code, public string $message, public array $data) {}
+}
 function wp_parse_url($u, $c = -1) { return parse_url($u, $c); }
 function home_url($p = '') { return 'https://wp.example' . $p; }
 function current_user_can(...$a) { return true; }
@@ -44,8 +64,10 @@ function esc_url($s) { return htmlspecialchars((string) $s, ENT_QUOTES); }
 function settings_errors(...$a) {}
 function checked($c) { echo $c ? ' checked="checked"' : ''; }
 function wp_nonce_field(...$a) { echo '<input type="hidden" name="_wpnonce" value="x">'; }
-foreach (['validator', 'signer', 'admin'] as $class) { require $argv[1] . "/includes/class-sdpp-$class.php"; }
-if ($argv[2] === 'page') { SDPP_Admin::render_settings_page(); } else { echo json_encode(SDPP_Validator::parse_key_file_label($input)); }
+foreach (['validator', 'signer', 'admin', 'rest'] as $class) { require $argv[1] . "/includes/class-sdpp-$class.php"; }
+if ($argv[2] === 'page') { SDPP_Admin::render_settings_page(); }
+elseif ($argv[2] === 'save') { echo json_encode(SDPP_REST::save_selector(new WP_REST_Request())->data); }
+else { echo json_encode(SDPP_Validator::parse_key_file_label($input)); }
 `;
 
 interface Traffic { hosts: Set<string>; rest: { path: string; body: string }[]; media: number; dns: string[] }
@@ -53,11 +75,13 @@ interface Traffic { hosts: Set<string>; rest: { path: string; body: string }[]; 
 /** Opens the packaged settings page for a site whose active key is press1 at example.org with `record`. */
 async function openSettings(context: BrowserContext, plugin: Map<string, Buffer>, php: (mode: string, input: string) => string,
                             record: string, dnsLine?: string) {
-  const settings = { domain: 'example.org', active_selector: 'press1', selectors: { press1: { txt: record, pub: '' } },
+  const ph = record.split('ph=')[1].split(';')[0];
+  const txt = record.replace('SDPP1; ', 'SDPP1; d=example.org; s=press1; ');
+  const settings = { domain: 'example.org', active_selector: 'press1', selectors: { press1: { d: 'example.org', s: 'press1', ph, txt, pub: '' } },
     embed: true, timestamp: false, auto_sign: false, cli_path: '' };
   const config = { restBase: `${SITE}/wp-json/sdpp/v1`, nonce: 'n', browserMod: `${SITE}/sdpp-browser.js`, siteUrl: `${SITE}/`,
     configured: true, selectedAttachmentId: 0,
-    settings: { domain: settings.domain, active_selector: settings.active_selector, selectors: settings.selectors, embed: true },
+    settings: { domain: settings.domain, active_selector: settings.active_selector, active_dns: record, selectors: settings.selectors, embed: true },
     media: [{ id: 11, title: 'Notes', filename: 'notes.txt', url: `${SITE}/wp-content/uploads/notes.txt`, signed: false, mode: '', selector: '' },
       { id: 12, title: 'Sample', filename: 'sample.png', url: `${SITE}/wp-content/uploads/sample.png`, signed: false, mode: '', selector: '' }],
     cliStatus: { ready: false, message: '' } };
@@ -87,8 +111,7 @@ async function openSettings(context: BrowserContext, plugin: Map<string, Buffer>
       }
       if (url.pathname.startsWith('/wp-json/sdpp/v1/')) {
         traffic.rest.push({ path: url.pathname, body: request.postDataBuffer()?.toString('latin1') ?? '' });
-        const saved = JSON.parse(url.pathname.endsWith('/selector') ? request.postData() ?? '{}' : '{}') as { domain?: string; selector?: string };
-        const reply = saved.selector ? { ok: true, domain: saved.domain, selector: saved.selector, active_selector: saved.selector }
+        const reply = url.pathname.endsWith('/selector') ? JSON.parse(php('save', request.postData()!))
           : { ok: true, verify_url: 'https://sdpp.net/verify-file.html' };
         return route.fulfill({ contentType: 'application/json', body: JSON.stringify(reply) });
       }
@@ -207,7 +230,12 @@ test('the packaged WordPress plugin signs in the browser only as the published k
   await page.locator('#sdpp-btn-save-existing').evaluate(el => (el as HTMLButtonElement).click());
   await expect(page.locator('#sdpp-step1-status')).toHaveClass(/is-ok/);
   expect(traffic.rest.at(-1)!.path).toMatch(/\/selector$/);
-  expect(JSON.parse(traffic.rest.at(-1)!.body)).toMatchObject({ domain: 'example.org', selector: 'press9', txt: existingTxt });
+  const uploaded = JSON.parse(traffic.rest.at(-1)!.body);
+  expect(uploaded).toMatchObject({ domain: 'example.org', selector: 'press9',
+    txt: sdpp.httpsRecordLine('example.org', 'press9', existingTxt),
+    pub: `v=SDPP1; d=example.org; s=press9; a=mldsa65; p=${sdpp.base64(sdpp.publicKeyOf(existing))}` });
+  await expect(page.locator('#sdpp-live-wellknown-url')).toHaveText(sdpp.httpsKeyUrl('example.org', 'press9', existingTxt.split('ph=')[1]));
+  await expect(page.locator('#sdpp-dns-value')).toHaveText(existingTxt);
   await expect(page.locator('#sdpp-step1-status')).toContainText('press9._sdpp.example.org');
   await expect(page.locator('#sdpp-key-help')).toContainText('press9._sdpp.example.org');
   chosen = await chooseKey(page, keys.good);

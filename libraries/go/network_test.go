@@ -266,7 +266,7 @@ func stubGet(t *testing.T, get *func(host, path string, deadline time.Time) (int
 }
 
 func TestFetchHTTPSKeyRedirects(t *testing.T) {
-	const path = "/.well-known/sdpp/key1.txt"
+	const path = "/.well-known/sdpp/3wxt-limt-mf5l-vtcb-one2.txt"
 	const body = "v=SDPP1; a=mldsa87; ph=AAAA\n"
 	www := "https://www.example.org" + path
 	type replies = map[string]publisherReply
@@ -298,7 +298,7 @@ func TestFetchHTTPSKeyRedirects(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			calls := stubPublisher(t, c.replies)
-			got, err := FetchHTTPSKey(c.domain, "key1")
+			got, err := FetchHTTPSKey(c.domain, "key1", abcPH)
 			if c.err == "" {
 				if err != nil || string(got) != body {
 					t.Fatalf("got %q, %v", got, err)
@@ -313,7 +313,7 @@ func TestFetchHTTPSKeyRedirects(t *testing.T) {
 	}
 	calls := stubPublisher(t, nil)
 	for _, bad := range [][2]string{{"Example.org", "key1"}, {"example.org", "Key1"}, {"localhost", "key1"}, {"example.org", "a/b"}, {"192.0.2.1", "key1"}} {
-		if _, err := FetchHTTPSKey(bad[0], bad[1]); err == nil {
+		if _, err := FetchHTTPSKey(bad[0], bad[1], abcPH); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
 	}
@@ -377,7 +377,7 @@ func TestResponseBytes(t *testing.T) {
 	if alt := alternateHost("www.com"); alt != "" {
 		t.Errorf("alternateHost(www.com) = %q, want empty", alt)
 	}
-	if RedirectAllowed("www.com", "key1", 301, "https://www.www.com/.well-known/sdpp/key1.txt") {
+	if RedirectAllowed("www.com", "key1", abcPH, 301, "https://www.www.com/.well-known/sdpp/3wxt-limt-mf5l-vtcb-one2.txt") {
 		t.Error("RedirectAllowed accepted www.com -> www.www.com")
 	}
 }
@@ -389,30 +389,30 @@ func TestPublicHostAndRedirectStatus(t *testing.T) {
 			t.Errorf("publicHost(%q) != %v", host, ok)
 		}
 	}
-	loc := "https://www.example.org/.well-known/sdpp/key1.txt"
+	loc := "https://www.example.org/.well-known/sdpp/3wxt-limt-mf5l-vtcb-one2.txt"
 	for status, ok := range map[int]bool{200: false, 300: false, 301: true, 302: true, 303: false, 304: false, 307: true, 308: true} {
-		if RedirectAllowed("example.org", "key1", status, loc) != ok {
+		if RedirectAllowed("example.org", "key1", abcPH, status, loc) != ok {
 			t.Errorf("status %d: want %v", status, ok)
 		}
 	}
 	for _, c := range [][3]string{
 		{"Example.org", "key1", loc},
-		{"example.org", "key2", loc},
+		{"example.org", "Key2", loc},
 		{"example.org", "key1", loc + "?"},
 		{"example.org", "key1", loc + "#"},
-		{"example.org", "key1", "//www.example.org:80/.well-known/sdpp/key1.txt"},
-		{"example.org", "key1", "https://www.example.org:/.well-known/sdpp/key1.txt"},
-		{"example.org", "key1", "https://www.example.org:0443/.well-known/sdpp/key1.txt"},
-		{"example.org", "key1", "https://www.example.org/.well-known/sdpp/key1%2etxt"},
+		{"example.org", "key1", "//www.example.org:80/.well-known/sdpp/3wxt-limt-mf5l-vtcb-one2.txt"},
+		{"example.org", "key1", "https://www.example.org:/.well-known/sdpp/3wxt-limt-mf5l-vtcb-one2.txt"},
+		{"example.org", "key1", "https://www.example.org:0443/.well-known/sdpp/3wxt-limt-mf5l-vtcb-one2.txt"},
+		{"example.org", "key1", "https://www.example.org/.well-known/sdpp/3wxt-limt-mf5l-vtcb-one2%2etxt"},
 	} {
-		if RedirectAllowed(c[0], c[1], 301, c[2]) {
+		if RedirectAllowed(c[0], c[1], abcPH, 301, c[2]) {
 			t.Errorf("%q allowed", c)
 		}
 	}
 	// Reference resolution (RFC 3986 section 5.2) applies, including dot-segment removal.
-	for _, l := range []string{"//www.example.org/.well-known/sdpp/key1.txt", "https://www.example.org/.well-known/sdpp/./key1.txt",
-		"https://www.example.org/.well-known/x/../sdpp/key1.txt"} {
-		if !RedirectAllowed("example.org", "key1", 301, l) {
+	for _, l := range []string{"//www.example.org/.well-known/sdpp/3wxt-limt-mf5l-vtcb-one2.txt", "https://www.example.org/.well-known/sdpp/./3wxt-limt-mf5l-vtcb-one2.txt",
+		"https://www.example.org/.well-known/x/../sdpp/3wxt-limt-mf5l-vtcb-one2.txt"} {
+		if !RedirectAllowed("example.org", "key1", abcPH, 301, l) {
 			t.Errorf("%q rejected", l)
 		}
 	}
@@ -928,8 +928,9 @@ func TestLiveSDPPNet(t *testing.T) {
 			t.Errorf("%s: %+v %v", r, a, err)
 		}
 	}
-	want, _ := HTTPSKeyFile(record.PublicKey)
-	if body, err := FetchHTTPSKey(record.Domain, record.Selector); err != nil || strings.TrimRight(string(body), "\r\n") != strings.TrimRight(want, "\n") {
+	ph, _ := KeyFingerprint(record.PublicKey)
+	want, _ := HTTPSKeyFile(record.PublicKey, record.Domain, record.Selector)
+	if body, err := FetchHTTPSKey(record.Domain, record.Selector, ph); err != nil || strings.TrimRight(string(body), "\r\n") != strings.TrimRight(want, "\n") {
 		t.Fatalf("%q %v", body, err)
 	}
 }

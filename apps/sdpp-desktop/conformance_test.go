@@ -58,6 +58,7 @@ type dnsAssuranceFixture struct {
 		ExpectHTTPSLookups   int      `json:"expect_https_lookups"`
 	} `json:"cases"`
 	RedirectCases []struct {
+		PH       string `json:"ph"`
 		Domain   string `json:"domain"`
 		Selector string `json:"selector"`
 		Status   int    `json:"status"`
@@ -103,7 +104,7 @@ func TestDNSAssuranceFixture(t *testing.T) {
 				}
 				return sdpp.Answer{TXT: c.DNSTXT, State: c.DNSState}, nil
 			}
-			verifyFetchHTTPSKey = func(domain, selector string) ([]byte, error) {
+			verifyFetchHTTPSKey = func(domain, selector, ph string) ([]byte, error) {
 				httpsCalls++
 				if domain != v.Domain || selector != v.Selector {
 					t.Errorf("fetch of %s/%s", domain, selector)
@@ -211,7 +212,7 @@ func TestNegativeVectorsFixture(t *testing.T) {
 				}
 				return sdpp.Answer{TXT: a.TXT, State: a.State}, nil
 			}
-			verifyFetchHTTPSKey = func(domain, selector string) ([]byte, error) {
+			verifyFetchHTTPSKey = func(domain, selector, ph string) ([]byte, error) {
 				if b, ok := c.HTTPS[domain+"/"+selector]; ok {
 					return []byte(b), nil
 				}
@@ -261,7 +262,8 @@ func TestRedirectFixture(t *testing.T) {
 	for _, c := range f.RedirectCases {
 		for _, ext := range []string{".txt", ".pub"} {
 			location := strings.ReplaceAll(c.Location, ".txt", ext)
-			_, got := redirectTarget(c.Domain, c.Selector, "/.well-known/sdpp/"+c.Selector+ext, c.Status, location)
+			stem, _ := sdpp.KeyFileStem(c.PH)
+			_, got := redirectTarget(c.Domain, c.Selector, c.PH, "/.well-known/sdpp/"+stem+ext, c.Status, location)
 			if got != (c.Expect == "follow") {
 				t.Errorf("%s/%s %d %q: follow=%v, want %s", c.Domain, c.Selector, c.Status, location, got, c.Expect)
 			}

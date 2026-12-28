@@ -1,26 +1,27 @@
 {
-  "protocol": "draft-lavista-sdpp-witness-02",
+  "protocol": "draft-lavista-sdpp-witness-03",
   "description": "Key record witness timelines, resolver answers, unsigned pointer syntax and recorded index shapes.",
   "caveat": "TEST data only. Synthetic example.org records and dates are not publication receipts.",
   "version": "2026-12-25",
-  "url": "https://example.org/.well-known/sdpp/key1.txt",
+  "url": "https://example.org/.well-known/sdpp/odyz-scri-fxro-kmyp-k56m.txt",
+  "https_record": "v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=cPGZCigt4uUzD1d8yR/InW+jJOPfH4+OmeFIWAAoAsxaiuhkK/iOMM+uHTItnIyvaNoFCazhadlSF2+9Teh5PQ==",
   "record": "v=SDPP1; a=mldsa87; ph=cPGZCigt4uUzD1d8yR/InW+jJOPfH4+OmeFIWAAoAsxaiuhkK/iOMM+uHTItnIyvaNoFCazhadlSF2+9Teh5PQ==",
   "now": 1797897600,
   "threshold": 2592000,
   "captures": {
-    "old": {"id":"ia","at":1795219200,"url":"https://example.org/.well-known/sdpp/key1.txt","status":200,"body":"v=SDPP1; a=mldsa87; ph=cPGZCigt4uUzD1d8yR/InW+jJOPfH4+OmeFIWAAoAsxaiuhkK/iOMM+uHTItnIyvaNoFCazhadlSF2+9Teh5PQ==\n"},
-    "boundary": {"id":"arquivo","at":1795305600,"url":"https://example.org/.well-known/sdpp/key1.txt","status":200,"body":"v=SDPP1; a=mldsa87; ph=cPGZCigt4uUzD1d8yR/InW+jJOPfH4+OmeFIWAAoAsxaiuhkK/iOMM+uHTItnIyvaNoFCazhadlSF2+9Teh5PQ=="},
-    "almost": {"id":"arquivo","at":1795305601,"url":"https://example.org/.well-known/sdpp/key1.txt","status":200,"body":"v=SDPP1; a=mldsa87; ph=cPGZCigt4uUzD1d8yR/InW+jJOPfH4+OmeFIWAAoAsxaiuhkK/iOMM+uHTItnIyvaNoFCazhadlSF2+9Teh5PQ=="},
-    "young": {"id":"arquivo","at":1797894000,"url":"https://example.org/.well-known/sdpp/key1.txt","status":200,"body":"v=SDPP1; a=mldsa87; ph=cPGZCigt4uUzD1d8yR/InW+jJOPfH4+OmeFIWAAoAsxaiuhkK/iOMM+uHTItnIyvaNoFCazhadlSF2+9Teh5PQ==\n"},
-    "changed": {"id":"ia","at":1797000000,"url":"https://example.org/.well-known/sdpp/key1.txt","status":200,"body":"v=SDPP1; a=mldsa87; ph=dPGZCigt4uUzD1d8yR/InW+jJOPfH4+OmeFIWAAoAsxaiuhkK/iOMM+uHTItnIyvaNoFCazhadlSF2+9Teh5PQ=="},
-    "revoked": {"id":"ia","at":1797894000,"url":"https://example.org/.well-known/sdpp/key1.txt","status":200,"body":"v=SDPP1; a=mldsa87; ph=\n"},
-    "http": {"id":"ia","at":1797895000,"url":"http://example.org/.well-known/sdpp/key1.txt","status":200,"body":"v=SDPP1; a=mldsa87; ph="},
-    "www": {"id":"arquivo","at":1797895000,"url":"https://www.example.org/.well-known/sdpp/key1.txt","status":200,"body":"v=SDPP1; a=mldsa87; ph="},
-    "perma": {"id":"perma","at":1797895000,"url":"https://example.org/.well-known/sdpp/key1.txt","status":200,"body":"v=SDPP1; a=mldsa87; ph="},
-    "wrong": {"id":"perma","at":1797895000,"url":"https://example.org/.well-known/sdpp/other.txt","status":200,"body":"v=SDPP1; a=mldsa87; ph="},
-    "error": {"id":"ia","at":1797895000,"url":"https://example.org/.well-known/sdpp/key1.txt","status":503,"body":"v=SDPP1; a=mldsa87; ph="},
-    "invalid": {"id":"arquivo","at":1797895000,"url":"https://example.org/.well-known/sdpp/key1.txt","status":200,"body":"<html>Not found</html>"},
-    "future": {"id":"ia","at":1797897601,"url":"https://example.org/.well-known/sdpp/key1.txt","status":200,"body":"v=SDPP1; a=mldsa87; ph="}
+    "old": {"id":"ia","at":1795219200,"url":"https://example.org/.well-known/sdpp/odyz-scri-fxro-kmyp-k56m.txt","status":200,"body":"v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=cPGZCigt4uUzD1d8yR/InW+jJOPfH4+OmeFIWAAoAsxaiuhkK/iOMM+uHTItnIyvaNoFCazhadlSF2+9Teh5PQ==\n"},
+    "boundary": {"id":"arquivo","at":1795305600,"url":"https://example.org/.well-known/sdpp/odyz-scri-fxro-kmyp-k56m.txt","status":200,"body":"v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=cPGZCigt4uUzD1d8yR/InW+jJOPfH4+OmeFIWAAoAsxaiuhkK/iOMM+uHTItnIyvaNoFCazhadlSF2+9Teh5PQ=="},
+    "almost": {"id":"arquivo","at":1795305601,"url":"https://example.org/.well-known/sdpp/odyz-scri-fxro-kmyp-k56m.txt","status":200,"body":"v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=cPGZCigt4uUzD1d8yR/InW+jJOPfH4+OmeFIWAAoAsxaiuhkK/iOMM+uHTItnIyvaNoFCazhadlSF2+9Teh5PQ=="},
+    "young": {"id":"arquivo","at":1797894000,"url":"https://example.org/.well-known/sdpp/odyz-scri-fxro-kmyp-k56m.txt","status":200,"body":"v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=cPGZCigt4uUzD1d8yR/InW+jJOPfH4+OmeFIWAAoAsxaiuhkK/iOMM+uHTItnIyvaNoFCazhadlSF2+9Teh5PQ==\n"},
+    "changed": {"id":"ia","at":1797000000,"url":"https://example.org/.well-known/sdpp/odyz-scri-fxro-kmyp-k56m.txt","status":200,"body":"v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=dPGZCigt4uUzD1d8yR/InW+jJOPfH4+OmeFIWAAoAsxaiuhkK/iOMM+uHTItnIyvaNoFCazhadlSF2+9Teh5PQ=="},
+    "revoked": {"id":"ia","at":1797894000,"url":"https://example.org/.well-known/sdpp/odyz-scri-fxro-kmyp-k56m.txt","status":200,"body":"v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=\n"},
+    "http": {"id":"ia","at":1797895000,"url":"http://example.org/.well-known/sdpp/odyz-scri-fxro-kmyp-k56m.txt","status":200,"body":"v=SDPP1; d=example.org; s=key1; a=mldsa87; ph="},
+    "www": {"id":"arquivo","at":1797895000,"url":"https://www.example.org/.well-known/sdpp/odyz-scri-fxro-kmyp-k56m.txt","status":200,"body":"v=SDPP1; d=example.org; s=key1; a=mldsa87; ph="},
+    "perma": {"id":"perma","at":1797895000,"url":"https://example.org/.well-known/sdpp/odyz-scri-fxro-kmyp-k56m.txt","status":200,"body":"v=SDPP1; d=example.org; s=key1; a=mldsa87; ph="},
+    "wrong": {"id":"perma","at":1797895000,"url":"https://example.org/.well-known/sdpp/other.txt","status":200,"body":"v=SDPP1; d=example.org; s=key1; a=mldsa87; ph="},
+    "error": {"id":"ia","at":1797895000,"url":"https://example.org/.well-known/sdpp/odyz-scri-fxro-kmyp-k56m.txt","status":503,"body":"v=SDPP1; d=example.org; s=key1; a=mldsa87; ph="},
+    "invalid": {"id":"arquivo","at":1797895000,"url":"https://example.org/.well-known/sdpp/odyz-scri-fxro-kmyp-k56m.txt","status":200,"body":"<html>Not found</html>"},
+    "future": {"id":"ia","at":1797897601,"url":"https://example.org/.well-known/sdpp/odyz-scri-fxro-kmyp-k56m.txt","status":200,"body":"v=SDPP1; d=example.org; s=key1; a=mldsa87; ph="}
   },
   "cases": [
     {"id":"no usable observation","captures":[],"minWitnesses":1,"expected":"Verified (DNS, 3 resolvers)","onRecordSince":null,"recent":false},
@@ -55,7 +56,7 @@
     {"values":["a:1","b:1","c:1","d:1","e:1"],"valid":false}
   ],
   "indexes": {
-    "ia":[["timestamp","original","statuscode","digest"],["20261121000000","https://example.org/.well-known/sdpp/key1.txt","200","-"],["20261221230000","http://example.org/.well-known/sdpp/key1.txt","200","-"]],
-    "arquivo":"{\"timestamp\":\"20261122000000\",\"url\":\"https://example.org/.well-known/sdpp/key1.txt\",\"status\":\"200\",\"digest\":\"-\"}\n"
+    "ia":[["timestamp","original","statuscode","digest"],["20261121000000","https://example.org/.well-known/sdpp/odyz-scri-fxro-kmyp-k56m.txt","200","-"],["20261221230000","http://example.org/.well-known/sdpp/odyz-scri-fxro-kmyp-k56m.txt","200","-"]],
+    "arquivo":"{\"timestamp\":\"20261122000000\",\"url\":\"https://example.org/.well-known/sdpp/odyz-scri-fxro-kmyp-k56m.txt\",\"status\":\"200\",\"digest\":\"-\"}\n"
   }
 }

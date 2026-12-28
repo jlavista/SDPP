@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { delimiter, resolve } from 'node:path';
+import { httpsKeyUrl, httpsRecordLine, keyFileStem, parseKeyRecord, publicKeyLine } from '../web/core';
 import vectors from '../fixtures/sdpp-test-vectors-00.json' with { type: 'json' };
 import embedded from '../fixtures/sdpp-embedded-vectors-00.json' with { type: 'json' };
 
@@ -25,22 +26,27 @@ export const ACAO = { 'Access-Control-Allow-Origin': '*' };
 export const REVOKED_TXT = 'v=SDPP1; a=mldsa87; ph=';
 export const relayUrl = 'https://sdpp-witness.ialavista.workers.dev/v1/witnesses';
 
-export function archiveReply(domain: string, selector: string, record?: string, capturedAt = '2026-01-01T00:00:00.000Z') {
-  const url = `https://${domain}/.well-known/sdpp/${selector}.txt`;
+export const relayRequest = (domain: string, selector: string, ph: string) =>
+  `${relayUrl}?${new URLSearchParams({ domain, selector, ph })}`;
+
+export function archiveReply(domain: string, selector: string, record?: string, capturedAt = '2026-01-01T00:00:00.000Z',
+  ph = (record && parseKeyRecord(record)?.fingerprint) || ref.key_fingerprint_base64) {
+  const url = httpsKeyUrl(domain, selector, ph);
   const stamp = capturedAt.slice(0, 19).replace(/\D/g, '');
-  const captures = record ? [{ capturedAt, originalUrl: url, originalStatus: 200, record,
+  const captures = record ? [{ capturedAt, originalUrl: url, originalStatus: 200, record: httpsRecordLine(domain, selector, record),
     replayUrl: `https://web.archive.org/web/${stamp}id_/${url}` }] : [];
-  return { domain, selector, url, relayed: true, witnesses: [
+  return { domain, selector, ph, url, relayed: true, witnesses: [
     { id: 'ia', status: record ? 'ok' : 'not_found', captures, links: [] },
     { id: 'arquivo', status: 'not_found', captures: [], links: [] },
     { id: 'perma', status: 'metadata_only', captures: [], links: [{ url: 'https://perma.cc/AB12-CD34', createdAt: capturedAt }] },
   ] };
 }
 
-export function permaReply(domain: string, selector: string, record: string, capturedAt: string, createdAt = capturedAt) {
-  const reply = archiveReply(domain, selector, undefined, createdAt);
+export function permaReply(domain: string, selector: string, record: string, capturedAt: string, createdAt = capturedAt,
+  ph = parseKeyRecord(record)?.fingerprint) {
+  const reply = archiveReply(domain, selector, undefined, createdAt, ph);
   const listing = reply.witnesses[2];
-  const capture = { originalUrl: reply.url, originalStatus: 200, capturedAt, record,
+  const capture = { originalUrl: reply.url, originalStatus: 200, capturedAt, record: httpsRecordLine(domain, selector, record),
     replayUrl: listing.links[0].url, source: 'perma-warc', userUpload: false };
   const perma = { ...listing, status: 'ok', captures: [capture] };
   return { ...reply, witnesses: [reply.witnesses[0], reply.witnesses[1], perma] as const };
@@ -177,23 +183,33 @@ export async function secureDns(page: Page, lookups: string[], state: { txt: str
 }
 
 /**
- * sdpp.net as it is deployed: an unsigned zone (no DNSSEC) whose key records are also served over HTTPS.
+ * Simulate an unsigned zone with matching hash-addressed public files.
  * `lines` maps selectors to key record lines, `pubs` to optional `.pub` bodies. Anything else is recorded and aborted.
  */
 export async function sdppNetInsecure(page: Page, lines: Record<string, string>, unexpected: string[],
   pubs: Record<string, string> = {}) {
+  const files = new Map<string, string>();
+  for (const [s, line] of Object.entries(lines)) {
+    const key = parseKeyRecord(line);
+    if (!key?.fingerprint) continue;
+    const stem = keyFileStem(key.fingerprint);
+    files.set(`${stem}.txt`, httpsRecordLine('sdpp.net', s, line));
+    if (pubs[s]) files.set(`${stem}.pub`, publicKeyLine('sdpp.net', s, Buffer.from(pubs[s], 'base64')));
+  }
   await page.route(/^https:\/\//, async route => {
     const url = new URL(route.request().url());
     const selector = url.searchParams.get('selector');
-    if (selector && lines[selector] && url.href === `${relayUrl}?domain=sdpp.net&selector=${selector}`) {
-      return route.fulfill({ contentType: 'application/json', headers: ACAO, body: JSON.stringify(archiveReply('sdpp.net', selector)) });
+    const ph = selector && lines[selector] && parseKeyRecord(lines[selector])?.fingerprint;
+    if (selector && ph && url.href === relayRequest('sdpp.net', selector, ph)) {
+      return route.fulfill({ contentType: 'application/json', headers: ACAO,
+        body: JSON.stringify(archiveReply('sdpp.net', selector, undefined, undefined, ph)) });
     }
     // check-domain.html also looks up the domain age, starting at IANA's RDAP bootstrap registry (tests/signals.spec.ts).
     if (url.href === 'https://data.iana.org/rdap/dns.json') {
       return route.fulfill({ status: 404, contentType: 'text/plain', headers: ACAO, body: 'Not found' });
     }
-    const file = /^https:\/\/sdpp\.net\/\.well-known\/sdpp\/([a-z0-9-]+)\.(txt|pub)$/.exec(url.href);
-    const body = file && (file[2] === 'txt' ? lines[file[1]] : pubs[file[1]]);
+    const file = /^https:\/\/sdpp\.net\/\.well-known\/sdpp\/([a-z2-7]{4}(?:-[a-z2-7]{4}){4}\.(?:txt|pub))$/.exec(url.href);
+    const body = file ? files.get(file[1]) : undefined;
     if (file && body !== undefined) {
       return route.fulfill({ status: 200, contentType: 'text/plain', headers: ACAO, body: body + '\n' });
     }

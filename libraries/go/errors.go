@@ -25,7 +25,12 @@ var (
 	// Also matches ErrFormat.
 	ErrUnsupportedContainer = errors.New("sdpp: unsupported container")
 	// ErrDiscovery: key discovery (DNS / HTTPS) failed.
-	ErrDiscovery = errors.New("sdpp: discovery error")
+	ErrDiscovery            = errors.New("sdpp: discovery error")
+	ErrDomainMismatch       = errors.New("sdpp: public file domain mismatch")
+	ErrSelectorMismatch     = errors.New("sdpp: public file selector mismatch")
+	ErrKeyHashMismatch      = errors.New("sdpp: public key hash mismatch")
+	ErrKeyAlgorithmMismatch = errors.New("sdpp: public key algorithm mismatch")
+	ErrKeyFilenameMismatch  = errors.New("sdpp: public file name mismatch")
 	// ErrNoName: DNS answered that the name does not exist (NXDOMAIN). Also matches ErrDiscovery.
 	ErrNoName = errors.New("sdpp: no such name")
 	// ErrRevoked: DNS explicitly revokes the selector. Also matches ErrDiscovery.

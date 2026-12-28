@@ -60,7 +60,7 @@ public static class Sdpp
 
     /// <summary>Status: the key was authenticated by DNSSEC.</summary>
     public const string VerifiedDnssec = Core.VerifiedDnssec;
-    /// <summary>Status: the DNS key record was confirmed by the identical line over HTTPS on the signing domain.</summary>
+    /// <summary>Status: the DNS key record was confirmed by the matching labelled HTTPS file on the signing domain.</summary>
     public const string VerifiedDnsHttps = Core.VerifiedDnsHttps;
     public const string VerifiedDns = "Verified (DNS, 3 resolvers)";
     public const string VerifiedPublicRecord = "Verified (DNS + public record)";
@@ -185,7 +185,7 @@ public static class Sdpp
     public static string KeyFingerprint(byte[] publicKey)
     {
         Alg.ForPublicKey(publicKey);
-        return Core.B64(SHA512.HashData(publicKey));
+        return Core.B64(Core.KeyDigest(publicKey));
     }
 
     /// <summary><c>&lt;selector&gt;._sdpp.&lt;domain&gt;</c>, validated like record parsing.</summary>
@@ -197,34 +197,78 @@ public static class Sdpp
     /// only records with a trusted RFC 3161 timestamp before it verify.
     /// </summary>
     public static string DnsTxtRecord(byte[] publicKey, long? notAfter = null) =>
-        Core.KeyRecordLine(KeyAlgorithm(publicKey), publicKey, notAfter);
+        "v=SDPP1; " + Core.KeyRecordFields(publicKey, notAfter);
 
     /// <summary>The revocation key record <c>v=SDPP1; a=&lt;algorithm&gt;; ph=</c>.</summary>
     public static string RevocationTxtRecord(string algorithm = DefaultAlgorithm) => $"v=SDPP1; a={Alg.Require(algorithm).Name}; ph=";
 
-    private static string WellKnown(string domain, string selector, string extension)
+    /// <summary>The first 100 bits of a full SHA-512 fingerprint, in grouped lowercase RFC 4648 Base32.</summary>
+    public static string KeyFileStem(string ph)
     {
-        Core.Owner(domain, selector);
-        return $"https://{domain}/.well-known/sdpp/{selector}{extension}";
+        if (ph is not { Length: 88 }) throw new SdppFormatException("Invalid public key fingerprint");
+        var digest = Core.Decode64(ph, 64);
+        var stem = new StringBuilder(24);
+        for (int bit = 0; bit < 100; bit += 5)
+        {
+            if (bit > 0 && bit % 20 == 0) stem.Append('-');
+            int i = bit / 8;
+            int pair = (digest[i] << 8) | digest[i + 1];
+            stem.Append("abcdefghijklmnopqrstuvwxyz234567"[(pair >> (11 - bit % 8)) & 31]);
+        }
+        return stem.ToString();
     }
 
-    /// <summary><c>https://&lt;domain&gt;/.well-known/sdpp/&lt;selector&gt;.txt</c>.</summary>
-    public static string HttpsKeyUrl(string domain, string selector) => WellKnown(domain, selector, ".txt");
-
-    /// <summary>
-    /// The body to serve at <see cref="HttpsKeyUrl"/>: <see cref="DnsTxtRecord"/> (with the same <paramref name="notAfter"/>)
-    /// + LF, byte-identical to the DNS line.
-    /// </summary>
-    public static string HttpsKeyFile(byte[] publicKey, long? notAfter = null) => DnsTxtRecord(publicKey, notAfter) + "\n";
-
-    /// <summary><c>https://&lt;domain&gt;/.well-known/sdpp/&lt;selector&gt;.pub</c>.</summary>
-    public static string PublicKeyUrl(string domain, string selector) => WellKnown(domain, selector, ".pub");
-
-    /// <summary>The optional discovery file at <see cref="PublicKeyUrl"/>: <c>Base64(publicKey)</c> + LF. Verifiers never use it.</summary>
-    public static string PublicKeyFile(byte[] publicKey)
+    private static string WellKnown(string domain, string selector, string ph, string extension)
     {
-        Alg.ForPublicKey(publicKey);
-        return Core.B64(publicKey) + "\n";
+        Core.Owner(domain, selector);
+        return $"https://{domain}/.well-known/sdpp/{KeyFileStem(ph)}{extension}";
+    }
+
+    /// <summary><c>https://&lt;domain&gt;/.well-known/sdpp/&lt;hash-stem&gt;.txt</c>.</summary>
+    public static string HttpsKeyUrl(string domain, string selector, string ph) => WellKnown(domain, selector, ph, ".txt");
+
+    private static string KeyFileHeader(string domain, string selector)
+    {
+        Core.Owner(domain, selector);
+        return $"v=SDPP1; d={domain}; s={selector}; ";
+    }
+
+    /// <summary>The labelled HTTPS key file, with an optional retirement cutoff, ending in one LF.</summary>
+    public static string HttpsKeyFile(byte[] publicKey, string domain, string selector, long? notAfter = null) =>
+        KeyFileHeader(domain, selector) + Core.KeyRecordFields(publicKey, notAfter) + "\n";
+
+    /// <summary><c>https://&lt;domain&gt;/.well-known/sdpp/&lt;hash-stem&gt;.pub</c>.</summary>
+    public static string PublicKeyUrl(string domain, string selector, string ph) => WellKnown(domain, selector, ph, ".pub");
+
+    /// <summary>Labelled optional key download at <see cref="PublicKeyUrl"/>; never a source of authorization.</summary>
+    public static string PublicKeyFile(byte[] publicKey, string domain, string selector) =>
+        KeyFileHeader(domain, selector) + $"a={KeyAlgorithm(publicKey)}; p={Core.B64(publicKey)}\n";
+
+    /// <summary>Inspect either file by content only, without a lookup or an authorization decision.</summary>
+    public static PublishedKey InspectKeyFile(byte[] body) => PublishedKey.Parse(body, PublishedKey.Source.Offline);
+
+    /// <summary>Check an active file against the original publisher, full digest and requested filename, not the archive host.</summary>
+    public static PublishedKey ValidateKeyFile(byte[] body, string domain, string selector, string algorithm, string ph, string filename)
+    {
+        var file = InspectKeyFile(body);
+        file.Check(domain, selector, algorithm, ph, filename);
+        return file;
+    }
+
+    /// <summary>Reject conflicting files before publishing a batch, including a shared stem with different full hashes.</summary>
+    public static void CheckKeyFiles(IEnumerable<byte[]> bodies)
+    {
+        var files = new Dictionary<string, PublishedKey>();
+        foreach (var body in bodies)
+        {
+            var file = InspectKeyFile(body);
+            file.RequireActive();
+            var target = HttpsKeyUrl(file.Domain, file.Selector, file.Ph);
+            if (files.TryGetValue(target, out var prior) && (prior.Selector != file.Selector || prior.Ph != file.Ph
+                || prior.Algorithm != file.Algorithm || (prior.PublicKeyBase64 is null && file.PublicKeyBase64 is null && prior != file)))
+                throw new SdppDiscoveryException("Conflicting key files for " + target);
+            if (file.PublicKeyBase64 is null || prior is null) files[target] = file;
+        }
     }
 
     // --- 2. Signing ------------------------------------------------------------------------------------------
@@ -442,7 +486,7 @@ public static class Sdpp
     /// </summary>
     public static Report Verify(byte[] data, byte[]? sidecar = null, string? filename = null, string resolver = DefaultResolver,
         TsaRoots? tsaRoots = null, IEnumerable<string>? algorithms = null, Func<string, Answer>? lookupTxt = null,
-        Func<string, string, byte[]>? fetchHttpsKey = null, WitnessOptions? witness = null, Func<string, string, Answer?>? lookupProvider = null)
+        Func<string, string, string, byte[]>? fetchHttpsKey = null, WitnessOptions? witness = null, Func<string, string, Answer?>? lookupProvider = null)
     {
         ArgumentNullException.ThrowIfNull(data);
         resolver = CheckResolver(resolver);
@@ -490,19 +534,19 @@ public static class Sdpp
         Doh.Lookup(Core.Owner(domain, selector), CheckResolver(resolver));
 
     /// <summary>
-    /// GET <see cref="HttpsKeyUrl"/> and return the body: HTTPS only, no credentials, query or referrer, at most 256 octets,
+    /// GET <see cref="HttpsKeyUrl"/> and return the body: HTTPS only, no credentials, query or referrer, at most 512 octets,
     /// HTTP 200 and <c>text/plain</c>, following at most one redirect allowed by <see cref="RedirectAllowed"/>.
     /// </summary>
-    public static byte[] FetchHttpsKey(string domain, string selector) => Doh.FetchHttpsKey(domain, selector);
+    public static byte[] FetchHttpsKey(string domain, string selector, string ph) => Doh.FetchHttpsKey(domain, selector, ph);
 
     /// <summary>
     /// Whether a publisher HTTPS redirect may be followed: status 301, 302, 307 or 308 to
-    /// <c>https://&lt;alternate&gt;/.well-known/sdpp/&lt;selector&gt;.txt</c>, where the alternate is <c>www.&lt;domain&gt;</c>, or
+    /// <c>https://&lt;alternate&gt;/.well-known/sdpp/&lt;hash-stem&gt;.txt</c>, where the alternate is <c>www.&lt;domain&gt;</c>, or
     /// <c>&lt;domain&gt;</c> without its leading <c>www.</c> label when at least two labels remain; default port only, no
     /// userinfo, query or fragment. A relative <paramref name="location"/> is resolved against the request URL first.
     /// </summary>
-    public static bool RedirectAllowed(string domain, string selector, int status, string? location) =>
-        Doh.RedirectAllowed(domain, selector, status, location);
+    public static bool RedirectAllowed(string domain, string selector, string ph, int status, string? location) =>
+        Doh.RedirectAllowed(domain, selector, ph, status, location);
 
     /// <summary>True when every record (at least one) is Verified (DNSSEC) or Verified (DNS + HTTPS).</summary>
     public static bool IsVerified(Report report) =>

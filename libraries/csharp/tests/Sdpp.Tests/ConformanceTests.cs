@@ -11,6 +11,8 @@ public class VectorConformance
     public void KeyRecordWitnesses()
     {
         var f = Fx.Load("sdpp-witness-cases-01.json");
+        var expected = Sdpp.InspectKeyFile(Encoding.ASCII.GetBytes(f.S("https_record")));
+        Assert.Equal(f.S("url"), expected.Url);
         foreach (var test in f.GetProperty("cases").EnumerateArray())
         {
             var rows = new List<Witness>();
@@ -18,11 +20,10 @@ public class VectorConformance
             {
                 var c = f.GetProperty("captures").GetProperty(capture.GetString()!);
                 if (c.S("url") != f.S("url") || c.GetProperty("status").GetInt32() != 200) continue;
-                var body = c.S("body");
-                var line = body.EndsWith('\n') ? body[..^1] : body;
-                try { Core.ParseKeyRecord([line]); }
-                catch (SdppDiscoveryException) { continue; }
-                rows.Add(new(c.S("id"), [new(c.GetProperty("at").GetInt64(), line == f.S("record"), c.S("url"))], [], ""));
+                PublishedKey file;
+                try { file = PublishedKey.Parse(Encoding.UTF8.GetBytes(c.S("body")), PublishedKey.Source.Archive); }
+                catch (SdppFormatException) { continue; }
+                rows.Add(new(c.S("id"), [new(c.GetProperty("at").GetInt64(), file == expected, c.S("url"))], [], ""));
             }
             var result = KeyWitness.Assess(rows.ToArray(), f.GetProperty("now").GetInt64(),
                 new(MinWitnesses: test.GetProperty("minWitnesses").GetInt32()));
@@ -57,21 +58,22 @@ public class VectorConformance
             Assert.Equal(test.GetProperty("witness").GetBoolean(), calls > 0);
             Assert.Equal(0, report.HttpsLookups);
         }
-        var options = new WitnessOptions(MinWitnesses: 2, Threshold: 0, Get: (url, _, at) =>
+        var options = new WitnessOptions(MinWitnesses: 2, Threshold: 0, Get: (url, limit, at) =>
         {
             if (at != null)
             {
-                Assert.EndsWith("id_/" + f.S("url"), url);
-                return Encoding.ASCII.GetBytes(Fx.Ref.S("dns_txt") + "\n");
+                Assert.EndsWith("id_/" + Fx.Ref.S("https_url"), url);
+                Assert.Equal(512, limit);
+                return Encoding.ASCII.GetBytes(Fx.Ref.S("https_body"));
             }
             var indexes = f.GetProperty("indexes");
             var index = url.StartsWith("https://arquivo.pt/") ? indexes.S("arquivo") : indexes.GetProperty("ia").GetRawText();
-            return Encoding.UTF8.GetBytes(index.Replace("2026", "2016"));
+            return Encoding.UTF8.GetBytes(index.Replace("2026", "2016").Replace(f.S("url"), Fx.Ref.S("https_url")));
         });
         var sidecar = Sdpp.SignDetached(Fx.Content, "example.org", "key1", Fx.KeyOf("mldsa87-detached"),
             witnessPointers: ["perma:AB12-CD34"]);
         var verified = Sdpp.Verify(Fx.Content, sidecar, lookupProvider: (_, _) => new(Fx.Secure.Txt, "insecure"),
-            witness: options, fetchHttpsKey: (_, _) => throw new InvalidOperationException("publisher"));
+            witness: options, fetchHttpsKey: (_, _, _) => throw new InvalidOperationException("publisher"));
         Assert.Equal(Sdpp.VerifiedPublicRecord, verified.Records.Single().Status);
         Assert.True(verified.Summary().AllRecordsVerified);
         Assert.Equal("https://perma.cc/AB12-CD34", verified.Records.Single().Witnesses.Last().Links.Single());
@@ -121,10 +123,18 @@ public class VectorConformance
 
             Assert.Equal(v.S("dns_owner"), Sdpp.DnsName(domain, selector));
             Assert.Equal(v.S("dns_txt"), Sdpp.DnsTxtRecord(pub));
-            Assert.Equal(v.S("https_url"), Sdpp.HttpsKeyUrl(domain, selector));
-            Assert.Equal(v.S("https_body"), Sdpp.HttpsKeyFile(pub));
-            Assert.Equal(v.S("pub_url"), Sdpp.PublicKeyUrl(domain, selector));
-            Assert.Equal(v.S("pub_body"), Sdpp.PublicKeyFile(pub));
+            var ph = Sdpp.KeyFingerprint(pub);
+            Assert.Equal(v.S("https_url"), Sdpp.HttpsKeyUrl(domain, selector, ph));
+            Assert.Equal(v.S("https_body"), Sdpp.HttpsKeyFile(pub, domain, selector));
+            Assert.Equal(v.S("pub_url"), Sdpp.PublicKeyUrl(domain, selector, ph));
+            Assert.Equal(v.S("pub_body"), Sdpp.PublicKeyFile(pub, domain, selector));
+            foreach (var type in new[] { "https", "pub" })
+            {
+                var url = v.S(type + "_url");
+                var file = Sdpp.ValidateKeyFile(Encoding.UTF8.GetBytes(v.S(type + "_body")), domain, selector, alg, ph,
+                    url[(url.LastIndexOf('/') + 1)..]);
+                Assert.Equal(url, file.Url);
+            }
 
             var content = Convert.FromHexString(v.S("content_hex"));
             Assert.Equal(v.S("content_hash_base64"), Convert.ToBase64String(SHA512.HashData(content)));
@@ -325,7 +335,7 @@ public class DnsConformance
         var owner = root.S("dns_owner");
         Assert.Equal(vector.S("dns_owner"), owner);
         var sidecar = Fx.Line(vector.S("record"));
-        var publisher = vector.S("domain") + "/" + vector.S("selector");
+        var publisher = vector.S("https_url");
         var failures = new List<string>();
         foreach (var c in root.GetProperty("cases").EnumerateArray())
         {
@@ -338,7 +348,9 @@ public class DnsConformance
                 Dns = name => name != owner ? Fx.Empty
                     : state == "error" ? throw new SdppDiscoveryException("Simulated resolver failure")
                     : new Answer(txt, state),
-                Https = (_, _) => body is null ? throw new SdppDiscoveryException("Simulated HTTPS failure") : Encoding.UTF8.GetBytes(body),
+                Https = (domain, selector, ph) => domain != vector.S("domain") || selector != vector.S("selector") ||
+                    ph != vector.S("key_fingerprint_base64") || body is null
+                    ? throw new SdppDiscoveryException("Simulated HTTPS failure") : Encoding.UTF8.GetBytes(body),
             };
             var content = Convert.FromHexString(c.Str("content_hex") ?? vector.S("content_hex"));
             var report = net.Verify(content, sidecar);
@@ -363,7 +375,7 @@ public class DnsConformance
         var failures = new List<string>();
         foreach (var c in cases)
         {
-            var allowed = Sdpp.RedirectAllowed(c.S("domain"), c.S("selector"), c.GetProperty("status").GetInt32(), c.Str("location"));
+            var allowed = Sdpp.RedirectAllowed(c.S("domain"), c.S("selector"), c.S("ph"), c.GetProperty("status").GetInt32(), c.Str("location"));
             if (allowed != (c.S("expect") == "follow"))
                 failures.Add($"{c.S("domain")} {c.GetProperty("status").GetInt32()} {c.Str("location")}: expected {c.S("expect")}");
         }

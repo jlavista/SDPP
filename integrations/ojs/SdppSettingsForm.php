@@ -17,6 +17,8 @@ if (class_exists('PKP\form\Form')) {
 class SdppSettingsForm extends SdppBaseForm {
     private SdppPlugin $plugin;
     private int $contextId;
+    private array $validatedSelectors;
+    private array $before;
 
     public function __construct(SdppPlugin $plugin, int $contextId) {
         $this->plugin = $plugin;
@@ -38,7 +40,8 @@ class SdppSettingsForm extends SdppBaseForm {
         if ($domain === '' && !empty($_SERVER['HTTP_HOST'])) {
             $domain = SdppValidator::normalizeDomain((string) $_SERVER['HTTP_HOST']);
         }
-        $selector = (string) ($this->plugin->getSetting($this->contextId, 'activeSelector') ?: 'journal1');
+        $active = (string) $this->plugin->getSetting($this->contextId, 'activeSelector');
+        $selector = $active !== '' ? $active : 'journal1';
         $selectors = $this->plugin->getSetting($this->contextId, 'selectors');
         $entry = (is_array($selectors) && isset($selectors[$selector]) && is_array($selectors[$selector]))
             ? $selectors[$selector]
@@ -69,9 +72,9 @@ class SdppSettingsForm extends SdppBaseForm {
 
     public function validate($callHooks = true): bool {
         $domain = SdppValidator::normalizeDomain((string) $this->getData('domain'));
-        $selector = strtolower(trim((string) $this->getData('activeSelector')));
-        $txt = trim((string) $this->getData('keyTxt'));
-        $pub = trim((string) $this->getData('keyPub'));
+        $selector = trim((string) $this->getData('activeSelector'));
+        $txt = (string) $this->getData('keyTxt');
+        $pub = (string) $this->getData('keyPub');
 
         if (!SdppValidator::isValidDomain($domain)) {
             $this->addError('domain', 'Enter a valid journal domain (e.g. journal.example.org).');
@@ -79,24 +82,18 @@ class SdppSettingsForm extends SdppBaseForm {
         if (!SdppValidator::isValidSelector($selector)) {
             $this->addError('activeSelector', 'Selector must use lowercase letters, digits, and hyphens.');
         }
-        if ($txt !== '' && !SdppValidator::isValidKeyRecord($txt)) {
-            $this->addError('keyTxt', 'Key record must match "v=SDPP1; a=mldsa87|mldsa65; ph=...".');
-        }
-        if ($pub !== '' && !SdppValidator::isValidPublicKey($pub)) {
-            $this->addError('keyPub', 'Public key must be a valid Base64 ML-DSA public key.');
-        }
-
-        if ($txt !== '') {
-            $existingSelectors = $this->plugin->getSetting($this->contextId, 'selectors');
-            $existingTxt = (is_array($existingSelectors) && isset($existingSelectors[$selector]['txt']))
-                ? trim((string) $existingSelectors[$selector]['txt'])
-                : '';
-            if ($existingTxt !== '' && !SdppValidator::canUpdateKeyRecord($existingTxt, $txt)) {
-                $this->addError(
-                    'activeSelector',
-                    'Selector "' . $selector . '" is already published with a different key. Choose a new selector name (for example "' . $selector . '2") to rotate keys.'
-                );
+        try {
+            $selectors = (array) $this->plugin->getSetting($this->contextId, 'selectors');
+            $this->before = [$this->plugin->getSetting($this->contextId, 'domain'),
+                $this->plugin->getSetting($this->contextId, 'activeSelector'), $selectors];
+            if ($txt !== '' || $pub !== '') {
+                $selectors = SdppPublication::merge($selectors, $domain, $selector, $txt, $pub);
             }
+            $this->plugin->domainEntries($domain, $this->contextId, $selectors);
+            $this->validatedSelectors = $selectors;
+        } catch (InvalidArgumentException $e) {
+            $this->addError('keyTxt', $e->getMessage());
+            return false;
         }
         return parent::validate($callHooks);
     }
@@ -107,7 +104,7 @@ class SdppSettingsForm extends SdppBaseForm {
             : \TemplateManager::getManager($request);
         $pluginUrl = rtrim($request->getBaseUrl(), '/') . '/' . ltrim($this->plugin->getPluginPath(), '/');
         $selectors = $this->plugin->getSetting($this->contextId, 'selectors');
-        $existingSelectors = is_array($selectors) ? array_keys($selectors) : [];
+        $existingSelectors = is_array($selectors) ? array_map('strval', array_keys($selectors)) : [];
         $identity = $this->plugin->signingIdentity($this->contextId);
         $templateMgr->assign([
             'pluginName'            => $this->plugin->getName(),
@@ -121,25 +118,32 @@ class SdppSettingsForm extends SdppBaseForm {
     }
 
     public function execute(...$functionArgs): void {
+        $db = class_exists('PKP\db\DAORegistry') ? \Illuminate\Support\Facades\DB::connection()
+            : \Illuminate\Database\Capsule\Manager::connection();
+        $db->transaction(function () use ($db): void {
+            // All journals share a URL namespace. Lock the singleton even for a first publication with no settings row.
+            if (!$db->table('site')->lockForUpdate()->first()) {
+                throw new InvalidArgumentException('Cannot lock SDPP settings.');
+            }
+            $current = $this->plugin->currentSettings($this->contextId);
+            if ($this->before !== [$current['domain'] ?? null, $current['activeSelector'] ?? null, (array) ($current['selectors'] ?? [])]) {
+                throw new InvalidArgumentException('SDPP settings changed. Reload and check the published selectors.');
+            }
+            $journalIds = $db->table('plugin_settings')->where('plugin_name', strtolower($this->plugin->getName()))
+                ->where('setting_name', 'selectors')->pluck('context_id')->all();
+            $this->saveSettings($journalIds);
+        });
+        parent::execute(...$functionArgs);
+    }
+
+    private function saveSettings(array $journalIds): void {
         $domain = SdppValidator::normalizeDomain((string) $this->getData('domain'));
-        $selector = strtolower(trim((string) $this->getData('activeSelector')));
-        $txt = trim((string) $this->getData('keyTxt'));
-        $pub = trim((string) $this->getData('keyPub'));
-
-        $selectors = $this->plugin->getSetting($this->contextId, 'selectors');
-        if (!is_array($selectors)) {
-            $selectors = [];
-        }
-        if ($txt !== '') {
-            $revoking = SdppValidator::isRevocationRecord($txt);
-            $selectors[$selector] = ['txt' => $txt, 'pub' => $revoking ? '' : $pub];
-        }
-
-        $line = $selectors[$selector]['txt'] ?? '';
-        if (!SdppValidator::isValidKeyRecord($line) || SdppValidator::isRevocationRecord($line) || strpos($line, '; na=') !== false) {
+        $selector = trim((string) $this->getData('activeSelector'));
+        $selectors = $this->validatedSelectors;
+        $this->plugin->domainEntries($domain, $this->contextId, $selectors, $journalIds);
+        if (!SdppValidator::isActiveKeyRecord(SdppPublication::dns($selectors, $domain, $selector))) {
             $selector = (string) $this->plugin->getSetting($this->contextId, 'activeSelector');
-            $line = $selectors[$selector]['txt'] ?? '';
-            if (!SdppValidator::isValidKeyRecord($line) || SdppValidator::isRevocationRecord($line) || strpos($line, '; na=') !== false) {
+            if (!SdppValidator::isActiveKeyRecord(SdppPublication::dns($selectors, $domain, $selector))) {
                 $selector = '';
             }
         }
@@ -150,7 +154,5 @@ class SdppSettingsForm extends SdppBaseForm {
         $this->plugin->updateSetting($this->contextId, 'timestamp', (bool) $this->getData('timestamp'), 'bool');
         $this->plugin->updateSetting($this->contextId, 'showBadge', (bool) $this->getData('showBadge'), 'bool');
         $this->plugin->updateSetting($this->contextId, 'cliPath', trim((string) $this->getData('cliPath')), 'string');
-
-        parent::execute(...$functionArgs);
     }
 }

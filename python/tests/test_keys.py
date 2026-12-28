@@ -145,11 +145,13 @@ def test_publishing_helpers():
     assert sdpp.dns_txt_record(KEY65).startswith("v=SDPP1; a=mldsa65; ph=")
     assert sdpp.revocation_txt_record() == "v=SDPP1; a=mldsa87; ph="
     assert sdpp.revocation_txt_record("mldsa65") == "v=SDPP1; a=mldsa65; ph="
-    assert sdpp.https_key_url("example.org", "key1") == "https://example.org/.well-known/sdpp/key1.txt"
-    assert sdpp.https_key_file(public) == sdpp.dns_txt_record(public) + "\n"
-    assert sdpp.https_key_file(public, 1790812800) == f"v=SDPP1; a=mldsa87; ph={ph}; na=1790812800\n"
-    assert sdpp.public_key_url("example.org", "key1") == "https://example.org/.well-known/sdpp/key1.pub"
-    assert sdpp.public_key_file(public) == base64.b64encode(public).decode() + "\n"
+    base = "https://example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3"
+    assert sdpp.https_key_url("example.org", "key1", ph) == base + ".txt"
+    prefix = "v=SDPP1; d=example.org; s=key1; a=mldsa87; "
+    assert sdpp.https_key_file(public, "example.org", "key1") == prefix + f"ph={ph}\n"
+    assert sdpp.https_key_file(public, "example.org", "key1", 1790812800) == prefix + f"ph={ph}; na=1790812800\n"
+    assert sdpp.public_key_url("example.org", "key1", ph) == base + ".pub"
+    assert sdpp.public_key_file(public, "example.org", "key1") == prefix + "p=" + base64.b64encode(public).decode() + "\n"
     for domain, selector in [("Example.org", "key1"), ("example", "key1"), ("example.org", "_key"),
                              ("example.123", "key1"), ("xn--a.org", "key1"), ("a" * 64 + ".org", "key1")]:
         with pytest.raises(sdpp.FormatError):

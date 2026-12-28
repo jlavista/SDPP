@@ -5,7 +5,7 @@
 Sign files with your domain's post-quantum ML-DSA key (FIPS 204: ML-DSA-87 by default, ML-DSA-65 also supported)
 and verify signed files through DNS (DNSSEC, or three agreeing operators with witnesses enabled by default), with optional RFC 3161 trusted
 timestamps. Every hash is SHA-512. This package implements the common SDPP library API (`libraries/API.md`, version
-0.4.0-preview.7, for draft-lavista-sdpp-04). It has the same functions and behavior as the Go reference and the Python, Rust, C#
+0.4.0-preview.7, for draft-lavista-sdpp-05). It has the same functions and behavior as the Go reference and the Python, Rust, C#
 and Java libraries, with names in camelCase.
 
 - ESM only, Node.js 24 or later, no runtime dependencies. The protocol code is the site's browser verifier in
@@ -48,13 +48,13 @@ import * as sdpp from 'sdpp';
 
 // 1. Once: create a key (ML-DSA-87; generateKey('mldsa65') for ML-DSA-65) and publish its fingerprint.
 const key = sdpp.generateKey();
-await writeFile('key1.pem', await sdpp.exportPrivateKey(key, process.env.SDPP_PASSPHRASE), { mode: 0o600 });
+await writeFile('key1.pem', await sdpp.exportPrivateKey(key, 'example.com', 'key1', process.env.SDPP_PASSPHRASE), { mode: 0o600, flag: 'wx' });
 console.log(`${sdpp.dnsName('example.com', 'key1')}. TXT "${sdpp.dnsTxtRecord(key)}"`);
 // → key1._sdpp.example.com. TXT "v=SDPP1; a=mldsa87; ph=<Base64 SHA-512 of the public key>"
-// Prefer DNSSEC. For unsigned DNS, serve the same line at sdpp.httpsKeyUrl('example.com', 'key1') and confirm a witness copy before signing:
-await writeFile('key1.txt', sdpp.httpsKeyFile(key));
-// Optional discovery file (verifiers never need it), served at sdpp.publicKeyUrl('example.com', 'key1'):
-await writeFile('key1.pub', sdpp.publicKeyFile(key));
+// Publish only the two public files under /.well-known/sdpp/. Confirm a capture for unsigned DNS.
+const stem = sdpp.keyFileStem(sdpp.keyFingerprint(key));
+await writeFile(`${stem}.txt`, sdpp.httpsKeyFile(key, 'example.com', 'key1'), { flag: 'wx' });
+await writeFile(`${stem}.pub`, sdpp.publicKeyFile(key, 'example.com', 'key1'), { flag: 'wx' });
 
 // 2. Sign (offline). Embeds in supported formats, otherwise returns a detached sidecar.
 const signer = await sdpp.loadPrivateKey(await readFile('key1.pem'), process.env.SDPP_PASSPHRASE);
@@ -120,20 +120,36 @@ public key also accept the raw public key bytes.
 |---|---|
 | `generateKey(algorithm = 'mldsa87'): PrivateKey` | A new random key. |
 | `loadPrivateKey(data: Uint8Array \| string, passphrase?: string \| Uint8Array): Promise<PrivateKey>` | PEM `PRIVATE KEY` (PKCS#8 per RFC 9881, the `seed` or `both` form; `both` must match its seed, the expanded-only form is refused) or `ENCRYPTED PRIVATE KEY` (PBES2 with PBKDF2-HMAC-SHA256 or -SHA1 and AES-128/192/256-CBC). Byte passphrases must be UTF-8. |
-| `exportPrivateKey(key, passphrase?): Promise<string>` | Seed-only PKCS#8 PEM. With a passphrase: PBES2, PBKDF2-HMAC-SHA256 (600,000 iterations, 16-byte salt) and AES-256-CBC, readable by OpenSSL 3.5 and Python `cryptography`. |
+| `exportPrivateKey(key, domain, selector, passphrase?): Promise<string>` | Domain and selector labels followed by seed-only PKCS#8 PEM. With a passphrase: PBES2, PBKDF2-HMAC-SHA256 (600,000 iterations, 16-byte salt) and AES-256-CBC, readable by OpenSSL 3.5 and Python `cryptography`. |
 | `keyAlgorithm(key \| publicKey): Algorithm` | `'mldsa87'` or `'mldsa65'` (for a raw public key, from its length). |
 | `publicKey(key): Uint8Array` | The raw public key: 2,592 octets (ML-DSA-87) or 1,952 (ML-DSA-65). |
 | `keyFingerprint(key \| publicKey): string` | `Base64(SHA-512(public key))`, the 88-character `ph` value. |
 | `dnsName(domain, selector): string` | `<selector>._sdpp.<domain>`, after strict validation (lowercase A-labels; a `FormatError` otherwise). |
 | `dnsTxtRecord(key \| publicKey, notAfter?): string` | `v=SDPP1; a=<algorithm>; ph=<fingerprint>[; na=<notAfter>]`: the TXT record to publish. `notAfter` (Unix seconds, 0 to 253402300799; a `FormatError` otherwise) is the key's retirement cutoff: a record it signs then verifies only with a trusted RFC 3161 time no later than the cutoff. |
 | `revocationTxtRecord(algorithm = 'mldsa87'): string` | `v=SDPP1; a=mldsa87; ph=`. Publish in DNS immediately; refresh any website copy and captures. |
-| `httpsKeyUrl(domain, selector): string` | `https://<domain>/.well-known/sdpp/<selector>.txt` |
-| `httpsKeyFile(key \| publicKey, notAfter?): string` | `dnsTxtRecord(key, notAfter)` plus LF: the body to serve at `httpsKeyUrl`. |
-| `publicKeyUrl(domain, selector): string` | `https://<domain>/.well-known/sdpp/<selector>.pub` |
-| `publicKeyFile(key \| publicKey): string` | The Base64 public key plus LF: an optional discovery file (verifiers never use it). |
+| `keyFileStem(ph): string` | First 100 bits of the raw SHA-512 digest encoded as lowercase Base32 in five groups of four. |
+| `httpsKeyUrl(domain, selector, ph): string` | `https://<domain>/.well-known/sdpp/<stem>.txt` |
+| `httpsKeyFile(key \| publicKey, domain, selector, notAfter?): string` | Labeled `v,d,s,a,ph[,na]` record plus LF. |
+| `revocationKeyFile(domain, selector, algorithm?): string` | Labeled empty-`ph` tombstone. Keep the original digest for the URL. |
+| `publicKeyUrl(domain, selector, ph): string` | `https://<domain>/.well-known/sdpp/<stem>.pub` |
+| `publicKeyFile(key \| publicKey, domain, selector): string` | Labeled `v,d,s,a,p` record plus LF, for audits only. |
+| `inspectPublicFile(bytes, expected?)` | Recover the declared identity, fingerprint and URL offline. Optional expected `domain`, `selector`, `algorithm`, `fingerprint` and publication `filename` check the complete binding. A revocation has no recoverable URL or filename. Never authorizes a key. |
+| `checkKeyPublications(files)` | Check existing and proposed active file bytes together before writing. Rejects conflicting identities, selector reuse and conflicting retirement cutoffs. Use exclusive writes as well. |
 
 To rotate, create a new key under a new selector and keep the old key record published for as long as files signed
 with it should verify.
+
+For a historical check use the original signature's `domain`, `selector`, `algorithm` and
+`keyFingerprint` from the verification result, not a replacement DNS record. The fingerprint
+is available after local signature validation even when DNS is unavailable. Only contact the
+publisher with permission. This diagnostic does not establish past or current authorization.
+
+```js
+const { domain, selector, algorithm, keyFingerprint: fingerprint } = record;
+const filename = `${sdpp.keyFileStem(fingerprint)}.txt`;
+const body = await sdpp.fetchHttpsKey(domain, selector, fingerprint);
+const info = sdpp.inspectPublicFile(body, { domain, selector, algorithm, fingerprint, filename });
+```
 
 ### 2. Signing (offline)
 
@@ -183,16 +199,16 @@ The synthetic `sdpp-witness-cases-01.json` fixture exercises this policy offline
 | Signature | Description |
 |---|---|
 | `verifyOffline(data, { sidecar?, filename? }): Promise<OfflineResult[]>` | Checks digests and ML-DSA signatures with the enclosed keys, offline. Says nothing about domain authorization. |
-| `verify(data, { sidecar?, filename?, resolver = 'cloudflare', localDnssec?, tsaRoots?, algorithms?, lookupTxt?, lookupProvider?, witnesses?, minWitnesses?, threshold?, witnessGet?, fetchHttpsKey? }): Promise<Report>` | The draft's full procedure: the sidecar if given, otherwise the embedded signature, otherwise `Unsigned`. `tsaRoots` is `'public'`, a PEM bundle or `loadTsaRoots` output (absent or `null` skips timestamps). `algorithms` is the local policy (default both). `lookupTxt(name) → Answer` replaces DNS discovery; `fetchHttpsKey(domain, selector) → bytes or text` opts into publisher confirmation. |
+| `verify(data, { sidecar?, filename?, resolver = 'cloudflare', localDnssec?, tsaRoots?, algorithms?, lookupTxt?, lookupProvider?, witnesses?, minWitnesses?, threshold?, witnessGet?, fetchHttpsKey? }): Promise<Report>` | The draft's full procedure: the sidecar if given, otherwise the embedded signature, otherwise `Unsigned`. `tsaRoots` is `'public'`, a PEM bundle or `loadTsaRoots` output (absent or `null` skips timestamps). `algorithms` is the local policy (default both). `lookupTxt(name) → Answer` replaces DNS discovery; `fetchHttpsKey(domain, selector, ph) → bytes or text` opts into publisher confirmation. |
 | `lookupKey(domain, selector, { resolver? }): Promise<Answer>` | DNS-over-HTTPS TXT lookup with its DNSSEC state (`secure`, `insecure` or `indeterminate`). |
-| `fetchHttpsKey(domain, selector): Promise<Uint8Array>` | The body at `httpsKeyUrl`: HTTPS only, public destinations only, at most 256 octets, HTTP 200 and `text/plain`, at most one redirect allowed by `redirectAllowed`. |
-| `redirectAllowed(domain, selector, status, location): boolean` | Whether a redirect may be followed: 301, 302, 307 or 308 to the same path on the alternate host (`www.<domain>`, or the domain without its leading `www.`), HTTPS on the default port, no userinfo, query or fragment. |
+| `fetchHttpsKey(domain, selector, ph): Promise<Uint8Array>` | The body at `httpsKeyUrl`: HTTPS only, public destinations only, at most 512 octets, HTTP 200 and `text/plain`, at most one redirect allowed by `redirectAllowed`. |
+| `redirectAllowed(domain, selector, ph, status, location): boolean` | Whether a redirect may be followed: 301, 302, 307 or 308 to the same path on the alternate host (`www.<domain>`, or the domain without its leading `www.`), HTTPS on the default port, no userinfo, query or fragment. |
 | `isVerified(report): boolean` | True when the report has at least one record and every record has one of the four `Verified` statuses. |
 
 How a record's key is authorized: exactly one TXT record at `dnsName(d, s)` must begin with `v=SDPP1` and match
 `v=SDPP1; a=<the record's algorithm>; ph=<SHA-512 of the record's key>`. With a DNSSEC-secure answer the record is
-`Verified (DNSSEC)`. A consented HTTPS check after three matching answers must return identical
-bytes with at most one LF or CRLF for `Verified (DNS + HTTPS)`. An empty `ph=` in classified DNS
+`Verified (DNSSEC)`. A consented HTTPS check after three matching answers must return the exact
+labeled record with at most one LF or CRLF for `Verified (DNS + HTTPS)`. An empty `ph=` in classified DNS
 is `Revoked` without any website request. A record whose algorithm
 is unknown or refused by `algorithms` is `Unable to verify` without any lookup. At most 16 distinct owner names are
 looked up per file.

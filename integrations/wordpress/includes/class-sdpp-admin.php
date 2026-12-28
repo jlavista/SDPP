@@ -93,7 +93,7 @@ final class SDPP_Admin {
         }
 
         $active_sel = (string) ($settings['active_selector'] ?? 'press1');
-        $active_txt = (string) ($settings['selectors'][$active_sel]['txt'] ?? '');
+        $active_txt = SdppPublication::dns((array) $settings['selectors'], $settings['domain'], $active_sel);
         $configured = $active_txt !== '' && !SDPP_Validator::is_revocation_record($active_txt);
 
         wp_localize_script('sdpp-provenance-admin', 'SDPP_ADMIN', [
@@ -106,6 +106,7 @@ final class SDPP_Admin {
             'settings'             => [
                 'domain'          => $settings['domain'],
                 'active_selector' => $settings['active_selector'],
+                'active_dns'      => $active_txt,
                 'selectors'       => $settings['selectors'],
                 'embed'           => (bool) $settings['embed'],
             ],
@@ -119,12 +120,15 @@ final class SDPP_Admin {
             return;
         }
         check_admin_referer('sdpp_save_advanced');
-        $settings = SDPP_Validator::get_settings();
+        $settings = SDPP_Validator::get_settings($snapshot);
         $settings['auto_sign'] = !empty($_POST['sdpp_auto_sign']);
         $settings['embed'] = !empty($_POST['sdpp_embed']);
         $settings['timestamp'] = !empty($_POST['sdpp_timestamp']);
         $settings['cli_path'] = sanitize_text_field(wp_unslash((string) ($_POST['sdpp_cli_path'] ?? '')));
-        update_option('sdpp_provenance_settings', $settings, false);
+        if (!SDPP_Validator::save_settings($snapshot, $settings)) {
+            add_settings_error('sdpp_provenance', 'sdpp_save_failed', 'Settings changed or could not be saved. Reload before trying again.');
+            return;
+        }
         add_settings_error('sdpp_provenance', 'saved', 'Signing automation settings saved.', 'updated');
     }
 
@@ -135,13 +139,22 @@ final class SDPP_Admin {
         $settings = SDPP_Validator::get_settings();
         $cli = SDPP_Signer::cli_status();
         $active_sel = (string) ($settings['active_selector'] ?? 'press1');
-        $active_txt = (string) ($settings['selectors'][$active_sel]['txt'] ?? '');
+        try {
+            $publications = SdppPublication::index((array) $settings['selectors'], $settings['domain']);
+        } catch (InvalidArgumentException $e) {
+            $publications = [];
+            $publication_error = $e->getMessage();
+        }
+        $active_txt = array_column($publications, 'dns', 's')[$active_sel] ?? '';
         $configured = $active_txt !== '' && !SDPP_Validator::is_revocation_record($active_txt);
         ?>
         <div class="wrap sdpp-wrap">
             <h1>SDPP Provenance</h1>
             <p class="sdpp-lede">Set up post-quantum document signing for <strong><?php echo esc_html((string) $settings['domain']); ?></strong>. WordPress automatically serves your <code>/.well-known/sdpp/</code> files &mdash; no FTP or server edits required.</p>
             <?php settings_errors('sdpp_provenance'); ?>
+            <?php if (isset($publication_error)) : ?>
+                <div class="notice notice-error"><p><?php echo esc_html($publication_error); ?></p></div>
+            <?php endif; ?>
 
             <?php if ($configured) : ?>
             <div class="notice notice-success inline" style="margin: 12px 0; padding: 10px 14px;">
@@ -197,11 +210,11 @@ final class SDPP_Admin {
                             <input type="password" id="sdpp-existing-pass" autocomplete="off">
                         </label>
                         <p class="description" id="sdpp-existing-key-status" aria-live="polite"></p>
-                        <label>Or the key record (<code>&lt;selector&gt;.txt</code>) for the domain and selector above
-                            <input type="text" id="sdpp-paste-txt" placeholder="v=SDPP1; a=mldsa87; ph=...">
+                        <label>Or the labeled key record (<code>&lt;hash-stem&gt;.txt</code>) for the domain and selector above
+                            <textarea id="sdpp-paste-txt" rows="2" placeholder="v=SDPP1; d=example.org; s=press1; a=mldsa87; ph=..."></textarea>
                         </label>
-                        <label>Optional public key (<code>&lt;selector&gt;.pub</code>)
-                            <textarea id="sdpp-paste-pub" rows="2" placeholder="Base64 public key"></textarea>
+                        <label>Optional labeled public key (<code>&lt;hash-stem&gt;.pub</code>)
+                            <textarea id="sdpp-paste-pub" rows="2" placeholder="v=SDPP1; d=example.org; s=press1; a=mldsa87; p=..."></textarea>
                         </label>
                         <button type="button" class="button" id="sdpp-btn-save-existing">Save to WordPress</button>
                     </div>
@@ -309,22 +322,28 @@ final class SDPP_Admin {
                 </details>
             </section>
 
-            <?php if (!empty($settings['selectors']) && is_array($settings['selectors'])) : ?>
+            <?php if ($publications) : ?>
             <section class="sdpp-card">
                 <h2>Published selectors on this site</h2>
                 <table class="widefat striped">
                     <thead><tr><th>Selector</th><th>Key record (<code>/.well-known/sdpp/</code>)</th><th>Status</th></tr></thead>
                     <tbody>
-                        <?php foreach ($settings['selectors'] as $sel => $data) : ?>
+                        <?php foreach ($publications as $stem => $data) : ?>
+                        <?php
+                        $sel = $data['s'];
+                        $path = '/.well-known/sdpp/' . $stem;
+                        $url = 'https://' . $data['d'] . $path;
+                        ?>
                         <tr>
                             <td><code><?php echo esc_html((string) $sel); ?></code><?php echo $sel === $settings['active_selector'] ? ' <strong>(active)</strong>' : ''; ?></td>
                             <td>
-                                <a href="<?php echo esc_url(home_url('/.well-known/sdpp/' . $sel . '.txt')); ?>" target="_blank" rel="noopener">/.well-known/sdpp/<?php echo esc_html((string) $sel); ?>.txt</a>
+                                <a href="<?php echo esc_url($url . '.txt'); ?>" target="_blank" rel="noopener"><?php echo esc_html($path); ?>.txt</a>
                                 <?php if (!empty($data['pub'])) : ?>
-                                    &middot; <a href="<?php echo esc_url(home_url('/.well-known/sdpp/' . $sel . '.pub')); ?>" target="_blank" rel="noopener">.pub</a>
+                                    &middot; <a href="<?php echo esc_url($url . '.pub'); ?>" target="_blank" rel="noopener">.pub</a>
                                 <?php endif; ?>
                             </td>
-                            <td><code><?php echo esc_html(substr((string) ($data['txt'] ?? ''), 0, 42)); ?>&hellip;</code></td>
+                            <td><?php echo esc_html(SDPP_Validator::is_revocation_record($data['dns']) ? 'Revoked'
+                                : (str_contains($data['dns'], '; na=') ? 'Retired' : 'Published')); ?></td>
                         </tr>
                         <?php endforeach; ?>
                     </tbody>

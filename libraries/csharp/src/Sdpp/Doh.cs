@@ -690,15 +690,18 @@ internal static class Doh
 
     /// <summary>
     /// Whether a publisher HTTPS key redirect may be followed: status 301, 302, 307 or 308 to
-    /// <c>https://&lt;alternate&gt;/.well-known/sdpp/&lt;selector&gt;.txt</c> on the default port (absent or :443), without
+    /// <c>https://&lt;alternate&gt;/.well-known/sdpp/&lt;hash-stem&gt;.txt</c> on the default port (absent or :443), without
     /// userinfo, query or fragment. A relative Location is resolved against the request URL (RFC 3986 section 5.2).
     /// </summary>
-    public static bool RedirectAllowed(string domain, string selector, int status, string? location)
+    public static bool RedirectAllowed(string domain, string selector, string ph, int status, string? location)
     {
         if (domain is null || selector is null) return false;
-        try { Core.Owner(domain, selector); }
+        try
+        {
+            Core.Owner(domain, selector);
+            return RedirectOk(domain, $"/.well-known/sdpp/{Sdpp.KeyFileStem(ph)}.txt", status, location);
+        }
         catch (SdppFormatException) { return false; }
-        return RedirectOk(domain, $"/.well-known/sdpp/{selector}.txt", status, location);
     }
 
     /// <summary><see cref="RedirectAllowed"/> for any absolute <paramref name="path"/> on the validated <paramref name="domain"/>: the same path on the alternate host.</summary>
@@ -876,15 +879,15 @@ internal static class Doh
     }
 
     /// <summary>
-    /// GET <c>https://&lt;domain&gt;/.well-known/sdpp/&lt;selector&gt;.txt</c>, following at most one redirect allowed by
-    /// <see cref="RedirectAllowed"/>, and return the body (HTTP 200, text/plain, at most 256 octets).
+    /// GET <c>https://&lt;domain&gt;/.well-known/sdpp/&lt;hash-stem&gt;.txt</c>, following at most one redirect allowed by
+    /// <see cref="RedirectAllowed"/>, and return the body (HTTP 200, text/plain, at most 512 octets).
     /// </summary>
-    public static byte[] FetchHttpsKey(string domain, string selector) => FetchHttpsKey(domain, selector, PublisherNet.Real);
+    public static byte[] FetchHttpsKey(string domain, string selector, string ph) => FetchHttpsKey(domain, selector, ph, PublisherNet.Real);
 
-    internal static byte[] FetchHttpsKey(string domain, string selector, PublisherNet net)
+    internal static byte[] FetchHttpsKey(string domain, string selector, string ph, PublisherNet net)
     {
         Core.Owner(domain, selector);
-        return PublisherFetch(net, domain, $"/.well-known/sdpp/{selector}.txt", Core.MaxHttpsBody, 8,
+        return PublisherFetch(net, domain, $"/.well-known/sdpp/{Sdpp.KeyFileStem(ph)}.txt", Core.MaxHttpsBody, 8,
             "Publisher HTTPS key unavailable or invalid");
     }
 

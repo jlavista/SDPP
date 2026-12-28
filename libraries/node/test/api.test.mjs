@@ -16,6 +16,8 @@ const utf8 = value => new TextEncoder().encode(value);
 const CONTENT = text('hello, post-quantum world\n');
 const D = 'example.org', S = 'key1';
 const LINE87 = sdpp.dnsTxtRecord(KEY87);
+const PH87 = sdpp.keyFingerprint(KEY87);
+const HTTPS87 = sdpp.httpsKeyFile(KEY87, D, S).slice(0, -1);
 
 test('witness pointer grammar, three independent answers, failure isolation and byte replay', async () => {
   for (const c of WITNESS.pointers) {
@@ -39,9 +41,14 @@ test('witness pointer grammar, three independent answers, failure isolation and 
   const report = await sdpp.verify(CONTENT, { sidecar, threshold: 0, minWitnesses: 2,
     lookupProvider: () => ({ state: 'insecure', txt: [LINE87] }),
     witnessGet: async url => {
-      if (url.includes('cdx?')) return utf8(url.includes('arquivo.pt') ? WITNESS.indexes.arquivo : JSON.stringify(WITNESS.indexes.ia));
-      assert.ok(url.endsWith('id_/' + WITNESS.url));
-      return utf8(LINE87 + '\n');
+      const target = sdpp.httpsKeyUrl(D, S, PH87);
+      if (url.includes('cdx?')) {
+        assert.equal(new URL(url).searchParams.get('url'), target);
+        const rows = url.includes('arquivo.pt') ? WITNESS.indexes.arquivo : JSON.stringify(WITNESS.indexes.ia);
+        return utf8(rows.replaceAll(WITNESS.url, target));
+      }
+      assert.ok(url.endsWith('id_/' + target));
+      return utf8(HTTPS87 + '\n');
     } });
   assert.equal(report.records[0].status, sdpp.VERIFIED_PUBLIC_RECORD);
   assert.equal(report.records[0].onRecordSince, WITNESS.captures.old.at);
@@ -98,8 +105,8 @@ describe('keys', () => {
       assert.equal(sdpp.keyFingerprint(key), ph);
       assert.equal(sdpp.dnsTxtRecord(pub), `v=SDPP1; a=${algorithm}; ph=${ph}`);
       assert.equal(sdpp.dnsTxtRecord(key), sdpp.dnsTxtRecord(pub));
-      assert.equal(sdpp.httpsKeyFile(key), `v=SDPP1; a=${algorithm}; ph=${ph}\n`);
-      assert.equal(sdpp.publicKeyFile(pub), `${toB64(pub)}\n`);
+      assert.equal(sdpp.httpsKeyFile(key, D, S), `v=SDPP1; d=${D}; s=${S}; a=${algorithm}; ph=${ph}\n`);
+      assert.equal(sdpp.publicKeyFile(pub, D, S), `v=SDPP1; d=${D}; s=${S}; a=${algorithm}; p=${toB64(pub)}\n`);
       assert.equal(sdpp.revocationTxtRecord(algorithm), `v=SDPP1; a=${algorithm}; ph=`);
     }
     assert.equal(sdpp.generateKey().algorithm, 'mldsa87');
@@ -115,12 +122,83 @@ describe('keys', () => {
 
   test('DNS names and URLs', () => {
     assert.equal(sdpp.dnsName('example.org', 'key1'), 'key1._sdpp.example.org');
-    assert.equal(sdpp.httpsKeyUrl('example.org', 'key1'), 'https://example.org/.well-known/sdpp/key1.txt');
-    assert.equal(sdpp.publicKeyUrl('example.org', 'key1'), 'https://example.org/.well-known/sdpp/key1.pub');
+    assert.equal(sdpp.httpsKeyUrl(D, S, PH87), 'https://example.org/.well-known/sdpp/5aqw-yhgo-3mvm-eswf-ktje.txt');
+    assert.equal(sdpp.publicKeyUrl(D, S, PH87), 'https://example.org/.well-known/sdpp/5aqw-yhgo-3mvm-eswf-ktje.pub');
     for (const [domain, selector] of [['example', 'key1'], ['Example.org', 'key1'], ['example.123', 'k'], ['example.org', '_k'], ['example.org.', 'k']]) {
       assert.throws(() => sdpp.dnsName(domain, selector), sdpp.FormatError, `${domain}/${selector}`);
-      assert.throws(() => sdpp.httpsKeyUrl(domain, selector), sdpp.FormatError, `${domain}/${selector}`);
+      assert.throws(() => sdpp.httpsKeyUrl(domain, selector, PH87), sdpp.FormatError, `${domain}/${selector}`);
     }
+  });
+
+  test('public files bind the entire digest, not their local name or only the first 100 bits', () => {
+    const digest = sha512(text('abc'));
+    const ph = digest.toString('base64');
+    assert.equal(sdpp.keyFileStem(ph), '3wxt-limt-mf5l-vtcb-one2');
+    for (const invalid of ['', ph.slice(0, -2), ph.slice(0, -3) + 'x==', digest.subarray(1).toString('base64')]) {
+      assert.throws(() => sdpp.keyFileStem(invalid), sdpp.FormatError);
+    }
+    const after = Buffer.from(PH87, 'base64');
+    after[12] ^= 0x08;
+    const altered = after.toString('base64');
+    assert.equal(sdpp.keyFileStem(altered), sdpp.keyFileStem(PH87));
+    after[12] ^= 0x18;
+    assert.notEqual(sdpp.keyFileStem(after.toString('base64')), sdpp.keyFileStem(PH87));
+    const expected = { domain: D, selector: S, algorithm: 'mldsa87', fingerprint: PH87 };
+    const inspect = (line, context = expected) => sdpp.inspectPublicFile(utf8(line), context);
+    assert.throws(() => inspect(HTTPS87.replace(PH87, altered)), /key hash mismatch/);
+    assert.throws(() => inspect(HTTPS87, { ...expected, filename: 'wrong.txt' }), /filename mismatch/);
+    assert.throws(() => inspect(HTTPS87, { ...expected, domain: 'sub.example.org' }), /domain mismatch/);
+    assert.throws(() => inspect(HTTPS87, { ...expected, selector: 'key2' }), /selector mismatch/);
+    assert.throws(() => inspect(HTTPS87, { ...expected, algorithm: 'mldsa65' }), /algorithm mismatch/);
+    assert.throws(() => inspect(HTTPS87, { ...expected, fingerprint: sdpp.keyFingerprint(KEY65) }), /key hash mismatch/);
+    for (const file of [sdpp.httpsKeyFile(KEY87, D, S), sdpp.publicKeyFile(KEY87, D, S)]) {
+      const info = sdpp.inspectPublicFile(utf8(file));
+      assert.deepEqual([info.domain, info.selector, info.fingerprint, info.authorized], [D, S, PH87, false]);
+      assert.ok(info.url.endsWith('/' + info.filename));
+      for (const label of ['d=example.org; ', 's=key1; ']) {
+        assert.throws(() => inspect(file.replace(label, '')), sdpp.FormatError);
+        assert.throws(() => inspect(file.replace(label, label.repeat(2))), sdpp.FormatError);
+        assert.throws(() => inspect(file.replace(label, label[0] + '=; ')), sdpp.FormatError);
+      }
+    }
+    const revoked = sdpp.inspectPublicFile(utf8(sdpp.revocationKeyFile(D, S)));
+    assert.equal(revoked.url, null);
+    assert.equal(revoked.revoked, true);
+    assert.throws(() => inspect(sdpp.revocationKeyFile(D, S)), sdpp.FormatError);
+    for (const line of [HTTPS87, sdpp.publicKeyFile(KEY87, D, S).trimEnd()]) {
+      for (const ending of ['\r\n', '\n\n']) assert.throws(() => inspect(line + ending), sdpp.FormatError);
+    }
+    assert.notEqual(sdpp.httpsKeyUrl(D, S, PH87), sdpp.httpsKeyUrl(D, S, sdpp.keyFingerprint(KEY65)));
+  });
+
+  test('preflight checks both public filenames, owners and full fingerprints together', () => {
+    const pub = utf8(sdpp.publicKeyFile(KEY87, D, S));
+    const txt = utf8(HTTPS87);
+    const check = body => sdpp.checkKeyPublications([pub, txt, utf8(body)]);
+    check(sdpp.httpsKeyFile(KEY87, 'sub.example.org', S));
+    check(sdpp.httpsKeyFile(KEY87, D, S));
+    assert.throws(() => check(sdpp.httpsKeyFile(KEY87, D, 'key2')), /filename/);
+    assert.throws(() => check(sdpp.publicKeyFile(KEY65, D, S)), /selector/);
+    assert.throws(() => check(sdpp.httpsKeyFile(KEY87, D, S, 123)), /cutoff/);
+    assert.throws(() => check(sdpp.revocationKeyFile(D, S)), /original fingerprint/);
+    const collision = Buffer.from(PH87, 'base64');
+    collision[63] ^= 1;
+    assert.throws(() => check(HTTPS87.replace(PH87, collision.toString('base64'))), /filename/);
+  });
+
+  test('a signature supplies an independent lookup path, not authorization, without DNS', async () => {
+    const sidecar = await sdpp.signDetached(CONTENT, D, S, KEY87);
+    const report = await sdpp.verify(CONTENT, {
+      sidecar, lookupTxt: () => { throw new Error('offline'); }, fetchHttpsKey: noNetwork,
+    });
+    const [record] = report.records;
+    assert.equal(record.status, 'Unable to verify');
+    assert.equal(record.keyFingerprint, PH87);
+    const url = sdpp.httpsKeyUrl(record.domain, record.selector, record.keyFingerprint);
+    assert.equal(url, sdpp.inspectPublicFile(utf8(HTTPS87)).url);
+    assert.equal(report.httpsLookups, 0);
+    const wrong = await sdpp.verify(text('changed'), { sidecar, lookupTxt: noNetwork });
+    assert.equal(wrong.records[0].keyFingerprint, undefined);
   });
 
   test('private key files: seed-only PKCS#8, encrypted PBES2 export, passphrases', async () => {
@@ -231,12 +309,15 @@ describe('signing and verification', () => {
       ['secure', [`${LINE87}x`, LINE87], null, 'Unable to verify', 0, 'ambiguous'],
       ['secure', ['v=SDPP1', LINE87], null, 'Unable to verify', 0, 'ambiguous'],
       ['secure', [`${LINE87}x`], null, 'Unable to verify', 0],
-      ['insecure', [LINE87], `${LINE87}\n`, 'Verified (DNS + HTTPS)', 1],
-      ['insecure', [LINE87], `${LINE87}\r\n`, 'Verified (DNS + HTTPS)', 1],
-      ['insecure', [LINE87], LINE87, 'Verified (DNS + HTTPS)', 1],
-      ['insecure', [LINE87], utf8(`${LINE87}\n`), 'Verified (DNS + HTTPS)', 1],
-      ['insecure', [LINE87], `${LINE87}\n\n`, 'Unable to verify', 1],
-      ['insecure', [LINE87], `${LINE87} \n`, 'Unable to verify', 1],
+      ['insecure', [LINE87], `${HTTPS87}\n`, 'Verified (DNS + HTTPS)', 1],
+      ['insecure', [LINE87], `${HTTPS87}\r\n`, 'Verified (DNS + HTTPS)', 1],
+      ['insecure', [LINE87], HTTPS87, 'Verified (DNS + HTTPS)', 1],
+      ['insecure', [LINE87], utf8(`${HTTPS87}\n`), 'Verified (DNS + HTTPS)', 1],
+      ['insecure', [LINE87], `${HTTPS87}\n\n`, 'Unable to verify', 1],
+      ['insecure', [LINE87], `${HTTPS87} \n`, 'Unable to verify', 1],
+      ['insecure', [LINE87], LINE87, 'Unable to verify', 1, 'malformed'],
+      ['insecure', [LINE87], HTTPS87.replace('example.org', 'sub.example.org'), 'Unable to verify', 1, 'domain mismatch'],
+      ['insecure', [LINE87], HTTPS87.replace('key1', 'other'), 'Unable to verify', 1, 'selector mismatch'],
       ['insecure', [LINE87], `${otherKey}\n`, 'Unable to verify', 1],
       ['insecure', [LINE87], null, 'Unable to verify', 1],
       ['secure', [revoked], null, 'Revoked', 0],
@@ -264,9 +345,9 @@ describe('signing and verification', () => {
           if (state === 'error') throw new Error('resolver down');
           return { txt, state };
         },
-        fetchHttpsKey: (domain, selector) => {
+        fetchHttpsKey: (domain, selector, ph) => {
           https++;
-          assert.deepEqual([domain, selector], [D, S]);
+          assert.deepEqual([domain, selector, ph], [D, S, PH87]);
           if (body === null) throw new Error('unavailable');
           return body;
         },
@@ -293,7 +374,7 @@ describe('signing and verification', () => {
       sidecar: all,
       witnesses: [],
       lookupProvider: name => name === 'k65._sdpp.example.com' ? { txt: [LINE65], state: 'insecure' } : { txt: [LINE87], state: 'secure' },
-      fetchHttpsKey: () => `${LINE65}\n`,
+      fetchHttpsKey: () => sdpp.httpsKeyFile(KEY65, 'example.com', 'k65'),
     });
     assert.deepEqual(report.records.map(r => [r.status, r.algorithm]), [
       ['Verified (DNSSEC)', 'mldsa87'], ['Verified (DNSSEC)', 'mldsa87'], ['Verified (DNS + HTTPS)', 'mldsa65'], ['Invalid', 'mldsa87'],
@@ -341,23 +422,23 @@ describe('signing and verification', () => {
   });
 
   test('redirectAllowed', () => {
-    const url = (host, selector = 'key1') => `https://${host}/.well-known/sdpp/${selector}.txt`;
-    for (const status of [301, 302, 307, 308]) assert.equal(sdpp.redirectAllowed(D, 'key1', status, url('www.example.org')), true, String(status));
-    assert.equal(sdpp.redirectAllowed('www.example.org', 'key1', 301, url('example.org')), true);
-    assert.equal(sdpp.redirectAllowed(D, 'key1', 301, url('www.example.org:443')), true);
-    assert.equal(sdpp.redirectAllowed(D, 'key1', 301, '//www.example.org/.well-known/sdpp/key1.txt'), true);
+    const url = (host, stem = sdpp.keyFileStem(PH87)) => `https://${host}/.well-known/sdpp/${stem}.txt`;
+    for (const status of [301, 302, 307, 308]) assert.equal(sdpp.redirectAllowed(D, 'key1', PH87, status, url('www.example.org')), true, String(status));
+    assert.equal(sdpp.redirectAllowed('www.example.org', 'key1', PH87, 301, url('example.org')), true);
+    assert.equal(sdpp.redirectAllowed(D, 'key1', PH87, 301, url('www.example.org:443')), true);
+    assert.equal(sdpp.redirectAllowed(D, 'key1', PH87, 301, url('www.example.org').slice(6)), true);
     for (const [status, location] of [
       [303, url('www.example.org')], [300, url('www.example.org')], [200, url('www.example.org')],
       [301, url('www.example.org').replace('https:', 'http:')], [301, url('www.example.org', 'key2')], [301, url('cdn.example.org')],
       [301, url('www.example.org:8443')], [301, url('user@www.example.org')], [301, `${url('www.example.org')}?x=1`],
       [301, `${url('www.example.org')}#f`], [301, '/.well-known/sdpp/key1.txt'], [301, url('example.org')], [301, 'not a url'],
-    ]) assert.equal(sdpp.redirectAllowed(D, 'key1', status, location), false, `${status} ${location}`);
-    assert.equal(sdpp.redirectAllowed('www.example', 'key1', 301, url('example')), false);
+    ]) assert.equal(sdpp.redirectAllowed(D, 'key1', PH87, status, location), false, `${status} ${location}`);
+    assert.equal(sdpp.redirectAllowed('www.example', 'key1', PH87, 301, url('example')), false);
   });
 
   test('fetchHttpsKey refuses names that are not public DNS hostnames', async () => {
-    await assert.rejects(sdpp.fetchHttpsKey('printer.local', 'key1'), sdpp.DiscoveryError);
-    await assert.rejects(sdpp.fetchHttpsKey('Example.org', 'key1'), sdpp.FormatError);
+    await assert.rejects(sdpp.fetchHttpsKey('printer.local', 'key1', PH87), sdpp.DiscoveryError);
+    await assert.rejects(sdpp.fetchHttpsKey('Example.org', 'key1', PH87), sdpp.FormatError);
   });
 });
 
@@ -607,13 +688,16 @@ describe('conformance 1: test vectors', { skip: PENDING.vectors }, () => {
       assert.equal(sdpp.keyFingerprint(pub), v.key_fingerprint_base64, v.id);
       assert.equal(sdpp.dnsName(v.domain, v.selector), v.dns_owner.replace(/\.$/, ''), v.id);
       assert.equal(sdpp.dnsTxtRecord(pub), v.dns_txt, v.id);
-      assert.equal(sdpp.httpsKeyUrl(v.domain, v.selector), v.https_url, v.id);
-      assert.equal(sdpp.httpsKeyFile(pub), v.https_body, v.id);
-    assert.equal(sdpp.httpsKeyFile(pub, 1800000000), `${v.dns_txt}; na=1800000000\n`, v.id);
+      assert.equal(sdpp.httpsKeyUrl(v.domain, v.selector, v.key_fingerprint_base64), v.https_url, v.id);
+      assert.equal(sdpp.httpsKeyFile(pub, v.domain, v.selector), v.https_body, v.id);
+      assert.equal(sdpp.httpsKeyFile(pub, v.domain, v.selector, 1800000000), `${v.https_body.trimEnd()}; na=1800000000\n`, v.id);
     assert.ok(Array.isArray(sdpp.DEFAULT_ROOT_ANCHORS) && sdpp.DEFAULT_ROOT_ANCHORS.length >= 2);
     assert.equal(typeof sdpp.archivalImprintInput, 'function');
-      assert.equal(sdpp.publicKeyUrl(v.domain, v.selector), v.pub_url, v.id);
-      assert.equal(sdpp.publicKeyFile(pub), v.pub_body, v.id);
+      assert.equal(sdpp.publicKeyUrl(v.domain, v.selector, v.key_fingerprint_base64), v.pub_url, v.id);
+      assert.equal(sdpp.publicKeyFile(pub, v.domain, v.selector), v.pub_body, v.id);
+      for (const [body, url] of [[v.https_body, v.https_url], [v.pub_body, v.pub_url]]) {
+        assert.equal(sdpp.inspectPublicFile(utf8(body)).url, url, v.id);
+      }
       const content = hex(v.content_hex);
       assert.equal(toB64(sha512(content)), v.content_hash_base64, v.id);
       const record = sdpp.parseRecord(v.record);
@@ -730,7 +814,7 @@ describe('conformance 3: DNS and HTTPS assurance', { skip: PENDING.dns }, () => 
 
   test('redirect cases', () => {
     for (const r of DNS.redirect_cases) {
-      assert.equal(sdpp.redirectAllowed(r.domain, r.selector, r.status, r.location) ? 'follow' : 'reject', r.expect,
+      assert.equal(sdpp.redirectAllowed(r.domain, r.selector, r.ph, r.status, r.location) ? 'follow' : 'reject', r.expect,
         `${r.domain}/${r.selector}: HTTP ${r.status} to ${r.location}`);
     }
   });

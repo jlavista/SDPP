@@ -1,6 +1,7 @@
 services:
   sdpp.validator:
     class: Drupal\sdpp\Service\SdppValidator
+    arguments: ['@config.storage.active']
   sdpp.signer:
     class: Drupal\sdpp\Service\SdppSigner
     arguments: ['@config.factory', '@file_system', '@logger.factory', '@sdpp.validator']

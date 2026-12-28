@@ -49,8 +49,8 @@ def secure(name: str) -> sdpp.Answer:
     return sdpp.Answer((TXT[name],) if name in TXT else (), "secure")
 
 
-def no_https(domain: str, selector: str) -> bytes:
-    raise AssertionError(f"unexpected HTTPS fetch for {domain}/{selector}")
+def no_https(domain: str, selector: str, ph: str) -> bytes:
+    raise AssertionError(f"unexpected HTTPS fetch for {domain}/{selector}/{ph}")
 
 
 def statuses(data: bytes, filename: str | None = None, sidecar: bytes | None = None, lookup=secure) -> list[str]:

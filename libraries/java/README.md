@@ -3,7 +3,7 @@
 **Preview:** This version supports key record witnesses and three-resolver agreement.
 
 Java implementation of the Simple Domain Provenance Protocol (SDPP), library version 0.4.0-preview.7
-([`draft-lavista-sdpp-04`](../../public/drafts/draft-lavista-sdpp-04.md)). A domain signs files with a post-quantum
+([`draft-lavista-sdpp-05`](../../public/drafts/draft-lavista-sdpp-05.md)). A domain signs files with a post-quantum
 ML-DSA key (FIPS 204: `mldsa87`, the default, or `mldsa65`) and authorizes the key with a DNS TXT record. Verifiers
 check that record with DNSSEC or, for proven unsigned delegations, three agreeing DNS resolvers
 followed by witness lookups by default. Every hash is SHA-512. Records live in a `.sdpp` sidecar or are embedded in one of 16 file formats, and can
@@ -61,12 +61,14 @@ SigningKey key = Sdpp.generateKey();
 Files.writeString(Path.of("news.key"),
         Sdpp.exportPrivateKey(key, "example.com", "news", "correct horse battery staple"));
 
-// Publish the TXT record, preferably with DNSSEC. For unsigned DNS, serve the same line
-// over HTTPS and confirm a matching witness capture before signing.
+// Publish the TXT record, preferably with DNSSEC. For unsigned DNS, serve the labelled
+// HTTPS file as text/plain and confirm a matching witness capture before signing.
 byte[] publicKey = Sdpp.publicKey(key);
 System.out.println(Sdpp.dnsName("example.com", "news"));     // news._sdpp.example.com
 System.out.println(Sdpp.dnsTxtRecord(publicKey));            // v=SDPP1; a=mldsa87; ph=<Base64 SHA-512 of the key>
-System.out.println(Sdpp.httpsKeyUrl("example.com", "news")); // serve Sdpp.httpsKeyFile(publicKey) here as text/plain
+String ph = Sdpp.keyFingerprint(publicKey);
+System.out.println(Sdpp.httpsKeyUrl("example.com", "news", ph));
+System.out.print(Sdpp.httpsKeyFile(publicKey, "example.com", "news"));
 
 // Sign. The record is embedded when the format allows it; otherwise signFile returns a detached .sdpp sidecar.
 byte[] photo = Files.readAllBytes(Path.of("photo.png"));
@@ -162,10 +164,38 @@ seed)`, `algorithm()`, `seed()` and `publicKey()`, and `toString()` never shows 
 | `String dnsName(String domain, String selector)` | Returns `<selector>._sdpp.<domain>` after validating both. |
 | `String dnsTxtRecord(byte[] publicKey[, Long notAfter])` | Returns `v=SDPP1; a=<algorithm>; ph=<fingerprint>`, then `; na=<notAfter>` when `notAfter` is not null: the key's retirement cutoff in Unix seconds, from 0 to 253402300799 (see "Verifying"). |
 | `String revocationTxtRecord([String algorithm])` | Returns `v=SDPP1; a=<algorithm>; ph=`, which revokes the selector. |
-| `String httpsKeyUrl(String domain, String selector)` | Returns `https://<domain>/.well-known/sdpp/<selector>.txt`. |
-| `String httpsKeyFile(byte[] publicKey[, Long notAfter])` | Returns `dnsTxtRecord(publicKey, notAfter)` + LF, the body to serve at `httpsKeyUrl`. |
-| `String publicKeyUrl(String domain, String selector)` | Returns `https://<domain>/.well-known/sdpp/<selector>.pub`. |
-| `String publicKeyFile(byte[] publicKey)` | Returns `Base64(publicKey)` + LF, an optional discovery file. Verifiers never use it. |
+| `String keyFileStem(String ph)` | Groups the first 20 lowercase RFC 4648 Base32 symbols of the decoded fingerprint in fours, separated by hyphens. |
+| `String httpsKeyUrl(String domain, String selector, String ph)` | Returns `https://<domain>/.well-known/sdpp/<hash-stem>.txt`. |
+| `String httpsKeyFile(byte[] publicKey, String domain, String selector[, Long notAfter])` | `v=SDPP1; d=<domain>; s=<selector>; a=<algorithm>; ph=<fingerprint>[; na=<notAfter>]` + LF (512 octets maximum). |
+| `String publicKeyUrl(String domain, String selector, String ph)` | Returns `https://<domain>/.well-known/sdpp/<hash-stem>.pub`. |
+| `String publicKeyFile(byte[] publicKey, String domain, String selector)` | `v=SDPP1; d=<domain>; s=<selector>; a=<algorithm>; p=<Base64(publicKey)>` + LF (4096 octets maximum). Optional download, never used for authorization. |
+| `PublishedKey inspectKeyFile(byte[] body)` | Parses either file offline, even renamed. Returns the declared domain, selector, algorithm, full `ph`, optional `notAfter` or `publicKeyBase64`, and reconstructed `filename()` and `url()`. Malformed files throw `SdppFormatException`. |
+| `PublishedKey validateKeyFile(byte[] body, String domain, String selector, String algorithm, String ph, String filename)` | Also checks the original publisher identity, algorithm, full fingerprint and original filename. `SdppDiscoveryException` distinguishes mismatches. |
+| `void checkKeyFiles(Collection<byte[]> bodies)` | Check a publication batch for conflicting selectors or keys at the same domain and stem before writing. |
+
+The DNS selector stays independent of the filename. Both writers use the signing flow's canonical lowercase
+ASCII domain (including any subdomain; use IDNA A-labels, no trailing dot) and validated selector. `ph` is
+canonical padded Base64 of SHA-512 over only the FIPS 204 `pkEncode` bytes: 1952 for ML-DSA-65 or 2592 for
+ML-DSA-87. The stem uses only the first 100 digest bits, never the Base64 text. Never overwrite another
+publication at the same URL. Offline inspection, validation and archives accept no line ending or one LF.
+Only direct HTTPS confirmation of `.txt` also accepts CRLF. A different valid capture at the exact URL
+conflicts; malformed captures are unavailable.
+
+To inspect a historical key independently of current DNS, use the original signature's `Record r`:
+
+```java
+String expectedPh = Sdpp.keyFingerprint(r.publicKey());
+byte[] body = Sdpp.fetchHttpsKey(r.domain(), r.selector(), expectedPh); // only with consent
+PublishedKey copy = Sdpp.validateKeyFile(body, r.domain(), r.selector(), r.algorithm(),
+        expectedPh, Sdpp.keyFileStem(expectedPh) + ".txt");
+```
+
+If only the domain and selector are known, first obtain the current `ph` from DNS. For a labelled
+revocation (`ph=` with no `na`), `inspectKeyFile` returns the declared domain, selector and algorithm,
+`revoked() == true`, and `null` for `filename()` and `url()`. Only the saved prior digest or key can
+recover that location. Active validation and publication checks reject revocations. Neither inspection
+nor a consistent copy establishes ownership or past authorization. `verify` still requires DNS,
+checks the retirement cutoff and respects revocation.
 
 **Key files.** A private key file names the domain and selector its key signs for. The whole file, at most 16,384
 octets (`MAX_KEY_FILE`), is exactly:
@@ -225,17 +255,18 @@ text formats such as `.html` and `.json`), `.existingSidecar(byte[])`, `.embed(b
 | `List<OfflineResult> verifyOffline(byte[] data[, VerifyOptions o])` | Checks each record's digest and signature against the key it encloses, without network access. Throws `SdppFormatException` for malformed framing. |
 | `Report verify(byte[] data[, VerifyOptions o])` | Runs the draft's full procedure: parse, policy, digest, signature, timestamps and key record (DNSSEC or three resolvers with witnesses enabled by default), including revocation. |
 | `Answer lookupKey(String domain, String selector[, String resolver])` | Looks up the TXT record over DoH (RFC 8484, DO bit set). `state` is `secure`, `insecure` (proven unsigned delegation) or `indeterminate`. |
-| `byte[] fetchHttpsKey(String domain, String selector)` | Fetches the HTTPS key file: HTTPS only, at most 256 octets, `text/plain`, at most one allowed redirect. |
-| `boolean redirectAllowed(String domain, String selector, int status, String location)` | True only for a 301, 302, 307 or 308 redirect between `<domain>` and `www.<domain>` for the same key file. |
+| `byte[] fetchHttpsKey(String domain, String selector, String ph)` | Fetches the raw HTTPS key file: HTTPS only, at most 512 octets, `text/plain`, at most one allowed redirect. |
+| `boolean redirectAllowed(String domain, String selector, String ph, int status, String location)` | True only for a 301, 302, 307 or 308 redirect between `<domain>` and `www.<domain>` for the same hash path. |
 | `boolean isVerified(Report report)` | True when the report has at least one record and every record is verified. |
 
 `VerifyOptions.builder()` has `.sidecar(byte[])`, `.filename(String)`, `.resolver(String)` (a `RESOLVERS` name),
 `.tsaRoots(byte[] pem | String pemOrPublic | List<X509Certificate>)` (null skips timestamps; `"public"` uses
 `PUBLIC_TSA_ROOTS_PEM`), `.algorithms(Collection<String>)` (local policy; a refused record is `Unable to verify` with
-a reason containing `policy`), `.lookupTxt(Function<String,Answer>)`, `.fetchHttpsKey(BiFunction<String,String,byte[]>)`
+a reason containing `policy`), `.lookupTxt(Function<String,Answer>)`, `.fetchHttpsKey(VerifyOptions.HttpsFetcher)`
 and `.build()`. The lookup uses a trusted validating resolver unless the caller supplies `lookupTxt`.
 Publisher contact is off by default. Use `.fetchHttpsKey(Sdpp::fetchHttpsKey)` only with permission to share the
-reader's IP address, selector and time. A direct confirmation cannot replace the three-resolver check or override a conflict.
+reader's IP address, key URL and time. The callback receives `(domain, selector, ph)`. A direct confirmation
+cannot replace the three-resolver check or override a conflict.
 
 For unsigned DNS, three independent operators must return the same key record. Key record witnesses
 are then checked by default; they see the key URL, address and time, not the file or signature.

@@ -3,7 +3,7 @@
 **Preview:** This version supports key record witnesses and three-resolver agreement.
 
 This is the Rust implementation of the **Simple Domain Provenance Protocol** (SDPP) library API, version 0.4.0-preview.7
-(`libraries/API.md`). It implements the protocol defined in `draft-lavista-sdpp-04` (`public/drafts/`).
+(`libraries/API.md`). It implements the protocol defined in `draft-lavista-sdpp-05` (`public/drafts/`).
 
 You sign files offline with a post-quantum **ML-DSA** key (FIPS 204). The default algorithm is `mldsa87`; `mldsa65`
 is also supported. Every hash is SHA-512. Verifiers check each signature against the key record published at
@@ -58,8 +58,10 @@ fn main() -> sdpp::Result<()> {
     std::fs::write("sdpp-key.pem", sdpp::export_private_key(&key, "example.com", "s1", Some("passphrase"))?)?;
     let public = sdpp::public_key(&key);
     println!("{} TXT \"{}\"", sdpp::dns_name("example.com", "s1")?, sdpp::dns_txt_record(&public, None)?);
-    // Prefer DNSSEC. For unsigned DNS, serve this line as text/plain at this URL and confirm a matching witness capture before signing.
-    print!("{}\n{}", sdpp::https_key_url("example.com", "s1")?, sdpp::https_key_file(&public, None)?);
+    // Serve the labeled record as text/plain and, for unsigned DNS, confirm a matching witness capture.
+    let ph = sdpp::key_fingerprint(&public)?;
+    let url = sdpp::https_key_url("example.com", "s1", &ph)?;
+    print!("{url}\n{}", sdpp::https_key_file(&public, "example.com", "s1", None)?);
 
     // Load the key file and sign as the domain and selector it names. The signature is embedded when the format
     // supports it.
@@ -86,10 +88,12 @@ The DNS key record looks like `v=SDPP1; a=mldsa87; ph=<Base64 SHA-512 of the pub
 so it fits in one TXT string. The full public key is carried in every signature record (`p=`).
 
 To revoke a selector, publish `sdpp::revocation_txt_record(Some("mldsa87"))?`, which gives `v=SDPP1; a=mldsa87; ph=`.
-DNS revokes immediately on a classified answer. Refresh any website copy and request new captures.
+DNS revokes immediately on a classified answer. Use `https_record_file` with the **saved original fingerprint**
+to label the revocation for the original URL and request new captures. Never derive a filename from empty `ph=`.
 
 To retire a key without revoking it, republish its record with a cutoff:
-`sdpp::dns_txt_record(&public, Some(not_after))?` appends `; na=<not_after>` (Unix seconds). After that, a signature
+`sdpp::dns_txt_record(&public, Some(not_after))?` appends `; na=<not_after>` (Unix seconds). Supply the same cutoff
+to `https_key_file`; the filename does not change. After that, a signature
 verifies only if it has a trusted RFC 3161 timestamp that places it at or before the cutoff.
 
 Before you co-sign a file you received from someone else, you can remove its existing records with
@@ -112,7 +116,7 @@ Every fallible function returns `sdpp::Result<T>` (`Result<T, sdpp::Error>`). Na
 | `DEFAULT_TSA_URLS: [&str; 2]` | `http://timestamp.digicert.com`, then `https://timestamp.sectigo.com`. This is a tool default; the protocol names no TSA. |
 | `PUBLIC_TSA_ROOTS_PEM: &str` | Built-in public RFC 3161 TSA roots: 16 certificates, including DigiCert Trusted Root G4 and USERTrust RSA. |
 | `DNSSEC_ROOT_DS` | IANA root DS tuples `(SHA-256 digest, valid_from, valid_until)` in Unix seconds, including expired anchors. For archival tools; `verify` does not validate saved DNSSEC chains. |
-| `MAX_SIGNED_PART`, `MAX_RECORD_LINE`, `MAX_TIMESTAMPS`, `MAX_RECORDS`, `MAX_SDPP_DATA`, `MAX_SOURCE_URI`, `MAX_LOOKUPS`, `MAX_HTTPS_KEY_FILE` | The draft's limits, as `usize`: 65,536, 131,072, 4, 16, 1,048,576, 2,048, 16 and 256. |
+| `MAX_SIGNED_PART`, `MAX_RECORD_LINE`, `MAX_TIMESTAMPS`, `MAX_RECORDS`, `MAX_SDPP_DATA`, `MAX_SOURCE_URI`, `MAX_LOOKUPS`, `MAX_HTTPS_KEY_FILE`, `MAX_PUBLIC_KEY_FILE` | The draft's limits, as `usize`: 65,536, 131,072, 4, 16, 1,048,576, 2,048, 16, 512 and 4,096. |
 | `MAX_EVIDENCE_FIELDS: usize` | 8: the most unsigned evidence fields after `b` in one record (`tst`, `dns`, `wit` and unknown names together). |
 | `MAX_KEY_FILE: usize` | 16,384: the largest private key file, in octets, that `key_file_label` and `load_key_file` read. |
 | `PBKDF2_ITERATIONS: u32` | 600,000. These are the PBKDF2-HMAC-SHA256 iterations used by `export_private_key`. |
@@ -134,10 +138,36 @@ Every fallible function returns `sdpp::Result<T>` (`Result<T, sdpp::Error>`). Na
 | `dns_name(domain: &str, selector: &str) -> Result<String>` | Returns the owner name `<selector>._sdpp.<domain>`. Names are validated like record parsing does. |
 | `dns_txt_record(public: &[u8], not_after: Option<u64>) -> Result<String>` | Returns `v=SDPP1; a=<algorithm>; ph=<fingerprint>`, plus `; na=<not_after>` when a retirement cutoff is given. The cutoff is Unix seconds from 0 to 253402300799; any other value is `Error::InvalidArgument`. |
 | `revocation_txt_record(algorithm: Option<&str>) -> Result<String>` | Returns `v=SDPP1; a=<algorithm>; ph=`. The default algorithm is `mldsa87`. |
-| `https_key_url(domain: &str, selector: &str) -> Result<String>` | Returns `https://<domain>/.well-known/sdpp/<selector>.txt`. |
-| `https_key_file(public: &[u8], not_after: Option<u64>) -> Result<String>` | Returns `dns_txt_record(public, not_after)` plus LF, the body to serve at `https_key_url`. |
-| `public_key_url(domain: &str, selector: &str) -> Result<String>` | Returns `https://<domain>/.well-known/sdpp/<selector>.pub`. |
-| `public_key_file(public: &[u8]) -> Result<String>` | Returns `Base64(public)` plus LF, an optional discovery file. Verifiers never use it. |
+| `key_file_stem(ph: &str) -> Result<String>` | Decodes the canonical full fingerprint and encodes its first 100 bits as five groups of four lowercase RFC 4648 Base32 symbols separated by hyphens. |
+| `https_key_url(domain: &str, selector: &str, ph: &str) -> Result<String>` | Returns `https://<domain>/.well-known/sdpp/<hash-stem>.txt`. |
+| `https_key_file(public: &[u8], domain: &str, selector: &str, not_after: Option<u64>) -> Result<String>` | Returns `v=SDPP1; d=<domain>; s=<selector>; a=<algorithm>; ph=<fingerprint>[; na=<cutoff>]` plus LF. |
+| `https_record_file(domain: &str, selector: &str, ph: &str, dns_line: &str) -> Result<String>` | Labels a canonical DNS key or revocation line for an independently known fingerprint. |
+| `public_key_url(domain: &str, selector: &str, ph: &str) -> Result<String>` | Returns `https://<domain>/.well-known/sdpp/<hash-stem>.pub`. |
+| `public_key_file(public: &[u8], domain: &str, selector: &str) -> Result<String>` | Returns `v=SDPP1; d=<domain>; s=<selector>; a=<algorithm>; p=<Base64(public)>` plus LF. Optional discovery only. |
+| `inspect_key_file(body: &[u8]) -> Result<KeyFileInfo>` | Parses a saved `.txt` or `.pub` by content, without a filename or network. `Ok` means internally consistent, not authorized. |
+| `validate_key_file(body: &[u8], domain: &str, selector: &str, algorithm: &str, ph: &str, filename: &str) -> Result<KeyFileInfo>` | Also compares the original identity, full fingerprint, algorithm and requested publisher basename. |
+| `check_key_publications(files) -> Result<()>` | Pass existing and proposed file bodies together as an iterator of byte slices before writing. Rejects conflicting owners, hashes, algorithms or cutoffs at one domain and stem. |
+
+Use the same canonical values as signing: lowercase ASCII domain (including subdomains and canonical IDNA
+A-labels), no trailing dot, and the configured DNS selector. `key_fingerprint` hashes the raw FIPS 204
+`pkEncode` bytes exactly once: 32-byte `ρ` followed by packed `t1`, 1,952 bytes total for `mldsa65`, 2,592 for
+`mldsa87`. It excludes labels, PEM, encodings and filenames. The full SHA-512 digest uses standard padded
+Base64. Never hash the Base64 string or use the short stem to decide whether a key matches.
+
+For the `mldsa87-detached` test key, DNS uses `key1._sdpp.example.org`. The file at
+`https://example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt` contains:
+
+```text
+v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==
+```
+
+`inspect_key_file(&std::fs::read("download.txt")?)?` recovers `domain`, `selector`, `algorithm`, `ph`,
+`not_after`, `filename`, `url` and (for `.pub`) `public_key`. A labeled revocation (`ph=`) retains its
+domain, selector and algorithm but returns empty strings for `ph`, `filename` and `url`. It cannot pass
+active-key validation. Inspection does not check live revocation or prove ownership. Offline files and
+archive captures allow no terminator or one LF. A `.pub` never permits CRLF.
+The same key has the same stem across domains, but each domain needs its own labeled contents. Do not
+silently replace an existing file: two selectors for the same key on one domain would share one URL.
 
 `load_private_key` accepts these forms:
 
@@ -263,13 +293,21 @@ Signing never uses the network.
 | `verify(data: &[u8], options: &VerifyOptions) -> Result<Report>` | Runs the draft's full verification procedure on every record. It returns an error only for invalid options; every verification failure is a status. |
 | `verify_offline(data: &[u8], sidecar: Option<&[u8]>, filename: Option<&str>) -> Result<Vec<OfflineResult>>` | Checks the digest and the ML-DSA signature against the enclosed key only, without network access. This is not provenance. |
 | `lookup_key(domain: &str, selector: &str, resolver: &str) -> Result<Answer>` | Looks up the TXT record over DNS-over-HTTPS (RFC 8484, DO bit set). Returns the answer with its DNSSEC state (`Secure`, `Insecure` or `Indeterminate`). |
-| `fetch_https_key(domain: &str, selector: &str) -> Result<Vec<u8>>` | Fetches the publisher's HTTPS key file. See the notes below the table. |
-| `redirect_allowed(domain: &str, selector: &str, status: u16, location: &str) -> bool` | Applies the draft's single-redirect rule between `<domain>` and `www.<domain>`. |
+| `fetch_https_key(domain: &str, selector: &str, ph: &str) -> Result<Vec<u8>>` | Fetches the labeled `.txt` and checks the original domain, selector and full fingerprint. |
+| `lookup_https_key(domain: &str, selector: &str, algorithm: Option<&str>, ph: &str) -> Result<KeyFileInfo>` | Explicit independent HTTPS inspection, also checking the expected algorithm when supplied. Does not authorize a key. |
+| `redirect_allowed(domain: &str, selector: &str, ph: &str, status: u16, location: &str) -> bool` | Applies the single-redirect rule between `<domain>` and `www.<domain>` at the same hash path. |
 | `is_verified(report: &Report) -> bool` | Returns true when there is at least one record and every record is Verified. |
 
-`fetch_https_key` uses HTTPS only. The response must be HTTP 200 with type `text/plain` and at most 256 octets. It
-follows at most one redirect, and only one that `redirect_allowed` permits. `verify` then requires the body to equal
-the DNS line byte for byte, plus at most one LF or CRLF.
+`fetch_https_key` uses HTTPS only. The response must be HTTP 200 with type `text/plain` and at most 512 octets.
+It follows at most one permitted redirect. The body must name the original publisher, not the redirect host.
+`verify` checks the algorithm, full digest and retirement cutoff against the signed document and DNS.
+Only direct HTTPS confirmation of a `.txt` also permits one CRLF. Unlabeled DNS text is not a public file.
+
+For an explicit historical lookup or when SDPP DNS is unavailable, compute `ph` with
+`key_fingerprint(&record.public_key)?` and use `lookup_https_key(&record.domain, &record.selector,
+Some(&record.algorithm), &ph)?` with permission to contact the publisher. If only the domain and selector
+are known, obtain the current fingerprint from DNS first. A surviving file cannot establish past authorization.
+`verify` does not fall back to publisher contact on DNS failure, mismatch or revocation.
 
 A key record with a retirement cutoff (`na`) is checked on every path. The record verifies
 only if a direct timestamp token passes and its time plus accuracy is at or before `na`. This needs `tsa_roots`.
@@ -287,14 +325,17 @@ Otherwise the record is `Unable to verify`, with a reason like
 - `lookup_txt: Option<Box<dyn Fn(&str) -> Result<Answer>>>`: a test hook that replaces network access. It receives the
   owner name without a trailing dot. If it returns `Err`, discovery fails.
 - `fetch_https_key`: off by default. Set `Some(Box::new(sdpp::fetch_https_key))` only with permission to share
-  the reader's IP address, selector and time with the publisher, or supply a custom callback. An error fails discovery.
+  the reader's IP address, key path and time with the publisher, or supply a callback taking `(domain, selector, ph)`.
+  An error fails discovery.
 
 For unsigned DNS, three independent operators must return the same key record. Key record witnesses
 are then checked by default; they see the key URL, address and time, not the file or signature.
 A matching capture in the latest matching run earns `Verified (DNS + public record)`, with a new-key
 warning (`recent`) while the oldest match is less than 30 days old. Without a match the result remains
 `Verified (DNS, 3 resolvers)` unless a requested HTTPS check is made.
-The newest conflicting capture gives `Unable to verify`; live DNS revocation always wins. DNSSEC
+Only a well-formed labeled `.txt` capture at the exact requested URL counts. A different record there, including
+a labeled revocation, is a conflict; malformed captures are unavailable. The newest conflicting capture gives
+`Unable to verify`; live DNS revocation always wins. DNSSEC
 skips witnesses. Internet Archive and Arquivo.pt supply raw copies; Perma.cc is link-only.
 
 Use `VerifyOptions.witness` (`WitnessPolicy`) to choose `ids`, `min_witnesses` (1 or 2) and `threshold` (the `recent` warning age in seconds). Clear `ids` to disable all services. Use `lookup_provider` for independent test answers and `get` for recorded replies. Read `RecordResult.public_record`; use `witness_pointers` when signing.
@@ -388,6 +429,8 @@ at 1, and the default is 1. `renew` (default `false`) timestamps the record's la
 - `UnsupportedContainer`
 - `UnsupportedProfile`
 - `Discovery`
+- `DomainMismatch`, `SelectorMismatch`, `KeyAlgorithmMismatch`, `KeyHashMismatch`, `KeyFilenameMismatch`:
+  distinct discovery errors for a well-formed publisher file that differs from independent expectations.
 - `Revoked`
 - `Evidence`: unusable RFC 3161 evidence.
 - `Key`: a private key or key file that cannot be loaded.
@@ -422,7 +465,8 @@ fixtures from `../../fixtures`, or from `$SDPP_REPO/fixtures` when set. The Go l
   one-octet tampering.
 - **Office payload limit.**
 
-`tests/api.rs` checks `witness_pointers` on every signing function and key records with `na`.
+`tests/api.rs` checks renamed publisher files, digest-prefix collisions, rotation, cross-owner isolation,
+witness conflicts, `witness_pointers` on every signing function and key records with `na`.
 Unit tests in `src/doh.rs` check HTTPS key name, redirect and response rules without a network.
 
 `tests/evidence.rs` runs `fixtures/sdpp-evidence-vectors-00.json` for extensible evidence framing

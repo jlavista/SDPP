@@ -21,7 +21,8 @@ import dns.rdatatype
 import httpx
 from concurrent.futures import ThreadPoolExecutor
 
-from .core import CANDIDATE, MAX_HTTPS_KEY, Answer, DiscoveryError, FormatError, key_record, owner, to_answer
+from .core import (CANDIDATE, MAX_HTTPS_KEY, Answer, DiscoveryError, FormatError, input_domain, key_file_stem,
+                   key_record, owner, to_answer)
 from .live_dnssec import Capture, validate_live
 
 RESOLVERS = {
@@ -251,9 +252,10 @@ def lookup_key(domain: str, selector: str, *, resolver: str = "cloudflare") -> A
     return lookup(owner(domain, selector), resolver)
 
 
-def https_key_url(domain: str, selector: str) -> str:
+def https_key_url(domain: str, selector: str, ph: str) -> str:
+    domain = input_domain(domain)
     owner(domain, selector)
-    return f"https://{domain}/.well-known/sdpp/{selector}.txt"
+    return f"https://{domain}/.well-known/sdpp/{key_file_stem(ph)}.txt"
 
 
 def alternate_host(domain: str) -> str | None:
@@ -297,14 +299,14 @@ def _remove_dot_segments(path: str) -> str:
     return "".join(output)
 
 
-def redirect_allowed(domain: str, selector: str, status: int, location: str | None) -> bool:
-    """True only for HTTP 301, 302, 307 or 308 to `https://<alternate>/.well-known/sdpp/<selector>.txt` on the
+def redirect_allowed(domain: str, selector: str, ph: str, status: int, location: str | None) -> bool:
+    """True only for HTTP 301, 302, 307 or 308 to `https://<alternate>/.well-known/sdpp/<stem>.txt` on the
     default port, without userinfo, query or fragment. A relative `Location` is resolved against the request URL."""
     try:
-        owner(domain, selector)
+        url = urlsplit(https_key_url(domain, selector, ph))
     except FormatError:
         return False
-    return _redirect_ok(domain, f"/.well-known/sdpp/{selector}.txt", status, location)
+    return _redirect_ok(url.hostname, url.path, status, location)
 
 
 def _redirect_ok(domain: str, path: str, status: int, location: str | None) -> bool:
@@ -390,11 +392,10 @@ def _fetch(domain: str, path: str, limit: int, seconds: float, what: str,
         raise DiscoveryError(f"{what} unavailable: {exc}") from exc
 
 
-def fetch_https_key(domain: str, selector: str, *, exact_url: bool = False) -> bytes:
-    """GET `https://<domain>/.well-known/sdpp/<selector>.txt`: HTTPS only, no credentials, query or referrer, at most
-    256 octets, HTTP 200 and `text/plain`, at most one redirect allowed by `redirect_allowed`. Returns the body."""
-    owner(domain, selector)
-    return _fetch(domain, f"/.well-known/sdpp/{selector}.txt", MAX_HTTPS_KEY, 8, "Publisher HTTPS key line", exact_url=exact_url)
+def fetch_https_key(domain: str, selector: str, ph: str, *, exact_url: bool = False) -> bytes:
+    """Fetch at most 512 octets from the hash URL; transport only, no record validation."""
+    url = urlsplit(https_key_url(domain, selector, ph))
+    return _fetch(url.hostname, url.path, MAX_HTTPS_KEY, 8, "Publisher HTTPS key line", exact_url=exact_url)
 
 
 def _https_target(url: str) -> tuple[str, str]:

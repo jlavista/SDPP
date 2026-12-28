@@ -56,9 +56,9 @@ final class SDPP_REST {
         }
 
         $domain = SDPP_Validator::normalize_domain((string) ($params['domain'] ?? ''));
-        $selector = strtolower(trim((string) ($params['selector'] ?? '')));
-        $txt = trim((string) ($params['txt'] ?? ''));
-        $pub = trim((string) ($params['pub'] ?? ''));
+        $selector = trim((string) ($params['selector'] ?? ''));
+        $txt = (string) ($params['txt'] ?? '');
+        $pub = (string) ($params['pub'] ?? '');
         $set_active = !isset($params['set_active']) || (bool) $params['set_active'];
 
         if (!SDPP_Validator::is_valid_domain($domain)) {
@@ -67,39 +67,21 @@ final class SDPP_REST {
         if (!SDPP_Validator::is_valid_selector($selector)) {
             return new WP_Error('sdpp_invalid_selector', 'Use lowercase letters, digits, and hyphens for the selector.', ['status' => 400]);
         }
-        if (!SDPP_Validator::is_valid_key_record($txt)) {
-            return new WP_Error('sdpp_invalid_txt', 'Key record must start with "v=SDPP1; a=mldsa87|mldsa65; ph=...".', ['status' => 400]);
-        }
-        if ($pub !== '' && !SDPP_Validator::is_valid_public_key($pub)) {
-            return new WP_Error('sdpp_invalid_pub', 'Public key must be a valid Base64 ML-DSA public key.', ['status' => 400]);
-        }
-
-        $settings = SDPP_Validator::get_settings();
-        $settings['domain'] = $domain;
+        $settings = SDPP_Validator::get_settings($snapshot);
         if (!is_array($settings['selectors'])) {
-            $settings['selectors'] = [];
+            return new WP_Error('sdpp_settings', 'Cannot preserve stored selectors.', ['status' => 409]);
         }
-
-        $revoking = SDPP_Validator::is_revocation_record($txt);
-        $existing = $settings['selectors'][$selector] ?? null;
-        if (
-            is_array($existing) &&
-            !empty($existing['txt']) &&
-            !SDPP_Validator::can_update_key_record($existing['txt'], $txt)
-        ) {
-            return new WP_Error(
-                'sdpp_selector_exists',
-                'Selector "' . $selector . '" is already published with a different key. Per SDPP rules, choose a new selector name (for example, "' . $selector . '2") to rotate keys instead of replacing an existing selector.',
-                ['status' => 409]
-            );
+        try {
+            $settings['selectors'] = SdppPublication::merge($settings['selectors'], $domain, $selector, $txt, $pub);
+        } catch (InvalidArgumentException $e) {
+            return new WP_Error('sdpp_publication', $e->getMessage(), ['status' => 409]);
         }
-
-        $settings['selectors'][$selector] = [
-            'txt'        => $txt,
-            'pub'        => $revoking ? '' : $pub,
-            'updated_at' => gmdate('c'),
-        ];
-        if ($revoking || str_contains($txt, '; na=')) {
+        $settings['domain'] = $domain;
+        $settings['selectors'][$selector]['updated_at'] = gmdate('c');
+        $entry = $settings['selectors'][$selector];
+        $base = 'https://' . $domain . '/.well-known/sdpp/' . SdppPublication::stem($entry['ph']);
+        $dns = SdppPublication::read($entry['txt'], 'txt', $domain, $selector)['dns'];
+        if (!SDPP_Validator::is_active_key_record($dns)) {
             if ($settings['active_selector'] === $selector) {
                 $settings['active_selector'] = '';
             }
@@ -107,30 +89,30 @@ final class SDPP_REST {
             $settings['active_selector'] = $selector;
         }
 
-        update_option('sdpp_provenance_settings', $settings, false);
+        if (!SDPP_Validator::save_settings($snapshot, $settings)) {
+            return new WP_Error('sdpp_save_failed', 'Settings changed or could not be saved. Reload and check the published selectors.', ['status' => 409]);
+        }
 
         return new WP_REST_Response([
             'ok'              => true,
             'domain'          => $domain,
             'selector'        => $selector,
             'active_selector' => $settings['active_selector'],
-            'https_txt_url'   => home_url('/.well-known/sdpp/' . $selector . '.txt'),
-            'https_pub_url'   => $pub !== '' ? home_url('/.well-known/sdpp/' . $selector . '.pub') : '',
+            'dns_txt'         => $dns,
+            'ph'              => $entry['ph'],
+            'https_txt_url'   => $base . '.txt',
+            'https_pub_url'   => $entry['pub'] !== '' ? $base . '.pub' : '',
         ], 200);
     }
 
     public static function delete_selector(WP_REST_Request $request): WP_REST_Response|WP_Error {
-        $selector = strtolower(trim((string) $request->get_param('selector')));
+        $selector = trim((string) $request->get_param('selector'));
         if (!SDPP_Validator::is_valid_selector($selector)) {
             return new WP_Error('sdpp_invalid_selector', 'Invalid selector.', ['status' => 400]);
         }
         $settings = SDPP_Validator::get_settings();
         if (isset($settings['selectors'][$selector])) {
-            unset($settings['selectors'][$selector]);
-            if ($settings['active_selector'] === $selector) {
-                $settings['active_selector'] = '';
-            }
-            update_option('sdpp_provenance_settings', $settings, false);
+            return new WP_Error('sdpp_permanent_binding', 'Cannot delete a published selector. Revoke it in DNS and publish a labeled ph= tombstone at its existing URL.', ['status' => 409]);
         }
         return new WP_REST_Response(['ok' => true], 200);
     }
@@ -177,8 +159,7 @@ final class SDPP_REST {
         $configured_domain = SDPP_Validator::normalize_domain((string) ($settings['domain'] ?? ''));
         $active_selector = strtolower(trim((string) ($settings['active_selector'] ?? '')));
         $selectors = is_array($settings['selectors'] ?? null) ? $settings['selectors'] : [];
-        $selector_entry = isset($selectors[$selector]) && is_array($selectors[$selector]) ? $selectors[$selector] : null;
-        $expected_txt = is_array($selector_entry) ? trim((string) ($selector_entry['txt'] ?? '')) : '';
+        $expected_txt = SdppPublication::dns($selectors, $configured_domain, $selector);
         $site = $active_selector . '._sdpp.' . $configured_domain;
         if ($configured_domain === '' || $active_selector === '') {
             return new WP_Error('sdpp_identity_mismatch', 'This site has no active key to sign with. Nothing was saved.', ['status' => 400]);

@@ -56,7 +56,7 @@ internal static class KeyWitness
             policy.Threshold, policy.MinWitnesses);
     }
 
-    private sealed record Capture(long At, string Line, string Link);
+    private sealed record Capture(long At, PublishedKey File, string Link);
     private sealed record Entry(DateTime Expires, Capture[] Captures, string Note);
     private static readonly Dictionary<string, Entry> Cache = new();
     private static readonly Dictionary<string, DateTime> Backoff = new();
@@ -123,9 +123,10 @@ internal static class KeyWitness
         return stamps.OrderByDescending(p => p.Key).Take(8).Select(p => (p.Key, p.Value));
     }
 
-    private static Entry Read(string id, string target, long now, WitnessOptions policy)
+    private static Entry Read(string id, PublishedKey expected, long now, WitnessOptions policy)
     {
-        var key = id + ":" + target;
+        var target = expected.Url ?? throw new SdppDiscoveryException("A revocation has no lookup URL");
+        var key = id + ":" + target + ":" + expected.Selector + ":" + expected.Ph;
         if (policy.Get == null)
             lock (Cache)
                 if (Cache.TryGetValue(key, out var hit) && hit.Expires > DateTime.UtcNow) return hit;
@@ -144,13 +145,9 @@ internal static class KeyWitness
             foreach (var (at, stamp) in Dates(id, target, Fetch(index, 65536, null), now))
             {
                 var link = replay + stamp + "id_/" + target;
-                var body = Fetch(link, 256, at);
-                if (body.Length > 256 || body.Any(b => b > 127)) continue;
-                var line = Encoding.ASCII.GetString(body);
-                if (line.EndsWith('\n')) line = line[..^1];
-                try { Core.ParseKeyRecord([line]); }
-                catch (SdppDiscoveryException) { continue; }
-                captures.Add(new Capture(at, line, link));
+                var body = Fetch(link, Core.MaxHttpsBody, at);
+                try { captures.Add(new Capture(at, PublishedKey.Parse(body, PublishedKey.Source.Archive), link)); }
+                catch (SdppFormatException) { continue; }
             }
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or
@@ -170,10 +167,9 @@ internal static class KeyWitness
         return entry;
     }
 
-    internal static WitnessReport Check(Record record, string line, WitnessOptions policy)
+    internal static WitnessReport Check(Record record, PublishedKey expected, WitnessOptions policy)
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        var target = Sdpp.HttpsKeyUrl(record.Domain, record.Selector);
         var ids = policy.Selection();
         var rows = new Witness[ids.Length];
         Parallel.For(0, ids.Length, i =>
@@ -186,8 +182,8 @@ internal static class KeyWitness
                 rows[i] = new(id, [], links, "Link only; no anonymous raw replay");
                 return;
             }
-            var read = Read(id, target, now, policy);
-            rows[i] = new(id, read.Captures.Select(c => new Observation(c.At, c.Line == line, c.Link)).ToArray(), [],
+            var read = Read(id, expected, now, policy);
+            rows[i] = new(id, read.Captures.Select(c => new Observation(c.At, c.File == expected, c.Link)).ToArray(), [],
                 read.Captures.Length == 0 && read.Note == "" ? "No usable capture" : read.Note);
         });
         return Assess(rows, now, policy);

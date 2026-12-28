@@ -609,15 +609,13 @@ func alternateHost(domain string) string {
 }
 
 // RedirectAllowed reports whether a publisher HTTPS key redirect may be followed: status 301, 302, 307
-// or 308 to https://<alternate>/.well-known/sdpp/<selector>.txt on the default port (absent or :443),
+// or 308 to https://<alternate>/.well-known/sdpp/<stem>.txt on the default port (absent or :443),
 // without userinfo, query or fragment, where the alternate is www.<domain>, or <domain> without its
 // leading "www." label when the remainder still has at least two labels. A relative Location is
 // resolved against the request URL first.
-func RedirectAllowed(domain, selector string, status int, location string) bool {
-	if _, err := owner(domain, selector); err != nil {
-		return false
-	}
-	return redirectOK(domain, "/.well-known/sdpp/"+selector+".txt", status, location)
+func RedirectAllowed(domain, selector, ph string, status int, location string) bool {
+	path, err := keyPath(domain, selector, ph, ".txt")
+	return err == nil && redirectOK(domain, path, status, location)
 }
 
 // redirectOK is RedirectAllowed for any absolute path on a validated domain: the same path on the
@@ -771,13 +769,14 @@ func redirectStatus(status int) bool {
 // Tests replace the single-request primitive to exercise the redirect rules offline.
 var getPublisher = publisherGet
 
-// fetchHTTPSKey GETs https://<domain>/.well-known/sdpp/<selector>.txt, follows at most one redirect
+// fetchHTTPSKey GETs https://<domain>/.well-known/sdpp/<stem>.txt, follows at most one redirect
 // allowed by RedirectAllowed, and returns the body.
-func fetchHTTPSKey(domain, selector string) ([]byte, error) {
-	if _, err := owner(domain, selector); err != nil {
+func fetchHTTPSKey(domain, selector, ph string) ([]byte, error) {
+	path, err := keyPath(domain, selector, ph, ".txt")
+	if err != nil {
 		return nil, err
 	}
-	return fetchPublisher(getPublisher, domain, "/.well-known/sdpp/"+selector+".txt", time.Now().Add(8*time.Second))
+	return fetchPublisher(getPublisher, domain, path, time.Now().Add(8*time.Second))
 }
 
 // fetchPublisher GETs https://<domain><path> with get, follows at most one redirect to the same path on

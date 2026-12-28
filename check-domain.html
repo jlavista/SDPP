@@ -23,7 +23,7 @@
         <h1>Check your domain's SDPP setup.</h1>
         <p class="lede">Check a signing key's DNS record, website files and archive copies. This publisher diagnostic contacts the website. The <a href="./verify-file.html">file verifier</a> does not do that by default.</p>
       </div>
-      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-04</code></a></p>
+      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-05</code></a></p>
     </header>
     <noscript><p>This diagnostic needs JavaScript to query DNS-over-HTTPS and test your domain's key endpoint from your browser. You can still follow the <a href="./publishers.html">publisher guide</a>.</p></noscript>
 
@@ -39,11 +39,26 @@
             </div>
             <label for="provider">Trusted DNS-over-HTTPS resolver</label>
             <select id="provider" aria-describedby="lookup-note"><option>Cloudflare</option><option>Google</option><option>Quad9</option></select>
-            <p class="hint" id="lookup-note">This contacts DNS resolvers, your site for public files, and IANA and the registry for domain age. To finish an unsigned DNS check, choose <strong>Check public record</strong> in the result. This shares your IP address, domain and selector with the SDPP archive relay.</p>
+            <p class="hint" id="lookup-note">This contacts DNS resolvers, your site for public files, and IANA and the registry for domain age. To finish an unsigned DNS check, choose <strong>Check public record</strong> in the result. This shares your IP address, domain, selector and public key fingerprint with the SDPP archive relay.</p>
             <div class="actions"><button id="domain-check" class="primary" type="submit">Check domain setup</button><button id="load-official" type="button">Try sdpp.net (pq1)</button></div>
           </fieldset>
         </form>
         <div id="domain-result" class="result" aria-live="polite"></div>
+        <details class="tsa-details">
+          <summary>Inspect a public file offline</summary>
+          <p class="hint">The file can be renamed. This reads its contents only and makes no network requests. Do not select a private key.</p>
+          <label for="inspect-public-file">SDPP public record or public key</label>
+          <input type="file" id="inspect-public-file">
+          <div id="inspect-result" class="result" aria-live="polite"></div>
+        </details>
+        <details class="tsa-details">
+          <summary>Look up a record by its original fingerprint</summary>
+          <p class="hint">Enter the signing domain and selector above and the full public key fingerprint from Verification details below. This contacts the publisher directly, revealing your IP address. It does not check DNS or establish authorization.</p>
+          <label for="original-ph">Original public key fingerprint (ph)</label>
+          <input id="original-ph" type="text" autocomplete="off" autocapitalize="none" spellcheck="false">
+          <button id="inspect-https" type="button">Fetch this record over HTTPS</button>
+          <div id="historical-result" class="result" aria-live="polite"></div>
+        </details>
       </div>
 
       <aside class="verify-aside" aria-label="What this tool checks">
@@ -51,10 +66,10 @@
           <p class="kicker">Publication checklist</p>
           <h3>What your domain needs</h3>
           <ol>
-            <li><strong>DNS TXT record:</strong> publish one record at <code>&lt;selector&gt;._sdpp.&lt;domain&gt;</code> with the key record line from your <code>&lt;selector&gt;.txt</code> file: <code>v=SDPP1; a=mldsa87; ph=&lt;Base64 SHA-512 of the public key&gt;</code>.</li>
+            <li><strong>DNS TXT record:</strong> publish one record at <code>&lt;selector&gt;._sdpp.&lt;domain&gt;</code>: <code>v=SDPP1; a=mldsa87; ph=&lt;Base64 SHA-512 of the public key&gt;</code>. The domain and selector belong in the DNS name, not its value.</li>
             <li><strong>DNSSEC (recommended):</strong> if DNSSEC authenticates the record, no website file or witness is required. Fix a broken chain; do not treat it as unsigned.</li>
-            <li><strong>Unsigned DNS: witnessed key.</strong> Serve the exact DNS line, optionally followed by one LF, at <code>https://&lt;domain&gt;/.well-known/sdpp/&lt;selector&gt;.txt</code>. Use HTTP 200 and no redirects. For both files use <code>Content-Type: text/plain</code> and allow browser checks with <code>Access-Control-Allow-Origin: *</code>. <a href="./publishers.html#witnesses">Confirm a matching capture</a> before first use.</li>
-            <li><strong>Public key file (recommended):</strong> serve the Base64 public key from your <code>&lt;selector&gt;.pub</code> file at <code>https://&lt;domain&gt;/.well-known/sdpp/&lt;selector&gt;.pub</code>. Verifiers never need it; its SHA-512 must equal <code>ph</code>.</li>
+            <li><strong>Unsigned DNS: witnessed key.</strong> Serve the file generated by the wizard at <code>https://&lt;domain&gt;/.well-known/sdpp/&lt;hash-stem&gt;.txt</code>. It adds <code>d</code> and <code>s</code> before <code>a</code>. Use HTTP 200, no redirects and at most one LF. For both files use <code>Content-Type: text/plain</code> and allow browser checks with <code>Access-Control-Allow-Origin: *</code>. <a href="./publishers.html#witnesses">Confirm a matching capture</a> before first use.</li>
+            <li><strong>Public key file (optional):</strong> serve the labeled <code>.pub</code> file under the same stem. Its raw key must hash to the full <code>ph</code>. It never authorizes a signature.</li>
           </ol>
         </div>
 

@@ -14,7 +14,6 @@ import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
-import java.util.function.BiFunction;
 import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -63,7 +62,7 @@ final class Fixtures {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
-        assertEquals(name.equals("sdpp-witness-cases-01.json") ? "draft-lavista-sdpp-witness-02" : PROTOCOL,
+        assertEquals(name.equals("sdpp-witness-cases-01.json") ? "draft-lavista-sdpp-witness-03" : PROTOCOL,
                 node.path("protocol").asText(), name + ": protocol");
         assertFalse(node.path("description").asText().isEmpty(), name + ": description");
         assertTrue(node.path("caveat").asText().contains("TEST"), name + ": caveat");
@@ -143,7 +142,7 @@ final class Fixtures {
         throw new AssertionError("Unexpected DNS lookup of " + name);
     }
 
-    static byte[] noNetwork(String domain, String selector) {
+    static byte[] noNetwork(String domain, String selector, String ph) {
         throw new AssertionError("Unexpected HTTPS fetch for " + domain + "/" + selector);
     }
 
@@ -158,11 +157,11 @@ final class Fixtures {
      */
     static final class Net {
         private final Function<String, Answer> dns;
-        private final BiFunction<String, String, byte[]> https;
+        private final VerifyOptions.HttpsFetcher https;
         int keyCalls;
         int httpsCalls;
 
-        Net(Function<String, Answer> dns, BiFunction<String, String, byte[]> https) {
+        Net(Function<String, Answer> dns, VerifyOptions.HttpsFetcher https) {
             this.dns = dns;
             this.https = https;
         }
@@ -174,9 +173,9 @@ final class Fixtures {
                     throw new AssertionError("lookup name " + name + " has a trailing dot");
                 }
                 return dns.apply(name);
-            }).fetchHttpsKey((domain, selector) -> {
+            }).fetchHttpsKey((domain, selector, ph) -> {
                 httpsCalls++;
-                return https.apply(domain, selector);
+                return https.fetch(domain, selector, ph);
             });
         }
 

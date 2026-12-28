@@ -1,4 +1,4 @@
-"""SDPP version 1 core (draft-lavista-sdpp-04): record grammar and limits, signing input, key records and the
+"""SDPP version 1 core (draft-lavista-sdpp-05): record grammar and limits, signing input, key records and the
 verification procedure. Signatures are pure ML-DSA (FIPS 204, empty context); every hash is SHA-512."""
 
 from __future__ import annotations
@@ -34,7 +34,8 @@ MAX_RECORDS = 16
 MAX_SDPP = 1048576
 MAX_SOURCE = 2048
 MAX_LOOKUPS = 16
-MAX_HTTPS_KEY = 256
+MAX_HTTPS_KEY = 512
+MAX_PUBLIC_KEY = 4096
 MAX_TIME = 253402300799
 
 VERIFIED_DNSSEC = "Verified (DNSSEC)"
@@ -83,6 +84,8 @@ EVIDENCE = re.compile(r"[!-:<-~]+")
 EVIDENCE_FIELD = re.compile(r"([a-z][a-z0-9-]{0,15})=([!-:<-~]+)")
 SIGNED_NAMES = frozenset({"v", "a", "d", "s", "p", "t", "u", "bh", "b"})
 KEY_RECORD = re.compile(rf"v=SDPP1; a=({ALG_NAME}); ph=(?:([A-Za-z0-9+/]{{86}}==)(?:; na=(0|[1-9][0-9]{{0,11}}))?)?")
+KEY_FILE = re.compile(rf"v=SDPP1; d=([a-z0-9.-]+); s=([a-z0-9-]+); a=({ALG_NAME}); "
+                      r"(?:(ph=[ -~]*)|p=([A-Za-z0-9+/=]+))")
 CANDIDATE = re.compile(r"v=SDPP1(?:;|\Z)")
 PRINTABLE_LINE = re.compile(rb"[ -~]+")
 
@@ -148,11 +151,22 @@ def decode64(value: str, size: int | None = None) -> bytes:
 
 
 def fingerprint(public: bytes) -> bytes:
+    """SHA-512 of the raw FIPS 204 public key (1952 octets for ML-DSA-65, 2592 for ML-DSA-87)."""
     return hashlib.sha512(public).digest()
+
+
+def key_file_stem(ph: str) -> str:
+    """The first 100 bits of the canonical, full Base64 SHA-512 digest, in groups of four Base32 symbols."""
+    if not isinstance(ph, str) or len(ph) != 88:
+        raise FormatError("Expected a full Base64 key fingerprint (ph)")
+    prefix = base64.b32encode(decode64(ph, 64))[:20].decode("ascii").lower()
+    return "-".join(prefix[i:i + 4] for i in range(0, 20, 4))
 
 
 def input_domain(value: str) -> str:
     """Map user input once. Never apply this transformation to a received record."""
+    if not isinstance(value, str):
+        raise FormatError("Invalid domain name")
     try:
         domain = idna.encode(value.strip(), uts46=True, transitional=False, std3_rules=True).decode("ascii")
     except idna.IDNAError as exc:
@@ -433,10 +447,119 @@ def key_record(txt: Iterable[str]) -> tuple[str, bytes | None, str, int | None]:
         raise DiscoveryError("Malformed SDPP key record fingerprint") from exc
 
 
-def https_line_matches(body: bytes, line: str) -> bool:
-    """The HTTPS body is the DNS line, byte for byte, plus at most one LF or CRLF, at most 256 octets."""
-    expected = line.encode("latin-1")
-    return len(body) <= MAX_HTTPS_KEY and body in (expected, expected + b"\n", expected + b"\r\n")
+def identified_line(domain: str, selector: str, line: str) -> str:
+    """Add publisher identity to a canonical SDPP1 key line, never to the DNS wire record."""
+    domain = input_domain(domain)
+    owner(domain, selector)
+    return f"v=SDPP1; d={domain}; s={selector}; {line.removeprefix('v=SDPP1; ')}"
+
+
+def publication_ph(line: str, ph: str | None = None) -> str:
+    """Resolve an active DNS record's digest, or require the caller's original digest for a tombstone."""
+    _, digest, _, _ = key_record((line,))
+    if ph is None:
+        if digest is None:
+            raise FormatError("A revoked selector requires the original full ph to locate the tombstone")
+        return b64(digest)
+    key_file_stem(ph)
+    if digest is not None and b64(digest) != ph:
+        raise FormatError("Key hash mismatch with DNS")
+    return ph
+
+
+@dataclass(frozen=True)
+class PublishedKey:
+    """A structurally consistent public file. Neither key ownership nor domain authorization is verified."""
+    domain: str
+    selector: str
+    algorithm: str
+    ph: str | None
+    not_after: int | None = None
+    public_key: bytes | None = None
+
+    @property
+    def extension(self) -> str:
+        return ".txt" if self.public_key is None else ".pub"
+
+    @property
+    def filename(self) -> str | None:
+        return None if self.ph is None else key_file_stem(self.ph) + self.extension
+
+    @property
+    def url(self) -> str | None:
+        return None if self.ph is None else f"https://{self.domain}/.well-known/sdpp/{self.filename}"
+
+    def check(self, domain: str, selector: str, ph: str, *, filename: str,
+              algorithm: str | None = None, dns_txt: str | None = None) -> None:
+        """Bind to the original request, including all 512 bits rather than just the requested stem."""
+        domain = input_domain(domain)
+        owner(domain, selector)
+        stem = key_file_stem(ph)
+        if self.domain != domain:
+            raise FormatError("Public key file domain mismatch")
+        if self.selector != selector:
+            raise FormatError("Public key file selector mismatch")
+        if algorithm is not None and self.algorithm != algorithm:
+            raise FormatError("Public key file algorithm mismatch")
+        if self.ph is None and dns_txt is None:
+            raise FormatError("Public key file is a revocation tombstone")
+        if self.ph != ph and self.ph is not None:
+            raise FormatError("Public key hash mismatch")
+        if filename != stem + self.extension:
+            raise FormatError("Public key filename mismatch")
+        if dns_txt is not None:
+            alg, digest, _, cutoff = key_record((dns_txt,))
+            if self.public_key is not None:
+                raise FormatError("Expected a labeled HTTPS .txt record")
+            if self.algorithm != alg:
+                raise FormatError("Public key file algorithm mismatch with DNS")
+            if self.ph != (None if digest is None else b64(digest)):
+                raise FormatError("Public key hash mismatch with DNS")
+            if self.not_after != cutoff:
+                raise FormatError("Publisher HTTPS retirement cutoff differs from DNS")
+
+
+def inspect_key_file(body: bytes | str) -> PublishedKey:
+    """Read a renamed .txt or .pub offline. Only an optional final LF is allowed."""
+    if not isinstance(body, (str, bytes)) or len(body) > MAX_PUBLIC_KEY:
+        raise FormatError("Malformed or oversized SDPP public key file")
+    try:
+        text = body.decode("ascii") if isinstance(body, bytes) else body
+        match = KEY_FILE.fullmatch(text.removesuffix("\n"))
+        if match is None:
+            raise FormatError("Expected a single labeled SDPP1 key line")
+        domain, selector, algorithm, hashed, raw = match.groups()
+        owner(domain, selector)
+        if raw is not None:
+            info = ALGORITHM_INFO.get(algorithm)
+            if info is None:
+                raise FormatError("Unsupported public key algorithm")
+            public = decode64(raw, info.public_size)
+            return PublishedKey(domain, selector, algorithm, b64(fingerprint(public)), public_key=public)
+        if len(body) > MAX_HTTPS_KEY:
+            raise FormatError("HTTPS key record exceeds 512 octets")
+        _, digest, _, cutoff = key_record((f"v=SDPP1; a={algorithm}; {hashed}",))
+        return PublishedKey(domain, selector, algorithm, None if digest is None else b64(digest), cutoff)
+    except (ValueError, DiscoveryError) as exc:
+        raise FormatError(f"Malformed SDPP public key file: {exc}") from exc
+
+
+def validate_key_file(body: bytes | str, domain: str, selector: str, algorithm: str | None, ph: str,
+                      filename: str, *, dns_txt: str | None = None) -> PublishedKey:
+    """Check a published file against caller-supplied identity, algorithm, full digest and requested filename."""
+    item = inspect_key_file(body)
+    item.check(domain, selector, ph, algorithm=algorithm, filename=filename, dns_txt=dns_txt)
+    return item
+
+
+def confirm_https_key(body: bytes | str, domain: str, selector: str, algorithm: str, ph: str,
+                      dns_txt: str) -> PublishedKey:
+    """Only direct publisher confirmation against DNS permits a final CRLF, counted in the wire limit."""
+    if not isinstance(body, (str, bytes)) or len(body) > MAX_HTTPS_KEY:
+        raise FormatError("Malformed or oversized publisher HTTPS key response")
+    if body.endswith(b"\r\n" if isinstance(body, bytes) else "\r\n"):
+        body = body[:-2] + body[-1:]  # Keep the LF so another terminator cannot be consumed.
+    return validate_key_file(body, domain, selector, algorithm, ph, key_file_stem(ph) + ".txt", dns_txt=dns_txt)
 
 
 @dataclass(frozen=True)
@@ -558,7 +681,7 @@ def _iso(seconds: int) -> str:
 
 
 def verify(content: bytes, payload: bytes | None, binding: str, resolve: Callable[[str], Any],
-           confirm: Callable[[str, str], bytes | None] | None, check_time: Callable[[Record], TimeEvidence] | None = None,
+           confirm: Callable[[str, str, str], bytes | None] | None, check_time: Callable[[Record], TimeEvidence] | None = None,
            algorithms: Iterable[str] | None = None,
            check_cutoff: Callable[[Record, int], str | None] | None = None,
            public_record: Callable[[Record, str], Assessment] | None = None) -> Report:
@@ -576,7 +699,7 @@ def verify(content: bytes, payload: bytes | None, binding: str, resolve: Callabl
     digest = hashlib.sha512(content).digest()
     results: list[Result] = []
     answers: dict[str, Answer | DiscoveryError] = {}
-    bodies: dict[str, bytes | None] = {}
+    confirmations: dict[tuple[str, str, str], str | None] = {}
     key_lookups = https_lookups = 0
 
     def retired(record: Record, not_after: int | None) -> None:
@@ -586,19 +709,27 @@ def verify(content: bytes, payload: bytes | None, binding: str, resolve: Callabl
         if problem is not None:
             raise DiscoveryError(f"Key record retired at {_iso(not_after)} (na={not_after}); {problem}")
 
-    def https(record: Record, name: str) -> bytes | None:
+    def https(record: Record, ph: str, key_line: str) -> None:
         nonlocal https_lookups
         if confirm is None:
             raise DiscoveryError("Publisher HTTPS is off.")
-        if name not in bodies:
+        identity = record.domain, record.selector, ph
+        if identity not in confirmations:
             https_lookups += 1
             try:
-                body = confirm(record.domain, record.selector)
-                bodies[name] = None if body is None else (body.encode("utf-8") if isinstance(body, str)
-                                                          else bytes(body))
+                body = confirm(*identity)
             except Exception:  # noqa: BLE001 - any hook or network failure is a failed confirmation
-                bodies[name] = None
-        return bodies[name]
+                body = None
+            if body is None:
+                confirmations[identity] = "Publisher HTTPS key line unavailable"
+            else:
+                try:
+                    confirm_https_key(body, record.domain, record.selector, record.algorithm, ph, key_line)
+                    confirmations[identity] = None
+                except FormatError as exc:
+                    confirmations[identity] = str(exc)
+        if confirmations[identity]:
+            raise DiscoveryError(confirmations[identity])
 
     for line in lines:
         try:
@@ -681,13 +812,9 @@ def verify(content: bytes, payload: bytes | None, binding: str, resolve: Callabl
                 results.append(Result(VERIFIED_DNS, "Three independent resolvers agree on the key record",
                                       *meta, evidence, path="dns", **details))
                 continue
-            body = https(record, name)
-            if body is None:
-                raise DiscoveryError("Publisher HTTPS key line unavailable")
-            if not https_line_matches(body, key_line):
-                raise DiscoveryError("Publisher HTTPS key line differs from the DNS key record")
+            https(record, b64(ph), key_line)
             results.append(Result(VERIFIED_DNS_HTTPS,
-                                  "Enclosed key matches the DNS key record and the identical publisher HTTPS line",
+                                  "Enclosed key matches DNS and the labeled publisher HTTPS record",
                                   *meta, evidence, path="dns+https", **details))
         except Revoked as exc:
             results.append(Result(REVOKED, str(exc), *meta, evidence, **details))

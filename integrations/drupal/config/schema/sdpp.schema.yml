@@ -14,12 +14,21 @@ sdpp.settings:
       sequence:
         type: mapping
         mapping:
+          d:
+            type: string
+            label: 'Original signing domain'
+          s:
+            type: string
+            label: 'Original DNS selector'
+          ph:
+            type: string
+            label: 'Full original SHA-512 fingerprint, retained on revocation'
           txt:
             type: string
             label: 'SDPP key record (.txt)'
           pub:
             type: string
-            label: 'Base64 public key (.pub)'
+            label: 'Labeled public key (.pub)'
     auto_sign:
       type: boolean
       label: 'Automatically sign uploaded files'

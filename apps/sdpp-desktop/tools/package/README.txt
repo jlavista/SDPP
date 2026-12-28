@@ -30,8 +30,8 @@ After a live DNSSEC check you can choose Preserve verification evidence.
 It dates preservation, not signing. Renew before the date shown.
 
 For publishers, DNSSEC is recommended: an authenticated TXT record is
-enough. With unsigned DNS, serve
-the same key record in DNS and on your website, check that three
+enough. With unsigned DNS, publish the printed DNS value and serve
+the labeled, hash-named .txt file on your website, check that three
 independent resolvers agree, and confirm a matching archive capture
 before signing. See https://sdpp.net/publishers.html for the steps.
 
@@ -47,7 +47,11 @@ public submissions with confirmation. Perma.cc links do not count.
 
 Always rotate to a new selector. On unsigned DNS, request another
 capture after retirement or revocation. Do not delay DNS revocation
-for an archive. Captures may be permanent.
+for an archive. Save the original fingerprint to capture the labeled
+revocation at the same URL. Captures may be permanent.
+Keys > Check an existing domain also lets you inspect a renamed public
+file offline or explicitly look up the original fingerprint over HTTPS.
+Neither diagnostic establishes authorization.
 
 {{FIRST_RUN}}
 
