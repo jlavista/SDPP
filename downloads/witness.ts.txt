@@ -1,4 +1,4 @@
-import { DiscoveryError, FormatError, httpsKeyUrl, octets, owner, parseKeyRecord } from './core';
+import { DiscoveryError, FormatError, httpsKeyUrl, httpsRecordLine, MAX_HTTPS_LINE, octets, owner, parseHttpsRecord, parseKeyRecord } from './core';
 
 export const WITNESS_VERSION = '2026-12-27';
 export const WITNESS_IDS = ['ia', 'arquivo', 'perma'] as const;
@@ -29,7 +29,7 @@ export interface WitnessOptions {
   threshold?: number;
   browser?: boolean;
   /** The website can delegate archive transport, never the key comparison or verdict. */
-  relay?: (domain: string, selector: string, now: number) => Promise<RelayResults>;
+  relay?: (domain: string, selector: string, ph: string, now: number) => Promise<RelayResults>;
   /** Explicit publisher checks need to see captures made since the last check. */
   refresh?: boolean;
   get?: (url: string, limit: number, signal: AbortSignal, at?: number) => Promise<Uint8Array>;
@@ -159,9 +159,9 @@ async function collect(id: Index, target: string, now: number, options: WitnessO
       const text = octets(await get(`${index[id]}?${params}`, 65536, signal));
       for (const [at, stamp] of dates(id, target, text, now)) {
         const url = `${replay[id]}${stamp}id_/${target}`;
-        const body = octets(await get(url, 256, signal, at));
+        const body = octets(await get(url, MAX_HTTPS_LINE, signal, at));
         const line = body.endsWith('\n') ? body.slice(0, -1) : body;
-        if (body.length <= 256 && parseKeyRecord(line)) rows.push({ at, line, url });
+        if (body.length <= MAX_HTTPS_LINE && parseHttpsRecord(line)) rows.push({ at, line, url });
       }
     }
   } catch (error) {
@@ -171,8 +171,8 @@ async function collect(id: Index, target: string, now: number, options: WitnessO
   return { rows, links, note };
 }
 
-async function direct(id: Index, target: string, now: number, options: WitnessOptions) {
-  const name = `${id}:${options.browser !== false}:${target}`;
+async function direct(id: Index, target: string, identity: string, expected: string, now: number, options: WitnessOptions) {
+  const name = `${id}:${options.browser !== false}:${identity}`;
   let entry = options.get || options.refresh ? undefined : cache.get(name);
   if (!entry || entry.expires <= Date.now()) {
     const fresh = { result: collect(id, target, now, options), expires: Date.now() + 86400000 };
@@ -183,27 +183,31 @@ async function direct(id: Index, target: string, now: number, options: WitnessOp
     entry = fresh;
   }
   const result = await entry.result;
+  if (result.rows.some(row => row.line !== expected) && cache.get(name) === entry) cache.delete(name);
   if (result.note.includes('unavailable')) entry.expires = Math.min(entry.expires, Date.now() + 300000);
   return result;
 }
 
 export async function checkWitnesses(domain: string, selector: string, key: string, pointers: string[] = [],
   options: WitnessOptions = {}, now = Math.floor(Date.now() / 1000)): Promise<Assessment> {
-  owner(domain, selector);
-  const target = httpsKeyUrl(domain, selector);
+  const ph = parseKeyRecord(key)?.fingerprint;
+  if (!ph) throw new FormatError('A nonempty key fingerprint is required for witness discovery');
+  const target = httpsKeyUrl(domain, selector, ph);
+  const identity = `${owner(domain, selector)}:${ph}`;
+  const expected = httpsRecordLine(domain, selector, key);
   const { ids, minWitnesses, threshold } = policy(options);
-  const relayed = await options.relay?.(domain, selector, now);
+  const relayed = await options.relay?.(domain, selector, ph, now);
   const results = await Promise.all(ids.map(async (id): Promise<Witness> => {
     if (id === 'perma') {
       const links = pointers.filter(p => p.startsWith('perma:')).map(p => `https://perma.cc/${checkPointer(p).slice(6)}`);
       const observations = relayed?.perma.rows.map(({ at, line, url }): Observation =>
-        ({ at, match: line === key, url, source: 'perma-warc' })) ?? [];
+        ({ at, match: line === expected, url, source: 'perma-warc' })) ?? [];
       return { id, links: relayed ? [...new Set([...links, ...relayed.perma.links])] : links,
         ...(relayed?.perma.listing && { listing: relayed.perma.listing }),
         note: relayed?.perma.note ?? 'Link only; no anonymous raw replay.', observations };
     }
-    const { rows, links, note } = relayed ? relayed[id] : await direct(id, target, now, options);
-    const observations = rows.map(({ at, line, url }) => ({ at, match: line === key, url }));
+    const { rows, links, note } = relayed ? relayed[id] : await direct(id, target, identity, expected, now, options);
+    const observations = rows.map(({ at, line, url }) => ({ at, match: line === expected, url }));
     return { id, observations, links: [...links], note: note || (rows.length ? '' : 'No usable capture.') };
   }));
   const assessment = assess(results, now, minWitnesses, threshold);
