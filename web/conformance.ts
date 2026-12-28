@@ -73,7 +73,7 @@ interface EmbeddedCase {
 }
 
 const fixtureFiles = import.meta.glob<unknown>(
-  '../fixtures/sdpp-*-00.json',
+  '../fixtures/sdpp-*.json',
   { eager: true, import: 'default' },
 );
 function fixtureFile<T>(name: string): T | undefined {
