@@ -15,6 +15,10 @@
   <main class="wrap" id="top" tabindex="-1">
     <article class="primer-copy">
       <h1>Changelog</h1>
+      <h2>28 December 2026 · Preview 9: clearer checks for publishers and readers</h2>
+      <p>Desktop and CLI <a href="./downloads.html#preview">0.7.0-preview.9</a> and libraries and integrations <a href="./downloads.html#libraries">0.4.0-preview.9</a> improve checks for selector reuse, key retirement and revocation. The <a href="./cli.html">CLI guide</a> explains the publication commands and their JSON results.</p>
+      <p>Archive checks request the most recent captures and report when the history is truncated. See <a href="./publishers.html#witness-support">which archives each tool checks</a>. The <a href="./specifications.html">witness, evidence and embedded drafts</a> are now at revision -04. The core draft remains -05. Existing signatures and DNS records do not need to change.</p>
+      <p>The <a href="./">homepage</a> now includes an offline example. The <a href="./faq.html">FAQ</a> explains what verification can tell you and how to sign files with your domain.</p>
       <h2>27 December 2026 · Preview 8: public files identify their key</h2>
       <p>Desktop and CLI <a href="./downloads.html#preview">0.7.0-preview.8</a> and libraries and integrations <a href="./downloads.html#libraries">0.4.0-preview.8</a> implement <a href="./specifications.html#core-publisher-files-and-filenames">core draft -05</a> and <a href="./specifications.html#witness">witness draft -03</a>.</p>
       <p>Both <code>.txt</code> and <code>.pub</code> filenames use the first 100 bits of the key fingerprint. Both files name the domain and selector. <a href="./check-domain.html">Inspect a renamed file offline</a> to recover the expected URL. The filename alone cannot authorize a key: verifiers check the full fingerprint. DNS records and existing signatures are unchanged.</p>

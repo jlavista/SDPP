@@ -2,7 +2,7 @@
 
 **Preview:** This version supports key record witnesses and three-resolver agreement.
 
-This is the Rust implementation of the **Simple Domain Provenance Protocol** (SDPP) library API, version 0.4.0-preview.8
+This is the Rust implementation of the **Simple Domain Provenance Protocol** (SDPP) library API, version 0.4.0-preview.9
 (`libraries/API.md`). It implements the protocol defined in `draft-lavista-sdpp-05` (`public/drafts/`).
 
 You sign files offline with a post-quantum **ML-DSA** key (FIPS 204). The default algorithm is `mldsa87`; `mldsa65`
@@ -108,7 +108,7 @@ Every fallible function returns `sdpp::Result<T>` (`Result<T, sdpp::Error>`). Na
 
 | Name | Description |
 |---|---|
-| `VERSION: &str` | Library API version (`"0.4.0-preview.8"`). |
+| `VERSION: &str` | Library API version (`"0.4.0-preview.9"`). |
 | `ALGORITHMS: [&str; 2]` | `["mldsa87", "mldsa65"]`, default first. |
 | `DEFAULT_ALGORITHM: &str` | `"mldsa87"`. |
 | `SUPPORTED_FORMATS: [&str; 16]` | Embedded binding identifiers, in routing order. |
