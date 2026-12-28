@@ -257,7 +257,12 @@ summary { cursor: pointer; font-weight: 550; }
 .cards strong { display: block; font-weight: 600; }
 .cards span { display: block; margin-top: .3rem; color: var(--muted); font-size: .84rem; line-height: 1.45; }
 .video-frame { border: 1px solid var(--line); border-radius: .55rem; overflow: hidden; background: var(--wash); }
-.video-frame video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; }
+.video-frame video:not([hidden]), .video-play img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; }
+.video-play { display: grid; place-items: center; text-decoration: none; }
+.video-play > * { grid-area: 1 / 1; }
+.video-play .button { border-color: #fff; }
+.video-play:hover .button { background: #40433e; }
+.video-frame :focus-visible { outline-offset: -4px; }
 .video-meta { margin: .6rem 0 0; }
 .verify-page { max-width: 48rem; padding-bottom: 3rem; }
 .verify-intro { padding-block: clamp(1.1rem, 2.2vw, 1.75rem) 1rem; }

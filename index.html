@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-pOrMMNZSbcEA+bpJIuprImkIvmKpK5o9i5gRv4HKAoo='; style-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="description" content="Sign files using your domain name. Anyone can verify which domain signed a document, image or other file and whether its signed content has changed. Free and open source.">
   <title>SDPP – Free, Open Digital Signatures for Every Domain</title>
@@ -99,13 +99,32 @@
       </div>
       <div class="home-video">
         <div class="video-frame">
-          <video controls preload="none" playsinline poster="./media/sdpp-explainer-poster.jpg" width="1920" height="1080" aria-labelledby="video-title">
-            <source src="./media/sdpp-explainer.mp4" type="video/mp4">
+          <a class="video-play" href="./media/sdpp-explainer.mp4">
+            <img src="./media/sdpp-explainer-poster.jpg" width="1920" height="1080" alt="">
+            <span class="button primary">Play video</span>
+          </a>
+          <video hidden controls preload="none" playsinline tabindex="0" width="1920" height="1080" aria-labelledby="video-title">
             <track kind="captions" src="./media/sdpp-explainer.vtt" srclang="en" label="English">
-            <p>Your browser does not support inline video. <a href="./media/sdpp-explainer.mp4" download>Download the explainer video (MP4)</a>.</p>
           </video>
         </div>
+        <div id="video-help" role="status"></div>
         <p class="hint video-meta"><a href="./media/sdpp-explainer.mp4" download>Download video</a> (MP4, 13.7 MB, 1:50) &middot; <a href="./media/sdpp-explainer.vtt" download>English captions (VTT)</a></p>
+        <!-- Some browsers fetch the MP4 despite preload="none". Only this handler is allowed by the CSP above. -->
+        <script>
+          const play = document.querySelector('.video-play');
+          play.addEventListener('click', event => {
+            if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            const video = document.querySelector('#overview-video video');
+            video.src = play.href;
+            play.remove();
+            video.hidden = false;
+            video.focus();
+            video.play().catch(() => {
+              document.querySelector('#video-help').textContent = 'Use the player controls or download the video below.';
+            });
+          });
+        </script>
       </div>
     </section>
 

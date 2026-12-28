@@ -350,12 +350,29 @@ test('desktop masthead stays on a single row at 1024px through 1920px', async ({
   }
 });
 
+test('the overview waits for Play before requesting the video', async ({ page }) => {
+  const requests: string[] = [];
+  page.on('request', request => {
+    if (request.url().endsWith('.mp4')) requests.push(request.url());
+  });
+  await page.goto('./#overview-video');
+  const video = page.locator('#overview-video video');
+  await expect(video).toBeHidden();
+  await expect(video).not.toHaveAttribute('src');
+  await expect(video).toHaveJSProperty('currentSrc', '');
+  expect(requests).toEqual([]);
+  await page.getByRole('link', { name: 'Play video' }).press('Enter');
+  await expect(video).toBeVisible();
+  await expect(video).toBeFocused();
+  // WebKit's native player can load media outside Playwright's request events.
+  await expect(video).toHaveJSProperty('currentSrc', new URL('media/sdpp-explainer.mp4', page.url()).href);
+});
+
 test.describe('Reading guides without JavaScript', () => {
   test.use({ javaScriptEnabled: false, viewport: { width: 320, height: 700 } });
 
   test('the home page explains SDPP in plain language and leads to the signed sample', async ({ page }) => {
-    // Windows WebKit can leave load pending on the MP4 even with preload=none. Check the assets separately.
-    await page.goto('./', { waitUntil: 'domcontentloaded' });
+    await page.goto('./');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Know where a file came from. Know if it changed.');
     await expect(page.locator('main h2')).toHaveText([
       'Interactive example', 'How do you know where a file came from?', 'SDPP in under two minutes', 'Why SDPP?',
@@ -370,8 +387,10 @@ test.describe('Reading guides without JavaScript', () => {
     await expect(page.locator('#overarching-principle').getByRole('link', { name: 'Fundamental requirements' })).toHaveAttribute('href', './requirements.html');
     await expect(page.locator('#overarching-principle').getByRole('link', { name: 'Source code' })).toHaveAttribute('href', 'https://github.com/jlavista/SDPP');
     await page.getByRole('link', { name: 'Watch the 2-minute overview' }).click();
+    const play = page.getByRole('link', { name: 'Play video' });
+    await expect(play).toBeInViewport();
+    await expect(play).toHaveAttribute('href', './media/sdpp-explainer.mp4');
     const video = page.locator('#overview-video video');
-    await expect(video).toBeInViewport();
     await expect(video).toHaveAttribute('preload', 'none');
     await expect(video).not.toHaveAttribute('autoplay');
     await expect(video.locator('track[kind=captions]')).toHaveAttribute('srclang', 'en');
