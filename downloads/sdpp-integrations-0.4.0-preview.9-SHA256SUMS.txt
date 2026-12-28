@@ -1,0 +1,5 @@
+f898356b5c9a45f160aee59e1665a3c270914cc3aba9d553706a6e58cff2cab8  sdpp-wordpress-0.4.0-preview.9.zip
+3aec5ea1c3b0adbffbf357a29379baa27020a3cb1a74d02dfda1005d2a9a9c67  sdpp-cloudflare-0.4.0-preview.9.zip
+635726d99d868f0de7ffc016235db7d28ae171acc0d4aeda5568764ff1dfa6c2  sdpp-drupal-0.4.0-preview.9.tar.gz
+bf9f429266f84148fc28749c261931e666a277b8c9c376453cb5c453f0b0efef  sdpp-ojs-0.4.0-preview.9.tar.gz
+1f5c40e80cf2ab5dfd60ba56307713aa18fbc4822b6dc2646e4df1bdf778e1f9  sdpp-cloudflare-worker-0.4.0-preview.9.js

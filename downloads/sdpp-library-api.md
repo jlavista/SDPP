@@ -1,4 +1,4 @@
-# SDPP library API (0.4.0-preview.8)
+# SDPP library API (0.4.0-preview.9)
 
 This preview supports DNSSEC evidence, key record witnesses and three-resolver verification.
 In Python, use `witness_pointers` when signing, `witnesses=()`
@@ -161,7 +161,7 @@ For both `signFile` and `signFolder`, opt into embedding JavaScript, CSS and JSO
 `embed: true` (Node.js and C#), `.embed(true)` (Java), `EmbedText: true` (Go) or `embed_text: true` (Rust).
 Disabling embedding altogether takes precedence. The CLI uses sidecars for **all** formats unless you pass `--embed`.
 
-The [embedded bindings](../public/drafts/draft-lavista-sdpp-embedded-03.md) define the byte extraction
+The [embedded bindings](../public/drafts/draft-lavista-sdpp-embedded-04.md) define the byte extraction
 and signature placement rules for all 16 formats, including PDF under documents.
 
 **HTML.** For binding `html`, write `EF BB BF` (UTF-8 BOM), then the ASCII comment
@@ -227,9 +227,12 @@ classified DNS takes precedence. A single `lookupTxt` callback is not a quorum. 
 only after agreement when public evidence falls short; never supply this callback without consent.
 Zero-prefix ECS does not hide the requester, domain or selector from a resolver.
 
-**Key record witnesses.** The [witness draft](../public/drafts/draft-lavista-sdpp-witness-03.md)
+**Key record witnesses.** The [witness draft](../public/drafts/draft-lavista-sdpp-witness-04.md)
 and [dated policy](../trust/witness-policy-2026-12-25.json) define the profiles and local defaults.
 The enabled IDs are `ia`, `arquivo` and `perma` (link only). Empty selection disables lookups.
+Request the newest CDX entries first: `limit=-9` on Wayback and `sort=reverse&limit=9` on
+Arquivo.pt. Reject indexes over 65,536 bytes, report truncation when a ninth row is returned,
+and replay at most the eight newest distinct eligible timestamps per archive.
 For indexed services compare exact `https://<domain>/.well-known/sdpp/<stem>.txt` replays
 with the expected labeled line, removing at most one LF. Do not use a calendar, URL variant, redirect, digest
 or `.pub` file as evidence. The browser relay receives `domain`, `selector` and the URL-encoded full
