@@ -59,7 +59,7 @@ func checkSigningKey(k *sdpp.KeyFile) (warning string, err error) {
 		return "", &unconfirmedKey{name, "DNSSEC status unknown"}
 	}
 	if rec.NotAfter != nil {
-		if *rec.NotAfter < time.Now().Unix() {
+		if rec.retired(time.Now().Unix()) {
 			return refuse("The key at %s was retired on %s", name, formatTime(*rec.NotAfter))
 		}
 		return fmt.Sprintf("The key at %s retires on %s. Every signature needs a trusted timestamp by then to verify",

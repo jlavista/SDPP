@@ -168,7 +168,7 @@ To put the CLI on your PATH, copy the binary into a PATH folder, e.g. `/usr/loca
   - **Use this key to sign** and **Check domain**.
 
   **Check my domain** looks up a published key live and gives the verdict
-  **Ready (DNSSEC)**, **Ready (DNS + public record)**, **Revoked** or **Not ready**.
+  **Ready (DNSSEC)**, **Ready (DNS + public record)**, **Revoked**, **Retired — not ready** or **Not ready**.
   It shows DNS, witnesses where applicable, the HTTPS line and the public key file.
   **Domain age** shows when the domain was registered (over RDAP) and warns if that
   was less than 30 days ago. Age is informational.
@@ -188,6 +188,10 @@ warning (`recent`) while the oldest match is less than 30 days old. Without a ma
 `Verified (DNS, 3 resolvers)` unless a requested HTTPS check is made.
 The newest conflicting capture gives `Unable to verify`; live DNS revocation always wins. DNSSEC
 skips witnesses. Internet Archive and Arquivo.pt supply raw copies; Perma.cc is link-only.
+Each archive is asked for its newest nine index rows (65,536 bytes maximum). Up to eight distinct,
+non-future HTTP 200 captures of the exact URL are replayed newest first. A witness note flags
+potentially truncated history when the row limit is reached or the byte cap is exceeded.
+Matching secure answers from other resolvers cannot replace an unavailable trusted DNSSEC resolver.
 
 Under **Verify > Options**, select services and a minimum of one or two. Uncheck all to disable
 them. Inspect the **Public record** row for dates, links, differences and policy. Opting into
@@ -205,6 +209,10 @@ Save checks DNS and visits the exact hash-named public URL. It returns manual li
 confirm account submission (`--confirm`, using `IA_ACCESS_KEY` and `IA_SECRET_KEY` or `PERMA_API_KEY`).
 Arquivo.pt saves are manual. Look for a matching replay (`first_seen`) in `witness status`, not just
 a submission or a link. Keep credentials out of commands.
+`witness save --json` reports `url`, `dns`, `resolvers`, `revoked` and `saves`. Each save has
+`id`, `status`, `link`, `pointer`, `job` and `error`, with `null` for missing values. Exit 0
+requires every save to be `archived`, `submitted` or `provided` without errors. Manual, unconfirmed
+or partial saves exit 1; invalid input and DNS or live-file preflight failures exit 2 without JSON.
 Use `--pointer perma:AB12-CD34` with `save` to remember an existing link you checked yourself.
 Public locators under `~/.sdpp/witnesses` are scoped to the key URL, selector and full digest and added automatically when
 signing. **Add pointers** uses stored hints for a signed file or sidecar. The CLI can also
@@ -215,8 +223,10 @@ Use a new selector for every key or algorithm. Keep a list of used selectors: de
 do not release a selector for reuse. A retirement cutoff (`na`) can be set only once. Revoke by
 emptying `ph=` and omitting `na`; never reactivate a revoked selector.
 Save the original `ph` before revoking. At the original `.txt` URL serve the separate labeled
-revocation line shown by the wizard or `keygen`, then use `witness save --ph ORIGINAL_PH` with
-the original domain and selector. A DNS revocation needs no website file or capture.
+revocation line shown by the wizard or `keygen`, then use `witness save --ph ORIGINAL_PH` and
+`witness status --ph ORIGINAL_PH` with the original domain and selector. Both need the full saved
+digest: the tombstone alone cannot locate its URL. Status compares captures to the marker without
+contacting the publisher. A match never restores authorization; DNS revocation needs no capture.
 
 ## Command-line reference
 
@@ -237,7 +247,8 @@ sdpp witness save|status --domain DOMAIN --selector NAME [--ph ORIGINAL_PH] [--w
 sdpp evidence add-witness FILE [--pointer ID:LOCATOR] [--out PATH]
 sdpp inspect FILE [--sidecar FILE.sdpp] [--json]
 sdpp inspect-key FILE [--json]
-sdpp lookup-key --domain DOMAIN --selector NAME (--ph PH | --record FILE) [--json]
+sdpp lookup-key --domain DOMAIN --selector NAME --ph PH [--json]
+sdpp lookup-key --record FILE [--json]
 sdpp check-domain DOMAIN SELECTOR [--resolver cloudflare|google|quad9|dnssb] [--no-witness] [--json]
 sdpp strip FILE --out FILE
 sdpp timestamp FILE (--out FILE | --in-place) [--renew] [--no-dns-evidence] [--record N|last]
@@ -338,13 +349,22 @@ sdpp help [COMMAND]
   revocation file; the original filename and URL are unknown without the prior fingerprint.
   Inspection and archives accept one LF or no terminator. Only direct HTTPS confirmation
   accepts CRLF. **lookup-key** explicitly contacts the
-  named publisher without consulting SDPP DNS. Use the original `ph` or the first signature in
-  a sidecar or embedded file to find a historical record. Both report consistency only, never
-  authorization, ownership or signature verification. These actions are also under **Keys >
-  Check an existing domain**; neither runs as a fallback during verification.
+  named publisher without consulting SDPP DNS. Give the domain, selector and original `ph`, or
+  use `--record FILE` alone. The latter requires exactly one signature, checks it offline and,
+  for embedded files, checks the content digest before contacting the declared domain. A sidecar
+  alone cannot confirm the content. In **Keys > Check an existing domain**, enter the expected
+  domain and selector and choose **Contact publisher**. Neither diagnostic runs as a fallback.
+  Both commands report `domain`, `selector`, `algorithm`, `ph`, `not_after` (Unix seconds or null),
+  `filename`, `url`, `revoked`, `consistent: true`, `verified: false` in JSON. A tombstone has
+  `ph: null`; its filename and URL are null offline, known for a historical lookup. It does not
+  authenticate DNS revocation. Neither command establishes authorization or ownership.
 - **check-domain** checks publisher readiness, not a particular file:
   - the DNS TXT record at `SELECTOR._sdpp.DOMAIN` and its DNSSEC state: exactly one `v=SDPP1`
     line with a registered algorithm, active or revoked;
+  - with an `na=` retirement cutoff, both DNS profiles warn through the cutoff second, then
+    report retired and not ready for new signatures (exit 1). Even historical signatures need
+    a trusted RFC 3161 timestamp whose upper bound is at or before the cutoff. JSON exposes
+    `not_after` (Unix seconds or null), `retired` and, for a cutoff, `retirement_warning`;
   - for a proven unsigned delegation, three independent resolvers must agree, a dated witness
     replay must match, and `https://DOMAIN/.well-known/sdpp/STEM.txt`
     must return HTTP 200, `text/plain`, at most 512 bytes, with the labeled line, no redirect
@@ -502,6 +522,7 @@ node e2e/desktop.e2e.mjs [path/to/sdpp]   # Playwright run of the real binary (n
 The unit tests run offline: timestamp authorities, DNS answers, publisher web servers,
 Archive.org, Perma.cc and RDAP are mocked. They use the shared
 fixtures in [`fixtures`](../../fixtures):
+`sdpp-cli-publication-00.json` checks offline inspection and simulated witness save output and exit codes;
 the DNS assurance and redirect cases (`sdpp-dns-assurance-cases-01.json`) and the negative and
 boundary cases (`sdpp-negative-vectors-00.json`) run through `sdpp verify --json` and the
 `check-domain` redirect rule, and `sdpp-test-vectors-01.json`, `sdpp-embedded-vectors-00.json`

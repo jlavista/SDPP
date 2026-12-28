@@ -89,7 +89,20 @@
           <pre><code>sdpp witness save --domain acme.example.org --selector press1
         sdpp witness status --domain acme.example.org --selector press1</code></pre>
           <p>Save checks the live line and gives you links. To do it manually, paste the public <code>.txt</code> URL into <a href="https://web.archive.org/save/" rel="noreferrer">Wayback Save Page Now</a>, <a href="https://arquivo.pt/services/archivepagenow?l=en" rel="noreferrer">Arquivo.pt ArchivePageNow</a> or <a href="https://perma.cc/" rel="noreferrer">Perma.cc</a>. Confirm the exact URL, date and contents. For Perma.cc, let the service fetch the URL and make the capture public. The browser counts it only if the relay can retrieve the archived response. User uploads and links alone do not count.</p>
-          <p><strong>Confirm at least one matching replay</strong> from an independent archive. A fresh match meets the publication requirement, and readers then see <strong>Verified (DNS + public record)</strong>. They also see a new-key warning until the copy is 30 days old, so save the record early if you can. Save periodically and after every change, including retirement or revocation. A conflicting newest copy can stop verification. Never wait for an archive to revoke a key.</p>
+          <p><strong>Confirm at least one matching replay</strong> from an independent archive. A fresh match meets the publication requirement immediately. To see <strong>Verified (DNS + public record)</strong>, a reader's verifier must be able to compare the captured bytes. A link, date or submission receipt alone never counts.</p>
+          <div class="table-scroll">
+            <table class="lib-table" id="witness-support">
+              <caption>Which archive copies can each tool compare?</caption>
+              <thead><tr><th scope="col">Tool</th><th scope="col">Wayback Machine</th><th scope="col">Arquivo.pt</th><th scope="col">Perma.cc</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">SDPP.net browser verifier (via relay)</th><td>Raw replay</td><td>Raw replay</td><td>Public WARC response, not a user upload</td></tr>
+                <tr><th scope="row">Desktop and CLI (direct)</th><td>Raw replay</td><td>Raw replay</td><td>Links only</td></tr>
+                <tr><th scope="row">WordPress, Drupal and OJS setup checks (direct)</th><td>Dates and links only</td><td>Raw replay</td><td>Not queried</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p>For example, a Perma.cc capture alone can count on SDPP.net but not in the CLI. Use Arquivo.pt if you also need the CMS setup check to confirm the capture. See <a href="./privacy.html">who receives archive requests</a>.</p>
+          <p>The new-key warning refers to the oldest matching copy since the last conflict being less than 30 days old. A conflict at the newest capture time stops verification. Save periodically and after every change, including retirement or revocation. Never wait for an archive to revoke a key.</p>
           <p>Readers can compare the saved copy without contacting your website. They can also skip archive checks, or separately opt into direct comparison with your website. Three matching DNS answers alone do not show that you completed these publication steps.</p>
         </section>
         <section>

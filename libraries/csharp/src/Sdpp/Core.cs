@@ -428,6 +428,7 @@ internal static class Core
     {
         public Answer? Answer;
         public string? Error;
+        public string[] Responders = [];
         public readonly Dictionary<PublishedKey, string?> Confirmations = new();
         public WitnessReport? PublicRecord;
     }
@@ -499,12 +500,13 @@ internal static class Core
                 lookups[name] = lookup;
                 _keyLookups++;
                 try { lookup.Answer = Resolve(name) ?? throw new SdppDiscoveryException("no answer"); }
+                catch (Doh.NoAgreement ex) { lookup.Error = ex.Message; lookup.Responders = ex.Responders; }
                 catch (Exception ex) when (HookFailure(ex)) { lookup.Error = ex.Message; }
             }
             lookup.PublicRecord = null;
             var (status, reason, notAfter) = Authorize(record, binding, lookup);
             return Done(status, reason, evidence) with { KeyNotAfter = notAfter,
-                PublicRecord = lookup.PublicRecord, Resolvers = lookup.Answer?.Resolvers ?? [] };
+                PublicRecord = lookup.PublicRecord, Resolvers = lookup.Answer?.Resolvers ?? lookup.Responders };
         }
 
         /// <summary>

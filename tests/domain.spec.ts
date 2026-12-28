@@ -1,5 +1,6 @@
 // Publisher diagnostics: DNS authorization and the publication requirements for each path.
 import { expect, test } from '@playwright/test';
+import { httpsRecordLine } from '../web/core';
 import {
   ACAO, answerDns, AUTHENTIC_DATA, dnsResponse, dohQuery, noOverflow, other, permaReply, ref, relayRequest, REVOKED_TXT, routeHttps, sdppNetInsecure, soa,
 } from './helpers';
@@ -19,6 +20,7 @@ test('the domain checker reports DNSSEC, resolver agreement, revocation and opti
   const stopRouting = await routeHttps(page, async route => {
     const url = new URL(route.request().url());
     const { mode } = state;
+    const txt = mode === 'retired' ? `${ref.dns_txt}; na=1` : ref.dns_txt;
     if (url.href === ref.https_url) {
       requests.push('publisher');
       if (mode === 'https-error') return route.abort();
@@ -27,7 +29,7 @@ test('the domain checker reports DNSSEC, resolver agreement, revocation and opti
         return route.fulfill({ status: 302, headers: { ...ACAO, Location: ref.https_url.replace('example.org', host) } });
       }
       const body = mode === 'crlf' ? ref.https_body.replace('\n', '\r\n') : mode === 'wrong-key' ? other.https_body
-        : mode === 'oversize' ? ref.https_body + 'x'.repeat(512) : ref.https_body;
+        : mode === 'oversize' ? ref.https_body + 'x'.repeat(512) : `${httpsRecordLine(ref.domain, ref.selector, txt)}\n`;
       return route.fulfill({ status: mode === 'missing-https' ? 404 : 200,
         contentType: mode === 'wrong-type' ? 'text/html' : 'text/plain', headers: ACAO, body });
     }
@@ -49,7 +51,7 @@ test('the domain checker reports DNSSEC, resolver agreement, revocation and opti
     if (url.href === relayRequest('example.org', 'key1', ref.key_fingerprint_base64)) {
       requests.push('relay');
       return route.fulfill({ headers: ACAO, contentType: 'application/json',
-        body: JSON.stringify(permaReply('example.org', 'key1', ref.dns_txt, '2025-01-01T00:00:00.000Z')) });
+        body: JSON.stringify(permaReply('example.org', 'key1', txt, '2025-01-01T00:00:00.000Z')) });
     }
     const query = dohQuery(url);
     if (!query) {
@@ -66,7 +68,7 @@ test('the domain checker reports DNSSEC, resolver agreement, revocation and opti
       } else {
         if (mode.startsWith('secure')) response.flags! |= AUTHENTIC_DATA;
         response.answers = [{ name, type, class: 'IN', data: [/revoked/.test(mode) ? REVOKED_TXT :
-          mode === 'disagree' && url.hostname === 'dns.quad9.net' ? other.dns_txt : ref.dns_txt] }];
+          mode === 'disagree' && url.hostname === 'dns.quad9.net' ? other.dns_txt : txt] }];
       }
     } else if (type === 'SOA' && name === ref.dns_owner) {
       if (mode === 'nxdomain') response.flags! |= 3;
@@ -153,6 +155,8 @@ test('the domain checker reports DNSSEC, resolver agreement, revocation and opti
     await expect(badge).toHaveText(expected);
   };
   await checkRecord('Ready (DNS + public record)');
+  await run('retired', 'ok', 'Retired', '1970-01-01T00:00:01Z', 'trusted timestamp');
+  await checkRecord('Retired');
   await run('unsigned', 'wrong', 'Setup incomplete');
   await checkRecord('Ready (DNS + public record)');
   await expect(result).toContainText('Warning: Optional .pub key file');
@@ -251,10 +255,14 @@ test('offline public file inspection ignores the download name; separate HTTPS i
   response = ref.https_body.replace('\n', '\r\n');
   await page.locator('#inspect-https').click();
   await expect(page.locator('#historical-result')).toContainText('Malformed');
+  response = ref.https_body.replace(ref.key_fingerprint_base64, '');
+  await page.locator('#inspect-https').click();
+  await expect(page.locator('#historical-result')).toContainText('Revocation marker found; live revocation was not checked');
+  await expect(page.locator('#historical-result')).toContainText('No DNS authorization');
   await page.getByLabel('Signing domain').fill('Press.bücher.example.');
   response = ref.https_body.replace('example.org', 'press.xn--bcher-kva.example');
   await page.locator('#inspect-https').click();
   const idnUrl = ref.https_url.replace('example.org', 'press.xn--bcher-kva.example');
   await expect(page.locator('#historical-result')).toContainText(idnUrl);
-  expect(requests).toEqual([ref.https_url, ref.https_url, idnUrl]);
+  expect(requests).toEqual([ref.https_url, ref.https_url, ref.https_url, idnUrl]);
 });

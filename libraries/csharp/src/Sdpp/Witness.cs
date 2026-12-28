@@ -29,6 +29,9 @@ public sealed record WitnessReport(IReadOnlyList<Witness> Witnesses, long? First
 
 internal static class KeyWitness
 {
+    private const int IndexBytes = 65536, MaxReplays = 8, IndexRows = MaxReplays + 1;
+    private const string Oversize = "Witness index truncated: exceeds 65536 bytes";
+
     private static long? Date(string? stamp) =>
         DateTimeOffset.TryParseExact(stamp, "yyyyMMddHHmmss", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal,
             out var date) ? date.ToUnixTimeSeconds() : null;
@@ -85,12 +88,15 @@ internal static class KeyWitness
             (!DateTimeOffset.TryParseExact(string.Join(",", dates), "r", CultureInfo.InvariantCulture, DateTimeStyles.None,
                 out var date) || date.ToUnixTimeSeconds() != at))
             throw new SdppDiscoveryException("Replay date differs from index");
-        return Doh.ResponseBytes(res, null, limit, deadline, cts.Token);
+        return Doh.ResponseBytes(res, null, limit, deadline, cts.Token, at is null ? Oversize : null);
     }
 
-    private static IEnumerable<(long At, string Stamp)> Dates(string id, string target, byte[] index, long now)
+    private static (IEnumerable<(long At, string Stamp)> Stamps, bool Truncated) Dates(
+        string id, string target, byte[] index, long now)
     {
+        if (index.Length > IndexBytes) throw new SdppDiscoveryException(Oversize);
         var stamps = new Dictionary<long, string>();
+        var count = 0;
         void Add(JsonElement stamp, JsonElement url, JsonElement status)
         {
             if (url.ValueKind != JsonValueKind.String || url.GetString() != target || status.ToString() != "200" ||
@@ -106,6 +112,7 @@ internal static class KeyWitness
                 (rows[0].ValueKind != JsonValueKind.Array || !rows[0].EnumerateArray().Select(x => x.ToString())
                     .SequenceEqual(new[] { "timestamp", "original", "statuscode", "digest" }))))
                 throw new SdppDiscoveryException("Unexpected Wayback index");
+            count = rows.GetArrayLength() - 1;
             foreach (var row in rows.EnumerateArray().Skip(1))
                 if (row.ValueKind == JsonValueKind.Array && row.GetArrayLength() == 4) Add(row[0], row[1], row[2]);
         }
@@ -114,13 +121,14 @@ internal static class KeyWitness
             foreach (var line in new UTF8Encoding(false, true).GetString(index).Split('\n'))
             {
                 if (string.IsNullOrWhiteSpace(line)) continue;
+                count++;
                 using var json = JsonDocument.Parse(line);
                 var row = json.RootElement;
                 if (row.ValueKind == JsonValueKind.Object && row.TryGetProperty("timestamp", out var stamp) &&
                     row.TryGetProperty("url", out var url) && row.TryGetProperty("status", out var status)) Add(stamp, url, status);
             }
         }
-        return stamps.OrderByDescending(p => p.Key).Take(8).Select(p => (p.Key, p.Value));
+        return (stamps.OrderByDescending(p => p.Key).Take(MaxReplays).Select(p => (p.Key, p.Value)), count >= IndexRows);
     }
 
     private static Entry Read(string id, PublishedKey expected, long now, WitnessOptions policy)
@@ -135,14 +143,17 @@ internal static class KeyWitness
             policy.Get == null ? Get(id, url, limit, at, deadline) : policy.Get(url, limit, at);
         var url = Uri.EscapeDataString(target);
         var index = id == "ia"
-            ? $"https://web.archive.org/cdx/search/cdx?url={url}&output=json&fl=timestamp,original,statuscode,digest&filter=statuscode:200"
-            : $"https://arquivo.pt/wayback/cdx?url={url}&output=json&fields=timestamp,url,status,digest&filter==status:200";
+            ? $"https://web.archive.org/cdx/search/cdx?url={url}&output=json&fl=timestamp,original,statuscode,digest&filter=statuscode:200&limit=-{IndexRows}"
+            : $"https://arquivo.pt/wayback/cdx?url={url}&output=json&fields=timestamp,url,status,digest&filter==status:200&sort=reverse&limit={IndexRows}";
         var replay = id == "ia" ? "https://web.archive.org/web/" : "https://arquivo.pt/noFrame/replay/";
         var captures = new List<Capture>();
         var note = "";
+        var truncated = false;
         try
         {
-            foreach (var (at, stamp) in Dates(id, target, Fetch(index, 65536, null), now))
+            var dates = Dates(id, target, Fetch(index, IndexBytes, null), now);
+            truncated = dates.Truncated;
+            foreach (var (at, stamp) in dates.Stamps)
             {
                 var link = replay + stamp + "id_/" + target;
                 var body = Fetch(link, Core.MaxHttpsBody, at);
@@ -155,7 +166,10 @@ internal static class KeyWitness
         {
             note = "Capture unavailable: " + ex.Message;
         }
-        var entry = new Entry(DateTime.UtcNow.AddMinutes(note == "" ? 1440 : 5), captures.ToArray(), note);
+        var expires = DateTime.UtcNow.AddMinutes(note == "" ? 1440 : 5);
+        if (truncated)
+            note = (note == "" ? "" : note + "; ") + "Witness index truncated; older captures may be missing";
+        var entry = new Entry(expires, captures.ToArray(), note);
         if (policy.Get == null)
         {
             lock (Cache)

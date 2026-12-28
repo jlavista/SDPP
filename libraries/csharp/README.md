@@ -204,7 +204,17 @@ To inspect a historical key independently of current DNS, use the original signa
 ```csharp
 string expectedPh = KeyFingerprint(r.PublicKey);
 byte[] body = FetchHttpsKey(r.Domain, r.Selector, expectedPh); // only with consent
-PublishedKey copy = ValidateKeyFile(body, r.Domain, r.Selector, r.Algorithm, expectedPh, KeyFileStem(expectedPh) + ".txt");
+PublishedKey copy = InspectKeyFile(body);
+if (copy.Revoked)
+{
+    if (copy.Domain != r.Domain || copy.Selector != r.Selector || copy.Algorithm != r.Algorithm)
+        throw new InvalidOperationException("Wrong key labels");
+    // Unverified revocation marker, not an active key or authenticated revocation.
+}
+else
+{
+    ValidateKeyFile(body, r.Domain, r.Selector, r.Algorithm, expectedPh, KeyFileStem(expectedPh) + ".txt");
+}
 ```
 
 If only the domain and selector are known, first obtain the current `ph` from DNS. For a labelled
@@ -311,6 +321,8 @@ when ML-DSA is unavailable. For each record, in order:
      and any requested HTTPS line must repeat the same `na`.
    - Everything else is `Unable to verify`.
 
+If the selected resolver is unavailable, identical secure answers from other operators do not
+replace it. The result is `Unable to verify` with a primary resolver outage reason, not disagreement.
 For unsigned DNS, three independent operators must return the same key record. Key record witnesses
 are then checked by default; they see the key URL, address and time, not the file or signature.
 A matching capture in the latest matching run earns `Verified (DNS + public record)`, with a new-key
@@ -318,6 +330,9 @@ warning (`recent`) while the oldest match is less than 30 days old. Without a ma
 `Verified (DNS, 3 resolvers)` unless a requested HTTPS check is made.
 The newest conflicting capture gives `Unable to verify`; live DNS revocation always wins. DNSSEC
 skips witnesses. Internet Archive and Arquivo.pt supply raw copies; Perma.cc is link-only.
+Each index request asks for the newest nine rows. At most eight distinct, valid, nonfuture timestamps
+for HTTP 200 at the exact URL are replayed, newest first. `Witness.Note` reports truncation if the
+index reaches nine rows, even before filtering. An index over 65,536 bytes is rejected in full.
 
 Pass `witness: new WitnessOptions(Ids: [])` to disable lookups or `witness: new WitnessOptions(MinWitnesses: 2)` to require both services for the stronger label. Use `lookupProvider` for independent test answers. Read `Result.PublicRecord`; sign with `witnessPointers`.
 Up to four unsigned `wit=id:locator` fields fit within the eight-field evidence limit.

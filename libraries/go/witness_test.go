@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -11,7 +13,114 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
+
+func TestWitnessNewestBoundedIndex(t *testing.T) {
+	v := vectorByID(t, "mldsa87-detached")
+	for _, id := range []string{"ia", "arquivo"} {
+		for _, count := range []int{8, 9, 14} {
+			t.Run(fmt.Sprintf("%s/%d", id, count), func(t *testing.T) {
+				var rows, replays []string
+				for i := 1; i <= count; i++ {
+					day, original, status := i, v.HTTPSURL, "200"
+					switch i {
+					case 9:
+						day = 8 // hit the server limit even if only eight are unique
+					case 12:
+						original += "?other"
+					case 13:
+						status = "404"
+					}
+					stamp := fmt.Sprintf("202401%02d000000", day)
+					if id == "ia" {
+						rows = append(rows, fmt.Sprintf(`[%q,%q,%q,"-"]`, stamp, original, status))
+					} else {
+						rows = append(rows, fmt.Sprintf(`{"timestamp":%q,"url":%q,"status":%s}`, stamp, original, status))
+					}
+				}
+				index := strings.Join(rows, "\n")
+				if id == "ia" {
+					index = `[["timestamp","original","statuscode","digest"],` + strings.Join(rows, ",") + `]`
+				}
+				opts := WitnessOptions{IDs: []string{id}, Get: func(_ context.Context, addr string, limit int, at int64) ([]byte, error) {
+					if at < 0 {
+						u, err := url.Parse(addr)
+						if err != nil || limit != 65536 || u.Query().Get("url") != v.HTTPSURL ||
+							(id == "ia" && u.Query().Get("limit") != "-9") ||
+							(id == "arquivo" && (u.Query().Get("limit") != "9" || u.Query().Get("sort") != "reverse")) {
+							t.Error("bad CDX request", addr, limit)
+						}
+						return []byte(index), nil
+					}
+					replays = append(replays, time.Unix(at, 0).UTC().Format("02"))
+					return []byte(v.HTTPSBody), nil
+				}}
+				report, err := CheckWitnesses(t.Context(), v.Domain, v.Selector, v.DNSTXT, nil, opts)
+				if err != nil || strings.Contains(report.Witnesses[0].Note, "truncated") != (count >= 9) {
+					t.Fatal(report, err)
+				}
+				want := "08 07 06 05 04 03 02 01"
+				if count == 14 {
+					want = "14 11 10 08 07 06 05 04"
+				}
+				if strings.Join(replays, " ") != want {
+					t.Errorf("replays %v, want %s", replays, want)
+				}
+			})
+		}
+	}
+}
+
+func TestWitnessOversizeIndex(t *testing.T) {
+	v := vectorByID(t, "mldsa87-detached")
+	opts := WitnessOptions{IDs: []string{"ia"}, Get: func(context.Context, string, int, int64) ([]byte, error) {
+		return []byte("[]" + strings.Repeat(" ", 65535)), nil
+	}}
+	report, err := CheckWitnesses(t.Context(), v.Domain, v.Selector, v.DNSTXT, nil, opts)
+	if err != nil || !strings.Contains(report.Witnesses[0].Note, "size limit") || !strings.Contains(report.Witnesses[0].Note, "truncated") {
+		t.Fatal(report, err)
+	}
+}
+
+func TestUnavailableTrustedPrimary(t *testing.T) {
+	v := vectorByID(t, "mldsa87-detached")
+	for _, c := range []struct {
+		name, state, line string
+	}{
+		{"matching secure", "secure", v.DNSTXT},
+		{"record disagreement", "secure", v.DNSTXT + "; na=1"},
+		{"state disagreement", "insecure", v.DNSTXT},
+		{"revoked", "secure", "v=SDPP1; a=mldsa87; ph="},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			lookup := func(_, id string) (Answer, error) {
+				switch id {
+				case "quad9":
+					return Answer{}, ErrResolverUnavailable
+				case "dnssb":
+					return Answer{TXT: []string{c.line}, State: c.state}, nil
+				}
+				return Answer{TXT: []string{v.DNSTXT}, State: "secure"}, nil
+			}
+			a, _, err := agreement(v.DNSOwner, "quad9", lookup)
+			switch c.name {
+			case "matching secure":
+				if !errors.Is(err, ErrResolverUnavailable) || !strings.Contains(err.Error(), "trusted primary") || a.State != "" {
+					t.Fatal(a, err)
+				}
+			case "revoked":
+				if err != nil || !slices.Equal(a.TXT, []string{c.line}) {
+					t.Fatal(a, err)
+				}
+			default:
+				if err == nil || !strings.Contains(err.Error(), "disagree") {
+					t.Fatal(a, err)
+				}
+			}
+		})
+	}
+}
 
 func TestWitnessPublisherIdentity(t *testing.T) {
 	v := vectorByID(t, "mldsa87-detached")

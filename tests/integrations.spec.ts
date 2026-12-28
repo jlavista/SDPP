@@ -25,10 +25,10 @@ test('bundled CMS checker respects network choices and requires the website reco
       const reply = dnsResponse(query);
       const { name, type } = query.questions![0];
       if (type === 'TXT') {
-        if (mode === 'secure') reply.flags! |= AUTHENTIC_DATA;
+        if (mode.startsWith('secure')) reply.flags! |= AUTHENTIC_DATA;
         const line = url.hostname !== 'dns.google' ? ref.dns_txt :
           mode === 'disagree' ? other.dns_txt : mode === 'revoked' ? REVOKED_TXT : ref.dns_txt;
-        reply.answers = [{ name, type, class: 'IN', data: [line] }];
+        reply.answers = [{ name, type, class: 'IN', data: [mode.endsWith('retired') ? `${line}; na=1` : line] }];
       } else if (type === 'DS') {
         if (mode !== 'indeterminate') { reply.flags! |= AUTHENTIC_DATA; reply.authorities = [soa('org')]; }
       } else if (name === 'example.org') reply.answers = [soa(name)];
@@ -69,6 +69,10 @@ test('bundled CMS checker respects network choices and requires the website reco
   const dns = ['cloudflare-dns.com', 'dns.google', 'dns.quad9.net'];
   expect(await check('secure')).toMatchObject({ ok: true, verdict: 'ready-dnssec' });
   expect([...hosts]).toEqual([dns[0]]);
+  for (const selector of ['secure-retired', 'unsigned-retired']) {
+    expect(await check(selector, { website: true })).toMatchObject({ ok: false, verdict: 'retired', notAfter: 1 });
+    expect([...hosts].sort()).toEqual(selector === 'secure-retired' ? [dns[0]] : dns);
+  }
   for (const [selector, verdict] of [['disagree', 'dns-indeterminate'], ['indeterminate', 'dns-indeterminate'],
     ['revoked', 'revoked'], ['wrong', 'dns-mismatch']]) {
     expect(await check(selector, { website: true })).toMatchObject({ ok: false, verdict });
@@ -215,7 +219,7 @@ test.describe('Platform Integrations page (integrations.html)', () => {
     await expect(page.locator('#cf-out-url')).toHaveText(ref.https_url.replace('example.org', 'press.xn--bcher-kva.example'));
   });
 
-  test('serves all preview integration downloads and SHA256SUMS cleanly', async ({ request, baseURL }) => {
+  test('serves the listed integration download sizes and SHA256SUMS', async ({ page, request, baseURL }) => {
     const files = [
       `./downloads/sdpp-wordpress-${version}.zip`,
       `./downloads/sdpp-cloudflare-${version}.zip`,
@@ -227,6 +231,9 @@ test.describe('Platform Integrations page (integrations.html)', () => {
     expect(manifest.status()).toBe(200);
     const sums = (await manifest.text()).trim().split(/\r?\n/);
     expect(sums).toHaveLength(files.length);
+    await page.goto('./downloads.html');
+    const rows = page.getByRole('table', { name: /SDPP platform integrations/ }).locator('tbody tr');
+    await expect(rows).toHaveCount(files.length);
     for (const file of files) {
       // Vite labels .tar.gz as Content-Encoding: gzip. Hash the archive before HTTP decoding.
       const res = await new Promise<IncomingMessage>((accept, reject) =>
@@ -234,6 +241,8 @@ test.describe('Platform Integrations page (integrations.html)', () => {
       const body = await buffer(res);
       expect(res.statusCode, `HTTP 200 for ${file}`).toBe(200);
       expect(body.length, `non-empty ${file}`).toBeGreaterThan(100);
+      const row = rows.filter({ has: page.locator(`a[href="${file}"]`) });
+      await expect(row.locator('td').last()).toHaveText(`${(body.length / 1024).toFixed(1)} KiB`);
       expect(sums).toContain(`${createHash('sha256').update(body).digest('hex')}  ${file.split('/').pop()}`);
     }
   });

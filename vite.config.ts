@@ -7,9 +7,9 @@ const SITE = 'https://sdpp.net';
 
 const DRAFTS = new Map([
   ['SDPPCORE', { prefix: 'core', docname: 'draft-lavista-sdpp-05' }],
-  ['SDPPEVIDENCE', { prefix: 'evidence', docname: 'draft-lavista-sdpp-evidence-03' }],
-  ['SDPPWITNESS', { prefix: 'witness', docname: 'draft-lavista-sdpp-witness-03' }],
-  ['SDPPEMB', { prefix: 'embedded', docname: 'draft-lavista-sdpp-embedded-03' }],
+  ['SDPPEVIDENCE', { prefix: 'evidence', docname: 'draft-lavista-sdpp-evidence-04' }],
+  ['SDPPWITNESS', { prefix: 'witness', docname: 'draft-lavista-sdpp-witness-04' }],
+  ['SDPPEMB', { prefix: 'embedded', docname: 'draft-lavista-sdpp-embedded-04' }],
 ]);
 
 const DEFAULT_FOOTER_NOTE = 'SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-05) without IETF standard status. Reference code is BSD-3-Clause.';
@@ -125,6 +125,10 @@ function siteChrome(): Plugin {
       handler(html, ctx) {
         const page = ctx.path.replace(/^\//, '');
         return html
+          .replace(/<!-- integration-download: (sdpp-[\w.-]+) -->/g, (_, name: string) => {
+            const bytes = statSync(join('public', 'downloads', name)).size;
+            return `<td><a href="./downloads/${name}" download>${name}</a></td><td>${(bytes / 1024).toFixed(1)} KiB</td>`;
+          })
           .replaceAll('<div class="table-scroll">', '<div class="table-scroll" tabindex="0" role="region" aria-label="Scrollable table">')
           .replace(/<!--\s*site-header\s*-->/g, () => renderHeader(page))
           .replace(/<!--\s*site-footer(?:\s*:\s*([\s\S]*?))?\s*-->/g, (_, note?: string) => renderFooter(note));

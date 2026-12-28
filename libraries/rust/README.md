@@ -294,7 +294,7 @@ Signing never uses the network.
 | `verify_offline(data: &[u8], sidecar: Option<&[u8]>, filename: Option<&str>) -> Result<Vec<OfflineResult>>` | Checks the digest and the ML-DSA signature against the enclosed key only, without network access. This is not provenance. |
 | `lookup_key(domain: &str, selector: &str, resolver: &str) -> Result<Answer>` | Looks up the TXT record over DNS-over-HTTPS (RFC 8484, DO bit set). Returns the answer with its DNSSEC state (`Secure`, `Insecure` or `Indeterminate`). |
 | `fetch_https_key(domain: &str, selector: &str, ph: &str) -> Result<Vec<u8>>` | Fetches the labeled `.txt` and checks the original domain, selector and full fingerprint. |
-| `lookup_https_key(domain: &str, selector: &str, algorithm: Option<&str>, ph: &str) -> Result<KeyFileInfo>` | Explicit independent HTTPS inspection, also checking the expected algorithm when supplied. Does not authorize a key. |
+| `lookup_https_key(domain: &str, selector: &str, algorithm: Option<&str>, ph: &str) -> Result<KeyFileInfo>` | Independent `.txt` inspection, checking the labels and optional algorithm. Check `info.revoked()` before using the metadata. Does not authorize a key. |
 | `redirect_allowed(domain: &str, selector: &str, ph: &str, status: u16, location: &str) -> bool` | Applies the single-redirect rule between `<domain>` and `www.<domain>` at the same hash path. |
 | `is_verified(report: &Report) -> bool` | Returns true when there is at least one record and every record is Verified. |
 
@@ -305,7 +305,10 @@ Only direct HTTPS confirmation of a `.txt` also permits one CRLF. Unlabeled DNS 
 
 For an explicit historical lookup or when SDPP DNS is unavailable, compute `ph` with
 `key_fingerprint(&record.public_key)?` and use `lookup_https_key(&record.domain, &record.selector,
-Some(&record.algorithm), &ph)?` with permission to contact the publisher. If only the domain and selector
+Some(&record.algorithm), &ph)?` with permission to contact the publisher. This lookup accepts no terminator
+or one LF, not CRLF. An active file must match the full digest. A correctly labeled `ph=` at that URL
+returns `info.revoked() == true` with empty `ph`, `filename` and `url`: an unverified marker, not an
+active key or an authenticated revocation. If only the domain and selector
 are known, obtain the current fingerprint from DNS first. A surviving file cannot establish past authorization.
 `verify` does not fall back to publisher contact on DNS failure, mismatch or revocation.
 
@@ -328,6 +331,8 @@ Otherwise the record is `Unable to verify`, with a reason like
   the reader's IP address, key path and time with the publisher, or supply a callback taking `(domain, selector, ph)`.
   An error fails discovery.
 
+If the selected resolver is unavailable, identical secure answers from other operators do not
+replace it. The result is `Unable to verify` with a primary resolver outage reason, not disagreement.
 For unsigned DNS, three independent operators must return the same key record. Key record witnesses
 are then checked by default; they see the key URL, address and time, not the file or signature.
 A matching capture in the latest matching run earns `Verified (DNS + public record)`, with a new-key
@@ -337,6 +342,9 @@ Only a well-formed labeled `.txt` capture at the exact requested URL counts. A d
 a labeled revocation, is a conflict; malformed captures are unavailable. The newest conflicting capture gives
 `Unable to verify`; live DNS revocation always wins. DNSSEC
 skips witnesses. Internet Archive and Arquivo.pt supply raw copies; Perma.cc is link-only.
+Each index request asks for the newest nine rows. At most eight distinct, valid, nonfuture timestamps
+for HTTP 200 at the exact URL are replayed, newest first. `Witness.note` reports truncation if the
+index reaches nine rows, even before filtering. An index over 65,536 bytes is rejected in full.
 
 Use `VerifyOptions.witness` (`WitnessPolicy`) to choose `ids`, `min_witnesses` (1 or 2) and `threshold` (the `recent` warning age in seconds). Clear `ids` to disable all services. Use `lookup_provider` for independent test answers and `get` for recorded replies. Read `RecordResult.public_record`; use `witness_pointers` when signing.
 Up to four unsigned `wit=id:locator` fields fit within the eight-field evidence limit.

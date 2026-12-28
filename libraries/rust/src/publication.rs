@@ -193,7 +193,12 @@ fn parse_file(body: &[u8], direct_https: bool) -> Result<KeyFileInfo> {
 }
 
 impl KeyFileInfo {
-    fn check_identity(&self, domain: &str, selector: &str, algorithm: Option<&str>, ph: &str) -> Result<()> {
+    /// An empty `ph=` is a revocation marker, not proof of a DNS revocation.
+    pub fn revoked(&self) -> bool {
+        self.ph.is_empty()
+    }
+
+    fn check_labels(&self, domain: &str, selector: &str, algorithm: Option<&str>) -> Result<()> {
         if self.domain != domain {
             return Err(Error::DomainMismatch);
         }
@@ -203,7 +208,12 @@ impl KeyFileInfo {
         if algorithm.is_some_and(|a| self.algorithm != a) {
             return Err(Error::KeyAlgorithmMismatch);
         }
-        if self.ph.is_empty() || self.ph != ph {
+        Ok(())
+    }
+
+    fn check_identity(&self, domain: &str, selector: &str, algorithm: Option<&str>, ph: &str) -> Result<()> {
+        self.check_labels(domain, selector, algorithm)?;
+        if self.revoked() || self.ph != ph {
             return Err(Error::KeyHashMismatch);
         }
         Ok(())
@@ -234,14 +244,31 @@ pub(crate) fn check_https(
     Ok(info)
 }
 
+fn inspect_lookup(
+    body: &[u8], domain: &str, selector: &str, algorithm: Option<&str>, ph: &str,
+) -> Result<KeyFileInfo> {
+    let info = inspect_key_file(body)?;
+    if info.public_key.is_some() {
+        return Err(malformed());
+    }
+    if info.revoked() {
+        info.check_labels(domain, selector, algorithm)?;
+    } else {
+        info.check_identity(domain, selector, algorithm, ph)?;
+    }
+    Ok(info)
+}
+
 /// Explicit, independent publisher lookup using the original key or digest. This never consults DNS
 /// TXT records, never confers trust, and is not an automatic fallback for verification.
+/// A matching labeled tombstone returns [`KeyFileInfo::revoked`] metadata, not an active key.
+/// Only a `.txt` record with no terminator or one LF is accepted.
 pub fn lookup_https_key(domain: &str, selector: &str, algorithm: Option<&str>, ph: &str) -> Result<KeyFileInfo> {
     if let Some(name) = algorithm {
         keys::algorithm_named(name)?;
     }
     let body = crate::doh::fetch_https_key(domain, selector, ph)?;
-    check_https(&body, domain, selector, algorithm, ph)
+    inspect_lookup(&body, domain, selector, algorithm, ph)
 }
 
 /// Preflight existing and proposed file bodies together before writing. A domain and stem can name
@@ -277,6 +304,28 @@ pub fn check_key_publications<'a>(files: impl IntoIterator<Item = &'a [u8]>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn historical_lookup_checks_labels_without_treating_a_marker_as_an_active_key() {
+        let ph = b64(&key_digest(b"original"));
+        let marker = "v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=";
+        let inspect = |body: &str| inspect_lookup(body.as_bytes(), "example.org", "key1", Some("mldsa87"), &ph);
+        for ending in ["", "\n"] {
+            let body = format!("{marker}{ending}");
+            let info = inspect(&body).unwrap();
+            assert!(info.revoked() && info.filename.is_empty() && info.url.is_empty());
+            assert_eq!(info, inspect_key_file(body.as_bytes()).unwrap());
+            assert!(check_https(body.as_bytes(), "example.org", "key1", Some("mldsa87"), &ph).is_err());
+            assert_eq!(inspect(&format!("{marker}{ph}{ending}")).unwrap().ph, ph);
+        }
+        assert_eq!(inspect(&marker.replace("example.org", "example.net")), Err(Error::DomainMismatch));
+        assert_eq!(inspect(&marker.replace("key1", "key2")), Err(Error::SelectorMismatch));
+        assert_eq!(inspect(&marker.replace("mldsa87", "mldsa65")), Err(Error::KeyAlgorithmMismatch));
+        assert_eq!(inspect(&format!("{marker}{}", b64(&key_digest(b"other")))), Err(Error::KeyHashMismatch));
+        assert!(inspect(&format!("{marker}\r\n")).is_err());
+        assert!(inspect(&format!("{marker}{ph}\r\n")).is_err());
+        assert!(check_https(format!("{marker}{ph}\r\n").as_bytes(), "example.org", "key1", None, &ph).is_ok());
+    }
 
     #[test]
     fn archive_conflicts_do_not_require_algorithm_support() {

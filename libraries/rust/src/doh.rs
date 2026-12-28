@@ -677,6 +677,7 @@ pub(crate) fn agreement(name: &str, options: &crate::VerifyOptions) -> Agreement
         None => lookup_provider(name, id),
     };
     let first = ask(pool[0]);
+    let primary_unavailable = matches!(first, Err(Error::Network(_)));
     if !matches!(first, Err(Error::Network(_)) | Ok(Answer { state: DnsState::Insecure, .. })) {
         return Agreement { answer: first, resolvers: vec![pool[0].into()] };
     }
@@ -700,15 +701,19 @@ pub(crate) fn agreement(name: &str, options: &crate::VerifyOptions) -> Agreement
         };
         match crate::core::key_record(&answer.txt) {
             Ok(key) if key.fingerprint.is_none() => return Agreement { answer: Ok(answer), resolvers },
-            Ok(key) if answer.state == DnsState::Insecure => lines.push(key.line),
+            Ok(key) => lines.push((key.line, answer.state)),
             _ => conflict = true,
         }
     }
-    let answer = if conflict || lines.len() != 3 || lines.windows(2).any(|p| p[0] != p[1]) {
+    let consistent = !conflict && !lines.is_empty() && lines.windows(2).all(|p| p[0] == p[1]);
+    let answer = if primary_unavailable && consistent && lines[0].1 == DnsState::Secure {
+        Err(Error::Discovery(format!(
+            "Primary resolver {} unavailable; secure answers from other resolvers cannot replace it", options.resolver
+        )))
+    } else if !consistent || lines.len() != 3 || lines[0].1 != DnsState::Insecure {
         Err(Error::Discovery("Fewer than three agreeing unsigned DNS answers".into()))
     } else {
-        lines.truncate(1);
-        Ok(Answer { txt: lines, state: DnsState::Insecure })
+        Ok(Answer { txt: vec![lines.remove(0).0], state: DnsState::Insecure })
     };
     Agreement { answer, resolvers }
 }

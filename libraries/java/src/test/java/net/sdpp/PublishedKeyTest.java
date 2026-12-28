@@ -152,6 +152,79 @@ class PublishedKeyTest {
     }
 
     @Test
+    void archiveWindowIsNewestFirstAndReportsTruncation() {
+        var days = List.of(1, 2, 3, 4, 5, 6, 7, 8, 8, 9, 10, 10, 11, 12, 33);
+        record Window(int rows, int size) {}
+        var windows = List.of(new Window(8, 65536), new Window(9, 0), new Window(days.size(), 0), new Window(8, 65537));
+        for (String id : List.of("ia", "arquivo")) {
+            boolean ia = id.equals("ia");
+            for (var window : windows) {
+                var rows = days.stream().limit(window.rows()).map(day -> {
+                    String stamp = "201601" + (day < 10 ? "0" : "") + day + "000000";
+                    String url = URL + ".txt" + (day == 11 ? "?other" : "");
+                    String status = day == 12 ? "404" : "200";
+                    return ia ? "[\"%s\",\"%s\",\"%s\",\"-\"]".formatted(stamp, url, status)
+                            : "{\"timestamp\":\"%s\",\"url\":\"%s\",\"status\":\"%s\",\"digest\":\"-\"}".formatted(stamp, url, status);
+                }).toList();
+                String index = ia ? "[[\"timestamp\",\"original\",\"statuscode\",\"digest\"]," + String.join(",", rows) + "]"
+                        : String.join("\n", rows);
+                byte[] bytes = ascii(index + " ".repeat(Math.max(0, window.size() - index.length())));
+                var policy = new Witness.Policy(List.of(id), 1, 0, (url, limit, at) -> {
+                    if (at == null) {
+                        assertEquals(65536, limit);
+                        assertTrue(url.endsWith(ia ? "&limit=-9" : "&sort=reverse&limit=9"));
+                        return bytes;
+                    }
+                    assertEquals(512, limit);
+                    assertTrue(bytes.length <= 65536);
+                    return ascii(url.contains("20160110000000id_/") ? TXT.replace(PH, "") : TXT);
+                });
+                var result = Sdpp.verify(CONTENT, VerifyOptions.builder().sidecar(SIDECAR).witness(policy)
+                        .lookupProvider((name, op) -> new Answer(List.of(DNS_TXT), "insecure")).build()).records().getFirst();
+                var witness = result.witnesses().getFirst();
+                assertEquals(window.rows() >= 9 || bytes.length > 65536, witness.note().contains("truncated"));
+                if (bytes.length > 65536) {
+                    assertTrue(witness.observations().isEmpty());
+                    assertEquals(Sdpp.VERIFIED_DNS, result.status());
+                    continue;
+                }
+                int newest = window.rows() == days.size() ? 10 : 8;
+                assertEquals(8, witness.observations().size());
+                for (int i = 0; i < 8; i++) {
+                    String stamp = "201601" + (newest - i < 10 ? "0" : "") + (newest - i) + "000000";
+                    assertTrue(witness.observations().get(i).url().endsWith(stamp + "id_/" + URL + ".txt"));
+                }
+                assertEquals(newest == 10 ? Sdpp.UNABLE_TO_VERIFY : Sdpp.VERIFIED_PUBLIC_RECORD, result.status());
+            }
+        }
+    }
+
+    @Test
+    void secureSecondariesCannotReplaceAnUnavailablePrimary() {
+        for (String reserve : List.of("same", "timeout", "changed", "insecure", "revoked")) {
+            var options = VerifyOptions.builder().sidecar(SIDECAR).resolver("google").lookupProvider((owner, id) -> {
+                if (id.equals("google")) return null;
+                return switch (id.equals("dnssb") ? reserve : "same") {
+                    case "timeout" -> null;
+                    case "changed" -> new Answer(List.of(DNS_TXT + "; na=123"), "secure");
+                    case "insecure" -> new Answer(List.of(DNS_TXT), "insecure");
+                    case "revoked" -> new Answer(List.of("v=SDPP1; a=mldsa87; ph="), "secure");
+                    default -> new Answer(List.of(DNS_TXT), "secure");
+                };
+            }).witness(new Witness.Policy(List.of("ia"), 1, 0, (url, limit, at) -> fail("witness lookup")))
+                    .fetchHttpsKey(Fixtures::noNetwork).build();
+            var report = Sdpp.verify(CONTENT, options);
+            var record = report.records().getFirst();
+            assertEquals(reserve.equals("revoked") ? Sdpp.REVOKED : Sdpp.UNABLE_TO_VERIFY, record.status());
+            assertEquals(List.of("same", "timeout").contains(reserve), record.reason().contains("Primary resolver google unavailable"));
+            assertEquals(reserve.equals("timeout") ? List.of("cloudflare", "quad9") : List.of("cloudflare", "quad9", "dnssb"),
+                    record.resolvers());
+            assertNull(record.publicRecord());
+            assertEquals(0, report.httpsLookups());
+        }
+    }
+
+    @Test
     void archiveChecksOriginalIdentityAtTheExactUrl() {
         var index = ascii("[[\"timestamp\",\"original\",\"statuscode\",\"digest\"],[\"20160101000000\",\""
                 + URL + ".txt\",\"200\",\"-\"]]");

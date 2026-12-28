@@ -7,12 +7,22 @@ import pytest
 
 import sdpp
 from sdpp import cli, core, doh, witness, witness_publish
-from support import DOMAIN, KEY65, KEY87, flip, samples
+from support import DOMAIN, KEY65, KEY87, flip, pq_fixture, samples
 
 PH = sdpp.key_fingerprint(KEY87)
 STEM = sdpp.key_file_stem(PH)
 BODY = sdpp.https_key_file(KEY87, DOMAIN, "key1")
 COLLISION = core.b64(flip(core.decode64(PH), 12))
+
+
+@pytest.mark.parametrize("case", pq_fixture("sdpp-cli-publication-00.json")["inspect"], ids=lambda c: c["id"])
+def test_inspect_cli_contract(case, tmp_path, capsys):
+    path = tmp_path / "download.txt"
+    path.write_bytes(case["body"].encode())
+    assert cli.main(["inspect-key", str(path), "--json"]) == case["exit"]
+    out, err = capsys.readouterr()
+    assert (json.loads(out) if out else None) == case["json"]
+    assert bool(err) == (case["exit"] == 2)
 
 
 def test_digest_encoding_and_offline_reconstruction():
@@ -136,6 +146,46 @@ def test_rotation_and_explicit_lookup_without_dns(tmp_path, monkeypatch, capsys)
         doc = json.loads(capsys.readouterr().out)
         assert doc["url"] == result.url and not doc["verified"]
     assert calls == [(DOMAIN, "key1", PH)] * 3
+
+
+def test_record_lookup_checks_one_signature_and_embedded_digest_before_contact(tmp_path, monkeypatch, capsys):
+    requests = []
+    monkeypatch.setattr(doh, "fetch_https_key", lambda *args: requests.append(args) or BODY.encode())
+    sidecar = sdpp.sign_detached(b"news", DOMAIN, "key1", KEY87)
+    path = tmp_path / "record.sdpp"
+    path.write_bytes(sidecar)
+    args = ["lookup-key", "--record", str(path), "--json"]
+    for extra in (["--domain", DOMAIN], ["--selector", "key1"], ["--ph", PH]):
+        assert cli.main(args + extra) == 2
+    for bad in (sidecar * 2, sidecar.replace(b"s=key1;", b"s=key2;")):
+        path.write_bytes(bad)
+        assert cli.main(args) == 2
+    html = sdpp.sign_embedded(samples()["html"], DOMAIN, "key1", KEY87, filename="page.html")
+    page = tmp_path / "page.html"
+    page.write_bytes(html + b" ")
+    assert cli.main(["lookup-key", "--record", str(page)]) == 2
+    assert not requests
+    capsys.readouterr()
+    path.write_bytes(sidecar)
+    assert cli.main(args) == 0
+    assert requests == [(DOMAIN, "key1", PH)]
+    assert not json.loads(capsys.readouterr().out)["verified"]
+
+
+def test_historical_lookup_reports_marker_only_at_checked_identity(monkeypatch, capsys):
+    marker = sdpp.https_revocation_file(DOMAIN, "key1")
+    monkeypatch.setattr(doh, "fetch_https_key", lambda *_: marker.encode())
+    args = ["lookup-key", "--domain", DOMAIN, "--selector", "key1", "--ph", PH]
+    assert cli.main(args + ["--json"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["revoked"] and not result["verified"] and result["ph"] is None
+    assert result["url"] == sdpp.https_key_url(DOMAIN, "key1", PH)
+    assert cli.main(args) == 0
+    assert "Revocation marker found" in capsys.readouterr().out
+    for bad in (marker.replace("key1", "key2"), marker.replace(DOMAIN, "sub.example.org"),
+                marker.replace("mldsa87", "mldsa65"), marker.rstrip("\n") + "\r\n"):
+        with pytest.raises(sdpp.FormatError):
+            sdpp.lookup_https_key(DOMAIN, "key1", public=KEY87, fetch_https_key=lambda *_: bad.encode())
 
 
 def test_tombstone_never_establishes_an_active_match_or_overwrites_files(tmp_path, monkeypatch):

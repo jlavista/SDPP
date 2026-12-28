@@ -4,7 +4,7 @@ in Python naming. Signatures are pure ML-DSA (FIPS 204) and every hash is SHA-51
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import os
 from pathlib import Path
@@ -554,7 +554,12 @@ def lookup_https_key(domain: str, selector: str, ph: str | None = None, *, publi
         raise FormatError("Expected the original public key or full ph")
     filename = key_file_stem(ph) + ".txt"
     body = (fetch_https_key or doh.fetch_https_key)(domain, selector, ph)
-    return validate_key_file(body, domain, selector, algorithm, ph, filename)
+    item = inspect_key_file(body)
+    if item.ph is None:
+        item.check_identity(domain, selector, algorithm)
+        return replace(item, original_ph=ph)
+    item.check(domain, selector, ph, algorithm=algorithm, filename=filename)
+    return item
 
 
 def is_verified(report: Report) -> bool:

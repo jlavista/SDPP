@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -41,6 +42,71 @@ func fixtureVector(t *testing.T, id string) testVector {
 	}
 	t.Fatalf("vector %s not found", id)
 	return testVector{}
+}
+
+func TestCLIPublicationContract(t *testing.T) {
+	type publicationCase struct {
+		ID, Body string
+		Exit     int
+		JSON     any
+	}
+	var fixture struct {
+		Inspect []publicationCase
+		Save    []struct {
+			publicationCase
+			Domain, Selector, DNS, PH, Pointer string
+			IDs                                []string
+		}
+	}
+	readFixtureJSON(t, "sdpp-cli-publication-00.json", &fixture)
+	check := func(t *testing.T, c publicationCase, args ...string) {
+		t.Helper()
+		code, out, stderr := runCLI(t, "", append(args, "--json")...)
+		if code != c.Exit {
+			t.Fatalf("exit %d, expected %d: %s %s", code, c.Exit, out, stderr)
+		}
+		if c.Exit == 2 {
+			if out != "" || stderr == "" {
+				t.Fatalf("expected only an error: %q %q", out, stderr)
+			}
+			return
+		}
+		var got any
+		if err := json.Unmarshal([]byte(out), &got); err != nil || !reflect.DeepEqual(got, c.JSON) {
+			t.Fatalf("got %s, want %#v (%v)", out, c.JSON, err)
+		}
+	}
+	for _, c := range fixture.Inspect {
+		t.Run("inspect/"+c.ID, func(t *testing.T) {
+			path := writeFile(t, filepath.Join(t.TempDir(), "renamed.txt"), []byte(c.Body))
+			check(t, c, "inspect-key", path)
+		})
+	}
+	for _, c := range fixture.Save {
+		t.Run("save/"+c.ID, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
+			for _, name := range []string{"IA_ACCESS_KEY", "IA_SECRET_KEY", "PERMA_API_KEY"} {
+				t.Setenv(name, "")
+			}
+			z := newZone("insecure")
+			z.publish(t, c.Domain, c.Selector, c.DNS)
+			site := publisher{}
+			if c.JSON != nil {
+				site[strings.TrimPrefix(c.JSON.(map[string]any)["url"].(string), "https://"+c.Domain)] = c.Body
+			}
+			fakeCheck(t, z, site)
+			args := []string{"witness", "save", "--domain", c.Domain, "--selector", c.Selector, "--witness", strings.Join(c.IDs, ",")}
+			if c.PH != "" {
+				args = append(args, "--ph", c.PH)
+			}
+			if c.Pointer != "" {
+				args = append(args, "--pointer", c.Pointer)
+			}
+			check(t, c.publicationCase, args...)
+		})
+	}
 }
 
 type dnsAssuranceFixture struct {

@@ -555,14 +555,61 @@ func TestPublicFileDiagnostics(t *testing.T) {
 			t.Fatal(code, err, d)
 		}
 	}
-	for _, args := range [][]string{{"--record", record}, {"--ph", ph}} {
+	for _, args := range [][]string{{"--record", record}, {"--domain", "Example.org.", "--selector", "key1", "--ph", ph}} {
 		var d diagnostic
-		if code, err := runJSON(t, &d, argv("lookup-key", "--domain", "Example.org.", "--selector", "key1", "--json", args)...); code != 0 || err != "" || d.Verified || d.PH != ph {
+		if code, err := runJSON(t, &d, argv("lookup-key", "--json", args)...); code != 0 || err != "" || d.Verified || d.PH != ph {
 			t.Fatal(code, err, d)
 		}
 	}
-	if code, _, _ := runCLI(t, "", "lookup-key", "--domain", "other.example", "--selector", "key1", "--record", record); code != 2 || calls != 2 {
-		t.Fatal("redirected lookup")
+	for _, extra := range [][]string{{"--domain", r.Domain}, {"--selector", r.Selector}, {"--ph", ph}, {"--ph="}, {"--domain", r.Domain, "--selector", r.Selector}} {
+		if code, out, _ := runCLI(t, "", argv("lookup-key", "--json", "--record", record, extra)...); code != 2 || out != "" || calls != 2 {
+			t.Fatal("mixed identity flags", extra)
+		}
+	}
+	for _, invalid := range []string{
+		strings.Replace(v.Record, r.Domain, "other.example", 1) + "\n",
+		v.Record + "\n" + v.Record + "\n",
+		"unsigned\n",
+	} {
+		path := writeFile(t, filepath.Join(dir, "invalid.sdpp"), []byte(invalid))
+		if code, out, _ := runCLI(t, "", "lookup-key", "--json", "--record", path); code != 2 || out != "" || calls != 2 {
+			t.Fatal("invalid signature triggered a lookup")
+		}
+	}
+	body = strings.Replace(body, ph, "", 1)
+	var raw json.RawMessage
+	if code, err := runJSON(t, &raw, "lookup-key", "--domain", r.Domain, "--selector", r.Selector, "--ph", ph, "--json"); code != 0 || err != "" {
+		t.Fatal(code, err)
+	}
+	checkKeys(t, "historical marker", raw, "domain", "selector", "algorithm", "ph", "not_after", "filename", "url", "revoked", "consistent", "verified")
+	var marker map[string]any
+	if err := json.Unmarshal(raw, &marker); err != nil || marker["ph"] != nil || marker["not_after"] != nil || marker["revoked"] != true || marker["verified"] != false ||
+		marker["filename"] != "gh7q-lenc-mzts-7hep-z4d3.txt" || marker["url"] != "https://example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt" {
+		t.Fatal(string(raw), err)
+	}
+}
+
+func TestLookupEmbeddedChecksContent(t *testing.T) {
+	key := newKey(t, "mldsa87")
+	signed, err := sdpp.SignEmbedded([]byte("const note = 'original';\n"), "example.org", "key1", key, &sdpp.SignOptions{Filename: "note.js"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := writeFile(t, filepath.Join(t.TempDir(), "note.js"), signed)
+	old := verifyFetchHTTPSKey
+	t.Cleanup(func() { verifyFetchHTTPSKey = old })
+	calls := 0
+	verifyFetchHTTPSKey = func(d, s, ph string) ([]byte, error) {
+		calls++
+		body, err := sdpp.HTTPSKeyFile(key.PublicKey(), d, s)
+		return []byte(body), err
+	}
+	if code, _, err := runCLI(t, "", "lookup-key", "--record", path); code != 0 || calls != 1 {
+		t.Fatal(code, err)
+	}
+	writeFile(t, path, bytes.Replace(signed, []byte("original"), []byte("tampered"), 1))
+	if code, _, err := runCLI(t, "", "lookup-key", "--record", path); code != 2 || calls != 1 || !strings.Contains(err, "content") {
+		t.Fatal(code, calls, err)
 	}
 }
 

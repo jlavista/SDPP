@@ -115,6 +115,7 @@ export interface LiveCheckResult {
     | 'ready-public-record'
     | 'publication-incomplete'
     | 'witness-conflict'
+    | 'retired'
     | 'revoked'
     | 'dns-missing'
     | 'dns-mismatch'
@@ -124,6 +125,7 @@ export interface LiveCheckResult {
   summary: string;
   dnsState: string;
   dnsFound?: string;
+  notAfter?: number;
   resolvers: readonly string[];
   publicRecord?: Assessment;
   httpsMatched: boolean;
@@ -149,12 +151,13 @@ export async function checkDomainLive(
   const v = domainVerdict(dns, undefined, pubFinding(dns, undefined), cleanDomain, cleanSelector, ownerName);
   const result: LiveCheckResult = {
     ok: false, verdict: 'dns-invalid', badge: v.badge, summary: v.summary,
-    dnsState: diag.state, dnsFound: key?.line, resolvers: diag.resolvers ?? [provider],
+    dnsState: diag.state, dnsFound: key?.line, notAfter: key?.notAfter ?? undefined, resolvers: diag.resolvers ?? [provider],
     httpsMatched: false, pubPresent: false, warnings,
   };
   if (diag.state === 'indeterminate') return { ...result, verdict: 'dns-indeterminate' };
   if (!key) return { ...result, verdict: 'dns-missing' };
   if (dns.revoked) return { ...result, verdict: 'revoked' };
+  if (v.retired) return { ...result, verdict: 'retired' };
   if (v.kind === 'invalid') return result;
   if (expectedTxt && key.line !== expectedTxt.trim()) {
     return { ...result, verdict: 'dns-mismatch', badge: 'Not ready',
@@ -172,7 +175,7 @@ export async function checkDomainLive(
   result.ok = setup.kind === 'verified';
   result.badge = setup.badge;
   result.summary = setup.summary;
-  result.verdict = diag.state === 'secure' ? 'ready-dnssec' : record?.conflict != null ? 'witness-conflict'
+  result.verdict = setup.retired ? 'retired' : diag.state === 'secure' ? 'ready-dnssec' : record?.conflict != null ? 'witness-conflict'
     : !result.ok ? 'publication-incomplete' : 'ready-public-record';
   if (record) {
     const finding = publicRecordFinding(record);

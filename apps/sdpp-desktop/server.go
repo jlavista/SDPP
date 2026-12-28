@@ -1548,6 +1548,10 @@ func (s *server) handleLookupKey(w http.ResponseWriter, r *http.Request) {
 		fail(w, "", err)
 		return
 	}
+	if q.Domain == "" || q.Selector == "" {
+		fail(w, "", errors.New("Enter the expected domain and selector before contacting the publisher"))
+		return
+	}
 	f, err := q.lookup(func(id string) ([]byte, string, error) {
 		e, err := s.entry(id)
 		if err != nil {
@@ -1589,14 +1593,15 @@ func (s *server) handleCheckDomain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.DNSOnly {
-		writeJSON(w, http.StatusOK, map[string]any{"dns": res.DNS, "resolver": res.Resolver})
+		writeJSON(w, http.StatusOK, map[string]any{"dns": res.DNS, "resolver": res.Resolver,
+			"not_after": res.NotAfter, "retired": res.Retired, "retirement_warning": res.RetirementWarning})
 		return
 	}
 	kind := "other"
 	switch {
 	case res.Ready:
 		kind = "verified"
-	case res.Revoked:
+	case res.Revoked || res.Retired:
 		kind = "invalid"
 	}
 	writeJSON(w, http.StatusOK, checkResponse{checkDomainResult: res, Kind: kind, RegistrationRows: res.Registration.rows(),

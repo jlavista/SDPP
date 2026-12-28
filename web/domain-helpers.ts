@@ -10,7 +10,7 @@ import { checkWitnesses, type Assessment } from './witness';
 
 export type Kind = 'verified' | 'invalid' | 'other' | 'warn';
 export interface Finding { kind: Kind; summary: string; extras?: HTMLElement[] }
-export interface Verdict { badge: string; kind: Kind; summary: string }
+export interface Verdict { badge: string; kind: Kind; summary: string; retired?: boolean }
 
 export function dnsZones(domain: string) {
   const root = registrableDomain(domain, suffixList()).registrable ?? domain;
@@ -92,6 +92,15 @@ export function witnessFileWarning(file: HttpsCheck) {
     ? 'For witnesses, avoid redirects and use only an optional final LF.' : '';
 }
 
+export function retirement(key: KeyRecord, now = Math.floor(Date.now() / 1000)) {
+  if (key.notAfter == null) return;
+  const cutoff = new Date(key.notAfter * 1000).toISOString().replace('.000Z', 'Z');
+  const retired = key.notAfter < now;
+  const message = retired ? `This key retired at ${cutoff}. Use a new key and selector for new signatures.`
+    : `Scheduled retirement: ${cutoff}. Switch to a new key and selector before the cutoff.`;
+  return { retired, summary: `${message} Signatures under this key need a trusted timestamp proving they existed by the cutoff, including its uncertainty.` };
+}
+
 /** Publisher readiness is stricter than a reader's live DNS result. */
 export function verdict(
   dns: ClassifiedDns,
@@ -104,7 +113,7 @@ export function verdict(
 ): Verdict {
   const { diag, key, dnsError } = dns;
   const notReady = (summary: string): Verdict => ({ badge: 'Not ready', kind: 'invalid', summary });
-  if (diag.problem) return notReady(`${diag.problem}. Three independent operators must agree before checking witnesses.`);
+  if (diag.problem) return notReady(diag.problem);
   if (diag.state === 'indeterminate') {
     return notReady(`The DNSSEC state of ${ownerName} could not be established. Verifiers stop here and report Unable to verify, without contacting your server (not even for a revocation). Fix DNSSEC validation first.`);
   }
@@ -119,16 +128,16 @@ export function verdict(
     };
   }
   if (!algorithmSpec(key.algorithm)) return notReady(`The key record names an unregistered algorithm (a=${key.algorithm}).`);
+  if (diag.state === 'insecure' && new Set(diag.resolvers).size < 3) return notReady('Fewer than three independent DNS answers.');
+  const cutoff = retirement(key);
+  if (cutoff?.retired) return { badge: 'Retired', kind: 'warn', summary: cutoff.summary, retired: true };
   const pubWarning = pub.kind === 'warn' && !pub.summary.startsWith('Optional .pub key file not available:')
     ? ` Warning: ${pub.summary}`
     : '';
-  const retiredNote = key.notAfter != null
-    ? ` Retired at ${new Date(key.notAfter * 1000).toISOString().replace('.000Z', 'Z')} (na=${key.notAfter}): only signatures with a trusted RFC 3161 timestamp before cutoff verify.`
-    : '';
+  const retiredNote = cutoff ? ` ${cutoff.summary}` : '';
   if (diag.state === 'secure') {
-    return { badge: 'Ready (DNSSEC)', kind: 'verified', summary: `${domain} (selector "${selector}") is ready: files signed with this ${algorithmLabel(key.algorithm)} key verify as Verified (DNSSEC). No HTTPS file is required.${retiredNote}${pubWarning}` };
+    return { badge: 'Ready (DNSSEC)', kind: 'verified', summary: `${domain} (selector "${selector}") has an authenticated ${algorithmLabel(key.algorithm)} key record. No HTTPS file is required.${retiredNote}${pubWarning}` };
   }
-  if (new Set(diag.resolvers).size < 3) return notReady('Fewer than three independent DNS answers.');
   if (record?.conflict != null) return notReady(publicRecordFinding(record).summary);
   const httpsUrl = httpsKeyUrl(domain, selector, key.fingerprint);
   const httpsMatches = !!https?.ok && !!https.body && httpsLineMatches(https.body, httpsRecordLine(domain, selector, key.line));

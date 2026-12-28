@@ -186,8 +186,15 @@ To inspect a historical key independently of current DNS, use the original signa
 ```java
 String expectedPh = Sdpp.keyFingerprint(r.publicKey());
 byte[] body = Sdpp.fetchHttpsKey(r.domain(), r.selector(), expectedPh); // only with consent
-PublishedKey copy = Sdpp.validateKeyFile(body, r.domain(), r.selector(), r.algorithm(),
-        expectedPh, Sdpp.keyFileStem(expectedPh) + ".txt");
+PublishedKey copy = Sdpp.inspectKeyFile(body);
+if (copy.revoked()) {
+    if (!copy.domain().equals(r.domain()) || !copy.selector().equals(r.selector())
+            || !copy.algorithm().equals(r.algorithm())) throw new IllegalArgumentException("Wrong key labels");
+    // Unverified revocation marker, not an active key or authenticated revocation.
+} else {
+    Sdpp.validateKeyFile(body, r.domain(), r.selector(), r.algorithm(),
+            expectedPh, Sdpp.keyFileStem(expectedPh) + ".txt");
+}
 ```
 
 If only the domain and selector are known, first obtain the current `ph` from DNS. For a labelled
@@ -268,6 +275,8 @@ Publisher contact is off by default. Use `.fetchHttpsKey(Sdpp::fetchHttpsKey)` o
 reader's IP address, key URL and time. The callback receives `(domain, selector, ph)`. A direct confirmation
 cannot replace the three-resolver check or override a conflict.
 
+If the selected resolver is unavailable, identical secure answers from other operators do not
+replace it. The result is `Unable to verify` with a primary resolver outage reason, not disagreement.
 For unsigned DNS, three independent operators must return the same key record. Key record witnesses
 are then checked by default; they see the key URL, address and time, not the file or signature.
 A matching capture in the latest matching run earns `Verified (DNS + public record)`, with a new-key
@@ -275,6 +284,9 @@ warning (`recent`) while the oldest match is less than 30 days old. Without a ma
 `Verified (DNS, 3 resolvers)` unless a requested HTTPS check is made.
 The newest conflicting capture gives `Unable to verify`; live DNS revocation always wins. DNSSEC
 skips witnesses. Internet Archive and Arquivo.pt supply raw copies; Perma.cc is link-only.
+Each index request asks for the newest nine rows. At most eight distinct, valid, nonfuture timestamps
+for HTTP 200 at the exact URL are replayed, newest first. `Witness.note()` reports truncation if the
+index reaches nine rows, even before filtering. An index over 65,536 bytes is rejected in full.
 
 Use `VerifyOptions.builder().witness(new Witness.Policy(List.of(), 1, 2592000, null))` to disable lookups. The default IDs are `ia`, `arquivo`, `perma`. Set the minimum to 2 for both readable archives. Use `lookupProvider` for independent test answers and the policy `Get` for recorded replies. Check `Result.publicRecord()`; sign with `SignOptions.Builder.witnessPointers`.
 Up to four unsigned `wit=id:locator` fields fit within the eight-field evidence limit.

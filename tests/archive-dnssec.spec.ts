@@ -1004,6 +1004,7 @@ test('preservation needs a separate action and a locally authenticated chain, no
 
 test('check-domain.html displays na= key retirement cutoff cleanly and keeps zero checkboxes', async ({ page }) => {
   const cutoff = 1800000000;
+  await page.clock.setFixedTime(new Date((cutoff - 1) * 1000));
   const retiredTxt = `${ref.dns_txt}; na=${cutoff}`;
   const lookups: string[] = [];
   await secureDns(page, lookups, { txt: retiredTxt });
@@ -1016,8 +1017,17 @@ test('check-domain.html displays na= key retirement cutoff cleanly and keeps zer
 
   const result = page.locator('#domain-result');
   await expect(result).toContainText('Ready (DNSSEC)');
+  await expect(result).toContainText('Scheduled retirement');
   await expect(result).toContainText(`na=${cutoff}`);
   await expect(result).toContainText('How to retire or revoke this selector later');
+  await page.clock.setFixedTime(new Date(cutoff * 1000));
+  await page.click('#domain-form button[type="submit"]');
+  await expect(result.locator('strong').first()).toHaveText('Ready (DNSSEC)');
+  await page.clock.setFixedTime(new Date((cutoff + 1) * 1000));
+  await page.click('#domain-form button[type="submit"]');
+  await expect(result.locator('strong').first()).toHaveText('Retired');
+  await expect(result).toContainText('trusted timestamp');
+  await expect(result).not.toContainText('Ready (DNSSEC)');
 });
 
 test('verify-file.html enforces na= key retirement cutoff and runs browser WebCrypto joint timestamp + DNSSEC archive checks', async ({ page }) => {

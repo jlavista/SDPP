@@ -17,6 +17,25 @@ from sdpp import doh
 from support import FIXTURES, KEY87, TXT
 from wire_fixture import opt_out_packets
 
+
+@pytest.mark.parametrize("state,changed,reason", [
+    ("secure", False, "cloudflare is unavailable"),
+    ("secure", True, "disagree on the key record"),
+    ("insecure", False, "disagree about DNSSEC status"),
+])
+def test_unavailable_primary_never_silently_delegates_dnssec(state, changed, reason):
+    name = "key1._sdpp.example.org"
+
+    def ask(owner, provider):
+        if provider == "cloudflare":
+            raise TimeoutError
+        if provider == "google":
+            return sdpp.Answer((TXT[owner] + ("; na=1" if changed else ""),), state)
+        return sdpp.Answer((TXT[owner],), "secure")
+
+    answer = doh.agreement(name, query=ask)
+    assert answer.state == "indeterminate" and not answer.txt and reason in answer.problem
+
 OWNER = "key1._sdpp.example.org."
 LINE = TXT["key1._sdpp.example.org"]
 PH = sdpp.key_fingerprint(KEY87)

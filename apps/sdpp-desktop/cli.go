@@ -178,7 +178,8 @@ key file against DNS and prints manual links. With --confirm it also submits to 
 in IA_ACCESS_KEY and IA_SECRET_KEY or PERMA_API_KEY. Arquivo.pt is manual. Submitted is not
 confirmed. Only public pointers are kept in ~/.sdpp/witnesses for subsequent signatures.
 Use save --pointer to remember an existing Perma.cc link after inspecting it yourself.
-After revoking DNS immediately, use save --ph ORIGINAL_PH to capture the labeled tombstone at the prior URL.`,
+After revoking DNS immediately, supply --ph ORIGINAL_PH to save or check the labeled tombstone
+at its prior URL. A matching capture cannot restore authorization.`,
 	"evidence": `Usage: sdpp evidence add-witness FILE [--pointer perma:AB12-CD34] [--out PATH]
 
 Append stored or supplied unsigned pointers to a sidecar or embedded records without
@@ -228,16 +229,19 @@ it does not show whether the domain authorized the key: "sdpp verify" does.`,
 Recover a public file's declared identity, fingerprint, original filename and URL offline.
 For a revocation (empty ph=), the filename and URL are unknown without the original fingerprint.
 Internal consistency does not establish authorization or ownership.`,
-	"lookup-key": `Usage: sdpp lookup-key --domain DOMAIN --selector NAME (--ph PH | --record FILE) [--json]
+	"lookup-key": `Usage: sdpp lookup-key --domain DOMAIN --selector NAME --ph PH [--json]
+       sdpp lookup-key --record FILE [--json]
 
 Explicitly contact the publisher for the labeled .txt at the original full fingerprint, even
-without SDPP DNS. FILE is a signed sidecar or embedded document (first signature). Check its
-declared identity against the supplied domain and selector before contacting that host.
+without SDPP DNS. FILE must contain exactly one valid signature. The command checks the
+signature and, for an embedded document, its content before contacting the declared domain.
 The publisher sees your IP, lookup path and time. This diagnostic never verifies authorization.`,
 	"check-domain": `Usage: sdpp check-domain DOMAIN SELECTOR [--resolver cloudflare|google|quad9|dnssb] [--no-witness] [--json]
 
 Checks publication at SELECTOR._sdpp.DOMAIN. DNSSEC (recommended) authenticates a single active key
 record without a website file or witness. An uncertain or failed DNSSEC check cannot fall back.
+After the na= cutoff a key is retired, not ready. Even before then, every signature requires
+a trusted RFC 3161 timestamp with an upper bound at or before the cutoff.
 
 Unsigned DNS requires three independent matching answers and a matching witness capture
 of https://DOMAIN/.well-known/sdpp/STEM.txt (HTTP 200, text/plain, labeled line, optional final LF, no

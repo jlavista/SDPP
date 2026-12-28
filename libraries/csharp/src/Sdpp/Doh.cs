@@ -515,7 +515,8 @@ internal static class Doh
         Timeout = Timeout.InfiniteTimeSpan,
     };
 
-    internal static byte[] ResponseBytes(HttpResponseMessage response, string? mediaType, int limit, DateTime deadline, CancellationToken ct)
+    internal static byte[] ResponseBytes(HttpResponseMessage response, string? mediaType, int limit, DateTime deadline,
+        CancellationToken ct, string? sizeError = null)
     {
         var type = response.Content.Headers.ContentType?.MediaType?.Trim().ToLowerInvariant() ?? "";
         var encoding = response.Content.Headers.ContentEncoding.Count == 0 ? "identity" : string.Join(", ", response.Content.Headers.ContentEncoding);
@@ -530,7 +531,9 @@ internal static class Doh
         int n;
         while ((n = stream.ReadAsync(buffer, timer.Token).AsTask().GetAwaiter().GetResult()) > 0)
         {
-            if (body.Length + n > limit || DateTime.UtcNow > deadline)
+            if (body.Length + n > limit)
+                throw new SdppDiscoveryException(sizeError ?? "Response exceeds size or time limit");
+            if (DateTime.UtcNow > deadline)
                 throw new SdppDiscoveryException("Response exceeds size or time limit");
             body.Write(buffer, 0, n);
         }
@@ -543,6 +546,11 @@ internal static class Doh
         HttpRequestException { InnerException: { } inner } h => $"{h.Message} ({inner.Message})",
         _ => ex.Message,
     };
+
+    internal sealed class NoAgreement(string message, string[] responders) : SdppDiscoveryException(message)
+    {
+        internal string[] Responders { get; } = responders;
+    }
 
     internal static Answer Agreement(string name, string primary, Func<string, string, Answer?>? provider)
     {
@@ -561,7 +569,7 @@ internal static class Doh
         Parallel.Invoke(() => Ask(1), () => Ask(2));
         if (answers.Take(3).Count(a => a == null) == 1) Ask(3);
         var ids = pool.Where((_, i) => answers[i] != null).ToArray();
-        var lines = new List<string>();
+        var lines = new List<(string Line, string State)>();
         var conflict = false;
         foreach (var answer in answers.OfType<Answer>())
         {
@@ -570,12 +578,14 @@ internal static class Doh
             try { key = Core.ParseKeyRecord(answer.Txt); }
             catch (SdppDiscoveryException) { conflict = true; continue; }
             if (key.Ph == null) return answer with { Resolvers = ids };
-            if (answer.State != "insecure") conflict = true;
-            lines.Add(key.Line);
+            lines.Add((key.Line, answer.State));
         }
-        if (conflict || lines.Count < 3 || lines.Distinct().Count() != 1)
-            throw new SdppDiscoveryException("Fewer than three agreeing unsigned DNS answers");
-        return new Answer([lines[0]], "insecure") { Resolvers = ids };
+        var consistent = !conflict && lines.Distinct().Count() == 1;
+        if (answers[0] == null && consistent && lines[0].State == "secure")
+            throw new NoAgreement($"Primary resolver {primary} unavailable; secure answers from other resolvers cannot replace it", ids);
+        if (!consistent || lines.Count < 3 || lines[0].State != "insecure")
+            throw new NoAgreement("Fewer than three agreeing unsigned DNS answers", ids);
+        return new Answer([lines[0].Line], "insecure") { Resolvers = ids };
     }
 
     public static Answer Lookup(string name, string resolver)

@@ -19,6 +19,52 @@ const LINE87 = sdpp.dnsTxtRecord(KEY87);
 const PH87 = sdpp.keyFingerprint(KEY87);
 const HTTPS87 = sdpp.httpsKeyFile(KEY87, D, S).slice(0, -1);
 
+test('an unavailable primary is not a disagreement or permission to switch DNSSEC trust', async () => {
+  const sidecar = await sdpp.signDetached(CONTENT, D, S, KEY87);
+  for (const [google, problem] of [
+    [{ state: 'secure', txt: [LINE87] }, /cloudflare is unavailable/i],
+    [{ state: 'secure', txt: [LINE87 + '; na=1'] }, /disagree on the key record/],
+    [{ state: 'insecure', txt: [LINE87] }, /disagree about DNSSEC/],
+  ]) {
+    const report = await sdpp.verify(CONTENT, { sidecar, resolver: 'cloudflare',
+      lookupProvider: (_, id) => id === 'cloudflare' ? null : id === 'google' ? google : { state: 'secure', txt: [LINE87] },
+      witnessGet: noNetwork, fetchHttpsKey: noNetwork });
+    assert.equal(report.records[0].status, 'Unable to verify');
+    assert.match(report.records[0].reason, problem);
+    assert.equal(report.httpsLookups, 0);
+  }
+});
+
+test('a bounded archive window checks the newest conflict and reports truncation', async () => {
+  const sidecar = await sdpp.signDetached(CONTENT, D, S, KEY87);
+  const target = sdpp.httpsKeyUrl(D, S, PH87);
+  for (const id of ['ia', 'arquivo']) {
+    const stamps = Array.from({ length: 601 }, (_, i) => new Date(Date.UTC(2025, 0, 1, 0, 0, i))
+      .toISOString().replace(/\D/g, '').slice(0, 14));
+    const seen = [];
+    const report = await sdpp.verify(CONTENT, { sidecar, witnesses: [id],
+      lookupProvider: () => ({ state: 'insecure', txt: [LINE87] }),
+      witnessGet: async (url, limit, signal, at) => {
+        if (at === undefined) {
+          const q = new URL(url).searchParams;
+          assert.equal(q.get('url'), target);
+          assert.equal(limit, 65536);
+          assert.equal(q.get('limit'), id === 'ia' ? '-9' : '9');
+          if (id === 'ia') return utf8(JSON.stringify([['timestamp', 'original', 'statuscode', 'digest'],
+            ...stamps.slice(-9).map(t => [t, target, '200', '-'])]));
+          assert.equal(q.get('sort'), 'reverse');
+          return utf8(stamps.slice(-9).reverse().map(timestamp => JSON.stringify({ timestamp, url: target, status: 200 })).join('\n'));
+        }
+        seen.push(at);
+        return utf8(url.includes(stamps.at(-1)) ? HTTPS87.replace(PH87, '') : HTTPS87);
+      } });
+    assert.equal(seen.length, 8);
+    assert.equal(report.records[0].conflict, seen[0]);
+    assert.equal(report.records[0].status, 'Unable to verify');
+    assert.match(report.records[0].witnesses[0].note, /truncated/);
+  }
+});
+
 test('witness pointer grammar, three independent answers, failure isolation and byte replay', async () => {
   for (const c of WITNESS.pointers) {
     const sign = () => sdpp.signDetached(CONTENT, D, S, KEY87, { witnessPointers: c.values });

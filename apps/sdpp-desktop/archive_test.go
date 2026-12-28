@@ -80,7 +80,7 @@ func TestSaveSelectorAndRememberCapture(t *testing.T) {
 		}
 	})
 	code, errs := runJSON(t, &result, append(save, "--confirm")...)
-	if code != 0 || errs != "" || step != 4 || len(result.Saves) != 1 || result.Saves[0].Link != wayback+"/web/"+captureTime+"/"+target {
+	if code != 0 || errs != "" || step != 4 || len(result.Saves) != 1 || result.Saves[0].Link != wayback+"/web/"+captureTime+"/"+target || result.Saves[0].Job != job {
 		t.Fatalf("capture: %d %s %+v", code, errs, result)
 	}
 	if p, err := storedPointers("example.org", "key1", ph); err != nil || len(p) != 1 || p[0] != "ia:"+captureTime {

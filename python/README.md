@@ -50,7 +50,9 @@ locate a file. Never restore an active file over a tombstone.
   --ph BASE64`. `sdpp.lookup_https_key(domain, selector, ph)` also accepts
   `public=raw_key` instead of `ph`. These explicitly contact the publisher
   without a DNS TXT query and check the identity and full digest. Even a match
-  cannot establish past or current authorization.
+  cannot establish past or current authorization. A correctly labeled revocation
+  marker has `ph=None`; `original_ph` locates the record without restoring a key.
+  The command rejects ambiguous or invalid records before contacting the publisher.
 * `sdpp.verify` never contacts the publisher unless explicitly given a
   `fetch_https_key(domain, selector, ph)` callback. Confirmation is gated by
   DNS policy; a failed DNS lookup or revocation never triggers a fallback.

@@ -277,6 +277,33 @@ func signedTarget(data, sidecar []byte, filename string) (string, []byte, []byte
 	return found.Format, found.Content, found.Payload, nil
 }
 
+// VerifyLookupRecord checks exactly one detached record or embedded signature
+// before using its identity for an explicit publisher lookup. For a sidecar
+// alone the signed digest cannot be checked against content. No network is used.
+func VerifyLookupRecord(data []byte, filename string) (*Record, error) {
+	binding, payload := detachedBinding, data
+	var content []byte
+	if !bytes.HasPrefix(data, []byte("v=")) {
+		var err error
+		binding, content, payload, err = signedTarget(data, nil, filename)
+		if err != nil {
+			return nil, err
+		}
+	}
+	lines, err := splitSidecar(payload)
+	if err != nil || len(lines) != 1 {
+		return nil, formatErr("Expected exactly one signed record")
+	}
+	r, err := ParseRecord(string(lines[0]))
+	if err != nil {
+		return nil, err
+	}
+	if (binding != detachedBinding && !bytes.Equal(r.Digest, sha512Of(content))) || !signatureValid(r, binding) {
+		return nil, errors.New("Invalid signature or content; publisher not contacted")
+	}
+	return r, nil
+}
+
 // VerifyOffline checks digests and ML-DSA signatures with the enclosed keys, without network access.
 // It says nothing about domain authorization. An unsigned file yields an empty list.
 func VerifyOffline(data, sidecar []byte, filename string) ([]OfflineResult, error) {

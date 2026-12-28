@@ -488,7 +488,7 @@ func agreement(name, primary string, ask ProviderLookup) (Answer, []string, erro
 	}
 	var providers []string
 	var problem error
-	var line string
+	var line, state string
 	var revoked *Answer
 	for i := range n {
 		if unavailable(i) {
@@ -513,16 +513,20 @@ func agreement(name, primary string, ask ProviderLookup) (Answer, []string, erro
 			revoked = &a
 			continue
 		}
-		if a.State != answerInsecure || (line != "" && key.line != line) {
+		if line != "" && (key.line != line || a.State != state) {
 			problem = discoveryErr("Resolvers disagree on the key record or DNSSEC status")
 		}
-		line = key.line
+		line, state = key.line, a.State
 	}
 	if revoked != nil {
 		return *revoked, providers, nil
 	}
 	if problem != nil {
 		return Answer{}, providers, problem
+	}
+	// Only the chosen primary can authenticate a DNSSEC answer.
+	if state == answerSecure {
+		return Answer{}, providers, fmt.Errorf("trusted primary resolver %s unavailable: %w", primary, problems[0])
 	}
 	if len(providers) < 3 {
 		return Answer{}, providers, discoveryErr("Fewer than three resolver answers")

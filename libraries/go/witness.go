@@ -22,6 +22,8 @@ const WitnessPolicyVersion = "2026-12-25"
 // WitnessThreshold is the default age, in seconds, below which a public record is Recent.
 const WitnessThreshold = 30 * 86400
 const captureDate = "20060102150405"
+const maxReplays = 8
+const maxIndexBytes = 65536
 
 var (
 	witPattern   = regexp.MustCompile(`^([a-z0-9-]{1,16}):([a-zA-Z0-9_.-]{1,128})$`)
@@ -283,8 +285,9 @@ func getWitness(ctx context.Context, address string, limit int, at int64) ([]byt
 	return data, err
 }
 
-func captureDates(id, target string, index []byte, now int64) ([]string, error) {
+func captureDates(id, target string, index []byte, now int64) ([]string, bool, error) {
 	var stamps []string
+	count := 0
 	keep := func(stamp, original, status string) {
 		t, err := time.Parse(captureDate, stamp)
 		if err == nil && original == target && status == "200" && t.Unix() >= 0 && t.Unix() <= now {
@@ -294,14 +297,15 @@ func captureDates(id, target string, index []byte, now int64) ([]string, error) 
 	if id == "ia" {
 		var rows [][]string
 		if err := json.Unmarshal(index, &rows); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if len(rows) == 0 {
-			return nil, nil
+			return nil, false, nil
 		}
 		if !slices.Equal(rows[0], []string{"timestamp", "original", "statuscode", "digest"}) {
-			return nil, errors.New("unexpected CDX header")
+			return nil, false, errors.New("unexpected CDX header")
 		}
+		count = len(rows) - 1
 		for _, row := range rows[1:] {
 			if len(row) == 4 {
 				keep(row[0], row[1], row[2])
@@ -312,12 +316,13 @@ func captureDates(id, target string, index []byte, now int64) ([]string, error) 
 			if len(bytes.TrimSpace(line)) == 0 {
 				continue
 			}
+			count++
 			var row struct {
 				Timestamp, URL string
 				Status         json.Number
 			}
 			if err := json.Unmarshal(line, &row); err != nil {
-				return nil, err
+				return nil, count > maxReplays, err
 			}
 			keep(row.Timestamp, row.URL, row.Status.String())
 		}
@@ -325,38 +330,46 @@ func captureDates(id, target string, index []byte, now int64) ([]string, error) 
 	slices.Sort(stamps)
 	stamps = slices.Compact(stamps)
 	slices.Reverse(stamps)
-	return stamps[:min(len(stamps), 8)], nil
+	return stamps[:min(len(stamps), maxReplays)], count > maxReplays, nil
 }
 
-func readWitness(ctx context.Context, id, target string, now int64, opts WitnessOptions) (rows []capture, err error) {
+func readWitness(ctx context.Context, id, target string, now int64, opts WitnessOptions) (rows []capture, truncated bool, err error) {
 	get := opts.Get
 	if get == nil {
 		get = getWitness
 	}
 	index, replay := "https://web.archive.org/cdx/search/cdx", "https://web.archive.org/web/"
 	params := url.Values{"url": {target}, "output": {"json"}}
+	// One extra row signals that older captures might be missing, even after filtering.
+	limit := strconv.Itoa(maxReplays + 1)
 	if id == "ia" {
 		params.Set("fl", "timestamp,original,statuscode,digest")
 		params.Set("filter", "statuscode:200")
+		params.Set("limit", "-"+limit)
 	} else {
 		index, replay = "https://arquivo.pt/wayback/cdx", "https://arquivo.pt/noFrame/replay/"
 		params.Set("fields", "timestamp,url,status,digest")
 		params.Set("filter", "=status:200")
+		params.Set("sort", "reverse")
+		params.Set("limit", limit)
 	}
-	data, err := get(ctx, index+"?"+params.Encode(), 65536, -1)
-	if err != nil {
-		return nil, err
+	data, err := get(ctx, index+"?"+params.Encode(), maxIndexBytes, -1)
+	if len(data) > maxIndexBytes {
+		return nil, true, errors.New("witness index exceeds size limit")
 	}
-	stamps, err := captureDates(id, target, data, now)
 	if err != nil {
-		return nil, err
+		return nil, false, err
+	}
+	stamps, truncated, err := captureDates(id, target, data, now)
+	if err != nil {
+		return nil, truncated, err
 	}
 	for _, stamp := range stamps {
 		date, _ := time.Parse(captureDate, stamp)
 		link := replay + stamp + "id_/" + target
 		body, err := get(ctx, link, MaxHTTPSKeyFile, date.Unix())
 		if err != nil {
-			return rows, err
+			return rows, truncated, err
 		}
 		line := strings.TrimSuffix(string(body), "\n")
 		// A different well-formed record at this exact URL is a conflict, not an unavailable capture.
@@ -364,7 +377,7 @@ func readWitness(ctx context.Context, id, target string, now int64, opts Witness
 			rows = append(rows, capture{date.Unix(), line, link})
 		}
 	}
-	return rows, nil
+	return rows, truncated, nil
 }
 
 func cachedWitness(ctx context.Context, id, target, expected string, now int64, opts WitnessOptions) witnessEntry {
@@ -378,13 +391,16 @@ func cachedWitness(ctx context.Context, id, target, expected string, now int64, 
 			return hit
 		}
 	}
-	rows, err := readWitness(ctx, id, target, now, opts)
+	rows, truncated, err := readWitness(ctx, id, target, now, opts)
 	entry := witnessEntry{rows: rows, expires: time.Now().Add(24 * time.Hour)}
 	if err != nil {
 		entry.note = "Capture unavailable: " + err.Error()
 		entry.expires = time.Now().Add(5 * time.Minute)
 	} else if len(rows) == 0 {
 		entry.note = "No usable capture"
+	}
+	if truncated {
+		entry.note = strings.TrimSpace(entry.note + " Capture history may be truncated; older captures may be missing.")
 	}
 	if opts.Get == nil {
 		witnessCache.Lock()
@@ -409,11 +425,19 @@ func CheckWitnesses(ctx context.Context, domain, selector, line string, pointers
 	if key.ph == nil {
 		return nil, revokedErr("The selector is revoked; a tombstone has no lookup fingerprint")
 	}
-	target, err := HTTPSKeyURL(domain, selector, b64(key.ph))
+	return CheckWitnessesAt(ctx, domain, selector, b64(key.ph), line, pointers, options)
+}
+
+// CheckWitnessesAt compares captures at the URL of ph to a DNS key record. For a
+// revoked selector, supply the saved original fingerprint and the DNS tombstone.
+// A matching capture is not authorization and never overrides DNS revocation.
+func CheckWitnessesAt(ctx context.Context, domain, selector, ph, line string, pointers []string, options WitnessOptions) (*WitnessReport, error) {
+	file, err := HTTPSRecordFile(domain, selector, ph, line)
 	if err != nil {
 		return nil, err
 	}
-	expected := labeledLine(domain, selector, line)
+	target, _ := HTTPSKeyURL(domain, selector, ph)
+	expected := strings.TrimSuffix(file, "\n")
 	opts, err := options.policy()
 	if err != nil {
 		return nil, err

@@ -860,9 +860,7 @@ final class Core {
                 var agreement = Doh.agreement(name, options.resolver(), options);
                 lk.answer = agreement.answer();
                 lk.resolvers = agreement.resolvers();
-                if (lk.answer == null) {
-                    lk.error = lk.resolvers.isEmpty() ? "no answer" : "Fewer than three agreeing unsigned DNS answers";
-                }
+                lk.error = agreement.error();
             } catch (RuntimeException e) {
                 lk.error = describe(e);
             }

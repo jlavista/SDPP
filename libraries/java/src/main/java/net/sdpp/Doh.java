@@ -437,7 +437,11 @@ final class Doh {
         Unavailable(String message) { super(message); }
     }
 
-    record Agreement(Answer answer, java.util.List<String> resolvers) {}
+    record Agreement(Answer answer, java.util.List<String> resolvers, String error) {
+        Agreement(Answer answer, java.util.List<String> resolvers) {
+            this(answer, resolvers, answer != null ? null : resolvers.isEmpty() ? "no answer" : "Fewer than three agreeing unsigned DNS answers");
+        }
+    }
 
     static Agreement agreement(String name, String primary, VerifyOptions options) {
         if (options.lookupTxt() != null) return new Agreement(options.lookupTxt().apply(name), java.util.List.of());
@@ -460,7 +464,7 @@ final class Doh {
         java.util.stream.IntStream.range(1, 3).parallel().forEach(ask);
         if (java.util.stream.IntStream.range(0, 3).filter(i -> answers[i] == null).count() == 1) ask.accept(3);
         var ids = java.util.stream.IntStream.range(0, pool.size()).filter(i -> answers[i] != null).mapToObj(pool::get).toList();
-        String line = null;
+        String line = null, state = null;
         boolean conflict = false;
         for (var answer : answers) {
             if (answer == null) continue;
@@ -468,13 +472,18 @@ final class Doh {
             try {
                 var key = Core.keyRecord(answer.txt());
                 if (key.ph() == null) return new Agreement(answer, ids);
-                if (!answer.state().equals("insecure") || (line != null && !line.equals(key.line()))) conflict = true;
+                if (line != null && (!line.equals(key.line()) || !state.equals(answer.state()))) conflict = true;
                 line = key.line();
+                state = answer.state();
             } catch (SdppDiscoveryException e) {
                 conflict = true;
             }
         }
-        if (conflict || ids.size() < 3) return new Agreement(null, ids);
+        if (answers[0] == null && !conflict && "secure".equals(state)) {
+            return new Agreement(null, ids, "Primary resolver " + primary
+                    + " unavailable; secure answers from other resolvers cannot replace it");
+        }
+        if (conflict || ids.size() < 3 || !"insecure".equals(state)) return new Agreement(null, ids);
         return new Agreement(new Answer(java.util.List.of(line), "insecure"), ids);
     }
 

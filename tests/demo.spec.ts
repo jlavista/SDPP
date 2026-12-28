@@ -22,7 +22,8 @@ test('timestamp provenance follows the selected roots, not the certificates insi
   await clickVerify(page);
   await expect(result).toContainText(p.authority);
   await expect(result).toContainText(`built-in public TSA roots ${p.trust_version}. Anchor SHA-256: ${p.anchor_sha256}`);
-  await page.locator('#tsa-ca').setInputFiles(`trust/public-tsa-roots-${p.trust_version}.pem`);
+  const roots = `public-tsa-roots-${p.trust_version}.pem`;
+  await page.locator('#tsa-ca').setInputFiles({ name: roots, mimeType: 'application/x-pem-file', buffer: readFileSync(`trust/${roots}`) });
   await clickVerify(page);
   await expect(result).toContainText(`user-supplied TSA roots. Anchor SHA-256: ${p.anchor_sha256}`);
   await page.locator('#tsa-mode').selectOption('off');
@@ -488,27 +489,77 @@ test.describe('Reading guides without JavaScript', () => {
     await expect(page.getByRole('heading', { name: 'Try it yourself' })).toBeInViewport();
     expect(await noOverflow(page)).toBe(true);
     await page.getByRole('link', { name: 'publisher FAQ' }).click();
-    await expect(page.getByRole('heading', { name: 'Publishing', exact: true })).toBeInViewport();
+    await expect(page.getByRole('heading', { name: 'Signing and publishing', exact: true })).toBeInViewport();
+    await page.locator('#key-file summary').press('Enter');
+    await expect(page.locator('#key-file').getByRole('link', { name: 'setup wizard' })).toHaveAttribute('href', './setup.html');
     await mainNav.getByRole('link', { name: 'How it works' }).click();
     await page.getByRole('link', { name: 'one-byte experiment' }).click();
     await expect(page.getByRole('heading', { name: 'Try a signed sample: change one byte' })).toBeInViewport();
   });
 
-  test('a reader can find a topic, expand an answer, and return to the verifier', async ({ page }) => {
+  test('a reader can find an FAQ topic, expand an answer, and return to the verifier', async ({ page }) => {
     await page.goto('./', { waitUntil: 'domcontentloaded' });
     const nav = page.getByRole('navigation', { name: 'Main', exact: true });
     await nav.getByRole('button', { name: 'Resources' }).click();
     await nav.getByRole('link', { name: 'FAQ' }).click();
     await expect(page).toHaveURL(/\/faq\.html$/);
     await expect(page.getByRole('heading', { name: 'Frequently asked questions' })).toBeVisible();
-    await page.getByRole('navigation', { name: 'FAQ topics' }).getByRole('link', { name: /Checking a file/ }).click();
-    await expect(page.getByRole('heading', { name: 'Checking a file' })).toBeInViewport();
-    await page.getByText('What do I do with a .sdpp file?', { exact: true }).press('Enter');
+    const topics = page.getByRole('navigation', { name: 'FAQ topics' }).getByRole('link');
+    await expect(topics).toHaveCount(5);
+    await expect(page.locator('.faq-topic summary')).toHaveCount(31);
+    await topics.filter({ hasText: 'Verifying a file' }).click();
+    await expect(page.getByRole('heading', { name: 'Verifying a file' })).toBeInViewport();
+    const question = page.getByText('How do I verify a file?', { exact: true });
+    await page.keyboard.press('Tab');
+    await expect(question).toBeFocused();
+    await expect(question).not.toHaveCSS('outline-style', 'none');
+    await page.keyboard.press('Enter');
     const verifier = page.locator('main').getByRole('link', { name: 'file verifier', exact: true });
     await expect(verifier).toBeVisible();
+    await page.keyboard.press('Space');
+    await expect(verifier).toBeHidden();
+    await page.keyboard.press('Enter');
     await verifier.click();
-    await expect(page).toHaveURL(/\/verify-file\.html$/);
-    await expect(page.getByRole('heading', { name: 'Check which domain signed your file.' })).toBeInViewport();
+    await expect(page).toHaveURL(/\/verify-file\.html#files$/);
+    await expect(page.getByLabel('Content file', { exact: true })).toBeInViewport();
+  });
+
+  test('FAQ bookmarks still reach the relevant questions and distinguish conflicts from missing evidence', async ({ page }) => {
+    for (const [fragment, question] of [
+      ['lookalike', 'What does Verified mean?'],
+      ['key-file', 'What do I need to start signing files?'],
+      ['implementing', 'Which file formats can I check?'],
+      ['post-quantum', 'Is SDPP quantum-resistant?'],
+      ['witnesses', 'What is a key record witness?'],
+    ]) {
+      await page.goto(`./faq.html#${fragment}`);
+      const summary = page.locator(`#${fragment} summary`);
+      await expect(summary).toHaveText(question);
+      await expect(summary).toBeInViewport();
+    }
+    const witnesses = page.locator('#witnesses');
+    await witnesses.locator('summary').press('Enter');
+    await expect(witnesses).toContainText(/no usable copies.*Verified \(DNS, 3 resolvers\)/);
+    await expect(witnesses).toContainText(/newest usable copy conflicts.*Unable to verify/);
+    await expect(witnesses).toContainText('Direct confirmation cannot override a conflict');
+    expect(await noOverflow(page)).toBe(true);
+  });
+
+  test('FAQ tables have accessible labels and fit a narrow screen', async ({ page }) => {
+    await page.goto('./faq.html');
+    for (const summary of await page.locator('.faq-topic details:has(table) summary').all()) {
+      await summary.press('Enter');
+    }
+    const tables = page.getByRole('table');
+    await expect(tables).toHaveCount(3);
+    for (const table of await tables.all()) {
+      await expect(table).toHaveAccessibleName(/.+/);
+      await expect(table.getByRole('columnheader').first()).toBeVisible();
+      await expect(table.getByRole('rowheader').first()).toBeVisible();
+    }
+    await expect(page.getByRole('table', { name: /each result/ }).getByRole('rowheader'))
+      .toHaveText(['Verified', 'Invalid', 'Revoked', 'Unable to verify', 'Unsigned']);
+    expect(await noOverflow(page)).toBe(true);
   });
 
   test('readers can navigate the main sections and footer guides cleanly', async ({ page }) => {
@@ -591,11 +642,11 @@ test.describe('Reading guides without JavaScript', () => {
     await expect(page.getByRole('heading', { name: 'Reference Test Vector' })).toBeVisible();
     expect(await noOverflow(page)).toBe(true);
     await checkDownload('Download the core draft (IETF Markdown)', 'public/drafts/draft-lavista-sdpp-05.md');
-    await checkDownload('Download the witness draft (IETF Markdown)', 'public/drafts/draft-lavista-sdpp-witness-03.md');
+    await checkDownload('Download the witness draft (IETF Markdown)', 'public/drafts/draft-lavista-sdpp-witness-04.md');
     await checkDownload('Witness policy (JSON)', 'trust/witness-policy-2026-12-27.json');
     for (const [label, part, revision, anchor] of [
-      ['evidence', 'evidence', '03', 'trust-policy-and-reporting'],
-      ['embedded-bindings', 'embedded', '03', 'html'],
+      ['evidence', 'evidence', '04', 'trust-policy-and-reporting'],
+      ['embedded-bindings', 'embedded', '04', 'html'],
     ]) {
       await checkDownload(`Download the ${label} draft (IETF Markdown)`, `public/drafts/draft-lavista-sdpp-${part}-${revision}.md`);
       const id = `${part}-${anchor}`;

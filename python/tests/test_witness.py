@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -95,6 +96,51 @@ def test_profiles_and_conflict(monkeypatch):
     assert verify().records[0].status == sdpp.UNABLE_TO_VERIFY
 
 
+@pytest.mark.parametrize("identifier", ["ia", "arquivo"])
+def test_latest_index_window_keeps_newest_conflict(identifier):
+    stamps = [f"20260101{i // 60:04}{i % 60:02}" for i in range(601)]
+    replays = []
+
+    def get(i, url, limit, deadline, at=None):
+        if at is None:
+            params = parse_qs(urlsplit(url).query)
+            assert limit == 65536 and params["url"] == [URL]
+            if i == "ia":
+                assert params["limit"] == ["-9"]
+                return json.dumps([["timestamp", "original", "statuscode", "digest"],
+                                   *[[stamp, URL, "200", "-"] for stamp in stamps[-9:]]]).encode()
+            assert params["sort"] == ["reverse"] and params["limit"] == ["9"]
+            return b"\n".join(json.dumps({"timestamp": stamp, "url": URL, "status": 200}).encode()
+                              for stamp in stamps[:-10:-1])
+        replays.append(at)
+        return (LABELED.replace(PH, "") if stamps[-1] in url else LABELED).encode()
+
+    report = witness.check(DOMAIN, "key1", LINE, ids=[identifier], now=F["now"], get=get)
+    assert len(replays) == 8 and replays == sorted(replays, reverse=True)
+    assert report.conflict == replays[0] and report.on_record_since is None
+    assert "truncated" in report.witnesses[0].note
+    big = witness.check(DOMAIN, "key1", LINE, ids=[identifier], get=lambda *_: b" " * 65537)
+    assert "Oversized" in big.witnesses[0].note and not big.witnesses[0].observations
+
+
+@pytest.mark.parametrize("case", pq_fixture("sdpp-cli-publication-00.json")["save"], ids=lambda c: c["id"])
+def test_witness_save_cli_contract(case, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(doh, "agreement", lambda _: core.Answer((case["dns"],), "insecure",
+                                                                ("cloudflare", "google", "quad9")))
+    monkeypatch.setattr(doh, "fetch_https_key", lambda *args, **kwargs: case["body"].encode())
+    monkeypatch.setattr(witness_publish, "_request", lambda *a, **kw: pytest.fail("unexpected submission"))
+    args = ["witness", "save", "--domain", case["domain"], "--selector", case["selector"],
+            "--witness", ",".join(case["ids"]), "--json"]
+    for key in ("ph", "pointer"):
+        if case[key] is not None:
+            args.extend(["--" + key, case[key]])
+    assert cli.main(args) == case["exit"]
+    out, err = capsys.readouterr()
+    assert (json.loads(out) if out else None) == case["json"]
+    assert bool(err) == (case["exit"] == 2)
+
+
 def test_save_and_append(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setenv("PERMA_API_KEY", "fixture-only")
@@ -143,5 +189,7 @@ def test_pending_wayback_job_is_not_success(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(witness_publish, "_request", lambda *args, **kw: {"job_id": "123", "status": "pending"})
     args = ["witness", "save", "--domain", DOMAIN, "--selector", "key1", "--witness", "ia", "--confirm", "--json"]
     assert cli.main(args) == 1
-    assert json.loads(capsys.readouterr().out)[0]["status"] == "unconfirmed"
+    result = json.loads(capsys.readouterr().out)
+    assert result["saves"][0]["status"] == "unconfirmed"
+    assert result["saves"][0]["job"] == "123"
     assert not witness_publish.stored(DOMAIN, "key1", PH)

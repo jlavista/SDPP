@@ -1,0 +1,87 @@
+{
+  "description": "CLI JSON and exit codes. Simulate three agreeing resolvers and an exact publisher response. No network access or archive submissions.",
+  "inspect": [
+    {
+      "id": "active",
+      "body": "v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==\n",
+      "exit": 0,
+      "json": {
+        "domain": "example.org", "selector": "key1", "algorithm": "mldsa87",
+        "ph": "Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==",
+        "not_after": null, "revoked": false, "consistent": true, "verified": false,
+        "filename": "gh7q-lenc-mzts-7hep-z4d3.txt",
+        "url": "https://example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt"
+      }
+    },
+    {
+      "id": "retired",
+      "body": "v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==; na=1740000000",
+      "exit": 0,
+      "json": {
+        "domain": "example.org", "selector": "key1", "algorithm": "mldsa87",
+        "ph": "Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==",
+        "not_after": 1740000000, "revoked": false, "consistent": true, "verified": false,
+        "filename": "gh7q-lenc-mzts-7hep-z4d3.txt",
+        "url": "https://example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt"
+      }
+    },
+    {
+      "id": "revocation",
+      "body": "v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=\n",
+      "exit": 0,
+      "json": {
+        "domain": "example.org", "selector": "key1", "algorithm": "mldsa87",
+        "ph": null, "not_after": null, "revoked": true, "consistent": true, "verified": false,
+        "filename": null, "url": null
+      }
+    },
+    {"id": "missing-labels", "body": "v=SDPP1; a=mldsa87; ph=\n", "exit": 2, "json": null}
+  ],
+  "save": [
+    {
+      "id": "manual", "domain": "example.org", "selector": "key1",
+      "dns": "v=SDPP1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==",
+      "body": "v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==\n",
+      "ph": null, "ids": ["ia", "arquivo", "perma"], "pointer": null, "exit": 1,
+      "json": {
+        "url": "https://example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt",
+        "dns": "v=SDPP1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==",
+        "resolvers": ["cloudflare", "google", "quad9"], "revoked": false,
+        "saves": [
+          {"id": "ia", "status": "manual", "link": "https://web.archive.org/save/https://example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt", "pointer": null, "job": null, "error": null},
+          {"id": "arquivo", "status": "manual", "link": "https://arquivo.pt/services/archivepagenow?l=en", "pointer": null, "job": null, "error": null},
+          {"id": "perma", "status": "manual", "link": "https://perma.cc/", "pointer": null, "job": null, "error": null}
+        ]
+      }
+    },
+    {
+      "id": "provided", "domain": "example.org", "selector": "key1",
+      "dns": "v=SDPP1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==",
+      "body": "v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==\n",
+      "ph": null, "ids": ["perma"], "pointer": "perma:AB12-CD34", "exit": 0,
+      "json": {
+        "url": "https://example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt",
+        "dns": "v=SDPP1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==",
+        "resolvers": ["cloudflare", "google", "quad9"], "revoked": false,
+        "saves": [{"id": "perma", "status": "provided", "link": "https://perma.cc/AB12-CD34", "pointer": "perma:AB12-CD34", "job": null, "error": null}]
+      }
+    },
+    {
+      "id": "revoked-with-original", "domain": "example.org", "selector": "key1",
+      "dns": "v=SDPP1; a=mldsa87; ph=", "body": "v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=\n",
+      "ph": "Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==",
+      "ids": ["ia"], "pointer": null, "exit": 1,
+      "json": {
+        "url": "https://example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt",
+        "dns": "v=SDPP1; a=mldsa87; ph=",
+        "resolvers": ["cloudflare", "google", "quad9"], "revoked": true,
+        "saves": [{"id": "ia", "status": "manual", "link": "https://web.archive.org/save/https://example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt", "pointer": null, "job": null, "error": null}]
+      }
+    },
+    {
+      "id": "missing-original", "domain": "example.org", "selector": "key1",
+      "dns": "v=SDPP1; a=mldsa87; ph=", "body": "v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=\n",
+      "ph": null, "ids": ["ia"], "pointer": null, "exit": 2, "json": null
+    }
+  ]
+}

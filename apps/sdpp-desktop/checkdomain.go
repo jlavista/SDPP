@@ -368,16 +368,19 @@ type dnsFinding struct {
 // checkDomainResult is the check-domain report (JSON keys in snake_case).
 type checkDomainResult struct {
 	*sdpp.WitnessReport
-	Domain   string       `json:"domain"`
-	Selector string       `json:"selector"`
-	Resolver string       `json:"resolver"`
-	Verdict  string       `json:"verdict"`
-	Ready    bool         `json:"ready"`
-	Revoked  bool         `json:"revoked"`
-	Summary  string       `json:"summary"`
-	DNS      dnsFinding   `json:"dns"`
-	HTTPS    *fileFinding `json:"https"`
-	Pub      *fileFinding `json:"pub"`
+	Domain            string       `json:"domain"`
+	Selector          string       `json:"selector"`
+	Resolver          string       `json:"resolver"`
+	Verdict           string       `json:"verdict"`
+	Ready             bool         `json:"ready"`
+	Revoked           bool         `json:"revoked"`
+	NotAfter          *int64       `json:"not_after"`
+	Retired           bool         `json:"retired"`
+	RetirementWarning string       `json:"retirement_warning,omitempty"`
+	Summary           string       `json:"summary"`
+	DNS               dnsFinding   `json:"dns"`
+	HTTPS             *fileFinding `json:"https"`
+	Pub               *fileFinding `json:"pub"`
 	// RevocationRecord is the TXT value that would revoke the selector (for an active key).
 	RevocationRecord *string `json:"revocation_record"`
 	Tombstone        string  `json:"https_revocation,omitempty"`
@@ -463,11 +466,26 @@ func checkDomain(domain, selector, resolver string, opts domainCheckOptions, loo
 	default:
 		r.DNS.finding = finding{"ok", fmt.Sprintf("%s One well-formed key record for %s.", stateText, algorithmName(rec.Algorithm))}
 	}
+	classified := lookupErr == nil && rec != nil && state != "indeterminate"
+	checkRetirement := func() {
+		if !classified || !registered || rec.NotAfter == nil {
+			return
+		}
+		r.NotAfter = rec.NotAfter
+		r.Retired = rec.retired(signalClock().Unix())
+		if r.Retired {
+			r.DNS.Level = "error"
+			r.RetirementWarning = "Key retired at " + formatTime(*rec.NotAfter) + ". Do not sign new files. Historical signatures require a trusted RFC 3161 timestamp with an upper bound at or before the cutoff."
+		} else {
+			r.DNS.Level = "warning"
+			r.RetirementWarning = "Retirement scheduled for " + formatTime(*rec.NotAfter) + ". Every signature requires a trusted RFC 3161 timestamp with an upper bound at or before the cutoff."
+		}
+	}
 	if opts.DNSOnly {
+		checkRetirement()
 		return r, nil
 	}
 
-	classified := lookupErr == nil && rec != nil && state != "indeterminate"
 	httpsMatches := false
 	switch {
 	case classified && registered && !rec.Revoked && state == "insecure":
@@ -514,6 +532,9 @@ func checkDomain(domain, selector, resolver string, opts domainCheckOptions, loo
 			r.Pub.OK = false
 			summary := err.Error()
 			r.Pub.finding = finding{"warning", summary + " Verifiers do not use .pub, so signatures still verify; fix or remove this optional file."}
+			if rec.NotAfter != nil {
+				r.Pub.Summary = summary + " Verifiers do not use .pub; fix or remove this optional file."
+			}
 			pubWrong = summary
 		} else {
 			r.Pub.finding = finding{"ok", fmt.Sprintf("Present; its SHA-512 equals ph (%s public key).", algorithmName(rec.Algorithm))}
@@ -530,6 +551,7 @@ func checkDomain(domain, selector, resolver string, opts domainCheckOptions, loo
 			return nil, err
 		}
 	}
+	checkRetirement()
 	switch {
 	case lookupErr != nil:
 		notReady(fmt.Sprintf("The DNS lookup of %s failed: %s.", owner, strings.TrimSuffix(lookupErr.Error(), ".")))
@@ -546,10 +568,15 @@ func checkDomain(domain, selector, resolver string, opts domainCheckOptions, loo
 		r.Summary = fmt.Sprintf("DNS revokes selector %q. Use the saved original ph to update the prior URL and request fresh captures.", selector)
 	case !registered:
 		notReady(fmt.Sprintf("The key record names an unregistered algorithm (a=%s).", rec.Algorithm))
+	case r.Retired:
+		notReady(r.RetirementWarning)
 	case state == "secure":
 		r.Verdict, r.Ready = "Ready (DNSSEC)", true
 		r.Summary = fmt.Sprintf("%s (selector %q) is ready: files signed with this %s key verify as Verified (DNSSEC). No HTTPS file is required.",
 			domain, selector, algorithmName(rec.Algorithm))
+		if r.NotAfter != nil {
+			r.Summary = "DNSSEC authenticates the published key. No HTTPS file is required."
+		}
 	case r.WitnessReport != nil && r.Conflict != nil:
 		notReady("Newest public key record differs from DNS at " + when(r.Conflict) + ". Check DNS and request fresh captures.")
 	case !httpsMatches || r.HTTPS.RedirectedTo != nil || bytes.HasSuffix(r.HTTPS.body, []byte("\r\n")):
@@ -564,6 +591,9 @@ func checkDomain(domain, selector, resolver string, opts domainCheckOptions, loo
 		if r.Recent {
 			r.Summary += fmt.Sprintf(" Readers also see a new-key warning until that copy is %d days old.", r.Threshold/86400)
 		}
+	}
+	if r.NotAfter != nil && !r.Retired {
+		r.Summary += " Warning: " + r.RetirementWarning
 	}
 	if r.Ready && pubWrong != "" {
 		r.Summary += " Warning: the optional .pub file is present but wrong (" + pubWrong + "); verifiers do not use .pub."
@@ -591,6 +621,8 @@ func writeCheckDomain(w io.Writer, r *checkDomainResult) {
 	row("Verdict", r.Verdict)
 	if r.Ready || r.Revoked {
 		more(r.Summary)
+	} else if r.NotAfter != nil && !r.Retired {
+		row("Warning", r.RetirementWarning)
 	}
 	row("DNS record", fmt.Sprintf("%s (resolver: %s)", r.DNS.Name, r.Resolver))
 	more(r.DNS.Summary)

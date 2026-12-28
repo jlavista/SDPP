@@ -168,6 +168,83 @@ public class PublishedKeyTests
     }
 
     [Fact]
+    public void ArchiveWindowIsNewestFirstAndReportsTruncation()
+    {
+        int[] days = [1, 2, 3, 4, 5, 6, 7, 8, 8, 9, 10, 10, 11, 12, 33];
+        foreach (var id in new[] { "ia", "arquivo" })
+        foreach (var (count, size) in new[] { (8, 65536), (9, 0), (days.Length, 0), (8, 65537) })
+        {
+            var rows = days.Take(count).Select(day =>
+            {
+                var stamp = $"201601{day:D2}000000";
+                var url = Url + ".txt" + (day == 11 ? "?other" : "");
+                var status = day == 12 ? "404" : "200";
+                return id == "ia" ? $"[\"{stamp}\",\"{url}\",\"{status}\",\"-\"]"
+                    : $"{{\"timestamp\":\"{stamp}\",\"url\":\"{url}\",\"status\":\"{status}\",\"digest\":\"-\"}}";
+            });
+            var index = id == "ia" ? "[[\"timestamp\",\"original\",\"statuscode\",\"digest\"]," + string.Join(",", rows) + "]"
+                : string.Join("\n", rows);
+            var bytes = Bytes(index.PadRight(size));
+            var policy = new WitnessOptions(Ids: [id], Get: (url, limit, at) =>
+            {
+                if (at is null)
+                {
+                    Assert.Equal(65536, limit);
+                    Assert.EndsWith(id == "ia" ? "&limit=-9" : "&sort=reverse&limit=9", url);
+                    return bytes;
+                }
+                Assert.Equal(512, limit);
+                Assert.True(bytes.Length <= 65536);
+                return Bytes(url.Contains("20160110000000id_/") ? Txt.Replace(Ph, "") : Txt);
+            });
+            var result = Sdpp.Verify(Fx.Content, Fx.Sidecar, witness: policy, lookupProvider: (name, _) => Unsigned(name)).Records.Single();
+            var witness = result.Witnesses.Single();
+            Assert.Equal(count >= 9 || bytes.Length > 65536, witness.Note.Contains("truncated"));
+            if (bytes.Length > 65536)
+            {
+                Assert.Empty(witness.Observations);
+                Assert.Equal(Sdpp.VerifiedDns, result.Status);
+                continue;
+            }
+            int newest = count == days.Length ? 10 : 8;
+            Assert.Equal(8, witness.Observations.Count);
+            for (var i = 0; i < 8; i++)
+                Assert.EndsWith($"201601{newest - i:D2}000000id_/{Url}.txt", witness.Observations[i].Url);
+            Assert.Equal(newest == 10 ? Sdpp.UnableToVerify : Sdpp.VerifiedPublicRecord, result.Status);
+        }
+    }
+
+    [Fact]
+    public void SecureSecondariesCannotReplaceAnUnavailablePrimary()
+    {
+        foreach (var reserve in new[] { "same", "timeout", "changed", "insecure", "revoked" })
+        {
+            Answer? Ask(string owner, string id)
+            {
+                if (id == "google") throw new TimeoutException();
+                return (id == "dnssb" ? reserve : "same") switch
+                {
+                    "timeout" => null,
+                    "changed" => new([Fx.Ref.S("dns_txt") + "; na=123"], "secure"),
+                    "insecure" => Unsigned(owner),
+                    "revoked" => new(["v=SDPP1; a=mldsa87; ph="], "secure"),
+                    _ => Fx.Secure
+                };
+            }
+            var report = Sdpp.Verify(Fx.Content, Fx.Sidecar, resolver: "google", lookupProvider: Ask,
+                witness: new(Get: (_, _, _) => throw new InvalidOperationException("witness lookup")),
+                fetchHttpsKey: (_, _, _) => throw new InvalidOperationException("publisher"));
+            var result = report.Records.Single();
+            Assert.Equal(reserve == "revoked" ? Sdpp.Revoked : Sdpp.UnableToVerify, result.Status);
+            Assert.Equal(reserve is "same" or "timeout", result.Reason.Contains("Primary resolver google unavailable"));
+            Assert.Equal(reserve == "timeout" ? new[] { "cloudflare", "quad9" } : new[] { "cloudflare", "quad9", "dnssb" },
+                result.Resolvers);
+            Assert.Null(result.PublicRecord);
+            Assert.Equal(0, report.HttpsLookups);
+        }
+    }
+
+    [Fact]
     public void ArchiveChecksOriginalIdentityAtTheExactUrl()
     {
         var index = Bytes("[[\"timestamp\",\"original\",\"statuscode\",\"digest\"],[\"20160101000000\",\""

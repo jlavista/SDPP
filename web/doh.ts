@@ -140,6 +140,7 @@ export function liveResolver(provider: Provider, local = false,
     if (answers.filter(a => a === null).length === 1) answers.push(await ask(3));
     const resolvers = answers.flatMap((a, i) => a ? [pool[i]] : []);
     const lines: string[] = [];
+    const states = new Set<string>();
     let problem = '';
     for (const answer of answers) {
       if (!answer) continue;
@@ -150,15 +151,19 @@ export function liveResolver(provider: Provider, local = false,
       try {
         const key = keyCandidate(answer.txt);
         if (key.revoked) return { ...answer, resolvers };
-        if (answer.state !== 'insecure') problem = 'Resolvers disagree about DNSSEC status';
+        states.add(answer.state);
         lines.push(key.line);
       } catch (error) {
         if (!(error instanceof DiscoveryError)) throw error;
         problem = error.message;
       }
     }
-    if (lines.length < 3) problem ||= 'Fewer than three resolver answers';
+    if (states.size > 1) problem ||= 'Resolvers disagree about DNSSEC status';
     if (new Set(lines).size > 1) problem ||= 'Resolvers disagree on the key record';
+    if (!first && states.has('secure')) {
+      problem ||= `Selected DNSSEC resolver ${provider} is unavailable; retry or explicitly select another resolver`;
+    }
+    if (lines.length < 3) problem ||= 'Fewer than three resolver answers';
     return problem ? { state: 'indeterminate', txt: [], problem, resolvers }
       : { state: 'insecure', txt: [lines[0]], resolvers };
   };

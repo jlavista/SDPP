@@ -686,11 +686,12 @@ def _show_key(item: core.PublishedKey, as_json: bool) -> int:
     if as_json:
         _json({"domain": item.domain, "selector": item.selector, "algorithm": item.algorithm, "ph": item.ph,
                "not_after": item.not_after, "filename": item.filename, "url": item.url,
-               "consistent": True, "verified": False})
+               "revoked": item.ph is None, "consistent": True, "verified": False})
     else:
         print(f"Declared domain: {item.domain}\nSelector: {item.selector}\nAlgorithm: {item.algorithm}")
         if item.ph is None:
-            print("Revocation tombstone: original ph needed for the publication URL")
+            print("Revocation marker found; not proof of authorization or live DNS revocation.")
+            print(f"Original URL: {item.url}" if item.url else "Original ph needed for the publication URL")
         else:
             print(f"ph: {item.ph}\nFilename: {item.filename}\nURL: {item.url}")
         if item.not_after is not None:
@@ -1408,17 +1409,23 @@ def _witness(args):
     if args.action == "save":
         rows = witness_publish.save(domain, selector, line, ids, ph=original, confirm=args.confirm, pointer=args.pointer)
         if args.json:
-            _json(rows)
+            fields = ("id", "status", "link", "pointer", "job", "error")
+            _json({"url": doh.https_key_url(domain, selector, original), "dns": line,
+                   "resolvers": answer.resolvers, "revoked": ph is None,
+                   "saves": [{field: row.get(field) for field in fields} for row in rows]})
         else:
             for row in rows:
                 print(row["id"], row["status"], row.get("error") or row.get("link"), row.get("job", ""), row["url"])
-        return int(any(r["status"] in ("manual", "error", "unconfirmed") for r in rows))
+        return int(any(r.get("error") or r["status"] not in ("provided", "submitted", "archived") for r in rows))
     result = witness.check(domain, selector, line, witness_publish.stored(domain, selector, original), ph=original, ids=ids,
                            minimum=args.min_witnesses)
     if args.json:
-        _json({"dns": line, "revoked": ph is None, "resolvers": answer.resolvers, **asdict(result)})
+        _json({"url": doh.https_key_url(domain, selector, original), "dns": line, "revoked": ph is None,
+               "resolvers": answer.resolvers, **asdict(result)})
     else:
-        print("DNS:", line, "(revoked)" if ph is None else "")
+        print("DNS:", line, "(Revoked)" if ph is None else "")
+        if ph is None:
+            print("Archive status is for the revocation marker only. It cannot restore authorization.")
         for label, value in _witness_rows(result):
             print(LABEL.format(label, value))
     return int(result.conflict is not None)

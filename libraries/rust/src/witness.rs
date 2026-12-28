@@ -10,6 +10,10 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 type Get = Box<dyn Fn(&str, usize, Option<u64>) -> Result<Vec<u8>> + Sync + Send>;
 
+const INDEX_BYTES: usize = 65536;
+const MAX_REPLAYS: usize = 8;
+const INDEX_ROWS: usize = MAX_REPLAYS + 1;
+
 pub struct WitnessPolicy {
     /// Registered identifiers. An empty selection disables all witness requests.
     pub ids: Vec<String>,
@@ -161,15 +165,16 @@ fn get(id: &str, url: &str, limit: usize, at: Option<u64>, deadline: Instant) ->
     }
     let mut body = Vec::new();
     response.into_reader().take(limit as u64 + 1).read_to_end(&mut body)?;
-    if body.len() > limit || Instant::now() > deadline {
-        return Err(Error::Network("Witness response exceeds size or time limit".into()));
+    if Instant::now() > deadline {
+        return Err(Error::Network("Witness lookup timed out".into()));
     }
     Ok(body)
 }
 
-fn dates(ia: bool, target: &str, bytes: &[u8], clock: u64) -> Result<BTreeMap<u64, String>> {
+fn dates(ia: bool, target: &str, bytes: &[u8], clock: u64) -> Result<(BTreeMap<u64, String>, bool)> {
     let invalid = || Error::Network("Unexpected witness index".into());
     let mut stamps = BTreeMap::new();
+    let mut count = 0;
     let mut add = |stamp: &Value, link: &Value, status: &Value| {
         if link != target || (status != "200" && status.as_u64() != Some(200)) {
             return;
@@ -185,16 +190,18 @@ fn dates(ia: bool, target: &str, bytes: &[u8], clock: u64) -> Result<BTreeMap<u6
         if !rows.is_empty() && rows[0] != serde_json::json!(["timestamp", "original", "statuscode", "digest"]) {
             return Err(invalid());
         }
+        count = rows.len().saturating_sub(1);
         for row in rows.iter().skip(1).filter(|r| r.as_array().is_some_and(|a| a.len() == 4)) {
             add(&row[0], &row[1], &row[2]);
         }
     } else {
         for line in std::str::from_utf8(bytes).map_err(|_| invalid())?.lines().filter(|l| !l.trim().is_empty()) {
+            count += 1;
             let row: Value = serde_json::from_str(line).map_err(|_| invalid())?;
             add(&row["timestamp"], &row["url"], &row["status"]);
         }
     }
-    Ok(stamps)
+    Ok((stamps, count >= INDEX_ROWS))
 }
 
 fn read(id: &str, target: &str, expected: &str, clock: u64, hook: Option<&Get>) -> Entry {
@@ -211,21 +218,27 @@ fn read(id: &str, target: &str, expected: &str, clock: u64, hook: Option<&Get>) 
             None => get(id, url, limit, at, deadline)?,
         };
         if body.len() > limit {
-            return Err(Error::Network("Oversized witness response".into()));
+            return Err(Error::Network(if at.is_none() {
+                format!("Witness index truncated: exceeds {INDEX_BYTES} bytes")
+            } else {
+                "Oversized witness response".into()
+            }));
         }
         Ok(body)
     };
     let encoded: String = url::form_urlencoded::byte_serialize(target.as_bytes()).collect();
     let ia = id == "ia";
     let index = if ia {
-        format!("https://web.archive.org/cdx/search/cdx?url={encoded}&output=json&fl=timestamp,original,statuscode,digest&filter=statuscode:200")
+        format!("https://web.archive.org/cdx/search/cdx?url={encoded}&output=json&fl=timestamp,original,statuscode,digest&filter=statuscode:200&limit=-{INDEX_ROWS}")
     } else {
-        format!("https://arquivo.pt/wayback/cdx?url={encoded}&output=json&fields=timestamp,url,status,digest&filter==status:200")
+        format!("https://arquivo.pt/wayback/cdx?url={encoded}&output=json&fields=timestamp,url,status,digest&filter==status:200&sort=reverse&limit={INDEX_ROWS}")
     };
     let replay = if ia { "https://web.archive.org/web/" } else { "https://arquivo.pt/noFrame/replay/" };
     let mut observations = Vec::new();
-    let result = fetch(&index, 65536, None).and_then(|index| dates(ia, target, &index, clock)).and_then(|stamps| {
-        for (at, stamp) in stamps.into_iter().rev().take(8) {
+    let mut truncated = false;
+    let result = fetch(&index, INDEX_BYTES, None).and_then(|index| dates(ia, target, &index, clock)).and_then(|(stamps, hit_limit)| {
+        truncated = hit_limit;
+        for (at, stamp) in stamps.into_iter().rev().take(MAX_REPLAYS) {
             let url = format!("{replay}{stamp}id_/{target}");
             let body = fetch(&url, MAX_HTTPS_KEY_FILE, Some(at))?;
             if let Ok(line) = capture_line(&body) {
@@ -235,11 +248,17 @@ fn read(id: &str, target: &str, expected: &str, clock: u64, hook: Option<&Get>) 
         Ok(())
     });
     let expires = clock + if result.is_err() { 300 } else { 86400 };
-    let note = match result {
+    let mut note = match result {
         Err(e) => format!("Capture unavailable: {e}"),
         Ok(()) if observations.is_empty() => "No usable capture".into(),
         Ok(()) => String::new(),
     };
+    if truncated {
+        if !note.is_empty() {
+            note.push_str("; ");
+        }
+        note.push_str("Witness index truncated; older captures may be missing");
+    }
     let entry = Entry { expires, observations, note };
     if hook.is_none() {
         let mut cache = CACHE.lock().unwrap();

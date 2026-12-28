@@ -761,6 +761,32 @@ func TestLoadKeyAndExportWebFilesAPI(t *testing.T) {
 	}
 }
 
+func TestLookupRequiresExpectedDestination(t *testing.T) {
+	s, _ := testServer(t)
+	v := fixtureVector(t, "mldsa87-detached")
+	record := s.upload(t, "signed.sdpp", []byte(v.Record+"\n"))
+	calls := 0
+	s.fetchHTTPSKey = func(d, selector, ph string) ([]byte, error) {
+		calls++
+		return []byte("v=SDPP1; d=example.org; s=key1; a=mldsa87; ph="), nil
+	}
+	for _, req := range []keyLookup{
+		{Record: record.ID},
+		{Domain: "other.org", Selector: v.Selector, Record: record.ID},
+		{Domain: v.Domain, Selector: "different", Record: record.ID},
+	} {
+		var e apiError
+		if code := s.postJSON(t, "/api/lookup-key", req, &e); code != 400 || calls != 0 {
+			t.Fatal(code, calls, e)
+		}
+	}
+	var out diagnostic
+	req := keyLookup{Domain: v.Domain, Selector: v.Selector, Record: record.ID}
+	if code := s.postJSON(t, "/api/lookup-key", req, &out); code != 200 || calls != 1 || !out.Revoked || out.Verified || out.URL == "" {
+		t.Fatal(code, calls, out)
+	}
+}
+
 func TestCheckDomainAPI(t *testing.T) {
 	s, _ := testServer(t)
 	k := newKey(t, sdpp.AlgorithmMLDSA87)
@@ -787,13 +813,17 @@ func TestCheckDomainAPI(t *testing.T) {
 	}
 	out, raw := check(200)
 	checkKeys(t, "check-domain", raw, "domain", "selector", "resolver", "verdict", "ready", "revoked", "summary", "dns", "https", "pub",
-		"revocation_record", "registration", "kind", "registrationRows", "registrationNote")
+		"revocation_record", "registration", "kind", "registrationRows", "registrationNote", "not_after", "retired")
 	if out.Kind != "other" || out.Verdict != "Not ready: No SDPP key record at key1._sdpp.example.org." || out.Resolver != "google" {
 		t.Errorf("no key: %s", raw)
 	}
 	z.publish(t, "example.org", "key1", keyLine(t, k))
 	if out, raw := check(200); out.Kind != "verified" || out.Verdict != "Ready (DNSSEC)" || !out.Pub.OK {
 		t.Errorf("ready: %s", raw)
+	}
+	z.publish(t, "example.org", "key1", keyLine(t, k)+"; na=0")
+	if out, raw := check(200); out.Kind != "invalid" || out.Ready || out.Revoked || !out.Retired || !strings.Contains(out.Summary, "Historical signatures") {
+		t.Errorf("retired: %s", raw)
 	}
 	z.publish(t, "example.org", "key1", "v=SDPP1; a=mldsa87; ph=")
 	if out, raw := check(200); out.Kind != "invalid" || out.Verdict != "Revoked" {

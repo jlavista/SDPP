@@ -17,6 +17,8 @@ from . import core, doh
 VERSION = "2026-12-25"
 THRESHOLD = 30 * 86400  # a younger oldest match is `recent`: a warning, never another status
 IDS = ("ia", "arquivo", "perma")
+MAX_CAPTURES = 8
+MAX_INDEX_BYTES = 65536
 INDEX = {"ia": "https://web.archive.org/cdx/search/cdx", "arquivo": "https://arquivo.pt/wayback/cdx"}
 REPLAY = {"ia": "https://web.archive.org/web/", "arquivo": "https://arquivo.pt/noFrame/replay/"}
 
@@ -86,9 +88,11 @@ def _index(identifier: str, url: str, data: bytes, now: int):
         rows = json.loads(data)
         if not isinstance(rows, list) or (rows and rows[0] != ["timestamp", "original", "statuscode", "digest"]):
             raise ValueError("Unexpected CDX header")
+        truncated = len(rows) > MAX_CAPTURES + 1  # Header plus one extra result detects a partial history.
         entries = ((r[0], r[1], r[2]) for r in rows[1:] if isinstance(r, list) and len(r) == 4)
     else:
-        rows = (json.loads(line) for line in data.splitlines() if line.strip())
+        rows = [json.loads(line) for line in data.splitlines() if line.strip()]
+        truncated = len(rows) > MAX_CAPTURES
         entries = ((r.get("timestamp"), r.get("url"), r.get("status")) for r in rows if isinstance(r, dict))
     dates = {}
     for stamp, original, status in entries:
@@ -101,7 +105,7 @@ def _index(identifier: str, url: str, data: bytes, now: int):
         at = int(datetime.strptime(stamp, "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc).timestamp())
         if 0 <= at <= now:
             dates[at] = stamp
-    return sorted(dates.items(), reverse=True)[:8]
+    return sorted(dates.items(), reverse=True)[:MAX_CAPTURES], truncated
 
 
 _lock = Lock()
@@ -141,14 +145,20 @@ def _read(identifier, url, key, ph, now, get):
             hit = _cache.get(cache_key)
             if hit and hit[0] > time.monotonic():
                 return hit[1], (hit[2] + " (cached)").strip()
-    params = ({"fl": "timestamp,original,statuscode,digest", "filter": "statuscode:200"} if identifier == "ia"
-              else {"fields": "timestamp,url,status,digest", "filter": "=status:200"})
+    params = ({"fl": "timestamp,original,statuscode,digest", "filter": "statuscode:200", "limit": -(MAX_CAPTURES + 1)}
+              if identifier == "ia" else {"fields": "timestamp,url,status,digest", "filter": "=status:200",
+                                           "sort": "reverse", "limit": MAX_CAPTURES + 1})
     index = INDEX[identifier] + "?" + urlencode({"url": url, "output": "json", **params})
     deadline = time.monotonic() + 8
     captures = []
     note = ""
     try:
-        dates = _index(identifier, url, get(identifier, index, 65536, deadline), now)
+        data = get(identifier, index, MAX_INDEX_BYTES, deadline)
+        if len(data) > MAX_INDEX_BYTES:
+            raise core.DiscoveryError("Oversized witness index")
+        dates, truncated = _index(identifier, url, data, now)
+        if truncated:
+            note = "History truncated."
         for at, stamp in dates:
             replay = f"{REPLAY[identifier]}{stamp}id_/{url}"
             body = get(identifier, replay, core.MAX_HTTPS_KEY, deadline, at)
@@ -156,7 +166,7 @@ def _read(identifier, url, key, ph, now, get):
             if row is not None:
                 captures.append(row)
     except (httpx.HTTPError, OSError, core.DiscoveryError, ValueError, OverflowError, RecursionError) as exc:
-        note = f"Capture unavailable: {exc if isinstance(exc, core.DiscoveryError) else type(exc).__name__}"
+        note = f"{note} Capture unavailable: {exc if isinstance(exc, core.DiscoveryError) else type(exc).__name__}".strip()
     result = tuple(captures)
     if get is _get:
         with _lock:

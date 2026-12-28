@@ -147,7 +147,9 @@ A `*PrivateKey` is an algorithm name plus a 32-byte ML-DSA seed (FIPS 204 ξ); i
 | `func ValidateKeyFile(body []byte, domain, selector, algorithm, ph, filename string) (*KeyFileInfo, error)` | Compare independent expectations, including the requested basename and complete digest. Errors distinguish `ErrFormat`, `ErrDomainMismatch`, `ErrSelectorMismatch`, `ErrKeyAlgorithmMismatch`, `ErrKeyHashMismatch` and `ErrKeyFilenameMismatch`. |
 | `func ValidateHTTPSConfirmation(body []byte, domain, selector, dnsLine string) error` | Check a direct HTTPS response against the agreed active DNS line. Only this check permits CRLF. Offline files and archive captures allow one LF or no terminator. A tombstone never confirms an active key. |
 | `func CheckKeyPublications(bodies ...[]byte) error` | Reject conflicting records at a domain and stem or reuse of a selector. Always protect existing files against overwrite too. |
-| `func LookupHTTPSKey(domain, selector, algorithm, ph string) (*KeyFileInfo, error)` | Explicitly fetch and validate one `.txt` without an SDPP DNS lookup. Use the original key's algorithm and fingerprint; `""` for the algorithm is only for a digest-only diagnostic. Not a verification result. |
+| `func LookupHTTPSKey(domain, selector, algorithm, ph string) (*KeyFileInfo, error)` | Explicitly fetch and validate one `.txt` without an SDPP DNS lookup. Use the original key's algorithm and fingerprint; `""` for the algorithm is only for a digest-only diagnostic. A matching tombstone returns `Revoked` with empty `PH` and the requested `Filename` and `URL`. This unverified marker does not authenticate a DNS revocation or prove the prior digest. |
+| `func ValidateLookupKey(body []byte, domain, selector, algorithm, ph string) (*KeyFileInfo, error)` | Apply the same diagnostic checks to a supplied response. For active-key checks use `ValidateKeyFile` or `ValidateHTTPSConfirmation`; both reject tombstones. |
+| `func VerifyLookupRecord(data []byte, filename string) (*Record, error)` | Before a publisher lookup, require exactly one signature with a valid binding and enclosed key. Also check the content digest for an embedded file. A sidecar alone cannot establish content integrity. This offline check does not authorize the domain or contact it. |
 
 Normalize user input with `InputDomain` before calling these functions. Received files must already be canonical.
 `ph` is canonical padded Base64 of SHA-512 over the 1952 raw ML-DSA-65 or 2592 raw ML-DSA-87 public-key octets only.
@@ -188,7 +190,7 @@ is nil in embedded mode.
 Containers: a JPEG payload larger than one APP15 segment is split across adjacent segments, each but the last
 carrying exactly 65,526 payload octets (API.md "JPEG segmentation"). DOCX, XLSX and PPTX carry the payload in the ZIP
 comment, which holds at most 65,535 octets. PDF carries a `%SDPP-BEGIN` ... `%SDPP-END` comment block with one
-`%SDPP <record>` line per record. See the [embedded bindings](../../public/drafts/draft-lavista-sdpp-embedded-03.md)
+`%SDPP <record>` line per record. See the [embedded bindings](../../public/drafts/draft-lavista-sdpp-embedded-04.md)
 for all 16 formats.
 
 `SignFolderOptions{Detached bool; EmbedText bool; Time *int64; Deterministic bool; Warn func(message string); WitnessPointers []string}`:
@@ -244,6 +246,9 @@ owner name without a trailing dot). Set `LocalDNSSEC: true` for local validation
 or providing `LookupTXT`. `report.DNSSECValidation` identifies `local`, `resolver` or `caller` when discovery ran.
 Only set `FetchHTTPSKey: sdpp.FetchHTTPSKey` with consent to reveal the reader's IP address, key hash prefix and time to
 the publisher. A direct confirmation cannot replace the three-resolver check or override a conflict.
+Only the selected primary resolver can establish DNSSEC trust. If it is unavailable, matching secure
+secondary answers mean the trusted primary is unavailable, not that records disagree. The verifier
+does not switch trust. Conflicting answers and revocations still block verification.
 
 For unsigned DNS, three independent operators must return the same key record. Key record witnesses
 are then checked by default; they see the key URL, address and time, not the file or signature.
@@ -255,6 +260,15 @@ Archive caches are separate from DNS and scoped to domain, selector and full fin
 cannot establish past authorization. `AddWitnesses` passes `(domain, selector, ph)` to its pointer callback.
 Live DNS revocation always wins. DNSSEC
 skips witnesses. Internet Archive and Arquivo.pt supply raw copies; Perma.cc is link-only.
+Each archive index request asks for the newest nine rows (65,536-byte cap). The library replays
+up to eight newest distinct exact-URL HTTP 200 timestamps, excluding future dates. `Witness.Note`
+flags potentially truncated history when the index reaches the row limit or exceeds the byte cap.
+
+`CheckWitnesses(ctx, domain, selector, line, pointers, options)` uses the active DNS digest.
+For a DNS revocation use `CheckWitnessesAt(ctx, domain, selector, ph, line, pointers, options)`
+with the saved original full digest and the current empty-`ph=` DNS line. Without that digest the
+URL cannot be derived. Matching captures corroborate the marker only, never the prior key.
+For active records a supplied digest must match DNS.
 
 `VerifyOptions.Witness` accepts `WitnessOptions{IDs: []string{}}` to disable lookups or `WitnessOptions{MinWitnesses: 2}` to require both archives for the stronger label. Use `LookupProvider` for independent test answers and `WitnessOptions.Get` for recorded replies. Check `Result.WitnessReport`; sign with `WitnessPointers`.
 Up to four unsigned `wit=id:locator` fields fit within the eight-field evidence limit.
@@ -344,7 +358,7 @@ Network behavior:
 ### 5. RFC 3161 timestamps
 
 Imprints are SHA-512. A direct token covers the decoded `b` or the joint signature and DNSSEC input defined in
-the [evidence draft](../../public/drafts/draft-lavista-sdpp-evidence-03.md). A renewal covers SHA-512 of the exact decoded
+the [evidence draft](../../public/drafts/draft-lavista-sdpp-evidence-04.md). A renewal covers SHA-512 of the exact decoded
 octets of the preceding `tst`. A renewal passes only when the token it covers passes and its genTime is not earlier;
 an earlier renewal is ignored with a warning.
 

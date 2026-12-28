@@ -175,6 +175,27 @@ try {
     await page.locator('#keys-mode-wizard').check();
   });
 
+  await step('scheduled and past retirement do not promise unconditional verification (mocked)', async () => {
+    await page.locator('#keys-mode-check').check();
+    const result = page.locator('#check-result');
+    for (const retired of [false, true]) {
+      const file = { url: results.url, level: 'ok', summary: 'Matches DNS' };
+      await page.route('**/api/check-domain', route => route.fulfill({ json: {
+        domain: 'example.com', selector: 'press1', ready: !retired, retired, not_after: retired ? 0 : 2500000000,
+        kind: retired ? 'invalid' : 'verified', verdict: retired ? 'Not ready' : 'Ready (DNSSEC)',
+        summary: 'A trusted RFC 3161 timestamp is required.',
+        dns: { name: 'press1._sdpp.example.com', record: results.txt, level: retired ? 'error' : 'warning' },
+        https: file, pub: file, registrationRows: [],
+      } }));
+      await page.locator('#check-btn').click();
+      await assertText(result, retired ? 'Retired — not ready' : 'Retirement scheduled');
+      await assertText(result, 'trusted RFC 3161 timestamp');
+      assert.doesNotMatch(await result.innerText(), /will verify/);
+      await page.unroute('**/api/check-domain');
+    }
+    await page.locator('#keys-mode-wizard').check();
+  });
+
   await step('check domain: the new key is not published (network; soft)', async () => {
     await page.locator('#keys-mode-check').check();
     assert.equal(await page.locator('#ck-domain').inputValue(), 'example.com');
@@ -202,7 +223,8 @@ try {
       if (req.action === 'status') {
         const at = Math.floor(Date.now() / 1000) - 86400;
         return route.fulfill({ json: {
-          url, dns: results.txt, threshold: 2592000, min_witnesses: 1, on_record_since: at, recent: true,
+          url, dns: req.ph ? 'v=SDPP1; a=mldsa87; ph=' : results.txt, revoked: !!req.ph,
+          threshold: 2592000, min_witnesses: 1, on_record_since: at, recent: true,
           witnesses: [{ id: 'ia', observations: [{ at, match: true, url: `https://web.archive.org/web/*/${url}` }] }],
         } });
       }
@@ -234,6 +256,12 @@ try {
     await assertText(result, 'On record since');
     await assertText(result.locator('.note.warn'), 'less than 30 days old');
     await assertText(result, 'Internet Archive');
+    await page.locator('#witness-ph').fill(results.txt.split('; ph=')[1]);
+    await page.locator('#witness-form button[value=status]').click();
+    await assertText(result, 'DNS revokes this selector');
+    await assertText(result, 'cannot restore authorization');
+    await assertText(result, 'On record since');
+    assert.equal(await result.locator('.note.warn').count(), 0);
     await page.unroute('**/api/witness');
     await page.locator('#keys-mode-wizard').check();
   });

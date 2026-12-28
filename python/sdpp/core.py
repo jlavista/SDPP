@@ -476,6 +476,7 @@ class PublishedKey:
     ph: str | None
     not_after: int | None = None
     public_key: bytes | None = None
+    original_ph: str | None = None  # Caller-supplied location of a historical revocation, not an active key.
 
     @property
     def extension(self) -> str:
@@ -483,24 +484,29 @@ class PublishedKey:
 
     @property
     def filename(self) -> str | None:
-        return None if self.ph is None else key_file_stem(self.ph) + self.extension
+        digest = self.ph or self.original_ph
+        return None if digest is None else key_file_stem(digest) + self.extension
 
     @property
     def url(self) -> str | None:
-        return None if self.ph is None else f"https://{self.domain}/.well-known/sdpp/{self.filename}"
+        filename = self.filename
+        return None if filename is None else f"https://{self.domain}/.well-known/sdpp/{filename}"
 
-    def check(self, domain: str, selector: str, ph: str, *, filename: str,
-              algorithm: str | None = None, dns_txt: str | None = None) -> None:
-        """Bind to the original request, including all 512 bits rather than just the requested stem."""
+    def check_identity(self, domain: str, selector: str, algorithm: str | None) -> None:
         domain = input_domain(domain)
         owner(domain, selector)
-        stem = key_file_stem(ph)
         if self.domain != domain:
             raise FormatError("Public key file domain mismatch")
         if self.selector != selector:
             raise FormatError("Public key file selector mismatch")
         if algorithm is not None and self.algorithm != algorithm:
             raise FormatError("Public key file algorithm mismatch")
+
+    def check(self, domain: str, selector: str, ph: str, *, filename: str,
+              algorithm: str | None = None, dns_txt: str | None = None) -> None:
+        """Bind to the original request, including all 512 bits rather than just the requested stem."""
+        self.check_identity(domain, selector, algorithm)
+        stem = key_file_stem(ph)
         if self.ph is None and dns_txt is None:
             raise FormatError("Public key file is a revocation tombstone")
         if self.ph != ph and self.ph is not None:

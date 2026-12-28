@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -77,6 +78,63 @@ func TestWitnessRevocationNeedsOriginalPH(t *testing.T) {
 	out, err := runWitness(t.Context(), req, z.lookupKey, g.get)
 	if err != nil || !out.Revoked || out.URL != url || len(g.requests) != 1 {
 		t.Fatal(out, err)
+	}
+}
+
+func mockWitnessCapture(t *testing.T, target string, body *string) {
+	t.Helper()
+	old := witnessGet
+	t.Cleanup(func() { witnessGet = old })
+	witnessGet = func(_ context.Context, address string, _ int, at int64) ([]byte, error) {
+		if at < 0 {
+			u, err := url.Parse(address)
+			if err != nil || u.Query().Get("url") != target {
+				t.Errorf("wrong capture URL: %s", address)
+			}
+			if u.Host == "arquivo.pt" {
+				return nil, nil
+			}
+			return []byte(`[["timestamp","original","statuscode","digest"],["20240101000000","` + target + `","200","-"]]`), nil
+		}
+		if address != "https://web.archive.org/web/20240101000000id_/"+target {
+			t.Errorf("wrong replay URL: %s", address)
+		}
+		return []byte(*body), nil
+	}
+}
+
+func TestWitnessRevokedStatus(t *testing.T) {
+	key := newKey(t, "mldsa87")
+	ph, _ := sdpp.KeyFingerprint(key.PublicKey())
+	_, _, target, _, active := testPublication(t, key)
+	const dns = "v=SDPP1; a=mldsa87; ph="
+	z := newZone("secure")
+	z.publish(t, "example.org", "key1", dns)
+	fakeCheck(t, z, nil)
+	checkGet = func(string, string, int) (*getResponse, error) {
+		t.Fatal("status contacted publisher")
+		return nil, errOffline
+	}
+	args := []string{"witness", "status", "--domain", "example.org", "--selector", "key1", "--witness", "ia"}
+	for _, extra := range [][]string{nil, {"--ph", "bad"}} {
+		if code, out, _ := runCLI(t, "", argv(args, "--json", extra)...); code != 2 || out != "" {
+			t.Fatal("guessed original URL", code, out)
+		}
+	}
+	capture := strings.Replace(active, ph, "", 1)
+	mockWitnessCapture(t, target, &capture)
+	args = append(args, "--ph", ph)
+	var status witnessResult
+	if code, err := runJSON(t, &status, append(args, "--json")...); code != 0 || err != "" || !status.Revoked || status.DNS != dns ||
+		status.URL != target || status.WitnessReport == nil || status.OnRecordSince == nil || status.Conflict != nil {
+		t.Fatal(code, err, status)
+	}
+	if code, text, _ := runCLI(t, "", args...); code != 0 || !strings.Contains(text, "Revoked") || !strings.Contains(text, "On record since") {
+		t.Fatal(code, text)
+	}
+	capture = active
+	if code, err := runJSON(t, &status, append(args, "--json")...); code != 1 || err != "" || !status.Revoked || status.Conflict == nil || status.OnRecordSince != nil {
+		t.Fatal(code, err, status)
 	}
 }
 

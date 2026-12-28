@@ -27,6 +27,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 
 /** A key record witness. Only indexed raw replays count. */
@@ -93,6 +94,12 @@ public record Witness(String id, List<Observation> observations, List<String> li
 
     private record Capture(long at, PublishedKey file, String url) {}
     private record Entry(long expires, List<Capture> captures, String note) {}
+    private record Index(List<Map.Entry<Long, String>> stamps, boolean truncated) {}
+    private static final int INDEX_BYTES = 65536, MAX_REPLAYS = 8, INDEX_ROWS = MAX_REPLAYS + 1;
+    private static final class TruncatedIndex extends IOException {
+        private static final long serialVersionUID = 1L;
+        TruncatedIndex(IOException cause) { super(cause); }
+    }
     private static final Map<String, Entry> CACHE = new LinkedHashMap<>();
     private static final Map<String, Long> BACKOFF = new LinkedHashMap<>();
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -120,10 +127,17 @@ public record Witness(String id, List<Observation> observations, List<String> li
         var request = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofNanos(left))
                 .header("Accept-Encoding", "identity").GET().build();
         HttpResponse<byte[]> response;
+        var readingIndex = new AtomicBoolean();
         try {
-            response = Transport.HTTP.send(request, info -> info.statusCode() == 200
-                    ? HttpResponse.BodyHandlers.limiting(HttpResponse.BodyHandlers.ofByteArray(), limit).apply(info)
-                    : HttpResponse.BodySubscribers.replacing(new byte[0]));
+            response = Transport.HTTP.send(request, info -> {
+                if (info.statusCode() != 200) return HttpResponse.BodySubscribers.replacing(new byte[0]);
+                readingIndex.set(at == null);
+                return HttpResponse.BodySubscribers.limiting(HttpResponse.BodySubscribers.ofByteArray(), limit);
+            });
+        } catch (IOException e) {
+            // The JDK reports a size-limit failure as an IOException while reading the body.
+            if (readingIndex.get()) throw new TruncatedIndex(e);
+            throw e;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IOException("Interrupted reading witness", e);
@@ -143,7 +157,8 @@ public record Witness(String id, List<Observation> observations, List<String> li
         return response.body();
     }
 
-    private static List<Map.Entry<Long, String>> dates(String id, String target, byte[] index, long now) throws IOException {
+    private static Index dates(String id, String target, byte[] index, long now) throws IOException {
+        if (index.length > INDEX_BYTES) throw new TruncatedIndex(null);
         var stamps = new TreeMap<Long, String>(Comparator.reverseOrder());
         boolean ia = id.equals("ia");
         var rows = new ArrayList<JsonNode>();
@@ -153,21 +168,20 @@ public record Witness(String id, List<Observation> observations, List<String> li
                     !list.get(0).equals(JSON.valueToTree(List.of("timestamp", "original", "statuscode", "digest"))))) {
                 throw new IOException("Unexpected Wayback index");
             }
-            for (int i = 1; i < list.size(); i++) {
-                if (list.get(i).isArray() && list.get(i).size() == 4) rows.add(list.get(i));
-            }
+            for (int i = 1; i < list.size(); i++) rows.add(list.get(i));
         } else {
             for (String line : new String(index, StandardCharsets.UTF_8).split("\n")) {
                 if (!line.isBlank()) rows.add(JSON.readTree(line));
             }
         }
         for (var row : rows) {
+            if (ia && (!row.isArray() || row.size() != 4)) continue;
             String stamp = (ia ? row.path(0) : row.path("timestamp")).textValue();
             Long at = date(stamp);
             if (at != null && at >= 0 && at <= now && target.equals((ia ? row.path(1) : row.path("url")).textValue())
                     && "200".equals((ia ? row.path(2) : row.path("status")).asText())) stamps.put(at, stamp);
         }
-        return stamps.entrySet().stream().limit(8).toList();
+        return new Index(stamps.entrySet().stream().limit(MAX_REPLAYS).toList(), rows.size() >= INDEX_ROWS);
     }
 
     private static Entry read(String id, PublishedKey expected, long now, Policy policy) {
@@ -184,13 +198,16 @@ public record Witness(String id, List<Observation> observations, List<String> li
         String url = URLEncoder.encode(target, StandardCharsets.UTF_8);
         boolean ia = id.equals("ia");
         String index = ia
-                ? "https://web.archive.org/cdx/search/cdx?url=" + url + "&output=json&fl=timestamp,original,statuscode,digest&filter=statuscode:200"
-                : "https://arquivo.pt/wayback/cdx?url=" + url + "&output=json&fields=timestamp,url,status,digest&filter==status:200";
+                ? "https://web.archive.org/cdx/search/cdx?url=" + url + "&output=json&fl=timestamp,original,statuscode,digest&filter=statuscode:200&limit=-" + INDEX_ROWS
+                : "https://arquivo.pt/wayback/cdx?url=" + url + "&output=json&fields=timestamp,url,status,digest&filter==status:200&sort=reverse&limit=" + INDEX_ROWS;
         String replay = ia ? "https://web.archive.org/web/" : "https://arquivo.pt/noFrame/replay/";
         var captures = new ArrayList<Capture>();
         String note = "";
+        boolean truncated = false;
         try {
-            for (var item : dates(id, target, fetch.fetch(index, 65536, null), now)) {
+            var dates = dates(id, target, fetch.fetch(index, INDEX_BYTES, null), now);
+            truncated = dates.truncated;
+            for (var item : dates.stamps) {
                 String link = replay + item.getValue() + "id_/" + target;
                 byte[] body = fetch.fetch(link, Core.MAX_HTTPS_KEY_FILE, item.getKey());
                 try {
@@ -199,10 +216,16 @@ public record Witness(String id, List<Observation> observations, List<String> li
                     continue;
                 }
             }
+        } catch (TruncatedIndex e) {
+            note = "Capture unavailable: witness index truncated or exceeds " + INDEX_BYTES + " bytes";
         } catch (IOException | SdppDiscoveryException e) {
             note = "Capture unavailable: " + e.getClass().getSimpleName();
         }
-        var entry = new Entry(now + (note.isEmpty() ? 86400 : 300), List.copyOf(captures), note);
+        long expires = now + (note.isEmpty() ? 86400 : 300);
+        if (truncated) {
+            note = (note.isEmpty() ? "" : note + "; ") + "Witness index truncated; older captures may be missing";
+        }
+        var entry = new Entry(expires, List.copyOf(captures), note);
         if (policy.get == null) {
             synchronized (CACHE) {
                 if (CACHE.size() >= 256) CACHE.remove(CACHE.keySet().iterator().next());

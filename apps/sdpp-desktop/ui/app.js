@@ -1036,6 +1036,12 @@ async function wizRunDnsCheck() {
       out.replaceChildren(card('invalid', 'DNSSEC validation problem',
         h('p', { class: 'verdict-reason', text: chk.dns.summary })));
       nextBtn.textContent = 'Continue to website files →';
+    } else if (chk.not_after != null) {
+      out.replaceChildren(card(chk.retired ? 'invalid' : 'other', chk.retired ? 'Retired — not ready' : 'Retirement scheduled',
+        h('p', { class: 'verdict-reason', text: chk.retirement_warning }),
+        h('p', { class: 'note', text: 'Do not overwrite this record. Choose a new selector in Step 1.' })));
+      nextBtn.textContent = 'Choose a new selector';
+      nextBtn.dataset.conflict = 'true';
     } else if (chk.dns.record !== current.r.txt) {
       out.replaceChildren(card('invalid', 'DNS record does not match this key',
         h('p', { class: 'verdict-reason', text: 'This selector already has a different record. Do not overwrite it. Choose a new selector in Step 1.' }),
@@ -1083,7 +1089,7 @@ async function wizRunFinalVerify() {
     current.dnsState = chk.dns.state || 'unknown';
     current.dnsMatched = matches && ['secure', 'insecure'].includes(current.dnsState);
     wizPopulateOutputs();
-    if (chk.ready && matches) {
+    if (chk.ready && matches && chk.not_after == null) {
       out.replaceChildren(card('verified', `All set! ${current.r.domain} is ready.`,
         h('p', { class: 'verdict-headline' }, 'Signatures from ', h('span', { class: 'verdict-domain', text: current.r.domain }), ' will verify'),
         h('p', { class: 'verdict-reason', text: chk.summary }),
@@ -1370,6 +1376,7 @@ function wireWitness() {
       const r = await api('/api/witness', req);
       out.replaceChildren(card(r.revoked || r.conflict != null ? 'invalid' : 'other',
         r.revoked ? 'DNS revokes this selector' : 'Key record', h('code', { text: r.url }),
+        r.revoked && h('p', { text: 'Captures describe the revocation marker only. They cannot restore authorization.' }),
         r.url && h('button', { type: 'button', onclick: () => copyText(r.url, 'Key URL') }, 'Copy URL'),
         h('pre', { text: r.dns }), recentRecordWarning(r), facts(publicRecord(r)),
         (r.saves || []).map(s => h('p', {}, `${s.id}: ${s.status} `,
@@ -1418,7 +1425,9 @@ function levelBadge(level) {
 function renderCheck(r) {
   const domain = h('span', { class: 'verdict-domain', text: r.domain });
   let title, headline;
-  if (r.ready) { title = r.verdict; headline = ['Signatures from ', domain, ' will verify']; }
+  if (r.retired) { title = 'Retired — not ready'; headline = [`Key "${r.selector}" of `, domain, ' is retired']; }
+  else if (r.ready && r.not_after != null) { title = r.verdict; headline = ['Retirement scheduled for this key of ', domain]; }
+  else if (r.ready) { title = r.verdict; headline = ['Signatures from ', domain, ' will verify']; }
   else if (r.revoked) { title = 'Revoked'; headline = [`Key "${r.selector}" of `, domain, ' is revoked']; }
   else { title = 'Not ready'; headline = ['Setup is incomplete for ', domain]; }
   const fileFact = (label, f) => fact(label, levelBadge(f.level), h('code', { text: f.url }),

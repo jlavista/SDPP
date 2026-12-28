@@ -4,7 +4,7 @@ import {
   utf8, type Algorithm,
 } from './core';
 import {
-  dnsZones, pubFinding, publicRecordFinding, suggestedDnsHost, verdict,
+  dnsZones, pubFinding, publicRecordFinding, retirement, suggestedDnsHost, verdict,
   witnessFileWarning,
 } from './domain-helpers';
 import { wireCopyButton } from './clipboard';
@@ -567,10 +567,12 @@ export function wireSetupWizard() {
     }
 
     if (key.line !== current.keyLine) {
+      const cutoff = key.fingerprint === current.ph && key.algorithm === current.algorithm ? retirement(key) : undefined;
       w3Result.replaceChildren(makeCard(
         'invalid',
-        'DNS record found, but it does not match this key',
-        'Do not overwrite an existing selector. Check that you chose the right key, or use a new selector in Step 1.',
+        cutoff ? 'DNS has a retirement cutoff for this key' : 'DNS record found, but it does not match this key',
+        cutoff ? `${cutoff.summary} Do not remove or change the cutoff.` :
+          'Do not overwrite an existing selector. Check that you chose the right key, or use a new selector in Step 1.',
         compareBlock(current.keyLine, key.line),
       ));
       w3Next.textContent = 'Choose a new selector';
@@ -732,7 +734,7 @@ export function wireSetupWizard() {
     if (pubConflict) {
       w4VerifyResult.replaceChildren(makeCard('invalid', 'Conflicting public key file',
         'The optional .pub file is inconsistent. Check the existing record before publishing; do not overwrite another key or selector.', list));
-    } else if (v.kind !== 'invalid' && !matchesOurKey) {
+    } else if (!v.retired && v.kind !== 'invalid' && !matchesOurKey) {
       w4VerifyResult.replaceChildren(makeCard('invalid', 'Different key is live',
         'Do not overwrite this selector. Check your key or choose a new selector in Step 1.', list));
     } else {

@@ -107,7 +107,7 @@ type KeyFileInfo struct {
 	Algorithm string `json:"algorithm"`
 	PH        string `json:"ph"`
 	// Revoked describes a file with empty ph=, not an authenticated DNS result.
-	// PH, Filename and URL are empty because the prior digest is unknown.
+	// PH is empty. Filename and URL are known only for an explicit historical lookup.
 	Revoked   bool   `json:"revoked"`
 	NotAfter  *int64 `json:"na,omitempty"`
 	PublicKey []byte `json:"-"`
@@ -219,11 +219,19 @@ func keyMismatch(kind error) error { return newErr(kind.Error(), kind, ErrDiscov
 // ValidateKeyFile checks a file against an independently established identity, digest and
 // requested basename. Algorithm may be empty for a digest-only diagnostic.
 func ValidateKeyFile(body []byte, domain, selector, algorithm, ph, filename string) (*KeyFileInfo, error) {
+	return validateKeyFile(body, domain, selector, algorithm, ph, filename, false)
+}
+
+func validateKeyFile(body []byte, domain, selector, algorithm, ph, filename string, historical bool) (*KeyFileInfo, error) {
 	if _, err := owner(domain, selector); err != nil {
 		return nil, err
 	}
-	if _, err := KeyFileStem(ph); err != nil {
+	stem, err := KeyFileStem(ph)
+	if err != nil {
 		return nil, err
+	}
+	if historical {
+		filename = stem + ".txt"
 	}
 	f, err := InspectKeyFile(body)
 	if err != nil {
@@ -236,6 +244,9 @@ func ValidateKeyFile(body []byte, domain, selector, algorithm, ph, filename stri
 		return nil, keyMismatch(ErrSelectorMismatch)
 	case algorithm != "" && f.Algorithm != algorithm:
 		return nil, keyMismatch(ErrKeyAlgorithmMismatch)
+	case historical && f.Revoked:
+		f.Filename = filename
+		f.URL = "https://" + domain + keyDirectory + filename
 	case f.Revoked:
 		return nil, discoveryErr("A revocation tombstone cannot confirm an active key")
 	case f.PH != ph:
@@ -244,6 +255,13 @@ func ValidateKeyFile(body []byte, domain, selector, algorithm, ph, filename stri
 		return nil, keyMismatch(ErrKeyFilenameMismatch)
 	}
 	return f, nil
+}
+
+// ValidateLookupKey checks an explicit .txt diagnostic response at the URL
+// derived from ph. A matching tombstone identifies an unverified marker at
+// that location, not proof of the prior digest or authorization.
+func ValidateLookupKey(body []byte, domain, selector, algorithm, ph string) (*KeyFileInfo, error) {
+	return validateKeyFile(body, domain, selector, algorithm, ph, "", true)
 }
 
 // ValidateHTTPSConfirmation checks the direct publisher response against the
@@ -274,10 +292,6 @@ func ValidateHTTPSConfirmation(body []byte, domain, selector, dnsLine string) er
 // LookupHTTPSKey explicitly contacts the publisher for a current or historical hash record.
 // It does not consult SDPP DNS, establish trust, or participate in Verify.
 func LookupHTTPSKey(domain, selector, algorithm, ph string) (*KeyFileInfo, error) {
-	stem, err := KeyFileStem(ph)
-	if err != nil {
-		return nil, err
-	}
 	if algorithm != "" && lookupAlgorithm(algorithm) == nil {
 		return nil, algorithmErr("Unsupported public key algorithm")
 	}
@@ -285,5 +299,5 @@ func LookupHTTPSKey(domain, selector, algorithm, ph string) (*KeyFileInfo, error
 	if err != nil {
 		return nil, err
 	}
-	return ValidateKeyFile(body, domain, selector, algorithm, ph, stem+".txt")
+	return ValidateLookupKey(body, domain, selector, algorithm, ph)
 }

@@ -119,6 +119,30 @@ func TestHistoricalLookupIndependentOfDNS(t *testing.T) {
 		t.Fatal("same URL across rotation")
 	}
 
+	t.Run("historical revocation", func(t *testing.T) {
+		tombstone := strings.Replace(v.HTTPSBody, v.KeyFingerprintBase64, "", 1)
+		calls := stubPublisher(t, map[string]publisherReply{v.Domain: {body: tombstone}})
+		info, err := LookupHTTPSKey(v.Domain, v.Selector, v.Algorithm, v.KeyFingerprintBase64)
+		if err != nil || !info.Revoked || info.PH != "" || info.URL != v.HTTPSURL || !strings.HasSuffix(info.URL, "/"+info.Filename) ||
+			len(*calls) != 1 || "https://"+(*calls)[0] != info.URL {
+			t.Fatal(info, err, *calls)
+		}
+		for _, c := range []struct {
+			body string
+			want error
+		}{
+			{strings.Replace(tombstone, v.Domain, "other.org", 1), ErrDomainMismatch},
+			{strings.Replace(tombstone, v.Selector, "other", 1), ErrSelectorMismatch},
+			{strings.Replace(tombstone, v.Algorithm, "mldsa65", 1), ErrKeyAlgorithmMismatch},
+			{strings.Replace(v.HTTPSBody, v.KeyFingerprintBase64, abcPH, 1), ErrKeyHashMismatch},
+			{v.PubBody, ErrKeyFilenameMismatch},
+		} {
+			if _, err := ValidateLookupKey([]byte(c.body), v.Domain, v.Selector, v.Algorithm, v.KeyFingerprintBase64); !errors.Is(err, c.want) {
+				t.Errorf("got %v; want %v", err, c.want)
+			}
+		}
+	})
+
 	calls := stubPublisher(t, map[string]publisherReply{v.Domain: {body: v.HTTPSBody}})
 	result, err := Verify(mustHex(t, v.ContentHex), &VerifyOptions{Sidecar: []byte(v.Record + "\n"), LookupTXT: func(string) (Answer, error) { return Answer{State: "secure", TXT: []string{newKey.DNSTXT}}, nil }, FetchHTTPSKey: FetchHTTPSKey})
 	if err != nil || IsVerified(result) || len(*calls) != 0 {

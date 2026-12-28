@@ -171,12 +171,16 @@ type witnessRequest struct {
 	Confirm  bool     `json:"confirm"`
 }
 type saveRow struct {
-	ID      string `json:"id"`
-	Status  string `json:"status"`
-	Link    string `json:"link,omitempty"`
-	Pointer string `json:"pointer,omitempty"`
-	Error   string `json:"error,omitempty"`
+	ID, Status, Link, Pointer, Job, Error string
 }
+
+func (s saveRow) MarshalJSON() ([]byte, error) {
+	return json.Marshal(map[string]any{
+		"id": s.ID, "status": s.Status, "link": strPtr(s.Link), "pointer": strPtr(s.Pointer),
+		"job": strPtr(s.Job), "error": strPtr(s.Error),
+	})
+}
+
 type witnessResult struct {
 	*sdpp.WitnessReport
 	URL       string    `json:"url"`
@@ -232,7 +236,7 @@ func saveWitness(ctx context.Context, file *fileFinding, id string, req witnessR
 				return row
 			}
 			a := archiveFile(ctx, file, auth)
-			row.Status, row.Error = a.Status, a.Error
+			row.Status, row.Job, row.Error = a.Status, a.JobID, a.Error
 			if a.Status == "archived" {
 				stamp, original, ok := strings.Cut(strings.TrimPrefix(a.SnapshotURL, wayback+"/web/"), "/")
 				if !ok || original != file.URL {
@@ -305,9 +309,6 @@ func runWitness(ctx context.Context, req witnessRequest, lookup func(string, str
 		return nil, errors.New(problem)
 	}
 	out := &witnessResult{DNS: key.Line, Resolvers: providers, Revoked: key.Revoked}
-	if key.Revoked && req.Action == "status" {
-		return out, nil
-	}
 	if req.PH == "" {
 		req.PH = key.PH
 	}
@@ -325,7 +326,7 @@ func runWitness(ctx context.Context, req witnessRequest, lookup func(string, str
 			return nil, err
 		}
 		policy.Refresh = true
-		out.WitnessReport, err = sdpp.CheckWitnesses(ctx, domain, req.Selector, key.Line, pointers, policy)
+		out.WitnessReport, err = sdpp.CheckWitnessesAt(ctx, domain, req.Selector, req.PH, key.Line, pointers, policy)
 		return out, err
 	}
 	file := fetchPublisherFile(get, domain, req.Selector, req.PH, ".txt", witnessCapture)
@@ -344,11 +345,11 @@ func runWitness(ctx context.Context, req witnessRequest, lookup func(string, str
 func (c *cli) witness(args []string) (int, error) {
 	fs := c.flags("witness")
 	var req witnessRequest
-	var ids strOpt
+	var ids, ph, pointer strOpt
 	fs.StringVar(&req.Domain, "domain", "", "")
 	fs.StringVar(&req.Selector, "selector", "", "")
-	fs.StringVar(&req.PH, "ph", "", "")
-	fs.StringVar(&req.Pointer, "pointer", "", "")
+	fs.Var(&ph, "ph", "")
+	fs.Var(&pointer, "pointer", "")
 	fs.BoolVar(&req.Confirm, "confirm", false, "")
 	fs.IntVar(&req.Minimum, "min-witnesses", 1, "")
 	fs.Var(&ids, "witness", "")
@@ -358,6 +359,10 @@ func (c *cli) witness(args []string) (int, error) {
 		return 2, err
 	}
 	req.Action = pos[0]
+	if (ph.set && ph.v == "") || (pointer.set && pointer.v == "") {
+		return 2, usageError{"--ph and --pointer cannot be empty"}
+	}
+	req.PH, req.Pointer = ph.v, pointer.v
 	if ids.set {
 		req.IDs = strings.Split(ids.v, ",")
 	}
@@ -368,8 +373,17 @@ func (c *cli) witness(args []string) (int, error) {
 	if !*asJSON {
 		c.row("Key URL", out.URL)
 		c.row("DNS", out.DNS)
+		if out.Revoked {
+			c.row("DNS status", "Revoked. Captures describe the revocation marker only; they cannot restore authorization.")
+		}
 		c.row("Resolvers", strings.Join(out.Resolvers, ", "))
-		for _, row := range witnessRows(out.WitnessReport) {
+		report := out.WitnessReport
+		if out.Revoked && report != nil {
+			marker := *report
+			marker.Recent = false
+			report = &marker
+		}
+		for _, row := range witnessRows(report) {
 			c.row(row[0], row[1])
 		}
 	}
@@ -378,11 +392,11 @@ func (c *cli) witness(args []string) (int, error) {
 		code = 1
 	}
 	for _, row := range out.Saves {
-		if row.Error != "" || row.Status == "manual" {
+		if row.Error != "" || (row.Status != "provided" && row.Status != "submitted" && row.Status != "archived") {
 			code = 1
 		}
 		if !*asJSON {
-			c.row(row.ID, strings.TrimSpace(strings.Join([]string{row.Status, row.Link, row.Pointer, row.Error}, " ")))
+			c.row(row.ID, strings.TrimSpace(strings.Join([]string{row.Status, row.Link, row.Pointer, row.Job, row.Error}, " ")))
 		}
 	}
 	if *asJSON {

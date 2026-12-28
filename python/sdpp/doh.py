@@ -223,6 +223,7 @@ def agreement(name: str, resolver: str = "cloudflare", *, local_dnssec=False, qu
         answers.append(ask(pool[3]))
     providers = tuple(p for p, a in zip(pool, answers) if a is not None)
     lines = []
+    states = set()
     problem = None
     for answer in answers:
         if answer is None:
@@ -237,11 +238,17 @@ def agreement(name: str, resolver: str = "cloudflare", *, local_dnssec=False, qu
             continue
         if ph is None:
             return Answer((line,), answer.state, providers)
-        if answer.state != "insecure":
-            problem = "Resolvers disagree about DNSSEC status"
+        states.add(answer.state)
         lines.append(line)
-    if not problem and (len(lines) < 3 or len(set(lines)) != 1):
-        problem = "Fewer than three resolver answers" if len(lines) < 3 else "Resolvers disagree on the key record"
+    if not problem:
+        if len(states) > 1:
+            problem = "Resolvers disagree about DNSSEC status"
+        elif len(set(lines)) > 1:
+            problem = "Resolvers disagree on the key record"
+        elif first is None and states == {"secure"}:
+            problem = f"Selected DNSSEC resolver {resolver} is unavailable; retry or explicitly select another resolver"
+        elif len(lines) < 3:
+            problem = "Fewer than three resolver answers"
     if problem:
         return Answer((), "indeterminate", providers, problem)
     return Answer((lines[0],), "insecure", providers)

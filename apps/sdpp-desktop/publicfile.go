@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -65,8 +66,10 @@ type diagnostic struct {
 
 func keyDiagnostic(f *sdpp.KeyFileInfo) diagnostic {
 	note := "Internally consistent. Domain authorization and key ownership are unverified."
-	if f.Revoked {
+	if f.Revoked && f.URL == "" {
 		note = "Revoked file (empty ph=). Filename and URL are unknown without the original fingerprint. " + note
+	} else if f.Revoked {
+		note = "Revoked file (empty ph=) at the requested URL. This does not authenticate a DNS revocation. " + note
 	}
 	return diagnostic{KeyFileInfo: f, Consistent: true, Note: note}
 }
@@ -74,17 +77,24 @@ func keyDiagnostic(f *sdpp.KeyFileInfo) diagnostic {
 func (c *cli) printDiagnostic(f *sdpp.KeyFileInfo, asJSON bool) (int, error) {
 	d := keyDiagnostic(f)
 	if asJSON {
-		return 0, c.printJSON(d)
+		return 0, c.printJSON(map[string]any{
+			"domain": f.Domain, "selector": f.Selector, "algorithm": f.Algorithm,
+			"ph": strPtr(f.PH), "not_after": f.NotAfter, "filename": strPtr(f.Filename), "url": strPtr(f.URL),
+			"revoked": f.Revoked, "consistent": d.Consistent, "verified": d.Verified,
+		})
 	}
 	c.row("Domain", f.Domain)
 	c.row("Selector", f.Selector)
 	c.row("Algorithm", f.Algorithm)
 	if f.Revoked {
 		c.row("Fingerprint", "empty (revocation)")
+	} else {
+		c.row("Fingerprint", f.PH)
+	}
+	if f.URL == "" {
 		c.row("Filename", "unknown")
 		c.row("URL", "unknown")
 	} else {
-		c.row("Fingerprint", f.PH)
 		c.row("Filename", f.Filename)
 		c.row("URL", f.URL)
 	}
@@ -124,6 +134,31 @@ func (q keyLookup) lookup(read func(string) ([]byte, string, error), fetch func(
 	if (q.PH == "") == (q.Record == "") {
 		return nil, usageError{"supply exactly one of --ph and --record"}
 	}
+	alg := ""
+	if q.Record != "" {
+		data, name, err := read(q.Record)
+		if err != nil {
+			return nil, err
+		}
+		r, err := sdpp.VerifyLookupRecord(data, name)
+		if err != nil {
+			return nil, err
+		}
+		// Desktop confirms the destination typed by the user before contacting it.
+		if q.Domain != "" || q.Selector != "" {
+			if domain, err := sdpp.InputDomain(q.Domain); err != nil || domain != r.Domain {
+				return nil, sdpp.ErrDomainMismatch
+			}
+			if q.Selector != r.Selector {
+				return nil, sdpp.ErrSelectorMismatch
+			}
+		}
+		q.Domain, q.Selector, alg = r.Domain, r.Selector, r.Algorithm
+		q.PH, err = sdpp.KeyFingerprint(r.PublicKey)
+		if err != nil {
+			return nil, err
+		}
+	}
 	domain, err := sdpp.InputDomain(q.Domain)
 	if err != nil {
 		return nil, err
@@ -131,47 +166,20 @@ func (q keyLookup) lookup(read func(string) ([]byte, string, error), fetch func(
 	if _, err = sdpp.DNSName(domain, q.Selector); err != nil {
 		return nil, err
 	}
-	alg := ""
-	if q.Record != "" {
-		data, name, err := read(q.Record)
-		if err != nil {
-			return nil, err
-		}
-		payload, err := signaturePayload(data, name)
-		if err != nil {
-			return nil, err
-		}
-		r, err := selectedRecord(payload, "1")
-		if err != nil {
-			return nil, err
-		}
-		if r.Domain != domain {
-			return nil, sdpp.ErrDomainMismatch
-		}
-		if r.Selector != q.Selector {
-			return nil, sdpp.ErrSelectorMismatch
-		}
-		q.PH, err = sdpp.KeyFingerprint(r.PublicKey)
-		if err != nil {
-			return nil, err
-		}
-		alg = r.Algorithm
-	}
 	if localNameRe.MatchString(domain) {
 		return nil, errors.New("expected a public signing domain")
 	}
 	if fetch == nil {
 		return sdpp.LookupHTTPSKey(domain, q.Selector, alg, q.PH)
 	}
-	stem, err := sdpp.KeyFileStem(q.PH)
-	if err != nil {
+	if _, err := sdpp.KeyFileStem(q.PH); err != nil {
 		return nil, err
 	}
 	body, err := fetch(domain, q.Selector, q.PH)
 	if err != nil {
 		return nil, err
 	}
-	return sdpp.ValidateKeyFile(body, domain, q.Selector, alg, q.PH, stem+".txt")
+	return sdpp.ValidateLookupKey(body, domain, q.Selector, alg, q.PH)
 }
 
 func (c *cli) lookupKey(args []string) (int, error) {
@@ -182,8 +190,20 @@ func (c *cli) lookupKey(args []string) (int, error) {
 	fs.StringVar(&q.PH, "ph", "", "")
 	fs.StringVar(&q.Record, "record", "", "")
 	asJSON := fs.Bool("json", false, "")
-	if _, err := c.parse(fs, args, nil, "domain", "selector"); err != nil {
+	if _, err := c.parse(fs, args, nil); err != nil {
 		return 2, err
+	}
+	var record, identity bool
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "record":
+			record = true
+		case "domain", "selector", "ph":
+			identity = true
+		}
+	})
+	if (record && (identity || q.Record == "")) || (!record && (q.Domain == "" || q.Selector == "" || q.PH == "")) {
+		return 2, usageError{"use --record alone or supply --domain, --selector and --ph"}
 	}
 	f, err := q.lookup(func(path string) ([]byte, string, error) {
 		data, err := readTarget(path)

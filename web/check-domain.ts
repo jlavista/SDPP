@@ -60,7 +60,7 @@ function dnsFinding(dns: ClassifiedDns, ownerName: string): Finding {
     return { kind: 'invalid', summary: `${state} The key record names a=${key.algorithm}, which is not a registered algorithm (mldsa87 or mldsa65).`, extras };
   }
   const retiredNote = key.notAfter != null
-    ? ` Key retirement cutoff na=${key.notAfter} (${new Date(key.notAfter * 1000).toISOString().replace('.000Z', 'Z')}): only signatures with a trusted RFC 3161 timestamp before cutoff will verify.`
+    ? ` Key retirement cutoff na=${key.notAfter} (${new Date(key.notAfter * 1000).toISOString().replace('.000Z', 'Z')}): a trusted RFC 3161 timestamp must establish that the signature existed by the cutoff.`
     : '';
   return { kind: 'verified', summary: `${state} One well-formed key record for ${algorithmLabel(key.algorithm)}.${retiredNote}`, extras };
 }
@@ -251,7 +251,7 @@ export function wireDomainChecker() {
     if (record.domain !== domain) throw new FormatError('Domain mismatch');
     if (record.selector !== selector) throw new FormatError('Selector mismatch');
     if (!record.revoked && record.fingerprint !== ph) throw new FormatError('Key hash mismatch');
-    diagnostic.replaceChildren(element('p', `${url}: ${record.revoked ? 'Revocation marker found' : 'The public fingerprint matches'}. ` +
+    diagnostic.replaceChildren(element('p', `${url}: ${record.revoked ? 'Revocation marker found; live revocation was not checked' : 'The public fingerprint matches'}. ` +
       'No DNS authorization or historical ownership verified.'));
   }));
 

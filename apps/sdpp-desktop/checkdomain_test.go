@@ -67,6 +67,40 @@ func redirect(location string, cors string) *getResponse {
 	return &getResponse{Status: 301, ContentType: "text/html", CORS: cors, Location: location}
 }
 
+func TestCheckDomainRetirement(t *testing.T) {
+	const cutoff = 1750000000
+	k := newKey(t, "mldsa87")
+	path, _, target, _, website := testPublication(t, k)
+	suffix := fmt.Sprintf("; na=%d", cutoff)
+	website += suffix
+	mockWitnessCapture(t, target, &website)
+	for _, state := range []string{"secure", "insecure"} {
+		for _, delta := range []int64{-1, 0, 1} {
+			t.Run(fmt.Sprintf("%s/%d", state, delta), func(t *testing.T) {
+				freezeSignalClock(t, cutoff+delta)
+				z := newZone(state)
+				z.publish(t, "example.org", "key1", keyLine(t, k)+suffix)
+				fakeCheck(t, z, publisher{path: website})
+				wantCode, wantText := 0, "Retirement scheduled"
+				if delta > 0 {
+					wantCode, wantText = 1, "Not ready: Key retired"
+				}
+				var result checkDomainResult
+				code, errs := runJSON(t, &result, "check-domain", "example.org", "key1", "--json")
+				if code != wantCode || errs != "" || result.Ready != (delta <= 0) || result.Retired != (delta > 0) || result.Revoked ||
+					result.NotAfter == nil || *result.NotAfter != cutoff || !strings.Contains(result.Summary, "trusted RFC 3161 timestamp") ||
+					!strings.Contains(result.RetirementWarning, formatTime(cutoff)) || (state == "insecure" && (result.WitnessReport == nil || result.OnRecordSince == nil)) {
+					t.Fatalf("exit %d, %s: %+v", code, errs, result)
+				}
+				if code, out, _ := runCLI(t, "", "check-domain", "example.org", "key1"); code != wantCode || !strings.Contains(out, wantText) ||
+					!strings.Contains(out, "upper bound at or before the cutoff") {
+					t.Fatal(code, out)
+				}
+			})
+		}
+	}
+}
+
 func TestCheckDomain(t *testing.T) {
 	k := newKey(t, sdpp.AlgorithmMLDSA87)
 	line := keyLine(t, k)
@@ -282,7 +316,7 @@ func TestCheckDomain(t *testing.T) {
 	var raw json.RawMessage
 	code, _ = runJSON(t, &raw, "check-domain", "example.org", "key1", "--resolver", "quad9", "--json")
 	checkKeys(t, "check-domain --json", raw, "domain", "selector", "resolver", "verdict", "ready", "revoked", "summary", "dns", "https",
-		"pub", "revocation_record", "registration", "ph", "https_revocation")
+		"pub", "revocation_record", "registration", "ph", "https_revocation", "not_after", "retired")
 	var top map[string]json.RawMessage
 	json.Unmarshal(raw, &top)
 	checkKeys(t, "check-domain dns", top["dns"], "name", "state", "txt", "record", "algorithm", "revoked", "level", "summary")

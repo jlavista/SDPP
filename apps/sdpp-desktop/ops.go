@@ -379,6 +379,10 @@ type keyRecord struct {
 	NotAfter *int64
 }
 
+func (rec *keyRecord) retired(now int64) bool {
+	return rec.NotAfter != nil && now > *rec.NotAfter
+}
+
 // maxUnix is the largest Unix time in SDPP (9999-12-31 23:59:59 UTC).
 const maxUnix = 253402300799
 

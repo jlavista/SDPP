@@ -403,7 +403,7 @@
         </form>
         <form class="card" id="lookup-key-form" autocomplete="off">
           <h2>Look up a key without SDPP DNS</h2>
-          <p class="hint">Enter the original fingerprint or select a signed file or sidecar (first signature). This separate diagnostic contacts the named publisher, revealing your IP, key hash prefix and time. It does not verify a signature or past authorization.</p>
+          <p class="hint">Confirm the expected domain and selector. Supply the original fingerprint or a file with exactly one signature. Before contacting that publisher, the app checks the signature and, for embedded files, the content. The publisher sees your IP, key hash prefix and time. This does not establish past authorization.</p>
           <div class="pair">
             <div class="field"><label for="lookup-domain">Expected domain</label><input id="lookup-domain" type="text" required></div>
             <div class="field"><label for="lookup-selector">Expected selector</label><input id="lookup-selector" type="text" required></div>
@@ -427,7 +427,7 @@
             <label class="check-row"><input type="checkbox" name="service" value="ia" checked>Internet Archive</label>
             <label class="check-row"><input type="checkbox" name="service" value="arquivo" checked>Arquivo.pt (manual save)</label>
             <label class="check-row"><input type="checkbox" name="service" value="perma" checked>Perma.cc (link only)</label>
-            <label for="witness-ph">Saved original ph (required to save a revocation)</label>
+            <label for="witness-ph">Saved original ph (required to save or check captures of a revocation)</label>
             <input id="witness-ph" type="text" spellcheck="false">
             <label for="witness-pointer">Existing Perma.cc ID for this key (optional)</label>
             <input id="witness-pointer" type="text" placeholder="AB12-CD34" pattern="[A-Z0-9]{4}-[A-Z0-9]{4}">

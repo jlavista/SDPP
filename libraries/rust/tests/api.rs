@@ -456,6 +456,113 @@ fn witness_conflicts_require_well_formed_captures_at_the_exact_url() {
 }
 
 #[test]
+fn archive_window_is_newest_first_and_reports_truncation() {
+    let signer = vector_key();
+    let sidecar = sign_detached(CONTENT, "example.org", "key1", &signer, &at(T)).unwrap();
+    let ph = key_fingerprint(signer.public_key()).unwrap();
+    let target = https_key_url("example.org", "key1", &ph).unwrap();
+    let days = [1, 2, 3, 4, 5, 6, 7, 8, 8, 9, 10, 10, 11, 12, 33];
+    for id in ["ia", "arquivo"] {
+        for (rows, size) in [(8, 65536), (9, 0), (days.len(), 0), (8, 65537)] {
+            let mut data = Vec::new();
+            for day in &days[..rows] {
+                let stamp = format!("201601{day:02}000000");
+                let url = if *day == 11 { format!("{target}?other") } else { target.clone() };
+                let status = if *day == 12 { "404" } else { "200" };
+                data.push(if id == "ia" {
+                    serde_json::json!([stamp, url, status, "-"])
+                } else {
+                    serde_json::json!({"timestamp": stamp, "url": url, "status": status, "digest": "-"})
+                });
+            }
+            let mut index = if id == "ia" {
+                data.insert(0, serde_json::json!(["timestamp", "original", "statuscode", "digest"]));
+                serde_json::to_vec(&data).unwrap()
+            } else {
+                data.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n").into_bytes()
+            };
+            if size != 0 { index.resize(size, b' '); }
+            let txt = dns_txt_record(signer.public_key(), None).unwrap();
+            let body = https_key_file(signer.public_key(), "example.org", "key1", None).unwrap();
+            let marker = body.replace(&ph, "");
+            let options = VerifyOptions {
+                sidecar: Some(sidecar.clone()),
+                lookup_provider: Some(Box::new(move |_, _| Ok(Answer { txt: vec![txt.clone()], state: DnsState::Insecure }))),
+                witness: WitnessPolicy {
+                    ids: vec![id.into()],
+                    get: Some(Box::new(move |url, limit, at| {
+                        if at.is_none() {
+                            assert_eq!(limit, 65536);
+                            assert!(url.ends_with(if id == "ia" { "&limit=-9" } else { "&sort=reverse&limit=9" }));
+                            return Ok(index.clone());
+                        }
+                        assert_eq!(limit, 512);
+                        assert!(size <= 65536);
+                        let line = if url.contains("20160110000000id_/") { &marker } else { &body };
+                        Ok(line.as_bytes().to_vec())
+                    })),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let report = verify(CONTENT, &options).unwrap();
+            let result = &report.records[0];
+            let witness = &result.public_record.as_ref().unwrap().witnesses[0];
+            assert_eq!(witness.note.contains("truncated"), rows >= 9 || size > 65536);
+            if size > 65536 {
+                assert!(witness.observations.is_empty());
+                assert_eq!(result.status, Status::VerifiedDns);
+                continue;
+            }
+            let newest = if rows == days.len() { 10 } else { 8 };
+            assert_eq!(witness.observations.len(), 8);
+            for (i, obs) in witness.observations.iter().enumerate() {
+                assert!(obs.url.ends_with(&format!("201601{:02}000000id_/{target}", newest - i)));
+            }
+            assert_eq!(result.status, if newest == 10 { Status::UnableToVerify } else { Status::VerifiedPublicRecord });
+        }
+    }
+}
+
+#[test]
+fn secure_secondaries_cannot_replace_an_unavailable_primary() {
+    let signer = vector_key();
+    let sidecar = sign_detached(CONTENT, "example.org", "key1", &signer, &at(T)).unwrap();
+    for reserve in ["same", "timeout", "changed", "insecure", "revoked"] {
+        let txt = dns_txt_record(signer.public_key(), None).unwrap();
+        let options = VerifyOptions {
+            sidecar: Some(sidecar.clone()),
+            resolver: "google".into(),
+            lookup_provider: Some(Box::new(move |_, id| {
+                let mode = if id == "dnssb" { reserve } else { "same" };
+                if id == "google" || mode == "timeout" { return Err(Error::Network("timeout".into())); }
+                let line = match mode {
+                    "revoked" => revocation_txt_record(None).unwrap(),
+                    "changed" => format!("{txt}; na=123"),
+                    _ => txt.clone(),
+                };
+                let state = if mode == "insecure" { DnsState::Insecure } else { DnsState::Secure };
+                Ok(Answer { txt: vec![line], state })
+            })),
+            witness: WitnessPolicy { get: Some(Box::new(|_, _, _| panic!("witness lookup"))), ..Default::default() },
+            fetch_https_key: no_https(),
+            ..Default::default()
+        };
+        let report = verify(CONTENT, &options).unwrap();
+        let record = &report.records[0];
+        assert_eq!(record.status, if reserve == "revoked" { Status::Revoked } else { Status::UnableToVerify });
+        assert_eq!(record.reason.contains("Primary resolver google unavailable"), matches!(reserve, "same" | "timeout"));
+        assert_eq!(record.resolvers, if reserve == "timeout" {
+            vec!["cloudflare", "quad9"]
+        } else {
+            vec!["cloudflare", "quad9", "dnssb"]
+        });
+        assert!(record.public_record.is_none());
+        assert_eq!(report.https_lookups, 0);
+    }
+}
+
+#[test]
 fn key_record_outcomes() {
     use DnsState::{Indeterminate, Insecure, Secure};
     use Status::{Invalid, Revoked, UnableToVerify, Unsigned, VerifiedDnsHttps, VerifiedDnssec};

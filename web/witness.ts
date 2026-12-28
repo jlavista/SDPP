@@ -74,6 +74,8 @@ export function assess(witnesses: Witness[], now: number, minWitnesses = 1, thre
 
 export const replay = { ia: 'https://web.archive.org/web/', arquivo: 'https://arquivo.pt/noFrame/replay/' };
 const index = { ia: 'https://web.archive.org/cdx/search/cdx', arquivo: 'https://arquivo.pt/wayback/cdx' };
+const maxCaptures = 8;
+const maxIndexBytes = 65536;
 const backoff = new Map<string, number>();
 async function getBytes(url: string, limit: number, signal: AbortSignal, at?: number) {
   const host = new URL(url).host;
@@ -108,6 +110,7 @@ async function getBytes(url: string, limit: number, signal: AbortSignal, at?: nu
 
 function dates(id: Index, target: string, text: string, now: number) {
   const stamps = new Map<number, string>();
+  let count = 0;
   const accept = (stamp: unknown, original: unknown, status: unknown) => {
     if (original !== target || (status !== '200' && status !== 200) || typeof stamp !== 'string') return;
     const at = utc(stamp);
@@ -118,15 +121,17 @@ function dates(id: Index, target: string, text: string, now: number) {
     if (!Array.isArray(rows) || (rows.length && JSON.stringify(rows[0]) !== '["timestamp","original","statuscode","digest"]')) {
       throw new DiscoveryError('Unexpected Wayback index');
     }
+    count = rows.length - 1;
     for (const row of rows.slice(1)) if (Array.isArray(row) && row.length === 4) accept(row[0], row[1], row[2]);
   } else {
     for (const line of text.split('\n')) {
       if (!line.trim()) continue;
+      count++;
       const row = JSON.parse(line);
       accept(row?.timestamp, row?.url, row?.status);
     }
   }
-  return [...stamps].sort(([a], [b]) => b - a).slice(0, 8);
+  return { newest: [...stamps].sort(([a], [b]) => b - a).slice(0, maxCaptures), truncated: count > maxCaptures };
 }
 
 interface Captures extends ArchiveLinks {
@@ -156,8 +161,14 @@ async function collect(id: Index, target: string, now: number, options: WitnessO
       const params = new URLSearchParams({ url: target, output: 'json' });
       params.set(id === 'ia' ? 'fl' : 'fields', id === 'ia' ? 'timestamp,original,statuscode,digest' : 'timestamp,url,status,digest');
       params.set('filter', id === 'ia' ? 'statuscode:200' : '=status:200');
-      const text = octets(await get(`${index[id]}?${params}`, 65536, signal));
-      for (const [at, stamp] of dates(id, target, text, now)) {
+      // Wayback's negative limit selects the last N; Arquivo orders before limiting.
+      params.set('limit', String(id === 'ia' ? -(maxCaptures + 1) : maxCaptures + 1));
+      if (id === 'arquivo') params.set('sort', 'reverse');
+      const data = await get(`${index[id]}?${params}`, maxIndexBytes, signal);
+      if (data.length > maxIndexBytes) throw new DiscoveryError('Oversized witness index');
+      const { newest, truncated } = dates(id, target, octets(data), now);
+      if (truncated) note = 'History truncated.';
+      for (const [at, stamp] of newest) {
         const url = `${replay[id]}${stamp}id_/${target}`;
         const body = octets(await get(url, MAX_HTTPS_LINE, signal, at));
         const line = body.endsWith('\n') ? body.slice(0, -1) : body;
