@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
-  <meta name="description" content="Sign private and public files with your domain. Simple Domain Provenance Protocol (SDPP) lets anyone with a copy check which domain signed it and whether it changed.">
-  <title>Simple Domain Provenance Protocol (SDPP) | Check which domain signed a file</title>
+  <meta name="description" content="Sign files using your domain name. Anyone can verify which domain signed a document, image or other file and whether its signed content has changed. Free and open source.">
+  <title>SDPP – Free, Open Digital Signatures for Every Domain</title>
   <link rel="icon" href="/favicon.ico" sizes="32x32">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -15,145 +15,295 @@
 <body>
   <a class="skip" href="#top">Skip to content</a>
   <!-- site-header -->
-  <main class="wrap" id="top" tabindex="-1">
-    <header class="home-hero">
-      <div>
-        <p class="kicker">Simple Domain Provenance Protocol</p>
-        <h1>Check which domain signed a file, and whether it changed.</h1>
-        <p class="lede">SDPP lets you sign files with your domain, from a private agreement sent to one person to a public report. Anyone with a copy can check <strong>which domain signed it</strong> and <strong>whether even one byte of the signed content has changed</strong>. The file never needs to appear on a website.</p>
+  <main class="wrap home" id="top" tabindex="-1">
+    <div class="home-hero">
+      <header>
+        <h1><span>Know where a file came from.</span> <span>Know if it changed.</span></h1>
+        <p class="lede">SDPP is a free, open protocol that lets organizations sign digital files using their existing domain name. Anyone can verify which domain signed a file and whether its signed content has changed, even after the file has been downloaded, copied or shared.</p>
         <div class="hero-actions">
           <a class="button primary" href="./verify-file.html">Verify a file</a>
-          <a class="button" href="./demo.html">Try the guided demo</a>
+          <a class="button" href="./setup.html">Start signing</a>
+          <a class="watch-link" href="#overview-video">Watch the 2-minute overview</a>
         </div>
-      </div>
-      <img class="hero-mark" src="/brand/sdpp-mark.svg" alt="" width="256" height="256">
-    </header>
+        <ul class="home-highlights" aria-label="Key benefits">
+          <li>Free and open source</li>
+          <li>No account required</li>
+          <li>No paid signing certificates</li>
+          <li>Post-quantum signatures</li>
+        </ul>
+      </header>
 
-    <section class="home-section" id="overview-video" aria-labelledby="video-title">
-      <div><p class="kicker">Watch</p><h2 id="video-title">SDPP in under 2 minutes</h2>
-        <p class="description">A short plain-language walkthrough of what SDPP is, how it works, and where it helps.</p></div>
+      <section class="file-demo" aria-labelledby="try-title" aria-describedby="demo-notice">
+        <h2 id="try-title">Interactive example</h2>
+        <p class="hint" id="demo-notice">Illustration only. The file, domain authorization and timestamp are simulated.</p>
+        <div class="demo-report">
+          <p class="demo-filename">
+            <svg class="home-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 2h9l5 5v15H5zM14 2v6h5M9 12h6M9 16h4"/></svg>
+            Annual-report.pdf
+          </p>
+          <div role="status" aria-live="polite" aria-atomic="true" id="demo-outcome">
+            <div class="verdict-card" data-kind="verified">
+              <div class="verdict-head">
+                <svg class="home-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="m8 12 3 3 5-6"/></svg>
+                <strong>Verified</strong><span class="sr"> (illustrative result)</span>
+              </div>
+              <dl class="demo-facts">
+                <div class="verdict-fact"><dt>Signed by</dt><dd>example.org</dd></div>
+                <div class="verdict-fact"><dt>Content</dt><dd>Unchanged</dd></div>
+                <div class="verdict-fact"><dt>Timestamp</dt><dd>Verified</dd></div>
+              </dl>
+            </div>
+            <div class="verdict-card" data-kind="invalid">
+              <div class="verdict-head">
+                <svg class="home-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="m9 9 6 6m0-6-6 6"/></svg>
+                <strong>Document modified</strong><span class="sr"> (illustrative result)</span>
+              </div>
+              <p class="demo-facts">The signed content has changed since the document was signed.</p>
+            </div>
+          </div>
+          <div class="demo-controls">
+            <details class="demo-change" name="report-example">
+              <summary class="button" aria-controls="demo-outcome"><span>Change the document</span><span>Restore original</span></summary>
+              <p class="hint">Example edit: the report total changed from $250 to $750.</p>
+            </details>
+            <details class="demo-info" name="report-example">
+              <summary>View details</summary>
+              <p>A real verifier checks the signed content against the signature, then checks whether the domain authorized the key. A trusted timestamp can show that the signature existed by a certain time.</p>
+              <p>This illustration makes no requests. For a real check, try the signed sample below.</p>
+            </details>
+          </div>
+        </div>
+        <div class="home-links">
+          <a href="./verify-file.html#demo">Check the signed sample</a>
+          <a href="./demo.html">Try the guided demo</a>
+        </div>
+      </section>
+    </div>
+
+    <p class="home-status"><a href="./specifications.html#core">Experimental protocol</a> &middot; Individual Internet-Draft, not an adopted IETF standard &middot; Reference software has not undergone an independent security audit.</p>
+
+    <section class="home-section" aria-labelledby="problem-title">
+      <h2 id="problem-title">How do you know where a file came from?</h2>
+      <div class="home-copy">
+        <p>A government publishes a report. A university issues a diploma. A company sends an invoice.</p>
+        <p>Once those files are downloaded and shared, how can someone independently verify where they came from? How can they know whether someone changed them?</p>
+        <p>Logos can be copied. Documents can be edited. Links can disappear. AI makes convincing imitations easier to create.</p>
+        <p class="home-takeaway">SDPP gives digital files a verifiable connection to the domain that signed them. That connection travels with the file and its signature.</p>
+      </div>
+    </section>
+
+    <section class="home-section" id="overview-video" aria-labelledby="video-title" tabindex="-1">
       <div>
+        <h2 id="video-title">SDPP in under two minutes</h2>
+        <p class="description">See how SDPP works and how anyone can verify a signed file.</p>
+      </div>
+      <div class="home-video">
         <div class="video-frame">
-          <video controls preload="none" playsinline poster="./media/sdpp-explainer-poster.jpg" width="1920" height="1080">
+          <video controls preload="none" playsinline poster="./media/sdpp-explainer-poster.jpg" width="1920" height="1080" aria-labelledby="video-title">
             <source src="./media/sdpp-explainer.mp4" type="video/mp4">
             <track kind="captions" src="./media/sdpp-explainer.vtt" srclang="en" label="English">
             <p>Your browser does not support inline video. <a href="./media/sdpp-explainer.mp4" download>Download the explainer video (MP4)</a>.</p>
           </video>
         </div>
-        <p class="hint video-meta">Narrated with on-screen captions (1:50, 13.7 MB MP4). <a href="./media/sdpp-explainer.mp4" download>Download video</a><span aria-hidden="true"> &middot; </span><a href="./media/sdpp-explainer.vtt" download>Captions (VTT)</a></p>
+        <p class="hint video-meta"><a href="./media/sdpp-explainer.mp4" download>Download video</a> (MP4, 13.7 MB, 1:50) &middot; <a href="./media/sdpp-explainer.vtt" download>English captions (VTT)</a></p>
+      </div>
+    </section>
+
+    <section class="home-section home-wide" aria-labelledby="benefits-title">
+      <h2 id="benefits-title">Why SDPP?</h2>
+      <ul class="benefits">
+        <li>
+          <svg class="home-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h9l9 9-9 9-9-9z"/><circle cx="8" cy="8" r="1.5"/></svg>
+          <h3>Free to use</h3>
+          <p>No SDPP subscription, registration fees or paid document-signing certificates.</p>
+        </li>
+        <li>
+          <svg class="home-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4" ry="10"/><path d="M2 12h20"/></svg>
+          <h3>Use your existing domain</h3>
+          <p>Sign files with the same domain people already recognize from your website and email.</p>
+        </li>
+        <li>
+          <svg class="home-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="5" r="3"/><circle cx="5" cy="18" r="3"/><circle cx="19" cy="18" r="3"/><path d="m10.5 8-4 7m11 0-4-7M8 18h8"/></svg>
+          <h3>No central registry</h3>
+          <p>SDPP uses the existing Domain Name System. There is no separate SDPP registry to join or organization that must approve you.</p>
+        </li>
+        <li>
+          <svg class="home-icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="12" rx="2"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/></svg>
+          <h3>Private by design</h3>
+          <p>The verifier checks files on your device without uploading them. <a href="./privacy.html">Live checks contact network services</a> about the signing key.</p>
+        </li>
+        <li>
+          <svg class="home-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 6v5c0 5 4 9 9 11 5-2 9-6 9-11V6zM8 12l3 3 5-6"/></svg>
+          <h3>Post-quantum by default</h3>
+          <p>SDPP uses digital signatures designed to resist attacks from future quantum computers. <a href="./faq.html#post-quantum">What that covers</a>.</p>
+        </li>
+        <li>
+          <svg class="home-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m7 6-6 6 6 6m10-12 6 6-6 6M14 3l-4 18"/></svg>
+          <h3>Open and independent</h3>
+          <p>Anyone can implement the protocol, <a href="https://github.com/jlavista/SDPP">inspect the source code</a> or build their own verifier.</p>
+        </li>
+      </ul>
+      <p class="home-note">Domain registration, hosting and services such as public archives may have their own costs.</p>
+    </section>
+
+    <section class="home-section home-wide" aria-labelledby="how-title">
+      <h2 id="how-title">How it works</h2>
+      <ol class="steps">
+        <li>
+          <span class="step-number" aria-hidden="true">1</span>
+          <h3>Connect your domain</h3>
+          <p>Create a signing key and publish its fingerprint through your domain's DNS. Our setup wizard guides you through any additional steps your domain requires.</p>
+        </li>
+        <li>
+          <span class="step-number" aria-hidden="true">2</span>
+          <h3>Sign your files</h3>
+          <p>Sign a PDF, image, Office document or virtually any other digital file. Share it however you normally would.</p>
+        </li>
+        <li>
+          <span class="step-number" aria-hidden="true">3</span>
+          <h3>Anyone can verify</h3>
+          <p>Recipients can independently check which domain signed the file and whether the signed content has changed. No account or file upload is required.</p>
+        </li>
+      </ol>
+      <div class="home-links">
+        <a href="./basics.html">Explore how SDPP works</a>
+        <a href="./setup.html">Set up your domain</a>
+      </div>
+    </section>
+
+    <section class="home-section" id="use-cases" aria-labelledby="cases-title" tabindex="-1">
+      <div>
+        <h2 id="cases-title">Where SDPP can help</h2>
+        <p class="description">Here are six ways people could use signed files.</p>
+        <p class="description"><a href="./verify-file.html#examples">Try signed example files</a> or explore <a href="./developers.html#embedded">supported formats</a>.</p>
+        <p class="description">For a real example from <code>sdpp.net</code>, download <a href="./examples/dispatch.txt" download>dispatch.txt</a> and <a href="./examples/dispatch.txt.sdpp" download>dispatch.txt.sdpp</a>. <a href="./verify-file.html#files">Check the pair</a>.</p>
+      </div>
+      <ul class="use-cases">
+        <li>
+          <svg class="home-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m2 8 10-6 10 6H2Zm4 3v7m6-7v7m6-7v7M2 21h20"/></svg>
+          <h3>Government</h3>
+          <p>Check that a public notice or official report was signed by the expected government domain.</p>
+        </li>
+        <li>
+          <svg class="home-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m2 9 10-5 10 5-10 5zM6 11v6q6 5 12 0v-6m4-2v7"/></svg>
+          <h3>Education</h3>
+          <p>Verify that a diploma or academic transcript was signed by a university's domain.</p>
+        </li>
+        <li>
+          <svg class="home-icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><circle cx="8" cy="9" r="2"/><path d="m3 18 5-5 3 3 5-6 6 6"/></svg>
+          <h3>Journalism</h3>
+          <p>Check the signing domain of a photograph, article or press release shared on social media. <a href="./examples/documents/sdpp_jpg_example.jpg" download>Try a signed image</a>.</p>
+        </li>
+        <li>
+          <svg class="home-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 2h14v20l-4-2-3 2-3-2-4 2zM9 7h6m-6 4h6m-6 4h3"/></svg>
+          <h3>Business</h3>
+          <p>Detect changes to an invoice, contract or financial report after signing. <a href="./examples/documents/sdpptest.pdf" download>Try a signed PDF</a>.</p>
+        </li>
+        <li>
+          <svg class="home-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 3h6m-5 0v7L4 20a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1l-6-10V3M8 14h8"/></svg>
+          <h3>Research</h3>
+          <p>Verify the signing domain and integrity of a published paper or dataset.</p>
+        </li>
+        <li>
+          <svg class="home-icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="m3 6 9 7 9-7"/></svg>
+          <h3>Private communications</h3>
+          <p>Verify a confidential document without making it publicly accessible.</p>
+        </li>
+      </ul>
+    </section>
+
+    <section class="home-section" aria-labelledby="simple-title">
+      <h2 id="simple-title">A proven idea, extended to digital files</h2>
+      <div class="home-copy">
+        <p>Email already uses a widely deployed protocol called <a href="https://www.rfc-editor.org/rfc/rfc6376">DKIM</a> that allows receiving systems to verify that a domain signed a message.</p>
+        <p>SDPP applies the same fundamental idea to digital files.</p>
+        <div class="table-scroll">
+          <table class="lib-table">
+            <caption class="sr">How DKIM and SDPP use domain signatures</caption>
+            <thead><tr><th scope="col">Feature</th><th scope="col">DKIM</th><th scope="col">SDPP</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Protects</th><td>Email messages</td><td>Digital files</td></tr>
+              <tr><th scope="row">Signing identity</th><td>Domain name</td><td>Domain name</td></tr>
+              <tr><th scope="row">Uses DNS</th><td>Yes</td><td>Yes</td></tr>
+              <tr><th scope="row">Separate protocol-specific registry</th><td>No</td><td>No</td></tr>
+              <tr><th scope="row">Detects changes to signed content</th><td>Yes</td><td>Yes</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Think of SDPP as DKIM for documents, images and other digital files.</p>
+        <p class="home-note">The analogy is about how domains identify keys. The two protocols use different rules and offer different guarantees. Neither identifies an individual author.</p>
+      </div>
+    </section>
+
+    <section class="home-section" aria-labelledby="meaning-title">
+      <h2 id="meaning-title">What does a verified signature mean?</h2>
+      <div class="home-copy">
+        <div class="compare">
+          <div>
+            <h3>SDPP can establish</h3>
+            <ul>
+              <li>Which domain signed the file.</li>
+              <li>Whether the signed content has changed.</li>
+              <li>Whether the domain authorized the signing key, given sufficient evidence.</li>
+              <li>Whether a signature existed by a certain time, with a trusted timestamp.</li>
+            </ul>
+          </div>
+          <div>
+            <h3>SDPP cannot establish</h3>
+            <ul>
+              <li>Whether the contents are true or accurate.</li>
+              <li>Whether the file is safe to open.</li>
+              <li>Who originally created the content.</li>
+              <li>Whether you should trust the signing organization.</li>
+            </ul>
+          </div>
+        </div>
+        <p class="home-tip"><a href="./faq.html#lookalike">Always check the domain name.</a> A valid signature from <code>examp1e.org</code> does not establish a connection to <code>example.org</code>.</p>
+        <p>SDPP works with both human-created and AI-generated content. It verifies signing origin and integrity regardless of how the content was created.</p>
+        <div class="home-links">
+          <a href="./faq.html">Frequently asked questions</a>
+          <a href="./verify-file.html#guide">Verification result guide</a>
+        </div>
       </div>
     </section>
 
     <section class="home-section" id="overarching-principle" aria-labelledby="principle-title">
-      <div>
-        <p class="kicker">Overarching principle</p>
-        <h2 id="principle-title">Origin and integrity, open to everyone</h2>
-        <p class="description">Read all <a href="./principles.html">eight SDPP principles</a>.</p>
-      </div>
-      <div>
-        <div class="home-copy principle-statement">
-          <p>The fundamental purpose of digital provenance is to allow any person, anywhere in the world, to independently establish who signed a piece of digital content, whether that content has changed, and, when sufficient evidence is available, when the signature existed.</p>
-          <p>This capability should be universally accessible, free to use, independent of proprietary platforms and capable of surviving the organizations and technologies that originally created the content.</p>
-          <p>Provenance establishes origin and integrity. The decision to trust the source, believe its claims or act on its contents remains with the recipient.</p>
+      <h2 id="principle-title">An open protocol for everyone</h2>
+      <div class="home-copy">
+        <p>Anyone, anywhere, should be able to independently verify which domain signed a digital file and whether its signed content has changed.</p>
+        <p>This capability should be free, openly documented and independent of proprietary platforms. SDPP is designed around these principles. The reference tools use the <a href="https://github.com/jlavista/SDPP/blob/main/LICENSE">BSD 3-Clause license</a>.</p>
+        <div class="home-links">
+          <a href="./principles.html">The eight SDPP principles</a>
+          <a href="./requirements.html">Fundamental requirements</a>
+          <a href="./specifications.html">Technical specifications</a>
+          <a href="https://github.com/jlavista/SDPP">Source code</a>
         </div>
-        <p class="home-tip">SDPP uses the <a href="./requirements.html">fundamental requirements for digital provenance</a> as its guiding principles.</p>
+        <p class="home-note">Historical verification depends on <a href="./basics.html#offline">the evidence you preserve</a>. Learn about <a href="./basics.html#witnesses">key record witnesses</a> and <a href="./dns-vs-dnssec.html">DNSSEC vs. unsigned DNS</a>.</p>
       </div>
     </section>
 
-    <section class="home-section" aria-labelledby="problem-title">
-      <div><p class="kicker">Why it matters</p><h2 id="problem-title">Files lose their origin when they travel</h2></div>
-      <div class="home-copy">
-        <p>A file forwarded by email or copied to a shared drive can lose the message that explained where it came from. A familiar logo is easy to copy. A link to the original can disappear.</p>
-        <p><a href="https://perma.cc/">Perma.cc reports</a> that more than <strong>20% of cited links</strong> may be dead or inaccessible after one year. After five years, more than <strong>50%</strong> may be affected. <a href="https://hls.harvard.edu/bibliography/perma-scoping-and-addressing-the-problem-of-link-and-reference-rot-in-legal-citations-2/">Research on legal citations</a> documents how often links stop leading to the material originally cited.</p>
-        <p>An SDPP signature travels with the copy. You can check the signed content without the original link, even if there never was one.</p>
-      </div>
-    </section>
-
-    <section class="home-section" aria-labelledby="how-title">
-      <div><p class="kicker">How it works</p><h2 id="how-title">Three steps, no accounts</h2>
-        <p class="description">Make the key record public. Keep the file as private as you need.</p></div>
-      <ol class="steps">
-        <li>
-          <span class="step-number" aria-hidden="true">01</span>
-          <h3>Authorize a key in DNS</h3>
-          <p>Put the fingerprint of your public key in a DNS TXT record. <a href="./dns-vs-dnssec.html">DNSSEC is recommended</a>: it authenticates the record without a website. With unsigned DNS, also serve the record over HTTPS and confirm that an independent witness archived it before signing.</p>
-        </li>
-        <li>
-          <span class="step-number" aria-hidden="true">02</span>
-          <h3>Sign the file with your private key</h3>
-          <p>For <a href="./developers.html#embedded">16 formats</a>, including PDF, Office documents, images, media and web files, the signature can travel inside a signed copy. A separate <code>.sdpp</code> signature works for any file and leaves the original untouched. Share the result with your intended recipients.</p>
-        </li>
-        <li>
-          <span class="step-number" aria-hidden="true">03</span>
-          <h3>Anyone can check a copy</h3>
-          <p>Your device checks the signature without uploading the file, then checks the key against DNS. For unsigned DNS, three independent resolvers must agree. By default, the verifier then looks for <a href="./basics.html#witnesses">witness copies</a> without visiting the signing domain's website.</p>
-        </li>
-      </ol>
-    </section>
-
-    <section class="home-section" aria-labelledby="meaning-title">
-      <div><p class="kicker">Reading a result</p><h2 id="meaning-title">What a check tells you, and what it doesn't</h2></div>
-      <div>
-        <div class="compare">
-          <div class="compare-yes">
-            <h3>It tells you</h3>
-            <ul>
-              <li>Which domain signed the file, such as <code>sdpp.net</code>.</li>
-              <li>Whether the signed bytes match your copy.</li>
-              <li>How the verifier checked that the domain authorized the signing key.</li>
-            </ul>
-          </div>
-          <div class="compare-no">
-            <h3>It doesn't tell you</h3>
-            <ul>
-              <li>Whether the content is true or accurate.</li>
-              <li>Who originally wrote or created it.</li>
-              <li>Whether the file is safe to open.</li>
-              <li>Exactly when it was signed. The signer supplies that date. A trusted timestamp can show that the signature existed by a certain time.</li>
-            </ul>
-          </div>
+    <section class="home-section home-wide" aria-labelledby="more-title">
+      <h2 id="more-title">Get started with SDPP</h2>
+      <div class="audiences">
+        <div>
+          <h3>I received a file</h3>
+          <p>Check which domain signed your file and whether its signed content changed.</p>
+          <a class="button primary" href="./verify-file.html">Verify a file</a>
+          <a href="./verify-file.html#guide">Understand verification results</a>
         </div>
-        <p class="home-tip"><strong>Always read the domain name.</strong> A valid signature from a lookalike such as <code>examp1e.org</code> is not a signature from <code>example.org</code>. The verifier can also show when the domain was registered, <a href="./faq.html#lookalike">which helps you notice a lookalike</a>.</p>
-      </div>
-    </section>
-
-    <section class="home-section" aria-labelledby="simple-title">
-      <div><p class="kicker">Why it's simple</p><h2 id="simple-title">Built on what already works</h2></div>
-      <div class="home-copy">
-        <p>Email already uses this idea. A standard called <a href="https://www.rfc-editor.org/rfc/rfc6376">DKIM</a> lets a mail server prove which domain sent a message, using a key published in DNS. SDPP applies the same approach to files.</p>
-        <ul>
-          <li><strong>For readers:</strong> no account and no central authority. A web page or a small command-line tool can do the check.</li>
-          <li><strong>For domain owners:</strong> one DNS entry per key. With DNSSEC, no website copy or witness is needed. Preserve <a href="./basics.html#offline">timestamped DNSSEC evidence</a> to let readers check past authorization offline.</li>
-          <li><strong>Built to last:</strong> signatures use ML-DSA, the post-quantum algorithm standardized by NIST in 2024, designed to resist forgery even by future quantum computers.</li>
-          <li><strong>SDPP is open source.</strong> The <a href="https://github.com/jlavista/SDPP">SDPP repository on GitHub</a> includes the drafts, apps, libraries and test vectors. The reference software uses the <a href="https://github.com/jlavista/SDPP/blob/main/LICENSE">BSD 3-Clause license</a>.</li>
-        </ul>
-      </div>
-    </section>
-
-    <section class="home-section" aria-labelledby="try-title">
-      <div><p class="kicker">See it for yourself</p><h2 id="try-title">This site signs its own sample</h2></div>
-      <div class="home-copy">
-        <p>The file <a href="./examples/dispatch.txt">dispatch.txt</a> is signed by <code>sdpp.net</code>. Its signature file is <a href="./examples/dispatch.txt.sdpp">dispatch.txt.sdpp</a>. Check it in the browser, then change a single character and watch the check fail.</p>
-        <div class="hero-actions">
-          <a class="button primary" href="./verify-file.html#demo">Check the signed sample</a>
-          <a class="button" href="./verify-file.html#files">Check a file you received</a>
+        <div>
+          <h3>I want to sign files</h3>
+          <p>Set up your domain and start signing documents, images and other files.</p>
+          <a class="button primary" href="./setup.html">Set up your domain</a>
+          <a href="./publishers.html">Explore signing tools</a>
+        </div>
+        <div>
+          <h3>I am a developer</h3>
+          <p>Add SDPP signing and verification to your application.</p>
+          <a class="button primary" href="./developers.html">Developer documentation</a>
+          <a href="https://github.com/jlavista/SDPP">View source code</a>
         </div>
       </div>
-    </section>
-
-    <section class="home-section" aria-labelledby="more-title">
-      <div><p class="kicker">Learn more</p><h2 id="more-title">Where to go next</h2></div>
-      <ul class="cards">
-        <li><a href="./basics.html"><strong>How SDPP works</strong><span>Walk through a signed company press release step by step, plus Principles, History and FAQ.</span></a></li>
-        <li><a href="./requirements.html"><strong>Fundamental requirements</strong><span>The 21 requirements for digital provenance that SDPP uses as its guiding principles.</span></a></li>
-        <li><a href="./dns-vs-dnssec.html"><strong>DNSSEC vs. unsigned DNS</strong><span>Compare key authorization, witnesses, reader privacy and offline verification.</span></a></li>
-        <li><a href="./setup.html"><strong>Set up your domain</strong><span>Create a key, update DNS and check your configuration.</span></a></li>
-        <li><a href="./integrations.html"><strong>Platform integrations</strong><span>Plug-and-play plugins for WordPress, Cloudflare Workers, Drupal 10/11, and OJS.</span></a></li>
-        <li><a href="./publishers.html"><strong>Publish signed files</strong><span>Sign with the Desktop app, CLI, browser signer, or GitHub Actions.</span></a></li>
-        <li><a href="./developers.html"><strong>Build with SDPP</strong><span>Reference code, multi-language snippets, embedded bindings and conformance checks.</span></a></li>
-        <li><a href="./downloads.html"><strong>Download SDPP</strong><span>Desktop app for Windows, macOS and Linux, the command-line tool, and libraries for six languages.</span></a></li>
-        <li><a href="./specifications.html"><strong>Read the specifications</strong><span>Core protocol, time and DNSSEC evidence, witnesses and 16 embedded formats.</span></a></li>
-      </ul>
     </section>
   </main>
   <!-- site-footer -->

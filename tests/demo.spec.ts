@@ -325,15 +325,15 @@ test('verify-file.html shows the verifier first on mobile and legacy verify.html
   }
 });
 
-test('desktop masthead stays on a single row at 1030px through 1440px', async ({ page, browserName }) => {
+test('desktop masthead stays on a single row at 1024px through 1920px', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'Layout geometry check');
-  for (const width of [1030, 1100, 1280, 1440]) {
+  for (const width of [1024, 1030, 1100, 1280, 1440, 1920]) {
     await page.setViewportSize({ width, height: 800 });
     for (const path of ['./', './verify-file.html']) {
       await page.goto(path);
       const metrics = await page.evaluate(() => {
         const header = document.querySelector('header.mast')!;
-        const centers = [...header.querySelectorAll('.brand, nav a, .launch')].map(el => {
+        const centers = [...header.querySelectorAll('.brand, nav > a, .resources-toggle, .mast-sign, .launch')].map(el => {
           const r = el.getBoundingClientRect();
           return r.top + r.height / 2;
         });
@@ -356,13 +356,25 @@ test.describe('Reading guides without JavaScript', () => {
   test('the home page explains SDPP in plain language and leads to the signed sample', async ({ page }) => {
     // Windows WebKit can leave load pending on the MP4 even with preload=none. Check the assets separately.
     await page.goto('./', { waitUntil: 'domcontentloaded' });
-    await expect(page.getByRole('heading', { name: 'Check which domain signed a file, and whether it changed.', level: 1 })).toBeVisible();
-    for (const name of [/SDPP in under 2 minutes/, /Origin and integrity/, /Files lose their origin/, /Three steps/, /What a check tells you/]) {
-      await expect(page.getByRole('heading', { name, level: 2 })).toBeVisible();
-    }
-    await expect(page.locator('#overarching-principle').getByRole('link', { name: /fundamental requirements for digital provenance/i })).toHaveAttribute('href', './requirements.html');
-    await expect(page.locator('#overview-video video')).toBeVisible();
-    await expect(page.getByRole('link', { name: 'SDPP repository on GitHub' })).toHaveAttribute('href', 'https://github.com/jlavista/SDPP');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Know where a file came from. Know if it changed.');
+    await expect(page.locator('main h2')).toHaveText([
+      'Interactive example', 'How do you know where a file came from?', 'SDPP in under two minutes', 'Why SDPP?',
+      'How it works', 'Where SDPP can help', 'A proven idea, extended to digital files',
+      'What does a verified signature mean?', 'An open protocol for everyone', 'Get started with SDPP',
+    ]);
+    const status = page.locator('.home-status');
+    await expect(status).toContainText('not an adopted IETF standard');
+    await expect(status).toContainText('has not undergone an independent security audit');
+    await expect(page.locator('.hero-actions').getByRole('link', { name: 'Verify a file' })).toHaveAttribute('href', './verify-file.html');
+    await expect(page.getByRole('link', { name: 'Start signing' })).toHaveAttribute('href', './setup.html');
+    await expect(page.locator('#overarching-principle').getByRole('link', { name: 'Fundamental requirements' })).toHaveAttribute('href', './requirements.html');
+    await expect(page.locator('#overarching-principle').getByRole('link', { name: 'Source code' })).toHaveAttribute('href', 'https://github.com/jlavista/SDPP');
+    await page.getByRole('link', { name: 'Watch the 2-minute overview' }).click();
+    const video = page.locator('#overview-video video');
+    await expect(video).toBeInViewport();
+    await expect(video).toHaveAttribute('preload', 'none');
+    await expect(video).not.toHaveAttribute('autoplay');
+    await expect(video.locator('track[kind=captions]')).toHaveAttribute('srclang', 'en');
     for (const asset of ['media/sdpp-explainer.mp4', 'media/sdpp-explainer-poster.jpg', 'media/sdpp-explainer.vtt']) {
       const response = await page.request.head(new URL(asset, page.url()).href);
       expect(response.ok(), asset).toBe(true);
@@ -376,6 +388,58 @@ test.describe('Reading guides without JavaScript', () => {
     await page.getByRole('link', { name: 'Check the signed sample' }).click();
     await expect(page).toHaveURL(/\/verify-file\.html#demo$/);
     await expect(page.getByRole('heading', { name: 'Try a signed sample: change one byte' })).toBeInViewport();
+  });
+
+  test('the illustrative report can be changed and restored offline without network requests', async ({ page, context }) => {
+    await page.goto('./', { waitUntil: 'domcontentloaded' });
+    const example = page.getByRole('region', { name: 'Interactive example' });
+    await expect(example).toContainText('domain authorization and timestamp are simulated');
+    const requests: string[] = [];
+    page.on('request', req => {
+      // WebKit also reports local blob URLs, which do not use the network.
+      if (!req.url().startsWith('blob:')) requests.push(req.url());
+    });
+    await context.setOffline(true);
+    const status = example.getByRole('status');
+    const change = example.locator('.demo-change summary');
+    const details = example.getByText('View details', { exact: true });
+    await expect(example.locator('.demo-info p').first()).toBeHidden();
+    await details.press('Enter');
+    await expect(example.locator('.demo-info p').first()).toBeVisible();
+    for (let i = 0; i < 3; i++) {
+      await expect(status.getByText('example.org')).toBeVisible();
+      await expect(status.getByText('Unchanged')).toBeVisible();
+      await change.press('Enter');
+      await expect(status.getByText('Document modified')).toBeVisible();
+      await expect(status).not.toContainText('Verified', { useInnerText: true });
+      await expect(change).toHaveAccessibleName('Restore original');
+      await page.keyboard.press('Space');
+      await expect(change).toHaveAccessibleName('Change the document');
+      await expect(status.locator('.verdict-head strong:visible')).toHaveText('Verified');
+      await expect(example.locator('.demo-info p').first()).toBeHidden();
+    }
+    expect(requests).toEqual([]);
+    expect(await noOverflow(page)).toBe(true);
+  });
+
+  test('Resources supports keyboard entry, traversal and Escape without scripts', async ({ page }) => {
+    await page.goto('./', { waitUntil: 'domcontentloaded' });
+    const nav = page.getByRole('navigation', { name: 'Main', exact: true });
+    const resources = nav.getByRole('button', { name: 'Resources' });
+    await resources.press('Enter');
+    await expect(nav.getByRole('link', { name: 'Publishers' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(nav.getByRole('link', { name: 'Setup wizard' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(resources).toBeFocused();
+    await expect(page.locator('#site-resources')).toBeHidden();
+    await nav.getByRole('link', { name: 'Use cases' }).click();
+    await expect(page.getByRole('heading', { name: 'Where SDPP can help' })).toBeInViewport();
+    await page.locator('.mast-sign').click();
+    await expect(page).toHaveURL(/\/sign-file\.html$/);
+    await expect(page.locator('.draft-status')).toContainText('independent security audit');
+    await nav.getByRole('link', { name: 'Use cases' }).click();
+    await expect(page).toHaveURL(/\/#use-cases$/);
   });
 
   test('the top-right Verify a file button opens the consolidated file-verification page', async ({ page }) => {
@@ -413,7 +477,9 @@ test.describe('Reading guides without JavaScript', () => {
 
   test('a reader can find a topic, expand an answer, and return to the verifier', async ({ page }) => {
     await page.goto('./', { waitUntil: 'domcontentloaded' });
-    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'FAQ' }).click();
+    const nav = page.getByRole('navigation', { name: 'Main', exact: true });
+    await nav.getByRole('button', { name: 'Resources' }).click();
+    await nav.getByRole('link', { name: 'FAQ' }).click();
     await expect(page).toHaveURL(/\/faq\.html$/);
     await expect(page.getByRole('heading', { name: 'Frequently asked questions' })).toBeVisible();
     await page.getByRole('navigation', { name: 'FAQ topics' }).getByRole('link', { name: /Checking a file/ }).click();
@@ -438,6 +504,9 @@ test.describe('Reading guides without JavaScript', () => {
       ['Downloads', 'Downloads'],
       ['FAQ', 'Frequently asked questions'],
     ]) {
+      if (section !== 'How it works' && section !== 'Developers') {
+        await nav.getByRole('button', { name: 'Resources' }).click();
+      }
       await nav.getByRole('link', { name: section, exact: true }).click();
       await page.waitForLoadState('load');
       await expect(nav.locator('a[aria-current="page"]')).toHaveText(section);

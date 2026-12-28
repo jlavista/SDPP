@@ -14,13 +14,16 @@ const DRAFTS = new Map([
 
 const DEFAULT_FOOTER_NOTE = 'SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-05) without IETF standard status. Reference code is BSD-3-Clause.';
 
-const NAV_ITEMS: ReadonlyArray<{ href: string; page: string; label: string }> = [
-  { href: './basics.html', page: 'basics.html', label: 'How it works' },
-  { href: './publishers.html', page: 'publishers.html', label: 'Publishers' },
-  { href: './developers.html', page: 'developers.html', label: 'Developers' },
-  { href: './specifications.html', page: 'specifications.html', label: 'Specifications' },
-  { href: './downloads.html', page: 'downloads.html', label: 'Downloads' },
-  { href: './faq.html', page: 'faq.html', label: 'FAQ' },
+const RESOURCES = [
+  ['publishers.html', 'Publishers'],
+  ['setup.html', 'Setup wizard'],
+  ['specifications.html', 'Specifications'],
+  ['downloads.html', 'Downloads'],
+  ['integrations.html', 'Platform integrations'],
+  ['faq.html', 'FAQ'],
+  ['principles.html', 'Principles'],
+  ['requirements.html', 'Requirements'],
+  ['dns-vs-dnssec.html', 'DNSSEC vs unsigned DNS'],
 ];
 
 const FOOTER_GROUPS: ReadonlyArray<{ heading: string; links: ReadonlyArray<{ href: string; label: string }> }> = [
@@ -75,20 +78,28 @@ function escapeAttr(text: string) {
 }
 
 function renderHeader(page: string): string {
-  const nav = NAV_ITEMS.map(({ href, page: target, label }) =>
-    `        <a href="${href}"${page === target ? ' aria-current="page"' : ''}>${label}</a>`,
-  ).join('\n');
-  const isVerify = page === 'verify-file.html';
+  const home = !page || page === 'index.html';
+  const current = (target: string) => page === target ? ' aria-current="page"' : '';
+  const resources = RESOURCES.map(([target, label], i) =>
+    `          <a href="./${target}" tabindex="0"${i === 0 ? ' autofocus' : ''}${current(target)}>${label}</a>`).join('\n');
   return `<header class="mast">
     <div class="wrap mast-inner">
       <a class="brand" href="./"><img class="brand-mark" src="/brand/sdpp-mark.svg" alt="" width="44" height="44"><img class="brand-word" src="/brand/sdpp-wordmark.svg" alt="SDPP" width="89" height="20"><span class="brand-name">Simple Domain Provenance Protocol</span></a>
       <nav aria-label="Main">
-${nav}
+        <a href="./basics.html"${current('basics.html')}>How it works</a>
+        <a href="${home ? '' : './'}#use-cases">Use cases</a>
+        <a href="./developers.html"${current('developers.html')}>Developers</a>
+        <button type="button" class="resources-toggle" popovertarget="site-resources">Resources</button>
+        <div popover="auto" id="site-resources">
+${resources}
+          <a href="https://github.com/jlavista/SDPP" tabindex="0">GitHub</a>
+        </div>
       </nav>
-      <a class="launch" href="./verify-file.html"${isVerify ? ' aria-current="page"' : ''}>Verify a file</a>
+      <a class="mast-sign" href="./sign-file.html"${current('sign-file.html')}>Sign a file</a>
+      <a class="launch" href="./verify-file.html"${current('verify-file.html')}>Verify a file</a>
     </div>
-  </header>
-  <p class="wrap draft-status">Individual Internet-Draft, not an IETF standard. Reference software has not had an independent security audit.</p>`;
+  </header>${home ? '' : `
+  <p class="wrap draft-status">Individual Internet-Draft, not an IETF standard. Reference software has not had an independent security audit.</p>`}`;
 }
 
 function renderFooter(note?: string): string {
@@ -133,6 +144,8 @@ function socialMeta(): Plugin {
       const page = ctx.path.replace(/^\//, '');
       const canonicalPage = page === 'verify.html' ? 'verify-file.html' : page;
       const url = `${SITE}/${canonicalPage === 'index.html' ? '' : canonicalPage}`;
+      const image = `${SITE}/media/sdpp-social.png`;
+      const imageAlt = escapeAttr('SDPP logo: an ibex traced from a 6,000-year-old stamp seal');
       const tags = [
         page === 'verify.html' ? '<meta name="robots" content="noindex">' : '',
         page === '404.html' ? '' : `<link rel="canonical" href="${url}">`,
@@ -141,9 +154,15 @@ function socialMeta(): Plugin {
         `<meta property="og:title" content="${title}">`,
         `<meta property="og:description" content="${description}">`,
         page === '404.html' ? '' : `<meta property="og:url" content="${url}">`,
-        `<meta property="og:image" content="${SITE}/media/sdpp-social.png">`,
-        `<meta property="og:image:alt" content="${escapeAttr('SDPP logo: an ibex traced from a 6,000-year-old stamp seal')}">`,
+        `<meta property="og:image" content="${image}">`,
+        `<meta property="og:image:alt" content="${imageAlt}">`,
         '<meta name="twitter:card" content="summary_large_image">',
+        ...(page === 'index.html' || !page ? [
+          `<meta name="twitter:title" content="${title}">`,
+          `<meta name="twitter:description" content="${description}">`,
+          `<meta name="twitter:image" content="${image}">`,
+          `<meta name="twitter:image:alt" content="${imageAlt}">`,
+        ] : []),
       ].filter(Boolean).join('\n  ');
       return html.replace('</head>', `  ${tags}\n</head>`);
     },
