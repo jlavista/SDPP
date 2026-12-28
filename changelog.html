@@ -15,6 +15,10 @@
   <main class="wrap" id="top" tabindex="-1">
     <article class="primer-copy">
       <h1>Changelog</h1>
+      <h2>27 December 2026 · Preview 8: public files identify their key</h2>
+      <p>Desktop and CLI <a href="./downloads.html#preview">0.7.0-preview.8</a> and libraries and integrations <a href="./downloads.html#libraries">0.4.0-preview.8</a> implement <a href="./specifications.html#core-publisher-files-and-filenames">core draft -05</a> and <a href="./specifications.html#witness">witness draft -03</a>.</p>
+      <p>Both <code>.txt</code> and <code>.pub</code> filenames use the first 100 bits of the key fingerprint. Both files name the domain and selector. <a href="./check-domain.html">Inspect a renamed file offline</a> to recover the expected URL. The filename alone cannot authorize a key: verifiers check the full fingerprint. DNS records and existing signatures are unchanged.</p>
+      <p>Unsigned DNS publishers need a matching capture of the exact fingerprint-based URL. Save the full fingerprint for <a href="./rotate.html">retirement or revocation</a>. Rotation requires a new key and a fresh selector.</p>
       <h2>25 December 2026 · Preview 7: public record without the 30-day wait</h2>
       <p>Desktop and CLI <a href="./downloads.html#preview">0.7.0-preview.7</a> and libraries and integrations <a href="./downloads.html#libraries">0.4.0-preview.7</a> now count a matching archive copy immediately. Desktop and the Go CLI also allow more time for Wayback to respond.</p>
       <p>With unsigned DNS, three agreeing resolvers and a verified matching archive copy now give <strong>Verified (DNS + public record)</strong> by default. If the oldest match since the last conflict is less than 30 days old, a warning appears alongside the result. This is the age of the observation, not necessarily the age of the key. A date or link alone still does not count.</p>

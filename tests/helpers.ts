@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { delimiter, resolve } from 'node:path';
 import { httpsKeyUrl, httpsRecordLine, keyFileStem, parseKeyRecord, publicKeyLine } from '../web/core';
-import vectors from '../fixtures/sdpp-test-vectors-00.json' with { type: 'json' };
+import vectors from '../fixtures/sdpp-test-vectors-01.json' with { type: 'json' };
 import embedded from '../fixtures/sdpp-embedded-vectors-00.json' with { type: 'json' };
 
 export { AUTHENTIC_DATA, decode, encode, RECURSION_AVAILABLE, type Packet };

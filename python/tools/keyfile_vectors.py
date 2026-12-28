@@ -1,6 +1,6 @@
 """Generate the private key file vectors: what a labeled key file may and may not look like.
 
-The keys and passphrase are the public ones of fixtures/sdpp-test-vectors-00.json."""
+The keys and passphrase are the public ones of fixtures/sdpp-test-vectors-01.json."""
 
 import json
 from pathlib import Path
@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT / "python"))
 import sdpp  # noqa: E402
 
 OUT = ROOT / "fixtures" / "sdpp-keyfile-vectors-00.json"
-VECTORS = json.loads((ROOT / "fixtures" / "sdpp-test-vectors-00.json").read_text("utf-8"))
+VECTORS = json.loads((ROOT / "fixtures" / "sdpp-test-vectors-01.json").read_text("utf-8"))
 ENCRYPTED = next(k for k in VECTORS["key_files"] if k["id"] == "mldsa87-pbes2-sha256-aes256")
 PLAIN = next(v for v in VECTORS["vectors"] if v["id"] == "mldsa65-detached-source")
 PEM, PASSPHRASE = PLAIN["private_key_pem"], ENCRYPTED["passphrase"]

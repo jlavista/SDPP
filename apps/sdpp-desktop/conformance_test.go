@@ -33,7 +33,7 @@ func fixtureVector(t *testing.T, id string) testVector {
 	var f struct {
 		Vectors []testVector `json:"vectors"`
 	}
-	readFixtureJSON(t, "sdpp-test-vectors-00.json", &f)
+	readFixtureJSON(t, "sdpp-test-vectors-01.json", &f)
 	for _, v := range f.Vectors {
 		if v.ID == id {
 			return v
@@ -68,10 +68,10 @@ type dnsAssuranceFixture struct {
 }
 
 // TestDNSAssuranceFixture runs every key-record and publisher-HTTPS case of
-// sdpp-dns-assurance-cases-00.json through "sdpp verify --json".
+// sdpp-dns-assurance-cases-01.json through "sdpp verify --json".
 func TestDNSAssuranceFixture(t *testing.T) {
 	var f dnsAssuranceFixture
-	readFixtureJSON(t, "sdpp-dns-assurance-cases-00.json", &f)
+	readFixtureJSON(t, "sdpp-dns-assurance-cases-01.json", &f)
 	v := fixtureVector(t, f.Vector)
 	if len(f.Cases) == 0 || f.DNSOwner != v.DNSOwner {
 		t.Fatalf("%d cases, owner %s", len(f.Cases), f.DNSOwner)
@@ -251,10 +251,10 @@ func TestNegativeVectorsFixture(t *testing.T) {
 }
 
 // TestRedirectFixture checks the publisher redirect rule of check-domain against the redirect
-// cases of sdpp-dns-assurance-cases-00.json, for the .txt line and for the .pub file.
+// cases of sdpp-dns-assurance-cases-01.json, for the .txt line and for the .pub file.
 func TestRedirectFixture(t *testing.T) {
 	var f dnsAssuranceFixture
-	readFixtureJSON(t, "sdpp-dns-assurance-cases-00.json", &f)
+	readFixtureJSON(t, "sdpp-dns-assurance-cases-01.json", &f)
 	if len(f.RedirectCases) == 0 {
 		t.Fatal("no redirect cases")
 	}

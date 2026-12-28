@@ -127,7 +127,7 @@ func checkReport(t *testing.T, report *Report, err error, expect []string, reaso
 	}
 }
 
-// --- sdpp-test-vectors-00.json ---
+// --- sdpp-test-vectors-01.json ---
 
 type fixtureVector struct {
 	ID                   string  `json:"id"`
@@ -176,7 +176,7 @@ type testVectorsFixture struct {
 func loadTestVectors(t *testing.T) *testVectorsFixture {
 	t.Helper()
 	var f testVectorsFixture
-	readFixture(t, "sdpp-test-vectors-00.json", &f)
+	readFixture(t, "sdpp-test-vectors-01.json", &f)
 	return &f
 }
 
@@ -462,7 +462,7 @@ func TestFixtureNegativeVectors(t *testing.T) {
 	}
 }
 
-// --- sdpp-dns-assurance-cases-00.json ---
+// --- sdpp-dns-assurance-cases-01.json ---
 
 type dnsFixture struct {
 	fixtureHeader
@@ -496,7 +496,7 @@ type dnsFixture struct {
 
 func TestFixtureDNSAssurance(t *testing.T) {
 	var f dnsFixture
-	readFixture(t, "sdpp-dns-assurance-cases-00.json", &f)
+	readFixture(t, "sdpp-dns-assurance-cases-01.json", &f)
 	v := vectorByID(t, "mldsa87-detached")
 	if f.Vector != v.ID || f.DNSOwner != v.DNSOwner {
 		t.Fatalf("vector %s, owner %s", f.Vector, f.DNSOwner)

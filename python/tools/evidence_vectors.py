@@ -12,7 +12,7 @@ import sdpp  # noqa: E402
 from sdpp import core  # noqa: E402
 
 OUT = ROOT / "fixtures" / "sdpp-evidence-vectors-00.json"
-VECTORS = json.loads((ROOT / "fixtures" / "sdpp-test-vectors-00.json").read_text("utf-8"))
+VECTORS = json.loads((ROOT / "fixtures" / "sdpp-test-vectors-01.json").read_text("utf-8"))
 BASE = next(v for v in VECTORS["vectors"] if v["id"] == "mldsa65-detached-source")
 CONTENT = bytes.fromhex(BASE["content_hex"])
 MAX_TIME = core.MAX_TIME

@@ -78,7 +78,7 @@ namespace {
     require_once $root . '/drupal/src/Form/SettingsForm.php';
     require_once $root . '/ojs/SdppSettingsForm.php';
 
-    $vectors = json_decode(file_get_contents($root . '/../fixtures/sdpp-test-vectors-00.json'), true)['vectors'];
+    $vectors = json_decode(file_get_contents($root . '/../fixtures/sdpp-test-vectors-01.json'), true)['vectors'];
     $factory = new class implements \Drupal\Core\Config\ConfigFactoryInterface, \Drupal\Core\Config\StorageInterface {
         public array $values = [];
         private ?object $cached = null;

@@ -1,6 +1,6 @@
 # SDPP Desktop
 
-**Preview 0.7.0-preview.7:** save DNSSEC evidence when signing, preserve it as a recipient and renew timestamps. A file can remain private. Only key information needs to be public.
+**Preview 0.7.0-preview.8:** save DNSSEC evidence when signing, preserve it as a recipient and renew timestamps. A file can remain private. Only key information needs to be public.
 
 SDPP Desktop signs and verifies files with the
 [Simple Domain Provenance Protocol](https://sdpp.net), using post-quantum ML-DSA signatures
@@ -61,22 +61,22 @@ hidden when you double-click `sdpp.exe`; when started from a terminal it stays t
 
 | Platform | File |
 |---|---|
-| Windows (Intel/AMD) | `sdpp-desktop-0.7.0-preview.7-windows-amd64.zip` |
-| Windows (ARM) | `sdpp-desktop-0.7.0-preview.7-windows-arm64.zip` |
-| macOS (Apple silicon) | `sdpp-desktop-0.7.0-preview.7-macos-arm64.tar.gz` |
-| macOS (Intel) | `sdpp-desktop-0.7.0-preview.7-macos-amd64.tar.gz` |
-| Linux (x86-64) | `sdpp-desktop-0.7.0-preview.7-linux-amd64.tar.gz` |
-| Linux (ARM64) | `sdpp-desktop-0.7.0-preview.7-linux-arm64.tar.gz` |
+| Windows (Intel/AMD) | `sdpp-desktop-0.7.0-preview.8-windows-amd64.zip` |
+| Windows (ARM) | `sdpp-desktop-0.7.0-preview.8-windows-arm64.zip` |
+| macOS (Apple silicon) | `sdpp-desktop-0.7.0-preview.8-macos-arm64.tar.gz` |
+| macOS (Intel) | `sdpp-desktop-0.7.0-preview.8-macos-amd64.tar.gz` |
+| Linux (x86-64) | `sdpp-desktop-0.7.0-preview.8-linux-amd64.tar.gz` |
+| Linux (ARM64) | `sdpp-desktop-0.7.0-preview.8-linux-arm64.tar.gz` |
 
 Each archive contains `README.txt`, `LICENSE`, `NOTICES.txt` (see
 [Third-party data](#third-party-data)) and the program: `sdpp` (`sdpp.exe` on Windows),
 or, for native macOS builds, `SDPP Desktop.app` (the command-line tool is
 `SDPP Desktop.app/Contents/MacOS/sdpp`). Cross-built macOS previews contain `sdpp`
 and open a browser window. Check your download against
-`sdpp-desktop-0.7.0-preview.7-SHA256SUMS.txt`: use `Get-FileHash` on Windows or `shasum -a 256` on macOS
-and Linux. The smaller command-line-only tool comes as `sdpp-cli-0.7.0-preview.7-<platform>.zip` (Windows)
-or `sdpp-cli-0.7.0-preview.7-<platform>.tar.gz` (macOS and Linux), with the plain `sdpp` program on every
-platform, checked against `sdpp-cli-0.7.0-preview.7-SHA256SUMS.txt`.
+`sdpp-desktop-0.7.0-preview.8-SHA256SUMS.txt`: use `Get-FileHash` on Windows or `shasum -a 256` on macOS
+and Linux. The smaller command-line-only tool comes as `sdpp-cli-0.7.0-preview.8-<platform>.zip` (Windows)
+or `sdpp-cli-0.7.0-preview.8-<platform>.tar.gz` (macOS and Linux), with the plain `sdpp` program on every
+platform, checked against `sdpp-cli-0.7.0-preview.8-SHA256SUMS.txt`.
 
 ## First run
 
@@ -449,15 +449,15 @@ pure-Go binary that opens a browser app window instead.
 
 ```powershell
 # Windows
-.\build.ps1 -Version 0.7.0-preview.7 -Out dist
+.\build.ps1 -Version 0.7.0-preview.8 -Out dist
 ```
 
 ```sh
 # macOS / Linux
-./build.sh 0.7.0-preview.7 dist
+./build.sh 0.7.0-preview.8 dist
 ```
 
-Both scripts default to `0.7.0-preview.7` and the `dist` folder. Use the full source
+Both scripts default to `0.7.0-preview.8` and the `dist` folder. Use the full source
 checkout for packaging and tests. Never replace the published `0.6.0` archives. The scripts:
 
 1. run `go vet` and `go test`, for both the default build and `-tags cli`;
@@ -502,9 +502,9 @@ node e2e/desktop.e2e.mjs [path/to/sdpp]   # Playwright run of the real binary (n
 The unit tests run offline: timestamp authorities, DNS answers, publisher web servers,
 Archive.org, Perma.cc and RDAP are mocked. They use the shared
 fixtures in [`fixtures`](../../fixtures):
-the DNS assurance and redirect cases (`sdpp-dns-assurance-cases-00.json`) and the negative and
+the DNS assurance and redirect cases (`sdpp-dns-assurance-cases-01.json`) and the negative and
 boundary cases (`sdpp-negative-vectors-00.json`) run through `sdpp verify --json` and the
-`check-domain` redirect rule, and `sdpp-test-vectors-00.json`, `sdpp-embedded-vectors-00.json`
+`check-domain` redirect rule, and `sdpp-test-vectors-01.json`, `sdpp-embedded-vectors-00.json`
 and `fixtures/embedded/` supply signed and unsigned sample files.
 
 The end-to-end script starts `sdpp app --no-browser --no-native-dialogs` with a throwaway home

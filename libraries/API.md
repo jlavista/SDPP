@@ -1,4 +1,4 @@
-# SDPP library API (0.4.0-preview.7)
+# SDPP library API (0.4.0-preview.8)
 
 This preview supports DNSSEC evidence, key record witnesses and three-resolver verification.
 In Python, use `witness_pointers` when signing, `witnesses=()`
@@ -330,7 +330,7 @@ independent unsigned answers. The owner name has no trailing dot (`key1._sdpp.ex
 Disable external witnesses or inject recorded index and replay responses. Supply a publisher
 callback only for consented cases. No conformance test requires live archives.
 
-1. **`fixtures/sdpp-test-vectors-00.json`** — `vectors[]`, one per algorithm and option set (the reference vector, which
+1. **`fixtures/sdpp-test-vectors-01.json`** — `vectors[]`, one per algorithm and option set (the reference vector, which
    the other fixtures build on, has `id` `mldsa87-detached`: `example.org`, selector `key1`), each with `id`,
    `algorithm`, `seed_hex`, `private_key_pem` (seed-only PKCS#8), `public_key_base64`, `key_fingerprint_base64`,
    `domain`, `selector`, `dns_owner`, `dns_txt`, `https_url`, `https_body`, `pub_url`, `pub_body`, `binding`, `time`,
@@ -356,7 +356,7 @@ callback only for consented cases. No conformance test requires live archives.
    `sidecar_base64`: `{"base_record": <line>, "lines": n, "tst_fill": m}` builds `n` copies of `base_record` followed
    by `; tst=` and `m` `A` characters (`tst_fill` 0 adds nothing), each line ending in LF. Run `verify` with the hooks
    and `tsaRoots` null.
-3. **`fixtures/sdpp-dns-assurance-cases-00.json`** — `cases[]` for the `mldsa87` detached vector, each with `id`,
+3. **`fixtures/sdpp-dns-assurance-cases-01.json`** — `cases[]` for the `mldsa87` detached vector, each with `id`,
    `description`, `dns_state` (`secure`, `insecure`, `indeterminate`, `error`), `dns_txt[]`, `https_body` (or null =
    unavailable), optional `content_hex` (overrides the vector content), `expect`, optional `expect_reason_contains`,
    `expect_key_lookups` and `expect_https_lookups`. `redirect_cases[]` (`domain`, `selector`, `status`, `location`,
@@ -389,7 +389,7 @@ callback only for consented cases. No conformance test requires live archives.
    secure DNS answers. For `key_record_cutoff`, choose the record with or without tokens and include the test
    TSA root only when requested. Verify with each `dns_txt` and compare `expect` and any `expect_reason_contains`.
    Cover the full timestamp uncertainty interval, including equality, and reject `na` on revocation.
-7. **`fixtures/sdpp-witness-cases-01.json`**: exercise the resolver matrix, raw indexes, timeline
+7. **`fixtures/sdpp-witness-cases-02.json`**: exercise the resolver matrix, raw indexes, timeline
    boundaries, distinct witnesses, outages, replay validation and pointer limits. Also check
    `witness_tails` in the positive vectors and malformed evidence in the negative vectors.
 8. Interoperability: files signed by the library verify with Go and Python, and the other way round.

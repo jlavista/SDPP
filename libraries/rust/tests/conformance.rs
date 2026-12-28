@@ -19,11 +19,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::rc::Rc;
 
-const TEST_VECTORS: &str = "sdpp-test-vectors-00.json";
+const TEST_VECTORS: &str = "sdpp-test-vectors-01.json";
 const KEY_FILES: &str = "sdpp-keyfile-vectors-00.json";
 const NEGATIVE: &str = "sdpp-negative-vectors-00.json";
-const DNS_CASES: &str = "sdpp-dns-assurance-cases-00.json";
-const WITNESSES: &str = "sdpp-witness-cases-01.json";
+const DNS_CASES: &str = "sdpp-dns-assurance-cases-01.json";
+const WITNESSES: &str = "sdpp-witness-cases-02.json";
 const TIMESTAMP: &str = "sdpp-timestamp-example-00.json";
 const EMBEDDED: &str = "sdpp-embedded-vectors-00.json";
 /// The reference vector the other fixtures build on.
@@ -295,7 +295,7 @@ fn calls() -> Calls {
     Rc::new(RefCell::new(vec![]))
 }
 
-// --- 1. sdpp-test-vectors-00.json ----------------------------------------------------
+// --- 1. sdpp-test-vectors-01.json ----------------------------------------------------
 
 #[test]
 fn reference_vectors() {
@@ -532,7 +532,7 @@ fn negative_vectors() {
     }
 }
 
-// --- 3. sdpp-dns-assurance-cases-00.json ---------------------------------------------
+// --- 3. sdpp-dns-assurance-cases-01.json ---------------------------------------------
 
 #[test]
 fn dns_assurance_cases() {

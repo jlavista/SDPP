@@ -42,7 +42,7 @@ function testPublications(): void {
     foreach ([substr($abc, 0, -2), substr($abc, 0, -3) . 'x==', base64_encode(str_repeat('a', 63)), base64_encode(str_repeat('a', 65))] as $invalid) {
         rejects(fn() => SdppPublication::stem($invalid), 'Rejects noncanonical or wrong-length ph');
     }
-    [$one, $two] = json_decode(file_get_contents(__DIR__ . '/../fixtures/sdpp-test-vectors-00.json'), true)['vectors'];
+    [$one, $two] = json_decode(file_get_contents(__DIR__ . '/../fixtures/sdpp-test-vectors-01.json'), true)['vectors'];
     $entries = [];
     foreach ([$one, $two] as $vector) {
         $d = $vector['domain'];

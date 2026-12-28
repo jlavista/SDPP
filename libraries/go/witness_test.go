@@ -77,7 +77,7 @@ func TestWitnessCases(t *testing.T) {
 			Arquivo string
 		}
 	}
-	data, err := os.ReadFile(filepath.Join("..", "..", "fixtures", "sdpp-witness-cases-01.json"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "fixtures", "sdpp-witness-cases-02.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

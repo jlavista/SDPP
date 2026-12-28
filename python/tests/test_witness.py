@@ -7,7 +7,7 @@ import sdpp
 from sdpp import cli, core, doh, witness, witness_publish
 from support import DOMAIN, KEY87, TXT, pq_fixture, samples
 
-F = pq_fixture("sdpp-witness-cases-01.json")
+F = pq_fixture("sdpp-witness-cases-02.json")
 LINE = TXT["key1._sdpp.example.org"]
 PH = sdpp.key_fingerprint(KEY87)
 URL = sdpp.https_key_url(DOMAIN, "key1", PH)

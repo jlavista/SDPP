@@ -939,7 +939,7 @@ mod tests {
         use base64::{Engine, engine::general_purpose::STANDARD};
         let root = std::env::var_os("SDPP_REPO").map(std::path::PathBuf::from)
             .unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
-        let fixture = std::fs::read(root.join("fixtures/sdpp-dns-assurance-cases-00.json")).unwrap();
+        let fixture = std::fs::read(root.join("fixtures/sdpp-dns-assurance-cases-01.json")).unwrap();
         let f: serde_json::Value = serde_json::from_slice(&fixture).unwrap();
         let name = Name::from_text(f["dns_owner"].as_str().unwrap());
         let cases = f["wire_cases"].as_array().unwrap();

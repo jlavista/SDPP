@@ -8,7 +8,7 @@ import {
 } from './core';
 import { liveResolver, readPacket, readTxt } from './doh';
 import { assess, type Witness } from './witness';
-import witnessCases from '../fixtures/sdpp-witness-cases-01.json';
+import witnessCases from '../fixtures/sdpp-witness-cases-02.json';
 import { detect, extract } from './embed';
 import { ownerName, referenceVector, testVectors, timestampExample, type TimeEvidenceJson } from './fixtures';
 import { KeyFileError, keyFileLabel, loadKeyFile, loadPrivateKey, publicKeyOf, type PrivateKey } from './keyfile';
@@ -248,7 +248,7 @@ export async function runChecks(): Promise<Check[]> {
 
   // 3. DNS and HTTPS assurance, and the publisher HTTPS redirect rule.
   group = 'DNS and HTTPS assurance';
-  const assurance = fixtureFile<{ cases?: AssuranceCase[]; redirect_cases?: RedirectCase[]; wire_cases: { id: string; wire_base64: string; expect: string }[] }>('sdpp-dns-assurance-cases-00.json');
+  const assurance = fixtureFile<{ cases?: AssuranceCase[]; redirect_cases?: RedirectCase[]; wire_cases: { id: string; wire_base64: string; expect: string }[] }>('sdpp-dns-assurance-cases-01.json');
   if (!assurance?.wire_cases?.length) add('DNS wire cases', 'present', 'missing');
   for (const c of assurance?.wire_cases ?? []) {
     await attempt(`DoH wire: ${c.id}`, c.expect, async () => {

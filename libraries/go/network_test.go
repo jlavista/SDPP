@@ -196,7 +196,7 @@ func TestLocalDNSSEC(t *testing.T) {
 
 func TestWireAssurance(t *testing.T) {
 	var f dnsFixture
-	readFixture(t, "sdpp-dns-assurance-cases-00.json", &f)
+	readFixture(t, "sdpp-dns-assurance-cases-01.json", &f)
 	if len(f.WireCases) == 0 {
 		t.Fatal("no DNS wire cases")
 	}

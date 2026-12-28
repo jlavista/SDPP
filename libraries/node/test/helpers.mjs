@@ -11,13 +11,13 @@ function fixture(name) {
   return JSON.parse(readFileSync(path, 'utf8'));
 }
 
-export const V = fixture('sdpp-test-vectors-00.json');
-export const WITNESS = fixture('sdpp-witness-cases-01.json');
+export const V = fixture('sdpp-test-vectors-01.json');
+export const WITNESS = fixture('sdpp-witness-cases-02.json');
 /** The reference vector the other fixtures build on (mldsa87, detached, example.org / key1). */
 export const REF = V?.vectors?.find(v => v.id === 'mldsa87-detached');
 export const KEY_FILES = fixture('sdpp-keyfile-vectors-00.json');
 export const NEGATIVE = fixture('sdpp-negative-vectors-00.json');
-export const DNS = fixture('sdpp-dns-assurance-cases-00.json');
+export const DNS = fixture('sdpp-dns-assurance-cases-01.json');
 export const STAMP = fixture('sdpp-timestamp-example-00.json');
 export const EMBEDDED = fixture('sdpp-embedded-vectors-00.json');
 
@@ -26,9 +26,9 @@ function pending(name, ready) {
   return false;
 }
 export const PENDING = {
-  vectors: pending('sdpp-test-vectors-00.json', true),
+  vectors: pending('sdpp-test-vectors-01.json', true),
   negative: pending('sdpp-negative-vectors-00.json', Array.isArray(NEGATIVE?.cases)),
-  dns: pending('sdpp-dns-assurance-cases-00.json', DNS?.cases?.some(c => 'dns_state' in c)),
+  dns: pending('sdpp-dns-assurance-cases-01.json', DNS?.cases?.some(c => 'dns_state' in c)),
   timestamp: pending('sdpp-timestamp-example-00.json', typeof STAMP?.record_with_tokens === 'string'),
   embedded: pending('sdpp-embedded-vectors-00.json', EMBEDDED?.cases?.some(c => c.id === 'jpeg-multisegment')),
 };
@@ -74,18 +74,18 @@ function pythonEnv() {
 }
 
 /**
- * Why the Python interop tests are skipped, or false (the Python port must declare version 0.4.0-preview.7). With
+ * Why the Python interop tests are skipped, or false (the Python port must declare version 0.4.0-preview.8). With
  * SDPP_REQUIRE_FIXTURES=1 they may not be skipped.
  */
 export const PYTHON_SKIP = required((() => {
   const init = existsSync(PYTHON_INIT) ? readFileSync(PYTHON_INIT, 'utf8') : '';
-  if (!/^__version__\s*=\s*["']0\.4\.0-preview\.7["']/m.test(init)) return 'python/sdpp does not declare __version__ = "0.4.0-preview.7" yet';
+  if (!/^__version__\s*=\s*["']0\.4\.0-preview\.8["']/m.test(init)) return 'python/sdpp does not declare __version__ = "0.4.0-preview.8" yet';
   try {
-    execFileSync(process.env.SDPP_PYTHON || 'python', ['-c', 'import sdpp, pyhanko; assert sdpp.__version__ == "0.4.0-preview.7"'],
+    execFileSync(process.env.SDPP_PYTHON || 'python', ['-c', 'import sdpp, pyhanko; assert sdpp.__version__ == "0.4.0-preview.8"'],
       { env: pythonEnv(), stdio: 'ignore' });
     return false;
   } catch {
-    return 'no Python with python/sdpp 0.4.0-preview.7 and pyhanko (set SDPP_PYTHON)';
+    return 'no Python with python/sdpp 0.4.0-preview.8 and pyhanko (set SDPP_PYTHON)';
   }
 })());
 

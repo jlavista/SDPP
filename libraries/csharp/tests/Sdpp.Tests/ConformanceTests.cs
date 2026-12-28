@@ -4,13 +4,13 @@ using System.Text.Json;
 
 namespace Sdpp.Tests;
 
-/// <summary>API.md "Conformance" 1: <c>sdpp-test-vectors-00.json</c> (vectors, key files, version envelopes).</summary>
+/// <summary>API.md "Conformance" 1: <c>sdpp-test-vectors-01.json</c> (vectors, key files, version envelopes).</summary>
 public class VectorConformance
 {
     [Fact]
     public void KeyRecordWitnesses()
     {
-        var f = Fx.Load("sdpp-witness-cases-01.json");
+        var f = Fx.Load("sdpp-witness-cases-02.json");
         var expected = Sdpp.InspectKeyFile(Encoding.ASCII.GetBytes(f.S("https_record")));
         Assert.Equal(f.S("url"), expected.Url);
         foreach (var test in f.GetProperty("cases").EnumerateArray())
@@ -301,7 +301,7 @@ public class NegativeConformance
     }
 }
 
-/// <summary>API.md "Conformance" 3: <c>sdpp-dns-assurance-cases-00.json</c>.</summary>
+/// <summary>API.md "Conformance" 3: <c>sdpp-dns-assurance-cases-01.json</c>.</summary>
 public class DnsConformance
 {
     [Fact]

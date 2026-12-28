@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { fingerprint, handleSdppRequest, inspectPublicFile, isValidKeyRecord, isValidSelector, keyFileStem, parseKeysConfig, readRecord } from '../src/worker.js';
 import { buildDnsTxtPayload, defaultScriptName, mergeKeysMap, upsertSdppOnCloudflare } from '../setup-cloudflare.mjs';
-import vectors from '../../../fixtures/sdpp-test-vectors-00.json' with { type: 'json' };
+import vectors from '../../../fixtures/sdpp-test-vectors-01.json' with { type: 'json' };
 
 const [one, two] = vectors.vectors;
 const VALID_TXT = one.dns_txt;

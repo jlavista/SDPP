@@ -2,7 +2,7 @@
 
 **Preview:** This version supports key record witnesses and three-resolver agreement.
 
-Java implementation of the Simple Domain Provenance Protocol (SDPP), library version 0.4.0-preview.7
+Java implementation of the Simple Domain Provenance Protocol (SDPP), library version 0.4.0-preview.8
 ([`draft-lavista-sdpp-05`](../../public/drafts/draft-lavista-sdpp-05.md)). A domain signs files with a post-quantum
 ML-DSA key (FIPS 204: `mldsa87`, the default, or `mldsa65`) and authorizes the key with a DNS TXT record. Verifiers
 check that record with DNSSEC or, for proven unsigned delegations, three agreeing DNS resolvers
@@ -13,7 +13,7 @@ The library implements the cross-language contract in [`../API.md`](../API.md). 
 records are byte-identical to the Go reference library, which generates the shared conformance fixtures in
 [`fixtures/`](../../fixtures).
 
-- Coordinates: `net.sdpp:sdpp:0.4.0-preview.7`
+- Coordinates: `net.sdpp:sdpp:0.4.0-preview.8`
 - License: BSD-3-Clause
 - Runtime: Java 25 or newer. ML-DSA comes from the JDK itself (JEP 497, provider `SUN`). The library always uses the
   JDK's implementation, even when another ML-DSA provider such as Bouncy Castle is registered ahead of it.
@@ -28,7 +28,7 @@ records are byte-identical to the Go reference library, which generates the shar
 <dependency>
   <groupId>net.sdpp</groupId>
   <artifactId>sdpp</artifactId>
-  <version>0.4.0-preview.7</version>
+  <version>0.4.0-preview.8</version>
 </dependency>
 ```
 
@@ -36,10 +36,10 @@ To build and install it into your local repository from this directory, run `mvn
 
 ### Downloaded jar
 
-Put `sdpp-0.4.0-preview.7.jar` on the classpath together with its runtime dependencies:
+Put `sdpp-0.4.0-preview.8.jar` on the classpath together with its runtime dependencies:
 
 ```
-sdpp-0.4.0-preview.7.jar
+sdpp-0.4.0-preview.8.jar
 bcprov-jdk18on-1.79.jar
 bcpkix-jdk18on-1.79.jar
 bcutil-jdk18on-1.79.jar
@@ -125,7 +125,7 @@ arguments are overloads or an options builder (`SignOptions`, `VerifyOptions`, `
 
 | Name | Value |
 |---|---|
-| `String VERSION` | `"0.4.0-preview.7"` |
+| `String VERSION` | `"0.4.0-preview.8"` |
 | `List<String> ALGORITHMS` | `mldsa87`, `mldsa65` (default first) |
 | `String DEFAULT_ALGORITHM` | `mldsa87` |
 | `List<String> SUPPORTED_FORMATS` | The 16 embedded bindings: png, jpeg, webp, gif, pdf, mov, mp4, webm, mp3, docx, xlsx, pptx, html, js, css, json |
@@ -279,7 +279,7 @@ skips witnesses. Internet Archive and Arquivo.pt supply raw copies; Perma.cc is 
 Use `VerifyOptions.builder().witness(new Witness.Policy(List.of(), 1, 2592000, null))` to disable lookups. The default IDs are `ia`, `arquivo`, `perma`. Set the minimum to 2 for both readable archives. Use `lookupProvider` for independent test answers and the policy `Get` for recorded replies. Check `Result.publicRecord()`; sign with `SignOptions.Builder.witnessPointers`.
 Up to four unsigned `wit=id:locator` fields fit within the eight-field evidence limit.
 Unknown IDs are preserved but not contacted. The observation dates are not proof of signing time.
-The synthetic `sdpp-witness-cases-01.json` fixture exercises this policy offline.
+The synthetic `sdpp-witness-cases-02.json` fixture exercises this policy offline.
 
 A key record with a retirement cutoff `na` authorizes a record only when a direct RFC 3161 token over its signature
 passes with the configured `tsaRoots` and the token's upper bound (genTime plus accuracy) is at or before `na`. This
@@ -347,7 +347,7 @@ domain or selector, and unknown option values. I/O failures throw `UncheckedIOEx
 
 ```
 mvn test                                                      # conformance, edge cases, timestamp attach
-mvn test -Dtest=PythonInteropTest -Dsdpp.python=<python.exe>  # + interop with the Python 0.4.0-preview.7 library
+mvn test -Dtest=PythonInteropTest -Dsdpp.python=<python.exe>  # + interop with the Python 0.4.0-preview.8 library
 mvn test -Dtest=LiveTest -Dsdpp.live=true                     # + live DNS/HTTPS check against sdpp.net
 mvn test -Dsdpp.fixtures=<path to fixtures>                   # if fixtures/ isn't found by walking up
 ```
@@ -355,21 +355,21 @@ mvn test -Dsdpp.fixtures=<path to fixtures>                   # if fixtures/ isn
 The default run uses no network. `LiveTest` and `PythonInteropTest` are reported as skipped unless enabled:
 
 - `PythonInteropTest` runs with `-Dsdpp.python` or the environment variable `SDPP_PYTHON`. It also needs
-  `python/sdpp/__init__.py` at version 0.4.0-preview.7 and an interpreter with that library's dependencies. With
+  `python/sdpp/__init__.py` at version 0.4.0-preview.8 and an interpreter with that library's dependencies. With
   `SDPP_REQUIRE_FIXTURES=1` it fails instead of being skipped.
 - `LiveTest` verifies `https://sdpp.net/examples/dispatch.txt` (selector `pq1`) and needs the published sdpp.net
   records.
 
 `ConformanceTest` runs everything in the "Conformance" section of `API.md` over the shared fixtures:
 
-- `sdpp-test-vectors-00.json`: keys from seeds and PEM files, fingerprints, DNS and HTTPS bodies, content hashes,
+- `sdpp-test-vectors-01.json`: keys from seeds and PEM files, fingerprints, DNS and HTTPS bodies, content hashes,
   signing inputs and signatures. Deterministic signing reproduces every record byte for byte. It also covers the key
   files that must load or be refused, and the version envelopes.
 - `sdpp-keyfile-vectors-00.json`: labeled key files that must load with their domain, selector and key, or that
   `keyFileLabel` and `loadKeyFile` must both refuse with the listed error.
 - `sdpp-negative-vectors-00.json`: every case through `verify` with the hooks, checking statuses, reasons and key
   lookups.
-- `sdpp-dns-assurance-cases-00.json`: the key-record assurance table with lookup counts, and the `redirectAllowed`
+- `sdpp-dns-assurance-cases-01.json`: the key-record assurance table with lookup counts, and the `redirectAllowed`
   cases.
 - `sdpp-timestamp-example-00.json`: a direct token and its renewal, a backdated renewal (ignored with a warning), and
   an ML-DSA-signed token (no trusted time).

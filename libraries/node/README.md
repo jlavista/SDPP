@@ -5,7 +5,7 @@
 Sign files with your domain's post-quantum ML-DSA key (FIPS 204: ML-DSA-87 by default, ML-DSA-65 also supported)
 and verify signed files through DNS (DNSSEC, or three agreeing operators with witnesses enabled by default), with optional RFC 3161 trusted
 timestamps. Every hash is SHA-512. This package implements the common SDPP library API (`libraries/API.md`, version
-0.4.0-preview.7, for draft-lavista-sdpp-05). It has the same functions and behavior as the Go reference and the Python, Rust, C#
+0.4.0-preview.8, for draft-lavista-sdpp-05). It has the same functions and behavior as the Go reference and the Python, Rust, C#
 and Java libraries, with names in camelCase.
 
 - ESM only, Node.js 24 or later, no runtime dependencies. The protocol code is the site's browser verifier in
@@ -25,11 +25,11 @@ and Java libraries, with names in camelCase.
 ## Install
 
 ```sh
-npm install ./sdpp-0.4.0-preview.7.tgz
+npm install ./sdpp-0.4.0-preview.8.tgz
 ```
 
 To build from source, start at the root of the extracted
-`sdpp-node-0.4.0-preview.7-src.tar` or full checkout. The shared
+`sdpp-node-0.4.0-preview.8-src.tar` or full checkout. The shared
 `web/` sources and the bundler resolve dependencies from the root `node_modules`:
 
 ```sh
@@ -86,7 +86,7 @@ verify the same way.
 
 | Name | Value |
 |---|---|
-| `VERSION` | `'0.4.0-preview.7'` |
+| `VERSION` | `'0.4.0-preview.8'` |
 | `ALGORITHMS` | `['mldsa87', 'mldsa65']` |
 | `DEFAULT_ALGORITHM` | `'mldsa87'` |
 | `SUPPORTED_FORMATS` | `['png', 'jpeg', 'webp', 'gif', 'pdf', 'mov', 'mp4', 'webm', 'mp3', 'docx', 'xlsx', 'pptx', 'html', 'js', 'css', 'json']` |
@@ -194,7 +194,7 @@ skips witnesses. Internet Archive and Arquivo.pt supply raw copies; Perma.cc is 
 `witnesses: []` disables lookups. Set `minWitnesses: 2` to require both archives for the stronger label. Use `lookupProvider` for per-operator tests, `witnessGet` for recorded replies and `witnessPointers` for signing. Results expose `witnesses`, `onRecordSince`, `recent`, `firstSeen`, `threshold`, `minWitnesses` and `conflict`.
 Up to four unsigned `wit=id:locator` fields fit within the eight-field evidence limit.
 Unknown IDs are preserved but not contacted. The observation dates are not proof of signing time.
-The synthetic `sdpp-witness-cases-01.json` fixture exercises this policy offline.
+The synthetic `sdpp-witness-cases-02.json` fixture exercises this policy offline.
 
 | Signature | Description |
 |---|---|
@@ -251,7 +251,7 @@ These commands run in `libraries/node`:
 
 ```sh
 npm run build
-SDPP_PYTHON=/path/to/python npm test   # the Python interop tests need python/sdpp 0.4.0-preview.7 with its dependencies
+SDPP_PYTHON=/path/to/python npm test   # the Python interop tests need python/sdpp 0.4.0-preview.8 with its dependencies
 SDPP_LIVE=1 npm test                   # also verify the live example on sdpp.net (selector pq1)
 ```
 

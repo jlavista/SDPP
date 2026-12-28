@@ -2,7 +2,7 @@
 
 **Preview:** This version supports key record witnesses and three-resolver agreement.
 
-This is the Rust implementation of the **Simple Domain Provenance Protocol** (SDPP) library API, version 0.4.0-preview.7
+This is the Rust implementation of the **Simple Domain Provenance Protocol** (SDPP) library API, version 0.4.0-preview.8
 (`libraries/API.md`). It implements the protocol defined in `draft-lavista-sdpp-05` (`public/drafts/`).
 
 You sign files offline with a post-quantum **ML-DSA** key (FIPS 204). The default algorithm is `mldsa87`; `mldsa65`
@@ -108,7 +108,7 @@ Every fallible function returns `sdpp::Result<T>` (`Result<T, sdpp::Error>`). Na
 
 | Name | Description |
 |---|---|
-| `VERSION: &str` | Library API version (`"0.4.0-preview.7"`). |
+| `VERSION: &str` | Library API version (`"0.4.0-preview.8"`). |
 | `ALGORITHMS: [&str; 2]` | `["mldsa87", "mldsa65"]`, default first. |
 | `DEFAULT_ALGORITHM: &str` | `"mldsa87"`. |
 | `SUPPORTED_FORMATS: [&str; 16]` | Embedded binding identifiers, in routing order. |
@@ -341,7 +341,7 @@ skips witnesses. Internet Archive and Arquivo.pt supply raw copies; Perma.cc is 
 Use `VerifyOptions.witness` (`WitnessPolicy`) to choose `ids`, `min_witnesses` (1 or 2) and `threshold` (the `recent` warning age in seconds). Clear `ids` to disable all services. Use `lookup_provider` for independent test answers and `get` for recorded replies. Read `RecordResult.public_record`; use `witness_pointers` when signing.
 Up to four unsigned `wit=id:locator` fields fit within the eight-field evidence limit.
 Unknown IDs are preserved but not contacted. The observation dates are not proof of signing time.
-The synthetic `sdpp-witness-cases-01.json` fixture exercises this policy offline.
+The synthetic `sdpp-witness-cases-02.json` fixture exercises this policy offline.
 
 A file looks up at most 16 distinct owner names. Duplicate names are looked up once.
 

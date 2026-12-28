@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import cases from '../fixtures/sdpp-witness-cases-01.json' with { type: 'json' };
+import cases from '../fixtures/sdpp-witness-cases-02.json' with { type: 'json' };
 import { assess, type Witness } from '../web/witness';
 import { httpsRecordLine, parseHttpsRecord } from '../web/core';
 import { ACAO, AUTHENTIC_DATA, answerDns, archiveReply, clickVerify, content, dnsResponse, dohQuery, openAdvanced, outcome,

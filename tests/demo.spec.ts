@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { readFileSync } from 'node:fs';
 import stamped from '../fixtures/sdpp-timestamp-example-00.json' with { type: 'json' };
-import assurance from '../fixtures/sdpp-dns-assurance-cases-00.json' with { type: 'json' };
+import assurance from '../fixtures/sdpp-dns-assurance-cases-01.json' with { type: 'json' };
 import trust from '../fixtures/sdpp-timestamp-trust-00.json' with { type: 'json' };
 import {
   clickVerify, content, downloadBytes, keyLineFor, noOverflow, openAdvanced, outcome, recordField, ref, requirePostQuantum,
@@ -487,11 +487,11 @@ test.describe('Reading guides without JavaScript', () => {
     }
     await page.goto('./developers.html');
     for (const [name, file] of [
-      ['Cryptographic test vectors (JSON)', 'sdpp-test-vectors-00.json'],
+      ['Cryptographic test vectors (JSON)', 'sdpp-test-vectors-01.json'],
       ['Negative vectors (JSON)', 'sdpp-negative-vectors-00.json'],
       ['Evidence and retirement vectors (JSON)', 'sdpp-evidence-vectors-00.json'],
-      ['DNS and HTTPS assurance cases (JSON)', 'sdpp-dns-assurance-cases-00.json'],
-      ['Key record witness cases (JSON)', 'sdpp-witness-cases-01.json'],
+      ['DNS and HTTPS assurance cases (JSON)', 'sdpp-dns-assurance-cases-01.json'],
+      ['Key record witness cases (JSON)', 'sdpp-witness-cases-02.json'],
       ['RFC 3161 timestamp example (JSON)', 'sdpp-timestamp-example-00.json'],
       ['Embedded signature test vectors (JSON)', 'sdpp-embedded-vectors-00.json'],
     ]) await checkDownload(name, `fixtures/${file}`);

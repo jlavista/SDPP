@@ -53,7 +53,7 @@ import static org.junit.jupiter.api.DynamicTest.dynamicTest;
 class ConformanceTest {
     @Test
     void keyRecordWitnesses() {
-        var f = read("sdpp-witness-cases-01.json");
+        var f = read("sdpp-witness-cases-02.json");
         var expected = Sdpp.inspectKeyFile(ascii(text(f, "https_record")));
         assertEquals(text(f, "url"), expected.url());
         for (var test : f.get("cases")) {
@@ -136,7 +136,7 @@ class ConformanceTest {
         }
     }
 
-    // ---- 1. sdpp-test-vectors-00.json ----
+    // ---- 1. sdpp-test-vectors-01.json ----
 
     @TestFactory
     Stream<DynamicTest> referenceVectors() {
@@ -366,7 +366,7 @@ class ConformanceTest {
         assertEquals(lookups, net.keyCalls, "lookupTxt calls");
     }
 
-    // ---- 3. sdpp-dns-assurance-cases-00.json ----
+    // ---- 3. sdpp-dns-assurance-cases-01.json ----
 
     @Test
     void publisherDeadlineCancelsStalledTransport() {
@@ -386,7 +386,7 @@ class ConformanceTest {
 
     @Test
     void dnsWireCases() throws Exception {
-        JsonNode f = read("sdpp-dns-assurance-cases-00.json");
+        JsonNode f = read("sdpp-dns-assurance-cases-01.json");
         var owner = org.xbill.DNS.Name.fromString(DNS_OWNER + ".");
         var query = Doh.buildQuery(owner, org.xbill.DNS.Type.TXT);
         byte[] bytes = query.toWire();
@@ -407,7 +407,7 @@ class ConformanceTest {
 
     @TestFactory
     Stream<DynamicTest> dnsAssurance() {
-        JsonNode f = read("sdpp-dns-assurance-cases-00.json");
+        JsonNode f = read("sdpp-dns-assurance-cases-01.json");
         assertEquals(REF.get("id").asText(), f.get("vector").asText());
         assertEquals(DNS_OWNER, f.get("dns_owner").asText());
         return list(f.get("cases")).stream().map(c -> dynamicTest(c.get("id").asText(), () -> dnsCase(c)));
@@ -443,7 +443,7 @@ class ConformanceTest {
 
     @TestFactory
     Stream<DynamicTest> redirectCases() {
-        JsonNode f = read("sdpp-dns-assurance-cases-00.json");
+        JsonNode f = read("sdpp-dns-assurance-cases-01.json");
         List<JsonNode> cases = list(f.get("redirect_cases"));
         assertFalse(cases.isEmpty());
         return cases.stream().map(c -> dynamicTest(c.get("status").asInt() + " " + c.get("domain").asText() + " -> "

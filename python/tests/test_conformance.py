@@ -15,10 +15,10 @@ import sdpp
 from sdpp import core, doh, embed, keys
 from support import KEY87, flip, no_https, pq_fixture
 
-VECTORS = pq_fixture("sdpp-test-vectors-00.json") or {}
+VECTORS = pq_fixture("sdpp-test-vectors-01.json") or {}
 KEY_FILES = pq_fixture("sdpp-keyfile-vectors-00.json")
 NEGATIVE = pq_fixture("sdpp-negative-vectors-00.json") or {}
-ASSURANCE = pq_fixture("sdpp-dns-assurance-cases-00.json") or {}
+ASSURANCE = pq_fixture("sdpp-dns-assurance-cases-01.json") or {}
 TIMESTAMP = pq_fixture("sdpp-timestamp-example-00.json") or {}
 EMBEDDED = pq_fixture("sdpp-embedded-vectors-00.json") or {}
 REFERENCE = next((v for v in VECTORS.get("vectors", []) if v["id"] == "mldsa87-detached"), None)
@@ -73,7 +73,7 @@ def statuses(report: sdpp.Report) -> list[str]:
     return [r.status for r in report.records]
 
 
-# --- 1. sdpp-test-vectors-00.json -----------------------------------------------------------------------------
+# --- 1. sdpp-test-vectors-01.json -----------------------------------------------------------------------------
 
 @cases(VECTORS.get("vectors", []), "vector")
 def test_reference_vector(vector):
@@ -179,7 +179,7 @@ def test_negative_vector(case):
         assert case["expect_reason_contains"] in report.records[0].reason
 
 
-# --- 3. sdpp-dns-assurance-cases-00.json ----------------------------------------------------------------------
+# --- 3. sdpp-dns-assurance-cases-01.json ----------------------------------------------------------------------
 
 @cases(ASSURANCE["wire_cases"])
 def test_dns_wire(case):

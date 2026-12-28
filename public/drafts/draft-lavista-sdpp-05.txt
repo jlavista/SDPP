@@ -2159,8 +2159,8 @@ Internet-Draft                  SDPP Core                  December 2026
    The open-source SDPP repository [SDPPSOURCE] provides BSD-3-Clause
    reference implementations in Go, Python, Rust, C#, Java and
    TypeScript.  Machine-readable core vectors include sdpp-test-vectors-
-   00.json, sdpp-negative-vectors-00.json, sdpp-evidence-vectors-
-   00.json, sdpp-witness-cases-01.json, sdpp-dns-assurance-cases-00.json
+   01.json, sdpp-negative-vectors-00.json, sdpp-evidence-vectors-
+   00.json, sdpp-witness-cases-02.json, sdpp-dns-assurance-cases-01.json
    and sdpp-keyfile-vectors-00.json for labeled private key files
    [SDPPVECTORS].  Code and examples are not evidence of complete
    conformance or an independent security review.

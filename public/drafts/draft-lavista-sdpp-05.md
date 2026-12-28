@@ -692,7 +692,7 @@ C2PA {{C2PA}} provides signed content credentials with broader optional provenan
 
 This section records the status of known implementations at the time of writing and will be removed before publication.
 
-The open-source SDPP repository {{SDPPSOURCE}} provides BSD-3-Clause reference implementations in Go, Python, Rust, C#, Java and TypeScript. Machine-readable core vectors include `sdpp-test-vectors-00.json`, `sdpp-negative-vectors-00.json`, `sdpp-evidence-vectors-00.json`, `sdpp-witness-cases-01.json`, `sdpp-dns-assurance-cases-00.json` and `sdpp-keyfile-vectors-00.json` for labeled private key files {{SDPPVECTORS}}. Code and examples are not evidence of complete conformance or an independent security review.
+The open-source SDPP repository {{SDPPSOURCE}} provides BSD-3-Clause reference implementations in Go, Python, Rust, C#, Java and TypeScript. Machine-readable core vectors include `sdpp-test-vectors-01.json`, `sdpp-negative-vectors-00.json`, `sdpp-evidence-vectors-00.json`, `sdpp-witness-cases-02.json`, `sdpp-dns-assurance-cases-01.json` and `sdpp-keyfile-vectors-00.json` for labeled private key files {{SDPPVECTORS}}. Code and examples are not evidence of complete conformance or an independent security review.
 
 Interoperability evaluation should include independent implementations, DNSSEC classification (including Opt-Out and indeterminate replies), publisher HTTPS, redirect and CORS behavior, setup cost, review of supported bindings, and comparison with existing standards.
 

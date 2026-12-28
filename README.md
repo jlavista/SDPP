@@ -1,6 +1,6 @@
 # Simple Domain Provenance Protocol (SDPP)
 
-**SDPP Preview 7.** [Desktop and CLI 0.7.0-preview.7](https://sdpp.net/downloads.html#preview) and the 0.4.0-preview.7 libraries and integrations accompany the revised SDPP proposals, not IETF standards. Domain owners can sign public or private files. Only key information needs to be public; no website or file URL is required with DNSSEC.
+**SDPP Preview 8.** [Desktop and CLI 0.7.0-preview.8](https://sdpp.net/downloads.html#preview) and the 0.4.0-preview.8 libraries and integrations accompany the revised SDPP proposals, not IETF standards. Domain owners can sign public or private files. Only key information needs to be public; no website or file URL is required with DNSSEC.
 
 A static, local-first demonstration of the proposed **draft-lavista-sdpp-05**. A publisher signs the exact bytes of a file with a post-quantum ML-DSA key (FIPS 204), and a reader checks which domain authorized that key: either through a DNSSEC-authenticated TXT record, or for a confirmed unsigned delegation, through three independently operated resolvers that agree on the record. RFC 3161 timestamps inside the signature record show that the signature already existed by an independently attested time (signing itself may have occurred earlier). Neither check certifies truth, authorship, or safety.
 
@@ -115,7 +115,7 @@ records locally but relies on the relay for their contents and dates. The
 [browser policy](trust/witness-policy-2026-12-27.json) also accepts public Perma.cc WARC
 responses from non-uploaded primary captures. Desktop and CLI still query archives directly
 and treat Perma.cc as link-only. See the [Preview 7 policy](trust/witness-policy-2026-12-25.json) and
-[shared cases](fixtures/sdpp-witness-cases-01.json). Key record witnesses are distinct from
+[shared cases](fixtures/sdpp-witness-cases-02.json). Key record witnesses are distinct from
 archived DNSSEC proofs.
 
 `sign` writes `<file>.sdpp` (or, with `--embed`, a signed copy of the file) with one record line: `v=1; a=mldsa87; d=...; s=...; p=...; t=...; bh=...; b=...`, followed by up to four `; tst=` timestamps. `bh` is the SHA-512 of the content and `b` is the ML-DSA signature over `"SDPP1" || 0x00 || binding || 0x00 || record-through-"; b="`, where the binding is `detached` for a sidecar or the format name for an embedded signature. A record is at most 65,536 octets from `v=` through the end of `b`, and 131,072 octets (128 KiB) including its timestamps. `verify` prints the result per signature and exits 0 only when every record verifies. An absent default sidecar is `Unsigned`; an explicitly empty one is `Invalid`.
