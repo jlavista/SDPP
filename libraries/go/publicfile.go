@@ -120,6 +120,10 @@ var fileLabels = regexp.MustCompile(`^v=SDPP1; d=([a-z0-9.-]+); s=([a-z0-9-]+); 
 // InspectKeyFile reads a renamed .txt or .pub entirely offline. A revocation
 // tombstone retains its labels but cannot supply its own original URL.
 func InspectKeyFile(body []byte) (*KeyFileInfo, error) {
+	return parsePublicFile(body, false)
+}
+
+func parsePublicFile(body []byte, archive bool) (*KeyFileInfo, error) {
 	malformed := formatErr("Malformed SDPP public key file")
 	if len(body) > MaxPublicKeyFile {
 		return nil, malformed
@@ -130,11 +134,16 @@ func InspectKeyFile(body []byte) (*KeyFileInfo, error) {
 		return nil, malformed
 	}
 	f := &KeyFileInfo{Domain: m[1], Selector: m[2], Algorithm: m[3]}
-	if _, err := owner(f.Domain, f.Selector); err != nil || lookupAlgorithm(f.Algorithm) == nil {
+	// A syntactically valid archived hash record can contradict the requested
+	// record even when this verifier does not implement its algorithm.
+	if _, err := owner(f.Domain, f.Selector); err != nil || (!archive && lookupAlgorithm(f.Algorithm) == nil) {
 		return nil, malformed
 	}
 	ext := ".txt"
 	if p, ok := strings.CutPrefix(m[4], "p="); ok {
+		if archive {
+			return nil, malformed
+		}
 		key, err := decode64(p, lookupAlgorithm(f.Algorithm).params.PublicKeySize())
 		if err != nil {
 			return nil, malformed

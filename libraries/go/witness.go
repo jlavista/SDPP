@@ -360,7 +360,7 @@ func readWitness(ctx context.Context, id, target string, now int64, opts Witness
 		}
 		line := strings.TrimSuffix(string(body), "\n")
 		// A different well-formed record at this exact URL is a conflict, not an unavailable capture.
-		if f, err := InspectKeyFile(body); err == nil && f.PublicKey == nil {
+		if _, err := parsePublicFile(body, true); err == nil {
 			rows = append(rows, capture{date.Unix(), line, link})
 		}
 	}

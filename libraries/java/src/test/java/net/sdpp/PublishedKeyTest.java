@@ -20,6 +20,9 @@ class PublishedKeyTest {
         String abc = b64(Core.keyDigest(ascii("abc")));
         assertEquals("3a81oZNherrMQXNJriBBMRLm+k6JqX6iCp7u5ktV05ohkpkqJ0/BqDa6PCOj/uu9RU1EI2Q86A4qmslPpUyknw==", abc);
         assertEquals("3wxt-limt-mf5l-vtcb-one2.txt", Sdpp.inspectKeyFile(ascii(TXT.replace(PH, abc))).filename());
+        String other = TXT.replace(PH, abc);
+        assertThrows(SdppDiscoveryException.class, () -> Sdpp.checkKeyFiles(List.of(ascii(TXT), ascii(other))));
+        Sdpp.checkKeyFiles(List.of(ascii(TXT), ascii(other.replace("key1", "key2"))));
         for (String bad : List.of(abc.substring(0, 86), abc.substring(0, 85) + "x==", b64(new byte[63]),
                 b64(new byte[65]), abc.replace('+', '-'))) {
             assertThrows(SdppFormatException.class, () -> Sdpp.keyFileStem(bad));

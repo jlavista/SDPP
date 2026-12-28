@@ -354,7 +354,9 @@ fn old_signature_locates_its_own_key_but_cannot_bypass_dns() {
     let cutoff_body = https_key_file(old.public_key(), domain, selector, Some(T)).unwrap();
     assert_eq!(inspect_key_file(cutoff_body.as_bytes()).unwrap().url, old_url);
     let current_body = https_key_file(current.public_key(), domain, selector, None).unwrap();
-    check_key_publications([old_body.as_bytes(), current_body.as_bytes()]).unwrap();
+    assert!(check_key_publications([old_body.as_bytes(), current_body.as_bytes()]).is_err());
+    let fresh = https_key_file(current.public_key(), domain, "key2", None).unwrap();
+    check_key_publications([old_body.as_bytes(), fresh.as_bytes()]).unwrap();
     let unavailable: Lookup = Some(Box::new(|_| Err(Error::Network("offline".into()))));
     let report = verify_sidecar(CONTENT, &sidecar, unavailable, no_https());
     assert_eq!(statuses(&report), [Status::UnableToVerify]);

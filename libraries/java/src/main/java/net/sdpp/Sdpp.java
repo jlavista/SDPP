@@ -321,9 +321,15 @@ public final class Sdpp {
     /** Reject conflicting files before publishing a batch, including a shared stem with different full hashes. */
     public static void checkKeyFiles(Collection<byte[]> bodies) {
         var files = new java.util.HashMap<String, PublishedKey>();
+        var owners = new java.util.HashMap<String, String>();
         for (var body : bodies) {
             var file = inspectKeyFile(body);
             file.requireActive();
+            String name = dnsName(file.domain(), file.selector());
+            String existing = owners.putIfAbsent(name, file.ph());
+            if (existing != null && !existing.equals(file.ph())) {
+                throw new SdppDiscoveryException("Selector reuse at " + name);
+            }
             String target = httpsKeyUrl(file.domain(), file.selector(), file.ph());
             var prior = files.get(target);
             if (prior != null && (!prior.selector().equals(file.selector()) || !prior.ph().equals(file.ph())

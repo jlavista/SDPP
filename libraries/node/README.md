@@ -14,7 +14,7 @@ and Java libraries, with names in camelCase.
 - Signing never touches the network. Verifying looks up DNS over HTTPS (Cloudflare, Google, Quad9 or DNS.SB). Use
   `localDnssec: true` to validate on this device instead of relying on the trusted resolver. Both modes
   disclose the query to the resolver. Only pass `fetchHttpsKey: sdpp.fetchHttpsKey` with permission to
-  disclose the reader's IP address, selector and request time to the publisher.
+  disclose the reader's IP address, the request time and the 100-bit key fingerprint prefix in the URL to the publisher.
 - 16 embedded formats: png, jpeg, webp, gif, pdf, mov, mp4, webm, mp3, docx, xlsx, pptx, html, js, css and json. Any
   other file is signed with a detached `<file>.sdpp` sidecar.
 - Limits: at most 16 records per file and 1 MiB of signature data, record lines of at most 131,072 octets (signed part

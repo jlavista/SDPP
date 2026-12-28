@@ -18,6 +18,9 @@ public class PublishedKeyTests
         var abc = Convert.ToBase64String(Core.KeyDigest(Bytes("abc")));
         Assert.Equal("3a81oZNherrMQXNJriBBMRLm+k6JqX6iCp7u5ktV05ohkpkqJ0/BqDa6PCOj/uu9RU1EI2Q86A4qmslPpUyknw==", abc);
         Assert.Equal("3wxt-limt-mf5l-vtcb-one2.txt", Sdpp.InspectKeyFile(Bytes(Txt.Replace(Ph, abc))).Filename);
+        var other = Txt.Replace(Ph, abc);
+        Assert.Throws<SdppDiscoveryException>(() => Sdpp.CheckKeyFiles([Bytes(Txt), Bytes(other)]));
+        Sdpp.CheckKeyFiles([Bytes(Txt), Bytes(other.Replace("key1", "key2"))]);
         foreach (var bad in new[] { abc[..86], abc[..85] + "x==", Convert.ToBase64String(new byte[63]),
                      Convert.ToBase64String(new byte[65]), abc.Replace('+', '-') })
         {

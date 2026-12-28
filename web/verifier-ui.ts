@@ -371,7 +371,7 @@ export function show(
     for (const { domain, records } of summary.domains) {
       if (!domain) continue;
       if (records.some(i => report.records[i].publisherConsentRequired)) {
-        target.append(element('p', `Contacting ${domain} reveals your IP address, the time and the key selector.`));
+        target.append(element('p', `Contacting ${domain} reveals your IP address, the request time and the 100-bit key fingerprint prefix in the URL.`));
         const button = element('button', `Confirm with ${domain} - shares your IP address`);
         button.type = 'button';
         button.addEventListener('click', () => context.confirm(domain), { once: true });

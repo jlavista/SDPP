@@ -144,9 +144,7 @@ fn parse_hash_fields(size: usize, fields: &str) -> Result<KeyRecord> {
     if size > MAX_HTTPS_BODY {
         return Err(malformed());
     }
-    let key = key_record(&[format!("v=SDPP1; {fields}")]).map_err(|_| malformed())?;
-    keys::algorithm_named(&key.algorithm).map_err(|_| malformed())?;
-    Ok(key)
+    key_record(&[format!("v=SDPP1; {fields}")]).map_err(|_| malformed())
 }
 
 /// A labeled revocation is a conflict at an existing URL, never a source of a new filename.
@@ -177,6 +175,7 @@ fn parse_file(body: &[u8], direct_https: bool) -> Result<KeyFileInfo> {
         (algorithm.to_string(), Some(key_digest(&public)), None, Some(public), "pub")
     } else {
         let key = parse_hash_fields(body.len(), fields)?;
+        keys::algorithm_named(&key.algorithm).map_err(|_| malformed())?;
         (key.algorithm, key.fingerprint, key.not_after, None, "txt")
     };
     let (ph, filename, url) = match digest {
@@ -249,12 +248,17 @@ pub fn lookup_https_key(domain: &str, selector: &str, algorithm: Option<&str>, p
 /// just one selector, algorithm and full digest. Matching `.pub` and `.txt` files can coexist.
 pub fn check_key_publications<'a>(files: impl IntoIterator<Item = &'a [u8]>) -> Result<()> {
     let mut seen: HashMap<(String, String), KeyFileInfo> = HashMap::new();
+    let mut owners = HashMap::new();
     for body in files {
         let info = inspect_key_file(body)?;
         if info.ph.is_empty() {
             return Err(Error::InvalidArgument("A revocation requires the saved original fingerprint".into()));
         }
         let slot = (info.domain.clone(), key_file_stem(&info.ph)?);
+        let name = owner(&info.domain, &info.selector)?;
+        if owners.insert(name.clone(), info.ph.clone()).is_some_and(|ph| ph != info.ph) {
+            return Err(Error::InvalidArgument(format!("Selector reuse at {name}")));
+        }
         if let Some(old) = seen.get(&slot) {
             if old.selector != info.selector || old.algorithm != info.algorithm || old.ph != info.ph
                 || (old.public_key.is_none() && info.public_key.is_none() && old.not_after != info.not_after)
@@ -273,6 +277,16 @@ pub fn check_key_publications<'a>(files: impl IntoIterator<Item = &'a [u8]>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn archive_conflicts_do_not_require_algorithm_support() {
+        let line = "v=SDPP1; d=example.org; s=key1; a=mldsa99; ph=";
+        assert_eq!(capture_line(line.as_bytes()).unwrap(), line);
+        let active = format!("{line}{}", b64(&key_digest(b"abc")));
+        assert_eq!(capture_line(active.as_bytes()).unwrap(), active);
+        assert!(capture_line(line.replace("mldsa99", "99").as_bytes()).is_err());
+        assert!(inspect_key_file(active.as_bytes()).is_err());
+    }
 
     #[test]
     fn synthetic_encoding_and_reconstruction() {

@@ -21,6 +21,9 @@ func TestWitnessPublisherIdentity(t *testing.T) {
 	}{
 		{"other domain", strings.Replace(v.HTTPSBody, v.Domain, "sub.example.org", 1), true},
 		{"other selector", strings.Replace(v.HTTPSBody, "s=key1", "s=key2", 1), true},
+		{"unknown algorithm", strings.Replace(v.HTTPSBody, "a=mldsa87", "a=mldsa99", 1), true},
+		{"unknown algorithm tombstone", "v=SDPP1; d=example.org; s=key1; a=mldsa99; ph=\n", true},
+		{"malformed algorithm", "v=SDPP1; d=example.org; s=key1; a=99; ph=\n", false},
 		{"retired", strings.TrimSuffix(v.HTTPSBody, "\n") + "; na=1", true},
 		{"tombstone", strings.Replace(v.HTTPSBody, v.KeyFingerprintBase64, "", 1), true},
 		{"unlabeled", v.DNSTXT, false},

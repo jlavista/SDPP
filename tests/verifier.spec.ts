@@ -274,6 +274,8 @@ test('the DoH wire protocol: authenticated TXT, or a proven unsigned delegation 
   mode = 'unsigned';
   await clickVerify(page);
   await expect(outcome(page)).toContainText('Verified (DNS, 3 resolvers)');
+  await expect(outcome(page)).toContainText('100-bit key fingerprint prefix');
+  await expect(page.locator('#publisher-hint')).toContainText('100-bit key fingerprint prefix');
   expect(requests).not.toContain('publisher');
   await page.getByRole('button', { name: 'Confirm with example.org' }).click();
   await expect(outcome(page)).toContainText('Verified (DNS + HTTPS)');

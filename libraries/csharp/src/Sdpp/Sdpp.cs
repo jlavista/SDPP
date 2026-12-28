@@ -259,10 +259,15 @@ public static class Sdpp
     public static void CheckKeyFiles(IEnumerable<byte[]> bodies)
     {
         var files = new Dictionary<string, PublishedKey>();
+        var owners = new Dictionary<string, string>();
         foreach (var body in bodies)
         {
             var file = InspectKeyFile(body);
             file.RequireActive();
+            var name = DnsName(file.Domain, file.Selector);
+            if (owners.TryGetValue(name, out var existing) && existing != file.Ph)
+                throw new SdppDiscoveryException("Selector reuse at " + name);
+            owners[name] = file.Ph;
             var target = HttpsKeyUrl(file.Domain, file.Selector, file.Ph);
             if (files.TryGetValue(target, out var prior) && (prior.Selector != file.Selector || prior.Ph != file.Ph
                 || prior.Algorithm != file.Algorithm || (prior.PublicKeyBase64 is null && file.PublicKeyBase64 is null && prior != file)))
