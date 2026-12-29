@@ -12,7 +12,7 @@ const wrongPub = (() => {
   return key.toString('base64');
 })();
 
-test('the domain checker reports DNSSEC, resolver agreement, revocation and JSON publication problems', async ({ page }) => {
+test('the domain checker reports DNSSEC, resolver agreement, revocation and JSON publication problems', async ({ page, browserName }) => {
   test.setTimeout(120_000);
   const requests: string[] = [];
   const problems: string[] = [];
@@ -168,10 +168,13 @@ test('the domain checker reports DNSSEC, resolver agreement, revocation and JSON
     expect(requests, mode).not.toContain('publisher');
   }
 
-  for (const mode of ['redirect-www', 'redirect-other']) {
-    await run(mode, 'Setup incomplete', 'without redirects');
-    expect(requests.some(r => r.startsWith('redirected'))).toBe(false);
-    await checkRecord('Setup incomplete');
+  // Playwright's WebKit backend cannot fulfill an intercepted request with a 302.
+  if (browserName !== 'webkit') {
+    for (const mode of ['redirect-www', 'redirect-other']) {
+      await run(mode, 'Setup incomplete', 'without redirects');
+      expect(requests.some(r => r.startsWith('redirected'))).toBe(false);
+      await checkRecord('Setup incomplete');
+    }
   }
   expect(problems).toEqual([]);
 
