@@ -41,7 +41,7 @@ jobs:
       SDPP_TSA_CA: ''            # optional PEM file of TSA roots to trust instead of the built-in public roots
       # The SDPP command-line tool, pinned by version and SHA-256 (from sdpp-cli-<version>-SHA256SUMS.txt).
       SDPP_CLI_VERSION: 0.7.0-preview.10
-      SDPP_CLI_SHA256: 0b655ae9ea78a8a575e45281c320a526e1f34ba99ec5d6e37bd2fcfc773a30ff
+      SDPP_CLI_SHA256: 6b75ae4d53d598d4efeff74b4991a122ee1ca7672cfdc4516120008e49821ae8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install the SDPP command-line tool (pinned version and SHA-256)
