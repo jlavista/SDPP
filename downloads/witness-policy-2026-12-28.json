@@ -1,0 +1,36 @@
+{
+  "version": "2026-12-28",
+  "scope": "sdpp.net browser, unsigned DNS",
+  "threshold": 2592000,
+  "minWitnesses": 1,
+  "relay": "https://sdpp-witness.ialavista.workers.dev/v2/witnesses",
+  "note": "After three resolvers agree, compare exact key record bytes. A newest conflict stops verification. Warn if the oldest match since the last conflict is less than threshold seconds old. Links, listings and uploads never qualify.",
+  "witnesses": [
+    {
+      "id": "ia",
+      "operator": "Internet Archive",
+      "list": "https://web.archive.org/cdx/search/cdx",
+      "replay": "https://web.archive.org/web/{timestamp}id_/{url}",
+      "browser": "relay"
+    },
+    {
+      "id": "arquivo",
+      "operator": "Arquivo.pt",
+      "list": "https://arquivo.pt/wayback/cdx",
+      "replay": "https://arquivo.pt/noFrame/replay/{timestamp}id_/{url}",
+      "browser": "relay"
+    },
+    {
+      "id": "perma",
+      "operator": "Perma.cc",
+      "list": "https://perma.cc/timemap/json/{url}",
+      "link": "https://perma.cc/{locator}",
+      "browser": "relay",
+      "source": "perma-warc",
+      "userUpload": false,
+      "note": "Require a public TimeMap entry and a matching non-uploaded primary HTTP 200 application/json response in its WARC. Use the WARC capture time, not the link creation date."
+    }
+  ],
+  "recordBytes": 4096,
+  "relayBytes": 262144
+}
