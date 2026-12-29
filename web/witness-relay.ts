@@ -4,6 +4,8 @@ import { checkWitnesses, replay, type CapturedRecord, type RelayResults, type Wi
 
 const endpoint = 'https://sdpp-witness.ialavista.workers.dev/v2/witnesses';
 const invalid = 'Invalid relay response.';
+type RelayAnswer = RelayResults[keyof RelayResults] & { availability: 'checked' | 'partial' | 'unavailable' };
+type BrowserResults = Record<keyof RelayResults, RelayAnswer>;
 
 function object(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -46,7 +48,7 @@ function recordTable(records: unknown, entries: unknown[]) {
 function answer(id: keyof RelayResults, entries: unknown[], table: CapturedRecord[], target: string, now: number) {
   const matches = entries.filter(object).filter(entry => entry.id === id);
   const entry = matches[0];
-  const result: RelayResults[typeof id] = { rows: [], links: [], note: invalid };
+  const result: RelayAnswer = { rows: [], links: [], note: invalid, availability: 'unavailable' };
   if (matches.length !== 1 || !Array.isArray(entry.captures) || !Array.isArray(entry.links) ||
       entry.captures.length > 8 || entry.links.length > 8) return result;
 
@@ -71,6 +73,7 @@ function answer(id: keyof RelayResults, entries: unknown[], table: CapturedRecor
     }
     if (!result.links.length) return result;
     if (entry.status === 'metadata_only') {
+      result.availability = 'partial';
       notes.push('Links only. No usable archived key record was returned.');
     } else {
       for (const capture of entry.captures) {
@@ -101,7 +104,7 @@ function answer(id: keyof RelayResults, entries: unknown[], table: CapturedRecor
     if (entry.status === 'partial' || result.rows.length !== entry.captures.length) notes.push('Some captures were unusable.');
   } else {
     switch (entry.status) {
-      case 'not_found': notes.push('No capture found.'); break;
+      case 'not_found': result.availability = 'checked'; notes.push('No capture found.'); break;
       case 'rate_limited': notes.push('Rate limited.'); break;
       case 'timeout': notes.push('Timed out.'); break;
       case 'unavailable': notes.push('Archive unavailable.'); break;
@@ -109,11 +112,14 @@ function answer(id: keyof RelayResults, entries: unknown[], table: CapturedRecor
       default: return result;
     }
   }
+  if (result.rows.length) {
+    result.availability = entry.status === 'partial' || result.rows.length !== entry.captures.length ? 'partial' : 'checked';
+  }
   result.note = notes.join(' ');
   return result;
 }
 
-async function lookup(domain: string, selector: string, ph: string, now: number): Promise<RelayResults> {
+async function lookup(domain: string, selector: string, ph: string, now: number): Promise<BrowserResults> {
   const target = httpsKeyUrl(domain, selector, ph);
   const url = new URL(endpoint);
   url.search = new URLSearchParams({ domain, selector, ph }).toString();
@@ -133,14 +139,14 @@ async function lookup(domain: string, selector: string, ph: string, now: number)
   } catch (error) {
     if (!(error instanceof DiscoveryError || error instanceof SyntaxError || error instanceof TypeError)) throw error;
     const note = error instanceof DiscoveryError ? `Archive relay unavailable: ${error.message}` : invalid;
-    const missing = { rows: [], links: [], note };
+    const missing: RelayAnswer = { rows: [], links: [], note, availability: 'unavailable' };
     return { ia: missing, arquivo: missing, perma: missing };
   }
 }
 
 /** Share one response across signatures for the same key, but not across verification attempts. */
-export function browserWitnesses(): WitnessOptions {
-  const pending = new Map<string, Promise<RelayResults>>();
+export function browserWitnesses() {
+  const pending = new Map<string, Promise<BrowserResults>>();
   return { relay(domain, selector, ph, now) {
     const identity = `${owner(domain, selector)}:${ph}`;
     let result = pending.get(identity);
@@ -149,7 +155,7 @@ export function browserWitnesses(): WitnessOptions {
       pending.set(identity, result);
     }
     return result;
-  } };
+  } } satisfies WitnessOptions;
 }
 
 export function checkRelayedRecord(domain: string, selector: string, line: string) {

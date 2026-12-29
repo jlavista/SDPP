@@ -3,7 +3,7 @@ import cases from '../fixtures/sdpp-witness-cases-03.json' with { type: 'json' }
 import { assess, type Witness } from '../web/witness';
 import { httpsRecordLine, parseHttpsBody } from '../web/core';
 import { signFile } from '../web/sign-core';
-import { ACAO, AUTHENTIC_DATA, answerDns, archiveReply, clickVerify, content, dnsResponse, dohQuery, openAdvanced, outcome,
+import { ACAO, AUTHENTIC_DATA, answerDns, archiveReply, clickVerify, content, dnsResponse, dohQuery, downloadBytes, openAdvanced, outcome,
   other, permaReply, RECURSION_AVAILABLE, ref, relayRequest, relayUrl, REVOKED_TXT, routeHttps, selectFiles, soa, type HttpsRoute } from './helpers';
 
 test('merge witness evidence without crossing a conflicting date or counting a link twice', () => {
@@ -250,6 +250,14 @@ test('all 24 distinct relay records fit and the final Perma conflict overrides a
   await clickVerify(page);
   await expect(outcome(page).locator('strong')).toHaveText('Unable to verify');
   await expect(outcome(page)).toContainText('Conflicting capture at 2026-01-01T00:00:23Z');
+  const bytes = await downloadBytes(page, outcome(page).getByRole('button', { name: 'Download JSON evidence' }));
+  const receipt = JSON.parse(bytes.toString());
+  expect(receipt.verdict).toBe('Unable to verify');
+  expect(receipt.archives.captures).toHaveLength(24);
+  expect(receipt.archives.captures[23]).toMatchObject({
+    originalUrl: ref.https_url, provider: 'perma', replayUrl: 'https://perma.cc/AB12-CD37', record: records[23],
+  });
+  expect(receipt.records[0].witnesses[2].observations[7].match).toBe(false);
 });
 
 test('relay failure, unbound data and Perma metadata retain DNS agreement without direct archive or publisher requests', async ({ page }) => {
@@ -281,5 +289,8 @@ test('relay failure, unbound data and Perma metadata retain DNS agreement withou
     await expect(result).toContainText(text);
     await expect(result.locator('a[href^="https://other.example/"]')).toHaveCount(0);
   }
+  const receipt = JSON.parse((await downloadBytes(page, result.getByRole('button', { name: 'Download JSON evidence' }))).toString());
+  expect(receipt.archives.status).toBe('unavailable');
+  expect(receipt.records[0].archiveLookup).toBe('unavailable');
   expect([...new Set(requests)].sort()).toEqual(['cloudflare-dns.com', 'dns.google', 'dns.quad9.net', new URL(relayUrl).host]);
 });

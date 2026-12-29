@@ -1,9 +1,7 @@
 import { verify } from './core';
 import { download, el, element } from './dom';
-import { liveResolver } from './doh';
-import { publisherLine } from './network';
-import { browserWitnesses } from './witness-relay';
-import { action, provider, publicTsaValidator, show } from './verifier-ui';
+import { offerReceipt, ReceiptRun, type RenderPdf } from './receipt';
+import { action, provider, publicTsaValidator, scopeText, show } from './verifier-ui';
 import officialContent from '../examples/dispatch.txt?url&no-inline';
 
 const official = import.meta.glob<string>('/examples/dispatch.txt.sdpp', {
@@ -13,7 +11,7 @@ const official = import.meta.glob<string>('/examples/dispatch.txt.sdpp', {
 /** The domain that signs the official sample (any of its current selectors). */
 export const OFFICIAL_DOMAIN = 'sdpp.net';
 
-export function wireSampleDemo(): () => void {
+export function wireSampleDemo(renderPdf: RenderPdf): () => void {
   const mode = el<HTMLSelectElement>('sample');
   const demoResult = el('demo-result');
   let original: Uint8Array = new Uint8Array();
@@ -50,6 +48,7 @@ export function wireSampleDemo(): () => void {
 
   // Overlapping selections (a quick change while the previous sample loads) keep only the latest one.
   let generation = 0;
+  let verificationSeq = 0;
 
   async function selectSample() {
     const run = ++generation;
@@ -112,6 +111,7 @@ export function wireSampleDemo(): () => void {
   el('tamper').addEventListener('click', () => { changed = true; displaySample(); });
   el('restore').addEventListener('click', () => { changed = false; displaySample(); });
   const checkSample = (confirmDomain?: string) => action(demoResult, async () => {
+    const seq = ++verificationSeq;
     if (mode.value !== 'official') {
       const f = (await import('./fixtures')).demoFixture();
       const validateTimestamp = mode.value === 'stamped' && f.testTsaRoot
@@ -120,23 +120,24 @@ export function wireSampleDemo(): () => void {
       return;
     }
     const verification = el<HTMLSelectElement>('verify-mode').value;
-    if (verification === 'offline-archive') {
-      show(demoResult, await verify(current(), sidecar, {
-        offlineArchiveOnly: true, validateTimestamp: publicTsaValidator(),
-      }), false);
-      return;
-    }
     const local = verification === 'local';
     const resolver = provider();
-    show(demoResult, await verify(current(), sidecar, {
-      resolve: liveResolver(resolver, local), validateTimestamp: publicTsaValidator(),
-      witness: el<HTMLInputElement>('witness-check').checked ? browserWitnesses() : false,
-      confirmDomain, confirm: confirmDomain ? publisherLine : undefined,
-    }), false, undefined, 'public', undefined, { local, resolver, confirm: domain => { void checkSample(domain); } });
+    const bytes = current(), payload = sidecar;
+    const run = new ReceiptRun({
+      mode: verification === 'offline-archive' ? verification : local ? 'local' : 'online',
+      resolver, timestamps: 'public', minArchiveTsas: 1,
+      witnesses: verification !== 'offline-archive' && el<HTMLInputElement>('witness-check').checked,
+      contactPublisher: !!confirmDomain, confirmDomain,
+    });
+    const report = await verify(bytes, payload, { ...run.options(), validateTimestamp: publicTsaValidator() });
+    if (seq !== verificationSeq) return;
+    show(demoResult, report, false, undefined, 'public', undefined, { local, resolver, confirm: domain => { void checkSample(domain); } });
+    offerReceipt(demoResult, 'dispatch.txt', run.snapshot(report, { bytes, content: bytes, payload, scope: scopeText() }), renderPdf);
   });
   el('demo-verify').addEventListener('click', () => void checkSample());
 
   return () => {
+    ++verificationSeq;
     if (mode.value === 'official') demoResult.replaceChildren();
   };
 }

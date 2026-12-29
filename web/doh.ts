@@ -93,7 +93,13 @@ async function unsignedDelegation(owner: string, query: Query): Promise<boolean>
   return false;
 }
 
-export function makeQuery(provider: Provider, signal: AbortSignal) {
+export interface DnsTrace {
+  packet(owner: string, name: string, type: string, bytes: Uint8Array): void;
+  chain(owner: string, bytes: Uint8Array): void;
+}
+
+export function makeQuery(provider: Provider, signal: AbortSignal,
+  onPacket?: (name: string, type: string, bytes: Uint8Array) => void) {
   return async (name: string, type: 'TXT' | 'DS' | 'SOA' | 'DNSKEY', allowNxdomain = false): Promise<Packet> => {
     // The codec models OPT as generic RR data; the wire DO bit is in `flags`.
     const options = [{ code: 'CLIENT_SUBNET' as const, family: 1 as const, ip: '0.0.0.0', sourcePrefixLength: 0, scopePrefixLength: 0 }];
@@ -102,17 +108,20 @@ export function makeQuery(provider: Provider, signal: AbortSignal) {
       questions: [{ name, type, class: 'IN' }], additionals: [opt] });
     const url = new URL(endpoints[provider]);
     url.searchParams.set('dns', base64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''));
-    return readPacket(name, type, await fetchBytes(url, 'application/dns-message', maxBytes, signal), allowNxdomain);
+    const response = await fetchBytes(url, 'application/dns-message', maxBytes, signal);
+    onPacket?.(name, type, response);
+    return readPacket(name, type, response, allowNxdomain);
   };
 }
 
-export function singleResolver(provider: Provider, local = false): Resolver {
+export function singleResolver(provider: Provider, local = false, trace?: DnsTrace): Resolver {
   const fileBudget = { used: 0, limit: 128 };
   return async owner => {
-    const fetchMsg = makeQuery(provider, AbortSignal.timeout(10000));
+    const fetchMsg = makeQuery(provider, AbortSignal.timeout(10000),
+      (name, type, bytes) => trace?.packet(owner, name, type, bytes));
     const query: Query = (name, type) => fetchMsg(name, type, false);
     const packet = await fetchMsg(owner, 'TXT', true);
-    if (local) return validateLive(owner, packet, query, { fileBudget });
+    if (local) return validateLive(owner, packet, query, { fileBudget, capture: bytes => trace?.chain(owner, bytes) });
     const answer = readTxt(owner, packet);
     if (answer.state !== 'secure' && answer.txt.some(isKeyCandidate) && await unsignedDelegation(owner, query)) {
       return { txt: answer.txt, state: 'insecure' };

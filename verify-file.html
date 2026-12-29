@@ -289,6 +289,8 @@
           <summary>What each result means</summary>
           <div class="ref-drawer-body">
             <p class="description">A verified result links these exact bytes to a key authorized by the signing domain. It makes no claim about authorship, truth, or safety. Read the domain name carefully.</p>
+            <p>After a check, download the PDF for a readable receipt or the JSON for the underlying evidence. The PDF includes that same JSON as an attachment. Neither is a signed certificate. Keep the original file and any sidecar for a fresh check.</p>
+            <p>Receipts save the evidence available during this check. A resolver’s DNSSEC confirmation is not a saved chain. For a file with newly preserved evidence, verify that copy again. A witness listing alone doesn’t prove a capture. <a href="./privacy.html#receipts">Before sharing a receipt</a></p>
             <dl class="compact-dl">
               <div><dt>Verified (DNSSEC)</dt><dd>Exact bytes match; the ML-DSA key is authorized by a DNSSEC-authenticated key record. No publisher HTTPS request.</dd></div>
               <div><dt>Verified (DNS, 3 resolvers)</dt><dd>Three independent resolvers returned the same matching key for a proven unsigned delegation.</dd></div>

@@ -2,12 +2,22 @@ import { el } from './dom';
 import { wireSampleDemo } from './sample-demo';
 import { provider, wireFileVerifier } from './verifier-ui';
 
-const clearOfficial = wireSampleDemo();
+// Fetch the local PDF code before export. A failed PDF load must not disable verification or JSON.
+const pdf = import('./receipt-pdf').then(module => module.renderReceipt, (error: unknown) => {
+  console.error('Could not load the PDF receipt renderer', error);
+  return null;
+});
+const renderPdf: import('./receipt').RenderPdf = async (receipt, bytes) => {
+  const render = await pdf;
+  if (!render) throw new Error('PDF tools unavailable. Download the JSON or reload the page.');
+  return render(receipt, bytes);
+};
+const clearOfficial = wireSampleDemo(renderPdf);
 const providerLabel = el('provider-label');
 const syncProviderLabel = () => { providerLabel.textContent = provider(); };
 syncProviderLabel();
 
-const verifier = wireFileVerifier(() => {
+const verifier = wireFileVerifier(renderPdf, () => {
   syncProviderLabel();
   clearOfficial();
 });

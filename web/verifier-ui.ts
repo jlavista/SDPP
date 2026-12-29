@@ -3,12 +3,11 @@ import {
   type TimeEvidence, type TimestampValidator,
 } from './core';
 import { download, el, element } from './dom';
-import { endpoints, liveResolver, type Provider } from './doh';
+import { endpoints, type Provider } from './doh';
 import { bindingLabel, detect, extract, SUPPORTED_FORMATS, UnsupportedProfile } from './embed';
 import { signalNote, signalRows, signedRecords, unavailableRegistration, type Signal } from './registration-ui';
-import { publisherLine } from './network';
+import { offerReceipt, ReceiptRun, type RenderPdf } from './receipt';
 import type { Witness } from './witness';
-import { browserWitnesses } from './witness-relay';
 import { displayDomain, humanState, inputDomain, resembles, summarize } from './results';
 import type { Registration } from './rdap';
 
@@ -52,7 +51,8 @@ function offerPreservation(target: HTMLElement, report: Report, file: File, byte
         link.id = `preserved-${i}`;
         link.dataset.preserved = '';
         status.replaceChildren(link, ` · Existed by ${new Date(Math.ceil(output.upper)).toISOString()}. ` +
-          `Renew before ${formatUtc(output.renewBefore).human}.` + (sidecar ? ' Keep this sidecar with the unchanged file.' : ''));
+          `Renew before ${formatUtc(output.renewBefore).human}.` + (sidecar ? ' Keep this sidecar with the unchanged file.' : '') +
+          ' Verify the preserved copy again for a receipt including the new evidence.');
         download(link.id, name, output.bytes);
       } catch (error) {
         status.textContent = `Evidence not added: ${error instanceof Error ? error.message : String(error)}. Your copy is unchanged.`;
@@ -522,7 +522,7 @@ function setInputFile(input: HTMLInputElement, file: File) {
   input.files = dt.files;
 }
 
-export function wireFileVerifier(onChange?: () => void) {
+export function wireFileVerifier(renderPdf: RenderPdf, onChange?: () => void) {
   const fileResult = el('file-result');
   const contentInput = el<HTMLInputElement>('content');
   const sigInput = el<HTMLInputElement>('sidecar');
@@ -571,6 +571,7 @@ export function wireFileVerifier(onChange?: () => void) {
   const tsaClear = document.getElementById('tsa-clear');
   const twoAuthorities = document.querySelector<HTMLInputElement>('#two-authorities');
   let previewSeq = 0;
+  let verificationSeq = 0;
 
   function currentTsaSource(): TsaSource {
     if (tsaInput.files?.[0]) return 'custom';
@@ -655,6 +656,7 @@ export function wireFileVerifier(onChange?: () => void) {
   }
 
   function clearResult() {
+    ++verificationSeq;
     releaseOriginal(fileResult);
     fileResult.replaceChildren();
     syncLabels();
@@ -769,6 +771,7 @@ export function wireFileVerifier(onChange?: () => void) {
   }
 
   const runVerify = (confirmDomain?: string) => action(fileResult, async () => {
+    const seq = ++verificationSeq;
     const context = {
       expected: expected.value.trim() ? inputDomain(expected.value) : undefined,
       local: verifyMode?.value === 'local', resolver: provider(), saved: savedDomains(),
@@ -777,35 +780,42 @@ export function wireFileVerifier(onChange?: () => void) {
     const file = contentInput.files?.[0], sig = sigInput.files?.[0];
     if (!file) throw new Error('Choose a content file first');
     if (file.size > 32 * 1024 * 1024) throw new Error('Browser limit is 32 MiB; use the sdpp command-line tool for larger files');
+    const offlineArchiveOnly = isOfflineArchiveOnly();
+    const ca = tsaInput.files?.[0];
+    const source = ca ? 'custom' : currentTsaSource() === 'public' ? 'public' : 'off';
+    const minArchiveTsas = twoAuthorities?.checked ? 2 : 1;
+    const run = new ReceiptRun({
+      mode: offlineArchiveOnly ? 'offline-archive' : context.local ? 'local' : 'online',
+      resolver: context.resolver, expectedDomain: context.expected, timestamps: source, minArchiveTsas,
+      witnesses: !offlineArchiveOnly && witness.checked,
+      contactPublisher: !offlineArchiveOnly && (publisher.checked || !!confirmDomain), confirmDomain,
+    });
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const present = (report: Report, scope: string, content?: Uint8Array, payload?: Uint8Array, signals?: Signal[][]) => {
+      if (seq !== verificationSeq) return;
+      show(fileResult, report, false, scope, source, signals, context);
+      offerReceipt(fileResult, file.name, run.snapshot(report, { bytes, content, payload, scope, signals }), renderPdf);
+    };
     if (sig && sig.size > MAX_SDPP) {
-      show(fileResult, fileReport('detached', 'Invalid', `Invalid detached framing: sidecar exceeds ${MAX_SDPP} octets`),
-        false, undefined, undefined, undefined, context);
+      present(fileReport('detached', 'Invalid', `Invalid detached framing: sidecar exceeds ${MAX_SDPP} octets`),
+        'Detached signature too large. The signature was neither checked nor saved.');
       return;
     }
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    const ca = tsaInput.files?.[0];
-    const source = currentTsaSource();
     let tsa: TimestampValidator | undefined;
-    let effectiveSource: TsaSource = source;
     if (ca) {
       if (ca.size > 1024 * 1024) throw new Error('TSA root bundle exceeds the browser limit of 1 MiB');
       tsa = (await import('./timestamps')).timestampValidator(await ca.text());
-      effectiveSource = 'custom';
     } else if (source === 'public') {
       tsa = publicTsaValidator();
-    } else {
-      effectiveSource = 'off';
     }
-    const offlineArchiveOnly = isOfflineArchiveOnly();
-    const options: import('./core').VerifyOptions = offlineArchiveOnly
-      ? { offlineArchiveOnly: true, validateTimestamp: tsa }
-      : { resolve: liveResolver(context.resolver, context.local), confirmDomain,
-        witness: witness.checked ? browserWitnesses() : false,
-        onAgreement: (domain, selector) => {
+    const options: import('./core').VerifyOptions = {
+      ...run.options(), validateTimestamp: tsa,
+      onAgreement: (domain, selector) => {
+        if (seq === verificationSeq) {
           fileResult.textContent = `Three DNS resolvers agree on ${domain} (${selector}). Checking the public record via the SDPP relay...`;
-        },
-        confirm: publisher.checked || confirmDomain ? publisherLine : undefined, validateTimestamp: tsa };
-    if (twoAuthorities?.checked) options.minArchiveTsas = 2;
+        }
+      },
+    };
     let found, embedError: FormatError | undefined;
     try { found = await extract(bytes, file.name); } catch (error) {
       if (!(error instanceof FormatError)) throw error;
@@ -818,20 +828,21 @@ export function wireFileVerifier(onChange?: () => void) {
       }
       const sigBytes = new Uint8Array(await sig.arrayBuffer());
       const report = await verify(bytes, sigBytes, options);
-      show(fileResult, report, false, scope, effectiveSource, await signalsFor(report, sigBytes), context);
-      if (!offlineArchiveOnly && !twoAuthorities?.checked) offerPreservation(fileResult, report, file, bytes, context.expected, sigBytes);
+      present(report, scope, bytes, sigBytes, await signalsFor(report, sigBytes));
+      if (seq === verificationSeq && !offlineArchiveOnly && minArchiveTsas === 1) offerPreservation(fileResult, report, file, bytes, context.expected, sigBytes);
       return;
     }
     if (embedError) {
       const binding = detect(bytes, file.name)?.name ?? 'detached';
       const status = embedError instanceof UnsupportedProfile ? 'Unable to verify' : 'Invalid';
-      show(fileResult, fileReport(binding, status, embedError.message), false, scopeText(binding), effectiveSource, undefined, context);
+      present(fileReport(binding, status, embedError.message), 'The embedded signature could not be extracted.');
       return;
     }
     if (found?.payload) {
       const report = await verify(found.content, found.payload, { ...options, binding: found.binding });
-      show(fileResult, report, false, scopeText(found.binding), effectiveSource, await signalsFor(report, found.payload), context);
-      if (!offlineArchiveOnly && !twoAuthorities?.checked) offerPreservation(fileResult, report, file, bytes, context.expected);
+      present(report, scopeText(found.binding), found.content, found.payload, await signalsFor(report, found.payload));
+      if (seq !== verificationSeq) return;
+      if (!offlineArchiveOnly && minArchiveTsas === 1) offerPreservation(fileResult, report, file, bytes, context.expected);
       if (found.binding === 'pdf' && report.records.length > 0 && report.records.every(row =>
         row.status.startsWith('Verified') && (!context.expected || row.domain === context.expected))) {
         const link = element('a', 'Save authenticated original PDF');
@@ -843,7 +854,7 @@ export function wireFileVerifier(onChange?: () => void) {
     }
     const reason = found ? `No .sdpp file selected and no signature embedded in this ${bindingLabel(found.binding)} file`
       : `No .sdpp file selected (embedded signatures are supported in ${SUPPORTED_FORMATS} files)`;
-    show(fileResult, fileReport(found?.binding ?? 'detached', 'Unsigned', reason), false, undefined, undefined, undefined, context);
+    present(fileReport(found?.binding ?? 'detached', 'Unsigned', reason), 'No signature was checked.');
   });
 
   el('file-verify').addEventListener('click', () => void runVerify());

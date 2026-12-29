@@ -373,6 +373,12 @@ summary { cursor: pointer; font-weight: 550; }
 .verdict-warnings { margin: .25rem 0 0; padding-inline-start: 1.1rem; font-family: var(--mono); font-size: .75rem; }
 @media (max-width: 34rem) { .verdict-detail-list > div { grid-template-columns: 1fr; } }
 .result-lookups { color: #525550; font: .74rem/1.5 var(--mono); margin: .65rem 0 0; }
+.result .receipt { margin-top: 1rem; padding: 1rem; background: var(--wash); border-radius: .55rem; }
+.receipt h3 { font-size: 1rem; }
+.receipt p, .receipt .check-row { color: var(--muted); font-size: .84rem; }
+.receipt .check-row { margin: .65rem 0; }
+.receipt-actions { display: flex; flex-wrap: wrap; gap: .55rem; }
+.receipt [role=status]:empty { margin: 0; }
 .result .registration-note { margin: .65rem 0 0; color: #525550; font-size: .8rem; }
 
 /* Secondary section below the fold */
