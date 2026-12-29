@@ -11,7 +11,7 @@ if (!class_exists(\SdppPublication::class, false)) {
 }
 
 /**
- * Validates domains, selectors, key records, and public keys per draft-lavista-sdpp-05.
+ * Validates domains, selectors, key records, and public keys per draft-lavista-sdpp-06.
  */
 final class SdppValidator {
   public function __construct(private readonly ?StorageInterface $storage = NULL) {}

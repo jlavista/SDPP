@@ -1,4 +1,4 @@
-# SDPP library API (0.4.0-preview.9)
+# SDPP library API (0.4.0-preview.10)
 
 This preview supports DNSSEC evidence, key record witnesses and three-resolver verification.
 In Python, use `witness_pointers` when signing, `witnesses=()`

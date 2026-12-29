@@ -3,8 +3,8 @@
 **Preview:** Capture a DNSSEC chain for a joint timestamp, or check unsigned DNS with three resolvers and key record witnesses.
 
 Go implementation of the **Simple Domain Provenance Protocol**
-([`draft-lavista-sdpp-05`](../../public/drafts/draft-lavista-sdpp-05.md)) library API
-([`libraries/API.md`](../API.md), version 0.4.0-preview.9). Version 0.4.0-preview.9 is post-quantum: records are signed with pure ML-DSA
+([`draft-lavista-sdpp-06`](../../public/drafts/draft-lavista-sdpp-06.md)) library API
+([`libraries/API.md`](../API.md), version 0.4.0-preview.10). Version 0.4.0-preview.10 is post-quantum: records are signed with pure ML-DSA
 (FIPS 204), ML-DSA-87 (`mldsa87`) by default or ML-DSA-65 (`mldsa65`), and every SDPP hash is SHA-512. SDPP keys and
 records have no Ed25519 support.
 
@@ -104,7 +104,7 @@ Optional arguments are passed in an options struct; a nil pointer means all defa
 
 | Name | Value |
 |---|---|
-| `Version` | `"0.4.0-preview.9"` |
+| `Version` | `"0.4.0-preview.10"` |
 | `AlgorithmMLDSA87`, `AlgorithmMLDSA65` | `"mldsa87"` (ML-DSA-87: 2592-octet public key, 4627-octet signature), `"mldsa65"` (ML-DSA-65: 1952, 3309) |
 | `DefaultAlgorithm` | `AlgorithmMLDSA87` |
 | `Algorithms []string` | `mldsa87, mldsa65` (default first) |
@@ -200,7 +200,7 @@ is nil in embedded mode.
 Containers: a JPEG payload larger than one APP15 segment is split across adjacent segments, each but the last
 carrying exactly 65,526 payload octets (API.md "JPEG segmentation"). DOCX, XLSX and PPTX carry the payload in the ZIP
 comment, which holds at most 65,535 octets. PDF carries a `%SDPP-BEGIN` ... `%SDPP-END` comment block with one
-`%SDPP <record>` line per record. See the [embedded bindings](../../public/drafts/draft-lavista-sdpp-embedded-04.md)
+`%SDPP <record>` line per record. See the [embedded bindings](../../public/drafts/draft-lavista-sdpp-embedded-05.md)
 for all 16 formats.
 
 `SignFolderOptions{Detached bool; EmbedText bool; Time *int64; Deterministic bool; Warn func(message string); WitnessPointers []string}`:
@@ -373,7 +373,7 @@ Network behavior:
 ### 5. RFC 3161 timestamps
 
 Imprints are SHA-512. A direct token covers the decoded `b` or the joint signature and DNSSEC input defined in
-the [evidence draft](../../public/drafts/draft-lavista-sdpp-evidence-04.md). A renewal covers SHA-512 of the exact decoded
+the [evidence draft](../../public/drafts/draft-lavista-sdpp-evidence-05.md). A renewal covers SHA-512 of the exact decoded
 octets of the preceding `tst`. A renewal passes only when the token it covers passes and its genTime is not earlier;
 an earlier renewal is ignored with a warning.
 
@@ -434,7 +434,7 @@ The interoperability tests run `testdata/pyref.py` (key files, exact active, ret
 publications, files signed by each library in every format,
 unsigned and malformed files, timestamp requests and tokens, NSEC3 opt-out proofs) and are skipped unless
 `SDPP_PYTHON` names an interpreter with the dependencies of `python/sdpp` and `python/sdpp/__init__.py` declares
-`__version__ = "0.4.0-preview.9"`. The live test runs only with `SDPP_LIVE=1`, expects `Verified (DNSSEC)` for
+`__version__ = "0.4.0-preview.10"`. The live test runs only with `SDPP_LIVE=1`, expects `Verified (DNSSEC)` for
 `sdpp.net` / `pq1`, and is skipped until `https://sdpp.net/examples/dispatch.txt.sdpp` holds a post-quantum record.
 
 ## Notes

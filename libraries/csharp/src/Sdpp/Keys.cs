@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 
 namespace Sdpp;
 
-/// <summary>One supported signature algorithm (the registry of draft-lavista-sdpp-05).</summary>
+/// <summary>One supported signature algorithm (the registry of draft-lavista-sdpp-06).</summary>
 internal sealed class Alg
 {
     public required string Name { get; init; }

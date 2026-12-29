@@ -1,4 +1,4 @@
-//! Record grammar, signing input, key records and the verification procedure of draft-lavista-sdpp-05
+//! Record grammar, signing input, key records and the verification procedure of draft-lavista-sdpp-06
 //! (version 1: pure ML-DSA signatures, SHA-512 digests).
 
 use std::collections::HashMap;

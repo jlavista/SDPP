@@ -2,7 +2,7 @@
 
 /**
  * @file plugins/generic/sdpp/SdppValidator.php
- * Input validators matching draft-lavista-sdpp-05 ABNF rules.
+ * Input validators matching draft-lavista-sdpp-06 ABNF rules.
  */
 
 declare(strict_types=1);

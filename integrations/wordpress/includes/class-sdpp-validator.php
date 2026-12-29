@@ -1,6 +1,6 @@
 <?php
 /**
- * Input validation helpers matching draft-lavista-sdpp-05 ABNF rules.
+ * Input validation helpers matching draft-lavista-sdpp-06 ABNF rules.
  */
 
 declare(strict_types=1);

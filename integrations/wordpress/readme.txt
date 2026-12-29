@@ -12,7 +12,7 @@ Publish post-quantum SDPP domain keys at /.well-known/sdpp/ and sign uploaded Wo
 
 == Description ==
 
-**Development preview 0.4.0-preview.9.** This unsigned ZIP is built locally, not distributed through the stable WordPress channel. The Stable tag remains 0.3.0, which does not include key record witnesses.
+**Development preview 0.4.0-preview.10.** This unsigned ZIP is built locally, not distributed through the stable WordPress channel. The Stable tag remains 0.3.0, which does not include key record witnesses.
 
 SDPP Provenance helps you publish and sign files with the Simple Domain Provenance Protocol (SDPP):
 
@@ -25,7 +25,7 @@ SDPP Provenance helps you publish and sign files with the Simple Domain Provenan
 
 == Installation ==
 
-1. For Preview 9, build the source with `npm run build` and use `dist/downloads/sdpp-wordpress-0.4.0-preview.9.zip`.
+1. For Preview 10, build the source with `npm run build` and use `dist/downloads/sdpp-wordpress-0.4.0-preview.10.zip`.
 2. In WordPress Admin, go to **Plugins -> Add New -> Upload Plugin** and upload the ZIP file.
 3. Activate **SDPP Provenance**.
 4. Open **Settings -> SDPP Provenance** and follow the 4-step wizard.

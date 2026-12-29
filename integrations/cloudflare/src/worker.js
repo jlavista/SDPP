@@ -1,5 +1,5 @@
 /**
- * SDPP .well-known/sdpp/ Cloudflare Worker (v0.4.0-preview.9, BSD-3-Clause)
+ * SDPP .well-known/sdpp/ Cloudflare Worker (v0.4.0-preview.10, BSD-3-Clause)
  *
  * Serves /.well-known/sdpp/<hash-stem>.json
  * at the Cloudflare edge with application/json and CORS headers. Other GET and

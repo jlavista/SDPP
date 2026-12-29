@@ -6,7 +6,7 @@
 
   <groupId>net.sdpp</groupId>
   <artifactId>sdpp</artifactId>
-  <version>0.4.0-preview.9</version>
+  <version>0.4.0-preview.10</version>
   <packaging>jar</packaging>
 
   <name>SDPP</name>

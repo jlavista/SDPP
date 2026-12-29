@@ -18,7 +18,7 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** SDPP version 1 records, the signing input, key records and the verification procedure (draft-lavista-sdpp-05). */
+/** SDPP version 1 records, the signing input, key records and the verification procedure (draft-lavista-sdpp-06). */
 final class Core {
     /** Maximum octets of a record's signed part, from {@code v=} through the end of the {@code b} value. */
     static final int MAX_SIGNED = 65536;

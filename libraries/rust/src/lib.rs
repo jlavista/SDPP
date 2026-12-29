@@ -2,8 +2,8 @@
 //!
 //! Sign files offline with a post-quantum ML-DSA key (FIPS 204; `mldsa87` by default, or `mldsa65`) and verify
 //! them using DNSSEC or, for unsigned DNS, three independent resolvers with witness checks on by default. This
-//! crate implements version 0.4.0-preview.9 of the cross-language SDPP library API (`libraries/API.md`) and the protocol of
-//! `draft-lavista-sdpp-05`; with the `deterministic` option its records are byte-identical to the Go reference.
+//! crate implements version 0.4.0-preview.10 of the cross-language SDPP library API (`libraries/API.md`) and the protocol of
+//! `draft-lavista-sdpp-06`; with the `deterministic` option its records are byte-identical to the Go reference.
 //!
 //! ```no_run
 //! let key = sdpp::generate_key(None)?; // mldsa87
@@ -51,7 +51,7 @@ pub use crate::timestamps::{TimestampEvidence, TimestampProof, TsaRoots};
 pub use crate::witness::{Observation, Witness, WitnessPolicy, WitnessReport};
 
 /// Library API version (`libraries/API.md`).
-pub const VERSION: &str = "0.4.0-preview.9";
+pub const VERSION: &str = "0.4.0-preview.10";
 
 /// Signature algorithm registry names, default first.
 pub const ALGORITHMS: [&str; 2] = ["mldsa87", "mldsa65"];
